@@ -23,6 +23,36 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_root_path_short_circuit_leaves_input_for_the_caller(self):
+        for selector in [
+            '[]',
+            '([{p:[]}][] | .p)',
+            'if .==0 then ([],[]) else [] end',
+            '[range(80)|[]][]',
+        ]:
+            query = f'0 | [first(getpath({selector}) |= (.,input)), [inputs]]'
+            self.check(["-nc", query], b"11 22 33", b"[0,[11,22,33]]\n")
+        query = ('0 | [first(getpath([range(80)|[]][]) |= '
+                 '(if .<78 then .+1 else (.,input) end)), [inputs]]')
+        self.check(["-nc", query], b"11 22 33", b"[78,[11,22,33]]\n")
+
+    def test_getpath_interleaves_paths_and_replacements(self):
+        self.check(["-nc", '{} | [getpath([1,2][] | [input][]) |= input, [inputs]]'],
+                   b'["a"] 2 ["b"] 4', b'[{"a":2,"b":4},[]]\n')
+        for paths in ['limit(2;inputs | .path)', 'limit(2;inputs) | .path']:
+            self.check(["-nc", '{} | getpath(' + paths + ') |= input'],
+                       b'{"path":["x"]} {"path":["a"]} {"path":["b"]} {"path":["c"]}',
+                       b'{"x":{"path":["a"]},"b":{"path":["c"]}}\n')
+        query = ('{y:1} | [getpath(([],input)) |= '
+                 '(if isobject then (.,input) else input end),[inputs]]')
+        self.check(["-nc", query], b'["y"] 2 {"y":3} 4 5',
+                   b'[{"y":2},{"y":4},[5]]\n')
+
+    def test_map_values_stops_after_first_object_replacement(self):
+        query = 'first(inputs|[map_values(select(.!=null)|[.,input],[.,input]),input])'
+        self.check(["-nc", query], b'{"b":false,"a":1,"c":null} 1000 1001 1002',
+                   b'[{"b":[false,1000],"a":[1,1001]},1002]\n')
+
     def test_unpaired_foreach_projection_keeps_updated_state(self):
         score = '(foreach ("x",1) as $n (0; .+1; .+$n))'
         self.check(["-nc", f"[first({score} * (input // empty)),[inputs]]"],

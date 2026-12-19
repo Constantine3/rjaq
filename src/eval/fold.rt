@@ -141,6 +141,23 @@ impl<'a> Fold<'a> {
                 _ => break,
             }
         }
+        // Evaluate both arguments against the previous state. Projected
+        // snapshots and values captured by the arguments remain shared.
+        if matches!(update, Update::Filter)
+            && let Expr::Call(name, args) = expr
+            && name == "setpath" && !ctx.shadows(name, args.len())
+            && let [path, value] = args.as_slice()
+            && single(path) && single(value)
+        {
+            let path = one(path, &state, ctx)?;
+            let value = one(value, &state, ctx)?;
+            paths::with_keys(&path, &mut |keys| {
+                edits::edit(&mut state, keys, Some(&value), ctx)
+            })?;
+            self.project(&state, ctx, emit)?;
+            self.current = Some(state);
+            return Ok(());
+        }
         // For an ordinary reduction the RHS can be dynamically single-
         // valued. Evaluate it before borrowing the accumulator for writing.
         let key = match update {

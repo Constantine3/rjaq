@@ -46,6 +46,17 @@ fn reader(expr: &Expr, env: &Env) -> Option<usize> {
 // A scalar projection needs only the current record. Reading the whole
 // pipe here would steal input from the first replacement or fold step.
 fn records<'a>(expr: &'a Expr, env: &Env) -> Option<Part<'a>> {
+    if let Expr::Call(name, args) = expr
+        && name == "limit" && !env.shadows(name, args.len())
+        && let [Expr::Literal(n), inner] = args.as_slice()
+    {
+        let Part::Inputs(count, project) = records(inner, env)? else { return None; };
+        // An optional projection could drop records before the limit.
+        if project.is_none_or(|f| machine::single(f, None)) {
+            return Some(Part::Inputs(ops::count(n).ok()?.min(count), project));
+        }
+        return None;
+    }
     if let Expr::Pipe(left, right) = expr {
         let n = reader(left, env)?;
         return paths::single_key(right, env).then_some(Part::Inputs(n, Some(right)));
@@ -65,26 +76,39 @@ fn range(expr: &Expr, env: &Env) -> Option<(i64, i64)> {
     }
 }
 
-fn array<'a>(expr: &Expr, input: &'a Value) -> Option<&'a [Value]> {
-    if let Expr::Path(base, path) = expr
-        && matches!(&**base, Expr::Id)
-        && matches!(path.as_slice(), [Step { lookup: Lookup::Each, .. }])
-        && let Value::Array(items) = input
-    {
-        return Some(items);
+// A field chain ending in [] can borrow an array from the original
+// input or a binding. Missing fields and other types still go through eval.
+fn array<'a>(expr: &Expr, input: &'a Value, env: &'a Env) -> Option<&'a [Value]> {
+    let Expr::Path(base, path) = expr else { return None; };
+    let [fields @ .., Step { lookup: Lookup::Each, .. }] = path.as_slice() else {
+        return None;
+    };
+    let mut v = match &**base {
+        Expr::Id => input,
+        Expr::Var(name) => env.variable(name)?,
+        _ => return None,
+    };
+    for step in fields {
+        let (Value::Object(obj), Lookup::Key(name)) = (v, &step.lookup) else {
+            return None;
+        };
+        v = obj.field(name)?;
     }
-    None
+    if let Value::Array(items) = v { Some(items) } else { None }
 }
 
 pub(super) fn incremental(expr: &Expr, input: &Value, env: &Env) -> bool {
     match expr {
         Expr::Comma(l, r) => incremental(l, input, env) && incremental(r, input, env),
         Expr::Empty => true,
+        Expr::If(cases, other) => cases.iter().all(|(test, yes)| {
+            machine::single(test, None) && incremental(yes, input, env)
+        }) && incremental(other, input, env),
         Expr::Call(name, args) if name == "error" && args.len() <= 1 => {
             !env.shadows(name, args.len())
         }
         _ => paths::single_key(expr, env) || records(expr, env).is_some()
-            || range(expr, env).is_some() || array(expr, input).is_some(),
+            || range(expr, env).is_some() || array(expr, input, env).is_some(),
     }
 }
 
@@ -107,7 +131,7 @@ impl<'a> Values<'a> {
         } else {
             source.todo.push(Part::Filter(first));
         }
-        Self { input: Input::Borrowed(input), env, source: RefCell::new(source), items: array(expr, input) }
+        Self { input: Input::Borrowed(input), env, source: RefCell::new(source), items: array(expr, input, env) }
     }
 
     // A suspended replacement must keep its own capture object alive.
@@ -141,12 +165,29 @@ impl<'a> Values<'a> {
                     source.todo.push(Part::Filter(r));
                     source.todo.push(Part::Filter(l));
                 }
+                Part::Filter(Expr::If(cases, other))
+                    if cases.iter().all(|(test, _)| machine::single(test, None)) =>
+                {
+                    let mut branch = &**other;
+                    for (test, yes) in cases {
+                        let mut selected = false;
+                        eval(test, input, self.env, &mut |v| {
+                            selected = truthy(v);
+                            Ok(())
+                        })?;
+                        if selected {
+                            branch = yes;
+                            break;
+                        }
+                    }
+                    source.todo.push(Part::Filter(branch));
+                }
                 Part::Filter(expr) => {
                     if let Some(part) = records(expr, self.env) {
                         source.todo.push(part);
                     } else if let Some((start, end)) = range(expr, self.env) {
                         source.todo.push(Part::Range(start, end));
-                    } else if let Some(xs) = array(expr, input) {
+                    } else if let Some(xs) = array(expr, input, self.env) {
                         source.seen.extend_from_slice(xs);
                     } else {
                         let result = eval(expr, input, self.env, &mut |x| {

@@ -53,11 +53,21 @@ impl Fields {
             .map(|(_, v)| v)
     }
 
-    pub fn field(&self, name: &String) -> Option<&Value> {
+    pub fn position(&self, name: &String) -> Option<usize> {
         if let Some(index) = &self.index {
-            return self.items.get(*index.get(name)?).map(|(_, v)| v);
+            return index.get(name).copied();
         }
-        self.items.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        self.items.iter().position(|(k, _)| k == name)
+    }
+
+    pub fn field(&self, name: &String) -> Option<&Value> {
+        self.items.get(self.position(name)?).map(|(_, v)| v)
+    }
+
+    // Changing a value cannot invalidate the field positions.
+    pub fn field_mut(&mut self, name: &String) -> Option<&mut Value> {
+        let pos = self.position(name)?;
+        self.items.get_mut(pos).map(|(_, v)| v)
     }
 
     // An indexed object already has its positions in key order. Objects

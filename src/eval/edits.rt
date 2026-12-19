@@ -1,0 +1,215 @@
+//! Changes selected by a stream of paths. Keep the original input for
+//! evaluating selectors and detach shared containers only on mutation.
+use super::*;
+use super::update::at;
+
+// Computed arrays and projections over local data do not read shared
+// input between path results. Their values can be saved for a sibling.
+pub(super) fn local_paths(expr: &Expr) -> bool {
+    local(expr, true)
+}
+
+fn local(expr: &Expr, first: bool) -> bool {
+    match expr {
+        // An initial array is fully built before it emits a path. On
+        // the right of a pipe a fresh array could read input per path.
+        Expr::Collect(_) => first,
+        Expr::Id | Expr::Var(_) | Expr::Literal(_) | Expr::Empty => true,
+        Expr::Path(base, steps) => {
+            local(base, first)
+                && steps.iter().all(|s| matches!(s.lookup, Lookup::Each | Lookup::Key(_)))
+        }
+        Expr::Pipe(l, r) => local(l, first) && local(r, false),
+        _ => false,
+    }
+}
+
+// Indexed changes keep just the first replacement. A root path can
+// branch, so remember its remaining replacements and the next path.
+// Siblings read the same path sequence, including paths read from input.
+#[unconfined]
+pub(super) fn path_values(
+    values: &source::Values<'_>,
+    mut pos: usize,
+    depth: usize,
+    initial: &Value,
+    rhs: &Expr,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let mut current = initial.clone();
+    let mut pending = Vec::new();
+    loop {
+        loop {
+            let Some(path) = values.get(pos)? else {
+                emit(&current)?;
+                break;
+            };
+            pos = pos.saturating_add(1);
+            let mut next = None;
+            let mut root = false;
+            paths::with_keys(&path, &mut |keys| {
+                root = keys.is_empty();
+                if root {
+                    return Ok(());
+                }
+                at(keys, &current, env, &|x, out| eval(rhs, x, env, out), &mut |v| {
+                    next = Some(v.clone());
+                    Ok(())
+                })
+            })?;
+            if let Some(v) = next {
+                current = v;
+                continue;
+            }
+            if !root { break; }
+            if values.exhausted(pos) {
+                eval(rhs, &current, env, emit)?;
+                break;
+            }
+            // An opaque producer may read input between results. Leave
+            // it suspended while the first branch consumes its suffix.
+            if depth < 32 && !source::incremental(rhs, &current, env) {
+                let child = depth + 1;
+                eval(rhs, &current, env, &mut |v| {
+                    path_values(values, pos, child, v, rhs, env, emit)
+                })?;
+                break;
+            }
+            let choices = source::Values::owned(rhs, current, env);
+            current = match choices.get(0)? {
+                Some(value) => value,
+                None => break,
+            };
+            if !choices.exhausted(1) {
+                pending.push((pos, choices, 1usize));
+            }
+        }
+        loop {
+            let Some((at, choices, next)) = pending.pop() else { return Ok(()); };
+            let Some(value) = choices.get(next)? else { continue; };
+            pos = at;
+            current = value;
+            let next = next.saturating_add(1);
+            if !choices.exhausted(next) {
+                pending.push((pos, choices, next));
+            }
+            break;
+        }
+    }
+}
+
+// A fold owns its accumulator. Detach a shared container on its first
+// change, then reuse it on later edits. The ordinary path implementation
+// handles slices, non-text keys and invalid selections.
+#[unconfined]
+pub(super) fn edit(
+    state: &mut Value,
+    keys: &[Value],
+    value: Option<&Value>,
+    env: &Env,
+) -> Flow {
+    let Some((k, rest)) = keys.split_first() else {
+        if let Some(x) = value {
+            *state = x.clone();
+        }
+        return Ok(());
+    };
+    match (&mut *state, k) {
+        (Value::Array(xs), Value::Int(i)) => {
+            let Some(j) = paths::offset(xs.len(), *i) else {
+                return Err(format!("index {} out of bounds", stringify(k)).into());
+            };
+            let items = std::rc::Rc::make_mut(xs);
+            if rest.is_empty() && value.is_none() {
+                if j >= items.len() {
+                    return Err("index out of bounds".to_string().into());
+                }
+                items.remove(j);
+                return Ok(());
+            }
+            let item = items.get_mut(j).ok_or_else(|| "index out of bounds".to_string())?;
+            return edit(item, rest, value, env);
+        }
+        (Value::Object(fields), Value::Str(name)) => {
+            if rest.is_empty() {
+                if let Some(x) = value {
+                    json::insert(state, k.clone(), x.clone());
+                } else if fields.field(name).is_some() {
+                    std::rc::Rc::make_mut(fields).edit().retain(|(s, _)| s != name);
+                }
+                return Ok(());
+            }
+            if let Some(child) = std::rc::Rc::make_mut(fields).field_mut(name) {
+                return edit(child, rest, value, env);
+            }
+        }
+        _ => {}
+    }
+    let mut result = None;
+    at(keys, state, env, &|_, out| match value {
+        Some(x) => out(x),
+        None => Ok(()),
+    }, &mut |next| {
+        result = Some(next.clone());
+        Ok(())
+    })?;
+    if let Some(x) = result {
+        *state = x;
+    }
+    Ok(())
+}
+
+// Direct object deletions commute. Mark positions once and copy surviving
+// fields in insertion order, without shifting or reindexing after each key.
+fn omit(input: &Value, paths: &Value) -> Option<Value> {
+    let (Value::Object(fields), Value::Array(list)) = (input, paths) else { return None; };
+    if list.len() < 2 { return None; }
+    let mut removed = vec![false; fields.len()];
+    let mut count = 0usize;
+    for path in list.iter() {
+        let Value::Array(keys) = path else { return None; };
+        let [Value::Str(name)] = keys.as_slice() else { return None; };
+        if let Some(pos) = fields.position(name)
+            && let Some(mark) = removed.get_mut(pos)
+            && !*mark
+        {
+            *mark = true;
+            count = count.saturating_add(1);
+        }
+    }
+    if count == 0 {
+        return Some(input.clone());
+    }
+    let mut out = Vec::with_capacity(fields.len().saturating_sub(count));
+    for (field, skip) in fields.iter().zip(removed) {
+        if !skip {
+            out.push(field.clone());
+        }
+    }
+    Some(Value::object(out))
+}
+
+#[unconfined]
+pub(super) fn delete(input: &Value, paths: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if let Some(out) = omit(input, paths) {
+        return emit(&out);
+    }
+    let mut current = input.clone();
+    let id = env.id()?;
+    let result = paths::entries(paths, false, &mut |_, path| {
+        paths::with_keys(path, &mut |keys| {
+            if keys.is_empty() {
+                return Err(Signal::Stop(id));
+            }
+            edit(&mut current, keys, None, env)
+        })
+    });
+    match result {
+        Err(Signal::Stop(n)) if n == id => Ok(()),
+        _ => {
+            result?;
+            emit(&current)
+        }
+    }
+}

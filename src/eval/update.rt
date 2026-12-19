@@ -15,6 +15,15 @@ pub(super) fn assign(
     emit: &mut Emit<'_>,
 ) -> Flow {
     if matches!(kind, Assign::Update) {
+        if let Expr::Call(name, args) = place
+            && name == "getpath" && !env.shadows(name, args.len())
+            && let [paths] = args.as_slice()
+            && !machine::single(paths, None)
+            && (source::incremental(paths, input, env) || edits::local_paths(paths))
+        {
+            let values = source::Values::new(paths, input, env);
+            return edits::path_values(&values, 0, 0, input, rhs, env, emit);
+        }
         return apply(
             place,
             input,
@@ -201,25 +210,50 @@ fn steps(
     }
 }
 
-// Each result of a condition or binding applies to the previous result,
-// including every surviving branch of a multi-valued replacement.
-fn advance(
-    states: &mut Vec<Value>,
-    step: &mut (dyn FnMut(&Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional),
-) -> Flow {
-    for state in std::mem::take(states) {
-        step(&state, &mut |v| {
-            states.push(v.clone());
-            Ok(())
-        })?;
-    }
-    Ok(())
+// Opaque generators and deep branches have to queue their replacements.
+// A later failure belongs behind the successful prefix. Descendants of
+// that prefix may fail earlier, or the caller may stop before the error.
+#[derive(Drop)]
+struct States {
+    values: Vec<Value>,
+    pending: Option<Signal>,
 }
-fn finish(states: &[Value], emit: &mut Emit<'_>) -> Flow {
-    for x in states {
-        emit(x)?;
+
+impl States {
+    fn new(input: &Value) -> Self {
+        Self { values: vec![input.clone()], pending: None }
     }
-    Ok(())
+
+    fn advance(
+        &mut self,
+        step: &mut (dyn FnMut(&Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional),
+    ) -> Flow {
+        for state in std::mem::take(&mut self.values) {
+            let result = step(&state, &mut |v| {
+                self.values.push(v.clone());
+                Ok(())
+            });
+            match result {
+                Err(Signal::Stop(_) | Signal::Output(_)) => return result,
+                Err(error) => {
+                    self.pending = Some(error);
+                    break;
+                }
+                Ok(()) => {}
+            }
+        }
+        if self.values.is_empty() && let Some(error) = self.pending.take() {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn finish(self, emit: &mut Emit<'_>) -> Flow {
+        for x in &self.values {
+            emit(x)?;
+        }
+        if let Some(error) = self.pending { Err(error) } else { Ok(()) }
+    }
 }
 
 #[unconfined]
@@ -274,14 +308,14 @@ fn updates(
     if source::incremental(expr, input, env) {
         return update_values(&source::Values::new(expr, input, env), 0, input, step, emit);
     }
-    let mut states = vec![input.clone()];
+    let mut states = States::new(input);
     let id = env.id()?;
     let result = eval(expr, input, env, &mut |choice| {
-        advance(&mut states, &mut |v, out| step(choice, v, out))?;
-        if states.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
+        states.advance(&mut |v, out| step(choice, v, out))?;
+        if states.values.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
     });
     calls::stopped(result, id)?;
-    finish(&states, emit)
+    states.finish(emit)
 }
 
 #[unconfined]
@@ -320,14 +354,14 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             apply(body, v, &env.push(Binding::Variable(name, val)), change, out)
         }, emit),
         Expr::Bind(xs, pat, body) => {
-            let mut states = vec![input.clone()];
+            let mut states = States::new(input);
             let id = env.id()?;
             let result = eval(xs, input, env, &mut |v| {
                 bind(pat, v, env, &mut |ctx| {
-                    advance(&mut states, &mut |old, out| {
+                    states.advance(&mut |old, out| {
                         apply(body, old, ctx, change, out)
                     })?;
-                    if states.is_empty() {
+                    if states.values.is_empty() {
                         Err(Signal::Stop(id))
                     } else {
                         Ok(())
@@ -335,7 +369,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 })
             });
             calls::stopped(result, id)?;
-            finish(&states, emit)
+            states.finish(emit)
         }
         Expr::Def(defs, body) => apply(
             body,
@@ -401,22 +435,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     }
                 }
                 ("select", 1) => selected(argument(args, 0)?, input, env, change, emit),
-                ("getpath", 1) => {
-                    let mut states = vec![input.clone()];
-                    let id = env.id()?;
-                    let result = eval(argument(args, 0)?, input, env, &mut |path| {
-                        paths::with_keys(path, &mut |keys| {
-                            advance(&mut states, &mut |v, out| at(keys, v, env, change, out))
-                        })?;
-                        if states.is_empty() {
-                            Err(Signal::Stop(id))
-                        } else {
-                            Ok(())
-                        }
-                    });
-                    calls::stopped(result, id)?;
-                    finish(&states, emit)
-                }
+                ("getpath", 1) => updates(argument(args, 0)?, input, env, &|path, v, out| {
+                    paths::with_keys(path, &mut |keys| at(keys, v, env, change, out))
+                }, emit),
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
@@ -462,14 +483,14 @@ fn function(
             apply(&def.body, v, &scope.push(Binding::Variable(name, val)), change, out)
         }, emit);
     }
-    let mut states = vec![input.clone()];
+    let mut states = States::new(input);
     let id = caller.id()?;
     let result = calls::parameters(&def.args, args, input, caller, scope, &mut |ctx| {
-        advance(&mut states, &mut |v, out| apply(&def.body, v, ctx, change, out))?;
-        if states.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
+        states.advance(&mut |v, out| apply(&def.body, v, ctx, change, out))?;
+        if states.values.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
     });
     calls::stopped(result, id)?;
-    finish(&states, emit)
+    states.finish(emit)
 }
 
 #[unconfined]
@@ -483,15 +504,15 @@ fn update_values(
     // Bound recursion when a predicate produces many choices.
     if at >= 32 {
         let mut cursor = at;
-        let mut states = vec![input.clone()];
+        let mut states = States::new(input);
         while let Some(v) = values.get(cursor)? {
-            advance(&mut states, &mut |x, out| step(&v, x, out))?;
-            if states.is_empty() {
+            states.advance(&mut |x, out| step(&v, x, out))?;
+            if states.values.is_empty() {
                 break;
             }
             cursor = cursor.saturating_add(1);
         }
-        return finish(&states, emit);
+        return states.finish(emit);
     }
     let Some(v) = values.get(at)? else { return emit(input); };
     step(&v, input, &mut |x| {
@@ -535,7 +556,7 @@ fn fold_paths(
 }
 
 #[unconfined]
-fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
+pub(super) fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     if let Some((k, rest)) = keys.split_first() {
         indexed(
             v,
@@ -617,24 +638,7 @@ pub(super) fn named(
             })
         }),
         _ => eval(argument(args, 0)?, input, env, &mut |paths| {
-            let mut current = Some(input.clone());
-            let id = env.id()?;
-            let result = paths::entries(paths, false, &mut |_, path| {
-                let Some(prev) = current.take() else {
-                    return Err(Signal::Stop(id));
-                };
-                paths::with_keys(path, &mut |keys| {
-                    at(keys, &prev, env, &mut |_, _| Ok(()), &mut |next| {
-                        current = Some(next.clone());
-                        Ok(())
-                    })
-                })
-            });
-            calls::stopped(result, id)?;
-            match current {
-                Some(value) => emit(&value),
-                None => Ok(()),
-            }
+            edits::delete(input, paths, env, emit)
         }),
     }
 }
