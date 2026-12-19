@@ -60,6 +60,32 @@ impl Fields {
         self.items.iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
 
+    // An indexed object already has its positions in key order. Objects
+    // built by filters or edited in place may only have the insertion list.
+    pub fn visit(
+        &self,
+        sorted: bool,
+        f: &mut (impl FnMut(usize, &str, &Value) + Drop + std::marker::Unconditional),
+    ) {
+        if !sorted {
+            for (i, (k, v)) in self.items.iter().enumerate() {
+                f(i, k, v);
+            }
+        } else if let Some(index) = &self.index {
+            for (i, j) in index.values().enumerate() {
+                if let Some((k, v)) = self.items.get(*j) {
+                    f(i, k, v);
+                }
+            }
+        } else {
+            let mut fields: Vec<_> = self.items.iter().collect();
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+            for (i, (k, v)) in fields.into_iter().enumerate() {
+                f(i, k, v);
+            }
+        }
+    }
+
     // Structural edits outside insert can move fields to new positions.
     pub fn edit(&mut self) -> &mut Vec<(String, Value)> {
         self.index = None;
@@ -80,10 +106,10 @@ impl Fields {
             }
             Box::new(positions)
         });
-        if let Some(field) = index.get(&key).and_then(|i| self.items.get_mut(*i)) {
+        let pos = *index.entry(key.clone()).or_insert(self.items.len());
+        if let Some(field) = self.items.get_mut(pos) {
             field.1 = value;
         } else {
-            index.insert(key.clone(), self.items.len());
             self.items.push((key, value));
         }
     }
@@ -712,16 +738,16 @@ fn string_span(bytes: &[u8], escape_del: bool) -> usize {
     bytes.len()
 }
 
-// Diagnostics need UTF-8. Text produced by tojson and interpolation must
-// instead preserve the original bytes, even inside arrays and object keys.
+// Only diagnostics need a UTF-8 conversion. Serializing to bytes directly
+// preserves raw text even inside arrays and object keys.
 pub fn stringify(v: &Value) -> String {
     let mut out = Vec::new();
-    encode(&mut out, v, false);
+    append_json(&mut out, v);
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-pub fn append_json(out: &mut Vec<u8>, v: &Value) {
-    encode(out, v, true);
+pub fn append_key(out: &mut Vec<u8>, key: &str) {
+    quote(out, key.as_bytes(), false);
 }
 
 fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
@@ -747,19 +773,47 @@ fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
             b'\n' => out.extend_from_bytes(b"\\n"),
             b'\r' => out.extend_from_bytes(b"\\r"),
             32..=126 => out.push(b),
-            _ if binary => out.extend_from_bytes(format!("\\x{:02x}", b).as_bytes()),
-            0..=31 | 127 => out.extend_from_bytes(format!("\\u{:04x}", b).as_bytes()),
+            _ if binary || b < 32 || b == 127 => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                if binary {
+                    out.extend_from_bytes(b"\\x");
+                } else {
+                    out.extend_from_bytes(b"\\u00");
+                }
+                out.push(HEX[(b >> 4) as usize]);
+                out.push(HEX[(b & 15) as usize]);
+            }
             _ => out.push(b),
         }
     }
     out.push(b'"');
 }
 
-fn encode(out: &mut Vec<u8>, v: &Value, preserve_raw: bool) {
+// Write directly into the record, including i64::MIN, without allocating
+// a String for each element of an integer array.
+fn integer(out: &mut Vec<u8>, n: i64) {
+    if n < 0 {
+        out.push(b'-');
+    }
+    let mut digits = [0u8; 19];
+    let mut magnitude = n.unsigned_abs();
+    for (i, digit) in digits.iter_mut().enumerate().rev() {
+        *digit = b'0' + (magnitude % 10) as u8;
+        magnitude /= 10;
+        if magnitude == 0 {
+            if let Some(decimal) = digits.get(i..) {
+                out.extend_from_bytes(decimal);
+            }
+            return;
+        }
+    }
+}
+
+pub fn append_json(out: &mut Vec<u8>, v: &Value) {
     match v {
         Value::Null => out.extend_from_bytes(b"null"),
         Value::Bool(b) => out.extend_from_bytes(if *b { b"true" } else { b"false" }),
-        Value::Int(n) => out.extend_from_bytes(n.to_string().as_bytes()),
+        Value::Int(n) => integer(out, *n),
         Value::Big(n) | Value::Decimal(n) => out.extend_from_bytes(n.as_bytes()),
         Value::Float(n) if n.is_nan() => out.extend_from_bytes(b"NaN"),
         Value::Float(n) if *n == f64::INFINITY => out.extend_from_bytes(b"Infinity"),
@@ -769,7 +823,7 @@ fn encode(out: &mut Vec<u8>, v: &Value, preserve_raw: bool) {
             out.push(b'b');
             quote(out, bytes, true);
         }
-        Value::Raw(bytes) => quote(out, bytes, !preserve_raw),
+        Value::Raw(bytes) => quote(out, bytes, false),
         Value::Str(s) => quote(out, s.as_bytes(), false),
         Value::Map(entries) => {
             out.push(b'{');
@@ -777,9 +831,9 @@ fn encode(out: &mut Vec<u8>, v: &Value, preserve_raw: bool) {
                 if i > 0 {
                     out.push(b',');
                 }
-                encode(out, k, preserve_raw);
+                append_json(out, k);
                 out.push(b':');
-                encode(out, v, preserve_raw);
+                append_json(out, v);
             }
             out.push(b'}');
         }
@@ -789,7 +843,7 @@ fn encode(out: &mut Vec<u8>, v: &Value, preserve_raw: bool) {
                 if i > 0 {
                     out.push(b',');
                 }
-                encode(out, item, preserve_raw);
+                append_json(out, item);
             }
             out.push(b']');
         }
@@ -801,7 +855,7 @@ fn encode(out: &mut Vec<u8>, v: &Value, preserve_raw: bool) {
                 }
                 quote(out, key.as_bytes(), false);
                 out.push(b':');
-                encode(out, item, preserve_raw);
+                append_json(out, item);
             }
             out.push(b'}');
         }

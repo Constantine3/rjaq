@@ -132,57 +132,75 @@ impl Printer {
         })
     }
 
-    pub fn record(&self, v: &Value) -> Result<Vec<u8>, String> {
-        let mut result = Vec::new();
+    // Reuse the scratch buffer across a stream. Large raw values can be
+    // written directly, with only their terminator in a separate write.
+    pub fn record<'a>(
+        &self,
+        v: &'a Value,
+        result: &'a mut Vec<u8>,
+    ) -> Result<(&'a [u8], &'static [u8]), String> {
+        result.clear();
         let format = self.format.as_str();
         if !matches!(format, "json" | "raw" | "raw0" | "yaml") {
-            let mut bytes = cli_formats::encode(format, v)?;
+            *result = cli_formats::encode(format, v)?;
             if matches!(format, "csv" | "tsv") || (!self.join && !matches!(format, "cbor" | "toml"))
             {
-                bytes.push(b'\n');
+                result.push(b'\n');
             }
-            return Ok(bytes);
+            return Ok((result, b""));
         }
         let yaml_doc = format == "yaml" && !self.join;
         if yaml_doc {
             result.extend_from_slice(b"---\n");
         }
-        match v {
-            Value::Str(s) if matches!(format, "raw" | "raw0") => {
-                result.extend_from_slice(s.as_bytes())
-            }
-            Value::Bytes(b) | Value::Raw(b) if matches!(format, "raw" | "raw0") => {
-                result.extend_from_slice(b)
-            }
-            _ if format != "yaml" && self.compact && !self.sort && self.colors.is_empty() => {
-                json::append_json(&mut result, v)
-            }
-            _ => self.value(v, &mut result, 0, self.compact),
-        }
-        if format == "raw0" {
-            if result.contains(&0) {
+        let raw = match v {
+            Value::Str(s) => Some(s.as_bytes()),
+            Value::Bytes(b) | Value::Raw(b) => Some(b.as_slice()),
+            _ => None,
+        };
+        let terminator: &[u8] = if format == "raw0" {
+            b"\0"
+        } else if !self.join || format == "yaml" {
+            b"\n"
+        } else {
+            b""
+        };
+        if let Some(bytes) = raw.filter(|_| matches!(format, "raw" | "raw0")) {
+            if format == "raw0" && bytes.contains(&0) {
                 return Err("NUL in --raw-output0 string".to_string());
             }
-            result.push(0);
-        } else if !self.join || format == "yaml" {
-            result.push(b'\n');
+            if bytes.len() >= 8192 || terminator.is_empty() {
+                return Ok((bytes, terminator));
+            }
+            result.extend_from_slice(bytes);
+        } else if format != "yaml" && self.compact && !self.sort && self.colors.is_empty() {
+            json::append_json(result, v);
+        } else {
+            self.value(v, result, 0, self.compact);
         }
+        result.extend_from_slice(terminator);
         if yaml_doc {
             result.extend_from_slice(b"...\n");
         }
-        Ok(result)
+        Ok((result, b""))
     }
 
-    fn token(&self, out: &mut Vec<u8>, style: usize, text: &[u8]) {
+    fn start_style(&self, out: &mut Vec<u8>, style: usize) -> bool {
         if let Some(code) = self.colors.get(style) {
             if !code.is_empty() {
                 out.extend_from_slice(code.as_bytes());
-                out.extend_from_slice(text);
-                out.extend_from_slice(b"\x1b[0m");
-                return;
+                return true;
             }
         }
+        false
+    }
+
+    fn token(&self, out: &mut Vec<u8>, style: usize, text: &[u8]) {
+        let colored = self.start_style(out, style);
         out.extend_from_slice(text);
+        if colored {
+            out.extend_from_slice(b"\x1b[0m");
+        }
     }
 
     fn spaces(&self, out: &mut Vec<u8>, count: usize) {
@@ -209,15 +227,60 @@ impl Printer {
                 self.close(out, depth, items.len(), compact, 5, b"]");
             }
             Value::Object(items) => {
-                let fields: Vec<(Value, &Value)> = items
-                    .iter()
-                    .map(|(k, value)| (Value::Str(k.clone()), value))
-                    .collect();
-                self.fields(fields, out, depth, compact);
+                if compact || !yaml || items.is_empty() {
+                    self.token(out, 6, b"{");
+                }
+                items.visit(self.sort, &mut |i, key, value| {
+                    self.start_item(out, depth, compact, i);
+                    let colored = self.start_style(out, 7) || self.start_style(out, 4);
+                    if yaml && yaml_plain(key) {
+                        out.extend_from_slice(key.as_bytes());
+                    } else {
+                        json::append_key(out, key);
+                    }
+                    if colored {
+                        out.extend_from_slice(b"\x1b[0m");
+                    }
+                    self.field_value(value, out, depth, compact);
+                });
+                self.close(out, depth, items.len(), compact, 6, b"}");
             }
             Value::Map(items) => {
-                let fields = items.iter().map(|(k, value)| (k.clone(), value)).collect();
-                self.fields(fields, out, depth, compact);
+                if compact || !yaml || items.is_empty() {
+                    self.token(out, 6, b"{");
+                }
+                // When a key style is active it covers the entire key,
+                // including nested punctuation, without changing its format.
+                let plain = if self.colors.get(7).is_some_and(|c| !c.is_empty()) {
+                    let mut printer = self.clone();
+                    printer.colors.clear();
+                    Some(printer)
+                } else {
+                    None
+                };
+                let mut field = |i, key: &Value, value: &Value| {
+                    self.start_item(out, depth, compact, i);
+                    let colored = self.start_style(out, 7);
+                    plain.as_ref().unwrap_or(self).value(
+                        key, out, depth.saturating_add(1), compact || yaml,
+                    );
+                    if colored {
+                        out.extend_from_slice(b"\x1b[0m");
+                    }
+                    self.field_value(value, out, depth, compact);
+                };
+                if self.sort {
+                    let mut fields: Vec<_> = items.iter().collect();
+                    fields.sort_by(|a, b| ops::compare(&a.0, &b.0));
+                    for (i, (k, v)) in fields.into_iter().enumerate() {
+                        field(i, k, v);
+                    }
+                } else {
+                    for (i, (k, v)) in items.iter().enumerate() {
+                        field(i, k, v);
+                    }
+                }
+                self.close(out, depth, items.len(), compact, 6, b"}");
             }
             Value::Str(s) if yaml && yaml_plain(s) => self.token(out, 4, s.as_bytes()),
             Value::Decimal(s) if yaml => self.token(out, 3, json::unpadded_decimal(s).as_bytes()),
@@ -232,64 +295,46 @@ impl Printer {
                 self.token(out, 3, text.as_bytes());
             }
             Value::Bytes(_) if yaml => {
+                let colored = self.start_style(out, 8);
                 out.extend_from_slice(b"!!binary ");
                 if let Ok(bytes) = cli_formats::builtin("@base64", v) {
-                    self.token(out, 8, &bytes);
+                    out.extend_from_slice(&bytes);
+                }
+                if colored {
+                    out.extend_from_slice(b"\x1b[0m");
                 }
             }
             Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
             _ if self.colors.is_empty() => json::append_json(out, v),
-            Value::Raw(_) => {
-                let mut quoted = Vec::new();
-                json::append_json(&mut quoted, v);
-                self.token(out, 4, &quoted);
-            }
             _ => {
                 let style = match v {
                     Value::Null => 0,
                     Value::Bool(false) => 1,
                     Value::Bool(true) => 2,
-                    Value::Str(_) => 4,
+                    Value::Str(_) | Value::Raw(_) => 4,
                     Value::Bytes(_) => 8,
                     _ => 3,
                 };
-                self.token(out, style, json::stringify(v).as_bytes());
+                let colored = self.start_style(out, style);
+                json::append_json(out, v);
+                if colored {
+                    out.extend_from_slice(b"\x1b[0m");
+                }
             }
         }
     }
 
-    fn fields(
-        &self,
-        mut fields: Vec<(Value, &Value)>,
-        out: &mut Vec<u8>,
-        depth: usize,
-        compact: bool,
-    ) {
+    fn field_value(&self, value: &Value, out: &mut Vec<u8>, depth: usize, compact: bool) {
         let yaml = self.format.as_str() == "yaml";
-        if compact || !yaml || fields.is_empty() {
-            self.token(out, 6, b"{");
-        }
-        if self.sort {
-            fields.sort_by(|a, b| ops::compare(&a.0, &b.0));
-        }
-        for (i, (key, value)) in fields.iter().enumerate() {
-            self.start_item(out, depth, compact, i);
-            if self.colors.get(7).is_some_and(|c| !c.is_empty()) {
-                self.token(out, 7, json::stringify(key).as_bytes());
+        self.token(out, 6, b":");
+        if !compact || yaml {
+            out.push(if !compact && yaml && nested(value) {
+                b'\n'
             } else {
-                self.value(key, out, depth.saturating_add(1), compact || yaml);
-            }
-            self.token(out, 6, b":");
-            if !compact || yaml {
-                out.push(if !compact && yaml && nested(value) {
-                    b'\n'
-                } else {
-                    b' '
-                });
-            }
-            self.value(value, out, depth.saturating_add(1), compact);
+                b' '
+            });
         }
-        self.close(out, depth, fields.len(), compact, 6, b"}");
+        self.value(value, out, depth.saturating_add(1), compact);
     }
 
     fn start_item(&self, out: &mut Vec<u8>, depth: usize, compact: bool, i: usize) {

@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import select
 import subprocess
 import tempfile
 import unittest
@@ -292,6 +293,78 @@ class Flags(unittest.TestCase):
         self.check(["-CM"], b'null', b'null\n')
         self.check(["-j"], b'[] "ab" "cd" 0 {}', b'[]abcd0{}')
         self.check(["-r"], b'"ab" [1]', b'ab\n[\n  1\n]\n')
+
+    def test_key_color_preserves_format_sorting_and_bytes(self):
+        colors = ":::::::35"
+        self.check(["-nCS", "{({z:1,a:2}):1}"],
+                   expected=b'{\n  \x1b[35m{\n    "a": 2,\n    "z": 1\n  }\x1b[0m: 1\n}\n',
+                   JQ_COLORS=colors)
+        self.check(["-nCc", '{("%FF"|@urid):1}'],
+                   expected=b'{\x1b[35m"\xff"\x1b[0m:1}\n', JQ_COLORS=colors)
+        self.check(["-nC", "--to", "yaml", '{a:("hi"|tobytes), ("hi"|tobytes):1}'],
+                   expected=(b"---\n\x1b[35ma\x1b[0m: \x1b[31m!!binary aGk=\x1b[0m\n"
+                             b"\x1b[35m!!binary aGk=\x1b[0m: 1\n...\n"), JQ_COLORS=colors)
+        self.check(["-nCc", "{a:1,([1]):2}"],
+                   expected=b'{\x1b[32m"a"\x1b[0m:1,[1]:2}\n', JQ_COLORS="::::32:::")
+
+    def test_text_diagnostics_preserve_byte_string_type(self):
+        replacement = "\ufffd".encode()
+        for expr, code, stdout, stderr in [
+            ("[65,255]|tobytes|stderr", 0, b'b"A\\xff"\n', b'b"A\\xff"'),
+            ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
+            ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
+            ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
+            ('{"x":("%FF"|@urid)}|error', 5, b"", b'Error: {"x":"' + replacement + b'"}\n'),
+        ]:
+            with self.subTest(expr=expr):
+                proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (code, stdout, stderr))
+
+    def test_paths_flush_at_input_and_error_boundaries(self):
+        # Each result group must be visible before we send another input.
+        for expr, data, expected in [
+            (".events[].id", b'{"events":[{"id":1},{"id":2}]}', b"1\n2\n"),
+            ("input,input", b"3\n", b"3\n"),
+        ]:
+            flags = "-nc" if expr.startswith("input") else "-c"
+            with self.subTest(expr=expr), subprocess.Popen(
+                [self.program, flags, expr], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            ) as proc:
+                try:
+                    proc.stdin.write(data)
+                    actual = b""
+                    while len(actual) < len(expected):
+                        self.assertTrue(select.select([proc.stdout], [], [], 5)[0])
+                        chunk = os.read(proc.stdout.fileno(), 4096)
+                        self.assertTrue(chunk)
+                        actual += chunk
+                    self.assertEqual(actual, expected)
+                finally:
+                    proc.stdin.close()
+                    proc.wait(timeout=5)
+        self.check(["-c", ".[].id"], b'[{"id":1},true]', b"1\n", status=5)
+
+    def test_raw_record_boundaries(self):
+        for size in (8191, 8192, 8193):
+            payload = b"x" * size
+            data = b'["ok","' + payload + b'","",123,"end"]'
+            for flag, sep in [("-r", b"\n"), ("-j", b""), ("--raw-output0", b"\0")]:
+                self.check([flag, ".[]"], data, sep.join([b"ok", payload, b"", b"123", b"end", b""]))
+            self.check(["--raw-output0", ".[]"], b'["ok","' + payload + b'\\u0000"]',
+                       b"ok\0", status=2)
+
+    def test_sorted_output_with_index_updates(self):
+        for size in (31, 32, 33, 128):
+            pairs = [f'"k{i:03}":{i}' for i in range(size)]
+            pairs[1] = '"k001":-1'
+            data = ("{" + ",".join(reversed(pairs)) + ',"k001":1}').encode()
+            pairs[1] = '"k001":1'
+            self.check(["-cS", "."], data, ("{" + ",".join(pairs) + "}\n").encode())
+            self.check(["-c", "."], data, ("{" + ",".join(reversed(pairs)) + "}\n").encode())
+            self.check(["-cS", "del(.k000) | .k001 = 1"], data,
+                       ("{" + ",".join(pairs[1:]) + "}\n").encode())
+        self.check(["-nS", "--to", "yaml", "{z:1,a:2}"], expected=b"---\na: 2\nz: 1\n...\n")
 
     def test_raw_inputs(self):
         self.check(["-R"], b'a\r\n\n\xff', b'"a"\n""\n"\xff"\n')

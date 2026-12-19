@@ -46,31 +46,39 @@ impl Program {
         input: &Value,
         out: &mut dyn Write,
         status: &mut i32,
+        batch: bool,
     ) -> Result<(), Failure> {
         let mut code = 5;
+        let mut buffer = Vec::new();
         let halted = eval::run(&self.expr, input, runtime, &mut |value| {
-            let bytes = self.printer.record(value).map_err(|e| {
+            let (bytes, end) = self.printer.record(value, &mut buffer).map_err(|e| {
                 code = 2;
                 e
             })?;
-            out.write_all(&bytes)
-                .and_then(|_| out.flush())
+            out.write_all(bytes)
+                .and_then(|_| out.write_all(end))
+                .and_then(|_| if batch { Ok(()) } else { out.flush() })
                 .map_err(|e| {
-                    code = if e.kind() == io::ErrorKind::BrokenPipe {
-                        141
-                    } else {
-                        2
-                    };
-                    e.to_string()
+                    let (status, message) = output_error(e);
+                    code = status;
+                    message
                 })?;
+            if buffer.capacity() > 262144 {
+                buffer = Vec::new();
+            }
             *status = if matches!(value, Value::Null | Value::Bool(false)) {
                 1
             } else {
                 0
             };
             Ok(())
-        })
-        .map_err(|e| (code, e))?;
+        });
+        // Flush even when a later step failed, before reporting its error
+        // or reading the next input record from a still-open pipe.
+        if batch {
+            out.flush().map_err(output_error)?;
+        }
+        let halted = halted.map_err(|e| (code, e))?;
         // A halt must unwind the output transaction, including halt(0).
         if let Some(exit) = halted {
             return Err((exit, String::new()));
@@ -97,14 +105,27 @@ impl Program {
         let stream = Records::new(reader, format.to_string());
         let mut runtime = stream.runtime(vars, opts.slurp)?;
         runtime.printer = Some(self.printer.clone());
-        if opts.null_input {
-            self.apply(&runtime, &Value::Null, out, &mut status)?;
-        } else {
-            while let Some(value) = runtime.next_input()? {
-                self.apply(&runtime, &value, out, &mut status)?;
+        // A static path walks only the current in-memory value. Dynamic
+        // filters can read more input or emit diagnostics between results.
+        let batch = matches!(&self.expr, parser::Expr::Path(base, steps)
+            if matches!(base.as_ref(), parser::Expr::Id)
+                && steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each))
+                && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))));
+        let mut run = |sink: &mut dyn Write| {
+            if opts.null_input {
+                self.apply(&runtime, &Value::Null, sink, &mut status, batch)?;
+            } else {
+                while let Some(value) = runtime.next_input()? {
+                    self.apply(&runtime, &value, sink, &mut status, batch)?;
+                }
             }
+            Ok(status)
+        };
+        if batch {
+            run(&mut io::BufWriter::new(out))
+        } else {
+            run(out)
         }
-        Ok(status)
     }
 
     #[unconfined]
@@ -138,6 +159,11 @@ impl Program {
         }
         Ok(status)
     }
+}
+
+fn output_error(e: io::Error) -> Failure {
+    let code = if e.kind() == io::ErrorKind::BrokenPipe { 141 } else { 2 };
+    (code, e.to_string())
 }
 
 fn io_error(e: io::Error) -> Failure {
@@ -309,7 +335,7 @@ fn cli() -> Result<i32, Failure> {
     let status = if let Some(path) = &opts.output {
         replace_file(path, false, &mut |sink| program.files(&opts, sink))?
     } else {
-        program.files(&opts, &mut io::stdout())?
+        program.files(&opts, &mut io::stdout().lock())?
     };
     Ok(if opts.exit_status { status } else { 0 })
 }

@@ -205,10 +205,14 @@ pub(super) fn run(input: &Value, env: &Env) -> Flow {
             binding: Binding::Imports(&vars),
         };
         runtime.repl_depth.set(level);
+        let mut buffer = Vec::new();
         let result = eval(&expr, input, &root, &mut |v| {
             if let Some(printer) = &runtime.printer {
-                let bytes = printer.record(v)?;
-                io::stdout().write_all(&bytes).map_err(|e| e.to_string())?;
+                let (bytes, end) = printer.record(v, &mut buffer)?;
+                let mut out = io::stdout();
+                out.write_all(bytes)
+                    .and_then(|_| out.write_all(end))
+                    .map_err(|e| e.to_string())?;
             } else {
                 println!("{}", stringify(v));
             }

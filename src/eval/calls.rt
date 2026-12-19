@@ -600,7 +600,7 @@ fn diagnostic(debug: bool, value: &Value) -> Flow {
     } else {
         let result = match value {
             Value::Str(s) => std::io::stderr().write_all(s.as_bytes()),
-            Value::Raw(b) | Value::Bytes(b) => std::io::stderr().write_all(b),
+            Value::Raw(b) => std::io::stderr().write_all(String::from_utf8_lossy(b).as_bytes()),
             _ => std::io::stderr().write_all(stringify(value).as_bytes()),
         };
         result.map_err(|e| Signal::Output(e.to_string()))?;

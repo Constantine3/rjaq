@@ -930,3 +930,31 @@ fn substitution_folds_all_patterns_and_stops_at_the_first_result() {
     check(r#"[scan("a";null),splits("a";null),split("a";null)]"#, r#""a""#, &[r#"["a","","",["",""]]"#]);
     check(r#"("a"*500 | first(gsub("a";("雪",error(9)))) | length)"#, "null", &["500"]);
 }
+
+#[test]
+#[unconfined]
+fn round_trip_decimal_text_without_float_conversion() {
+    let data = "[1.000000000000000001,1.000000000000000002,-0.00E+07,9223372036854775809]";
+    check("tostring|fromjson", data, &[data]);
+    check("map(tostring|tonumber)", data, &[data]);
+    check("tojson|fromjson", data, &[data]);
+}
+
+#[test]
+fn decimal_output_covers_signed_limits_and_digit_transitions() {
+    let mut out = Vec::new();
+    let mut n = 1i64;
+    for _ in 0..19 {
+        let negative = n.saturating_neg();
+        for x in [
+            n.saturating_sub(1), n, n.saturating_add(1),
+            negative.saturating_sub(1), negative, negative.saturating_add(1),
+            i64::MIN, i64::MAX,
+        ] {
+            out.clear();
+            json::append_json(&mut out, &json::Value::Int(x));
+            assert_eq!(out.as_slice(), x.to_string().as_bytes());
+        }
+        n = n.saturating_mul(10);
+    }
+}
