@@ -18,8 +18,14 @@ struct Source<'a> {
 }
 
 #[derive(Drop)]
+enum Input<'a> {
+    Borrowed(&'a Value),
+    Owned(Value),
+}
+
+#[derive(Drop)]
 pub(super) struct Values<'a> {
-    input: &'a Value,
+    input: Input<'a>,
     env: &'a Env<'a>,
     source: RefCell<Source<'a>>,
     items: Option<&'a [Value]>,
@@ -101,12 +107,29 @@ impl<'a> Values<'a> {
         } else {
             source.todo.push(Part::Filter(first));
         }
-        Self { input, env, source: RefCell::new(source), items: array(expr, input) }
+        Self { input: Input::Borrowed(input), env, source: RefCell::new(source), items: array(expr, input) }
+    }
+
+    // A suspended replacement must keep its own capture object alive.
+    pub(super) fn owned(expr: &'a Expr, input: Value, env: &'a Env<'a>) -> Self {
+        let source = Source { todo: vec![Part::Filter(expr)], seen: Vec::new(), error: None };
+        Self { input: Input::Owned(input), env, source: RefCell::new(source), items: None }
+    }
+
+    // A fully evaluated single choice need not keep a suspended frame.
+    pub(super) fn exhausted(&self, next: usize) -> bool {
+        if let Some(xs) = self.items { return next >= xs.len(); }
+        let source = self.source.borrow();
+        next >= source.seen.len() && source.todo.is_empty() && source.error.is_none()
     }
 
     #[unconfined]
     pub(super) fn get(&self, at: usize) -> Result<Option<Value>, Signal> {
         if let Some(xs) = self.items { return Ok(xs.get(at).cloned()); }
+        let input = match &self.input {
+            Input::Borrowed(v) => *v,
+            Input::Owned(v) => v,
+        };
         let mut source = self.source.borrow_mut();
         while at >= source.seen.len() {
             if let Some(error) = source.error.take() {
@@ -123,10 +146,10 @@ impl<'a> Values<'a> {
                         source.todo.push(part);
                     } else if let Some((start, end)) = range(expr, self.env) {
                         source.todo.push(Part::Range(start, end));
-                    } else if let Some(xs) = array(expr, self.input) {
+                    } else if let Some(xs) = array(expr, input) {
                         source.seen.extend_from_slice(xs);
                     } else {
-                        let result = eval(expr, self.input, self.env, &mut |x| {
+                        let result = eval(expr, input, self.env, &mut |x| {
                             source.seen.push(x.clone());
                             Ok(())
                         });

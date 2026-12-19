@@ -93,6 +93,21 @@ enum Pattern {
     Repeat(Box<Pattern>, usize, Option<usize>, bool),
 }
 
+impl Pattern {
+    // A loop with an empty route needs a separate entry so the first
+    // empty capture and the decision to repeat have distinct priorities.
+    fn nullable(&self) -> bool {
+        match self {
+            Pattern::Letter(_) => false,
+            Pattern::Boundary(_) => true,
+            Pattern::Sequence(items) => items.iter().all(|p| p.nullable()),
+            Pattern::Choice(items) => items.iter().any(|p| p.nullable()),
+            Pattern::Group(_, inner) => inner.nullable(),
+            Pattern::Repeat(inner, min, _, _) => *min == 0 || inner.nullable(),
+        }
+    }
+}
+
 #[derive(Drop)]
 struct Parser {
     chars: Vec<char>,
@@ -195,20 +210,27 @@ impl Parser {
                 'f' => '\x0c',
                 'v' => '\x0b',
                 'x' | 'u' | 'U' => {
-                    let hex = if self.eat('{') {
-                        self.until('}')?
+                    let mut hex = String::new();
+                    self.space();
+                    if self.eat('{') {
+                        loop {
+                            self.space();
+                            if self.eat('}') {
+                                break;
+                            }
+                            hex.push(self.read()?);
+                        }
                     } else {
-                        let mut hex = String::new();
                         let size = match esc {
                             'x' => 2,
                             'u' => 4,
                             _ => 8,
                         };
                         for _ in 0..size {
+                            self.space();
                             hex.push(self.read()?);
                         }
-                        hex
-                    };
+                    }
                     u32::from_str_radix(&hex, 16)
                         .ok()
                         .and_then(char::from_u32)
@@ -232,18 +254,24 @@ impl Parser {
         let mut classes = Vec::new();
         if self.eat('.') {
             inverted = true;
-            if !self.flags.contains('s') && !self.flags.contains('p') {
+            if !self.flags.contains('s') {
                 classes.push(Class::Range('\n', '\n'));
                 if self.flags.contains('R') {
                     classes.push(Class::Range('\r', '\r'));
                 }
             }
         } else if self.eat('[') {
+            self.space();
             inverted = self.eat('^');
+            self.space();
             if self.peek().is_none() {
                 return Err(error("found unclosed character class"));
             }
-            while classes.is_empty() || !self.eat(']') {
+            loop {
+                self.space();
+                if !classes.is_empty() && self.eat(']') {
+                    break;
+                }
                 match (self.peek(), self.chars.get(self.pos.saturating_add(1))) {
                     (Some('['), Some(':')) => {}
                     (Some('['), _) => {
@@ -266,10 +294,14 @@ impl Parser {
                     return Err(error("non-empty character class has no closing bracket"));
                 }
                 let first = self.class_item()?;
-                if self.peek() == Some('-')
-                    && self.chars.get(self.pos.saturating_add(1)) != Some(&']')
-                {
-                    self.pos = self.pos.saturating_add(1);
+                self.space();
+                if self.eat('-') {
+                    self.space();
+                    if self.peek() == Some(']') {
+                        classes.push(first);
+                        classes.push(Class::Range('-', '-'));
+                        continue;
+                    }
                     if self.peek().is_none() {
                         return Err(error(
                             "non-empty character class has no closing bracket after dash",
@@ -372,7 +404,7 @@ impl Parser {
         match self.peek() {
             Some('^' | '$') => {
                 let start = self.read()? == '^';
-                let multi = self.flags.contains('m') || self.flags.contains('p');
+                let multi = self.flags.contains('m');
                 let crlf = self.flags.contains('R');
                 Ok(Pattern::Boundary(match (multi, start) {
                     (true, true) => Anchor::LineStart(crlf),
@@ -605,6 +637,7 @@ impl Machine {
                         Inst::Fork(b, a)
                     }
                 };
+                let mut required = *min;
                 if let Some(max) = max {
                     let after = next;
                     for _ in *min..*max {
@@ -615,15 +648,18 @@ impl Machine {
                     let join = self.push(Inst::End);
                     let body = self.compile(inner, join)?;
                     *self.code.get_mut(join).ok_or("missing jump target")? = branch(body, next);
-                    // Enter the loop at a distinct instruction. A nullable body
-                    // may capture the empty string once before leaving the loop.
-                    next = if *min == 0 {
+                    // Share the last required iteration with the loop.
+                    // A separate copy can win a capture at the same offset.
+                    next = if required > 0 {
+                        required -= 1;
+                        body
+                    } else if inner.nullable() {
                         self.push(branch(body, next))
                     } else {
                         join
                     };
                 }
-                for _ in 0..*min {
+                for _ in 0..required {
                     next = self.compile(inner, next)?;
                 }
                 Ok(next)
@@ -644,9 +680,9 @@ fn word_edges(left: bool, right: bool) -> (bool, bool)
     (!left && right, left && !right)
 }
 
-fn boundary(anchor: Anchor, s: &[char], pos: usize) -> bool {
-    let before = pos.checked_sub(1).and_then(|i| s.get(i)).copied();
-    let after = s.get(pos).copied();
+fn boundary(anchor: Anchor, s: &Subject<'_>, pos: usize) -> bool {
+    let before = pos.checked_sub(1).and_then(|i| s.get(i));
+    let after = s.get(pos);
     let left = before.is_some_and(word);
     let right = after.is_some_and(word);
     match anchor {
@@ -679,9 +715,11 @@ fn search(
     code: &[Inst],
     start: usize,
     captures: usize,
-    s: &[char],
+    s: &Subject<'_>,
+    prefix: &str,
     offset: usize,
 ) -> Option<Vec<usize>> {
+    let offset = s.candidate(prefix, offset)?;
     let mut seen = vec![usize::MAX; code.len()];
     let mut todo = Vec::new();
     let mut next = Vec::new();
@@ -701,7 +739,7 @@ fn search(
             *marked = pos;
             match code.get(thread.pc)? {
                 Inst::Letter(atom, pc) => {
-                    if matches!(s.get(pos), Some(c) if atom.matches(*c)) {
+                    if matches!(s.get(pos), Some(c) if atom.matches(c)) {
                         thread.pc = *pc;
                         next.push(thread);
                     }
@@ -743,6 +781,9 @@ fn search(
 
 #[derive(Drop)]
 struct Subject<'a> {
+    // ASCII is already indexed by scalar position. For other text keep
+    // the original spelling for fast prefix searches as well.
+    text: Option<&'a str>,
     chars: Vec<char>,
     raw: Option<(&'a [u8], Vec<usize>)>,
 }
@@ -750,8 +791,10 @@ struct Subject<'a> {
 impl<'a> Subject<'a> {
     fn new(input: &'a Value) -> Result<Self, String> {
         let Raw(bytes) = input else {
+            let t = text(input)?;
             return Ok(Self {
-                chars: text(input)?.chars().collect(),
+                text: Some(t),
+                chars: if t.is_ascii() { Vec::new() } else { t.chars().collect() },
                 raw: None,
             });
         };
@@ -760,12 +803,44 @@ impl<'a> Subject<'a> {
         let chars = String::from_utf8_lossy(bytes).chars().collect();
         let offsets = format::offsets(bytes)?;
         Ok(Self {
+            text: None,
             chars,
             raw: Some((bytes, offsets)),
         })
     }
 
+    fn ascii(&self) -> Option<&str> {
+        if self.chars.is_empty() { self.text } else { None }
+    }
+
+    fn len(&self) -> usize {
+        self.ascii().map_or(self.chars.len(), |s| s.len())
+    }
+
+    fn get(&self, pos: usize) -> Option<char> {
+        match self.ascii() {
+            Some(s) => s.as_bytes().get(pos).map(|c| char::from(*c)),
+            None => self.chars.get(pos).copied(),
+        }
+    }
+
+    fn candidate(&self, prefix: &str, offset: usize) -> Option<usize> {
+        if !prefix.is_empty() {
+            if let Some(s) = self.ascii() {
+                return offset.checked_add(s.get(offset..)?.find(prefix)?);
+            }
+            // Convert a byte offset to scalar units only once per subject.
+            if offset == 0 && let Some(s) = self.text {
+                return Some(s.get(..s.find(prefix)?)?.chars().count());
+            }
+        }
+        Some(offset)
+    }
+
     fn substring(&self, lo: usize, hi: usize) -> ResultValue {
+        if let Some(s) = self.ascii() {
+            return Ok(Str(s.get(lo..hi).ok_or("invalid match range")?.to_string()));
+        }
         if let Some((bytes, offsets)) = &self.raw {
             let from = *offsets.get(lo).ok_or("invalid text offset")?;
             let to = *offsets.get(hi).ok_or("invalid text offset")?;
@@ -814,16 +889,50 @@ fn matches(
     Ok(out)
 }
 
+// Read a mandatory literal prefix from the compiled program. A fork,
+// an assertion or a non-literal character must be handled by the VM.
+fn literal_prefix(code: &[Inst], mut pc: usize) -> String {
+    let mut prefix = String::new();
+    while let Some(inst) = code.get(pc) {
+        match inst {
+            Inst::Save(_, next) => pc = *next,
+            Inst::Letter(atom, next) if !atom.inverted && !atom.insensitive => {
+                let [Class::Range(lo, hi)] = atom.classes.as_slice() else { break; };
+                if lo != hi {
+                    break;
+                }
+                prefix.push(*lo);
+                pc = *next;
+            }
+            _ => break,
+        }
+    }
+    prefix
+}
+
 pub(super) fn apply(
     name: &str,
     args: &[Value],
     input: &Value,
     emit: &mut Emit<'_>,
 ) -> Result<(), String> {
-    let flags = if args.len() < 2 {
-        ""
-    } else {
-        text(arg(args, 1)?)?
+    // scan prepends the global flag and split appends it. String flags
+    // can use the global switch below. Other values follow normal addition,
+    // including its null identity and operand order in diagnostics.
+    let combined;
+    let flags = match args.get(1) {
+        None => "",
+        Some(Str(s)) => s.as_str(),
+        Some(value) if matches!(name, "scan" | "split" | "splits") => {
+            let g = Str("g".to_string());
+            combined = if name == "scan" {
+                ops::binary(crate::parser::Op::Add, &g, value)?
+            } else {
+                ops::binary(crate::parser::Op::Add, value, &g)?
+            };
+            text(&combined)?
+        }
+        Some(value) => text(value)?,
     };
     for c in flags.chars() {
         if !"gnimslxp".contains(c) {
@@ -834,7 +943,8 @@ pub(super) fn apply(
         chars: text(arg(args, 0)?)?.chars().collect(),
         pos: 0,
         names: vec![None],
-        flags: flags.to_string(),
+        // Expand the shorthand before scoped groups toggle m and s.
+        flags: flags.replace('p', "ms"),
     };
     let expr = parser.expr(0)?;
     if parser.peek().is_some() {
@@ -849,6 +959,7 @@ pub(super) fn apply(
         return Err(error("too many capture slots"));
     }
     let s = Subject::new(input)?;
+    let prefix = literal_prefix(&machine.code, start);
     let global = flags.contains('g') || matches!(name, "split" | "splits" | "scan");
     let split = matches!(name, "split" | "split_" | "split_matches" | "splits");
     let scan = matches!(name, "scan" | "scan_");
@@ -856,7 +967,7 @@ pub(super) fn apply(
     let mut offset = 0;
     let mut prev = None;
     let mut tail = 0;
-    while let Some(slots) = search(&machine.code, start, parser.names.len(), &s.chars, offset) {
+    while let Some(slots) = search(&machine.code, start, parser.names.len(), &s, &prefix, offset) {
         let &[lo, hi, ..] = slots.as_slice() else {
             return Err(error("missing match bounds"));
         };
@@ -912,7 +1023,7 @@ pub(super) fn apply(
         return emit(&Bool(false));
     }
     if split {
-        let field = s.substring(tail, s.chars.len())?;
+        let field = s.substring(tail, s.len())?;
         if name == "splits" {
             return emit(&field);
         }

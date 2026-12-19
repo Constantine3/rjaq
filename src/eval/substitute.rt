@@ -1,0 +1,174 @@
+//! sub and gsub reduce all regex and flag results into a single stream.
+//! A replacement may read input before the next regex is requested.
+//! Only replay the matched pieces when a sibling replacement needs them.
+use super::*;
+
+fn append(text: &mut Vec<u8>, value: &Value) -> Flow {
+    match value {
+        Value::Null => Ok(()),
+        Value::Str(_) | Value::Raw(_) => Ok(crate::builtins::append_text(text, None, value)?),
+        _ => Err(format!("cannot calculate {} + {}", stringify(&json::raw(text.clone())), stringify(value)).into()),
+    }
+}
+
+#[derive(Drop)]
+struct Branch<'a> {
+    at: usize,
+    len: usize,
+    choices: source::Values<'a>,
+    next: usize,
+}
+
+#[derive(Drop)]
+struct Replacements<'a> {
+    filter: &'a Expr,
+    env: &'a Env<'a>,
+    single: bool,
+    at: usize,
+    pending: Vec<Branch<'a>>,
+}
+
+impl<'a> Replacements<'a> {
+    // Share the buffer between alternatives. Backtracking restores only
+    // its previous length, even if the filter has thousands of matches.
+    #[unconfined]
+    fn resume(&mut self, text: &mut Vec<u8>) -> Result<bool, Signal> {
+        while let Some(mut branch) = self.pending.pop() {
+            let Some(value) = branch.choices.get(branch.next)? else { continue; };
+            text.truncate(branch.len);
+            append(text, &value)?;
+            self.at = branch.at;
+            branch.next = branch.next.saturating_add(1);
+            if !branch.choices.exhausted(branch.next) {
+                self.pending.push(branch);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // Pause when the current branch needs another batch. At the end of
+    // the source, emit complete results and resume any remaining siblings.
+    #[unconfined]
+    fn advance(
+        &mut self,
+        parts: &[Value],
+        end: bool,
+        depth: usize,
+        text: &mut Vec<u8>,
+        emit: &mut Emit<'_>,
+    ) -> Result<bool, Signal> {
+        loop {
+            loop {
+                let Some(part) = parts.get(self.at) else {
+                    if !end { return Ok(true); }
+                    emit(&json::raw(text.clone()))?;
+                    break;
+                };
+                self.at = self.at.saturating_add(1);
+                if !matches!(part, Value::Array(_)) {
+                    append(text, part)?;
+                    continue;
+                }
+                if let Expr::Literal(value) = self.filter {
+                    append(text, value)?;
+                    continue;
+                }
+                let mut capture = Value::Null;
+                calls::native("capture_of_match", &[], part, &mut |x| {
+                    capture = x.clone();
+                    Ok(())
+                })?;
+                if self.single {
+                    let mut seen = false;
+                    eval(self.filter, &capture, self.env, &mut |v| {
+                        seen = true;
+                        append(text, v)
+                    })?;
+                    if !seen { break; }
+                } else if end && depth < 32 && !source::incremental(self.filter, &capture, self.env) {
+                    // An arbitrary producer may read from input between
+                    // results. Follow the first before requesting another.
+                    let len = text.len();
+                    let child = depth + 1;
+                    eval(self.filter, &capture, self.env, &mut |v| {
+                        text.truncate(len);
+                        append(text, v)?;
+                        let mut rest = Self {
+                            at: self.at, pending: Vec::new(), filter: self.filter,
+                            env: self.env, single: false,
+                        };
+                        rest.advance(parts, true, child, text, emit)?;
+                        Ok(())
+                    })?;
+                    break;
+                } else {
+                    let choices = source::Values::owned(self.filter, capture, self.env);
+                    let Some(value) = choices.get(0)? else { break; };
+                    if !choices.exhausted(1) {
+                        self.pending.push(Branch { at: self.at, len: text.len(), choices, next: 1 });
+                    }
+                    append(text, &value)?;
+                }
+            }
+            if !self.resume(text)? { return Ok(false); }
+        }
+    }
+}
+
+#[unconfined]
+pub(super) fn run(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let pattern = argument(args, 0)?;
+    let mut filter = argument(args, 1)?;
+    while let Expr::Pipe(left, right) = filter && matches!(&**right, Expr::Id) {
+        filter = left;
+    }
+    let default = Expr::Literal(Value::Str(String::new()));
+    let flags = args.get(2).unwrap_or(&default);
+    let mut state = Replacements {
+        filter, env, single: paths::single_key(filter, env), at: 0, pending: Vec::new(),
+    };
+    let mut text = Vec::new();
+    let mut parts = Vec::new();
+    let id = env.id()?;
+    let one_batch = paths::single_key(pattern, env) && paths::single_key(flags, env);
+    let result = eval(pattern, input, env, &mut |re| {
+        eval(flags, input, env, &mut |value| {
+            let value = if name == "gsub" {
+                ops::binary(Op::Add, &Value::Str("g".to_string()), value)?
+            } else {
+                value.clone()
+            };
+            let mut batch = Value::Null;
+            calls::native("split_matches", &[re.clone(), value], input, &mut |v| {
+                batch = v.clone();
+                Ok(())
+            })?;
+            let Value::Array(xs) = batch else {
+                return Err("expected regex parts".to_string().into());
+            };
+            let items = std::rc::Rc::unwrap_or_clone(xs);
+            if parts.is_empty() {
+                parts = items;
+            } else {
+                parts.extend(items);
+            }
+            if !one_batch {
+                if !state.advance(&parts, false, 0, &mut text, emit)? {
+                    return Err(Signal::Stop(id));
+                }
+                if state.pending.is_empty() {
+                    parts.clear();
+                    state.at = 0;
+                }
+            }
+            Ok(())
+        })
+    });
+    match result {
+        Err(Signal::Stop(n)) if n == id => return Ok(()),
+        other => other?,
+    }
+    state.advance(&parts, true, 0, &mut text, emit)?;
+    Ok(())
+}

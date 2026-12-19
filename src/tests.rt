@@ -854,3 +854,79 @@ fn integral_ordering_keeps_ties_and_mixed_keys() {
         &["[3,1,0,2]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn regex_group_flags_override_global_shorthand() {
+    check(
+        r#"[("x\na"|test("(?-m:^a)";"p")), ("a\nb"|[match("(?-s:.)";"gp").string])]"#,
+        "null",
+        &[r#"[false,["a","b"]]"#],
+    );
+    check(
+        r#"[[scan("[a b]";"x")],[scan("[a #note\n b]";"x")],[scan("[a\\ \\#]";"x")]]"#,
+        r#""a b#""#,
+        &[r##"[["a","b"],["a","b"],["a"," ","#"]]"##],
+    );
+    check(
+        r#"[test("\\x 6 1";"x"),test("[\\x6 #ABC\n1]";"x"),test("\\u{ 6 1 }";"x")]"#,
+        r#""a""#,
+        &["[true,true,true]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn regex_class_endpoints_are_resolved_before_case_folding() {
+    check(
+        r#"[test("[a-b]";"i"),test("[a-\\x62]";"i"),test("[\\x61-b]";"i")]"#,
+        r#""B""#,
+        &["[true,true,true]"],
+    );
+    check(r#"test("[a- # note\n]";"x")"#, r#""-""#, &["true"]);
+}
+
+#[test]
+#[unconfined]
+fn optional_empty_repetitions_respect_capture_priority() {
+    check(
+        r#"[match("(?<x>a*?)+b").captures[0].string, match("(a*?)*b").captures[0].string,
+             ("a"|match("(|a)+").length)]"#,
+        r#""aab""#,
+        &[r#"["aa","aa",0]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn regex_prefix_keeps_scalar_offsets_and_backtracking() {
+    check(
+        r#"[match("(?<s>xx)";"g") | [.offset,.captures[0].offset]]"#,
+        r#""雪xxéxx""#,
+        &["[[1,1],[4,4]]"],
+    );
+    check(
+        r#"[match("aba[0-9]";"g").offset,match("b|a";"g").offset]"#,
+        r#""ababa1""#,
+        &["[2,0,1,2,3,4]"],
+    );
+    check(r#"[match("";"g").offset]"#, r#""éx𐐀""#, &["[0,1,2,3]"]);
+}
+
+#[test]
+#[unconfined]
+fn substitution_folds_all_patterns_and_stops_at_the_first_result() {
+    check(
+        r#"[sub(("a","b");"x"),sub(empty;"x"),sub("a";"x";empty),
+             gsub("a";"x";null),(try sub("a";"x";null) catch .)]"#,
+        r#""ab""#,
+        &[r#"["xbax","","","xb","cannot use null as string"]"#],
+    );
+    check(
+        r#"[try first(sub("a";("X",error(7)))) catch .,try gsub("a";("x",error(7))) catch .]"#,
+        r#""aa""#,
+        &[r#"["Xa","xx",7]"#],
+    );
+    check(r#"[scan("a";null),splits("a";null),split("a";null)]"#, r#""a""#, &[r#"["a","","",["",""]]"#]);
+    check(r#"("a"*500 | first(gsub("a";("雪",error(9)))) | length)"#, "null", &["500"]);
+}

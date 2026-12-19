@@ -259,7 +259,7 @@ pub(super) fn call(
                 native("from_entries", &[], entries, emit)
             })
         }),
-        ("sub" | "gsub", 2..=3) => substitute(name, args, input, env, emit),
+        ("sub" | "gsub", 2..=3) => substitute::run(name, args, input, env, emit),
         _ if builtins::accepts(name, args.len()) => {
             arguments(args, input, env, &mut Vec::new(), &mut |xs| {
                 native(name, xs, input, emit)
@@ -590,59 +590,6 @@ fn order_by<K: Drop>(
         previous = Some(key);
     }
     emit(&Value::array(out))
-}
-
-#[unconfined]
-fn substitute(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
-    eval(argument(args, 0)?, input, env, &mut |re| {
-        let mut with_flags = |flags: &Value| {
-            let Value::Str(s) = flags else {
-                return Err("expected string flags".to_string().into());
-            };
-            let flags = if name == "gsub" {
-                format!("g{}", s)
-            } else {
-                s.clone()
-            };
-            native(
-                "split_matches",
-                &[re.clone(), Value::Str(flags)],
-                input,
-                &mut |parts| {
-                    let Value::Array(parts) = parts else {
-                        return Err("expected regex parts".to_string().into());
-                    };
-                    let mut current = vec![Value::Str(String::new())];
-                    for part in parts.iter() {
-                        let mut next = Vec::new();
-                        for prefix in current {
-                            let mut append = |suffix: &Value| {
-                                next.push(ops::binary(Op::Add, &prefix, suffix)?);
-                                Ok(())
-                            };
-                            if matches!(part, Value::Array(_)) {
-                                native("capture_of_match", &[], part, &mut |capture| {
-                                    eval(argument(args, 1)?, capture, env, &mut append)
-                                })?;
-                            } else {
-                                append(part)?;
-                            }
-                        }
-                        current = next;
-                    }
-                    for result in current {
-                        emit(&result)?;
-                    }
-                    Ok(())
-                },
-            )
-        };
-        if args.len() == 3 {
-            eval(argument(args, 2)?, input, env, &mut with_flags)
-        } else {
-            with_flags(&Value::Str(String::new()))
-        }
-    })
 }
 
 #[unconfined]
