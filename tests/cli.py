@@ -39,6 +39,9 @@ class Compatibility(CLI):
                    [["🚀", "雪", '\n\t\\"\0']])
         self.check(["-c", ".[]"], '{"z":1,"a":2,"z":3}', [3, 2])
         self.check(["-c", ".x"], '{"x":1}\n{} null {"x":3}', [1, None, None, 3])
+        self.check(["-c", ".[]"], '[\n  {"k":"[}]"},\n  "}"\n]\n[3]', [{"k": "[}]"}, "}", 3])
+        wide = {str(i): i for i in range(70)}
+        self.check(["-c", ".[]"], json.dumps(wide)[:-1] + ', "0":100}', [100, *range(1, 70)])
 
     def test_paths(self):
         self.check(["-c", ".[].name"], '[{"name":"Alice"},{"name":"Bob"}]',
@@ -50,6 +53,10 @@ class Compatibility(CLI):
                    "[10,20,30]", [None, 10, 30, None])
         self.check(["-c", ".a[.i]"], '{"i":1,"a":[2,3]}', [3])
         self.check(["-c", ".[][(1,0)]"], "[[1,2],[3,4]]", [2, 4, 1, 3])
+        self.check(["-c", "(.[])[1,0]"], "[[1,2],[3,4]]", [2, 1, 4, 3])
+        self.check(["-c", ".[1,0][1,0]"], "[[1,2],[3,4]]", [4, 3, 2, 1])
+        self.check(["-c", ".[1,0][][1,0]"], "[[[1,2],[3,4]],[[5,6],[7,8]]]",
+                   [6, 8, 5, 7, 2, 4, 1, 3])
 
     def test_optional(self):
         self.check(["-c", ".[]?"], "false [] null [1]", [1])
@@ -66,6 +73,8 @@ class Compatibility(CLI):
     def test_stream_order(self):
         self.check(["-nc", "1,2 | . + 1, . - 1"], "", [2, 0, 3, 1])
         self.check(["-nc", "[(1,2) * (3,4)]"], "", [[3, 4, 6, 8]])
+        self.check(["-c", "[.[] | (.a, .b)]"], '[{"a":1,"b":2},{"a":3}]',
+                   [[1, 2, 3, None]])
         self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
         self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
@@ -75,6 +84,7 @@ class Compatibility(CLI):
         self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
                    "", [2, 1.5, 0])
         self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
+        self.check(["-nc", "1 == 1 < 2"], "", [False])
         self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
         self.check(["-nc", "[1,2] + [2,3], null + false"], "", [[1, 2, 2, 3], False])
         self.check(["-c", ".a + .b"], '{"a":{"k":1,"v":2},"b":{"v":3}}',

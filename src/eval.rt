@@ -4,7 +4,7 @@
 use crate::index::offset;
 use crate::json::Value;
 use crate::ops;
-use crate::parser::Expr;
+use crate::parser::{Expr, Lookup, Step};
 
 type Status = Result<(), String>;
 type Emit<'a> = dyn FnMut(&Value) -> Status + 'a;
@@ -34,7 +34,9 @@ pub fn run(expr: &Expr, input: &Value, emit: &mut Emit<'_>) -> Status {
                 run(right, input, &mut |b| emit(&ops::binary(*op, a, b)?))
             })
         }
-        Expr::Optional(step) => path(step, input, true, emit),
+        Expr::Path(base, steps) => run(base, input, &mut |value| {
+            bind_indices(steps, 0, input, value, &mut Vec::new(), emit)
+        }),
         Expr::Try(body) => {
             // A trailing ? catches errors in its own expression only.
             // A failure in the next pipeline stage must propagate.
@@ -50,37 +52,61 @@ pub fn run(expr: &Expr, input: &Value, emit: &mut Emit<'_>) -> Status {
                 Ok(())
             }
         }
-        Expr::Key(..) | Expr::Index(..) | Expr::Each(..) => path(expr, input, false, emit),
     }
 }
 
-fn path(step: &Expr, input: &Value, optional: bool, emit: &mut Emit<'_>) -> Status {
-    match step {
-        Expr::Key(base, key) => run(base, input, &mut |value| field(value, key, optional, emit)),
-        Expr::Index(base, index) => {
-            // A dynamic key sees the original input, even in .items[.index].
-            run(index, input, &mut |key| {
-                run(base, input, &mut |value| select(value, key, optional, emit))
-            })
+// Dynamic indices are filters over the original input. Bind their Cartesian
+// product left to right *before* iterating the path. For example, .[][1,0]
+// visits column 1 of every row before moving on to column 0.
+fn bind_indices(
+    steps: &[Step],
+    start: usize,
+    input: &Value,
+    base: &Value,
+    keys: &mut Vec<Value>,
+    emit: &mut Emit<'_>,
+) -> Status {
+    for at in start..steps.len() {
+        if let Lookup::Index(expr) = &steps[at].lookup {
+            return run(expr, input, &mut |key| {
+                keys.push(key.clone());
+                let status = bind_indices(steps, at + 1, input, base, keys, emit);
+                keys.pop();
+                status
+            });
         }
-        Expr::Each(base) => run(base, input, &mut |value| {
+    }
+    walk(steps, keys, base, emit)
+}
+
+fn walk(steps: &[Step], keys: &[Value], value: &Value, emit: &mut Emit<'_>) -> Status {
+    let Some((step, rest)) = steps.split_first() else {
+        return emit(value);
+    };
+    match &step.lookup {
+        Lookup::Key(key) => field(value, key, step.optional, &mut |next| {
+            walk(rest, keys, next, emit)
+        }),
+        Lookup::Index(_) => select(value, &keys[0], step.optional, &mut |next| {
+            walk(rest, &keys[1..], next, emit)
+        }),
+        Lookup::Each => {
             match value {
                 Value::Array(items) => {
                     for item in items {
-                        emit(item)?;
+                        walk(rest, keys, item, emit)?;
                     }
                 }
                 Value::Object(fields) => {
                     for (_, item) in fields {
-                        emit(item)?;
+                        walk(rest, keys, item, emit)?;
                     }
                 }
-                _ if !optional => return Err("expected array or object for .[]".to_string()),
+                _ if !step.optional => return Err("expected array or object for .[]".to_string()),
                 _ => {}
             }
             Ok(())
-        }),
-        _ => Err("expected a path before '?'".to_string()),
+        }
     }
 }
 

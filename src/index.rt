@@ -6,6 +6,9 @@ pub fn offset(len: usize, from_end: bool, distance: usize) -> Option<usize>
     ensures bound { (i : ℕ) → result ≡ Some i → i < len }
     ensures forward { from_end ≡ false → distance < len → result ≡ Some distance }
     ensures backward { from_end ≡ true → 0 < distance → distance ≤ len → result ≡ Some (len - distance) }
+    ensures past_end { from_end ≡ false → len ≤ distance → result ≡ None }
+    ensures before_start { from_end ≡ true → len < distance → result ≡ None }
+    ensures zero_from_end { from_end ≡ true → distance ≡ 0 → result ≡ None }
 {
     if from_end {
         if distance == 0 || distance > len {

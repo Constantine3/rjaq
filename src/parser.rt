@@ -22,17 +22,25 @@ pub enum Op {
 pub enum Expr {
     Id,
     Literal(Value),
-    Key(Box<Expr>, String),
-    Index(Box<Expr>, Box<Expr>),
-    Each(Box<Expr>),
+    Path(Box<Expr>, Vec<Step>),
     Pipe(Box<Expr>, Box<Expr>),
     Comma(Box<Expr>, Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Collect(Box<Expr>),
-    Optional(Box<Expr>),
     Try(Box<Expr>),
     Empty,
+}
+
+pub struct Step {
+    pub lookup: Lookup,
+    pub optional: bool,
+}
+
+pub enum Lookup {
+    Key(String),
+    Index(Expr),
+    Each,
 }
 
 enum Infix {
@@ -144,75 +152,85 @@ fn expression(lex: &mut Lexer, min: u8, depth: usize) -> Result<(Expr, usize), S
     if depth >= MAX_DEPTH {
         return Err(lex.error("filter nesting limit exceeded"));
     }
+    let (mut left, mut height) = postfix(lex, depth)?;
+    while let Some((op, prec, width)) = lex.infix() {
+        if prec < min {
+            break;
+        }
+        lex.pos += width;
+        let right_min = if matches!(op, Infix::Pipe) {
+            prec
+        } else {
+            prec + 1
+        };
+        let (right, size) = expression(lex, right_min, depth + 1)?;
+        let (lhs, rhs) = (Box::new(left), Box::new(right));
+        left = match op {
+            Infix::Pipe => Expr::Pipe(lhs, rhs),
+            Infix::Comma => Expr::Comma(lhs, rhs),
+            Infix::Binary(kind) => Expr::Binary(kind, lhs, rhs),
+        };
+        height = height.max(size) + 1;
+        if height > MAX_DEPTH {
+            return Err(lex.error("filter nesting limit exceeded"));
+        }
+    }
+    Ok((left, height))
+}
+
+// A parenthesized filter starts a fresh path. This matters for both the
+// scope of '?' and the order of multi-result indices.
+fn postfix(lex: &mut Lexer, depth: usize) -> Result<(Expr, usize), String> {
     let start = lex.pos;
-    let (mut left, mut height) = atom(lex, depth)?;
-    let mut path = false;
+    let (mut base, mut height) = atom(lex, depth)?;
+    let mut steps: Vec<Step> = Vec::new();
     loop {
         if height > MAX_DEPTH {
             return Err(lex.error("filter nesting limit exceeded"));
         }
         lex.space();
-        if lex.peek() == Some(b'.') {
+        let lookup = if lex.peek() == Some(b'.') {
             let initial = lex.pos == start;
             if let Some(key) = lex.field()? {
-                left = Expr::Key(Box::new(left), key);
-                height += 1;
-                path = true;
-            } else if !initial && lex.peek() != Some(b'[') {
+                Lookup::Key(key)
+            } else if initial || lex.peek() == Some(b'[') {
+                continue;
+            } else {
                 return Err(lex.error("expected a field or index after '.'"));
             }
         } else if lex.take(b'[') {
             lex.space();
             if lex.take(b']') {
-                left = Expr::Each(Box::new(left));
+                Lookup::Each
             } else {
                 let (index, size) = expression(lex, 0, depth + 1)?;
                 if !lex.take(b']') {
                     return Err(lex.error("expected ']' after index"));
                 }
-                left = Expr::Index(Box::new(left), Box::new(index));
                 height = height.max(size);
+                Lookup::Index(index)
             }
-            height += 1;
-            path = true;
         } else if lex.take(b'?') {
-            // .a.b? suppresses failures of .b only. (.a.b)? covers the entire group.
-            lex.space();
-            while lex.take(b'?') {
-                lex.space();
-            }
-            left = if path {
-                Expr::Optional(Box::new(left))
+            if let Some(last) = steps.last_mut() {
+                last.optional = true;
             } else {
-                Expr::Try(Box::new(left))
-            };
-            height += 1;
-            path = false;
+                base = Expr::Try(Box::new(base));
+                height += 1;
+            }
+            continue;
         } else {
-            let Some((op, prec, width)) = lex.infix() else {
-                break;
-            };
-            if prec < min {
-                break;
-            }
-            lex.pos += width;
-            let right_min = if matches!(op, Infix::Pipe) {
-                prec
-            } else {
-                prec + 1
-            };
-            let (right, size) = expression(lex, right_min, depth + 1)?;
-            let (lhs, rhs) = (Box::new(left), Box::new(right));
-            left = match op {
-                Infix::Pipe => Expr::Pipe(lhs, rhs),
-                Infix::Comma => Expr::Comma(lhs, rhs),
-                Infix::Binary(kind) => Expr::Binary(kind, lhs, rhs),
-            };
-            height = height.max(size) + 1;
-            path = false;
-        }
+            break;
+        };
+        steps.push(Step {
+            lookup,
+            optional: false,
+        });
+        height += 1;
     }
-    Ok((left, height))
+    if !steps.is_empty() {
+        base = Expr::Path(Box::new(base), steps);
+    }
+    Ok((base, height))
 }
 
 fn atom(lex: &mut Lexer, depth: usize) -> Result<(Expr, usize), String> {
