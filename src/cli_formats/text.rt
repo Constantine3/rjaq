@@ -3,6 +3,7 @@
 use super::{builtin, Emit};
 use crate::cli;
 use crate::json::{self, Value};
+use std::collections::BTreeMap;
 
 mod scalar_rules;
 mod toml_lines;
@@ -322,6 +323,16 @@ fn scalar(s: &str, toml: bool) -> Parsed {
         }
     }
     if s.starts_with('"') || s.starts_with('\'') {
+        if toml {
+            // toml_lines normalizes both quote styles to one JSON string.
+            let mut pos = 0;
+            if let Some(value @ Value::Str(_)) = json::parse_next(s, &mut pos)?
+                && pos == s.len()
+            {
+                return Ok(value);
+            }
+            return Err("invalid TOML string".to_string());
+        }
         return quoted(s).map(Value::Str);
     }
     match s {
@@ -446,7 +457,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     .trim_start();
     let mut list = Vec::new();
     let mut object = Value::object(Vec::new());
-    let mut declared = Vec::new();
+    let mut declared = Names::new();
     while !rest.is_empty() {
         let (field, next) = delimiter(rest, b',', toml).unwrap_or((rest, ""));
         if field.is_empty() {
@@ -456,8 +467,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
             let (name, value) = delimiter(field, b'=', true).ok_or("expected key-value pair")?;
             let val = inline(value, true, depth + 1, anchors)?;
             let keys = path(name)?;
-            declare(&mut declared, &keys, 0, Declaration::Assigned)?;
-            set(&mut object, &keys, Some(val), false)?;
+            assign(&mut object, &mut declared, &keys, 0, val)?;
         } else if !toml && let Some((name, value)) = yaml_flow_pair(field, array)? {
             // Count the implicit mapping and bind any key anchor before its value.
             let child = if array { depth + 2 } else { depth + 1 };
@@ -713,13 +723,13 @@ fn set(node: &mut Value, path: &[String], val: Option<Value>, append: bool) -> R
         return Err("TOML nesting limit exceeded".to_string());
     }
     if path.is_empty() {
-        if let Some(value) = val {
-            *node = value;
-        } else if append {
+        if append {
             let Value::Array(tables) = node else {
                 return Err("expected array of tables".to_string());
             };
             std::rc::Rc::make_mut(tables).push(Value::object(Vec::new()));
+        } else if !matches!(node, Value::Object(_)) {
+            return Err("duplicate TOML declaration".to_string());
         }
         return Ok(());
     }
@@ -729,36 +739,67 @@ fn set(node: &mut Value, path: &[String], val: Option<Value>, append: bool) -> R
         return set(last, path, val, append);
     }
     let Value::Object(fields) = node else {
-        return Err("expected TOML table".to_string());
+        return Err("cannot extend a TOML value".to_string());
     };
-    let fields = std::rc::Rc::make_mut(fields).edit();
-    let index = match fields.iter().position(|(name, _)| name == &path[0]) {
-        Some(_) if path.len() == 1 && val.is_some() => return Err("duplicate TOML key".to_string()),
-        Some(i) => i,
-        None => {
-            let child = if append && path.len() == 1 {
-                Value::array(Vec::new())
-            } else {
-                Value::object(Vec::new())
-            };
-            fields.push((path[0].clone(), child));
-            fields.len() - 1
+    let fields = std::rc::Rc::make_mut(fields);
+    let (name, tail) = path.split_first().ok_or("missing TOML key")?;
+    if let Some(child) = fields.field_mut(name) {
+        if tail.is_empty() && val.is_some() {
+            return Err("duplicate TOML declaration".to_string());
         }
+        return set(child, tail, val, append);
+    }
+    // Build a new branch before inserting it. Never invalidate a wide
+    // table's lookup index just to append one more assignment.
+    if tail.is_empty() && let Some(value) = val {
+        fields.insert(name.clone(), value);
+        return Ok(());
+    }
+    let mut child = if append && tail.is_empty() {
+        Value::array(Vec::new())
+    } else {
+        Value::object(Vec::new())
     };
-    set(&mut fields[index].1, &path[1..], val, append)
+    set(&mut child, tail, val, append)?;
+    fields.insert(name.clone(), child);
+    Ok(())
 }
 
 // Keep declarations separate from the values. Both "a = {}" and "[a]"
 // create an object, but only a table permits subsequent nested headings.
 #[derive(Clone, Copy, PartialEq, Drop)]
 enum Declaration {
+    Implicit,
     Table,
     Array,
     Dotted,
     Assigned,
 }
 
-type Names = Vec<(Vec<String>, Declaration)>;
+// Index declarations per table. An array element owns just its own
+// subtree, so advancing the array need not scan unrelated declarations.
+type Names = BTreeMap<String, Declared>;
+
+#[derive(Drop)]
+struct Declared {
+    kind: Declaration,
+    children: Names,
+}
+
+fn assign(
+    root: &mut Value,
+    names: &mut Names,
+    path: &[String],
+    scope: usize,
+    value: Value,
+) -> Result<(), String> {
+    // A scalar already identifies itself as a closed value in the field
+    // index. Only dotted paths and containers need separate metadata.
+    if path.len() != scope.saturating_add(1) || matches!(value, Value::Array(_) | Value::Object(_)) {
+        declare(names, path, scope, Declaration::Assigned)?;
+    }
+    set(root, path, Some(value), false)
+}
 
 fn declare(
     names: &mut Names,
@@ -769,41 +810,38 @@ fn declare(
     if path.len() > 128 {
         return Err("TOML nesting limit exceeded".to_string());
     }
-    for (key, prior) in names.iter() {
-        if !path.starts_with(key) {
-            continue;
-        }
-        if key.len() == path.len() {
-            if kind == Declaration::Array && *prior == Declaration::Array {
-                continue;
-            }
+    let (name, tail) = path.split_first().ok_or("missing TOML key")?;
+    let entry = names.entry(name.clone()).or_insert(Declared {
+        kind: Declaration::Implicit,
+        children: Names::new(),
+    });
+    if tail.is_empty() {
+        if entry.kind == Declaration::Array && kind == Declaration::Array {
+            entry.children.clear();
+        } else if entry.kind != Declaration::Implicit {
             return Err("duplicate TOML declaration".to_string());
         }
-        if *prior == Declaration::Assigned
-            || (kind == Declaration::Assigned && key.len() > scope && *prior != Declaration::Dotted)
-        {
-            return Err("cannot extend a TOML value".to_string());
+        entry.kind = kind;
+        return Ok(());
+    }
+    if entry.kind == Declaration::Assigned {
+        return Err("cannot extend a TOML value".to_string());
+    }
+    // Only the part after the current table header is a dotted key.
+    if scope == 0 && kind == Declaration::Assigned {
+        match entry.kind {
+            Declaration::Implicit => entry.kind = Declaration::Dotted,
+            Declaration::Dotted => {}
+            _ => return Err("cannot extend a TOML value".to_string()),
         }
     }
-    if kind == Declaration::Array {
-        // The next array element has its own nested table names.
-        names.retain(|(key, _)| !key.starts_with(path));
-    } else if kind == Declaration::Assigned {
-        for n in scope.saturating_add(1)..path.len() {
-            let prefix = path.get(..n).ok_or("invalid TOML key")?;
-            if !names.iter().any(|(key, _)| key.as_slice() == prefix) {
-                names.push((prefix.to_vec(), Declaration::Dotted));
-            }
-        }
-    }
-    names.push((path.to_vec(), kind));
-    Ok(())
+    declare(&mut entry.children, tail, scope.saturating_sub(1), kind)
 }
 
 pub(super) fn toml(text: &str) -> Parsed {
     let mut root = Value::object(Vec::new());
     let mut table = Vec::new();
-    let mut declared = Vec::new();
+    let mut declared = Names::new();
     for line in toml_lines::statements(text)? {
         let s = line.trim();
         if s.is_empty() {
@@ -829,14 +867,8 @@ pub(super) fn toml(text: &str) -> Parsed {
             let (name, value) = delimiter(s, b'=', true).ok_or("expected TOML assignment")?;
             let mut key = table.clone();
             key.extend(path(name)?);
-            declare(&mut declared, &key, table.len(), Declaration::Assigned)?;
-            let text = value.trim();
-            set(
-                &mut root,
-                &key,
-                Some(inline(text, true, 0, &mut Vec::new())?),
-                false,
-            )?;
+            let val = inline(value.trim(), true, 0, &mut Vec::new())?;
+            assign(&mut root, &mut declared, &key, table.len(), val)?;
         }
     }
     Ok(root)

@@ -126,6 +126,46 @@ fn toml_preserves_empty_keys() {
 
 #[test]
 #[unconfined]
+fn toml_wide_dotted_keys_preserve_order_and_aliases() {
+    check(
+        r#"[range(100) | "settings.x\(.) = \(.)"] | join("\n") |
+            fromtoml | .settings as $old | .settings.x32 = 0 |
+            [($old|length), ($old|keys_unsorted|.[64]), $old.x32, .settings.x32, $old.x99]"#,
+        "null",
+        &[r#"[100,"x64",32,0,99]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn toml_nested_declarations_are_local_to_each_array_item() {
+    check(
+        "fromtoml",
+        r#""[[job]]\na.b=1\n[[job]]\n[job.a]\nb=2\n[job.other]\nx=true""#,
+        &[r#"{"job":[{"a":{"b":1}},{"a":{"b":2},"other":{"x":true}}]}"#],
+    );
+    for doc in [
+        r#""a.x=1\n[a.y]\n[a]""#,
+        r#""a={x=1}\na.y=2""#,
+        r#""[a.b]\n[a]\nb=1""#,
+        r#""[[job]]\n[job.a]\n[job.a]""#,
+    ] {
+        check("try fromtoml catch false", doc, &["false"]);
+    }
+}
+
+#[test]
+#[unconfined]
+fn toml_multiline_escapes_and_literal_strings() {
+    check(
+        "fromtoml",
+        r#""prompt=\"\"\"\n一段#中文, \\ \n  \\u0022text\\u0022\n工具🙂\"\"\"\npath='a\\b \"c\"'""#,
+        &[r#"{"prompt":"一段#中文, \"text\"\n工具🙂","path":"a\\b \"c\""}"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn xml_preserves_attribute_quotes_and_entities() {
     let node = r#"{"t":"p","a":{"title":"say \"hi\" &amp; go","who":"O'Reilly","ref":"&quot;"}}"#;
     check("toxml | fromxml", node, &[node]);

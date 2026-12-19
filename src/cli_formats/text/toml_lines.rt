@@ -16,6 +16,16 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
     }
     let mut out = String::new();
     loop {
+        // Copy whole UTF-8 runs between delimiters. Literal strings
+        // allow unescaped double quotes and backslashes.
+        let n = if quote == '"' {
+            json::string_span(s.as_bytes(), true)
+        } else {
+            s.bytes().position(|b| b == b'\'' || b.is_ascii_control()).unwrap_or(s.len())
+        };
+        let (plain, tail) = s.split_at_checked(n).ok_or("invalid TOML string")?;
+        out.push_str(plain);
+        *s = tail;
         let ch = pop(s)?;
         if ch == quote {
             if !multiline {
@@ -54,7 +64,13 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
 }
 
 pub(super) fn statements(input: &str) -> Result<Vec<String>, String> {
-    let text = input.replace("\r\n", "\n");
+    let normalized;
+    let text = if input.contains('\r') {
+        normalized = input.replace("\r\n", "\n");
+        normalized.as_str()
+    } else {
+        input
+    };
     let mut s = text.trim_start_matches('\u{feff}');
     let mut lines = Vec::new();
     let mut line = String::new();
