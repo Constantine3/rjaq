@@ -52,7 +52,7 @@ fn merge(a: &Value, b: &Value, recursive: bool) -> Value {
     for (key, v) in pairs(b) {
         if recursive && is_object(v) {
             let old = match &out {
-                Value::Object(xs) => xs.iter().find(|(k, _)| string_key(&key, k)).map(|(_, x)| x),
+                Value::Object(xs) => xs.lookup(&key),
                 Value::Map(xs) => xs
                     .iter()
                     .find(|(k, _)| compare(k, &key) == Ordering::Equal)

@@ -322,7 +322,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         "isinfinite" => Bool(infinite(input)),
         "isfinite" => Bool(finite(input)),
         "isnormal" => Bool(normal(input)),
-        "env" => Object(std::env::vars().map(|(k, v)| (k, Str(v))).collect()),
+        "env" => Value::object(std::env::vars().map(|(k, v)| (k, Str(v))).collect()),
         "combinations" => return values::combinations(input, args, emit),
         "fromjson" => return format::from_json(input, emit),
         _ if external_format(name) => return crate::cli_formats::filter(name, input, emit),

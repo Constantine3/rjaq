@@ -63,7 +63,7 @@ pub(super) fn slice(k: &Value, len: usize) -> Option<(usize, usize)> {
     };
     let mut start = 0;
     let mut end = len;
-    for (name, v) in entries {
+    for (name, v) in entries.iter() {
         match name.as_str() {
             "start" => start = bound(v, len, 0)?,
             "end" => end = bound(v, len, len)?,
@@ -142,7 +142,7 @@ fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
     }
     if step.range {
         if let Value::Object(bounds) = k {
-            for (_, bound) in bounds {
+            for (_, bound) in bounds.iter() {
                 if !matches!(bound, Value::Int(_) | Value::Null) {
                     return if step.optional {
                         Ok(())
@@ -163,14 +163,7 @@ fn index_error(v: &Value, k: &Value) -> Signal {
 pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) -> Flow {
     match (v, k) {
         (Value::Null, _) => return emit(v),
-        (Value::Object(fields), _) => {
-            for (name, x) in fields {
-                if ops::string_key(k, name) {
-                    return emit(x);
-                }
-            }
-            return emit(&Value::Null);
-        }
+        (Value::Object(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
         (Value::Map(fields), _) => {
             for (key, x) in fields {
                 if ops::compare(key, k) == Ordering::Equal {
@@ -230,7 +223,7 @@ pub(super) fn entries(
             }
         }
         Value::Object(fields) => {
-            for (k, x) in fields {
+            for (k, x) in fields.iter() {
                 body(&Value::Str(k.clone()), x)?;
             }
         }
@@ -582,11 +575,11 @@ pub(super) fn paths(
     emit: &mut Emit<'_>,
 ) -> Flow {
     if name == "pick" {
-        let mut result = Value::Object(Vec::new());
+        let mut result = Value::object(Vec::new());
         trace(argument(args, 0)?, input, env, &[], &mut |path, v| {
             let mut leaf = v.clone();
             for key in path.iter().rev() {
-                let mut obj = Value::Object(Vec::new());
+                let mut obj = Value::object(Vec::new());
                 json::insert(&mut obj, key.clone(), leaf);
                 leaf = obj;
             }

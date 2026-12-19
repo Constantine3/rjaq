@@ -176,7 +176,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         }
         Expr::Neg(body) => eval(body, input, env, &mut |v| emit(&ops::negate(v)?)),
         Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
-        Expr::Object(pairs) => object(pairs, input, env, Value::Object(Vec::new()), emit),
+        Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
         Expr::Interpolate(parts) => interpolate(parts, input, env, String::new(), emit),
         Expr::Path(base, steps) => eval(base, input, env, &mut |v| {
             paths::bind_indices(steps, input, env, &mut |keys| {

@@ -417,3 +417,36 @@ fn exact_mixed_timestamps() {
         &["[true,true,true,true,true]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn object_fold_preserves_branches_and_snapshots() {
+    check(
+        "[foreach .[] as $k ({}; .[$k] = .)]",
+        r#"["a","b"]"#,
+        &[r#"[{"a":{}},{"a":{},"b":{"a":{}}}]"#],
+    );
+    check(
+        "[reduce .[] as $k ({}; .[$k] = (1,2))]",
+        r#"["a","b"]"#,
+        &[r#"[{"a":1,"b":1},{"a":1,"b":2},{"a":2,"b":1},{"a":2,"b":2}]"#],
+    );
+    check("[reduce .[] as $k ({}; .[$k] = empty)]", r#"["a"]"#, &["[]"]);
+    check(
+        "reduce .[] as $k ({}; .[$k] = true) | [keys_unsorted, .[42], .a]",
+        r#"["a",42,"b"]"#,
+        &[r#"[["a",42,"b"],true,true]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn grouped_objects_share_no_mutations() {
+    check(
+        ". as $src | (group_by(.k) | .[2][0].v = 9) as $g |
+         [($g | map(map(.v))), ($src | map(.v)),
+          (unique_by(.k) | map(.v)), (sort_by(.k) | map(.v))]",
+        r#"[{"k":"b","v":1},{"k":"a","v":2},{"k":"b","v":3},{}]"#,
+        &["[[[null],[2],[9,3]],[1,2,3,null],[null,2,1],[null,2,1,3]]"],
+    );
+}

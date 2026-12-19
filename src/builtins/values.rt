@@ -39,7 +39,7 @@ fn entries(name: &str, v: &Value) -> ResultValue {
     let mut result = Vec::new();
     let mut push = |key: Value, val: &Value| {
         let item = match name {
-            "to_entries" => Object(vec![
+            "to_entries" => Value::object(vec![
                 ("key".to_string(), key),
                 ("value".to_string(), val.clone()),
             ]),
@@ -55,7 +55,7 @@ fn entries(name: &str, v: &Value) -> ResultValue {
             }
         }
         Object(o) => {
-            for (k, item) in o {
+            for (k, item) in o.iter() {
                 push(Str(k.clone()), item);
             }
         }
@@ -73,7 +73,7 @@ fn entries(name: &str, v: &Value) -> ResultValue {
 }
 
 fn from_entries(v: &Value, captures: bool) -> ResultValue {
-    let mut obj = Object(Vec::new());
+    let mut obj = Value::object(Vec::new());
     for entry in elements(v)? {
         let (key, val) = if captures {
             let k = lookup(entry, &Str("name".to_string()))?;
@@ -95,10 +95,7 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
 fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
     match (input, key) {
         (Null, _) => Ok(None),
-        (Object(o), _) => Ok(o
-            .iter()
-            .find(|(s, _)| ops::string_key(key, s))
-            .map(|(_, v)| v.clone())),
+        (Object(o), _) => Ok(o.lookup(key).cloned()),
         (Map(o), _) => Ok(o.iter().find(|(s, _)| same(s, key)).map(|(_, v)| v.clone())),
         (Array(items), Int(i)) => {
             let j = crate::index::offset(items.len(), *i < 0, i.unsigned_abs() as usize);

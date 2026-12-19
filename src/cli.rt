@@ -226,17 +226,17 @@ impl Options {
             }
         }
         let list = Value::array(self.positional.clone());
-        let named = Value::Object(vars.clone());
+        let named = Value::object(vars.clone());
         vars.push((
             "ARGS".to_string(),
-            Value::Object(vec![
+            Value::object(vec![
                 ("positional".to_string(), list),
                 ("named".to_string(), named),
             ]),
         ));
         vars.push((
             "ENV".to_string(),
-            Value::Object(
+            Value::object(
                 std::env::vars()
                     .map(|(name, text)| (name, Value::Str(text)))
                     .collect(),

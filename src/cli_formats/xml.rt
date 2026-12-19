@@ -10,7 +10,7 @@ fn string(s: &str) -> Value {
     Value::Str(s.to_string())
 }
 fn tagged(key: &str, value: Value) -> Value {
-    Value::Object(vec![(key.to_string(), value)])
+    Value::object(vec![(key.to_string(), value)])
 }
 
 #[derive(Drop)]
@@ -122,7 +122,7 @@ impl<'a> Parser<'a> {
             self.text = self.text.trim_start();
         }
         self.require(">")?;
-        Ok(tagged("doctype", Value::Object(fields)))
+        Ok(tagged("doctype", Value::object(fields)))
     }
 
     fn node(&mut self, depth: usize) -> Result<Value, String> {
@@ -143,24 +143,24 @@ impl<'a> Parser<'a> {
             if name == "xml" {
                 let attrs = self.attributes()?;
                 self.require("?>")?;
-                return Ok(tagged("xmldecl", Value::Object(attrs)));
+                return Ok(tagged("xmldecl", Value::object(attrs)));
             }
             let mut pi = vec![("target".to_string(), string(name))];
             let rest = self.before("?>")?.trim_start();
             if !rest.is_empty() {
                 pi.push(("content".to_string(), string(rest)));
             }
-            return Ok(tagged("pi", Value::Object(pi)));
+            return Ok(tagged("pi", Value::object(pi)));
         }
         self.require("<")?;
         let name = self.name()?;
         let mut fields = vec![("t".to_string(), string(name))];
         let attrs = self.attributes()?;
         if !attrs.is_empty() {
-            fields.push(("a".to_string(), Value::Object(attrs)));
+            fields.push(("a".to_string(), Value::object(attrs)));
         }
         if self.take("/>") {
-            return Ok(Value::Object(fields));
+            return Ok(Value::object(fields));
         }
         self.require(">")?;
         let mut children = Vec::new();
@@ -183,7 +183,7 @@ impl<'a> Parser<'a> {
         self.text = self.text.trim_start();
         self.require(">")?;
         fields.push(("c".to_string(), Value::array(children)));
-        Ok(Value::Object(fields))
+        Ok(Value::object(fields))
     }
 }
 
@@ -273,10 +273,9 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                     out.push_str("/>");
                 }
             } else {
-                if fields.len() != 1 {
+                let [(tag, val)] = fields.as_slice() else {
                     return Err("expected XML node".to_string());
-                }
-                let (tag, val) = &fields[0];
+                };
                 match tag.as_str() {
                     "comment" => out.push_str(&format!("<!--{}-->", text(val)?)),
                     "cdata" => out.push_str(&format!("<![CDATA[{}]]>", text(val)?)),

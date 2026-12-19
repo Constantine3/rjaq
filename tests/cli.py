@@ -158,6 +158,18 @@ class Compatibility(CLI):
         self.check(args, "\n".join(lines[::-1] * 2), expected)
         self.check(args, "", [])
 
+    def test_wide_object_index(self):
+        names = ["雪", "a\0b", ""] + [f"call-{i}" for i in range(256)]
+        events = [{"id": name, "n": i} for i, name in enumerate(names + names[::-1])]
+        index = {event["id"]: event["n"] for event in events}
+        self.check(
+            ["-c", "reduce .[] as $e ({}; .[$e.id] = $e.n) | "
+             '. as $old | del(.["雪"]) | .["雪"] = -1 | '
+             '[$old, ($old | keys_unsorted), .["雪"], .["call-255"], has("call-0")]'],
+            json.dumps(events),
+            [[index, names, -1, index["call-255"], True]],
+        )
+
     def test_model_context(self):
         self.check(["-c", "-f", AI / "context.jq", AI / "context.json"], "", [{
             "model": "demo-planner", "messages": 7, "text_bytes": 161,
@@ -194,6 +206,11 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_reindex_after_deletion(self):
+        keys = [f"k{i}" for i in range(64)]
+        self.check(["-c", "del(.k0) | .k0 = -1 | [keys_unsorted, .k0, .k1, .k63]"],
+                   json.dumps(dict.fromkeys(keys, 10)), [[keys[1:] + ["k0"], -1, 10, 10]])
+
     def test_nanosecond_snapshots(self):
         # The newest record arrives first. Converting its integer sequence
         # to binary64 would tie it with the older snapshot.

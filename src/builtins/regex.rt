@@ -808,7 +808,7 @@ fn matches(
             if let Some(n) = name {
                 fields.push(("name".to_string(), Str(n.clone())));
             }
-            out.push(Object(fields));
+            out.push(Value::object(fields));
         }
     }
     Ok(out)
@@ -897,10 +897,9 @@ pub(super) fn apply(
                     &Value::array(captures),
                 )?)?,
                 "match" => {
-                    if let Object(mut fields) = captures.remove(0) {
-                        fields.push(("captures".to_string(), Value::array(captures)));
-                        emit(&Object(fields))?;
-                    }
+                    let mut whole = captures.remove(0);
+                    json::insert(&mut whole, Str("captures".to_string()), Value::array(captures));
+                    emit(&whole)?;
                 }
                 _ => parts.push(Value::array(captures)),
             }

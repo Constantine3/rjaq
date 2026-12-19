@@ -16,6 +16,34 @@ fn appended(expr: &Expr) -> Option<&Expr> {
     }
 }
 
+// A direct object assignment can reuse its accumulator after both
+// expressions have finished reading it. Restrict the index to a single
+// result so generators and optional paths keep their usual update rules.
+fn assignment(expr: &Expr) -> Option<(&Expr, &Expr)> {
+    let Expr::Update(Assign::Set, place, rhs) = expr else {
+        return None;
+    };
+    let Expr::Path(base, steps) = &**place else {
+        return None;
+    };
+    let [Step { lookup: Lookup::Index(key), range: false, .. }] = steps.as_slice() else {
+        return None;
+    };
+    if !matches!(&**base, Expr::Id) {
+        return None;
+    }
+    match key {
+        Expr::Var(_) | Expr::Literal(_) => Some((key, rhs)),
+        Expr::Path(root, path)
+            if matches!(&**root, Expr::Var(_) | Expr::Id)
+                && path.iter().all(|s| !s.optional && matches!(s.lookup, Lookup::Key(_))) =>
+        {
+            Some((key, rhs))
+        }
+        _ => None,
+    }
+}
+
 #[unconfined]
 fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal> {
     let mut children = Vec::new();
@@ -45,6 +73,26 @@ fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal
                     pending: std::mem::take(&mut pending),
                 });
             }
+        }
+    } else if let Some((key, rhs)) = assignment(expr).filter(|_| matches!(state, Value::Object(_))) {
+        let mut writes = Vec::new();
+        eval(rhs, &state, env, &mut |value| {
+            eval(key, &state, env, &mut |k| {
+                writes.push((k.clone(), value.clone()));
+                Ok(())
+            })
+        })?;
+        // Only the last branch can consume the original object.
+        let last = writes.pop();
+        for (k, v) in writes {
+            let mut copy = state.clone();
+            json::insert(&mut copy, k, v);
+            children.push(Branch { state: copy, pending: std::mem::take(&mut pending) });
+        }
+        if let Some((k, v)) = last {
+            let mut state = state;
+            json::insert(&mut state, k, v);
+            children.push(Branch { state, pending });
         }
     } else {
         eval(expr, &state, env, &mut |x| {

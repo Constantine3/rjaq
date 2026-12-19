@@ -278,7 +278,8 @@ impl<R: BufRead + Drop + 'static> Records<R> {
             return Ok(cli::raw(bytes));
         }
         let mut values = Vec::new();
-        while let Some(v) = self.read()? {
+        while let Some(mut v) = self.read()? {
+            v.compact_row();
             values.push(v);
         }
         Ok(Value::array(values))

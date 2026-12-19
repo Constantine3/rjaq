@@ -445,7 +445,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     .ok_or("unclosed collection")?
     .trim_start();
     let mut list = Vec::new();
-    let mut object = Value::Object(Vec::new());
+    let mut object = Value::object(Vec::new());
     let mut declared = Vec::new();
     while !rest.is_empty() {
         let (field, next) = delimiter(rest, b',', toml).unwrap_or((rest, ""));
@@ -464,7 +464,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
             let key = inline(name, false, child, anchors)?;
             let val = inline(value, false, child, anchors)?;
             if array {
-                let mut entry = Value::Object(Vec::new());
+                let mut entry = Value::object(Vec::new());
                 json::insert(&mut entry, key, val);
                 list.push(entry);
             } else {
@@ -531,7 +531,7 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
         return inline(&content, false, depth, anchors);
     }
     let mut list = Vec::new();
-    let mut object = Value::Object(Vec::new());
+    let mut object = Value::object(Vec::new());
     while *pos < lines.len() && lines[*pos].0 == *indent {
         let text = lines[*pos].1.as_str();
         if item(text) != array {
@@ -719,7 +719,7 @@ fn set(node: &mut Value, path: &[String], val: Option<Value>, append: bool) -> R
             let Value::Array(tables) = node else {
                 return Err("expected array of tables".to_string());
             };
-            std::rc::Rc::make_mut(tables).push(Value::Object(Vec::new()));
+            std::rc::Rc::make_mut(tables).push(Value::object(Vec::new()));
         }
         return Ok(());
     }
@@ -731,6 +731,7 @@ fn set(node: &mut Value, path: &[String], val: Option<Value>, append: bool) -> R
     let Value::Object(fields) = node else {
         return Err("expected TOML table".to_string());
     };
+    let fields = std::rc::Rc::make_mut(fields).edit();
     let index = match fields.iter().position(|(name, _)| name == &path[0]) {
         Some(_) if path.len() == 1 && val.is_some() => return Err("duplicate TOML key".to_string()),
         Some(i) => i,
@@ -738,7 +739,7 @@ fn set(node: &mut Value, path: &[String], val: Option<Value>, append: bool) -> R
             let child = if append && path.len() == 1 {
                 Value::array(Vec::new())
             } else {
-                Value::Object(Vec::new())
+                Value::object(Vec::new())
             };
             fields.push((path[0].clone(), child));
             fields.len() - 1
@@ -800,7 +801,7 @@ fn declare(
 }
 
 pub(super) fn toml(text: &str) -> Parsed {
-    let mut root = Value::Object(Vec::new());
+    let mut root = Value::object(Vec::new());
     let mut table = Vec::new();
     let mut declared = Vec::new();
     for line in toml_lines::statements(text)? {
@@ -856,7 +857,7 @@ fn literal(v: &Value) -> Result<String, String> {
     match v {
         Value::Object(items) => {
             let mut fields = Vec::new();
-            for (k, v) in items {
+            for (k, v) in items.iter() {
                 fields.push(format!("{} = {}", key(k), literal(v)?));
             }
             Ok(format!("{{{}}}", fields.join(", ")))
@@ -884,7 +885,7 @@ fn table(out: &mut String, path: &str, value: &Value) -> Result<(), String> {
         return Err("TOML root must be a table".to_string());
     };
     let mut children = Vec::new();
-    for (k, v) in fields {
+    for (k, v) in fields.iter() {
         let k = key(k);
         match v {
             Value::Object(_) => children.push((k, v, false)),

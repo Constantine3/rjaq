@@ -39,7 +39,7 @@ fn escape(c: u8, log: bool) -> Option<u8> {
 }
 
 fn log_row(line: &[u8]) -> Value {
-    let mut obj = Value::Object(Vec::new());
+    let mut obj = Value::object(Vec::new());
     let mut key = Vec::new();
     let mut val = Vec::new();
     let mut i = 0;
@@ -170,7 +170,7 @@ pub(super) fn logfmt(input: &Value) -> Result<Vec<u8>, String> {
         return Err("expected a logfmt object".to_string());
     };
     let mut out = Vec::new();
-    for (key, value) in fields {
+    for (key, value) in fields.iter() {
         if !out.is_empty() {
             out.push(b' ');
         }

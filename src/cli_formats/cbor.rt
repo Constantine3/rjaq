@@ -164,7 +164,7 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
             let indefinite = info == 31;
             let mut remaining = if indefinite { 0 } else { length(reader, info)? };
             let mut items = Vec::new();
-            let mut object = Value::Object(Vec::new());
+            let mut object = Value::object(Vec::new());
             while indefinite || remaining != 0 {
                 let next = byte(reader)?;
                 if indefinite && next == 255 {
@@ -325,7 +325,7 @@ pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
         }
         Value::Object(items) => {
             header(out, 5, items.len() as u64);
-            for (k, v) in items {
+            for (k, v) in items.iter() {
                 data(out, 3, k.as_bytes());
                 write(out, v)?;
             }

@@ -62,7 +62,7 @@ fn each(v: &Value, optional: bool, env: &Env, change: &Change<'_>, emit: &mut Em
             emit(&Value::array(out))
         }
         Value::Object(_) | Value::Map(_) => {
-            let mut out = Value::Object(Vec::new());
+            let mut out = Value::object(Vec::new());
             paths::entries(v, false, &mut |k, x| {
                 if let Some(y) = first(x, env, change)? {
                     json::insert(&mut out, k.clone(), y);
@@ -142,7 +142,9 @@ fn indexed(
                 } else {
                     match (&mut out, k) {
                         (Value::Object(entries), _) => {
-                            entries.retain(|(name, _)| !ops::string_key(k, name))
+                            std::rc::Rc::make_mut(entries)
+                                .edit()
+                                .retain(|(name, _)| !ops::string_key(k, name))
                         }
                         (Value::Map(entries), _) => {
                             entries.retain(|(name, _)| ops::compare(name, k) != Ordering::Equal)

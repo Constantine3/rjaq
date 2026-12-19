@@ -418,16 +418,57 @@ fn quantifier(all: bool, args: &[Expr], input: &Value, env: &Env, emit: &mut Emi
     emit(&Value::Bool(result))
 }
 
+// A field on an object always yields exactly one borrowed key, with
+// null for a missing field. Avoid building a temporary array per row.
+fn field_keys<'a>(
+    f: &Expr,
+    xs: &'a [Value],
+    null: &'a Value,
+) -> Option<Vec<(&'a Value, &'a Value)>> {
+    let Expr::Path(base, steps) = f else {
+        return None;
+    };
+    let [Step { lookup: Lookup::Key(field), range: false, .. }] = steps.as_slice() else {
+        return None;
+    };
+    if !matches!(&**base, Expr::Id) {
+        return None;
+    }
+    let key = Value::Str(field.clone());
+    let mut keyed = Vec::with_capacity(xs.len());
+    for x in xs {
+        let Value::Object(fields) = x else {
+            return None;
+        };
+        keyed.push((fields.lookup(&key).unwrap_or(null), x));
+    }
+    Some(keyed)
+}
+
 #[unconfined]
 fn ordered(name: &str, f: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let Value::Array(xs) = input else {
         return Err("expected array".to_string().into());
     };
-    let mut keyed = Vec::new();
+    let null = Value::Null;
+    if let Some(keyed) = field_keys(f, xs, &null) {
+        return order_by(name, keyed, |a, b| ops::compare(a, b), emit);
+    }
+    let mut keyed = Vec::with_capacity(xs.len());
     for x in xs.iter() {
         keyed.push((Value::array(collect(f, x, env)?), x));
     }
-    keyed.sort_by(|a, b| ops::compare(&a.0, &b.0));
+    order_by(name, keyed, ops::compare, emit)
+}
+
+#[unconfined]
+fn order_by<K: Drop>(
+    name: &str,
+    mut keyed: Vec<(K, &Value)>,
+    compare: impl Fn(&K, &K) -> Ordering + Drop + std::marker::Unconditional,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    keyed.sort_by(|a, b| compare(&a.0, &b.0));
     if name.starts_with("min") || name.starts_with("max") {
         let pair = if name.starts_with("min") {
             keyed.first()
@@ -445,7 +486,7 @@ fn ordered(name: &str, f: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) 
     for (key, v) in keyed {
         let repeated = previous
             .as_ref()
-            .is_some_and(|k| ops::compare(k, &key) == Ordering::Equal);
+            .is_some_and(|k| compare(k, &key) == Ordering::Equal);
         if name == "group_by" {
             if !repeated {
                 out.push(Value::array(Vec::new()));
