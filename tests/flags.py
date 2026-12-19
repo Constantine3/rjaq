@@ -23,6 +23,39 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_unpaired_foreach_projection_keeps_updated_state(self):
+        score = '(foreach ("x",1) as $n (0; .+1; .+$n))'
+        self.check(["-nc", f"[first({score} * (input // empty)),[inputs]]"],
+                   b"null 2 4", b"[6,[4]]\n")
+        self.check(["-nc", "[{x:" + score + ",k:(input // empty)},[inputs]]"],
+                   b"null 2 4", b'[{"x":3,"k":2},[4]]\n')
+
+    def test_unpaired_errors_preserve_input_order(self):
+        for left in [
+            '(error("L"),input)',
+            'if true then error("L"),input else . end',
+            'def f($x): $x; f(error("L"),input)',
+            'def f(g): g; f(error("L"),input)',
+            '0 as $x | (error("L"),input)',
+            'try error("inner") catch (error("L"),input)',
+            'limit(2;error("L"),input)',
+            'label $end | (error("L"),input)',
+        ]:
+            # The first partner consumes 1 and emits nothing. The second
+            # pair consumes 2 and 4. Only the final 5 should be left.
+            query = f'[try (({left}) + (input|select(.%2==0))) catch .,[inputs]]'
+            self.check(["-nc", query], b"1 2 4 5", b"[6,[5]]\n")
+        for expr, expected in [
+            ('error("L")+input', b'["L",[2,4,5]]\n'),
+            ('{a:error("L"),b:input,c:empty}', b"[[2,4,5]]\n"),
+            ('{(error("L")):input,b:input}', b'["L",[4,5]]\n'),
+            (r'"\(error("L"))\(input)\(empty)"', b"[[2,4,5]]\n"),
+            ('{a:(error(9),input)} + empty', b"[[2,4,5]]\n"),
+            ('[0,1,2,3,4][error(9),input] + empty', b"[[2,4,5]]\n"),
+            ('first((1,error("L"))+(input,input))', b"[2,[2,4,5]]\n"),
+        ]:
+            self.check(["-nc", f"[try ({expr}) catch .,[inputs]]"], b"1 2 4 5", expected)
+
     def test_fold_input_order_and_cancellation(self):
         data = b"1\n2\n3\n4\n"
         for query, expected in [

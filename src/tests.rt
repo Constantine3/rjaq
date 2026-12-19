@@ -976,3 +976,37 @@ fn delimited_input_infers_only_complete_numeric_tokens() {
     check("fromtsv", r#""+042\t1.0e2\t1\\t\tfalse\t""#,
           &[r#"[42,1.0e2,"1\t",false,null]"#]);
 }
+
+#[test]
+#[unconfined]
+fn errors_need_a_partner_in_a_cartesian_product() {
+    for filter in [
+        r#"[try (error("L") + select(false)) catch .]"#,
+        r#"[try (error("L") < range(0)) catch .]"#,
+        r#"[try {a:error("L"), b:empty} catch .]"#,
+        r#"[try {(error("L")):empty} catch .]"#,
+        r#"[try @sh "\({})\(empty)" catch "E"]"#,
+        r#"[try "\(error("L"))\(1,2)\(empty)" catch .]"#,
+    ] {
+        check(filter, "null", &["[]"]);
+    }
+    check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["L"]"#]);
+    check(r#"[try ((1,2)+(1,2) | error(7)) catch .]"#, "null", &["[7]"]);
+    check(r#"[label $end | ((break $end) + empty),42]"#, "null", &["[42]"]);
+}
+
+#[test]
+#[unconfined]
+fn encoded_template_parts_can_split_a_code_point() {
+    check(
+        r#"@urid "\(.[0])\(.[1])" | @uri"#,
+        r#"["%C3","%a9%00%25+"]"#,
+        &[r#""%C3%A9%00%25%2B""#],
+    );
+    check(
+        r#"@base64d "\(.[0])\(.[1])" | [.,@base64,utf8bytelength]"#,
+        r#"["6Q==","m6o="]"#,
+        &[r#"["雪","6Zuq",3]"#],
+    );
+    check(r#"@uri "key=\(.)&v=\(1)""#, r#""/雪 +""#, &[r#""key=%2F%E9%9B%AA%20%2B&v=1""#]);
+}

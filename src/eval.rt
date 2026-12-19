@@ -5,6 +5,7 @@ pub use calls::accepts;
 mod fold;
 mod machine;
 mod paths;
+mod product;
 mod repl;
 mod source;
 mod substitute;
@@ -172,20 +173,11 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             eval(right, input, env, emit)
         }
         Expr::Pipe(left, right) => eval(left, input, env, &mut |v| eval(right, v, env, emit)),
-        Expr::Binary(op, left, right) => {
-            if matches!(&**right, Expr::Empty) {
-                return Ok(());
-            }
-            eval(left, input, env, &mut |x| {
-                eval(right, input, env, &mut |y| emit(&ops::binary(*op, x, y)?))
-            })
+        Expr::Binary(..) | Expr::Neg(_) | Expr::Object(_) | Expr::Interpolate(..)
+        | Expr::If(..) | Expr::Alt(..) | Expr::Try(..) | Expr::Label(..) | Expr::Call(..) => {
+            product::each(expr, input, env, &mut |v| emit(v?))
         }
-        Expr::Neg(body) => eval(body, input, env, &mut |v| emit(&ops::negate(v)?)),
         Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
-        Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
-        Expr::Interpolate(format, parts) => {
-            interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)
-        }
         Expr::Path(base, steps) => {
             let fixed = paths::prepare(base, steps, input, env);
             eval(base, input, env, &mut |v| {
@@ -201,36 +193,6 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
                 emit(&Value::Bool(!*and))
             }
         }),
-        Expr::Alt(left, right) => {
-            let mut found = false;
-            eval(left, input, env, &mut |v| {
-                if truthy(v) {
-                    found = true;
-                    emit(v)
-                } else {
-                    Ok(())
-                }
-            })?;
-            if found {
-                Ok(())
-            } else {
-                eval(right, input, env, emit)
-            }
-        }
-        Expr::If(cases, other) => condition(cases, other, input, env, emit),
-        Expr::Try(body, catch) => {
-            let mut downstream = false;
-            let result = eval(body, input, env, &mut |v| {
-                let status = emit(v);
-                downstream = status.is_err();
-                status
-            });
-            match result {
-                Err(Signal::Error(reason)) if !downstream => eval(catch, &reason, env, emit),
-                Err(Signal::Diagnostic(s)) if !downstream => eval(catch, &Value::Str(s), env, emit),
-                _ => result,
-            }
-        }
         Expr::Var(name) => match env.variable(name) {
             Some(v) => emit(v),
             None if name.as_str() == "ENV" => calls::native("env", &[], input, emit),
@@ -240,20 +202,12 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             bind(pat, v, env, &mut |ctx| eval(body, input, ctx, emit))
         }),
         Expr::Def(defs, body) => eval(body, input, &env.push(Binding::Functions(defs)), emit),
-        Expr::Call(name, args) => calls::call(name, args, input, env, emit),
-        Expr::Label(name, body) => {
-            let id = env.id()?;
-            match eval(body, input, &env.push(Binding::Label(name, id)), emit) {
-                Err(Signal::Break(n)) if id == n => Ok(()),
-                result => result,
-            }
-        }
         Expr::Break(name) => match env.label(name) {
             Some(id) => Err(Signal::Break(id)),
             None => Err(format!("unknown label: {}", name).into()),
         },
         Expr::Fold(each, values, pat, args) => {
-            fold::run(*each, values, pat, args, input, env, emit)
+            fold::run(*each, values, pat, args, input, env, &mut |v| emit(v?))
         }
         Expr::Update(kind, place, rhs) => update::assign(*kind, place, rhs, input, env, emit),
     }
@@ -270,32 +224,12 @@ fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> 
 }
 
 #[unconfined]
-fn condition(
-    cases: &[(Expr, Expr)],
-    other: &Expr,
-    input: &Value,
-    env: &Env,
-    emit: &mut Emit<'_>,
-) -> Flow {
-    let Some(((test, yes), more)) = cases.split_first() else {
-        return eval(other, input, env, emit);
-    };
-    eval(test, input, env, &mut |v| {
-        if truthy(v) {
-            eval(yes, input, env, emit)
-        } else {
-            condition(more, other, input, env, emit)
-        }
-    })
-}
-
-#[unconfined]
 fn object(
     pairs: &[(Expr, Option<Expr>)],
     input: &Value,
     env: &Env,
     obj: Value,
-    emit: &mut Emit<'_>,
+    emit: &mut product::Item<'_>,
 ) -> Flow {
     // The common literal-key prefix has only one possible object.
     // Transfer it between fields instead of copying every earlier value.
@@ -308,34 +242,60 @@ fn object(
             field = Some(v.clone());
             Ok(())
         };
-        match value {
-            Some(expr) if machine::single(expr, None) => eval(expr, input, env, &mut save)?,
+        let status = match value {
+            Some(expr) if machine::single(expr, None) => eval(expr, input, env, &mut save),
             Some(_) => break,
-            None => paths::select(input, key, false, &mut save)?,
+            None => paths::select(input, key, false, &mut save),
+        };
+        if let Err(signal) = status {
+            return pending_field(signal, more, input, env, emit);
         }
         let Some(v) = field else { return Ok(()); };
         json::insert(&mut obj, key.clone(), v);
         pairs = more;
     }
     let Some(((key, value), more)) = pairs.split_first() else {
-        return emit(&obj);
+        return emit(Ok(&obj));
     };
-    eval(key, input, env, &mut |k| {
-        let mut insert = |v: &Value| {
+    product::each(key, input, env, &mut |k| {
+        let mut insert = |v: Result<&Value, Signal>| {
+            let (name, value) = match (&k, v) {
+                (Ok(name), Ok(value)) => (*name, value),
+                (Err(signal), _) => return pending_field(signal.clone(), more, input, env, emit),
+                (_, Err(signal)) => return pending_field(signal, more, input, env, emit),
+            };
             let mut out = obj.clone();
-            json::insert(&mut out, k.clone(), v.clone());
+            json::insert(&mut out, name.clone(), value.clone());
             object(more, input, env, out, emit)
         };
         match value {
-            Some(expr) => eval(expr, input, env, &mut insert),
-            None if matches!(key, Expr::Literal(_)) => paths::select(input, k, false, &mut insert),
-            // jaq expands shorthand to {key: .[key]}. Both uses of a
-            // computed key may produce a stream or consume more input.
-            None => eval(key, input, env, &mut |index| {
-                paths::select(input, index, false, &mut insert)
+            Some(expr) => product::each(expr, input, env, &mut insert),
+            // Computed shorthand expands to {key: .[key]}. Both evaluations
+            // can consume input, including when the first yields an error.
+            None => product::each(key, input, env, &mut |index| {
+                let index = match index {
+                    Ok(i) => i,
+                    Err(signal) => return insert(Err(signal)),
+                };
+                product::forward(&mut insert, &mut |out| paths::select(input, index, false, out))
             }),
         }
     })
+}
+
+#[unconfined]
+fn pending_field(
+    signal: Signal,
+    more: &[(Expr, Option<Expr>)],
+    input: &Value,
+    env: &Env,
+    emit: &mut product::Item<'_>,
+) -> Flow {
+    if more.is_empty() {
+        return emit(Err(signal));
+    }
+    // Each remaining combination is a partner for this failure.
+    object(more, input, env, Value::object(Vec::new()), &mut |_| emit(Err(signal.clone())))
 }
 
 #[unconfined]
@@ -345,20 +305,27 @@ fn interpolate(
     input: &Value,
     env: &Env,
     text: &mut Vec<u8>,
-    emit: &mut Emit<'_>,
+    emit: &mut product::Item<'_>,
 ) -> Flow {
     let Some((Expr::Literal(span), tail)) = parts.split_first() else {
         return Err("missing literal in interpolation".to_string().into());
     };
     crate::builtins::append_text(text, None, span)?;
     let Some((head, more)) = tail.split_first() else {
-        return emit(&json::raw(text.clone()));
+        return emit(Ok(&json::raw(text.clone())));
     };
     // Each result of a generator starts with the same prefix.
     let prefix = text.len();
-    eval(head, input, env, &mut |v| {
+    product::each(head, input, env, &mut |v| {
         text.truncate(prefix);
-        crate::builtins::append_text(text, format, v)?;
+        let status = v.and_then(|x| {
+            crate::builtins::append_text(text, format, x).map_err(Signal::from)
+        });
+        if let Err(signal) = status {
+            return interpolate(format, more, input, env, &mut Vec::new(), &mut |_| {
+                emit(Err(signal.clone()))
+            });
+        }
         interpolate(format, more, input, env, text, emit)
     })
 }

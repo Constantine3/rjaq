@@ -94,6 +94,19 @@ pub(super) fn bind_indices(
     fixed: &[Prepared],
     body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
+    indices(steps, input, env, fixed, &mut |keys| body(keys?))
+}
+
+type Keys<'a> = dyn FnMut(Result<&[Value], Signal>) -> Flow + Drop + std::marker::Unconditional + 'a;
+
+#[unconfined]
+pub(super) fn indices(
+    steps: &[Step],
+    input: &Value,
+    env: &Env,
+    fixed: &[Prepared],
+    body: &mut Keys<'_>,
+) -> Flow {
     bind_from(steps, input, env, fixed, &mut Vec::new(), body)
 }
 
@@ -104,14 +117,18 @@ fn bind_from(
     env: &Env,
     fixed: &[Prepared],
     keys: &mut Vec<Value>,
-    body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
+    body: &mut Keys<'_>,
 ) -> Flow {
     let Some((step, rest)) = steps.split_first() else {
-        return body(keys);
+        return body(Ok(keys));
     };
     if let Some(((i, value), tail)) = fixed.split_first() {
         if *i == keys.len() {
-            let Some(v) = value.as_ref().map_err(|e| e.clone())? else { return Ok(()); };
+            let v = match value {
+                Ok(Some(v)) => v,
+                Ok(None) => return Ok(()),
+                Err(signal) => return body(Err(signal.clone())),
+            };
             keys.push(v.clone());
             let result = bind_from(rest, input, env, tail, keys, body);
             keys.pop();
@@ -119,7 +136,11 @@ fn bind_from(
         }
     }
     match &step.lookup {
-        Lookup::Index(expr) => eval(expr, input, env, &mut |key| {
+        Lookup::Index(expr) => product::each(expr, input, env, &mut |key| {
+            let key = match key {
+                Ok(k) => k,
+                Err(signal) => return body(Err(signal)),
+            };
             keys.push(key.clone());
             let r = bind_from(rest, input, env, fixed, keys, body);
             keys.pop();

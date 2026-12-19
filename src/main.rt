@@ -110,7 +110,9 @@ impl Program {
         let source = match &self.expr {
             parser::Expr::Pipe(left, right) if matches!(right.as_ref(),
                 parser::Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(),
-                    "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt")) => left.as_ref(),
+                    "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
+                    | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid"
+                )) => left.as_ref(),
             expr => expr,
         };
         let batch = matches!(source, parser::Expr::Path(base, steps)

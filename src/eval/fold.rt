@@ -89,18 +89,18 @@ fn index(place: &Expr) -> Option<&Expr> {
 
 impl<'a> Fold<'a> {
     #[unconfined]
-    fn project(&self, x: &Value, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+    fn project(&self, x: &Value, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
         if !self.each {
             Ok(())
         } else if let Some(expr) = self.projection {
-            eval(expr, x, ctx, emit)
+            product::each(expr, x, ctx, emit)
         } else {
-            emit(x)
+            emit(Ok(x))
         }
     }
 
     #[unconfined]
-    fn visit(&mut self, at: usize, branch: Branch<'a>, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+    fn visit(&mut self, at: usize, branch: Branch<'a>, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
         let (mut update, mut expr, mut state) = match branch {
             Branch::Failed(error) => return Err(error),
             Branch::Ready(x) => {
@@ -224,7 +224,7 @@ impl<'a> Fold<'a> {
     }
 
     #[unconfined]
-    fn advance(&mut self, at: usize, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+    fn advance(&mut self, at: usize, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
         if let Some(state) = self.current.take() {
             self.visit(at, Branch::Run(Update::Filter, self.step, state), ctx, emit)?;
         }
@@ -239,7 +239,7 @@ impl<'a> Fold<'a> {
         names: &[&str],
         rows: &[Vec<Value>],
         env: &Env,
-        emit: &mut Emit<'_>,
+        emit: &mut product::Item<'_>,
         end: bool,
     ) -> Flow {
         loop {
@@ -248,7 +248,7 @@ impl<'a> Fold<'a> {
                     return Ok(());
                 }
                 if !self.each {
-                    emit(state)?;
+                    emit(Ok(state))?;
                 }
                 self.current = None;
             }
@@ -317,7 +317,7 @@ fn queued(
     name: &str,
     state: Value,
     env: &Env,
-    emit: &mut Emit<'_>,
+    emit: &mut product::Item<'_>,
 ) -> Flow {
     let mut fold = Fold {
         step: template.step,
@@ -343,7 +343,7 @@ fn queued(
             }
         } else if let Some(x) = fold.current.take() {
             if !fold.each {
-                emit(&x)?;
+                emit(Ok(&x))?;
             }
         }
         let Some((position, branch)) = fold.pending.pop() else { return Ok(()); };
@@ -360,7 +360,7 @@ fn direct(
     name: &str,
     mut state: Value,
     env: &Env,
-    emit: &mut Emit<'_>,
+    emit: &mut product::Item<'_>,
     depth: usize,
 ) -> Flow {
     if depth >= 32 || !branching(fold.step, env) {
@@ -399,7 +399,7 @@ fn direct(
             });
         }
     }
-    if fold.each { Ok(()) } else { emit(&state) }
+    if fold.each { Ok(()) } else { emit(Ok(&state)) }
 }
 
 #[unconfined]
@@ -410,7 +410,7 @@ pub(super) fn run(
     args: &[Expr],
     input: &Value,
     env: &Env,
-    emit: &mut Emit<'_>,
+    emit: &mut product::Item<'_>,
 ) -> Flow {
     let [init, step, rest @ ..] = args else {
         return Err("missing fold arguments".to_string().into());

@@ -353,20 +353,22 @@ fn row(v: &Value, csv: bool) -> ResultValue {
     Ok(string(out))
 }
 
-fn encode_uri(data: &[u8]) -> String {
-    let mut out = String::new();
+fn encode_uri(out: &mut Vec<u8>, data: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    out.reserve(data.len());
     for &b in data {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
+            out.push(b);
         } else {
-            out.push_str(&format!("%{:02X}", b));
+            out.push(b'%');
+            out.push(HEX[(b >> 4) as usize]);
+            out.push(HEX[(b & 15) as usize]);
         }
     }
-    out
 }
 
 fn decode_uri(mut data: &[u8]) -> Value {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(data.len());
     while let Some((&byte, rest)) = data.split_first() {
         if byte == b'%' {
             if let [a, b, tail @ ..] = rest {
@@ -383,8 +385,8 @@ fn decode_uri(mut data: &[u8]) -> Value {
     string(out)
 }
 
-fn base64(data: &[u8]) -> String {
-    let mut out = String::new();
+fn base64(out: &mut Vec<u8>, data: &[u8]) {
+    out.reserve(data.len().div_ceil(3).saturating_mul(4));
     for chunk in data.chunks(3) {
         let Some(&a) = chunk.first() else {
             continue;
@@ -392,24 +394,15 @@ fn base64(data: &[u8]) -> String {
         let b = chunk.get(1).copied().unwrap_or(0);
         let c = chunk.get(2).copied().unwrap_or(0);
         let (w, x, y, z) = encoding::sextets(a, b, c);
-        out.push(char::from(encoding::letter(w)));
-        out.push(char::from(encoding::letter(x)));
-        out.push(if chunk.len() >= 2 {
-            char::from(encoding::letter(y))
-        } else {
-            '='
-        });
-        out.push(if chunk.len() == 3 {
-            char::from(encoding::letter(z))
-        } else {
-            '='
-        });
+        out.push(encoding::letter(w));
+        out.push(encoding::letter(x));
+        out.push(if chunk.len() >= 2 { encoding::letter(y) } else { b'=' });
+        out.push(if chunk.len() == 3 { encoding::letter(z) } else { b'=' });
     }
-    out
 }
 
 fn unbase64(data: &[u8]) -> ResultValue {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((data.len() / 4).saturating_mul(3));
     let mut padded = false;
     for chunk in data.chunks(4) {
         let [a, b, c, d] = chunk else {
@@ -452,8 +445,13 @@ pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -
     let formatted;
     let value = match fmt {
         None | Some("@text") => input,
-        Some("@html") if matches!(input, Str(_) | Raw(_) | Bytes(_)) => {
-            html(out, bytes(input)?);
+        Some(name @ ("@html" | "@uri" | "@base64")) if matches!(input, Str(_) | Raw(_) | Bytes(_)) => {
+            let data = bytes(input)?;
+            match name {
+                "@uri" => encode_uri(out, data),
+                "@base64" => base64(out, data),
+                _ => html(out, data),
+            }
             return Ok(());
         }
         Some(name) => {
@@ -494,9 +492,17 @@ fn encode(name: &str, v: &Value) -> ResultValue {
         return Err(type_error(s, "string"));
     }
     Ok(match name {
-        "@base64" | "encode_base64" => Str(base64(bytes(s)?)),
+        "@base64" | "encode_base64" => {
+            let mut out = Vec::new();
+            base64(&mut out, bytes(s)?);
+            string(out)
+        }
         "@base64d" | "decode_base64" => unbase64(bytes(s)?)?,
-        "@uri" | "encode_uri" => Str(encode_uri(bytes(s)?)),
+        "@uri" | "encode_uri" => {
+            let mut out = Vec::new();
+            encode_uri(&mut out, bytes(s)?);
+            string(out)
+        }
         "@urid" | "decode_uri" => decode_uri(bytes(s)?),
         "@html" | "escape_html" => {
             if !matches!(s, Str(_) | Raw(_)) {

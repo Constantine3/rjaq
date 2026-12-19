@@ -63,7 +63,12 @@ fn one(e: &Expr, v: &Value, locals: &[Local], env: &Env) -> Result<Value, Signal
 }
 
 #[unconfined]
-pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+pub(super) fn run(
+    def: &Definition,
+    input: &Value,
+    env: &Env,
+    emit: &mut product::Item<'_>,
+) -> Flow {
     let pure = if single(&def.body, Some(def)) {
         Some(def)
     } else {
@@ -160,11 +165,11 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                         e = &def.body;
                         continue;
                     }
-                    enter(&locals, env, &mut |ctx| eval(e, v, ctx, emit))?;
+                    enter(&locals, env, &mut |ctx| product::each(e, v, ctx, emit))?;
                     break;
                 }
                 _ => {
-                    enter(&locals, env, &mut |ctx| eval(e, v, ctx, emit))?;
+                    enter(&locals, env, &mut |ctx| product::each(e, v, ctx, emit))?;
                     break;
                 }
             }

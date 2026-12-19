@@ -56,15 +56,31 @@ pub(super) fn parameters(
     ctx: &Env,
     body: &mut WithEnv<'_>,
 ) -> Flow {
+    bind_args(names, args, input, caller, ctx, &mut |bound| body(bound?))
+}
+
+#[unconfined]
+pub(super) fn bind_args(
+    names: &[String],
+    args: &[Expr],
+    input: &Value,
+    caller: &Env,
+    ctx: &Env,
+    body: &mut (dyn FnMut(Result<&Env, Signal>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
     let Some((param, more)) = names.split_first() else {
-        return body(ctx);
+        return body(Ok(ctx));
     };
     let (arg, rest) = args
         .split_first()
         .ok_or_else(|| "missing parameter".to_string())?;
     if let Some(var) = param.strip_prefix('$') {
-        eval(arg, input, caller, &mut |v| {
-            parameters(
+        product::each(arg, input, caller, &mut |v| {
+            let v = match v {
+                Ok(v) => v,
+                Err(signal) => return body(Err(signal)),
+            };
+            bind_args(
                 more,
                 rest,
                 input,
@@ -74,7 +90,7 @@ pub(super) fn parameters(
             )
         })
     } else {
-        parameters(
+        bind_args(
             more,
             rest,
             input,
@@ -130,23 +146,13 @@ pub(super) fn user(
 }
 
 #[unconfined]
-pub(super) fn call(
+pub(super) fn builtin(
     name: &str,
     args: &[Expr],
     input: &Value,
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    if let Some(result) = user(name, args, input, env, &mut |expr, ctx, def| {
-        if let Some(d) = def {
-            if d.args.iter().all(|a| a.starts_with('$')) {
-                return machine::run(d, input, ctx, emit);
-            }
-        }
-        eval(expr, input, ctx, emit)
-    }) {
-        return result;
-    }
     match (name, args.len()) {
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
@@ -167,9 +173,6 @@ pub(super) fn call(
         }
         ("repl", 0) => repl::run(input, env),
         ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
-        ("error", 1) => eval(argument(args, 0)?, input, env, &mut |x| {
-            Err(Signal::Error(x.clone()))
-        }),
         ("debug" | "stderr" | "debug_empty" | "stderr_empty", 0) => {
             diagnostic(name.starts_with("debug"), input)?;
             if name.ends_with("_empty") {
@@ -209,22 +212,19 @@ pub(super) fn call(
         ("nth", 1) => eval(argument(args, 0)?, input, env, &mut |key| {
             paths::select(input, key, false, emit)
         }),
-        ("first" | "last" | "isempty", 1) => take(name, 1, argument(args, 0)?, input, env, emit),
+        ("first" | "last" | "isempty", 1) => take(name, argument(args, 0)?, input, env, emit),
         // jaq defines nth(n; g) as first(skip(n; g)). A successful
         // index stops the index generator as well as the value stream.
         ("nth", 2) => {
             let id = env.id()?;
             let result = eval(argument(args, 0)?, input, env, &mut |n| {
-                take("skip", ops::count(n)?, argument(args, 1)?, input, env, &mut |v| {
-                    emit(v)?;
+                product::window(true, ops::count(n)?, argument(args, 1)?, input, env, &mut |v| {
+                    emit(v?)?;
                     Err(Signal::Stop(id))
                 })
             });
             stopped(result, id)
         }
-        ("limit" | "skip", 2) => eval(argument(args, 0)?, input, env, &mut |n| {
-            take(name, ops::count(n)?, argument(args, 1)?, input, env, emit)
-        }),
         ("range", 1..=3) => arguments(args, input, env, &mut Vec::new(), &mut |xs| range(xs, emit)),
         ("repeat", 1) => loop {
             eval(argument(args, 0)?, input, env, emit)?;
@@ -283,11 +283,7 @@ fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
 }
 
 #[unconfined]
-fn take(name: &str, n: usize, expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
-    if name == "limit" && n == 0 {
-        return Ok(());
-    }
-    let mut left = n;
+fn take(name: &str, expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let mut last = None;
     let mut empty = true;
     let id = env.id()?;
@@ -299,17 +295,7 @@ fn take(name: &str, n: usize, expr: &Expr, input: &Value, env: &Env, emit: &mut 
                 return Ok(());
             }
             "isempty" => {}
-            "first" => emit(v)?,
-            _ => {
-                let (next, send) = crate::quota::step(left, name != "limit");
-                left = next;
-                if send {
-                    emit(v)?;
-                }
-                if name != "limit" || left != 0 {
-                    return Ok(());
-                }
-            }
+            _ => emit(v)?,
         }
         Err(Signal::Stop(id))
     });

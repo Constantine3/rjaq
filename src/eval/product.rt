@@ -1,0 +1,229 @@
+//! Arithmetic, comparisons, object fields and interpolation combine streams
+//! of results. A failure on the left only surfaces if it has a partner on
+//! the right. The consumer may itself fail or stop the product at any time.
+use super::*;
+
+pub(super) type Item<'a> =
+    dyn FnMut(Result<&Value, Signal>) -> Flow + Drop + std::marker::Unconditional + 'a;
+
+// A normal filter can return a signal before or after yielding values.
+// Only intercept its own signals. A stop or failure from the consumer
+// must continue to unwind, even through an enclosing try or label.
+#[unconfined]
+pub(super) fn forward(
+    emit: &mut Item<'_>,
+    run: &mut (dyn FnMut(&mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    stream(emit, &mut |items| run(&mut |v| items(Ok(v))))
+}
+
+#[unconfined]
+fn stream(
+    emit: &mut Item<'_>,
+    run: &mut (dyn FnMut(&mut Item<'_>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    let mut downstream = false;
+    let result = run(&mut |v| {
+        let status = emit(v);
+        downstream = status.is_err();
+        status
+    });
+    match result {
+        Err(Signal::Stop(_) | Signal::Output(_)) => result,
+        Err(signal) if !downstream => emit(Err(signal)),
+        _ => result,
+    }
+}
+
+// These expressions neither consume input nor introduce a second branch.
+fn atom<'a>(expr: &'a Expr, input: &'a Value, env: &'a Env) -> Option<&'a Value> {
+    match expr {
+        Expr::Id => Some(input),
+        Expr::Literal(v) => Some(v),
+        Expr::Var(name) => env.variable(name),
+        _ => None,
+    }
+}
+
+#[unconfined]
+fn computed(value: Result<Value, String>, emit: &mut Item<'_>) -> Flow {
+    match value {
+        Ok(value) => emit(Ok(&value)),
+        Err(message) => emit(Err(message.into())),
+    }
+}
+
+#[unconfined]
+pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -> Flow {
+    match expr {
+        Expr::Id => emit(Ok(input)),
+        Expr::Literal(v) => emit(Ok(v)),
+        Expr::Empty => Ok(()),
+        Expr::Comma(l, r) => {
+            each(l, input, env, emit)?;
+            each(r, input, env, emit)
+        }
+        Expr::Pipe(l, r) => each(l, input, env, &mut |x| match x {
+            Ok(v) => each(r, v, env, emit),
+            Err(signal) => emit(Err(signal)),
+        }),
+        Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
+        Expr::Interpolate(format, parts) => {
+            interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)
+        }
+        Expr::Neg(body) => each(body, input, env, &mut |v| match v {
+            Ok(value) => computed(ops::negate(value), emit),
+            Err(signal) => emit(Err(signal)),
+        }),
+        Expr::Binary(op, l, r) => {
+            if let Some(b) = atom(r, input, env) {
+                if let Some(a) = atom(l, input, env) {
+                    return computed(ops::binary(*op, a, b), emit);
+                }
+                return each(l, input, env, &mut |x| match x {
+                    Ok(a) => computed(ops::binary(*op, a, b), emit),
+                    Err(signal) => emit(Err(signal)),
+                });
+            }
+            each(l, input, env, &mut |x| {
+                each(r, input, env, &mut |y| match (&x, y) {
+                    (Ok(a), Ok(b)) => computed(ops::binary(*op, a, b), emit),
+                    (Err(signal), _) => emit(Err(signal.clone())),
+                    (_, Err(signal)) => emit(Err(signal)),
+                })
+            })
+        }
+        Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| match item {
+            Ok(v) => bind(pat, v, env, &mut |ctx| each(body, input, ctx, emit)),
+            Err(signal) => emit(Err(signal)),
+        }),
+        Expr::Def(defs, body) => each(body, input, &env.push(Binding::Functions(defs)), emit),
+        Expr::If(cases, other) => condition(cases, other, input, env, emit),
+        Expr::Alt(left, right) => {
+            let mut found = false;
+            each(left, input, env, &mut |v| {
+                if matches!(v, Ok(value) if !truthy(value)) {
+                    return Ok(());
+                }
+                found = true;
+                emit(v)
+            })?;
+            if found { Ok(()) } else { each(right, input, env, emit) }
+        }
+        Expr::Try(body, catch) => {
+            let mut downstream = false;
+            let result = eval(body, input, env, &mut |v| {
+                let status = emit(Ok(v));
+                downstream = status.is_err();
+                status
+            });
+            match result {
+                Err(Signal::Error(v)) if !downstream => each(catch, &v, env, emit),
+                Err(Signal::Diagnostic(s)) if !downstream => each(catch, &Value::Str(s), env, emit),
+                _ => result,
+            }
+        }
+        Expr::Label(name, body) => {
+            let id = env.id()?;
+            let ctx = env.push(Binding::Label(name, id));
+            match each(body, input, &ctx, &mut |v| match v {
+                Err(Signal::Break(n)) if n == id => Err(Signal::Break(n)),
+                _ => emit(v),
+            }) {
+                Err(Signal::Break(n)) if id == n => Ok(()),
+                result => result,
+            }
+        }
+        Expr::Call(name, args) => {
+            match calls::resolve(name, args.len(), env) {
+                Some(calls::Resolved::Argument(body, ctx)) => return each(body, input, ctx, emit),
+                Some(calls::Resolved::Function(def, ctx)) => {
+                    return calls::bind_args(&def.args, args, input, env, &ctx, &mut |context| {
+                        let bound = match context {
+                            Ok(scope) => scope,
+                            Err(signal) => return emit(Err(signal)),
+                        };
+                        if def.args.iter().all(|a| a.starts_with('$')) {
+                            return machine::run(def, input, bound, emit);
+                        }
+                        each(&def.body, input, bound, emit)
+                    });
+                }
+                None => {}
+            }
+            match (name.as_str(), args.as_slice()) {
+                ("error", [arg]) => each(arg, input, env, &mut |v| match v {
+                    Ok(x) => emit(Err(Signal::Error(x.clone()))),
+                    Err(signal) => emit(Err(signal)),
+                }),
+                ("limit" | "skip", [count, body]) => each(count, input, env, &mut |n| {
+                    match n.and_then(|v| ops::count(v).map_err(Signal::from)) {
+                        Ok(n) => window(name == "skip", n, body, input, env, emit),
+                        Err(signal) => emit(Err(signal)),
+                    }
+                }),
+                _ => forward(emit, &mut |out| calls::builtin(name, args, input, env, out)),
+            }
+        }
+        // A failed projection is one result of a successful step. A
+        // failed initializer or update ends that fold branch instead.
+        Expr::Fold(project, values, pat, args) => stream(emit, &mut |out| {
+            fold::run(*project, values, pat, args, input, env, out)
+        }),
+        Expr::Path(base, steps) if steps.iter().any(|s| matches!(s.lookup, Lookup::Index(_))) => {
+            let fixed = paths::prepare(base, steps, input, env);
+            each(base, input, env, &mut |item| match item {
+                Err(signal) => emit(Err(signal)),
+                Ok(v) => paths::indices(steps, input, env, &fixed, &mut |keys| match keys {
+                    Ok(keys) => forward(emit, &mut |out| paths::walk(steps, keys, v, out)),
+                    Err(signal) => emit(Err(signal)),
+                }),
+            })
+        }
+        _ => forward(emit, &mut |out| eval(expr, input, env, out)),
+    }
+}
+
+#[unconfined]
+fn condition(
+    cases: &[(Expr, Expr)],
+    other: &Expr,
+    input: &Value,
+    env: &Env,
+    emit: &mut Item<'_>,
+) -> Flow {
+    let Some(((test, yes), more)) = cases.split_first() else {
+        return each(other, input, env, emit);
+    };
+    each(test, input, env, &mut |v| match v {
+        Ok(v) if truthy(v) => each(yes, input, env, emit),
+        Ok(_) => condition(more, other, input, env, emit),
+        Err(signal) => emit(Err(signal)),
+    })
+}
+
+// Errors occupy positions in a generator and remain visible even when
+// skip discards the ordinary values at those positions.
+#[unconfined]
+pub(super) fn window(
+    skip: bool,
+    mut left: usize,
+    body: &Expr,
+    input: &Value,
+    env: &Env,
+    emit: &mut Item<'_>,
+) -> Flow {
+    if !skip && left == 0 {
+        return Ok(());
+    }
+    let id = env.id()?;
+    let result = each(body, input, env, &mut |v| {
+        let (next, send) = crate::quota::step(left, skip);
+        left = next;
+        if send || v.is_err() {
+            emit(v)?;
+        }
+        if !skip && left == 0 { Err(Signal::Stop(id)) } else { Ok(()) }
+    });
+    calls::stopped(result, id)
+}
