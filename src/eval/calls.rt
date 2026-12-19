@@ -197,16 +197,7 @@ pub(super) fn call(
                 Ok(())
             }
         }),
-        ("map", 1) => {
-            let mut out = Vec::new();
-            paths::entries(input, false, &mut |_, item| {
-                eval(argument(args, 0)?, item, env, &mut |x| {
-                    out.push(x.clone());
-                    Ok(())
-                })
-            })?;
-            emit(&Value::array(out))
-        }
+        ("map", 1) => map(argument(args, 0)?, input, env, emit),
         ("nth", 1) => eval(argument(args, 0)?, input, env, &mut |key| {
             paths::select(input, key, false, emit)
         }),
@@ -218,12 +209,13 @@ pub(super) fn call(
         ("repeat", 1) => loop {
             eval(argument(args, 0)?, input, env, emit)?;
         },
+        ("..", 0) => generate("recurse", args, input, env, emit),
         ("recurse", 0..=2) | ("while" | "until", 2) => generate(name, args, input, env, emit),
         ("all" | "any", 1..=2) => quantifier(name == "all", args, input, env, emit),
         ("add", 1) => {
             let mut out = Value::Null;
             eval(argument(args, 0)?, input, env, &mut |x| {
-                out = ops::binary(Op::Add, &out, x)?;
+                ops::accumulate(&mut out, x)?;
                 Ok(())
             })?;
             emit(&out)
@@ -243,7 +235,7 @@ pub(super) fn call(
             update::named(name, args, input, env, emit)
         }
         ("with_entries", 1) => native("to_entries", &[], input, &mut |v| {
-            call("map", args, v, env, &mut |entries| {
+            map(argument(args, 0)?, v, env, &mut |entries| {
                 native("from_entries", &[], entries, emit)
             })
         }),
@@ -255,6 +247,19 @@ pub(super) fn call(
         }
         _ => Err(format!("undefined filter: {}/{}", name, args.len()).into()),
     }
+}
+
+// Builtins that use map internally must not resolve a caller's definition of map.
+#[unconfined]
+fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let mut out = Vec::new();
+    paths::entries(input, false, &mut |_, item| {
+        eval(filter, item, env, &mut |x| {
+            out.push(x.clone());
+            Ok(())
+        })
+    })?;
+    emit(&Value::array(out))
 }
 
 #[unconfined]
@@ -613,6 +618,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                     1
                 )
                 | ("range", 1..=3)
+                | ("..", 0)
                 | ("recurse", 0..=2)
                 | ("all" | "any", 1..=2)
                 | ("limit" | "skip" | "nth" | "while" | "until" | "setpath", 2)

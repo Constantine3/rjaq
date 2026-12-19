@@ -13,6 +13,7 @@ mod time;
 mod values;
 
 pub use format::split;
+pub(crate) use format::append_text;
 pub(crate) use values::indices;
 
 use crate::json::Value::{

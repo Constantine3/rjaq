@@ -466,7 +466,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             }
             Ok(())
         }
-        Expr::Call(name, args) if name.as_str() == "recurse" && args.is_empty() => {
+        Expr::Call(name, args) if matches!(name.as_str(), ".." | "recurse") && args.is_empty() => {
             descend(input, &mut p.to_vec(), emit)
         }
         Expr::Call(name, args) if name.as_str() == "select" && args.len() == 1 => {

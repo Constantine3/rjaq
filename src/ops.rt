@@ -116,6 +116,46 @@ pub fn negate(value: &Value) -> Result<Value, String> {
     }
 }
 
+// The running total belongs to the reduction. Mutating it through
+// copy-on-write preserves input aliases without cloning every prefix.
+pub fn accumulate(total: &mut Value, item: &Value) -> Result<(), String> {
+    use Value::*;
+    match (total, item) {
+        (_, Null) => {}
+        (Array(a), Array(b)) => std::rc::Rc::make_mut(a).extend_from_slice(b),
+        (Str(a), Str(b)) => a.push_str(b),
+        (Bytes(a), Bytes(b)) => a.extend_from_slice(b),
+        (out @ Object(_), Object(fields)) => {
+            for (name, value) in fields.iter() {
+                crate::json::insert(out, Str(name.clone()), value.clone());
+            }
+        }
+        (out, value) => *out = binary(Op::Add, out, value)?,
+    }
+    Ok(())
+}
+
+fn difference(left: &[Value], right: &[Value]) -> Value {
+    // For small lists a linear scan is cheaper than building an index.
+    if left.len() < 16 || right.len() < 16 {
+        let kept = left.iter().filter(|x| {
+            !right.iter().any(|y| compare(x, y) == Ordering::Equal)
+        });
+        return Value::array(kept.cloned().collect());
+    }
+    // Sort references, keeping the order and duplicates of the left side.
+    // NaN (including nested NaN) cannot match even itself or be a sort key.
+    let mut keys: Vec<&Value> = right
+        .iter()
+        .filter(|v| compare(v, v) == Ordering::Equal)
+        .collect();
+    keys.sort_by(|a, b| compare(a, b));
+    let kept = left.iter().filter(|v| {
+        keys.binary_search_by(|key| compare(key, v)).is_err()
+    });
+    Value::array(kept.cloned().collect())
+}
+
 pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     match op {
         Op::Eq => return Ok(Value::Bool(compare(a, b) == Ordering::Equal)),
@@ -133,16 +173,7 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         }
         Op::Sub => {
             if let (Value::Array(x), Value::Array(y)) = (a, b) {
-                let mut out = Vec::new();
-                for item in x.iter() {
-                    if !y
-                        .iter()
-                        .any(|other| compare(item, other) == Ordering::Equal)
-                    {
-                        out.push(item.clone());
-                    }
-                }
-                return Ok(Value::array(out));
+                return Ok(difference(x, y));
             }
         }
         Op::Mul => match (a, b) {
@@ -175,7 +206,8 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         Op::Add => match (a, b) {
             (Value::Null, x) | (x, Value::Null) => return Ok(x.clone()),
             (Value::Str(x), Value::Str(y)) => {
-                let mut out = x.clone();
+                let mut out = String::with_capacity(x.len().saturating_add(y.len()));
+                out.push_str(x);
                 out.push_str(y);
                 return Ok(Value::Str(out));
             }

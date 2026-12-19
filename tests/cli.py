@@ -135,6 +135,11 @@ class Compatibility(CLI):
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
         self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
 
+    def test_with_entries_uses_builtin_map(self):
+        self.check(["-c", "def map(f): []; with_entries(.value += 1)"], '{"a":1}', [{"a": 2}])
+        self.check(["-c", "def map(f): []; with_entries(.value |= map(.))"],
+                   '{"a":[1]}', [{"a": []}])
+
     def test_operators(self):
         self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
         self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],

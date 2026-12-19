@@ -119,7 +119,7 @@ impl Program {
                 let input = fs::File::open(path).map_err(io_error)?;
                 self.process(BufReader::new(input), path, opts, sink)
             };
-            status = if opts.in_place {
+            let file_status = if opts.in_place {
                 replace_file(path, true, &mut run)
             } else {
                 run(out)
@@ -131,6 +131,10 @@ impl Program {
                     (code, format!("{}: {}", path, e))
                 }
             })?;
+            // An empty or fully filtered file leaves the last output unchanged.
+            if file_status != 4 {
+                status = file_status;
+            }
         }
         Ok(status)
     }

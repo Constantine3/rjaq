@@ -63,7 +63,10 @@ fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal
                     s.push_str(&t);
                     Value::Str(s)
                 }
-                (x, y) => ops::binary(Op::Add, &x, &y)?,
+                (mut x, y) => {
+                    ops::accumulate(&mut x, &y)?;
+                    x
+                }
             };
             children.push(Branch { state, pending });
         } else {

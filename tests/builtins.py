@@ -72,6 +72,10 @@ def fixtures():
     ]
     yield "@sh", ["a'b", None, 123, False], "'a'\\''b' null 123 false"
     yield "[@html,(@html|@htmld)]", "a<&>'", ["a&lt;&amp;&gt;&apos;", "a<&>'"]
+    yield "[@html,(@html|@htmld)]", '雪&copy;<>"\'&amp;', [
+        '雪&amp;copy;&lt;&gt;&quot;&apos;&amp;amp;', '雪&copy;<>"\'&amp;',
+    ]
+    yield "@htmld", "&amp;lt;&amp;quot;&amp;amp;", "&lt;&quot;&amp;"
     yield "[.[]|try toboolean catch null]", ["true", False, "True", None, 0], [True, False, None, None, None]
     yield "[.[]|try tonumber catch null]", ["+1", "0.25", "2e2", "1 ", "2a", True], [1, 0.25, 200, None, None, None]
     yield "implode|explode", [-255, -254, -192, 65, 0], [-255, -254, -192, 65, 0]

@@ -177,7 +177,9 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         Expr::Neg(body) => eval(body, input, env, &mut |v| emit(&ops::negate(v)?)),
         Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
         Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
-        Expr::Interpolate(parts) => interpolate(parts, input, env, String::new(), emit),
+        Expr::Interpolate(format, parts) => {
+            interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)
+        }
         Expr::Path(base, steps) => eval(base, input, env, &mut |v| {
             paths::bind_indices(steps, input, env, &mut |keys| {
                 paths::walk(steps, keys, v, emit)
@@ -300,23 +302,26 @@ fn object(
 
 #[unconfined]
 fn interpolate(
+    format: Option<&str>,
     parts: &[Expr],
     input: &Value,
     env: &Env,
-    text: String,
+    text: &mut Vec<u8>,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    let Some((head, more)) = parts.split_first() else {
-        return emit(&Value::Str(text));
+    let Some((Expr::Literal(span), tail)) = parts.split_first() else {
+        return Err("missing literal in interpolation".to_string().into());
     };
+    crate::builtins::append_text(text, None, span)?;
+    let Some((head, more)) = tail.split_first() else {
+        return emit(&json::raw(text.clone()));
+    };
+    // Each result of a generator starts with the same prefix.
+    let prefix = text.len();
     eval(head, input, env, &mut |v| {
-        let mut out = text.clone();
-        if let Value::Str(s) = v {
-            out.push_str(s);
-        } else {
-            out.push_str(&stringify(v));
-        }
-        interpolate(more, input, env, out, emit)
+        text.truncate(prefix);
+        crate::builtins::append_text(text, format, v)?;
+        interpolate(format, more, input, env, text, emit)
     })
 }
 

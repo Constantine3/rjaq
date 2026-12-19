@@ -41,7 +41,8 @@ pub enum Expr {
     Update(Assign, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Collect(Box<Expr>),
-    Interpolate(Vec<Expr>),
+    // Alternating literal spans and expressions, starting and ending with a span.
+    Interpolate(Option<String>, Vec<Expr>),
     Object(Vec<(Expr, Expr)>),
     Try(Box<Expr>, Box<Expr>),
     If(Vec<(Expr, Expr)>, Box<Expr>),
@@ -326,11 +327,11 @@ impl Lexer<'_> {
                 } else {
                     self.space();
                     if self.peek() == Some(b'"') {
-                        Lookup::Index(self.interpolated("tostring", deeper(depth))?)
+                        Lookup::Index(self.interpolated(None, deeper(depth))?)
                     } else if self.peek() == Some(b'@') {
                         let fmt = self.name()?;
                         self.space();
-                        Lookup::Index(self.interpolated(&fmt, deeper(depth))?)
+                        Lookup::Index(self.interpolated(Some(&fmt), deeper(depth))?)
                     } else if initial || self.peek() == Some(b'[') {
                         continue;
                     } else {
@@ -412,7 +413,8 @@ impl Lexer<'_> {
         };
         if self.rest().starts_with("..") {
             self.advance(2);
-            return Ok(Expr::Call("recurse".to_string(), Vec::new()));
+            // Keep the descent operator distinct from a user-defined recurse.
+            return Ok(Expr::Call("..".to_string(), Vec::new()));
         }
         match b {
             b'.' => Ok(Expr::Id),
@@ -434,7 +436,7 @@ impl Lexer<'_> {
                 Ok(Expr::Collect(Box::new(inner)))
             }
             b'{' => self.object(deeper(depth)),
-            b'"' => self.interpolated("tostring", deeper(depth)),
+            b'"' => self.interpolated(None, deeper(depth)),
             b'-' if !matches!(
                 self.text.as_bytes().get(self.pos.saturating_add(1)),
                 Some(b'0'..=b'9')
@@ -502,7 +504,7 @@ impl Lexer<'_> {
             _ => {
                 self.space();
                 if name.starts_with('@') && self.peek() == Some(b'"') {
-                    return self.interpolated(&name, deeper(depth));
+                    return self.interpolated(Some(&name), deeper(depth));
                 }
                 Ok(Expr::Call(name, self.args(depth)?))
             }
@@ -545,7 +547,7 @@ impl Lexer<'_> {
             self.expect(b')')?;
             Ok(e)
         } else if self.peek() == Some(b'"') {
-            self.interpolated("tostring", depth)
+            self.interpolated(None, depth)
         } else if self.peek() == Some(b'$') {
             Ok(Expr::Var(self.var()?))
         } else {
@@ -619,7 +621,7 @@ impl Lexer<'_> {
         }
         Ok(Pattern::Parts(entries))
     }
-    fn interpolated(&mut self, fmt: &str, depth: usize) -> Parsed<Expr> {
+    fn interpolated(&mut self, fmt: Option<&str>, depth: usize) -> Parsed<Expr> {
         guard(depth)?;
         self.expect(b'"')?;
         let mut start = self.pos;
@@ -645,10 +647,7 @@ impl Lexer<'_> {
                 self.advance(1);
                 let expr = self.term(deeper(depth))?;
                 self.expect(b')')?;
-                parts.push(Expr::Pipe(
-                    Box::new(expr),
-                    Box::new(Expr::Call(fmt.to_string(), Vec::new())),
-                ));
+                parts.push(expr);
                 start = self.pos;
             } else {
                 self.advance(1);
@@ -660,7 +659,7 @@ impl Lexer<'_> {
         if parts.len() == 1 {
             Ok(parts.remove(0))
         } else {
-            Ok(Expr::Interpolate(parts))
+            Ok(Expr::Interpolate(fmt.map(|s| s.to_string()), parts))
         }
     }
 }

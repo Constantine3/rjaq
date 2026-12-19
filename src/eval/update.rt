@@ -320,7 +320,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 return result;
             }
             match (name.as_str(), args.len()) {
-                ("recurse", 0) => walk(input, env, change, emit),
+                (".." | "recurse", 0) => walk(input, env, change, emit),
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),

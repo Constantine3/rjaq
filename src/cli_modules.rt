@@ -421,9 +421,37 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
             }
         }
         Expr::Neg(x) | Expr::Collect(x) | Expr::Label(_, x) => resolve(x, scope),
-        Expr::Interpolate(parts) => {
-            for x in parts {
-                resolve(x, scope);
+        Expr::Interpolate(format, parts) => {
+            for part in parts.iter_mut() {
+                resolve(part, scope);
+            }
+            if let Some(name) = format {
+                // Builtin formatters always produce text. A user formatter
+                // may produce any value, so retain normal, right-associated
+                // addition for its results and omit empty literal spans.
+                if !crate::builtins::accepts(name, 0)
+                    || scope.iter().any(|(old, arity, _)| *arity == 0 && old == name)
+                {
+                    rename(name, 0, scope);
+                    let mut sum = None;
+                    while let Some(part) = parts.pop() {
+                        let term = if parts.len() % 2 == 1 {
+                            let call = Expr::Call(name.clone(), Vec::new());
+                            Expr::Pipe(Box::new(part), Box::new(call))
+                        } else if matches!(&part, Expr::Literal(Value::Str(s)) if s.is_empty()) {
+                            continue;
+                        } else {
+                            part
+                        };
+                        sum = Some(match sum {
+                            None => term,
+                            Some(rest) => Expr::Binary(parser::Op::Add, Box::new(term), Box::new(rest)),
+                        });
+                    }
+                    if let Some(sum) = sum {
+                        *expr = sum;
+                    }
+                }
             }
         }
         Expr::Object(fields) => {

@@ -426,31 +426,69 @@ fn unbase64(data: &[u8]) -> ResultValue {
     Ok(string(out))
 }
 
+// Append directly to a template so literals and substitutions can share
+// storage. Plain interpolation never calls a user-defined tostring.
+pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -> Result<(), String> {
+    let formatted;
+    let value = match fmt {
+        None | Some("@text") => input,
+        Some("@html") if matches!(input, Str(_) | Raw(_) | Bytes(_)) => {
+            html(out, bytes(input)?);
+            return Ok(());
+        }
+        Some(name) => {
+            formatted = apply(name, &[], input)?;
+            &formatted
+        }
+    };
+    match value {
+        Str(s) => out.extend_from_slice(s.as_bytes()),
+        Raw(b) | Bytes(b) => out.extend_from_slice(b),
+        _ => out.extend_from_slice(json::stringify(value).as_bytes()),
+    }
+    Ok(())
+}
+
+fn html(out: &mut Vec<u8>, data: &[u8]) {
+    for &byte in data {
+        match byte {
+            b'&' => out.extend_from_slice(b"&amp;"),
+            b'<' => out.extend_from_slice(b"&lt;"),
+            b'>' => out.extend_from_slice(b"&gt;"),
+            b'\'' => out.extend_from_slice(b"&apos;"),
+            b'"' => out.extend_from_slice(b"&quot;"),
+            _ => out.push(byte),
+        }
+    }
+}
+
 fn encode(name: &str, v: &Value) -> ResultValue {
-    let s = if name.starts_with('@') {
-        as_string(v)
+    let converted;
+    let s = if name.starts_with('@') && !matches!(v, Str(_) | Raw(_)) {
+        converted = as_string(v);
+        &converted
     } else {
-        v.clone()
+        v
     };
     if matches!(s, Bytes(_)) {
-        return Err(type_error(&s, "string"));
+        return Err(type_error(s, "string"));
     }
     Ok(match name {
-        "@base64" | "encode_base64" => Str(base64(bytes(&s)?)),
-        "@base64d" | "decode_base64" => unbase64(bytes(&s)?)?,
-        "@uri" | "encode_uri" => Str(encode_uri(bytes(&s)?)),
-        "@urid" | "decode_uri" => decode_uri(bytes(&s)?),
+        "@base64" | "encode_base64" => Str(base64(bytes(s)?)),
+        "@base64d" | "decode_base64" => unbase64(bytes(s)?)?,
+        "@uri" | "encode_uri" => Str(encode_uri(bytes(s)?)),
+        "@urid" | "decode_uri" => decode_uri(bytes(s)?),
         "@html" | "escape_html" => {
-            return transform(&s, |s| {
-                s.replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                    .replace("'", "&apos;")
-                    .replace("\"", "&quot;")
-            })
+            if !matches!(s, Str(_) | Raw(_)) {
+                return Err(type_error(s, "string"));
+            }
+            let data = bytes(s)?;
+            let mut out = Vec::with_capacity(data.len());
+            html(&mut out, data);
+            string(out)
         }
         "@htmld" | "unescape_html" => {
-            return transform(&s, |s| {
+            return transform(s, |s| {
                 s.replace("&lt;", "<")
                     .replace("&gt;", ">")
                     .replace("&apos;", "'")

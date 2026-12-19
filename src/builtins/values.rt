@@ -215,6 +215,34 @@ pub(crate) fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, Strin
     Ok(out)
 }
 
+// Only indices needs the entire match list. Search from the requested
+// end and convert the UTF-8 byte offset to a character position once.
+fn index(input: &Value, needle: &Value, last: bool) -> ResultValue {
+    let position = match (input, needle) {
+        (Str(s), Str(p)) if !p.is_empty() => {
+            let byte = if last { s.rfind(p.as_str()) } else { s.find(p.as_str()) };
+            byte.and_then(|i| s.get(..i)).map(|prefix| prefix.chars().count())
+        }
+        (Array(a), Array(b)) if !b.is_empty() && b.len() <= a.len() => {
+            let end = a.len().saturating_sub(b.len());
+            let matches = |i: &usize| {
+                a.get(*i..).is_some_and(|tail| tail.iter().zip(b.iter()).all(|(x, y)| same(x, y)))
+            };
+            if last { (0..=end).rev().find(matches) } else { (0..=end).find(matches) }
+        }
+        (Array(_), Array(_)) | (Str(_), Str(_)) => None,
+        (Array(a), _) => {
+            let matches = |i: &usize| a.get(*i).is_some_and(|v| same(v, needle));
+            if last { (0..a.len()).rev().find(matches) } else { (0..a.len()).find(matches) }
+        }
+        _ => {
+            let all = indices(input, needle)?;
+            return Ok(if last { all.last() } else { all.first() }.cloned().unwrap_or(Null));
+        }
+    };
+    Ok(position.map(size).unwrap_or(Null))
+}
+
 // With an explicit depth, jaq uses map(...) | add. An empty addition is
 // null, but reaching the depth limit contributes an array even if it is
 // empty. Track that distinction while appending into one output buffer.
@@ -280,12 +308,7 @@ fn transpose(v: &Value) -> ResultValue {
 fn add(v: &Value) -> ResultValue {
     let mut sum = Null;
     for item in elements(v)? {
-        match (&mut sum, item) {
-            (Array(a), Array(b)) => std::rc::Rc::make_mut(a).extend_from_slice(b),
-            (Str(a), Str(b)) => a.push_str(b),
-            (Bytes(a), Bytes(b)) => a.extend_from_slice(b),
-            _ => sum = ops::binary(Op::Add, &sum, item)?,
-        }
+        ops::accumulate(&mut sum, item)?;
     }
     Ok(sum)
 }
@@ -395,14 +418,7 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "contains" => Bool(contains(input, arg(args, 0)?)),
         "inside" => Bool(contains(arg(args, 0)?, input)),
         "indices" => Value::array(indices(input, arg(args, 0)?)?),
-        "index" => indices(input, arg(args, 0)?)?
-            .first()
-            .cloned()
-            .unwrap_or(Null),
-        "rindex" => indices(input, arg(args, 0)?)?
-            .last()
-            .cloned()
-            .unwrap_or(Null),
+        "index" | "rindex" => return index(input, arg(args, 0)?, name == "rindex"),
         "bsearch" => {
             let needle = arg(args, 0)?;
             match array(input)?.binary_search_by(|x| compare(x, needle)) {

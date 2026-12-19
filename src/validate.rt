@@ -110,7 +110,7 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
             visit(r, scope)?;
         }
         Expr::Neg(x) | Expr::Collect(x) => visit(x, scope)?,
-        Expr::Interpolate(xs) => {
+        Expr::Interpolate(_, xs) => {
             for x in xs {
                 visit(x, scope)?;
             }

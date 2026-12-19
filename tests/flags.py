@@ -235,6 +235,22 @@ class Flags(unittest.TestCase):
         self.check(["--from", "raw0", "-cs"], b'a\0b\0', b'["a","b"]\n')
         self.check(["--raw-output0"], b'"a\\u0000b"', status=2)
 
+    def test_string_interpolation(self):
+        self.check(["-Rr", r'"a\(.)b"'], b'\xff', b'a\xffb\n')
+        self.check(["-Rr", r'@html "<p>\(.)</p>"'], b'\xff&', b'<p>\xff&amp;</p>\n')
+        self.check(["-nc", r'def tostring: "X"; [tostring, "\(1)", "\(true)"]'],
+                   expected=b'["X","1","true"]\n')
+        self.check(["-nc", r'def @f: .; [@f "\(1)", @f "\(1)\(2)", @f "a\(null)b"]'],
+                   expected=b'[1,3,"ab"]\n')
+        self.check(["-n", r'def @f: .; @f "a\(1)"'], status=5)
+
+    def test_formatter_scope_and_generator_prefixes(self):
+        self.check(["-nc", r'def @html: .; [@html "\(1)\(2)", @html "\([1])\([2])"]'],
+                   expected=b'[3,[1,2]]\n')
+        self.check(["-c", r'[@html "<\(.[])-\(1,2)>"]'], b'["&","<"]',
+                   b'["<&amp;-1>","<&amp;-2>","<&lt;-1>","<&lt;-2>"]\n')
+        self.check(["-n", r'@missing "\(1)"'], status=3)
+
     def test_input_cursor(self):
         self.check(["-c", "[.,input]"], b'0 1\n2 3', b'[0,1]\n[2,3]\n')
         self.check(["-nc", "[.,inputs]"], b'0 1\n2 3', b'[null,0,1,2,3]\n')
@@ -243,6 +259,22 @@ class Flags(unittest.TestCase):
         self.check(["-cs"], b'', b'[]\n')
         self.check(["-e"], status=4)
         self.check(["-e"], b'true false', b'true\nfalse\n', 1)
+
+    def test_exit_status_across_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = Path(directory, "a.json"), Path(directory, "b.json")
+            args = ["-ec", 'select(type == "boolean")', a, b]
+            a.write_bytes(b'true')
+            b.write_bytes(b'')
+            self.check(args, expected=b'true\n')
+            a.write_bytes(b'false')
+            b.write_bytes(b'1')
+            self.check(args, expected=b'false\n', status=1)
+            b.write_bytes(b'true')
+            self.check(args, expected=b'false\ntrue\n')
+            a.write_bytes(b'')
+            b.write_bytes(b'1')
+            self.check(args, status=4)
 
     def test_bindings(self):
         self.check(["-nc", "--args", "--arg", "x", "a", "$ARGS", "1", "--", "--arg"],
