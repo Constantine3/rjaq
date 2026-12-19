@@ -28,7 +28,7 @@ use cli::{Bindings, Failure, Options};
 use eval::Runtime;
 use json::Value;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
 #[derive(Drop)]
@@ -79,9 +79,9 @@ impl Program {
     }
 
     #[unconfined]
-    fn process<R: BufRead + Drop + 'static>(
+    fn process<R: Read + Drop + 'static>(
         &self,
-        reader: R,
+        reader: BufReader<R>,
         path: &str,
         opts: &Options,
         out: &mut dyn Write,
@@ -173,55 +173,17 @@ fn replace_file(
     result
 }
 
-// Buffer one unfinished group of lines. A JSON string may not contain an
-// unescaped newline. The JSON parser checks the actual syntax and nesting.
-fn scan_line(line: &[u8], mut depth: usize) -> usize {
-    let mut quoted = false;
-    let mut escaped = false;
-    for &b in line {
-        if escaped {
-            escaped = false;
-        } else if quoted && b == b'\\' {
-            escaped = true;
-        } else if b == b'"' {
-            quoted = !quoted;
-        } else if !quoted {
-            match b {
-                b'#' => break,
-                b'[' | b'{' => depth = depth.saturating_add(1),
-                b']' | b'}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-    }
-    if quoted {
-        0
-    } else {
-        depth
-    }
-}
-
 #[derive(Drop)]
-struct Records<R: Drop> {
-    reader: R,
+struct Records<R: Read + Drop> {
+    reader: json::Stream<R>,
     format: String,
-    text: Vec<u8>,
-    pos: usize,
-    line: usize,
-    first: usize,
-    done: bool,
 }
 
-impl<R: BufRead + Drop + 'static> Records<R> {
-    fn new(reader: R, format: String) -> Self {
+impl<R: Read + Drop + 'static> Records<R> {
+    fn new(reader: BufReader<R>, format: String) -> Self {
         Self {
-            reader,
+            reader: json::Stream::new(reader),
             format,
-            text: Vec::new(),
-            pos: 0,
-            line: 1,
-            first: 1,
-            done: false,
         }
     }
 
@@ -230,7 +192,7 @@ impl<R: BufRead + Drop + 'static> Records<R> {
             // These formats require UTF-8 up front. Keep parse errors in
             // stream order, including after any complete documents.
             let mut text = String::new();
-            self.reader.read_to_string(&mut text).map_err(io_error)?;
+            self.reader.inner_mut().read_to_string(&mut text).map_err(io_error)?;
             let mut values = Vec::new();
             let result = cli_formats::parse(&self.format, text.as_bytes(), &mut |v| {
                 values.push(v.clone());
@@ -274,7 +236,7 @@ impl<R: BufRead + Drop + 'static> Records<R> {
     fn slurp(mut self) -> Result<Value, Failure> {
         if self.format.as_str() == "raw" {
             let mut bytes = Vec::new();
-            self.reader.read_to_end(&mut bytes).map_err(io_error)?;
+            self.reader.inner_mut().read_to_end(&mut bytes).map_err(io_error)?;
             return Ok(cli::raw(bytes));
         }
         let mut values = Vec::new();
@@ -287,7 +249,7 @@ impl<R: BufRead + Drop + 'static> Records<R> {
 
     fn read(&mut self) -> Result<Option<Value>, Failure> {
         if !matches!(self.format.as_str(), "json" | "raw" | "raw0") {
-            return cli_formats::next(&self.format, &mut self.reader).map_err(|e| (5, e));
+            return cli_formats::next(&self.format, self.reader.inner_mut()).map_err(|e| (5, e));
         }
         if self.format.as_str() != "json" {
             let delimiter = if self.format.as_str() == "raw0" {
@@ -298,6 +260,7 @@ impl<R: BufRead + Drop + 'static> Records<R> {
             let mut bytes = Vec::new();
             if self
                 .reader
+                .inner_mut()
                 .read_until(delimiter, &mut bytes)
                 .map_err(io_error)?
                 == 0
@@ -312,37 +275,7 @@ impl<R: BufRead + Drop + 'static> Records<R> {
             }
             return Ok(Some(cli::raw(bytes)));
         }
-        loop {
-            let next = json::parse_next_bytes(&self.text, &mut self.pos)
-                .map_err(|e| (5, format!("input starting at line {}: {}", self.first, e)))?;
-            if next.is_some() || self.done {
-                return Ok(next);
-            }
-            self.pos = 0;
-            self.text.clear();
-            self.first = self.line;
-            let mut depth = 0;
-            loop {
-                let start = self.text.len();
-                let n = self
-                    .reader
-                    .read_until(b'\n', &mut self.text)
-                    .map_err(io_error)?;
-                if n == 0 {
-                    self.done = true;
-                    break;
-                }
-                self.line = self.line.saturating_add(1);
-                let line = self
-                    .text
-                    .get(start..)
-                    .ok_or_else(|| (5, "input buffer shrank".to_string()))?;
-                depth = scan_line(line, depth);
-                if depth == 0 {
-                    break;
-                }
-            }
-        }
+        self.reader.read()
     }
 }
 

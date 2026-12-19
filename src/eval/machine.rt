@@ -69,12 +69,16 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
     } else {
         None
     };
-    let mut stack = vec![(&def.body, input.clone(), Vec::new())];
-    while let Some((mut e, mut v, mut locals)) = stack.pop() {
+    // The caller keeps the original input alive for the whole invocation.
+    // Own a value only when a pipe or fold replaces it. Comma branches can
+    // keep borrowing the same input even when it is a very large string.
+    let mut stack = vec![(&def.body, None::<Value>, Vec::new())];
+    while let Some((mut e, mut owned, mut locals)) = stack.pop() {
         loop {
+            let v = owned.as_ref().unwrap_or(input);
             match e {
                 Expr::Comma(l, r) => {
-                    stack.push((&**r, v.clone(), locals.clone()));
+                    stack.push((&**r, owned.clone(), locals.clone()));
                     e = l;
                 }
                 Expr::Def(defs, body) => {
@@ -84,18 +88,18 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                 Expr::If(cases, other) if cases.iter().all(|(test, _)| single(test, None)) => {
                     e = other;
                     for (test, body) in cases {
-                        if truthy(&one(test, &v, &locals, env)?) {
+                        if truthy(&one(test, v, &locals, env)?) {
                             e = body;
                             break;
                         }
                     }
                 }
                 Expr::Pipe(source, body) if single(source, None) => {
-                    v = one(source, &v, &locals, env)?;
+                    owned = Some(one(source, v, &locals, env)?);
                     e = body;
                 }
                 Expr::Bind(source, Pattern::Var(name), body) if single(source, None) => {
-                    let bound = one(source, &v, &locals, env)?;
+                    let bound = one(source, v, &locals, env)?;
                     locals.push(Local::Variable(name, bound));
                     e = body;
                 }
@@ -105,10 +109,10 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                         && single(&args[0], None)
                         && single(&args[1], None) =>
                 {
-                    let initial = one(&args[0], &v, &locals, env)?;
-                    let bound = one(source, &v, &locals, env)?;
+                    let initial = one(&args[0], v, &locals, env)?;
+                    let bound = one(source, v, &locals, env)?;
                     locals.push(Local::Variable(name, bound));
-                    v = one(&args[1], &initial, &locals, env)?;
+                    owned = Some(one(&args[1], &initial, &locals, env)?);
                     e = &args[2];
                 }
                 Expr::Call(name, args) => {
@@ -150,17 +154,17 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                             let var = param
                                 .strip_prefix('$')
                                 .ok_or_else(|| "expected value parameter".to_string())?;
-                            bound.push(Local::Variable(var, one(arg, &v, &locals, env)?));
+                            bound.push(Local::Variable(var, one(arg, v, &locals, env)?));
                         }
                         locals = bound;
                         e = &def.body;
                         continue;
                     }
-                    enter(&locals, env, &mut |ctx| eval(e, &v, ctx, emit))?;
+                    enter(&locals, env, &mut |ctx| eval(e, v, ctx, emit))?;
                     break;
                 }
                 _ => {
-                    enter(&locals, env, &mut |ctx| eval(e, &v, ctx, emit))?;
+                    enter(&locals, env, &mut |ctx| eval(e, v, ctx, emit))?;
                     break;
                 }
             }

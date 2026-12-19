@@ -53,6 +53,34 @@ class Compatibility(CLI):
         wide = {str(i): i for i in range(70)}
         self.check(["-c", ".[]"], json.dumps(wide)[:-1] + ', "0":100}', [100, *range(1, 70)])
 
+    def test_json_string_boundaries(self):
+        # Start each sequence on the last byte of a read buffer.
+        data = ""
+        expected = []
+        for boundary, tail in [
+            (8192, r'\n\t\r\b\f\/\\\"'),
+            (65536, '雪😀'),
+            (131072, r'\uD83D\uDE00\u0000\u96ea'),
+            (196608, r'\"#},]\\'),
+        ]:
+            line = '"' + 'x' * (boundary - len(data.encode()) - 2) + tail + '"'
+            expected.append(json.loads(line))
+            data += line + '\n'
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "events.jsonl")
+            log.write_bytes(data.encode())
+            self.check(["-c", ".", log], "", expected)
+            self.check(["-nc", "--slurpfile", "rows", log, "$rows[]"], "", expected)
+        self.check(["-c", "."], data, expected)
+
+    def test_large_string_followed_by_more_inputs(self):
+        texts = ['工具😀\n\t\\"' * 131072, '', '尾😀']
+        records = [json.dumps({"id": i, "text": text}, ensure_ascii=False)
+                   for i, text in enumerate(texts)]
+        data = records[0] + " " + records[1] + "\r\n" + records[2]
+        self.check(["-c", "def size: utf8bytelength; [.id, (.text | size)]"], data,
+                   [[i, len(text.encode())] for i, text in enumerate(texts)])
+
     def test_default_filter(self):
         self.check([], "", [])
         self.check([], '{"a":[1]}', '{\n  "a": [\n    1\n  ]\n}\n')

@@ -22,6 +22,21 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_input_returns_complete_object_on_open_pipe(self):
+        # Keep the writer open. A self-delimiting value needs neither a
+        # trailing newline nor EOF, and input should not wait for another.
+        reader, writer = os.pipe()
+        try:
+            os.write(writer, b'{"log":"done"}')
+            proc = subprocess.run([self.program, "-nc", "input"], stdin=reader,
+                                  capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout, b'{"log":"done"}\n')
+            self.assertEqual(proc.stderr, b"")
+        finally:
+            os.close(writer)
+            os.close(reader)
+
     def test_halt_rolls_back_output(self):
         with tempfile.TemporaryDirectory() as directory:
             src = Path(directory, "input")

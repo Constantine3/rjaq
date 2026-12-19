@@ -87,13 +87,9 @@ pub fn single(text: &str) -> Result<Value, String> {
 }
 
 pub fn many(text: &str) -> Result<Vec<Value>, String> {
-    many_bytes(text.as_bytes())
-}
-
-fn many_bytes(bytes: &[u8]) -> Result<Vec<Value>, String> {
     let mut pos = 0;
     let mut values = Vec::new();
-    while let Some(value) = json::parse_next_bytes(bytes, &mut pos)? {
+    while let Some(value) = json::parse_next(text, &mut pos)? {
         values.push(value);
     }
     Ok(values)
@@ -101,9 +97,9 @@ fn many_bytes(bytes: &[u8]) -> Result<Vec<Value>, String> {
 
 #[unconfined]
 pub fn json_file(path: &str) -> Result<Value, Failure> {
-    let data = fs::read(path).map_err(|e| (2, format!("{}: {}", path, e)))?;
-    many_bytes(&data)
-        .map(Value::array)
+    let file = fs::File::open(path).map_err(|e| (2, format!("{}: {}", path, e)))?;
+    json::Stream::new(std::io::BufReader::new(file))
+        .read_array()
         .map_err(|e| (2, format!("{}: {}", path, e)))
 }
 

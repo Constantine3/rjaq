@@ -1,6 +1,7 @@
 //! JSON values shared by the input reader, filter lexer and evaluator.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
 use std::rc::Rc;
 
 use crate::cursor::{deeper, MAX_DEPTH};
@@ -149,7 +150,7 @@ pub fn insert(obj: &mut Value, key: Value, value: Value) {
 pub fn raw(bytes: Vec<u8>) -> Value {
     match String::from_utf8(bytes) {
         Ok(text) => Value::Str(text),
-        Err(e) => Value::Raw(e.as_bytes().to_vec()),
+        Err(e) => Value::Raw(e.into_bytes()),
     }
 }
 
@@ -159,50 +160,179 @@ pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> 
 }
 
 pub fn parse_next_bytes(text: &[u8], pos: &mut usize) -> Result<Option<Value>, String> {
-    let mut reader = Reader {
-        text,
-        pos: *pos,
-        filter: false,
-    };
-    reader.space();
-    if reader.pos == text.len() {
-        *pos = reader.pos;
-        return Ok(None);
-    }
-    let value = reader.value(0)?;
+    let mut reader = Reader::new(text, *pos, false);
+    let value = reader.next(false)?;
     *pos = reader.pos;
-    Ok(Some(value))
+    Ok(value)
 }
 
 /// The filter lexer consumes one scalar and handles its own delimiters.
 pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
-    let mut reader = Reader {
-        text: text.as_bytes(),
-        pos: *pos,
-        filter: true,
-    };
+    let mut reader = Reader::new(text.as_bytes(), *pos, true);
     let value = reader.scalar()?;
     *pos = reader.pos;
     Ok(value)
 }
 
-#[derive(Drop)]
-struct Reader<'a> {
-    text: &'a [u8],
-    pos: usize,
-    filter: bool,
+// In-memory literals and streaming input share one grammar. Borrow the
+// current buffer until we have consumed every byte, even inside a token.
+trait Source: Drop {
+    const FIXED: bool;
+    fn buffer(&self) -> &[u8];
+    fn refill(&mut self) -> std::io::Result<bool>;
 }
 
-impl Reader<'_> {
+impl Source for &[u8] {
+    const FIXED: bool = true;
+    fn buffer(&self) -> &[u8] {
+        self
+    }
+
+    fn refill(&mut self) -> std::io::Result<bool> {
+        Ok(false)
+    }
+}
+
+impl<R: Read + Drop> Source for BufReader<R> {
+    const FIXED: bool = false;
+    fn buffer(&self) -> &[u8] {
+        BufReader::buffer(self)
+    }
+
+    fn refill(&mut self) -> std::io::Result<bool> {
+        self.consume(self.buffer().len());
+        loop {
+            match self.fill_buf() {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => return result.map(|bytes| !bytes.is_empty()),
+            }
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Stream<R: Read + Drop>(Reader<BufReader<R>>);
+
+impl<R: Read + Drop> Stream<R> {
+    pub fn new(input: BufReader<R>) -> Self {
+        Self(Reader::new(input, 0, false))
+    }
+
+    // Non-JSON formats use the underlying reader exclusively.
+    pub fn inner_mut(&mut self) -> &mut BufReader<R> {
+        &mut self.0.text
+    }
+
+    pub fn read(&mut self) -> Result<Option<Value>, (i32, String)> {
+        let result = self.0.next(true);
+        if let Some(error) = self.0.io_error.take() {
+            return Err((2, error));
+        }
+        result.map_err(|e| (5, format!("input starting at line {}: {}", self.0.first, e)))
+    }
+
+    // Imports and --slurpfile report offsets from the start of the file.
+    pub fn read_array(mut self) -> Result<Value, String> {
+        let mut values = Vec::new();
+        loop {
+            let result = self.0.next(false);
+            if let Some(error) = self.0.io_error.take() {
+                return Err(error);
+            }
+            let Some(mut value) = result? else {
+                return Ok(Value::array(values));
+            };
+            value.compact_row();
+            values.push(value);
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Reader<S: Source> {
+    text: S,
+    pos: usize,
+    filter: bool,
+    eof: bool,
+    io_error: Option<String>,
+    // Absolute byte offset of this buffer, then the line and byte origins
+    // used for diagnostics on a possibly multi-line record.
+    base: usize,
+    line: usize,
+    first: usize,
+    origin: usize,
+    number_start: Option<usize>,
+    prefix: Vec<u8>,
+}
+
+impl<S: Source> Reader<S> {
+    fn new(text: S, pos: usize, filter: bool) -> Self {
+        Self {
+            text,
+            pos,
+            filter,
+            eof: S::FIXED,
+            io_error: None,
+            base: 0,
+            line: 1,
+            first: 1,
+            origin: 0,
+            number_start: None,
+            prefix: Vec::new(),
+        }
+    }
+
+    fn next(&mut self, line_offsets: bool) -> Result<Option<Value>, String> {
+        self.space(line_offsets);
+        match self.peek() {
+            None => Ok(None),
+            Some(_) => self.value(0).map(Some),
+        }
+    }
+
+    fn offset(&self) -> usize {
+        self.base.saturating_add(self.pos).saturating_sub(self.origin)
+    }
+
     fn error(&self, message: &str) -> String {
-        format!("{} at byte {}", message, self.pos)
+        format!("{} at byte {}", message, self.offset())
     }
 
     fn advance(&mut self, width: usize) {
-        self.pos = crate::cursor::advance(self.pos, width, self.text.len());
+        self.pos = crate::cursor::advance(self.pos, width, self.text.buffer().len());
     }
-    fn peek(&self) -> Option<u8> {
-        self.text.get(self.pos).copied()
+
+    fn refill(&mut self) -> bool {
+        if self.eof {
+            return false;
+        }
+        // A number needs its original decimal spelling. Normally it is a
+        // single borrowed slice. Save only a prefix split across buffers.
+        if let Some(start) = self.number_start {
+            let Some(bytes) = self.text.buffer().get(start..) else {
+                self.io_error = Some("invalid number boundaries".to_string());
+                return false;
+            };
+            self.prefix.extend_from_bytes(bytes);
+            self.number_start = Some(0);
+        }
+        self.base = self.base.saturating_add(self.pos);
+        self.pos = 0;
+        match self.text.refill() {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => self.io_error = Some(e.to_string()),
+        }
+        self.eof = true;
+        false
+    }
+
+    #[inline]
+    fn peek(&mut self) -> Option<u8> {
+        if self.pos == self.text.buffer().len() && !self.refill() {
+            return None;
+        }
+        self.text.buffer().get(self.pos).copied()
     }
 
     fn take(&mut self, byte: u8) -> bool {
@@ -213,26 +343,30 @@ impl Reader<'_> {
         false
     }
 
-    fn is_space(&self) -> bool {
-        matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r'))
-    }
-
-    fn space(&mut self) {
+    fn space(&mut self, between: bool) {
         loop {
-            while self.is_space() {
-                self.advance(1);
-            }
-            if !self.take(b'#') {
-                break;
-            }
-            while !matches!(self.peek(), None | Some(b'\n')) {
-                self.advance(1);
+            match self.peek() {
+                Some(b' ' | b'\t' | b'\r') => self.advance(1),
+                Some(b'\n') => {
+                    self.advance(1);
+                    self.line = self.line.saturating_add(1);
+                    if between {
+                        self.first = self.line;
+                        self.origin = self.base.saturating_add(self.pos);
+                    }
+                }
+                Some(b'#') => {
+                    while !matches!(self.peek(), None | Some(b'\n')) {
+                        self.advance(1);
+                    }
+                }
+                _ => break,
             }
         }
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, String> {
-        self.space();
+        self.space(false);
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_DEPTH => {
                 Err(self.error("JSON nesting limit exceeded"))
@@ -246,13 +380,13 @@ impl Reader<'_> {
     fn array(&mut self, depth: usize) -> Result<Value, String> {
         self.advance(1);
         let mut items = Vec::new();
-        self.space();
+        self.space(false);
         if self.take(b']') {
             return Ok(Value::array(items));
         }
         loop {
             items.push(self.value(depth)?);
-            self.space();
+            self.space(false);
             if self.take(b']') {
                 return Ok(Value::array(items));
             }
@@ -267,14 +401,14 @@ impl Reader<'_> {
         // Build the fields directly while this reader is the only owner.
         let mut fields = Fields::new(Vec::new());
         let mut general = None;
-        self.space();
+        self.space(false);
         if self.take(b'}') {
             return Ok(Value::Object(Rc::new(fields)));
         }
         loop {
-            self.space();
+            self.space(false);
             let key = self.value(depth)?;
-            self.space();
+            self.space(false);
             if !self.take(b':') {
                 return Err(self.error("expected ':' after object key"));
             }
@@ -287,7 +421,7 @@ impl Reader<'_> {
             } else if let Value::Str(key) = key {
                 fields.insert(key, value);
             }
-            self.space();
+            self.space(false);
             if self.take(b'}') {
                 return Ok(general.unwrap_or_else(|| Value::Object(Rc::new(fields))));
             }
@@ -318,28 +452,30 @@ impl Reader<'_> {
     }
 
     fn digits(&mut self) -> Result<(), String> {
-        let start = self.pos;
+        if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            return Err(self.error("expected digit"));
+        }
         while matches!(self.peek(), Some(b'0'..=b'9')) {
             self.advance(1);
-        }
-        if self.pos == start {
-            return Err(self.error("expected digit"));
         }
         Ok(())
     }
 
     fn number(&mut self) -> Result<Value, String> {
-        let start = self.pos;
+        self.number_start = Some(self.pos);
         let negative = self.take(b'-');
         if !negative {
             self.take(b'+');
         }
-        if self
-            .text
-            .get(self.pos..)
-            .is_some_and(|s| s.starts_with(b"Infinity"))
-        {
-            self.advance(8);
+        if self.peek() == Some(b'I') {
+            let offset = self.offset();
+            for byte in b"Infinity" {
+                if !self.take(*byte) {
+                    return Err(format!("expected digit at byte {}", offset));
+                }
+            }
+            self.number_start = None;
+            self.prefix.clear();
             return Ok(Value::Float(if negative {
                 f64::NEG_INFINITY
             } else {
@@ -360,12 +496,17 @@ impl Reader<'_> {
             }
             self.digits()?;
         }
-        let token = std::str::from_utf8(
-            self.text
-                .get(start..self.pos)
-                .ok_or("invalid token boundaries")?,
-        )
-        .map_err(|_| self.error("invalid JSON number"))?;
+        let start = self.number_start.take().ok_or("missing number start")?;
+        let last = self.text.buffer().get(start..self.pos)
+            .ok_or("invalid token boundaries")?;
+        let mut prefix = std::mem::take(&mut self.prefix);
+        let bytes = if prefix.is_empty() {
+            last
+        } else {
+            prefix.extend_from_bytes(last);
+            prefix.as_slice()
+        };
+        let token = std::str::from_utf8(bytes).map_err(|_| self.error("invalid JSON number"))?;
         if fraction || exponent {
             // Decimal spelling is preserved until a numeric operation needs it.
             Ok(Value::Decimal(token.to_string()))
@@ -420,55 +561,52 @@ impl Reader<'_> {
             return Err(self.error("expected quoted string"));
         }
         let mut result = Vec::new();
-        let mut start = self.pos;
-        while let Some(byte) = self.peek() {
-            // Unescaped spans are copied byte-for-byte. Escapes yield Unicode scalars.
-            match byte {
-                b'"' => {
-                    result.extend_from_slice(
-                        self.text
-                            .get(start..self.pos)
-                            .ok_or("invalid token boundaries")?,
-                    );
+        loop {
+            // Copy ordinary text and simple escapes directly out of this
+            // buffer. Only a split escape or a Unicode escape needs peek().
+            let buffer = self.text.buffer();
+            let mut bytes = buffer.get(self.pos..).ok_or("invalid token boundaries")?;
+            loop {
+                let (plain, tail) = bytes
+                    .split_at_checked(string_span(bytes))
+                    .ok_or("invalid token boundaries")?;
+                result.extend_from_bytes(plain);
+                if let [b'\\', code, rest @ ..] = tail {
+                    if let Some(c) = simple_escape(*code) {
+                        result.push(c);
+                        bytes = rest;
+                        continue;
+                    }
+                }
+                bytes = tail;
+                break;
+            }
+            self.pos = buffer.len().saturating_sub(bytes.len());
+            match bytes.first().copied() {
+                Some(b'"') => {
                     self.advance(1);
                     return Ok(raw(result));
                 }
-                b'\\' => {
-                    result.extend_from_slice(
-                        self.text
-                            .get(start..self.pos)
-                            .ok_or("invalid token boundaries")?,
-                    );
+                Some(b'\\') => {
                     self.advance(1);
                     let mut buf = [0; 4];
-                    result.extend_from_slice(self.escape()?.encode_utf8(&mut buf).as_bytes());
-                    start = self.pos;
+                    result.extend_from_bytes(self.escape()?.encode_utf8(&mut buf).as_bytes());
                 }
-                0..=31 => return Err(self.error("unescaped control character")),
-                _ => self.advance(1),
+                Some(_) => return Err(self.error("unescaped control character")),
+                None if !self.refill() => return Err(self.error("unterminated string")),
+                None => {}
             }
         }
-        Err(self.error("unterminated string"))
     }
 
     fn escape(&mut self) -> Result<char, String> {
-        let ch = match self.peek() {
-            Some(b'"') => '"',
-            Some(b'\\') => '\\',
-            Some(b'/') => '/',
-            Some(b'b') => '\x08',
-            Some(b'f') => '\x0c',
-            Some(b'n') => '\n',
-            Some(b'r') => '\r',
-            Some(b't') => '\t',
-            Some(b'u') => {
-                self.advance(1);
-                return self.unicode();
-            }
-            _ => return Err(self.error("invalid string escape")),
-        };
+        if self.take(b'u') {
+            return self.unicode();
+        }
+        let ch = self.peek().and_then(simple_escape)
+            .ok_or_else(|| self.error("invalid string escape"))?;
         self.advance(1);
-        Ok(ch)
+        Ok(ch as char)
     }
 
     fn hex_step(&mut self, prefix: u32) -> Result<u32, String> {
@@ -506,7 +644,7 @@ impl Reader<'_> {
                 None => {
                     return Err(format!(
                         "invalid low surrogate at byte {}",
-                        self.pos.saturating_sub(4)
+                        self.offset().saturating_sub(4)
                     ))
                 }
             }
@@ -517,10 +655,51 @@ impl Reader<'_> {
             Some(ch) => Ok(ch),
             None => Err(format!(
                 "unpaired surrogate at byte {}",
-                self.pos.saturating_sub(4)
+                self.offset().saturating_sub(4)
             )),
         }
     }
+}
+
+#[inline]
+fn simple_escape(byte: u8) -> Option<u8> {
+    match byte {
+        b'"' | b'\\' | b'/' => Some(byte),
+        b'b' => Some(8),
+        b'f' => Some(12),
+        b'n' => Some(b'\n'),
+        b'r' => Some(b'\r'),
+        b't' => Some(b'\t'),
+        _ => None,
+    }
+}
+
+// Find the first quote, backslash or control byte in a string. Subtraction
+// can borrow into a later lane, so only the first flagged byte is reliable.
+#[inline]
+fn string_span(bytes: &[u8]) -> usize {
+    const ONE: u64 = 0x0101010101010101;
+    const HIGH: u64 = 0x8080808080808080;
+    let mut rest = bytes;
+    while let Some((chunk, tail)) = rest.split_first_chunk::<8>() {
+        let word = u64::from_le_bytes(*chunk);
+        let quote = word ^ (ONE * 0x22);
+        let slash = word ^ (ONE * 0x5c);
+        let flags = ((word.wrapping_sub(ONE * 0x20) & !word)
+            | (quote.wrapping_sub(ONE) & !quote)
+            | (slash.wrapping_sub(ONE) & !slash)) & HIGH;
+        if flags != 0 {
+            let lane = (flags.trailing_zeros() / 8) as usize;
+            return bytes.len().saturating_sub(rest.len()).saturating_add(lane);
+        }
+        rest = tail;
+    }
+    for (i, &byte) in rest.iter().enumerate() {
+        if matches!(byte, b'"' | b'\\' | 0..=31) {
+            return bytes.len().saturating_sub(rest.len()).saturating_add(i);
+        }
+    }
+    bytes.len()
 }
 
 pub fn stringify(v: &Value) -> String {
@@ -632,4 +811,18 @@ pub fn unpadded_decimal(s: &str) -> String {
         "0"
     };
     format!("{}{}{}", sign, zero, digits)
+}
+
+#[test]
+fn string_span_stops_at_first_special_byte() {
+    // Exercise every byte in each lane, including borrow into the next lane.
+    for pos in 0..16 {
+        for byte in 0u8..=255 {
+            let mut text = [0x80u8; 24];
+            text[pos] = byte;
+            text[16] = b'"';
+            let stop = matches!(byte, b'"' | b'\\' | 0..=31);
+            assert_eq!(string_span(&text), if stop { pos } else { 16 });
+        }
+    }
 }
