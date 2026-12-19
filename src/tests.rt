@@ -248,6 +248,22 @@ fn yaml_plain_mapping_colons() {
 
 #[test]
 #[unconfined]
+fn yaml_flow_sequence_pairs() {
+    check("fromyaml", r#""['a:b': 1]""#, &[r#"[{"a:b":1}]"#]);
+    check(
+        "fromyaml",
+        r#""[x: 1, x: 2, x:3, 'x: 4', [nested: true]]""#,
+        &[r#"[{"x":1},{"x":2},"x:3","x: 4",[{"nested":true}]]"#],
+    );
+    check(
+        "fromyaml",
+        r#""[true: 1, [a,b]: c, : empty]""#,
+        &[r#"[{true:1},{["a","b"]:"c"},{null:"empty"}]"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn yaml_quotes_in_plain_strings() {
     let data = r#"["=\"",1,"x \"hi",2]"#;
     check("toyaml | fromyaml", data, &[data]);

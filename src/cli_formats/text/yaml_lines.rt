@@ -99,7 +99,7 @@ fn flow(
     let mut line = first;
     loop {
         let content = match scan.find(line, b'#', false) {
-            Some(index) => line.get(..index).ok_or("invalid YAML comment")?,
+            Some((index, _)) => line.get(..index).ok_or("invalid YAML comment")?,
             None => line,
         };
         if scan.quote == 0 {

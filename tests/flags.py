@@ -120,6 +120,14 @@ class Flags(unittest.TestCase):
         self.check(["--from", "yaml", "-c"], b'http://host:80: up\n', b'{"http://host:80":"up"}\n')
         self.check(["--from", "yaml", "-c"], b'{a:[1,2],b:{k: 3}}', b'{"a":[1,2],"b":{"k":3}}\n')
 
+    def test_yaml_nested_flow_pair(self):
+        # A comma in the braced value belongs to that value, even when
+        # the surrounding sequence entry omits its own braces.
+        data = b"[a: &v {x: 1, y: 2}, b: *v]"
+        expected = b'[{"a":{"x":1,"y":2}},{"b":{"x":1,"y":2}}]\n'
+        self.check(["--from", "yaml", "-c"], data, expected)
+        self.check(["-Rsc", "fromyaml"], data, expected)
+
     def test_yaml_quotes_in_plain_strings(self):
         for data, expected in [
             (b"[a 'b, 1]", b"""["a 'b",1]"""),

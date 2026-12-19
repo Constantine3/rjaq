@@ -30,6 +30,26 @@ def cases():
     yield "yaml", "? foo\n:\n  ? x\n  : y", {"foo": {"x": "y"}}
     yield "yaml", "- ? key\n  : value", [{"key": "value"}]
     yield "yaml", "{? foo: bar}", {"foo": "bar"}
+    # Each pair in a flow sequence is its own one-entry mapping.
+    yield "yaml", "['a:b': 1]", [{"a:b": 1}]
+    yield "yaml", "[x: 1, x: 2, y]", [{"x": 1}, {"x": 2}, "y"]
+    yield "yaml", '[!!str 1: 2, "a,b":3, "k":[1, 2]]', [{"1": 2}, {"a,b": 3}, {"k": [1, 2]}]
+    yield "yaml", "[? foo, key:, ? next: true, a:b: 2]", [
+        {"foo": None}, {"key": None}, {"next": True}, {"a:b": 2},
+    ]
+    yield "yaml", 'items: [k: # comment\n  "x: y", nested: [a: 2], m: {k: 1}, z]', {
+        "items": [{"k": "x: y"}, {"nested": [{"a": 2}]}, {"m": {"k": 1}}, "z"],
+    }
+    yield "yaml", "[k: &v [1,2], copy: *v, &id host: *id, *id]", [
+        {"k": [1, 2]}, {"copy": [1, 2]}, {"host": "host"}, "host",
+    ]
+    yield "yaml", '["a: b", a:1, http://host:80, 12:34, ?x, ?]', [
+        "a: b", "a:1", "http://host:80", "12:34", "?x", "?",
+    ]
+    yield "yaml", '[?: x, a: ?, b: "-", c: -3]', [{"?": "x"}, {"a": "?"}, {"b": "-"}, {"c": -3}]
+    for bad in ["[a: b: c]", "[a: *missing]", "[a:[1,2]]", "[? ]", "[? : b]", "[x: -]", "[x: ? y]"]:
+        yield "yaml", bad, None
+    yield "toml", 'a = ["x": 1]', None
     yield "yaml", "--- ? foo\n: bar", None
     for bad in [r"\x", r"\x9", r"\x0Z", r"\u123", r"\uD800", r"\uD800\uDC00",
                 r"\uDFFF", r"\U00110000", r"\UFFFFFFFF", r"\q", r"\'", r"\#"]:

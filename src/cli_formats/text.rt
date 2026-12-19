@@ -29,7 +29,7 @@ struct Scan {
 }
 
 impl Scan {
-    fn find(&mut self, s: &str, wanted: u8, toml: bool) -> Option<usize> {
+    fn find(&mut self, s: &str, wanted: u8, toml: bool) -> Option<(usize, Position)> {
         let mut position = Position::Start;
         let mut escaped = false;
         let mut space = true;
@@ -66,7 +66,7 @@ impl Scan {
                 _ => self.depth == 0,
             };
             if b == wanted && boundary {
-                return Some(i);
+                return Some((i, position));
             }
             match b {
                 b'"' | b'\'' if toml || position == Position::Start => self.quote = b,
@@ -95,7 +95,11 @@ impl Scan {
 }
 
 fn delimiter(s: &str, wanted: u8, toml: bool) -> Option<(&str, &str)> {
-    let i = Scan::default().find(s, wanted, toml)?;
+    let (i, _) = Scan::default().find(s, wanted, toml)?;
+    split_delimiter(s, i)
+}
+
+fn split_delimiter(s: &str, i: usize) -> Option<(&str, &str)> {
     Some((s.get(..i)?, s.get(i.checked_add(1)?..)?))
 }
 
@@ -349,6 +353,39 @@ fn anchor(s: &str) -> Result<(&str, &str), String> {
     ))
 }
 
+// In a flow sequence [a: 1, b: 2] each pair is a separate mapping.
+// A bare entry is a key without a value only in braces or after "? ".
+fn yaml_flow_pair(field: &str, sequence: bool) -> Result<Option<(&str, &str)>, String> {
+    // Only a separated '?' introduces a key. In [?, ?: 1] both are text.
+    let explicit = explicit_key(field).filter(|_| field != "?");
+    let field = explicit.unwrap_or(field);
+    if sequence && field.is_empty() {
+        return Err("expected YAML key".to_string());
+    }
+    let Some((i, position)) = Scan::default().find(field, b':', false) else {
+        if sequence && explicit.is_none() {
+            return Ok(None);
+        }
+        return Ok(Some((field, "")));
+    };
+    let (key, value) = split_delimiter(field, i).ok_or("invalid YAML mapping")?;
+    if sequence {
+        // Unlike ["key":[1]], [key:[1]] lacks separation after a plain key.
+        if position != Position::Closed && matches!(value.as_bytes().first(), Some(b'[' | b'{')) {
+            return Err("expected whitespace after YAML key".to_string());
+        }
+        let body = value.trim_start();
+        if (explicit.is_some() && key.is_empty() && !body.is_empty())
+            || item(body)
+            || (body != "?" && explicit_key(body).is_some())
+            || delimiter(body, b':', false).is_some()
+        {
+            return Err("invalid YAML flow pair".to_string());
+        }
+    }
+    Ok(Some((key, value)))
+}
+
 fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     if depth >= 128 {
         return Err("collection nesting limit exceeded".to_string());
@@ -388,41 +425,37 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         text.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
     }
     .ok_or("unclosed collection")?
-    .trim();
+    .trim_start();
     let mut list = Vec::new();
     let mut object = Value::Object(Vec::new());
     let mut declared = Vec::new();
     while !rest.is_empty() {
         let (field, next) = delimiter(rest, b',', toml).unwrap_or((rest, ""));
-        let field = field.trim();
         if field.is_empty() {
             return Err("empty collection entry".to_string());
         }
-        if array {
-            list.push(inline(field, toml, depth + 1, anchors)?);
-        } else {
-            let (name, value) = if toml {
-                delimiter(field, b'=', true).ok_or("expected key-value pair")?
+        if toml && !array {
+            let (name, value) = delimiter(field, b'=', true).ok_or("expected key-value pair")?;
+            let val = inline(value, true, depth + 1, anchors)?;
+            let keys = path(name)?;
+            declare(&mut declared, &keys, 0, Declaration::Assigned)?;
+            set(&mut object, &keys, Some(val), false)?;
+        } else if !toml && let Some((name, value)) = yaml_flow_pair(field, array)? {
+            // Count the implicit mapping and bind any key anchor before its value.
+            let child = if array { depth + 2 } else { depth + 1 };
+            let key = inline(name, false, child, anchors)?;
+            let val = inline(value, false, child, anchors)?;
+            if array {
+                let mut entry = Value::Object(Vec::new());
+                json::insert(&mut entry, key, val);
+                list.push(entry);
             } else {
-                // A flow mapping can omit the value, e.g. {a:b, c:d}.
-                delimiter(field, b':', false).unwrap_or((field, ""))
-            };
-            let val = inline(value, toml, depth + 1, anchors)?;
-            if toml {
-                let keys = path(name)?;
-                declare(&mut declared, &keys, 0, Declaration::Assigned)?;
-                set(&mut object, &keys, Some(val), false)?;
-            } else {
-                let key = inline(
-                    explicit_key(name).unwrap_or(name),
-                    false,
-                    depth + 1,
-                    anchors,
-                )?;
                 json::insert(&mut object, key, val);
             }
+        } else {
+            list.push(inline(field, toml, depth + 1, anchors)?);
         }
-        rest = next.trim();
+        rest = next.trim_start();
     }
     if array {
         Ok(Value::array(list))
