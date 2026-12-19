@@ -1,0 +1,63 @@
+# Round-trip differences from jaq
+
+These examples were reproduced with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
+on x86-64 Linux. The results describe that revision only. Run the examples
+again with `rjaq` in place of `jaq` to compare. The regression tests live
+in [tests/flags.py](../tests/flags.py).
+
+## A negative number becomes two records
+
+```sh
+printf '%s\n' '-042' | jaq -cs .
+printf '%s\n' '[-042]' | jaq -c .
+jaq -nc '"-042" | [fromjson]'
+```
+
+The first and third commands print `[0,42]` and exit successfully. The
+second fails with status 5. The [XJON grammar](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L35-L40)
+explicitly includes `-042`. For comparison, `042` and `+042` both produce a
+single input, and `jaq -n -- '-042'` evaluates the filter literal as `-42`.
+The [input reader](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-json/src/read.rs#L114-L128)
+uses hifijson 0.5.1. Its [number scanner](https://github.com/01mf02/hifijson/blob/62eb097afa7f777f5da35f89cfd40296bc14048a/src/num.rs#L80-L104)
+ends the integer part after a minus followed by zero.
+
+rjaq reads one negative number and prints `[-42]` in all three examples.
+
+## YAML changes string types and merges keys
+
+```sh
+printf '%s\n' '{"a ":1,"a":2}' | jaq --to yaml | jaq -c --from yaml
+jaq -nc '["+1", ".5", "amy "] | toyaml | fromyaml'
+```
+
+The first pipeline succeeds but prints only `{"a":2}`. The space in
+the first key disappears and the second value replaces the first. The
+second command yields `[1,0.5,"amy"]`. The [YAML writer](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/yaml.rs#L148-L173)
+leaves these scalars unquoted. rjaq quotes them, preserving both keys,
+the string types and the trailing space.
+
+## TOML cannot read back an empty key
+
+```sh
+printf '%s\n' '{"":1}' | jaq --to toml
+printf '%s\n' '{"":1}' | jaq --to toml | jaq -c --from toml
+```
+
+The [TOML writer](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/toml.rs#L68-L78)
+outputs ` = 1`. Reading that line fails with status 5, even though this
+input falls within the [documented round-trip scope](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L239-L242).
+rjaq emits `"" = 1`, which both readers accept.
+
+## XML attribute delimiters collide with the value
+
+```sh
+printf '%s\n' "<p title='say \"hi\"'/>" | jaq --from xml --to xml .
+```
+
+The [XML writer](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/xml.rs#L147-L160)
+outputs `<p title="say "hi""/>`, which fails to parse as XML. The
+[manual](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L349-L352)
+documents that entities are kept verbatim. Using a single-quoted delimiter
+for this input keeps the value intact without decoding or re-encoding any
+entity. rjaq does this and only escapes embedded double quotes as
+`&quot;` when a constructed value contains both kinds of quotation mark.

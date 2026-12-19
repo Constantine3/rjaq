@@ -5,11 +5,12 @@ pub use calls::accepts;
 mod fold;
 mod machine;
 mod paths;
+mod repl;
 mod update;
 
 use crate::json::{self, stringify, Value};
 use crate::ops;
-use crate::parser::{self, Assign, Definition, Expr, Lookup, Op, Pattern, Step};
+use crate::parser::{Assign, Definition, Expr, Lookup, Op, Pattern, Step};
 pub use crate::runtime::Runtime;
 use std::cmp::Ordering;
 
@@ -41,6 +42,7 @@ type Emit<'a> = dyn FnMut(&Value) -> Flow + Drop + std::marker::Unconditional + 
 #[derive(Drop)]
 enum Binding<'a> {
     Root,
+    Imports(&'a [(String, Value)]),
     Variable(&'a str, &'a Value),
     Functions(&'a [Definition]),
     Argument(&'a str, &'a Expr, &'a Env<'a>),
@@ -77,10 +79,12 @@ impl<'a> Env<'a> {
     fn variable(&self, name: &str) -> Option<&Value> {
         let mut scope = Some(self);
         while let Some(frame) = scope {
-            if let Binding::Variable(n, v) = &frame.binding {
-                if *n == name {
-                    return Some(*v);
+            match &frame.binding {
+                Binding::Variable(n, v) if *n == name => return Some(*v),
+                Binding::Imports(vars) if name != "#input_filename" => {
+                    return vars.iter().rev().find(|(n, _)| n == name).map(|(_, value)| value);
                 }
+                _ => {}
             }
             scope = frame.parent;
         }

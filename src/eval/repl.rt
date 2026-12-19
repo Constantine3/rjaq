@@ -1,0 +1,232 @@
+//! Interactive filters share their input cursor and output settings with
+//! the enclosing program. Each nested prompt has its own history cursor.
+use super::*;
+use std::fs::{File, OpenOptions};
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+
+fn cache_path() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("XDG_CACHE_HOME") {
+        if dir.starts_with('/') {
+            return Some(PathBuf::from(dir).join("jaq-history"));
+        }
+    }
+    let home = std::env::var("HOME").ok()?;
+    if !home.starts_with('/') {
+        return None;
+    }
+    Some(PathBuf::from(home).join(".cache/jaq-history"))
+}
+
+fn decode(line: &str) -> String {
+    let mut result = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            result.push(c);
+        } else {
+            match chars.next() {
+                Some('n') => result.push('\n'),
+                Some('\\') => result.push('\\'),
+                _ => return line.to_string(),
+            }
+        }
+    }
+    result
+}
+
+fn encode(line: &str) -> String {
+    line.replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+#[derive(Drop)]
+struct History {
+    lines: Vec<String>,
+    file: Option<File>,
+    escaped: bool,
+}
+
+impl History {
+    #[unconfined]
+    fn open() -> Option<Self> {
+        if !io::stdin().is_terminal() {
+            return None;
+        }
+        // This target is Linux. Do not follow a symlink or wait on a FIFO.
+        const NOFOLLOW: i32 = 0x20000;
+        const NONBLOCK: i32 = 0x800;
+        let path = cache_path()?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(NOFOLLOW | NONBLOCK)
+            .open(path.as_path())
+            .ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        if text.is_empty() {
+            file.write_all(b"#V2\n").ok()?;
+            return Some(Self {
+                lines: Vec::new(),
+                file: Some(file),
+                escaped: true,
+            });
+        }
+        let escaped = text.starts_with("#V2\n");
+        let mut lines = Vec::new();
+        for line in text.lines().skip(if escaped { 1 } else { 0 }) {
+            lines.push(if escaped {
+                decode(line)
+            } else {
+                line.to_string()
+            });
+        }
+        Some(Self {
+            lines,
+            file: Some(file),
+            escaped,
+        })
+    }
+
+    // A terminal in canonical mode delivers navigation keys on Enter.
+    // Keep this translation local to interactive prompts.
+    fn recall(&self, line: &str) -> String {
+        let mut tail = line;
+        let mut i = self.lines.len();
+        while let Some(rest) = tail.strip_prefix("\x1b[A") {
+            i = i.saturating_sub(1);
+            tail = rest;
+        }
+        if i < self.lines.len() {
+            return format!("{}{}", self.lines[i], tail);
+        }
+        line.to_string()
+    }
+
+    #[unconfined]
+    fn record(&mut self, command: &str) {
+        if self
+            .lines
+            .last()
+            .is_some_and(|line| line.as_str() == command)
+        {
+            return;
+        }
+        self.lines.push(command.to_string());
+        if let Some(file) = self.file.as_mut() {
+            let mut entry = if self.escaped {
+                encode(command)
+            } else {
+                command.to_string()
+            };
+            entry.push('\n');
+            if file.write_all(entry.as_bytes()).is_err() {
+                self.file = None;
+            }
+        }
+    }
+}
+
+#[unconfined]
+pub(super) fn run(input: &Value, env: &Env) -> Flow {
+    let runtime = env.runtime;
+    let depth = runtime.repl_depth.get();
+    let level = depth
+        .checked_add(1)
+        .ok_or_else(|| "REPL nesting overflow".to_string())?;
+    let mut first = true;
+    let mut history = History::open().unwrap_or_else(|| History {
+        lines: Vec::new(),
+        file: None,
+        escaped: true,
+    });
+    let colored = runtime.printer.as_ref().is_some_and(|p| p.colored());
+    let marker = if colored { "\x1b[1m>\x1b[0m " } else { "> " };
+    let prompt = format!("{}{}", "  ".repeat(depth), marker);
+    loop {
+        if runtime.repl_stop.get() == level {
+            return Ok(());
+        }
+        if level < runtime.repl_stop.get() {
+            runtime.repl_stop.set(0);
+        }
+        io::stdout()
+            .write_all(prompt.as_bytes())
+            .map_err(|e| e.to_string())?;
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        if io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            if first {
+                runtime.repl_stop.set(level);
+            }
+            return Ok(());
+        }
+        first = false;
+        let line = line.trim_end_matches(['\n', '\r']);
+        if line.trim().is_empty() {
+            continue;
+        }
+        let command = if io::stdin().is_terminal() {
+            history.recall(line)
+        } else {
+            line.to_string()
+        };
+        history.record(&command);
+        // Each line is a new program. Carry the input value and the
+        // stream across prompts, but isolate definitions and imports.
+        let mut options = crate::cli::Options::default();
+        options.filter = Some(command);
+        let mut vars = Vec::new();
+        let expr = match crate::cli_modules::load(&options, &mut vars) {
+            Ok(expr) => expr,
+            Err((_, msg)) => {
+                eprintln!("Error: {}", msg);
+                continue;
+            }
+        };
+        if let Err(msg) = crate::validate::check(&expr, &vars) {
+            eprintln!("Error: {}", msg);
+            continue;
+        }
+        let root = Env {
+            runtime,
+            parent: None,
+            binding: Binding::Imports(&vars),
+        };
+        runtime.repl_depth.set(level);
+        let result = eval(&expr, input, &root, &mut |v| {
+            if let Some(printer) = &runtime.printer {
+                let bytes = printer.record(v)?;
+                io::stdout().write_all(&bytes).map_err(|e| e.to_string())?;
+            } else {
+                println!("{}", stringify(v));
+            }
+            Ok(())
+        });
+        runtime.repl_depth.set(depth);
+        match result {
+            Err(Signal::Diagnostic(s)) => eprintln!("Error: {}", s),
+            Err(Signal::Error(v)) => eprintln!("Error: {}", stringify(&v)),
+            Err(Signal::Halt(_)) | Ok(()) => {}
+            Err(other) => return Err(other),
+        }
+    }
+}
+
+#[test]
+fn history_escapes() {
+    for line in ["", "a\nb", "a\\nb", "\\", ".x | \"雪\"", "\\n\n\\n"] {
+        assert!(decode(&encode(line)) == line);
+    }
+}

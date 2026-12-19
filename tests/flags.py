@@ -36,11 +36,17 @@ class Flags(unittest.TestCase):
                     self.assertEqual(dest.read_bytes(), b"42")
                     self.assertEqual(set(Path(directory).iterdir()), {src, dest})
 
+    def test_toml_empty_key(self):
+        self.check(["--to", "toml"], b'{"":1}', b'"" = 1\n')
+        self.check(["-c", "totoml | fromtoml"], b'{"":1}', b'{"":1}\n')
+
     def test_signed_json_tokens(self):
-        self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"0\n12\n0\n0\n12\n12\n-0.12\n-0e1\n")
-        self.check(["-c"], b'{"x":-01}', status=5)
-        self.check(["-c"], b"[-01]", status=5)
+        self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"-12\n0\n12\n12\n-0.12\n-0e1\n")
+        self.check(["-cs", "."], b"-042", b"[-42]\n")
+        self.check(["-c"], b'{"x":-01}', b'{"x":-1}\n')
+        self.check(["-c"], b"[-01]", b"[-1]\n")
         self.check(["-nc", "[-01]"], expected=b"[-1]\n")
+        self.check(["-nc", '"-042" | [fromjson, tonumber]'], expected=b"[-42,-42]\n")
 
     def test_nested_inputs(self):
         for n in (128, 129, 256, 511, 512):
@@ -52,6 +58,31 @@ class Flags(unittest.TestCase):
             self.check(["-nc", "+".join(["1"] * n)], expected=f"{n}\n".encode())
         self.check(["-c"], b"[" * 513 + b"1" + b"]" * 513, status=5)
         self.check(["-nc", "(" * 512 + "." + ")" * 512], status=3)
+
+    def test_yaml_string_types(self):
+        for source, yaml in [
+            (b'["+1",".5","-.5","+.5"]', b'["+1", ".5", "-.5", "+.5"]'),
+            (b'["+2e-3","+.INF","+0x10"]', b'["+2e-3", "+.INF", "+0x10"]'),
+            (b'{"+1":"a",".5":"b"}', b'{"+1": a, ".5": b}'),
+            (b'{"a ":1,"a":2}', b'{"a ": 1, a: 2}'),
+            (b'[".config","+tag","-path","+1h",".5s"]', b'[.config, +tag, -path, +1h, .5s]'),
+        ]:
+            with self.subTest(source=source):
+                self.check(["--to", "yaml", "-c"], source, b"---\n" + yaml + b"\n...\n")
+                self.check(["-c", "toyaml | fromyaml"], source, source + b"\n")
+        self.check(["--to", "yaml"], b'{"x":"+1","y":".5"}', b'---\nx: "+1"\ny: ".5"\n...\n')
+
+    def test_xml_attribute_quotes(self):
+        for document in [
+            b"""<p title='say "hi"'/>\n""",
+            b"""<p title="it's mine"/>\n""",
+            b"""<p title='A &amp; "B"' id="1"/>\n""",
+        ]:
+            with self.subTest(document=document):
+                self.check(["--from", "xml", "--to", "xml"], document, document)
+                self.check(["-r", "--from", "xml", "toxml"], document, document)
+        source = br"""{"t":"p","a":{"title":"it's \"A &amp; B\""}}"""
+        self.check(["--to", "xml"], source, b"""<p title="it's &quot;A &amp; B&quot;"/>\n""")
 
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')

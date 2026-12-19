@@ -95,7 +95,8 @@ impl Program {
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
         let stream = Records::new(reader, format.to_string());
-        let runtime = stream.runtime(vars, opts.slurp)?;
+        let mut runtime = stream.runtime(vars, opts.slurp)?;
+        runtime.printer = Some(self.printer.clone());
         if opts.null_input {
             self.apply(&runtime, &Value::Null, out, &mut status)?;
         } else {

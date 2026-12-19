@@ -229,7 +229,16 @@ fn get<'a>(fields: &'a Object, key: &str) -> Option<&'a Value> {
 
 fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
     for (key, value) in object(attrs)? {
-        out.push_str(&format!(" {}=\"{}\"", key, text(value)?));
+        // Attribute text retains its original entity references. Change
+        // delimiters where possible so we leave those references intact.
+        let value = text(value)?;
+        if !value.contains('"') {
+            out.push_str(&format!(" {}=\"{}\"", key, value));
+        } else if !value.contains('\'') {
+            out.push_str(&format!(" {}='{}'", key, value));
+        } else {
+            out.push_str(&format!(" {}=\"{}\"", key, value.replace('"', "&quot;")));
+        }
     }
     Ok(())
 }

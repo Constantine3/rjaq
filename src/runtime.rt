@@ -11,6 +11,8 @@ pub struct Runtime {
     pub vars: Bindings,
     pub serial: Cell<usize>,
     pub repl_depth: Cell<usize>,
+    pub repl_stop: Cell<usize>,
+    pub printer: Option<crate::output::Printer>,
     source: RefCell<Option<Source>>,
 }
 
@@ -25,6 +27,8 @@ impl Runtime {
             vars,
             serial: Cell::new(0),
             repl_depth: Cell::new(0),
+            repl_stop: Cell::new(0),
+            printer: None,
             source: RefCell::new(Some(source)),
         }
     }

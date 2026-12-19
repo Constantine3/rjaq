@@ -49,7 +49,11 @@ The evaluator supports streams, recursive definitions, filter parameters,
 lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
 `include` and `import`. Use `-f` to run a filter file. For interactive
-evaluation try `bazel-bin/rjaq -n repl`.
+evaluation try `bazel-bin/rjaq -n repl`. Ctrl-D exits a prompt. Interactive
+sessions append commands to `jaq-history` in the user cache directory
+(`XDG_CACHE_HOME` or `$HOME/.cache`) when available. In terminal line mode
+press Up then Enter to recall a previous command. This uses terminal line
+editing and lacks rustyline's live editing interface.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CBOR, CSV, TSV, logfmt, XML, TOML and YAML. Decimal literals retain their
@@ -145,6 +149,10 @@ examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
 ## Scope
+
+[Round-trip differences](docs/compatibility.md) documents four cases
+where rjaq preserves data that the pinned jaq version splits, changes or
+cannot read back. The examples cover XJON, YAML, TOML and XML.
 
 This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
 browser playground are separate upstream products. The JSON reader accepts

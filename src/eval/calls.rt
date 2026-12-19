@@ -157,7 +157,7 @@ pub(super) fn call(
             }
             Ok(())
         }
-        ("repl", 0) => repl(input, env, env.runtime.repl_depth.get()),
+        ("repl", 0) => repl::run(input, env),
         ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
         ("error", 1) => eval(argument(args, 0)?, input, env, &mut |x| {
             Err(Signal::Error(x.clone()))
@@ -512,47 +512,6 @@ fn substitute(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Em
             with_flags(&Value::Str(String::new()))
         }
     })
-}
-
-#[unconfined]
-fn repl(input: &Value, env: &Env, depth: usize) -> Flow {
-    use std::io::Write;
-    loop {
-        let prompt = format!("{}> ", "  ".repeat(depth));
-        std::io::stdout()
-            .write_all(prompt.as_bytes())
-            .map_err(|e| e.to_string())?;
-        std::io::stdout().flush().map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        if std::io::stdin()
-            .read_line(&mut line)
-            .map_err(|e| e.to_string())?
-            == 0
-        {
-            return Ok(());
-        }
-        match parser::parse(&line) {
-            Err(msg) => eprintln!("{}", msg),
-            Ok(expr) => {
-                env.runtime.repl_depth.set(
-                    depth
-                        .checked_add(1)
-                        .ok_or_else(|| "REPL nesting overflow".to_string())?,
-                );
-                let r = eval(&expr, input, env, &mut |v| {
-                    println!("{}", stringify(v));
-                    Ok(())
-                });
-                env.runtime.repl_depth.set(depth);
-                match r {
-                    Err(Signal::Diagnostic(s)) => eprintln!("Error: {}", s),
-                    Err(Signal::Error(v)) => eprintln!("Error: {}", stringify(&v)),
-                    Err(other) => return Err(other),
-                    Ok(()) => {}
-                }
-            }
-        }
-    }
 }
 
 #[unconfined]

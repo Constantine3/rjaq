@@ -281,11 +281,9 @@ impl Reader<'_> {
                 f64::INFINITY
             }));
         }
-        // The signed JSON lexer finishes the integer part at -0.
-        // Subsequent digits start another input or a container error.
-        if !(negative && !self.filter && self.take(b'0')) {
-            self.digits()?;
-        }
+        // XJON permits leading zeros after either sign. Consume the
+        // entire run so -042 cannot turn into two records, 0 and 42.
+        self.digits()?;
         let fraction = self.take(b'.');
         if fraction {
             self.digits()?;

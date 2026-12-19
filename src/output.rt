@@ -4,7 +4,7 @@ use crate::json::{self, Value};
 use crate::{cli_formats, ops};
 use std::io::IsTerminal;
 
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Printer {
     format: String,
     indent: String,
@@ -55,20 +55,30 @@ fn yaml_plain(text: &str) -> bool {
     }
     if matches!(
         text.to_ascii_lowercase().as_str(),
-        "null" | "on" | "off" | "yes" | "no" | "true" | "false" | ".nan" | ".inf" | "-.inf"
+        "null" | "on" | "off" | "yes" | "no" | "true" | "false" | ".nan" | ".inf" | "-.inf" | "+.inf"
     ) {
         return false;
     }
     let bytes = text.as_bytes();
     let first = bytes[0];
-    if first.is_ascii_digit() || b",[]{}#&*!|>'\"%@".contains(&first) || first == 96 {
+    // The YAML reader resolves signed integers and fractions without
+    // a leading zero even in key position. Preserve their string type.
+    let unsigned = text
+        .strip_prefix('+')
+        .or_else(|| text.strip_prefix('-'))
+        .unwrap_or(text);
+    let positive_radix = first == b'+'
+        && (unsigned.starts_with("0x") || unsigned.starts_with("0o") || unsigned.starts_with("0b"));
+    if first.is_ascii_digit()
+        || (first == b'-' && bytes.get(1).is_some_and(|b| b.is_ascii_digit()))
+        || positive_radix
+        || ((first == b'+' || unsigned.starts_with('.')) && text.parse::<f64>().is_ok())
+        || b",[]{}#&*!|>'\"%@".contains(&first)
+        || first == 96
+    {
         return false;
     }
-    if b"-?:".contains(&first)
-        && (bytes.len() == 1
-            || bytes[1].is_ascii_whitespace()
-            || (first == b'-' && bytes[1].is_ascii_digit()))
-    {
+    if b"-?:".contains(&first) && (bytes.len() == 1 || bytes[1].is_ascii_whitespace()) {
         return false;
     }
     for (i, &byte) in bytes.iter().enumerate() {
@@ -90,6 +100,10 @@ fn yaml_plain(text: &str) -> bool {
 }
 
 impl Printer {
+    pub fn colored(&self) -> bool {
+        !self.colors.is_empty()
+    }
+
     #[unconfined]
     pub fn new(opts: &Options) -> Result<Self, String> {
         let format = opts.to.clone().unwrap_or_else(|| {
