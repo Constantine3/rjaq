@@ -323,8 +323,11 @@ fn bessel_pair(x: Real, second: bool) -> (Real, Real) {
 // Miller's downward recurrence when the order exceeds x. Renormalize
 // intermediate values to avoid overflowing before the final division.
 fn downward(x: Real, n: usize, j0: Real, j1: Real) -> Real {
-    if x < 1e-160 {
-        return 0.0;
+    // Here n >= 2. For tiny x the leading J_2 term is x^2/8 and the
+    // correction is below binary64 precision. J_n for n >= 3 rounds to
+    // zero. Avoid the large recurrence coefficients in this regime.
+    if x < 1e-110 {
+        return if n == 2 { (x * 0.125) * x } else { 0.0 };
     }
     let mut here: Real = 1.0;
     let mut after: Real = 0.0;

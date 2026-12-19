@@ -363,3 +363,41 @@ fn cbor_requires_single_byte_boolean_and_null() {
         check("try (tobytes | fromcbor) catch 42", raw, &["42"]);
     }
 }
+
+#[test]
+#[unconfined]
+fn scalb_preserves_representable_powers() {
+    check(
+        "[scalb(0.5;1024),scalb(2;-1075),scalb(0;1024),scalb(-0.5;1024.0)]",
+        "null",
+        &["[8.98846567431158e307,5e-324,0.0,-8.98846567431158e307]"],
+    );
+    check(
+        "[scalb(1;0.5) == (2 | sqrt), (scalb(1;1e100) | isinfinite),
+          scalb(1;-1e100), copysign(1;scalb(-0.0;1024))]",
+        "null",
+        &["[true,true,0.0,-1.0]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn tiny_bessel_arguments() {
+    check(
+        "[jn(2;.), jn(-2;.), jn(3;.), copysign(1;jn(3;-.))]",
+        "1e-150",
+        &["[1.25e-301,1.25e-301,0.0,-1.0]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn bessel_rounds_to_the_smallest_subnormal() {
+    // J_2(x) is x^2/8 to binary64 precision here. Check both sides of
+    // the rounding boundary without an absolute error tolerance.
+    check(
+        "[jn(2;4e-162), jn(2;5e-162), jn(-2;-5e-162)]",
+        "null",
+        &["[0.0,5e-324,5e-324]"],
+    );
+}

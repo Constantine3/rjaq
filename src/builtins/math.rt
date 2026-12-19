@@ -259,6 +259,8 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "nextafter" | "nexttoward" if x < y => x.next_up(),
         "nextafter" | "nexttoward" => x.next_down(),
         "pow" => x.powf(y),
+        // Forming 2^y first can overflow or underflow even when x*2^y fits.
+        "scalb" if y.is_finite() && y.fract() == 0.0 => scale(x, y.cast()),
         "scalb" => plain(Real::new(x) * Real::new(2.0_f64.powf(y))),
         "fma" => x.mul_add(y, number(arg(args, 2)?)?),
         _ => return Err(format!("unknown math filter: {}", name)),

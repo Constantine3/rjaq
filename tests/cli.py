@@ -136,6 +136,12 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_extreme_floats(self):
+        self.check(["-nc", "[scalb(0.5;1024),scalb(2;-1075),scalb(0;1024)]"], "",
+                   [[2.0**1023, 2.0**-1074, 0.0]])
+        self.check(["-c", "jn(2;.)"], "1e-150 4e-162 5e-162 -5e-162",
+                   [1.25e-301, 0.0, 2.0**-1074, 2.0**-1074])
+
     def test_usage(self):
         self.check(["--unknown", "."], "", [], 2)
         with tempfile.TemporaryDirectory() as folder:
