@@ -426,6 +426,8 @@ class Flags(unittest.TestCase):
         for expr, data, expected in [
             (".events[].id", b'{"events":[{"id":1},{"id":2}]}', b"1\n2\n"),
             ("input,input", b"3\n", b"3\n"),
+            (".[] | fromjson | tojson", b'["1 2","true"]', b'"1"\n"2"\n"true"\n'),
+            ("fromjson | .[]", b'"[1,2]"', b"1\n2\n"),
         ]:
             flags = "-nc" if expr.startswith("input") else "-c"
             with self.subTest(expr=expr), subprocess.Popen(
@@ -445,6 +447,30 @@ class Flags(unittest.TestCase):
                     proc.stdin.close()
                     proc.wait(timeout=5)
         self.check(["-c", ".[].id"], b'[{"id":1},true]', b"1\n", status=5)
+
+        self.check(["-c", ".[] | fromjson | @json"], b'["1 2","["]', b'"1"\n"2"\n', status=5)
+
+    def test_fromjson_reports_offsets_within_each_input_string(self):
+        records = '{"ok":"雪"}\n# 注意\n"雪\\q"\n'.encode()
+        q = '[try fromjson catch (split(" as JSON: ")[-1])]'
+        self.check(["-Rsc", q], records,
+                   '[{"ok":"雪"},"byte offset 28: invalid escape character q"]\n'.encode())
+        self.check(["-Rc", q], records,
+                   '[{"ok":"雪"}]\n[]\n["byte offset 6: invalid escape character q"]\n'.encode())
+        regular = subprocess.run([self.program, "-c", "."], input=records,
+                                 capture_output=True, timeout=10)
+        self.assertEqual(regular.returncode, 5)
+        self.assertEqual(regular.stdout, '{"ok":"雪"}\n'.encode())
+        self.assertIn(b"line 3: invalid string escape at byte 5", regular.stderr)
+
+    def test_empty_raw0_file_and_empty_records_are_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "events")
+            for data, expected in [(b"", b"[]\n"), (b"\0", b'[""]\n'),
+                                   (b"\0\0", b'["",""]\n'), (b"x\0", b'["x"]\n')]:
+                path.write_bytes(data)
+                self.check(["--raw-input0", "-cs", ".", path], expected=expected)
+                self.check(["--raw-input0", "-cs", "."], data, expected)
 
     def test_raw_record_boundaries(self):
         for size in (8191, 8192, 8193):

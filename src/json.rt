@@ -199,19 +199,30 @@ pub fn raw(bytes: Vec<u8>) -> Value {
 
 /// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
-    parse_next_bytes(text.as_bytes(), pos)
-}
-
-pub fn parse_next_bytes(text: &[u8], pos: &mut usize) -> Result<Option<Value>, String> {
-    let mut reader = Reader::new(text, *pos, false);
+    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Input);
     let value = reader.next(false)?;
     *pos = reader.pos;
     Ok(value)
 }
 
+// fromjson exposes parse errors as values through try/catch. Its offsets
+// count bytes from the start of the string, including earlier records.
+#[derive(Drop)]
+pub struct Embedded<'a>(Reader<&'a [u8]>);
+
+impl<'a> Embedded<'a> {
+    pub fn new(text: &'a [u8]) -> Self {
+        Self(Reader::new(text, 0, Syntax::Embedded))
+    }
+
+    pub fn read(&mut self) -> Result<Option<Value>, String> {
+        self.0.next(false)
+    }
+}
+
 /// The filter lexer consumes one scalar and handles its own delimiters.
 pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
-    let mut reader = Reader::new(text.as_bytes(), *pos, true);
+    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Filter);
     let value = reader.scalar()?;
     *pos = reader.pos;
     Ok(value)
@@ -258,7 +269,7 @@ pub struct Stream<R: Read + Drop>(Reader<BufReader<R>>);
 
 impl<R: Read + Drop> Stream<R> {
     pub fn new(input: BufReader<R>) -> Self {
-        Self(Reader::new(input, 0, false))
+        Self(Reader::new(input, 0, Syntax::Input))
     }
 
     // Non-JSON formats use the underlying reader exclusively.
@@ -291,11 +302,18 @@ impl<R: Read + Drop> Stream<R> {
     }
 }
 
+#[derive(Clone, Copy, Drop)]
+enum Syntax {
+    Input,
+    Filter,
+    Embedded,
+}
+
 #[derive(Drop)]
 struct Reader<S: Source> {
     text: S,
     pos: usize,
-    filter: bool,
+    syntax: Syntax,
     eof: bool,
     io_error: Option<String>,
     // Absolute byte offset of this buffer, then the line and byte origins
@@ -309,11 +327,11 @@ struct Reader<S: Source> {
 }
 
 impl<S: Source> Reader<S> {
-    fn new(text: S, pos: usize, filter: bool) -> Self {
+    fn new(text: S, pos: usize, syntax: Syntax) -> Self {
         Self {
             text,
             pos,
-            filter,
+            syntax,
             eof: S::FIXED,
             io_error: None,
             base: 0,
@@ -337,8 +355,39 @@ impl<S: Source> Reader<S> {
         self.base.saturating_add(self.pos).saturating_sub(self.origin)
     }
 
+    fn embedded(&self) -> bool {
+        matches!(self.syntax, Syntax::Embedded)
+    }
+
+    fn error_at(&self, message: &str, offset: usize) -> String {
+        if self.embedded() {
+            format!("byte offset {}: {}", offset, message)
+        } else {
+            format!("{} at byte {}", message, offset)
+        }
+    }
+
     fn error(&self, message: &str) -> String {
-        format!("{} at byte {}", message, self.offset())
+        self.error_at(message, self.offset())
+    }
+
+    fn expected(&self, input: &str, embedded: &str) -> String {
+        self.error(if self.embedded() { embedded } else { input })
+    }
+
+    // Escape decoding reports the position after the offending byte.
+    // A truncated escape has no offending byte to consume.
+    fn bad_escape(&mut self, input: &str, kind: &str) -> String {
+        if !self.embedded() {
+            return self.error(input);
+        }
+        match self.peek() {
+            Some(b) => self.error_at(
+                &format!("invalid {} character {}", kind, b as char),
+                self.offset().saturating_add(1),
+            ),
+            None => self.error("unexpected end of file"),
+        }
     }
 
     fn advance(&mut self, width: usize) {
@@ -424,6 +473,9 @@ impl<S: Source> Reader<S> {
         self.advance(1);
         let mut items = Vec::new();
         self.space(false);
+        if self.embedded() && self.peek().is_none() {
+            return Err(self.error("value or end of sequence expected"));
+        }
         if self.take(b']') {
             return Ok(Value::array(items));
         }
@@ -434,7 +486,7 @@ impl<S: Source> Reader<S> {
                 return Ok(Value::array(items));
             }
             if !self.take(b',') {
-                return Err(self.error("expected ',' or ']'"));
+                return Err(self.expected("expected ',' or ']'", "comma or end of sequence expected"));
             }
         }
     }
@@ -445,6 +497,9 @@ impl<S: Source> Reader<S> {
         let mut fields = Fields::new(Vec::new());
         let mut general = None;
         self.space(false);
+        if self.embedded() && self.peek().is_none() {
+            return Err(self.error("value or end of sequence expected"));
+        }
         if self.take(b'}') {
             return Ok(Value::Object(Rc::new(fields)));
         }
@@ -453,7 +508,7 @@ impl<S: Source> Reader<S> {
             let key = self.value(depth)?;
             self.space(false);
             if !self.take(b':') {
-                return Err(self.error("expected ':' after object key"));
+                return Err(self.expected("expected ':' after object key", "colon expected"));
             }
             let value = self.value(depth)?;
             if general.is_some() || !matches!(key, Value::Str(_)) {
@@ -469,7 +524,7 @@ impl<S: Source> Reader<S> {
                 return Ok(general.unwrap_or_else(|| Value::Object(Rc::new(fields))));
             }
             if !self.take(b',') {
-                return Err(self.error("expected ',' or '}'"));
+                return Err(self.expected("expected ',' or '}'", "comma or end of sequence expected"));
             }
         }
     }
@@ -484,10 +539,14 @@ impl<S: Source> Reader<S> {
             Some(b'n') => ("null", Value::Null),
             Some(b't') => ("true", Value::Bool(true)),
             Some(b'f') => ("false", Value::Bool(false)),
-            _ => return Err(self.error("expected JSON value")),
+            _ => return Err(self.expected("expected JSON value", "value expected")),
         };
+        let start = self.offset();
         for byte in keyword.bytes() {
             if !self.take(byte) {
+                if self.embedded() {
+                    return Err(self.error_at("value expected", start));
+                }
                 return Err(self.error("invalid JSON literal"));
             }
         }
@@ -514,7 +573,7 @@ impl<S: Source> Reader<S> {
             let offset = self.offset();
             for byte in b"Infinity" {
                 if !self.take(*byte) {
-                    return Err(format!("expected digit at byte {}", offset));
+                    return Err(self.error_at("expected digit", offset));
                 }
             }
             self.number_start = None;
@@ -573,6 +632,9 @@ impl<S: Source> Reader<S> {
     fn bytes(&mut self) -> Result<Value, String> {
         self.advance(1);
         if !self.take(b'"') {
+            if self.embedded() {
+                return Err(self.error_at("value expected", self.offset().saturating_sub(1)));
+            }
             return Err(self.error("expected byte string"));
         }
         let mut out = Vec::new();
@@ -587,16 +649,18 @@ impl<S: Source> Reader<S> {
                     }
                     out.push(u8::try_from(value).map_err(|_| self.error("invalid byte escape"))?);
                 }
-                b'\\' if self.peek() == Some(b'u') => return Err(self.error("invalid byte escape")),
+                b'\\' if self.peek() == Some(b'u') => {
+                    return Err(self.bad_escape("invalid byte escape", "escape"));
+                }
                 b'\\' => out.push(
                     u8::try_from(self.escape()? as u32)
                         .map_err(|_| self.error("invalid byte escape"))?,
                 ),
-                0..=31 => return Err(self.error("unescaped control character")),
+                0..=31 => return Err(self.expected("unescaped control character", "invalid string control character")),
                 _ => out.push(byte),
             }
         }
-        Err(self.error("unterminated byte string"))
+        Err(self.expected("unterminated byte string", "unterminated string"))
     }
 
     fn string(&mut self) -> Result<Value, String> {
@@ -635,6 +699,10 @@ impl<S: Source> Reader<S> {
                     let mut buf = [0; 4];
                     result.extend_from_bytes(self.escape()?.encode_utf8(&mut buf).as_bytes());
                 }
+                Some(_) if self.embedded() => {
+                    self.advance(1);
+                    return Err(self.error("invalid string control character"));
+                }
                 Some(_) => return Err(self.error("unescaped control character")),
                 None if !self.refill() => return Err(self.error("unterminated string")),
                 None => {}
@@ -647,7 +715,7 @@ impl<S: Source> Reader<S> {
             return self.unicode();
         }
         let ch = self.peek().and_then(simple_escape)
-            .ok_or_else(|| self.error("invalid string escape"))?;
+            .ok_or_else(|| self.bad_escape("invalid string escape", "escape"))?;
         self.advance(1);
         Ok(ch as char)
     }
@@ -662,7 +730,7 @@ impl<S: Source> Reader<S> {
                 self.advance(1);
                 Ok(n)
             }
-            None => Err(self.error("expected hexadecimal digit")),
+            None => Err(self.bad_escape("expected hexadecimal digit", "hexadecimal")),
         }
     }
 
@@ -677,13 +745,16 @@ impl<S: Source> Reader<S> {
     fn unicode(&mut self) -> Result<char, String> {
         let first = self.hex4()?;
         // Filter escapes encode one scalar. JSON input uses UTF-16 units.
-        let code = if !self.filter && crate::unicode::is_high(first) {
+        let code = if !matches!(self.syntax, Syntax::Filter) && crate::unicode::is_high(first) {
+            let start = self.offset();
             if !self.take(b'\\') || !self.take(b'u') {
-                return Err(self.error("expected low surrogate"));
+                let offset = if self.embedded() { start } else { self.offset() };
+                return Err(self.error_at("expected low surrogate", offset));
             }
             let second = self.hex4()?;
             match crate::unicode::compose(first, second) {
                 Some(code) => code,
+                None if self.embedded() => return Err(self.error("expected low surrogate")),
                 None => {
                     return Err(format!(
                         "invalid low surrogate at byte {}",
@@ -696,6 +767,7 @@ impl<S: Source> Reader<S> {
         };
         match char::from_u32(code) {
             Some(ch) => Ok(ch),
+            None if self.embedded() => Err(self.error(&format!("invalid character with index {}", code))),
             None => Err(format!(
                 "unpaired surrogate at byte {}",
                 self.offset().saturating_sub(4)

@@ -38,6 +38,34 @@ struct Program {
     printer: output::Printer,
 }
 
+// A static pipeline can batch writes until the input record ends, even
+// when fromjson yields several values. Return None if the filter could
+// read additional input or emit diagnostics between outputs.
+fn batch_output(expr: &parser::Expr) -> Option<bool> {
+    use parser::Expr;
+    match expr {
+        Expr::Id => Some(false),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id)
+            && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))) =>
+        {
+            Some(steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each)))
+        }
+        Expr::Pipe(left, right) => {
+            let left = batch_output(left)?;
+            let right = batch_output(right)?;
+            Some(left || right)
+        }
+        Expr::Call(name, args) if args.is_empty() => match name.as_str() {
+            "fromjson" => Some(true),
+            "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
+            | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid" =>
+                Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Program {
     #[unconfined]
     fn apply(
@@ -105,20 +133,7 @@ impl Program {
         let stream = Records::new(reader, format.to_string());
         let mut runtime = stream.runtime(vars, opts.slurp)?;
         runtime.printer = Some(self.printer.clone());
-        // A static path walks only the current in-memory value. Dynamic
-        // filters can read more input or emit diagnostics between results.
-        let source = match &self.expr {
-            parser::Expr::Pipe(left, right) if matches!(right.as_ref(),
-                parser::Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(),
-                    "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
-                    | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid"
-                )) => left.as_ref(),
-            expr => expr,
-        };
-        let batch = matches!(source, parser::Expr::Path(base, steps)
-            if matches!(base.as_ref(), parser::Expr::Id)
-                && steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each))
-                && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))));
+        let batch = batch_output(&self.expr) == Some(true);
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&runtime, &Value::Null, sink, &mut status, batch)?;

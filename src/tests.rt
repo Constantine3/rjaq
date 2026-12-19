@@ -1158,3 +1158,42 @@ fn quantifiers_and_bindings_keep_their_own_scope() {
         r#"[{"a":1,"b":2},{"a":3,"b":4}]"#, &["[[1,3],[1,4],[2,3],[2,4]]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn fromjson_diagnostics_count_bytes_in_the_whole_string() {
+    check(
+        "[try fromjson catch .]",
+        r#""[] \"雪\\q\"""#,
+        &[r#"[[],"cannot parse \"[] \\\"雪\\\\q\\\"\" as JSON: byte offset 9: invalid escape character q"]"#],
+    );
+    let diagnostic = r#"try fromjson catch (split(" as JSON: ")[-1])"#;
+    for (input, expected) in [
+        (r#""\"a\\uD800\\u1234\"""#, r#""byte offset 14: expected low surrogate""#),
+        (r#""\"a\\uD800\\n\"""#, r#""byte offset 8: expected low surrogate""#),
+        (r#""\"a\\uDDDD\"""#, r#""byte offset 8: invalid character with index 56797""#),
+        (r#""\"ab\\u4x12\"""#, r#""byte offset 7: invalid hexadecimal character x""#),
+        (r#""b\"\\u1234\"""#, r#""byte offset 4: invalid escape character u""#),
+        (r#""\"abc\tdef\"""#, r#""byte offset 5: invalid string control character""#),
+        (r#""\"bad\\""#, r#""byte offset 5: unexpected end of file""#),
+        (r#""{\"k\":3 x""#, r#""byte offset 7: comma or end of sequence expected""#),
+        (r#""[tru""#, r#""byte offset 1: value expected""#),
+        (r#""{""#, r#""byte offset 1: value or end of sequence expected""#),
+        (r#""{\"a\"""#, r#""byte offset 4: colon expected""#),
+    ] {
+        check(diagnostic, input, &[expected]);
+    }
+}
+
+#[test]
+#[unconfined]
+fn embedded_events_stop_before_an_incomplete_trailing_record() {
+    let data = r#""{\"id\":1}\n# next\n{\"id\":2} [""#;
+    check("[limit(2;fromjson|.id)]", data, &["[1,2]"]);
+    check("[try (fromjson|.id) catch -1]", data, &["[1,2,-1]"]);
+    check(
+        r#"@json "tool=\(.name) args=\(.args)""#,
+        r#"{"name":"雪","args":[true,"x"]}"#,
+        &[r#""tool=\"雪\" args=[true,\"x\"]""#],
+    );
+}

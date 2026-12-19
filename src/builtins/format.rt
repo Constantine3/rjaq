@@ -8,18 +8,8 @@ pub(super) fn from_json(input: &Value, emit: &mut Emit<'_>) -> Result<(), String
         Raw(b) => b.as_slice(),
         _ => return Err(type_error(input, "string")),
     };
-    let mut pos = 0;
-    while let Some(v) = json::parse_next_bytes(bytes, &mut pos).map_err(|message| {
-        let detail = if let Some((reason, offset)) = message.rsplit_once(" at byte ") {
-            let reason = if reason == "expected JSON value" {
-                "value expected"
-            } else {
-                reason
-            };
-            format!("byte offset {}: {}", offset, reason)
-        } else {
-            message
-        };
+    let mut reader = json::Embedded::new(bytes);
+    while let Some(v) = reader.read().map_err(|detail| {
         format!("cannot parse {} as JSON: {}", diagnostic(input), detail)
     })? {
         emit(&v)?;
@@ -445,6 +435,10 @@ pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -
     let formatted;
     let value = match fmt {
         None | Some("@text") => input,
+        Some("@json") => {
+            json::append_json(out, input);
+            return Ok(());
+        }
         Some(name @ ("@html" | "@uri" | "@base64")) if matches!(input, Str(_) | Raw(_) | Bytes(_)) => {
             let data = bytes(input)?;
             match name {
