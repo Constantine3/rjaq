@@ -320,6 +320,7 @@ struct Reader<S: Source> {
     // used for diagnostics on a possibly multi-line record.
     base: usize,
     line: usize,
+    line_start: usize,
     first: usize,
     origin: usize,
     number_start: Option<usize>,
@@ -336,6 +337,7 @@ impl<S: Source> Reader<S> {
             io_error: None,
             base: 0,
             line: 1,
+            line_start: 0,
             first: 1,
             origin: 0,
             number_start: None,
@@ -344,7 +346,13 @@ impl<S: Source> Reader<S> {
     }
 
     fn next(&mut self, line_offsets: bool) -> Result<Option<Value>, String> {
-        self.space(line_offsets);
+        self.space();
+        // A new record can start on the closing line of a multi-line
+        // value. Record the line origin only after skipping separators.
+        if line_offsets {
+            self.first = self.line;
+            self.origin = self.line_start;
+        }
         match self.peek() {
             None => Ok(None),
             Some(_) => self.value(0).map(Some),
@@ -435,17 +443,14 @@ impl<S: Source> Reader<S> {
         false
     }
 
-    fn space(&mut self, between: bool) {
+    fn space(&mut self) {
         loop {
             match self.peek() {
                 Some(b' ' | b'\t' | b'\r') => self.advance(1),
                 Some(b'\n') => {
                     self.advance(1);
                     self.line = self.line.saturating_add(1);
-                    if between {
-                        self.first = self.line;
-                        self.origin = self.base.saturating_add(self.pos);
-                    }
+                    self.line_start = self.base.saturating_add(self.pos);
                 }
                 Some(b'#') => {
                     while !matches!(self.peek(), None | Some(b'\n')) {
@@ -458,7 +463,7 @@ impl<S: Source> Reader<S> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, String> {
-        self.space(false);
+        self.space();
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_DEPTH => {
                 Err(self.error("JSON nesting limit exceeded"))
@@ -472,7 +477,7 @@ impl<S: Source> Reader<S> {
     fn array(&mut self, depth: usize) -> Result<Value, String> {
         self.advance(1);
         let mut items = Vec::new();
-        self.space(false);
+        self.space();
         if self.embedded() && self.peek().is_none() {
             return Err(self.error("value or end of sequence expected"));
         }
@@ -481,7 +486,7 @@ impl<S: Source> Reader<S> {
         }
         loop {
             items.push(self.value(depth)?);
-            self.space(false);
+            self.space();
             if self.take(b']') {
                 return Ok(Value::array(items));
             }
@@ -496,7 +501,7 @@ impl<S: Source> Reader<S> {
         // Build the fields directly while this reader is the only owner.
         let mut fields = Fields::new(Vec::new());
         let mut general = None;
-        self.space(false);
+        self.space();
         if self.embedded() && self.peek().is_none() {
             return Err(self.error("value or end of sequence expected"));
         }
@@ -504,9 +509,9 @@ impl<S: Source> Reader<S> {
             return Ok(Value::Object(Rc::new(fields)));
         }
         loop {
-            self.space(false);
+            self.space();
             let key = self.value(depth)?;
-            self.space(false);
+            self.space();
             if !self.take(b':') {
                 return Err(self.expected("expected ':' after object key", "colon expected"));
             }
@@ -519,7 +524,7 @@ impl<S: Source> Reader<S> {
             } else if let Value::Str(key) = key {
                 fields.insert(key, value);
             }
-            self.space(false);
+            self.space();
             if self.take(b'}') {
                 return Ok(general.unwrap_or_else(|| Value::Object(Rc::new(fields))));
             }
@@ -557,36 +562,55 @@ impl<S: Source> Reader<S> {
         if !matches!(self.peek(), Some(b'0'..=b'9')) {
             return Err(self.error("expected digit"));
         }
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.advance(1);
+        loop {
+            let bytes = self.text.buffer().get(self.pos..).ok_or("invalid digit offset")?;
+            let width = bytes.iter().position(|b| !b.is_ascii_digit()).unwrap_or(bytes.len());
+            let consumed = width == bytes.len();
+            self.advance(width);
+            if !consumed || !self.refill() {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     fn number(&mut self) -> Result<Value, String> {
-        self.number_start = Some(self.pos);
-        let negative = self.take(b'-');
-        if !negative {
-            self.take(b'+');
-        }
-        if self.peek() == Some(b'I') {
-            let offset = self.offset();
-            for byte in b"Infinity" {
-                if !self.take(*byte) {
-                    return Err(self.error_at("expected digit", offset));
-                }
+        let start = self.pos;
+        let negative;
+        if let Some(bytes) = self.text.buffer().get(start..)
+            && let Some((n, width)) = integer_prefix(bytes, self.eof)
+        {
+            self.advance(width);
+            if !matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
+                return Ok(Value::Int(n));
             }
-            self.number_start = None;
-            self.prefix.clear();
-            return Ok(Value::Float(if negative {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            }));
+            // Reuse the integer run and keep its spelling, including -0.
+            self.number_start = Some(start);
+            negative = n < 0;
+        } else {
+            self.number_start = Some(start);
+            negative = self.take(b'-');
+            if !negative {
+                self.take(b'+');
+            }
+            if self.peek() == Some(b'I') {
+                let offset = self.offset();
+                for byte in b"Infinity" {
+                    if !self.take(*byte) {
+                        return Err(self.error_at("expected digit", offset));
+                    }
+                }
+                self.number_start = None;
+                self.prefix.clear();
+                return Ok(Value::Float(if negative {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                }));
+            }
+            // XJON permits leading zeros after either sign. Consume the
+            // entire run so -042 cannot turn into two records, 0 and 42.
+            self.digits()?;
         }
-        // XJON permits leading zeros after either sign. Consume the
-        // entire run so -042 cannot turn into two records, 0 and 42.
-        self.digits()?;
         let fraction = self.take(b'.');
         if fraction {
             self.digits()?;
@@ -776,6 +800,27 @@ impl<S: Source> Reader<S> {
     }
 }
 
+// Read the leading integer run from the current buffer. The general
+// reader handles overflow and runs split across buffer boundaries.
+#[inline]
+fn integer_prefix(bytes: &[u8], eof: bool) -> Option<(i64, usize)> {
+    let (digits, negative) = match bytes {
+        [b'-', more @ ..] => (more, true),
+        [b'+', more @ ..] => (more, false),
+        _ => (bytes, false),
+    };
+    let mut rest = digits;
+    let mut n = 0i64;
+    while let [digit @ b'0'..=b'9', tail @ ..] = rest {
+        n = n.checked_mul(10)?.checked_add(i64::from(*digit - b'0'))?;
+        rest = tail;
+    }
+    if rest.len() == digits.len() || (rest.is_empty() && !eof) {
+        return None;
+    }
+    Some((if negative { n.checked_neg()? } else { n }, bytes.len().checked_sub(rest.len())?))
+}
+
 #[inline]
 fn simple_escape(byte: u8) -> Option<u8> {
     match byte {
@@ -904,6 +949,46 @@ fn integer(out: &mut Vec<u8>, n: i64) {
     }
 }
 
+// Computed binary64 values use the shortest round-tripping spelling.
+// Decimal tokens supplied by the user retain their original spelling.
+fn finite_float(n: f64) -> String {
+    let text = if n.abs() >= 1e-5 && n.abs() < 1e-4 {
+        n.to_string()
+    } else {
+        format!("{:?}", n)
+    };
+
+    // The shortest formatter rounds an exact decimal midpoint up. For
+    // ties to even, only a final odd digit could need changing. The value
+    // is significand * 2^(exponent - 1075). Multiplying by 10^places
+    // gives an odd half-integer exactly when one factor of two is missing.
+    let bits = n.to_bits();
+    let exponent = ((bits >> 52) & 2047) as usize;
+    let significand = (bits & 0x000f_ffff_ffff_ffff) | (1u64 << 52);
+    let power = exponent.saturating_add(significand.trailing_zeros() as usize);
+    let (digits, scale) = match text.split_once("e-") {
+        Some((mantissa, e)) => (mantissa, e.parse::<usize>().unwrap_or(0)),
+        None => (text.as_str(), 0),
+    };
+    let places = scale.saturating_add(digits.split_once('.').map_or(0, |(_, f)| f.len()));
+    if power.saturating_add(places) == 1074
+        && let Some(&last) = digits.as_bytes().last()
+        && matches!(last, b'1' | b'3' | b'5' | b'7' | b'9')
+    {
+        let mut even = digits.to_string();
+        even.pop();
+        even.push(char::from(last - 1));
+        if let Some(suffix) = text.get(digits.len()..) {
+            even.push_str(suffix);
+        }
+        // The adjacent intervals at a power of two can have unequal widths.
+        if even.parse::<f64>() == Ok(n) {
+            return even;
+        }
+    }
+    text
+}
+
 pub fn append_json(out: &mut Vec<u8>, v: &Value) {
     match v {
         Value::Null => out.extend_from_bytes(b"null"),
@@ -913,7 +998,7 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
         Value::Float(n) if n.is_nan() => out.extend_from_bytes(b"NaN"),
         Value::Float(n) if *n == f64::INFINITY => out.extend_from_bytes(b"Infinity"),
         Value::Float(n) if *n == f64::NEG_INFINITY => out.extend_from_bytes(b"-Infinity"),
-        Value::Float(n) => out.extend_from_bytes(format!("{:?}", n).as_bytes()),
+        Value::Float(n) => out.extend_from_bytes(finite_float(*n).as_bytes()),
         Value::Bytes(bytes) => {
             out.push(b'b');
             quote(out, bytes, true);

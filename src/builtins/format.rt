@@ -22,6 +22,9 @@ fn to_number(v: &Value) -> ResultValue {
         return Ok(v.clone());
     }
     if let Str(s) = v {
+        if let Ok(n) = s.parse::<i64>() {
+            return Ok(Int(n));
+        }
         let mut pos = 0;
         if let Ok(n) = json::literal(s, &mut pos) {
             if pos == s.len() && matches!(n, Int(_) | Big(_) | Decimal(_) | Float(_)) {

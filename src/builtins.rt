@@ -300,6 +300,16 @@ fn arg(args: &[Value], position: usize) -> Result<&Value, String> {
         .ok_or_else(|| "missing filter argument".to_string())
 }
 
+// Each successful scalar conversion contributes exactly one owned value.
+// Stop on the first error, just as the ordinary map callback would.
+pub(crate) fn map_conversion(name: &str, items: &[Value]) -> ResultValue {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(format::apply(name, &[], item)?);
+    }
+    Ok(Value::array(out))
+}
+
 // Codecs use single-value text conversions. Keep this path independent
 // of the effectful evaluator and its time-zone file access.
 pub fn formatted_bytes(name: &str, input: &Value) -> Result<Vec<u8>, String> {

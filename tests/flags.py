@@ -491,6 +491,28 @@ class Flags(unittest.TestCase):
                    b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,-255]\n")
         self.check(["-c", '.[] | join("")'], b'[[1,2],false,["c"]]', b'"12"\n', status=5)
 
+    def test_numeric_input_buffer_and_document_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "numbers.json")
+            for size in (4096, 8192, 16384):
+                path.write_bytes(b"42".rjust(size))
+                self.check(["-nc", "--slurpfile", "a", path, "$a"], expected=b"[42]\n")
+                for token in (b"-9223372036854775808", b"9223372036854775808", b"1.25e+09"):
+                    for cut in (1, len(token) - 1, len(token)):
+                        path.write_bytes(b" " * (size - cut) + token + b" 5")
+                        self.check(["-c", ".", path], expected=token + b"\n5\n")
+            for pad in (0, 8189, 16384):
+                data = b" " * pad + b"[\n5] [1e+]"
+                proc = subprocess.run([self.program, "-c", "."], input=data,
+                                      capture_output=True, timeout=10)
+                self.assertEqual(proc.returncode, 5)
+                self.assertEqual(proc.stdout, b"[5]\n")
+                self.assertEqual(proc.stderr, b"Error: input starting at line 2: expected digit at byte 7\n")
+
+    def test_conversion_error_consumes_only_the_failed_input(self):
+        self.check(["-nc", "[[try (inputs|toboolean) catch input],[inputs]]"],
+                   b'"false" "x" 1 2', b"[[false,1],[2]]\n")
+
     def test_raw_record_boundaries(self):
         for size in (8191, 8192, 8193):
             payload = b"x" * size

@@ -302,6 +302,14 @@ fn with_entries(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) ->
 
 #[unconfined]
 fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if let Value::Array(items) = input
+        && let Expr::Call(name, args) = filter
+        && args.is_empty()
+        && matches!(name.as_str(), "tonumber" | "toboolean" | "tostring" | "tojson" | "@json")
+        && !env.shadows(name, 0)
+    {
+        return emit(&builtins::map_conversion(name, items)?);
+    }
     let mut out = Vec::new();
     paths::entries(input, false, &mut |_, item| {
         eval(filter, item, env, &mut |x| {
