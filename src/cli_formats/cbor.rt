@@ -210,8 +210,9 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
                     u32::try_from(n).map_err(|_| "invalid CBOR single")?,
                 )))),
                 27 => Ok(Value::Float(f64::from_bits(n))),
-                _ if n == 20 || n == 21 => Ok(Value::Bool(n == 21)),
-                _ if n == 22 => Ok(Value::Null),
+                // RFC 8949 section 3.3 requires one-byte encodings here.
+                20 | 21 => Ok(Value::Bool(info == 21)),
+                22 => Ok(Value::Null),
                 _ => Err(format!("unexpected CBOR simple value: {}", n)),
             }
         }

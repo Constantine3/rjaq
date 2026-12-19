@@ -330,3 +330,36 @@ fn yaml_decimal_point_before_exponent() {
     check("fromyaml", r#""1.e""#, &[r#""1.e""#]);
     check("fromyaml", r#""1.e2#abc""#, &[r#""1.e2#abc""#]);
 }
+
+#[test]
+#[unconfined]
+fn right_hand_nan_is_below_all_other_numbers() {
+    check(
+        "[. < nan, nan < ., . > nan, nan < nan, nan == nan]",
+        "1",
+        &["[false,true,true,true,false]"],
+    );
+    check("[nan,1,2] | sort | map(isnan)", "null", &["[true,false,false]"]);
+}
+
+#[test]
+#[unconfined]
+fn finite_integers_sort_between_infinities() {
+    check(
+        r#""1" + "0" * 309 | tonumber |
+            [. < infinite, -. > -infinite, . == infinite, . >= infinite,
+             . < 1e400, infinite > ., -infinite < (-.),
+             ([infinite, ., -infinite] | sort | map(isinfinite))]"#,
+        "null",
+        &["[true,true,false,false,true,true,true,[true,false,true]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn cbor_requires_single_byte_boolean_and_null() {
+    check("[tobytes | fromcbor]", "[244,245,246]", &["[false,true,null]"]);
+    for raw in ["[248,20]", "[248,21]", "[248,22]"] {
+        check("try (tobytes | fromcbor) catch 42", raw, &["42"]);
+    }
+}

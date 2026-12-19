@@ -74,6 +74,15 @@ class Flags(unittest.TestCase):
                     self.check(["-c", "[., . == (. + 0)]"], data, f"[{value},true]\n".encode())
                     self.check(["-nc", "--argjson", "x", data, "$x"], expected=f"{value}\n".encode())
 
+    def test_big_integer_and_infinity_keys(self):
+        huge = str(10**309).encode()
+        code = '. as $n | {($n):"big",(infinite):"inf"} | [length,.[$n],.[infinite]]'
+        self.check(["-c", code], huge, b'[2,"big","inf"]\n')
+
+    def test_nan_order(self):
+        self.check(["-c", "sort"], b"[NaN,1,-Infinity,0,Infinity]",
+                   b"[NaN,-Infinity,0,1,Infinity]\n")
+
     def test_nested_inputs(self):
         for n in (128, 129, 256, 511, 512):
             for opening, closing in [(b"[", b"]"), (b'{"a":', b"}")]:
@@ -307,6 +316,13 @@ class Flags(unittest.TestCase):
                    b'[1,2,[3]]\n"stream"\n')
         for damaged in ["1c", "1d", "1e", "ff", "19ff", "81", "a101", "9bffffffffffffffff"]:
             self.check(["--from", "cbor"], bytes.fromhex(damaged), status=5)
+
+    def test_cbor_simple_values(self):
+        args = ["--from", "cbor", "-c"]
+        self.check(args, bytes.fromhex("83f4f5f6"), b"[false,true,null]\n")
+        for encoded in ("f814", "f815", "f816", "81f814", "9ff815ff", "a16161f816"):
+            with self.subTest(encoded=encoded):
+                self.check(args, bytes.fromhex(encoded), status=5)
 
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],

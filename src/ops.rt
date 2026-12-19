@@ -288,6 +288,17 @@ fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
 pub fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        // A finite integer outside the binary64 range still sorts strictly
+        // between the infinities, including overflowing decimal literals.
+        (Value::Big(_), Value::Float(_) | Value::Decimal(_)) => {
+            let x = number(b).unwrap_or(f64::NAN);
+            if x.is_infinite() {
+                float_order(0.0, x)
+            } else {
+                float_order(number(a).unwrap_or(f64::NAN), x)
+            }
+        }
+        (Value::Float(_) | Value::Decimal(_), Value::Big(_)) => compare(b, a).reverse(),
         (Value::Decimal(_), _) | (_, Value::Decimal(_)) if rank(a) == 2 && rank(b) == 2 => {
             float_order(number(a).unwrap_or(f64::NAN), number(b).unwrap_or(f64::NAN))
         }
@@ -314,9 +325,6 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             }
         }
         (Value::Int(_), Value::Big(_)) => compare(b, a).reverse(),
-        (Value::Big(_), Value::Float(_)) | (Value::Float(_), Value::Big(_)) => {
-            float_order(number(a).unwrap_or(0.0), number(b).unwrap_or(0.0))
-        }
         (Value::Bytes(_), Value::Str(_) | Value::Raw(_) | Value::Bytes(_))
         | (Value::Str(_) | Value::Raw(_), Value::Bytes(_)) => text_bytes(a).cmp(text_bytes(b)),
         (Value::Raw(_), Value::Str(_))
@@ -364,9 +372,9 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
 }
 
 fn float_order(x: f64, y: f64) -> Ordering {
-    if x.is_nan() || y.is_nan() || x < y {
+    if x.is_nan() || x < y {
         Ordering::Less
-    } else if x > y {
+    } else if y.is_nan() || x > y {
         Ordering::Greater
     } else {
         Ordering::Equal
