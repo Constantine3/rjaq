@@ -7,8 +7,12 @@ bazel test //:rjaq_test --test_output=errors
 program=./bazel-bin/rjaq
 python3 tests/cli.py "$program" "$@"
 python3 tests/flags.py "$program"
+python3 tests/codecs.py "$program" "$@"
 python3 tests/roundtrip.py "$program"
 python3 tests/integers.py "$program" "$@"
 python3 tests/builtins.py "$program" "$@"
 python3 tests/semantics.py "$program" "$@"
 python3 tests/unicode.py "$program" "$@"
+if (( $# )); then
+    python3 tests/builtin_differential.py "$program" "$@"
+fi

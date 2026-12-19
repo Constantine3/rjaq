@@ -12,20 +12,6 @@ fn wide(n: i128) -> Value {
     }
 }
 
-fn split(text: &str, delimiter: &str) -> Value {
-    let mut parts = Vec::new();
-    if delimiter.is_empty() {
-        for c in text.chars() {
-            parts.push(Value::Str(c.to_string()));
-        }
-    } else if !text.is_empty() {
-        for part in text.split(delimiter) {
-            parts.push(Value::Str(part.to_string()));
-        }
-    }
-    Value::array(parts)
-}
-
 fn pairs(obj: &Value) -> Vec<(Value, &Value)> {
     match obj {
         Value::Object(xs) => xs.iter().map(|(k, v)| (Value::Str(k.clone()), v)).collect(),
@@ -100,7 +86,10 @@ pub fn negate(value: &Value) -> Result<Value, String> {
             format!("-{}", s.trim_start_matches('+'))
         })),
         Value::Big(_) => crate::bigint::calculate(Op::Sub, &Value::Int(0), value),
-        _ => Err("expected a number for unary '-'".to_string()),
+        _ => Err(format!(
+            "cannot use {} as number",
+            crate::json::stringify(value)
+        )),
     }
 }
 
@@ -113,8 +102,10 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         Op::Gt => return Ok(Value::Bool(compare(a, b) == Ordering::Greater)),
         Op::Ge => return Ok(Value::Bool(compare(a, b) != Ordering::Less)),
         Op::Div => {
-            if let (Value::Str(x), Value::Str(y)) = (a, b) {
-                return Ok(split(x, y));
+            if matches!(a, Value::Str(_) | Value::Raw(_) | Value::Bytes(_))
+                && matches!(b, Value::Str(_) | Value::Raw(_) | Value::Bytes(_))
+            {
+                return crate::builtins::split(a, b);
             }
         }
         Op::Sub => {
@@ -203,7 +194,22 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     {
         return crate::bigint::calculate(op, a, b);
     }
-    let (x, y) = (number(a)?, number(b)?);
+    let (Ok(x), Ok(y)) = (number(a), number(b)) else {
+        let op = match op {
+            Op::Add => "+",
+            Op::Sub => "-",
+            Op::Mul => "*",
+            Op::Div => "/",
+            Op::Rem => "%",
+            _ => return Err("expected an arithmetic operator".to_string()),
+        };
+        return Err(format!(
+            "cannot calculate {} {} {}",
+            crate::json::stringify(a),
+            op,
+            crate::json::stringify(b)
+        ));
+    };
     let n = match op {
         Op::Add => x + y,
         Op::Sub => x - y,

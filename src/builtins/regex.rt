@@ -641,31 +641,8 @@ impl<'a> Subject<'a> {
         };
         // Keep byte ranges for ill-formed input so the matched substring
         // contains the original bytes, even when several map to one scalar.
-        let mut chars = Vec::new();
-        let mut offsets = Vec::new();
-        let mut i = 0;
-        while i < bytes.len() {
-            let (valid, invalid_len) = match std::str::from_utf8(&bytes[i..]) {
-                Ok(s) => (s, 0),
-                Err(e) => {
-                    let end = i + e.valid_up_to();
-                    let prefix =
-                        std::str::from_utf8(&bytes[i..end]).map_err(|_| error("invalid UTF-8"))?;
-                    (prefix, e.error_len().unwrap_or(bytes.len() - end))
-                }
-            };
-            for (j, c) in valid.char_indices() {
-                offsets.push(i + j);
-                chars.push(c);
-            }
-            i += valid.len();
-            if invalid_len != 0 {
-                offsets.push(i);
-                chars.push('\u{fffd}');
-                i += invalid_len;
-            }
-        }
-        offsets.push(i);
+        let chars = String::from_utf8_lossy(bytes).chars().collect();
+        let offsets = format::offsets(bytes)?;
         Ok(Self {
             chars,
             raw: Some((bytes, offsets)),

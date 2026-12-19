@@ -18,6 +18,7 @@ enum Signal {
     Break(usize),
     Stop(usize),
     Output(String),
+    Halt(i32),
 }
 
 impl From<String> for Signal {
@@ -119,14 +120,15 @@ pub fn run(
     input: &Value,
     runtime: &Runtime,
     emit: &mut dyn FnMut(&Value) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Option<i32>, String> {
     let root = Env {
         runtime,
         parent: None,
         binding: Binding::Root,
     };
     match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(None),
+        Err(Signal::Halt(code)) => Ok(Some(code)),
         Err(Signal::Output(s)) | Err(Signal::Error(Value::Str(s))) => Err(s),
         Err(Signal::Error(v)) => Err(stringify(&v)),
         Err(_) => Err("uncaught control flow".to_string()),

@@ -22,7 +22,7 @@ fn length(input: &Value) -> ResultValue {
         Array(a) => Int(a.len() as i64),
         Object(o) => Int(o.len() as i64),
         Map(o) => Int(o.len() as i64),
-        Bool(_) => return Err(format!("{} has no length", json::stringify(input))),
+        Bool(_) => return Err(format!("{} has no length", diagnostic(input))),
     })
 }
 
@@ -95,8 +95,10 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
 fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
     match (input, key) {
         (Null, _) => Ok(None),
-        (Object(o), Str(k)) => Ok(o.iter().find(|(s, _)| s == k).map(|(_, v)| v.clone())),
-        (Object(_), _) => Ok(None),
+        (Object(o), _) => Ok(o
+            .iter()
+            .find(|(s, _)| ops::string_key(key, s))
+            .map(|(_, v)| v.clone())),
         (Map(o), _) => Ok(o.iter().find(|(s, _)| same(s, key)).map(|(_, v)| v.clone())),
         (Array(items), Int(i)) => {
             let j = if *i < 0 { items.len() as i64 + *i } else { *i };
@@ -110,8 +112,8 @@ fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
         (Array(_), Array(_)) => Ok(Some(Value::array(indices(input, key)?))),
         _ => Err(format!(
             "cannot index {} with {}",
-            json::stringify(input),
-            json::stringify(key)
+            diagnostic(input),
+            diagnostic(key)
         )),
     }
 }
@@ -143,6 +145,10 @@ fn contains(haystack: &Value, needle: &Value) -> bool {
         (Bytes(s), Bytes(p)) | (Raw(s), Raw(p)) => {
             p.is_empty() || s.windows(p.len()).any(|chunk| chunk == p.as_slice())
         }
+        (Raw(s), Str(p)) => p.is_empty() || s.windows(p.len()).any(|w| w == p.as_bytes()),
+        (Str(s), Raw(p)) => {
+            p.is_empty() || s.as_bytes().windows(p.len()).any(|w| w == p.as_slice())
+        }
         (Array(a), Array(b)) => b.iter().all(|y| a.iter().any(|x| contains(x, y))),
         (Object(_) | Map(_), Object(o)) => o.iter().all(
             |(k, v)| matches!(find(haystack, &Str(k.clone())), Ok(Some(x)) if contains(&x, v)),
@@ -165,6 +171,17 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
             }
         }
         (Str(_), Str(_)) => {}
+        (Raw(_), Raw(_) | Str(_)) | (Str(_), Raw(_)) => {
+            let s = format::bytes(input)?;
+            let p = format::bytes(needle)?;
+            if !p.is_empty() {
+                for (index, offset) in format::offsets(s)?.into_iter().enumerate() {
+                    if s[offset..].starts_with(p) {
+                        out.push(Int(index as i64));
+                    }
+                }
+            }
+        }
         (Bytes(s), Bytes(p)) => {
             if !p.is_empty() {
                 for (i, chunk) in s.windows(p.len()).enumerate() {
@@ -193,8 +210,8 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
         _ => {
             return Err(format!(
                 "cannot index {} with {}",
-                json::stringify(input),
-                json::stringify(needle)
+                diagnostic(input),
+                diagnostic(needle)
             ))
         }
     }

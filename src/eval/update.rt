@@ -186,6 +186,55 @@ fn steps(
     }
 }
 
+// Each result of a condition or binding applies to the previous result,
+// including every surviving branch of a multi-valued replacement.
+fn advance(states: &mut Vec<Value>, step: &mut dyn FnMut(&Value, &mut Emit<'_>) -> Flow) -> Flow {
+    for state in std::mem::take(states) {
+        step(&state, &mut |v| {
+            states.push(v.clone());
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+fn finish(states: &[Value], emit: &mut Emit<'_>) -> Flow {
+    for x in states {
+        emit(x)?;
+    }
+    Ok(())
+}
+
+fn branch(
+    cases: &[(Expr, Expr)],
+    other: &Expr,
+    input: &Value,
+    env: &Env,
+    change: &Change<'_>,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let Some(((test, yes), rest)) = cases.split_first() else {
+        return apply(other, input, env, change, emit);
+    };
+    let mut states = vec![input.clone()];
+    let id = env.id();
+    let result = eval(test, input, env, &mut |choice| {
+        advance(&mut states, &mut |v, out| {
+            if truthy(choice) {
+                apply(yes, v, env, change, out)
+            } else {
+                branch(rest, other, v, env, change, out)
+            }
+        })?;
+        if states.is_empty() {
+            Err(Signal::Stop(id))
+        } else {
+            Ok(())
+        }
+    });
+    calls::stopped(result, id)?;
+    finish(&states, emit)
+}
+
 fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     match place {
         Expr::Id => change(input, emit),
@@ -223,17 +272,22 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             emit(&current)
         }
         Expr::Bind(xs, pat, body) => {
-            let mut current = input.clone();
-            eval(xs, input, env, &mut |v| {
+            let mut states = vec![input.clone()];
+            let id = env.id();
+            let result = eval(xs, input, env, &mut |v| {
                 bind(pat, v, env, &mut |ctx| {
-                    let old = current.clone();
-                    apply(body, &old, ctx, change, &mut |v| {
-                        current = v.clone();
+                    advance(&mut states, &mut |old, out| {
+                        apply(body, old, ctx, change, out)
+                    })?;
+                    if states.is_empty() {
+                        Err(Signal::Stop(id))
+                    } else {
                         Ok(())
-                    })
+                    }
                 })
-            })?;
-            emit(&current)
+            });
+            calls::stopped(result, id)?;
+            finish(&states, emit)
         }
         Expr::Def(defs, body) => apply(
             body,
@@ -242,14 +296,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             change,
             emit,
         ),
-        Expr::If(cases, other) => {
-            for (cond, yes) in cases {
-                if collect(cond, input, env)?.iter().any(truthy) {
-                    return apply(yes, input, env, change, emit);
-                }
-            }
-            apply(other, input, env, change, emit)
-        }
+        Expr::If(cases, other) => branch(cases, other, input, env, change, emit),
         Expr::Call(name, args) => {
             if let Some(result) = calls::user(name, args, input, env, &mut |expr, ctx, _| {
                 apply(expr, input, ctx, change, emit)
@@ -286,11 +333,20 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     }
                 }
                 ("select", 1) => {
-                    if collect(&args[0], input, env)?.iter().any(truthy) {
-                        change(input, emit)
-                    } else {
-                        emit(input)
-                    }
+                    let mut states = vec![input.clone()];
+                    let id = env.id();
+                    let result = eval(&args[0], input, env, &mut |choice| {
+                        if truthy(choice) {
+                            advance(&mut states, &mut |v, out| change(v, out))?;
+                        }
+                        if states.is_empty() {
+                            Err(Signal::Stop(id))
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    calls::stopped(result, id)?;
+                    finish(&states, emit)
                 }
                 ("getpath", 1) => {
                     let mut current = input.clone();

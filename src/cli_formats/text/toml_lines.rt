@@ -1,0 +1,125 @@
+//! TOML logical statements. Normalize basic and literal strings here so
+//! commas, comments and newlines inside them never delimit a statement.
+use crate::json::{self, Value};
+
+fn pop(s: &mut &str) -> Result<char, String> {
+    let c = s.chars().next().ok_or("unexpected end of TOML string")?;
+    *s = &s[c.len_utf8()..];
+    Ok(c)
+}
+
+fn escape(s: &mut &str) -> Result<char, String> {
+    match pop(s)? {
+        'n' => Ok('\n'),
+        't' => Ok('\t'),
+        'r' => Ok('\r'),
+        'f' => Ok('\x0c'),
+        'b' => Ok('\x08'),
+        'e' => Ok('\x1b'),
+        c @ ('\\' | '"') => Ok(c),
+        marker @ ('x' | 'u' | 'U') => {
+            let count = match marker {
+                'x' => 2,
+                'u' => 4,
+                _ => 8,
+            };
+            let mut n = 0u32;
+            for _ in 0..count {
+                n = (n << 4) | pop(s)?.to_digit(16).ok_or("invalid TOML hex escape")?;
+            }
+            char::from_u32(n).ok_or_else(|| "invalid TOML Unicode scalar".to_string())
+        }
+        _ => Err("invalid TOML escape".to_string()),
+    }
+}
+
+fn string(s: &mut &str, quote: char) -> Result<String, String> {
+    let multiline = if quote == '"' {
+        s.starts_with("\"\"")
+    } else {
+        s.starts_with("''")
+    };
+    if multiline {
+        *s = &s[2..];
+        if s.starts_with('\n') {
+            *s = &s[1..];
+        }
+    }
+    let mut out = String::new();
+    loop {
+        let ch = pop(s)?;
+        if ch == quote {
+            if !multiline {
+                break;
+            }
+            let mut run = 1;
+            while s.starts_with(quote) {
+                *s = &s[1..];
+                run += 1;
+            }
+            if run > 5 {
+                return Err("too many quotes closing a TOML string".to_string());
+            }
+            for _ in 0..run % 3 {
+                out.push(quote);
+            }
+            if run >= 3 {
+                break;
+            }
+        } else if quote == '"' && ch == '\\' {
+            if multiline
+                && s.trim_start_matches(|c| c == ' ' || c == '\t')
+                    .starts_with('\n')
+            {
+                *s = s.trim_start_matches(|c| matches!(c, ' ' | '\t' | '\n'));
+            } else {
+                out.push(escape(s)?);
+            }
+        } else if ch == '\t' || (multiline && ch == '\n') || !ch.is_ascii_control() {
+            out.push(ch);
+        } else {
+            return Err("invalid TOML string character".to_string());
+        }
+    }
+    Ok(json::stringify(&Value::Str(out)))
+}
+
+pub(super) fn statements(input: &str) -> Result<Vec<String>, String> {
+    let text = input.replace("\r\n", "\n");
+    let mut s = text.trim_start_matches('\u{feff}');
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut stack = Vec::new();
+    while !s.is_empty() {
+        match pop(&mut s)? {
+            q @ ('"' | '\'') => line.push_str(&string(&mut s, q)?),
+            '#' => s = &s[s.find('\n').unwrap_or(s.len())..],
+            '\n' if stack.is_empty() => {
+                if !line.trim().is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                } else {
+                    line.clear();
+                }
+            }
+            '\n' => line.push(' '),
+            c @ ('[' | '{') => {
+                stack.push(if c == '[' { ']' } else { '}' });
+                line.push(c);
+            }
+            c @ (']' | '}') => {
+                if stack.pop() != Some(c) {
+                    return Err("mismatched TOML delimiter".to_string());
+                }
+                line.push(c);
+            }
+            c => line.push(c),
+        }
+    }
+    if !stack.is_empty() {
+        return Err("unterminated TOML collection".to_string());
+    }
+    if !line.trim().is_empty() {
+        lines.push(line);
+    }
+    Ok(lines)
+}

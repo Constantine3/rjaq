@@ -501,6 +501,16 @@ fn parse_iso(input: &str) -> ResultValue {
     }
     if cur.take(b'.') || cur.take(b',') {
         date.nanos = cur.fraction(0)?;
+        if matches!(cur.peek(), Some(b'0'..=b'9')) {
+            let Str(parsed) = date.format("%FT%T%.f", 0, "UTC", "UTC")? else {
+                return Err(invalid());
+            };
+            return Err(format!(
+                "parsed value '{}', but unparsed input {:?} remains (expected no unparsed input)",
+                parsed,
+                &input[cur.pos..]
+            ));
+        }
     }
     let offset = cur.offset()?;
     while cur.take(b'[') {
@@ -522,7 +532,13 @@ fn parse_iso(input: &str) -> ResultValue {
         else if !(1..=12).contains(&date.month) { format!("failed to parse two digit integer as month: {}",reason) }
         else { format!("parsed date is not valid: {}",reason) }
     })?;
-    Ok(epoch(date.timestamp(offset)?, input.contains('.')))
+    let us = date.timestamp(offset).map_err(|reason| {
+        let mut zone = format!("{}{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 3600);
+        if offset % 3600 != 0 { zone.push_str(&format!(":{:02}", offset.abs() / 60 % 60)); }
+        if offset % 60 != 0 { zone.push_str(&format!(":{:02}", offset.abs() % 60)); }
+        format!("failed to convert civil datetime to timestamp with offset {}: converting datetime with time zone offset `{}` to timestamp overflowed: {}",zone,zone,reason)
+    })?;
+    Ok(epoch(us, input.contains('.')))
 }
 
 fn parse(input: &str, fmt: &str) -> Result<Date, String> {

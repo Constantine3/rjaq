@@ -16,10 +16,12 @@ fn check(filter: &str, input: &str, expected: &str) -> Result<(), String> {
     let want = Value::array(cli::many(expected)?);
     let mut values = Vec::new();
     let runtime = Runtime::new(vars, Vec::new());
-    eval::run(&expr, &input, &runtime, &mut |v| {
+    if let Some(code) = eval::run(&expr, &input, &runtime, &mut |v| {
         values.push(v.clone());
         Ok(())
-    })?;
+    })? {
+        return Err(format!("filter halted with status {}", code));
+    }
     let got = Value::array(values);
     if ops::compare(&want, &got) != std::cmp::Ordering::Equal {
         return Err(format!(

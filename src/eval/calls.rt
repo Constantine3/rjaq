@@ -167,12 +167,12 @@ pub(super) fn call(
         ("halt" | "halt_error", 0..=1) => {
             let mut exit = |code: &Value| {
                 let Value::Int(n) = code else {
-                    return Err("expected integer exit code".to_string().into());
+                    return Err(format!("cannot use {} as integer", stringify(code)).into());
                 };
                 if name == "halt_error" {
                     diagnostic(false, input)?;
                 }
-                std::process::exit(*n as i32)
+                Err(Signal::Halt(*n as i32))
             };
             if args.is_empty() {
                 exit(&Value::Int(if name == "halt" { 0 } else { 5 }))
@@ -202,10 +202,7 @@ pub(super) fn call(
         }),
         ("first" | "last" | "isempty", 1) => take(name, 1, &args[0], input, env, emit),
         ("limit" | "skip" | "nth", 2) => eval(&args[0], input, env, &mut |n| {
-            let Value::Int(n) = n else {
-                return Err("expected integer count".to_string().into());
-            };
-            take(name, *n, &args[1], input, env, emit)
+            take(name, count(n)?, &args[1], input, env, emit)
         }),
         ("range", 1..=3) => arguments(args, input, env, &mut Vec::new(), &mut |xs| range(xs, emit)),
         ("repeat", 1) => loop {
@@ -253,8 +250,23 @@ pub(super) fn call(
     }
 }
 
-fn take(name: &str, n: i64, expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
-    if name == "limit" && n <= 0 {
+// jaq subtracts one per item while the argument compares greater than
+// zero. Fractional counts therefore round up. An unrepresentable count
+// cannot be reached by any addressable sequence.
+pub(super) fn count(v: &Value) -> Result<usize, Signal> {
+    if let Value::Int(n) = v {
+        return Ok((*n).max(0) as usize);
+    }
+    if ops::compare(v, &Value::Int(0)) != Ordering::Greater {
+        return Ok(0);
+    }
+    Ok(ops::number(v)
+        .map_err(|_| format!("cannot calculate {} - 1", stringify(v)))?
+        .ceil() as usize)
+}
+
+fn take(name: &str, n: usize, expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if name == "limit" && n == 0 {
         return Ok(());
     }
     let mut left = n;
@@ -268,19 +280,16 @@ fn take(name: &str, n: i64, expr: &Expr, input: &Value, env: &Env, emit: &mut Em
                 last = Some(v.clone());
                 return Ok(());
             }
-            "skip" if left <= 0 => return emit(v),
-            "skip" | "nth" if left > 0 => {
-                left -= 1;
-                return Ok(());
-            }
             "isempty" => {}
+            "first" => emit(v)?,
             _ => {
-                emit(v)?;
-                if name == "limit" {
-                    left -= 1;
-                    if left > 0 {
-                        return Ok(());
-                    }
+                let (next, send) = crate::quota::step(left, name != "limit");
+                left = next;
+                if send {
+                    emit(v)?;
+                }
+                if !(name == "nth" && send || name == "limit" && left == 0) {
+                    return Ok(());
                 }
             }
         }
@@ -529,8 +538,10 @@ fn repl(input: &Value, env: &Env, depth: usize) -> Flow {
                     Ok(())
                 });
                 env.runtime.repl_depth.set(depth);
-                if let Err(Signal::Error(v)) = r {
-                    eprintln!("{}", stringify(&v));
+                match r {
+                    Err(Signal::Error(v)) => eprintln!("{}", stringify(&v)),
+                    Err(other) => return Err(other),
+                    Ok(()) => {}
                 }
             }
         }

@@ -9,7 +9,19 @@ pub(super) fn from_json(input: &Value, emit: &mut Emit<'_>) -> Result<(), String
         _ => return Err(type_error(input, "string")),
     };
     let mut pos = 0;
-    while let Some(v) = json::parse_next_bytes(bytes, &mut pos)? {
+    while let Some(v) = json::parse_next_bytes(bytes, &mut pos).map_err(|message| {
+        let detail = if let Some((reason, offset)) = message.rsplit_once(" at byte ") {
+            let reason = if reason == "expected JSON value" {
+                "value expected"
+            } else {
+                reason
+            };
+            format!("byte offset {}: {}", offset, reason)
+        } else {
+            message
+        };
+        format!("cannot parse {} as JSON: {}", diagnostic(input), detail)
+    })? {
         emit(&v)?;
     }
     Ok(())
@@ -27,7 +39,7 @@ fn to_number(v: &Value) -> ResultValue {
             }
         }
     }
-    Err(format!("cannot parse {} as number", json::stringify(v)))
+    Err(format!("cannot parse {} as number", diagnostic(v)))
 }
 
 fn to_boolean(v: &Value) -> ResultValue {
@@ -35,11 +47,11 @@ fn to_boolean(v: &Value) -> ResultValue {
         Bool(_) => Ok(v.clone()),
         Str(s) if s.as_str() == "true" => Ok(Bool(true)),
         Str(s) if s.as_str() == "false" => Ok(Bool(false)),
-        _ => Err(format!("cannot parse {} as boolean", json::stringify(v))),
+        _ => Err(format!("cannot parse {} as boolean", diagnostic(v))),
     }
 }
 
-fn bytes(v: &Value) -> Result<&[u8], String> {
+pub(super) fn bytes(v: &Value) -> Result<&[u8], String> {
     match v {
         Str(s) => Ok(s.as_bytes()),
         Raw(b) | Bytes(b) => Ok(b),
@@ -108,22 +120,74 @@ fn implode(v: &Value) -> ResultValue {
     Ok(string(data))
 }
 
-fn split(v: &Value, sep: &Value) -> ResultValue {
-    let s = text(v)?;
-    let delimiter = text(sep)?;
-    if s.is_empty() {
-        return Ok(Value::array(Vec::new()));
+// Offset of each code point plus one end sentinel. The ill-formed subsequences
+// of a text string occupy one position each, retaining their original bytes.
+pub(super) fn offsets(bytes: &[u8]) -> Result<Vec<usize>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (valid, invalid_len) = match std::str::from_utf8(&bytes[i..]) {
+            Ok(s) => (s, 0),
+            Err(e) => {
+                let end = i + e.valid_up_to();
+                let prefix =
+                    std::str::from_utf8(&bytes[i..end]).map_err(|_| "invalid UTF-8".to_string())?;
+                (prefix, e.error_len().unwrap_or(bytes.len() - end))
+            }
+        };
+        for (j, _) in valid.char_indices() {
+            out.push(i + j);
+        }
+        i += valid.len();
+        if invalid_len != 0 {
+            out.push(i);
+            i += invalid_len;
+        }
     }
+    out.push(i);
+    Ok(out)
+}
+
+pub fn split(v: &Value, sep: &Value) -> ResultValue {
+    let binary = match (v, sep) {
+        (Bytes(_), Bytes(_)) => true,
+        (Str(_) | Raw(_), Str(_) | Raw(_)) => false,
+        (Str(_) | Bytes(_) | Raw(_), Str(_) | Bytes(_) | Raw(_)) => {
+            return Err(format!(
+                "cannot calculate {} / {}",
+                diagnostic(v),
+                diagnostic(sep)
+            ))
+        }
+        _ => return Err("split input and separator must be strings".to_string()),
+    };
+    let s = bytes(v)?;
+    let delimiter = bytes(sep)?;
+    let make = |part: &[u8]| {
+        if binary {
+            Bytes(part.to_vec())
+        } else {
+            string(part.to_vec())
+        }
+    };
+    let mut out = Vec::new();
     if delimiter.is_empty() {
-        return Ok(Value::array(
-            s.chars().map(|c| Str(c.to_string())).collect(),
-        ));
+        let boundaries = offsets(s)?;
+        for range in boundaries.windows(2) {
+            out.push(make(&s[range[0]..range[1]]));
+        }
+    } else if !s.is_empty() {
+        let mut remaining = s;
+        while let Some(end) = remaining
+            .windows(delimiter.len())
+            .position(|w| w == delimiter)
+        {
+            out.push(make(&remaining[..end]));
+            remaining = &remaining[end + delimiter.len()..];
+        }
+        out.push(make(remaining));
     }
-    Ok(Value::array(
-        s.split(delimiter)
-            .map(|field| Str(field.to_string()))
-            .collect(),
-    ))
+    Ok(Value::array(out))
 }
 
 fn join(v: &Value, sep: &Value) -> ResultValue {
@@ -137,61 +201,127 @@ fn join(v: &Value, sep: &Value) -> ResultValue {
     Ok(string(out))
 }
 
-fn shell_one(v: &Value) -> Result<String, String> {
-    match v {
-        Str(s) => Ok(format!("'{}'", s.replace("'", "'\\''"))),
-        Array(_) | Object(_) | Map(_) | Raw(_) | Bytes(_) => Err(type_error(v, "shell argument")),
-        _ => Ok(json::stringify(v)),
+// The filters below only substitute ASCII characters. Preserve undecodable
+// bytes verbatim and apply the same transformation to each valid UTF-8 span.
+fn transform(v: &Value, f: impl Fn(&str) -> String) -> ResultValue {
+    let Raw(raw) = v else {
+        return Ok(Str(f(text(v)?)));
+    };
+    let mut data = Vec::new();
+    let mut remaining = raw.as_slice();
+    while !remaining.is_empty() {
+        let error = match std::str::from_utf8(remaining) {
+            Ok(s) => {
+                data.extend_from_slice(f(s).as_bytes());
+                break;
+            }
+            Err(e) => e,
+        };
+        let end = error.valid_up_to();
+        let valid = std::str::from_utf8(&remaining[..end]).map_err(|_| type_error(v, "string"))?;
+        data.extend_from_slice(f(valid).as_bytes());
+        let next = end + error.error_len().unwrap_or(remaining.len() - end);
+        data.extend_from_slice(&remaining[end..next]);
+        remaining = &remaining[next..];
     }
+    Ok(string(data))
+}
+
+fn trim(v: &Value, name: &str) -> ResultValue {
+    let bytes = match v {
+        Str(s) => s.as_bytes(),
+        Raw(s) => s.as_slice(),
+        _ => return Err(type_error(v, "string")),
+    };
+    let lossy = String::from_utf8_lossy(bytes);
+    let left = if name == "rtrim" {
+        0
+    } else {
+        lossy.len() - lossy.trim_start().len()
+    };
+    let right = if name == "ltrim" {
+        0
+    } else {
+        lossy.len() - lossy.trim_end().len()
+    };
+    // The replacement character is never whitespace. Both trimmed spans
+    // therefore end before any malformed bytes and have their original width.
+    Ok(string(
+        bytes[left..bytes.len().saturating_sub(right).max(left)].to_vec(),
+    ))
 }
 
 fn shell(v: &Value) -> ResultValue {
-    if let Array(items) = v {
-        let mut s = String::new();
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                s.push(' ');
-            }
-            s.push_str(&shell_one(item)?);
+    let items = match v {
+        Array(items) => items.as_slice(),
+        _ => std::slice::from_ref(v),
+    };
+    let mut out = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(b' ');
         }
-        Ok(Str(s))
-    } else {
-        Ok(Str(shell_one(v)?))
+        match item {
+            Str(_) | Raw(_) => {
+                out.push(b'\'');
+                out.extend_from_slice(bytes(&transform(item, |s| s.replace("'", "'\\''"))?)?);
+                out.push(b'\'');
+            }
+            Array(_) | Object(_) | Map(_) | Bytes(_) => return Err(type_error(item, "string")),
+            _ => out.extend_from_slice(json::stringify(item).as_bytes()),
+        }
     }
+    Ok(string(out))
 }
 
 fn row(v: &Value, csv: bool) -> ResultValue {
-    let mut out = String::new();
-    for (i, item) in array(v)?.iter().enumerate() {
+    let mut out = Vec::new();
+    let format = if csv { "CSV" } else { "TSV" };
+    let error = |expected: &str, found: &Value| {
+        format!(
+            "cannot serialise {} as {}: expected {}, found {}",
+            json::stringify(v),
+            format,
+            expected,
+            json::stringify(found)
+        )
+    };
+    let fields = array(v).map_err(|_| error("table row (array)", v))?;
+    for (i, item) in fields.iter().enumerate() {
         if i > 0 {
-            out.push(if csv { ',' } else { '\t' });
+            out.push(if csv { b',' } else { b'\t' });
         }
         match item {
             Null => {}
-            Str(s) if csv => {
-                out.push('"');
-                out.push_str(&s.replace("\"", "\"\""));
-                out.push('"');
+            Str(_) | Raw(_) if csv => {
+                out.push(b'"');
+                for &b in bytes(item)? {
+                    if b == b'"' {
+                        out.push(b'"');
+                    }
+                    out.push(b);
+                }
+                out.push(b'"');
             }
-            Str(s) => {
-                for c in s.chars() {
-                    match c {
-                        '\t' => out.push_str("\\t"),
-                        '\n' => out.push_str("\\n"),
-                        '\r' => out.push_str("\\r"),
-                        '\0' => out.push_str("\\0"),
-                        '\\' => out.push_str("\\\\"),
-                        _ => out.push(c),
+            Str(_) | Raw(_) => {
+                for &b in bytes(item)? {
+                    match b {
+                        b'\t' => out.extend_from_slice(b"\\t"),
+                        b'\n' => out.extend_from_slice(b"\\n"),
+                        b'\r' => out.extend_from_slice(b"\\r"),
+                        b'\0' => out.extend_from_slice(b"\\0"),
+                        b'\\' => out.extend_from_slice(b"\\\\"),
+                        _ => out.push(b),
                     }
                 }
             }
             Int(_) | Big(_) | Decimal(_) | Float(_) | Bool(_) => {
-                out.push_str(&json::stringify(item))
+                out.extend_from_slice(json::stringify(item).as_bytes())
             }
-            _ => return Err(type_error(item, "table field")),
+            _ => return Err(error("table field (null, bool, number, or string)", item)),
         }
     }
-    Ok(Str(out))
+    Ok(string(out))
 }
 
 fn encode_uri(data: &[u8]) -> String {
@@ -303,18 +433,24 @@ fn encode(name: &str, v: &Value) -> ResultValue {
         "@base64d" | "decode_base64" => unbase64(bytes(&s)?)?,
         "@uri" | "encode_uri" => Str(encode_uri(bytes(&s)?)),
         "@urid" | "decode_uri" => decode_uri(bytes(&s)?),
-        "@html" | "escape_html" => Str(text(&s)?
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("'", "&apos;")
-            .replace("\"", "&quot;")),
-        "@htmld" | "unescape_html" => Str(text(&s)?
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&apos;", "'")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&")),
+        "@html" | "escape_html" => {
+            return transform(&s, |s| {
+                s.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("'", "&apos;")
+                    .replace("\"", "&quot;")
+            })
+        }
+        "@htmld" | "unescape_html" => {
+            return transform(&s, |s| {
+                s.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&apos;", "'")
+                    .replace("&quot;", "\"")
+                    .replace("&amp;", "&")
+            })
+        }
         _ => return Err(format!("unknown format: {}", name)),
     })
 }
@@ -323,6 +459,16 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
     Ok(match name {
         "toboolean" => return to_boolean(v),
         "tonumber" => return to_number(v),
+        "tojson" | "@json" if matches!(v, Raw(_)) => {
+            let escaped = transform(v, |s| {
+                let quoted = json::stringify(&Str(s.to_string()));
+                quoted[1..quoted.len() - 1].to_string()
+            })?;
+            let mut out = vec![b'"'];
+            out.extend_from_slice(bytes(&escaped)?);
+            out.push(b'"');
+            string(out)
+        }
         "tojson" | "@json" => Str(json::stringify(v)),
         "tostring" | "@text" => as_string(v),
         "tobytes" => {
@@ -338,11 +484,9 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         "implode" => return implode(v),
         "split" => return split(v, &args[0]),
         "join" => return join(v, &args[0]),
-        "trim" => Str(text(v)?.trim().to_string()),
-        "ltrim" => Str(text(v)?.trim_start().to_string()),
-        "rtrim" => Str(text(v)?.trim_end().to_string()),
-        "ascii_downcase" => Str(text(v)?.to_ascii_lowercase()),
-        "ascii_upcase" => Str(text(v)?.to_ascii_uppercase()),
+        "trim" | "ltrim" | "rtrim" => return trim(v, name),
+        "ascii_downcase" => return transform(v, |s| s.to_ascii_lowercase()),
+        "ascii_upcase" => return transform(v, |s| s.to_ascii_uppercase()),
         "startswith" => Bool(bytes(v)?.starts_with(bytes(&args[0])?)),
         "endswith" => Bool(bytes(v)?.ends_with(bytes(&args[0])?)),
         "ltrimstr" | "rtrimstr" => {
@@ -360,7 +504,7 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
                 string(data)
             }
         }
-        "escape_sh" => Str(text(v)?.replace("'", "'\\''")),
+        "escape_sh" => return transform(v, |s| s.replace("'", "'\\''")),
         "@sh" => return shell(v),
         "tocsv" | "@csv" => return row(v, true),
         "totsv" | "@tsv" => return row(v, false),

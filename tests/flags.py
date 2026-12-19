@@ -22,6 +22,20 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_halt_rolls_back_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory, "input")
+            dest = Path(directory, "output")
+            src.write_bytes(b"1")
+            dest.write_bytes(b"42")
+            for args in (["-i"], ["-o", dest]):
+                for expr, status in (("2,halt", 0), ("2,halt(7)", 7),
+                                     ("try halt(7) catch .", 7), ("2,halt_error", 5)):
+                    self.check([*args, expr, src], status=status)
+                    self.assertEqual(src.read_bytes(), b"1")
+                    self.assertEqual(dest.read_bytes(), b"42")
+                    self.assertEqual(set(Path(directory).iterdir()), {src, dest})
+
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
         self.check(["--tab"], b'{"a":[1]}', b'{\n\t"a": [\n\t\t1\n\t]\n}\n')

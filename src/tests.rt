@@ -10,10 +10,12 @@ fn run(code: &str, input: &str) -> Result<Vec<String>, String> {
     validate::check(&expr, &vars)?;
     let runtime = eval::Runtime::new(vars, Vec::new());
     let mut results = Vec::new();
-    eval::run(&expr, &cli::single(input)?, &runtime, &mut |v| {
+    if let Some(code) = eval::run(&expr, &cli::single(input)?, &runtime, &mut |v| {
         results.push(json::stringify(v));
         Ok(())
-    })?;
+    })? {
+        return Err(format!("filter halted with status {}", code));
+    }
     Ok(results)
 }
 
@@ -104,11 +106,7 @@ fn updates_preserve_shared_array() {
 }
 #[test]
 fn text_and_byte_slices() {
-    check(
-        ".[1:2],(tobytes[1:2][0])",
-        r#""a🚀b""#,
-        &[r#""🚀""#, "240"],
-    );
+    check(".[1:2],(tobytes[1:2][0])", r#""a🚀b""#, &[r#""🚀""#, "240"]);
 }
 #[test]
 fn typed_error_and_paths() {
@@ -122,4 +120,28 @@ fn deep_tail_calls_release_stack_frames() {
         "4",
         &["4"],
     );
+}
+
+#[test]
+fn path_counts_match_value_counts() {
+    check("[path(nth(1;.[]))]", "[4,5,6]", &["[[1]]"]);
+    check("[path(limit(1.5;.[]))]", "[4,5,6]", &["[[0],[1]]"]);
+    check("[path(skip(-1;.[]))]", "[4,5]", &["[[0],[1]]"]);
+}
+
+#[test]
+fn conditional_updates_fold_over_all_tests() {
+    check("(if true,false then .[0] else .[1] end) += 1","[1,2]",&["[2,3]"]);
+    check("(select(true,true) | .[0]) += 1","[1,2]",&["[3,2]"]);
+    check("(if empty then . else . end) += 1","42",&["42"]);
+}
+
+#[test]
+fn halting_bypasses_catch() {
+    assert_eq!(run("try halt(7) catch .", "null"),Err("filter halted with status 7".to_string()));
+}
+
+#[test]
+fn paths_preserve_label_scope() {
+    check("[path(label $x | .[], break $x, .)]","[1,2]",&["[[0],[1]]"]);
 }

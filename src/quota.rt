@@ -1,0 +1,36 @@
+//! A zero quota lets skip forward all subsequent values. A positive quota
+//! consumes exactly one position. Returning the new count avoids wrapping
+//! below zero on long streams, including path generators.
+#![dialect(Rattle)]
+
+#[total]
+pub fn step(remaining: usize, skip: bool) -> (usize, bool)
+    ensures exhausted { remaining ≡ 0 → result.0 ≡ 0 }
+    ensures progress { 0 < remaining → result.0 + 1 ≡ remaining }
+    ensures decreases { 0 < remaining → result.0 < remaining }
+    ensures limit { skip ≡ false → 0 < remaining → result.1 ≡ true }
+    ensures stop { skip ≡ false → remaining ≡ 0 → result.1 ≡ false }
+    ensures discard { skip ≡ true → 0 < remaining → result.1 ≡ false }
+    ensures forward { skip ≡ true → remaining ≡ 0 → result.1 ≡ true }
+{
+    if remaining == 0 { return (0, skip); }
+    (remaining - 1, !skip)
+}
+
+#[test]
+fn exhausted_stream() {
+    assert!(step(0, true) == (0, true));
+    assert!(step(0, false) == (0, false));
+}
+
+#[test]
+fn final_position() {
+    assert!(step(1, true) == (0, false));
+    assert!(step(1, false) == (0, true));
+}
+
+#[test]
+fn maximal_quota() {
+    assert!(step(usize::MAX, true) == (usize::MAX - 1, false));
+    assert!(step(usize::MAX, false) == (usize::MAX - 1, true));
+}

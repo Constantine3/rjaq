@@ -8,6 +8,8 @@ mod special;
 mod time;
 mod values;
 
+pub use format::split;
+
 use crate::json::Value::{
     Array, Big, Bool, Bytes, Decimal, Float, Int, Map, Null, Object, Raw, Str,
 };
@@ -176,8 +178,15 @@ pub fn accepts(name: &str, arity: usize) -> bool {
     }
 }
 
+fn diagnostic(v: &Value) -> String {
+    match v {
+        Raw(bytes) => json::stringify(&Str(String::from_utf8_lossy(bytes).into_owned())),
+        _ => json::stringify(v),
+    }
+}
+
 fn type_error(v: &Value, expected: &str) -> String {
-    format!("cannot use {} as {}", json::stringify(v), expected)
+    format!("cannot use {} as {}", diagnostic(v), expected)
 }
 
 fn array(v: &Value) -> Result<&[Value], String> {

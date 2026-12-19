@@ -14,6 +14,7 @@ mod json;
 mod ops;
 mod output;
 mod parser;
+mod quota;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -42,7 +43,7 @@ impl Program {
         status: &mut i32,
     ) -> Result<(), Failure> {
         let mut code = 5;
-        eval::run(&self.expr, input, runtime, &mut |value| {
+        let halted = eval::run(&self.expr, input, runtime, &mut |value| {
             let bytes = self.printer.record(value).map_err(|e| {
                 code = 2;
                 e
@@ -64,7 +65,12 @@ impl Program {
             };
             Ok(())
         })
-        .map_err(|e| (code, e))
+        .map_err(|e| (code, e))?;
+        // A halt must unwind the output transaction, including halt(0).
+        if let Some(exit) = halted {
+            return Err((exit, String::new()));
+        }
+        Ok(())
     }
 
     fn process<R: BufRead + 'static>(
@@ -110,7 +116,13 @@ impl Program {
             } else {
                 run(out)
             }
-            .map_err(|(code, e)| (code, format!("{}: {}", path, e)))?;
+            .map_err(|(code, e)| {
+                if e.is_empty() {
+                    (code, e)
+                } else {
+                    (code, format!("{}: {}", path, e))
+                }
+            })?;
         }
         Ok(status)
     }
@@ -351,7 +363,7 @@ fn main() {
     match cli() {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
-            if code != 141 {
+            if code != 141 && !reason.is_empty() {
                 eprintln!("rjaq: {}", reason);
             }
             std::process::exit(code);

@@ -10,11 +10,15 @@ import shutil
 import subprocess
 import tempfile
 
+import registry
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "out" / "upstream"
 REV = "6ff4cef8c8ed6ad4bcf6684771e5776786896cfc"
 PACKAGES = ("jaq-core", "jaq-fmts", "jaq-json", "jaq-std")
+MANUAL_DIGEST = "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90"
+SHELL_DIGEST = "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18"
 
 # Check both libtest functions and individual invocations. Some functions
 # construct dozens of cases. A missing invocation must fail collection too.
@@ -102,6 +106,48 @@ def unit_cases(work):
     (probes / "float.inc").write_text("#[test]\n" + body.replace("assert_same(", "assert_same!(") + "\n}\n")
 
 
+def check_corpus(data, digest, name):
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise RuntimeError(f"{name} differs from the reviewed corpus for pinned jaq + jotdown 0.10.0")
+    return data
+
+
+def make_docs(work, candidate, args):
+    # Run before modifying any upstream files. Simple command names avoid
+    # interpolating user-supplied paths into Makefile recipes and sed scripts.
+    docs = work / "docs"
+    tools = work / "doc-tools"
+    tools.mkdir()
+    (tools / "jotdown").symlink_to(Path(shutil.which(args.jotdown)).resolve())
+    (tools / "rjaq").symlink_to(candidate)
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+    make = ["timeout", "-k", "10", "600", "make", "-j1", "JAQ=rjaq", "JOTDOWN=jotdown"]
+    print("Running the pinned docs/Makefile with the candidate", flush=True)
+    subprocess.run([*make, "-B", "snippets.json"], cwd=docs, env=env, check=True)
+    for cmd, digest, name in [
+        (["--to", "raw", "-f", "jq-tests.jq"], MANUAL_DIGEST, "manual.tests"),
+        (["--raw-output0", ".shell // empty"], SHELL_DIGEST, "shell.tests"),
+    ]:
+        data = subprocess.check_output([candidate, *cmd, "snippets.json"], cwd=docs,
+                                       env=env, timeout=60)
+        check_corpus(data, digest, name)
+    # The original Makefile checks the command exit statuses. Also check
+    # both totals and broken-links.jq's output to detect an empty pipeline.
+    result = subprocess.run([*make, "-k", "all"], cwd=docs, env=env, stdin=subprocess.DEVNULL,
+                            text=True, stdout=subprocess.PIPE)
+    lines = result.stdout.splitlines()
+    required = ("579 out of 579 tests passed", "100/100 tests passed", "[]")
+    missing = [line for line in required if line not in lines]
+    if result.returncode or missing:
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        raise RuntimeError(f"missing Makefile results: {missing}")
+    for target in ("MANUAL.xhtml", "jaq.1"):
+        if not (docs / target).stat().st_size:
+            raise RuntimeError(f"empty generated document: {target}")
+    print(f"Generated MANUAL.xhtml and jaq.1, {required[0]}, {required[1]}, no broken links.", flush=True)
+
+
 def generate_examples(work, args):
     reference = args.reference
     if reference is None:
@@ -129,9 +175,7 @@ def generate_examples(work, args):
 
 
 def manual_cases(work, args):
-    data = args.manual_tests.read_bytes()
-    if hashlib.sha256(data).hexdigest() != "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90":
-        raise RuntimeError("manual.tests differs from the pinned jaq + jotdown 0.10.0 corpus")
+    data = check_corpus(args.manual_tests.read_bytes(), MANUAL_DIGEST, "manual.tests")
     tests = work / "jaq-core/tests"
     (tests / "manual.tests").write_bytes(data)
     source = (work / "jaq/src/tests.rs").read_text()
@@ -146,11 +190,9 @@ def shell_limits():
 
 
 def shell_cases(work, candidate, args):
-    data = args.shell_tests.read_bytes()
     # This digest covers all commands, continuations and expected output.
     # Never run changed or user-provided shell examples without a new review.
-    if hashlib.sha256(data).hexdigest() != "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18":
-        raise RuntimeError("shell.tests differs from the reviewed corpus")
+    data = check_corpus(args.shell_tests.read_bytes(), SHELL_DIGEST, "shell.tests")
     parser = work / "shelltest"
     subprocess.run(["rustc", work / "docs/shelltest.rs", "-o", parser], check=True)
     # The upstream parser's --highlight mode emits commands and expected lines
@@ -246,7 +288,8 @@ def main():
     parser.add_argument("--source", type=Path, help="local jaq git repo containing " + REV)
     parser.add_argument("--report", type=Path, default=OUT / "results.jsonl")
     parser.add_argument("--timeout", type=int, default=10, help="seconds per invocation")
-    parser.add_argument("--units", action="store_true", help="also probe private unit and doctest behavior via the CLI")
+    parser.add_argument("--units", action="store_true", help="check the filter registry and probe unit and doctest behavior")
+    parser.add_argument("--docs", action="store_true", help="run the original docs/Makefile using the candidate")
     parser.add_argument("--cargo-tests", action="store_true", help="first run unmodified upstream Rust tests separately")
     docs = parser.add_mutually_exclusive_group()
     docs.add_argument("--manual", action="store_true", help="regenerate and run the manual cases")
@@ -255,7 +298,7 @@ def main():
     shell.add_argument("--shell", action="store_true", help="generate and run reviewed shell examples")
     shell.add_argument("--shell-tests", type=Path, help="run a matching pinned shell.tests file")
     parser.add_argument("--reference", type=Path, help="pinned jaq executable for --manual or --shell")
-    parser.add_argument("--jotdown", default="jotdown", help="jotdown 0.10.0 for --manual or --shell")
+    parser.add_argument("--jotdown", default="jotdown", help="jotdown 0.10.0 for --docs, --manual or --shell")
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
@@ -263,7 +306,9 @@ def main():
         if not shutil.which(tool):
             parser.error("required executable missing: " + tool)
 
-    if (args.manual or args.shell) and not shutil.which(args.jotdown):
+    if args.docs and not shutil.which("make"):
+        parser.error("--docs requires GNU make")
+    if (args.manual or args.shell or args.docs) and not shutil.which(args.jotdown):
         parser.error("install jotdown 0.10.0 or supply --jotdown")
     os.environ["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", OUT / "target")).resolve())
     OUT.mkdir(parents=True, exist_ok=True)
@@ -281,7 +326,10 @@ def main():
         if args.cargo_tests:
             print("Running upstream Cargo control separately from the candidate results", flush=True)
             subprocess.run(["cargo", "test", "--workspace", "--locked"], cwd=work, check=True)
+        if args.docs:
+            make_docs(work, candidate, args)
         if args.units:
+            registry.check(candidate, work)
             unit_cases(work)
             expected["jaq-core/tests/unit_probes.rs"] = (11, 87)
             expected["jaq-fmts/tests/unit_formats.rs"] = (12, 46)

@@ -124,8 +124,21 @@ fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
         return if step.optional {
             Ok(())
         } else {
-            Err(index_error(v, k))
+            Err(format!("cannot use {} as rangeable (array or string)", stringify(v)).into())
         };
+    }
+    if step.range {
+        if let Value::Object(bounds) = k {
+            for (_, bound) in bounds {
+                if !matches!(bound, Value::Int(_) | Value::Null) {
+                    return if step.optional {
+                        Ok(())
+                    } else {
+                        Err(format!("cannot use {} as integer", stringify(bound)).into())
+                    };
+                }
+            }
+        }
     }
     select(v, k, step.optional, emit)
 }
@@ -316,6 +329,13 @@ fn trace_fold(
 }
 
 fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_>) -> Flow {
+    if let Expr::Call(name, args) = expr {
+        if let Some(result) = calls::user(name, args, input, env, &mut |body, ctx, _| {
+            trace(body, input, ctx, p, emit)
+        }) {
+            return result;
+        }
+    }
     match expr {
         Expr::Id => emit(p, input),
         Expr::Empty => Ok(()),
@@ -342,6 +362,14 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 trace_fold(&xs, *each, pat, args, x, env, path, emit)
             })
         }
+        Expr::Label(name, body) => {
+            let id = env.id();
+            match trace(body, input, &env.push(Binding::Label(name, id)), p, emit) {
+                Err(Signal::Break(n)) if n == id => Ok(()),
+                other => other,
+            }
+        }
+        Expr::Break(_) => eval(expr, input, env, &mut |_| Ok(())),
         Expr::Try(body, catch) => {
             let mut downstream = false;
             let r = trace(body, input, env, p, &mut |path, x| {
@@ -350,7 +378,9 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 status
             });
             match r {
-                Err(Signal::Error(v)) if !downstream => trace(catch, &v, env, p, emit),
+                Err(Signal::Error(v)) if !downstream => {
+                    eval(catch, &v, env, &mut |x| Err(invalid(x)))
+                }
                 result => result,
             }
         }
@@ -410,23 +440,23 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 }
             })
         }
-        Expr::Call(name, args) if matches!(name.as_str(), "limit" | "skip") && args.len() == 2 => {
+        Expr::Call(name, args)
+            if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
+        {
             eval(&args[0], input, env, &mut |n| {
-                let Value::Int(n) = n else {
-                    return Err("expected integer count".to_string().into());
-                };
-                let take = name.as_str() == "limit";
-                if take && *n <= 0 {
+                let mut left = calls::count(n)?;
+                let limit = name == "limit";
+                if limit && left == 0 {
                     return Ok(());
                 }
-                let mut left = (*n).max(0);
                 let id = env.id();
                 let r = trace(&args[1], input, env, p, &mut |path, v| {
-                    if left <= 0 || take {
+                    let (next, send) = crate::quota::step(left, !limit);
+                    left = next;
+                    if send {
                         emit(path, v)?;
                     }
-                    left -= 1;
-                    if take && left == 0 {
+                    if limit && left == 0 || name == "nth" && send {
                         Err(Signal::Stop(id))
                     } else {
                         Ok(())
@@ -435,16 +465,46 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 calls::stopped(r, id)
             })
         }
-        Expr::Call(name, args) => {
-            if let Some(result) = calls::user(name, args, input, env, &mut |body, ctx, _| {
-                trace(body, input, ctx, p, emit)
-            }) {
-                return result;
-            }
-            Err("invalid path expression".to_string().into())
+        Expr::Call(name, args) if name == "recurse" && !args.is_empty() => {
+            emit(p, input)?;
+            trace(&args[0], input, env, p, &mut |path, x| {
+                if args.len() == 1 {
+                    return trace(expr, x, env, path, emit);
+                }
+                eval(&args[1], x, env, &mut |ok| {
+                    if truthy(ok) {
+                        trace(expr, x, env, path, emit)
+                    } else {
+                        Ok(())
+                    }
+                })
+            })
         }
-        _ => Err("invalid path expression".to_string().into()),
+        Expr::Call(name, args) if matches!(name.as_str(), "while" | "until") && args.len() == 2 => {
+            eval(&args[0], input, env, &mut |test| {
+                if truthy(test) {
+                    emit(p, input)?;
+                }
+                if truthy(test) == (name == "while") {
+                    trace(&args[1], input, env, p, &mut |path, x| {
+                        trace(expr, x, env, path, emit)
+                    })?;
+                }
+                Ok(())
+            })
+        }
+        Expr::Call(name, args) if name == "repeat" && args.len() == 1 => loop {
+            trace(&args[0], input, env, p, emit)?;
+        },
+        Expr::Call(name, _) if matches!(name.as_str(), "error" | "error_empty") => {
+            eval(expr, input, env, &mut |_| Ok(()))
+        }
+        _ => Err(invalid(input)),
     }
+}
+
+fn invalid(input: &Value) -> Signal {
+    format!("invalid path expression with input {}", stringify(input)).into()
 }
 
 fn trace_if(

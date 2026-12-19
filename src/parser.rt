@@ -344,6 +344,9 @@ impl Lexer<'_> {
                         if self.peek() != Some(b']') {
                             fields.push((string("end"), self.term(depth + 1)?));
                         }
+                        if fields.is_empty() {
+                            return Err(self.error("expected slice endpoint"));
+                        }
                         Expr::Object(fields)
                     } else {
                         low

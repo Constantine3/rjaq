@@ -29,7 +29,7 @@ supplied with `--reference /path/to/jaq`.
 
 ```sh
 cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
-./scripts/test-upstream.sh ./bazel-bin/rjaq --manual --shell --units --cargo-tests
+./scripts/test-upstream.sh ./bazel-bin/rjaq --docs --manual --shell --units --cargo-tests
 ./scripts/test-upstream.sh ./bazel-bin/rjaq --units \
   --manual-tests out/upstream/manual.tests --shell-tests out/upstream/shell.tests
 ```
@@ -48,6 +48,29 @@ commands and expected lines come from that parser. The driver merges
 standard output and error as the upstream checker does, and requires a
 successful exit. Shell examples run with a 1 GiB address space limit per
 process because two examples stream unbounded input from `yes`.
+
+## Original Makefile
+
+Use `--docs` to exercise the complete upstream documentation build with the
+candidate. This requires GNU Make, sed, standard Unix utilities and
+jotdown 0.10.0. The driver runs the unmodified `docs/Makefile` in the
+fresh export before installing any test adapters.
+
+```sh
+./scripts/test-upstream.sh ./bazel-bin/rjaq --docs
+```
+
+The candidate first generates `snippets.json`. The driver checks the SHA-256
+of both the full manual test stream and the reviewed shell stream before
+running `make -k all` with the same candidate. This builds `MANUAL.xhtml`
+and `jaq.1`, executes the candidate's own `--run-tests` and the upstream
+shell runner, and checks internal links. Both documents must be nonempty,
+579 filter examples and 100 shell commands must pass, and the link check
+must return `[]`. Each Make invocation has a ten-minute timeout.
+
+The Makefile is an independent check outside the JSON Lines counts. Add
+`--manual --shell` for individual example results. These options use
+reference-generated inputs for comparison and count each example once.
 
 ## What the report measures
 
@@ -94,6 +117,14 @@ The generated `unit_probes.rs` suite contains 87 cases and
 `unit_formats.rs` contains 46. This mapping uses the pinned workspace's
 default feature set on x86-64 Linux.
 
+`--units` also runs [registry.py](registry.py) against the fresh export.
+This separate compiler check extracts 262 signatures across 235 names
+from native registrations and jq definitions. Each call appears in a dead
+branch to exercise name and arity resolution without invoking the filter.
+An unknown name and `length` with an extra argument must both fail with
+status 3. The driver stops on a registry mismatch. These probes are reported
+separately from the per-case totals.
+
 | Source in jaq | Groups | Cases | Observation in rjaq |
 | --- | ---: | ---: | --- |
 | `jaq-core/src/compile.rs` | 1 | 7 | Compile the same filters with empty input. Several would diverge on a nonempty stream. |
@@ -108,15 +139,3 @@ default feature set on x86-64 Linux.
 | `jaq-fmts/src/write/yaml.rs` | 1 | 28 | Apply the original quoting expectations to YAML output. |
 | `jaq-core/src/lib.rs` and `load/mod.rs` doctests | 2 | 2 | Execute the examples' filters and compare output streams. |
 | Additional tail-recursion checks | 1 | 2 | Execute 100,000 direct and nested tail calls. |
-
-The upstream documentation build also checks internal links outside the
-example suites. In a clean pinned jaq checkout, the following commands
-generate the same input as its Makefile and check it with rjaq. The
-expected result is an empty array.
-
-```sh
-export RUSTUP_TOOLCHAIN=nightly-2026-08-15
-cargo build --locked --bin jaq
-make -C docs JAQ="$PWD/target/debug/jaq" MANUAL.xhtml jaq.1
-/path/to/rjaq -s -f examples/broken-links.jq docs/MANUAL.xhtml
-```

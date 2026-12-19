@@ -56,6 +56,18 @@ def fixtures():
     yield "[.[]|try tonumber catch null]", ["+1", "0.25", "2e2", "1 ", "2a", True], [1, 0.25, 200, None, None, None]
     yield "implode|explode", [-255, -254, -192, 65, 0], [-255, -254, -192, 65, 0]
     yield "tobytes|[length,(tostring|explode)]", [0, [127, 128], 255], [4, [0, 127, -128, -255]]
+    yield 'has("Aa"|tobytes)', {"Aa": None}, True
+    yield 'contains({("Aa"|tobytes): 1})', {"Aa": 1}, True
+    yield 'tobytes | split(","|tobytes) | map(tostring|explode)', [255, 44, 44, 65], [[-255], [], [65]]
+    yield 'tobytes | split(""|tobytes) | map(tostring|explode)', [195, 169, 255], [[233], [-255]]
+    yield 'tobytes | tostring | [indices("a"), contains("a")]', [255, 65, 97], [[2], True]
+    yield 'tobytes | tostring | split("a") | map(explode)', [255, 65, 97], [[-255, 65], []]
+    yield "tobytes | tostring | trim | ascii_downcase | explode", [32, 255, 65, 32], [-255, 97]
+    yield "tobytes | tostring | @html | @htmld | explode", [255, 60, 38, 62], [-255, 60, 38, 62]
+    yield "tobytes | tostring | @sh | explode", [255, 39], [39, -255, 39, 92, 39, 39, 39]
+    yield "tobytes | tostring | tojson | explode", [255, 34], [34, -255, 92, 34, 34]
+    yield "tobytes | tostring | [.] | @csv | explode", [255, 34], [34, -255, 34, 34, 34]
+    yield "tobytes | tostring | [.] | @tsv | explode", [255, 9], [-255, 92, 116]
     yield "try implode catch null", [0xD800], None
     yield "try tobytes catch null", [256], None
     yield "try @base64d catch null", "a!bc", None

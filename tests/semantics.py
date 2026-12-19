@@ -3,6 +3,7 @@
 import argparse
 import itertools
 import json
+import math
 import random
 import subprocess
 from collections import defaultdict
@@ -45,9 +46,29 @@ def cases():
         yield "[range(.[0];.[1];.[2])]", [i, j, step], list(range(i, j, step))
         yield "[limit(.[0]; repeat(.[1]))]", [i, j], [j] * max(0, i)
 
+    for length in range(24):
+        items = list(range(length))
+        for count in [-2**63, -1, 0, 0.01, 1, 1.25, 3, length - 1, length, length + 1, 2**63]:
+            n = max(0, math.ceil(count))
+            record = {"xs": items, "n": count}
+            for op, wanted in [("skip", items[n:]), ("limit", items[:n]), ("nth", items[n:n+1])]:
+                yield f"[{op}(.n; .xs[])]", record, wanted
+                yield f"[path({op}(.n; .xs[]))]", record, [["xs", j] for j in wanted]
+        yield "[path(recurse(.[]?))]", items, [[]] + [[j] for j in items]
+        yield "[path(until(isnumber;.[]))]", items, [[j] for j in items]
+        yield "[path(while(isarray;.[]))]", items, [[]]
+
     # Each example should return a single JSON value. Unused branches must
     # stay unevaluated, including a later generator that would never finish.
     for code, expected in [
+        ("[1,2] | (if true,false then .[0] else .[1] end) += 1", [2,3]),
+        ("[1,2] | (if empty then .[0] else .[1] end) += 1", [1,2]),
+        ("[1,2] | (select(true,true) | .[0]) += 1", [3,2]),
+        ("[1,2] | (if true,true then .[0] else . end) |= empty", []),
+        ("[1,2] | [path(label $x | .[],break $x,.)]", [[0], [1]]),
+        ("[limit(null;error)]", []),
+        ('try (1 + "a") catch .', 'cannot calculate 1 + "a"'),
+        ("try .[1:2] catch .", "cannot use null as rangeable (array or string)"),
         ("[limit(4; 1 | recurse(., error))]", [1] * 4),
         ("[limit(2; [1,2] | recurse(.[]?,error))]", [[1, 2], 1]),
         ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
