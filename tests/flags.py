@@ -294,6 +294,35 @@ class Flags(unittest.TestCase):
         self.check(["-j"], b'[] "ab" "cd" 0 {}', b'[]abcd0{}')
         self.check(["-r"], b'"ab" [1]', b'ab\n[\n  1\n]\n')
 
+    def test_logfmt_line_and_quote_boundaries(self):
+        data = (b"k=hello\tword other=aa\rzz\r\n"
+                b'k=prefix\\"xx"suffix ok=1\n'
+                b"before=1 empty= orphan after=true\n"
+                b"key=val\r")
+        self.check(["-c", "--from", "logfmt", "."], data,
+                   (b'{"k":"hello\\tword","other":"aa\\rzz"}\n'
+                    b'{"k":"prefix\\\\xxsuffix","ok":1}\n'
+                    b'{"before":1,"after":true}\n'
+                    b'{"key":"val\\r"}\n'))
+        self.check(["-c", "--to", "logfmt", "."], b'{"\xff x":1,"s":"text"}',
+                   b'"\xff x"=1 s=text\n')
+        self.check(["-nr", '{("%FF"|@urid):"abc"} | tologfmt'], expected=b'\xff=abc\n')
+        for key in ["1", "null", '"a"|tobytes']:
+            self.check(["-nr", "{(" + key + "):1}|tologfmt"], status=5)
+
+    def test_delimited_types_and_escape_boundaries(self):
+        self.check(["--from", "csv", "-c"], b'-042,"-042",+007,12e2,true,"true",,12#3\r\n',
+                   b'[-42,"-042",7,12e2,true,"true",null,"12#3"]\n')
+        self.check(["--from", "tsv", "-c"], b'-042\t-042\\t\t+007\t-007.0\t1 2\t1#3\t12\r',
+                   b'[-42,"-042\\t",7,-007.0,"1 2","1#3","12\\r"]\n')
+        for width in (31, 32, 33, 8191, 8192, 8193):
+            pad = b"p" * width
+            data = b'["' + pad + b'\\u0000\\\\0\\r\\n\\"\\tend",null]'
+            self.check(["-r", "@tsv"], data, pad + b'\\0\\\\0\\r\\n"\\tend\t\n')
+            self.check(["-r", "@csv"], data, b'"' + pad + b'\0\\0\r\n""\tend",\n')
+            self.check(["--from", "csv", "-c"], b'"' + pad + b'""\r\nend",1',
+                       b'["' + pad + b'\\"\\r\\nend",1]\n')
+
     def test_key_color_preserves_format_sorting_and_bytes(self):
         colors = ":::::::35"
         self.check(["-nCS", "{({z:1,a:2}):1}"],

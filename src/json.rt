@@ -738,6 +738,19 @@ fn string_span(bytes: &[u8], escape_del: bool) -> usize {
     bytes.len()
 }
 
+// TSV fields and quoted CSV and logfmt fields can copy the same plain
+// prefix as JSON. Each format handles its own escapes after this span.
+#[inline]
+pub fn copy_plain(out: &mut Vec<u8>, data: &[u8]) -> usize {
+    if data.len() >= 32 {
+        if let Some(plain) = data.get(..string_span(data, false)) {
+            out.extend_from_bytes(plain);
+            return plain.len();
+        }
+    }
+    0
+}
+
 // Only diagnostics need a UTF-8 conversion. Serializing to bytes directly
 // preserves raw text even inside arrays and object keys.
 pub fn stringify(v: &Value) -> String {

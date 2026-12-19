@@ -107,7 +107,13 @@ impl Program {
         runtime.printer = Some(self.printer.clone());
         // A static path walks only the current in-memory value. Dynamic
         // filters can read more input or emit diagnostics between results.
-        let batch = matches!(&self.expr, parser::Expr::Path(base, steps)
+        let source = match &self.expr {
+            parser::Expr::Pipe(left, right) if matches!(right.as_ref(),
+                parser::Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(),
+                    "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt")) => left.as_ref(),
+            expr => expr,
+        };
+        let batch = matches!(source, parser::Expr::Path(base, steps)
             if matches!(base.as_ref(), parser::Expr::Id)
                 && steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each))
                 && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))));

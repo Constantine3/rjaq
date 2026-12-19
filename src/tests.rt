@@ -958,3 +958,21 @@ fn decimal_output_covers_signed_limits_and_digit_transitions() {
         n = n.saturating_mul(10);
     }
 }
+
+#[test]
+#[unconfined]
+fn logfmt_preserves_control_characters_and_escaped_keys() {
+    let data = r#"{"s\f":"x\f","a\tb":1,"a\\tb":2,"a\"b":"v","k\n":"line\nnext"}"#;
+    check("tologfmt|fromlogfmt", data, &[data]);
+    check("fromlogfmt", r#""k=prefix\\\"xx\"suffix ok=1""#,
+          &[r#"{"k":"prefix\\xxsuffix","ok":1}"#]);
+}
+
+#[test]
+#[unconfined]
+fn delimited_input_infers_only_complete_numeric_tokens() {
+    check("fromcsv", r#""-042,\"-042\",1#x,-07.0,1 2""#,
+          &[r#"[-42,"-042","1#x",-07.0,"1 2"]"#]);
+    check("fromtsv", r#""+042\t1.0e2\t1\\t\tfalse\t""#,
+          &[r#"[42,1.0e2,"1\t",false,null]"#]);
+}

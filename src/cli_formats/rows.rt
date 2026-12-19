@@ -12,13 +12,15 @@ fn field(bytes: Vec<u8>, quoted: bool, log: bool) -> Value {
         if bytes == b"true" || bytes == b"false" {
             return Value::Bool(bytes == b"true");
         }
-        if let Ok(s) = std::str::from_utf8(&bytes) {
-            if !s.is_empty() && s.trim() == s && !s.contains('#') {
-                if let Ok(
-                    v @ (Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_)),
-                ) = cli::single(s)
-                {
-                    return v;
+        // Ordinary text cannot be a number. Only parse a complete numeric
+        // token, without accepting whitespace, comments or a second value.
+        if matches!(bytes.first(), Some(b'0'..=b'9' | b'+' | b'-' | b'I' | b'N')) {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                let mut pos = 0;
+                if let Ok(v) = json::literal(text, &mut pos) {
+                    if pos == text.len() {
+                        return v;
+                    }
                 }
             }
         }
@@ -39,6 +41,11 @@ fn escape(c: u8, log: bool) -> Option<u8> {
 }
 
 fn log_row(line: &[u8]) -> Value {
+    // Only ASCII space separates pairs. Strip CR only as part of CRLF.
+    let line = match line.strip_suffix(b"\n") {
+        Some(row) => row.strip_suffix(b"\r").unwrap_or(row),
+        None => line,
+    };
     let mut obj = Value::object(Vec::new());
     let mut key = Vec::new();
     let mut val = Vec::new();
@@ -49,9 +56,12 @@ fn log_row(line: &[u8]) -> Value {
         i += 1;
         if c == b'"' {
             quoted = !quoted;
+            if quoted && val.is_empty() {
+                i = i.saturating_add(json::copy_plain(&mut val, &line[i..]));
+            }
         } else if c == b'=' && !quoted {
             key = std::mem::take(&mut val);
-        } else if c.is_ascii_whitespace() && !quoted {
+        } else if c == b' ' && !quoted {
             if !key.is_empty() && !val.is_empty() {
                 json::insert(
                     &mut obj,
@@ -62,7 +72,10 @@ fn log_row(line: &[u8]) -> Value {
             key.clear();
             val.clear();
         } else if c == b'\\' && i < line.len() {
-            if let Some(escaped) = escape(line[i], true) {
+            // An inline backslash can precede the start of a quoted span.
+            if !quoted && line[i] == b'"' {
+                val.push(c);
+            } else if let Some(escaped) = escape(line[i], true) {
                 i += 1;
                 val.push(escaped);
             } else {
@@ -101,7 +114,9 @@ pub(super) fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Valu
         if format == "logfmt" {
             return Ok(Some(log_row(&line)));
         }
-        let mut i = 0;
+        // In TSV, a tab or backslash ends the plain span. In CSV the
+        // same scan is valid only inside quotes, where commas are text.
+        let mut i = if csv { 0 } else { json::copy_plain(&mut bytes, &line) };
         while i < line.len() {
             let c = line[i];
             i += 1;
@@ -112,12 +127,18 @@ pub(super) fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Valu
                     bytes.push(b'"');
                 } else {
                     inside = !inside;
+                    if inside && bytes.is_empty() {
+                        i = i.saturating_add(json::copy_plain(&mut bytes, &line[i..]));
+                    }
                 }
             } else if inside {
                 bytes.push(c);
             } else if c == separator {
                 fields.push(field(std::mem::take(&mut bytes), quoted, false));
                 quoted = false;
+                if !csv {
+                    i = i.saturating_add(json::copy_plain(&mut bytes, &line[i..]));
+                }
             } else if !csv && c == b'\\' {
                 quoted = true;
                 if let Some(&next) = line.get(i) {
@@ -165,28 +186,41 @@ fn log_string(out: &mut Vec<u8>, s: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn log_pair(out: &mut Vec<u8>, key: &[u8], value: &Value) -> Result<(), String> {
+    if !out.is_empty() {
+        out.push(b' ');
+    }
+    log_string(out, key)?;
+    out.push(b'=');
+    match value {
+        Value::Str(s) => log_string(out, s.as_bytes())?,
+        Value::Raw(b) => log_string(out, b)?,
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Decimal(_)
+        | Value::Float(_) | Value::Big(_) => json::append_json(out, value),
+        _ => return Err("expected scalar logfmt value".to_string()),
+    }
+    Ok(())
+}
+
 pub(super) fn logfmt(input: &Value) -> Result<Vec<u8>, String> {
-    let Value::Object(fields) = input else {
-        return Err("expected a logfmt object".to_string());
-    };
     let mut out = Vec::new();
-    for (key, value) in fields.iter() {
-        if !out.is_empty() {
-            out.push(b' ');
+    match input {
+        Value::Object(fields) => {
+            for (key, value) in fields.iter() {
+                log_pair(&mut out, key.as_bytes(), value)?;
+            }
         }
-        log_string(&mut out, key.as_bytes())?;
-        out.push(b'=');
-        match value {
-            Value::Str(s) => log_string(&mut out, s.as_bytes())?,
-            Value::Raw(b) => log_string(&mut out, b)?,
-            Value::Null
-            | Value::Bool(_)
-            | Value::Int(_)
-            | Value::Decimal(_)
-            | Value::Float(_)
-            | Value::Big(_) => out.extend_from_slice(json::stringify(value).as_bytes()),
-            _ => return Err("expected scalar logfmt value".to_string()),
+        Value::Map(fields) => {
+            for (key, value) in fields {
+                let bytes = match key {
+                    Value::Str(s) => s.as_bytes(),
+                    Value::Raw(b) => b.as_slice(),
+                    _ => return Err("expected a logfmt string key".to_string()),
+                };
+                log_pair(&mut out, bytes, value)?;
+            }
         }
+        _ => return Err("expected a logfmt object".to_string()),
     }
     Ok(out)
 }

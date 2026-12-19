@@ -322,7 +322,9 @@ fn row(v: &Value, csv: bool) -> ResultValue {
             Null => {}
             Str(_) | Raw(_) if csv => {
                 out.push(b'"');
-                for &b in bytes(item)? {
+                let text = bytes(item)?;
+                let copied = json::copy_plain(&mut out, text);
+                for &b in text.get(copied..).unwrap_or(&[]) {
                     if b == b'"' {
                         out.push(b'"');
                     }
@@ -331,7 +333,9 @@ fn row(v: &Value, csv: bool) -> ResultValue {
                 out.push(b'"');
             }
             Str(_) | Raw(_) => {
-                for &b in bytes(item)? {
+                let text = bytes(item)?;
+                let copied = json::copy_plain(&mut out, text);
+                for &b in text.get(copied..).unwrap_or(&[]) {
                     match b {
                         b'\t' => out.extend_from_slice(b"\\t"),
                         b'\n' => out.extend_from_slice(b"\\n"),
@@ -342,9 +346,7 @@ fn row(v: &Value, csv: bool) -> ResultValue {
                     }
                 }
             }
-            Int(_) | Big(_) | Decimal(_) | Float(_) | Bool(_) => {
-                out.extend_from_slice(json::stringify(item).as_bytes())
-            }
+            Int(_) | Big(_) | Decimal(_) | Float(_) | Bool(_) => json::append_json(&mut out, item),
             _ => return Err(error("table field (null, bool, number, or string)", item)),
         }
     }
