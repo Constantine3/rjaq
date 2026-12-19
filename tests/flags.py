@@ -828,6 +828,33 @@ class Flags(unittest.TestCase):
             self.check(["-nc", "-L", directory, 'import "data" as $x; $x'],
                        expected=b'["\xff",2]\n')
 
+    def test_halt_error_evaluates_and_prints_before_converting(self):
+        for expr, status, out, err in [
+            ('halt_error(empty)', 0, b'', b''),
+            ('try halt_error(error("arg")) catch .', 0, b'"arg"\n', b''),
+            ('try halt_error(("p"|stderr|empty),("q"|stderr|false)) catch .',
+             0, b'"cannot use false as integer"\n', b'pqmsg'),
+            ('halt_error(2147483648)', 5, b'', b'msgError: "number too large to fit in target type"\n'),
+            ('halt_error(-1)', 255, b'', b'msg'),
+            ('halt(-2147483648)', 0, b'', b''),
+        ]:
+            with self.subTest(expr=expr):
+                p = subprocess.run([self.program, "-Mc", expr], input=b'"msg"\n',
+                                   capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (status, out, err))
+
+    def test_filter_file_comment_continuations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.jq"
+            path.write_bytes(b'# ignore\\\r\n1,\r\n"a\nb"\n')
+            self.check(["-nc", "-f", path], expected=b'"a\\nb"\n')
+
+    def test_jq_test_file_requires_an_input(self):
+        self.check(["--run-tests"], b'.\n1\n1\n\n.',
+                   b'Testing .\nTesting .\n1 out of 2 tests passed\n', 1)
+        self.check(["--run-tests"], b' \t # comment\n.\n1\n1\n \t\nempty\nnull\n\n# end',
+                   b'Testing .\nTesting empty\n2 out of 2 tests passed\n')
+
     def test_jq_tests(self):
         self.check(["--run-tests"], b'# skip\n.\n1\n1\n\nempty\nnull\n',
                    b'Testing .\nTesting empty\n2 out of 2 tests passed\n')

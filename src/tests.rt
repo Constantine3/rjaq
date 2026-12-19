@@ -32,6 +32,37 @@ fn check(code: &str, input: &str, want: &[&str]) {
 
 #[test]
 #[unconfined]
+fn comments_continue_across_filter_and_module_lines() {
+    check("# explanation \\\n1,\n2", "null", &["2"]);
+    check("1# comment\\\r\n+3\n+2", "null", &["3"]);
+    check("1# comment\\\\\r\n+3\n+2", "null", &["6"]);
+    check("module {name:\"x\", # comment\\\n;\nrank:2}; 3", "null", &["3"]);
+    check("1\u{a0}+\u{2003}2", "null", &["3"]);
+}
+
+#[test]
+#[unconfined]
+fn raw_control_characters_only_in_filter_strings() {
+    check("\"a\nb\r\n\t\\(.)\u{c}\"", "3", &[r#""a\nb\r\n\t3\f""#]);
+    check("{\"x\ny\": 1} | .\"x\ny\"", "null", &["1"]);
+    assert!(cli::single("\"a\nb\"").is_err());
+    check("try fromjson catch false", r#""\"a\nb\"""#, &["false"]);
+}
+
+#[test]
+#[unconfined]
+fn halt_checks_the_signed_exit_code_before_truncating() {
+    check(
+        "[try halt(2147483648) catch ., try halt(-2147483649) catch .]",
+        "null",
+        &[r#"["number too large to fit in target type","number too small to fit in target type"]"#],
+    );
+    check("try halt(9223372036854775808) catch .", "null",
+        &[r#""cannot use 9223372036854775808 as integer""#]);
+}
+
+#[test]
+#[unconfined]
 fn offsets_and_slice_in_a_pipeline() {
     check(
         "[.[-1], .[-99:2], .[1:-1]]",

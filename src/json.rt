@@ -753,6 +753,10 @@ impl<S: Source> Reader<S> {
                     let mut buf = [0; 4];
                     result.extend_from_bytes(self.escape()?.encode_utf8(&mut buf).as_bytes());
                 }
+                Some(c) if matches!(self.syntax, Syntax::Filter) => {
+                    result.push(c);
+                    self.advance(1);
+                }
                 Some(_) if self.embedded() => {
                     self.advance(1);
                     return Err(self.error("invalid string control character"));
@@ -867,7 +871,7 @@ fn simple_escape(byte: u8) -> Option<u8> {
 // Find the first quote, backslash or control byte in a string. Subtraction
 // can borrow into a later lane, so only the first flagged byte is reliable.
 #[inline]
-fn string_span(bytes: &[u8], escape_del: bool) -> usize {
+pub(crate) fn string_span(bytes: &[u8], escape_del: bool) -> usize {
     const ONE: u64 = 0x0101010101010101;
     const HIGH: u64 = 0x8080808080808080;
     let mut rest = bytes;

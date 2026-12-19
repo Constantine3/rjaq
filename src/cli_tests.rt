@@ -7,10 +7,11 @@ use crate::{cli_modules, ops};
 use std::io::Read;
 
 #[unconfined]
-fn check(filter: &str, input: &str, expected: &str) -> Result<(), String> {
+fn check(filter: &str, input: &str, expected: &str, base: &cli::Bindings) -> Result<(), String> {
     let mut opts = cli::Options::default();
     opts.filter = Some(filter.to_string());
-    let mut vars = opts.bindings().map_err(|(_, message)| message)?;
+    // Each filter gets its own imports but shares the initial ARGS and ENV.
+    let mut vars = base.clone();
     let expr = cli_modules::load(&opts, &mut vars).map_err(|(_, message)| message)?;
     crate::validate::check(&expr, &vars)?;
     let input = cli::single(input)?;
@@ -45,28 +46,33 @@ pub fn run(path: Option<&String>) -> Result<i32, Failure> {
             .map_err(|e| (2, e.to_string()))?;
         text
     };
+    let base = cli::Options::default().bindings()?;
     let mut lines = data.lines();
     let mut passed = 0_usize;
     let mut total = 0_usize;
     while let Some(filter) = lines.next() {
-        if filter.is_empty() || filter.starts_with('#') {
+        let trimmed = filter.trim_start_matches(|c| matches!(c, ' ' | '\t'));
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let Some(input) = lines.next() else { break };
+        println!("Testing {}", filter);
+        total = total.saturating_add(1);
+        let Some(input) = lines.next() else {
+            eprintln!("missing input line for test {}", total);
+            break;
+        };
         let mut output = String::new();
         while let Some(line) = lines.next() {
-            if line.is_empty() {
+            if line.bytes().all(|b| matches!(b, b' ' | b'\t')) {
                 break;
             }
             output.push_str(line);
             output.push('\n');
         }
-        println!("Testing {}", filter);
-        match check(filter, input, &output) {
+        match check(filter, input, &output, &base) {
             Ok(()) => passed = passed.saturating_add(1),
             Err(e) => eprintln!("{}", e),
         }
-        total = total.saturating_add(1);
     }
     println!("{} out of {} tests passed", passed, total);
     Ok(if total == passed { 0 } else { 1 })

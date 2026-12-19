@@ -187,11 +187,18 @@ pub(super) fn builtin(
         }
         ("halt" | "halt_error", 0..=1) => {
             let mut exit = |code: &Value| {
-                let Value::Int(n) = code else {
-                    return Err(format!("cannot use {} as integer", stringify(code)).into());
-                };
+                // Only a produced code prints the message. Its conversion
+                // may subsequently fail and be caught by the caller.
                 if name == "halt_error" {
                     diagnostic(false, input)?;
+                }
+                let Value::Int(n) = code else {
+                    return Err(builtins::type_error(code, "integer").into());
+                };
+                if *n < i64::from(i32::MIN) || *n > i64::from(i32::MAX) {
+                    let size = if *n < 0 { "small" } else { "large" };
+                    let msg = format!("number too {} to fit in target type", size);
+                    return Err(Signal::Error(Value::Str(msg)));
                 }
                 Err(Signal::Halt((*n & 255) as i32))
             };

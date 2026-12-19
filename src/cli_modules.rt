@@ -215,16 +215,7 @@ impl Header<'_> {
         self.text.get(self.pos..).unwrap_or("")
     }
     fn space(&mut self) {
-        loop {
-            self.pos = self
-                .text
-                .len()
-                .saturating_sub(self.rest().trim_start().len());
-            if !self.rest().starts_with('#') {
-                return;
-            }
-            self.advance(self.rest().find('\n').unwrap_or(self.rest().len()));
-        }
+        self.pos = parser::after_space(self.text, self.pos);
     }
     fn eat(&mut self, term: &str) -> bool {
         self.space();
