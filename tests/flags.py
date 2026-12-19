@@ -303,6 +303,26 @@ class Flags(unittest.TestCase):
         self.check(["--to", "yaml"], source, yaml)
         self.check(["--from", "yaml", "-c"], yaml, source + b"\n")
 
+    def test_yaml_document_errors_follow_completed_documents(self):
+        for bad in (b"*previous", b"[", b'"unterminated'):
+            stream = b"--- &previous 1\n--- " + bad
+            self.check(["-nc", "--from", "yaml", "first(inputs)"], stream, b"1\n")
+            self.check(["-c", "--from", "yaml"], stream, b"1\n", status=5)
+            self.check(["-sc", "--from", "yaml"], stream, status=5)
+
+    def test_yaml_explicit_keys_count_serialized_characters(self):
+        for key, quoted, explicit in [
+            ("中" * 1024, False, False), ("中" * 1025, False, True),
+            ("!" * 1022, True, False), ("!" * 1023, True, True),
+        ]:
+            encoded = ('"' + key + '"') if quoted else key
+            field = "? " + encoded + "\n  : 7" if explicit else encoded + ": 7"
+            doc = ("---\nmeta:\n  " + field + "\n...\n").encode()
+            data = ('{"meta":{"' + key + '":7}}\n').encode()
+            self.check(["--to", "yaml"], data, doc)
+            self.check(["-c", "--from", "yaml"], doc, data)
+            self.check(["-c", "toyaml | fromyaml"], data, data)
+
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):
             for space in (b" ", br"\t"):

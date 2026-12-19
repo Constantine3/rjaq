@@ -1,16 +1,16 @@
 //! Preserve physical lines inside YAML block scalars before stripping
 //! comments or interpreting list markers and mapping punctuation.
-use super::{colon, delimiter, explicit_key, item, Scan};
+use super::{colon, delimiter, explicit_key, horizontal, item, Scan};
 use crate::json::{self, Value};
 
 fn uncomment(s: &str) -> &str {
     delimiter(s, b'#', false)
         .map(|(head, _)| head)
         .unwrap_or(s)
-        .trim_end()
+        .trim_end_matches(horizontal)
 }
 
-fn content(lines: &[&str], i: &mut usize, parent: usize, header: &str) -> Result<String, String> {
+fn content(lines: &[&str], i: &mut usize, parent: usize, header: &str, final_break: bool) -> Result<String, String> {
     let fold = header.starts_with('>');
     let mut indent = None;
     let mut chomp = None;
@@ -69,14 +69,15 @@ fn content(lines: &[&str], i: &mut usize, parent: usize, header: &str) -> Result
         previous_indented = indented;
     }
     if chomp != Some(b'-') {
+        // Clipping keeps an existing final break after non-empty text.
+        // A missing break at EOF never contributes one. An all-blank
+        // scalar only has trailing breaks, so only "+" keeps those.
+        let terminated = *i < lines.len() || final_break;
         let count = if chomp == Some(b'+') {
-            empty
-                .checked_add(usize::from(
-                    !out.is_empty() || (empty == 0 && *i == lines.len()),
-                ))
-                .ok_or("too many YAML lines")?
+            empty.saturating_add(usize::from(!out.is_empty()))
+                .saturating_sub(usize::from(!terminated))
         } else {
-            usize::from(!out.is_empty() || empty != 0 || *i == lines.len())
+            usize::from(!out.is_empty() && (terminated || empty > 0))
         };
         for _ in 0..count {
             out.push('\n');
@@ -97,17 +98,26 @@ fn flow(
     let mut scan = Scan::default();
     let mut out = String::new();
     let mut line = first;
+    let mut blank = 0usize;
     loop {
+        let quoted = scan.quote != 0;
         let content = match scan.find(line, b'#', false) {
             Some((index, _)) => line.get(..index).ok_or("invalid YAML comment")?,
             None => line,
         };
+        if !quoted && !out.is_empty() {
+            if !content.is_empty() {
+                super::fold_break(&mut out, blank);
+                blank = 0;
+            } else if line.is_empty() {
+                blank = blank.saturating_add(1);
+            }
+        }
         if scan.quote == 0 {
-            out.push_str(content.trim_end());
+            out.push_str(content.trim_end_matches(horizontal));
             if scan.depth == 0 {
                 return Ok(out);
             }
-            out.push(' ');
         } else {
             out.push_str(content);
             out.push('\n');
@@ -116,7 +126,7 @@ fn flow(
             .get(*i)
             .ok_or("unterminated YAML scalar or collection")?;
         *i += 1;
-        line = next.trim_start_matches(|c| c == ' ' || c == '\t');
+        line = next.trim_start_matches(horizontal);
         if scan.quote != 0 && !line.is_empty() {
             let space = next.len().saturating_sub(line.len());
             if parent.is_some_and(|level| space <= level) {
@@ -126,27 +136,43 @@ fn flow(
     }
 }
 
-pub(super) fn prepare(input: &str) -> Result<Vec<String>, String> {
+pub(super) fn prepare(
+    input: &str,
+    emit: &mut (impl FnMut(usize, &str) -> Result<(), String> + Drop + std::marker::Unconditional),
+) -> Result<(), String> {
+    let normalized;
+    let input = if input.split('\r').skip(1).any(|s| !s.starts_with('\n')) {
+        normalized = input.replace("\r\n", "\n").replace('\r', "\n");
+        normalized.as_str()
+    } else {
+        input
+    };
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let final_break = input.ends_with('\n');
     let lines: Vec<&str> = input.lines().collect();
+    let mut blank = 0usize;
     let mut i = 0;
-    let mut result = Vec::new();
     while i < lines.len() {
         let raw = lines[i];
         let line = uncomment(raw);
         i += 1;
         if line.is_empty() {
+            if raw.trim_matches(horizontal).is_empty() {
+                blank = blank.saturating_add(1);
+            }
             continue;
         }
-        let mut value = line.trim_start();
+        let gap = std::mem::take(&mut blank);
+        let mut value = line.trim_start_matches(horizontal);
         let mut parent = line.len().saturating_sub(value.len());
-        if let Some(rest) = value.strip_prefix("--- ") {
-            value = rest.trim_start();
+        if let Some(rest) = value.strip_prefix("--- ").or_else(|| value.strip_prefix("---\t")) {
+            value = rest.trim_start_matches(horizontal);
         }
         while item(value) && value.len() > 1 {
             let rest = value
                 .strip_prefix('-')
                 .ok_or("expected YAML list")?
-                .trim_start();
+                .trim_start_matches(horizontal);
             if item(rest) || explicit_key(rest).is_some() || colon(rest).is_some() {
                 parent = parent
                     .checked_add(value.len().saturating_sub(rest.len()))
@@ -158,11 +184,11 @@ pub(super) fn prepare(input: &str) -> Result<Vec<String>, String> {
             value = rest;
         }
         if let Some((_, tail)) = colon(value) {
-            value = tail.trim_start();
+            value = tail.trim_start_matches(horizontal);
         }
         if value.starts_with('&') || value.starts_with('!') {
             if let Some((_, rest)) = value.split_once(' ') {
-                value = rest.trim_start();
+                value = rest.trim_start_matches(horizontal);
             }
         }
         if value.starts_with('|') || value.starts_with('>') {
@@ -170,22 +196,22 @@ pub(super) fn prepare(input: &str) -> Result<Vec<String>, String> {
                 .strip_suffix(value)
                 .ok_or("invalid YAML scalar")?
                 .to_string();
-            normalized.push_str(&content(&lines, &mut i, parent, value)?);
-            result.push(normalized);
+            normalized.push_str(&content(&lines, &mut i, parent, value, final_break)?);
+            emit(gap, &normalized)?;
         } else if matches!(value.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\'')) {
             let prefix = line.strip_suffix(value).ok_or("invalid YAML scalar")?;
             let first = raw.strip_prefix(prefix).ok_or("invalid YAML scalar")?;
-            let level = if prefix.trim().is_empty() || prefix.trim() == "---" {
+            let level = if prefix.trim_matches(horizontal).is_empty() || prefix.trim_matches(horizontal) == "---" {
                 None
             } else {
                 Some(parent)
             };
             let mut normalized = prefix.to_string();
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
-            result.push(normalized);
+            emit(gap, &normalized)?;
         } else {
-            result.push(line.to_string());
+            emit(gap, line)?;
         }
     }
-    Ok(result)
+    Ok(())
 }

@@ -11,6 +11,12 @@ mod yaml_lines;
 
 type Parsed = Result<Value, String>;
 
+// Only space and tab separate YAML tokens. Other Unicode spaces can
+// distinguish two keys or turn what looks like a boolean into a string.
+fn horizontal(c: char) -> bool {
+    matches!(c, ' ' | '\t')
+}
+
 // Only the start of a YAML node can open a quoted scalar. Tags and
 // anchors can precede that scalar. A quote inside plain text is literal.
 #[derive(Clone, Copy, PartialEq, Drop)]
@@ -96,6 +102,9 @@ impl Scan {
 }
 
 fn delimiter(s: &str, wanted: u8, toml: bool) -> Option<(&str, &str)> {
+    if !s.as_bytes().contains(&wanted) {
+        return None;
+    }
     let (i, _) = Scan::default().find(s, wanted, toml)?;
     split_delimiter(s, i)
 }
@@ -150,7 +159,20 @@ fn escape(s: &mut &str, yaml: bool) -> Result<char, String> {
 fn quoted(mut s: &str) -> Result<String, String> {
     let quote = pop(&mut s)?;
     let mut out = String::new();
+    // Physical line breaks can fold the whitespace immediately before
+    // them. On one line, ordinary text can be copied in a single run.
+    let flat = s.len() >= 32 && !s.contains('\n');
     loop {
+        if flat {
+            let n = if quote == '"' {
+                json::string_span(s.as_bytes(), false)
+            } else {
+                s.bytes().position(|b| matches!(b, 0 | b'\'')).unwrap_or(s.len())
+            };
+            let (plain, tail) = s.split_at_checked(n).ok_or("invalid quoted scalar")?;
+            out.push_str(plain);
+            s = tail;
+        }
         let c = pop(&mut s)?;
         if c == quote {
             if s.is_empty() {
@@ -296,7 +318,7 @@ fn scalar(s: &str, toml: bool) -> Parsed {
                 None if matches!(rest, "binary" | "str") => (rest, ""),
                 None => return Err("expected tagged scalar".to_string()),
             };
-            let text = text.trim_start();
+            let text = text.trim_start_matches(horizontal);
             if tag == "binary" || tag == "str" {
                 let bytes = if text.starts_with('"') || text.starts_with('\'') {
                     quoted(text)?
@@ -378,7 +400,7 @@ fn anchor(s: &str) -> Result<(&str, &str), String> {
     }
     Ok((
         s.get(..i).ok_or("invalid YAML anchor")?,
-        s.get(i..).ok_or("invalid YAML anchor")?.trim(),
+        s.get(i..).ok_or("invalid YAML anchor")?.trim_matches(horizontal),
     ))
 }
 
@@ -403,7 +425,7 @@ fn yaml_flow_pair(field: &str, sequence: bool) -> Result<Option<(&str, &str)>, S
         if position != Position::Closed && matches!(value.as_bytes().first(), Some(b'[' | b'{')) {
             return Err("expected whitespace after YAML key".to_string());
         }
-        let body = value.trim_start();
+        let body = value.trim_start_matches(horizontal);
         if (explicit.is_some() && key.is_empty() && !body.is_empty())
             || item(body)
             || (body != "?" && explicit_key(body).is_some())
@@ -415,11 +437,15 @@ fn yaml_flow_pair(field: &str, sequence: bool) -> Result<Option<(&str, &str)>, S
     Ok(Some((key, value)))
 }
 
+fn flow_space(ch: char) -> bool {
+    horizontal(ch) || ch == '\n'
+}
+
 fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     if depth >= 128 {
         return Err("collection nesting limit exceeded".to_string());
     }
-    let mut text = s.trim();
+    let mut text = if toml { s.trim() } else { s.trim_matches(flow_space) };
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
             let (name, rest) = anchor(after)?;
@@ -437,7 +463,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         }
         if text.starts_with('!') {
             if let Some((_, rest)) = text.split_once(' ') {
-                let rest = rest.trim_start();
+                let rest = rest.trim_start_matches(flow_space);
                 if rest.starts_with('[') || rest.starts_with('{') || !text.starts_with("!!") {
                     text = rest;
                 }
@@ -454,7 +480,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         text.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
     }
     .ok_or("unclosed collection")?
-    .trim_start();
+    .trim_start_matches(flow_space);
     let mut list = Vec::new();
     let mut object = Value::object(Vec::new());
     let mut declared = Names::new();
@@ -483,7 +509,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         } else {
             list.push(inline(field, toml, depth + 1, anchors)?);
         }
-        rest = next.trim_start();
+        rest = next.trim_start_matches(flow_space);
     }
     if array {
         Ok(Value::array(list))
@@ -493,13 +519,13 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
 }
 
 fn item(s: &str) -> bool {
-    s == "-" || s.starts_with("- ")
+    s == "-" || s.starts_with("- ") || s.starts_with("-\t")
 }
 
 fn explicit_key(s: &str) -> Option<&str> {
     let rest = s.strip_prefix('?')?;
     if rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t') {
-        Some(rest.trim_start())
+        Some(rest.trim_start_matches(horizontal))
     } else {
         None
     }
@@ -519,7 +545,23 @@ fn colon(s: &str) -> Option<(&str, &str)> {
     }
 }
 
-type Line = (usize, String);
+// Indentation, content, and the number of blank physical lines before it.
+type Line = (usize, String, usize);
+
+fn fold_break(out: &mut String, blank: usize) {
+    if blank == 0 {
+        out.push(' ');
+    } else {
+        for _ in 0..blank {
+            out.push('\n');
+        }
+    }
+}
+
+fn continuation(out: &mut String, line: &Line) {
+    fold_break(out, line.2);
+    out.push_str(&line.1);
+}
 
 fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -> Parsed {
     if depth >= 128 {
@@ -528,14 +570,13 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
     if *pos >= lines.len() {
         return Err("expected YAML block".to_string());
     }
-    let (indent, text) = &lines[*pos];
+    let (indent, text, _) = &lines[*pos];
     let array = item(text);
     if !array && text != "?" && colon(text).is_none() {
         *pos += 1;
         let mut content = text.clone();
         while *pos < lines.len() && lines[*pos].0 >= *indent {
-            content.push(' ');
-            content.push_str(&lines[*pos].1);
+            continuation(&mut content, &lines[*pos]);
             *pos += 1;
         }
         return inline(&content, false, depth, anchors);
@@ -550,11 +591,11 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
         let (key, rest) = if array {
             (
                 Value::Null,
-                text.strip_prefix('-').ok_or("expected YAML list")?.trim(),
+                text.strip_prefix('-').ok_or("expected YAML list")?.trim_matches(horizontal),
             )
         } else if text == "?" {
             *pos += 1;
-            let key = if lines.get(*pos).is_some_and(|(level, _)| level > indent) {
+            let key = if lines.get(*pos).is_some_and(|(level, _, _)| level > indent) {
                 block(lines, pos, depth + 1, anchors)?
             } else {
                 Value::Null
@@ -563,17 +604,17 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
             // one has a null value and does not consume the next entry.
             let value = lines
                 .get(*pos)
-                .filter(|(level, _)| level == indent)
-                .and_then(|(_, body)| colon(body))
+                .filter(|(level, _, _)| level == indent)
+                .and_then(|(_, body, _)| colon(body))
                 .filter(|(name, _)| name.is_empty());
             let Some((_, rest)) = value else {
                 json::insert(&mut object, key, Value::Null);
                 continue;
             };
-            (key, rest.trim())
+            (key, rest.trim_matches(horizontal))
         } else {
             let (name, value) = colon(text).ok_or("expected YAML mapping")?;
-            (inline(name, false, depth + 1, anchors)?, value.trim())
+            (inline(name, false, depth + 1, anchors)?, value.trim_matches(horizontal))
         };
         *pos += 1;
         let next = lines.get(*pos);
@@ -588,19 +629,18 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
             None
         };
         let value = if (rest.is_empty() || binding.is_some())
-            && next.is_some_and(|(level, s)| {
+            && next.is_some_and(|(level, s, _)| {
                 *level > *indent || (!array && *level == *indent && item(s))
             }) {
             block(lines, pos, depth + 1, anchors)?
-        } else if !rest.is_empty() && next.is_some_and(|(level, _)| *level > *indent) {
+        } else if !rest.is_empty() && next.is_some_and(|(level, _, _)| *level > *indent) {
             let mut content = rest.to_string();
             while *pos < lines.len() && lines[*pos].0 > *indent {
                 let more = &lines[*pos].1;
                 if item(more) || colon(more).is_some() {
                     return Err("unexpected YAML indentation".to_string());
                 }
-                content.push(' ');
-                content.push_str(more);
+                continuation(&mut content, &lines[*pos]);
                 *pos += 1;
             }
             inline(&content, false, depth + 1, anchors)?
@@ -623,47 +663,71 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
     }
 }
 
-fn document(lines: &mut Vec<Line>, emit: &mut Emit<'_>) -> Result<(), String> {
-    let mut pos = 0;
-    let value = if lines.is_empty() {
-        Value::Null
-    } else {
-        block(lines, &mut pos, 0, &mut Vec::new())?
-    };
-    if pos != lines.len() {
-        return Err("unexpected YAML indentation".to_string());
+// A marker must start a physical line, so indented document-like
+// text in a block scalar stays part of that document.
+fn marker(line: &[u8], prefix: &[u8]) -> bool {
+    line.strip_prefix(prefix).is_some_and(|rest| {
+        matches!(rest.first(), None | Some(b' ' | b'\t' | b'\r' | b'\n'))
+    })
+}
+
+pub(crate) fn next_yaml(input: &str, pos: &mut usize) -> Result<Option<Value>, String> {
+    while *pos < input.len() {
+        let rest = input.get(*pos..).ok_or("invalid YAML position")?;
+        let mut end = 0usize;
+        for line in rest.as_bytes().split_inclusive(|c| matches!(*c, b'\r' | b'\n')) {
+            let text = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+            if end > 0 && marker(text, b"---") {
+                break;
+            }
+            end = end.saturating_add(line.len());
+            if marker(text, b"...") {
+                break;
+            }
+        }
+        let doc = rest.get(..end).ok_or("invalid YAML boundary")?;
+        *pos = pos.saturating_add(end);
+        if let Some(value) = document(doc)? {
+            return Ok(Some(value));
+        }
     }
-    lines.clear();
-    emit(&value)
+    Ok(None)
 }
 
 pub(super) fn yaml(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
+    let mut pos = 0;
+    while let Some(value) = next_yaml(text, &mut pos)? {
+        emit(&value)?;
+    }
+    Ok(())
+}
+
+fn document(text: &str) -> Result<Option<Value>, String> {
     let mut lines = Vec::new();
     let mut active = false;
-    for line in yaml_lines::prepare(text)? {
-        let mut text = line.as_str();
+    yaml_lines::prepare(text, &mut |mut blank, mut text| {
         if text.is_empty() || text.starts_with('%') {
-            continue;
+            return Ok(());
         }
-        if text == "..." || text == "---" || text.starts_with("--- ") {
-            if active {
-                document(&mut lines, emit)?;
-            }
-            active = text != "...";
+        if marker(text.as_bytes(), b"...") {
+            return Ok(());
+        }
+        if marker(text.as_bytes(), b"---") {
+            active = true;
             if text.len() == 3 {
-                continue;
+                return Ok(());
             }
             text = text
-                .strip_prefix("--- ")
+                .strip_prefix("---")
                 .ok_or("invalid YAML marker")?
-                .trim_start();
+                .trim_start_matches(horizontal);
             if explicit_key(text).is_some() {
                 return Err("a block mapping cannot start on the YAML marker line".to_string());
             }
         }
         active = true;
-        let mut indent = text.len().saturating_sub(text.trim_start().len());
-        text = text.trim_start();
+        let mut indent = text.len().saturating_sub(text.trim_start_matches(horizontal).len());
+        text = text.trim_start_matches(horizontal);
         while text.len() > 1 {
             let (marker, rest) = if let Some(rest) = explicit_key(text) {
                 ("?", rest)
@@ -671,7 +735,7 @@ pub(super) fn yaml(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
                 let rest = text
                     .strip_prefix('-')
                     .ok_or("expected YAML list")?
-                    .trim_start();
+                    .trim_start_matches(horizontal);
                 if !item(rest) && explicit_key(rest).is_none() && colon(rest).is_none() {
                     break;
                 }
@@ -679,18 +743,28 @@ pub(super) fn yaml(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
             } else {
                 break;
             };
-            lines.push((indent, marker.to_string()));
+            lines.push((indent, marker.to_string(), blank));
+            blank = 0;
             indent = indent
                 .checked_add(text.len().saturating_sub(rest.len()))
                 .ok_or("invalid YAML indentation")?;
             text = rest;
         }
-        lines.push((indent, text.to_string()));
+        lines.push((indent, text.to_string(), blank));
+        Ok(())
+    })?;
+    if !active {
+        return Ok(None);
     }
-    if active {
-        document(&mut lines, emit)?;
+    if lines.is_empty() {
+        return Ok(Some(Value::Null));
     }
-    Ok(())
+    let mut pos = 0;
+    let value = block(&lines, &mut pos, 0, &mut Vec::new())?;
+    if pos != lines.len() {
+        return Err("unexpected YAML indentation".to_string());
+    }
+    Ok(Some(value))
 }
 
 fn path(mut s: &str) -> Result<Vec<String>, String> {

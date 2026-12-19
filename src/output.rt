@@ -232,6 +232,7 @@ impl Printer {
                 }
                 items.visit(self.sort, &mut |i, key, value| {
                     self.start_item(out, depth, compact, i);
+                    let start = out.len();
                     let colored = self.start_style(out, 7) || self.start_style(out, 4);
                     if yaml && yaml_plain(key) {
                         out.extend_from_slice(key.as_bytes());
@@ -241,7 +242,7 @@ impl Printer {
                     if colored {
                         out.extend_from_slice(b"\x1b[0m");
                     }
-                    self.field_value(value, out, depth, compact);
+                    self.field_value(value, out, depth, compact, start);
                 });
                 self.close(out, depth, items.len(), compact, 6, b"}");
             }
@@ -260,6 +261,7 @@ impl Printer {
                 };
                 let mut field = |i, key: &Value, value: &Value| {
                     self.start_item(out, depth, compact, i);
+                    let start = out.len();
                     let colored = self.start_style(out, 7);
                     plain.as_ref().unwrap_or(self).value(
                         key, out, depth.saturating_add(1), compact || yaml,
@@ -267,7 +269,7 @@ impl Printer {
                     if colored {
                         out.extend_from_slice(b"\x1b[0m");
                     }
-                    self.field_value(value, out, depth, compact);
+                    self.field_value(value, out, depth, compact, start);
                 };
                 if self.sort {
                     let mut fields: Vec<_> = items.iter().collect();
@@ -324,8 +326,21 @@ impl Printer {
         }
     }
 
-    fn field_value(&self, value: &Value, out: &mut Vec<u8>, depth: usize, compact: bool) {
+    fn field_value(&self, value: &Value, out: &mut Vec<u8>, depth: usize, compact: bool, start: usize) {
         let yaml = self.format.as_str() == "yaml";
+        // The YAML implicit-key limit counts Unicode characters in the
+        // serialized key, including its quotes and escape sequences.
+        if yaml && out.len().saturating_sub(start) > 1024
+            && let Some(key) = out.get(start..)
+            && key.iter().filter(|b| **b & 0xc0 != 0x80).nth(1024).is_some()
+        {
+            out.insert(start, b' ');
+            out.insert(start, b'?');
+            if !compact {
+                out.push(b'\n');
+                self.spaces(out, depth);
+            }
+        }
         self.token(out, 6, b":");
         if !compact || yaml {
             out.push(if !compact && yaml && nested(value) {

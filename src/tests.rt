@@ -337,6 +337,50 @@ fn paths_preserve_label_scope() {
 
 #[test]
 #[unconfined]
+fn yaml_non_ascii_spaces_are_scalar_content() {
+    check(
+        r#"fromyaml | [.a, .["a\u00a0"], (.v|explode), (.xs|map(explode))]"#,
+        r#""a\u00a0: 1\na: 2\nv: \u00a0false\nxs: [x\u3000,\u3000y]""#,
+        &["[2,1,[160,102,97,108,115,101],[[120,12288],[12288,121]]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn yaml_block_chomping_respects_physical_line_endings() {
+    for input in [r#""p: |""#, r#""p: >\n\n""#, r#""p: |+\n""#] {
+        check("fromyaml | .p", input, &[r#""""#]);
+    }
+    check("fromyaml", r#""p: |\n  text""#, &[r#"{"p":"text"}"#]);
+    check("fromyaml", r#""p: |+\n  text\n  ""#, &[r#"{"p":"text\n"}"#]);
+    check("fromyaml", r#""p: >\r  text\r  line\r""#, &[r#"{"p":"text line\n"}"#]);
+    check("fromyaml", r#""p: |+\n\nq: x""#, &[r#"{"p":"\n","q":"x"}"#]);
+}
+
+#[test]
+#[unconfined]
+fn yaml_blank_lines_in_plain_and_flow_scalars() {
+    check(
+        "fromyaml",
+        r#""a: one\n\n  two\nb: [one\n\n  two, {x: one\n\n\n  two}]""#,
+        &[r#"{"a":"one\ntwo","b":["one\ntwo",{"x":"one\n\ntwo"}]}"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn yaml_document_boundaries_and_anchor_scope() {
+    check(
+        "fromyaml",
+        r#""---\t&v 1\r\n...\r\n---\na: &v 2\nb: *v\np: |\n  ---\n  ...\n""#,
+        &["1", r#"{"a":2,"b":2,"p":"---\n...\n"}"#],
+    );
+    check("first(fromyaml)", r#""--- 1\n--- [""#, &["1"]);
+    assert!(run("fromyaml", r#""--- &v 1\n--- *v\n""#).is_err());
+}
+
+#[test]
+#[unconfined]
 fn yaml_marker_prefix() {
     check("toyaml | fromyaml", r#""--- x""#, &[r#""--- x""#]);
     check("toyaml | fromyaml", r#""... x""#, &[r#""... x""#]);

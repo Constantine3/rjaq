@@ -195,9 +195,10 @@ original Rust suite exercises internal Rust APIs directly.
 
 ## Scope
 
-[Round-trip differences](docs/compatibility.md) documents four cases
-where rjaq preserves data that the pinned jaq version splits, changes or
-cannot read back. The examples cover XJON, YAML, TOML and XML.
+[Format compatibility](docs/compatibility.md) shows how rjaq handles
+XJON, YAML, TOML and XML values that the pinned jaq version splits, changes
+or cannot read back. For YAML it also covers final line breaks, long keys
+and the scope of anchors across documents.
 
 This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
 browser playground are separate upstream products. The JSON reader accepts

@@ -1,4 +1,4 @@
-# Round-trip differences from jaq
+# Format compatibility with jaq
 
 These examples were reproduced with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 on x86-64 Linux. The results describe that revision only. Run the examples
@@ -40,6 +40,37 @@ the first key disappears and the second value replaces the first. The
 second command yields `[1,0.5,"amy"]`. The [YAML writer](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/yaml.rs#L148-L173)
 leaves these scalars unquoted. rjaq quotes them, preserving both keys,
 the string types and the trailing space.
+
+### Block text at the end of a file
+
+~~~sh
+printf 'prompt: |\n  answer briefly' | jaq -c --from yaml '.prompt'
+printf 'prompt: |\n  answer briefly\n' | jaq -c --from yaml '.prompt'
+~~~
+
+The pinned jaq reader returns `"answer briefly\n"` for both inputs.
+rjaq follows the [YAML 1.2.2 block chomping rules](https://yaml.org/spec/1.2.2/#8112-block-chomping-indicator)
+and preserves a final line break only when present. The first command
+returns `"answer briefly"` with rjaq. The second returns `"answer briefly\n"`.
+
+### Long mapping keys
+
+[YAML limits implicit keys](https://yaml.org/spec/1.2.2/#822-block-mappings)
+to 1,024 Unicode characters, including quotes and escapes. The pinned
+jaq writer can produce a longer implicit key that its own block reader
+rejects. rjaq marks these keys explicitly with a question mark.
+
+### Each document has its own anchors
+
+~~~sh
+printf '%s\n' '--- &v 1' '--- *v' | jaq -c --from yaml .
+~~~
+
+The pinned jaq version prints two ones. rjaq prints the first value,
+then reports an unknown alias in the second document and exits with
+status 5. Define the anchor in the same document as its alias. The CLI
+reads the full UTF-8 text up front and parses documents as requested,
+so a filter that asks only for the first document succeeds.
 
 ## TOML cannot read back an empty key
 

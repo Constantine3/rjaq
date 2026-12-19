@@ -174,8 +174,9 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 
 ## 适用范围
 
-[往返转换差异](docs/compatibility.md)记录了四种情况，涉及 XJON、YAML、TOML 和 XML。
-在这些情况下，指定版本的 jaq 会拆分或改变数据，或无法读回数据，而 rjaq 会保留原始数据。
+[格式兼容性](docs/compatibility.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
+改变或无法读回的 XJON、YAML、TOML 和 XML 数据。YAML 部分还介绍了末尾换行、
+长键和多文档中锚点的作用域。
 
 本项目面向 x86-64 Linux 上的 jaq 命令行工具。Rust 库 API 和浏览器交互环境是上游的独立产品。
 JSON 读取器支持最多 512 层嵌套容器。过滤器解析深度达到 512 层时会被拒绝，

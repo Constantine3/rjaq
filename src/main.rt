@@ -254,6 +254,14 @@ impl<R: Read + Drop + 'static> Records<R> {
             // stream order, including after any complete documents.
             let mut text = String::new();
             self.reader.inner_mut().read_to_string(&mut text).map_err(io_error)?;
+            // Decode YAML documents on demand. A consumer such as
+            // first(inputs) need not build the rest of the stream.
+            if self.format == "yaml" && !slurp {
+                let mut pos = 0;
+                return Ok(Runtime::reader(vars, Box::new(move || {
+                    cli_formats::next_yaml(&text, &mut pos).map_err(|e| (5, e))
+                })));
+            }
             let mut values = Vec::new();
             let result = cli_formats::parse(&self.format, text.as_bytes(), &mut |v| {
                 values.push(v.clone());
