@@ -231,8 +231,14 @@ fn as_string(v: &Value) -> Value {
     match v {
         Str(_) | Raw(_) => v.clone(),
         Bytes(b) => string(b.clone()),
-        _ => Str(json::stringify(v)),
+        _ => json_text(v),
     }
+}
+
+fn json_text(v: &Value) -> Value {
+    let mut data = Vec::new();
+    json::append_json(&mut data, v);
+    string(data)
 }
 
 fn type_name(v: &Value) -> &'static str {

@@ -157,6 +157,16 @@ pub(super) fn offsets(bytes: &[u8]) -> Result<Vec<usize>, String> {
 
 pub fn split(v: &Value, sep: &Value) -> ResultValue {
     let binary = match (v, sep) {
+        (Str(s), Str(p)) => {
+            let parts = if s.is_empty() {
+                Vec::new()
+            } else if p.is_empty() {
+                s.chars().map(|c| Str(c.to_string())).collect()
+            } else {
+                s.split(p.as_str()).map(|t| Str(t.to_string())).collect()
+            };
+            return Ok(Value::array(parts));
+        }
         (Bytes(_), Bytes(_)) => true,
         (Str(_) | Raw(_), Str(_) | Raw(_)) => false,
         (Str(_) | Bytes(_) | Raw(_), Str(_) | Bytes(_) | Raw(_)) => {
@@ -203,12 +213,20 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
 }
 
 fn join(v: &Value, sep: &Value) -> ResultValue {
+    let items = array(v)?;
+    // join adds the separator to each converted item except the last.
+    // Empty and singleton arrays never use it.
+    let delimiter = match (items, sep) {
+        ([], _) | ([_], _) | (_, Null) => &[][..],
+        (_, Str(_) | Raw(_)) => bytes(sep)?,
+        ([first, ..], _) => return ops::binary(crate::parser::Op::Add, &as_string(first), sep),
+    };
     let mut out = Vec::new();
-    for (i, item) in array(v)?.iter().enumerate() {
-        if i > 0 && !matches!(sep, Null) {
-            out.extend_from_slice(bytes(sep)?);
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(delimiter);
         }
-        out.extend_from_slice(bytes(&as_string(item))?);
+        append_text(&mut out, None, item)?;
     }
     Ok(string(out))
 }
@@ -444,7 +462,7 @@ pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -
     match value {
         Str(s) => out.extend_from_slice(s.as_bytes()),
         Raw(b) | Bytes(b) => out.extend_from_slice(b),
-        _ => out.extend_from_slice(json::stringify(value).as_bytes()),
+        _ => json::append_json(out, value),
     }
     Ok(())
 }
@@ -504,21 +522,7 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
     Ok(match name {
         "toboolean" => return to_boolean(v),
         "tonumber" => return to_number(v),
-        "tojson" | "@json" if matches!(v, Raw(_)) => {
-            let escaped = transform(v, |s| {
-                let quoted = json::stringify(&Str(s.to_string()));
-                quoted
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .unwrap_or(&quoted)
-                    .to_string()
-            })?;
-            let mut out = vec![b'"'];
-            out.extend_from_slice(bytes(&escaped)?);
-            out.push(b'"');
-            string(out)
-        }
-        "tojson" | "@json" => Str(json::stringify(v)),
+        "tojson" | "@json" => json_text(v),
         "tostring" | "@text" => as_string(v),
         "tobytes" => {
             let mut out = Vec::new();

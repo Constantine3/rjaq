@@ -36,6 +36,13 @@ def fixtures():
     yield 'inside({x: ["foobar"]})', {"x": ["bar"]}, True
     yield "[indices([1,1]),index(2),rindex(1),indices([])]", [1, 1, 1, 2], [[0, 1], 3, 2, []]
     yield '[indices("éé"),index("x"),rindex("é"),indices("")]', "𐐀ééé", [[1, 2], None, 3, []]
+    # Compare the linear scan with indexed numeric membership. Preserve
+    # partial matches in other types and distinguish false from zero.
+    for n, m in itertools.product((63, 64, 65, 128), (15, 16, 17, 42)):
+        xs = [*range(n), "alpha", {"k": [1, 2], "extra": True}]
+        for last, ok in (("pha", True), ({"k": [2]}, True), (False, False), (n, False)):
+            ys = [float(n - 1 - i) for i in range(m - 1)] + [last]
+            yield ". as [$a,$b] | [($a|contains($b)), ($b|inside($a))]", [xs, ys], [ok, ok]
     yield "transpose", [[5, 6], [], [7]], [[5, None, 7], [6, None, None]]
     yield "[flatten(0),flatten(1),flatten]", [[1, [2]], 3], [
         [[1, [2]], 3], [1, [2], 3], [1, 2, 3],

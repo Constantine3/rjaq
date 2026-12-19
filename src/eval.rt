@@ -282,7 +282,7 @@ fn condition(
 
 #[unconfined]
 fn object(
-    pairs: &[(Expr, Expr)],
+    pairs: &[(Expr, Option<Expr>)],
     input: &Value,
     env: &Env,
     obj: Value,
@@ -292,11 +292,20 @@ fn object(
         return emit(&obj);
     };
     eval(key, input, env, &mut |k| {
-        eval(value, input, env, &mut |v| {
+        let mut insert = |v: &Value| {
             let mut out = obj.clone();
             json::insert(&mut out, k.clone(), v.clone());
             object(more, input, env, out, emit)
-        })
+        };
+        match value {
+            Some(expr) => eval(expr, input, env, &mut insert),
+            None if matches!(key, Expr::Literal(_)) => paths::select(input, k, false, &mut insert),
+            // jaq expands shorthand to {key: .[key]}. Both uses of a
+            // computed key may produce a stream or consume more input.
+            None => eval(key, input, env, &mut |index| {
+                paths::select(input, index, false, &mut insert)
+            }),
+        }
     })
 }
 
@@ -329,20 +338,33 @@ type WithEnv<'a> = dyn FnMut(&Env) -> Flow + Drop + std::marker::Unconditional +
 
 #[unconfined]
 fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
+    bind_in(pat, v, env, env, body)
+}
+
+// Only the pattern body sees newly bound variables. Dynamic keys at every
+// nesting level read the original environment and the current subvalue.
+#[unconfined]
+fn bind_in(pat: &Pattern, v: &Value, outer: &Env, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     match pat {
         Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),
-        Pattern::Parts(items) => bind_parts(items, v, env, body),
+        Pattern::Parts(items) => bind_parts(items, v, outer, env, body),
     }
 }
 
 #[unconfined]
-fn bind_parts(items: &[(Expr, Pattern)], v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
+fn bind_parts(
+    items: &[(Expr, Pattern)],
+    v: &Value,
+    outer: &Env,
+    env: &Env,
+    body: &mut WithEnv<'_>,
+) -> Flow {
     let Some(((key, pat), more)) = items.split_first() else {
         return body(env);
     };
-    eval(key, v, env, &mut |k| {
+    eval(key, v, outer, &mut |k| {
         paths::select(v, k, false, &mut |part| {
-            bind(pat, part, env, &mut |ctx| bind_parts(more, v, ctx, body))
+            bind_in(pat, part, outer, env, &mut |ctx| bind_parts(more, v, outer, ctx, body))
         })
     })
 }

@@ -154,6 +154,9 @@ impl Printer {
             Value::Bytes(b) | Value::Raw(b) if matches!(format, "raw" | "raw0") => {
                 result.extend_from_slice(b)
             }
+            _ if format != "yaml" && self.compact && !self.sort && self.colors.is_empty() => {
+                json::append_json(&mut result, v)
+            }
             _ => self.value(v, &mut result, 0, self.compact),
         }
         if format == "raw0" {
@@ -235,20 +238,10 @@ impl Printer {
                 }
             }
             Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
-            Value::Raw(bytes) => {
+            _ if self.colors.is_empty() => json::append_json(out, v),
+            Value::Raw(_) => {
                 let mut quoted = Vec::new();
-                quoted.push(b'"');
-                for &b in bytes {
-                    if b < 32 || b == b'"' || b == b'\\' || b == 127 {
-                        let esc = json::stringify(&Value::Str((b as char).to_string()));
-                        if let [_, escaped @ .., _] = esc.as_bytes() {
-                            quoted.extend_from_slice(escaped);
-                        }
-                    } else {
-                        quoted.push(b);
-                    }
-                }
-                quoted.push(b'"');
+                json::append_json(&mut quoted, v);
                 self.token(out, 4, &quoted);
             }
             _ => {

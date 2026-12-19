@@ -312,6 +312,13 @@ class Flags(unittest.TestCase):
             (root / "lib.jq").write_text("def early: later; def later: 1;")
             self.check(["-n", "-L", root, 'import "lib" as m; m::early'], status=3)
 
+    def test_pattern_key_uses_import_before_shadowing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "key.json").write_text('"old"')
+            self.check(["-nc", "-L", directory, 'import "key" as $k; '
+                        '{a:["new"],old:0,new:1} as {a:$k,($k[0]):$v} | [$k,$v]'],
+                       expected=b'[["new"],0]\n')
+
     def test_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -278,7 +278,9 @@ impl Header<'_> {
                             for (key, value) in fields {
                                 if matches!(key, Expr::Literal(Value::Str(s)) if s.as_str()=="search")
                                 {
-                                    search_paths(&value, &mut search);
+                                    if let Some(value) = value {
+                                        search_paths(&value, &mut search);
+                                    }
                                 }
                             }
                         }
@@ -335,13 +337,15 @@ fn resolve_body(def: &mut Definition, scope: &mut Names) {
 }
 
 fn bind(pat: &mut Pattern, scope: &mut Names) {
-    match pat {
-        Pattern::Var(name) => local(scope, name, VARIABLE),
-        Pattern::Parts(items) => {
-            for (key, sub) in items {
-                resolve(key, scope);
-                bind(sub, scope);
-            }
+    resolve_keys(pat, scope);
+    pat.variables(&mut |name| local(scope, name, VARIABLE));
+}
+
+fn resolve_keys(pat: &mut Pattern, scope: &mut Names) {
+    if let Pattern::Parts(items) = pat {
+        for (key, sub) in items {
+            resolve(key, scope);
+            resolve_keys(sub, scope);
         }
     }
 }
@@ -429,7 +433,10 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
                 // Builtin formatters always produce text. A user formatter
                 // may produce any value, so retain normal, right-associated
                 // addition for its results and omit empty literal spans.
-                if !crate::builtins::accepts(name, 0)
+                if parts.len() == 1 {
+                    // A literal still resolves its formatter, even though it never calls it.
+                    rename(name, 0, scope);
+                } else if !crate::builtins::accepts(name, 0)
                     || scope.iter().any(|(old, arity, _)| *arity == 0 && old == name)
                 {
                     rename(name, 0, scope);
@@ -457,7 +464,9 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
         Expr::Object(fields) => {
             for (key, value) in fields {
                 resolve(key, scope);
-                resolve(value, scope);
+                if let Some(value) = value {
+                    resolve(value, scope);
+                }
             }
         }
         Expr::If(cases, other) => {

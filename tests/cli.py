@@ -95,6 +95,12 @@ class Compatibility(CLI):
 
     def test_static_errors(self):
         for expr in ("unknown", "def f: missing; .", "def f:g; def g:1; f",
+                     '@missing "plain"', 'def @x(a): a; @x ""', '.@missing "key"',
+                     'def f(@x): 1; f(1)', 'label $@x | break $@x', '1 as $@x | $@x',
+                     '{@html: 1}', '{("k")}', '"a" as $k | {($k)}',
+                     ". as [] | .", ". as {} | .", ". as [$x,] | .",
+                     ". as {($x)} | $x", '"a" as $k | . as {$k:$v} | $v',
+                     ". as {a:$k, ($k):$v} | $v", "reduce .[] as {a:$k, ($k):$v} (0; $v)",
                      "$x", "break $x", "empty | missing", "false and not_a_function",
                      "length(0)", "def f($x): .; $x", "def f(a): $a; f(1)"):
             self.check(["-c", expr], "", [], 3)

@@ -562,3 +562,101 @@ fn first_and_last_overlapping_matches() {
         &["[1,2,null,null,[1,2]]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn pattern_keys_use_outer_scope() {
+    check(
+        r#""old" as $k | . as {a:$k, b:{($k):$v}} | [$k,$v]"#,
+        r#"{"a":"new","b":{"new":1,"old":0}}"#,
+        &[r#"["new",0]"#],
+    );
+    check(
+        r#""old" as $k | reduce .[] as {a:$k, ($k):$v} (0; . + $v)"#,
+        r#"[{"a":"new","old":2,"new":1},{"a":"new","old":3,"new":0}]"#,
+        &["5"],
+    );
+    assert!(run(". as {a:$k, ($k):$v} | $v", "{}").is_err());
+    check(". as {$a,} | $a", r#"{"a":3}"#, &["3"]);
+}
+
+#[test]
+#[unconfined]
+fn join_separator_only_applies_between_items() {
+    check(
+        r#"["a","b"] | [join(null), (try join("z"|tobytes) catch .)]"#,
+        "null",
+        &[r#"["ab","cannot calculate \"a\" + b\"z\""]"#],
+    );
+    check(
+        r#"[],["a"] | join("z"|tobytes)"#,
+        "null",
+        &[r#""""#, r#""a""#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn repeat_outside_machine_integer_range() {
+    check(
+        r#"[. * "x", ("b"|tobytes) * ., . * ("%FF"|@urid), "" * (-.)]"#,
+        "-9223372036854775809",
+        &[r#"[null,null,null,""]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn formatted_keys_and_shorthand() {
+    check(
+        r#"[{"\(keys[])"}]"#,
+        r#"{"a":1,"b":2}"#,
+        &[r#"[{"a":1},{"a":2},{"b":1},{"b":2}]"#],
+    );
+    check(
+        r#"{@html "\("&")"} as {@html "\("&")":$x} | $x"#,
+        r#"{"&amp;":7}"#,
+        &["7"],
+    );
+    check(r#"def @x: error("unused"); @x "plain""#, "null", &[r#""plain""#]);
+}
+
+#[test]
+#[unconfined]
+fn nested_raw_text_round_trip() {
+    check(
+        r#""%FF" | @urid | [.] | [(tojson | fromjson | .[0] | explode),
+            (@json | @uri), (tostring | @uri), ([.] | join("") | @uri)]"#,
+        "null",
+        &[r#"[[-255],"%5B%22%FF%22%5D","%5B%22%FF%22%5D","%5B%22%FF%22%5D"]"#],
+    );
+    check(
+        r#""%FF" | @urid | {(.):[.,tobytes]} | . == (tojson | fromjson)"#,
+        "null",
+        &["true"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn contains_uses_substrings_and_recursive_matching_alongside_numbers() {
+    check(
+        r#"[range(100), "prefix", {x:[1,2]}, nan] as $xs |
+            [range(90;100), 95.0, 98, 98, "fix", {x:[2]}, 0] as $ys |
+            [($xs | contains($ys)), ($ys | inside($xs)), ($xs | contains($ys + [nan])),
+             ($xs | contains($ys + [100])), ($xs | contains($ys + [{x:[0]}]))]"#,
+        "null",
+        &["[true,true,false,false,false]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn split_nonoverlapping_and_empty_delimiters() {
+    check(
+        r#"[("" | split("x")), ("aabb" | split("")), ("aaaaa" / "aa"),
+            ("雪😀雪雪" | split("雪")), ("é" | split(""))]"#,
+        "null",
+        &[r#"[[],["a","a","b","b"],["","","a"],["","😀","",""],["e","́"]]"#],
+    );
+}

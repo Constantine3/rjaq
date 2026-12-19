@@ -21,16 +21,29 @@ pub fn check(expr: &Expr, vars: &[(String, Value)]) -> Checked {
 }
 
 fn bind<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
-    match pat {
-        Pattern::Var(n) => scope.push(Name::Var(n)),
-        Pattern::Parts(items) => {
-            for (key, part) in items {
-                visit(key, scope)?;
-                bind(part, scope)?;
-            }
+    check_keys(pat, scope)?;
+    pat.variables(&mut |name| scope.push(Name::Var(name)));
+    Ok(())
+}
+
+fn check_keys<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
+    if let Pattern::Parts(items) = pat {
+        for (key, part) in items {
+            visit(key, scope)?;
+            check_keys(part, scope)?;
         }
     }
     Ok(())
+}
+
+fn check_call(name: &str, arity: usize, scope: &[Name<'_>]) -> Checked {
+    if scope.iter().any(|x| matches!(x, Name::Filter(v, a) if *v == name && *a == arity))
+        || crate::eval::accepts(name, arity)
+    {
+        Ok(())
+    } else {
+        Err(format!("undefined filter: {}/{}", name, arity))
+    }
 }
 
 fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
@@ -58,13 +71,7 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
             }
         }
         Expr::Call(n, args) => {
-            if !scope
-                .iter()
-                .any(|x| matches!(x,Name::Filter(v,a) if *v==n.as_str() && *a==args.len()))
-                && !crate::eval::accepts(n, args.len())
-            {
-                return Err(format!("undefined filter: {}/{}", n, args.len()));
-            }
+            check_call(n, args.len(), scope)?;
             for a in args {
                 visit(a, scope)?;
             }
@@ -110,7 +117,10 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
             visit(r, scope)?;
         }
         Expr::Neg(x) | Expr::Collect(x) => visit(x, scope)?,
-        Expr::Interpolate(_, xs) => {
+        Expr::Interpolate(format, xs) => {
+            if let Some(name) = format {
+                check_call(name, 0, scope)?;
+            }
             for x in xs {
                 visit(x, scope)?;
             }
@@ -118,7 +128,9 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
         Expr::Object(pairs) => {
             for (k, v) in pairs {
                 visit(k, scope)?;
-                visit(v, scope)?;
+                if let Some(v) = v {
+                    visit(v, scope)?;
+                }
             }
         }
         Expr::If(cases, other) => {

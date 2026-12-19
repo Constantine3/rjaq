@@ -43,7 +43,8 @@ pub enum Expr {
     Collect(Box<Expr>),
     // Alternating literal spans and expressions, starting and ending with a span.
     Interpolate(Option<String>, Vec<Expr>),
-    Object(Vec<(Expr, Expr)>),
+    // An omitted value looks up the key expression on the input.
+    Object(Vec<(Expr, Option<Expr>)>),
     Try(Box<Expr>, Box<Expr>),
     If(Vec<(Expr, Expr)>, Box<Expr>),
     Var(String),
@@ -67,6 +68,24 @@ pub struct Definition {
 pub enum Pattern {
     Var(String),
     Parts(Vec<(Expr, Pattern)>),
+}
+
+// A pattern introduces all its variables together, after its keys have
+// been resolved in the enclosing scope.
+impl Pattern {
+    pub fn variables<'a>(
+        &'a self,
+        add: &mut (impl FnMut(&'a str) + Drop + std::marker::Unconditional),
+    ) {
+        match self {
+            Self::Var(name) => add(name),
+            Self::Parts(parts) => {
+                for (_, part) in parts {
+                    part.variables(add);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Drop)]
@@ -95,16 +114,6 @@ enum Infix {
 
 fn string(s: &str) -> Expr {
     Expr::Literal(Value::Str(s.to_string()))
-}
-fn field(key: String) -> Expr {
-    Expr::Path(
-        Box::new(Expr::Id),
-        vec![Step {
-            lookup: Lookup::Key(key),
-            range: false,
-            optional: false,
-        }],
-    )
 }
 fn word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -216,9 +225,15 @@ impl Lexer<'_> {
             .ok_or("invalid token boundaries")?
             .to_string())
     }
+    fn identifier(&mut self) -> Parsed<String> {
+        if self.peek() == Some(b'@') {
+            return Err(self.error("expected identifier"));
+        }
+        self.name()
+    }
     fn var(&mut self) -> Parsed<String> {
         self.expect(b'$')?;
-        self.name()
+        self.identifier()
     }
     fn infix(&self, comma: bool) -> Option<(Infix, u8, usize)> {
         let s = self.rest();
@@ -354,10 +369,10 @@ impl Lexer<'_> {
                         self.space();
                         let mut fields = Vec::new();
                         if has_low {
-                            fields.push((string("start"), low));
+                            fields.push((string("start"), Some(low)));
                         }
                         if self.peek() != Some(b']') {
-                            fields.push((string("end"), self.term(deeper(depth))?));
+                            fields.push((string("end"), Some(self.term(deeper(depth))?)));
                         }
                         if fields.is_empty() {
                             return Err(self.error("expected slice endpoint"));
@@ -521,7 +536,7 @@ impl Lexer<'_> {
                 loop {
                     self.space();
                     let var = self.take(b'$');
-                    let id = self.name()?;
+                    let id = self.identifier()?;
                     args.push(if var { format!("${}", id) } else { id });
                     self.space();
                     if !self.take(b';') {
@@ -548,6 +563,9 @@ impl Lexer<'_> {
             Ok(e)
         } else if self.peek() == Some(b'"') {
             self.interpolated(None, depth)
+        } else if self.peek() == Some(b'@') {
+            let fmt = self.name()?;
+            self.interpolated(Some(&fmt), depth)
         } else if self.peek() == Some(b'$') {
             Ok(Expr::Var(self.var()?))
         } else {
@@ -560,16 +578,17 @@ impl Lexer<'_> {
         let mut pairs = Vec::new();
         self.space();
         while !self.take(b'}') {
+            let parenthesized = self.peek() == Some(b'(');
             let key = self.key(deeper(depth))?;
             self.space();
             if self.take(b':') {
-                pairs.push((key, self.expression(0, false, deeper(depth))?));
+                pairs.push((key, Some(self.expression(0, false, deeper(depth))?)));
+            } else if parenthesized {
+                return Err(self.error("expected ':' after object key"));
+            } else if let Expr::Var(name) = key {
+                pairs.push((string(&name), Some(Expr::Var(name))));
             } else {
-                match key {
-                    Expr::Var(name) => pairs.push((string(&name), Expr::Var(name))),
-                    Expr::Literal(Value::Str(name)) => pairs.push((string(&name), field(name))),
-                    _ => return Err(self.error("expected ':' after object key")),
-                }
+                pairs.push((key, None));
             }
             self.space();
             if !self.take(b',') {
@@ -593,7 +612,7 @@ impl Lexer<'_> {
         let end = if array { b']' } else { b'}' };
         let mut entries = Vec::new();
         self.space();
-        while !self.take(end) {
+        loop {
             if array {
                 entries.push((
                     Expr::Literal(Value::Int(
@@ -601,16 +620,13 @@ impl Lexer<'_> {
                     )),
                     self.pattern(deeper(depth))?,
                 ));
+            } else if self.peek() == Some(b'$') {
+                let name = self.var()?;
+                entries.push((string(&name), Pattern::Var(name)));
             } else {
                 let key = self.key(deeper(depth))?;
-                self.space();
-                if self.take(b':') {
-                    entries.push((key, self.pattern(deeper(depth))?));
-                } else if let Expr::Var(name) = key {
-                    entries.push((string(&name), Pattern::Var(name)));
-                } else {
-                    return Err(self.error("expected a binding"));
-                }
+                self.expect(b':')?;
+                entries.push((key, self.pattern(deeper(depth))?));
             }
             self.space();
             if !self.take(b',') {
@@ -618,6 +634,9 @@ impl Lexer<'_> {
                 break;
             }
             self.space();
+            if !array && self.take(end) {
+                break;
+            }
         }
         Ok(Pattern::Parts(entries))
     }
@@ -656,7 +675,7 @@ impl Lexer<'_> {
                 }
             }
         }
-        if parts.len() == 1 {
+        if parts.len() == 1 && fmt.is_none() {
             Ok(parts.remove(0))
         } else {
             Ok(Expr::Interpolate(fmt.map(|s| s.to_string()), parts))

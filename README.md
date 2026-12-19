@@ -1,5 +1,7 @@
 # rjaq
 
+English | [简体中文](README.zh-CN.md)
+
 rjaq is a command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq).
 It targets [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
 The executable parses and evaluates filters itself. Running it requires

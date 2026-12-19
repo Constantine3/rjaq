@@ -58,6 +58,15 @@ def cases():
         yield "[path(until(isnumber;.[]))]", items, [[j] for j in items]
         yield "[path(while(isarray;.[]))]", items, [[]]
 
+    # Key expressions resolve before the new bindings, in every fold iteration.
+    for key in ("id", "雪", "old", "a.b", ""):
+        rows = [{"next": "new", "fields": {key: n, "new": -n}} for n in range(1, 6)]
+        yield (".key as $k | [foreach .rows[] as {next:$k, fields:{($k):$v}} "
+               "(0; . + $v; [$k,.])]"), {"key": key, "rows": rows}, [
+            ["new", n] for n in (1, 3, 6, 10, 15)]
+    yield r'[{"\(keys[])"}]', {"x": 1, "y": 2}, [
+        {"x": 1}, {"x": 2}, {"y": 1}, {"y": 2}]
+
     # Path arguments are iterables. A root replacement can emit zero,
     # one or many outputs, unlike an update at an indexed child.
     obj = {"x": 1, "y": 2}

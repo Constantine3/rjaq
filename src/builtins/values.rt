@@ -136,6 +136,47 @@ fn lookup(input: &Value, key: &Value) -> ResultValue {
     Ok(find(input, key)?.unwrap_or(Null))
 }
 
+// Numbers only contain equal numbers. In particular this is not true
+// of strings (substring matching) or containers (recursive containment).
+fn numeric(v: &Value) -> bool {
+    matches!(v, Int(_) | Big(_) | Decimal(_) | Float(_)) && same(v, v)
+}
+
+fn contains_array(items: &[Value], queries: &[Value]) -> bool {
+    let scan = |q: &Value| items.iter().any(|x| contains(x, q));
+    if items.len() < 64 || queries.len() < 16 {
+        return queries.iter().all(scan);
+    }
+    // Charge the index to actual work. Early misses and repeated hits near
+    // the front should finish without allocating or sorting the input.
+    let mut budget = items.len().saturating_mul(4);
+    let mut remaining = queries;
+    while let Some((q, rest)) = remaining.split_first() {
+        if !numeric(q) {
+            if !scan(q) {
+                return false;
+            }
+        } else if budget == 0 && remaining.len() >= 8 {
+            let mut keys: Vec<&Value> = items.iter().filter(|x| numeric(x)).collect();
+            keys.sort_unstable_by(|a, b| compare(a, b));
+            return remaining.iter().all(|v| {
+                if numeric(v) {
+                    keys.binary_search_by(|x| compare(x, v)).is_ok()
+                } else {
+                    scan(v)
+                }
+            });
+        } else {
+            let Some(i) = items.iter().position(|x| same(x, q)) else {
+                return false;
+            };
+            budget = budget.saturating_sub(i.saturating_add(1));
+        }
+        remaining = rest;
+    }
+    true
+}
+
 fn contains(haystack: &Value, needle: &Value) -> bool {
     match (haystack, needle) {
         (Str(s), Str(p)) => s.contains(p.as_str()),
@@ -146,8 +187,11 @@ fn contains(haystack: &Value, needle: &Value) -> bool {
         (Str(s), Raw(p)) => {
             p.is_empty() || s.as_bytes().windows(p.len()).any(|w| w == p.as_slice())
         }
-        (Array(a), Array(b)) => b.iter().all(|y| a.iter().any(|x| contains(x, y))),
-        (Object(_) | Map(_), Object(o)) => o.iter().all(
+        (Array(a), Array(b)) => contains_array(a, b),
+        (Object(a), Object(b)) => b
+            .iter()
+            .all(|(k, v)| a.field(k).is_some_and(|x| contains(x, v))),
+        (Map(_), Object(o)) => o.iter().all(
             |(k, v)| matches!(find(haystack, &Str(k.clone())), Ok(Some(x)) if contains(&x, v)),
         ),
         (Object(_) | Map(_), Map(o)) => o

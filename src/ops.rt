@@ -178,6 +178,16 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         }
         Op::Mul => match (a, b) {
             _ if is_object(a) && is_object(b) => return Ok(merge(a, b, true)),
+            (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), Value::Big(n))
+            | (Value::Big(n), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_))) => {
+                if n.starts_with('-') {
+                    return Ok(Value::Null);
+                }
+                if text_bytes(s).is_empty() {
+                    return Ok(s.clone());
+                }
+                return Err("string size overflow".to_string());
+            }
             (Value::Bytes(x) | Value::Raw(x), Value::Int(n))
             | (Value::Int(n), Value::Bytes(x) | Value::Raw(x)) => {
                 if *n <= 0 {
