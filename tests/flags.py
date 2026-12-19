@@ -260,6 +260,26 @@ class Flags(unittest.TestCase):
             self.check(["-nc", "--slurpfile", "x", data, "$x"], expected=b'[1,"two"]\n')
             self.check(["-cs", ".", data, data], expected=b'[1,"two"]\n' * 2)
 
+    def test_module_declaration_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib.jq").write_text("def old: length; def length: 42;")
+            self.check(["-c", "-L", root, 'import "lib" as m; [m::old,m::length]'],
+                       b'[7]', b'[1,42]\n')
+
+            (root / "base.jq").write_text("def value: 1; def adjust($x): $x + 1;")
+            (root / "lib.jq").write_text(
+                'include "base"; def old: [value, adjust(2)]; '
+                'def value: 42; '
+                'def adjust($x): if $x == 0 then 0 else 2 + adjust($x - 1) end; '
+                'def both: [old, value, adjust(3)];'
+            )
+            self.check(["-nc", "-L", root, 'import "lib" as m; m::both'],
+                       expected=b'[[1,3],42,6]\n')
+
+            (root / "lib.jq").write_text("def early: later; def later: 1;")
+            self.check(["-n", "-L", root, 'import "lib" as m; m::early'], status=3)
+
     def test_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -176,20 +176,20 @@ impl Loader<'_> {
         };
         let mut scope = self.imports(&mut h, path)?;
         let text = format!("{}\n.", h.rest());
-        let mut defs = match parser::parse(&text).map_err(|e| format!("{}: {}", path, e))? {
+        let defs = match parser::parse(&text).map_err(|e| format!("{}: {}", path, e))? {
             Expr::Def(defs, rest) if matches!(*rest, Expr::Id) => defs,
             Expr::Id => Vec::new(),
             _ => return Err(format!("expected definitions in {}", path)),
         };
         let mut exports = Vec::new();
-        for def in &mut defs {
+        // Resolve each body in declaration order. It can call itself,
+        // but a later definition cannot hide an import or a builtin yet.
+        for mut def in defs {
             let private = format!("#{}:{}", self.loaded.len(), def.name);
             let entry = (def.name.clone(), def.args.len(), private.clone());
             exports.push(entry.clone());
             scope.push(entry);
             def.name = private;
-        }
-        for mut def in defs {
             resolve_body(&mut def, &mut scope);
             self.defs.push(def);
         }
