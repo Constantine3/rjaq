@@ -1,7 +1,9 @@
-"""Regression tests for YAML/TOML readers and their corresponding filters."""
+"""YAML/TOML readers, conversion filters and CBOR encoding boundaries."""
 
 import argparse
 import json
+import math
+import struct
 from pathlib import Path
 import subprocess
 
@@ -83,6 +85,65 @@ size = "large"
         yield "yaml", bad, None
 
 
+def transcode(binary, args, source, expected):
+    result = subprocess.run([binary, *args], input=source, capture_output=True, timeout=30)
+    if result.returncode or result.stdout != expected:
+        i = next((i for i, (a, b) in enumerate(zip(result.stdout, expected)) if a != b),
+                 min(len(result.stdout), len(expected)))
+        raise AssertionError(f"{binary} {args} at byte {i} expected {expected[i:i+12].hex()}, "
+                             f"got {result.stdout[i:i+12].hex()} {result.stderr[:160]!r}")
+
+
+def shortest(value):
+    for code, fmt in [(b"\xf9", ">e"), (b"\xfa", ">f")]:
+        try:
+            packed = struct.pack(fmt, value)
+        except OverflowError:
+            continue
+        if struct.unpack(fmt, packed)[0] == value:
+            return code + packed
+    return b"\xfb" + struct.pack(">d", value)
+
+
+def check_cbor(binary):
+    # Cover every half, including signed zeros, infinities and NaNs.
+    # Conversion to double sets the quiet bit of signaling NaNs.
+    data = bytearray(b"\x9a\x00\x01\x00\x00")
+    expected = data.copy()
+    for bits in range(65536):
+        data.extend(struct.pack(">BH", 0xf9, bits))
+        if bits & 0x7fff > 0x7c00:
+            bits |= 0x200
+        expected.extend(struct.pack(">BH", 0xf9, bits))
+    args = ["--from", "cbor", "--to", "cbor"]
+    transcode(binary, args, data, expected)
+
+    # Probe transitions between subnormal and normal values in each width.
+    samples = [2.0 ** exponent for exponent in
+               (-1074, -1022, -150, -149, -127, -126, -25, -24, -15, -14, 15, 16, 127, 128, 1023)]
+    samples += [math.nextafter(n, 0.0) for n in samples]
+    samples += [math.nextafter(n, math.inf) for n in samples]
+    samples += [-n for n in samples]
+    samples += [0.0, -0.0, math.inf, -math.inf]
+    source = b"".join(b"\xfb" + struct.pack(">d", n) for n in samples)
+    expected = b"".join(shortest(n) for n in samples)
+    transcode(binary, args, source, expected)
+
+    # Mutually independent expected encodings from Python integers.
+    numbers, payload = [], bytearray()
+    for size in [9, 10, 22, 23, 24, 25, 32, 127, 128, 255]:
+        for n in [1 << (8 * size - 8), (1 << (8 * size)) - 1]:
+            header = bytes([0x40 + size]) if size < 24 else bytes([0x58, size])
+            for tag, value in [(0xc2, n), (0xc3, -1-n)]:
+                numbers.append(value)
+                payload.append(tag)
+                payload.extend(header + n.to_bytes(size, "big"))
+    text = "".join(f"{n}\n" for n in numbers).encode()
+    transcode(binary, ["--to", "cbor"], text, payload)
+    transcode(binary, ["-c", "--from", "cbor"], payload, text)
+    return 65536 + len(samples) + 2 * len(numbers)
+
+
 def check(binary):
     count = 0
     for fmt, text, expected in cases():
@@ -97,7 +158,7 @@ def check(binary):
                 raise AssertionError(f"{binary} {args} on {text!r} expected {expected!r}, "
                                      f"got {result.returncode}, {result.stdout!r}, {result.stderr!r}")
             count += 1
-    print(f"{binary} passed {count} codec checks")
+    print(f"{binary} passed {count} text and {check_cbor(binary)} CBOR checks")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 //! rjaq runs one filter over a stream of JSON inputs.
-#![dialect(Rust)]
+#![dialect(Rattle)]
 #![targets("x86_64-linux")]
 
 mod bigint;
@@ -8,9 +8,12 @@ mod cli;
 mod cli_formats;
 mod cli_modules;
 mod cli_tests;
+mod cursor;
 mod eval;
 mod index;
 mod json;
+#[cfg(test)]
+mod laws;
 mod ops;
 mod output;
 mod parser;
@@ -28,6 +31,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
+#[derive(Drop)]
 struct Program {
     expr: parser::Expr,
     vars: Bindings,
@@ -35,6 +39,7 @@ struct Program {
 }
 
 impl Program {
+    #[unconfined]
     fn apply(
         &self,
         runtime: &Runtime,
@@ -73,7 +78,8 @@ impl Program {
         Ok(())
     }
 
-    fn process<R: BufRead + 'static>(
+    #[unconfined]
+    fn process<R: BufRead + Drop + 'static>(
         &self,
         reader: R,
         path: &str,
@@ -100,6 +106,7 @@ impl Program {
         Ok(status)
     }
 
+    #[unconfined]
     fn files(&self, opts: &Options, out: &mut dyn Write) -> Result<i32, Failure> {
         let mut status = 4;
         if opts.files.is_empty() {
@@ -134,10 +141,13 @@ fn io_error(e: io::Error) -> Failure {
 
 // Stage output in the same directory so a failed filter cannot truncate the
 // destination. Opening with create_new avoids following pre-existing links.
+#[unconfined]
 fn replace_file(
     path: &str,
     in_place: bool,
-    write: &mut dyn FnMut(&mut dyn Write) -> Result<i32, Failure>,
+    write: &mut (dyn FnMut(&mut dyn Write) -> Result<i32, Failure>
+              + Drop
+              + std::marker::Unconditional),
 ) -> Result<i32, Failure> {
     let role = if in_place { "in" } else { "out" };
     let temp = format!("{}.rjaq-{}-{}.tmp", path, role, std::process::id());
@@ -177,7 +187,7 @@ fn scan_line(line: &[u8], mut depth: usize) -> usize {
         } else if !quoted {
             match b {
                 b'#' => break,
-                b'[' | b'{' => depth += 1,
+                b'[' | b'{' => depth = depth.saturating_add(1),
                 b']' | b'}' => depth = depth.saturating_sub(1),
                 _ => {}
             }
@@ -190,7 +200,8 @@ fn scan_line(line: &[u8], mut depth: usize) -> usize {
     }
 }
 
-struct Records<R> {
+#[derive(Drop)]
+struct Records<R: Drop> {
     reader: R,
     format: String,
     text: Vec<u8>,
@@ -200,7 +211,7 @@ struct Records<R> {
     done: bool,
 }
 
-impl<R: BufRead + 'static> Records<R> {
+impl<R: BufRead + Drop + 'static> Records<R> {
     fn new(reader: R, format: String) -> Self {
         Self {
             reader,
@@ -319,8 +330,12 @@ impl<R: BufRead + 'static> Records<R> {
                     self.done = true;
                     break;
                 }
-                self.line += 1;
-                depth = scan_line(&self.text[start..], depth);
+                self.line = self.line.saturating_add(1);
+                let line = self
+                    .text
+                    .get(start..)
+                    .ok_or_else(|| (5, "input buffer shrank".to_string()))?;
+                depth = scan_line(line, depth);
                 if depth == 0 {
                     break;
                 }
@@ -329,6 +344,7 @@ impl<R: BufRead + 'static> Records<R> {
     }
 }
 
+#[unconfined]
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
@@ -359,6 +375,7 @@ fn cli() -> Result<i32, Failure> {
     Ok(if opts.exit_status { status } else { 0 })
 }
 
+#[unconfined]
 fn main() {
     match cli() {
         Ok(code) => std::process::exit(code),

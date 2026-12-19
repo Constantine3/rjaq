@@ -16,12 +16,12 @@ fn length(input: &Value) -> ResultValue {
         Int(n) => Int(n.abs()),
         Big(n) => Big(n.trim_start_matches('-').to_string()),
         Float(_) | Decimal(_) => Float(number(input)?.abs()),
-        Str(s) => Int(s.chars().count() as i64),
-        Bytes(b) => Int(b.len() as i64),
-        Raw(b) => Int(String::from_utf8_lossy(b).chars().count() as i64),
-        Array(a) => Int(a.len() as i64),
-        Object(o) => Int(o.len() as i64),
-        Map(o) => Int(o.len() as i64),
+        Str(s) => size(s.chars().count()),
+        Bytes(b) => size(b.len()),
+        Raw(b) => size(String::from_utf8_lossy(b).chars().count()),
+        Array(a) => size(a.len()),
+        Object(o) => size(o.len()),
+        Map(o) => size(o.len()),
         Bool(_) => return Err(format!("{} has no length", diagnostic(input))),
     })
 }
@@ -51,7 +51,7 @@ fn entries(name: &str, v: &Value) -> ResultValue {
     match v {
         Array(a) => {
             for (i, item) in a.iter().enumerate() {
-                push(Int(i as i64), item);
+                push(size(i), item);
             }
         }
         Object(o) => {
@@ -101,12 +101,12 @@ fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
             .map(|(_, v)| v.clone())),
         (Map(o), _) => Ok(o.iter().find(|(s, _)| same(s, key)).map(|(_, v)| v.clone())),
         (Array(items), Int(i)) => {
-            let j = if *i < 0 { items.len() as i64 + *i } else { *i };
-            Ok(items.get(j as usize).cloned())
+            let j = crate::index::offset(items.len(), *i < 0, i.unsigned_abs() as usize);
+            Ok(j.and_then(|j| items.get(j)).cloned())
         }
         (Bytes(bytes), Int(i)) => {
-            let j = if *i < 0 { bytes.len() as i64 + *i } else { *i };
-            Ok(bytes.get(j as usize).map(|b| Int(*b as i64)))
+            let j = crate::index::offset(bytes.len(), *i < 0, i.unsigned_abs() as usize);
+            Ok(j.and_then(|j| bytes.get(j)).map(|b| Int(i64::from(*b))))
         }
         (Array(_) | Bytes(_), Big(_)) => Ok(None),
         (Array(_), Array(_)) => Ok(Some(Value::array(indices(input, key)?))),
@@ -160,13 +160,13 @@ fn contains(haystack: &Value, needle: &Value) -> bool {
     }
 }
 
-fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
+pub(crate) fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     match (input, needle) {
         (Str(s), Str(p)) if !p.is_empty() => {
             for (i, (byte, _)) in s.char_indices().enumerate() {
-                if s[byte..].starts_with(p.as_str()) {
-                    out.push(Int(i as i64));
+                if matches!(s.get(byte..), Some(t) if t.starts_with(p.as_str())) {
+                    out.push(size(i));
                 }
             }
         }
@@ -176,8 +176,8 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
             let p = format::bytes(needle)?;
             if !p.is_empty() {
                 for (index, offset) in format::offsets(s)?.into_iter().enumerate() {
-                    if s[offset..].starts_with(p) {
-                        out.push(Int(index as i64));
+                    if matches!(s.get(offset..), Some(t) if t.starts_with(p)) {
+                        out.push(size(index));
                     }
                 }
             }
@@ -186,7 +186,7 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
             if !p.is_empty() {
                 for (i, chunk) in s.windows(p.len()).enumerate() {
                     if chunk == p.as_slice() {
-                        out.push(Int(i as i64));
+                        out.push(size(i));
                     }
                 }
             }
@@ -195,7 +195,7 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
             if !b.is_empty() {
                 for (i, window) in a.windows(b.len()).enumerate() {
                     if window.iter().zip(b.iter()).all(|(x, y)| same(x, y)) {
-                        out.push(Int(i as i64));
+                        out.push(size(i));
                     }
                 }
             }
@@ -203,7 +203,7 @@ fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
         (Array(a), _) => {
             for (i, item) in a.iter().enumerate() {
                 if same(item, needle) {
-                    out.push(Int(i as i64));
+                    out.push(size(i));
                 }
             }
         }
@@ -264,20 +264,21 @@ fn add(v: &Value) -> ResultValue {
 pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Result<(), String> {
     let mut factors = Vec::new();
     let repeated;
+    let items;
     if let Some(n) = args.first() {
-        let count = integer(n)?.max(0) as usize;
+        let count = usize::try_from(integer(n)?).unwrap_or(0);
         if count == 0 {
             return emit(&Value::array(Vec::new()));
         }
-        repeated = vec![elements(v)?];
-        if repeated[0].is_empty() {
+        items = elements(v)?;
+        if items.is_empty() {
             return Ok(());
         }
         factors
             .try_reserve(count)
             .map_err(|_| "too many factors".to_string())?;
         for _ in 0..count {
-            factors.push(repeated[0].as_slice());
+            factors.push(items.as_slice());
         }
     } else {
         repeated = elements(v)?
@@ -294,21 +295,22 @@ pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Re
     let mut counters = vec![0usize; factors.len()];
     loop {
         let mut tuple = Vec::new();
-        for (i, factor) in factors.iter().enumerate() {
-            tuple.push(factor[counters[i]].clone());
+        for (factor, &position) in factors.iter().zip(counters.iter()) {
+            let item = factor.get(position).ok_or("factor position out of range")?;
+            tuple.push((*item).clone());
         }
         emit(&Value::array(tuple))?;
-        let mut i = counters.len();
-        loop {
-            if i == 0 {
-                return Ok(());
-            }
-            i -= 1;
-            counters[i] += 1;
-            if counters[i] < factors[i].len() {
+        let mut carry = true;
+        for (factor, position) in factors.iter().zip(counters.iter_mut()).rev() {
+            if *position < factor.len().saturating_sub(1) {
+                *position = position.saturating_add(1);
+                carry = false;
                 break;
             }
-            counters[i] = 0;
+            *position = 0;
+        }
+        if carry {
+            return Ok(());
         }
     }
 }
@@ -334,7 +336,7 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         ),
         "first" => return lookup(input, &Int(0)),
         "last" => return lookup(input, &Int(-1)),
-        "nth" => return lookup(input, &args[0]),
+        "nth" => return lookup(input, arg(args, 0)?),
         "flatten" => {
             let mut out = Vec::new();
             if let Some(d) = args.first() {
@@ -376,19 +378,26 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
             .max_by(|a, b| compare(a, b))
             .cloned()
             .unwrap_or(Null),
-        "has" => Bool(has(input, &args[0])?),
-        "in" => Bool(has(&args[0], input)?),
-        "contains" => Bool(contains(input, &args[0])),
-        "inside" => Bool(contains(&args[0], input)),
-        "indices" => Value::array(indices(input, &args[0])?),
-        "index" => indices(input, &args[0])?.first().cloned().unwrap_or(Null),
-        "rindex" => indices(input, &args[0])?.last().cloned().unwrap_or(Null),
-        "bsearch" => Int(
-            match array(input)?.binary_search_by(|x| compare(x, &args[0])) {
-                Ok(i) => i as i64,
-                Err(i) => -1 - i as i64,
-            },
-        ),
+        "has" => Bool(has(input, arg(args, 0)?)?),
+        "in" => Bool(has(arg(args, 0)?, input)?),
+        "contains" => Bool(contains(input, arg(args, 0)?)),
+        "inside" => Bool(contains(arg(args, 0)?, input)),
+        "indices" => Value::array(indices(input, arg(args, 0)?)?),
+        "index" => indices(input, arg(args, 0)?)?
+            .first()
+            .cloned()
+            .unwrap_or(Null),
+        "rindex" => indices(input, arg(args, 0)?)?
+            .last()
+            .cloned()
+            .unwrap_or(Null),
+        "bsearch" => {
+            let needle = arg(args, 0)?;
+            match array(input)?.binary_search_by(|x| compare(x, needle)) {
+                Ok(i) => size(i),
+                Err(i) => Int(!i64::try_from(i).map_err(|_| "array index overflow")?),
+            }
+        }
         _ => return Err(format!("unknown container filter: {}", name)),
     })
 }

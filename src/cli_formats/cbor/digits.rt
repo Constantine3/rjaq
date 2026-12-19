@@ -1,0 +1,38 @@
+//! CBOR bignums use big-endian octets. Each conversion step updates
+//! one destination digit and carries the remaining magnitude forward.
+#![dialect(Rattle)]
+
+/// When decoding a negative integer, add one after converting the
+/// magnitude. Otherwise shift the decimal digits by one octet.
+#[total]
+pub fn decimal(digit: u8, carry: u16, increment: bool) -> (u8, u16)
+    ensures base { result.0 < 10 }
+    ensures shift { increment ≡ false → result.0 + 10 * result.1 ≡ 256 * digit + carry }
+    ensures add { increment ≡ true → result.0 + 10 * result.1 ≡ digit + carry }
+    ensures carry_byte { digit < 10 → carry < 256 → result.1 < 256 }
+    ensures carry_bit { increment ≡ true → digit < 10 → carry ≤ 1 → result.1 ≤ 1 }
+    ensures progress { digit ≡ 0 → 0 < carry → result.1 < carry }
+{
+    let n = if increment { digit as u32 } else { (digit as u32) * 256 };
+    let sum = n + carry as u32;
+    ((sum % 10) as u8, (sum / 10) as u16)
+}
+
+#[total]
+pub fn binary(digit: u8, carry: u16) -> (u8, u16)
+    ensures base { result.0 < 256 }
+    ensures exact { result.0 + 256 * result.1 ≡ 10 * digit + carry }
+    ensures carry_digit { carry < 10 → result.1 < 10 }
+    ensures progress { digit ≡ 0 → 0 < carry → result.1 < carry }
+{
+    let sum = digit as u32 * 10 + carry as u32;
+    ((sum % 256) as u8, (sum / 256) as u16)
+}
+
+#[test]
+fn max_digit_and_carry() {
+    assert!(binary(255, 9) == (255, 9));
+    assert!(decimal(9, 255, false) == (9, 255));
+    assert!(decimal(9, 1, true) == (0, 1));
+    assert!(decimal(0, 0, true) == (0, 0));
+}

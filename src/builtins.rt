@@ -1,14 +1,19 @@
 //! Filters whose arguments are values. The evaluator handles argument
 //! generators, so each call here sees one tuple from the Cartesian product.
 
+#![dialect(Rattle)]
+mod calendar;
+mod encoding;
 mod format;
 mod math;
+mod progress;
 mod regex;
 mod special;
 mod time;
 mod values;
 
 pub use format::split;
+pub(crate) use values::indices;
 
 use crate::json::Value::{
     Array, Big, Bool, Bytes, Decimal, Float, Int, Map, Null, Object, Raw, Str,
@@ -17,7 +22,7 @@ use crate::json::{self, Value};
 use crate::ops;
 
 type ResultValue = Result<Value, String>;
-type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + 'a;
+type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional + 'a;
 
 fn external_format(name: &str) -> bool {
     matches!(
@@ -275,6 +280,29 @@ fn selects(name: &str, v: &Value) -> Option<bool> {
     })
 }
 
+fn size(n: usize) -> Value {
+    match i64::try_from(n) {
+        Ok(i) => Int(i),
+        Err(_) => Big(n.to_string()),
+    }
+}
+
+fn arg(args: &[Value], position: usize) -> Result<&Value, String> {
+    args.get(position)
+        .ok_or_else(|| "missing filter argument".to_string())
+}
+
+// Codecs use single-value text conversions. Keep this path independent
+// of the effectful evaluator and its time-zone file access.
+pub fn formatted_bytes(name: &str, input: &Value) -> Result<Vec<u8>, String> {
+    match format::apply(name, &[], input)? {
+        Str(s) => Ok(s.into_bytes()),
+        Bytes(b) | Raw(b) => Ok(b),
+        _ => Err(format!("{} did not produce text", name)),
+    }
+}
+
+#[unconfined]
 pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Result<(), String> {
     if !accepts(name, args.len()) {
         return Err(format!("undefined filter: {}/{}", name, args.len()));

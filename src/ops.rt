@@ -3,6 +3,13 @@
 use crate::json::Value;
 use crate::parser::Op;
 use std::cmp::Ordering;
+use std::num::{casts::FloatCast, MaybeNan};
+
+// jaq rounds integer operands when the other side is a floating-point value.
+fn rounded(n: i64) -> f64 {
+    let x: MaybeNan<f64> = n.cast();
+    f64::from_bits(x.to_bits())
+}
 
 fn wide(n: i128) -> Value {
     if n >= i64::MIN as i128 && n <= i64::MAX as i128 {
@@ -210,6 +217,8 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             crate::json::stringify(b)
         ));
     };
+    // The filter language accepts IEEE NaN, for example from 0.0 / 0.0.
+    let (x, y) = (MaybeNan::<f64>::new(x), MaybeNan::<f64>::new(y));
     let n = match op {
         Op::Add => x + y,
         Op::Sub => x - y,
@@ -219,7 +228,7 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         Op::Rem => x % y,
         _ => return Err("expected an arithmetic operator".to_string()),
     };
-    Ok(Value::Float(n))
+    Ok(Value::Float(f64::from_bits(n.to_bits())))
 }
 
 fn text_bytes(v: &Value) -> &[u8] {
@@ -232,7 +241,7 @@ fn text_bytes(v: &Value) -> &[u8] {
 
 pub fn number(value: &Value) -> Result<f64, String> {
     match value {
-        Value::Int(n) => Ok(*n as f64),
+        Value::Int(n) => Ok(rounded(*n)),
         Value::Float(n) => Ok(*n),
         Value::Big(n) | Value::Decimal(n) => {
             n.parse::<f64>().map_err(|_| "invalid number".to_string())
@@ -301,8 +310,8 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         | (Value::Object(_), Value::Map(_))
         | (Value::Map(_), Value::Object(_)) => compare_maps(a, b),
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
-        (Value::Int(x), Value::Float(y)) => float_order(*x as f64, *y),
-        (Value::Float(x), Value::Int(y)) => float_order(*x, *y as f64),
+        (Value::Int(x), Value::Float(y)) => float_order(rounded(*x), *y),
+        (Value::Float(x), Value::Int(y)) => float_order(*x, rounded(*y)),
         (Value::Float(x), Value::Float(y)) => float_order(*x, *y),
         (Value::Str(x), Value::Str(y)) => x.cmp(y),
         (Value::Array(x), Value::Array(y)) => {

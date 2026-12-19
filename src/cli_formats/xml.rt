@@ -13,6 +13,7 @@ fn tagged(key: &str, value: Value) -> Value {
     Value::Object(vec![(key.to_string(), value)])
 }
 
+#[derive(Drop)]
 struct Parser<'a> {
     text: &'a str,
 }
@@ -43,14 +44,14 @@ impl<'a> Parser<'a> {
     }
 
     fn name(&mut self) -> Result<&'a str, String> {
-        let mut end = 0;
+        let mut end = 0usize;
         for ch in self.text.chars() {
             if ch.is_alphabetic()
                 || ch == '_'
                 || ch == ':'
                 || (end > 0 && (ch.is_ascii_digit() || ch == '-' || ch == '.'))
             {
-                end += ch.len_utf8();
+                end = end.checked_add(ch.len_utf8()).ok_or("XML name too long")?;
             } else {
                 break;
             }
@@ -58,8 +59,8 @@ impl<'a> Parser<'a> {
         if end == 0 {
             return Err("expected an XML name".to_string());
         }
-        let name = &self.text[..end];
-        self.text = &self.text[end..];
+        let name = self.text.get(..end).ok_or("invalid XML name")?;
+        self.text = self.text.get(end..).ok_or("invalid XML name")?;
         Ok(name)
     }
 

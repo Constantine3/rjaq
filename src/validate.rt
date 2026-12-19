@@ -3,6 +3,7 @@
 use crate::json::Value;
 use crate::parser::{Expr, Lookup, Pattern};
 
+#[derive(Drop)]
 enum Name<'a> {
     Var(&'a str),
     Label(&'a str),
@@ -86,9 +87,10 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
         }
         Expr::Fold(_, source, pat, args) => {
             visit(source, scope)?;
-            visit(&args[0], scope)?;
+            let (initial, bodies) = args.split_first().ok_or("missing fold initializer")?;
+            visit(initial, scope)?;
             bind(pat, scope)?;
-            for body in &args[1..] {
+            for body in bodies {
                 visit(body, scope)?;
             }
         }

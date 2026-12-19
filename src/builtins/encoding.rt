@@ -1,0 +1,110 @@
+//! RFC 4648 Base64 block transformation.
+#![dialect(Rattle)]
+
+#[total]
+pub fn sextets(a: u8, b: u8, c: u8) -> (u8, u8, u8, u8)
+    ensures bounds { result.0 < 64 × result.1 < 64 × result.2 < 64 × result.3 < 64 }
+    ensures first { result.0 * 4 + result.1 / 16 ≡ a }
+    ensures second { result.1 % 16 * 16 + result.2 / 4 ≡ b }
+    ensures third { result.2 % 4 * 64 + result.3 ≡ c }
+    ensures last { c ≡ 0 → result.2 % 4 ≡ 0 × result.3 ≡ 0 }
+    ensures pair { b ≡ 0 → c ≡ 0 → result.1 % 16 ≡ 0 × result.2 ≡ 0 }
+{
+    (a / 4, a % 4 * 16 + b / 16, b % 16 * 4 + c / 64, c % 64)
+}
+
+/// Pack one 4-character group after translating the alphabet to integers.
+#[total]
+pub fn octets(a: u8, b: u8, c: u8, d: u8) -> (u8, u8, u8)
+    requires { a < 64 × b < 64 × c < 64 × d < 64 }
+    ensures high { result.0 ≡ a * 4 + b / 16 }
+    ensures middle { result.1 ≡ b % 16 * 16 + c / 4 }
+    ensures low { result.2 ≡ c % 4 * 64 + d }
+    ensures first { result.0 / 4 ≡ a }
+    ensures second { result.0 % 4 * 16 + result.1 / 16 ≡ b }
+    ensures third { result.1 % 16 * 4 + result.2 / 64 ≡ c }
+    ensures fourth { result.2 % 64 ≡ d }
+    ensures padding1 { d ≡ 0 → c % 4 ≡ 0 → result.2 ≡ 0 }
+    ensures padding2 { d ≡ 0 → c ≡ 0 → b % 16 ≡ 0 → result.1 ≡ 0 }
+{
+    (a * 4 + b / 16, b % 16 * 16 + c / 4, c % 4 * 64 + d)
+}
+
+#[total]
+pub fn value(byte: u8) -> Option<u8>
+    ensures upper { 65 ≤ byte → byte ≤ 90 → result ≡ Some (byte - 65) }
+    ensures lower { 97 ≤ byte → byte ≤ 122 → result ≡ Some (byte - 97 + 26) }
+    ensures number { 48 ≤ byte → byte ≤ 57 → result ≡ Some (byte - 48 + 52) }
+    ensures plus { byte ≡ 43 → result ≡ Some 62 }
+    ensures slash { byte ≡ 47 → result ≡ Some 63 }
+    ensures bound { (n : ℕ) → result ≡ Some n → n < 64 }
+    ensures invalid1 { byte < 43 → result ≡ None }
+    ensures invalid2 { 43 < byte → byte < 47 → result ≡ None }
+    ensures invalid3 { 57 < byte → byte < 65 → result ≡ None }
+    ensures invalid4 { 90 < byte → byte < 97 → result ≡ None }
+    ensures invalid5 { 122 < byte → result ≡ None }
+{
+    if byte >= b'A' && byte <= b'Z' { return Some(byte - b'A'); }
+    if byte >= b'a' && byte <= b'z' { return Some(byte - b'a' + 26); }
+    if byte >= b'0' && byte <= b'9' { return Some(byte - b'0' + 52); }
+    if byte == b'+' { return Some(62); }
+    if byte == b'/' { return Some(63); }
+    None
+}
+
+#[total]
+pub fn letter(n: u8) -> u8
+    requires { n < 64 }
+    ensures upper { n < 26 → result ≡ 65 + n }
+    ensures lower { 26 ≤ n → n < 52 → result ≡ 97 + (n - 26) }
+    ensures number { 52 ≤ n → n < 62 → result ≡ 48 + (n - 52) }
+    ensures plus { n ≡ 62 → result ≡ 43 }
+    ensures slash { n ≡ 63 → result ≡ 47 }
+    ensures ascii { result < 128 }
+{
+    if n < 26 { return b'A' + n; }
+    if n < 52 { return b'a' + (n - 26); }
+    if n < 62 { return b'0' + (n - 52); }
+    if n == 62 { b'+' } else { b'/' }
+}
+
+/// Decode a percent-escaped octet. Invalid pairs are left unchanged by
+/// the caller, which consumes just the leading percent sign.
+#[total]
+pub fn hex_pair(a: u8, b: u8) -> Option<u8>
+    ensures decimal { 48 ≤ a → a ≤ 57 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 48) * 16 + (b - 48)) }
+    ensures upper { 65 ≤ a → a ≤ 70 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 65 + 10) * 16 + (b - 65 + 10)) }
+    ensures invalid { 102 < a → result ≡ None }
+{
+    let Some(high) = crate::unicode::hex_digit(a) else { return None; };
+    let Some(low) = crate::unicode::hex_digit(b) else { return None; };
+    Some((high * 16 + low) as u8)
+}
+
+#[cfg(test)]
+#[total]
+fn triplet_round_trip(x: u8, y: u8, z: u8) {
+    let (a, b, c, d) = sextets(x, y, z);
+    let (first, second, third) = octets(a, b, c, d);
+    assert!(first == x);
+    assert!(second == y);
+    assert!(third == z);
+}
+
+#[cfg(test)]
+#[total]
+fn alphabet_round_trip(n: u8) {
+    if n < 64 {
+        assert!(value(letter(n)) == Some(n));
+    }
+}
+
+#[test]
+fn base64_bit_boundaries() {
+    for byte in 0..=255 {
+        alphabet_round_trip(byte);
+        triplet_round_trip(byte, 0, 0);
+        triplet_round_trip(255, byte, 0);
+        triplet_round_trip(255, 255, byte);
+    }
+}

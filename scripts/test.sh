@@ -2,6 +2,7 @@
 # Build and prove the program and test crate before exercising the public CLI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/check-dialect.py
 bazel build //:rjaq
 bazel test //:rjaq_test --test_output=errors
 program=./bazel-bin/rjaq

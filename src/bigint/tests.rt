@@ -1,5 +1,5 @@
 //! Boundaries between decimal limbs and machine integers.
-use super::{calculate, limb};
+use super::{block, calculate, limb};
 use crate::json::Value;
 use crate::parser::Op;
 
@@ -73,4 +73,68 @@ fn cancellation_across_empty_limbs() {
         calculate(Op::Rem, &y, &Value::Int(3)),
         Ok(Value::Int(-1))
     ));
+}
+
+#[test]
+#[total]
+fn two_limb_carry_and_borrow() {
+    let last = block::Block {
+        low: 999_999_999,
+        high: 999_999_999,
+    };
+    let (low, carry) = block::add(last, block::zero(), true);
+    assert!(block::number(low) == 0);
+    assert!(carry);
+    let (high, borrow) = block::subtract(low, block::zero(), true);
+    assert!(block::number(high) == 999_999_999_999_999_999);
+    assert!(borrow);
+}
+
+#[test]
+#[total]
+fn two_limb_product_with_accumulation() {
+    let a = block::Block {
+        low: 12_345_678,
+        high: 987_654_321,
+    };
+    let b = block::Block {
+        low: 876_543_210,
+        high: 123_456_789,
+    };
+    let (low, high) = block::multiply(a, b, a, b);
+    assert!(block::number(low) == 785_550_983_112_635_268);
+    assert!(block::number(high) == 121_932_631_979_881_116);
+}
+
+#[test]
+#[total]
+fn maximal_four_limb_product() {
+    let m = block::Block {
+        low: 999_999_999,
+        high: 999_999_999,
+    };
+    let (low, high) = block::multiply(m, m, m, m);
+    assert!(block::number(low) == 999_999_999_999_999_999);
+    assert!(block::number(high) == 999_999_999_999_999_999);
+}
+
+#[test]
+fn decimal_block_capacity() {
+    let mut part = block::zero();
+    for _ in 0..18 {
+        part = block::parse_step(part, block::decode(b'9').unwrap()).unwrap();
+    }
+    assert!(block::number(part) == 999_999_999_999_999_999);
+    assert!(block::parse_step(part, block::decode(b'0').unwrap()).is_none());
+    assert!(block::decode(b'/').is_none());
+    assert!(block::decode(b':').is_none());
+}
+
+#[test]
+fn malformed_integer_magnitudes() {
+    for invalid in ["a", "12x3", "123.45", "0e7"] {
+        let x = Value::Big(invalid.to_string());
+        assert!(calculate(Op::Add, &x, &Value::Int(1)).is_err());
+        assert!(calculate(Op::Rem, &x, &Value::Int(3)).is_err());
+    }
 }

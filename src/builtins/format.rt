@@ -73,8 +73,24 @@ fn append_bytes(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
     Ok(())
 }
 
-// Invalid UTF-8 bytes have negative codes. Decode valid spans as Unicode
-// scalars so a bad byte cannot shift the following offsets.
+// Split off a maximal valid prefix and one malformed sequence. The caller can
+// preserve it as raw bytes or emit its individual negative character codes.
+fn span(input: &[u8]) -> Result<(&str, &[u8], &[u8]), String> {
+    match std::str::from_utf8(input) {
+        Ok(s) => Ok((s, &[], &[])),
+        Err(error) => {
+            let end = error.valid_up_to();
+            let valid = std::str::from_utf8(input.get(..end).ok_or("invalid UTF-8 offset")?)
+                .map_err(|_| "invalid UTF-8 prefix".to_string())?;
+            let tail = input.get(end..).ok_or("invalid UTF-8 offset")?;
+            let len = error.error_len().unwrap_or(tail.len());
+            let bad = tail.get(..len).ok_or("invalid UTF-8 length")?;
+            let remaining = tail.get(len..).ok_or("invalid UTF-8 length")?;
+            Ok((valid, bad, remaining))
+        }
+    }
+}
+
 fn explode(v: &Value) -> ResultValue {
     if matches!(v, Bytes(_)) {
         return Err(type_error(v, "string"));
@@ -82,22 +98,14 @@ fn explode(v: &Value) -> ResultValue {
     let mut rest = bytes(v)?;
     let mut codes = Vec::new();
     while !rest.is_empty() {
-        let (valid, next) = match std::str::from_utf8(rest) {
-            Ok(s) => (s, rest.len()),
-            Err(e) => {
-                let end = e.valid_up_to();
-                let prefix =
-                    std::str::from_utf8(&rest[..end]).map_err(|_| "invalid UTF-8".to_string())?;
-                (prefix, end + 1)
-            }
-        };
+        let (valid, bad, tail) = span(rest)?;
         for ch in valid.chars() {
             codes.push(Int(ch as i64));
         }
-        if next > valid.len() {
-            codes.push(Int(-(rest[valid.len()] as i64)));
+        for &b in bad {
+            codes.push(Int(-i64::from(b)));
         }
-        rest = &rest[next..];
+        rest = tail;
     }
     Ok(Value::array(codes))
 }
@@ -124,27 +132,26 @@ fn implode(v: &Value) -> ResultValue {
 // of a text string occupy one position each, retaining their original bytes.
 pub(super) fn offsets(bytes: &[u8]) -> Result<Vec<usize>, String> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let (valid, invalid_len) = match std::str::from_utf8(&bytes[i..]) {
-            Ok(s) => (s, 0),
-            Err(e) => {
-                let end = i + e.valid_up_to();
-                let prefix =
-                    std::str::from_utf8(&bytes[i..end]).map_err(|_| "invalid UTF-8".to_string())?;
-                (prefix, e.error_len().unwrap_or(bytes.len() - end))
-            }
-        };
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let start = bytes
+            .len()
+            .checked_sub(rest.len())
+            .ok_or("invalid text offset")?;
+        let (valid, bad, tail) = span(rest)?;
         for (j, _) in valid.char_indices() {
-            out.push(i + j);
+            out.push(start.checked_add(j).ok_or("text offset overflow")?);
         }
-        i += valid.len();
-        if invalid_len != 0 {
-            out.push(i);
-            i += invalid_len;
+        if !bad.is_empty() {
+            out.push(
+                start
+                    .checked_add(valid.len())
+                    .ok_or("text offset overflow")?,
+            );
         }
+        rest = tail;
     }
-    out.push(i);
+    out.push(bytes.len());
     Ok(out)
 }
 
@@ -174,7 +181,9 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
     if delimiter.is_empty() {
         let boundaries = offsets(s)?;
         for range in boundaries.windows(2) {
-            out.push(make(&s[range[0]..range[1]]));
+            if let [lo, hi] = range {
+                out.push(make(s.get(*lo..*hi).ok_or("invalid text offset")?));
+            }
         }
     } else if !s.is_empty() {
         let mut remaining = s;
@@ -182,8 +191,11 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
             .windows(delimiter.len())
             .position(|w| w == delimiter)
         {
-            out.push(make(&remaining[..end]));
-            remaining = &remaining[end + delimiter.len()..];
+            out.push(make(remaining.get(..end).ok_or("invalid split offset")?));
+            let next = end
+                .checked_add(delimiter.len())
+                .ok_or("split offset overflow")?;
+            remaining = remaining.get(next..).ok_or("invalid split offset")?;
         }
         out.push(make(remaining));
     }
@@ -203,26 +215,20 @@ fn join(v: &Value, sep: &Value) -> ResultValue {
 
 // The filters below only substitute ASCII characters. Preserve undecodable
 // bytes verbatim and apply the same transformation to each valid UTF-8 span.
-fn transform(v: &Value, f: impl Fn(&str) -> String) -> ResultValue {
+fn transform(
+    v: &Value,
+    f: impl Fn(&str) -> String + Drop + std::marker::Unconditional,
+) -> ResultValue {
     let Raw(raw) = v else {
         return Ok(Str(f(text(v)?)));
     };
     let mut data = Vec::new();
     let mut remaining = raw.as_slice();
     while !remaining.is_empty() {
-        let error = match std::str::from_utf8(remaining) {
-            Ok(s) => {
-                data.extend_from_slice(f(s).as_bytes());
-                break;
-            }
-            Err(e) => e,
-        };
-        let end = error.valid_up_to();
-        let valid = std::str::from_utf8(&remaining[..end]).map_err(|_| type_error(v, "string"))?;
+        let (valid, bad, tail) = span(remaining)?;
         data.extend_from_slice(f(valid).as_bytes());
-        let next = end + error.error_len().unwrap_or(remaining.len() - end);
-        data.extend_from_slice(&remaining[end..next]);
-        remaining = &remaining[next..];
+        data.extend_from_slice(bad);
+        remaining = tail;
     }
     Ok(string(data))
 }
@@ -237,17 +243,20 @@ fn trim(v: &Value, name: &str) -> ResultValue {
     let left = if name == "rtrim" {
         0
     } else {
-        lossy.len() - lossy.trim_start().len()
+        lossy.len().saturating_sub(lossy.trim_start().len())
     };
     let right = if name == "ltrim" {
         0
     } else {
-        lossy.len() - lossy.trim_end().len()
+        lossy.len().saturating_sub(lossy.trim_end().len())
     };
     // The replacement character is never whitespace. Both trimmed spans
     // therefore end before any malformed bytes and have their original width.
     Ok(string(
-        bytes[left..bytes.len().saturating_sub(right).max(left)].to_vec(),
+        bytes
+            .get(left..bytes.len().saturating_sub(right).max(left))
+            .ok_or("invalid trim range")?
+            .to_vec(),
     ))
 }
 
@@ -336,44 +345,42 @@ fn encode_uri(data: &[u8]) -> String {
     out
 }
 
-fn decode_uri(data: &[u8]) -> Value {
+fn decode_uri(mut data: &[u8]) -> Value {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < data.len() {
-        if data[i] == b'%' && i + 2 < data.len() {
-            if let (Some(a), Some(b)) = (
-                (data[i + 1] as char).to_digit(16),
-                (data[i + 2] as char).to_digit(16),
-            ) {
-                out.push((a * 16 + b) as u8);
-                i += 3;
-                continue;
+    while let Some((&byte, rest)) = data.split_first() {
+        if byte == b'%' {
+            if let [a, b, tail @ ..] = rest {
+                if let Some(decoded) = encoding::hex_pair(*a, *b) {
+                    out.push(decoded);
+                    data = tail;
+                    continue;
+                }
             }
         }
-        out.push(data[i]);
-        i += 1;
+        out.push(byte);
+        data = rest;
     }
     string(out)
 }
 
-const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 fn base64(data: &[u8]) -> String {
     let mut out = String::new();
-    let alphabet = ALPHABET.as_bytes();
     for chunk in data.chunks(3) {
-        let a = chunk[0] as usize;
-        let b = chunk.get(1).copied().unwrap_or(0) as usize;
-        let c = chunk.get(2).copied().unwrap_or(0) as usize;
-        out.push(alphabet[a >> 2] as char);
-        out.push(alphabet[(a & 3) * 16 + (b >> 4)] as char);
+        let Some(&a) = chunk.first() else {
+            continue;
+        };
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        let (w, x, y, z) = encoding::sextets(a, b, c);
+        out.push(char::from(encoding::letter(w)));
+        out.push(char::from(encoding::letter(x)));
         out.push(if chunk.len() >= 2 {
-            alphabet[(b & 15) * 4 + (c >> 6)] as char
+            char::from(encoding::letter(y))
         } else {
             '='
         });
         out.push(if chunk.len() == 3 {
-            alphabet[c & 63] as char
+            char::from(encoding::letter(z))
         } else {
             '='
         });
@@ -382,39 +389,39 @@ fn base64(data: &[u8]) -> String {
 }
 
 fn unbase64(data: &[u8]) -> ResultValue {
-    if data.len() % 4 != 0 {
-        return Err("invalid base64 length".to_string());
-    }
     let mut out = Vec::new();
-    let mut bits = 0u32;
-    let mut count = 0;
-    let mut padding = 0;
-    for &byte in data {
-        if byte == b'=' {
-            padding += 1;
-            continue;
-        }
-        if padding != 0 {
+    let mut padded = false;
+    for chunk in data.chunks(4) {
+        let [a, b, c, d] = chunk else {
+            return Err("invalid base64 length".to_string());
+        };
+        if padded || (*c == b'=' && *d != b'=') {
             return Err("invalid base64 padding".to_string());
         }
-        let n = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return Err("invalid base64 character".to_string()),
+        let w = encoding::value(*a).ok_or("invalid base64 character")?;
+        let x = encoding::value(*b).ok_or("invalid base64 character")?;
+        let y = if *c == b'=' {
+            0
+        } else {
+            encoding::value(*c).ok_or("invalid base64 character")?
         };
-        bits = (bits << 6) | n as u32;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-            bits &= (1 << count) - 1;
+        let z = if *d == b'=' {
+            0
+        } else {
+            encoding::value(*d).ok_or("invalid base64 character")?
+        };
+        let (first, second, third) = encoding::octets(w, x, y, z);
+        if (*c == b'=' && second != 0) || (*d == b'=' && third != 0) {
+            return Err("invalid base64 padding".to_string());
         }
-    }
-    if padding > 2 || bits != 0 {
-        return Err("invalid base64 padding".to_string());
+        out.push(first);
+        if *c != b'=' {
+            out.push(second);
+        }
+        if *d != b'=' {
+            out.push(third);
+        }
+        padded = *d == b'=';
     }
     Ok(string(out))
 }
@@ -462,7 +469,11 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         "tojson" | "@json" if matches!(v, Raw(_)) => {
             let escaped = transform(v, |s| {
                 let quoted = json::stringify(&Str(s.to_string()));
-                quoted[1..quoted.len() - 1].to_string()
+                quoted
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(&quoted)
+                    .to_string()
             })?;
             let mut out = vec![b'"'];
             out.extend_from_slice(bytes(&escaped)?);
@@ -476,22 +487,22 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
             append_bytes(&mut out, v)?;
             Bytes(out)
         }
-        "utf8bytelength" => Int(match v {
-            Raw(b) => b.len() as i64,
-            _ => text(v)?.len() as i64,
+        "utf8bytelength" => size(match v {
+            Raw(b) => b.len(),
+            _ => text(v)?.len(),
         }),
         "explode" => return explode(v),
         "implode" => return implode(v),
-        "split" => return split(v, &args[0]),
-        "join" => return join(v, &args[0]),
+        "split" => return split(v, arg(args, 0)?),
+        "join" => return join(v, arg(args, 0)?),
         "trim" | "ltrim" | "rtrim" => return trim(v, name),
         "ascii_downcase" => return transform(v, |s| s.to_ascii_lowercase()),
         "ascii_upcase" => return transform(v, |s| s.to_ascii_uppercase()),
-        "startswith" => Bool(bytes(v)?.starts_with(bytes(&args[0])?)),
-        "endswith" => Bool(bytes(v)?.ends_with(bytes(&args[0])?)),
+        "startswith" => Bool(bytes(v)?.starts_with(bytes(arg(args, 0)?)?)),
+        "endswith" => Bool(bytes(v)?.ends_with(bytes(arg(args, 0)?)?)),
         "ltrimstr" | "rtrimstr" => {
             let s = bytes(v)?;
-            let pat = bytes(&args[0])?;
+            let pat = bytes(arg(args, 0)?)?;
             let sub = if name == "ltrimstr" {
                 s.strip_prefix(pat)
             } else {

@@ -9,7 +9,7 @@ mod rows;
 mod text;
 mod xml;
 
-type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + 'a;
+type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional + 'a;
 
 pub fn infer(path: &str) -> &str {
     match path.rsplit_once('.') {
@@ -48,18 +48,7 @@ pub fn filter(name: &str, input: &Value, emit: &mut Emit<'_>) -> Result<(), Stri
     }
 }
 
-pub fn builtin(name: &str, input: &Value) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    crate::builtins::call(name, &[], input, &mut |v| {
-        match v {
-            Value::Str(s) => bytes.extend_from_slice(s.as_bytes()),
-            Value::Bytes(b) | Value::Raw(b) => bytes.extend_from_slice(b),
-            _ => return Err(format!("{} did not produce text", name)),
-        }
-        Ok(())
-    })?;
-    Ok(bytes)
-}
+pub use crate::builtins::formatted_bytes as builtin;
 
 pub fn encode(format: &str, input: &Value) -> Result<Vec<u8>, String> {
     match format {

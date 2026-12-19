@@ -3,7 +3,7 @@
 //! Multi-output subexpressions keep using the streaming evaluator.
 use super::*;
 
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 enum Local<'a> {
     Variable(&'a str, Value),
     Functions(&'a [Definition]),
@@ -50,6 +50,7 @@ pub(super) fn single(e: &Expr, recursive: Option<&Definition>) -> bool {
     }
 }
 
+#[unconfined]
 fn one(e: &Expr, v: &Value, locals: &[Local], env: &Env) -> Result<Value, Signal> {
     let mut result = None;
     enter(locals, env, &mut |ctx| {
@@ -61,6 +62,7 @@ fn one(e: &Expr, v: &Value, locals: &[Local], env: &Env) -> Result<Value, Signal
     result.ok_or_else(|| Signal::from("expected a single value".to_string()))
 }
 
+#[unconfined]
 pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let pure = if single(&def.body, Some(def)) {
         Some(def)
@@ -115,7 +117,13 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                         if let Local::Functions(ds) = scope {
                             for (j, d) in ds.iter().enumerate().rev() {
                                 if d.name == *name && d.args.len() == args.len() {
-                                    inner = Some((i, &ds[..=j], d));
+                                    inner = Some((
+                                        i,
+                                        ds.get(..=j).ok_or_else(|| {
+                                            "invalid definition scope".to_string()
+                                        })?,
+                                        d,
+                                    ));
                                     break;
                                 }
                             }
@@ -139,7 +147,10 @@ pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_
                     {
                         let mut bound = Vec::new();
                         for (arg, param) in args.iter().zip(def.args.iter()) {
-                            bound.push(Local::Variable(&param[1..], one(arg, &v, &locals, env)?));
+                            let var = param
+                                .strip_prefix('$')
+                                .ok_or_else(|| "expected value parameter".to_string())?;
+                            bound.push(Local::Variable(var, one(arg, &v, &locals, env)?));
                         }
                         locals = bound;
                         e = &def.body;

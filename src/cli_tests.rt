@@ -6,6 +6,7 @@ use crate::json::{self, Value};
 use crate::{cli_modules, ops};
 use std::io::Read;
 
+#[unconfined]
 fn check(filter: &str, input: &str, expected: &str) -> Result<(), String> {
     let mut opts = cli::Options::default();
     opts.filter = Some(filter.to_string());
@@ -33,6 +34,7 @@ fn check(filter: &str, input: &str, expected: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[unconfined]
 pub fn run(path: Option<&String>) -> Result<i32, Failure> {
     let data = if let Some(path) = path {
         cli::text_file(path)?
@@ -44,8 +46,8 @@ pub fn run(path: Option<&String>) -> Result<i32, Failure> {
         text
     };
     let mut lines = data.lines();
-    let mut passed = 0;
-    let mut total = 0;
+    let mut passed = 0_usize;
+    let mut total = 0_usize;
     while let Some(filter) = lines.next() {
         if filter.is_empty() || filter.starts_with('#') {
             continue;
@@ -61,10 +63,10 @@ pub fn run(path: Option<&String>) -> Result<i32, Failure> {
         }
         println!("Testing {}", filter);
         match check(filter, input, &output) {
-            Ok(()) => passed += 1,
+            Ok(()) => passed = passed.saturating_add(1),
             Err(e) => eprintln!("{}", e),
         }
-        total += 1;
+        total = total.saturating_add(1);
     }
     println!("{} out of {} tests passed", passed, total);
     Ok(if total == passed { 0 } else { 1 })

@@ -25,7 +25,8 @@ fn escape(s: &mut &str) -> Result<char, String> {
             };
             let mut n = 0u32;
             for _ in 0..count {
-                n = (n << 4) | pop(s)?.to_digit(16).ok_or("invalid TOML hex escape")?;
+                let digit = pop(s)?.to_digit(16).ok_or("invalid TOML hex escape")?;
+                n = super::scalar_rules::extend(n, digit).ok_or("invalid TOML Unicode scalar")?;
             }
             char::from_u32(n).ok_or_else(|| "invalid TOML Unicode scalar".to_string())
         }
@@ -40,10 +41,8 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
         s.starts_with("''")
     };
     if multiline {
-        *s = &s[2..];
-        if s.starts_with('\n') {
-            *s = &s[1..];
-        }
+        *s = s.get(2..).ok_or("invalid TOML delimiter")?;
+        *s = s.strip_prefix('\n').unwrap_or(s);
     }
     let mut out = String::new();
     loop {
@@ -52,13 +51,13 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
             if !multiline {
                 break;
             }
-            let mut run = 1;
-            while s.starts_with(quote) {
-                *s = &s[1..];
+            let mut run = 1usize;
+            while let Some(tail) = s.strip_prefix(quote) {
+                *s = tail;
+                if run >= 5 {
+                    return Err("too many quotes closing a TOML string".to_string());
+                }
                 run += 1;
-            }
-            if run > 5 {
-                return Err("too many quotes closing a TOML string".to_string());
             }
             for _ in 0..run % 3 {
                 out.push(quote);
@@ -93,7 +92,7 @@ pub(super) fn statements(input: &str) -> Result<Vec<String>, String> {
     while !s.is_empty() {
         match pop(&mut s)? {
             q @ ('"' | '\'') => line.push_str(&string(&mut s, q)?),
-            '#' => s = &s[s.find('\n').unwrap_or(s.len())..],
+            '#' => s = s.get(s.find('\n').unwrap_or(s.len())..).unwrap_or(""),
             '\n' if stack.is_empty() => {
                 if !line.trim().is_empty() {
                     lines.push(std::mem::take(&mut line));

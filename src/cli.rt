@@ -44,7 +44,7 @@ Input and -o file extensions select the format unless --from or --to overrides i
 With -i and input files, output goes to those files and any -o file is left empty.
 Example: rjaq -r '.users[] | .name' users.json";
 
-#[derive(Default)]
+#[derive(Default, Drop)]
 pub struct Options {
     pub from: Option<String>,
     pub to: Option<String>,
@@ -99,6 +99,7 @@ fn many_bytes(bytes: &[u8]) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
+#[unconfined]
 pub fn json_file(path: &str) -> Result<Value, Failure> {
     let data = fs::read(path).map_err(|e| (2, format!("{}: {}", path, e)))?;
     many_bytes(&data)
@@ -106,6 +107,7 @@ pub fn json_file(path: &str) -> Result<Value, Failure> {
         .map_err(|e| (2, format!("{}: {}", path, e)))
 }
 
+#[unconfined]
 pub fn text_file(path: &str) -> Result<String, Failure> {
     fs::read_to_string(path).map_err(|e| (2, format!("{}: {}", path, e)))
 }
@@ -202,6 +204,7 @@ impl Options {
         Ok(())
     }
 
+    #[unconfined]
     pub fn bindings(&self) -> Result<Bindings, Failure> {
         let mut vars = Vec::new();
         for kind in ["arg", "rawfile", "slurpfile", "argjson"] {

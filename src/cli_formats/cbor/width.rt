@@ -62,3 +62,20 @@ fn invalid_sizes() {
     assert!(decode(31) == None);
     assert!(decode(u8::MAX) == None);
 }
+
+#[cfg(test)]
+#[total]
+fn header_round_trip(n: u64) {
+    let (info, width) = encode(n);
+    assert!(decode(info) == Some(width));
+    if width == 0 {
+        assert!(info as u64 == n);
+    }
+}
+
+#[test]
+fn width_transitions() {
+    for n in [0, 23, 24, 255, 256, 65535, 65536, 4294967295, 4294967296, u64::MAX] {
+        header_round_trip(n);
+    }
+}

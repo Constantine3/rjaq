@@ -1,7 +1,9 @@
 //! Scalar and vector math. floor, ceil and round return integers so their
 //! results can be used directly as array indices.
 
+use super::special::{plain, Real};
 use super::*;
+use core::num::casts::FloatCast;
 
 pub(super) fn unary_name(name: &str) -> bool {
     matches!(
@@ -81,8 +83,8 @@ pub(super) fn binary_name(name: &str) -> bool {
 fn rounded(x: f64) -> Value {
     if !x.is_finite() {
         Float(x)
-    } else if x >= i64::MIN as f64 && x < -(i64::MIN as f64) {
-        Int(x as i64)
+    } else if x >= -9223372036854775808.0 && x < 9223372036854775808.0 {
+        Int(x.cast())
     } else {
         Big(format!("{:.0}", x))
     }
@@ -111,14 +113,14 @@ fn scale(mut x: f64, mut n: i64) -> f64 {
         return 0.0_f64.copysign(x);
     }
     while n > 1023 {
-        x *= 2.0_f64.powi(1023);
+        x = plain(Real::new(x) * Real::new(2.0_f64.powi(1023)));
         n -= 1023;
     }
     while n < -1022 {
-        x *= 2.0_f64.powi(-969);
+        x = plain(Real::new(x) * Real::new(2.0_f64.powi(-969)));
         n += 969;
     }
-    x * 2.0_f64.powi(n as i32)
+    plain(Real::new(x) * Real::new(2.0_f64.powi(i32::try_from(n).unwrap_or(0))))
 }
 
 fn unary(name: &str, input: &Value) -> ResultValue {
@@ -202,7 +204,7 @@ fn unary(name: &str, input: &Value) -> ResultValue {
         "rint" => x.round_ties_even(),
         "sin" => x.sin(),
         "sinh" => x.sinh(),
-        "sqrt" => x.sqrt(),
+        "sqrt" => plain(Real::new(x).sqrt()),
         "tan" => x.tan(),
         "tanh" => x.tanh(),
         "trunc" => x.trunc(),
@@ -213,8 +215,8 @@ fn unary(name: &str, input: &Value) -> ResultValue {
 // The quotient for IEEE remainder is rounded to nearest with ties to even.
 // Reduce modulo 2*y first to keep parity even when the quotient overflows.
 fn remainder(x: f64, y: f64) -> f64 {
-    let y = y.abs();
-    let r = x.abs() % (2.0 * y);
+    let y = Real::new(y.abs());
+    let r = Real::new(x.abs()) % (Real::new(2.0) * y);
     let mut s = r;
     if r > y - r {
         s -= y;
@@ -222,11 +224,7 @@ fn remainder(x: f64, y: f64) -> f64 {
             s -= y;
         }
     }
-    if x.is_sign_negative() {
-        -s
-    } else {
-        s
-    }
+    plain(if x.is_sign_negative() { -s } else { s })
 }
 
 fn i32_argument(value: &Value) -> Result<i32, String> {
@@ -237,8 +235,8 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
     if args.is_empty() {
         return unary(name, input);
     }
-    let x = number(&args[0])?;
-    let y = number(&args[1])?;
+    let x = number(arg(args, 0)?)?;
+    let y = number(arg(args, 1)?)?;
     Ok(Float(match name {
         "atan2" => x.atan2(y),
         "copysign" => x.copysign(y),
@@ -247,22 +245,22 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
             if x <= y {
                 0.0
             } else {
-                x - y
+                plain(Real::new(x) - Real::new(y))
             }
         }
         "fmax" => x.max(y),
         "fmin" => x.min(y),
-        "fmod" => x % y,
+        "fmod" => plain(Real::new(x) % Real::new(y)),
         "hypot" => x.hypot(y),
-        "jn" | "yn" => special::bessel(i32_argument(&args[0])?, y, name == "yn")?,
-        "ldexp" | "scalbln" => scale(x, i32_argument(&args[1])? as i64),
+        "jn" | "yn" => special::bessel(i32_argument(arg(args, 0)?)?, y, name == "yn")?,
+        "ldexp" | "scalbln" => scale(x, i32_argument(arg(args, 1)?)? as i64),
         "nextafter" | "nexttoward" if x.is_nan() || y.is_nan() => f64::NAN,
         "nextafter" | "nexttoward" if x == y => y,
         "nextafter" | "nexttoward" if x < y => x.next_up(),
         "nextafter" | "nexttoward" => x.next_down(),
         "pow" => x.powf(y),
-        "scalb" => x * 2.0_f64.powf(y),
-        "fma" => x.mul_add(y, number(&args[2])?),
+        "scalb" => plain(Real::new(x) * Real::new(2.0_f64.powf(y))),
+        "fma" => x.mul_add(y, number(arg(args, 2)?)?),
         _ => return Err(format!("unknown math filter: {}", name)),
     }))
 }

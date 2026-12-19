@@ -3,8 +3,10 @@ use crate::cli::{Bindings, Failure};
 use crate::json::Value;
 use std::cell::{Cell, RefCell};
 
-type Source = Box<dyn FnMut() -> Result<Option<Value>, Failure>>;
+type Source =
+    Box<dyn FnMut() -> Result<Option<Value>, Failure> + Drop + std::marker::Unconditional>;
 
+#[derive(Drop)]
 pub struct Runtime {
     pub vars: Bindings,
     pub serial: Cell<usize>,

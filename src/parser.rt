@@ -2,10 +2,10 @@
 //! Strings and filter literals share the extended JSON escape decoder.
 use crate::json::{literal, Value};
 
-const MAX_DEPTH: usize = 128;
+use crate::cursor::{deeper, MAX_DEPTH};
 type Parsed<T> = Result<T, String>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Drop)]
 pub enum Op {
     Add,
     Sub,
@@ -20,7 +20,7 @@ pub enum Op {
     Ge,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Drop)]
 pub enum Assign {
     Set,
     Update,
@@ -28,6 +28,7 @@ pub enum Assign {
     Default,
 }
 
+#[derive(Drop)]
 pub enum Expr {
     Id,
     Literal(Value),
@@ -54,28 +55,33 @@ pub enum Expr {
     Empty,
 }
 
+#[derive(Drop)]
 pub struct Definition {
     pub name: String,
     pub args: Vec<String>,
     pub body: Expr,
 }
 
+#[derive(Drop)]
 pub enum Pattern {
     Var(String),
     Parts(Vec<(Expr, Pattern)>),
 }
 
+#[derive(Drop)]
 pub struct Step {
     pub lookup: Lookup,
     pub optional: bool,
     pub range: bool,
 }
+#[derive(Drop)]
 pub enum Lookup {
     Key(String),
     Index(Expr),
     Each,
 }
 
+#[derive(Drop)]
 enum Infix {
     Pipe,
     Bind,
@@ -110,6 +116,7 @@ fn guard(depth: usize) -> Parsed<()> {
     }
 }
 
+#[derive(Drop)]
 struct Lexer<'a> {
     text: &'a str,
     pos: usize,
@@ -118,15 +125,18 @@ impl Lexer<'_> {
     fn error(&self, message: &str) -> String {
         format!("{} at byte {}", message, self.pos)
     }
+    fn advance(&mut self, width: usize) {
+        self.pos = crate::cursor::advance(self.pos, width, self.text.len());
+    }
     fn peek(&self) -> Option<u8> {
         self.text.as_bytes().get(self.pos).copied()
     }
     fn rest(&self) -> &str {
-        &self.text[self.pos..]
+        self.text.get(self.pos..).unwrap_or("")
     }
     fn take(&mut self, b: u8) -> bool {
         if self.peek() == Some(b) {
-            self.pos += 1;
+            self.advance(1);
             true
         } else {
             false
@@ -135,14 +145,14 @@ impl Lexer<'_> {
     fn space(&mut self) {
         loop {
             while self.peek().is_some_and(|b| b.is_ascii_whitespace()) {
-                self.pos += 1;
+                self.advance(1);
             }
             if !self.take(b'#') {
                 return;
             }
             let mut escaped = false;
             while let Some(b) = self.peek() {
-                self.pos += 1;
+                self.advance(1);
                 if b == b'\n' && !escaped {
                     break;
                 }
@@ -163,7 +173,7 @@ impl Lexer<'_> {
             && !self
                 .text
                 .as_bytes()
-                .get(self.pos + keyword.len())
+                .get(self.pos.saturating_add(keyword.len()))
                 .is_some_and(|b| word(*b))
     }
     fn eat(&mut self, keyword: &str) -> bool {
@@ -171,7 +181,7 @@ impl Lexer<'_> {
         if !self.at(keyword) {
             return false;
         }
-        self.pos += keyword.len();
+        self.advance(keyword.len());
         true
     }
     fn need(&mut self, keyword: &str) -> Parsed<()> {
@@ -188,18 +198,22 @@ impl Lexer<'_> {
             return Err(self.error("expected identifier"));
         }
         while self.peek().is_some_and(word) {
-            self.pos += 1;
+            self.advance(1);
         }
         while self.rest().starts_with("::") {
-            self.pos += 2;
+            self.advance(2);
             if !self.peek().is_some_and(word) {
                 return Err(self.error("expected a qualified name"));
             }
             while self.peek().is_some_and(word) {
-                self.pos += 1;
+                self.advance(1);
             }
         }
-        Ok(self.text[start..self.pos].to_string())
+        Ok(self
+            .text
+            .get(start..self.pos)
+            .ok_or("invalid token boundaries")?
+            .to_string())
     }
     fn var(&mut self) -> Parsed<String> {
         self.expect(b'$')?;
@@ -223,7 +237,7 @@ impl Lexer<'_> {
             return Some((Infix::Logic(true), 6, 3));
         }
         let b = self.peek()?;
-        if self.text.as_bytes().get(self.pos + 1) == Some(&b'=') {
+        if self.text.as_bytes().get(self.pos.saturating_add(1)) == Some(&b'=') {
             let op = match b {
                 b'=' => return Some((Infix::Binary(Op::Eq), 7, 2)),
                 b'!' => return Some((Infix::Binary(Op::Ne), 7, 2)),
@@ -263,21 +277,21 @@ impl Lexer<'_> {
             if prec < min {
                 break;
             }
-            height += 1;
+            height = deeper(height);
             guard(height)?;
-            self.pos += width;
+            self.advance(width);
             if matches!(op, Infix::Bind) {
-                let pat = self.pattern(depth + 1)?;
+                let pat = self.pattern(deeper(depth))?;
                 self.expect(b'|')?;
-                let body = self.expression(0, comma, depth + 1)?;
+                let body = self.expression(0, comma, deeper(depth))?;
                 return Ok(Expr::Bind(Box::new(left), pat, Box::new(body)));
             }
             let next = if matches!(op, Infix::Pipe | Infix::Update(_)) {
                 prec
             } else {
-                prec + 1
+                prec.saturating_add(1)
             };
-            let right = self.expression(next, comma, depth + 1)?;
+            let right = self.expression(next, comma, deeper(depth))?;
             let (l, r) = (Box::new(left), Box::new(right));
             left = match op {
                 Infix::Pipe => Expr::Pipe(l, r),
@@ -306,17 +320,17 @@ impl Lexer<'_> {
             self.space();
             let mut range = false;
             let lookup = if self.take(b'.') {
-                let initial = self.pos == start + 1;
+                let initial = self.pos == start.saturating_add(1);
                 if matches!(self.peek(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')) {
                     Lookup::Key(self.name()?)
                 } else {
                     self.space();
                     if self.peek() == Some(b'"') {
-                        Lookup::Index(self.interpolated("tostring", depth + 1)?)
+                        Lookup::Index(self.interpolated("tostring", deeper(depth))?)
                     } else if self.peek() == Some(b'@') {
                         let fmt = self.name()?;
                         self.space();
-                        Lookup::Index(self.interpolated(&fmt, depth + 1)?)
+                        Lookup::Index(self.interpolated(&fmt, deeper(depth))?)
                     } else if initial || self.peek() == Some(b'[') {
                         continue;
                     } else {
@@ -330,7 +344,7 @@ impl Lexer<'_> {
                 } else {
                     let has_low = self.peek() != Some(b':');
                     let low = if has_low {
-                        self.term(depth + 1)?
+                        self.term(deeper(depth))?
                     } else {
                         Expr::Empty
                     };
@@ -342,7 +356,7 @@ impl Lexer<'_> {
                             fields.push((string("start"), low));
                         }
                         if self.peek() != Some(b']') {
-                            fields.push((string("end"), self.term(depth + 1)?));
+                            fields.push((string("end"), self.term(deeper(depth))?));
                         }
                         if fields.is_empty() {
                             return Err(self.error("expected slice endpoint"));
@@ -359,7 +373,7 @@ impl Lexer<'_> {
                     last.optional = true;
                 } else {
                     base = Expr::Try(Box::new(base), Box::new(Expr::Empty));
-                    size += 1;
+                    size = deeper(size);
                 }
                 continue;
             } else {
@@ -370,7 +384,7 @@ impl Lexer<'_> {
                 range,
                 optional: false,
             });
-            size += 1;
+            size = deeper(size);
         }
         if steps.is_empty() {
             Ok(base)
@@ -383,7 +397,7 @@ impl Lexer<'_> {
         self.space();
         if self.take(b'(') {
             loop {
-                args.push(self.term(depth + 1)?);
+                args.push(self.term(deeper(depth))?);
                 if !self.take(b';') {
                     break;
                 }
@@ -397,33 +411,37 @@ impl Lexer<'_> {
             return Err(self.error("expected a filter"));
         };
         if self.rest().starts_with("..") {
-            self.pos += 2;
+            self.advance(2);
             return Ok(Expr::Call("recurse".to_string(), Vec::new()));
         }
         match b {
             b'.' => Ok(Expr::Id),
             b'$' => Ok(Expr::Var(self.var()?)),
             b'(' => {
-                self.pos += 1;
-                let inner = self.term(depth + 1)?;
+                self.advance(1);
+                let inner = self.term(deeper(depth))?;
                 self.expect(b')')?;
                 Ok(inner)
             }
             b'[' => {
-                self.pos += 1;
+                self.advance(1);
                 self.space();
                 if self.take(b']') {
                     return Ok(Expr::Literal(Value::array(Vec::new())));
                 }
-                let inner = self.term(depth + 1)?;
+                let inner = self.term(deeper(depth))?;
                 self.expect(b']')?;
                 Ok(Expr::Collect(Box::new(inner)))
             }
-            b'{' => self.object(depth + 1),
-            b'"' => self.interpolated("tostring", depth + 1),
-            b'-' if !matches!(self.text.as_bytes().get(self.pos + 1), Some(b'0'..=b'9')) => {
-                self.pos += 1;
-                Ok(Expr::Neg(Box::new(self.postfix(depth + 1)?)))
+            b'{' => self.object(deeper(depth)),
+            b'"' => self.interpolated("tostring", deeper(depth)),
+            b'-' if !matches!(
+                self.text.as_bytes().get(self.pos.saturating_add(1)),
+                Some(b'0'..=b'9')
+            ) =>
+            {
+                self.advance(1);
+                Ok(Expr::Neg(Box::new(self.postfix(deeper(depth))?)))
             }
             b'0'..=b'9' | b'-' => Ok(Expr::Literal(literal(self.text, &mut self.pos)?)),
             _ => self.named(depth),
@@ -432,20 +450,20 @@ impl Lexer<'_> {
     fn named(&mut self, depth: usize) -> Parsed<Expr> {
         let name = self.name()?;
         match name.as_str() {
-            "def" => self.defs(depth + 1),
+            "def" => self.defs(deeper(depth)),
             "if" => {
                 let mut cases = Vec::new();
                 loop {
-                    let condition = self.term(depth + 1)?;
+                    let condition = self.term(deeper(depth))?;
                     self.need("then")?;
-                    let yes = self.term(depth + 1)?;
+                    let yes = self.term(deeper(depth))?;
                     cases.push((condition, yes));
                     if !self.eat("elif") {
                         break;
                     }
                 }
                 let other = if self.eat("else") {
-                    self.term(depth + 1)?
+                    self.term(deeper(depth))?
                 } else {
                     Expr::Id
                 };
@@ -453,9 +471,9 @@ impl Lexer<'_> {
                 Ok(Expr::If(cases, Box::new(other)))
             }
             "try" => {
-                let body = self.postfix(depth + 1)?;
+                let body = self.postfix(deeper(depth))?;
                 let catch = if self.eat("catch") {
-                    self.postfix(depth + 1)?
+                    self.postfix(deeper(depth))?
                 } else {
                     Expr::Empty
                 };
@@ -464,14 +482,14 @@ impl Lexer<'_> {
             "label" => {
                 let var = self.var()?;
                 self.expect(b'|')?;
-                Ok(Expr::Label(var, Box::new(self.term(depth + 1)?)))
+                Ok(Expr::Label(var, Box::new(self.term(deeper(depth))?)))
             }
             "break" => Ok(Expr::Break(self.var()?)),
             "reduce" | "foreach" => {
-                let values = self.postfix(depth + 1)?;
+                let values = self.postfix(deeper(depth))?;
                 self.need("as")?;
-                let pat = self.pattern(depth + 1)?;
-                let args = self.args(depth + 1)?;
+                let pat = self.pattern(deeper(depth))?;
+                let args = self.args(deeper(depth))?;
                 let each = name.as_str() == "foreach";
                 if args.len() != 2 && !(each && args.len() == 3) {
                     return Err(self.error("expected initializer, update and optional projection"));
@@ -484,7 +502,7 @@ impl Lexer<'_> {
             _ => {
                 self.space();
                 if name.starts_with('@') && self.peek() == Some(b'"') {
-                    return self.interpolated(&name, depth + 1);
+                    return self.interpolated(&name, deeper(depth));
                 }
                 Ok(Expr::Call(name, self.args(depth)?))
             }
@@ -511,7 +529,7 @@ impl Lexer<'_> {
                 self.expect(b')')?;
             }
             self.expect(b':')?;
-            let body = self.term(depth + 1)?;
+            let body = self.term(deeper(depth))?;
             self.expect(b';')?;
             items.push(Definition { name, args, body });
             if !self.eat("def") {
@@ -540,10 +558,10 @@ impl Lexer<'_> {
         let mut pairs = Vec::new();
         self.space();
         while !self.take(b'}') {
-            let key = self.key(depth + 1)?;
+            let key = self.key(deeper(depth))?;
             self.space();
             if self.take(b':') {
-                pairs.push((key, self.expression(0, false, depth + 1)?));
+                pairs.push((key, self.expression(0, false, deeper(depth))?));
             } else {
                 match key {
                     Expr::Var(name) => pairs.push((string(&name), Expr::Var(name))),
@@ -576,14 +594,16 @@ impl Lexer<'_> {
         while !self.take(end) {
             if array {
                 entries.push((
-                    Expr::Literal(Value::Int(entries.len() as i64)),
-                    self.pattern(depth + 1)?,
+                    Expr::Literal(Value::Int(
+                        i64::try_from(entries.len()).map_err(|_| self.error("pattern too long"))?,
+                    )),
+                    self.pattern(deeper(depth))?,
                 ));
             } else {
-                let key = self.key(depth + 1)?;
+                let key = self.key(deeper(depth))?;
                 self.space();
                 if self.take(b':') {
-                    entries.push((key, self.pattern(depth + 1)?));
+                    entries.push((key, self.pattern(deeper(depth))?));
                 } else if let Expr::Var(name) = key {
                     entries.push((string(&name), Pattern::Var(name)));
                 } else {
@@ -609,16 +629,21 @@ impl Lexer<'_> {
                 return Err(self.error("unterminated string"));
             };
             if byte == b'"' || (byte == b'\\' && self.rest().starts_with("\\(")) {
-                let token = format!("\"{}\"", &self.text[start..self.pos]);
+                let token = format!(
+                    "\"{}\"",
+                    self.text
+                        .get(start..self.pos)
+                        .ok_or("invalid token boundaries")?
+                );
                 let mut cursor = 0;
                 let text = literal(&token, &mut cursor)?;
                 parts.push(Expr::Literal(text));
-                self.pos += 1;
+                self.advance(1);
                 if byte == b'"' {
                     break;
                 }
-                self.pos += 1;
-                let expr = self.term(depth + 1)?;
+                self.advance(1);
+                let expr = self.term(deeper(depth))?;
                 self.expect(b')')?;
                 parts.push(Expr::Pipe(
                     Box::new(expr),
@@ -626,9 +651,9 @@ impl Lexer<'_> {
                 ));
                 start = self.pos;
             } else {
-                self.pos += 1;
+                self.advance(1);
                 if byte == b'\\' && self.peek().is_some() {
-                    self.pos += 1;
+                    self.advance(1);
                 }
             }
         }

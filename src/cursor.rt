@@ -1,0 +1,46 @@
+//! Shared progress rules for filter tokens, input records, and module headers.
+//! In the logical model the sum is unbounded. The executable checks space
+//! before adding, including when a cursor is already past the end.
+#[total]
+pub fn advance(pos: usize, width: usize, end: usize) -> usize
+    ensures bound { result ≤ end }
+    ensures exact { pos + width ≤ end → result ≡ pos + width }
+    ensures clamp { end ≤ pos + width → result ≡ end }
+    ensures forward { pos ≤ end → pos ≤ result }
+    ensures progress { pos < end → 0 < width → pos < result }
+{
+    if pos >= end || width > end - pos {
+        return end;
+    }
+    pos + width
+}
+
+// MAX_DEPTH is itself the rejection state. Once reached, a recursive
+// descent can never wrap to a permitted depth.
+pub const MAX_DEPTH: usize = 128;
+
+#[total]
+pub fn deeper(depth: usize) -> usize
+    ensures bounded { result ≤ 128 }
+    ensures descend { depth < 128 → result ≡ depth + 1 }
+    ensures saturated { 128 ≤ depth → result ≡ 128 }
+{
+    advance(depth, 1, MAX_DEPTH)
+}
+
+#[test]
+fn cursor_wraparound() {
+    assert!(advance(0, 0, 0) == 0);
+    assert!(advance(usize::MAX, 1, 2) == 2);
+    assert!(advance(10, usize::MAX, 12) == 12);
+    assert!(advance(1, 1, usize::MAX) == 2);
+    assert!(advance(0, usize::MAX, usize::MAX) == usize::MAX);
+    assert!(advance(3, 0, 4) == 3);
+}
+
+#[test]
+fn rejection_is_stable() {
+    assert!(deeper(127) == 128);
+    assert!(deeper(128) == 128);
+    assert!(deeper(usize::MAX) == 128);
+}

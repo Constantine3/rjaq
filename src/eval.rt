@@ -13,6 +13,7 @@ use crate::parser::{self, Assign, Definition, Expr, Lookup, Op, Pattern, Step};
 pub use crate::runtime::Runtime;
 use std::cmp::Ordering;
 
+#[derive(Drop)]
 enum Signal {
     Error(Value),
     Break(usize),
@@ -26,9 +27,15 @@ impl From<String> for Signal {
         Signal::Error(Value::Str(s))
     }
 }
-type Flow = Result<(), Signal>;
-type Emit<'a> = dyn FnMut(&Value) -> Flow + 'a;
+fn argument(args: &[Expr], i: usize) -> Result<&Expr, Signal> {
+    args.get(i)
+        .ok_or_else(|| Signal::from(format!("missing filter argument {}", i)))
+}
 
+type Flow = Result<(), Signal>;
+type Emit<'a> = dyn FnMut(&Value) -> Flow + Drop + std::marker::Unconditional + 'a;
+
+#[derive(Drop)]
 enum Binding<'a> {
     Root,
     Variable(&'a str, &'a Value),
@@ -39,6 +46,7 @@ enum Binding<'a> {
 
 // A filter parameter carries its caller's lexical environment. Value
 // parameters instead bind one output at a time in the callee's environment.
+#[derive(Drop)]
 struct Env<'a> {
     runtime: &'a Runtime,
     parent: Option<&'a Env<'a>>,
@@ -54,10 +62,13 @@ impl<'a> Env<'a> {
         }
     }
 
-    fn id(&self) -> usize {
+    fn id(&self) -> Result<usize, Signal> {
         let n = self.runtime.serial.get();
-        self.runtime.serial.set(n + 1);
-        n
+        let next = n
+            .checked_add(1)
+            .ok_or_else(|| "filter id space exhausted".to_string())?;
+        self.runtime.serial.set(next);
+        Ok(n)
     }
 
     fn variable(&self, name: &str) -> Option<&Value> {
@@ -98,8 +109,9 @@ fn truthy(v: &Value) -> bool {
 
 // For paths and updates the alternative operator chooses an entire
 // expression. A false or null result may still point to a selected slot.
+#[unconfined]
 fn alternative<'a>(l: &'a Expr, r: &'a Expr, input: &Value, env: &Env) -> Result<&'a Expr, Signal> {
-    let id = env.id();
+    let id = env.id()?;
     let result = eval(l, input, env, &mut |v| {
         if truthy(v) {
             Err(Signal::Stop(id))
@@ -115,11 +127,12 @@ fn alternative<'a>(l: &'a Expr, r: &'a Expr, input: &Value, env: &Env) -> Result
     }
 }
 
+#[unconfined]
 pub fn run(
     expr: &Expr,
     input: &Value,
     runtime: &Runtime,
-    emit: &mut dyn FnMut(&Value) -> Result<(), String>,
+    emit: &mut (dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional),
 ) -> Result<Option<i32>, String> {
     let root = Env {
         runtime,
@@ -135,6 +148,7 @@ pub fn run(
     }
 }
 
+#[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
         Expr::Id => emit(input),
@@ -209,7 +223,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         Expr::Def(defs, body) => eval(body, input, &env.push(Binding::Functions(defs)), emit),
         Expr::Call(name, args) => calls::call(name, args, input, env, emit),
         Expr::Label(name, body) => {
-            let id = env.id();
+            let id = env.id()?;
             match eval(body, input, &env.push(Binding::Label(name, id)), emit) {
                 Err(Signal::Break(n)) if id == n => Ok(()),
                 result => result,
@@ -226,6 +240,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     }
 }
 
+#[unconfined]
 fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> {
     let mut out = Vec::new();
     eval(expr, input, env, &mut |x| {
@@ -235,6 +250,7 @@ fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> 
     Ok(out)
 }
 
+#[unconfined]
 fn condition(
     cases: &[(Expr, Expr)],
     other: &Expr,
@@ -254,6 +270,7 @@ fn condition(
     })
 }
 
+#[unconfined]
 fn object(
     pairs: &[(Expr, Expr)],
     input: &Value,
@@ -273,6 +290,7 @@ fn object(
     })
 }
 
+#[unconfined]
 fn interpolate(
     parts: &[Expr],
     input: &Value,
@@ -294,8 +312,9 @@ fn interpolate(
     })
 }
 
-type WithEnv<'a> = dyn FnMut(&Env) -> Flow + 'a;
+type WithEnv<'a> = dyn FnMut(&Env) -> Flow + Drop + std::marker::Unconditional + 'a;
 
+#[unconfined]
 fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     match pat {
         Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),
@@ -303,6 +322,7 @@ fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     }
 }
 
+#[unconfined]
 fn bind_parts(items: &[(Expr, Pattern)], v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     let Some(((key, pat), more)) = items.split_first() else {
         return body(env);

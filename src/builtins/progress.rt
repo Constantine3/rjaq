@@ -1,0 +1,28 @@
+//! Search progress for unanchored and empty regular-expression matches.
+#![dialect(Rattle)]
+
+/// After a nonempty match, the next search begins at its right edge. An
+/// empty match consumes one position to prevent revisiting the same state.
+#[total]
+pub fn after(start: usize, end: usize) -> Option<usize>
+    ensures progress { (n : ℕ) → result ≡ Some n → start < n }
+    ensures nonoverlap { (n : ℕ) → result ≡ Some n → end ≤ n }
+    ensures nonempty { start < end → result ≡ Some end }
+    ensures empty { start ≡ end → start < 18446744073709551615 → result ≡ Some (end + 1) }
+    ensures invalid { end < start → result ≡ None }
+    ensures terminal { start ≡ 18446744073709551615 → result ≡ None }
+{
+    if start < end { return Some(end); }
+    if end < start || end == usize::MAX { return None; }
+    Some(end + 1)
+}
+
+#[test]
+fn empty_match_progress() {
+    assert!(after(0, 0) == Some(1));
+    assert!(after(7, 7) == Some(8));
+    assert!(after(7, 9) == Some(9));
+    assert!(after(9, 7) == None);
+    assert!(after(usize::MAX - 1, usize::MAX) == Some(usize::MAX));
+    assert!(after(usize::MAX, usize::MAX) == None);
+}

@@ -1,0 +1,81 @@
+//! The prover checks the assertions for arbitrary arguments. The runner
+//! exercises the same functions on boundary values in the compiled program.
+use crate::{cursor, index, quota, unicode};
+
+#[total]
+fn quota_partition(n: usize) {
+    let (left, take) = quota::step(n, false);
+    let (other, skip) = quota::step(n, true);
+    assert!(left == other);
+    assert!(take != skip);
+    assert!(take == (n != 0));
+}
+
+#[total]
+fn stable_end(pos: usize, width: usize, end: usize) {
+    let next = cursor::advance(pos, width, end);
+    assert!(cursor::advance(next, 0, end) == next);
+    assert!(cursor::advance(next, usize::MAX, end) == end);
+    assert!(cursor::advance(end, width, end) == end);
+}
+
+#[total]
+fn equivalent_positions(len: usize, i: usize) {
+    if i < len {
+        let distance = len - i;
+        assert!(index::offset(len, false, i) == index::offset(len, true, distance));
+        assert!(index::clamp(len, true, distance) == i);
+    } else {
+        assert!(index::offset(len, false, i) == None);
+        assert!(index::clamp(len, false, i) == len);
+    }
+}
+
+#[total]
+fn hex_round_trip(prefix: u32, byte: u8) {
+    if prefix < 4096 {
+        if let Some(digit) = unicode::hex_digit(byte) {
+            let Some(word) = unicode::extend(prefix, digit) else {
+                panic!();
+            };
+            assert!(word / 16 == prefix);
+            assert!(word % 16 == digit);
+        }
+    }
+}
+
+#[test]
+fn limit_and_skip_partition() {
+    for n in [0, 1, 2, 99, usize::MAX] {
+        quota_partition(n);
+    }
+}
+
+#[test]
+fn saturating_cursors() {
+    for end in [0, 1, 128, usize::MAX] {
+        for start in [0, 1, 127, 128, usize::MAX] {
+            for width in [0, 1, 2, 4, usize::MAX] {
+                stable_end(start, width, end);
+            }
+        }
+    }
+}
+
+#[test]
+fn positive_and_negative_indices_agree() {
+    for n in [0, 1, 2, 127, usize::MAX] {
+        for i in [0, 1, 2, 126, 127, usize::MAX - 1, usize::MAX] {
+            equivalent_positions(n, i);
+        }
+    }
+}
+
+#[test]
+fn escaped_hex_digits() {
+    for prefix in [0, 1, 0xd80, 0xdff, 0xfff, 4096] {
+        for byte in 0..=255 {
+            hex_round_trip(prefix, byte);
+        }
+    }
+}

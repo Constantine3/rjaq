@@ -2,6 +2,7 @@
 //! while siblings queue their projections for depth-first output order.
 use super::*;
 
+#[derive(Drop)]
 struct Branch {
     state: Value,
     pending: Vec<Value>,
@@ -15,6 +16,7 @@ fn appended(expr: &Expr) -> Option<&Expr> {
     }
 }
 
+#[unconfined]
 fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal> {
     let mut children = Vec::new();
     let Branch { state, mut pending } = branch;
@@ -63,6 +65,7 @@ fn flush(values: &[Value], emit: &mut Emit<'_>) -> Flow {
     Ok(())
 }
 
+#[unconfined]
 pub(super) fn run(
     each: bool,
     values: &Expr,
@@ -72,12 +75,15 @@ pub(super) fn run(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    eval(&args[0], input, env, &mut |initial| {
+    let [init, step, rest @ ..] = args else {
+        return Err("missing fold arguments".to_string().into());
+    };
+    eval(init, input, env, &mut |initial| {
         let mut branches = vec![Branch {
             state: initial.clone(),
             pending: Vec::new(),
         }];
-        let id = env.id();
+        let id = env.id()?;
         let result = eval(values, input, env, &mut |v| {
             bind(pat, v, env, &mut |ctx| {
                 let mut next = Vec::new();
@@ -87,7 +93,7 @@ pub(super) fn run(
                         branch.pending.clear();
                     }
                     let mut prefix = std::mem::take(&mut branch.pending);
-                    let children = advance(&args[1], branch, ctx)?;
+                    let children = advance(step, branch, ctx)?;
                     for mut child in children {
                         child.pending = std::mem::take(&mut prefix);
                         if each {
@@ -99,8 +105,8 @@ pub(super) fn run(
                                     Ok(())
                                 }
                             };
-                            if args.len() == 3 {
-                                eval(&args[2], &child.state, ctx, &mut project)?;
+                            if let [projection] = rest {
+                                eval(projection, &child.state, ctx, &mut project)?;
                             } else {
                                 project(&child.state)?;
                             }

@@ -1,0 +1,43 @@
+//! Integer arithmetic used by the Gregorian calendar and time formatter.
+#![dialect(Rattle)]
+
+/// The weekday and ISO week calculations need one year on either side
+/// of the supported [-9999, 9999] civil range.
+#[total]
+pub fn start(year: i64) -> i64
+    ensures bounds { pos 0 -ℤ pos 5000000 ≤ℤ result × result ≤ℤ pos 5000000 }
+    ensures epoch { year ≡ pos 1970 → result ≡ pos 0 }
+{
+    let clamped = if year < -10001 { -10001 } else if year > 10001 { 10001 } else { year };
+    let y = clamped - 1;
+    365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) - 719162
+}
+
+#[total]
+pub fn days(year: i64, month: i64) -> i64
+    ensures bounds { pos 28 ≤ℤ result × result ≤ℤ pos 31 }
+    ensures feb { month ≡ pos 2 → result ≤ℤ pos 29 }
+    ensures january { month ≡ pos 1 → result ≡ pos 31 }
+    ensures april { month ≡ pos 4 → result ≡ pos 30 }
+{
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Split a day-relative microsecond count into civil time fields.
+/// The nanoseconds component is exact at microsecond resolution.
+#[total]
+pub fn split(us: u64) -> (u64,u64,u64,u64)
+    ensures hour { result.0 < 24 }
+    ensures minute { result.1 < 60 }
+    ensures second { result.2 < 60 }
+    ensures nanos { result.3 < 1000000000 × result.3 % 1000 ≡ 0 }
+    ensures exact { (result.0 * 3600 + result.1 * 60 + result.2) * 1000000 + result.3 / 1000 ≡ us % 86400000000 }
+{
+    let time = us % 86400000000;
+    (time / 3600000000, time / 60000000 % 60, time / 1000000 % 60, time % 1000000 * 1000)
+}

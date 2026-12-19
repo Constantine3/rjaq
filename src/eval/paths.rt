@@ -3,21 +3,23 @@
 use super::*;
 use crate::index;
 
+#[unconfined]
 pub(super) fn bind_indices(
     steps: &[Step],
     input: &Value,
     env: &Env,
-    body: &mut dyn FnMut(&[Value]) -> Flow,
+    body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
     bind_from(steps, input, env, &mut Vec::new(), body)
 }
 
+#[unconfined]
 fn bind_from(
     steps: &[Step],
     input: &Value,
     env: &Env,
     keys: &mut Vec<Value>,
-    body: &mut dyn FnMut(&[Value]) -> Flow,
+    body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
     let Some((step, rest)) = steps.split_first() else {
         return body(keys);
@@ -41,7 +43,9 @@ fn bind_from(
     }
 }
 
-pub(super) fn offset(len: usize, i: i64) -> Option<usize> {
+pub(super) fn offset(len: usize, i: i64) -> Option<usize>
+    ensures bound { (j : ℕ) → result ≡ Some j → j < len }
+{
     index::offset(len, i < 0, i.unsigned_abs() as usize)
 }
 
@@ -97,18 +101,27 @@ pub(super) fn string_slice<'a>(v: &'a Value, k: &Value) -> Option<(&'a [u8], usi
             0xf0..=0xf4 => 4,
             _ => 1,
         };
-        if width > 1
-            && pos + width <= bytes.len()
-            && std::str::from_utf8(&bytes[pos..pos + width]).is_ok()
-        {
-            pos += width;
+        let end = pos.checked_add(width)?;
+        if width > 1 && bytes.get(pos..end).is_some_and(|chunk| std::str::from_utf8(chunk).is_ok()) {
+            pos = end;
         } else {
             pos += 1;
         }
         boundaries.push(pos);
     }
-    let (lo, hi) = slice(k, boundaries.len() - 1)?;
-    Some((bytes, boundaries[lo], boundaries[hi]))
+    let (lo, hi) = slice(k, boundaries.len().checked_sub(1)?)?;
+    Some((bytes, *boundaries.get(lo)?, *boundaries.get(hi)?))
+}
+
+// Use one checked partition for selection and replacement. String offsets
+// count bytes here, after conversion from character offsets above.
+pub(super) fn parts<T>(
+    data: &[T], start: usize, end: usize,
+) -> Result<(&[T], &[T], &[T]), Signal> {
+    if start > end || end > data.len() {
+        return Err("slice out of bounds".to_string().into());
+    }
+    Ok((&data[..start], &data[start..end], &data[end..]))
 }
 
 pub(super) fn string_like(v: &Value, bytes: Vec<u8>) -> Value {
@@ -180,16 +193,16 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
             };
         }
         (Value::Array(_), Value::Array(_)) => {
-            return calls::native("indices", &[k.clone()], v, emit)
+            return emit(&Value::array(crate::builtins::indices(v, k)?))
         }
         (Value::Array(xs), _) => {
             if let Some((a, b)) = slice(k, xs.len()) {
-                return emit(&Value::array(xs[a..b].to_vec()));
+                return emit(&Value::array(parts(xs, a, b)?.1.to_vec()));
             }
         }
         (Value::Bytes(_) | Value::Str(_) | Value::Raw(_), Value::Object(_)) => {
             if let Some((bytes, a, b)) = string_slice(v, k) {
-                return emit(&string_like(v, bytes[a..b].to_vec()));
+                return emit(&string_like(v, parts(bytes, a, b)?.1.to_vec()));
             }
         }
         _ => {}
@@ -204,12 +217,16 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
 pub(super) fn entries(
     v: &Value,
     optional: bool,
-    body: &mut dyn FnMut(&Value, &Value) -> Flow,
+    body: &mut (dyn FnMut(&Value, &Value) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
     match v {
         Value::Array(xs) => {
             for (i, x) in xs.iter().enumerate() {
-                body(&Value::Int(i as i64), x)?;
+                let index = match i64::try_from(i) {
+                    Ok(n) => Value::Int(n),
+                    Err(_) => Value::Big(i.to_string()),
+                };
+                body(&index, x)?;
             }
         }
         Value::Object(fields) => {
@@ -230,15 +247,21 @@ pub(super) fn entries(
     Ok(())
 }
 
+// bind_indices supplies one key per step, including a placeholder for .[].
+pub(super) fn next_key(keys: &[Value]) -> Result<(&Value, &[Value]), Signal> {
+    keys.split_first().ok_or_else(|| "missing path index".to_string().into())
+}
+
 pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_>) -> Flow {
     let Some((step, rest)) = steps.split_first() else {
         return emit(v);
     };
-    let mut next = |x: &Value| walk(rest, &keys[1..], x, emit);
+    let (key, tail) = next_key(keys)?;
+    let mut next = |x: &Value| walk(rest, tail, x, emit);
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut |_, x| next(x))
     } else {
-        lookup(step, v, &keys[0], &mut next)
+        lookup(step, v, key, &mut next)
     }
 }
 
@@ -249,7 +272,7 @@ pub(super) fn get(v: &Value, keys: &[Value], emit: &mut Emit<'_>) -> Flow {
     }
 }
 
-type Trace<'a> = dyn FnMut(&[Value], &Value) -> Flow + 'a;
+type Trace<'a> = dyn FnMut(&[Value], &Value) -> Flow + Drop + std::marker::Unconditional + 'a;
 
 fn walk_trace(
     steps: &[Step],
@@ -261,16 +284,17 @@ fn walk_trace(
     let Some((step, rest)) = steps.split_first() else {
         return emit(p, v);
     };
+    let (key, tail) = next_key(keys)?;
     let mut next = |k: &Value, x: &Value| {
         p.push(k.clone());
-        let r = walk_trace(rest, &keys[1..], x, p, emit);
+        let r = walk_trace(rest, tail, x, p, emit);
         p.pop();
         r
     };
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut next)
     } else {
-        lookup(step, v, &keys[0], &mut |x| next(&keys[0], x))
+        lookup(step, v, key, &mut |x| next(key, x))
     }
 }
 
@@ -301,6 +325,7 @@ pub(super) fn selector(name: &str) -> bool {
     )
 }
 
+#[unconfined]
 fn trace_fold(
     values: &[Value],
     each: bool,
@@ -315,10 +340,10 @@ fn trace_fold(
         return if each { Ok(()) } else { emit(p, input) };
     };
     bind(pat, v, env, &mut |ctx| {
-        trace(&args[1], input, ctx, p, &mut |path, x| {
+        trace(argument(args, 1)?, input, ctx, p, &mut |path, x| {
             if each {
                 if args.len() == 3 {
-                    trace(&args[2], x, ctx, path, emit)?;
+                    trace(argument(args, 2)?, x, ctx, path, emit)?;
                 } else {
                     emit(path, x)?;
                 }
@@ -328,6 +353,7 @@ fn trace_fold(
     })
 }
 
+#[unconfined]
 fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_>) -> Flow {
     if let Expr::Call(name, args) = expr {
         if let Some(result) = calls::user(name, args, input, env, &mut |body, ctx, _| {
@@ -358,12 +384,12 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
         Expr::Fold(each, values, pat, args) => {
             let xs = collect(values, input, env)?;
-            trace(&args[0], input, env, p, &mut |path, x| {
+            trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 trace_fold(&xs, *each, pat, args, x, env, path, emit)
             })
         }
         Expr::Label(name, body) => {
-            let id = env.id();
+            let id = env.id()?;
             match trace(body, input, &env.push(Binding::Label(name, id)), p, emit) {
                 Err(Signal::Break(n)) if n == id => Ok(()),
                 other => other,
@@ -392,7 +418,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             select(input, &index, false, &mut |v| emit(&path, v))
         }
         Expr::Call(name, args) if args.len() == 1 && name == "nth" => {
-            eval(&args[0], input, env, &mut |k| {
+            eval(argument(args, 0)?, input, env, &mut |k| {
                 let mut path = p.to_vec();
                 path.push(k.clone());
                 select(input, k, false, &mut |v| emit(&path, v))
@@ -402,7 +428,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             eval(expr, input, env, &mut |x| emit(p, x))
         }
         Expr::Call(name, args) if args.len() == 1 && name == "getpath" => {
-            eval(&args[0], input, env, &mut |keys| {
+            eval(argument(args, 0)?, input, env, &mut |keys| {
                 let Value::Array(keys) = keys else {
                     return Err("expected path array".to_string().into());
                 };
@@ -413,8 +439,8 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }
         Expr::Call(name, args) if args.len() == 1 && matches!(name.as_str(), "first" | "last") => {
             let mut last = None;
-            let id = env.id();
-            let status = trace(&args[0], input, env, p, &mut |path, x| {
+            let id = env.id()?;
+            let status = trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 if name == "first" {
                     emit(path, x)?;
                     return Err(Signal::Stop(id));
@@ -432,7 +458,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             descend(input, &mut p.to_vec(), emit)
         }
         Expr::Call(name, args) if name.as_str() == "select" && args.len() == 1 => {
-            eval(&args[0], input, env, &mut |x| {
+            eval(argument(args, 0)?, input, env, &mut |x| {
                 if truthy(x) {
                     emit(p, input)
                 } else {
@@ -443,14 +469,14 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         Expr::Call(name, args)
             if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
         {
-            eval(&args[0], input, env, &mut |n| {
+            eval(argument(args, 0)?, input, env, &mut |n| {
                 let mut left = calls::count(n)?;
                 let limit = name == "limit";
                 if limit && left == 0 {
                     return Ok(());
                 }
-                let id = env.id();
-                let r = trace(&args[1], input, env, p, &mut |path, v| {
+                let id = env.id()?;
+                let r = trace(argument(args, 1)?, input, env, p, &mut |path, v| {
                     let (next, send) = crate::quota::step(left, !limit);
                     left = next;
                     if send {
@@ -467,11 +493,11 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }
         Expr::Call(name, args) if name == "recurse" && !args.is_empty() => {
             emit(p, input)?;
-            trace(&args[0], input, env, p, &mut |path, x| {
+            trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 if args.len() == 1 {
                     return trace(expr, x, env, path, emit);
                 }
-                eval(&args[1], x, env, &mut |ok| {
+                eval(argument(args, 1)?, x, env, &mut |ok| {
                     if truthy(ok) {
                         trace(expr, x, env, path, emit)
                     } else {
@@ -481,12 +507,12 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             })
         }
         Expr::Call(name, args) if matches!(name.as_str(), "while" | "until") && args.len() == 2 => {
-            eval(&args[0], input, env, &mut |test| {
+            eval(argument(args, 0)?, input, env, &mut |test| {
                 if truthy(test) {
                     emit(p, input)?;
                 }
                 if truthy(test) == (name == "while") {
-                    trace(&args[1], input, env, p, &mut |path, x| {
+                    trace(argument(args, 1)?, input, env, p, &mut |path, x| {
                         trace(expr, x, env, path, emit)
                     })?;
                 }
@@ -494,7 +520,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             })
         }
         Expr::Call(name, args) if name == "repeat" && args.len() == 1 => loop {
-            trace(&args[0], input, env, p, emit)?;
+            trace(argument(args, 0)?, input, env, p, emit)?;
         },
         Expr::Call(name, _) if matches!(name.as_str(), "error" | "error_empty") => {
             eval(expr, input, env, &mut |_| Ok(()))
@@ -507,6 +533,7 @@ fn invalid(input: &Value) -> Signal {
     format!("invalid path expression with input {}", stringify(input)).into()
 }
 
+#[unconfined]
 fn trace_if(
     cases: &[(Expr, Expr)],
     other: &Expr,
@@ -527,6 +554,7 @@ fn trace_if(
     })
 }
 
+#[unconfined]
 pub(super) fn paths(
     name: &str,
     args: &[Expr],
@@ -536,7 +564,7 @@ pub(super) fn paths(
 ) -> Flow {
     if name == "pick" {
         let mut result = Value::Object(Vec::new());
-        trace(&args[0], input, env, &[], &mut |path, v| {
+        trace(argument(args, 0)?, input, env, &[], &mut |path, v| {
             let mut leaf = v.clone();
             for key in path.iter().rev() {
                 let mut obj = Value::Object(Vec::new());
@@ -556,7 +584,7 @@ pub(super) fn paths(
             if args.is_empty() {
                 return emit(&Value::array(p.to_vec()));
             }
-            eval(&args[0], x, env, &mut |v| {
+            eval(argument(args, 0)?, x, env, &mut |v| {
                 if truthy(v) {
                     emit(&Value::array(p.to_vec()))
                 } else {
@@ -565,7 +593,7 @@ pub(super) fn paths(
             })
         });
     }
-    trace(&args[0], input, env, &[], &mut |path, value| {
+    trace(argument(args, 0)?, input, env, &[], &mut |path, value| {
         let key = Value::array(path.to_vec());
         if name == "path_value" {
             emit(&Value::array(vec![key, value.clone()]))

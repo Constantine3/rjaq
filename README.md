@@ -73,17 +73,35 @@ file, following the pinned CLI.
 
 ## Verification
 
-The default build asks Rattle to check the program and test crate, including
-the theorem and verdict for the executable. Most modules use Rattle's Rust
-dialect. Four modules add explicit totality and functional contracts checked
-with the [AnTT default tactic](proofs/Lib.antt).
+[The crate root](src/main.rt) selects the native Rattle dialect for the
+entire interpreter, including the test modules. Run
+`python3 scripts/check-dialect.py` to check for Rust files and dialect
+overrides in `src/` and count physical lines and contract annotations.
+The separate upstream test adapters use Rust. The dialect count excludes
+those adapters, Python and shell tooling, and external dependencies.
+
+The default build checks the program and test crate, including the theorem
+and verdict for the executable. Functions that can perform external I/O,
+including calls into user filters, declare `#[unconfined]`. Individual
+operations use `#[total]` and functional contracts checked with the
+[AnTT default tactic](proofs/Lib.antt).
 
 | Module | Contract coverage |
 | --- | --- |
 | [Indexing](src/index.rt) | Positive and negative offsets, empty sequences, saturated slice boundaries |
 | [Integer limbs](src/bigint/limb.rt) | Decimal digits, base decomposition, arithmetic bounds, carries and borrows |
+| [Integer blocks](src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
+| [Cursors](src/cursor.rt) | Progress, saturating bounds, parser depth |
+| [Stream quotas](src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
-| [CBOR](src/cli_formats/cbor/width.rt) | Integer argument lengths, encoding thresholds and reserved markers |
+| [CBOR](src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](src/cli_formats/cbor/digits.rt) |
+| [Text formats](src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
+| [Encoding](src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
+| [Regex](src/builtins/progress.rt) | Forward progress after empty matches |
+| [Calendar](src/builtins/calendar.rt) | Month lengths, day bounds and microsecond decomposition |
+
+[Property tests](src/laws.rt) check assertions for arbitrary arguments
+under `#[total]` and exercise the compiled code on boundary inputs.
 
 These properties apply to the named operations. Filter equivalence to jaq,
 termination of arbitrary user programs and correctness of all codecs are
@@ -108,13 +126,14 @@ conversion, file replacement, regexes and time zones.
 
 The [upstream test driver](tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
-adapted integration tests, the REPL and the manual. The full run requires
-Expect, Rust and jotdown. Its per-case report is saved under
+adapted integration tests, the REPL and the manual. It also checks all
+262 filter signatures across 235 names for name and arity resolution. The
+full run requires Make, Expect, Rust and jotdown. Its per-case report is saved under
 `out/upstream/results.jsonl`.
 
 ```sh
 cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
-./scripts/test-upstream.sh ./bazel-bin/rjaq --manual --shell --units --cargo-tests
+./scripts/test-upstream.sh ./bazel-bin/rjaq --docs --manual --shell --units --cargo-tests
 ./bazel-bin/rjaq --run-tests out/upstream/manual.tests
 ```
 

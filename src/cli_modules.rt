@@ -12,6 +12,7 @@ type Parsed<T> = Result<T, String>;
 const VARIABLE: usize = usize::MAX;
 type Names = Vec<(String, usize, String)>;
 
+#[unconfined]
 pub fn load(opts: &Options, vars: &mut Bindings) -> Result<Expr, Failure> {
     let mut path = "<inline>";
     let mut code = opts.filter.clone().unwrap_or_else(|| ".".to_string());
@@ -47,21 +48,27 @@ pub fn load(opts: &Options, vars: &mut Bindings) -> Result<Expr, Failure> {
     }
 }
 
+#[unconfined]
 fn expand(path: &str) -> PathBuf {
     if path == "~" || path.starts_with("~/") {
         if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(path[1..].trim_start_matches('/'));
+            return PathBuf::from(home).join(path.trim_start_matches('~').trim_start_matches('/'));
         }
     }
     if path == "$ORIGIN" || path.starts_with("$ORIGIN/") {
         if let Ok(mut exe) = std::env::current_exe() {
             exe.pop();
-            return exe.join(path[7..].trim_start_matches('/'));
+            return exe.join(
+                path.strip_prefix("$ORIGIN")
+                    .unwrap_or(path)
+                    .trim_start_matches('/'),
+            );
         }
     }
     PathBuf::from(path)
 }
 
+#[derive(Drop)]
 struct Loader<'a> {
     vars: &'a mut Bindings,
     defs: Vec<Definition>,
@@ -71,6 +78,7 @@ struct Loader<'a> {
 }
 
 impl Loader<'_> {
+    #[unconfined]
     fn find(&self, parent: &str, name: &str, search: &[String], data: bool) -> Parsed<String> {
         if name.starts_with('/') {
             return Err("module path must be relative".to_string());
@@ -98,6 +106,7 @@ impl Loader<'_> {
         Err(format!("module '{}' not found (from {})", name, parent))
     }
 
+    #[unconfined]
     fn imports(&mut self, h: &mut Header, path: &str) -> Parsed<Names> {
         let mut names = Vec::new();
         if h.eat("module") {
@@ -120,7 +129,7 @@ impl Loader<'_> {
                 }
                 h.space();
                 if h.rest().starts_with('$') {
-                    h.pos += 1;
+                    h.advance(1);
                     data = true;
                 }
                 alias = h.name()?;
@@ -146,6 +155,7 @@ impl Loader<'_> {
         Ok(names)
     }
 
+    #[unconfined]
     fn module(&mut self, path: &str) -> Parsed<Names> {
         for (visited, exports) in &self.loaded {
             if visited.as_str() == path {
@@ -191,22 +201,29 @@ impl Loader<'_> {
 
 // Read only module headers here. Regular filter expressions, including
 // literal metadata, go through the same parser as a command-line filter.
+#[derive(Drop)]
 struct Header<'a> {
     text: &'a str,
     pos: usize,
 }
 
 impl Header<'_> {
+    fn advance(&mut self, width: usize) {
+        self.pos = crate::cursor::advance(self.pos, width, self.text.len());
+    }
     fn rest(&self) -> &str {
-        &self.text[self.pos..]
+        self.text.get(self.pos..).unwrap_or("")
     }
     fn space(&mut self) {
         loop {
-            self.pos = self.text.len() - self.rest().trim_start().len();
+            self.pos = self
+                .text
+                .len()
+                .saturating_sub(self.rest().trim_start().len());
             if !self.rest().starts_with('#') {
                 return;
             }
-            self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
+            self.advance(self.rest().find('\n').unwrap_or(self.rest().len()));
         }
     }
     fn eat(&mut self, term: &str) -> bool {
@@ -218,7 +235,7 @@ impl Header<'_> {
                 .get(term.len())
                 .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
         {
-            self.pos += term.len();
+            self.advance(term.len());
             true
         } else {
             false
@@ -232,12 +249,16 @@ impl Header<'_> {
             .get(self.pos)
             .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
         {
-            self.pos += 1;
+            self.advance(1);
         }
         if start == self.pos {
             return Err("expected a module alias".to_string());
         }
-        Ok(self.text[start..self.pos].to_string())
+        Ok(self
+            .text
+            .get(start..self.pos)
+            .ok_or("invalid token boundaries")?
+            .to_string())
     }
     fn metadata(&mut self) -> Parsed<Vec<String>> {
         self.space();
@@ -247,8 +268,11 @@ impl Header<'_> {
         while self.pos < bytes.len() {
             match bytes[self.pos] {
                 b';' => {
-                    let src = &self.text[start..self.pos];
-                    self.pos += 1;
+                    let src = self
+                        .text
+                        .get(start..self.pos)
+                        .ok_or("invalid token boundaries")?;
+                    self.advance(1);
                     if !src.is_empty() {
                         if let Expr::Object(fields) = parser::parse(src)? {
                             for (key, value) in fields {
@@ -265,7 +289,7 @@ impl Header<'_> {
                     json::literal(self.text, &mut self.pos)?;
                 }
                 b'#' => self.space(),
-                _ => self.pos += 1,
+                _ => self.advance(1),
             }
         }
         Err("missing ';' after module declaration".to_string())
@@ -365,10 +389,12 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
         }
         Expr::Fold(_, values, pat, args) => {
             resolve(values, scope);
-            resolve(&mut args[0], scope);
-            bind(pat, scope);
-            for arg in &mut args[1..] {
-                resolve(arg, scope);
+            if let Some((initial, bodies)) = args.split_first_mut() {
+                resolve(initial, scope);
+                bind(pat, scope);
+                for arg in bodies {
+                    resolve(arg, scope);
+                }
             }
         }
         Expr::Bind(values, pat, body) => {

@@ -5,7 +5,7 @@
 
 use super::*;
 
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 enum Class {
     Range(char, char),
     Property(String, bool),
@@ -52,7 +52,7 @@ impl Class {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Drop)]
 struct Atom {
     classes: Vec<Class>,
     inverted: bool,
@@ -69,6 +69,7 @@ impl Atom {
     }
 }
 
+#[derive(Drop)]
 enum Pattern {
     Letter(Atom),
     Boundary(char),
@@ -78,6 +79,7 @@ enum Pattern {
     Repeat(Box<Pattern>, usize, Option<usize>, bool),
 }
 
+#[derive(Drop)]
 struct Parser {
     chars: Vec<char>,
     pos: usize,
@@ -97,12 +99,12 @@ impl Parser {
         let c = self
             .peek()
             .ok_or_else(|| error("unexpected end of pattern"))?;
-        self.pos += 1;
+        self.pos = self.pos.saturating_add(1);
         Ok(c)
     }
     fn eat(&mut self, c: char) -> bool {
         if self.peek() == Some(c) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             true
         } else {
             false
@@ -113,10 +115,10 @@ impl Parser {
             while let Some(c) = self.peek() {
                 if c == '#' {
                     while self.peek().is_some() && self.peek() != Some('\n') {
-                        self.pos += 1;
+                        self.pos = self.pos.saturating_add(1);
                     }
                 } else if c.is_whitespace() {
-                    self.pos += 1;
+                    self.pos = self.pos.saturating_add(1);
                 } else {
                     break;
                 }
@@ -131,8 +133,8 @@ impl Parser {
         Ok(out)
     }
     fn class_item(&mut self) -> Result<Class, String> {
-        if self.peek() == Some('[') && self.chars.get(self.pos + 1) == Some(&':') {
-            self.pos += 2;
+        if self.peek() == Some('[') && self.chars.get(self.pos.saturating_add(1)) == Some(&':') {
+            self.pos = self.pos.saturating_add(2);
             let inverted = self.eat('^');
             let prop = self.until(':')?;
             if !self.eat(']')
@@ -225,7 +227,7 @@ impl Parser {
                 return Err(error("found unclosed character class"));
             }
             while classes.is_empty() || !self.eat(']') {
-                match (self.peek(), self.chars.get(self.pos + 1)) {
+                match (self.peek(), self.chars.get(self.pos.saturating_add(1))) {
                     (Some('['), Some(':')) => {}
                     (Some('['), _) => {
                         return Err(error("nested character classes are not supported"))
@@ -247,8 +249,10 @@ impl Parser {
                     return Err(error("non-empty character class has no closing bracket"));
                 }
                 let first = self.class_item()?;
-                if self.peek() == Some('-') && self.chars.get(self.pos + 1) != Some(&']') {
-                    self.pos += 1;
+                if self.peek() == Some('-')
+                    && self.chars.get(self.pos.saturating_add(1)) != Some(&']')
+                {
+                    self.pos = self.pos.saturating_add(1);
                     if self.peek().is_none() {
                         return Err(error(
                             "non-empty character class has no closing bracket after dash",
@@ -282,7 +286,7 @@ impl Parser {
             if self.eat('?') {
                 if matches!(self.peek(), Some('=' | '!'))
                     || (self.peek() == Some('<')
-                        && matches!(self.chars.get(self.pos + 1), Some('=' | '!')))
+                        && matches!(self.chars.get(self.pos.saturating_add(1)), Some('=' | '!')))
                 {
                     return Err(error("look-around is not supported"));
                 }
@@ -324,7 +328,7 @@ impl Parser {
                                 self.flags.push(f);
                             }
                         }
-                        self.pos += 1;
+                        self.pos = self.pos.saturating_add(1);
                     }
                     if self.eat(')') {
                         return Ok(Pattern::Sequence(Vec::new()));
@@ -338,7 +342,7 @@ impl Parser {
             if capture {
                 self.names.push(name);
             }
-            let inner = self.expr(depth + 1)?;
+            let inner = self.expr(depth.saturating_add(1))?;
             self.flags = saved;
             if !self.eat(')') {
                 return Err(error("found open group without closing ')'"));
@@ -364,8 +368,13 @@ impl Parser {
                     Ok(Pattern::Boundary(if c == '^' { 'A' } else { 'z' }))
                 }
             }
-            Some('\\') if matches!(self.chars.get(self.pos + 1), Some('b' | 'B' | 'A' | 'z')) => {
-                self.pos += 1;
+            Some('\\')
+                if matches!(
+                    self.chars.get(self.pos.saturating_add(1)),
+                    Some('b' | 'B' | 'A' | 'z')
+                ) =>
+            {
+                self.pos = self.pos.saturating_add(1);
                 Ok(Pattern::Boundary(self.read()?))
             }
             Some('*' | '+' | '?') => Err(error(
@@ -446,6 +455,7 @@ impl Parser {
     }
 }
 
+#[derive(Drop)]
 enum Inst {
     Letter(Atom, usize),
     Boundary(char, usize),
@@ -454,6 +464,7 @@ enum Inst {
     End,
 }
 
+#[derive(Drop)]
 struct Machine {
     code: Vec<Inst>,
     budget: usize,
@@ -499,9 +510,13 @@ impl Machine {
                 Ok(start)
             }
             Pattern::Group(id, inner) => {
-                let end = self.push(Inst::Save(id * 2 + 1, next));
+                let slot = id.checked_mul(2).ok_or("too many captures")?;
+                let end = self.push(Inst::Save(
+                    slot.checked_add(1).ok_or("too many captures")?,
+                    next,
+                ));
                 let body = self.compile(inner, end)?;
-                Ok(self.push(Inst::Save(id * 2, body)))
+                Ok(self.push(Inst::Save(slot, body)))
             }
             Pattern::Repeat(inner, min, max, greedy) => {
                 let branch = |a, b| {
@@ -520,7 +535,7 @@ impl Machine {
                 } else {
                     let join = self.push(Inst::End);
                     let body = self.compile(inner, join)?;
-                    self.code[join] = branch(body, next);
+                    *self.code.get_mut(join).ok_or("missing jump target")? = branch(body, next);
                     // Enter the loop at a distinct instruction. A nullable body
                     // may capture the empty string once before leaving the loop.
                     next = if *min == 0 {
@@ -539,23 +554,26 @@ impl Machine {
 }
 
 fn boundary(c: char, s: &[char], pos: usize) -> bool {
+    let before = pos.checked_sub(1).and_then(|i| s.get(i)).copied();
+    let after = s.get(pos).copied();
     match c {
-        '<' => pos == 0 || s[pos - 1] == '\n' || (s[pos - 1] == '\r' && s.get(pos) != Some(&'\n')),
+        '<' => pos == 0 || before == Some('\n') || (before == Some('\r') && after != Some('\n')),
         '>' => {
-            pos == s.len() || s[pos] == '\r' || (s[pos] == '\n' && (pos == 0 || s[pos - 1] != '\r'))
+            pos == s.len() || after == Some('\r') || (after == Some('\n') && before != Some('\r'))
         }
         'A' => pos == 0,
         'z' => pos == s.len(),
-        '^' => pos == 0 || s[pos - 1] == '\n',
-        '$' => pos == s.len() || s[pos] == '\n',
+        '^' => pos == 0 || before == Some('\n'),
+        '$' => pos == s.len() || after == Some('\n'),
         _ => {
-            let left = pos > 0 && word(s[pos - 1]);
-            let right = pos < s.len() && word(s[pos]);
+            let left = before.is_some_and(word);
+            let right = after.is_some_and(word);
             (left != right) == (c == 'b')
         }
     }
 }
 
+#[derive(Drop)]
 struct Thread {
     pc: usize,
     slots: Vec<usize>,
@@ -574,19 +592,20 @@ fn search(
     let mut best = None;
     for pos in offset..=s.len() {
         if best.is_none() {
-            let mut slots = vec![usize::MAX; 2 * captures];
-            slots[0] = pos;
+            let mut slots = vec![usize::MAX; captures.checked_mul(2)?];
+            *slots.first_mut()? = pos;
             todo.push(Thread { pc: start, slots });
         }
         todo.reverse();
         while let Some(mut thread) = todo.pop() {
-            if seen[thread.pc] == pos {
+            let marked = seen.get_mut(thread.pc)?;
+            if *marked == pos {
                 continue;
             }
-            seen[thread.pc] = pos;
-            match &code[thread.pc] {
+            *marked = pos;
+            match code.get(thread.pc)? {
                 Inst::Letter(atom, pc) => {
-                    if pos < s.len() && atom.matches(s[pos]) {
+                    if matches!(s.get(pos), Some(c) if atom.matches(*c)) {
                         thread.pc = *pc;
                         next.push(thread);
                     }
@@ -598,7 +617,7 @@ fn search(
                     }
                 }
                 Inst::Save(slot, pc) => {
-                    thread.slots[*slot] = pos;
+                    *thread.slots.get_mut(*slot)? = pos;
                     thread.pc = *pc;
                     todo.push(thread);
                 }
@@ -611,7 +630,7 @@ fn search(
                     todo.push(thread);
                 }
                 Inst::End => {
-                    thread.slots[1] = pos;
+                    *thread.slots.get_mut(1)? = pos;
                     best = Some(thread.slots);
                     // Only earlier threads can still yield a preferred match.
                     todo.clear();
@@ -626,6 +645,7 @@ fn search(
     best
 }
 
+#[derive(Drop)]
 struct Subject<'a> {
     chars: Vec<char>,
     raw: Option<(&'a [u8], Vec<usize>)>,
@@ -649,11 +669,20 @@ impl<'a> Subject<'a> {
         })
     }
 
-    fn substring(&self, lo: usize, hi: usize) -> Value {
+    fn substring(&self, lo: usize, hi: usize) -> ResultValue {
         if let Some((bytes, offsets)) = &self.raw {
-            return string(bytes[offsets[lo]..offsets[hi]].to_vec());
+            let from = *offsets.get(lo).ok_or("invalid text offset")?;
+            let to = *offsets.get(hi).ok_or("invalid text offset")?;
+            return Ok(string(
+                bytes.get(from..to).ok_or("invalid match range")?.to_vec(),
+            ));
         }
-        Str(self.chars[lo..hi].iter().collect())
+        Ok(Str(self
+            .chars
+            .get(lo..hi)
+            .ok_or("invalid match range")?
+            .iter()
+            .collect()))
     }
 }
 
@@ -662,20 +691,22 @@ fn matches(
     names: &[Option<String>],
     slots: &[usize],
     strings_only: bool,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for (i, name) in names.iter().enumerate() {
-        let (lo, hi) = (slots[2 * i], slots[2 * i + 1]);
+    for (name, range) in names.iter().zip(slots.chunks(2)) {
+        let &[lo, hi] = range else {
+            return Err(error("invalid capture range"));
+        };
         if lo == usize::MAX || hi == usize::MAX {
             continue;
         }
-        let string = s.substring(lo, hi);
+        let string = s.substring(lo, hi)?;
         if strings_only {
             out.push(string);
         } else {
             let mut fields = vec![
-                ("offset".to_string(), Int(lo as i64)),
-                ("length".to_string(), Int((hi - lo) as i64)),
+                ("offset".to_string(), size(lo)),
+                ("length".to_string(), size(hi.saturating_sub(lo))),
                 ("string".to_string(), string),
             ];
             if let Some(n) = name {
@@ -684,7 +715,7 @@ fn matches(
             out.push(Object(fields));
         }
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn apply(
@@ -693,14 +724,18 @@ pub(super) fn apply(
     input: &Value,
     emit: &mut Emit<'_>,
 ) -> Result<(), String> {
-    let flags = if args.len() < 2 { "" } else { text(&args[1])? };
+    let flags = if args.len() < 2 {
+        ""
+    } else {
+        text(arg(args, 1)?)?
+    };
     for c in flags.chars() {
         if !"gnimslxp".contains(c) {
             return Err(format!("invalid regex flag: {}", c));
         }
     }
     let mut parser = Parser {
-        chars: text(&args[0])?.chars().collect(),
+        chars: text(arg(args, 0)?)?.chars().collect(),
         pos: 0,
         names: vec![None],
         flags: flags.to_string(),
@@ -726,8 +761,10 @@ pub(super) fn apply(
     let mut prev = None;
     let mut tail = 0;
     while let Some(slots) = search(&machine.code, start, parser.names.len(), &s.chars, offset) {
-        let (lo, hi) = (slots[0], slots[1]);
-        offset = hi + usize::from(lo == hi);
+        let &[lo, hi, ..] = slots.as_slice() else {
+            return Err(error("missing match bounds"));
+        };
+        offset = progress::after(lo, hi).ok_or("invalid match offset")?;
         if lo == hi && (flags.contains('n') || prev == Some(hi)) {
             continue;
         }
@@ -736,7 +773,7 @@ pub(super) fn apply(
             return emit(&Bool(true));
         }
         if split {
-            let field = s.substring(tail, lo);
+            let field = s.substring(tail, lo)?;
             if name == "splits" {
                 emit(&field)?;
             } else {
@@ -745,7 +782,10 @@ pub(super) fn apply(
             tail = hi;
         }
         if !split || name == "split_matches" {
-            let mut captures = matches(&s, &parser.names, &slots, scan);
+            let mut captures = matches(&s, &parser.names, &slots, scan)?;
+            if captures.is_empty() {
+                return Err(error("missing whole match"));
+            }
             match name {
                 "scan" | "scan_" => {
                     let whole = captures.remove(0);
@@ -777,7 +817,7 @@ pub(super) fn apply(
         return emit(&Bool(false));
     }
     if split {
-        let field = s.substring(tail, s.chars.len());
+        let field = s.substring(tail, s.chars.len())?;
         if name == "splits" {
             return emit(&field);
         }

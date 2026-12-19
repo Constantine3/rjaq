@@ -25,6 +25,20 @@ def pairs():
     for _ in range(600):
         yield number(), number()
 
+    # A block contains two base-10^9 limbs. Probe both edges of each block,
+    # long runs of carries, asymmetric cross products and exact remainders.
+    base = 10**18
+    for blocks in (1, 2, 3, 4, 8):
+        boundary = base**blocks
+        for delta in (-base + 1, -10**9, -1, 0, 1, 10**9, base - 1):
+            a = boundary + delta
+            for b in (base - 1, base, base + 1, boundary - 2, boundary + 2,
+                      123456789876543210 * base + 987654321012345678):
+                yield a, b
+                yield -a, b
+                yield a, -b
+                yield -a, -b
+
     # Carry and borrow across all limbs, including zero-padded middle limbs.
     huge = 10**1000
     yield huge - 1, 1

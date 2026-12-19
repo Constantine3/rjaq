@@ -1,0 +1,50 @@
+//! Arithmetic shared by the structural and scalar parts of text decoding.
+#![dialect(Rattle)]
+
+/// YAML explicit indentation is a single digit from 1 to 9, relative to
+/// the parent. The result is a strictly deeper column and never wraps.
+#[total]
+pub fn indent(parent: usize, indicator: u8) -> Option<usize>
+    ensures low { indicator < 49 → result ≡ None }
+    ensures high { 57 < indicator → result ≡ None }
+    ensures deeper { (n : ℕ) → result ≡ Some n → parent < n }
+    ensures bounded { (n : ℕ) → result ≡ Some n → n ≤ parent + 9 }
+    ensures exact { (n : ℕ) → result ≡ Some n → n + 48 ≡ parent + indicator }
+    ensures valid { 49 ≤ indicator → indicator ≤ 57 → parent + 9 < 18446744073709551616 → result ≡ Some (parent + (indicator - 48)) }
+{
+    if indicator < b'1' || indicator > b'9' { return None; }
+    parent.checked_add((indicator - b'0') as usize)
+}
+
+/// TOML supports up to eight hex digits in a Unicode escape. Reject a
+/// prefix as soon as the next digit would put it above U+10FFFF. A high
+/// surrogate is only invalid at the end, when char::from_u32 checks it.
+#[total]
+pub fn extend(prefix: u32, digit: u32) -> Option<u32>
+    ensures value { prefix < 69632 → digit < 16 → result ≡ Some (prefix * 16 + digit) }
+    ensures bound { (n : ℕ) → result ≡ Some n → n < 1114112 }
+    ensures prefix_bits { (n : ℕ) → result ≡ Some n → n / 16 ≡ prefix }
+    ensures digit_bits { (n : ℕ) → result ≡ Some n → n % 16 ≡ digit }
+    ensures overflow { 69632 ≤ prefix → result ≡ None }
+    ensures invalid { 16 ≤ digit → result ≡ None }
+{
+    if prefix >= 69632 || digit >= 16 { return None; }
+    Some(prefix * 16 + digit)
+}
+
+#[test]
+fn indentation_limits() {
+    assert!(indent(0, b'0') == None);
+    assert!(indent(2, b'1') == Some(3));
+    assert!(indent(3, b'9') == Some(12));
+    assert!(indent(0, b':') == None);
+    assert!(indent(usize::MAX, b'1') == None);
+}
+
+#[test]
+fn escape_limits() {
+    assert!(extend(0x10fff, 15) == Some(0x10ffff));
+    assert!(extend(0x11000, 0) == None);
+    assert!(extend(0, 16) == None);
+    assert!(extend(u32::MAX, u32::MAX) == None);
+}

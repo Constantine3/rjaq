@@ -3,6 +3,7 @@
 use crate::json::{self, Value};
 use std::io::BufRead;
 
+mod digits;
 mod width;
 
 type Input<'a> = dyn BufRead + 'a;
@@ -31,7 +32,7 @@ fn half(bits: u16) -> f64 {
     let magnitude = match exponent {
         0 => mantissa as f64 / 16777216.0,
         31 if mantissa == 0 => f64::INFINITY,
-        31 => f64::NAN,
+        31 => f64::from_bits(0x7ff8_0000_0000_0000 | ((mantissa as u64) << 42)),
         _ => f64::from_bits(((exponent as u64 + 1008) << 52) | ((mantissa as u64) << 42)),
     };
     if bits & 32768 != 0 {
@@ -55,47 +56,55 @@ fn signed(n: u64, negative: bool) -> Value {
 
 // Convert little-endian digits in place by multiplying by factor and
 // adding a carry. A negative number is encoded as the magnitude minus one.
-fn accumulate(digits: &mut Vec<u8>, radix: u16, factor: u16, mut carry: u16) {
+fn accumulate(digits: &mut Vec<u8>, to_bytes: bool, increment: bool, mut carry: u16) {
+    let step = |digit, carry| {
+        if to_bytes {
+            digits::binary(digit, carry)
+        } else {
+            digits::decimal(digit, carry, increment)
+        }
+    };
     for digit in digits.iter_mut() {
-        let n = (*digit as u16) * factor + carry;
-        *digit = (n % radix) as u8;
-        carry = n / radix;
+        let (next, rest) = step(*digit, carry);
+        *digit = next;
+        carry = rest;
     }
     while carry > 0 {
-        digits.push((carry % radix) as u8);
-        carry /= radix;
+        let (next, rest) = step(0, carry);
+        digits.push(next);
+        carry = rest;
     }
 }
 
-fn bigint(bytes: &[u8], negative: bool) -> Value {
+fn bigint(bytes: &[u8], negative: bool) -> Result<Value, String> {
     if bytes.len() <= 8 {
         let mut n = 0;
         for b in bytes {
             n = (n << 8) | *b as u64;
         }
-        return signed(n, negative);
+        return Ok(signed(n, negative));
     }
     let mut digits = Vec::new();
     for b in bytes {
-        accumulate(&mut digits, 10, 256, *b as u16);
+        accumulate(&mut digits, false, false, *b as u16);
     }
     if negative {
-        accumulate(&mut digits, 10, 1, 1);
+        accumulate(&mut digits, false, true, 1);
     }
     if digits.is_empty() {
-        return Value::Int(0);
+        return Ok(Value::Int(0));
     }
     let mut number = String::new();
     if negative {
         number.push('-');
     }
     for digit in digits.iter().rev() {
-        number.push((b'0' + *digit) as char);
+        number.push(char::from_digit(*digit as u32, 10).ok_or("invalid CBOR decimal digit")?);
     }
-    match number.parse::<i64>() {
+    Ok(match number.parse::<i64>() {
         Ok(n) => Value::Int(n),
         Err(_) => Value::Big(number),
-    }
+    })
 }
 
 fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
@@ -126,7 +135,8 @@ fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
             remaining -= n as u64;
         }
         if kind == 3 {
-            std::str::from_utf8(&bytes[start..]).map_err(|e| e.to_string())?;
+            std::str::from_utf8(bytes.get(start..).ok_or("invalid string chunk")?)
+                .map_err(|e| e.to_string())?;
         }
         if info != 31 {
             break;
@@ -185,7 +195,7 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
             let next = byte(reader)?;
             if next >> 5 == 2 {
                 if let Value::Bytes(bytes) = string(reader, 2, next & 31)? {
-                    return Ok(bigint(&bytes, tag == 3));
+                    return bigint(&bytes, tag == 3);
                 }
             }
             Err("expected CBOR bignum bytes".to_string())
@@ -193,8 +203,12 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
         _ => {
             let n = length(reader, info)?;
             match info {
-                25 => Ok(Value::Float(half(n as u16))),
-                26 => Ok(Value::Float(f32::from_bits(n as u32) as f64)),
+                25 => Ok(Value::Float(half(
+                    u16::try_from(n).map_err(|_| "invalid CBOR half")?,
+                ))),
+                26 => Ok(Value::Float(f64::from(f32::from_bits(
+                    u32::try_from(n).map_err(|_| "invalid CBOR single")?,
+                )))),
                 27 => Ok(Value::Float(f64::from_bits(n))),
                 _ if n == 20 || n == 21 => Ok(Value::Bool(n == 21)),
                 _ if n == 22 => Ok(Value::Null),
@@ -223,6 +237,10 @@ fn data(out: &mut Vec<u8>, major: u8, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
+fn significand(bits: u64) -> u64 {
+    (bits & 0x000f_ffff_ffff_ffff) | (1u64 << 52)
+}
+
 fn float(out: &mut Vec<u8>, n: f64) {
     let bits = n.to_bits();
     let sign = ((bits >> 48) & 32768) as u16;
@@ -230,21 +248,35 @@ fn float(out: &mut Vec<u8>, n: f64) {
     let short = sign
         | match exponent {
             1009..=1038 => ((exponent - 1008) << 10) | (((bits >> 42) & 1023) as u16),
-            2047 if n.is_nan() => 0x7e00,
-            2047 => 0x7c00,
-            0..=1008 => (n.abs() * 16777216.0) as u16,
+            2047 => 0x7c00 | (((bits >> 42) & 1023) as u16),
+            // Half subnormals have units of 2^-24. Shift the hidden
+            // leading bit and mantissa to that unit, then test exactness.
+            999..=1008 => ((significand(bits) >> (1051 - exponent)) & 1023) as u16,
             _ => 0,
         };
-    if half(short) == n || n.is_nan() {
+    // Compare the complete representation, including signed zero and
+    // the NaN payload. A narrower format may discard significant bits.
+    if half(short).to_bits() == bits {
         out.push(0xf9);
         out.extend_from_slice(&short.to_be_bytes());
-    } else if n as f32 as f64 == n {
-        out.push(0xfa);
-        out.extend_from_slice(&(n as f32).to_be_bytes());
-    } else {
-        out.push(0xfb);
-        out.extend_from_slice(&n.to_be_bytes());
+        return;
     }
+    // As for binary16, choose binary32 only when all discarded bits
+    // are zero. Its subnormal spacing is 2^-149.
+    let single = ((sign as u32) << 16)
+        | match exponent {
+            897..=1150 => (((exponent - 896) as u32) << 23) | (((bits >> 29) & 0x7fffff) as u32),
+            2047 => 0x7f80_0000 | (((bits >> 29) & 0x7fffff) as u32),
+            874..=896 => ((significand(bits) >> (926 - exponent)) & 0x7fffff) as u32,
+            _ => 0,
+        };
+    if f64::from(f32::from_bits(single)).to_bits() == bits {
+        out.push(0xfa);
+        out.extend_from_slice(&single.to_be_bytes());
+        return;
+    }
+    out.push(0xfb);
+    out.extend_from_slice(&n.to_be_bytes());
 }
 
 pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
@@ -258,7 +290,11 @@ pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
             out.push(if negative { 0xc3 } else { 0xc2 });
             let mut bytes = Vec::new();
             for digit in s.trim_start_matches('-').bytes() {
-                accumulate(&mut bytes, 256, 10, (digit - b'0') as u16);
+                let d = digit
+                    .checked_sub(b'0')
+                    .filter(|d| *d < 10)
+                    .ok_or("invalid CBOR integer")?;
+                accumulate(&mut bytes, true, false, d as u16);
             }
             if negative {
                 for byte in &mut bytes {

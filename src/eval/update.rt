@@ -3,8 +3,9 @@
 //! keeps the first replacement and deletes the slot for an empty result.
 use super::*;
 
-type Change<'a> = dyn Fn(&Value, &mut Emit<'_>) -> Flow + 'a;
+type Change<'a> = dyn Fn(&Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional + 'a;
 
+#[unconfined]
 pub(super) fn assign(
     kind: Assign,
     place: &Expr,
@@ -39,7 +40,7 @@ pub(super) fn assign(
 
 fn first(v: &Value, env: &Env, change: &Change<'_>) -> Result<Option<Value>, Signal> {
     let mut value = None;
-    let id = env.id();
+    let id = env.id()?;
     let r = change(v, &mut |x| {
         value = Some(x.clone());
         Err(Signal::Stop(id))
@@ -75,6 +76,7 @@ fn each(v: &Value, optional: bool, env: &Env, change: &Change<'_>, emit: &mut Em
     }
 }
 
+#[unconfined]
 fn indexed(
     v: &Value,
     k: &Value,
@@ -87,7 +89,10 @@ fn indexed(
         (Value::Array(xs), Value::Int(i)) => {
             if let Some(j) = paths::offset(xs.len(), *i) {
                 let mut out = xs.to_vec();
-                match first(&xs[j], env, change)? {
+                if j >= out.len() {
+                    return Err("index out of bounds".to_string().into());
+                }
+                match first(&out[j], env, change)? {
                     Some(y) => out[j] = y,
                     None => {
                         out.remove(j);
@@ -98,21 +103,23 @@ fn indexed(
         }
         (Value::Array(xs), Value::Object(_)) => {
             if let Some((a, b)) = paths::slice(k, xs.len()) {
-                let mut out = xs[..a].to_vec();
-                if let Some(value) = first(&Value::array(xs[a..b].to_vec()), env, change)? {
+                let (prefix, selected, suffix) = paths::parts(xs, a, b)?;
+                let mut out = prefix.to_vec();
+                if let Some(value) = first(&Value::array(selected.to_vec()), env, change)? {
                     let Value::Array(replacement) = value else {
                         return Err("expected slice replacement array".to_string().into());
                     };
                     out.extend(std::rc::Rc::unwrap_or_clone(replacement));
                 }
-                out.extend_from_slice(&xs[b..]);
+                out.extend_from_slice(suffix);
                 return emit(&Value::array(out));
             }
         }
         (Value::Bytes(_) | Value::Str(_) | Value::Raw(_), Value::Object(_)) => {
             if let Some((bytes, a, b)) = paths::string_slice(v, k) {
-                let mut out = bytes[..a].to_vec();
-                let part = paths::string_like(v, bytes[a..b].to_vec());
+                let (prefix, selected, suffix) = paths::parts(bytes, a, b)?;
+                let mut out = prefix.to_vec();
+                let part = paths::string_like(v, selected.to_vec());
                 if let Some(new) = first(&part, env, change)? {
                     match (v, new) {
                         (Value::Bytes(_), Value::Bytes(x)) => out.extend(x),
@@ -123,7 +130,7 @@ fn indexed(
                         _ => return Err("expected matching string type".to_string().into()),
                     }
                 }
-                out.extend_from_slice(&bytes[b..]);
+                out.extend_from_slice(suffix);
                 return emit(&paths::string_like(v, out));
             }
         }
@@ -160,6 +167,7 @@ fn indexed(
     }
 }
 
+#[unconfined]
 fn steps(
     path: &[Step],
     keys: &[Value],
@@ -171,7 +179,8 @@ fn steps(
     let Some((step, rest)) = path.split_first() else {
         return change(v, emit);
     };
-    let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, &keys[1..], x, env, change, out);
+    let (key, tail) = paths::next_key(keys)?;
+    let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, tail, x, env, change, out);
     if step.range && !paths::sequence(v) {
         return if step.optional {
             emit(v)
@@ -182,13 +191,16 @@ fn steps(
     if matches!(step.lookup, Lookup::Each) {
         each(v, step.optional, env, &mut descend, emit)
     } else {
-        indexed(v, &keys[0], step.optional, env, &mut descend, emit)
+        indexed(v, key, step.optional, env, &mut descend, emit)
     }
 }
 
 // Each result of a condition or binding applies to the previous result,
 // including every surviving branch of a multi-valued replacement.
-fn advance(states: &mut Vec<Value>, step: &mut dyn FnMut(&Value, &mut Emit<'_>) -> Flow) -> Flow {
+fn advance(
+    states: &mut Vec<Value>,
+    step: &mut (dyn FnMut(&Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
     for state in std::mem::take(states) {
         step(&state, &mut |v| {
             states.push(v.clone());
@@ -204,6 +216,7 @@ fn finish(states: &[Value], emit: &mut Emit<'_>) -> Flow {
     Ok(())
 }
 
+#[unconfined]
 fn branch(
     cases: &[(Expr, Expr)],
     other: &Expr,
@@ -216,7 +229,7 @@ fn branch(
         return apply(other, input, env, change, emit);
     };
     let mut states = vec![input.clone()];
-    let id = env.id();
+    let id = env.id()?;
     let result = eval(test, input, env, &mut |choice| {
         advance(&mut states, &mut |v, out| {
             if truthy(choice) {
@@ -235,6 +248,7 @@ fn branch(
     finish(&states, emit)
 }
 
+#[unconfined]
 fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     match place {
         Expr::Id => change(input, emit),
@@ -273,7 +287,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         }
         Expr::Bind(xs, pat, body) => {
             let mut states = vec![input.clone()];
-            let id = env.id();
+            let id = env.id()?;
             let result = eval(xs, input, env, &mut |v| {
                 bind(pat, v, env, &mut |ctx| {
                     advance(&mut states, &mut |old, out| {
@@ -315,7 +329,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 ),
                 ("nth", 1) => {
                     let mut current = input.clone();
-                    eval(&args[0], input, env, &mut |k| {
+                    eval(argument(args, 0)?, input, env, &mut |k| {
                         let old = current.clone();
                         indexed(&old, k, false, env, change, &mut |v| {
                             current = v.clone();
@@ -334,8 +348,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 }
                 ("select", 1) => {
                     let mut states = vec![input.clone()];
-                    let id = env.id();
-                    let result = eval(&args[0], input, env, &mut |choice| {
+                    let id = env.id()?;
+                    let result = eval(argument(args, 0)?, input, env, &mut |choice| {
                         if truthy(choice) {
                             advance(&mut states, &mut |v, out| change(v, out))?;
                         }
@@ -350,7 +364,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 }
                 ("getpath", 1) => {
                     let mut current = input.clone();
-                    eval(&args[0], input, env, &mut |path| {
+                    eval(argument(args, 0)?, input, env, &mut |path| {
                         let Value::Array(keys) = path else {
                             return Err("expected path array".to_string().into());
                         };
@@ -372,7 +386,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 Ok(())
             })?;
             apply(
-                &args[0],
+                argument(args, 0)?,
                 input,
                 env,
                 &mut |value, out| fold_paths(&inputs, *each, pat, args, value, env, change, out),
@@ -383,6 +397,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
     }
 }
 
+#[unconfined]
 fn fold_paths(
     inputs: &[Value],
     each: bool,
@@ -398,7 +413,7 @@ fn fold_paths(
     };
     bind(pat, head, env, &mut |ctx| {
         apply(
-            &args[1],
+            argument(args, 1)?,
             v,
             ctx,
             &mut |child, out| {
@@ -406,7 +421,7 @@ fn fold_paths(
                 if !each {
                     onward(child)
                 } else if args.len() == 3 {
-                    apply(&args[2], child, ctx, change, &mut onward)
+                    apply(argument(args, 2)?, child, ctx, change, &mut onward)
                 } else {
                     change(child, &mut onward)
                 }
@@ -416,6 +431,7 @@ fn fold_paths(
     })
 }
 
+#[unconfined]
 fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     if let Some((k, rest)) = keys.split_first() {
         indexed(
@@ -441,6 +457,7 @@ fn walk(input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> F
     )
 }
 
+#[unconfined]
 pub(super) fn named(
     name: &str,
     args: &[Expr],
@@ -453,20 +470,25 @@ pub(super) fn named(
             input,
             false,
             env,
-            &mut |x, out| eval(&args[0], x, env, out),
+            &mut |x, out| eval(argument(args, 0)?, x, env, out),
             emit,
         ),
-        "walk" => walk(input, env, &mut |x, out| eval(&args[0], x, env, out), emit),
-        "del" => apply(&args[0], input, env, &mut |_, _| Ok(()), emit),
-        "setpath" => eval(&args[0], input, env, &mut |path| {
+        "walk" => walk(
+            input,
+            env,
+            &mut |x, out| eval(argument(args, 0)?, x, env, out),
+            emit,
+        ),
+        "del" => apply(argument(args, 0)?, input, env, &mut |_, _| Ok(()), emit),
+        "setpath" => eval(argument(args, 0)?, input, env, &mut |path| {
             let Value::Array(keys) = path else {
                 return Err("expected path array".to_string().into());
             };
-            eval(&args[1], input, env, &mut |val| {
+            eval(argument(args, 1)?, input, env, &mut |val| {
                 at(keys, input, env, &mut |_, out| out(val), emit)
             })
         }),
-        _ => eval(&args[0], input, env, &mut |paths| {
+        _ => eval(argument(args, 0)?, input, env, &mut |paths| {
             let Value::Array(all) = paths else {
                 return Err("expected array of paths".to_string().into());
             };

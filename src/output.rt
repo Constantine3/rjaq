@@ -4,6 +4,7 @@ use crate::json::{self, Value};
 use crate::{cli_formats, ops};
 use std::io::IsTerminal;
 
+#[derive(Drop)]
 pub struct Printer {
     format: String,
     indent: String,
@@ -13,6 +14,7 @@ pub struct Printer {
     colors: Vec<String>,
 }
 
+#[unconfined]
 fn palette(opts: &Options) -> Vec<String> {
     let terminal = !opts.in_place && opts.output.is_none() && std::io::stdout().is_terminal();
     let disabled = std::env::var("NO_COLOR").is_ok_and(|s| !s.is_empty());
@@ -72,8 +74,14 @@ fn yaml_plain(text: &str) -> bool {
     for (i, &byte) in bytes.iter().enumerate() {
         if (byte.is_ascii_control() && byte != b'\t')
             || b",[]{}".contains(&byte)
-            || (byte == b':' && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace()))
-            || (byte == b'#' && i > 0 && bytes[i - 1].is_ascii_whitespace())
+            || (byte == b':'
+                && (bytes
+                    .get(i.saturating_add(1))
+                    .is_none_or(|b| b.is_ascii_whitespace())))
+            || (byte == b'#'
+                && bytes
+                    .get(i.saturating_sub(1))
+                    .is_some_and(|b| b.is_ascii_whitespace()))
         {
             return false;
         }
@@ -82,6 +90,7 @@ fn yaml_plain(text: &str) -> bool {
 }
 
 impl Printer {
+    #[unconfined]
     pub fn new(opts: &Options) -> Result<Self, String> {
         let format = opts.to.clone().unwrap_or_else(|| {
             let path = opts.output.as_deref().unwrap_or("");
@@ -176,7 +185,7 @@ impl Printer {
                         self.token(out, 5, b"-");
                         out.push(if nested(child) { b'\n' } else { b' ' });
                     }
-                    self.value(child, out, depth + 1, compact);
+                    self.value(child, out, depth.saturating_add(1), compact);
                 }
                 self.close(out, depth, items.len(), compact, 5, b"]");
             }
@@ -215,7 +224,9 @@ impl Printer {
                 for &b in bytes {
                     if b < 32 || b == b'"' || b == b'\\' || b == 127 {
                         let esc = json::stringify(&Value::Str((b as char).to_string()));
-                        quoted.extend_from_slice(&esc.as_bytes()[1..esc.len() - 1]);
+                        if let [_, escaped @ .., _] = esc.as_bytes() {
+                            quoted.extend_from_slice(escaped);
+                        }
                     } else {
                         quoted.push(b);
                     }
@@ -253,10 +264,10 @@ impl Printer {
         }
         for (i, (key, value)) in fields.iter().enumerate() {
             self.start_item(out, depth, compact, i);
-            if !self.colors.is_empty() && !self.colors[7].is_empty() {
+            if self.colors.get(7).is_some_and(|c| !c.is_empty()) {
                 self.token(out, 7, json::stringify(key).as_bytes());
             } else {
-                self.value(key, out, depth + 1, compact || yaml);
+                self.value(key, out, depth.saturating_add(1), compact || yaml);
             }
             self.token(out, 6, b":");
             if !compact || yaml {
@@ -266,7 +277,7 @@ impl Printer {
                     b' '
                 });
             }
-            self.value(value, out, depth + 1, compact);
+            self.value(value, out, depth.saturating_add(1), compact);
         }
         self.close(out, depth, fields.len(), compact, 6, b"}");
     }
@@ -283,7 +294,7 @@ impl Printer {
             if !yaml || i != 0 {
                 out.push(b'\n');
             }
-            self.spaces(out, if yaml { depth } else { depth + 1 });
+            self.spaces(out, if yaml { depth } else { depth.saturating_add(1) });
         }
     }
 

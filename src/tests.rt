@@ -2,6 +2,7 @@
 //! test binary. No subprocess, shell, or reference interpreter is involved.
 use crate::{cli, cli_modules, eval, json, validate};
 
+#[unconfined]
 fn run(code: &str, input: &str) -> Result<Vec<String>, String> {
     let mut options = cli::Options::default();
     options.filter = Some(code.to_string());
@@ -19,6 +20,7 @@ fn run(code: &str, input: &str) -> Result<Vec<String>, String> {
     Ok(results)
 }
 
+#[unconfined]
 fn check(code: &str, input: &str, want: &[&str]) {
     let actual = run(code, input).unwrap();
     assert_eq!(actual.len(), want.len());
@@ -28,6 +30,7 @@ fn check(code: &str, input: &str, want: &[&str]) {
 }
 
 #[test]
+#[unconfined]
 fn offsets_and_slice_in_a_pipeline() {
     check(
         "[.[-1], .[-99:2], .[1:-1]]",
@@ -36,11 +39,13 @@ fn offsets_and_slice_in_a_pipeline() {
     );
 }
 #[test]
+#[unconfined]
 fn order_of_dynamic_steps() {
     check(".[][1,0]", "[[1,2],[3,4]]", &["2", "4", "1", "3"]);
     check("(.[])[1,0]", "[[1,2],[3,4]]", &["2", "1", "4", "3"]);
 }
 #[test]
+#[unconfined]
 fn number_spelling_survives_identity() {
     check(
         ".",
@@ -49,6 +54,7 @@ fn number_spelling_survives_identity() {
     );
 }
 #[test]
+#[unconfined]
 fn overflow_promotes_and_demotes() {
     check(
         ".+1 | ., .-1",
@@ -58,33 +64,39 @@ fn overflow_promotes_and_demotes() {
     check("- .", "-9223372036854775808", &["9223372036854775808"]);
 }
 #[test]
+#[unconfined]
 fn hidden_invalid_names() {
     assert!(run("empty | missing", "null").is_err());
     assert!(run("def f($x): .; $x", "0").is_err());
     assert!(run("def f: g; def g: 1; f", "0").is_err());
 }
 #[test]
+#[unconfined]
 fn filter_parameters_are_lexical() {
     check("def f(g): 42 as $x | g; 7 as $x | f($x)", "null", &["7"]);
     check("def a: 1; def f: a; def a: 2; [f,a]", "null", &["[1,2]"]);
 }
 #[test]
+#[unconfined]
 fn invalid_subexpressions_are_not_forced() {
     check("limit(1; .,error)", "7", &["7"]);
     check("false and error", "0", &["false"]);
     check("first(repeat(.))", "0", &["0"]);
 }
 #[test]
+#[unconfined]
 fn generator_cancellation_crosses_nested_filters() {
     check("[limit(3; recurse(., error))]", "1", &["[1,1,1]"]);
     check("label $outer | repeat(1,break $outer)", "0", &["1"]);
 }
 #[test]
+#[unconfined]
 fn catch_cannot_swallow_a_consumers_error() {
     assert!(run("try . | error", "1").is_err());
     check("try (1,error(2)) catch (.+1)", "0", &["1", "3"]);
 }
 #[test]
+#[unconfined]
 fn branch_order_in_fold() {
     check(
         "foreach .[] as $x (0; .+$x, .-$x)",
@@ -93,10 +105,12 @@ fn branch_order_in_fold() {
     );
 }
 #[test]
+#[unconfined]
 fn lexical_binding_and_destructuring() {
     check(". as {x:[$a,$b]} | [$b,$a]", r#"{"x":[1,2]}"#, &["[2,1]"]);
 }
 #[test]
+#[unconfined]
 fn updates_preserve_shared_array() {
     check(
         ". as $old | .[1:] |= reverse | [$old,.]",
@@ -105,15 +119,18 @@ fn updates_preserve_shared_array() {
     );
 }
 #[test]
+#[unconfined]
 fn text_and_byte_slices() {
     check(".[1:2],(tobytes[1:2][0])", r#""a🚀b""#, &[r#""🚀""#, "240"]);
 }
 #[test]
+#[unconfined]
 fn typed_error_and_paths() {
     check("try error({x:1}) catch .x", "null", &["1"]);
     check("[path(.[] // .)]", "[null,2]", &["[[0],[1]]"]);
 }
 #[test]
+#[unconfined]
 fn deep_tail_calls_release_stack_frames() {
     check(
         "def count($n): if $n>0 then count($n-1) end; count(10000)",
@@ -123,6 +140,7 @@ fn deep_tail_calls_release_stack_frames() {
 }
 
 #[test]
+#[unconfined]
 fn path_counts_match_value_counts() {
     check("[path(nth(1;.[]))]", "[4,5,6]", &["[[1]]"]);
     check("[path(limit(1.5;.[]))]", "[4,5,6]", &["[[0],[1]]"]);
@@ -130,18 +148,32 @@ fn path_counts_match_value_counts() {
 }
 
 #[test]
+#[unconfined]
 fn conditional_updates_fold_over_all_tests() {
-    check("(if true,false then .[0] else .[1] end) += 1","[1,2]",&["[2,3]"]);
-    check("(select(true,true) | .[0]) += 1","[1,2]",&["[3,2]"]);
-    check("(if empty then . else . end) += 1","42",&["42"]);
+    check(
+        "(if true,false then .[0] else .[1] end) += 1",
+        "[1,2]",
+        &["[2,3]"],
+    );
+    check("(select(true,true) | .[0]) += 1", "[1,2]", &["[3,2]"]);
+    check("(if empty then . else . end) += 1", "42", &["42"]);
 }
 
 #[test]
+#[unconfined]
 fn halting_bypasses_catch() {
-    assert_eq!(run("try halt(7) catch .", "null"),Err("filter halted with status 7".to_string()));
+    assert_eq!(
+        run("try halt(7) catch .", "null"),
+        Err("filter halted with status 7".to_string())
+    );
 }
 
 #[test]
+#[unconfined]
 fn paths_preserve_label_scope() {
-    check("[path(label $x | .[], break $x, .)]","[1,2]",&["[[0],[1]]"]);
+    check(
+        "[path(label $x | .[], break $x, .)]",
+        "[1,2]",
+        &["[[0],[1]]"],
+    );
 }

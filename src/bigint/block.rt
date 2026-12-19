@@ -1,0 +1,118 @@
+//! Two little-endian base-10^9 limbs. The ghost bounds are checked whenever
+//! a block is constructed and remain available through vectors and iterators.
+#![dialect(Rattle)]
+
+use super::limb;
+
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub low: u64,
+    pub high: u64,
+    ghost bounded: { low < 10 ^ 9 × high < 10 ^ 9 },
+}
+
+// The contracts use a block's mathematical value, independent of storage.
+impl std::marker::Model for Block {
+    ghost Value = { ℕ };
+    ghost Block = { λ low high. low + (10 ^ 9) * high };
+}
+
+#[derive(Clone, Copy)]
+pub struct Digit {
+    pub value: u64,
+    ghost decimal: { value < 10 },
+}
+
+impl std::marker::Model for Digit {
+    ghost Value = { ℕ };
+    ghost Digit = { λ value. value };
+}
+
+#[total]
+pub fn zero() -> Block
+    ensures { result ≡ 0 }
+{
+    Block { low: 0, high: 0 }
+}
+
+#[total]
+pub fn from_digit(d: Digit) -> Block
+    ensures { result ≡ d }
+{
+    Block { low: d.value, high: 0 }
+}
+
+#[total]
+pub fn decode(byte: u8) -> Option<Digit>
+    ensures valid { 48 ≤ byte → byte ≤ 57 → result ≡ Some (byte - 48) }
+    ensures low { byte < 48 → result ≡ None }
+    ensures high { 57 < byte → result ≡ None }
+{
+    match limb::digit(byte) {
+        Some(value) => Some(Digit { value }),
+        None => None,
+    }
+}
+
+#[total]
+pub fn number(x: Block) -> u64
+    ensures exact { result ≡ x }
+    ensures fits { result < 10 ^ 18 }
+{
+    x.low + limb::BASE * x.high
+}
+
+#[total]
+pub fn add(x: Block, y: Block, carry: bool) -> (Block, bool)
+    ensures fits { result.0 < 10 ^ 18 }
+    ensures exact { result.0 + cond result.1 (10 ^ 18) 0 ≡ x + y + cond carry 1 0 }
+{
+    let (low, c) = limb::add(x.low, y.low, if carry { 1 } else { 0 });
+    let (high, next) = limb::add(x.high, y.high, c);
+    (Block { low, high }, next != 0)
+}
+
+#[total]
+pub fn subtract(x: Block, y: Block, borrow: bool) -> (Block, bool)
+    ensures fits { result.0 < 10 ^ 18 }
+    ensures exact { result.0 + y + cond borrow 1 0 ≡ x + cond result.1 (10 ^ 18) 0 }
+{
+    let (low, c) = limb::subtract(x.low, y.low, if borrow { 1 } else { 0 });
+    let (high, next) = limb::subtract(x.high, y.high, c);
+    (Block { low, high }, next != 0)
+}
+
+#[total]
+pub fn append(x: Block, digit: Digit) -> (Block, Digit)
+    ensures fits { result.0 < 10 ^ 18 }
+    ensures decimal { digit < 10 × result.1 < 10 }
+    ensures exact { result.0 + (10 ^ 18) * result.1 ≡ x * 10 + digit }
+{
+    let (low, c) = limb::append(x.low, digit.value);
+    let (high, value) = limb::append(x.high, c);
+    (Block { low, high }, Digit { value })
+}
+
+/// Parse a digit only if the new value still fits in one block.
+#[total]
+pub fn parse_step(x: Block, digit: Digit) -> Option<Block>
+    ensures value { x < 10 ^ 17 → result ≡ Some (x * 10 + digit) }
+    ensures full { 10 ^ 17 ≤ x → result ≡ None }
+{
+    let (next, carry) = append(x, digit);
+    if carry.value == 0 { Some(next) } else { None }
+}
+
+/// Add one product to the existing two limbs and the carry from the
+/// previous block. Return the lower and upper halves of the exact result.
+#[total]
+pub fn multiply(x: Block, y: Block, prior: Block, carry: Block) -> (Block, Block)
+    ensures fits { result.0 < 10 ^ 18 × result.1 < 10 ^ 18 }
+    ensures exact { result.0 + (10 ^ 18) * result.1 ≡ x * y + prior + carry }
+{
+    let (low, c) = limb::multiply(x.low, y.low, prior.low, carry.low);
+    let (middle, upper) = limb::multiply(x.low, y.high, prior.high, c);
+    let (high, next) = limb::multiply(x.high, y.low, middle, carry.high);
+    let (a, b) = limb::multiply(x.high, y.high, upper, next);
+    (Block { low, high }, Block { low: a, high: b })
+}
