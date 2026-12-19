@@ -6,6 +6,7 @@ mod fold;
 mod machine;
 mod paths;
 mod repl;
+mod source;
 mod update;
 
 use crate::json::{self, stringify, Value};
@@ -14,7 +15,7 @@ use crate::parser::{Assign, Definition, Expr, Lookup, Op, Pattern, Step};
 pub use crate::runtime::Runtime;
 use std::cmp::Ordering;
 
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 enum Signal {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
     // but printed as plain text if they reach the command line.
@@ -94,6 +95,10 @@ impl<'a> Env<'a> {
             }
         }
         None
+    }
+
+    fn shadows(&self, name: &str, arity: usize) -> bool {
+        calls::resolve(name, arity, self).is_some()
     }
 
     fn label(&self, name: &str) -> Option<usize> {
@@ -180,11 +185,14 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         Expr::Interpolate(format, parts) => {
             interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)
         }
-        Expr::Path(base, steps) => eval(base, input, env, &mut |v| {
-            paths::bind_indices(steps, input, env, &mut |keys| {
-                paths::walk(steps, keys, v, emit)
+        Expr::Path(base, steps) => {
+            let fixed = paths::prepare(base, steps, input, env);
+            eval(base, input, env, &mut |v| {
+                paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
+                    paths::walk(steps, keys, v, emit)
+                })
             })
-        }),
+        }
         Expr::Logic(and, left, right) => eval(left, input, env, &mut |v| {
             if truthy(v) == *and {
                 eval(right, input, env, &mut |x| emit(&Value::Bool(truthy(x))))

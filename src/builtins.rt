@@ -191,7 +191,7 @@ fn diagnostic(v: &Value) -> String {
     }
 }
 
-fn type_error(v: &Value, expected: &str) -> String {
+pub(crate) fn type_error(v: &Value, expected: &str) -> String {
     format!("cannot use {} as {}", diagnostic(v), expected)
 }
 

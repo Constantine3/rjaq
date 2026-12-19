@@ -3,14 +3,96 @@
 use super::*;
 use crate::index;
 
+// Index filters with at most one output can be shared by all results of
+// the base. Resolve closures in the caller, and respect lexical shadowing.
+pub(super) fn single_key(expr: &Expr, env: &Env) -> bool {
+    match expr {
+        Expr::Call(name, args) => {
+            let mut scope = Some(env);
+            while let Some(frame) = scope {
+                match &frame.binding {
+                    Binding::Argument(n, body, caller) if name == *n && args.is_empty() => {
+                        return single_key(body, caller);
+                    }
+                    Binding::Functions(defs) => {
+                        for (i, def) in defs.iter().enumerate().rev() {
+                            if def.name == *name && def.args.len() == args.len() {
+                                if !args.is_empty() {
+                                    return machine::single(&def.body, None)
+                                        && args.iter().all(|x| single_key(x, env));
+                                }
+                                // Only inspect earlier definitions. A recursive
+                                // call cannot be assumed to be single-valued.
+                                let Some(outer) = frame.parent else { return false; };
+                                let Some(prev) = defs.get(..i) else { return false; };
+                                return single_key(&def.body, &outer.push(Binding::Functions(prev)));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                scope = frame.parent;
+            }
+            matches!(
+                (name.as_str(), args.len()),
+                ("input" | "first" | "last" | "length" | "utf8bytelength" | "tonumber"
+                    | "tostring" | "floor" | "ceil" | "round" | "abs" | "keys" | "keys_unsorted", 0)
+                    | ("first" | "last", 1) | ("nth", 2)
+            )
+        }
+        Expr::Path(base, steps) => single_key(base, env) && steps.iter().all(|step| {
+            match &step.lookup {
+                Lookup::Each => false,
+                Lookup::Key(_) => true,
+                Lookup::Index(key) => single_key(key, env),
+            }
+        }),
+        Expr::Neg(inner) => single_key(inner, env),
+        Expr::Binary(_, a, b) | Expr::Pipe(a, b) | Expr::Bind(a, Pattern::Var(_), b) =>
+            single_key(a, env) && single_key(b, env),
+        Expr::If(cases, other) => cases.iter().all(|(c, x)| single_key(c, env) && single_key(x, env))
+            && single_key(other, env),
+        Expr::Object(fields) => fields.iter().all(|(k, v)| {
+            single_key(k, env) && v.as_ref().is_none_or(|x| single_key(x, env))
+        }),
+        _ => machine::single(expr, None),
+    }
+}
+
+pub(super) type Prepared = (usize, Result<Option<Value>, Signal>);
+
+// Read single-valued keys before the base, but report their errors only
+// when the base actually produces a selection.
+#[unconfined]
+pub(super) fn prepare(base: &Expr, steps: &[Step], input: &Value, env: &Env) -> Vec<Prepared> {
+    let mut fixed = Vec::new();
+    if matches!(base, Expr::Id) && steps.len() == 1 {
+        return fixed;
+    }
+    for (i, step) in steps.iter().enumerate() {
+        if let Lookup::Index(expr) = &step.lookup {
+            if single_key(expr, env) {
+                let mut value = None;
+                let result = eval(expr, input, env, &mut |v| {
+                    value = Some(v.clone());
+                    Ok(())
+                });
+                fixed.push((i, result.map(|_| value)));
+            }
+        }
+    }
+    fixed
+}
+
 #[unconfined]
 pub(super) fn bind_indices(
     steps: &[Step],
     input: &Value,
     env: &Env,
+    fixed: &[Prepared],
     body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
-    bind_from(steps, input, env, &mut Vec::new(), body)
+    bind_from(steps, input, env, fixed, &mut Vec::new(), body)
 }
 
 #[unconfined]
@@ -18,16 +100,26 @@ fn bind_from(
     steps: &[Step],
     input: &Value,
     env: &Env,
+    fixed: &[Prepared],
     keys: &mut Vec<Value>,
     body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
     let Some((step, rest)) = steps.split_first() else {
         return body(keys);
     };
+    if let Some(((i, value), tail)) = fixed.split_first() {
+        if *i == keys.len() {
+            let Some(v) = value.as_ref().map_err(|e| e.clone())? else { return Ok(()); };
+            keys.push(v.clone());
+            let result = bind_from(rest, input, env, tail, keys, body);
+            keys.pop();
+            return result;
+        }
+    }
     match &step.lookup {
         Lookup::Index(expr) => eval(expr, input, env, &mut |key| {
             keys.push(key.clone());
-            let r = bind_from(rest, input, env, keys, body);
+            let r = bind_from(rest, input, env, fixed, keys, body);
             keys.pop();
             r
         }),
@@ -36,7 +128,7 @@ fn bind_from(
                 Lookup::Key(s) => Value::Str(s.clone()),
                 _ => Value::Null,
             });
-            let r = bind_from(rest, input, env, keys, body);
+            let r = bind_from(rest, input, env, fixed, keys, body);
             keys.pop();
             r
         }
@@ -49,30 +141,6 @@ pub(super) fn offset(len: usize, i: i64) -> Option<usize>
     index::offset(len, i < 0, i.unsigned_abs() as usize)
 }
 
-fn bound(v: &Value, len: usize, default: usize) -> Option<usize> {
-    match v {
-        Value::Null => Some(default),
-        Value::Int(i) => Some(index::clamp(len, *i < 0, i.unsigned_abs() as usize)),
-        _ => None,
-    }
-}
-
-pub(super) fn slice(k: &Value, len: usize) -> Option<(usize, usize)> {
-    let Value::Object(entries) = k else {
-        return None;
-    };
-    let mut start = 0;
-    let mut end = len;
-    for (name, v) in entries.iter() {
-        match name.as_str() {
-            "start" => start = bound(v, len, 0)?,
-            "end" => end = bound(v, len, len)?,
-            _ => {}
-        }
-    }
-    Some((start, end.max(start)))
-}
-
 pub(super) fn sequence(v: &Value) -> bool {
     matches!(
         v,
@@ -80,37 +148,14 @@ pub(super) fn sequence(v: &Value) -> bool {
     )
 }
 
-// In a text string each valid Unicode scalar counts as one character,
-// as does each otherwise undecodable byte. Byte strings use byte offsets.
-pub(super) fn string_slice<'a>(v: &'a Value, k: &Value) -> Option<(&'a [u8], usize, usize)> {
-    let bytes = match v {
-        Value::Str(s) => s.as_bytes(),
-        Value::Bytes(b) => {
-            let (lo, hi) = slice(k, b.len())?;
-            return Some((b, lo, hi));
-        }
-        Value::Raw(b) => b.as_slice(),
+pub(super) fn string_slice<'a>(v: &'a Value, range: &index::Slice) -> Option<(&'a [u8], usize, usize)> {
+    let (bytes, (start, end)) = match v {
+        Value::Str(s) => (s.as_bytes(), range.text(s)),
+        Value::Bytes(b) => (b.as_slice(), range.range(b.len())),
+        Value::Raw(b) => (b.as_slice(), range.raw(b)?),
         _ => return None,
     };
-    let mut boundaries = vec![0];
-    let mut pos = 0;
-    while pos < bytes.len() {
-        let width = match bytes[pos] {
-            0xc2..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf4 => 4,
-            _ => 1,
-        };
-        let end = pos.checked_add(width)?;
-        if width > 1 && bytes.get(pos..end).is_some_and(|chunk| std::str::from_utf8(chunk).is_ok()) {
-            pos = end;
-        } else {
-            pos += 1;
-        }
-        boundaries.push(pos);
-    }
-    let (lo, hi) = slice(k, boundaries.len().checked_sub(1)?)?;
-    Some((bytes, *boundaries.get(lo)?, *boundaries.get(hi)?))
+    Some((bytes, start, end))
 }
 
 // Use one checked partition for selection and replacement. String offsets
@@ -139,19 +184,6 @@ fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
         } else {
             Err(format!("cannot use {} as rangeable (array or string)", stringify(v)).into())
         };
-    }
-    if step.range {
-        if let Value::Object(bounds) = k {
-            for (_, bound) in bounds.iter() {
-                if !matches!(bound, Value::Int(_) | Value::Null) {
-                    return if step.optional {
-                        Ok(())
-                    } else {
-                        Err(format!("cannot use {} as integer", stringify(bound)).into())
-                    };
-                }
-            }
-        }
     }
     select(v, k, step.optional, emit)
 }
@@ -188,13 +220,17 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
         (Value::Array(_), Value::Array(_)) => {
             return emit(&Value::array(crate::builtins::indices(v, k)?))
         }
-        (Value::Array(xs), _) => {
-            if let Some((a, b)) = slice(k, xs.len()) {
+        (_, Value::Object(_) | Value::Map(_)) if sequence(v) => {
+            let range = match index::Slice::parse(k) {
+                Ok(r) => r,
+                Err(_) if optional => return Ok(()),
+                Err(e) => return Err(e.into()),
+            };
+            if let Value::Array(xs) = v {
+                let (a, b) = range.range(xs.len());
                 return emit(&Value::array(parts(xs, a, b)?.1.to_vec()));
             }
-        }
-        (Value::Bytes(_) | Value::Str(_) | Value::Raw(_), Value::Object(_)) => {
-            if let Some((bytes, a, b)) = string_slice(v, k) {
+            if let Some((bytes, a, b)) = string_slice(v, &range) {
                 return emit(&string_like(v, parts(bytes, a, b)?.1.to_vec()));
             }
         }
@@ -337,7 +373,8 @@ pub(super) fn selector(name: &str) -> bool {
 
 #[unconfined]
 fn trace_fold(
-    values: &[Value],
+    values: &source::Values<'_>,
+    at: usize,
     each: bool,
     pat: &Pattern,
     args: &[Expr],
@@ -346,10 +383,10 @@ fn trace_fold(
     p: &[Value],
     emit: &mut Trace<'_>,
 ) -> Flow {
-    let Some((v, rest)) = values.split_first() else {
+    let Some(v) = values.get(at)? else {
         return if each { Ok(()) } else { emit(p, input) };
     };
-    bind(pat, v, env, &mut |ctx| {
+    bind(pat, &v, env, &mut |ctx| {
         trace(argument(args, 1)?, input, ctx, p, &mut |path, x| {
             if each {
                 if args.len() == 3 {
@@ -358,7 +395,7 @@ fn trace_fold(
                     emit(path, x)?;
                 }
             }
-            trace_fold(rest, each, pat, args, x, env, path, emit)
+            trace_fold(values, at.saturating_add(1), each, pat, args, x, env, path, emit)
         })
     })
 }
@@ -383,19 +420,22 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             trace(l, input, env, p, emit)?;
             trace(r, input, env, p, emit)
         }
-        Expr::Path(base, steps) => trace(base, input, env, p, &mut |path, v| {
-            bind_indices(steps, input, env, &mut |keys| {
-                walk_trace(steps, keys, v, &mut path.to_vec(), emit)
+        Expr::Path(base, steps) => {
+            let fixed = prepare(base, steps, input, env);
+            trace(base, input, env, p, &mut |path, v| {
+                bind_indices(steps, input, env, &fixed, &mut |keys| {
+                    walk_trace(steps, keys, v, &mut path.to_vec(), emit)
+                })
             })
-        }),
+        }
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
             bind(pat, v, env, &mut |ctx| trace(body, input, ctx, p, emit))
         }),
         Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
         Expr::Fold(each, values, pat, args) => {
-            let xs = collect(values, input, env)?;
+            let xs = source::Values::new(values, input, env);
             trace(argument(args, 0)?, input, env, p, &mut |path, x| {
-                trace_fold(&xs, *each, pat, args, x, env, path, emit)
+                trace_fold(&xs, 0, *each, pat, args, x, env, path, emit)
             })
         }
         Expr::Label(name, body) => {
@@ -481,7 +521,8 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         Expr::Call(name, args)
             if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
         {
-            eval(argument(args, 0)?, input, env, &mut |n| {
+            let end = env.id()?;
+            let status = eval(argument(args, 0)?, input, env, &mut |n| {
                 let mut left = ops::count(n)?;
                 let limit = name == "limit";
                 if limit && left == 0 {
@@ -494,14 +535,17 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                     if send {
                         emit(path, v)?;
                     }
-                    if limit && left == 0 || name == "nth" && send {
+                    if name == "nth" && send {
+                        Err(Signal::Stop(end))
+                    } else if limit && left == 0 {
                         Err(Signal::Stop(id))
                     } else {
                         Ok(())
                     }
                 });
                 calls::stopped(r, id)
-            })
+            });
+            calls::stopped(status, end)
         }
         Expr::Call(name, args) if name == "recurse" && !args.is_empty() => {
             emit(p, input)?;

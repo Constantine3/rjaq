@@ -22,6 +22,50 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_fold_input_order_and_cancellation(self):
+        data = b"1\n2\n3\n4\n"
+        for query, expected in [
+            ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,11]\n"),
+            ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[2,1],[3,4]]\n"),
+            ("[first(reduce inputs as $v (0; .+inputs)),[inputs]]", b"[6,[]]\n"),
+            ("[foreach (1,2) as $v (0; .+1,.+2; [.,input])]",
+             b"[[1,1],[2,2],[3,3],[2,4],[3],[4]]\n"),
+            ("def pair($n): $n,input; [first(reduce (1,2) as $v (0; .+pair($v))),[inputs]]",
+             b"[3,[1,2,3,4]]\n"),
+            ("[reduce limit(3;inputs) as $v (range(2); if .==0 then empty else .+$v end),[inputs]]",
+             b"[7,[4]]\n"),
+        ]:
+            self.check(["-nc", query], data, expected)
+
+    def test_branch_after_a_long_fold_prefix(self):
+        for n in (2, 33, 256):
+            query = (
+                "def pair($x): $x,input; "
+                f"[first(reduce range(1;{n + 1}) as $v "
+                f"(0; if $v == {n - 1} then pair($v) else .+$v end)),[inputs]]"
+            )
+            self.check(["-nc", query], b"10\n20\n", f"[{2 * n - 1},[10,20]]\n".encode())
+
+    def test_dynamic_key_input_is_shared_by_base_results(self):
+        data = b"[[1,2],[3,4]]\n0\n1\n"
+        for query, expected in [
+            ("[(.[])[input],[inputs]]", b"[1,3,[1]]\n"),
+            ("[path((.[])[input]),[inputs]]", b"[[0,0],[1,0],[1]]\n"),
+            ("def f(k): ((.[])[k] += 9); [f(input),[inputs]]", b"[[[10,2],[12,4]],[1]]\n"),
+            ("[((.[])[input:] |= []),[inputs]]", b"[[[],[]],[1]]\n"),
+            ("[try empty[input|.x] catch .,[inputs]]", b"[[1]]\n"),
+            ("[(reduce input as $i (.[input]; .[$i])) += 5]", b"[[[1,2],[8,4]]]\n"),
+            ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,1,4,3,[0,1]]\n"),
+            ("def f($x): .; [first(f(0,1) |= (.,input)),[inputs]]", b"[[[1,2],[3,4]],[0,1]]\n"),
+        ]:
+            self.check(["-c", query], data, expected)
+        self.check(["-nc", "[[1,2],[3,4]] | [((.[])[input|.[0]] += 9),[inputs]]"],
+                   b"[0]\n[1]\n", b"[[[10,2],[12,4]],[[1]]]\n")
+        self.check(["-c", "[.[input,1],[inputs]]"], b"[10,20,30]\n0\n1\n2\n",
+                   b"[10,20,[1,2]]\n")
+
     def test_input_returns_complete_object_on_open_pipe(self):
         # Keep the writer open. A self-delimiting value needs neither a
         # trailing newline nor EOF, and input should not wait for another.

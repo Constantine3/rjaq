@@ -1,5 +1,7 @@
-//! Normalize a signed array index without ever negating i64::MIN.
+//! Normalize array indices and slice endpoints without negating i64::MIN.
 #![dialect(Rattle)]
+
+use crate::json::Value;
 
 #[total]
 pub fn offset(len: usize, from_end: bool, distance: usize) -> Option<usize>
@@ -38,6 +40,97 @@ pub fn clamp(len: usize, from_end: bool, distance: usize) -> usize
     }
     if distance > len { return len; }
     distance
+}
+
+// Distances can span the entire unsigned word, even for a negative bound.
+#[derive(Clone, Copy, Drop)]
+struct Endpoint {
+    backward: bool,
+    distance: usize,
+}
+
+impl Endpoint {
+    fn parse(value: &Value) -> Result<Option<Self>, String> {
+        let invalid = || crate::builtins::type_error(value, "integer");
+        let (backward, distance) = match value {
+            Value::Null => return Ok(None),
+            Value::Int(n) => (*n < 0, n.unsigned_abs() as usize),
+            Value::Big(s) => (
+                s.starts_with('-'),
+                s.trim_start_matches('-').parse::<usize>().map_err(|_| invalid())?,
+            ),
+            _ => return Err(invalid()),
+        };
+        Ok(Some(Self { backward, distance }))
+    }
+
+    // Skip from the requested end, without allocating a table of offsets.
+    fn byte(self, s: &str) -> usize {
+        if self.backward {
+            s.char_indices().rev().nth(self.distance.saturating_sub(1)).map_or(0, |p| p.0)
+        } else {
+            s.char_indices().nth(self.distance).map_or(s.len(), |p| p.0)
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Slice {
+    start: Option<Endpoint>,
+    end: Option<Endpoint>,
+}
+
+impl Slice {
+    // A range key can be a general map, including byte-string field names.
+    pub fn parse(key: &Value) -> Result<Self, String> {
+        let field = |name: &str| match key {
+            Value::Object(o) => o.iter().find(|(k, _)| k == name).map(|(_, v)| v),
+            Value::Map(m) => m.iter().find(|(k, _)| crate::ops::string_key(k, name)).map(|(_, v)| v),
+            _ => None,
+        };
+        Ok(Self {
+            start: Endpoint::parse(field("start").unwrap_or(&Value::Null))?,
+            end: Endpoint::parse(field("end").unwrap_or(&Value::Null))?,
+        })
+    }
+
+    pub fn range(&self, len: usize) -> (usize, usize) {
+        let at = |p: Endpoint| clamp(len, p.backward, p.distance);
+        let start = self.start.map_or(0, at);
+        (start, self.end.map_or(len, at).max(start))
+    }
+
+    pub fn text(&self, s: &str) -> (usize, usize) {
+        let start = self.start.map_or(0, |p| p.byte(s));
+        (start, self.end.map_or(s.len(), |p| p.byte(s)).max(start))
+    }
+
+    // One malformed subsequence occupies one position, as in length and
+    // split(""). Keep the original bytes, including truncated sequences.
+    pub fn raw(&self, bytes: &[u8]) -> Option<(usize, usize)> {
+        let mut len = 0usize;
+        for chunk in bytes.utf8_chunks() {
+            len = len.checked_add(chunk.valid().chars().count())?;
+            if !chunk.invalid().is_empty() {
+                len = len.checked_add(1)?;
+            }
+        }
+        let (start, end) = self.range(len);
+        let at = |mut n: usize| {
+            let mut pos = 0usize;
+            for chunk in bytes.utf8_chunks() {
+                let text = chunk.valid();
+                let count = text.chars().count();
+                if n <= count {
+                    return pos.checked_add(text.char_indices().nth(n).map_or(text.len(), |p| p.0));
+                }
+                n -= count + 1;
+                pos = pos.checked_add(text.len())?.checked_add(chunk.invalid().len())?;
+            }
+            Some(bytes.len())
+        };
+        Some((at(start)?, at(end)?))
+    }
 }
 
 #[test]

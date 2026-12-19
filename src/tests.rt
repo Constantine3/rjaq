@@ -660,3 +660,100 @@ fn split_nonoverlapping_and_empty_delimiters() {
         &[r#"[[],["a","a","b","b"],["","","a"],["","😀","",""],["e","́"]]"#],
     );
 }
+
+#[test]
+#[unconfined]
+fn slice_endpoints_share_sequence_semantics() {
+    check(
+        r#"{("start"|tobytes):1,(null):0,end:-1} as $k |
+           [has($k),.[$k],(.[$k]=[9]),del(.[$k]),("a雪b" | .[$k])]"#,
+        "[1,2,3]",
+        &[r#"[true,[2],[1,9,3],[1,3],"雪"]"#],
+    );
+    check(
+        r#"[.[9223372036854775808:],.[-18446744073709551615:1],
+            has({start:18446744073709551615}), (.[18446744073709551616:]?)]"#,
+        r#""雪ab""#,
+        &[r#"["","雪",true]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn slices_keep_incomplete_utf8_together() {
+    check(
+        r#"tobytes | tostring | [length, (.[0:1]|explode), (.[-2:-1]|explode),
+             (.[0:1]="z"|explode), (del(.[0:1])|explode)]"#,
+        "[226,130,120]",
+        &["[2,[-226,-130],[-226,-130],[122,120],[120]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn update_a_selected_base_once() {
+    check("(select(.[0]==1))[0,1] |= .+1", "[1,2,3]", &["[2,3,3]"]);
+    check(
+        "def slot($i): .[$i]; [(slot((0,1)) += 1), (slot(empty) |= error(7))]",
+        "[1,2,3]",
+        &["[[2,3,3],[1,2,3]]"],
+    );
+    check(
+        "def root($i): .; [root((0,1)) |= (.,reverse)]",
+        "[0,1]",
+        &["[[0,1],[1,0],[1,0],[0,1]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn recurse_updates_parents_before_following_edges() {
+    check(
+        r#"recurse(.[]?; true) |= if type=="array" then .+[42] else .+1 end"#,
+        "[1,[2]]",
+        &["[2,[3,43],43]"],
+    );
+    check(
+        r#".. |= if type=="array" then .+[42] else .+1 end"#,
+        "[1,[2]]",
+        &["[2,[3,42],42]"],
+    );
+    check("recurse(.[]?; numbers) |= if isnumber then .+1 else . end", "[1,[2]]", &["[2,[2]]"]);
+}
+
+#[test]
+#[unconfined]
+fn cancelled_folds_leave_later_steps_unevaluated() {
+    check(
+        "[first(foreach 1 as $v (0; $v,error(9)))]",
+        "null",
+        &["[1]"],
+    );
+    check(
+        "[path(first(foreach (0,error(9)) as $i (.; .[$i]))), path(reduce error(9) as $i (empty; .))]",
+        "[1,2,3]",
+        &["[[0]]"],
+    );
+    check("(foreach (0,error(9)) as $i (.; .[$i])) |= empty", "[1,2,3]", &["[2,3]"]);
+    check("[reduce (1,2) as $v ((0,1); if .==0 then empty else .+$v end)]", "null", &["[4]"]);
+}
+
+#[test]
+#[unconfined]
+fn nth_stops_at_the_first_successful_index() {
+    check("[nth((9,1,2); .[])]", "[0,1,2]", &["[1]"]);
+    check("[path(nth((9,1,error(7)); .[]))]", "[0,1,2]", &["[[1]]"]);
+    check("[nth((9,8); .[])]", "[0,1,2]", &["[]"]);
+}
+
+#[test]
+#[unconfined]
+fn update_binding_short_circuits_sibling_errors() {
+    check("def root($x): .; [first(root(0,1) |= (.+1,error(3)))]", "0", &["[2]"]);
+    check("def root($x): .; [try (root(0,1) |= (.+1,error(3))) catch .]", "0", &["[2,3]"]);
+    check(
+        "def f($x): .; try first(f(0,error(9)) |= (.+1,error(3))) catch .",
+        "0",
+        &["9"],
+    );
+}

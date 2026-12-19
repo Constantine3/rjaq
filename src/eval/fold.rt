@@ -1,29 +1,72 @@
-//! A fold can have several accumulators. The first branch streams immediately,
-//! while siblings queue their projections for depth-first output order.
+//! Follow the first accumulator immediately. A sibling retains its update
+//! and a cursor into the shared sequence of bindings, not projected output.
 use super::*;
 
-#[derive(Drop)]
-struct Branch {
-    state: Value,
-    pending: Vec<Value>,
+#[derive(Clone, Copy, Drop)]
+enum Update<'a> {
+    Filter,
+    Add,
+    Set(&'a Expr),
 }
 
-fn appended(expr: &Expr) -> Option<&Expr> {
-    match expr {
-        Expr::Binary(Op::Add, left, right) if matches!(&**left, Expr::Id) => Some(right),
-        Expr::Comma(head, tail) if matches!(&**head, Expr::Empty) => appended(tail),
-        _ => None,
+#[derive(Drop)]
+enum Branch<'a> {
+    Run(Update<'a>, &'a Expr, Value),
+    Ready(Value),
+    Failed(Signal),
+}
+
+#[derive(Drop)]
+struct Fold<'a> {
+    step: &'a Expr,
+    each: bool,
+    projection: Option<&'a Expr>,
+    current: Option<Value>,
+    pending: Vec<(usize, Branch<'a>)>,
+    seeds: Vec<&'a Expr>,
+    input: &'a Value,
+}
+
+fn one_seed(expr: &Expr, env: &Env) -> bool {
+    single(expr) || paths::single_key(expr, env)
+}
+
+// Keep comma initializers on the same traversal even if an earlier
+// accumulator dies partway through the source.
+fn seeds<'a>(expr: &'a Expr, rest: &mut Vec<&'a Expr>) -> Option<&'a Expr> {
+    if let Expr::Comma(l, r) = expr {
+        let right = seeds(r, rest)?;
+        rest.push(right);
+        seeds(l, rest)
+    } else {
+        single(expr).then_some(expr)
     }
 }
 
-// A direct object assignment can reuse its accumulator after both
-// expressions have finished reading it. Restrict the index to a single
-// result so generators and optional paths keep their usual update rules.
-fn assignment(expr: &Expr) -> Option<(&Expr, &Expr)> {
-    let Expr::Update(Assign::Set, place, rhs) = expr else {
-        return None;
-    };
-    let Expr::Path(base, steps) = &**place else {
+// Objects with single-valued members are common initializers. They only
+// need one traversal of the source, even for very large input streams.
+fn single(expr: &Expr) -> bool {
+    match expr {
+        Expr::Object(pairs) => pairs.iter().all(|(k, v)| {
+            machine::single(k, None) && v.as_ref().is_none_or(|x| machine::single(x, None))
+        }),
+        _ => machine::single(expr, None),
+    }
+}
+
+#[unconfined]
+fn one(expr: &Expr, state: &Value, env: &Env) -> Result<Value, Signal> {
+    let mut value = None;
+    eval(expr, state, env, &mut |x| {
+        value = Some(x.clone());
+        Ok(())
+    })?;
+    value.ok_or_else(|| Signal::from("expected a single fold value".to_string()))
+}
+
+// Only a direct, single-valued object index can reuse the accumulator.
+fn index(place: &Expr) -> Option<&Expr> {
+    let Expr::Path(base, steps) = place else {
         return None;
     };
     let [Step { lookup: Lookup::Index(key), range: false, .. }] = steps.as_slice() else {
@@ -33,87 +76,330 @@ fn assignment(expr: &Expr) -> Option<(&Expr, &Expr)> {
         return None;
     }
     match key {
-        Expr::Var(_) | Expr::Literal(_) => Some((key, rhs)),
+        Expr::Var(_) | Expr::Literal(_) => Some(key),
         Expr::Path(root, path)
             if matches!(&**root, Expr::Var(_) | Expr::Id)
                 && path.iter().all(|s| !s.optional && matches!(s.lookup, Lookup::Key(_))) =>
         {
-            Some((key, rhs))
+            Some(key)
         }
         _ => None,
     }
 }
 
-#[unconfined]
-fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal> {
-    let mut children = Vec::new();
-    let Branch { state, mut pending } = branch;
-    // Moving a growing accumulator instead of cloning every prefix keeps
-    // reductions over large sequences linear when the RHS is single-valued.
-    if let Some(rhs) = appended(expr) {
-        let mut values = collect(rhs, &state, env)?;
-        if values.len() == 1 {
-            let val = values.remove(0);
-            let state = match (state, val) {
-                (Value::Array(mut xs), Value::Array(ys)) => {
-                    std::rc::Rc::make_mut(&mut xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
-                    Value::Array(xs)
-                }
-                (Value::Str(mut s), Value::Str(t)) => {
-                    s.push_str(&t);
-                    Value::Str(s)
-                }
-                (mut x, y) => {
-                    ops::accumulate(&mut x, &y)?;
-                    x
-                }
-            };
-            children.push(Branch { state, pending });
+impl<'a> Fold<'a> {
+    #[unconfined]
+    fn project(&self, x: &Value, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+        if !self.each {
+            Ok(())
+        } else if let Some(expr) = self.projection {
+            eval(expr, x, ctx, emit)
         } else {
-            for v in values {
-                children.push(Branch {
-                    state: ops::binary(Op::Add, &state, &v)?,
-                    pending: std::mem::take(&mut pending),
-                });
+            emit(x)
+        }
+    }
+
+    #[unconfined]
+    fn visit(&mut self, at: usize, branch: Branch<'a>, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+        let (mut update, mut expr, mut state) = match branch {
+            Branch::Failed(error) => return Err(error),
+            Branch::Ready(x) => {
+                self.project(&x, ctx, emit)?;
+                self.current = Some(x);
+                return Ok(());
+            }
+            Branch::Run(update, expr, state) => (update, expr, state),
+        };
+        // Keep comma alternatives unevaluated until descendants finish.
+        // This also applies to the RHS of an append or an assignment.
+        loop {
+            match expr {
+                Expr::Comma(l, r) if matches!(&**l, Expr::Empty) => expr = r,
+                Expr::Comma(l, r) => {
+                    self.pending.push((at, Branch::Run(update, r, state.clone())));
+                    expr = l;
+                }
+                Expr::If(cases, other) if cases.iter().all(|(test, _)| single(test)) => {
+                    expr = other;
+                    for (test, body) in cases {
+                        if truthy(&one(test, &state, ctx)?) {
+                            expr = body;
+                            break;
+                        }
+                    }
+                }
+                Expr::Binary(Op::Add, l, r)
+                    if matches!(update, Update::Filter) && matches!(&**l, Expr::Id) =>
+                {
+                    update = Update::Add;
+                    expr = r;
+                }
+                Expr::Update(Assign::Set, place, rhs) if matches!(update, Update::Filter) => {
+                    update = Update::Set(place);
+                    expr = rhs;
+                }
+                _ => break,
             }
         }
-    } else if let Some((key, rhs)) = assignment(expr).filter(|_| matches!(state, Value::Object(_))) {
-        let mut writes = Vec::new();
-        eval(rhs, &state, env, &mut |value| {
-            eval(key, &state, env, &mut |k| {
-                writes.push((k.clone(), value.clone()));
+        // For an ordinary reduction the RHS can be dynamically single-
+        // valued. Evaluate it before borrowing the accumulator for writing.
+        let key = match update {
+            Update::Set(place) if matches!(state, Value::Object(_)) => index(place),
+            _ => None,
+        };
+        if (matches!(update, Update::Add) || key.is_some()) && (!self.each || single(expr)) {
+            let mut values = Vec::new();
+            let last = if single(expr) {
+                one(expr, &state, ctx)?
+            } else {
+                values = collect(expr, &state, ctx)?;
+                let Some(last) = values.pop() else { return Ok(()); };
+                last
+            };
+            let make = |state: &mut Value, value: Value| {
+                if let Some(key) = key {
+                    json::insert(state, one(key, state, ctx)?, value);
+                } else {
+                    match (state, value) {
+                        (Value::Array(xs), Value::Array(ys)) => {
+                            std::rc::Rc::make_mut(xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
+                        }
+                        (x, y) => ops::accumulate(x, &y)?,
+                    }
+                }
+                Ok::<(), Signal>(())
+            };
+            let start = self.pending.len();
+            for value in values {
+                let mut child = state.clone();
+                make(&mut child, value)?;
+                if self.current.is_none() {
+                    self.current = Some(child);
+                } else {
+                    self.pending.push((at, Branch::Ready(child)));
+                }
+            }
+            make(&mut state, last)?;
+            if self.current.is_some() {
+                self.pending.push((at, Branch::Ready(state)));
+                if let Some(more) = self.pending.get_mut(start..) {
+                    more.reverse();
+                }
+                return Ok(());
+            }
+        } else {
+            // Publish the first result within the producer's callback, so
+            // first, limit and break can cancel even an opaque generator.
+            let start = self.pending.len();
+            let mut accept = |x: &Value| {
+                if self.current.is_none() {
+                    self.project(x, ctx, emit)?;
+                    self.current = Some(x.clone());
+                } else {
+                    self.pending.push((at, Branch::Ready(x.clone())));
+                }
                 Ok(())
-            })
-        })?;
-        // Only the last branch can consume the original object.
-        let last = writes.pop();
-        for (k, v) in writes {
-            let mut copy = state.clone();
-            json::insert(&mut copy, k, v);
-            children.push(Branch { state: copy, pending: std::mem::take(&mut pending) });
+            };
+            let result = match update {
+                Update::Filter => eval(expr, &state, ctx, &mut accept),
+                Update::Add => eval(expr, &state, ctx, &mut |x| {
+                    accept(&ops::binary(Op::Add, &state, x)?)
+                }),
+                Update::Set(place) => update::assign(Assign::Set, place, expr, &state, ctx, &mut accept),
+            };
+            if let Err(error) = result {
+                if self.current.is_none() {
+                    return Err(error);
+                }
+                self.pending.push((at, Branch::Failed(error)));
+            }
+            if let Some(more) = self.pending.get_mut(start..) {
+                more.reverse();
+            }
+            return Ok(());
         }
-        if let Some((k, v)) = last {
-            let mut state = state;
-            json::insert(&mut state, k, v);
-            children.push(Branch { state, pending });
-        }
-    } else {
-        eval(expr, &state, env, &mut |x| {
-            children.push(Branch {
-                state: x.clone(),
-                pending: std::mem::take(&mut pending),
-            });
-            Ok(())
-        })?;
+        self.project(&state, ctx, emit)?;
+        self.current = Some(state);
+        Ok(())
     }
-    Ok(children)
+
+    #[unconfined]
+    fn advance(&mut self, at: usize, ctx: &Env, emit: &mut Emit<'_>) -> Flow {
+        if let Some(state) = self.current.take() {
+            self.visit(at, Branch::Run(Update::Filter, self.step, state), ctx, emit)?;
+        }
+        Ok(())
+    }
+
+    // At the live edge, stop as soon as one branch needs the next binding.
+    // At EOF, drain all siblings in depth-first order without recursing.
+    #[unconfined]
+    fn resume(
+        &mut self,
+        names: &[&str],
+        rows: &[Vec<Value>],
+        env: &Env,
+        emit: &mut Emit<'_>,
+        end: bool,
+    ) -> Flow {
+        loop {
+            if let Some(state) = &self.current {
+                if !end {
+                    return Ok(());
+                }
+                if !self.each {
+                    emit(state)?;
+                }
+                self.current = None;
+            }
+            let (at, mut work) = if let Some((at, branch)) = self.pending.pop() {
+                (at, Some(branch))
+            } else if let Some(seed) = self.seeds.pop() {
+                self.current = Some(one(seed, self.input, env)?);
+                (0, None)
+            } else {
+                return Ok(());
+            };
+            for (i, row) in rows.iter().enumerate().skip(at) {
+                restore(names, row, env, &mut |ctx| match work.take() {
+                    Some(b) => self.visit(i, b, ctx, emit),
+                    None => self.advance(i, ctx, emit),
+                })?;
+                if self.current.is_none() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
-fn flush(values: &[Value], emit: &mut Emit<'_>) -> Flow {
-    for x in values {
-        emit(x)?;
+fn restore(names: &[&str], row: &[Value], env: &Env, body: &mut WithEnv<'_>) -> Flow {
+    match (names.split_first(), row.split_first()) {
+        (Some((name, names)), Some((x, row))) => {
+            restore(names, row, &env.push(Binding::Variable(name, x)), body)
+        }
+        _ => body(env),
     }
-    Ok(())
+}
+
+// For generators behind a call or pipe, the next branch may have
+// observable effects. Suspend that producer until the current branch
+// finishes. A single-valued tail advances in a loop.
+fn branching(expr: &Expr, env: &Env) -> bool {
+    match expr {
+        Expr::If(cases, other) => cases.iter().any(|(_, x)| branching(x, env)) || branching(other, env),
+        Expr::Binary(_, l, r) => branching(l, env) || branching(r, env),
+        Expr::Update(_, _, rhs) => branching(rhs, env),
+        Expr::Pipe(l, r) => matches!(&**l, Expr::Comma(_, _)) || branching(l, env) || branching(r, env),
+        Expr::Call(name, args) => {
+            if let Some(resolved) = calls::resolve(name, args.len(), env) {
+                let body = match &resolved {
+                    calls::Resolved::Argument(body, _) => *body,
+                    calls::Resolved::Function(def, _) => &def.body,
+                };
+                matches!(body, Expr::Comma(_, _)) || args.iter().any(|a| branching(a, env))
+            } else {
+                name == "inputs"
+            }
+        }
+        _ => false,
+    }
+}
+
+// Reuse the explicit branch stack when updates nest many generators.
+// The input cursor is already shared, so queued branches can index it
+// directly without making a second copy of the sequence.
+#[unconfined]
+fn queued(
+    template: &Fold,
+    values: &source::Values<'_>,
+    mut at: usize,
+    name: &str,
+    state: Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let mut fold = Fold {
+        step: template.step,
+        each: template.each,
+        projection: template.projection,
+        current: Some(state),
+        pending: Vec::new(),
+        seeds: Vec::new(),
+        input: template.input,
+    };
+    let mut work = None;
+    loop {
+        if let Some(v) = values.get(at)? {
+            let ctx = env.push(Binding::Variable(name, &v));
+            if let Some(branch) = work.take() {
+                fold.visit(at, branch, &ctx, emit)?;
+            } else {
+                fold.advance(at, &ctx, emit)?;
+            }
+            if fold.current.is_some() {
+                at = at.saturating_add(1);
+                continue;
+            }
+        } else if let Some(x) = fold.current.take() {
+            if !fold.each {
+                emit(&x)?;
+            }
+        }
+        let Some((position, branch)) = fold.pending.pop() else { return Ok(()); };
+        at = position;
+        work = Some(branch);
+    }
+}
+
+#[unconfined]
+fn direct(
+    fold: &Fold,
+    values: &source::Values<'_>,
+    mut at: usize,
+    name: &str,
+    mut state: Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+    depth: usize,
+) -> Flow {
+    if depth >= 32 || !branching(fold.step, env) {
+        return queued(fold, values, at, name, state, env, emit);
+    }
+    let next_depth = depth + 1;
+    while let Some(v) = values.get(at)? {
+        at = at.saturating_add(1);
+        let ctx = env.push(Binding::Variable(name, &v));
+        let mut expr = fold.step;
+        while let Expr::If(cases, other) = expr {
+            if !cases.iter().all(|(p, _)| single(p)) {
+                break;
+            }
+            expr = other;
+            for (test, body) in cases {
+                if truthy(&one(test, &state, &ctx)?) {
+                    expr = body;
+                    break;
+                }
+            }
+        }
+        if paths::single_key(expr, &ctx) {
+            let mut next = None;
+            eval(expr, &state, &ctx, &mut |x| {
+                next = Some(x.clone());
+                Ok(())
+            })?;
+            let Some(x) = next else { return Ok(()); };
+            fold.project(&x, &ctx, emit)?;
+            state = x;
+        } else {
+            return eval(expr, &state, &ctx, &mut |x| {
+                fold.project(x, &ctx, emit)?;
+                direct(fold, values, at, name, x.clone(), env, emit, next_depth)
+            });
+        }
+    }
+    if fold.each { Ok(()) } else { emit(&state) }
 }
 
 #[unconfined]
@@ -129,65 +415,75 @@ pub(super) fn run(
     let [init, step, rest @ ..] = args else {
         return Err("missing fold arguments".to_string().into());
     };
+    let mut fold = Fold {
+        step,
+        each,
+        projection: rest.first(),
+        current: None,
+        pending: Vec::new(),
+        seeds: Vec::new(),
+        input,
+    };
+    if let Pattern::Var(name) = pat
+        && (branching(step, env)
+            || matches!(&*values, Expr::Call(n, xs) if n == "input" && xs.is_empty())
+            || (!one_seed(init, env) && !matches!(init, Expr::Comma(_, _))))
+        && source::incremental(values, input, env)
+    {
+        let stream = source::Values::new(values, input, env);
+        return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, name, s.clone(), env, emit, 0));
+    }
+    let mut names = Vec::new();
+    pat.variables(&mut |name| names.push(name));
+    let mut later = Vec::new();
+    let init = if let Some(first) = seeds(init, &mut later) {
+        first
+    } else {
+        later.clear();
+        init
+    };
+    let shared = !one_seed(init, env);
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut exhausted = false;
     eval(init, input, env, &mut |initial| {
-        let mut branches = vec![Branch {
-            state: initial.clone(),
-            pending: Vec::new(),
-        }];
-        let id = env.id()?;
-        let result = eval(values, input, env, &mut |v| {
-            bind(pat, v, env, &mut |ctx| {
-                let mut next = Vec::new();
-                for mut branch in std::mem::take(&mut branches) {
-                    if next.is_empty() {
-                        flush(&branch.pending, emit)?;
-                        branch.pending.clear();
-                    }
-                    let mut prefix = std::mem::take(&mut branch.pending);
-                    let children = advance(step, branch, ctx)?;
-                    for mut child in children {
-                        child.pending = std::mem::take(&mut prefix);
-                        if each {
-                            let mut project = |x: &Value| {
-                                if next.is_empty() {
-                                    emit(x)
-                                } else {
-                                    child.pending.push(x.clone());
-                                    Ok(())
-                                }
-                            };
-                            if let [projection] = rest {
-                                eval(projection, &child.state, ctx, &mut project)?;
-                            } else {
-                                project(&child.state)?;
-                            }
-                        }
-                        next.push(child);
-                    }
-                    if !prefix.is_empty() {
-                        if let Some(last) = next.last_mut() {
-                            last.pending.append(&mut prefix);
-                        } else {
-                            flush(&prefix, emit)?;
-                        }
-                    }
-                }
-                branches = next;
-                if branches.is_empty() {
-                    Err(Signal::Stop(id))
-                } else {
-                    Ok(())
-                }
-            })
-        });
-        calls::stopped(result, id)?;
-        for branch in branches {
-            if each {
-                flush(&branch.pending, emit)?;
-            } else {
-                emit(&branch.state)?;
+        fold.current = Some(initial.clone());
+        fold.seeds = std::mem::take(&mut later);
+        for (i, row) in rows.iter().enumerate() {
+            restore(&names, row, env, &mut |ctx| fold.advance(i, ctx, emit))?;
+            if fold.current.is_none() {
+                fold.resume(&names, &rows, env, emit, false)?;
+                break;
             }
         }
-        Ok(())
+        if !exhausted && fold.current.is_some() {
+            let id = env.id()?;
+            let result = eval(values, input, env, &mut |v| {
+                bind(pat, v, env, &mut |ctx| {
+                    fold.advance(rows.len(), ctx, emit)?;
+                    if shared || !fold.pending.is_empty() || !fold.seeds.is_empty() {
+                        let mut row = Vec::with_capacity(names.len());
+                        for name in &names {
+                            let value = ctx.variable(name)
+                                .ok_or_else(|| "missing fold binding".to_string())?;
+                            row.push(value.clone());
+                        }
+                        rows.push(row);
+                    }
+                    if fold.current.is_none() {
+                        fold.resume(&names, &rows, env, emit, false)?;
+                        if fold.current.is_none() {
+                            return Err(Signal::Stop(id));
+                        }
+                        if !shared && fold.pending.is_empty() && fold.seeds.is_empty() {
+                            rows.clear();
+                        }
+                    }
+                    Ok(())
+                })
+            });
+            exhausted = result.is_ok();
+            calls::stopped(result, id)?;
+        }
+        fold.resume(&names, &rows, env, emit, true)
     })
 }

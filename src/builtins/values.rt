@@ -119,12 +119,7 @@ fn has(input: &Value, key: &Value) -> Result<bool, String> {
     // A valid slice exists even if its bounds are outside the container.
     match (input, key) {
         (Array(_) | Str(_) | Raw(_) | Bytes(_), Object(_) | Map(_)) => {
-            for name in ["start", "end"] {
-                let bound = lookup(key, &Str(name.to_string()))?;
-                if !matches!(bound, Null) {
-                    integer(&bound)?;
-                }
-            }
+            crate::index::Slice::parse(key)?;
             Ok(true)
         }
         (Array(_), Array(_)) => Ok(true),

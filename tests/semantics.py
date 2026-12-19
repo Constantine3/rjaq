@@ -58,6 +58,25 @@ def cases():
         yield "[path(until(isnumber;.[]))]", items, [[j] for j in items]
         yield "[path(while(isarray;.[]))]", items, [[]]
 
+    # nth(n; g) takes the first successful skip, even when n is a generator.
+    # An indexed assignment applies every parameter binding to the last state.
+    for size in range(1, 25):
+        xs = list(range(size))
+        for ids in ([], [0, 0], [size - 1, 0], [size, 0, 1], [size, size + 1]):
+            record = {"xs": xs, "ids": ids}
+            first = [i for i in ids if i < size][:1]
+            yield "[nth(.ids[]; .xs[])]", record, first
+            yield "[path(nth(.ids[]; .xs[]))]", record, [["xs", i] for i in first]
+            valid = [i for i in ids if i < size]
+            changed = xs.copy()
+            for i in valid:
+                changed[i] += 1
+            yield ("def slot($i): .xs[$i]; slot(.ids[]) += 1 | .xs",
+                   {"xs": xs, "ids": valid}, changed)
+        for start, end in ((0, 1), (-size, -1), (size, 2), (1, -1)):
+            record = {"xs": xs, "a": start, "b": end}
+            yield ('.xs[{("start"|tobytes):.a,end:.b,(null):0}]', record, xs[start:end])
+
     # Key expressions resolve before the new bindings, in every fold iteration.
     for key in ("id", "雪", "old", "a.b", ""):
         rows = [{"next": "new", "fields": {key: n, "new": -n}} for n in range(1, 6)]

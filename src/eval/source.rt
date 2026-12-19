@@ -1,0 +1,144 @@
+//! Folds that follow multiple paths share their input sequence. Read each
+//! input at most once and keep the prefix available for sibling branches.
+use super::*;
+use std::cell::RefCell;
+
+#[derive(Drop)]
+enum Part<'a> {
+    Filter(&'a Expr),
+    Inputs(usize),
+    Range(i64, i64),
+}
+
+#[derive(Drop)]
+struct Source<'a> {
+    todo: Vec<Part<'a>>,
+    seen: Vec<Value>,
+    error: Option<Signal>,
+}
+
+#[derive(Drop)]
+pub(super) struct Values<'a> {
+    input: &'a Value,
+    env: &'a Env<'a>,
+    source: RefCell<Source<'a>>,
+    items: Option<&'a [Value]>,
+}
+
+fn reader(expr: &Expr, env: &Env) -> Option<usize> {
+    let Expr::Call(name, args) = expr else { return None; };
+    if env.shadows(name, args.len()) {
+        return None;
+    }
+    match (name.as_str(), args.as_slice()) {
+        ("inputs", []) => Some(usize::MAX),
+        ("limit", [Expr::Literal(n), inner]) => Some(ops::count(n).ok()?.min(reader(inner, env)?)),
+        _ => None,
+    }
+}
+
+fn range(expr: &Expr, env: &Env) -> Option<(i64, i64)> {
+    let Expr::Call(name, args) = expr else { return None; };
+    if name != "range" || env.shadows(name, args.len()) {
+        return None;
+    }
+    match args.as_slice() {
+        [Expr::Literal(Value::Int(end))] => Some((0, *end)),
+        [Expr::Literal(Value::Int(start)), Expr::Literal(Value::Int(end))] => Some((*start, *end)),
+        _ => None,
+    }
+}
+
+fn array<'a>(expr: &Expr, input: &'a Value) -> Option<&'a [Value]> {
+    if let Expr::Path(base, path) = expr
+        && matches!(&**base, Expr::Id)
+        && matches!(path.as_slice(), [Step { lookup: Lookup::Each, .. }])
+        && let Value::Array(items) = input
+    {
+        return Some(items);
+    }
+    None
+}
+
+pub(super) fn incremental(expr: &Expr, input: &Value, env: &Env) -> bool {
+    match expr {
+        Expr::Comma(l, r) => incremental(l, input, env) && incremental(r, input, env),
+        Expr::Empty => true,
+        Expr::Call(name, args) if name == "error" && args.len() <= 1 => {
+            !env.shadows(name, args.len())
+        }
+        _ => paths::single_key(expr, env) || reader(expr, env).is_some()
+            || range(expr, env).is_some() || array(expr, input).is_some(),
+    }
+}
+
+impl<'a> Values<'a> {
+    #[unconfined]
+    pub(super) fn new(expr: &'a Expr, input: &'a Value, env: &'a Env<'a>) -> Self {
+        let mut source = Source { todo: Vec::new(), seen: Vec::new(), error: None };
+        let mut first = expr;
+        while let Expr::Comma(l, r) = first {
+            source.todo.push(Part::Filter(r));
+            first = l;
+        }
+        // Creating a direct input filter reads its first value before
+        // the initializer runs. Its error still belongs to that position.
+        if matches!(first, Expr::Call(n, xs) if n == "input" && xs.is_empty() && !env.shadows(n, 0)) {
+            source.error = eval(first, input, env, &mut |v| {
+                source.seen.push(v.clone());
+                Ok(())
+            }).err();
+        } else {
+            source.todo.push(Part::Filter(first));
+        }
+        Self { input, env, source: RefCell::new(source), items: array(expr, input) }
+    }
+
+    #[unconfined]
+    pub(super) fn get(&self, at: usize) -> Result<Option<Value>, Signal> {
+        if let Some(xs) = self.items { return Ok(xs.get(at).cloned()); }
+        let mut source = self.source.borrow_mut();
+        while at >= source.seen.len() {
+            if let Some(error) = source.error.take() {
+                return Err(error);
+            }
+            let Some(part) = source.todo.pop() else { return Ok(None); };
+            match part {
+                Part::Filter(Expr::Comma(l, r)) => {
+                    source.todo.push(Part::Filter(r));
+                    source.todo.push(Part::Filter(l));
+                }
+                Part::Filter(expr) => {
+                    if let Some(n) = reader(expr, self.env) {
+                        source.todo.push(Part::Inputs(n));
+                    } else if let Some((start, end)) = range(expr, self.env) {
+                        source.todo.push(Part::Range(start, end));
+                    } else if let Some(xs) = array(expr, self.input) {
+                        source.seen.extend_from_slice(xs);
+                    } else {
+                        let result = eval(expr, self.input, self.env, &mut |x| {
+                            source.seen.push(x.clone());
+                            Ok(())
+                        });
+                        source.error = result.err();
+                    }
+                }
+                Part::Inputs(n) => {
+                    if n > 0 {
+                        if let Some(v) = self.env.runtime.next_input().map_err(|(_, msg)| msg)? {
+                            source.seen.push(v);
+                            source.todo.push(Part::Inputs(n - 1));
+                        }
+                    }
+                }
+                Part::Range(i, end) => {
+                    if i < end {
+                        source.seen.push(Value::Int(i));
+                        source.todo.push(Part::Range(i + 1, end));
+                    }
+                }
+            }
+        }
+        Ok(source.seen.get(at).cloned())
+    }
+}

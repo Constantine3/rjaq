@@ -101,8 +101,14 @@ fn indexed(
                 return emit(&Value::array(out));
             }
         }
-        (Value::Array(xs), Value::Object(_)) => {
-            if let Some((a, b)) = paths::slice(k, xs.len()) {
+        (_, Value::Object(_) | Value::Map(_)) if paths::sequence(v) => {
+            let range = match crate::index::Slice::parse(k) {
+                Ok(r) => r,
+                Err(_) if optional => return emit(v),
+                Err(e) => return Err(e.into()),
+            };
+            if let Value::Array(xs) = v {
+                let (a, b) = range.range(xs.len());
                 let (prefix, selected, suffix) = paths::parts(xs, a, b)?;
                 let mut out = prefix.to_vec();
                 if let Some(value) = first(&Value::array(selected.to_vec()), env, change)? {
@@ -114,9 +120,7 @@ fn indexed(
                 out.extend_from_slice(suffix);
                 return emit(&Value::array(out));
             }
-        }
-        (Value::Bytes(_) | Value::Str(_) | Value::Raw(_), Value::Object(_)) => {
-            if let Some((bytes, a, b)) = paths::string_slice(v, k) {
+            if let Some((bytes, a, b)) = paths::string_slice(v, &range) {
                 let (prefix, selected, suffix) = paths::parts(bytes, a, b)?;
                 let mut out = prefix.to_vec();
                 let part = paths::string_like(v, selected.to_vec());
@@ -267,25 +271,20 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         ),
         Expr::Alt(l, r) => apply(alternative(l, r, input, env)?, input, env, change, emit),
         Expr::Path(base, path) => {
-            let mut current = input.clone();
-            paths::bind_indices(path, input, env, &mut |keys| {
-                let mut next = None;
-                apply(
-                    base,
-                    &current,
-                    env,
-                    &mut |x, out| steps(path, keys, x, env, change, out),
-                    &mut |y| {
-                        next = Some(y.clone());
+            // Resolve the base once. Each selected child receives all of the
+            // index combinations, even if the first edit changes a selector.
+            let fixed = paths::prepare(base, path, input, env);
+            apply(base, input, env, &mut |child, out| {
+                let mut current = None;
+                paths::bind_indices(path, input, env, &fixed, &mut |keys| {
+                    let old = current.take();
+                    steps(path, keys, old.as_ref().unwrap_or(child), env, change, &mut |y| {
+                        current = Some(y.clone());
                         Ok(())
-                    },
-                )?;
-                if let Some(y) = next {
-                    current = y;
-                }
-                Ok(())
-            })?;
-            emit(&current)
+                    })
+                })?;
+                out(current.as_ref().unwrap_or(child))
+            }, emit)
         }
         Expr::Bind(xs, pat, body) => {
             let mut states = vec![input.clone()];
@@ -314,13 +313,18 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         ),
         Expr::If(cases, other) => branch(cases, other, input, env, change, emit),
         Expr::Call(name, args) => {
-            if let Some(result) = calls::user(name, args, input, env, &mut |expr, ctx, _| {
-                apply(expr, input, ctx, change, emit)
-            }) {
-                return result;
+            match calls::resolve(name, args.len(), env) {
+                Some(calls::Resolved::Argument(body, caller)) => {
+                    return apply(body, input, caller, change, emit);
+                }
+                Some(calls::Resolved::Function(def, scope)) => {
+                    return function(def, args, input, env, &scope, change, emit);
+                }
+                None => {}
             }
             match (name.as_str(), args.len()) {
-                (".." | "recurse", 0) => walk(input, env, change, emit),
+                ("..", 0) => walk(input, env, change, emit),
+                ("recurse", 0..=2) => recurse(args, input, env, change, emit),
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),
@@ -348,22 +352,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                         change(input, emit)
                     }
                 }
-                ("select", 1) => {
-                    let mut states = vec![input.clone()];
-                    let id = env.id()?;
-                    let result = eval(argument(args, 0)?, input, env, &mut |choice| {
-                        if truthy(choice) {
-                            advance(&mut states, &mut |v, out| change(v, out))?;
-                        }
-                        if states.is_empty() {
-                            Err(Signal::Stop(id))
-                        } else {
-                            Ok(())
-                        }
-                    });
-                    calls::stopped(result, id)?;
-                    finish(&states, emit)
-                }
+                ("select", 1) => selected(argument(args, 0)?, input, env, change, emit),
                 ("getpath", 1) => {
                     let mut states = vec![input.clone()];
                     let id = env.id()?;
@@ -384,16 +373,12 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             }
         }
         Expr::Fold(each, values, pat, args) => {
-            let mut inputs = Vec::new();
-            eval(values, input, env, &mut |x| {
-                inputs.push(x.clone());
-                Ok(())
-            })?;
+            let inputs = source::Values::new(values, input, env);
             apply(
                 argument(args, 0)?,
                 input,
                 env,
-                &mut |value, out| fold_paths(&inputs, *each, pat, args, value, env, change, out),
+                &mut |value, out| fold_paths(&inputs, 0, *each, pat, args, value, env, change, out),
                 emit,
             )
         }
@@ -401,9 +386,80 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
     }
 }
 
+// Value parameters form a sequence of updates. A filter parameter
+// retains the caller's scope and can be invoked repeatedly by the body.
+#[unconfined]
+fn function(
+    def: &Definition,
+    args: &[Expr],
+    input: &Value,
+    caller: &Env,
+    scope: &Env,
+    change: &Change<'_>,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    if def.args.iter().zip(args).all(|(p, a)| !p.starts_with('$') || machine::single(a, None)) {
+        return calls::parameters(&def.args, args, input, caller, scope, &mut |ctx| {
+            apply(&def.body, input, ctx, change, emit)
+        });
+    }
+    // At the root each replacement can emit many results. Follow each
+    // branch immediately so first and break can stop the next replacement.
+    if let ([param], [arg]) = (def.args.as_slice(), args)
+        && let Some(name) = param.strip_prefix('$')
+        && !matches!(def.body, Expr::Path(_, _))
+        && source::incremental(arg, input, caller)
+    {
+        let values = source::Values::new(arg, input, caller);
+        return bind_updates(&def.body, name, &values, 0, input, scope, change, emit);
+    }
+    let mut states = vec![input.clone()];
+    let id = caller.id()?;
+    let result = calls::parameters(&def.args, args, input, caller, scope, &mut |ctx| {
+        advance(&mut states, &mut |v, out| apply(&def.body, v, ctx, change, out))?;
+        if states.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
+    });
+    calls::stopped(result, id)?;
+    finish(&states, emit)
+}
+
+#[unconfined]
+fn bind_updates(
+    body: &Expr,
+    name: &str,
+    values: &source::Values<'_>,
+    at: usize,
+    input: &Value,
+    env: &Env,
+    change: &Change<'_>,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    // Long sequences of value arguments use the same iterative update
+    // mechanism as an explicit binding in the filter.
+    if at >= 32 {
+        let mut cursor = at;
+        let mut states = vec![input.clone()];
+        while let Some(v) = values.get(cursor)? {
+            let ctx = env.push(Binding::Variable(name, &v));
+            advance(&mut states, &mut |x, out| apply(body, x, &ctx, change, out))?;
+            if states.is_empty() {
+                break;
+            }
+            cursor = cursor.saturating_add(1);
+        }
+        return finish(&states, emit);
+    }
+    let Some(v) = values.get(at)? else { return emit(input); };
+    let ctx = env.push(Binding::Variable(name, &v));
+    apply(body, input, &ctx, change, &mut |x| {
+        bind_updates(body, name, values, at.saturating_add(1), x, env, change, emit)
+    })
+}
+
 #[unconfined]
 fn fold_paths(
-    inputs: &[Value],
+    inputs: &source::Values<'_>,
+    at: usize,
     each: bool,
     pat: &Pattern,
     args: &[Expr],
@@ -412,16 +468,16 @@ fn fold_paths(
     change: &Change<'_>,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    let Some((head, rest)) = inputs.split_first() else {
+    let Some(head) = inputs.get(at)? else {
         return if each { emit(v) } else { change(v, emit) };
     };
-    bind(pat, head, env, &mut |ctx| {
+    bind(pat, &head, env, &mut |ctx| {
         apply(
             argument(args, 1)?,
             v,
             ctx,
             &mut |child, out| {
-                let mut onward = |x: &Value| fold_paths(rest, each, pat, args, x, env, change, out);
+                let mut onward = |x: &Value| fold_paths(inputs, at.saturating_add(1), each, pat, args, x, env, change, out);
                 if !each {
                     onward(child)
                 } else if args.len() == 3 {
@@ -449,6 +505,43 @@ fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit
     } else {
         change(v, emit)
     }
+}
+
+#[unconfined]
+fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
+    let mut states = vec![input.clone()];
+    let id = env.id()?;
+    let result = eval(test, input, env, &mut |choice| {
+        if truthy(choice) {
+            advance(&mut states, &mut |v, out| change(v, out))?;
+        }
+        if states.is_empty() {
+            Err(Signal::Stop(id))
+        } else {
+            Ok(())
+        }
+    });
+    calls::stopped(result, id)?;
+    finish(&states, emit)
+}
+
+// The library definition of recurse(f) updates the parent, then follows
+// f on the updated value. The native .. operator uses bottom-up walk.
+#[unconfined]
+fn recurse(args: &[Expr], input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
+    change(input, &mut |updated| {
+        let descend = |x: &Value, out: &mut Emit<'_>| recurse(args, x, env, change, out);
+        let Some(step) = args.first() else {
+            return each(updated, true, env, &descend, emit);
+        };
+        apply(step, updated, env, &mut |x, out| {
+            if let Some(test) = args.get(1) {
+                selected(test, x, env, &descend, out)
+            } else {
+                descend(x, out)
+            }
+        }, emit)
+    })
 }
 
 fn walk(input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
