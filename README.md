@@ -1,10 +1,14 @@
 # rjaq
 
-A command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq)
-written in [Rattle](https://github.com/anthropics/rattle). The compatibility
-target is [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
+rjaq is a command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq).
+It targets [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
 The executable parses and evaluates filters itself. Running it requires
 neither jaq nor a Rust toolchain.
+
+The interpreter and its native tests are **100% Native Rattle**. This
+count includes every source file under [`src/`](src/). It excludes
+external tests and their adapters in [`tests/`](tests/), build scripts
+and external dependencies.
 
 ```sh
 printf '%s\n' '{"users":[{"name":"Ada","active":true},{"name":"Lin","active":false}]}' |
@@ -75,14 +79,25 @@ input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
 file, following the pinned CLI.
 
-## Verification
+## Native Rattle requirements
 
-[The crate root](src/main.rt) selects the native Rattle dialect for the
-entire interpreter, including the test modules. Run
-`python3 scripts/check-dialect.py` to check for Rust files and dialect
-overrides in `src/` and count physical lines and contract annotations.
-The separate upstream test adapters use Rust. The dialect count excludes
-those adapters, Python and shell tooling, and external dependencies.
+[The crate root](src/main.rt) selects the native [Rattle](https://github.com/anthropics/rattle)
+dialect with `#![dialect(Rattle)]`. Child modules inherit this setting.
+Keep all interpreter code and native tests in `.rt` files. Do not add
+`.rs` files or use Rust dialect fallbacks such as `#![dialect(Rust)]`,
+including in inline modules.
+
+Run this check from the repository root before every commit. Fix any
+failures before committing.
+
+```sh
+python3 scripts/check-dialect.py
+```
+
+The [checker](scripts/check-dialect.py) scans `src/` for Rust files and
+Rust dialect overrides. It also reports module, line and contract counts.
+
+## Verification
 
 The default build checks the program and test crate, including the theorem
 and verdict for the executable. Functions that can perform external I/O,
