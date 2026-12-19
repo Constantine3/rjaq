@@ -118,8 +118,8 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
         }
         Expr::Neg(x) | Expr::Collect(x) => visit(x, scope)?,
         Expr::Interpolate(format, xs) => {
-            if let Some(name) = format {
-                check_call(name, 0, scope)?;
+            if let Some(format) = format {
+                check_call(&format.name, 0, scope)?;
             }
             for x in xs {
                 visit(x, scope)?;

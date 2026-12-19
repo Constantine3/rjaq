@@ -77,7 +77,7 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         }
         Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
         Expr::Interpolate(format, parts) => {
-            interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)
+            interpolate(format.as_ref().map(|f| f.name.as_str()), parts, input, env, &mut Vec::new(), emit)
         }
         Expr::Neg(body) => each(body, input, env, &mut |v| match v {
             Ok(value) => computed(ops::negate(value), emit),
@@ -160,6 +160,9 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                 None => {}
             }
             match (name.as_str(), args.as_slice()) {
+                // After lexical lookup, each builtin formatter produces
+                // exactly one value or a catchable conversion error.
+                (fmt, []) if fmt.starts_with('@') => computed(crate::builtins::format_value(fmt, input), emit),
                 ("error", [arg]) => each(arg, input, env, &mut |v| match v {
                     Ok(x) => emit(Err(Signal::Error(x.clone()))),
                     Err(signal) => emit(Err(signal)),

@@ -28,6 +28,14 @@ pub enum Assign {
     Default,
 }
 
+// Resolution decides whether a formatter can return a non-string. Keep
+// the final token boundary of each escaped prefix until then.
+#[derive(Drop)]
+pub struct Formatter {
+    pub name: String,
+    pub splits: Vec<(usize, usize)>,
+}
+
 #[derive(Drop)]
 pub enum Expr {
     Id,
@@ -42,7 +50,7 @@ pub enum Expr {
     Neg(Box<Expr>),
     Collect(Box<Expr>),
     // Alternating literal spans and expressions, starting and ending with a span.
-    Interpolate(Option<String>, Vec<Expr>),
+    Interpolate(Option<Box<Formatter>>, Vec<Expr>),
     // An omitted value looks up the key expression on the input.
     Object(Vec<(Expr, Option<Expr>)>),
     Try(Box<Expr>, Box<Expr>),
@@ -650,7 +658,11 @@ impl Lexer<'_> {
         self.expect(b'"')?;
         let mut start = self.pos;
         let mut parts = Vec::new();
-        let mut escaped = false;
+        let mut format = fmt.map(|name| Box::new(Formatter {
+            name: name.to_string(),
+            splits: Vec::new(),
+        }));
+        let mut escape_end = None;
         loop {
             let bytes = self.text.as_bytes().get(self.pos..).ok_or("invalid token boundaries")?;
             self.advance(crate::json::string_span(bytes, false));
@@ -661,9 +673,22 @@ impl Lexer<'_> {
                 let span = self.text.get(start..self.pos).ok_or("invalid token boundaries")?;
                 // Plain filter text is already valid UTF-8. Escaped spans
                 // still use the shared literal decoder.
-                let text = if escaped {
+                let text = if let Some(end) = escape_end {
                     let mut cursor = 0;
-                    literal(&format!("\"{}\"", span), &mut cursor)?
+                    let value = literal(&format!("\"{}\"", span), &mut cursor)?;
+                    if byte != b'"' && let Some(f) = &mut format && let Value::Str(s) = &value {
+                        // A final escape is one scalar. Otherwise the bytes
+                        // after the last escape form a single plain token.
+                        let split = if end == self.pos {
+                            s.char_indices().next_back().map_or(0, |(i, _)| i)
+                        } else {
+                            s.len().saturating_sub(self.pos.saturating_sub(end))
+                        };
+                        if split > 0 {
+                            f.splits.push((parts.len(), split));
+                        }
+                    }
+                    value
                 } else {
                     Value::Str(span.to_string())
                 };
@@ -677,19 +702,19 @@ impl Lexer<'_> {
                 self.expect(b')')?;
                 parts.push(expr);
                 start = self.pos;
-                escaped = false;
+                escape_end = None;
             } else {
                 self.advance(1);
-                if byte == b'\\' && self.peek().is_some() {
-                    escaped = true;
+                if byte == b'\\' && let Some(code) = self.peek() {
                     self.advance(1);
+                    escape_end = Some(if code == b'u' { self.pos.saturating_add(4) } else { self.pos });
                 }
             }
         }
         if parts.len() == 1 && fmt.is_none() {
             Ok(parts.remove(0))
         } else {
-            Ok(Expr::Interpolate(fmt.map(|s| s.to_string()), parts))
+            Ok(Expr::Interpolate(format, parts))
         }
     }
 }

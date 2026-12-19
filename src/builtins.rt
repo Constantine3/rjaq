@@ -309,9 +309,8 @@ pub(crate) fn selector(name: &str) -> bool {
 // only those that survive.
 pub(crate) fn map_simple(name: &str, items: &[Value]) -> Option<ResultValue> {
     match name {
-        "tonumber" | "toboolean" | "tostring" | "tojson" | "@json" => {
-            Some(map_conversion(name, items))
-        }
+        "tonumber" | "toboolean" | "tostring" | "tojson" => Some(map_conversion(name, items)),
+        _ if name.starts_with('@') => Some(map_conversion(name, items)),
         "type" => Some(Ok(Value::array(items.iter().map(type_value).collect()))),
         _ if selector(name) => {
             let kept = items.iter().filter(|x| selects(name, x) == Some(true));
@@ -325,12 +324,16 @@ fn type_value(item: &Value) -> Value {
     Str(type_name(item).to_string())
 }
 
+pub(crate) fn format_value(name: &str, input: &Value) -> ResultValue {
+    format::apply(name, &[], input)
+}
+
 // Each successful scalar conversion contributes exactly one owned value.
 // Stop on the first error, just as the ordinary map callback would.
 fn map_conversion(name: &str, items: &[Value]) -> ResultValue {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        out.push(format::apply(name, &[], item)?);
+        out.push(format_value(name, item)?);
     }
     Ok(Value::array(out))
 }
@@ -338,7 +341,7 @@ fn map_conversion(name: &str, items: &[Value]) -> ResultValue {
 // Codecs use single-value text conversions. Keep this path independent
 // of the effectful evaluator and its time-zone file access.
 pub fn formatted_bytes(name: &str, input: &Value) -> Result<Vec<u8>, String> {
-    match format::apply(name, &[], input)? {
+    match format_value(name, input)? {
         Str(s) => Ok(s.into_bytes()),
         Bytes(b) | Raw(b) => Ok(b),
         _ => Err(format!("{} did not produce text", name)),

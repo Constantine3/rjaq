@@ -420,7 +420,8 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
             for part in parts.iter_mut() {
                 resolve(part, scope);
             }
-            if let Some(name) = format {
+            if let Some(format) = format {
+                let parser::Formatter { name, splits } = format.as_mut();
                 // Builtin formatters always produce text. A user formatter
                 // may produce any value, so retain normal, right-associated
                 // addition for its results and omit empty literal spans.
@@ -432,13 +433,24 @@ fn resolve(expr: &mut Expr, scope: &mut Names) {
                 {
                     rename(name, 0, scope);
                     let mut sum = None;
-                    while let Some(part) = parts.pop() {
+                    while let Some(mut part) = parts.pop() {
                         let term = if parts.len() % 2 == 1 {
                             let call = Expr::Call(name.clone(), Vec::new());
                             Expr::Pipe(Box::new(part), Box::new(call))
                         } else if matches!(&part, Expr::Literal(Value::Str(s)) if s.is_empty()) {
                             continue;
                         } else {
+                            // Only the final literal token is the operand
+                            // shown in a caught type error from addition.
+                            if let Some(&(i, split)) = splits.last()
+                                && i == parts.len()
+                                && let Expr::Literal(Value::Str(s)) = &mut part
+                                && let Some(rest) = sum.take()
+                            {
+                                splits.pop();
+                                let last = Expr::Literal(Value::Str(s.split_off(split)));
+                                sum = Some(Expr::Binary(parser::Op::Add, Box::new(last), Box::new(rest)));
+                            }
                             part
                         };
                         sum = Some(match sum {

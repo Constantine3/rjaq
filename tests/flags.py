@@ -340,6 +340,14 @@ class Flags(unittest.TestCase):
             with self.subTest(data=data):
                 self.check(["--from", "yaml", "-c"], data, expected + b"\n")
 
+    def test_xml_declaration_and_special_nodes(self):
+        for separator in (b" ", b"\t", b"\r", b"\n", b"\r\n"):
+            self.check(["--from", "xml", "-c"], b"<?xml" + separator + b'version="1.0"?><r/>',
+                       b'{"xmldecl":{"version":"1.0"}}\n{"t":"r"}\n')
+        for node in (b'{"pi":{"target":"t","name":"a"}}',
+                     b'{"doctype":{"name":"n","target":"a"}}'):
+            self.check(["--to", "xml"], node, status=2)
+
     def test_xml_attribute_quotes(self):
         for document in [
             b"""<p title='say "hi"'/>\n""",

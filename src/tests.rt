@@ -138,6 +138,40 @@ fn xml_preserves_attribute_quotes_and_entities() {
 
 #[test]
 #[unconfined]
+fn xml_name_ranges_and_processing_instruction_text() {
+    let node = r#"{"t":"🧪","a":{"x":"first","\u1680x":"second"},"c":[{"t":"e\u0301·x"},{"pi":{"target":"a\u203fb","content":"\u3000text"}}]}"#;
+    check("toxml | fromxml | .a | [.x, .[\"\\u1680x\"]]", node, &[r#"["first","second"]"#]);
+    check("toxml | fromxml | [.t,.c[0].t,.c[1].pi.content]", node, &[r#"["🧪","é·x","　text"]"#]);
+    for invalid in [r#""<·a/>""#, r#""<\u0301e/>""#, r#""<x\u00a0a='v'/>""#] {
+        assert!(run("fromxml", invalid).is_err());
+    }
+}
+
+#[test]
+#[unconfined]
+fn xml_wide_attributes_keep_order_and_independent_updates() {
+    check(
+        r#"[range(65) | " k\(.)='\(.)'"] | join("") |
+            ("<r" + . + "/>") | fromxml | .a as $a | .a.k0 = "new" |
+            [($a|length), ($a|keys_unsorted|.[32]), $a.k0, .a.k0, .a.k64]"#,
+        "null",
+        &[r#"[65,"k32","0","new","64"]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn xml_special_nodes_reject_unrecognised_fields() {
+    for node in [
+        r#"{"pi":{"target":"job","extra":"ignored"}}"#,
+        r#"{"doctype":{"name":"root","content":"ignored"}}"#,
+    ] {
+        check("try toxml catch false", node, &["false"]);
+    }
+}
+
+#[test]
+#[unconfined]
 fn overflow_promotes_and_demotes() {
     check(
         ".+1 | ., .-1",
@@ -827,6 +861,35 @@ fn formatted_keys_and_shorthand() {
         &["7"],
     );
     check(r#"def @x: error("unused"); @x "plain""#, "null", &[r#""plain""#]);
+}
+
+#[test]
+#[unconfined]
+fn formatter_errors_use_the_adjacent_literal_token() {
+    check(
+        r#"def @f: 42; try @f "a\nb\r\(.)" catch ."#,
+        "null",
+        &[r#""cannot calculate \"\\r\" + 42""#],
+    );
+    check(
+        r#"def @html: 42; try @html "a\u2764中文\(.)" catch ."#,
+        "null",
+        &[r#""cannot calculate \"中文\" + 42""#],
+    );
+    check(
+        r#"@html "a\u2764中文\(.)""#,
+        r#""&""#,
+        &[r#""a❤中文&amp;""#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn builtin_formatters_in_maps_and_products() {
+    check("map(@html)", r#"[1,true,"<&",null]"#, &[r#"["1","true","&lt;&amp;","null"]"#]);
+    check("def @html: ., .+1; map(@html)", "[2,4]", &["[2,3,4,5]"]);
+    check("try map(@csv) catch false", r#"[["a"],true,["b"]]"#, &["false"]);
+    check("[try (@csv + empty) catch false]", "true", &["[]"]);
 }
 
 #[test]

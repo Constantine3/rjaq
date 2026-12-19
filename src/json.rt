@@ -39,7 +39,7 @@ impl std::ops::Deref for Fields {
 }
 
 impl Fields {
-    fn new(items: Vec<(String, Value)>) -> Self {
+    pub(crate) fn new(items: Vec<(String, Value)>) -> Self {
         Self { items, index: None }
     }
 
@@ -135,7 +135,7 @@ impl Fields {
     // Most JSON records have only a few keys. Keep their existing linear
     // scan and allocate the index only when the object grows past 32.
     #[inline]
-    fn insert(&mut self, key: String, value: Value) {
+    pub(crate) fn insert(&mut self, key: String, value: Value) {
         if self.items.len() < 32 {
             return put(&mut self.items, key, value);
         }
