@@ -507,6 +507,72 @@ fn mapped_selectors_respect_local_definitions() {
 
 #[test]
 #[unconfined]
+fn ordered_filters_report_the_input_before_evaluating_keys() {
+    check(
+        r#"[try sort_by(error(7)) catch ., try (false | max_by(.)) catch .,
+            try ("bad" | unique_by(.)) catch ., try (3 | group_by(empty)) catch .]"#,
+        "null",
+        &[r#"["cannot use null as array","cannot use false as array","cannot use \"bad\" as array","cannot use 3 as array"]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn ordered_field_pairs_preserve_ties_and_missing_keys() {
+    check(
+        r#"[(sort_by(.k.a,.t)|map(.id)), (group_by([.k.a,.t])|map(map(.id))),
+            (unique_by(.k.a,.t)|map(.id)), (max_by(.k.a)|.id)]"#,
+        r#"[{"id":0,"k":{"a":3},"t":1},{"id":1,"t":2},{"id":2,"k":{"a":3},"t":0},
+            {"id":3,"t":2},{"id":4,"k":{"a":3},"t":1}]"#,
+        &["[[1,3,2,0,4],[[1,3],[2],[0,4]],[1,2,0],4]"],
+    );
+    check(
+        "[try sort_by(.k.x) catch ., try sort_by(.k.x?) catch .]",
+        r#"[{"k":{"x":2}},{"k":17},{"k":{"x":1}}]"#,
+        &[r#"["cannot index 17 with \"x\"",[{"k":17},{"k":{"x":1}},{"k":{"x":2}}]]"#],
+    );
+    check(
+        "[sort_by(.),unique_by(.),group_by(.)]",
+        r#"[2,0,2,1,0]"#,
+        &["[[0,0,1,2,2],[0,1,2],[[0,0],[1],[2,2]]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn integer_sort_preserves_mixed_numeric_representatives() {
+    check(
+        "[sort,unique]",
+        "[2,-2,1,1,2,-2,2]",
+        &["[[-2,-2,1,1,2,2,2],[-2,1,2]]"],
+    );
+    check(
+        "[sort,unique]",
+        "[2.0,-2,1.0,1,2,-2,2.0]",
+        &["[[-2,-2,1.0,1,2.0,2,2.0],[-2,1.0,2.0]]"],
+    );
+    check(
+        r#"[(sort_by(.a,.b)|map(.id)),(unique_by([.a,.b])|map(.id))]"#,
+        r#"[{"id":0,"a":1,"b":3},{"id":1,"a":0,"b":9},
+            {"id":2,"a":1,"b":2},{"id":3,"a":1,"b":3}]"#,
+        &["[[1,2,0,3],[1,2,0]]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn computed_object_keys_keep_their_scope_and_cardinality() {
+    check(
+        r#"[reduce (1,2,3) as $r ({}; .["k"+($r|tostring)] = $r),
+            reduce (1,2) as $r ({}; .["k\($r)"] //= $r),
+            (def tostring: "a","b"; reduce 7 as $r ({}; .[$r|tostring]=$r))]"#,
+        "null",
+        &[r#"[{"k1":1,"k2":2,"k3":3},{"k1":1,"k2":2},{"a":7,"b":7}]"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn grouped_objects_share_no_mutations() {
     check(
         ". as $src | (group_by(.k) | .[2][0].v = 9) as $g |

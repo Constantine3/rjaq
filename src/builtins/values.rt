@@ -485,7 +485,21 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "nth" => return lookup(input, arg(args, 0)?),
         "flatten" => return flatten(input, args.first()),
         "reverse" | "sort" | "unique" => {
-            let mut values = array(input)?.to_vec();
+            let items = array(input)?;
+            // Equal integers have identical representations. Keep the stable
+            // value sort for mixed types, including integer and decimal ties.
+            if name != "reverse" && items.iter().all(|x| matches!(x, Int(_))) {
+                let mut numbers = Vec::with_capacity(items.len());
+                for item in items {
+                    if let Int(n) = item { numbers.push(*n); }
+                }
+                numbers.sort_unstable();
+                if name == "unique" {
+                    numbers.dedup();
+                }
+                return Ok(Value::array(numbers.into_iter().map(Int).collect()));
+            }
+            let mut values = items.to_vec();
             if name == "reverse" {
                 values.reverse();
             } else {

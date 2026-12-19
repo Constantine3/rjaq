@@ -467,29 +467,36 @@ fn quantifier(all: bool, args: &[Expr], input: &Value, env: &Env, emit: &mut Emi
     emit(&Value::Bool(result))
 }
 
-// A field on an object always yields exactly one borrowed key, with
-// null for a missing field. Avoid building a temporary array per row.
-fn field_name(f: &Expr) -> Option<&String> {
-    let Expr::Path(base, steps) = f else { return None; };
-    let [Step { lookup: Lookup::Key(field), range: false, .. }] = steps.as_slice() else {
-        return None;
-    };
-    matches!(&**base, Expr::Id).then_some(field)
+// Identity and field chains can borrow their keys directly. Falling back
+// for non-objects preserves optional steps and ordinary indexing errors.
+fn field_path(f: &Expr) -> Option<&[Step]> {
+    match f {
+        Expr::Id => Some(&[]),
+        Expr::Path(base, steps) if matches!(&**base, Expr::Id)
+            && steps.iter().all(|s| !s.range && matches!(s.lookup, Lookup::Key(_))) =>
+        {
+            Some(steps)
+        }
+        _ => None,
+    }
 }
 
-fn field_keys<'a, K: Drop>(
-    f: &Expr,
+fn field_at<'a>(path: &[Step], mut x: &'a Value, null: &'a Value) -> Option<&'a Value> {
+    for step in path {
+        if matches!(x, Value::Null) { return Some(null); }
+        let (Value::Object(fields), Lookup::Key(name)) = (x, &step.lookup) else { return None; };
+        x = fields.field(name).unwrap_or(null);
+    }
+    Some(x)
+}
+
+fn keyed_rows<'a, K: Drop>(
     xs: &'a [Value],
-    null: &'a Value,
     extract: impl Fn(&'a Value) -> Option<K> + Drop + std::marker::Unconditional,
 ) -> Option<Vec<(K, &'a Value)>> {
-    let field = field_name(f)?;
     let mut keyed = Vec::with_capacity(xs.len());
     for x in xs {
-        let Value::Object(fields) = x else {
-            return None;
-        };
-        keyed.push((extract(fields.field(field).unwrap_or(null))?, x));
+        keyed.push((extract(x)?, x));
     }
     Some(keyed)
 }
@@ -506,14 +513,13 @@ fn extreme<'a>(
     if matches!(f, Expr::Id) {
         return Ok(ops::extreme(xs, max));
     }
-    if let Some(field) = field_name(f) {
+    if let Some(path) = field_path(f) {
         let mut best = None;
         let mut key = None;
         for x in xs {
-            let Value::Object(fields) = x else {
+            let Some(k) = field_at(path, x, &Value::Null) else {
                 return computed_extreme(max, f, xs, env);
             };
-            let k = fields.field(field).unwrap_or(&Value::Null);
             if key.is_none_or(|prior| ops::prefer(k, prior, max)) {
                 key = Some(k);
                 best = Some(x);
@@ -556,7 +562,7 @@ fn computed_extreme<'a>(
 #[unconfined]
 fn ordered(name: &str, f: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let Value::Array(xs) = input else {
-        return Err("expected array".to_string().into());
+        return Err(builtins::type_error(input, "array").into());
     };
     if name.starts_with("min") || name.starts_with("max") {
         return match extreme(name.starts_with("max"), f, xs, env)? {
@@ -566,16 +572,36 @@ fn ordered(name: &str, f: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) 
         };
     }
     let null = Value::Null;
-    // Keep integer keys next to their rows during sorting. If even one
-    // field is missing or non-integral, retain the full value ordering.
-    if let Some(keyed) = field_keys(f, xs, &null, |k| match k {
-        Value::Int(n) => Some(*n),
-        _ => None,
-    }) {
-        return order_by(name, keyed, |a, b| a.cmp(b), emit);
-    }
-    if let Some(keyed) = field_keys(f, xs, &null, |k| Some(k)) {
-        return order_by(name, keyed, |a, b| ops::compare(a, b), emit);
+    // Wrapping all key sequences in one array leaves their lexicographic
+    // order unchanged. Only unwrap for statically known field projections.
+    let keys = if let Expr::Collect(inner) = f { &**inner } else { f };
+    if let Some(path) = field_path(keys) {
+        if let Some(keyed) = keyed_rows(xs, |x| match field_at(path, x, &null)? {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }) {
+            return order_by(name, keyed, |a, b| a.cmp(b), emit);
+        }
+        if let Some(keyed) = keyed_rows(xs, |x| field_at(path, x, &null)) {
+            return order_by(name, keyed, |a, b| ops::compare(a, b), emit);
+        }
+    } else if let Expr::Comma(l, r) = keys
+        && let (Some(left), Some(right)) = (field_path(l), field_path(r))
+    {
+        if let Some(keyed) = keyed_rows(xs, |x| {
+            let Value::Int(a) = field_at(left, x, &null)? else { return None; };
+            let Value::Int(b) = field_at(right, x, &null)? else { return None; };
+            Some((*a, *b))
+        }) {
+            return order_by(name, keyed, |a, b| a.cmp(b), emit);
+        }
+        if let Some(keyed) = keyed_rows(xs, |x| {
+            Some((field_at(left, x, &null)?, field_at(right, x, &null)?))
+        }) {
+            return order_by(name, keyed, |a, b| {
+                ops::compare(a.0, b.0).then_with(|| ops::compare(a.1, b.1))
+            }, emit);
+        }
     }
     let mut keyed = Vec::with_capacity(xs.len());
     for x in xs.iter() {

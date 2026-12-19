@@ -58,7 +58,8 @@ fn single(expr: &Expr) -> bool {
 // A locally redefined conversion can yield a stream instead.
 fn single_rhs(expr: &Expr, env: &Env) -> bool {
     match expr {
-        Expr::Pipe(l, r) => single_rhs(l, env) && single_rhs(r, env),
+        Expr::Pipe(l, r) | Expr::Binary(_, l, r) => single_rhs(l, env) && single_rhs(r, env),
+        Expr::Interpolate(_, parts) => parts.iter().all(|x| single_rhs(x, env)),
         Expr::Call(name, args) => args.is_empty()
             && matches!(name.as_str(), "tonumber" | "tostring" | "toboolean" | "tojson"
                 | "@json" | "@uri" | "@urid" | "@base64" | "@base64d")
@@ -78,7 +79,7 @@ fn one(expr: &Expr, state: &Value, env: &Env) -> Result<Value, Signal> {
 }
 
 // Only a direct, single-valued object index can reuse the accumulator.
-fn index(place: &Expr) -> Option<&Expr> {
+fn index<'a>(place: &'a Expr, env: &Env) -> Option<&'a Expr> {
     let Expr::Path(base, steps) = place else {
         return None;
     };
@@ -88,16 +89,7 @@ fn index(place: &Expr) -> Option<&Expr> {
     if !matches!(&**base, Expr::Id) {
         return None;
     }
-    match key {
-        Expr::Var(_) | Expr::Literal(_) => Some(key),
-        Expr::Path(root, path)
-            if matches!(&**root, Expr::Var(_) | Expr::Id)
-                && path.iter().all(|s| !s.optional && matches!(s.lookup, Lookup::Key(_))) =>
-        {
-            Some(key)
-        }
-        _ => None,
-    }
+    single_rhs(key, env).then_some(key)
 }
 
 impl<'a> Fold<'a> {
@@ -188,7 +180,7 @@ impl<'a> Fold<'a> {
         let local = scope.map(|defs| ctx.push(Binding::Functions(defs)));
         let rhs = local.as_ref().unwrap_or(ctx);
         let key = match update {
-            Update::Set(_, place) if matches!(state, Value::Object(_)) => index(place),
+            Update::Set(_, place) if matches!(state, Value::Object(_)) => index(place, ctx),
             _ => None,
         };
         if (matches!(update, Update::Add) || key.is_some()) && single_rhs(expr, rhs) {
