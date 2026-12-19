@@ -55,9 +55,16 @@ fn batch_output(expr: &parser::Expr) -> Option<bool> {
             let right = batch_output(right)?;
             Some(left || right)
         }
+        Expr::Call(name, args) if matches!(args.as_slice(), [Expr::Literal(_)])
+            && matches!(name.as_str(), "ltrimstr" | "rtrimstr" | "startswith" | "endswith") =>
+        {
+            Some(false)
+        }
         Expr::Call(name, args) if args.is_empty() => match name.as_str() {
             "fromjson" => Some(true),
             "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
+            | "trim" | "ltrim" | "rtrim" | "ascii_upcase" | "ascii_downcase"
+            | "explode" | "implode" | "length" | "utf8bytelength"
             | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid" =>
                 Some(false),
             _ => None,

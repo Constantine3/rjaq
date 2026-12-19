@@ -427,6 +427,8 @@ class Flags(unittest.TestCase):
             (".events[].id", b'{"events":[{"id":1},{"id":2}]}', b"1\n2\n"),
             ("input,input", b"3\n", b"3\n"),
             (".[] | fromjson | tojson", b'["1 2","true"]', b'"1"\n"2"\n"true"\n'),
+            (".[] | trim | ascii_downcase", b'[" A", "B "]', b'"a"\n"b"\n'),
+            ('.[] | ltrimstr("id:") | length', b'["id:a","id:bc"]', b"1\n2\n"),
             ("fromjson | .[]", b'"[1,2]"', b"1\n2\n"),
         ]:
             flags = "-nc" if expr.startswith("input") else "-c"
@@ -471,6 +473,14 @@ class Flags(unittest.TestCase):
                 path.write_bytes(data)
                 self.check(["--raw-input0", "-cs", ".", path], expected=expected)
                 self.check(["--raw-input0", "-cs", "."], data, expected)
+
+    def test_raw_unicode_transform_boundaries(self):
+        raw = b"\xffA" + "雪".encode() + b"z\xf0\x9f"
+        for count in [1, 21, 22, 43, 65, 4097]:
+            pad = "\u3000".encode() * count
+            self.check(["-Rsr", "trim | ascii_upcase"], pad + raw + pad, raw.upper() + b"\n")
+            self.check(["-Rsr", "explode | implode"], raw + pad, raw + pad + b"\n")
+        self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', b'"A"\n', status=5)
 
     def test_raw_record_boundaries(self):
         for size in (8191, 8192, 8193):

@@ -1197,3 +1197,64 @@ fn embedded_events_stop_before_an_incomplete_trailing_record() {
         &[r#""tool=\"雪\" args=[true,\"x\"]""#],
     );
 }
+
+#[test]
+#[unconfined]
+fn implode_identifies_the_first_invalid_integer() {
+    for (input, expected) in [
+        ("[65,55296,1114112]", r#""cannot use 55296 as character""#),
+        ("[1114112]", r#""cannot use 1114112 as character""#),
+        ("[-256]", r#""cannot use -256 as character""#),
+        ("[-9223372036854775808]", r#""cannot use -9223372036854775808 as character""#),
+        ("[1.25]", r#""cannot use 1.25 as integer""#),
+    ] {
+        check("try implode catch .", input, &[expected]);
+    }
+    check("implode | explode", "[-195,-169,0,1114111]", &["[233,0,1114111]"]);
+}
+
+#[test]
+#[unconfined]
+fn codepoint_consumers_respect_bindings_and_raw_bytes() {
+    let s = r#""A雪🤖""#;
+    check(
+        "[[explode|.[]|.+1], (explode|length), (explode|implode), (explode|reverse|implode),
+          first(explode|.[]), last(explode|.[])]",
+        s,
+        &[r#"[[66,38635,129303],3,"A雪🤖","🤖雪A",65,129302]"#],
+    );
+    check(
+        "[(def explode: [88]; explode|implode), (def length: 9; explode|length),
+          (def implode: .[1]; explode|implode), (def reverse: .; explode|reverse|implode)]",
+        s,
+        &[r#"["X",9,38634,"A雪🤖"]"#],
+    );
+    check(
+        "implode | [length, utf8bytelength, (explode|length), [explode|.[]], (explode|implode|@base64)]",
+        "[-226,-130]",
+        &[r#"[1,2,2,[-226,-130],"4oI="]"#],
+    );
+    check("[limit(1; explode | .[] | if . == 65 then . else error end)]", s, &["[65]"]);
+    check("[try (explode | .[] | if . == 65 then . else error end) catch -1]", s, &["[65,-1]"]);
+}
+
+#[test]
+#[unconfined]
+fn trim_and_ascii_case_preserve_non_ascii_boundaries() {
+    check(
+        r#"[(ltrimstr("aba")|rtrimstr("aba")), (rtrimstr("aba")|ltrimstr("aba"))]"#,
+        r#""ababa""#,
+        &[r#"["ba","ab"]"#],
+    );
+    check(r#"ltrimstr(.[:1]) | rtrimstr(.[:1])"#, r#""🧪雪x雪""#, &[r#""雪x""#]);
+    check(
+        "implode | trim | [(ascii_upcase|explode), (ascii_downcase|explode)]",
+        "[12288,-255,32,97,90,223,-214,160]",
+        &["[[-255,32,65,90,223,-214],[-255,32,97,122,223,-214]]"],
+    );
+    check(
+        r#"[[scan("[Z-a]";"i")], [scan("[^Z-a]";"i")]]"#,
+        r#""ZzAa""#,
+        &[r#"[["Z","z","A","a"],[]]"#],
+    );
+}

@@ -82,37 +82,41 @@ fn span(input: &[u8]) -> Result<(&str, &[u8], &[u8]), String> {
 }
 
 fn explode(v: &Value) -> ResultValue {
-    if matches!(v, Bytes(_)) {
-        return Err(type_error(v, "string"));
-    }
-    let mut rest = bytes(v)?;
-    let mut codes = Vec::new();
-    while !rest.is_empty() {
-        let (valid, bad, tail) = span(rest)?;
-        for ch in valid.chars() {
-            codes.push(Int(ch as i64));
+    let codes = match v {
+        Str(s) => {
+            let mut codes = Vec::with_capacity(s.chars().count());
+            codes.extend(s.chars().map(|ch| Int(ch as i64)));
+            codes
         }
-        for &b in bad {
-            codes.push(Int(-i64::from(b)));
+        Raw(bytes) => {
+            let mut codes = Vec::new();
+            for chunk in bytes.utf8_chunks() {
+                codes.extend(chunk.valid().chars().map(|ch| Int(ch as i64)));
+                codes.extend(chunk.invalid().iter().map(|b| Int(-i64::from(*b))));
+            }
+            codes
         }
-        rest = tail;
-    }
+        _ => return Err(type_error(v, "string")),
+    };
     Ok(Value::array(codes))
 }
 
 fn implode(v: &Value) -> ResultValue {
-    let mut data = Vec::new();
-    for item in array(v)? {
+    let items = array(v)?;
+    let mut data = Vec::with_capacity(items.len());
+    for item in items {
         let n = integer(item)?;
-        if n < 0 && n >= -255 {
-            data.push((-n) as u8);
-        } else if n >= 0 && n <= 0x10ffff {
-            let ch =
-                char::from_u32(n as u32).ok_or_else(|| "invalid Unicode scalar".to_string())?;
+        if (0..=127).contains(&n) {
+            data.push(n as u8);
+        } else if (-255..0).contains(&n) {
+            data.push(n.unsigned_abs() as u8);
+        } else {
+            let ch = u32::try_from(n)
+                .ok()
+                .and_then(char::from_u32)
+                .ok_or_else(|| type_error(item, "character"))?;
             let mut buf = [0u8; 4];
             data.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-        } else {
-            return Err("invalid Unicode scalar".to_string());
         }
     }
     Ok(string(data))
@@ -242,30 +246,35 @@ fn transform(
 }
 
 fn trim(v: &Value, name: &str) -> ResultValue {
-    let bytes = match v {
-        Str(s) => s.as_bytes(),
-        Raw(s) => s.as_slice(),
-        _ => return Err(type_error(v, "string")),
+    let Raw(bytes) = v else {
+        let s = text(v)?;
+        return Ok(Str(match name {
+            "ltrim" => s.trim_start(),
+            "rtrim" => s.trim_end(),
+            _ => s.trim(),
+        }.to_string()));
     };
-    let lossy = String::from_utf8_lossy(bytes);
-    let left = if name == "rtrim" {
-        0
-    } else {
-        lossy.len().saturating_sub(lossy.trim_start().len())
-    };
-    let right = if name == "ltrim" {
-        0
-    } else {
-        lossy.len().saturating_sub(lossy.trim_end().len())
-    };
-    // The replacement character is never whitespace. Both trimmed spans
-    // therefore end before any malformed bytes and have their original width.
-    Ok(string(
-        bytes
-            .get(left..bytes.len().saturating_sub(right).max(left))
-            .ok_or("invalid trim range")?
-            .to_vec(),
-    ))
+    // A malformed sequence stops trimming just like a non-space character.
+    // Only the first and last valid runs can lose any bytes.
+    let mut rest = bytes.as_slice();
+    if name != "rtrim" && let Some(chunk) = rest.utf8_chunks().next() {
+        let s = chunk.valid();
+        let n = s.len().saturating_sub(s.trim_start().len());
+        rest = rest.get(n..).ok_or("invalid trim range")?;
+    }
+    // Inspect the suffix in blocks. A code point cut by the left edge
+    // of the block is reconsidered after the complete trailing spaces.
+    while name != "ltrim" && !rest.is_empty() {
+        let suffix = rest.get(rest.len().saturating_sub(64)..).ok_or("invalid trim range")?;
+        let Some(chunk) = suffix.utf8_chunks().last() else { break; };
+        let s = chunk.valid();
+        let n = s.len().saturating_sub(s.trim_end().len());
+        if !chunk.invalid().is_empty() || n == 0 {
+            break;
+        }
+        rest = rest.get(..rest.len().saturating_sub(n)).ok_or("invalid trim range")?;
+    }
+    Ok(string(rest.to_vec()))
 }
 
 fn shell(v: &Value) -> ResultValue {
@@ -540,8 +549,15 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         "split" => return split(v, arg(args, 0)?),
         "join" => return join(v, arg(args, 0)?),
         "trim" | "ltrim" | "rtrim" => return trim(v, name),
-        "ascii_downcase" => return transform(v, |s| s.to_ascii_lowercase()),
-        "ascii_upcase" => return transform(v, |s| s.to_ascii_uppercase()),
+        // ASCII case conversion cannot change any UTF-8 continuation byte.
+        "ascii_downcase" => match v {
+            Raw(b) => string(b.to_ascii_lowercase()),
+            _ => Str(text(v)?.to_ascii_lowercase()),
+        },
+        "ascii_upcase" => match v {
+            Raw(b) => string(b.to_ascii_uppercase()),
+            _ => Str(text(v)?.to_ascii_uppercase()),
+        },
         "startswith" => Bool(bytes(v)?.starts_with(bytes(arg(args, 0)?)?)),
         "endswith" => Bool(bytes(v)?.ends_with(bytes(arg(args, 0)?)?)),
         "ltrimstr" | "rtrimstr" => {

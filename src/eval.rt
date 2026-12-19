@@ -163,6 +163,58 @@ pub fn run(
     }
 }
 
+fn stage(expr: &Expr) -> (&Expr, Option<&Expr>) {
+    match expr {
+        Expr::Pipe(head, rest) => (head, Some(rest)),
+        _ => (expr, None),
+    }
+}
+
+// Consume code points without allocating one Value per character. Only
+// fuse non-failing builtins, leaving the rest of the pipe to its caller
+// so that stops, errors and Cartesian products retain their usual scope.
+#[unconfined]
+fn codepoints(
+    left: &Expr,
+    right: &Expr,
+    input: &Value,
+    env: &Env,
+    emit: &mut (dyn FnMut(&Value, Option<&Expr>) -> Flow + Drop + std::marker::Unconditional),
+) -> Option<Flow> {
+    let Expr::Call(name, args) = left else { return None; };
+    if name != "explode" || !args.is_empty() || env.shadows(name, 0) {
+        return None;
+    }
+    let (head, tail) = stage(right);
+    if let Expr::Path(base, steps) = head
+        && matches!(&**base, Expr::Id)
+        && matches!(steps.as_slice(), [Step { lookup: Lookup::Each, .. }])
+        && let Value::Str(s) = input
+    {
+        return Some(s.chars().try_for_each(|c| emit(&Value::Int(c as i64), tail)));
+    }
+    let Expr::Call(name, args) = head else { return None; };
+    if !args.is_empty() || env.shadows(name, 0) {
+        return None;
+    }
+    match (name.as_str(), input) {
+        ("length", Value::Str(s)) => Some(emit(&crate::builtins::size(s.chars().count()), tail)),
+        ("implode", Value::Str(_)) => Some(emit(input, tail)),
+        // Negative codes reproduce every original byte. A concatenation
+        // of two raw strings may now be valid UTF-8, so classify it again.
+        ("implode", Value::Raw(bytes)) => Some(emit(&json::raw(bytes.clone()), tail)),
+        ("reverse", Value::Str(s)) => {
+            let (next, rest) = stage(tail?);
+            let Expr::Call(name, args) = next else { return None; };
+            if name != "implode" || !args.is_empty() || env.shadows(name, 0) {
+                return None;
+            }
+            Some(emit(&Value::Str(s.chars().rev().collect()), rest))
+        }
+        _ => None,
+    }
+}
+
 #[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
@@ -173,7 +225,15 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             eval(left, input, env, emit)?;
             eval(right, input, env, emit)
         }
-        Expr::Pipe(left, right) => eval(left, input, env, &mut |v| eval(right, v, env, emit)),
+        Expr::Pipe(left, right) => {
+            if let Some(flow) = codepoints(left, right, input, env, &mut |v, tail| match tail {
+                Some(rest) => eval(rest, v, env, emit),
+                None => emit(v),
+            }) {
+                return flow;
+            }
+            eval(left, input, env, &mut |v| eval(right, v, env, emit))
+        }
         Expr::Binary(..) | Expr::Neg(_) | Expr::Object(_) | Expr::Interpolate(..)
         | Expr::If(..) | Expr::Alt(..) | Expr::Try(..) | Expr::Label(..) | Expr::Call(..) => {
             product::each(expr, input, env, &mut |v| emit(v?))

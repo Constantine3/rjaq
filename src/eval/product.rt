@@ -63,10 +63,18 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
             each(l, input, env, emit)?;
             each(r, input, env, emit)
         }
-        Expr::Pipe(l, r) => each(l, input, env, &mut |x| match x {
-            Ok(v) => each(r, v, env, emit),
-            Err(signal) => emit(Err(signal)),
-        }),
+        Expr::Pipe(l, r) => {
+            if let Some(flow) = codepoints(l, r, input, env, &mut |v, tail| match tail {
+                Some(rest) => each(rest, v, env, emit),
+                None => emit(Ok(v)),
+            }) {
+                return flow;
+            }
+            each(l, input, env, &mut |x| match x {
+                Ok(v) => each(r, v, env, emit),
+                Err(signal) => emit(Err(signal)),
+            })
+        }
         Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),
         Expr::Interpolate(format, parts) => {
             interpolate(format.as_deref(), parts, input, env, &mut Vec::new(), emit)

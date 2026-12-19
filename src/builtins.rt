@@ -287,7 +287,7 @@ fn selects(name: &str, v: &Value) -> Option<bool> {
     })
 }
 
-fn size(n: usize) -> Value {
+pub(crate) fn size(n: usize) -> Value {
     match i64::try_from(n) {
         Ok(i) => Int(i),
         Err(_) => Big(n.to_string()),
