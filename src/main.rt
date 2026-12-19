@@ -1,0 +1,193 @@
+//! rjaq runs one filter over a stream of JSON inputs.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod eval;
+mod index;
+mod json;
+mod ops;
+mod parser;
+
+use json::Value;
+use std::io::{self, BufRead, BufReader, Write};
+
+const HELP: &str = "Usage: rjaq [options] FILTER [FILE ...]
+Read whitespace-separated JSON values from files or stdin (-).
+
+  -c, --compact-output  print one JSON value per line (default)
+  -r, --raw-output      print strings without JSON quoting
+  -n, --null-input      run once with null instead of reading input
+  -e, --exit-status     exit 1 for false/null, 4 for no output
+  -h, --help            show this help
+  -V, --version         show the version
+  --                    end option processing
+
+Example: rjaq -r '.users[] | .name' users.json";
+
+struct Output {
+    raw: bool,
+    status: i32,
+}
+
+impl Output {
+    fn apply(&mut self, filter: &parser::Expr, input: &Value) -> Result<(), String> {
+        eval::run(filter, input, &mut |value| {
+            let mut line = match value {
+                Value::Str(s) if self.raw => s.clone(),
+                _ => json::stringify(value),
+            };
+            line.push('\n');
+            io::stdout()
+                .write_all(line.as_bytes())
+                .map_err(|e| e.to_string())?;
+            self.status = if matches!(value, Value::Null | Value::Bool(false)) {
+                1
+            } else {
+                0
+            };
+            Ok(())
+        })
+    }
+}
+
+// Keep just one unfinished group of lines. A JSON string may not contain an
+// unescaped newline. The JSON parser checks the actual syntax and nesting.
+fn scan_line(line: &str, mut depth: usize) -> usize {
+    let mut quoted = false;
+    let mut escaped = false;
+    for b in line.bytes() {
+        if escaped {
+            escaped = false;
+        } else if quoted && b == b'\\' {
+            escaped = true;
+        } else if b == b'"' {
+            quoted = !quoted;
+        } else if !quoted {
+            match b {
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    if quoted {
+        0
+    } else {
+        depth
+    }
+}
+
+fn process<R: BufRead>(
+    reader: &mut R,
+    filter: &parser::Expr,
+    out: &mut Output,
+) -> Result<(), String> {
+    let mut text = String::new();
+    let mut depth = 0;
+    let mut line = 1;
+    let mut first = 1;
+    loop {
+        let start = text.len();
+        let n = reader.read_line(&mut text).map_err(|e| e.to_string())?;
+        if n != 0 {
+            depth = scan_line(&text[start..], depth);
+            line += 1;
+            if depth != 0 {
+                continue;
+            }
+        }
+        let mut pos = 0;
+        while let Some(value) = json::parse_next(&text, &mut pos)
+            .map_err(|e| format!("input starting at line {}: {}", first, e))?
+        {
+            out.apply(filter, &value)?;
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        text.clear();
+        first = line;
+    }
+}
+
+fn cli() -> Result<i32, (i32, String)> {
+    let mut out = Output {
+        raw: false,
+        status: 4,
+    };
+    let mut null_input = false;
+    let mut exit_status = false;
+    let mut options = true;
+    let mut args = std::env::args().skip(1);
+    let filter = loop {
+        let Some(arg) = args.next() else {
+            return Err((2, "missing filter (try --help)".to_string()));
+        };
+        if !options {
+            break arg;
+        }
+        match arg.as_str() {
+            "--" => options = false,
+            "-h" | "--help" => {
+                println!("{}", HELP);
+                return Ok(0);
+            }
+            "-V" | "--version" => {
+                println!("rjaq 0.1.0");
+                return Ok(0);
+            }
+            "--compact-output" => {}
+            "--null-input" => null_input = true,
+            "--raw-output" => out.raw = true,
+            "--exit-status" => exit_status = true,
+            _ => {
+                let bytes = arg.as_bytes();
+                if bytes.len() < 2
+                    || bytes[0] != b'-'
+                    || !(bytes[1].is_ascii_alphabetic() || bytes[1] == b'-')
+                {
+                    break arg;
+                }
+                for flag in arg[1..].chars() {
+                    match flag {
+                        'c' => {}
+                        'r' => out.raw = true,
+                        'e' => exit_status = true,
+                        'n' => null_input = true,
+                        _ => return Err((2, format!("unknown option: {}", arg))),
+                    }
+                }
+            }
+        }
+    };
+    let expr = parser::parse(&filter).map_err(|e| (3, e))?;
+    if null_input {
+        out.apply(&expr, &Value::Null).map_err(|e| (5, e))?;
+    } else {
+        let mut files: Vec<String> = args.collect();
+        if files.is_empty() {
+            files.push("-".to_string());
+        }
+        for path in files {
+            if path.as_str() == "-" {
+                process(&mut io::stdin().lock(), &expr, &mut out).map_err(|e| (5, e))?;
+            } else {
+                let file = std::fs::File::open(path.as_str())
+                    .map_err(|e| (2, format!("{}: {}", path, e)))?;
+                process(&mut BufReader::new(file), &expr, &mut out)
+                    .map_err(|e| (5, format!("{}: {}", path, e)))?;
+            }
+        }
+    }
+    Ok(if exit_status { out.status } else { 0 })
+}
+
+fn main() {
+    match cli() {
+        Ok(code) => std::process::exit(code),
+        Err((code, reason)) => {
+            eprintln!("rjaq: {}", reason);
+            std::process::exit(code);
+        }
+    }
+}

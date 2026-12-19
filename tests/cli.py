@@ -1,0 +1,134 @@
+"""Run CLI tests with an optional second pass over the common jaq subset."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class CLI(unittest.TestCase):
+    def check(self, args, stdin, expected, status=0):
+        # A list describes the stream of JSON values. A string is exact raw output.
+        for program in self.programs:
+            with self.subTest(program=program, args=args, stdin=stdin):
+                proc = subprocess.run(
+                    [program, *args], input=stdin, capture_output=True,
+                    encoding="utf-8", timeout=10,
+                )
+                self.assertEqual(proc.returncode, status, proc.stderr)
+                if status in (2, 3, 5):
+                    self.assertTrue(proc.stderr.strip(), "missing diagnostic")
+                else:
+                    self.assertEqual(proc.stderr, "")
+                if isinstance(expected, str):
+                    self.assertEqual(proc.stdout, expected)
+                else:
+                    lines = proc.stdout.split("\n")
+                    self.assertEqual(lines.pop(), "", "missing final newline")
+                    self.assertEqual([json.loads(line) for line in lines], expected)
+
+
+class Compatibility(CLI):
+    def test_json_stream(self):
+        self.check(["-c", "."], "", [])
+        self.check(["-c", "."], 'null false\n-2\t1.25e2  [] {"k":true}',
+                   [None, False, -2, 125, [], {"k": True}])
+        self.check(["-c", "."], r'["\ud83d\ude80","雪","\n\t\\\"\u0000"]',
+                   [["🚀", "雪", '\n\t\\"\0']])
+        self.check(["-c", ".[]"], '{"z":1,"a":2,"z":3}', [3, 2])
+        self.check(["-c", ".x"], '{"x":1}\n{} null {"x":3}', [1, None, None, 3])
+
+    def test_paths(self):
+        self.check(["-c", ".[].name"], '[{"name":"Alice"},{"name":"Bob"}]',
+                   ["Alice", "Bob"])
+        self.check(["-c", '.a["b.c"][-1]'], '{"a":{"b.c":[3,4]}}', [4])
+        self.check(["-c", '."space key" # read\n | .[0]'], '{"space key":[1]}', [1])
+        self.check(["-c", "[.[-1], .[-4], .[3]]"], "[10,20,30]", [[30, None, None]])
+        self.check(["-c", ".[-9223372036854775808], .[-3], .[2], .[9223372036854775807]"],
+                   "[10,20,30]", [None, 10, 30, None])
+        self.check(["-c", ".a[.i]"], '{"i":1,"a":[2,3]}', [3])
+        self.check(["-c", ".[][(1,0)]"], "[[1,2],[3,4]]", [2, 4, 1, 3])
+
+    def test_optional(self):
+        self.check(["-c", ".[]?"], "false [] null [1]", [1])
+        self.check(["-c", "[.[] | .x?]"], '[{"x":1},{},2,null,{"x":3}]',
+                   [[1, None, None, 3]])
+        # A path suffix suppresses just its own error. A group stops at the first error.
+        self.check(["-c", ".[][]?"], "[[1],2,[3]]", [1, 3])
+        self.check(["-c", "(.[][])?"], "[[1],2,[3]]", [1])
+        self.check(["-c", ".a.b?"], "2", [], 5)
+        self.check(["-c", "(.a.b)?"], "2", [])
+        self.check(["-c", ".[.a]?"], "[1,2]", [], 5)
+        self.check(["-c", "(.[])? | .x"], '[{"x":1},2]', [1], 5)
+
+    def test_stream_order(self):
+        self.check(["-nc", "1,2 | . + 1, . - 1"], "", [2, 0, 3, 1])
+        self.check(["-nc", "[(1,2) * (3,4)]"], "", [[3, 4, 6, 8]])
+        self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
+        self.check(["-nc", "[empty], [], empty"], "", [[], []])
+        self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
+
+    def test_operators(self):
+        self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
+        self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
+                   "", [2, 1.5, 0])
+        self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
+        self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
+        self.check(["-nc", "[1,2] + [2,3], null + false"], "", [[1, 2, 2, 3], False])
+        self.check(["-c", ".a + .b"], '{"a":{"k":1,"v":2},"b":{"v":3}}',
+                   [{"k": 1, "v": 3}])
+        self.check(["-c", ". == 1, . != 2, . < 2, . > 2, . <= 1, . >= 1"],
+                   "1", [True, True, True, False, True, True])
+        self.check(["-c", ".a == .b, [1,2] < [1,3], true < 0"],
+                   '{"a":{"x":1,"y":[2]},"b":{"y":[2.0],"x":1}}', [True, True, True])
+
+    def test_flags(self):
+        self.check(["-nc", "."], "ignored", [None])
+        self.check(["-ncre", r'"a\nb", 1, true'], "", "a\nb\n1\ntrue\n")
+        self.check(["-ce", "."], "false 0", [False, 0])
+        self.check(["-ce", "."], "1 null", [1, None], 1)
+        self.check(["-ce", "."], "false", [False], 1)
+        self.check(["-ce", "empty"], "1", [], 4)
+
+    def test_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = Path(folder, "a.json"), Path(folder, "b.json")
+            first.write_text("1 2", encoding="utf-8")
+            second.write_text("3", encoding="utf-8")
+            self.check(["-c", ". + 1", first, second], "ignored", [2, 3, 4])
+
+
+class RjaqOnly(CLI):
+    def test_usage(self):
+        self.check([], "", [], 2)
+        self.check(["--unknown", "."], "", [], 2)
+        with tempfile.TemporaryDirectory() as folder:
+            self.check([".", Path(folder, "missing")], "", [], 2)
+
+    def test_bad_filter(self):
+        for expr in ("", "1 +", ".a[", "(1,2", "unknown", '"unterminated',
+                     "(" * 150 + "." + ")" * 150, ".a" * 150):
+            self.check(["-c", expr], "null", [], 3)
+
+    def test_bad_input(self):
+        for text in ("[1,]", '{"k":}', "01", "1e", "1e400", "truefalse",
+                     r'"\ud800"', r'"\ude80"', r'"\z"', "[" * 150 + "]" * 150):
+            self.check(["-c", "."], text, [], 5)
+        self.check(["-c", "."], "1 2 [", [1, 2], 5)
+
+    def test_eval_errors(self):
+        for expr in ("1 / 0", "0 % 0", "9223372036854775807 + 1", "1e308 * 10",
+                     '1 + "2"', ".[]"):
+            self.check(["-nc", expr], "", [], 5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program", help="path to the rjaq binary")
+    parser.add_argument("--reference", help="path to jaq 3.2.0")
+    args = parser.parse_args()
+    RjaqOnly.programs = [args.program]
+    Compatibility.programs = [args.program] + ([args.reference] if args.reference else [])
+    unittest.main(argv=[__file__])

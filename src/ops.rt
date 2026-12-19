@@ -1,0 +1,154 @@
+//! Arithmetic is checked. The output always contains finite JSON numbers.
+
+use crate::json::{put, Value};
+use crate::parser::Op;
+use std::cmp::Ordering;
+
+fn integer(n: Option<i64>) -> Result<Value, String> {
+    match n {
+        Some(value) => Ok(Value::Int(value)),
+        None => Err("integer overflow".to_string()),
+    }
+}
+
+pub fn negate(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::Int(n) => integer(n.checked_neg()),
+        Value::Float(n) => Ok(Value::Float(-*n)),
+        _ => Err("expected a number for unary '-'".to_string()),
+    }
+}
+
+pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
+    match op {
+        Op::Eq => return Ok(Value::Bool(compare(a, b) == Ordering::Equal)),
+        Op::Ne => return Ok(Value::Bool(compare(a, b) != Ordering::Equal)),
+        Op::Lt => return Ok(Value::Bool(compare(a, b) == Ordering::Less)),
+        Op::Le => return Ok(Value::Bool(compare(a, b) != Ordering::Greater)),
+        Op::Gt => return Ok(Value::Bool(compare(a, b) == Ordering::Greater)),
+        Op::Ge => return Ok(Value::Bool(compare(a, b) != Ordering::Less)),
+        Op::Add => match (a, b) {
+            (Value::Null, x) | (x, Value::Null) => return Ok(x.clone()),
+            (Value::Str(x), Value::Str(y)) => {
+                let mut out = x.clone();
+                out.push_str(y);
+                return Ok(Value::Str(out));
+            }
+            (Value::Array(x), Value::Array(y)) => {
+                let mut out = x.clone();
+                out.extend_from_slice(y);
+                return Ok(Value::Array(out));
+            }
+            (Value::Object(x), Value::Object(y)) => {
+                let mut out = x.clone();
+                for (key, value) in y {
+                    put(&mut out, key.clone(), value.clone());
+                }
+                return Ok(Value::Object(out));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    if let (Value::Int(x), Value::Int(y)) = (a, b) {
+        match op {
+            Op::Add => return integer(x.checked_add(*y)),
+            Op::Sub => return integer(x.checked_sub(*y)),
+            Op::Mul => return integer(x.checked_mul(*y)),
+            Op::Rem if *y != 0 => return Ok(Value::Int(if *y == -1 { 0 } else { *x % *y })),
+            _ => {}
+        }
+    }
+    let (x, y) = (number(a)?, number(b)?);
+    let n = match op {
+        Op::Add => x + y,
+        Op::Sub => x - y,
+        Op::Mul => x * y,
+        Op::Div | Op::Rem if y == 0.0 => return Err("division by zero".to_string()),
+        Op::Div => x / y,
+        Op::Rem => x % y,
+        _ => return Err("expected an arithmetic operator".to_string()),
+    };
+    if n.is_finite() {
+        Ok(Value::Float(n))
+    } else {
+        Err("non-finite arithmetic result".to_string())
+    }
+}
+
+fn number(value: &Value) -> Result<f64, String> {
+    match value {
+        Value::Int(n) => Ok(*n as f64),
+        Value::Float(n) => Ok(*n),
+        _ => Err("incompatible operands for arithmetic".to_string()),
+    }
+}
+
+fn rank(value: &Value) -> u8 {
+    match value {
+        Value::Null => 0,
+        Value::Bool(_) => 1,
+        Value::Int(_) | Value::Float(_) => 2,
+        Value::Str(_) => 3,
+        Value::Array(_) => 4,
+        Value::Object(_) => 5,
+    }
+}
+
+// Object iteration preserves insertion order, but comparison uses sorted keys.
+fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
+    let mut items: Vec<&(String, Value)> = fields.iter().collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    items
+}
+
+fn compare(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Int(x), Value::Float(y)) => float_order(*x as f64, *y),
+        (Value::Float(x), Value::Int(y)) => float_order(*x, *y as f64),
+        (Value::Float(x), Value::Float(y)) => float_order(*x, *y),
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        (Value::Array(x), Value::Array(y)) => {
+            for (left, right) in x.iter().zip(y.iter()) {
+                let order = compare(left, right);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            let left = sorted(x);
+            let right = sorted(y);
+            for (l, r) in left.iter().zip(right.iter()) {
+                let order = l.0.cmp(&r.0);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            if left.len() != right.len() {
+                return left.len().cmp(&right.len());
+            }
+            for (l, r) in left.iter().zip(right.iter()) {
+                let order = compare(&l.1, &r.1);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            Ordering::Equal
+        }
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
+fn float_order(x: f64, y: f64) -> Ordering {
+    if x < y {
+        Ordering::Less
+    } else if x > y {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}

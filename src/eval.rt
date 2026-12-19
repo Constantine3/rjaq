@@ -1,0 +1,116 @@
+//! A filter calls its consumer once for each result. Paths and pipes can pass
+//! borrowed values through without copying the enclosing document.
+
+use crate::index::offset;
+use crate::json::Value;
+use crate::ops;
+use crate::parser::Expr;
+
+type Status = Result<(), String>;
+type Emit<'a> = dyn FnMut(&Value) -> Status + 'a;
+
+pub fn run(expr: &Expr, input: &Value, emit: &mut Emit<'_>) -> Status {
+    match expr {
+        Expr::Id => emit(input),
+        Expr::Empty => Ok(()),
+        Expr::Literal(value) => emit(value),
+        Expr::Comma(left, right) => {
+            run(left, input, emit)?;
+            run(right, input, emit)
+        }
+        Expr::Pipe(left, right) => run(left, input, &mut |value| run(right, value, emit)),
+        Expr::Collect(body) => {
+            let mut items = Vec::new();
+            run(body, input, &mut |value| {
+                items.push(value.clone());
+                Ok(())
+            })?;
+            emit(&Value::Array(items))
+        }
+        Expr::Neg(body) => run(body, input, &mut |value| emit(&ops::negate(value)?)),
+        Expr::Binary(op, left, right) => {
+            // jaq visits all right-hand results for each left-hand result.
+            run(left, input, &mut |a| {
+                run(right, input, &mut |b| emit(&ops::binary(*op, a, b)?))
+            })
+        }
+        Expr::Optional(step) => path(step, input, true, emit),
+        Expr::Try(body) => {
+            // A trailing ? catches errors in its own expression only.
+            // A failure in the next pipeline stage must propagate.
+            let mut downstream_failed = false;
+            let status = run(body, input, &mut |value| {
+                let sent = emit(value);
+                downstream_failed = sent.is_err();
+                sent
+            });
+            if downstream_failed {
+                status
+            } else {
+                Ok(())
+            }
+        }
+        Expr::Key(..) | Expr::Index(..) | Expr::Each(..) => path(expr, input, false, emit),
+    }
+}
+
+fn path(step: &Expr, input: &Value, optional: bool, emit: &mut Emit<'_>) -> Status {
+    match step {
+        Expr::Key(base, key) => run(base, input, &mut |value| field(value, key, optional, emit)),
+        Expr::Index(base, index) => {
+            // A dynamic key sees the original input, even in .items[.index].
+            run(index, input, &mut |key| {
+                run(base, input, &mut |value| select(value, key, optional, emit))
+            })
+        }
+        Expr::Each(base) => run(base, input, &mut |value| {
+            match value {
+                Value::Array(items) => {
+                    for item in items {
+                        emit(item)?;
+                    }
+                }
+                Value::Object(fields) => {
+                    for (_, item) in fields {
+                        emit(item)?;
+                    }
+                }
+                _ if !optional => return Err("expected array or object for .[]".to_string()),
+                _ => {}
+            }
+            Ok(())
+        }),
+        _ => Err("expected a path before '?'".to_string()),
+    }
+}
+
+fn field(value: &Value, key: &str, optional: bool, emit: &mut Emit<'_>) -> Status {
+    match value {
+        Value::Object(fields) => {
+            for (name, item) in fields {
+                if name.as_str() == key {
+                    return emit(item);
+                }
+            }
+            emit(&Value::Null)
+        }
+        Value::Null => emit(value),
+        _ if optional => Ok(()),
+        _ => Err(format!("cannot read field '{}' from this value", key)),
+    }
+}
+
+fn select(value: &Value, key: &Value, optional: bool, emit: &mut Emit<'_>) -> Status {
+    match (value, key) {
+        (_, Value::Str(name)) => field(value, name, optional, emit),
+        (Value::Array(items), Value::Int(i)) => {
+            match offset(items.len(), *i < 0, i.unsigned_abs() as usize) {
+                Some(index) => emit(&items[index]),
+                None => emit(&Value::Null),
+            }
+        }
+        (Value::Null, _) | (Value::Object(_), _) => emit(&Value::Null),
+        _ if optional => Ok(()),
+        _ => Err("expected an integer array index or an object key".to_string()),
+    }
+}

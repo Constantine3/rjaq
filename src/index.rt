@@ -1,0 +1,20 @@
+//! Normalize a signed array index without ever negating i64::MIN.
+#![dialect(Rattle)]
+
+#[total]
+pub fn offset(len: usize, from_end: bool, distance: usize) -> Option<usize>
+    ensures bound { (i : ℕ) → result ≡ Some i → i < len }
+    ensures forward { from_end ≡ false → distance < len → result ≡ Some distance }
+    ensures backward { from_end ≡ true → 0 < distance → distance ≤ len → result ≡ Some (len - distance) }
+{
+    if from_end {
+        if distance == 0 || distance > len {
+            return None;
+        }
+        return Some(len - distance);
+    }
+    if distance < len {
+        return Some(distance);
+    }
+    None
+}
