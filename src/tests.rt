@@ -1,0 +1,125 @@
+//! Exercise the parser, lexical validation and evaluator inside the native
+//! test binary. No subprocess, shell, or reference interpreter is involved.
+use crate::{cli, cli_modules, eval, json, validate};
+
+fn run(code: &str, input: &str) -> Result<Vec<String>, String> {
+    let mut options = cli::Options::default();
+    options.filter = Some(code.to_string());
+    let mut vars = Vec::new();
+    let expr = cli_modules::load(&options, &mut vars).map_err(|(_, e)| e)?;
+    validate::check(&expr, &vars)?;
+    let runtime = eval::Runtime::new(vars, Vec::new());
+    let mut results = Vec::new();
+    eval::run(&expr, &cli::single(input)?, &runtime, &mut |v| {
+        results.push(json::stringify(v));
+        Ok(())
+    })?;
+    Ok(results)
+}
+
+fn check(code: &str, input: &str, want: &[&str]) {
+    let actual = run(code, input).unwrap();
+    assert_eq!(actual.len(), want.len());
+    for (value, expected) in actual.iter().zip(want.iter()) {
+        assert_eq!(value.as_str(), *expected);
+    }
+}
+
+#[test]
+fn offsets_and_slice_in_a_pipeline() {
+    check(
+        "[.[-1], .[-99:2], .[1:-1]]",
+        "[0,1,2,3]",
+        &["[3,[0,1],[1,2]]"],
+    );
+}
+#[test]
+fn order_of_dynamic_steps() {
+    check(".[][1,0]", "[[1,2],[3,4]]", &["2", "4", "1", "3"]);
+    check("(.[])[1,0]", "[[1,2],[3,4]]", &["2", "1", "4", "3"]);
+}
+#[test]
+fn number_spelling_survives_identity() {
+    check(
+        ".",
+        "[-0.00,1.2e+500,1.234567890123456789]",
+        &["[-0.00,1.2e+500,1.234567890123456789]"],
+    );
+}
+#[test]
+fn overflow_promotes_and_demotes() {
+    check(
+        ".+1 | ., .-1",
+        "9223372036854775807",
+        &["9223372036854775808", "9223372036854775807"],
+    );
+    check("- .", "-9223372036854775808", &["9223372036854775808"]);
+}
+#[test]
+fn hidden_invalid_names() {
+    assert!(run("empty | missing", "null").is_err());
+    assert!(run("def f($x): .; $x", "0").is_err());
+    assert!(run("def f: g; def g: 1; f", "0").is_err());
+}
+#[test]
+fn filter_parameters_are_lexical() {
+    check("def f(g): 42 as $x | g; 7 as $x | f($x)", "null", &["7"]);
+    check("def a: 1; def f: a; def a: 2; [f,a]", "null", &["[1,2]"]);
+}
+#[test]
+fn invalid_subexpressions_are_not_forced() {
+    check("limit(1; .,error)", "7", &["7"]);
+    check("false and error", "0", &["false"]);
+    check("first(repeat(.))", "0", &["0"]);
+}
+#[test]
+fn generator_cancellation_crosses_nested_filters() {
+    check("[limit(3; recurse(., error))]", "1", &["[1,1,1]"]);
+    check("label $outer | repeat(1,break $outer)", "0", &["1"]);
+}
+#[test]
+fn catch_cannot_swallow_a_consumers_error() {
+    assert!(run("try . | error", "1").is_err());
+    check("try (1,error(2)) catch (.+1)", "0", &["1", "3"]);
+}
+#[test]
+fn branch_order_in_fold() {
+    check(
+        "foreach .[] as $x (0; .+$x, .-$x)",
+        "[1,2]",
+        &["1", "3", "-1", "-1", "1", "-3"],
+    );
+}
+#[test]
+fn lexical_binding_and_destructuring() {
+    check(". as {x:[$a,$b]} | [$b,$a]", r#"{"x":[1,2]}"#, &["[2,1]"]);
+}
+#[test]
+fn updates_preserve_shared_array() {
+    check(
+        ". as $old | .[1:] |= reverse | [$old,.]",
+        "[1,2,3]",
+        &["[[1,2,3],[1,3,2]]"],
+    );
+}
+#[test]
+fn text_and_byte_slices() {
+    check(
+        ".[1:2],(tobytes[1:2][0])",
+        r#""a🚀b""#,
+        &[r#""🚀""#, "240"],
+    );
+}
+#[test]
+fn typed_error_and_paths() {
+    check("try error({x:1}) catch .x", "null", &["1"]);
+    check("[path(.[] // .)]", "[null,2]", &["[[0],[1]]"]);
+}
+#[test]
+fn deep_tail_calls_release_stack_frames() {
+    check(
+        "def count($n): if $n>0 then count($n-1) end; count(10000)",
+        "4",
+        &["4"],
+    );
+}

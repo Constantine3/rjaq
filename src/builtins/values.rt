@@ -1,0 +1,377 @@
+//! Container and ordering filters. Object enumeration follows insertion order.
+
+use super::*;
+use crate::ops::compare;
+use crate::parser::Op;
+use std::cmp::Ordering;
+
+fn same(x: &Value, y: &Value) -> bool {
+    compare(x, y) == Ordering::Equal
+}
+
+fn length(input: &Value) -> ResultValue {
+    Ok(match input {
+        Null => Int(0),
+        Int(n) if *n == i64::MIN => Big(n.unsigned_abs().to_string()),
+        Int(n) => Int(n.abs()),
+        Big(n) => Big(n.trim_start_matches('-').to_string()),
+        Float(_) | Decimal(_) => Float(number(input)?.abs()),
+        Str(s) => Int(s.chars().count() as i64),
+        Bytes(b) => Int(b.len() as i64),
+        Raw(b) => Int(String::from_utf8_lossy(b).chars().count() as i64),
+        Array(a) => Int(a.len() as i64),
+        Object(o) => Int(o.len() as i64),
+        Map(o) => Int(o.len() as i64),
+        Bool(_) => return Err(format!("{} has no length", json::stringify(input))),
+    })
+}
+
+fn elements(v: &Value) -> Result<Vec<&Value>, String> {
+    match v {
+        Array(a) => Ok(a.iter().collect()),
+        Object(pairs) => Ok(pairs.iter().map(|(_, v)| v).collect()),
+        Map(pairs) => Ok(pairs.iter().map(|(_, v)| v).collect()),
+        _ => Err(type_error(v, "iterable (array or object)")),
+    }
+}
+
+fn entries(name: &str, v: &Value) -> ResultValue {
+    let mut result = Vec::new();
+    let mut push = |key: Value, val: &Value| {
+        let item = match name {
+            "to_entries" => Object(vec![
+                ("key".to_string(), key),
+                ("value".to_string(), val.clone()),
+            ]),
+            "key_values" => Value::array(vec![key, val.clone()]),
+            _ => key,
+        };
+        result.push(item);
+    };
+    match v {
+        Array(a) => {
+            for (i, item) in a.iter().enumerate() {
+                push(Int(i as i64), item);
+            }
+        }
+        Object(o) => {
+            for (k, item) in o {
+                push(Str(k.clone()), item);
+            }
+        }
+        Map(o) => {
+            for (k, item) in o {
+                push(k.clone(), item);
+            }
+        }
+        _ => return Err(type_error(v, "iterable (array or object)")),
+    }
+    if name == "keys" {
+        result.sort_by(compare);
+    }
+    Ok(Value::array(result))
+}
+
+fn from_entries(v: &Value, captures: bool) -> ResultValue {
+    let mut obj = Object(Vec::new());
+    for entry in elements(v)? {
+        let (key, val) = if captures {
+            let k = lookup(entry, &Str("name".to_string()))?;
+            if matches!(k, Null | Bool(false)) {
+                continue;
+            }
+            (k, lookup(entry, &Str("string".to_string()))?)
+        } else {
+            (
+                lookup(entry, &Str("key".to_string()))?,
+                lookup(entry, &Str("value".to_string()))?,
+            )
+        };
+        json::insert(&mut obj, key, val);
+    }
+    Ok(obj)
+}
+
+fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
+    match (input, key) {
+        (Null, _) => Ok(None),
+        (Object(o), Str(k)) => Ok(o.iter().find(|(s, _)| s == k).map(|(_, v)| v.clone())),
+        (Object(_), _) => Ok(None),
+        (Map(o), _) => Ok(o.iter().find(|(s, _)| same(s, key)).map(|(_, v)| v.clone())),
+        (Array(items), Int(i)) => {
+            let j = if *i < 0 { items.len() as i64 + *i } else { *i };
+            Ok(items.get(j as usize).cloned())
+        }
+        (Bytes(bytes), Int(i)) => {
+            let j = if *i < 0 { bytes.len() as i64 + *i } else { *i };
+            Ok(bytes.get(j as usize).map(|b| Int(*b as i64)))
+        }
+        (Array(_) | Bytes(_), Big(_)) => Ok(None),
+        (Array(_), Array(_)) => Ok(Some(Value::array(indices(input, key)?))),
+        _ => Err(format!(
+            "cannot index {} with {}",
+            json::stringify(input),
+            json::stringify(key)
+        )),
+    }
+}
+
+fn has(input: &Value, key: &Value) -> Result<bool, String> {
+    // A valid slice exists even if its bounds are outside the container.
+    match (input, key) {
+        (Array(_) | Str(_) | Raw(_) | Bytes(_), Object(_) | Map(_)) => {
+            for name in ["start", "end"] {
+                let bound = lookup(key, &Str(name.to_string()))?;
+                if !matches!(bound, Null) {
+                    integer(&bound)?;
+                }
+            }
+            Ok(true)
+        }
+        (Array(_), Array(_)) => Ok(true),
+        _ => Ok(find(input, key)?.is_some()),
+    }
+}
+
+fn lookup(input: &Value, key: &Value) -> ResultValue {
+    Ok(find(input, key)?.unwrap_or(Null))
+}
+
+fn contains(haystack: &Value, needle: &Value) -> bool {
+    match (haystack, needle) {
+        (Str(s), Str(p)) => s.contains(p.as_str()),
+        (Bytes(s), Bytes(p)) | (Raw(s), Raw(p)) => {
+            p.is_empty() || s.windows(p.len()).any(|chunk| chunk == p.as_slice())
+        }
+        (Array(a), Array(b)) => b.iter().all(|y| a.iter().any(|x| contains(x, y))),
+        (Object(_) | Map(_), Object(o)) => o.iter().all(
+            |(k, v)| matches!(find(haystack, &Str(k.clone())), Ok(Some(x)) if contains(&x, v)),
+        ),
+        (Object(_) | Map(_), Map(o)) => o
+            .iter()
+            .all(|(k, v)| matches!(find(haystack, k), Ok(Some(x)) if contains(&x, v))),
+        _ => same(haystack, needle),
+    }
+}
+
+fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    match (input, needle) {
+        (Str(s), Str(p)) if !p.is_empty() => {
+            for (i, (byte, _)) in s.char_indices().enumerate() {
+                if s[byte..].starts_with(p.as_str()) {
+                    out.push(Int(i as i64));
+                }
+            }
+        }
+        (Str(_), Str(_)) => {}
+        (Bytes(s), Bytes(p)) => {
+            if !p.is_empty() {
+                for (i, chunk) in s.windows(p.len()).enumerate() {
+                    if chunk == p.as_slice() {
+                        out.push(Int(i as i64));
+                    }
+                }
+            }
+        }
+        (Array(a), Array(b)) => {
+            if !b.is_empty() {
+                for (i, window) in a.windows(b.len()).enumerate() {
+                    if window.iter().zip(b.iter()).all(|(x, y)| same(x, y)) {
+                        out.push(Int(i as i64));
+                    }
+                }
+            }
+        }
+        (Array(a), _) => {
+            for (i, item) in a.iter().enumerate() {
+                if same(item, needle) {
+                    out.push(Int(i as i64));
+                }
+            }
+        }
+        _ => {
+            return Err(format!(
+                "cannot index {} with {}",
+                json::stringify(input),
+                json::stringify(needle)
+            ))
+        }
+    }
+    Ok(out)
+}
+
+fn flatten(v: &Value, depth: i64, out: &mut Vec<Value>) {
+    if depth > 0 {
+        if let Array(items) = v {
+            for item in items.iter() {
+                flatten(item, depth - 1, out);
+            }
+            return;
+        }
+    }
+    out.push(v.clone());
+}
+
+fn transpose(v: &Value) -> ResultValue {
+    let rows = elements(v)?;
+    let mut width = 0;
+    for row in &rows {
+        width = width.max(integer(&length(row)?)?);
+    }
+    let mut columns = Vec::new();
+    for i in 0..width {
+        let mut column = Vec::new();
+        for row in &rows {
+            column.push(lookup(row, &Int(i))?);
+        }
+        columns.push(Value::array(column));
+    }
+    Ok(Value::array(columns))
+}
+
+fn add(v: &Value) -> ResultValue {
+    let mut sum = Null;
+    for item in elements(v)? {
+        match (&mut sum, item) {
+            (Array(a), Array(b)) => std::rc::Rc::make_mut(a).extend_from_slice(b),
+            (Str(a), Str(b)) => a.push_str(b),
+            (Bytes(a), Bytes(b)) => a.extend_from_slice(b),
+            _ => sum = ops::binary(Op::Add, &sum, item)?,
+        }
+    }
+    Ok(sum)
+}
+
+// A mixed-radix counter emits the product lazily and needs no recursive calls.
+pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Result<(), String> {
+    let mut factors = Vec::new();
+    let repeated;
+    if let Some(n) = args.first() {
+        let count = integer(n)?.max(0) as usize;
+        if count == 0 {
+            return emit(&Value::array(Vec::new()));
+        }
+        repeated = vec![elements(v)?];
+        if repeated[0].is_empty() {
+            return Ok(());
+        }
+        factors
+            .try_reserve(count)
+            .map_err(|_| "too many factors".to_string())?;
+        for _ in 0..count {
+            factors.push(repeated[0].as_slice());
+        }
+    } else {
+        repeated = elements(v)?
+            .into_iter()
+            .map(elements)
+            .collect::<Result<Vec<_>, _>>()?;
+        for items in &repeated {
+            factors.push(items.as_slice());
+        }
+    }
+    if factors.iter().any(|factor| factor.is_empty()) {
+        return Ok(());
+    }
+    let mut counters = vec![0usize; factors.len()];
+    loop {
+        let mut tuple = Vec::new();
+        for (i, factor) in factors.iter().enumerate() {
+            tuple.push(factor[counters[i]].clone());
+        }
+        emit(&Value::array(tuple))?;
+        let mut i = counters.len();
+        loop {
+            if i == 0 {
+                return Ok(());
+            }
+            i -= 1;
+            counters[i] += 1;
+            if counters[i] < factors[i].len() {
+                break;
+            }
+            counters[i] = 0;
+        }
+    }
+}
+
+pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
+    Ok(match name {
+        "length" => return length(input),
+        "key_values" | "to_entries" | "keys" | "keys_unsorted" => return entries(name, input),
+        "capture_of_match" | "from_entries" => {
+            return from_entries(input, name == "capture_of_match")
+        }
+        "transpose" => return transpose(input),
+        "add" => return add(input),
+        "all" => Bool(
+            elements(input)?
+                .iter()
+                .all(|v| !matches!(v, Null | Bool(false))),
+        ),
+        "any" => Bool(
+            elements(input)?
+                .iter()
+                .any(|v| !matches!(v, Null | Bool(false))),
+        ),
+        "first" => return lookup(input, &Int(0)),
+        "last" => return lookup(input, &Int(-1)),
+        "nth" => return lookup(input, &args[0]),
+        "flatten" => {
+            let mut out = Vec::new();
+            if let Some(d) = args.first() {
+                let depth = integer(d)?;
+                if depth <= 0 {
+                    return Ok(input.clone());
+                }
+                let items = elements(input)?;
+                if items.is_empty() {
+                    return Ok(Null);
+                }
+                for item in items.iter() {
+                    flatten(item, depth, &mut out);
+                }
+            } else {
+                flatten(input, i64::MAX, &mut out);
+            }
+            Value::array(out)
+        }
+        "reverse" | "sort" | "unique" => {
+            let mut values = array(input)?.to_vec();
+            if name == "reverse" {
+                values.reverse();
+            } else {
+                values.sort_by(compare);
+            }
+            if name == "unique" {
+                values.dedup_by(|a, b| same(a, b));
+            }
+            Value::array(values)
+        }
+        "min" => array(input)?
+            .iter()
+            .min_by(|a, b| compare(a, b))
+            .cloned()
+            .unwrap_or(Null),
+        "max" => array(input)?
+            .iter()
+            .max_by(|a, b| compare(a, b))
+            .cloned()
+            .unwrap_or(Null),
+        "has" => Bool(has(input, &args[0])?),
+        "in" => Bool(has(&args[0], input)?),
+        "contains" => Bool(contains(input, &args[0])),
+        "inside" => Bool(contains(&args[0], input)),
+        "indices" => Value::array(indices(input, &args[0])?),
+        "index" => indices(input, &args[0])?.first().cloned().unwrap_or(Null),
+        "rindex" => indices(input, &args[0])?.last().cloned().unwrap_or(Null),
+        "bsearch" => Int(
+            match array(input)?.binary_search_by(|x| compare(x, &args[0])) {
+                Ok(i) => i as i64,
+                Err(i) => -1 - i as i64,
+            },
+        ),
+        _ => return Err(format!("unknown container filter: {}", name)),
+    })
+}

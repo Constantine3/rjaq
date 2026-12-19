@@ -1,0 +1,109 @@
+"""Seeded evaluator properties and examples for lazy filters and lexical scoping."""
+
+import argparse
+import itertools
+import json
+import random
+import subprocess
+from collections import defaultdict
+
+
+def cases():
+    rng = random.Random(0x5EED)
+    # Check signed index normalization with independent Python slice semantics.
+    for n in range(20):
+        text = ("a🚀雪e\u0301" * 4)[:n]
+        items = list(range(n))
+        bounds = sorted({-2**63, -n - 1, -n, -1, 0, 1, n - 1, n, n + 1, 2**63 - 1})
+        for i, j in itertools.product(bounds, repeat=2):
+            record = {"xs": items, "s": text, "i": i, "j": j}
+            yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", record, [
+                items[i] if -n <= i < n else None, items[i:j], text[i:j]]
+            copied = items.copy()
+            copied[i:j] = [99, 98]
+            yield ".xs[.i:.j] = [99,98] | .xs", record, copied
+            chars = list(text)
+            chars[i:j] = "☀"
+            yield '.s[.i:.j] = "☀" | .s', record, "".join(chars)
+
+    for _ in range(1500):
+        xs = [rng.randint(-1000, 1000) for _ in range(rng.randrange(20))]
+        factor = rng.randrange(-5, 6)
+        common = {"a": xs, "factor": factor}
+        yield ".factor as $k | .a | map(. * $k)", common, [x * factor for x in xs]
+        yield "def scale($k; f): [f * $k]; scale(.factor; .a[])", common, [x * factor for x in xs]
+        yield "reduce .[] as $x (0; . + $x)", xs, sum(xs)
+        yield "[foreach .[] as $x (0; . + $x)]", xs, list(itertools.accumulate(xs))
+        yield "(.[] | select(. < 0)) *= -1", xs, [abs(x) for x in xs]
+        yield "map_values(., .+1)", xs, [y for x in xs for y in (x, x + 1)]
+        yield "del(.[] | select(. <= 0))", xs, [x for x in xs if x > 0]
+        yield "[paths(numbers) as $p | [$p,getpath($p)]]", xs, [[[i], x] for i, x in enumerate(xs)]
+        yield "[.[] | {v: ., k: abs}] | sort_by(.k) | map(.v)", xs, sorted(xs, key=abs)
+        yield "group_by(. < 0)", xs, [list(g) for _, g in itertools.groupby(
+            sorted(xs, key=lambda x: x < 0), key=lambda x: x < 0)]
+        i, j, step = rng.randrange(-20, 20), rng.randrange(-20, 20), rng.choice([-5, -1, 1, 2, 4])
+        yield "[range(.[0];.[1];.[2])]", [i, j, step], list(range(i, j, step))
+        yield "[limit(.[0]; repeat(.[1]))]", [i, j], [j] * max(0, i)
+
+    # Each example should return a single JSON value. Unused branches must
+    # stay unevaluated, including a later generator that would never finish.
+    for code, expected in [
+        ("[limit(4; 1 | recurse(., error))]", [1] * 4),
+        ("[limit(2; [1,2] | recurse(.[]?,error))]", [[1, 2], 1]),
+        ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
+        ("[limit(0;error)]", []),
+        ("[nth(-1;4,5,6)]", [4]),
+        ("[input,inputs,1]", [1]),
+        ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
+        ("[null,2] | [path(.[] // .)]", [[0], [1]]),
+        ("{a:1} | path(.b // .a)", ["a"]),
+        ("[1,2,3] | nth({start:1})", [2, 3]),
+        ("[0] | .[9223372036854775808]", None),
+        ("[1,2] | [try (.a = 2) catch .]", ['cannot use "a" as integer']),
+        ("[0] | try (.[2] = 2) catch .", "index 2 out of bounds"),
+        ("[0,1] | [try (.[] | if .==0 then error else . end) catch 9]", [9]),
+        ("try (error(41) = 1) catch . + 1", 42),
+        ("def f: 1; def g: f; def f: 2; [g,f]", [1, 2]),
+        ("def true: 3; def empty: 7; [true,empty]", [3, 7]),
+        ("def f(a): 2 as $x | a; 7 as $x | f($x)", 7),
+        ("{(true):1,(false):2} == {(false):2,(true):1}", True),
+        ("({(1):{a:1}} * {(1):{b:2}}) | .[1]", {"a": 1, "b": 2}),
+        ("{(1):2,(3):4} | pick(.[1]) | to_entries", [{"key": 1, "value": 2}]),
+        ('{a:1}.[("a"|tobytes)]', 1),
+        ('("a"|tobytes)*3 | tostring', "aaa"),
+        ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, 3, -1, -1, 1, -3]),
+        ("def loop($n): if $n==0 then . else loop($n-1) end; 7|loop(50000)", 7),
+    ]:
+        yield code, None, expected
+
+
+def check(program, groups):
+    count = 0
+    for code, pairs in groups.items():
+        source = "".join(json.dumps(x, ensure_ascii=False) + "\n" for x, _ in pairs)
+        proc = subprocess.run([program, "-c", "--", code], input=source, capture_output=True,
+                              encoding="utf-8", timeout=15)
+        if proc.returncode:
+            raise AssertionError(f"{program} {code} exited {proc.returncode}: {proc.stderr[:300]}")
+        lines = proc.stdout.splitlines()
+        if len(lines) != len(pairs):
+            raise AssertionError(f"{code} emitted {len(lines)} records for {len(pairs)} inputs")
+        for (value, expected), line in zip(pairs, lines):
+            got = json.loads(line)
+            if json.dumps(got) != json.dumps(expected):
+                raise AssertionError(f"{code} on {value!r}: {got!r} != {expected!r}")
+            count += 1
+    print(f"{program} passed {count} evaluator cases across {len(groups)} filters")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program")
+    parser.add_argument("--reference")
+    args = parser.parse_args()
+    groups = defaultdict(list)
+    for code, value, expected in cases():
+        groups[code].append((value, expected))
+    check(args.program, groups)
+    if args.reference:
+        check(args.reference, groups)

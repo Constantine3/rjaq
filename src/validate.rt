@@ -1,0 +1,140 @@
+//! Resolve names before opening files or consuming input. The environment
+//! for a definition includes itself and all preceding definitions.
+use crate::json::Value;
+use crate::parser::{Expr, Lookup, Pattern};
+
+enum Name<'a> {
+    Var(&'a str),
+    Label(&'a str),
+    Filter(&'a str, usize),
+}
+
+type Checked = Result<(), String>;
+
+pub fn check(expr: &Expr, vars: &[(String, Value)]) -> Checked {
+    let mut scope = Vec::new();
+    for (name, _) in vars {
+        scope.push(Name::Var(name));
+    }
+    visit(expr, &mut scope)
+}
+
+fn bind<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
+    match pat {
+        Pattern::Var(n) => scope.push(Name::Var(n)),
+        Pattern::Parts(items) => {
+            for (key, part) in items {
+                visit(key, scope)?;
+                bind(part, scope)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
+    let depth = scope.len();
+    match expr {
+        Expr::Id | Expr::Empty | Expr::Literal(_) => {}
+        Expr::Var(n) => {
+            if !scope
+                .iter()
+                .any(|x| matches!(x,Name::Var(v) if *v==n.as_str()))
+            {
+                return Err(format!("undefined variable: ${}", n));
+            }
+        }
+        Expr::Label(n, body) => {
+            scope.push(Name::Label(n));
+            visit(body, scope)?;
+        }
+        Expr::Break(n) => {
+            if !scope
+                .iter()
+                .any(|x| matches!(x,Name::Label(v) if *v==n.as_str()))
+            {
+                return Err(format!("undefined label: ${}", n));
+            }
+        }
+        Expr::Call(n, args) => {
+            if !scope
+                .iter()
+                .any(|x| matches!(x,Name::Filter(v,a) if *v==n.as_str() && *a==args.len()))
+                && !crate::eval::accepts(n, args.len())
+            {
+                return Err(format!("undefined filter: {}/{}", n, args.len()));
+            }
+            for a in args {
+                visit(a, scope)?;
+            }
+        }
+        Expr::Def(defs, body) => {
+            for d in defs {
+                scope.push(Name::Filter(&d.name, d.args.len()));
+                let outer = scope.len();
+                for a in &d.args {
+                    if let Some(n) = a.strip_prefix('$') {
+                        scope.push(Name::Var(n));
+                    } else {
+                        scope.push(Name::Filter(a, 0));
+                    }
+                }
+                visit(&d.body, scope)?;
+                scope.truncate(outer);
+            }
+            visit(body, scope)?;
+        }
+        Expr::Fold(_, source, pat, args) => {
+            visit(source, scope)?;
+            visit(&args[0], scope)?;
+            bind(pat, scope)?;
+            for body in &args[1..] {
+                visit(body, scope)?;
+            }
+        }
+        Expr::Bind(source, pat, body) => {
+            visit(source, scope)?;
+            bind(pat, scope)?;
+            visit(body, scope)?;
+        }
+        Expr::Pipe(l, r)
+        | Expr::Comma(l, r)
+        | Expr::Alt(l, r)
+        | Expr::Try(l, r)
+        | Expr::Logic(_, l, r)
+        | Expr::Binary(_, l, r)
+        | Expr::Update(_, l, r) => {
+            visit(l, scope)?;
+            visit(r, scope)?;
+        }
+        Expr::Neg(x) | Expr::Collect(x) => visit(x, scope)?,
+        Expr::Interpolate(xs) => {
+            for x in xs {
+                visit(x, scope)?;
+            }
+        }
+        Expr::Object(pairs) => {
+            for (k, v) in pairs {
+                visit(k, scope)?;
+                visit(v, scope)?;
+            }
+        }
+        Expr::If(cases, other) => {
+            for (cond, body) in cases {
+                visit(cond, scope)?;
+                visit(body, scope)?;
+            }
+            visit(other, scope)?;
+        }
+        Expr::Path(base, steps) => {
+            visit(base, scope)?;
+            for step in steps {
+                if let Lookup::Index(index) = &step.lookup {
+                    visit(index, scope)?;
+                }
+            }
+        }
+    }
+    scope.truncate(depth);
+    Ok(())
+}

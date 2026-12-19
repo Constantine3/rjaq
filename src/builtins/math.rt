@@ -1,0 +1,268 @@
+//! Scalar and vector math. floor, ceil and round return integers so their
+//! results can be used directly as array indices.
+
+use super::*;
+
+pub(super) fn unary_name(name: &str) -> bool {
+    matches!(
+        name,
+        "erf"
+            | "erfc"
+            | "gamma"
+            | "tgamma"
+            | "lgamma"
+            | "j0"
+            | "j1"
+            | "y0"
+            | "y1"
+            | "nan"
+            | "infinite"
+            | "floor"
+            | "ceil"
+            | "round"
+            | "abs"
+            | "acos"
+            | "acosh"
+            | "asin"
+            | "asinh"
+            | "atan"
+            | "atanh"
+            | "cbrt"
+            | "cos"
+            | "cosh"
+            | "exp"
+            | "exp10"
+            | "exp2"
+            | "expm1"
+            | "fabs"
+            | "frexp"
+            | "ilogb"
+            | "log"
+            | "log10"
+            | "log1p"
+            | "log2"
+            | "logb"
+            | "modf"
+            | "nearbyint"
+            | "pow10"
+            | "rint"
+            | "significand"
+            | "sin"
+            | "sinh"
+            | "sqrt"
+            | "tan"
+            | "tanh"
+            | "trunc"
+    )
+}
+
+pub(super) fn binary_name(name: &str) -> bool {
+    matches!(
+        name,
+        "jn" | "yn"
+            | "atan2"
+            | "copysign"
+            | "drem"
+            | "fdim"
+            | "fmax"
+            | "fmin"
+            | "fmod"
+            | "hypot"
+            | "ldexp"
+            | "nextafter"
+            | "nexttoward"
+            | "pow"
+            | "remainder"
+            | "scalb"
+            | "scalbln"
+    )
+}
+
+fn rounded(x: f64) -> Value {
+    if !x.is_finite() {
+        Float(x)
+    } else if x >= i64::MIN as f64 && x < -(i64::MIN as f64) {
+        Int(x as i64)
+    } else {
+        Big(format!("{:.0}", x))
+    }
+}
+
+// Extract the exponent exactly, even directly below powers of two where
+// log2(x) can round up to the next integer.
+fn exponent(x: f64) -> i32 {
+    let bits = x.abs().to_bits();
+    let biased = (bits >> 52) as i32;
+    if biased > 0 {
+        biased - 1023
+    } else {
+        -1011 - bits.leading_zeros() as i32
+    }
+}
+
+fn scale(mut x: f64, mut n: i64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    if n > 2100 {
+        return f64::INFINITY.copysign(x);
+    }
+    if n < -2100 {
+        return 0.0_f64.copysign(x);
+    }
+    while n > 1023 {
+        x *= 2.0_f64.powi(1023);
+        n -= 1023;
+    }
+    while n < -1022 {
+        x *= 2.0_f64.powi(-969);
+        n += 969;
+    }
+    x * 2.0_f64.powi(n as i32)
+}
+
+fn unary(name: &str, input: &Value) -> ResultValue {
+    match name {
+        "infinite" => return Ok(Float(f64::INFINITY)),
+        "nan" => return Ok(Float(f64::NAN)),
+        "abs" => {
+            return match input {
+                Int(i) if *i == i64::MIN => Ok(Big(i.unsigned_abs().to_string())),
+                Int(i) => Ok(Int(i.abs())),
+                Big(n) => Ok(Big(n.trim_start_matches('-').to_string())),
+                Decimal(n) if number(input)? < 0.0 => {
+                    Ok(Decimal(n.trim_start_matches('-').to_string()))
+                }
+                Float(f) if *f < 0.0 => Ok(Float(-f)),
+                Bool(_) | Null => Err(type_error(input, "number")),
+                _ => Ok(input.clone()),
+            }
+        }
+        "floor" | "ceil" | "round" if matches!(input, Int(_) | Big(_)) => return Ok(input.clone()),
+        _ => {}
+    }
+    let x = number(input)?;
+    Ok(Float(match name {
+        "floor" => return Ok(rounded(x.floor())),
+        "ceil" => return Ok(rounded(x.ceil())),
+        "round" => return Ok(rounded(x.round())),
+        "fabs" => x.abs(),
+        "acos" => x.acos(),
+        "acosh" => x.acosh(),
+        "asin" => x.asin(),
+        "asinh" => x.asinh(),
+        "atan" => x.atan(),
+        "atanh" => x.atanh(),
+        "cbrt" => x.cbrt(),
+        "cos" => x.cos(),
+        "cosh" => x.cosh(),
+        "erf" | "erfc" => special::erf(x, name == "erfc"),
+        "gamma" | "lgamma" | "tgamma" => special::gamma(x, name == "lgamma"),
+        "j0" | "y0" => special::bessel(0, x, name == "y0")?,
+        "j1" | "y1" => special::bessel(1, x, name == "y1")?,
+        "exp" => x.exp(),
+        "exp2" => x.exp2(),
+        "exp10" | "pow10" => 10.0_f64.powf(x),
+        "expm1" => x.exp_m1(),
+        "frexp" => {
+            let e = if x == 0.0 || !x.is_finite() {
+                0
+            } else {
+                exponent(x) as i64 + 1
+            };
+            return Ok(Value::array(vec![Float(scale(x, -e)), Int(e)]));
+        }
+        "ilogb" => {
+            return Ok(Int(if x == 0.0 || x.is_nan() {
+                i32::MIN as i64
+            } else if x.is_infinite() {
+                i32::MAX as i64
+            } else {
+                exponent(x) as i64
+            }))
+        }
+        "log" => x.ln(),
+        "log10" => x.log10(),
+        "log1p" => x.ln_1p(),
+        "log2" => x.log2(),
+        "logb" if x == 0.0 => f64::NEG_INFINITY,
+        "logb" if !x.is_finite() => x.abs(),
+        "logb" => exponent(x) as f64,
+        "modf" => {
+            let frac = if x.is_infinite() { 0.0 } else { x.fract() };
+            return Ok(Value::array(vec![
+                Float(frac.copysign(x)),
+                Float(x.trunc()),
+            ]));
+        }
+        "significand" if x == 0.0 => 0.0,
+        "significand" if !x.is_finite() => x,
+        "significand" => scale(x, -(exponent(x) as i64)),
+        "nearbyint" => x.round(),
+        "rint" => x.round_ties_even(),
+        "sin" => x.sin(),
+        "sinh" => x.sinh(),
+        "sqrt" => x.sqrt(),
+        "tan" => x.tan(),
+        "tanh" => x.tanh(),
+        "trunc" => x.trunc(),
+        _ => return Err(format!("unknown math filter: {}", name)),
+    }))
+}
+
+// The quotient for IEEE remainder is rounded to nearest with ties to even.
+// Reduce modulo 2*y first to keep parity even when the quotient overflows.
+fn remainder(x: f64, y: f64) -> f64 {
+    let y = y.abs();
+    let r = x.abs() % (2.0 * y);
+    let mut s = r;
+    if r > y - r {
+        s -= y;
+        if s >= y - s {
+            s -= y;
+        }
+    }
+    if x.is_sign_negative() {
+        -s
+    } else {
+        s
+    }
+}
+
+fn i32_argument(value: &Value) -> Result<i32, String> {
+    i32::try_from(integer(value)?).map_err(|_| type_error(value, "32-bit integer"))
+}
+
+pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
+    if args.is_empty() {
+        return unary(name, input);
+    }
+    let x = number(&args[0])?;
+    let y = number(&args[1])?;
+    Ok(Float(match name {
+        "atan2" => x.atan2(y),
+        "copysign" => x.copysign(y),
+        "drem" | "remainder" => remainder(x, y),
+        "fdim" => {
+            if x <= y {
+                0.0
+            } else {
+                x - y
+            }
+        }
+        "fmax" => x.max(y),
+        "fmin" => x.min(y),
+        "fmod" => x % y,
+        "hypot" => x.hypot(y),
+        "jn" | "yn" => special::bessel(i32_argument(&args[0])?, y, name == "yn")?,
+        "ldexp" | "scalbln" => scale(x, i32_argument(&args[1])? as i64),
+        "nextafter" | "nexttoward" if x.is_nan() || y.is_nan() => f64::NAN,
+        "nextafter" | "nexttoward" if x == y => y,
+        "nextafter" | "nexttoward" if x < y => x.next_up(),
+        "nextafter" | "nexttoward" => x.next_down(),
+        "pow" => x.powf(y),
+        "scalb" => x * 2.0_f64.powf(y),
+        "fma" => x.mul_add(y, number(&args[2])?),
+        _ => return Err(format!("unknown math filter: {}", name)),
+    }))
+}

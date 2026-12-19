@@ -1,0 +1,418 @@
+//! Resolve imports before evaluation. Each file gets private names, so two
+//! aliases or a local definition cannot capture a dependency's definitions.
+use crate::cli::{self, Bindings, Failure, Options};
+use crate::json::{self, Value};
+use crate::parser::{self, Definition, Expr, Lookup, Pattern};
+use std::path::PathBuf;
+
+type Parsed<T> = Result<T, String>;
+
+// User functions are identified by name and arity. Variables occupy a
+// separate namespace and cannot have arguments.
+const VARIABLE: usize = usize::MAX;
+type Names = Vec<(String, usize, String)>;
+
+pub fn load(opts: &Options, vars: &mut Bindings) -> Result<Expr, Failure> {
+    let mut path = "<inline>";
+    let mut code = opts.filter.clone().unwrap_or_else(|| ".".to_string());
+    if opts.from_file {
+        if let Some(file) = &opts.filter {
+            path = file;
+            code = cli::text_file(file)?;
+        }
+    }
+    let mut loader = Loader {
+        vars,
+        defs: Vec::new(),
+        active: Vec::new(),
+        loaded: Vec::new(),
+        paths: opts.libraries.clone(),
+    };
+    if loader.paths.is_empty() {
+        for dir in ["~/.jq", "$ORIGIN/../lib/jq", "$ORIGIN/../lib"] {
+            loader.paths.push(dir.to_string());
+        }
+    }
+    let mut text = Header {
+        text: &code,
+        pos: 0,
+    };
+    let mut scope = loader.imports(&mut text, path).map_err(|e| (3, e))?;
+    let mut expr = parser::parse(text.rest()).map_err(|e| (3, e))?;
+    resolve(&mut expr, &mut scope);
+    if loader.defs.is_empty() {
+        Ok(expr)
+    } else {
+        Ok(Expr::Def(loader.defs, Box::new(expr)))
+    }
+}
+
+fn expand(path: &str) -> PathBuf {
+    if path == "~" || path.starts_with("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(path[1..].trim_start_matches('/'));
+        }
+    }
+    if path == "$ORIGIN" || path.starts_with("$ORIGIN/") {
+        if let Ok(mut exe) = std::env::current_exe() {
+            exe.pop();
+            return exe.join(path[7..].trim_start_matches('/'));
+        }
+    }
+    PathBuf::from(path)
+}
+
+struct Loader<'a> {
+    vars: &'a mut Bindings,
+    defs: Vec<Definition>,
+    paths: Vec<String>,
+    active: Vec<String>,
+    loaded: Vec<(String, Names)>,
+}
+
+impl Loader<'_> {
+    fn find(&self, parent: &str, name: &str, search: &[String], data: bool) -> Parsed<String> {
+        if name.starts_with('/') {
+            return Err("module path must be relative".to_string());
+        }
+        let mut file = PathBuf::from(name);
+        file.set_extension(if data { "json" } else { "jq" });
+        let mut dir = PathBuf::from(parent);
+        dir.pop();
+        let mut dirs = Vec::new();
+        for path in search {
+            dirs.push(dir.join(expand(path)));
+        }
+        for path in &self.paths {
+            dirs.push(expand(path));
+        }
+        for path in dirs {
+            if let Ok(found) = path.join(file.as_path()).canonicalize() {
+                if found.is_file() {
+                    if let Some(s) = found.to_str() {
+                        return Ok(s.to_string());
+                    }
+                }
+            }
+        }
+        Err(format!("module '{}' not found (from {})", name, parent))
+    }
+
+    fn imports(&mut self, h: &mut Header, path: &str) -> Parsed<Names> {
+        let mut names = Vec::new();
+        if h.eat("module") {
+            h.metadata()?;
+        }
+        loop {
+            let aliased = h.eat("import");
+            if !aliased && !h.eat("include") {
+                break;
+            }
+            h.space();
+            let Value::Str(file) = json::literal(h.text, &mut h.pos)? else {
+                return Err("expected a module path string".to_string());
+            };
+            let mut data = false;
+            let mut alias = String::new();
+            if aliased {
+                if !h.eat("as") {
+                    return Err("expected 'as' after import".to_string());
+                }
+                h.space();
+                if h.rest().starts_with('$') {
+                    h.pos += 1;
+                    data = true;
+                }
+                alias = h.name()?;
+            }
+            let search = h.metadata()?;
+            let found = self.find(path, &file, &search, data)?;
+            if data {
+                let value = cli::json_file(&found).map_err(|(_, msg)| msg)?;
+                let key = format!("#data{}", self.vars.len());
+                self.vars.push((key.clone(), value));
+                names.push((alias, VARIABLE, key));
+            } else {
+                for (name, arity, private) in self.module(&found)? {
+                    let exposed = if aliased {
+                        format!("{}::{}", alias, name)
+                    } else {
+                        name
+                    };
+                    names.push((exposed, arity, private));
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    fn module(&mut self, path: &str) -> Parsed<Names> {
+        for (visited, exports) in &self.loaded {
+            if visited.as_str() == path {
+                return Ok(exports.clone());
+            }
+        }
+        if self.active.iter().any(|it| it.as_str() == path) {
+            return Err(format!("cyclic module import: {}", path));
+        }
+        if self.active.len() >= 128 {
+            return Err("module nesting limit exceeded".to_string());
+        }
+        self.active.push(path.to_string());
+        let code = cli::text_file(path).map_err(|(_, msg)| msg)?;
+        let mut h = Header {
+            text: &code,
+            pos: 0,
+        };
+        let mut scope = self.imports(&mut h, path)?;
+        let text = format!("{}\n.", h.rest());
+        let mut defs = match parser::parse(&text).map_err(|e| format!("{}: {}", path, e))? {
+            Expr::Def(defs, rest) if matches!(*rest, Expr::Id) => defs,
+            Expr::Id => Vec::new(),
+            _ => return Err(format!("expected definitions in {}", path)),
+        };
+        let mut exports = Vec::new();
+        for def in &mut defs {
+            let private = format!("#{}:{}", self.loaded.len(), def.name);
+            let entry = (def.name.clone(), def.args.len(), private.clone());
+            exports.push(entry.clone());
+            scope.push(entry);
+            def.name = private;
+        }
+        for mut def in defs {
+            resolve_body(&mut def, &mut scope);
+            self.defs.push(def);
+        }
+        self.active.pop();
+        self.loaded.push((path.to_string(), exports.clone()));
+        Ok(exports)
+    }
+}
+
+// Read only module headers here. Regular filter expressions, including
+// literal metadata, go through the same parser as a command-line filter.
+struct Header<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl Header<'_> {
+    fn rest(&self) -> &str {
+        &self.text[self.pos..]
+    }
+    fn space(&mut self) {
+        loop {
+            self.pos = self.text.len() - self.rest().trim_start().len();
+            if !self.rest().starts_with('#') {
+                return;
+            }
+            self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
+        }
+    }
+    fn eat(&mut self, term: &str) -> bool {
+        self.space();
+        let rest = self.rest();
+        if rest.starts_with(term)
+            && !rest
+                .as_bytes()
+                .get(term.len())
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.pos += term.len();
+            true
+        } else {
+            false
+        }
+    }
+    fn name(&mut self) -> Parsed<String> {
+        let start = self.pos;
+        while self
+            .text
+            .as_bytes()
+            .get(self.pos)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.pos += 1;
+        }
+        if start == self.pos {
+            return Err("expected a module alias".to_string());
+        }
+        Ok(self.text[start..self.pos].to_string())
+    }
+    fn metadata(&mut self) -> Parsed<Vec<String>> {
+        self.space();
+        let start = self.pos;
+        let mut search = Vec::new();
+        let bytes = self.text.as_bytes();
+        while self.pos < bytes.len() {
+            match bytes[self.pos] {
+                b';' => {
+                    let src = &self.text[start..self.pos];
+                    self.pos += 1;
+                    if !src.is_empty() {
+                        if let Expr::Object(fields) = parser::parse(src)? {
+                            for (key, value) in fields {
+                                if matches!(key, Expr::Literal(Value::Str(s)) if s.as_str()=="search")
+                                {
+                                    search_paths(&value, &mut search);
+                                }
+                            }
+                        }
+                    }
+                    return Ok(search);
+                }
+                b'"' => {
+                    json::literal(self.text, &mut self.pos)?;
+                }
+                b'#' => self.space(),
+                _ => self.pos += 1,
+            }
+        }
+        Err("missing ';' after module declaration".to_string())
+    }
+}
+
+fn search_paths(expr: &Expr, out: &mut Vec<String>) {
+    match expr {
+        Expr::Literal(Value::Str(name)) => out.push(name.clone()),
+        Expr::Collect(inner) => search_paths(inner, out),
+        Expr::Comma(a, b) => {
+            search_paths(a, out);
+            search_paths(b, out);
+        }
+        _ => {}
+    }
+}
+
+fn rename(name: &mut String, arity: usize, names: &Names) {
+    for (old, n, new) in names.iter().rev() {
+        if *n == arity && old == name {
+            *name = new.clone();
+            return;
+        }
+    }
+}
+
+fn local(scope: &mut Names, name: &str, arity: usize) {
+    scope.push((name.to_string(), arity, name.to_string()));
+}
+
+fn resolve_body(def: &mut Definition, scope: &mut Names) {
+    let n = scope.len();
+    for arg in &def.args {
+        if let Some(var) = arg.strip_prefix('$') {
+            local(scope, var, VARIABLE);
+        } else {
+            local(scope, arg, 0);
+        }
+    }
+    resolve(&mut def.body, scope);
+    scope.truncate(n);
+}
+
+fn bind(pat: &mut Pattern, scope: &mut Names) {
+    match pat {
+        Pattern::Var(name) => local(scope, name, VARIABLE),
+        Pattern::Parts(items) => {
+            for (key, sub) in items {
+                resolve(key, scope);
+                bind(sub, scope);
+            }
+        }
+    }
+}
+
+fn resolve(expr: &mut Expr, scope: &mut Names) {
+    let n = scope.len();
+    match expr {
+        Expr::Id | Expr::Literal(_) | Expr::Break(_) | Expr::Empty => {}
+        Expr::Var(name) => rename(name, VARIABLE, scope),
+        Expr::Call(name, args) => {
+            // jaq defines the constants and empty as zero-argument filters.
+            // Lower them only when the active scope has no overriding function.
+            if args.is_empty()
+                && !scope
+                    .iter()
+                    .any(|(old, arity, _)| *arity == 0 && old == name)
+            {
+                match name.as_str() {
+                    "null" => {
+                        *expr = Expr::Literal(Value::Null);
+                        return;
+                    }
+                    "true" | "false" => {
+                        *expr = Expr::Literal(Value::Bool(name == "true"));
+                        return;
+                    }
+                    "empty" => {
+                        *expr = Expr::Empty;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            rename(name, args.len(), scope);
+            for arg in args {
+                resolve(arg, scope);
+            }
+        }
+        Expr::Def(defs, body) => {
+            for def in defs {
+                local(scope, &def.name, def.args.len());
+                resolve_body(def, scope);
+            }
+            resolve(body, scope);
+        }
+        Expr::Fold(_, values, pat, args) => {
+            resolve(values, scope);
+            resolve(&mut args[0], scope);
+            bind(pat, scope);
+            for arg in &mut args[1..] {
+                resolve(arg, scope);
+            }
+        }
+        Expr::Bind(values, pat, body) => {
+            resolve(values, scope);
+            bind(pat, scope);
+            resolve(body, scope);
+        }
+        Expr::Pipe(a, b)
+        | Expr::Comma(a, b)
+        | Expr::Binary(_, a, b)
+        | Expr::Logic(_, a, b)
+        | Expr::Alt(a, b)
+        | Expr::Update(_, a, b)
+        | Expr::Try(a, b) => {
+            resolve(a, scope);
+            resolve(b, scope);
+        }
+        Expr::Path(base, steps) => {
+            resolve(base, scope);
+            for step in steps {
+                if let Lookup::Index(x) = &mut step.lookup {
+                    resolve(x, scope);
+                }
+            }
+        }
+        Expr::Neg(x) | Expr::Collect(x) | Expr::Label(_, x) => resolve(x, scope),
+        Expr::Interpolate(parts) => {
+            for x in parts {
+                resolve(x, scope);
+            }
+        }
+        Expr::Object(fields) => {
+            for (key, value) in fields {
+                resolve(key, scope);
+                resolve(value, scope);
+            }
+        }
+        Expr::If(cases, other) => {
+            for (test, yes) in cases {
+                resolve(test, scope);
+                resolve(yes, scope);
+            }
+            resolve(other, scope);
+        }
+    }
+    scope.truncate(n);
+}

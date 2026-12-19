@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build and prove the program and test crate before exercising the public CLI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bazel build //:rjaq
+bazel test //:rjaq_test --test_output=errors
+program=./bazel-bin/rjaq
+python3 tests/cli.py "$program" "$@"
+python3 tests/flags.py "$program"
+python3 tests/roundtrip.py "$program"
+python3 tests/integers.py "$program" "$@"
+python3 tests/builtins.py "$program" "$@"
+python3 tests/semantics.py "$program" "$@"
+python3 tests/unicode.py "$program" "$@"

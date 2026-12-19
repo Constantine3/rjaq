@@ -1,0 +1,192 @@
+//! Delimited records use byte input. CSV can span several lines. An
+//! unquoted empty field is null, while a quoted field is always text.
+use crate::cli;
+use crate::json::{self, Value};
+use std::io::BufRead;
+
+fn field(bytes: Vec<u8>, quoted: bool, log: bool) -> Value {
+    if !quoted {
+        if (log && bytes == b"null") || (!log && bytes.is_empty()) {
+            return Value::Null;
+        }
+        if bytes == b"true" || bytes == b"false" {
+            return Value::Bool(bytes == b"true");
+        }
+        if let Ok(s) = std::str::from_utf8(&bytes) {
+            if !s.is_empty() && s.trim() == s && !s.contains('#') {
+                if let Ok(
+                    v @ (Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_)),
+                ) = cli::single(s)
+                {
+                    return v;
+                }
+            }
+        }
+    }
+    cli::raw(bytes)
+}
+
+fn escape(c: u8, log: bool) -> Option<u8> {
+    match c {
+        b'n' => Some(b'\n'),
+        b't' => Some(b'\t'),
+        b'r' => Some(b'\r'),
+        b'0' if !log => Some(0),
+        b'"' if log => Some(b'"'),
+        b'\\' => Some(b'\\'),
+        _ => None,
+    }
+}
+
+fn log_row(line: &[u8]) -> Value {
+    let mut obj = Value::Object(Vec::new());
+    let mut key = Vec::new();
+    let mut val = Vec::new();
+    let mut i = 0;
+    let mut quoted = false;
+    while i < line.len() {
+        let c = line[i];
+        i += 1;
+        if c == b'"' {
+            quoted = !quoted;
+        } else if c == b'=' && !quoted {
+            key = std::mem::take(&mut val);
+        } else if c.is_ascii_whitespace() && !quoted {
+            if !key.is_empty() && !val.is_empty() {
+                json::insert(
+                    &mut obj,
+                    cli::raw(std::mem::take(&mut key)),
+                    field(std::mem::take(&mut val), false, true),
+                );
+            }
+            key.clear();
+            val.clear();
+        } else if c == b'\\' && i < line.len() {
+            if let Some(escaped) = escape(line[i], true) {
+                i += 1;
+                val.push(escaped);
+            } else {
+                val.push(c);
+            }
+        } else {
+            val.push(c);
+        }
+    }
+    if !key.is_empty() && !val.is_empty() {
+        json::insert(&mut obj, cli::raw(key), field(val, false, true));
+    }
+    obj
+}
+
+pub(super) fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Value>, String> {
+    let csv = format == "csv";
+    let separator = if csv { b',' } else { b'\t' };
+    let mut fields = Vec::new();
+    let mut bytes = Vec::new();
+    let mut quoted = false;
+    let mut inside = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            if fields.is_empty() && bytes.is_empty() && !quoted {
+                return Ok(None);
+            }
+            break;
+        }
+        if format == "logfmt" {
+            return Ok(Some(log_row(&line)));
+        }
+        let mut i = 0;
+        while i < line.len() {
+            let c = line[i];
+            i += 1;
+            if csv && c == b'"' {
+                quoted = true;
+                if inside && line.get(i) == Some(&b'"') {
+                    i += 1;
+                    bytes.push(b'"');
+                } else {
+                    inside = !inside;
+                }
+            } else if inside {
+                bytes.push(c);
+            } else if c == separator {
+                fields.push(field(std::mem::take(&mut bytes), quoted, false));
+                quoted = false;
+            } else if !csv && c == b'\\' {
+                quoted = true;
+                if let Some(&next) = line.get(i) {
+                    if let Some(ch) = escape(next, false) {
+                        bytes.push(ch);
+                        i += 1;
+                    } else {
+                        bytes.push(c);
+                    }
+                }
+            } else if c != b'\n' && !(c == b'\r' && line.get(i) == Some(&b'\n')) {
+                bytes.push(c);
+            }
+        }
+        if !inside {
+            break;
+        }
+    }
+    fields.push(field(bytes, quoted, false));
+    Ok(Some(Value::array(fields)))
+}
+
+fn log_string(out: &mut Vec<u8>, s: &[u8]) -> Result<(), String> {
+    if s.is_empty() {
+        return Err("empty logfmt string".to_string());
+    }
+    if s.iter().any(|c| b" =\"\\\t\r\n".contains(c)) {
+        out.push(b'"');
+        for &c in s {
+            match c {
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\r' => out.extend_from_slice(b"\\r"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                b'"' | b'\\' => {
+                    out.push(b'\\');
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+        }
+        out.push(b'"');
+    } else {
+        out.extend_from_slice(s);
+    }
+    Ok(())
+}
+
+pub(super) fn logfmt(input: &Value) -> Result<Vec<u8>, String> {
+    let Value::Object(fields) = input else {
+        return Err("expected a logfmt object".to_string());
+    };
+    let mut out = Vec::new();
+    for (key, value) in fields {
+        if !out.is_empty() {
+            out.push(b' ');
+        }
+        log_string(&mut out, key.as_bytes())?;
+        out.push(b'=');
+        match value {
+            Value::Str(s) => log_string(&mut out, s.as_bytes())?,
+            Value::Raw(b) => log_string(&mut out, b)?,
+            Value::Null
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Big(_) => out.extend_from_slice(json::stringify(value).as_bytes()),
+            _ => return Err("expected scalar logfmt value".to_string()),
+        }
+    }
+    Ok(out)
+}

@@ -1,0 +1,159 @@
+//! Explicit continuations for recursive filters. A comma retains the right
+//! branch with the original input. Tail calls replace the current frame.
+//! Multi-output subexpressions keep using the streaming evaluator.
+use super::*;
+
+#[derive(Clone)]
+enum Local<'a> {
+    Variable(&'a str, Value),
+    Functions(&'a [Definition]),
+}
+
+fn enter(locals: &[Local], env: &Env, run: &mut WithEnv<'_>) -> Flow {
+    let Some((head, rest)) = locals.split_first() else {
+        return run(env);
+    };
+    let b = match head {
+        Local::Variable(name, value) => Binding::Variable(name, value),
+        Local::Functions(defs) => Binding::Functions(defs),
+    };
+    enter(rest, &env.push(b), run)
+}
+
+// A single output lets us release the producer frame before starting the
+// consumer. Do not use this optimisation for optional or branching paths.
+pub(super) fn single(e: &Expr, recursive: Option<&Definition>) -> bool {
+    match e {
+        Expr::Id | Expr::Literal(_) | Expr::Var(_) | Expr::Collect(_) => true,
+        Expr::Neg(x) => single(x, recursive),
+        Expr::Binary(_, x, y) | Expr::Logic(_, x, y) | Expr::Pipe(x, y) => {
+            single(x, recursive) && single(y, recursive)
+        }
+        Expr::If(cases, other) => {
+            cases
+                .iter()
+                .all(|(p, y)| single(p, recursive) && single(y, recursive))
+                && single(other, recursive)
+        }
+        Expr::Path(base, steps) => {
+            single(base, recursive)
+                && steps
+                    .iter()
+                    .all(|s| !s.optional && matches!(s.lookup, Lookup::Key(_)))
+        }
+        Expr::Call(name, args) => recursive.is_some_and(|def| {
+            def.name == *name
+                && def.args.len() == args.len()
+                && args.iter().all(|arg| single(arg, recursive))
+        }),
+        _ => false,
+    }
+}
+
+fn one(e: &Expr, v: &Value, locals: &[Local], env: &Env) -> Result<Value, Signal> {
+    let mut result = None;
+    enter(locals, env, &mut |ctx| {
+        eval(e, v, ctx, &mut |x| {
+            result = Some(x.clone());
+            Ok(())
+        })
+    })?;
+    result.ok_or_else(|| Signal::from("expected a single value".to_string()))
+}
+
+pub(super) fn run(def: &Definition, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let pure = if single(&def.body, Some(def)) {
+        Some(def)
+    } else {
+        None
+    };
+    let mut stack = vec![(&def.body, input.clone(), Vec::new())];
+    while let Some((mut e, mut v, mut locals)) = stack.pop() {
+        loop {
+            match e {
+                Expr::Comma(l, r) => {
+                    stack.push((&**r, v.clone(), locals.clone()));
+                    e = l;
+                }
+                Expr::Def(defs, body) => {
+                    locals.push(Local::Functions(defs));
+                    e = body;
+                }
+                Expr::If(cases, other) if cases.iter().all(|(test, _)| single(test, None)) => {
+                    e = other;
+                    for (test, body) in cases {
+                        if truthy(&one(test, &v, &locals, env)?) {
+                            e = body;
+                            break;
+                        }
+                    }
+                }
+                Expr::Pipe(source, body) if single(source, None) => {
+                    v = one(source, &v, &locals, env)?;
+                    e = body;
+                }
+                Expr::Bind(source, Pattern::Var(name), body) if single(source, None) => {
+                    let bound = one(source, &v, &locals, env)?;
+                    locals.push(Local::Variable(name, bound));
+                    e = body;
+                }
+                Expr::Fold(true, source, Pattern::Var(name), args)
+                    if args.len() == 3
+                        && single(source, None)
+                        && single(&args[0], None)
+                        && single(&args[1], None) =>
+                {
+                    let initial = one(&args[0], &v, &locals, env)?;
+                    let bound = one(source, &v, &locals, env)?;
+                    locals.push(Local::Variable(name, bound));
+                    v = one(&args[1], &initial, &locals, env)?;
+                    e = &args[2];
+                }
+                Expr::Call(name, args) => {
+                    let mut inner = None;
+                    for (i, scope) in locals.iter().enumerate().rev() {
+                        if let Local::Functions(ds) = scope {
+                            for (j, d) in ds.iter().enumerate().rev() {
+                                if d.name == *name && d.args.len() == args.len() {
+                                    inner = Some((i, &ds[..=j], d));
+                                    break;
+                                }
+                            }
+                        }
+                        if inner.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some((i, ds, d)) = inner {
+                        if args.is_empty() {
+                            locals.truncate(i);
+                            locals.push(Local::Functions(ds));
+                            e = &d.body;
+                            continue;
+                        }
+                    } else if def.name == *name
+                        && args.len() == def.args.len()
+                        && args
+                            .iter()
+                            .all(|x| single(x, if locals.is_empty() { pure } else { None }))
+                    {
+                        let mut bound = Vec::new();
+                        for (arg, param) in args.iter().zip(def.args.iter()) {
+                            bound.push(Local::Variable(&param[1..], one(arg, &v, &locals, env)?));
+                        }
+                        locals = bound;
+                        e = &def.body;
+                        continue;
+                    }
+                    enter(&locals, env, &mut |ctx| eval(e, &v, ctx, emit))?;
+                    break;
+                }
+                _ => {
+                    enter(&locals, env, &mut |ctx| eval(e, &v, ctx, emit))?;
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}

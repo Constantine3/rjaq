@@ -1,0 +1,336 @@
+"""Exercise the installed candidate against the pinned jaq integration tests."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+OUT = ROOT / "out" / "upstream"
+REV = "6ff4cef8c8ed6ad4bcf6684771e5776786896cfc"
+PACKAGES = ("jaq-core", "jaq-fmts", "jaq-json", "jaq-std")
+
+# Check both libtest functions and individual invocations. Some functions
+# construct dozens of cases. A missing invocation must fail collection too.
+INVENTORY = {
+    "jaq-core/tests/defs.rs": (21, 25),
+    "jaq-core/tests/funs.rs": (24, 29),
+    "jaq-core/tests/path.rs": (23, 81),
+    "jaq-core/tests/tests.rs": (109, 177),
+    "jaq-fmts/tests/formats.rs": (4, 62),
+    "jaq-fmts/tests/funs.rs": (23, 23),
+    "jaq-json/tests/defs.rs": (13, 30),
+    "jaq-json/tests/funs.rs": (35, 91),
+    "jaq-std/tests/defs.rs": (50, 75),
+    "jaq-std/tests/funs.rs": (52, 101),
+    "jaq/tests/golden.rs": (21, 21),
+    "jaq/tests/repl.exp": (1, 1),
+}
+
+
+def export(source, work):
+    if source is None:
+        source = OUT / "jaq.git"
+        if not source.exists():
+            subprocess.run(["git", "init", "-q", "--bare", source], check=True)
+        if subprocess.run(["git", "-C", source, "cat-file", "-e", REV]).returncode:
+            subprocess.run(["git", "-C", source, "fetch", "--depth=1",
+                            "https://github.com/01mf02/jaq.git", REV], check=True)
+    archive = subprocess.check_output(["git", "-C", source, "archive", REV])
+    subprocess.run(["tar", "-x", "-C", work], input=archive, check=True)
+
+
+def prepare(work):
+    # Keep the original macros, functions constructing expected jaq_json::Val
+    # instances and test bodies. Redirect the common filter invocation only.
+    for package in PACKAGES:
+        common = work / package / "tests/common"
+        shutil.copy(HERE / "bridge.rs", common)
+        path = common / "mod.rs"
+        source = path.read_text()
+        start = source.index("fn yields(")
+        end = source.index("pub fn fail(")
+        imports = source[:start]
+        if imports.startswith("use jaq_json::"):
+            imports = imports.replace("use jaq_json::{Error, Val, ValR};", "use jaq_json::Error;")
+        path.write_text(imports + "mod bridge;\nuse bridge::yields;\n" + source[end:])
+
+    # Build golden.rs alongside the core tests to use the existing serde_json
+    # test dependency. The subprocess runs in jaq/ for its relative fixtures.
+    golden = (work / "jaq/tests/golden.rs").read_text()
+    (work / "jaq-core/tests/golden.rs").write_text(
+        'use std::io;\n#[path = "common/bridge.rs"] mod bridge;\n'
+        "use bridge::golden as golden_test;\n" + golden[golden.index("macro_rules! test"):]
+    )
+
+    formats = work / "jaq-fmts/tests/formats.rs"
+    source = formats.read_text()
+    decode = source[source.index("pub fn decode_hex"):source.index("fn jc(")]
+    cases = source[source.index("#[test]\nfn cbor()"):source.index("#[test]\nfn toml()")]
+    formats.write_text("use std::num::ParseIntError;\n" + decode + cases
+                       + (HERE / "formats.rs").read_text())
+
+
+def unit_cases(work):
+    # Compile the pinned input tables as Rust. The adapters translate private
+    # API observations to CLI checks. They are reported as supplemental probes.
+    formats = work / "jaq-fmts/tests"
+    shutil.copy(HERE / "unit_formats.rs", formats)
+    source = (work / "jaq-fmts/src/read/logfmt.rs").read_text()
+    (formats / "read_logfmt.inc").write_text(source[source.index("mod tests {"):])
+    source = (work / "jaq-fmts/src/write/logfmt.rs").read_text()
+    tests = source[source.index("#[test]"):source.rindex("}")]
+    (formats / "write_logfmt.inc").write_text(tests)
+    source = (work / "jaq-fmts/src/write/yaml.rs").read_text()
+    tests = source[source.index("#[test]"):source.index("/// Write a value as YAML document")]
+    (formats / "write_yaml.inc").write_text(tests)
+
+    probes = work / "jaq-core/tests"
+    shutil.copy(HERE / "unit_probes.rs", probes)
+    source = (work / "jaq-core/src/compile.rs").read_text()
+    snippets = source[source.index("// no calls to definitions here"):]
+    (probes / "tco.inc").write_text("#[test]\nfn tco() {\n" + snippets)
+    source = (work / "jaq-std/src/lib.rs").read_text()
+    begin = source.index("fn matches_std()")
+    body = source[begin:source.index("\n        }", begin)]
+    (probes / "float.inc").write_text("#[test]\n" + body.replace("assert_same(", "assert_same!(") + "\n}\n")
+
+
+def generate_examples(work, args):
+    reference = args.reference
+    if reference is None:
+        subprocess.run(["cargo", "build", "--locked", "--bin", "jaq"], cwd=work, check=True)
+        reference = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/jaq"
+    docs = work / "docs"
+    files = (docs / "Makefile").read_text().split("FILES=", 1)[1].splitlines()[0].split()
+    body = b"".join((docs / f).read_bytes() for f in files)
+    html = subprocess.check_output([args.jotdown], input=body)
+    header = (docs / "header.html").read_bytes()
+    (docs / "body.xhtml").write_bytes(b"<body>\n" + header + html + b"</body>\n")
+    snippets = subprocess.check_output([reference.resolve(), "-f", "snippets.jq", "body.xhtml"],
+                                       cwd=docs, timeout=60)
+    (docs / "snippets.json").write_bytes(snippets)
+    if args.manual:
+        args.manual_tests = OUT / "manual.tests"
+        args.manual_tests.write_bytes(subprocess.check_output(
+            [reference.resolve(), "--to", "raw", "-f", "jq-tests.jq", "snippets.json"],
+            cwd=docs, timeout=60))
+    if args.shell:
+        args.shell_tests = OUT / "shell.tests"
+        args.shell_tests.write_bytes(subprocess.check_output(
+            [reference.resolve(), "--raw-output0", ".shell // empty", "snippets.json"],
+            cwd=docs, timeout=60))
+
+
+def manual_cases(work, args):
+    data = args.manual_tests.read_bytes()
+    if hashlib.sha256(data).hexdigest() != "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90":
+        raise RuntimeError("manual.tests differs from the pinned jaq + jotdown 0.10.0 corpus")
+    tests = work / "jaq-core/tests"
+    (tests / "manual.tests").write_bytes(data)
+    source = (work / "jaq/src/tests.rs").read_text()
+    parser = source[source.index("/// A single jq unit test."):source.index("fn run_test(")]
+    (tests / "manual.rs").write_text(parser + (HERE / "manual.rs").read_text())
+
+
+def shell_limits():
+    limits()
+    # The first examples use an unbounded `yes` as input.
+    resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+
+
+def shell_cases(work, candidate, args):
+    data = args.shell_tests.read_bytes()
+    # This digest covers all commands, continuations and expected output.
+    # Never run changed or user-provided shell examples without a new review.
+    if hashlib.sha256(data).hexdigest() != "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18":
+        raise RuntimeError("shell.tests differs from the reviewed corpus")
+    parser = work / "shelltest"
+    subprocess.run(["rustc", work / "docs/shelltest.rs", "-o", parser], check=True)
+    # The upstream parser's --highlight mode emits commands and expected lines
+    # without running them. Give each shell its own timeout and combined output.
+    groups = subprocess.check_output([parser, "--highlight"], input=data).splitlines()
+    bindir = work / "bin"
+    bindir.mkdir()
+    (bindir / "jaq").symlink_to(candidate)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(work), "LC_ALL": "C"}
+    rows = []
+    for group in groups:
+        for _, command, expected in json.loads(group):
+            cmd = command["c"].removesuffix("\n").replace("\\\n", "")
+            want = expected["c"]
+            with tempfile.TemporaryFile() as output:
+                cp = subprocess.run(["timeout", "-k", "1", str(args.timeout), "sh", "-c", cmd],
+                                    cwd=work, env=env, preexec_fn=shell_limits, stdin=subprocess.DEVNULL,
+                                    stdout=output, stderr=subprocess.STDOUT)
+                output.seek(0)
+                got = output.read().decode(errors="replace")
+            # shelltest.rs uses Rust str::lines(), which accepts an unterminated
+            # final line and strips CR from CRLF.
+            got = got.replace("\r\n", "\n")
+            if got and not got.endswith("\n"):
+                got += "\n"
+            row = dict(test=f"command_{len(rows)+1:03}", command=cmd, expected=want,
+                       passed=cp.returncode == 0 and got == want)
+            if not row["passed"]:
+                row.update(exit=cp.returncode, output=got[:2048])
+            rows.append(row)
+    return rows
+
+
+def build(work):
+    args = ["cargo", "test", "--locked", "--test", "*", "--no-run", "--message-format=json"]
+    for package in PACKAGES:
+        args.extend(["-p", package])
+    cp = subprocess.run(args, cwd=work, text=True, stdout=subprocess.PIPE)
+    executables = {}
+    for line in cp.stdout.splitlines():
+        item = json.loads(line)
+        if item["reason"] == "compiler-message":
+            print(item["message"]["rendered"])
+        if item.get("executable"):
+            path = Path(item["target"]["src_path"]).relative_to(work)
+            executables[path] = item["executable"]
+    cp.check_returncode()
+    expected = {p.relative_to(work) for pkg in PACKAGES for p in (work / pkg / "tests").glob("*.rs")}
+    if expected != set(executables):
+        raise RuntimeError(f"unexpected Cargo suite inventory: {expected ^ set(executables)}")
+    return executables
+
+
+def limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
+
+
+def run_suite(work, candidate, timeout, name, executable):
+    log = work / "cases.jsonl"
+    log.write_text("")
+    env = dict(os.environ, RJAQ_BINARY=str(candidate), RJAQ_TIMEOUT=str(timeout), RJAQ_LOG=str(log))
+    cwd = work / name.parts[0]
+    listed = subprocess.check_output([executable, "--list"], cwd=cwd, text=True)
+    tests = {s[:-6] for s in listed.splitlines() if s.endswith(": test")}
+    cp = subprocess.run([executable, "--test-threads=1"], cwd=cwd, env=env,
+                        preexec_fn=limits, stdout=subprocess.PIPE, text=True)
+    if cp.returncode:
+        print(cp.stdout)
+        cp.check_returncode()
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    if not tests or tests != {r["test"] for r in rows}:
+        raise RuntimeError(f"{name}: collected cases differ from libtest inventory")
+    return rows
+
+
+def repl(work, candidate, timeout):
+    cmd = ["timeout", "-k", "1", str(timeout), "expect", "jaq/tests/repl.exp", candidate]
+    # TERM=dumb disables rustyline's interactive terminal and blocks the
+    # upstream script. Keep its history inside the temporary workspace.
+    env = dict(os.environ, TERM="xterm", XDG_CACHE_HOME=str(work))
+    cp = subprocess.run(cmd, cwd=work, env=env, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, preexec_fn=limits)
+    row = dict(test="repl", passed=cp.returncode == 0)
+    if not row["passed"]:
+        row.update(exit=cp.returncode, stdout=cp.stdout[:2048].decode(errors="replace"))
+    return [row]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program", type=Path, nargs="?", default=ROOT / "bazel-bin/rjaq")
+    parser.add_argument("--source", type=Path, help="local jaq git repo containing " + REV)
+    parser.add_argument("--report", type=Path, default=OUT / "results.jsonl")
+    parser.add_argument("--timeout", type=int, default=10, help="seconds per invocation")
+    parser.add_argument("--units", action="store_true", help="also probe private unit and doctest behavior via the CLI")
+    parser.add_argument("--cargo-tests", action="store_true", help="first run unmodified upstream Rust tests separately")
+    docs = parser.add_mutually_exclusive_group()
+    docs.add_argument("--manual", action="store_true", help="regenerate and run the manual cases")
+    docs.add_argument("--manual-tests", type=Path, help="use an existing pinned manual.tests file")
+    shell = parser.add_mutually_exclusive_group()
+    shell.add_argument("--shell", action="store_true", help="generate and run reviewed shell examples")
+    shell.add_argument("--shell-tests", type=Path, help="run a matching pinned shell.tests file")
+    parser.add_argument("--reference", type=Path, help="pinned jaq executable for --manual or --shell")
+    parser.add_argument("--jotdown", default="jotdown", help="jotdown 0.10.0 for --manual or --shell")
+    args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("--timeout must be positive")
+    for tool in ("cargo", "timeout", "expect"):
+        if not shutil.which(tool):
+            parser.error("required executable missing: " + tool)
+
+    if (args.manual or args.shell) and not shutil.which(args.jotdown):
+        parser.error("install jotdown 0.10.0 or supply --jotdown")
+    os.environ["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", OUT / "target")).resolve())
+    OUT.mkdir(parents=True, exist_ok=True)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    passed = total = tests = tests_ok = 0
+    inventory = {}
+    with tempfile.TemporaryDirectory(prefix="rjaq-upstream-") as tmp:
+        work = Path(tmp)
+        candidate = work / "rjaq"
+        shutil.copy(args.program, candidate)
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        print(f"Testing {args.program} (SHA256 {digest})")
+        export(args.source, work)
+        expected = dict(INVENTORY)
+        if args.cargo_tests:
+            print("Running upstream Cargo control separately from the candidate results", flush=True)
+            subprocess.run(["cargo", "test", "--workspace", "--locked"], cwd=work, check=True)
+        if args.units:
+            unit_cases(work)
+            expected["jaq-core/tests/unit_probes.rs"] = (11, 87)
+            expected["jaq-fmts/tests/unit_formats.rs"] = (12, 46)
+        if args.manual or args.shell:
+            generate_examples(work, args)
+        if args.manual_tests:
+            manual_cases(work, args)
+            expected["docs/jq-tests.jq"] = (579, 579)
+        if args.shell_tests:
+            expected["docs/shelltest.rs"] = (100, 100)
+        prepare(work)
+        executables = build(work)
+        suites = [*sorted(executables.items()), (Path("jaq/tests/repl.exp"), None)]
+        if args.shell_tests:
+            suites.append((Path("docs/shelltest.rs"), None))
+        with args.report.open("w", encoding="utf-8") as out:
+            for name, executable in suites:
+                if name.name == "shelltest.rs":
+                    rows = shell_cases(work, candidate, args)
+                elif executable is None:
+                    rows = repl(work, candidate, args.timeout)
+                else:
+                    rows = run_suite(work, candidate, args.timeout, name, executable)
+                if name.name == "manual.rs":
+                    name = Path("docs/jq-tests.jq")
+                    for i, row in enumerate(rows, 1):
+                        row["test"] = f"example_{i:03}"
+                if name.name == "golden.rs":
+                    name = Path("jaq/tests/golden.rs")
+                names = {r["test"] for r in rows}
+                inventory[str(name)] = (len(names), len(rows))
+                failed = {r["test"] for r in rows if not r["passed"]}
+                count = sum(r["passed"] for r in rows)
+                print(f"{str(name):32} {count:3}/{len(rows):3} cases   "
+                      f"{len(names - failed):3}/{len(names):3} tests", flush=True)
+                for i, row in enumerate(rows, 1):
+                    record = dict(suite=str(name), case=i, revision=REV, binary_sha256=digest, **row)
+                    print(json.dumps(record, ensure_ascii=False), file=out)
+                out.flush()
+                total += len(rows)
+                passed += count
+                tests += len(names)
+                tests_ok += len(names - failed)
+    if inventory != expected:
+        raise RuntimeError(f"test coverage changed: {expected.items() ^ inventory.items()}")
+    print(f"{passed}/{total} cases, {tests_ok}/{tests} tests passed against {REV}")
+    print(f"Per-case report: {args.report}")
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,20 +1,105 @@
-//! Arithmetic is checked. The output always contains finite JSON numbers.
+//! Value ordering, overloaded arithmetic and exact integer operations.
 
-use crate::json::{put, Value};
+use crate::json::Value;
 use crate::parser::Op;
 use std::cmp::Ordering;
 
-fn integer(n: Option<i64>) -> Result<Value, String> {
-    match n {
-        Some(value) => Ok(Value::Int(value)),
-        None => Err("integer overflow".to_string()),
+fn wide(n: i128) -> Value {
+    if n >= i64::MIN as i128 && n <= i64::MAX as i128 {
+        Value::Int(n as i64)
+    } else {
+        Value::Big(n.to_string())
     }
+}
+
+fn split(text: &str, delimiter: &str) -> Value {
+    let mut parts = Vec::new();
+    if delimiter.is_empty() {
+        for c in text.chars() {
+            parts.push(Value::Str(c.to_string()));
+        }
+    } else if !text.is_empty() {
+        for part in text.split(delimiter) {
+            parts.push(Value::Str(part.to_string()));
+        }
+    }
+    Value::array(parts)
+}
+
+fn pairs(obj: &Value) -> Vec<(Value, &Value)> {
+    match obj {
+        Value::Object(xs) => xs.iter().map(|(k, v)| (Value::Str(k.clone()), v)).collect(),
+        Value::Map(xs) => xs.iter().map(|(k, v)| (k.clone(), v)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn is_object(v: &Value) -> bool {
+    matches!(v, Value::Map(_) | Value::Object(_))
+}
+
+fn merge(a: &Value, b: &Value, recursive: bool) -> Value {
+    let mut out = a.clone();
+    for (key, v) in pairs(b) {
+        if recursive && is_object(v) {
+            let old = match &out {
+                Value::Object(xs) => xs.iter().find(|(k, _)| string_key(&key, k)).map(|(_, x)| x),
+                Value::Map(xs) => xs
+                    .iter()
+                    .find(|(k, _)| compare(k, &key) == Ordering::Equal)
+                    .map(|(_, x)| x),
+                _ => None,
+            };
+            if let Some(x) = old {
+                if is_object(x) {
+                    let value = merge(x, v, true);
+                    crate::json::insert(&mut out, key, value);
+                    continue;
+                }
+            }
+        }
+        crate::json::insert(&mut out, key, v.clone());
+    }
+    out
+}
+
+pub fn string_key(v: &Value, s: &str) -> bool {
+    matches!(v, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) && text_bytes(v) == s.as_bytes()
+}
+
+fn compare_maps(a: &Value, b: &Value) -> Ordering {
+    let mut left = pairs(a);
+    let mut right = pairs(b);
+    left.sort_by(|x, y| compare(&x.0, &y.0));
+    right.sort_by(|x, y| compare(&x.0, &y.0));
+    for (l, r) in left.iter().zip(right.iter()) {
+        let order = compare(&l.0, &r.0);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    if left.len() != right.len() {
+        return left.len().cmp(&right.len());
+    }
+    for (l, r) in left.iter().zip(right.iter()) {
+        let order = compare(l.1, r.1);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    Ordering::Equal
 }
 
 pub fn negate(value: &Value) -> Result<Value, String> {
     match value {
-        Value::Int(n) => integer(n.checked_neg()),
+        Value::Int(n) => Ok(wide(-(*n as i128))),
         Value::Float(n) => Ok(Value::Float(-*n)),
+        Value::Decimal(s) => Ok(Value::Decimal(if let Some(t) = s.strip_prefix('-') {
+            t.to_string()
+        } else {
+            format!("-{}", s.trim_start_matches('+'))
+        })),
+        Value::Big(_) => crate::bigint::calculate(Op::Sub, &Value::Int(0), value),
         _ => Err("expected a number for unary '-'".to_string()),
     }
 }
@@ -27,6 +112,52 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         Op::Le => return Ok(Value::Bool(compare(a, b) != Ordering::Greater)),
         Op::Gt => return Ok(Value::Bool(compare(a, b) == Ordering::Greater)),
         Op::Ge => return Ok(Value::Bool(compare(a, b) != Ordering::Less)),
+        Op::Div => {
+            if let (Value::Str(x), Value::Str(y)) = (a, b) {
+                return Ok(split(x, y));
+            }
+        }
+        Op::Sub => {
+            if let (Value::Array(x), Value::Array(y)) = (a, b) {
+                let mut out = Vec::new();
+                for item in x.iter() {
+                    if !y
+                        .iter()
+                        .any(|other| compare(item, other) == Ordering::Equal)
+                    {
+                        out.push(item.clone());
+                    }
+                }
+                return Ok(Value::array(out));
+            }
+        }
+        Op::Mul => match (a, b) {
+            _ if is_object(a) && is_object(b) => return Ok(merge(a, b, true)),
+            (Value::Bytes(x) | Value::Raw(x), Value::Int(n))
+            | (Value::Int(n), Value::Bytes(x) | Value::Raw(x)) => {
+                if *n <= 0 {
+                    return Ok(Value::Null);
+                }
+                if x.len().checked_mul(*n as usize).is_none() {
+                    return Err("string size overflow".to_string());
+                }
+                let bytes = x.repeat(*n as usize);
+                if matches!(a, Value::Bytes(_)) || matches!(b, Value::Bytes(_)) {
+                    return Ok(Value::Bytes(bytes));
+                }
+                return Ok(crate::cli::raw(bytes));
+            }
+            (Value::Str(x), Value::Int(n)) | (Value::Int(n), Value::Str(x)) => {
+                if *n <= 0 {
+                    return Ok(Value::Null);
+                }
+                if x.len().checked_mul(*n as usize).is_none() {
+                    return Err("string size overflow".to_string());
+                }
+                return Ok(Value::Str(x.repeat(*n as usize)));
+            }
+            _ => {}
+        },
         Op::Add => match (a, b) {
             (Value::Null, x) | (x, Value::Null) => return Ok(x.clone()),
             (Value::Str(x), Value::Str(y)) => {
@@ -34,52 +165,72 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
                 out.push_str(y);
                 return Ok(Value::Str(out));
             }
-            (Value::Array(x), Value::Array(y)) => {
+            (Value::Bytes(x), Value::Bytes(y)) => {
                 let mut out = x.clone();
                 out.extend_from_slice(y);
-                return Ok(Value::Array(out));
+                return Ok(Value::Bytes(out));
             }
-            (Value::Object(x), Value::Object(y)) => {
-                let mut out = x.clone();
-                for (key, value) in y {
-                    put(&mut out, key.clone(), value.clone());
-                }
-                return Ok(Value::Object(out));
+            (Value::Raw(_), Value::Str(_))
+            | (Value::Str(_), Value::Raw(_))
+            | (Value::Raw(_), Value::Raw(_)) => {
+                let mut out = text_bytes(a).to_vec();
+                out.extend_from_slice(text_bytes(b));
+                return Ok(Value::Raw(out));
             }
+            (Value::Array(x), Value::Array(y)) => {
+                let mut out = x.to_vec();
+                out.extend_from_slice(y);
+                return Ok(Value::array(out));
+            }
+            _ if is_object(a) && is_object(b) => return Ok(merge(a, b, false)),
             _ => {}
         },
         _ => {}
     }
     if let (Value::Int(x), Value::Int(y)) = (a, b) {
         match op {
-            Op::Add => return integer(x.checked_add(*y)),
-            Op::Sub => return integer(x.checked_sub(*y)),
-            Op::Mul => return integer(x.checked_mul(*y)),
+            Op::Add => return Ok(wide(*x as i128 + *y as i128)),
+            Op::Sub => return Ok(wide(*x as i128 - *y as i128)),
+            Op::Mul => return Ok(wide(*x as i128 * *y as i128)),
+            Op::Rem if *y == 0 => return Err(format!("cannot calculate {} % 0", x)),
             Op::Rem if *y != 0 => return Ok(Value::Int(if *y == -1 { 0 } else { *x % *y })),
             _ => {}
         }
+    }
+    if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Rem)
+        && matches!(a, Value::Big(_) | Value::Int(_))
+        && matches!(b, Value::Big(_) | Value::Int(_))
+    {
+        return crate::bigint::calculate(op, a, b);
     }
     let (x, y) = (number(a)?, number(b)?);
     let n = match op {
         Op::Add => x + y,
         Op::Sub => x - y,
         Op::Mul => x * y,
-        Op::Div | Op::Rem if y == 0.0 => return Err("division by zero".to_string()),
+
         Op::Div => x / y,
         Op::Rem => x % y,
         _ => return Err("expected an arithmetic operator".to_string()),
     };
-    if n.is_finite() {
-        Ok(Value::Float(n))
-    } else {
-        Err("non-finite arithmetic result".to_string())
+    Ok(Value::Float(n))
+}
+
+fn text_bytes(v: &Value) -> &[u8] {
+    match v {
+        Value::Str(s) => s.as_bytes(),
+        Value::Raw(b) | Value::Bytes(b) => b,
+        _ => &[],
     }
 }
 
-fn number(value: &Value) -> Result<f64, String> {
+pub fn number(value: &Value) -> Result<f64, String> {
     match value {
         Value::Int(n) => Ok(*n as f64),
         Value::Float(n) => Ok(*n),
+        Value::Big(n) | Value::Decimal(n) => {
+            n.parse::<f64>().map_err(|_| "invalid number".to_string())
+        }
         _ => Err("incompatible operands for arithmetic".to_string()),
     }
 }
@@ -88,10 +239,11 @@ fn rank(value: &Value) -> u8 {
     match value {
         Value::Null => 0,
         Value::Bool(_) => 1,
-        Value::Int(_) | Value::Float(_) => 2,
-        Value::Str(_) => 3,
-        Value::Array(_) => 4,
-        Value::Object(_) => 5,
+        Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_) => 2,
+        Value::Str(_) | Value::Raw(_) => 3,
+        Value::Bytes(_) => 3,
+        Value::Array(_) => 5,
+        Value::Object(_) | Value::Map(_) => 6,
     }
 }
 
@@ -102,9 +254,46 @@ fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
     items
 }
 
-fn compare(a: &Value, b: &Value) -> Ordering {
+pub fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Decimal(_), _) | (_, Value::Decimal(_)) if rank(a) == 2 && rank(b) == 2 => {
+            float_order(number(a).unwrap_or(f64::NAN), number(b).unwrap_or(f64::NAN))
+        }
+        (Value::Big(x), Value::Big(y)) => {
+            if x.starts_with('-') != y.starts_with('-') {
+                return y.starts_with('-').cmp(&x.starts_with('-'));
+            }
+            let ord = if x.len() != y.len() {
+                x.len().cmp(&y.len())
+            } else {
+                x.cmp(y)
+            };
+            if x.starts_with('-') {
+                ord.reverse()
+            } else {
+                ord
+            }
+        }
+        (Value::Big(x), Value::Int(_)) => {
+            if x.starts_with('-') {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }
+        (Value::Int(_), Value::Big(_)) => compare(b, a).reverse(),
+        (Value::Big(_), Value::Float(_)) | (Value::Float(_), Value::Big(_)) => {
+            float_order(number(a).unwrap_or(0.0), number(b).unwrap_or(0.0))
+        }
+        (Value::Bytes(_), Value::Str(_) | Value::Raw(_) | Value::Bytes(_))
+        | (Value::Str(_) | Value::Raw(_), Value::Bytes(_)) => text_bytes(a).cmp(text_bytes(b)),
+        (Value::Raw(_), Value::Str(_))
+        | (Value::Str(_), Value::Raw(_))
+        | (Value::Raw(_), Value::Raw(_)) => text_bytes(a).cmp(text_bytes(b)),
+        (Value::Map(_), Value::Map(_))
+        | (Value::Object(_), Value::Map(_))
+        | (Value::Map(_), Value::Object(_)) => compare_maps(a, b),
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Int(x), Value::Float(y)) => float_order(*x as f64, *y),
         (Value::Float(x), Value::Int(y)) => float_order(*x, *y as f64),
@@ -144,7 +333,7 @@ fn compare(a: &Value, b: &Value) -> Ordering {
 }
 
 fn float_order(x: f64, y: f64) -> Ordering {
-    if x < y {
+    if x.is_nan() || y.is_nan() || x < y {
         Ordering::Less
     } else if x > y {
         Ordering::Greater

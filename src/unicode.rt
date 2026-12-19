@@ -1,0 +1,112 @@
+//! Hexadecimal escapes and UTF-16 surrogate composition for the JSON reader.
+#![dialect(Rattle)]
+
+#[total]
+pub fn hex_digit(byte: u8) -> Option<u32>
+    ensures decimal { 48 ≤ byte → byte ≤ 57 → result ≡ Some (byte - 48) }
+    ensures upper { 65 ≤ byte → byte ≤ 70 → result ≡ Some (byte - 65 + 10) }
+    ensures lower { 97 ≤ byte → byte ≤ 102 → result ≡ Some (byte - 97 + 10) }
+    ensures below { byte < 48 → result ≡ None }
+    ensures punctuation { 57 < byte → byte < 65 → result ≡ None }
+    ensures middle { 70 < byte → byte < 97 → result ≡ None }
+    ensures above { 102 < byte → result ≡ None }
+    ensures bound { (d : ℕ) → result ≡ Some d → d < 16 }
+{
+    if byte >= b'0' && byte <= b'9' {
+        return Some((byte - b'0') as u32);
+    }
+    if byte >= b'A' && byte <= b'F' {
+        return Some((byte - b'A' + 10) as u32);
+    }
+    if byte >= b'a' && byte <= b'f' {
+        return Some((byte - b'a' + 10) as u32);
+    }
+    None
+}
+
+/// Append a single base-16 digit to a prefix of at most twelve bits.
+#[total]
+pub fn extend(prefix: u32, digit: u32) -> Option<u32>
+    ensures value { prefix < 4096 → digit < 16 → result ≡ Some (prefix * 16 + digit) }
+    ensures bound { (u : ℕ) → result ≡ Some u → u < 65536 }
+    ensures prefix_bits { (u : ℕ) → result ≡ Some u → u / 16 ≡ prefix }
+    ensures digit_bits { (u : ℕ) → result ≡ Some u → u % 16 ≡ digit }
+    ensures overflow { 4096 ≤ prefix → result ≡ None }
+    ensures invalid { 16 ≤ digit → result ≡ None }
+{
+    if prefix >= 4096 || digit >= 16 {
+        return None;
+    }
+    Some(prefix * 16 + digit)
+}
+
+#[total]
+pub fn is_high(unit: u32) -> bool
+    ensures high { 55296 ≤ unit → unit < 56320 → result ≡ true }
+    ensures before { unit < 55296 → result ≡ false }
+    ensures after { 56320 ≤ unit → result ≡ false }
+{
+    unit >= 0xd800 && unit <= 0xdbff
+}
+
+/// U+D800..U+DBFF followed by U+DC00..U+DFFF. A successful result is
+/// a supplementary scalar and uniquely recovers both 10-bit payloads.
+#[total]
+pub fn compose(high: u32, low: u32) -> Option<u32>
+    ensures value { 55296 ≤ high → high < 56320 → 56320 ≤ low → low < 57344 → result ≡ Some (65536 + (high - 55296) * 1024 + (low - 56320)) }
+    ensures scalar { (u : ℕ) → result ≡ Some u → 65536 ≤ u × u ≤ 1114111 }
+    ensures first { (u : ℕ) → result ≡ Some u → 55296 + (u - 65536) / 1024 ≡ high }
+    ensures second { (u : ℕ) → result ≡ Some u → 56320 + (u - 65536) % 1024 ≡ low }
+    ensures early_high { high < 55296 → result ≡ None }
+    ensures late_high { 56320 ≤ high → result ≡ None }
+    ensures early_low { low < 56320 → result ≡ None }
+    ensures late_low { 57344 ≤ low → result ≡ None }
+{
+    if !is_high(high) || low < 0xdc00 || low > 0xdfff {
+        return None;
+    }
+    Some(0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00))
+}
+
+#[test]
+fn hex_endpoints() {
+    assert!(hex_digit(b'0') == Some(0));
+    assert!(hex_digit(b'9') == Some(9));
+    assert!(hex_digit(b'A') == Some(10));
+    assert!(hex_digit(b'F') == Some(15));
+    assert!(hex_digit(b'a') == Some(10));
+    assert!(hex_digit(b'f') == Some(15));
+    assert!(hex_digit(b'/') == None);
+    assert!(hex_digit(b':') == None);
+    assert!(hex_digit(b'G') == None);
+    assert!(hex_digit(b'g') == None);
+    assert!(hex_digit(255) == None);
+}
+
+#[test]
+fn code_unit_bounds() {
+    assert!(extend(0, 0) == Some(0));
+    assert!(extend(0xfff, 15) == Some(0xffff));
+    assert!(extend(0x1000, 0) == None);
+    assert!(extend(0, 16) == None);
+    assert!(extend(u32::MAX, u32::MAX) == None);
+}
+
+#[test]
+fn supplementary_scalars() {
+    assert!(compose(0xd800, 0xdc00) == Some(0x10000));
+    assert!(compose(0xd800, 0xdfff) == Some(0x103ff));
+    assert!(compose(0xd801, 0xdc00) == Some(0x10400));
+    assert!(compose(0xd83d, 0xde80) == Some(0x1f680));
+    assert!(compose(0xdbff, 0xdfff) == Some(0x10ffff));
+}
+
+#[test]
+fn invalid_pairs() {
+    assert!(compose(0xd7ff, 0xdc00) == None);
+    assert!(compose(0xdc00, 0xd800) == None);
+    assert!(compose(0xdc00, 0xdfff) == None);
+    assert!(compose(0xdbff, 0xdbff) == None);
+    assert!(compose(0xd800, 0xe000) == None);
+    assert!(compose(u32::MAX, u32::MAX) == None);
+}

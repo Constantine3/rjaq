@@ -1,142 +1,313 @@
-//! A filter calls its consumer once for each result. Paths and pipes can pass
-//! borrowed values through without copying the enclosing document.
+//! Filters stream results to a consumer. A control signal travels back up the
+//! active call chain when a label, limiting filter, or error stops a producer.
+mod calls;
+pub use calls::accepts;
+mod fold;
+mod machine;
+mod paths;
+mod update;
 
-use crate::index::offset;
-use crate::json::Value;
+use crate::json::{self, stringify, Value};
 use crate::ops;
-use crate::parser::{Expr, Lookup, Step};
+use crate::parser::{self, Assign, Definition, Expr, Lookup, Op, Pattern, Step};
+pub use crate::runtime::Runtime;
+use std::cmp::Ordering;
 
-type Status = Result<(), String>;
-type Emit<'a> = dyn FnMut(&Value) -> Status + 'a;
+enum Signal {
+    Error(Value),
+    Break(usize),
+    Stop(usize),
+    Output(String),
+}
 
-pub fn run(expr: &Expr, input: &Value, emit: &mut Emit<'_>) -> Status {
+impl From<String> for Signal {
+    fn from(s: String) -> Signal {
+        Signal::Error(Value::Str(s))
+    }
+}
+type Flow = Result<(), Signal>;
+type Emit<'a> = dyn FnMut(&Value) -> Flow + 'a;
+
+enum Binding<'a> {
+    Root,
+    Variable(&'a str, &'a Value),
+    Functions(&'a [Definition]),
+    Argument(&'a str, &'a Expr, &'a Env<'a>),
+    Label(&'a str, usize),
+}
+
+// A filter parameter carries its caller's lexical environment. Value
+// parameters instead bind one output at a time in the callee's environment.
+struct Env<'a> {
+    runtime: &'a Runtime,
+    parent: Option<&'a Env<'a>>,
+    binding: Binding<'a>,
+}
+
+impl<'a> Env<'a> {
+    fn push(&'a self, binding: Binding<'a>) -> Env<'a> {
+        Env {
+            runtime: self.runtime,
+            parent: Some(self),
+            binding,
+        }
+    }
+
+    fn id(&self) -> usize {
+        let n = self.runtime.serial.get();
+        self.runtime.serial.set(n + 1);
+        n
+    }
+
+    fn variable(&self, name: &str) -> Option<&Value> {
+        let mut scope = Some(self);
+        while let Some(frame) = scope {
+            if let Binding::Variable(n, v) = &frame.binding {
+                if *n == name {
+                    return Some(*v);
+                }
+            }
+            scope = frame.parent;
+        }
+        for (n, v) in self.runtime.vars.iter().rev() {
+            if n.as_str() == name {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn label(&self, name: &str) -> Option<usize> {
+        let mut scope = Some(self);
+        while let Some(frame) = scope {
+            if let Binding::Label(n, id) = &frame.binding {
+                if *n == name {
+                    return Some(*id);
+                }
+            }
+            scope = frame.parent;
+        }
+        None
+    }
+}
+
+fn truthy(v: &Value) -> bool {
+    !matches!(v, Value::Null | Value::Bool(false))
+}
+
+// For paths and updates the alternative operator chooses an entire
+// expression. A false or null result may still point to a selected slot.
+fn alternative<'a>(l: &'a Expr, r: &'a Expr, input: &Value, env: &Env) -> Result<&'a Expr, Signal> {
+    let id = env.id();
+    let result = eval(l, input, env, &mut |v| {
+        if truthy(v) {
+            Err(Signal::Stop(id))
+        } else {
+            Ok(())
+        }
+    });
+    match result {
+        Ok(()) => Ok(r),
+        Err(Signal::Stop(n)) if n == id => Ok(l),
+        Err(Signal::Error(_)) => Ok(l),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn run(
+    expr: &Expr,
+    input: &Value,
+    runtime: &Runtime,
+    emit: &mut dyn FnMut(&Value) -> Result<(), String>,
+) -> Result<(), String> {
+    let root = Env {
+        runtime,
+        parent: None,
+        binding: Binding::Root,
+    };
+    match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
+        Ok(()) => Ok(()),
+        Err(Signal::Output(s)) | Err(Signal::Error(Value::Str(s))) => Err(s),
+        Err(Signal::Error(v)) => Err(stringify(&v)),
+        Err(_) => Err("uncaught control flow".to_string()),
+    }
+}
+
+fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
         Expr::Id => emit(input),
         Expr::Empty => Ok(()),
-        Expr::Literal(value) => emit(value),
+        Expr::Literal(v) => emit(v),
         Expr::Comma(left, right) => {
-            run(left, input, emit)?;
-            run(right, input, emit)
+            eval(left, input, env, emit)?;
+            eval(right, input, env, emit)
         }
-        Expr::Pipe(left, right) => run(left, input, &mut |value| run(right, value, emit)),
-        Expr::Collect(body) => {
-            let mut items = Vec::new();
-            run(body, input, &mut |value| {
-                items.push(value.clone());
-                Ok(())
-            })?;
-            emit(&Value::Array(items))
-        }
-        Expr::Neg(body) => run(body, input, &mut |value| emit(&ops::negate(value)?)),
+        Expr::Pipe(left, right) => eval(left, input, env, &mut |v| eval(right, v, env, emit)),
         Expr::Binary(op, left, right) => {
-            // jaq visits all right-hand results for each left-hand result.
-            run(left, input, &mut |a| {
-                run(right, input, &mut |b| emit(&ops::binary(*op, a, b)?))
+            if matches!(&**right, Expr::Empty) {
+                return Ok(());
+            }
+            eval(left, input, env, &mut |x| {
+                eval(right, input, env, &mut |y| emit(&ops::binary(*op, x, y)?))
             })
         }
-        Expr::Path(base, steps) => run(base, input, &mut |value| {
-            bind_indices(steps, 0, input, value, &mut Vec::new(), emit)
+        Expr::Neg(body) => eval(body, input, env, &mut |v| emit(&ops::negate(v)?)),
+        Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
+        Expr::Object(pairs) => object(pairs, input, env, Value::Object(Vec::new()), emit),
+        Expr::Interpolate(parts) => interpolate(parts, input, env, String::new(), emit),
+        Expr::Path(base, steps) => eval(base, input, env, &mut |v| {
+            paths::bind_indices(steps, input, env, &mut |keys| {
+                paths::walk(steps, keys, v, emit)
+            })
         }),
-        Expr::Try(body) => {
-            // A trailing ? catches errors in its own expression only.
-            // A failure in the next pipeline stage must propagate.
-            let mut downstream_failed = false;
-            let status = run(body, input, &mut |value| {
-                let sent = emit(value);
-                downstream_failed = sent.is_err();
-                sent
-            });
-            if downstream_failed {
-                status
+        Expr::Logic(and, left, right) => eval(left, input, env, &mut |v| {
+            if truthy(v) == *and {
+                eval(right, input, env, &mut |x| emit(&Value::Bool(truthy(x))))
             } else {
+                emit(&Value::Bool(!*and))
+            }
+        }),
+        Expr::Alt(left, right) => {
+            let mut found = false;
+            eval(left, input, env, &mut |v| {
+                if truthy(v) {
+                    found = true;
+                    emit(v)
+                } else {
+                    Ok(())
+                }
+            })?;
+            if found {
                 Ok(())
+            } else {
+                eval(right, input, env, emit)
             }
         }
-    }
-}
-
-// Dynamic indices are filters over the original input. Bind their Cartesian
-// product left to right *before* iterating the path. For example, .[][1,0]
-// visits column 1 of every row before moving on to column 0.
-fn bind_indices(
-    steps: &[Step],
-    start: usize,
-    input: &Value,
-    base: &Value,
-    keys: &mut Vec<Value>,
-    emit: &mut Emit<'_>,
-) -> Status {
-    for at in start..steps.len() {
-        if let Lookup::Index(expr) = &steps[at].lookup {
-            return run(expr, input, &mut |key| {
-                keys.push(key.clone());
-                let status = bind_indices(steps, at + 1, input, base, keys, emit);
-                keys.pop();
+        Expr::If(cases, other) => condition(cases, other, input, env, emit),
+        Expr::Try(body, catch) => {
+            let mut downstream = false;
+            let result = eval(body, input, env, &mut |v| {
+                let status = emit(v);
+                downstream = status.is_err();
                 status
             });
+            match result {
+                Err(Signal::Error(reason)) if !downstream => eval(catch, &reason, env, emit),
+                _ => result,
+            }
         }
+        Expr::Var(name) => match env.variable(name) {
+            Some(v) => emit(v),
+            None if name.as_str() == "ENV" => calls::native("env", &[], input, emit),
+            None => Err(format!("undefined variable: ${}", name).into()),
+        },
+        Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
+            bind(pat, v, env, &mut |ctx| eval(body, input, ctx, emit))
+        }),
+        Expr::Def(defs, body) => eval(body, input, &env.push(Binding::Functions(defs)), emit),
+        Expr::Call(name, args) => calls::call(name, args, input, env, emit),
+        Expr::Label(name, body) => {
+            let id = env.id();
+            match eval(body, input, &env.push(Binding::Label(name, id)), emit) {
+                Err(Signal::Break(n)) if id == n => Ok(()),
+                result => result,
+            }
+        }
+        Expr::Break(name) => match env.label(name) {
+            Some(id) => Err(Signal::Break(id)),
+            None => Err(format!("unknown label: {}", name).into()),
+        },
+        Expr::Fold(each, values, pat, args) => {
+            fold::run(*each, values, pat, args, input, env, emit)
+        }
+        Expr::Update(kind, place, rhs) => update::assign(*kind, place, rhs, input, env, emit),
     }
-    walk(steps, keys, base, emit)
 }
 
-fn walk(steps: &[Step], keys: &[Value], value: &Value, emit: &mut Emit<'_>) -> Status {
-    let Some((step, rest)) = steps.split_first() else {
-        return emit(value);
+fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> {
+    let mut out = Vec::new();
+    eval(expr, input, env, &mut |x| {
+        out.push(x.clone());
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+fn condition(
+    cases: &[(Expr, Expr)],
+    other: &Expr,
+    input: &Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let Some(((test, yes), more)) = cases.split_first() else {
+        return eval(other, input, env, emit);
     };
-    match &step.lookup {
-        Lookup::Key(key) => field(value, key, step.optional, &mut |next| {
-            walk(rest, keys, next, emit)
-        }),
-        Lookup::Index(_) => select(value, &keys[0], step.optional, &mut |next| {
-            walk(rest, &keys[1..], next, emit)
-        }),
-        Lookup::Each => {
-            match value {
-                Value::Array(items) => {
-                    for item in items {
-                        walk(rest, keys, item, emit)?;
-                    }
-                }
-                Value::Object(fields) => {
-                    for (_, item) in fields {
-                        walk(rest, keys, item, emit)?;
-                    }
-                }
-                _ if !step.optional => return Err("expected array or object for .[]".to_string()),
-                _ => {}
-            }
-            Ok(())
+    eval(test, input, env, &mut |v| {
+        if truthy(v) {
+            eval(yes, input, env, emit)
+        } else {
+            condition(more, other, input, env, emit)
         }
+    })
+}
+
+fn object(
+    pairs: &[(Expr, Expr)],
+    input: &Value,
+    env: &Env,
+    obj: Value,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let Some(((key, value), more)) = pairs.split_first() else {
+        return emit(&obj);
+    };
+    eval(key, input, env, &mut |k| {
+        eval(value, input, env, &mut |v| {
+            let mut out = obj.clone();
+            json::insert(&mut out, k.clone(), v.clone());
+            object(more, input, env, out, emit)
+        })
+    })
+}
+
+fn interpolate(
+    parts: &[Expr],
+    input: &Value,
+    env: &Env,
+    text: String,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    let Some((head, more)) = parts.split_first() else {
+        return emit(&Value::Str(text));
+    };
+    eval(head, input, env, &mut |v| {
+        let mut out = text.clone();
+        if let Value::Str(s) = v {
+            out.push_str(s);
+        } else {
+            out.push_str(&stringify(v));
+        }
+        interpolate(more, input, env, out, emit)
+    })
+}
+
+type WithEnv<'a> = dyn FnMut(&Env) -> Flow + 'a;
+
+fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
+    match pat {
+        Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),
+        Pattern::Parts(items) => bind_parts(items, v, env, body),
     }
 }
 
-fn field(value: &Value, key: &str, optional: bool, emit: &mut Emit<'_>) -> Status {
-    match value {
-        Value::Object(fields) => {
-            for (name, item) in fields {
-                if name.as_str() == key {
-                    return emit(item);
-                }
-            }
-            emit(&Value::Null)
-        }
-        Value::Null => emit(value),
-        _ if optional => Ok(()),
-        _ => Err(format!("cannot read field '{}' from this value", key)),
-    }
-}
-
-fn select(value: &Value, key: &Value, optional: bool, emit: &mut Emit<'_>) -> Status {
-    match (value, key) {
-        (_, Value::Str(name)) => field(value, name, optional, emit),
-        (Value::Array(items), Value::Int(i)) => {
-            match offset(items.len(), *i < 0, i.unsigned_abs() as usize) {
-                Some(index) => emit(&items[index]),
-                None => emit(&Value::Null),
-            }
-        }
-        (Value::Null, _) | (Value::Object(_), _) => emit(&Value::Null),
-        _ if optional => Ok(()),
-        _ => Err("expected an integer array index or an object key".to_string()),
-    }
+fn bind_parts(items: &[(Expr, Pattern)], v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
+    let Some(((key, pat), more)) = items.split_first() else {
+        return body(env);
+    };
+    eval(key, v, env, &mut |k| {
+        paths::select(v, k, false, &mut |part| {
+            bind(pat, part, env, &mut |ctx| bind_parts(more, v, ctx, body))
+        })
+    })
 }

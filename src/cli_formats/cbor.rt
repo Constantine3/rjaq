@@ -1,0 +1,305 @@
+//! CBOR sequences, including indefinite containers, binary strings and
+//! integer tags 2 and 3. Never allocate based on an unchecked wire length.
+use crate::json::{self, Value};
+use std::io::BufRead;
+
+mod width;
+
+type Input<'a> = dyn BufRead + 'a;
+
+fn byte(reader: &mut Input<'_>) -> Result<u8, String> {
+    let mut data = [0u8; 1];
+    reader.read_exact(&mut data).map_err(|e| e.to_string())?;
+    Ok(data[0])
+}
+
+fn length(reader: &mut Input<'_>, info: u8) -> Result<u64, String> {
+    let count = width::decode(info).ok_or("invalid CBOR length")?;
+    if count == 0 {
+        return Ok(info as u64);
+    }
+    let mut n = 0u64;
+    for _ in 0..count {
+        n = (n << 8) | byte(reader)? as u64;
+    }
+    Ok(n)
+}
+
+fn half(bits: u16) -> f64 {
+    let exponent = (bits >> 10) & 31;
+    let mantissa = bits & 1023;
+    let magnitude = match exponent {
+        0 => mantissa as f64 / 16777216.0,
+        31 if mantissa == 0 => f64::INFINITY,
+        31 => f64::NAN,
+        _ => f64::from_bits(((exponent as u64 + 1008) << 52) | ((mantissa as u64) << 42)),
+    };
+    if bits & 32768 != 0 {
+        -magnitude
+    } else {
+        magnitude
+    }
+}
+
+fn signed(n: u64, negative: bool) -> Value {
+    if n <= i64::MAX as u64 {
+        Value::Int(if negative { !(n as i64) } else { n as i64 })
+    } else {
+        Value::Big(if negative {
+            (-(n as i128) - 1).to_string()
+        } else {
+            n.to_string()
+        })
+    }
+}
+
+// Convert little-endian digits in place by multiplying by factor and
+// adding a carry. A negative number is encoded as the magnitude minus one.
+fn accumulate(digits: &mut Vec<u8>, radix: u16, factor: u16, mut carry: u16) {
+    for digit in digits.iter_mut() {
+        let n = (*digit as u16) * factor + carry;
+        *digit = (n % radix) as u8;
+        carry = n / radix;
+    }
+    while carry > 0 {
+        digits.push((carry % radix) as u8);
+        carry /= radix;
+    }
+}
+
+fn bigint(bytes: &[u8], negative: bool) -> Value {
+    if bytes.len() <= 8 {
+        let mut n = 0;
+        for b in bytes {
+            n = (n << 8) | *b as u64;
+        }
+        return signed(n, negative);
+    }
+    let mut digits = Vec::new();
+    for b in bytes {
+        accumulate(&mut digits, 10, 256, *b as u16);
+    }
+    if negative {
+        accumulate(&mut digits, 10, 1, 1);
+    }
+    if digits.is_empty() {
+        return Value::Int(0);
+    }
+    let mut number = String::new();
+    if negative {
+        number.push('-');
+    }
+    for digit in digits.iter().rev() {
+        number.push((b'0' + *digit) as char);
+    }
+    match number.parse::<i64>() {
+        Ok(n) => Value::Int(n),
+        Err(_) => Value::Big(number),
+    }
+}
+
+fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    loop {
+        let size = if info == 31 {
+            let next = byte(reader)?;
+            if next == 255 {
+                break;
+            }
+            if next >> 5 != kind {
+                return Err("invalid CBOR string chunk".to_string());
+            }
+            length(reader, next & 31)?
+        } else {
+            length(reader, info)?
+        };
+        let start = bytes.len();
+        let mut remaining = size;
+        while remaining > 0 {
+            let data = reader.fill_buf().map_err(|e| e.to_string())?;
+            if data.is_empty() {
+                return Err("truncated CBOR string".to_string());
+            }
+            let n = (remaining as usize).min(data.len());
+            bytes.extend_from_slice(&data[..n]);
+            reader.consume(n);
+            remaining -= n as u64;
+        }
+        if kind == 3 {
+            std::str::from_utf8(&bytes[start..]).map_err(|e| e.to_string())?;
+        }
+        if info != 31 {
+            break;
+        }
+    }
+    if kind == 2 {
+        Ok(Value::Bytes(bytes))
+    } else {
+        String::from_utf8(bytes)
+            .map(Value::Str)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, String> {
+    if depth > 128 {
+        return Err("CBOR nesting limit exceeded".to_string());
+    }
+    let kind = header >> 5;
+    let info = header & 31;
+    match kind {
+        0 | 1 => Ok(signed(length(reader, info)?, kind == 1)),
+        2 | 3 => string(reader, kind, info),
+        4 | 5 => {
+            let indefinite = info == 31;
+            let mut remaining = if indefinite { 0 } else { length(reader, info)? };
+            let mut items = Vec::new();
+            let mut object = Value::Object(Vec::new());
+            while indefinite || remaining != 0 {
+                let next = byte(reader)?;
+                if indefinite && next == 255 {
+                    break;
+                }
+                let item = value(reader, next, depth + 1)?;
+                if kind == 4 {
+                    items.push(item);
+                } else {
+                    let next = byte(reader)?;
+                    json::insert(&mut object, item, value(reader, next, depth + 1)?);
+                }
+                if !indefinite {
+                    remaining -= 1;
+                }
+            }
+            if kind == 4 {
+                Ok(Value::array(items))
+            } else {
+                Ok(object)
+            }
+        }
+        6 => {
+            let tag = length(reader, info)?;
+            if tag != 2 && tag != 3 {
+                return Err(format!("unsupported CBOR tag: {}", tag));
+            }
+            let next = byte(reader)?;
+            if next >> 5 == 2 {
+                if let Value::Bytes(bytes) = string(reader, 2, next & 31)? {
+                    return Ok(bigint(&bytes, tag == 3));
+                }
+            }
+            Err("expected CBOR bignum bytes".to_string())
+        }
+        _ => {
+            let n = length(reader, info)?;
+            match info {
+                25 => Ok(Value::Float(half(n as u16))),
+                26 => Ok(Value::Float(f32::from_bits(n as u32) as f64)),
+                27 => Ok(Value::Float(f64::from_bits(n))),
+                _ if n == 20 || n == 21 => Ok(Value::Bool(n == 21)),
+                _ if n == 22 => Ok(Value::Null),
+                _ => Err(format!("unexpected CBOR simple value: {}", n)),
+            }
+        }
+    }
+}
+
+pub(super) fn next(reader: &mut Input<'_>) -> Result<Option<Value>, String> {
+    if reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        return Ok(None);
+    }
+    let header = byte(reader)?;
+    value(reader, header, 0).map(Some)
+}
+
+fn header(out: &mut Vec<u8>, major: u8, n: u64) {
+    let (info, size) = width::encode(n);
+    out.push((major << 5) | info);
+    out.extend_from_slice(&n.to_be_bytes()[8 - size..]);
+}
+
+fn data(out: &mut Vec<u8>, major: u8, bytes: &[u8]) {
+    header(out, major, bytes.len() as u64);
+    out.extend_from_slice(bytes);
+}
+
+fn float(out: &mut Vec<u8>, n: f64) {
+    let bits = n.to_bits();
+    let sign = ((bits >> 48) & 32768) as u16;
+    let exponent = ((bits >> 52) & 2047) as u16;
+    let short = sign
+        | match exponent {
+            1009..=1038 => ((exponent - 1008) << 10) | (((bits >> 42) & 1023) as u16),
+            2047 if n.is_nan() => 0x7e00,
+            2047 => 0x7c00,
+            0..=1008 => (n.abs() * 16777216.0) as u16,
+            _ => 0,
+        };
+    if half(short) == n || n.is_nan() {
+        out.push(0xf9);
+        out.extend_from_slice(&short.to_be_bytes());
+    } else if n as f32 as f64 == n {
+        out.push(0xfa);
+        out.extend_from_slice(&(n as f32).to_be_bytes());
+    } else {
+        out.push(0xfb);
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+}
+
+pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
+    match v {
+        Value::Null => out.push(0xf6),
+        Value::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
+        Value::Int(n) if *n < 0 => header(out, 1, (!*n) as u64),
+        Value::Int(n) => header(out, 0, *n as u64),
+        Value::Big(s) => {
+            let negative = s.starts_with('-');
+            out.push(if negative { 0xc3 } else { 0xc2 });
+            let mut bytes = Vec::new();
+            for digit in s.trim_start_matches('-').bytes() {
+                accumulate(&mut bytes, 256, 10, (digit - b'0') as u16);
+            }
+            if negative {
+                for byte in &mut bytes {
+                    if *byte != 0 {
+                        *byte -= 1;
+                        break;
+                    }
+                    *byte = 255;
+                }
+                if bytes.last() == Some(&0) {
+                    bytes.pop();
+                }
+            }
+            bytes.reverse();
+            data(out, 2, &bytes);
+        }
+        Value::Float(n) => float(out, *n),
+        Value::Decimal(_) => float(out, crate::ops::number(v)?),
+        Value::Bytes(bytes) => data(out, 2, bytes),
+        Value::Raw(bytes) => data(out, 3, String::from_utf8_lossy(bytes).as_bytes()),
+        Value::Str(s) => data(out, 3, s.as_bytes()),
+        Value::Array(items) => {
+            header(out, 4, items.len() as u64);
+            for item in items.iter() {
+                write(out, item)?;
+            }
+        }
+        Value::Object(items) => {
+            header(out, 5, items.len() as u64);
+            for (k, v) in items {
+                data(out, 3, k.as_bytes());
+                write(out, v)?;
+            }
+        }
+        Value::Map(items) => {
+            header(out, 5, items.len() as u64);
+            for (k, v) in items {
+                write(out, k)?;
+                write(out, v)?;
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,43 @@
+//! One shared, lazy input cursor for the driver, input and inputs.
+use crate::cli::{Bindings, Failure};
+use crate::json::Value;
+use std::cell::{Cell, RefCell};
+
+type Source = Box<dyn FnMut() -> Result<Option<Value>, Failure>>;
+
+pub struct Runtime {
+    pub vars: Bindings,
+    pub serial: Cell<usize>,
+    pub repl_depth: Cell<usize>,
+    source: RefCell<Option<Source>>,
+}
+
+impl Runtime {
+    pub fn new(vars: Bindings, inputs: Vec<Value>) -> Self {
+        let mut it = inputs.into_iter();
+        Self::reader(vars, Box::new(move || Ok(it.next())))
+    }
+
+    pub fn reader(vars: Bindings, source: Source) -> Self {
+        Self {
+            vars,
+            serial: Cell::new(0),
+            repl_depth: Cell::new(0),
+            source: RefCell::new(Some(source)),
+        }
+    }
+
+    /// The consumer of a malformed record receives its error. Once an input
+    /// ends or fails the same record must not be replayed by a later input.
+    pub fn next_input(&self) -> Result<Option<Value>, Failure> {
+        let mut current = self.source.borrow_mut();
+        let Some(next) = current.as_mut() else {
+            return Ok(None);
+        };
+        let value = next();
+        if !matches!(&value, Ok(Some(_))) {
+            *current = None;
+        }
+        value
+    }
+}

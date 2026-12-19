@@ -1,0 +1,602 @@
+//! Named filters receive either lexical closures or streams of argument values.
+use super::*;
+use crate::builtins;
+
+pub(super) fn stopped(result: Flow, id: usize) -> Flow {
+    match result {
+        Err(Signal::Stop(n)) if id == n => Ok(()),
+        other => other,
+    }
+}
+
+pub(super) fn native(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Flow {
+    let mut signal = None;
+    let result = builtins::call(name, args, input, &mut |x| match emit(x) {
+        Ok(()) => Ok(()),
+        Err(stop) => {
+            signal = Some(stop);
+            Err(String::new())
+        }
+    });
+    if let Some(stop) = signal {
+        return Err(stop);
+    }
+    Ok(result?)
+}
+
+fn arguments(
+    exprs: &[Expr],
+    input: &Value,
+    env: &Env,
+    args: &mut Vec<Value>,
+    body: &mut dyn FnMut(&[Value]) -> Flow,
+) -> Flow {
+    let Some((head, more)) = exprs.split_first() else {
+        return body(args);
+    };
+    eval(head, input, env, &mut |x| {
+        args.push(x.clone());
+        let r = arguments(more, input, env, args, body);
+        args.pop();
+        r
+    })
+}
+
+type Apply<'a> = dyn FnMut(&Expr, &Env, Option<&Definition>) -> Flow + 'a;
+
+fn parameters(
+    names: &[String],
+    args: &[Expr],
+    input: &Value,
+    caller: &Env,
+    ctx: &Env,
+    body: &mut WithEnv<'_>,
+) -> Flow {
+    let Some((param, more)) = names.split_first() else {
+        return body(ctx);
+    };
+    let arg = &args[0];
+    if let Some(var) = param.strip_prefix('$') {
+        eval(arg, input, caller, &mut |v| {
+            parameters(
+                more,
+                &args[1..],
+                input,
+                caller,
+                &ctx.push(Binding::Variable(var, v)),
+                body,
+            )
+        })
+    } else {
+        parameters(
+            more,
+            &args[1..],
+            input,
+            caller,
+            &ctx.push(Binding::Argument(param, arg, caller)),
+            body,
+        )
+    }
+}
+
+pub(super) fn user(
+    name: &str,
+    args: &[Expr],
+    input: &Value,
+    env: &Env,
+    apply: &mut Apply<'_>,
+) -> Option<Flow> {
+    let mut scope = Some(env);
+    while let Some(frame) = scope {
+        match &frame.binding {
+            Binding::Argument(n, body, ctx) if name == *n && args.is_empty() => {
+                return Some(apply(body, ctx, None))
+            }
+            Binding::Functions(defs) => {
+                for (i, def) in defs.iter().enumerate().rev() {
+                    if def.name.as_str() == name && def.args.len() == args.len() {
+                        let ctx = frame.parent?.push(Binding::Functions(&defs[..=i]));
+                        return Some(parameters(
+                            &def.args,
+                            args,
+                            input,
+                            env,
+                            &ctx,
+                            &mut |bound| apply(&def.body, bound, Some(def)),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        scope = frame.parent;
+    }
+    None
+}
+
+pub(super) fn call(
+    name: &str,
+    args: &[Expr],
+    input: &Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    if let Some(result) = user(name, args, input, env, &mut |expr, ctx, def| {
+        if let Some(d) = def {
+            if d.args.iter().all(|a| a.starts_with('$')) {
+                return machine::run(d, input, ctx, emit);
+            }
+        }
+        eval(expr, input, ctx, emit)
+    }) {
+        return result;
+    }
+    match (name, args.len()) {
+        ("empty", 0) => Ok(()),
+        ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
+        ("null", 0) => emit(&Value::Null),
+        ("input_filename", 0) => match env.variable("#input_filename") {
+            Some(path) => emit(path),
+            None => emit(&Value::Str("<stdin>".to_string())),
+        },
+        ("input", 0) => match env.runtime.next_input().map_err(|(_, message)| message)? {
+            Some(v) => emit(&v),
+            None => Ok(()),
+        },
+        ("inputs", 0) => {
+            while let Some(v) = env.runtime.next_input().map_err(|(_, message)| message)? {
+                emit(&v)?;
+            }
+            Ok(())
+        }
+        ("repl", 0) => repl(input, env, env.runtime.repl_depth.get()),
+        ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
+        ("error", 1) => eval(&args[0], input, env, &mut |x| Err(Signal::Error(x.clone()))),
+        ("debug" | "stderr" | "debug_empty" | "stderr_empty", 0) => {
+            diagnostic(name.starts_with("debug"), input)?;
+            if name.ends_with("_empty") {
+                Ok(())
+            } else {
+                emit(input)
+            }
+        }
+        ("debug", 1) => {
+            eval(&args[0], input, env, &mut |v| diagnostic(true, v))?;
+            emit(input)
+        }
+        ("halt" | "halt_error", 0..=1) => {
+            let mut exit = |code: &Value| {
+                let Value::Int(n) = code else {
+                    return Err("expected integer exit code".to_string().into());
+                };
+                if name == "halt_error" {
+                    diagnostic(false, input)?;
+                }
+                std::process::exit(*n as i32)
+            };
+            if args.is_empty() {
+                exit(&Value::Int(if name == "halt" { 0 } else { 5 }))
+            } else {
+                eval(&args[0], input, env, &mut exit)
+            }
+        }
+        ("select", 1) => eval(&args[0], input, env, &mut |v| {
+            if truthy(v) {
+                emit(input)
+            } else {
+                Ok(())
+            }
+        }),
+        ("map", 1) => {
+            let mut out = Vec::new();
+            paths::entries(input, false, &mut |_, item| {
+                eval(&args[0], item, env, &mut |x| {
+                    out.push(x.clone());
+                    Ok(())
+                })
+            })?;
+            emit(&Value::array(out))
+        }
+        ("nth", 1) => eval(&args[0], input, env, &mut |key| {
+            paths::select(input, key, false, emit)
+        }),
+        ("first" | "last" | "isempty", 1) => take(name, 1, &args[0], input, env, emit),
+        ("limit" | "skip" | "nth", 2) => eval(&args[0], input, env, &mut |n| {
+            let Value::Int(n) = n else {
+                return Err("expected integer count".to_string().into());
+            };
+            take(name, *n, &args[1], input, env, emit)
+        }),
+        ("range", 1..=3) => arguments(args, input, env, &mut Vec::new(), &mut |xs| range(xs, emit)),
+        ("repeat", 1) => loop {
+            eval(&args[0], input, env, emit)?;
+        },
+        ("recurse", 0..=2) | ("while" | "until", 2) => generate(name, args, input, env, emit),
+        ("all" | "any", 1..=2) => quantifier(name == "all", args, input, env, emit),
+        ("add", 1) => {
+            let mut out = Value::Null;
+            eval(&args[0], input, env, &mut |x| {
+                out = ops::binary(Op::Add, &out, x)?;
+                Ok(())
+            })?;
+            emit(&out)
+        }
+        (
+            "sort_by" | "group_by" | "unique_by" | "min_by" | "max_by" | "min_by_or_empty"
+            | "max_by_or_empty",
+            1,
+        ) => ordered(name, &args[0], input, env, emit),
+        ("paths", 0..=1) | ("path" | "path_value" | "pick", 1) => {
+            paths::paths(name, args, input, env, emit)
+        }
+        ("getpath", 1) => eval(&args[0], input, env, &mut |v| {
+            let Value::Array(keys) = v else {
+                return Err("expected a path array".to_string().into());
+            };
+            paths::get(input, keys, emit)
+        }),
+        ("walk" | "map_values" | "del" | "delpaths", 1) | ("setpath", 2) => {
+            update::named(name, args, input, env, emit)
+        }
+        ("with_entries", 1) => native("to_entries", &[], input, &mut |v| {
+            call("map", args, v, env, &mut |entries| {
+                native("from_entries", &[], entries, emit)
+            })
+        }),
+        ("sub" | "gsub", 2..=3) => substitute(name, args, input, env, emit),
+        _ if builtins::accepts(name, args.len()) => {
+            arguments(args, input, env, &mut Vec::new(), &mut |xs| {
+                native(name, xs, input, emit)
+            })
+        }
+        _ => Err(format!("undefined filter: {}/{}", name, args.len()).into()),
+    }
+}
+
+fn take(name: &str, n: i64, expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if name == "limit" && n <= 0 {
+        return Ok(());
+    }
+    let mut left = n;
+    let mut last = None;
+    let mut empty = true;
+    let id = env.id();
+    let result = eval(expr, input, env, &mut |v| {
+        empty = false;
+        match name {
+            "last" => {
+                last = Some(v.clone());
+                return Ok(());
+            }
+            "skip" if left <= 0 => return emit(v),
+            "skip" | "nth" if left > 0 => {
+                left -= 1;
+                return Ok(());
+            }
+            "isempty" => {}
+            _ => {
+                emit(v)?;
+                if name == "limit" {
+                    left -= 1;
+                    if left > 0 {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Err(Signal::Stop(id))
+    });
+    stopped(result, id)?;
+    if name == "isempty" {
+        emit(&Value::Bool(empty))?;
+    }
+    if let Some(v) = last {
+        emit(&v)?;
+    }
+    Ok(())
+}
+
+fn range(args: &[Value], emit: &mut Emit<'_>) -> Flow {
+    let mut current = if args.len() == 1 {
+        Value::Int(0)
+    } else {
+        args[0].clone()
+    };
+    let end = if args.len() == 1 { &args[0] } else { &args[1] };
+    let default_step = Value::Int(1);
+    let step = args.get(2).unwrap_or(&default_step);
+    let d = ops::compare(step, &Value::Int(0));
+    loop {
+        let order = ops::compare(&current, end);
+        if order == Ordering::Equal
+            || (d == Ordering::Greater && order == Ordering::Greater)
+            || (d == Ordering::Less && order == Ordering::Less)
+        {
+            return Ok(());
+        }
+        emit(&current)?;
+        current = ops::binary(Op::Add, &current, step)?;
+    }
+}
+
+// Visit a generator's first child before requesting its siblings. A limit
+// or label can then stop the entire traversal even for an infinite source.
+fn generate(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if args.is_empty() {
+        emit(input)?;
+        return paths::entries(input, true, &mut |_, x| generate(name, args, x, env, emit));
+    }
+    let is_recurse = name == "recurse";
+    let update = if is_recurse { &args[0] } else { &args[1] };
+    let cond = if is_recurse {
+        args.get(1)
+    } else {
+        Some(&args[0])
+    };
+    let linear = machine::single(update, None) && cond.is_none_or(|x| machine::single(x, None));
+    let mut current = input.clone();
+    loop {
+        let mut next = None;
+        if is_recurse {
+            // Emit before evaluating the update. This also makes recurse
+            // productive when the update would raise an error.
+            emit(&current)?;
+            eval(update, &current, env, &mut |x| {
+                let mut accept = || {
+                    if linear {
+                        next = Some(x.clone());
+                        Ok(())
+                    } else {
+                        generate(name, args, x, env, emit)
+                    }
+                };
+                if let Some(test) = cond {
+                    eval(test, x, env, &mut |v| {
+                        if truthy(v) {
+                            accept()
+                        } else {
+                            Ok(())
+                        }
+                    })
+                } else {
+                    accept()
+                }
+            })?;
+        } else {
+            eval(&args[0], &current, env, &mut |test| {
+                let pred = truthy(test);
+                if pred {
+                    emit(&current)?;
+                }
+                if pred == (name == "while") {
+                    eval(update, &current, env, &mut |x| {
+                        if linear {
+                            next = Some(x.clone());
+                            Ok(())
+                        } else {
+                            generate(name, args, x, env, emit)
+                        }
+                    })?;
+                }
+                Ok(())
+            })?;
+        }
+        match next {
+            Some(x) => current = x,
+            None => return Ok(()),
+        }
+    }
+}
+
+fn quantifier(all: bool, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let id = env.id();
+    let mut result = all;
+    let mut test = |x: &Value| {
+        eval(&args[args.len() - 1], x, env, &mut |v| {
+            if truthy(v) != all {
+                result = !all;
+                Err(Signal::Stop(id))
+            } else {
+                Ok(())
+            }
+        })
+    };
+    let r = if args.len() == 1 {
+        paths::entries(input, false, &mut |_, x| test(x))
+    } else {
+        eval(&args[0], input, env, &mut test)
+    };
+    stopped(r, id)?;
+    emit(&Value::Bool(result))
+}
+
+fn ordered(name: &str, f: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let Value::Array(xs) = input else {
+        return Err("expected array".to_string().into());
+    };
+    let mut keyed = Vec::new();
+    for x in xs.iter() {
+        keyed.push((Value::array(collect(f, x, env)?), x));
+    }
+    keyed.sort_by(|a, b| ops::compare(&a.0, &b.0));
+    if name.starts_with("min") || name.starts_with("max") {
+        let pair = if name.starts_with("min") {
+            keyed.first()
+        } else {
+            keyed.last()
+        };
+        return match pair {
+            Some((_, v)) => emit(v),
+            None if name.ends_with("_or_empty") => Ok(()),
+            None => emit(&Value::Null),
+        };
+    }
+    let mut out = Vec::new();
+    let mut previous = None;
+    for (key, v) in keyed {
+        let repeated = previous
+            .as_ref()
+            .is_some_and(|k| ops::compare(k, &key) == Ordering::Equal);
+        if name == "group_by" {
+            if !repeated {
+                out.push(Value::array(Vec::new()));
+            }
+            if let Some(Value::Array(group)) = out.last_mut() {
+                std::rc::Rc::make_mut(group).push(v.clone());
+            }
+        } else if !repeated || name == "sort_by" {
+            out.push(v.clone());
+        }
+        previous = Some(key);
+    }
+    emit(&Value::array(out))
+}
+
+fn substitute(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    eval(&args[0], input, env, &mut |re| {
+        let mut with_flags = |flags: &Value| {
+            let Value::Str(s) = flags else {
+                return Err("expected string flags".to_string().into());
+            };
+            let flags = if name == "gsub" {
+                format!("g{}", s)
+            } else {
+                s.clone()
+            };
+            native(
+                "split_matches",
+                &[re.clone(), Value::Str(flags)],
+                input,
+                &mut |parts| {
+                    let Value::Array(parts) = parts else {
+                        return Err("expected regex parts".to_string().into());
+                    };
+                    let mut current = vec![Value::Str(String::new())];
+                    for part in parts.iter() {
+                        let mut next = Vec::new();
+                        for prefix in current {
+                            let mut append = |suffix: &Value| {
+                                next.push(ops::binary(Op::Add, &prefix, suffix)?);
+                                Ok(())
+                            };
+                            if matches!(part, Value::Array(_)) {
+                                native("capture_of_match", &[], part, &mut |capture| {
+                                    eval(&args[1], capture, env, &mut append)
+                                })?;
+                            } else {
+                                append(part)?;
+                            }
+                        }
+                        current = next;
+                    }
+                    for result in current {
+                        emit(&result)?;
+                    }
+                    Ok(())
+                },
+            )
+        };
+        if args.len() == 3 {
+            eval(&args[2], input, env, &mut with_flags)
+        } else {
+            with_flags(&Value::Str(String::new()))
+        }
+    })
+}
+
+fn repl(input: &Value, env: &Env, depth: usize) -> Flow {
+    use std::io::Write;
+    loop {
+        let prompt = format!("{}> ", "  ".repeat(depth));
+        std::io::stdout()
+            .write_all(prompt.as_bytes())
+            .map_err(|e| e.to_string())?;
+        std::io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        if std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            return Ok(());
+        }
+        match parser::parse(&line) {
+            Err(msg) => eprintln!("{}", msg),
+            Ok(expr) => {
+                env.runtime.repl_depth.set(depth + 1);
+                let r = eval(&expr, input, env, &mut |v| {
+                    println!("{}", stringify(v));
+                    Ok(())
+                });
+                env.runtime.repl_depth.set(depth);
+                if let Err(Signal::Error(v)) = r {
+                    eprintln!("{}", stringify(&v));
+                }
+            }
+        }
+    }
+}
+
+fn diagnostic(debug: bool, value: &Value) -> Flow {
+    use std::io::Write;
+    if debug {
+        eprintln!("[\"DEBUG:\", {}]", stringify(value));
+    } else {
+        let result = match value {
+            Value::Str(s) => std::io::stderr().write_all(s.as_bytes()),
+            Value::Raw(b) | Value::Bytes(b) => std::io::stderr().write_all(b),
+            _ => std::io::stderr().write_all(stringify(value).as_bytes()),
+        };
+        result.map_err(|e| Signal::Output(e.to_string()))?;
+    }
+    Ok(())
+}
+
+pub fn accepts(name: &str, arity: usize) -> bool {
+    builtins::accepts(name, arity)
+        || matches!(
+            (name, arity),
+            (
+                "input"
+                    | "inputs"
+                    | "input_filename"
+                    | "repl"
+                    | "error_empty"
+                    | "stderr"
+                    | "debug_empty"
+                    | "stderr_empty",
+                0
+            ) | ("debug" | "halt" | "halt_error" | "error" | "paths", 0..=1)
+                | (
+                    "select"
+                        | "map"
+                        | "first"
+                        | "last"
+                        | "isempty"
+                        | "repeat"
+                        | "add"
+                        | "sort_by"
+                        | "group_by"
+                        | "unique_by"
+                        | "min_by"
+                        | "max_by"
+                        | "min_by_or_empty"
+                        | "max_by_or_empty"
+                        | "path"
+                        | "path_value"
+                        | "pick"
+                        | "getpath"
+                        | "walk"
+                        | "map_values"
+                        | "del"
+                        | "delpaths"
+                        | "with_entries",
+                    1
+                )
+                | ("range", 1..=3)
+                | ("recurse", 0..=2)
+                | ("all" | "any", 1..=2)
+                | ("limit" | "skip" | "nth" | "while" | "until" | "setpath", 2)
+                | ("sub" | "gsub", 2..=3)
+        )
+}

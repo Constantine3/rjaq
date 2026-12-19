@@ -1,0 +1,178 @@
+//! Exact operations on decimal integers outside the machine integer range.
+//! Magnitudes use little-endian base 10^9 limbs. Zero has no limbs.
+
+use crate::json::Value;
+use crate::parser::Op;
+
+// The following arithmetic loops check each input to the verified limb primitives.
+mod limb;
+#[cfg(test)]
+mod tests;
+
+use limb::BASE;
+
+fn text(value: &Value) -> Result<String, String> {
+    match value {
+        Value::Int(n) => Ok(n.to_string()),
+        Value::Big(s) => Ok(s.clone()),
+        _ => Err("expected an integer".to_string()),
+    }
+}
+
+fn trim(x: &mut Vec<u64>) {
+    while x.last() == Some(&0) {
+        x.pop();
+    }
+}
+
+fn magnitude(s: &str) -> Vec<u64> {
+    let mut x = Vec::new();
+    for chunk in s.as_bytes().rchunks(9) {
+        let mut limb = 0;
+        for c in chunk {
+            let digit = limb::digit(*c).expect("invalid integer");
+            assert!(limb < BASE && digit < 10);
+            let (next, carry) = limb::append(limb, digit);
+            assert!(carry == 0);
+            limb = next;
+        }
+        x.push(limb);
+    }
+    trim(&mut x);
+    x
+}
+
+fn value(negative: bool, mut x: Vec<u64>) -> Value {
+    let Some(first) = x.pop() else {
+        return Value::Int(0);
+    };
+    let mut s = if negative {
+        "-".to_string()
+    } else {
+        String::new()
+    };
+    s.push_str(&first.to_string());
+    for limb in x.iter().rev() {
+        s.push_str(&format!("{:09}", limb));
+    }
+    match s.parse::<i64>() {
+        Ok(n) => Value::Int(n),
+        Err(_) => Value::Big(s),
+    }
+}
+
+fn less(x: &[u64], y: &[u64]) -> bool {
+    if x.len() != y.len() {
+        return x.len() < y.len();
+    }
+    for (a, b) in x.iter().rev().zip(y.iter().rev()) {
+        if a != b {
+            return a < b;
+        }
+    }
+    false
+}
+
+fn add(x: &mut Vec<u64>, y: &[u64]) {
+    let mut carry = 0;
+    x.resize(x.len().max(y.len()), 0);
+    for (i, limb) in x.iter_mut().enumerate() {
+        let a = *limb;
+        let b = y.get(i).copied().unwrap_or(0);
+        assert!(a < BASE && b < BASE && carry <= 1);
+        let (next, high) = limb::add(a, b, carry);
+        *limb = next;
+        carry = high;
+    }
+    if carry != 0 {
+        x.push(carry);
+    }
+}
+
+// The caller checks that x >= y.
+fn subtract(x: &mut Vec<u64>, y: &[u64]) {
+    let mut borrow = 0;
+    for (i, limb) in x.iter_mut().enumerate() {
+        let a = *limb;
+        let b = y.get(i).copied().unwrap_or(0);
+        assert!(a < BASE && b < BASE && borrow <= 1);
+        let (next, high) = limb::subtract(a, b, borrow);
+        *limb = next;
+        borrow = high;
+    }
+    assert!(borrow == 0);
+    trim(x);
+}
+
+fn multiply(x: &[u64], y: &[u64]) -> Vec<u64> {
+    let mut product = vec![0; x.len() + y.len()];
+    for (i, a) in x.iter().enumerate() {
+        let mut carry = 0;
+        for (j, b) in y.iter().enumerate() {
+            let x = *a;
+            let y = *b;
+            let prior = product[i + j];
+            assert!(x < BASE && y < BASE && prior < BASE && carry < BASE);
+            let (next, high) = limb::multiply(x, y, prior, carry);
+            product[i + j] = next;
+            carry = high;
+        }
+        product[i + y.len()] = carry;
+    }
+    trim(&mut product);
+    product
+}
+
+fn remainder(dividend: &str, divisor: &[u64]) -> Vec<u64> {
+    let mut r = Vec::new();
+    for c in dividend.bytes() {
+        // Appending a decimal digit keeps the result below 10 * divisor.
+        // Each step therefore needs at most nine subtractions.
+        let mut carry = limb::digit(c).expect("invalid integer");
+        for limb in &mut r {
+            let x = *limb;
+            assert!(x < BASE && carry < 10);
+            let (next, high) = limb::append(x, carry);
+            *limb = next;
+            carry = high;
+        }
+        if carry != 0 {
+            r.push(carry);
+        }
+        while !less(&r, divisor) {
+            subtract(&mut r, divisor);
+        }
+    }
+    r
+}
+
+pub fn calculate(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
+    let left = text(a)?;
+    let right = text(b)?;
+    let negative = left.starts_with('-');
+    let rhs_negative = right.starts_with('-') != matches!(op, Op::Sub);
+    let digits = left.trim_start_matches('-');
+    let mut y = magnitude(right.trim_start_matches('-'));
+    if matches!(op, Op::Rem) {
+        if y.is_empty() {
+            return Err(format!("cannot calculate {} % 0", left));
+        }
+        return Ok(value(negative, remainder(digits, &y)));
+    }
+    let mut x = magnitude(digits);
+    match op {
+        Op::Mul => Ok(value(negative != rhs_negative, multiply(&x, &y))),
+        Op::Add | Op::Sub => {
+            if negative == rhs_negative {
+                add(&mut x, &y);
+            } else if less(&x, &y) {
+                subtract(&mut y, &x);
+                return Ok(value(rhs_negative, y));
+            } else {
+                subtract(&mut x, &y);
+            }
+            Ok(value(negative, x))
+        }
+        _ => Err("expected an integer operator".to_string()),
+    }
+}

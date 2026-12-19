@@ -1,0 +1,340 @@
+//! Special functions absent from the Rattle floating-point library.
+
+const PI: f64 = std::f64::consts::PI;
+const EULER: f64 = 0.5772156649015329;
+
+// Evaluate the regularized incomplete gamma at shape 1/2. A power series
+// gives the lower tail near zero. Beyond that use Lentz's continued fraction
+// for the upper tail so erfc does not lose precision by cancellation.
+pub(super) fn erf(x: f64, complementary: bool) -> f64 {
+    let a = x.abs();
+    let t = a * a;
+    let (low, high) = if a < 1.5 {
+        let mut term = 2.0;
+        let mut sum = term;
+        for k in 1..60 {
+            term *= t / (k as f64 + 0.5);
+            sum += term;
+            if term < f64::EPSILON * sum {
+                break;
+            }
+        }
+        let low = a * (-t).exp() / PI.sqrt() * sum;
+        (low, 1.0 - low)
+    } else if a > 28.0 {
+        (1.0, 0.0)
+    } else {
+        let mut b = t + 0.5;
+        let mut c = 1e300;
+        let mut d = 1.0 / b;
+        let mut product = d;
+        for k in 1..200 {
+            let coefficient = -(k as f64) * (k as f64 - 0.5);
+            b += 2.0;
+            d = 1.0 / (b + coefficient * d);
+            c = b + coefficient / c;
+            product *= c * d;
+            if (c * d - 1.0).abs() < 2.0 * f64::EPSILON {
+                break;
+            }
+        }
+        let high = product * a * (-t).exp() / PI.sqrt();
+        (1.0 - high, high)
+    };
+    if !complementary {
+        low.copysign(x)
+    } else if x < 0.0 {
+        2.0 - high
+    } else {
+        high
+    }
+}
+
+// Taylor coefficients of log Gamma(2+z) for powers k >= 2, given by
+// (-1)^k (zeta(k)-1) / k. Evaluating on |z| <= 1/2 avoids subtracting
+// nearly equal logarithms when the answer is close to zero.
+const LOG_GAMMA: [f64; 26] = [
+    0.3224670334241132,
+    -0.0673523010531981,
+    0.020580808427784546,
+    -0.007385551028673986,
+    0.0028905103307415234,
+    -0.001192753911703261,
+    0.0005096695247430425,
+    -0.00022315475845357939,
+    9.945751278180853e-05,
+    -4.492623673813314e-05,
+    2.050721277567069e-05,
+    -9.439488275268397e-06,
+    4.374866789907488e-06,
+    -2.039215753801366e-06,
+    9.55141213040742e-07,
+    -4.492469198764566e-07,
+    2.1207184805554665e-07,
+    -1.0043224823968099e-07,
+    4.7698101693639804e-08,
+    -2.2711094608943164e-08,
+    1.0838659214896955e-08,
+    -5.183475041970047e-09,
+    2.4836745438024785e-09,
+    -1.1921401405860912e-09,
+    5.731367241678862e-10,
+    -2.7595228851242334e-10,
+];
+
+fn log_gamma_positive(mut x: f64) -> f64 {
+    if x < 12.0 {
+        let mut result = 0.0;
+        if x < 1.5 {
+            result -= x.ln();
+            x += 1.0;
+        }
+        while x > 2.5 {
+            x -= 1.0;
+            result += x.ln();
+        }
+        let z = x - 2.0;
+        let mut series = 0.0;
+        for c in LOG_GAMMA.iter().rev() {
+            series = series * z + c;
+        }
+        return result + z * (1.0 - EULER + series * z);
+    }
+    // Stirling's expansion for the large positive arguments.
+    let q = 1.0 / (x * x);
+    let mut series = 1.0 / 156.0;
+    for c in [
+        -691.0 / 360360.0,
+        1.0 / 1188.0,
+        -1.0 / 1680.0,
+        1.0 / 1260.0,
+        -1.0 / 360.0,
+        1.0 / 12.0,
+    ] {
+        series = series * q + c;
+    }
+    (x - 0.5) * x.ln() - x + 0.5 * (2.0 * PI).ln() + series / x
+}
+
+pub(super) fn gamma(x: f64, log: bool) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    if x.is_infinite() {
+        return if x < 0.0 && !log {
+            f64::NAN
+        } else {
+            f64::INFINITY
+        };
+    }
+    if x == 0.0 {
+        return if log { f64::INFINITY } else { 1.0 / x };
+    }
+    if x.fract() == 0.0 {
+        if x < 0.0 {
+            return if log { f64::INFINITY } else { f64::NAN };
+        }
+        if x <= 171.0 {
+            let mut result: f64 = 1.0;
+            for k in 2..x as usize {
+                result *= k as f64;
+            }
+            return if log { result.ln() } else { result };
+        }
+    }
+    let (magnitude, sign) = if x >= 0.5 {
+        (log_gamma_positive(x), 1.0)
+    } else {
+        // Reflection, reducing x modulo two before evaluating sin(pi*x).
+        let nearby = x.round();
+        let mut sine = ((x - nearby) * PI).sin();
+        if nearby % 2.0 != 0.0 {
+            sine = -sine;
+        }
+        (
+            PI.ln() - sine.abs().ln() - log_gamma_positive(1.0 - x),
+            sine,
+        )
+    };
+    if log {
+        magnitude
+    } else {
+        magnitude.exp().copysign(sign)
+    }
+}
+
+// Return orders zero and one together. J_1 = -J_0' and Y_1 = -Y_0'.
+// For small x compute both the value and derivative of the defining series.
+fn bessel_series(x: f64, second: bool) -> (f64, f64) {
+    if x < 1e-150 {
+        if second {
+            return (2.0 / PI * (x.ln() - 2.0_f64.ln() + EULER), -2.0 / PI / x);
+        }
+        return (1.0, x * 0.5);
+    }
+    let mut term = 1.0;
+    let mut harmonic = 0.0;
+    let (mut j0, mut j1) = (1.0, 0.0);
+    let (mut h0, mut h1) = (0.0, 0.0);
+    for k in 1..32 {
+        let n = k as f64;
+        term *= -0.25 * x * x / (n * n);
+        harmonic += 1.0 / n;
+        let derivative = 2.0 * n * term / x;
+        j0 += term;
+        j1 -= derivative;
+        h0 += term * harmonic;
+        h1 += derivative * harmonic;
+        if term.abs() < 1e-20 {
+            break;
+        }
+    }
+    if !second {
+        return (j0, j1);
+    }
+    let l = (x * 0.5).ln() + EULER;
+    (2.0 / PI * (l * j0 - h0), 2.0 / PI * (l * j1 - j0 / x + h1))
+}
+
+// Hankel's asymptotic expansion for large x. Combine sin(x) and cos(x)
+// directly so x - pi/4 does not round back to x.
+fn bessel_asymptotic(x: f64, order: f64, second: bool) -> f64 {
+    let (mut p, mut q, mut term) = (1.0, 0.0, 1.0);
+    for k in 1..40 {
+        let odd = 2.0 * k as f64 - 1.0;
+        term *= (4.0 * order * order - odd * odd) / (8.0 * k as f64 * x);
+        match k % 4 {
+            0 => p += term,
+            1 => q += term,
+            2 => p -= term,
+            _ => q -= term,
+        }
+        if term.abs() < f64::EPSILON * 0.01 {
+            break;
+        }
+    }
+    let (s, c) = (x.sin(), x.cos());
+    let (sin, cos) = if order == 0.0 {
+        (s - c, s + c)
+    } else {
+        (-s - c, s - c)
+    };
+    let amplitude = if second {
+        p * sin + q * cos
+    } else {
+        p * cos - q * sin
+    };
+    amplitude / PI.sqrt() / x.sqrt()
+}
+
+fn bessel_pair(x: f64, second: bool) -> (f64, f64) {
+    if x >= 20.0 {
+        return (
+            bessel_asymptotic(x, 0.0, second),
+            bessel_asymptotic(x, 1.0, second),
+        );
+    }
+    let mut center = x.min(2.0);
+    let (mut a, mut b) = bessel_series(center, second);
+    // Continue the series by short Taylor steps using x*y'' + y' + x*y = 0.
+    while center < x {
+        let step = (x - center).min(1.0).min(0.25 * center);
+        let mut coefficients = [0.0; 36];
+        coefficients[0] = a;
+        coefficients[1] = -b;
+        for k in 0..34 {
+            let n = k as f64 + 1.0;
+            let prior = if k == 0 { 0.0 } else { coefficients[k - 1] };
+            coefficients[k + 2] = -(prior + center * coefficients[k] + n * n * coefficients[k + 1])
+                / (center * n * (n + 1.0));
+        }
+        a = 0.0;
+        b = 0.0;
+        for k in (1..36).rev() {
+            a = step * a + coefficients[k];
+            b = step * b - k as f64 * coefficients[k];
+        }
+        a = step * a + coefficients[0];
+        center += step;
+    }
+    (a, b)
+}
+
+// Miller's downward recurrence when the order exceeds x. Renormalize
+// intermediate values to avoid overflowing before the final division.
+fn downward(x: f64, n: usize, j0: f64, j1: f64) -> f64 {
+    if x < 1e-160 {
+        return 0.0;
+    }
+    let mut here = 1.0;
+    let mut after = 0.0;
+    let mut target = 0.0;
+    let extra = 50 + (20.0 * (n as f64).cbrt()) as usize;
+    for k in (1..=n + extra).rev() {
+        if k == n {
+            target = here;
+        }
+        let before = (2.0 * k as f64 / x) * here - after;
+        after = here;
+        here = before;
+        if here.abs() > 1e120 {
+            here *= 1e-120;
+            after *= 1e-120;
+            target *= 1e-120;
+        }
+    }
+    if j0.abs() > j1.abs() {
+        target / here * j0
+    } else {
+        target / after * j1
+    }
+}
+
+pub(super) fn bessel(order: i32, x: f64, second: bool) -> Result<f64, String> {
+    if x.is_nan() || (second && x < 0.0) {
+        return Ok(f64::NAN);
+    }
+    let n = order.unsigned_abs() as usize;
+    let flip = n % 2 == 1 && ((order < 0) != (!second && x.is_sign_negative()));
+    let x = x.abs();
+    let value = if x == 0.0 {
+        if second {
+            f64::NEG_INFINITY
+        } else if n == 0 {
+            1.0
+        } else {
+            0.0
+        }
+    } else if x.is_infinite() {
+        0.0
+    } else if n > 1_000_000 {
+        if x > 0.5 * n as f64 {
+            return Err("Bessel order too large".to_string());
+        }
+        if second {
+            f64::NEG_INFINITY
+        } else {
+            0.0
+        }
+    } else {
+        let (mut a, mut b) = bessel_pair(x, second);
+        if n == 0 {
+            a
+        } else if n == 1 {
+            b
+        } else if !second && n as f64 > x {
+            downward(x, n, a, b)
+        } else {
+            for k in 1..n {
+                if b.is_infinite() {
+                    break;
+                }
+                let next = 2.0 * k as f64 / x * b - a;
+                a = b;
+                b = next;
+            }
+            b
+        }
+    };
+    Ok(if flip { -value } else { value })
+}

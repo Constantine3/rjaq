@@ -1,0 +1,105 @@
+//! Share codecs between --from, --to and the filter functions.
+use crate::cli;
+use crate::json::Value;
+use crate::output;
+use std::io::BufRead;
+
+mod cbor;
+mod rows;
+mod text;
+mod xml;
+
+type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + 'a;
+
+pub fn infer(path: &str) -> &str {
+    match path.rsplit_once('.') {
+        Some((_, "yml")) => "yaml",
+        Some((_, "xhtml")) => "xml",
+        Some((_, ext @ ("cbor" | "toml" | "xml" | "yaml" | "logfmt" | "csv" | "tsv"))) => ext,
+        _ => "json",
+    }
+}
+
+pub fn check(format: &str) -> Result<(), String> {
+    match format {
+        "raw" | "raw0" | "json" | "cbor" | "toml" | "xml" | "yaml" | "logfmt" | "csv" | "tsv" => {
+            Ok(())
+        }
+        _ => Err(format!("unknown format: {}", format)),
+    }
+}
+
+pub fn filter(name: &str, input: &Value, emit: &mut Emit<'_>) -> Result<(), String> {
+    if let Some(format) = name.strip_prefix("from") {
+        let bytes = match input {
+            Value::Str(s) => s.as_bytes(),
+            Value::Raw(b) | Value::Bytes(b) => b.as_slice(),
+            _ => return Err(format!("{} expects a string", name)),
+        };
+        parse(format, bytes, emit)
+    } else {
+        let format = name.strip_prefix("to").ok_or("expected format function")?;
+        let bytes = encode(format, input)?;
+        if format == "cbor" {
+            emit(&Value::Bytes(bytes))
+        } else {
+            emit(&cli::raw(bytes))
+        }
+    }
+}
+
+pub fn builtin(name: &str, input: &Value) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    crate::builtins::call(name, &[], input, &mut |v| {
+        match v {
+            Value::Str(s) => bytes.extend_from_slice(s.as_bytes()),
+            Value::Bytes(b) | Value::Raw(b) => bytes.extend_from_slice(b),
+            _ => return Err(format!("{} did not produce text", name)),
+        }
+        Ok(())
+    })?;
+    Ok(bytes)
+}
+
+pub fn encode(format: &str, input: &Value) -> Result<Vec<u8>, String> {
+    match format {
+        "yaml" => Ok(output::yaml(input)),
+        "toml" => text::encode_toml(input),
+        "xml" => xml::encode(input),
+        "cbor" => {
+            let mut bytes = Vec::new();
+            cbor::write(&mut bytes, input)?;
+            Ok(bytes)
+        }
+        "csv" => builtin("tocsv", input),
+        "tsv" => builtin("totsv", input),
+        "logfmt" => rows::logfmt(input),
+        _ => Err(format!("unsupported output format: {}", format)),
+    }
+}
+
+pub fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Value>, String> {
+    match format {
+        "cbor" => cbor::next(reader),
+        "csv" | "tsv" | "logfmt" => rows::next(format, reader),
+        _ => Err(format!("unsupported input format: {}", format)),
+    }
+}
+
+pub fn parse(format: &str, bytes: &[u8], emit: &mut Emit<'_>) -> Result<(), String> {
+    if matches!(format, "yaml" | "toml" | "xml") {
+        let s = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+        if format == "xml" {
+            return xml::parse(s, emit);
+        }
+        if format == "yaml" {
+            return text::yaml(s, emit);
+        }
+        return emit(&text::toml(s)?);
+    }
+    let mut reader = std::io::Cursor::new(bytes.to_vec());
+    while let Some(item) = next(format, &mut reader)? {
+        emit(&item)?;
+    }
+    Ok(())
+}

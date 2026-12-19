@@ -2,60 +2,160 @@
 #![dialect(Rust)]
 #![targets("x86_64-linux")]
 
+mod bigint;
+mod builtins;
+mod cli;
+mod cli_formats;
+mod cli_modules;
+mod cli_tests;
 mod eval;
 mod index;
 mod json;
 mod ops;
+mod output;
 mod parser;
+mod runtime;
+#[cfg(test)]
+mod tests;
+mod unicode;
+mod validate;
 
+use cli::{Bindings, Failure, Options};
+use eval::Runtime;
 use json::Value;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::OpenOptionsExt;
 
-const HELP: &str = "Usage: rjaq [options] FILTER [FILE ...]
-Read whitespace-separated JSON values from files or stdin (-).
-
-  -c, --compact-output  print one JSON value per line (default)
-  -r, --raw-output      print strings without JSON quoting
-  -n, --null-input      run once with null instead of reading input
-  -e, --exit-status     exit 1 for false/null, 4 for no output
-  -h, --help            show this help
-  -V, --version         show the version
-  --                    end option processing
-
-Example: rjaq -r '.users[] | .name' users.json";
-
-struct Output {
-    raw: bool,
-    status: i32,
+struct Program {
+    expr: parser::Expr,
+    vars: Bindings,
+    printer: output::Printer,
 }
 
-impl Output {
-    fn apply(&mut self, filter: &parser::Expr, input: &Value) -> Result<(), String> {
-        eval::run(filter, input, &mut |value| {
-            let mut line = match value {
-                Value::Str(s) if self.raw => s.clone(),
-                _ => json::stringify(value),
-            };
-            line.push('\n');
-            io::stdout()
-                .write_all(line.as_bytes())
-                .map_err(|e| e.to_string())?;
-            self.status = if matches!(value, Value::Null | Value::Bool(false)) {
+impl Program {
+    fn apply(
+        &self,
+        runtime: &Runtime,
+        input: &Value,
+        out: &mut dyn Write,
+        status: &mut i32,
+    ) -> Result<(), Failure> {
+        let mut code = 5;
+        eval::run(&self.expr, input, runtime, &mut |value| {
+            let bytes = self.printer.record(value).map_err(|e| {
+                code = 2;
+                e
+            })?;
+            out.write_all(&bytes)
+                .and_then(|_| out.flush())
+                .map_err(|e| {
+                    code = if e.kind() == io::ErrorKind::BrokenPipe {
+                        141
+                    } else {
+                        2
+                    };
+                    e.to_string()
+                })?;
+            *status = if matches!(value, Value::Null | Value::Bool(false)) {
                 1
             } else {
                 0
             };
             Ok(())
         })
+        .map_err(|e| (code, e))
+    }
+
+    fn process<R: BufRead + 'static>(
+        &self,
+        reader: R,
+        path: &str,
+        opts: &Options,
+        out: &mut dyn Write,
+    ) -> Result<i32, Failure> {
+        let mut vars = self.vars.clone();
+        vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
+        let mut status = 4;
+        let format = opts
+            .from
+            .as_deref()
+            .unwrap_or_else(|| cli_formats::infer(path));
+        cli_formats::check(format).map_err(|e| (2, e))?;
+        let stream = Records::new(reader, format.to_string());
+        let runtime = stream.runtime(vars, opts.slurp)?;
+        if opts.null_input {
+            self.apply(&runtime, &Value::Null, out, &mut status)?;
+        } else {
+            while let Some(value) = runtime.next_input()? {
+                self.apply(&runtime, &value, out, &mut status)?;
+            }
+        }
+        Ok(status)
+    }
+
+    fn files(&self, opts: &Options, out: &mut dyn Write) -> Result<i32, Failure> {
+        let mut status = 4;
+        if opts.files.is_empty() {
+            return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out);
+        }
+        for file in &opts.files {
+            let path = file.as_str();
+            let mut run = |sink: &mut dyn Write| {
+                let input = fs::File::open(path).map_err(io_error)?;
+                self.process(BufReader::new(input), path, opts, sink)
+            };
+            status = if opts.in_place {
+                replace_file(path, true, &mut run)
+            } else {
+                run(out)
+            }
+            .map_err(|(code, e)| (code, format!("{}: {}", path, e)))?;
+        }
+        Ok(status)
     }
 }
 
-// Keep just one unfinished group of lines. A JSON string may not contain an
+fn io_error(e: io::Error) -> Failure {
+    (2, e.to_string())
+}
+
+// Stage output in the same directory so a failed filter cannot truncate the
+// destination. Opening with create_new avoids following pre-existing links.
+fn replace_file(
+    path: &str,
+    in_place: bool,
+    write: &mut dyn FnMut(&mut dyn Write) -> Result<i32, Failure>,
+) -> Result<i32, Failure> {
+    let role = if in_place { "in" } else { "out" };
+    let temp = format!("{}.rjaq-{}-{}.tmp", path, role, std::process::id());
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(temp.as_str())
+        .map_err(io_error)?;
+    let result = write(&mut file).and_then(|status| {
+        file.flush().map_err(io_error)?;
+        if in_place {
+            let permissions = fs::metadata(path).map_err(io_error)?.permissions();
+            fs::set_permissions(temp.as_str(), permissions).map_err(io_error)?;
+        }
+        fs::rename(temp.as_str(), path).map_err(io_error)?;
+        Ok(status)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(temp.as_str());
+    }
+    result
+}
+
+// Buffer one unfinished group of lines. A JSON string may not contain an
 // unescaped newline. The JSON parser checks the actual syntax and nesting.
-fn scan_line(line: &str, mut depth: usize) -> usize {
+fn scan_line(line: &[u8], mut depth: usize) -> usize {
     let mut quoted = false;
     let mut escaped = false;
-    for b in line.bytes() {
+    for &b in line {
         if escaped {
             escaped = false;
         } else if quoted && b == b'\\' {
@@ -64,6 +164,7 @@ fn scan_line(line: &str, mut depth: usize) -> usize {
             quoted = !quoted;
         } else if !quoted {
             match b {
+                b'#' => break,
                 b'[' | b'{' => depth += 1,
                 b']' | b'}' => depth = depth.saturating_sub(1),
                 _ => {}
@@ -77,116 +178,182 @@ fn scan_line(line: &str, mut depth: usize) -> usize {
     }
 }
 
-fn process<R: BufRead>(
-    reader: &mut R,
-    filter: &parser::Expr,
-    out: &mut Output,
-) -> Result<(), String> {
-    let mut text = String::new();
-    let mut depth = 0;
-    let mut line = 1;
-    let mut first = 1;
-    loop {
-        let start = text.len();
-        let n = reader.read_line(&mut text).map_err(|e| e.to_string())?;
-        if n != 0 {
-            depth = scan_line(&text[start..], depth);
-            line += 1;
-            if depth != 0 {
-                continue;
+struct Records<R> {
+    reader: R,
+    format: String,
+    text: Vec<u8>,
+    pos: usize,
+    line: usize,
+    first: usize,
+    done: bool,
+}
+
+impl<R: BufRead + 'static> Records<R> {
+    fn new(reader: R, format: String) -> Self {
+        Self {
+            reader,
+            format,
+            text: Vec::new(),
+            pos: 0,
+            line: 1,
+            first: 1,
+            done: false,
+        }
+    }
+
+    fn runtime(mut self, vars: Bindings, slurp: bool) -> Result<Runtime, Failure> {
+        if matches!(self.format.as_str(), "yaml" | "xml" | "toml") {
+            // These formats require UTF-8 up front. Keep parse errors in
+            // stream order, including after any complete documents.
+            let mut text = String::new();
+            self.reader.read_to_string(&mut text).map_err(io_error)?;
+            let mut values = Vec::new();
+            let result = cli_formats::parse(&self.format, text.as_bytes(), &mut |v| {
+                values.push(v.clone());
+                Ok(())
+            });
+            if slurp && self.format.as_str() != "toml" {
+                if result.is_ok() {
+                    values = vec![Value::array(values)];
+                } else {
+                    values.clear();
+                }
+            }
+            let mut values = values.into_iter();
+            let mut error = result.err();
+            return Ok(Runtime::reader(
+                vars,
+                Box::new(move || {
+                    if let Some(value) = values.next() {
+                        return Ok(Some(value));
+                    }
+                    match error.take() {
+                        Some(message) => Err((5, message)),
+                        None => Ok(None),
+                    }
+                }),
+            ));
+        }
+        if slurp {
+            let mut stream = Some(self);
+            return Ok(Runtime::reader(
+                vars,
+                Box::new(move || match stream.take() {
+                    Some(records) => records.slurp().map(Some),
+                    None => Ok(None),
+                }),
+            ));
+        }
+        Ok(Runtime::reader(vars, Box::new(move || self.read())))
+    }
+
+    fn slurp(mut self) -> Result<Value, Failure> {
+        if self.format.as_str() == "raw" {
+            let mut bytes = Vec::new();
+            self.reader.read_to_end(&mut bytes).map_err(io_error)?;
+            return Ok(cli::raw(bytes));
+        }
+        let mut values = Vec::new();
+        while let Some(v) = self.read()? {
+            values.push(v);
+        }
+        Ok(Value::array(values))
+    }
+
+    fn read(&mut self) -> Result<Option<Value>, Failure> {
+        if !matches!(self.format.as_str(), "json" | "raw" | "raw0") {
+            return cli_formats::next(&self.format, &mut self.reader).map_err(|e| (5, e));
+        }
+        if self.format.as_str() != "json" {
+            let delimiter = if self.format.as_str() == "raw0" {
+                0
+            } else {
+                b'\n'
+            };
+            let mut bytes = Vec::new();
+            if self
+                .reader
+                .read_until(delimiter, &mut bytes)
+                .map_err(io_error)?
+                == 0
+            {
+                return Ok(None);
+            }
+            if bytes.last() == Some(&delimiter) {
+                bytes.pop();
+                if delimiter == b'\n' && bytes.last() == Some(&b'\r') {
+                    bytes.pop();
+                }
+            }
+            return Ok(Some(cli::raw(bytes)));
+        }
+        loop {
+            let next = json::parse_next_bytes(&self.text, &mut self.pos)
+                .map_err(|e| (5, format!("input starting at line {}: {}", self.first, e)))?;
+            if next.is_some() || self.done {
+                return Ok(next);
+            }
+            self.pos = 0;
+            self.text.clear();
+            self.first = self.line;
+            let mut depth = 0;
+            loop {
+                let start = self.text.len();
+                let n = self
+                    .reader
+                    .read_until(b'\n', &mut self.text)
+                    .map_err(io_error)?;
+                if n == 0 {
+                    self.done = true;
+                    break;
+                }
+                self.line += 1;
+                depth = scan_line(&self.text[start..], depth);
+                if depth == 0 {
+                    break;
+                }
             }
         }
-        let mut pos = 0;
-        while let Some(value) = json::parse_next(&text, &mut pos)
-            .map_err(|e| format!("input starting at line {}: {}", first, e))?
-        {
-            out.apply(filter, &value)?;
-        }
-        if n == 0 {
-            return Ok(());
-        }
-        text.clear();
-        first = line;
     }
 }
 
-fn cli() -> Result<i32, (i32, String)> {
-    let mut out = Output {
-        raw: false,
-        status: 4,
-    };
-    let mut null_input = false;
-    let mut exit_status = false;
-    let mut options = true;
-    let mut args = std::env::args().skip(1);
-    let filter = loop {
-        let Some(arg) = args.next() else {
-            return Err((2, "missing filter (try --help)".to_string()));
-        };
-        if !options {
-            break arg;
-        }
-        match arg.as_str() {
-            "--" => options = false,
-            "-h" | "--help" => {
-                println!("{}", HELP);
-                return Ok(0);
-            }
-            "-V" | "--version" => {
-                println!("rjaq 0.1.0");
-                return Ok(0);
-            }
-            "--compact-output" => {}
-            "--null-input" => null_input = true,
-            "--raw-output" => out.raw = true,
-            "--exit-status" => exit_status = true,
-            _ => {
-                let bytes = arg.as_bytes();
-                if bytes.len() < 2
-                    || bytes[0] != b'-'
-                    || !(bytes[1].is_ascii_alphabetic() || bytes[1] == b'-')
-                {
-                    break arg;
-                }
-                for flag in arg[1..].chars() {
-                    match flag {
-                        'c' => {}
-                        'r' => out.raw = true,
-                        'e' => exit_status = true,
-                        'n' => null_input = true,
-                        _ => return Err((2, format!("unknown option: {}", arg))),
-                    }
-                }
-            }
-        }
-    };
-    let expr = parser::parse(&filter).map_err(|e| (3, e))?;
-    if null_input {
-        out.apply(&expr, &Value::Null).map_err(|e| (5, e))?;
-    } else {
-        let mut files: Vec<String> = args.collect();
-        if files.is_empty() {
-            files.push("-".to_string());
-        }
-        for path in files {
-            if path.as_str() == "-" {
-                process(&mut io::stdin().lock(), &expr, &mut out).map_err(|e| (5, e))?;
-            } else {
-                let file = std::fs::File::open(path.as_str())
-                    .map_err(|e| (2, format!("{}: {}", path, e)))?;
-                process(&mut BufReader::new(file), &expr, &mut out)
-                    .map_err(|e| (5, format!("{}: {}", path, e)))?;
-            }
-        }
+fn cli() -> Result<i32, Failure> {
+    let opts = Options::parse().map_err(|e| (2, e))?;
+    if opts.version {
+        println!("rjaq 0.1.0");
+        return Ok(0);
     }
-    Ok(if exit_status { out.status } else { 0 })
+    if opts.help {
+        println!("{}", cli::HELP);
+        return Ok(0);
+    }
+    if opts.tests {
+        return cli_tests::run(opts.files.last());
+    }
+    let mut vars = opts.bindings()?;
+    let expr = cli_modules::load(&opts, &mut vars)?;
+    validate::check(&expr, &vars).map_err(|e| (3, e))?;
+    let printer = output::Printer::new(&opts).map_err(|e| (2, e))?;
+    let program = Program {
+        expr,
+        vars,
+        printer,
+    };
+    let status = if let Some(path) = &opts.output {
+        replace_file(path, false, &mut |sink| program.files(&opts, sink))?
+    } else {
+        program.files(&opts, &mut io::stdout())?
+    };
+    Ok(if opts.exit_status { status } else { 0 })
 }
 
 fn main() {
     match cli() {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
-            eprintln!("rjaq: {}", reason);
+            if code != 141 {
+                eprintln!("rjaq: {}", reason);
+            }
             std::process::exit(code);
         }
     }

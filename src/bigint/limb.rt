@@ -1,0 +1,72 @@
+//! Arithmetic for a single base-10^9 limb.
+#![dialect(Rattle)]
+
+pub const BASE: u64 = 1_000_000_000;
+
+#[total]
+pub fn digit(byte: u8) -> Option<u64>
+    ensures valid { 48 ≤ byte → byte ≤ 57 → result ≡ Some (byte - 48) }
+    ensures bound { (d : ℕ) → result ≡ Some d → d < 10 }
+    ensures low { byte < 48 → result ≡ None }
+    ensures high { 57 < byte → result ≡ None }
+{
+    if byte < b'0' || byte > b'9' {
+        return None;
+    }
+    Some((byte - b'0') as u64)
+}
+
+#[total]
+fn split(n: u64) -> (u64, u64)
+    ensures limb { result.0 < 1000000000 }
+    ensures exact { result.0 + 1000000000 * result.1 ≡ n }
+    ensures carry { n < 1000000000000000000 → result.1 < 1000000000 }
+    ensures decimal { n < 10000000000 → result.1 < 10 }
+    ensures bit { n < 2000000000 → result.1 ≤ 1 }
+{
+    (n % BASE, n / BASE)
+}
+
+#[total]
+pub fn add(x: u64, y: u64, carry: u64) -> (u64, u64)
+    requires { x < 1000000000 × y < 1000000000 × carry ≤ 1 }
+    ensures limb { result.0 < 1000000000 }
+    ensures bit { result.1 ≤ 1 }
+    ensures exact { result.0 + 1000000000 * result.1 ≡ x + y + carry }
+{
+    split(x + y + carry)
+}
+
+#[total]
+pub fn subtract(x: u64, y: u64, borrow: u64) -> (u64, u64)
+    requires { x < 1000000000 × y < 1000000000 × borrow ≤ 1 }
+    ensures limb { result.0 < 1000000000 }
+    ensures bit { result.1 ≤ 1 }
+    ensures exact { result.0 + y + borrow ≡ x + 1000000000 * result.1 }
+{
+    let term = y + borrow;
+    if x < term {
+        return (x + BASE - term, 1);
+    }
+    (x - term, 0)
+}
+
+#[total]
+pub fn multiply(x: u64, y: u64, prior: u64, carry: u64) -> (u64, u64)
+    requires { x < 1000000000 × y < 1000000000 × prior < 1000000000 × carry < 1000000000 }
+    ensures limb { result.0 < 1000000000 }
+    ensures next { result.1 < 1000000000 }
+    ensures exact { result.0 + 1000000000 * result.1 ≡ x * y + prior + carry }
+{
+    split(x * y + prior + carry)
+}
+
+#[total]
+pub fn append(x: u64, digit: u64) -> (u64, u64)
+    requires { x < 1000000000 × digit < 10 }
+    ensures limb { result.0 < 1000000000 }
+    ensures next { result.1 < 10 }
+    ensures exact { result.0 + 1000000000 * result.1 ≡ x * 10 + digit }
+{
+    split(x * 10 + digit)
+}

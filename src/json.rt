@@ -9,10 +9,22 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    Big(String),
+    Decimal(String),
     Float(f64),
     Str(String),
-    Array(Vec<Value>),
+    Bytes(Vec<u8>),
+    Raw(Vec<u8>),
+    Array(std::rc::Rc<Vec<Value>>),
     Object(Vec<(String, Value)>),
+    Map(Vec<(Value, Value)>),
+}
+
+impl Value {
+    /// Recursive filters can refer to one subtree in many separate results.
+    pub fn array(items: Vec<Value>) -> Self {
+        Self::Array(std::rc::Rc::new(items))
+    }
 }
 
 /// The last occurrence wins without changing the iteration order.
@@ -26,33 +38,75 @@ pub fn put(obj: &mut Vec<(String, Value)>, key: String, value: Value) {
     obj.push((key, value));
 }
 
-/// Read one value from a whitespace-separated stream. Offsets count UTF-8 bytes.
+/// Promote objects to general maps only when a key is not a text string.
+pub fn insert(obj: &mut Value, key: Value, value: Value) {
+    if let Value::Object(fields) = obj {
+        if let Value::Str(name) = key {
+            put(fields, name, value);
+            return;
+        }
+        let mut map = Vec::new();
+        for (name, old) in std::mem::take(fields) {
+            map.push((Value::Str(name), old));
+        }
+        *obj = Value::Map(map);
+    }
+    if let Value::Map(fields) = obj {
+        for (k, v) in fields.iter_mut() {
+            if crate::ops::compare(k, &key) == std::cmp::Ordering::Equal {
+                *v = value;
+                return;
+            }
+        }
+        fields.push((key, value));
+    }
+}
+
+/// Keep undecodable bytes as a text string, distinct from a byte string.
+pub fn raw(bytes: Vec<u8>) -> Value {
+    match String::from_utf8(bytes) {
+        Ok(text) => Value::Str(text),
+        Err(e) => Value::Raw(e.as_bytes().to_vec()),
+    }
+}
+
+/// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
-    let mut reader = Reader { text, pos: *pos };
+    parse_next_bytes(text.as_bytes(), pos)
+}
+
+pub fn parse_next_bytes(text: &[u8], pos: &mut usize) -> Result<Option<Value>, String> {
+    let mut reader = Reader {
+        text,
+        pos: *pos,
+        filter: false,
+    };
     reader.space();
     if reader.pos == text.len() {
         *pos = reader.pos;
         return Ok(None);
     }
     let value = reader.value(0)?;
-    if reader.pos < text.len() && !reader.is_space() {
-        return Err(reader.error("expected whitespace between JSON values"));
-    }
     *pos = reader.pos;
     Ok(Some(value))
 }
 
 /// The filter lexer consumes one scalar and handles its own delimiters.
 pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
-    let mut reader = Reader { text, pos: *pos };
+    let mut reader = Reader {
+        text: text.as_bytes(),
+        pos: *pos,
+        filter: true,
+    };
     let value = reader.scalar()?;
     *pos = reader.pos;
     Ok(value)
 }
 
 struct Reader<'a> {
-    text: &'a str,
+    text: &'a [u8],
     pos: usize,
+    filter: bool,
 }
 
 impl Reader<'_> {
@@ -61,7 +115,7 @@ impl Reader<'_> {
     }
 
     fn peek(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.pos).copied()
+        self.text.get(self.pos).copied()
     }
 
     fn take(&mut self, byte: u8) -> bool {
@@ -77,8 +131,16 @@ impl Reader<'_> {
     }
 
     fn space(&mut self) {
-        while self.is_space() {
-            self.pos += 1;
+        loop {
+            while self.is_space() {
+                self.pos += 1;
+            }
+            if !self.take(b'#') {
+                break;
+            }
+            while !matches!(self.peek(), None | Some(b'\n')) {
+                self.pos += 1;
+            }
         }
     }
 
@@ -99,13 +161,13 @@ impl Reader<'_> {
         let mut items = Vec::new();
         self.space();
         if self.take(b']') {
-            return Ok(Value::Array(items));
+            return Ok(Value::array(items));
         }
         loop {
             items.push(self.value(depth)?);
             self.space();
             if self.take(b']') {
-                return Ok(Value::Array(items));
+                return Ok(Value::array(items));
             }
             if !self.take(b',') {
                 return Err(self.error("expected ',' or ']'"));
@@ -116,6 +178,7 @@ impl Reader<'_> {
     fn object(&mut self, depth: usize) -> Result<Value, String> {
         self.pos += 1;
         let mut fields = Vec::new();
+        let mut general = None;
         let mut index = BTreeMap::<String, usize>::new();
         self.space();
         if self.take(b'}') {
@@ -123,7 +186,7 @@ impl Reader<'_> {
         }
         loop {
             self.space();
-            let key = self.string()?;
+            let key = self.value(depth)?;
             self.space();
             if !self.take(b':') {
                 return Err(self.error("expected ':' after object key"));
@@ -132,25 +195,29 @@ impl Reader<'_> {
 
             // Small objects need no extra allocation. Index wide objects once
             // to keep duplicate detection from taking quadratic time.
-            if fields.len() < 32 {
-                put(&mut fields, key, value);
-            } else {
-                if index.is_empty() {
-                    for (i, (name, _)) in fields.iter().enumerate() {
-                        index.insert(name.clone(), i);
+            if general.is_some() || !matches!(key, Value::Str(_)) {
+                let obj = general.get_or_insert_with(|| Value::Object(std::mem::take(&mut fields)));
+                insert(obj, key, value);
+            } else if let Value::Str(key) = key {
+                if fields.len() < 32 {
+                    put(&mut fields, key, value);
+                } else {
+                    if index.is_empty() {
+                        for (i, (name, _)) in fields.iter().enumerate() {
+                            index.insert(name.clone(), i);
+                        }
+                    }
+                    if let Some(&i) = index.get(&key) {
+                        fields[i].1 = value;
+                    } else {
+                        index.insert(key.clone(), fields.len());
+                        fields.push((key, value));
                     }
                 }
-                if let Some(&i) = index.get(&key) {
-                    fields[i].1 = value;
-                } else {
-                    index.insert(key.clone(), fields.len());
-                    fields.push((key, value));
-                }
             }
-
             self.space();
             if self.take(b'}') {
-                return Ok(Value::Object(fields));
+                return Ok(general.unwrap_or(Value::Object(fields)));
             }
             if !self.take(b',') {
                 return Err(self.error("expected ',' or '}'"));
@@ -160,8 +227,11 @@ impl Reader<'_> {
 
     fn scalar(&mut self) -> Result<Value, String> {
         let (keyword, value) = match self.peek() {
-            Some(b'"') => return Ok(Value::Str(self.string()?)),
-            Some(b'-' | b'0'..=b'9') => return self.number(),
+            Some(b'"') => return self.string(),
+            Some(b'b') => return self.bytes(),
+            Some(b'I') => ("Infinity", Value::Float(f64::INFINITY)),
+            Some(b'N') => ("NaN", Value::Float(f64::NAN)),
+            Some(b'+' | b'-' | b'0'..=b'9') => return self.number(),
             Some(b'n') => ("null", Value::Null),
             Some(b't') => ("true", Value::Bool(true)),
             Some(b'f') => ("false", Value::Bool(false)),
@@ -188,14 +258,19 @@ impl Reader<'_> {
 
     fn number(&mut self) -> Result<Value, String> {
         let start = self.pos;
-        self.take(b'-');
-        if self.take(b'0') {
-            if matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.error("leading zero in number"));
-            }
-        } else {
-            self.digits()?;
+        let negative = self.take(b'-');
+        if !negative {
+            self.take(b'+');
         }
+        if self.text[self.pos..].starts_with(b"Infinity") {
+            self.pos += 8;
+            return Ok(Value::Float(if negative {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            }));
+        }
+        self.digits()?;
         let fraction = self.take(b'.');
         if fraction {
             self.digits()?;
@@ -207,40 +282,64 @@ impl Reader<'_> {
             }
             self.digits()?;
         }
-        let token = &self.text[start..self.pos];
+        let token = std::str::from_utf8(&self.text[start..self.pos])
+            .map_err(|_| self.error("invalid JSON number"))?;
         if fraction || exponent {
-            if let Ok(n) = token.parse::<f64>() {
-                if n.is_finite() {
-                    return Ok(Value::Float(n));
-                }
-            }
-            Err(format!("number out of range at byte {}", start))
+            // Decimal spelling is preserved until a numeric operation needs it.
+            Ok(Value::Decimal(token.to_string()))
         } else {
             match token.parse::<i64>() {
                 Ok(n) => Ok(Value::Int(n)),
-                Err(_) => Err(format!("integer out of range at byte {}", start)),
+                Err(_) => Ok(Value::Big(token.trim_start_matches('+').to_string())),
             }
         }
     }
 
-    fn string(&mut self) -> Result<String, String> {
+    fn bytes(&mut self) -> Result<Value, String> {
+        self.pos += 1;
+        if !self.take(b'"') {
+            return Err(self.error("expected byte string"));
+        }
+        let mut out = Vec::new();
+        while let Some(byte) = self.peek() {
+            self.pos += 1;
+            match byte {
+                b'"' => return Ok(Value::Bytes(out)),
+                b'\\' if self.take(b'x') => {
+                    let mut value = 0;
+                    for _ in 0..2 {
+                        value = self.hex_step(value)?;
+                    }
+                    out.push(value as u8);
+                }
+                b'\\' if self.peek() == Some(b'u') => return Err(self.error("invalid byte escape")),
+                b'\\' => out.push(self.escape()? as u8),
+                0..=31 => return Err(self.error("unescaped control character")),
+                _ => out.push(byte),
+            }
+        }
+        Err(self.error("unterminated byte string"))
+    }
+
+    fn string(&mut self) -> Result<Value, String> {
         if !self.take(b'"') {
             return Err(self.error("expected quoted string"));
         }
-        let mut result = String::new();
+        let mut result = Vec::new();
         let mut start = self.pos;
         while let Some(byte) = self.peek() {
-            // ASCII delimiters are UTF-8 boundaries. Copy each unescaped span once.
+            // Unescaped spans are copied byte-for-byte. Escapes yield Unicode scalars.
             match byte {
                 b'"' => {
-                    result.push_str(&self.text[start..self.pos]);
+                    result.extend_from_slice(&self.text[start..self.pos]);
                     self.pos += 1;
-                    return Ok(result);
+                    return Ok(raw(result));
                 }
                 b'\\' => {
-                    result.push_str(&self.text[start..self.pos]);
+                    result.extend_from_slice(&self.text[start..self.pos]);
                     self.pos += 1;
-                    result.push(self.escape()?);
+                    let mut buf = [0; 4];
+                    result.extend_from_slice(self.escape()?.encode_utf8(&mut buf).as_bytes());
                     start = self.pos;
                 }
                 0..=31 => return Err(self.error("unescaped control character")),
@@ -270,30 +369,40 @@ impl Reader<'_> {
         Ok(ch)
     }
 
-    fn hex4(&mut self) -> Result<u32, String> {
-        let mut n = 0u32;
-        for _ in 0..4 {
-            let digit = self.peek().and_then(|b| (b as char).to_digit(16));
-            match digit {
-                Some(d) => n = n * 16 + d,
-                None => return Err(self.error("expected hexadecimal digit")),
+    fn hex_step(&mut self, prefix: u32) -> Result<u32, String> {
+        let next = self
+            .peek()
+            .and_then(crate::unicode::hex_digit)
+            .and_then(|d| crate::unicode::extend(prefix, d));
+        match next {
+            Some(n) => {
+                self.pos += 1;
+                Ok(n)
             }
-            self.pos += 1;
+            None => Err(self.error("expected hexadecimal digit")),
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let mut n = 0;
+        for _ in 0..4 {
+            n = self.hex_step(n)?;
         }
         Ok(n)
     }
 
     fn unicode(&mut self) -> Result<char, String> {
         let first = self.hex4()?;
-        let code = if (0xd800..=0xdbff).contains(&first) {
+        // Filter escapes encode one scalar. JSON input uses UTF-16 units.
+        let code = if !self.filter && crate::unicode::is_high(first) {
             if !self.take(b'\\') || !self.take(b'u') {
                 return Err(self.error("expected low surrogate"));
             }
             let second = self.hex4()?;
-            if !(0xdc00..=0xdfff).contains(&second) {
-                return Err(format!("invalid low surrogate at byte {}", self.pos - 4));
+            match crate::unicode::compose(first, second) {
+                Some(code) => code,
+                None => return Err(format!("invalid low surrogate at byte {}", self.pos - 4)),
             }
-            0x10000 + (first - 0xd800) * 1024 + (second - 0xdc00)
         } else {
             first
         };
@@ -333,6 +442,40 @@ fn encode(out: &mut String, v: &Value) {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Int(n) => out.push_str(&n.to_string()),
+        Value::Big(n) | Value::Decimal(n) => out.push_str(n),
+        Value::Float(n) if n.is_nan() => out.push_str("NaN"),
+        Value::Float(n) if *n == f64::INFINITY => out.push_str("Infinity"),
+        Value::Float(n) if *n == f64::NEG_INFINITY => out.push_str("-Infinity"),
+        Value::Bytes(bytes) | Value::Raw(bytes) => {
+            if matches!(v, Value::Bytes(_)) {
+                out.push('b');
+            }
+            out.push('"');
+            for &b in bytes {
+                match b {
+                    b'"' => out.push_str("\\\""),
+                    b'\\' => out.push_str("\\\\"),
+                    b'\t' => out.push_str("\\t"),
+                    b'\n' => out.push_str("\\n"),
+                    b'\r' => out.push_str("\\r"),
+                    32..=126 => out.push(b as char),
+                    _ => out.push_str(&format!("\\x{:02x}", b)),
+                }
+            }
+            out.push('"');
+        }
+        Value::Map(entries) => {
+            out.push('{');
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                encode(out, k);
+                out.push(':');
+                encode(out, v);
+            }
+            out.push('}');
+        }
         Value::Float(n) => out.push_str(&format!("{:?}", n)),
         Value::Str(s) => quote(out, s),
         Value::Array(items) => {

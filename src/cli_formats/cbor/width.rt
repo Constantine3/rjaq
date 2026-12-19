@@ -1,0 +1,64 @@
+//! The low five bits of a CBOR header either hold the argument itself
+//! or specify the number of big-endian argument bytes following it.
+#![dialect(Rattle)]
+
+#[total]
+pub fn encode(n: u64) -> (u8, usize)
+    ensures header { result.0 ≤ 27 }
+    ensures size { result.1 ≤ 8 }
+    ensures direct { n < 24 → result.0 ≡ n × result.1 ≡ 0 }
+    ensures one { 24 ≤ n → n < 256 → result.0 ≡ 24 × result.1 ≡ 1 }
+    ensures two { 256 ≤ n → n < 65536 → result.0 ≡ 25 × result.1 ≡ 2 }
+    ensures four { 65536 ≤ n → n < 4294967296 → result.0 ≡ 26 × result.1 ≡ 4 }
+    ensures eight { 4294967296 ≤ n → result.0 ≡ 27 × result.1 ≡ 8 }
+{
+    if n < 24 { return (n as u8, 0); }
+    if n < 256 { return (24, 1); }
+    if n < 65536 { return (25, 2); }
+    if n < 4294967296 { return (26, 4); }
+    (27, 8)
+}
+
+/// Reserved values and the indefinite-length marker carry no integer
+/// argument. Callers handle indefinite containers before decoding a size.
+#[total]
+pub fn decode(info: u8) -> Option<usize>
+    ensures size { (n : ℕ) → result ≡ Some n → n ≤ 8 }
+    ensures direct { info < 24 → result ≡ Some 0 }
+    ensures one { info ≡ 24 → result ≡ Some 1 }
+    ensures two { info ≡ 25 → result ≡ Some 2 }
+    ensures four { info ≡ 26 → result ≡ Some 4 }
+    ensures eight { info ≡ 27 → result ≡ Some 8 }
+    ensures invalid { 27 < info → result ≡ None }
+{
+    if info < 24 { return Some(0); }
+    if info == 24 { return Some(1); }
+    if info == 25 { return Some(2); }
+    if info == 26 { return Some(4); }
+    if info == 27 { return Some(8); }
+    None
+}
+
+#[test]
+fn shortest_encoding() {
+    assert!(encode(0) == (0, 0));
+    assert!(encode(23) == (23, 0));
+    assert!(encode(24) == (24, 1));
+    assert!(encode(255) == (24, 1));
+    assert!(encode(256) == (25, 2));
+    assert!(encode(65535) == (25, 2));
+    assert!(encode(65536) == (26, 4));
+    assert!(encode(4294967295) == (26, 4));
+    assert!(encode(4294967296) == (27, 8));
+    assert!(encode(u64::MAX) == (27, 8));
+}
+
+#[test]
+fn invalid_sizes() {
+    assert!(decode(27) == Some(8));
+    assert!(decode(28) == None);
+    assert!(decode(29) == None);
+    assert!(decode(30) == None);
+    assert!(decode(31) == None);
+    assert!(decode(u8::MAX) == None);
+}

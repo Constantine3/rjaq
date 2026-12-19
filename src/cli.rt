@@ -1,0 +1,244 @@
+//! Command-line syntax and startup variables. Options can follow the filter.
+pub use crate::json::raw;
+use crate::json::{self, Value};
+use std::fs;
+
+pub type Failure = (i32, String);
+pub type Bindings = Vec<(String, Value)>;
+
+pub const HELP: &str = "Usage: rjaq [options] [FILTER] [FILE ...]
+Apply FILTER (default: .) to each input. Read stdin when no files are given.
+
+  -n, --null-input          Run once on null
+  -R, --raw-input           Read lines as strings
+      --raw-input0          Read NUL-separated strings
+  -s, --slurp               Collect each file into an array, or one string with -R
+      --from FORMAT         Set the input format
+  -c, --compact-output      Emit compact JSON
+  -r, --raw-output          Write strings without quotes
+      --raw-output0         Terminate each output with NUL
+  -j, --join-output         Raw output without newlines
+  -S, --sort-keys           Sort object keys
+  -C, --color-output        Force color
+  -M, --monochrome-output   Disable color
+      --tab                 Indent with tabs
+      --indent N            Indent with N spaces (default 2)
+      --to FORMAT           Set the output format
+  -o, --output FILE         Write results to FILE
+  -i, --in-place            Replace input files after successful evaluation
+  -f, --from-file           Read FILTER from a file
+  -L, --library-path DIR    Search DIR for modules
+      --arg NAME TEXT       Bind a string variable
+      --argjson NAME JSON   Bind a JSON variable
+      --rawfile NAME FILE   Bind the file contents
+      --slurpfile NAME FILE Bind an array of JSON values from FILE
+      --args                Put remaining positional arguments in $ARGS.positional
+      --run-tests [FILE]    Run jq-format tests from FILE or stdin
+  -e, --exit-status         Exit 1 for false/null, 4 for no output
+  -h, --help                Show this help
+  -V, --version             Show the version
+  --                        End option processing
+
+Supported formats include json, raw, raw0, cbor, yaml, toml, xml, logfmt, csv and tsv.
+Input and -o file extensions select the format unless --from or --to overrides it.
+With -i and input files, output goes to those files and any -o file is left empty.
+Example: rjaq -r '.users[] | .name' users.json";
+
+#[derive(Default)]
+pub struct Options {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub null_input: bool,
+    pub slurp: bool,
+    pub compact: bool,
+    pub join: bool,
+    pub sort: bool,
+    pub color: bool,
+    pub mono: bool,
+    pub tab: bool,
+    pub indent: Option<usize>,
+    pub in_place: bool,
+    pub output: Option<String>,
+    pub from_file: bool,
+    pub libraries: Vec<String>,
+    pub filter: Option<String>,
+    pub files: Vec<String>,
+    pub exit_status: bool,
+    pub help: bool,
+    pub version: bool,
+    pub tests: bool,
+    args: bool,
+    positional: Vec<Value>,
+    named: Vec<(String, String, String)>,
+}
+
+fn argument(args: &mut std::env::Args, option: &str) -> Result<String, String> {
+    args.next()
+        .ok_or_else(|| format!("missing argument to {}", option))
+}
+
+pub fn single(text: &str) -> Result<Value, String> {
+    let mut pos = 0;
+    let value = json::parse_next(text, &mut pos)?;
+    if json::parse_next(text, &mut pos)?.is_some() {
+        return Err("expected one JSON value".to_string());
+    }
+    value.ok_or_else(|| "expected a JSON value".to_string())
+}
+
+pub fn many(text: &str) -> Result<Vec<Value>, String> {
+    many_bytes(text.as_bytes())
+}
+
+fn many_bytes(bytes: &[u8]) -> Result<Vec<Value>, String> {
+    let mut pos = 0;
+    let mut values = Vec::new();
+    while let Some(value) = json::parse_next_bytes(bytes, &mut pos)? {
+        values.push(value);
+    }
+    Ok(values)
+}
+
+pub fn json_file(path: &str) -> Result<Value, Failure> {
+    let data = fs::read(path).map_err(|e| (2, format!("{}: {}", path, e)))?;
+    many_bytes(&data)
+        .map(Value::array)
+        .map_err(|e| (2, format!("{}: {}", path, e)))
+}
+
+pub fn text_file(path: &str) -> Result<String, Failure> {
+    fs::read_to_string(path).map_err(|e| (2, format!("{}: {}", path, e)))
+}
+
+impl Options {
+    pub fn parse() -> Result<Self, String> {
+        let mut opts = Self::default();
+        let mut args = std::env::args();
+        args.next();
+        let mut flags = true;
+        while let Some(arg) = args.next() {
+            if flags && arg.as_str() == "--" {
+                flags = false;
+            } else if flags && arg.as_str() == "--run-tests" {
+                opts.tests = true;
+                opts.files = args.collect();
+                break;
+            } else if flags && arg.starts_with("--") {
+                if arg.len() == 3 {
+                    return Err(format!("unknown option: {}", arg));
+                }
+                opts.option(&arg[2..], &mut args)?;
+            } else if flags && arg.starts_with('-') {
+                for c in arg[1..].chars() {
+                    opts.option(&c.to_string(), &mut args)?;
+                }
+            } else if opts.filter.is_none() {
+                opts.filter = Some(arg);
+            } else if opts.args {
+                opts.positional.push(Value::Str(arg));
+            } else {
+                opts.files.push(arg);
+            }
+        }
+        Ok(opts)
+    }
+
+    fn option(&mut self, flag: &str, args: &mut std::env::Args) -> Result<(), String> {
+        match flag {
+            "null-input" | "n" => self.null_input = true,
+            "slurp" | "s" => self.slurp = true,
+            "raw-input" | "R" => self.from = Some("raw".to_string()),
+            "raw-input0" => self.from = Some("raw0".to_string()),
+            "from" | "to" => {
+                let format = argument(args, flag)?;
+                crate::cli_formats::check(&format)?;
+                if flag == "from" {
+                    self.from = Some(format);
+                } else {
+                    self.to = Some(format);
+                }
+            }
+            "raw-output" | "r" => self.to = Some("raw".to_string()),
+            "raw-output0" => self.to = Some("raw0".to_string()),
+            "compact-output" | "c" => self.compact = true,
+            "join-output" | "j" => {
+                self.join = true;
+                if self.to.is_none() {
+                    self.to = Some("raw".to_string());
+                }
+            }
+            "color-output" | "C" => self.color = true,
+            "monochrome-output" | "M" => self.mono = true,
+            "sort-keys" | "S" => self.sort = true,
+            "in-place" | "i" => self.in_place = true,
+            "output" | "o" => self.output = Some(argument(args, flag)?),
+            "tab" => self.tab = true,
+            "indent" => {
+                let n = argument(args, flag)?
+                    .parse::<usize>()
+                    .map_err(|_| "--indent expects an integer".to_string())?;
+                self.indent = Some(n);
+            }
+            "from-file" | "f" => {
+                // A later -f cannot reinterpret an already supplied filter.
+                if self.filter.is_none() {
+                    self.from_file = true;
+                }
+            }
+            "library-path" | "L" => self.libraries.push(argument(args, flag)?),
+            "arg" | "argjson" | "slurpfile" | "rawfile" => {
+                self.named.push((
+                    flag.to_string(),
+                    argument(args, flag)?,
+                    argument(args, flag)?,
+                ));
+            }
+            "args" => self.args = true,
+            "exit-status" | "e" => self.exit_status = true,
+            "version" | "V" => self.version = true,
+            "help" | "h" => self.help = true,
+            _ => return Err(format!("unknown option: {}", flag)),
+        }
+        Ok(())
+    }
+
+    pub fn bindings(&self) -> Result<Bindings, Failure> {
+        let mut vars = Vec::new();
+        for kind in ["arg", "rawfile", "slurpfile", "argjson"] {
+            for (option, name, text) in &self.named {
+                if option.as_str() != kind {
+                    continue;
+                }
+                let value = match kind {
+                    "arg" => Value::Str(text.clone()),
+                    "argjson" => {
+                        single(text).map_err(|e| (5, format!("--argjson {}: {}", name, e)))?
+                    }
+                    "rawfile" => {
+                        raw(fs::read(text.as_str()).map_err(|e| (2, format!("{}: {}", text, e)))?)
+                    }
+                    _ => json_file(text)?,
+                };
+                json::put(&mut vars, name.clone(), value);
+            }
+        }
+        let list = Value::array(self.positional.clone());
+        let named = Value::Object(vars.clone());
+        vars.push((
+            "ARGS".to_string(),
+            Value::Object(vec![
+                ("positional".to_string(), list),
+                ("named".to_string(), named),
+            ]),
+        ));
+        vars.push((
+            "ENV".to_string(),
+            Value::Object(
+                std::env::vars()
+                    .map(|(name, text)| (name, Value::Str(text)))
+                    .collect(),
+            ),
+        ));
+        Ok(vars)
+    }
+}

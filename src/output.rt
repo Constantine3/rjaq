@@ -1,0 +1,322 @@
+//! Record formatting shared by stdout, --output and --in-place.
+use crate::cli::Options;
+use crate::json::{self, Value};
+use crate::{cli_formats, ops};
+use std::io::IsTerminal;
+
+pub struct Printer {
+    format: String,
+    indent: String,
+    compact: bool,
+    join: bool,
+    sort: bool,
+    colors: Vec<String>,
+}
+
+fn palette(opts: &Options) -> Vec<String> {
+    let terminal = !opts.in_place && opts.output.is_none() && std::io::stdout().is_terminal();
+    let disabled = std::env::var("NO_COLOR").is_ok_and(|s| !s.is_empty());
+    if opts.mono || (!opts.color && (!terminal || disabled)) {
+        return Vec::new();
+    }
+    let mut styles = ["90", "39", "39", "39", "32", "1;39", "1;39", "1;34", "31"];
+    let custom = std::env::var("JQ_COLORS");
+    if let Ok(value) = &custom {
+        for (slot, code) in styles[..8].iter_mut().zip(value.split(':')) {
+            *slot = code;
+        }
+    }
+    styles
+        .iter()
+        .map(|code| {
+            if code.is_empty() {
+                String::new()
+            } else {
+                format!("\x1b[{}m", code)
+            }
+        })
+        .collect()
+}
+
+fn nested(v: &Value) -> bool {
+    match v {
+        Value::Object(items) => !items.is_empty(),
+        Value::Map(items) => !items.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+fn yaml_plain(text: &str) -> bool {
+    if text.is_empty() || text.trim() != text || matches!(text, "~" | "---" | "...") {
+        return false;
+    }
+    if matches!(
+        text.to_ascii_lowercase().as_str(),
+        "null" | "on" | "off" | "yes" | "no" | "true" | "false" | ".nan" | ".inf" | "-.inf"
+    ) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let first = bytes[0];
+    if first.is_ascii_digit() || b",[]{}#&*!|>'\"%@".contains(&first) || first == 96 {
+        return false;
+    }
+    if b"-?:".contains(&first)
+        && (bytes.len() == 1
+            || bytes[1].is_ascii_whitespace()
+            || (first == b'-' && bytes[1].is_ascii_digit()))
+    {
+        return false;
+    }
+    for (i, &byte) in bytes.iter().enumerate() {
+        if (byte.is_ascii_control() && byte != b'\t')
+            || b",[]{}".contains(&byte)
+            || (byte == b':' && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace()))
+            || (byte == b'#' && i > 0 && bytes[i - 1].is_ascii_whitespace())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+impl Printer {
+    pub fn new(opts: &Options) -> Result<Self, String> {
+        let format = opts.to.clone().unwrap_or_else(|| {
+            let path = opts.output.as_deref().unwrap_or("");
+            cli_formats::infer(path).to_string()
+        });
+        cli_formats::check(&format)?;
+        let indent = if opts.tab {
+            "\t".to_string()
+        } else {
+            let n = opts.indent.unwrap_or(2);
+            if n > 65536 {
+                return Err("indentation exceeds 65536 spaces".to_string());
+            }
+            " ".repeat(n)
+        };
+        Ok(Self {
+            format,
+            indent,
+            compact: opts.compact,
+            join: opts.join,
+            sort: opts.sort,
+            colors: palette(opts),
+        })
+    }
+
+    pub fn record(&self, v: &Value) -> Result<Vec<u8>, String> {
+        let mut result = Vec::new();
+        let format = self.format.as_str();
+        if !matches!(format, "json" | "raw" | "raw0" | "yaml") {
+            let mut bytes = cli_formats::encode(format, v)?;
+            if matches!(format, "csv" | "tsv") || (!self.join && !matches!(format, "cbor" | "toml"))
+            {
+                bytes.push(b'\n');
+            }
+            return Ok(bytes);
+        }
+        let yaml_doc = format == "yaml" && !self.join;
+        if yaml_doc {
+            result.extend_from_slice(b"---\n");
+        }
+        match v {
+            Value::Str(s) if matches!(format, "raw" | "raw0") => {
+                result.extend_from_slice(s.as_bytes())
+            }
+            Value::Bytes(b) | Value::Raw(b) if matches!(format, "raw" | "raw0") => {
+                result.extend_from_slice(b)
+            }
+            _ => self.value(v, &mut result, 0, self.compact),
+        }
+        if format == "raw0" {
+            if result.contains(&0) {
+                return Err("NUL in --raw-output0 string".to_string());
+            }
+            result.push(0);
+        } else if !self.join || format == "yaml" {
+            result.push(b'\n');
+        }
+        if yaml_doc {
+            result.extend_from_slice(b"...\n");
+        }
+        Ok(result)
+    }
+
+    fn token(&self, out: &mut Vec<u8>, style: usize, text: &[u8]) {
+        if let Some(code) = self.colors.get(style) {
+            if !code.is_empty() {
+                out.extend_from_slice(code.as_bytes());
+                out.extend_from_slice(text);
+                out.extend_from_slice(b"\x1b[0m");
+                return;
+            }
+        }
+        out.extend_from_slice(text);
+    }
+
+    fn spaces(&self, out: &mut Vec<u8>, count: usize) {
+        for _ in 0..count {
+            out.extend_from_slice(self.indent.as_bytes());
+        }
+    }
+
+    fn value(&self, v: &Value, out: &mut Vec<u8>, depth: usize, compact: bool) {
+        let yaml = self.format.as_str() == "yaml";
+        match v {
+            Value::Array(items) => {
+                if compact || !yaml || items.is_empty() {
+                    self.token(out, 5, b"[");
+                }
+                for (i, child) in items.iter().enumerate() {
+                    self.start_item(out, depth, compact, i);
+                    if yaml && !compact {
+                        self.token(out, 5, b"-");
+                        out.push(if nested(child) { b'\n' } else { b' ' });
+                    }
+                    self.value(child, out, depth + 1, compact);
+                }
+                self.close(out, depth, items.len(), compact, 5, b"]");
+            }
+            Value::Object(items) => {
+                let fields: Vec<(Value, &Value)> = items
+                    .iter()
+                    .map(|(k, value)| (Value::Str(k.clone()), value))
+                    .collect();
+                self.fields(fields, out, depth, compact);
+            }
+            Value::Map(items) => {
+                let fields = items.iter().map(|(k, value)| (k.clone(), value)).collect();
+                self.fields(fields, out, depth, compact);
+            }
+            Value::Str(s) if yaml && yaml_plain(s) => self.token(out, 4, s.as_bytes()),
+            Value::Float(n) if yaml && !n.is_finite() => {
+                let text = if n.is_nan() {
+                    ".nan"
+                } else if *n < 0.0 {
+                    "-.inf"
+                } else {
+                    ".inf"
+                };
+                self.token(out, 3, text.as_bytes());
+            }
+            Value::Bytes(_) if yaml => {
+                out.extend_from_slice(b"!!binary ");
+                if let Ok(bytes) = cli_formats::builtin("@base64", v) {
+                    self.token(out, 8, &bytes);
+                }
+            }
+            Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
+            Value::Raw(bytes) => {
+                let mut quoted = Vec::new();
+                quoted.push(b'"');
+                for &b in bytes {
+                    if b < 32 || b == b'"' || b == b'\\' || b == 127 {
+                        let esc = json::stringify(&Value::Str((b as char).to_string()));
+                        quoted.extend_from_slice(&esc.as_bytes()[1..esc.len() - 1]);
+                    } else {
+                        quoted.push(b);
+                    }
+                }
+                quoted.push(b'"');
+                self.token(out, 4, &quoted);
+            }
+            _ => {
+                let style = match v {
+                    Value::Null => 0,
+                    Value::Bool(false) => 1,
+                    Value::Bool(true) => 2,
+                    Value::Str(_) => 4,
+                    Value::Bytes(_) => 8,
+                    _ => 3,
+                };
+                self.token(out, style, json::stringify(v).as_bytes());
+            }
+        }
+    }
+
+    fn fields(
+        &self,
+        mut fields: Vec<(Value, &Value)>,
+        out: &mut Vec<u8>,
+        depth: usize,
+        compact: bool,
+    ) {
+        let yaml = self.format.as_str() == "yaml";
+        if compact || !yaml || fields.is_empty() {
+            self.token(out, 6, b"{");
+        }
+        if self.sort {
+            fields.sort_by(|a, b| ops::compare(&a.0, &b.0));
+        }
+        for (i, (key, value)) in fields.iter().enumerate() {
+            self.start_item(out, depth, compact, i);
+            if !self.colors.is_empty() && !self.colors[7].is_empty() {
+                self.token(out, 7, json::stringify(key).as_bytes());
+            } else {
+                self.value(key, out, depth + 1, compact || yaml);
+            }
+            self.token(out, 6, b":");
+            if !compact || yaml {
+                out.push(if !compact && yaml && nested(value) {
+                    b'\n'
+                } else {
+                    b' '
+                });
+            }
+            self.value(value, out, depth + 1, compact);
+        }
+        self.close(out, depth, fields.len(), compact, 6, b"}");
+    }
+
+    fn start_item(&self, out: &mut Vec<u8>, depth: usize, compact: bool, i: usize) {
+        let yaml = self.format.as_str() == "yaml";
+        if i != 0 && (compact || !yaml) {
+            out.push(b',');
+            if yaml {
+                out.push(b' ');
+            }
+        }
+        if !compact {
+            if !yaml || i != 0 {
+                out.push(b'\n');
+            }
+            self.spaces(out, if yaml { depth } else { depth + 1 });
+        }
+    }
+
+    fn close(
+        &self,
+        out: &mut Vec<u8>,
+        depth: usize,
+        count: usize,
+        compact: bool,
+        style: usize,
+        token: &[u8],
+    ) {
+        if count > 0 && !compact {
+            if self.format.as_str() == "yaml" {
+                return;
+            }
+            out.push(b'\n');
+            self.spaces(out, depth);
+        }
+        self.token(out, style, token);
+    }
+}
+
+pub fn yaml(value: &Value) -> Vec<u8> {
+    let printer = Printer {
+        format: "yaml".to_string(),
+        indent: String::new(),
+        compact: true,
+        join: true,
+        sort: false,
+        colors: Vec::new(),
+    };
+    let mut out = Vec::new();
+    printer.value(value, &mut out, 0, true);
+    out
+}

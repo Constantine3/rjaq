@@ -1,12 +1,22 @@
 # rjaq
 
-An experimental JSON filter interpreter written in [Rattle](https://github.com/anthropics/rattle).
-It implements a small subset of [jaq](https://github.com/01mf02/jaq) and uses jaq 3.2.0 as its compatibility reference.
+A command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq)
+written in [Rattle](https://github.com/anthropics/rattle). The compatibility
+target is [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
+The executable parses and evaluates filters itself. Running it requires
+neither jaq nor a Rust toolchain.
 
-The interpreter uses Rattle’s Rust dialect. The native Rattle build checks
-the contracts on [`offset`](src/index.rt). It terminates, returns the expected
-in-bounds position for forward and backward indices, and returns `None` for
-out-of-range positions. Full interpreter correctness remains a research goal.
+```sh
+printf '%s\n' '{"users":[{"name":"Ada","active":true},{"name":"Lin","active":false}]}' |
+  bazel-bin/rjaq -r '.users[] | select(.active) | .name'
+# Ada
+
+bazel-bin/rjaq -nc 'def square: . * .; [range(5) | square]'
+# [0,1,4,9,16]
+
+echo '{"prices":[2,3,5]}' | bazel-bin/rjaq -c '.prices[] *= 2'
+# {"prices":[4,6,10]}
+```
 
 ## Build
 
@@ -28,47 +38,96 @@ set `RATTLE_HOME` to the top-level directory containing `antt/`, `rattle/`
 and `x86-model/` before the first setup. For later edits run
 `bazel build //:rjaq`. This target uses the default Rattle proof checks.
 
-## Examples
+## Usage
+
+Run `bazel-bin/rjaq [options] [FILTER] [FILE ...]`. The default filter is
+`.`. Standard input supplies the values when no file is given. JSON is
+pretty printed by default. Pass `-c` for compact records, `-r` for raw
+strings and `-n` for one null input. Use `--help` to see all options.
+
+The evaluator supports streams, recursive definitions, filter parameters,
+lexical variables, destructuring, labels, conditionals, path expressions,
+updates, folds and string interpolation. Modules are resolved with `-L`,
+`include` and `import`. Use `-f` to run a filter file. For interactive
+evaluation try `bazel-bin/rjaq -n repl`.
+
+The reader and writer handle extended JSON, raw and NUL-separated records,
+CBOR, CSV, TSV, logfmt, XML, TOML and YAML. Decimal literals retain their
+spelling through identity filters. Integer addition, subtraction,
+multiplication and remainder promote to arbitrary precision. Floating-point
+operations use binary64.
 
 ```sh
-printf '%s\n' '[{"name":"Alice"},{"name":"Bob"}]' | bazel-bin/rjaq -r '.[].name'
-# Alice
-# Bob
+printf 'a=1 b=two\n' | bazel-bin/rjaq --from logfmt -c 'keys'
+# ["a","b"]
 
-echo '{"prices":[2,3,5]}' | bazel-bin/rjaq '[.prices[] | . * 2]'
-# [4,6,10]
-
-bazel-bin/rjaq -n '[(1,2) * (3,4)]'
-# [3,4,6,8]
+bazel-bin/rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
+# ["id-0","id-1","id-2"]
 ```
 
-## Supported subset
+With `-e` the exit status is 1 for a final false or null, 4 for no output
+and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
+input or evaluation errors 5. The `-i` option replaces each input file on
+success. Combining `-i` and `-o` with file inputs also empties the output
+file, following the pinned CLI.
 
-- Read whitespace-separated JSON values from stdin or files, including multi-line values. Emit compact JSON, one value per line.
-- Use `.`, `.key`, `.["key"]`, `.[-1]`, `.[]`, dynamic indices, pipes, commas, parentheses, `empty`, scalar literals and array construction.
-- Use arithmetic, comparisons and `+` for string and array concatenation or shallow object merging.
-- Append `?` to skip a failing path step. For input `[[1],2,[3]]`, `.[][]?` emits 1 and 3. In `(.[][])?`, the first error ends the whole group after 1.
-- Use `-n` for null input, `-r` for raw string output, `-c` for compact output and `-e` for a result-based exit status. Pass `--` before a filter that resembles an option.
+## Verification
 
-With `-e`, the exit status is 1 if the last output is false or null, 4 if
-there are no outputs and 0 otherwise. Usage and file-open errors return 2,
-filter syntax errors return 3 and input or evaluation errors return 5.
+The default build asks Rattle to check the program and test crate, including
+the theorem and verdict for the executable. Most modules use Rattle's Rust
+dialect. Four modules add explicit totality and functional contracts checked
+with the [AnTT default tactic](proofs/Lib.antt).
 
-Input integers and integer arithmetic must fit signed 64 bits. Decimal and
-exponent literals use finite binary64 numbers. Overflow, non-finite results
-and division by zero report errors. Inputs and filters have a nesting limit
-of 128. Object construction in filters, slices, named functions, assignments,
-modules and non-JSON formats are outside this first version.
+| Module | Contract coverage |
+| --- | --- |
+| [Indexing](src/index.rt) | Positive and negative offsets, empty sequences, saturated slice boundaries |
+| [Integer limbs](src/bigint/limb.rt) | Decimal digits, base decomposition, arithmetic bounds, carries and borrows |
+| [Unicode](src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
+| [CBOR](src/cli_formats/cbor/width.rt) | Integer argument lengths, encoding thresholds and reserved markers |
 
-## Test
+These properties apply to the named operations. Filter equivalence to jaq,
+termination of arbitrary user programs and correctness of all codecs are
+outside the proofs. The pinned jaq checkout supplies Rust tests, doctests,
+the REPL script and documentation examples. It has no separate formal proof
+suite.
 
-Python 3 runs both suites without additional packages. The CLI suite exercises
-75 cases, including 47 that can also run against jaq with `--reference`.
-The round-trip suite sends 12,001 values through the identity filter and
-checks types, numeric precision, escapes and object key order.
+## Tests
+
+Run the local suites with Python 3 after setup. The second command also
+checks shared expectations against a reference executable.
 
 ```sh
-python3 tests/cli.py ./bazel-bin/rjaq
-python3 tests/cli.py ./bazel-bin/rjaq --reference /path/to/jaq
-python3 tests/roundtrip.py ./bazel-bin/rjaq
+./scripts/test.sh
+./scripts/test.sh --reference /path/to/jaq
 ```
+
+For a quick native run use `bazel test //:rjaq_test --test_output=all`.
+The local suites cover all Unicode scalars, malformed encodings, signed
+index limits, large integers, streaming order, lazy cancellation, format
+conversion, file replacement, regexes and time zones.
+
+The [upstream test driver](tests/upstream/README.md) runs the original
+Rust workspace as a control and exercises the Rattle executable through
+adapted integration tests, the REPL and the manual. The full run requires
+Expect, Rust and jotdown. Its per-case report is saved under
+`out/upstream/results.jsonl`.
+
+```sh
+cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
+./scripts/test-upstream.sh ./bazel-bin/rjaq --manual --shell --units --cargo-tests
+./bazel-bin/rjaq --run-tests out/upstream/manual.tests
+```
+
+The full inventory comprises 716 integration and REPL checks, 579 manual
+examples, 100 shell commands and 133 supplemental CLI probes. Only the
+original Rust suite exercises internal Rust APIs directly.
+
+## Scope
+
+This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
+browser playground are separate upstream products. The parser currently
+limits nesting to 128 levels. The codecs, regex engine, mathematical
+functions and time-zone handling are independent implementations. The
+pinned compatibility suite exercises specific inputs and leaves room for
+differences in other inputs, diagnostics, numerical rounding and resource
+limits.

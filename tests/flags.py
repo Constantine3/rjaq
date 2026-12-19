@@ -1,0 +1,245 @@
+"""Byte-level CLI tests for formatting, shared input, files and modules."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class Flags(unittest.TestCase):
+    def check(self, args, data=b"", expected=b"", status=0, **env):
+        with self.subTest(args=args):
+            process = subprocess.run(
+                [self.program, *args], input=data, capture_output=True,
+                env={**os.environ, "RJ_TEST": "value", **env}, timeout=10,
+            )
+            self.assertEqual(process.returncode, status, process.stderr)
+            self.assertEqual(process.stdout, expected)
+            if status == 0:
+                self.assertEqual(process.stderr, b"")
+            if status in (2, 3, 5):
+                self.assertTrue(process.stderr)
+
+    def test_layout(self):
+        self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
+        self.check(["--tab"], b'{"a":[1]}', b'{\n\t"a": [\n\t\t1\n\t]\n}\n')
+        self.check(["--indent", "0"], b'{"a":[1]}', b'{\n"a": [\n1\n]\n}\n')
+        self.check([".", "-Sc"], b'{"z":0,"a":{"z":1,"a":2}}', b'{"a":{"a":2,"z":1},"z":0}\n')
+        self.check(["-C"], b'null', b'\033[36mnull\033[0m\n', JQ_COLORS="36")
+        self.check(["-CM"], b'null', b'null\n')
+        self.check(["-j"], b'[] "ab" "cd" 0 {}', b'[]abcd0{}')
+        self.check(["-r"], b'"ab" [1]', b'ab\n[\n  1\n]\n')
+
+    def test_raw_inputs(self):
+        self.check(["-R"], b'a\r\n\n\xff', b'"a"\n""\n"\xff"\n')
+        self.check(["-Rs"], b'a\r\n\nb\n', b'"a\\r\\n\\nb\\n"\n')
+        self.check(["-Rs"], b'', b'""\n')
+        self.check(["--raw-input0", "--raw-output0"], b'a\nb\0\0c', b'a\nb\0\0c\0')
+        self.check(["--from", "raw0", "-cs"], b'a\0b\0', b'["a","b"]\n')
+        self.check(["--raw-output0"], b'"a\\u0000b"', status=2)
+
+    def test_input_cursor(self):
+        self.check(["-c", "[.,input]"], b'0 1\n2 3', b'[0,1]\n[2,3]\n')
+        self.check(["-nc", "[.,inputs]"], b'0 1\n2 3', b'[null,0,1,2,3]\n')
+        self.check(["-nc", "input"], b'1\n{broken', b'1\n')
+        self.check(["-cs"], b'false 2 {"a":1}', b'[false,2,{"a":1}]\n')
+        self.check(["-cs"], b'', b'[]\n')
+        self.check(["-e"], status=4)
+        self.check(["-e"], b'true false', b'true\nfalse\n', 1)
+
+    def test_bindings(self):
+        self.check(["-nc", "--args", "--arg", "x", "a", "$ARGS", "1", "--", "--arg"],
+                   expected=b'{"positional":["1","--arg"],"named":{"x":"a"}}\n')
+        self.check(["-nc", "--argjson", "x", "[3,4]", "[$ENV.RJ_TEST,$x[1]]"],
+                   expected=b'["value",4]\n')
+        self.check(["-n", "--argjson", "bad", "["], status=5)
+        self.check(["-n", "--arg"], status=2)
+        self.check(["--from", "wrong"], status=2)
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "data"
+            data.write_bytes(bytes(range(256)))
+            self.check(["-nj", "--rawfile", "x", data, "$x"], expected=data.read_bytes())
+            data.write_bytes(b'1\n"two"\n')
+            self.check(["-nc", "--slurpfile", "x", data, "$x"], expected=b'[1,"two"]\n')
+            self.check(["-cs", ".", data, data], expected=b'[1,"two"]\n' * 2)
+
+    def test_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "lib/numbers.json").write_text("1\n2\n")
+            (root / "lib/inner.jq").write_text('import "numbers" as $n {search:"."}; def nums: $n;')
+            (root / "outer.jq").write_text('import "inner" as i {search:"lib"}; def nums: i::nums;')
+            script = root / "example.jq"
+            script.write_text('include "outer"; import "outer" as o; [nums,o::nums]')
+            self.check(["-ncf", "-L", root, script], expected=b'[[1,2],[1,2]]\n')
+            self.check(["-n", "-L", root, 'include "missing"; .'], status=3)
+            (root / "outer.jq").write_text('include "outer";')
+            self.check(["-n", "-L", root, 'include "outer"; .'], status=3)
+
+    def test_file_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "data.json"
+            dst = Path(directory) / "out.json"
+            src.write_bytes(b'1\n2\n')
+            src.chmod(0o640)
+            self.check(["-i", ".+1", src])
+            self.assertEqual(src.read_bytes(), b'2\n3\n')
+            self.assertEqual(src.stat().st_mode & 0o777, 0o640)
+            self.check(["-i", '.,error("stop")', src], status=5)
+            self.assertEqual(src.read_bytes(), b'2\n3\n')
+            self.check(["-co", dst, ".", src])
+            self.assertEqual(dst.read_bytes(), src.read_bytes())
+            self.assertEqual(set(src.parent.iterdir()), {src, dst})
+
+    def test_record_boundaries(self):
+        self.check(["--to", "raw0"], b'"hi" 0 null', b'hi\0000\0null\0')
+        self.check(["-n", "--to", "raw0", "[0,255] | tobytes"], status=2)
+        self.check(["-c", "input_filename"], b"1", b'"<stdin>"\n')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.json"
+            path.write_bytes(b"1\n2\n")
+            self.check(["-r", "input_filename", path], expected=(str(path) + "\n").encode() * 2)
+            self.check(["-nr", "input_filename", path], expected=(str(path) + "\n").encode())
+
+    def test_output_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "source.json"
+            dst = Path(directory) / "dest.json"
+            src.write_bytes(b'1\n')
+            src.chmod(0o640)
+            dst.write_bytes(b'old')
+            dst.chmod(0o644)
+            self.check(["--output", dst, '.,error("stop")', src], status=5)
+            self.assertEqual(dst.read_bytes(), b'old')
+            self.assertEqual(dst.stat().st_mode & 0o777, 0o644)
+            self.check(["-o", dst, ".+1", src])
+            self.assertEqual(dst.read_bytes(), b'2\n')
+            self.assertEqual(dst.stat().st_mode & 0o777, 0o600)
+            self.check(["-io", dst, ".+2", src])
+            self.assertEqual(src.read_bytes(), b'3\n')
+            self.assertEqual(src.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(dst.read_bytes(), b'')
+            self.check(["-io", dst, "."], b'4\n')
+            self.assertEqual(dst.read_bytes(), b'4\n')
+            self.assertEqual(set(src.parent.iterdir()), {src, dst})
+
+    def test_cbor_widths(self):
+        values = b"[0,23,24,255,256,65535,65536,4294967295,4294967296]"
+        encoded = bytes.fromhex("890017181818ff19010019ffff1a000100001affffffff1b0000000100000000")
+        self.check(["--to", "cbor"], values, encoded)
+        self.check(["--from", "cbor", "-c"], encoded, values + b"\n")
+        self.check(["--to", "cbor"], b"[1.5,0.0,-0.0]", bytes.fromhex("83f93e00f90000f98000"))
+        self.check(["--from", "cbor", "-c"], bytes.fromhex("9f01029f03ffff7f627374647265616dff"),
+                   b'[1,2,[3]]\n"stream"\n')
+        for damaged in ["1c", "1d", "1e", "ff", "19ff", "81", "a101", "9bffffffffffffffff"]:
+            self.check(["--from", "cbor"], bytes.fromhex(damaged), status=5)
+
+    def test_yaml(self):
+        self.check(["--from", "yaml", "-c"],
+                   b'---\npeople:\n  - name: ann\n    id: 1\n  - name: lou\n    id: 2\n...\n',
+                   b'{"people":[{"name":"ann","id":1},{"name":"lou","id":2}]}\n')
+        self.check(["--from", "yaml", "-c"], b'anchor: &base\n  count: 1\ncopy: *base\n',
+                   b'{"anchor":{"count":1},"copy":{"count":1}}\n')
+        self.check(["--from", "yaml", "-c"], b'[!!str true, !!int 3, !!binary SGkh]',
+                   b'["true",3,b"Hi!"]\n')
+        self.check(["--from", "yaml"], b'[*undefined]', status=5)
+        self.check(["--to", "yaml"], b'{"name":"yes","nested":[true,1]}',
+                   b'---\nname: "yes"\nnested:\n  - true\n  - 1\n...\n')
+        self.check(["--to", "yaml", "-c"], b'{"a":"#","b":"abc","c":[1,2]}',
+                   b'---\n{a: "#", b: abc, c: [1, 2]}\n...\n')
+
+    def test_tabular(self):
+        self.check(["--from", "csv", "-c"], b',1,true,"true","a""b","a\nb"\r\n',
+                   b'[null,1,true,"true","a\\"b","a\\nb"]\n')
+        self.check(["--from", "tsv", "-c"], b'1\tfalse\tx\\ty\t\n', b'[1,false,"x\\ty",null]\n')
+        self.check(["--from", "logfmt", "-c"], b'ignore a=b=c q="hello world" value=3\n',
+                   b'{"b":"c","q":"hello world","value":3}\n')
+        self.check(["--to", "logfmt"], b'{"a":1,"b":"hello world"}', b'a=1 b="hello world"\n')
+        self.check(["--to", "csv"], b'["a,b","c",1,null]', b'"a,b","c",1,\n')
+        self.check(["--to", "tsv"], b'["a\\tb","c",1,null]', b'a\\tb\tc\t1\t\n')
+
+    def test_tagged_documents(self):
+        xml = b'<a x="a&amp;b"><b/>text<![CDATA[x]]><!-- z --></a>\n'
+        self.check(["--from", "xml", "--to", "xml"], xml, xml)
+        self.check(["--from", "xml"], b'<a></b>', status=5)
+        self.check(["--from", "toml", "-c"], b'[[rows]]\nx=1\n[[rows]]\nx=2\n',
+                   b'{"rows":[{"x":1},{"x":2}]}\n')
+        self.check(["--from", "toml"], b'a=9223372036854775808', status=5)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "src.toml"
+            out = Path(directory) / "dest.yml"
+            path.write_bytes(b'x = 7\n')
+            self.check(["-o", out, ".", path])
+            self.assertEqual(out.read_bytes(), b'---\nx: 7\n...\n')
+
+    def test_option_order(self):
+        self.check([".", "-f"], b"1", b"1\n")
+        self.check(["-nc", "[1,2]", "--from-file"], expected=b"[1,2]\n")
+        self.check(["-"], b"1", b"1\n")
+        self.check(["-", "-c", ". + 1"], b"1", b"2\n")
+        self.check(["--", "-"], b"1", status=3)
+        self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b"[]\n")
+        self.check(["-nc", "--args", "$ARGS.positional", "--", "-"], expected=b'["-"]\n')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "in.json"
+            path.write_bytes(b'3')
+            self.check([".", "-", path], b"2", b"3\n")
+            (Path(directory) / "-").write_bytes(b"4")
+            result = subprocess.run([self.program, ".", "--", "-"], input=b"5",
+                                    capture_output=True, cwd=directory, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"4\n", b""))
+
+    def test_lazy_parse_errors(self):
+        for flags, data in [
+            ([], b"bad"), (["-s"], b"1 bad"), (["--from", "toml"], b"bad"),
+            (["--from", "yaml"], b"[*unknown]"), (["--from", "xml"], b"<a></b>"),
+            (["-s", "--from", "yaml"], b"1\n---\n[*unknown]"),
+        ]:
+            args = ["-nc", *flags]
+            self.check([*args, "1"], data, b"1\n")
+            self.check([*args, ".,input"], data, b"null\n", 5)
+            self.check([*args, 'try input catch "caught"'], data, b'"caught"\n')
+            self.check([*args, 'try inputs catch "caught"'], data, b'"caught"\n')
+        self.check(["-nc", "--from", "xml", "input"], b"<a/><", b'{"t":"a"}\n')
+        self.check(["-nc", "--from", "yaml", "input"], b"1\n---\n[*unknown]", b"1\n")
+        self.check(["-nc", "try inputs catch 0"], b"1 2 bad", b"1\n2\n0\n")
+        self.check(["-nc", '(try input catch "caught"), input'], b"bad", b'"caught"\n')
+        self.check(["-nc", "--from", "yaml", "1"], b"\xff", status=2)
+
+    def test_fromjson_bytes(self):
+        self.check(["-Rc", "fromjson"], b'"\xff"', b'"\xff"\n')
+        self.check(["-Rc", "fromjson | explode"], b'"\xff"', b"[-255]\n")
+        self.check(["-nc", "[34,255,34] | tobytes | tostring | fromjson"], expected=b'"\xff"\n')
+        self.check(["-nc", "[34,255,34] | tobytes | fromjson"], status=5)
+
+    def test_json_byte_input(self):
+        self.check(["-c"], b'{"\xff":"\xfe"}', b'{"\xff":"\xfe"}\n')
+        self.check(["-c"], b'["\xff",b"\xff"]', b'["\xff",b"\\xff"]\n')
+        self.check(["-c"], b'# \xff\n0', b'0\n')
+        self.check(["-c"], b'1 "\xfe" \xff', b'1\n"\xfe"\n', 5)
+        self.check(["-c"], b'"\\xff"', status=5)
+        self.check(["-c", "explode"], b'"\\u0000\\u00e9\xff"', b"[0,233,-255]\n")
+        self.check(["-c", "explode"], b'"\\ud801\\udc37\xff"', b"[66615,-255]\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "data.json"
+            path.write_bytes(b'"\xff" 2')
+            self.check(["-c", ".", path], expected=b'"\xff"\n2\n')
+            self.check(["-nc", "--slurpfile", "x", path, "$x"], expected=b'["\xff",2]\n')
+            self.check(["-nc", "-L", directory, 'import "data" as $x; $x'],
+                       expected=b'["\xff",2]\n')
+
+    def test_jq_tests(self):
+        self.check(["--run-tests"], b'# skip\n.\n1\n1\n\nempty\nnull\n',
+                   b'Testing .\nTesting empty\n2 out of 2 tests passed\n')
+        self.check(["--run-tests"], b'.\n1\n2\n',
+                   b'Testing .\n0 out of 1 tests passed\n', 1)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("program", type=Path)
+    Flags.program = parser.parse_args().program.resolve()
+    unittest.main(argv=["flags"])

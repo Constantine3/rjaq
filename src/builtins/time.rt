@@ -1,0 +1,973 @@
+//! Proleptic Gregorian dates. Internal times are whole microseconds, with
+//! Euclidean division keeping the fractional part positive before 1970.
+
+use super::*;
+
+const SECOND: i64 = 1_000_000;
+const DAY: i64 = 86_400 * SECOND;
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const WEEK: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
+#[derive(Clone, Copy)]
+struct Date {
+    year: i64,
+    month: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    second: i64,
+    nanos: i64,
+}
+
+fn start(year: i64) -> i64 {
+    let y = year - 1;
+    365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) - 719162
+}
+
+fn days(year: i64, month: i64) -> i64 {
+    match month {
+        2 if start(year + 1) - start(year) == 366 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn invalid() -> String {
+    "invalid date or time".to_string()
+}
+
+impl Date {
+    fn at(us: i64) -> Result<Self, String> {
+        let date = us.div_euclid(DAY);
+        if date < start(-9999) || date >= start(10000) {
+            return Err(invalid());
+        }
+        let (mut lo, mut hi) = (-9999, 10000);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if start(mid) > date {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let mut day = date - start(lo) + 1;
+        let mut month = 1;
+        while day > days(lo, month) {
+            day -= days(lo, month);
+            month += 1;
+        }
+        let time = us.rem_euclid(DAY);
+        Ok(Date {
+            year: lo,
+            month,
+            day,
+            hour: time / SECOND / 3600,
+            minute: time / SECOND / 60 % 60,
+            second: time / SECOND % 60,
+            nanos: (time % SECOND) * 1000,
+        })
+    }
+
+    fn from_array(v: &Value) -> Result<Self, String> {
+        let fields = array(v)?;
+        if fields.len() < 6 {
+            return Err(format!("cannot convert {} to time", json::stringify(v)));
+        }
+        let s = number(&fields[5])?;
+        if !(0.0..60.0).contains(&s) {
+            return Err("parameter 'second' is not in the required range of 0..=59".to_string());
+        }
+        let date = Date {
+            year: integer(&fields[0])?,
+            month: integer(&fields[1])?.checked_add(1).ok_or_else(invalid)?,
+            day: integer(&fields[2])?,
+            hour: integer(&fields[3])?,
+            minute: integer(&fields[4])?,
+            second: s as i64,
+            nanos: (s.fract() * 1e9) as i64,
+        };
+        date.validate()?;
+        Ok(date)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            ("year", self.year, -9999, 9999),
+            ("month", self.month, 1, 12),
+            ("hour", self.hour, 0, 23),
+            ("minute", self.minute, 0, 59),
+            ("second", self.second, 0, 59),
+        ] {
+            if value < min || value > max {
+                return Err(format!(
+                    "parameter '{}' is not in the required range of {}..={}",
+                    name, min, max
+                ));
+            }
+        }
+        let max = days(self.year, self.month);
+        if self.day <= 0 || self.day > max {
+            return Err(format!(
+                "parameter 'day' for `{:04}-{:02}` is invalid, must be in range `1..={}`",
+                self.year, self.month, max
+            ));
+        }
+        Ok(())
+    }
+
+    fn ordinal(&self) -> i64 {
+        let mut result = self.day - 1;
+        for month in 1..self.month {
+            result += days(self.year, month);
+        }
+        result
+    }
+
+    fn weekday(&self) -> i64 {
+        (start(self.year) + self.ordinal() + 4).rem_euclid(7)
+    }
+
+    fn iso_week(&self) -> (i64, i64) {
+        // ISO week one is the week containing the year's first Thursday.
+        let day = start(self.year) + self.ordinal();
+        let thursday = day + 3 - (self.weekday() + 6) % 7;
+        let year = if thursday < start(self.year) {
+            self.year - 1
+        } else if thursday >= start(self.year + 1) {
+            self.year + 1
+        } else {
+            self.year
+        };
+        (year, (thursday - start(year)) / 7 + 1)
+    }
+
+    fn epoch(&self) -> i64 {
+        (start(self.year) + self.ordinal()) * DAY
+            + ((self.hour * 60 + self.minute) * 60 + self.second) * SECOND
+            + self.nanos / 1000
+    }
+
+    fn timestamp(&self, offset: i64) -> Result<i64, String> {
+        let us = self.epoch() - offset * SECOND;
+        // Truncate nanoseconds towards zero, including on dates before 1970.
+        checked_micros(us + i64::from(us < 0 && self.nanos % 1000 != 0))
+    }
+
+    fn array(&self) -> Value {
+        let seconds = if self.nanos == 0 {
+            Int(self.second)
+        } else {
+            Float(self.second as f64 + self.nanos as f64 / 1e9)
+        };
+        Value::array(vec![
+            Int(self.year),
+            Int(self.month - 1),
+            Int(self.day),
+            Int(self.hour),
+            Int(self.minute),
+            seconds,
+            Int(self.weekday()),
+            Int(self.ordinal()),
+        ])
+    }
+
+    fn format(&self, fmt: &str, offset: i64, zone: &str, abbr: &str) -> ResultValue {
+        let mut out = String::new();
+        let mut chars = fmt.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                out.push(c);
+                continue;
+            }
+            let mut code = chars.next().ok_or_else(invalid)?;
+            let mut flag = ' ';
+            if matches!(code, '_' | '-' | '0' | '^' | '#') {
+                flag = code;
+                code = chars.next().ok_or_else(invalid)?;
+            }
+            let mut colons = 0;
+            while code == ':' {
+                colons += 1;
+                code = chars.next().ok_or_else(invalid)?;
+            }
+            let dot = code == '.';
+            if dot {
+                code = chars.next().ok_or_else(invalid)?;
+            }
+            let mut width = 0;
+            while code.is_ascii_digit() {
+                width = width * 10 + (code as usize) - ('0' as usize);
+                if width > 255 {
+                    return Err(invalid());
+                }
+                code = chars.next().ok_or_else(invalid)?;
+            }
+            let hour12 = (self.hour + 11) % 12 + 1;
+            let period = if self.hour < 12 { "AM" } else { "PM" };
+            let mut token = match code {
+                '%' => "%".to_string(),
+                'n' => "\n".to_string(),
+                't' => "\t".to_string(),
+                'F' => format!(
+                    "{}{:04}-{:02}-{:02}",
+                    if self.year < 0 { "-" } else { "" },
+                    self.year.abs(),
+                    self.month,
+                    self.day
+                ),
+                'x' => format!("{:04} M{:02} {}", self.year, self.month, self.day),
+                'c' => format!(
+                    "{:04} M{:02} {}, {} {:02}:{:02}:{:02}",
+                    self.year,
+                    self.month,
+                    self.day,
+                    &WEEK[self.weekday() as usize][..3],
+                    self.hour,
+                    self.minute,
+                    self.second
+                ),
+                'D' => format!(
+                    "{:02}/{:02}/{:02}",
+                    self.month,
+                    self.day,
+                    self.year.rem_euclid(100)
+                ),
+                'T' | 'X' => format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second),
+                'R' => format!("{:02}:{:02}", self.hour, self.minute),
+                'Y' => format!("{:04}", self.year),
+                'C' => format!("{:02}", self.year.div_euclid(100)),
+                'y' => format!("{:02}", self.year.rem_euclid(100)),
+                'm' => format!("{:02}", self.month),
+                'd' => format!("{:02}", self.day),
+                'e' => format!("{:2}", self.day),
+                'H' => format!("{:02}", self.hour),
+                'I' => format!("{:02}", hour12),
+                'k' => format!("{:2}", self.hour),
+                'l' => format!("{:2}", hour12),
+                'r' => format!(
+                    "{}:{:02}:{:02} {}",
+                    hour12, self.minute, self.second, period
+                ),
+                'p' => if self.hour < 12 { "AM" } else { "PM" }.to_string(),
+                'P' => if self.hour < 12 { "am" } else { "pm" }.to_string(),
+                'M' => format!("{:02}", self.minute),
+                'S' => format!("{:02}", self.second),
+                's' => ((self.epoch() - offset * SECOND) / SECOND).to_string(),
+                'U' => format!("{:02}", (self.ordinal() + 7 - self.weekday()) / 7),
+                'W' => format!("{:02}", (self.ordinal() + 7 - (self.weekday() + 6) % 7) / 7),
+                'G' => format!("{:04}", self.iso_week().0),
+                'g' => format!("{:02}", self.iso_week().0.rem_euclid(100)),
+                'V' => format!("{:02}", self.iso_week().1),
+                'Q' => zone.to_string(),
+                'j' => format!("{:03}", self.ordinal() + 1),
+                'w' => self.weekday().to_string(),
+                'u' => ((self.weekday() + 6) % 7 + 1).to_string(),
+                'A' => WEEK[self.weekday() as usize].to_string(),
+                'a' => WEEK[self.weekday() as usize][..3].to_string(),
+                'B' => MONTHS[(self.month - 1) as usize].to_string(),
+                'b' | 'h' => MONTHS[(self.month - 1) as usize][..3].to_string(),
+                'f' | 'N' => {
+                    if width > 9 {
+                        return Err(invalid());
+                    }
+                    let ns = format!("{:09}", self.nanos);
+                    let f = if width != 0 {
+                        &ns[..width]
+                    } else if code == 'N' {
+                        ns.as_str()
+                    } else {
+                        ns.trim_end_matches('0')
+                    };
+                    if dot && !f.is_empty() {
+                        out.push('.');
+                    }
+                    if !dot && f.is_empty() {
+                        "0".to_string()
+                    } else {
+                        f.to_string()
+                    }
+                }
+                'z' => {
+                    let mut s = format!(
+                        "{}{:02}",
+                        if offset < 0 { "-" } else { "+" },
+                        offset.abs() / 3600
+                    );
+                    if colons == 0 {
+                        s.push_str(&format!("{:02}", offset.abs() / 60 % 60));
+                    } else if colons < 3 || offset % 3600 != 0 {
+                        s.push_str(&format!(":{:02}", offset.abs() / 60 % 60));
+                    }
+                    if colons == 2 || (colons >= 3 && offset % 60 != 0) {
+                        s.push_str(&format!(":{:02}", offset.abs() % 60));
+                    }
+                    s
+                }
+                'Z' => abbr.to_string(),
+                _ => {
+                    return Err(format!(
+                        "strftime formatting failed: found unrecognized specifier directive `{}`",
+                        code
+                    ))
+                }
+            };
+            if flag == '^' {
+                token.make_ascii_uppercase();
+            }
+            if flag == '#' && matches!(code, 'p' | 'P' | 'Z') {
+                token.make_ascii_lowercase();
+            }
+            if !"fN".contains(code)
+                && (width > 0 || matches!(flag, '0' | '_' | '-'))
+                && token.trim().bytes().all(|v| v.is_ascii_digit())
+            {
+                let digits = token.trim_start_matches(' ').trim_start_matches('0');
+                let digits = if digits.is_empty() { "0" } else { digits };
+                let target = if flag == '-' {
+                    0
+                } else if width > 0 {
+                    width
+                } else {
+                    token.len()
+                };
+                let fill = if flag == '_' { " " } else { "0" };
+                token = fill.repeat(target.saturating_sub(digits.len())) + digits;
+            }
+            out.push_str(&token);
+        }
+        Ok(Str(out))
+    }
+}
+
+struct Cursor<'a> {
+    s: &'a [u8],
+    pos: usize,
+}
+
+impl Cursor<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.s.get(self.pos).copied()
+    }
+
+    fn take(&mut self, c: u8) -> bool {
+        if self.peek() != Some(c) {
+            return false;
+        }
+        self.pos += 1;
+        true
+    }
+
+    fn digits(&mut self, min: usize, max: usize) -> Result<i64, String> {
+        let begin = self.pos;
+        let mut value = 0i64;
+        while self.pos - begin < max {
+            let Some(c @ b'0'..=b'9') = self.peek() else {
+                break;
+            };
+            value = value
+                .checked_mul(10)
+                .and_then(|n| n.checked_add((c - b'0') as i64))
+                .ok_or_else(invalid)?;
+            self.pos += 1;
+        }
+        if self.pos - begin < min {
+            return Err(invalid());
+        }
+        Ok(value)
+    }
+
+    fn read(&mut self, n: usize) -> Result<i64, String> {
+        self.digits(n, n)
+    }
+
+    fn number(&mut self, max: usize) -> Result<i64, String> {
+        while self.take(b' ') {}
+        self.digits(1, max)
+    }
+
+    fn name(&mut self, values: &[&str], short: bool) -> Result<i64, String> {
+        for (i, value) in values.iter().enumerate() {
+            let word = if short { &value[..3] } else { value };
+            let end = self.pos + word.len();
+            if matches!(self.s.get(self.pos..end), Some(b) if b.eq_ignore_ascii_case(word.as_bytes()))
+            {
+                self.pos = end;
+                return Ok(i as i64);
+            }
+        }
+        Err(invalid())
+    }
+
+    fn fraction(&mut self, width: usize) -> Result<i64, String> {
+        if width > 9 {
+            return Err(invalid());
+        }
+        let start = self.pos;
+        let mut result = self.digits(1, if width == 0 { 9 } else { width })?;
+        for _ in self.pos - start..9 {
+            result *= 10;
+        }
+        Ok(result)
+    }
+
+    fn offset(&mut self) -> Result<i64, String> {
+        if self.take(b'Z') || self.take(b'z') {
+            return Ok(0);
+        }
+        let sign = if self.take(b'-') {
+            -1
+        } else if self.take(b'+') {
+            1
+        } else {
+            return Err(
+                "failed to find offset component, which is required for parsing a timestamp"
+                    .to_string(),
+            );
+        };
+        let hour = self.read(2)?;
+        let mut minute = 0;
+        let mut second = 0;
+        if self.take(b':') || matches!(self.peek(), Some(b'0'..=b'9')) {
+            minute = self.read(2)?;
+            if self.take(b':') || matches!(self.peek(), Some(b'0'..=b'9')) {
+                second = self.read(2)?;
+            }
+        }
+        if hour >= 26 || minute >= 60 || second >= 60 {
+            return Err(invalid());
+        }
+        Ok(sign * (hour * 3600 + minute * 60 + second))
+    }
+}
+
+// ISO timestamps require an offset. Named-zone annotations do not override it.
+fn parse_iso(input: &str) -> ResultValue {
+    let mut cur = Cursor {
+        s: input.as_bytes(),
+        pos: 0,
+    };
+    let mut date = Date::at(0)?;
+    date.year = if cur.take(b'-') {
+        -cur.read(6)?
+    } else if cur.take(b'+') {
+        cur.read(6)?
+    } else {
+        cur.read(4)?
+    };
+    let separators = cur.take(b'-');
+    date.month = cur.read(2)?;
+    if separators && !cur.take(b'-') {
+        return Err(invalid());
+    }
+    date.day = cur.read(2)?;
+    if !cur.take(b'T') && !cur.take(b't') && !cur.take(b' ') {
+        return Err(
+            "failed to find time component, which is required for parsing a timestamp".to_string(),
+        );
+    }
+    date.hour = cur.read(2)?;
+    let colon = cur.take(b':');
+    if colon || matches!(cur.peek(), Some(b'0'..=b'9')) {
+        date.minute = cur.read(2)?;
+        if (colon && cur.take(b':')) || (!colon && matches!(cur.peek(), Some(b'0'..=b'9'))) {
+            date.second = cur.read(2)?;
+            if date.second == 60 {
+                date.second = 59;
+            }
+        }
+    }
+    if cur.take(b'.') || cur.take(b',') {
+        date.nanos = cur.fraction(0)?;
+    }
+    let offset = cur.offset()?;
+    while cur.take(b'[') {
+        let begin = cur.pos;
+        while !matches!(cur.peek(), None | Some(b']')) {
+            cur.pos += 1;
+        }
+        if cur.pos == begin || !cur.take(b']') {
+            return Err(invalid());
+        }
+    }
+    if cur.peek().is_some() {
+        return Err(invalid());
+    }
+    date.validate().map_err(|reason| {
+        if date.hour > 23 { format!("failed to parse two digit integer as hour: {}",reason) }
+        else if date.minute > 59 { format!("failed to parse two digit integer as minute: {}",reason) }
+        else if date.second > 60 { "failed to parse two digit integer as second: parameter 'second' is not in the required range of 0..=60".to_string() }
+        else if !(1..=12).contains(&date.month) { format!("failed to parse two digit integer as month: {}",reason) }
+        else { format!("parsed date is not valid: {}",reason) }
+    })?;
+    Ok(epoch(date.timestamp(offset)?, input.contains('.')))
+}
+
+fn parse(input: &str, fmt: &str) -> Result<Date, String> {
+    let mut cur = Cursor {
+        s: input.as_bytes(),
+        pos: 0,
+    };
+    let mut date = Date::at(0)?;
+    let mut year = false;
+    let mut month = false;
+    let mut day = false;
+    let mut weekday = None;
+    let mut ordinal = None;
+    let mut week = None;
+    let mut period = None;
+    let mut zone = None;
+    let expanded = fmt
+        .replace("%F", "%Y-%m-%d")
+        .replace("%T", "%H:%M:%S")
+        .replace("%R", "%H:%M")
+        .replace("%D", "%m/%d/%y")
+        .replace("%r", "%I:%M:%S %p")
+        .replace("%X", "%H:%M:%S")
+        .replace("%x", "%Y M%m %d")
+        .replace("%c", "%Y M%m %d, %a %H:%M:%S");
+    let mut codes = expanded.bytes();
+    while let Some(b) = codes.next() {
+        if b.is_ascii_whitespace() {
+            while matches!(cur.peek(), Some(c) if c.is_ascii_whitespace()) {
+                cur.pos += 1;
+            }
+            continue;
+        }
+        if b != b'%' {
+            if !cur.take(b) {
+                return Err(invalid());
+            }
+            continue;
+        }
+        let mut code = codes.next().ok_or_else(invalid)?;
+        let dot = code == b'.';
+        while matches!(code, b'.' | b':' | b'-' | b'_' | b'0' | b'^' | b'#') {
+            code = codes.next().ok_or_else(invalid)?;
+        }
+        let mut width = 0;
+        while code.is_ascii_digit() {
+            width = width * 10 + (code - b'0') as usize;
+            if width > 255 {
+                return Err(invalid());
+            }
+            code = codes.next().ok_or_else(invalid)?;
+        }
+        match code {
+            b'Y' | b'G' => {
+                let negative = cur.take(b'-');
+                if !negative {
+                    cur.take(b'+');
+                }
+                date.year = cur.number(if width == 0 { 4 } else { width })?;
+                if negative {
+                    date.year = -date.year;
+                }
+                year = true;
+            }
+            b'y' | b'g' => {
+                let short = cur.number(2)?;
+                date.year = if short < 69 {
+                    2000 + short
+                } else {
+                    1900 + short
+                };
+                year = true;
+            }
+            b'm' => {
+                date.month = cur.number(2)?;
+                month = true;
+            }
+            b'b' | b'B' | b'h' => {
+                date.month = 1 + cur.name(&MONTHS, code != b'B')?;
+                month = true;
+            }
+            b'd' | b'e' => {
+                date.day = cur.number(2)?;
+                day = true;
+            }
+            b'a' | b'A' => weekday = Some(cur.name(&WEEK, code == b'a')?),
+            b'w' => weekday = Some(cur.read(1)?),
+            b'u' => {
+                let d = cur.read(1)?;
+                if !(1..=7).contains(&d) {
+                    return Err(invalid());
+                }
+                weekday = Some(d % 7);
+            }
+            b'j' => ordinal = Some(cur.number(3)? - 1),
+            b'V' | b'W' | b'U' => week = Some((code, cur.number(2)?)),
+            b'H' | b'k' | b'I' | b'l' => date.hour = cur.number(2)?,
+            b'p' | b'P' => period = Some(cur.name(&["AM", "PM"], false)?),
+            b'M' => date.minute = cur.number(2)?,
+            b'S' => date.second = cur.number(2)?,
+            b's' => {
+                let sign = if cur.take(b'-') { -1 } else { 1 };
+                let seconds = sign * cur.digits(1, 12)?;
+                date = Date::at(checked_micros(seconds * SECOND)?)?;
+                year = true;
+                month = true;
+                day = true;
+            }
+            b'z' => {
+                cur.offset()?;
+            }
+            b'Z' => {
+                return Err(
+                    "strptime parsing failed: parsing time zone abbreviation is not allowed"
+                        .to_string(),
+                )
+            }
+            b'Q' => {
+                let start = cur.pos;
+                while matches!(cur.peek(), Some(c) if c.is_ascii_alphanumeric() ||
+                    matches!(c, b'/' | b'-' | b'_' | b'+'))
+                {
+                    cur.pos += 1;
+                }
+                zone = Some(&input[start..cur.pos]);
+            }
+            b'f' | b'N' => {
+                if !dot || cur.take(b'.') {
+                    date.nanos = cur.fraction(width)?;
+                }
+            }
+            b'n' if cur.take(b'\n') => {}
+            b't' if cur.take(b'\t') => {}
+            b'%' if cur.take(b'%') => {}
+            _ => return Err(invalid()),
+        }
+    }
+    if !year {
+        return Err("datetime required to parse zoned datetime: date required to parse datetime: year required to parse date".to_string());
+    }
+    if cur.peek().is_some() || !(-9999..=9999).contains(&date.year) {
+        return Err(invalid());
+    }
+    if let Some(pm) = period {
+        if !(1..=12).contains(&date.hour) {
+            return Err(invalid());
+        }
+        date.hour = date.hour % 12 + 12 * pm;
+    }
+    if let Some((code, week_no)) = week {
+        let wd = weekday.ok_or_else(invalid)?;
+        let jan1 = (start(date.year) + 4).rem_euclid(7);
+        let shift = if code == b'U' { 0 } else { 6 };
+        let start_wd = (jan1 + shift) % 7;
+        let first = if code == b'V' {
+            if !(1..=53).contains(&week_no) {
+                return Err(invalid());
+            }
+            if start_wd <= 3 {
+                -start_wd
+            } else {
+                7 - start_wd
+            }
+        } else {
+            (7 - start_wd) % 7
+        };
+        ordinal = Some(first + 7 * (week_no - 1) + (wd + shift) % 7);
+    }
+    if let Some(days) = ordinal {
+        let normalized = Date::at((start(date.year) + days) * DAY)?;
+        if let Some((b'V', n)) = week {
+            if normalized.iso_week() != (date.year, n) {
+                return Err(invalid());
+            }
+        } else if normalized.year != date.year {
+            return Err(invalid());
+        }
+        date.year = normalized.year;
+        date.month = normalized.month;
+        date.day = normalized.day;
+    } else if !day || !month {
+        return Err("datetime required to parse zoned datetime: date required to parse datetime: a month/day, day-of-year or week date must be present to create a date, but none were found".to_string());
+    }
+    date.validate()?;
+    if matches!(weekday, Some(w) if w != date.weekday()) {
+        return Err(invalid());
+    }
+    if let Some(zone) = zone {
+        if zone.is_empty() || zone_info(zone, date.epoch().div_euclid(SECOND)).is_none() {
+            return Err(invalid());
+        }
+    }
+    Ok(date)
+}
+
+fn checked_micros(us: i64) -> Result<i64, String> {
+    if !(-377705023201999999..=253402207200999999).contains(&us) {
+        return Err("parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200".to_string());
+    }
+    Ok(us)
+}
+
+fn epoch(us: i64, fractional: bool) -> Value {
+    if fractional {
+        Float(us as f64 / SECOND as f64)
+    } else {
+        Int(us / SECOND)
+    }
+}
+
+fn micros(v: &Value) -> Result<i64, String> {
+    let n = number(v)?;
+    if !n.is_finite() {
+        return Err(invalid());
+    }
+    checked_micros((n * SECOND as f64) as i64)
+}
+
+// TZif stores UTC transition times followed by one type index per transition.
+// Consult the 64-bit table when the host supplies TZif v2 or later.
+fn word(data: &[u8], i: usize) -> Option<i64> {
+    Some(i32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?) as i64)
+}
+
+// Version 2+ TZif files can end with recurring POSIX daylight-saving rules.
+// They describe years after the last explicit transition (often 2037).
+impl Cursor<'_> {
+    fn abbreviation(&mut self) -> Option<String> {
+        let quoted = self.take(b'<');
+        let start = self.pos;
+        while matches!(self.peek(), Some(c) if c.is_ascii_alphabetic() ||
+            (quoted && (c.is_ascii_digit() || c == b'+' || c == b'-')))
+        {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return None;
+        }
+        let s = std::str::from_utf8(&self.s[start..self.pos]).ok()?;
+        if quoted && !self.take(b'>') {
+            return None;
+        }
+        Some(s.to_string())
+    }
+
+    fn hms(&mut self) -> Option<i64> {
+        let sign = if self.take(b'-') {
+            -1
+        } else {
+            self.take(b'+');
+            1
+        };
+        let mut seconds = self.digits(1, 3).ok()? * 3600;
+        if self.take(b':') {
+            seconds += self.read(2).ok()? * 60;
+            if self.take(b':') {
+                seconds += self.read(2).ok()?;
+            }
+        }
+        Some(sign * seconds)
+    }
+
+    fn transition(&mut self, year: i64, offset: i64) -> Option<i64> {
+        if !self.take(b',') {
+            return None;
+        }
+        let mut day = start(year);
+        if self.take(b'M') {
+            // Mm.w.d denotes the w-th weekday d in month m, or last for w=5.
+            let month = self.digits(1, 2).ok()?;
+            if !(1..=12).contains(&month) || !self.take(b'.') {
+                return None;
+            }
+            let week = self.read(1).ok()?;
+            if !(1..=5).contains(&week) || !self.take(b'.') {
+                return None;
+            }
+            let weekday = self.read(1).ok()?;
+            if weekday > 6 {
+                return None;
+            }
+            for earlier in 1..month {
+                day += days(year, earlier);
+            }
+            let mut in_month = (weekday - day - 4).rem_euclid(7) + (week - 1) * 7;
+            if in_month >= days(year, month) {
+                in_month -= 7;
+            }
+            day += in_month;
+        } else if self.take(b'J') {
+            let ordinal = self.digits(1, 3).ok()?;
+            day += ordinal - 1 + i64::from(ordinal >= 60 && days(year, 2) == 29);
+        } else {
+            day += self.digits(1, 3).ok()?;
+        }
+        let seconds = if self.take(b'/') { self.hms()? } else { 7200 };
+        Some(day * 86400 + seconds - offset)
+    }
+}
+
+fn recurring_zone(rules: &[u8], t: i64) -> Option<(i64, String)> {
+    let year = Date::at(t.checked_mul(SECOND)?).ok()?.year;
+    let mut cur = Cursor { s: rules, pos: 0 };
+    let standard = cur.abbreviation()?;
+    let offset = -cur.hms()?;
+    if cur.peek().is_none() {
+        return Some((offset, standard));
+    }
+    let daylight = cur.abbreviation()?;
+    let summer = if cur.peek() == Some(b',') {
+        offset + 3600
+    } else {
+        -cur.hms()?
+    };
+    let begin = cur.transition(year, offset)?;
+    let end = cur.transition(year, summer)?;
+    if cur.peek().is_some() {
+        return None;
+    }
+    let active = if begin < end {
+        begin <= t && t < end
+    } else {
+        t >= begin || t < end
+    };
+    if active {
+        Some((summer, daylight))
+    } else {
+        Some((offset, standard))
+    }
+}
+
+fn zone_info(zone: &str, t: i64) -> Option<(i64, String)> {
+    let path = match zone {
+        "UTC" | "Etc/UTC" | "GMT" => {
+            return Some((0, if zone == "GMT" { "GMT" } else { "UTC" }.to_string()))
+        }
+        "" => "/etc/localtime".to_string(),
+        name if !name.starts_with('/') && !name.contains("..") => {
+            format!("/usr/share/zoneinfo/{}", name)
+        }
+        _ => return None,
+    };
+    let data = std::fs::read(path).ok()?;
+    if !data.starts_with(b"TZif") {
+        return None;
+    }
+    let mut base = 0;
+    let mut width = 4;
+    if data.get(4).copied()? >= b'2' {
+        let mut end = 44;
+        for (i, size) in [1, 1, 8, 5, 6, 1].iter().enumerate() {
+            end += usize::try_from(word(&data, 20 + 4 * i)?).ok()? * size;
+        }
+        base = end;
+        width = 8;
+    }
+    let count = usize::try_from(word(&data, base + 32)?).ok()?;
+    let start = base + 44;
+    if width == 8 && count > 0 {
+        let end = start + count * width;
+        let last = i64::from_be_bytes(data.get(end - 8..end)?.try_into().ok()?);
+        if t > last {
+            if let Some(rule) = data.rsplit(|c| *c == b'\n').nth(1) {
+                if let Some(info) = recurring_zone(rule, t) {
+                    return Some(info);
+                }
+            }
+        }
+    }
+    let mut index = 0;
+    for i in 0..count {
+        let p = start + i * width;
+        let when = if width == 4 {
+            word(&data, p)?
+        } else {
+            i64::from_be_bytes(data.get(p..p + 8)?.try_into().ok()?)
+        };
+        if when > t {
+            break;
+        }
+        index = *data.get(start + count * width + i)? as usize;
+    }
+    let records = start + count * (width + 1);
+    let record = records + index * 6;
+    let kinds = usize::try_from(word(&data, base + 36)?).ok()?;
+    let names = records + kinds * 6;
+    let name_start = names + *data.get(record + 5)? as usize;
+    let end = data.get(name_start..)?.iter().position(|b| *b == 0)?;
+    let abbr = std::str::from_utf8(data.get(name_start..name_start + end)?).ok()?;
+    Some((word(&data, record)?, abbr.to_string()))
+}
+
+pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
+    match name {
+        "now" => {
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| invalid())?;
+            Ok(Float(t.as_secs_f64()))
+        }
+        "fromdate" | "fromdateiso8601" => parse_iso(text(v)?),
+        "mktime" => {
+            let date = Date::from_array(v)?;
+            let us = date.timestamp(0)?;
+            Ok(epoch(us, us > 0 && date.nanos != 0))
+        }
+        "strptime" => Ok(parse(text(v)?, text(&args[0])?)?.array()),
+        _ => {
+            let local = name == "localtime" || name == "strflocaltime";
+            let as_array = matches!(v, Array(_)) && (name == "strftime" || name == "strflocaltime");
+            let civil = if as_array {
+                Some(Date::from_array(v)?)
+            } else {
+                None
+            };
+            let us = match civil {
+                Some(date) => date.epoch(),
+                None => micros(v)?,
+            };
+            let zone = if local {
+                std::env::var("TZ").unwrap_or_default()
+            } else {
+                "UTC".to_string()
+            };
+            let (offset, abbr) =
+                zone_info(&zone, us.div_euclid(SECOND)).unwrap_or((0, "UTC".to_string()));
+            let date = match civil {
+                Some(date) => date,
+                None => Date::at(us + offset * SECOND)?,
+            };
+            match name {
+                "todate" | "todateiso8601" => {
+                    let mut s = if date.year < 0 {
+                        format!("-{:06}", date.year.abs())
+                    } else {
+                        format!("{:04}", date.year)
+                    };
+                    if let Str(t) = date.format("-%m-%dT%T%.fZ", 0, "UTC", "UTC")? {
+                        s.push_str(&t);
+                    }
+                    Ok(Str(s))
+                }
+                "gmtime" | "localtime" => Ok(date.array()),
+                _ => date.format(text(&args[0])?, offset, &zone, &abbr),
+            }
+        }
+    }
+}

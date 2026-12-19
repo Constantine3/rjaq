@@ -21,3 +21,51 @@ pub fn offset(len: usize, from_end: bool, distance: usize) -> Option<usize>
     }
     None
 }
+
+/// Slice endpoints may equal the length. Outlying endpoints saturate at
+/// the corresponding end of the sequence.
+#[total]
+pub fn clamp(len: usize, from_end: bool, distance: usize) -> usize
+    ensures bound { result ≤ len }
+    ensures forward { from_end ≡ false → distance ≤ len → result ≡ distance }
+    ensures backward { from_end ≡ true → distance ≤ len → result ≡ len - distance }
+    ensures left { from_end ≡ true → len < distance → result ≡ 0 }
+    ensures right { from_end ≡ false → len < distance → result ≡ len }
+{
+    if from_end {
+        if distance > len { return 0; }
+        return len - distance;
+    }
+    if distance > len { return len; }
+    distance
+}
+
+#[test]
+fn empty_sequence() {
+    assert!(offset(0, false, 0) == None);
+    assert!(offset(0, true, 1) == None);
+    assert!(clamp(0, false, 1) == 0);
+    assert!(clamp(0, true, 1) == 0);
+}
+
+#[test]
+fn last_element_and_past_end() {
+    assert!(offset(5, false, 4) == Some(4));
+    assert!(offset(5, false, 5) == None);
+    assert!(offset(5, true, 0) == None);
+    assert!(offset(5, true, 1) == Some(4));
+    assert!(offset(5, true, 5) == Some(0));
+    assert!(offset(5, true, 6) == None);
+    assert!(clamp(5, false, 6) == 5);
+    assert!(clamp(5, true, 0) == 5);
+    assert!(clamp(5, true, 6) == 0);
+}
+
+#[test]
+fn extreme_distances() {
+    assert!(offset(3, true, 9_223_372_036_854_775_808) == None);
+    assert!(offset(usize::MAX, true, usize::MAX) == Some(0));
+    assert!(offset(usize::MAX, false, usize::MAX) == None);
+    assert!(clamp(3, false, usize::MAX) == 3);
+    assert!(clamp(3, true, usize::MAX) == 0);
+}

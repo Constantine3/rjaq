@@ -1,0 +1,136 @@
+//! A fold can have several accumulators. The first branch streams immediately,
+//! while siblings queue their projections for depth-first output order.
+use super::*;
+
+struct Branch {
+    state: Value,
+    pending: Vec<Value>,
+}
+
+fn appended(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Binary(Op::Add, left, right) if matches!(&**left, Expr::Id) => Some(right),
+        Expr::Comma(head, tail) if matches!(&**head, Expr::Empty) => appended(tail),
+        _ => None,
+    }
+}
+
+fn advance(expr: &Expr, branch: Branch, env: &Env) -> Result<Vec<Branch>, Signal> {
+    let mut children = Vec::new();
+    let Branch { state, mut pending } = branch;
+    // Moving a growing accumulator instead of cloning every prefix keeps
+    // reductions over large sequences linear when the RHS is single-valued.
+    if let Some(rhs) = appended(expr) {
+        let mut values = collect(rhs, &state, env)?;
+        if values.len() == 1 {
+            let val = values.remove(0);
+            let state = match (state, val) {
+                (Value::Array(mut xs), Value::Array(ys)) => {
+                    std::rc::Rc::make_mut(&mut xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
+                    Value::Array(xs)
+                }
+                (Value::Str(mut s), Value::Str(t)) => {
+                    s.push_str(&t);
+                    Value::Str(s)
+                }
+                (x, y) => ops::binary(Op::Add, &x, &y)?,
+            };
+            children.push(Branch { state, pending });
+        } else {
+            for v in values {
+                children.push(Branch {
+                    state: ops::binary(Op::Add, &state, &v)?,
+                    pending: std::mem::take(&mut pending),
+                });
+            }
+        }
+    } else {
+        eval(expr, &state, env, &mut |x| {
+            children.push(Branch {
+                state: x.clone(),
+                pending: std::mem::take(&mut pending),
+            });
+            Ok(())
+        })?;
+    }
+    Ok(children)
+}
+
+fn flush(values: &[Value], emit: &mut Emit<'_>) -> Flow {
+    for x in values {
+        emit(x)?;
+    }
+    Ok(())
+}
+
+pub(super) fn run(
+    each: bool,
+    values: &Expr,
+    pat: &Pattern,
+    args: &[Expr],
+    input: &Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    eval(&args[0], input, env, &mut |initial| {
+        let mut branches = vec![Branch {
+            state: initial.clone(),
+            pending: Vec::new(),
+        }];
+        let id = env.id();
+        let result = eval(values, input, env, &mut |v| {
+            bind(pat, v, env, &mut |ctx| {
+                let mut next = Vec::new();
+                for mut branch in std::mem::take(&mut branches) {
+                    if next.is_empty() {
+                        flush(&branch.pending, emit)?;
+                        branch.pending.clear();
+                    }
+                    let mut prefix = std::mem::take(&mut branch.pending);
+                    let children = advance(&args[1], branch, ctx)?;
+                    for mut child in children {
+                        child.pending = std::mem::take(&mut prefix);
+                        if each {
+                            let mut project = |x: &Value| {
+                                if next.is_empty() {
+                                    emit(x)
+                                } else {
+                                    child.pending.push(x.clone());
+                                    Ok(())
+                                }
+                            };
+                            if args.len() == 3 {
+                                eval(&args[2], &child.state, ctx, &mut project)?;
+                            } else {
+                                project(&child.state)?;
+                            }
+                        }
+                        next.push(child);
+                    }
+                    if !prefix.is_empty() {
+                        if let Some(last) = next.last_mut() {
+                            last.pending.append(&mut prefix);
+                        } else {
+                            flush(&prefix, emit)?;
+                        }
+                    }
+                }
+                branches = next;
+                if branches.is_empty() {
+                    Err(Signal::Stop(id))
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        calls::stopped(result, id)?;
+        for branch in branches {
+            if each {
+                flush(&branch.pending, emit)?;
+            } else {
+                emit(&branch.state)?;
+            }
+        }
+        Ok(())
+    })
+}

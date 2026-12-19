@@ -1,0 +1,229 @@
+"""Exercise builtins in batches with independent expected values from Python."""
+
+import argparse
+import base64
+import datetime
+import itertools
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import urllib.parse
+import zoneinfo
+
+
+def fixtures():
+    mixed = [None, False, True, 0, 10, "", [], {}]
+    yield "[[.[]|values], [.[]|scalars], [.[]|iterables], [.[]|type]]", mixed, [
+        mixed[1:], mixed[:6], mixed[6:],
+        ["null", "boolean", "boolean", "number", "number", "string", "array", "object"],
+    ]
+    yield "[[.[]|nulls],[.[]|booleans],[.[]|numbers],[.[]|strings],[.[]|arrays],[.[]|objects]]", mixed, [
+        [None], [False, True], [0, 10], [""], [[]], [{}],
+    ]
+    yield "[nan|isnan, isfinite, isnormal]", None, [True, True, False]
+    yield "[infinite|isinfinite, isfinite, isnormal]", None, [True, False, False]
+    yield "[keys,keys_unsorted,key_values,(to_entries|from_entries)]", {"b": 1, "a": None}, [
+        ["a", "b"], ["b", "a"], [["b", 1], ["a", None]], {"b": 1, "a": None},
+    ]
+    yield "from_entries", [{"key": "x", "value": 1}, {"key": "x", "value": 2}], {"x": 2}
+    yield "[first,last,nth(-2),nth(99),has(-4),has(-5),has({start:80})]", [1, 2, 3, 4], [
+        1, 4, 3, None, True, False, True,
+    ]
+    yield 'contains({a:["oo", {x: 1}]})', {"a": [{"x": 1, "b": 2}, "foobar"]}, True
+    yield 'inside({x: ["foobar"]})', {"x": ["bar"]}, True
+    yield "[indices([1,1]),index(2),rindex(1),indices([])]", [1, 1, 1, 2], [[0, 1], 3, 2, []]
+    yield '[indices("éé"),index("x"),rindex("é"),indices("")]', "𐐀ééé", [[1, 2], None, 3, []]
+    yield "transpose", [[5, 6], [], [7]], [[5, None, 7], [6, None, None]]
+    yield "[flatten(0),flatten(1),flatten]", [[1, [2]], 3], [
+        [[1, [2]], 3], [1, [2], 3], [1, 2, 3],
+    ]
+    yield "[all,any]", [], [True, False]
+    yield "[all,any]", {"a": False, "b": 0}, [False, True]
+    yield "[combinations]", [[1, 2], {"a": 3, "b": 4}], [[1, 3], [1, 4], [2, 3], [2, 4]]
+    yield "[combinations]", [[1, 2], []], []
+    yield "[combinations(0)]", [], [[]]
+    yield '[fromjson]', '1 true {"a":null} []', [1, True, {"a": None}, []]
+    yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [
+        '"a""b","x\ty","",,7,true', 'a"b\tx\\ty\t\t\t7\ttrue',
+    ]
+    yield "@sh", ["a'b", None, 123, False], "'a'\\''b' null 123 false"
+    yield "[@html,(@html|@htmld)]", "a<&>'", ["a&lt;&amp;&gt;&apos;", "a<&>'"]
+    yield "[.[]|try toboolean catch null]", ["true", False, "True", None, 0], [True, False, None, None, None]
+    yield "[.[]|try tonumber catch null]", ["+1", "0.25", "2e2", "1 ", "2a", True], [1, 0.25, 200, None, None, None]
+    yield "implode|explode", [-255, -254, -192, 65, 0], [-255, -254, -192, 65, 0]
+    yield "tobytes|[length,(tostring|explode)]", [0, [127, 128], 255], [4, [0, 127, -128, -255]]
+    yield "try implode catch null", [0xD800], None
+    yield "try tobytes catch null", [256], None
+    yield "try @base64d catch null", "a!bc", None
+    yield 'try test("a"; "q") catch .', "x", "invalid regex flag: q"
+    yield 'try test("[abc") catch null', "x", None
+    yield '[scan("(?<major>[0-9]+)\\\\.([0-9]+)")]', "v1.2, v12.3", [["1", "2"], ["12", "3"]]
+    yield '[capture("(?P<key>[a-z]+)=(?<num>[0-9]+)"; "g")]', "x=9 y=2", [
+        {"key": "x", "num": "9"}, {"key": "y", "num": "2"},
+    ]
+    yield '[match("x?"; "gn") | .offset]', "πx𐐀x", [1, 3]
+    yield '[match(""; "g") | .offset]', "π𐐀", [0, 1, 2]
+    yield '[scan("^(?:a|b).+$";"mi")]', "a1\nB2\nc3", ["a1", "B2"]
+    yield r'[scan("a . # a pair\n";"x")]', "aaab", ["aa", "ab"]
+    yield 'split("[[:space:]]+"; "")', "a  b\tc", ["a", "b", "c"]
+    yield 'test("^(a|aa)*b$")', "a" * 4096, False
+    yield 'strptime("%F %T %Q")', "1970-01-01 00:00:00 Europe/Vienna", [1970, 0, 1, 0, 0, 0, 4, 0]
+    yield "fromdate", "2000-02-29T03:30:00+03:30", 951782400
+    yield "todate", -0.25, "1969-12-31T23:59:59.75Z"
+    yield "try fromdate catch null", "1900-02-29T00:00:00Z", None
+    yield "[floor,round,ceil,rint,nearbyint]", -2.5, [-3, -3, -2, -2, -3]
+    yield "[ilogb,logb,significand,modf,frexp]", -6.25, [2, 2, -1.5625, [-0.25, -6], [-0.78125, 3]]
+    yield "[gamma,tgamma,lgamma]", 6, [120, 120, math.lgamma(6)]
+    yield "[j0,j1,y0,y1,jn(2;.),yn(2;.)]", 1, [
+        0.7651976865579666, 0.4400505857449335, 0.08825696421567697,
+        -0.7812128213002887, 0.11490348493190049, -1.6506826068162543,
+    ]
+    yield "[pow(2;3),fma(2;3;5),hypot(3;4),scalbln(1;10),drem(7;2)]", None, [8, 11, 5, 1024, -1]
+
+
+    yield '[scan("(?mR)^.$")]', "a\r\nx", ["a", "x"]
+    yield '[scan("(a?)*")]', "ab", [["a"], [""]]
+    yield '[scan(".*";"l")]', "abc", ["", "", "", ""]
+    yield '[scan("(?i)[[:alpha:]]+")]', "aÉb BC", ["a", "b", "BC"]
+    yield 'tobytes|tostring|[scan(".")|explode]', [65, 255, 66], [[65], [-255], [66]]
+    yield '[split_matches("x";"")[]|type]', "xyx", ["string", "array", "string"]
+    yield '[split_matches("x";"g")[]|type]', "xyx", ["string", "array", "string", "array", "string"]
+    yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0]]
+    for pattern in ("[a-z&&[b]]", "[a-z--[b]]", "(?<!a)b", "(?<x>a)(?<x>b)", r"\1", r"\p{L}", "a{100000000}"):
+        yield 'try test(.) catch null', pattern, None
+    for code in ("-0.000", "2.500", "-1e-500", "1e500"):
+        yield 'tonumber|abs|tostring', code, code
+    yield "[1e500|isinfinite,isnormal,isfinite]", None, [True, False, False]
+    yield "[1e-500|isinfinite,isnormal,isfinite]", None, [False, False, True]
+    for stamp, seconds in [
+        ("19700101T010203Z", 3723), ("1970-01-01T00:00Z", 0),
+        ("1970-01-01T00:00:00+02", -7200), ("1970-01-01T00:00:60Z", 59),
+        ("1970-01-01T00:00:00.123456789Z", 0.123456),
+        ("1969-12-31T23:59:59.9999999Z", 0),
+        ("2024-01-01T12:00:00+01:00[Europe/Paris]", 1704106800),
+    ]:
+        yield "fromdate", stamp, seconds
+    yield "fromdate|todate", "-000001-01-01T00:00:00Z", "-000001-01-01T00:00:00Z"
+    yield 'strftime("%::z %:::z %N %_d %-m %^A %6Y")', 0, "+00:00:00 +00 000000000  1 1 THURSDAY 001970"
+    yield 'strftime("%c %r %x %X")', 0, "1970 M01 1, Thu 00:00:00 12:00:00 AM 1970 M01 1 00:00:00"
+    yield 'strptime("%s")', "-1", [1969, 11, 31, 23, 59, 59, 3, 364]
+    yield 'strptime("%F %T.%f")', "1970-01-01 01:02:03.123456789", [1970, 0, 1, 1, 2, 3.123456789, 4, 0]
+    yield 'try strptime("%Y") catch null', "2024", None
+    for text, pattern in [
+        ("2024-2-29", "%F"), ("2024-060", "%Y-%j"), ("2024-W09-4", "%G-W%V-%u"),
+        ("29 Feb 2024", "%d %b %Y"), ("29 February 2024", "%d %B %Y"),
+        ("02/29/24", "%D"), ("12:00:00 AM 2/29/2024", "%I:%M:%S %p %m/%d/%Y"),
+    ]:
+        yield f'strptime("{pattern}")', text, [2024, 1, 29, 0, 0, 0, 4, 59]
+
+
+def cases():
+    yield from fixtures()
+    rng = random.Random(497)
+    for _ in range(128):
+        xs = [rng.randrange(-50, 51) for _ in range(rng.randrange(48))]
+        yield "[sort,unique,reverse,min,max,add]", xs, [
+            sorted(xs), sorted(set(xs)), xs[::-1], min(xs, default=None),
+            max(xs, default=None), sum(xs) if xs else None,
+        ]
+        factors = [list(range(rng.randrange(1, 5))) for _ in range(rng.randrange(5))]
+        yield "[combinations]", factors, [list(t) for t in itertools.product(*factors)]
+        text = "".join(rng.choices(" abÅéΠ雪𐐀🙂\n\t/+=&'<>\x00", k=rng.randrange(40)))
+        data = text.encode("utf-8")
+        yield "[length,utf8bytelength,explode,(explode|implode)]", text, [
+            len(text), len(data), list(map(ord, text)), text,
+        ]
+        yield "[@base64,(@base64|@base64d),@uri,(@uri|@urid)]", text, [
+            base64.b64encode(data).decode("ascii"), text, urllib.parse.quote(text, safe=""), text,
+        ]
+        yield "[(tojson|fromjson), (tobytes|tostring)]", text, [text, text]
+        subject = "".join(rng.choices("abc123 Αβ𐐀", k=40))
+        for pattern in (r"[a-c]+", r"\d{1,3}", r"(?:a|b|12)+?", r"\b\w+\b", r"[^ 1]+"):
+            yield f"[scan({json.dumps(pattern)})]", subject, re.findall(pattern, subject, re.ASCII)
+        epoch = rng.randrange(-2208988800, 4133980800)
+        dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
+        iso = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        yield "[todate,(todate|fromdate),(gmtime|mktime),gmtime]", epoch, [
+            iso, epoch, epoch, [dt.year, dt.month - 1, dt.day, dt.hour, dt.minute,
+                               dt.second, (dt.weekday() + 1) % 7, dt.timetuple().tm_yday - 1],
+        ]
+        fmt = "%Y %m %d %H %M %S %j %w %u %U %W %V %G"
+        yield f'strftime("{fmt}")', epoch, dt.strftime(fmt)
+        x = rng.uniform(-5, 5)
+        yield "[erf,erfc,sin,cos,atan,exp]", x, [
+            math.erf(x), math.erfc(x), math.sin(x), math.cos(x), math.atan(x), math.exp(x),
+        ]
+        x = rng.uniform(0.125, 14)
+        yield "[gamma,lgamma,log,sqrt]", x, [math.gamma(x), math.lgamma(x), math.log(x), math.sqrt(x)]
+        for name in ("j", "y"):
+            # Bessel functions satisfy f(n-1)+f(n+1) = 2n*f(n)/x.
+            yield f"[{name}0+{name}n(2;.), 2*{name}1/.]", x, None
+
+
+def same(expected, got):
+    if isinstance(expected, list):
+        return isinstance(got, list) and len(expected) == len(got) and all(
+            same(a, b) for a, b in zip(expected, got)
+        )
+    if type(expected) in (float, int) and type(got) in (float, int):
+        return math.isclose(expected, got, rel_tol=2e-13, abs_tol=3e-15)
+    return type(expected) is type(got) and expected == got
+
+
+def check_zones(program):
+    # Exercise both sides of UTC transitions and dates beyond explicit TZif tables.
+    stamps = [-1, 0, 1625119200, 1636263000, 1636266600, 1710053999, 1710054000,
+              1729850400, 2540311200, 2556180000]
+    count = 0
+    for name in ("Asia/Kolkata", "America/New_York", "Europe/Vienna", "Australia/Sydney"):
+        zone = zoneinfo.ZoneInfo(name)
+        batch = []
+        for stamp in stamps:
+            dt = datetime.datetime.fromtimestamp(stamp, zone)
+            batch.append((stamp, dt.strftime("%F %T %z %Z ") + name))
+        code = 'strflocaltime("%F %T %z %Z %Q")'
+        count += check(program, {code: batch}, name)
+    return count
+
+
+def check(program, groups, zone="UTC"):
+    count = 0
+    for code, batch in groups.items():
+        data = "".join(json.dumps(v, ensure_ascii=False) + "\n" for v, _ in batch)
+        result = subprocess.run(
+            [program, "-c", "--", code], input=data, capture_output=True, encoding="utf-8",
+            env={**os.environ, "TZ": zone}, timeout=20,
+        )
+        if result.returncode or result.stderr:
+            raise AssertionError(f"{program} {code!r} exited {result.returncode} {result.stderr}")
+        lines = result.stdout.split("\n")
+        if lines.pop() or len(lines) != len(batch):
+            raise AssertionError(f"{code!r} returned {len(lines)} records for {len(batch)} inputs")
+        for line, (value, expected) in zip(lines, batch):
+            got = json.loads(line)
+            if code.startswith(("[j0+", "[y0+")):
+                valid = len(got) == 2 and same(got[0], got[1])
+            else:
+                valid = same(expected, got)
+            if not valid:
+                raise AssertionError(f"{code!r} on {value!r} expected {expected!r}, got {got!r}")
+            count += 1
+    return count
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program", help="path to the rjaq binary")
+    parser.add_argument("--reference", help="also check a jaq executable")
+    args = parser.parse_args()
+    groups = {}
+    for code, value, expected in cases():
+        groups.setdefault(code, []).append((value, expected))
+    for program in (args.program, args.reference):
+        if program:
+            count = check(program, groups) + check_zones(program)
+            print(f"{program} passed {count} builtin cases across {len(groups)+1} filters")

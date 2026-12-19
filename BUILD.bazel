@@ -1,6 +1,12 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
 
 rattle_binary(
     name = "rjaq",
     deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "rjaq_test",
+    size = "small",
+    crate = ":rjaq",
 )

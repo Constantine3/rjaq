@@ -1,0 +1,76 @@
+//! Boundaries between decimal limbs and machine integers.
+use super::{calculate, limb};
+use crate::json::Value;
+use crate::parser::Op;
+
+#[test]
+fn all_digit_bytes() {
+    for byte in 0u8..=255 {
+        let expected = if byte >= b'0' && byte <= b'9' {
+            Some((byte - b'0') as u64)
+        } else {
+            None
+        };
+        assert!(limb::digit(byte) == expected);
+    }
+}
+
+#[test]
+fn carry_and_borrow() {
+    let last = 999_999_999;
+    assert!(limb::add(last, 0, 1) == (0, 1));
+    assert!(limb::add(last, last, 1) == (last, 1));
+    assert!(limb::subtract(0, 0, 1) == (last, 1));
+    assert!(limb::subtract(0, last, 1) == (0, 1));
+    assert!(limb::subtract(last, last, 0) == (0, 0));
+}
+
+#[test]
+fn maximal_product_and_decimal_carry() {
+    let last = 999_999_999;
+    assert!(limb::multiply(last, last, last, last) == (last, last));
+    assert!(limb::multiply(last, last, 0, 0) == (1, last - 1));
+    assert!(limb::append(last, 9) == (last, 9));
+    assert!(limb::append(100_000_000, 0) == (0, 1));
+}
+
+#[test]
+fn normalization_at_machine_boundaries() {
+    let wide = Value::Big("9223372036854775808".to_string());
+    let first = Value::Int(i64::MIN);
+    let last = Value::Int(i64::MAX);
+    let zero = Value::Int(0);
+    assert!(matches!(
+        calculate(Op::Add, &first, &wide),
+        Ok(Value::Int(0))
+    ));
+    assert!(matches!(
+        calculate(Op::Add, &last, &Value::Int(1)),
+        Ok(Value::Big(_))
+    ));
+    assert!(matches!(
+        calculate(Op::Sub, &zero, &wide),
+        Ok(Value::Int(i64::MIN))
+    ));
+    assert!(matches!(
+        calculate(Op::Sub, &wide, &Value::Int(1)),
+        Ok(Value::Int(i64::MAX))
+    ));
+    assert!(matches!(
+        calculate(Op::Mul, &wide, &zero),
+        Ok(Value::Int(0))
+    ));
+    assert!(matches!(calculate(Op::Rem, &wide, &zero), Err(_)));
+}
+
+#[test]
+fn cancellation_across_empty_limbs() {
+    let x = Value::Big("1000000000000000000000000000000000001".to_string());
+    let y = Value::Big("-1000000000000000000000000000000000000".to_string());
+    assert!(matches!(calculate(Op::Add, &x, &y), Ok(Value::Int(1))));
+    assert!(matches!(calculate(Op::Rem, &x, &y), Ok(Value::Int(1))));
+    assert!(matches!(
+        calculate(Op::Rem, &y, &Value::Int(3)),
+        Ok(Value::Int(-1))
+    ));
+}

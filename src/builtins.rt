@@ -1,0 +1,311 @@
+//! Filters whose arguments are values. The evaluator handles argument
+//! generators, so each call here sees one tuple from the Cartesian product.
+
+mod format;
+mod math;
+mod regex;
+mod special;
+mod time;
+mod values;
+
+use crate::json::Value::{
+    Array, Big, Bool, Bytes, Decimal, Float, Int, Map, Null, Object, Raw, Str,
+};
+use crate::json::{self, Value};
+use crate::ops;
+
+type ResultValue = Result<Value, String>;
+type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + 'a;
+
+fn external_format(name: &str) -> bool {
+    matches!(
+        name,
+        "fromcbor"
+            | "fromcsv"
+            | "fromtsv"
+            | "fromlogfmt"
+            | "fromyaml"
+            | "fromtoml"
+            | "fromxml"
+            | "tocbor"
+            | "tologfmt"
+            | "toyaml"
+            | "totoml"
+            | "toxml"
+    )
+}
+
+pub fn accepts(name: &str, arity: usize) -> bool {
+    match arity {
+        0 => {
+            matches!(
+                name,
+                "type"
+                    | "isboolean"
+                    | "isnumber"
+                    | "isstring"
+                    | "isarray"
+                    | "isobject"
+                    | "isnan"
+                    | "isinfinite"
+                    | "isfinite"
+                    | "isnormal"
+                    | "values"
+                    | "nulls"
+                    | "booleans"
+                    | "numbers"
+                    | "finites"
+                    | "normals"
+                    | "strings"
+                    | "arrays"
+                    | "objects"
+                    | "iterables"
+                    | "scalars"
+                    | "not"
+                    | "length"
+                    | "keys"
+                    | "keys_unsorted"
+                    | "key_values"
+                    | "to_entries"
+                    | "from_entries"
+                    | "transpose"
+                    | "reverse"
+                    | "sort"
+                    | "unique"
+                    | "min"
+                    | "max"
+                    | "flatten"
+                    | "first"
+                    | "last"
+                    | "add"
+                    | "all"
+                    | "any"
+                    | "combinations"
+                    | "capture_of_match"
+                    | "tostring"
+                    | "tojson"
+                    | "fromjson"
+                    | "toboolean"
+                    | "tonumber"
+                    | "tobytes"
+                    | "explode"
+                    | "implode"
+                    | "utf8bytelength"
+                    | "trim"
+                    | "ltrim"
+                    | "rtrim"
+                    | "ascii_upcase"
+                    | "ascii_downcase"
+                    | "escape_sh"
+                    | "escape_html"
+                    | "unescape_html"
+                    | "encode_uri"
+                    | "decode_uri"
+                    | "encode_base64"
+                    | "decode_base64"
+                    | "@json"
+                    | "@text"
+                    | "@sh"
+                    | "@html"
+                    | "@htmld"
+                    | "@uri"
+                    | "@urid"
+                    | "@base64"
+                    | "@base64d"
+                    | "@csv"
+                    | "@tsv"
+                    | "tocsv"
+                    | "totsv"
+                    | "env"
+                    | "now"
+                    | "fromdate"
+                    | "fromdateiso8601"
+                    | "todate"
+                    | "todateiso8601"
+                    | "gmtime"
+                    | "localtime"
+                    | "mktime"
+            ) || math::unary_name(name)
+                || external_format(name)
+        }
+        1 => matches!(
+            name,
+            "has"
+                | "in"
+                | "contains"
+                | "inside"
+                | "indices"
+                | "index"
+                | "rindex"
+                | "bsearch"
+                | "flatten"
+                | "nth"
+                | "join"
+                | "combinations"
+                | "startswith"
+                | "endswith"
+                | "ltrimstr"
+                | "rtrimstr"
+                | "split"
+                | "strptime"
+                | "strftime"
+                | "strflocaltime"
+                | "test"
+                | "match"
+                | "capture"
+                | "splits"
+                | "scan"
+        ),
+        2 => {
+            matches!(
+                name,
+                "test"
+                    | "match"
+                    | "capture"
+                    | "splits"
+                    | "scan"
+                    | "scan_"
+                    | "split"
+                    | "matches"
+                    | "split_matches"
+                    | "split_"
+            ) || math::binary_name(name)
+        }
+        3 => name == "fma",
+        _ => false,
+    }
+}
+
+fn type_error(v: &Value, expected: &str) -> String {
+    format!("cannot use {} as {}", json::stringify(v), expected)
+}
+
+fn array(v: &Value) -> Result<&[Value], String> {
+    match v {
+        Array(a) => Ok(a),
+        _ => Err(type_error(v, "array")),
+    }
+}
+
+fn text(v: &Value) -> Result<&str, String> {
+    match v {
+        Str(s) => Ok(s),
+        _ => Err(type_error(v, "string")),
+    }
+}
+
+fn number(v: &Value) -> Result<f64, String> {
+    ops::number(v).map_err(|_| type_error(v, "number"))
+}
+
+fn integer(v: &Value) -> Result<i64, String> {
+    match v {
+        Int(i) => Ok(*i),
+        _ => Err(type_error(v, "integer")),
+    }
+}
+
+fn string(bytes: Vec<u8>) -> Value {
+    match String::from_utf8(bytes) {
+        Ok(s) => Str(s),
+        Err(e) => Raw(e.into_bytes()),
+    }
+}
+
+fn as_string(v: &Value) -> Value {
+    match v {
+        Str(_) | Raw(_) => v.clone(),
+        Bytes(b) => string(b.clone()),
+        _ => Str(json::stringify(v)),
+    }
+}
+
+fn type_name(v: &Value) -> &'static str {
+    match v {
+        Null => "null",
+        Bool(_) => "boolean",
+        Int(_) | Big(_) | Decimal(_) | Float(_) => "number",
+        Str(_) | Bytes(_) | Raw(_) => "string",
+        Array(_) => "array",
+        Object(_) | Map(_) => "object",
+    }
+}
+
+// jaq defines isfinite as isnumber and (isinfinite | not), so it accepts NaN.
+fn infinite(v: &Value) -> bool {
+    matches!(v, Float(_) | Decimal(_)) && matches!(number(v), Ok(x) if x.is_infinite())
+}
+
+fn finite(v: &Value) -> bool {
+    type_name(v) == "number" && !infinite(v)
+}
+
+fn normal(v: &Value) -> bool {
+    match v {
+        Int(i) => *i != 0,
+        Float(_) | Decimal(_) => matches!(number(v), Ok(x) if x != 0.0 && x.is_finite()),
+        Big(_) => true,
+        _ => false,
+    }
+}
+
+fn selects(name: &str, v: &Value) -> Option<bool> {
+    Some(match name {
+        "values" => !matches!(v, Null),
+        "nulls" => matches!(v, Null),
+        "booleans" => matches!(v, Bool(_)),
+        "numbers" => type_name(v) == "number",
+        "finites" => finite(v),
+        "normals" => normal(v),
+        "strings" => type_name(v) == "string",
+        "arrays" => matches!(v, Array(_)),
+        "objects" => matches!(v, Object(_) | Map(_)),
+        "iterables" => matches!(v, Object(_) | Map(_) | Array(_)),
+        "scalars" => !matches!(v, Object(_) | Map(_) | Array(_)),
+        _ => return None,
+    })
+}
+
+pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Result<(), String> {
+    if !accepts(name, args.len()) {
+        return Err(format!("undefined filter: {}/{}", name, args.len()));
+    }
+    if let Some(keep) = selects(name, input) {
+        return if keep { emit(input) } else { Ok(()) };
+    }
+    let value = match name {
+        "type" => Str(type_name(input).to_string()),
+        "not" => Bool(matches!(input, Null | Bool(false))),
+        "isboolean" => Bool(matches!(input, Bool(_))),
+        "isnumber" => Bool(type_name(input) == "number"),
+        "isstring" => Bool(type_name(input) == "string"),
+        "isarray" => Bool(matches!(input, Array(_))),
+        "isobject" => Bool(matches!(input, Object(_) | Map(_))),
+        "isnan" => Bool(matches!(input, Float(x) if x.is_nan())),
+        "isinfinite" => Bool(infinite(input)),
+        "isfinite" => Bool(finite(input)),
+        "isnormal" => Bool(normal(input)),
+        "env" => Object(std::env::vars().map(|(k, v)| (k, Str(v))).collect()),
+        "combinations" => return values::combinations(input, args, emit),
+        "fromjson" => return format::from_json(input, emit),
+        _ if external_format(name) => return crate::cli_formats::filter(name, input, emit),
+        "fromdate" | "fromdateiso8601" | "todate" | "todateiso8601" | "gmtime" | "localtime"
+        | "mktime" | "strptime" | "strftime" | "strflocaltime" | "now" => {
+            time::apply(name, args, input)?
+        }
+        "split" if args.len() == 2 => return regex::apply(name, args, input, emit),
+        "test" | "match" | "matches" | "capture" | "scan" | "scan_" | "split_" | "splits"
+        | "split_matches" => return regex::apply(name, args, input, emit),
+        "length" | "keys" | "keys_unsorted" | "key_values" | "to_entries" | "from_entries"
+        | "capture_of_match" | "transpose" | "reverse" | "sort" | "unique" | "min" | "max"
+        | "flatten" | "first" | "last" | "nth" | "add" | "all" | "any" | "has" | "in"
+        | "contains" | "inside" | "indices" | "index" | "rindex" | "bsearch" => {
+            values::apply(name, args, input)?
+        }
+        _ if math::unary_name(name) || math::binary_name(name) || name == "fma" => {
+            math::apply(name, args, input)?
+        }
+        _ => format::apply(name, args, input)?,
+    };
+    emit(&value)
+}

@@ -1,0 +1,516 @@
+//! Resolve dynamic indices against the input before walking the selected
+//! values. A multi-valued index produces a new whole path for each result.
+use super::*;
+use crate::index;
+
+pub(super) fn bind_indices(
+    steps: &[Step],
+    input: &Value,
+    env: &Env,
+    body: &mut dyn FnMut(&[Value]) -> Flow,
+) -> Flow {
+    bind_from(steps, input, env, &mut Vec::new(), body)
+}
+
+fn bind_from(
+    steps: &[Step],
+    input: &Value,
+    env: &Env,
+    keys: &mut Vec<Value>,
+    body: &mut dyn FnMut(&[Value]) -> Flow,
+) -> Flow {
+    let Some((step, rest)) = steps.split_first() else {
+        return body(keys);
+    };
+    match &step.lookup {
+        Lookup::Index(expr) => eval(expr, input, env, &mut |key| {
+            keys.push(key.clone());
+            let r = bind_from(rest, input, env, keys, body);
+            keys.pop();
+            r
+        }),
+        _ => {
+            keys.push(match &step.lookup {
+                Lookup::Key(s) => Value::Str(s.clone()),
+                _ => Value::Null,
+            });
+            let r = bind_from(rest, input, env, keys, body);
+            keys.pop();
+            r
+        }
+    }
+}
+
+pub(super) fn offset(len: usize, i: i64) -> Option<usize> {
+    index::offset(len, i < 0, i.unsigned_abs() as usize)
+}
+
+fn bound(v: &Value, len: usize, default: usize) -> Option<usize> {
+    match v {
+        Value::Null => Some(default),
+        Value::Int(i) => Some(index::clamp(len, *i < 0, i.unsigned_abs() as usize)),
+        _ => None,
+    }
+}
+
+pub(super) fn slice(k: &Value, len: usize) -> Option<(usize, usize)> {
+    let Value::Object(entries) = k else {
+        return None;
+    };
+    let mut start = 0;
+    let mut end = len;
+    for (name, v) in entries {
+        match name.as_str() {
+            "start" => start = bound(v, len, 0)?,
+            "end" => end = bound(v, len, len)?,
+            _ => {}
+        }
+    }
+    Some((start, end.max(start)))
+}
+
+pub(super) fn sequence(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Array(_) | Value::Bytes(_) | Value::Str(_) | Value::Raw(_)
+    )
+}
+
+// In a text string each valid Unicode scalar counts as one character,
+// as does each otherwise undecodable byte. Byte strings use byte offsets.
+pub(super) fn string_slice<'a>(v: &'a Value, k: &Value) -> Option<(&'a [u8], usize, usize)> {
+    let bytes = match v {
+        Value::Str(s) => s.as_bytes(),
+        Value::Bytes(b) => {
+            let (lo, hi) = slice(k, b.len())?;
+            return Some((b, lo, hi));
+        }
+        Value::Raw(b) => b.as_slice(),
+        _ => return None,
+    };
+    let mut boundaries = vec![0];
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let width = match bytes[pos] {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 1,
+        };
+        if width > 1
+            && pos + width <= bytes.len()
+            && std::str::from_utf8(&bytes[pos..pos + width]).is_ok()
+        {
+            pos += width;
+        } else {
+            pos += 1;
+        }
+        boundaries.push(pos);
+    }
+    let (lo, hi) = slice(k, boundaries.len() - 1)?;
+    Some((bytes, boundaries[lo], boundaries[hi]))
+}
+
+pub(super) fn string_like(v: &Value, bytes: Vec<u8>) -> Value {
+    if matches!(v, Value::Bytes(_)) {
+        Value::Bytes(bytes)
+    } else {
+        crate::cli::raw(bytes)
+    }
+}
+
+fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
+    if step.range && !sequence(v) {
+        return if step.optional {
+            Ok(())
+        } else {
+            Err(index_error(v, k))
+        };
+    }
+    select(v, k, step.optional, emit)
+}
+
+fn index_error(v: &Value, k: &Value) -> Signal {
+    format!("cannot index {} with {}", stringify(v), stringify(k)).into()
+}
+
+pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) -> Flow {
+    match (v, k) {
+        (Value::Null, _) => return emit(v),
+        (Value::Object(fields), _) => {
+            for (name, x) in fields {
+                if ops::string_key(k, name) {
+                    return emit(x);
+                }
+            }
+            return emit(&Value::Null);
+        }
+        (Value::Map(fields), _) => {
+            for (key, x) in fields {
+                if ops::compare(key, k) == Ordering::Equal {
+                    return emit(x);
+                }
+            }
+            return emit(&Value::Null);
+        }
+        (Value::Array(_) | Value::Bytes(_), Value::Big(_)) => return emit(&Value::Null),
+        (Value::Array(xs), Value::Int(i)) => {
+            return match offset(xs.len(), *i) {
+                Some(j) => emit(&xs[j]),
+                None => emit(&Value::Null),
+            };
+        }
+        (Value::Bytes(xs), Value::Int(i)) => {
+            return match offset(xs.len(), *i) {
+                Some(j) => emit(&Value::Int(xs[j] as i64)),
+                None => emit(&Value::Null),
+            };
+        }
+        (Value::Array(_), Value::Array(_)) => {
+            return calls::native("indices", &[k.clone()], v, emit)
+        }
+        (Value::Array(xs), _) => {
+            if let Some((a, b)) = slice(k, xs.len()) {
+                return emit(&Value::array(xs[a..b].to_vec()));
+            }
+        }
+        (Value::Bytes(_) | Value::Str(_) | Value::Raw(_), Value::Object(_)) => {
+            if let Some((bytes, a, b)) = string_slice(v, k) {
+                return emit(&string_like(v, bytes[a..b].to_vec()));
+            }
+        }
+        _ => {}
+    }
+    if optional {
+        Ok(())
+    } else {
+        Err(index_error(v, k))
+    }
+}
+
+pub(super) fn entries(
+    v: &Value,
+    optional: bool,
+    body: &mut dyn FnMut(&Value, &Value) -> Flow,
+) -> Flow {
+    match v {
+        Value::Array(xs) => {
+            for (i, x) in xs.iter().enumerate() {
+                body(&Value::Int(i as i64), x)?;
+            }
+        }
+        Value::Object(fields) => {
+            for (k, x) in fields {
+                body(&Value::Str(k.clone()), x)?;
+            }
+        }
+        Value::Map(fields) => {
+            for (k, x) in fields {
+                body(k, x)?;
+            }
+        }
+        _ if !optional => {
+            return Err(format!("cannot use {} as iterable (array or object)", stringify(v)).into())
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_>) -> Flow {
+    let Some((step, rest)) = steps.split_first() else {
+        return emit(v);
+    };
+    let mut next = |x: &Value| walk(rest, &keys[1..], x, emit);
+    if matches!(step.lookup, Lookup::Each) {
+        entries(v, step.optional, &mut |_, x| next(x))
+    } else {
+        lookup(step, v, &keys[0], &mut next)
+    }
+}
+
+pub(super) fn get(v: &Value, keys: &[Value], emit: &mut Emit<'_>) -> Flow {
+    match keys.split_first() {
+        Some((k, rest)) => select(v, k, false, &mut |next| get(next, rest, emit)),
+        None => emit(v),
+    }
+}
+
+type Trace<'a> = dyn FnMut(&[Value], &Value) -> Flow + 'a;
+
+fn walk_trace(
+    steps: &[Step],
+    keys: &[Value],
+    v: &Value,
+    p: &mut Vec<Value>,
+    emit: &mut Trace<'_>,
+) -> Flow {
+    let Some((step, rest)) = steps.split_first() else {
+        return emit(p, v);
+    };
+    let mut next = |k: &Value, x: &Value| {
+        p.push(k.clone());
+        let r = walk_trace(rest, &keys[1..], x, p, emit);
+        p.pop();
+        r
+    };
+    if matches!(step.lookup, Lookup::Each) {
+        entries(v, step.optional, &mut next)
+    } else {
+        lookup(step, v, &keys[0], &mut |x| next(&keys[0], x))
+    }
+}
+
+fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
+    emit(p, v)?;
+    entries(v, true, &mut |k, x| {
+        p.push(k.clone());
+        let r = descend(x, p, emit);
+        p.pop();
+        r
+    })
+}
+
+pub(super) fn selector(name: &str) -> bool {
+    matches!(
+        name,
+        "values"
+            | "nulls"
+            | "booleans"
+            | "numbers"
+            | "finites"
+            | "normals"
+            | "strings"
+            | "arrays"
+            | "objects"
+            | "iterables"
+            | "scalars"
+    )
+}
+
+fn trace_fold(
+    values: &[Value],
+    each: bool,
+    pat: &Pattern,
+    args: &[Expr],
+    input: &Value,
+    env: &Env,
+    p: &[Value],
+    emit: &mut Trace<'_>,
+) -> Flow {
+    let Some((v, rest)) = values.split_first() else {
+        return if each { Ok(()) } else { emit(p, input) };
+    };
+    bind(pat, v, env, &mut |ctx| {
+        trace(&args[1], input, ctx, p, &mut |path, x| {
+            if each {
+                if args.len() == 3 {
+                    trace(&args[2], x, ctx, path, emit)?;
+                } else {
+                    emit(path, x)?;
+                }
+            }
+            trace_fold(rest, each, pat, args, x, env, path, emit)
+        })
+    })
+}
+
+fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_>) -> Flow {
+    match expr {
+        Expr::Id => emit(p, input),
+        Expr::Empty => Ok(()),
+        Expr::Alt(l, r) => trace(alternative(l, r, input, env)?, input, env, p, emit),
+        Expr::Pipe(l, r) => trace(l, input, env, p, &mut |path, x| {
+            trace(r, x, env, path, emit)
+        }),
+        Expr::Comma(l, r) => {
+            trace(l, input, env, p, emit)?;
+            trace(r, input, env, p, emit)
+        }
+        Expr::Path(base, steps) => trace(base, input, env, p, &mut |path, v| {
+            bind_indices(steps, input, env, &mut |keys| {
+                walk_trace(steps, keys, v, &mut path.to_vec(), emit)
+            })
+        }),
+        Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
+            bind(pat, v, env, &mut |ctx| trace(body, input, ctx, p, emit))
+        }),
+        Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
+        Expr::Fold(each, values, pat, args) => {
+            let xs = collect(values, input, env)?;
+            trace(&args[0], input, env, p, &mut |path, x| {
+                trace_fold(&xs, *each, pat, args, x, env, path, emit)
+            })
+        }
+        Expr::Try(body, catch) => {
+            let mut downstream = false;
+            let r = trace(body, input, env, p, &mut |path, x| {
+                let status = emit(path, x);
+                downstream = status.is_err();
+                status
+            });
+            match r {
+                Err(Signal::Error(v)) if !downstream => trace(catch, &v, env, p, emit),
+                result => result,
+            }
+        }
+        Expr::If(cases, other) => trace_if(cases, other, input, env, p, emit),
+        Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(), "first" | "last") => {
+            let index = Value::Int(if name == "first" { 0 } else { -1 });
+            let mut path = p.to_vec();
+            path.push(index.clone());
+            select(input, &index, false, &mut |v| emit(&path, v))
+        }
+        Expr::Call(name, args) if args.len() == 1 && name == "nth" => {
+            eval(&args[0], input, env, &mut |k| {
+                let mut path = p.to_vec();
+                path.push(k.clone());
+                select(input, k, false, &mut |v| emit(&path, v))
+            })
+        }
+        Expr::Call(name, args) if args.is_empty() && selector(name) => {
+            eval(expr, input, env, &mut |x| emit(p, x))
+        }
+        Expr::Call(name, args) if args.len() == 1 && name == "getpath" => {
+            eval(&args[0], input, env, &mut |keys| {
+                let Value::Array(keys) = keys else {
+                    return Err("expected path array".to_string().into());
+                };
+                let mut path = p.to_vec();
+                path.extend_from_slice(keys);
+                get(input, keys, &mut |v| emit(&path, v))
+            })
+        }
+        Expr::Call(name, args) if args.len() == 1 && matches!(name.as_str(), "first" | "last") => {
+            let mut last = None;
+            let id = env.id();
+            let status = trace(&args[0], input, env, p, &mut |path, x| {
+                if name == "first" {
+                    emit(path, x)?;
+                    return Err(Signal::Stop(id));
+                }
+                last = Some((path.to_vec(), x.clone()));
+                Ok(())
+            });
+            calls::stopped(status, id)?;
+            if let Some((path, x)) = last {
+                emit(&path, &x)?;
+            }
+            Ok(())
+        }
+        Expr::Call(name, args) if name.as_str() == "recurse" && args.is_empty() => {
+            descend(input, &mut p.to_vec(), emit)
+        }
+        Expr::Call(name, args) if name.as_str() == "select" && args.len() == 1 => {
+            eval(&args[0], input, env, &mut |x| {
+                if truthy(x) {
+                    emit(p, input)
+                } else {
+                    Ok(())
+                }
+            })
+        }
+        Expr::Call(name, args) if matches!(name.as_str(), "limit" | "skip") && args.len() == 2 => {
+            eval(&args[0], input, env, &mut |n| {
+                let Value::Int(n) = n else {
+                    return Err("expected integer count".to_string().into());
+                };
+                let take = name.as_str() == "limit";
+                if take && *n <= 0 {
+                    return Ok(());
+                }
+                let mut left = (*n).max(0);
+                let id = env.id();
+                let r = trace(&args[1], input, env, p, &mut |path, v| {
+                    if left <= 0 || take {
+                        emit(path, v)?;
+                    }
+                    left -= 1;
+                    if take && left == 0 {
+                        Err(Signal::Stop(id))
+                    } else {
+                        Ok(())
+                    }
+                });
+                calls::stopped(r, id)
+            })
+        }
+        Expr::Call(name, args) => {
+            if let Some(result) = calls::user(name, args, input, env, &mut |body, ctx, _| {
+                trace(body, input, ctx, p, emit)
+            }) {
+                return result;
+            }
+            Err("invalid path expression".to_string().into())
+        }
+        _ => Err("invalid path expression".to_string().into()),
+    }
+}
+
+fn trace_if(
+    cases: &[(Expr, Expr)],
+    other: &Expr,
+    input: &Value,
+    env: &Env,
+    p: &[Value],
+    emit: &mut Trace<'_>,
+) -> Flow {
+    let Some(((test, yes), rest)) = cases.split_first() else {
+        return trace(other, input, env, p, emit);
+    };
+    eval(test, input, env, &mut |v| {
+        if truthy(v) {
+            trace(yes, input, env, p, emit)
+        } else {
+            trace_if(rest, other, input, env, p, emit)
+        }
+    })
+}
+
+pub(super) fn paths(
+    name: &str,
+    args: &[Expr],
+    input: &Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    if name == "pick" {
+        let mut result = Value::Object(Vec::new());
+        trace(&args[0], input, env, &[], &mut |path, v| {
+            let mut leaf = v.clone();
+            for key in path.iter().rev() {
+                let mut obj = Value::Object(Vec::new());
+                json::insert(&mut obj, key.clone(), leaf);
+                leaf = obj;
+            }
+            result = ops::binary(Op::Mul, &result, &leaf)?;
+            Ok(())
+        })?;
+        return emit(&result);
+    }
+    if name == "paths" {
+        return descend(input, &mut Vec::new(), &mut |p, x| {
+            if p.is_empty() {
+                return Ok(());
+            }
+            if args.is_empty() {
+                return emit(&Value::array(p.to_vec()));
+            }
+            eval(&args[0], x, env, &mut |v| {
+                if truthy(v) {
+                    emit(&Value::array(p.to_vec()))
+                } else {
+                    Ok(())
+                }
+            })
+        });
+    }
+    trace(&args[0], input, env, &[], &mut |path, value| {
+        let key = Value::array(path.to_vec());
+        if name == "path_value" {
+            emit(&Value::array(vec![key, value.clone()]))
+        } else {
+            emit(&key)
+        }
+    })
+}

@@ -1,4 +1,4 @@
-"""Run CLI tests with an optional second pass over the common jaq subset."""
+"""Run CLI tests with an optional second pass against jaq."""
 
 import argparse
 import json
@@ -42,6 +42,24 @@ class Compatibility(CLI):
         self.check(["-c", ".[]"], '[\n  {"k":"[}]"},\n  "}"\n]\n[3]', [{"k": "[}]"}, "}", 3])
         wide = {str(i): i for i in range(70)}
         self.check(["-c", ".[]"], json.dumps(wide)[:-1] + ', "0":100}', [100, *range(1, 70)])
+
+    def test_default_filter(self):
+        self.check([], "", [])
+        self.check([], '{"a":[1]}', '{\n  "a": [\n    1\n  ]\n}\n')
+
+    def test_extended_numbers_and_literals(self):
+        self.check(["-c", "."], "01 truefalse", [1, True, False])
+        self.check(["-c", "."], "1e400 0.10 1.234567890123456789 -0.00",
+                   "1e400\n0.10\n1.234567890123456789\n-0.00\n")
+        self.check(["-nc", "1 / 0, 1e308 * 10, 0 / 0"], "", "Infinity\nInfinity\nNaN\n")
+        self.check(["-nc", "9223372036854775807 + 1"], "", [2**63])
+        self.check(["-nc", "1.2300 | -., .+0"], "", "-1.2300\n1.23\n")
+
+    def test_static_errors(self):
+        for expr in ("unknown", "def f: missing; .", "def f:g; def g:1; f",
+                     "$x", "break $x", "empty | missing", "false and not_a_function",
+                     "length(0)", "def f($x): .; $x", "def f(a): $a; f(1)"):
+            self.check(["-c", expr], "", [], 3)
 
     def test_paths(self):
         self.check(["-c", ".[].name"], '[{"name":"Alice"},{"name":"Bob"}]',
@@ -112,7 +130,6 @@ class Compatibility(CLI):
 
 class RjaqOnly(CLI):
     def test_usage(self):
-        self.check([], "", [], 2)
         self.check(["--unknown", "."], "", [], 2)
         with tempfile.TemporaryDirectory() as folder:
             self.check([".", Path(folder, "missing")], "", [], 2)
@@ -123,14 +140,13 @@ class RjaqOnly(CLI):
             self.check(["-c", expr], "null", [], 3)
 
     def test_bad_input(self):
-        for text in ("[1,]", '{"k":}', "01", "1e", "1e400", "truefalse",
+        for text in ("[1,]", '{"k":}', "1e",
                      r'"\ud800"', r'"\ude80"', r'"\z"', "[" * 150 + "]" * 150):
             self.check(["-c", "."], text, [], 5)
         self.check(["-c", "."], "1 2 [", [1, 2], 5)
 
     def test_eval_errors(self):
-        for expr in ("1 / 0", "0 % 0", "9223372036854775807 + 1", "1e308 * 10",
-                     '1 + "2"', ".[]"):
+        for expr in ("0 % 0", '1 + "2"', ".[]"):
             self.check(["-nc", expr], "", [], 5)
 
 

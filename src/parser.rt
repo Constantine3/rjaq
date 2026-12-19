@@ -1,8 +1,9 @@
-//! The filter lexer reads one token at a time. JSON literals share the input decoder.
-
+//! Recursive descent for filters, with precedence climbing for binary operators.
+//! Strings and filter literals share the extended JSON escape decoder.
 use crate::json::{literal, Value};
 
 const MAX_DEPTH: usize = 128;
+type Parsed<T> = Result<T, String>;
 
 #[derive(Clone, Copy)]
 pub enum Op {
@@ -19,6 +20,14 @@ pub enum Op {
     Ge,
 }
 
+#[derive(Clone, Copy)]
+pub enum Assign {
+    Set,
+    Update,
+    Math(Op),
+    Default,
+}
+
 pub enum Expr {
     Id,
     Literal(Value),
@@ -26,17 +35,41 @@ pub enum Expr {
     Pipe(Box<Expr>, Box<Expr>),
     Comma(Box<Expr>, Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
+    Logic(bool, Box<Expr>, Box<Expr>),
+    Alt(Box<Expr>, Box<Expr>),
+    Update(Assign, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Collect(Box<Expr>),
-    Try(Box<Expr>),
+    Interpolate(Vec<Expr>),
+    Object(Vec<(Expr, Expr)>),
+    Try(Box<Expr>, Box<Expr>),
+    If(Vec<(Expr, Expr)>, Box<Expr>),
+    Var(String),
+    Bind(Box<Expr>, Pattern, Box<Expr>),
+    Def(Vec<Definition>, Box<Expr>),
+    Call(String, Vec<Expr>),
+    Fold(bool, Box<Expr>, Pattern, Vec<Expr>),
+    Label(String, Box<Expr>),
+    Break(String),
     Empty,
+}
+
+pub struct Definition {
+    pub name: String,
+    pub args: Vec<String>,
+    pub body: Expr,
+}
+
+pub enum Pattern {
+    Var(String),
+    Parts(Vec<(Expr, Pattern)>),
 }
 
 pub struct Step {
     pub lookup: Lookup,
     pub optional: bool,
+    pub range: bool,
 }
-
 pub enum Lookup {
     Key(String),
     Index(Expr),
@@ -45,237 +78,571 @@ pub enum Lookup {
 
 enum Infix {
     Pipe,
+    Bind,
     Comma,
     Binary(Op),
+    Logic(bool),
+    Alt,
+    Update(Assign),
+}
+
+fn string(s: &str) -> Expr {
+    Expr::Literal(Value::Str(s.to_string()))
+}
+fn field(key: String) -> Expr {
+    Expr::Path(
+        Box::new(Expr::Id),
+        vec![Step {
+            lookup: Lookup::Key(key),
+            range: false,
+            optional: false,
+        }],
+    )
+}
+fn word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+fn guard(depth: usize) -> Parsed<()> {
+    if depth >= MAX_DEPTH {
+        Err("filter nesting limit exceeded".to_string())
+    } else {
+        Ok(())
+    }
 }
 
 struct Lexer<'a> {
     text: &'a str,
     pos: usize,
 }
-
 impl Lexer<'_> {
     fn error(&self, message: &str) -> String {
         format!("{} at byte {}", message, self.pos)
     }
-
     fn peek(&self) -> Option<u8> {
         self.text.as_bytes().get(self.pos).copied()
     }
-
-    fn take(&mut self, byte: u8) -> bool {
-        if self.peek() == Some(byte) {
-            self.pos += 1;
-            return true;
-        }
-        false
+    fn rest(&self) -> &str {
+        &self.text[self.pos..]
     }
-
+    fn take(&mut self, b: u8) -> bool {
+        if self.peek() == Some(b) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
     fn space(&mut self) {
-        while let Some(byte) = self.peek() {
-            if byte.is_ascii_whitespace() {
+        loop {
+            while self.peek().is_some_and(|b| b.is_ascii_whitespace()) {
                 self.pos += 1;
-            } else if byte == b'#' {
-                while !matches!(self.peek(), None | Some(b'\n')) {
-                    self.pos += 1;
+            }
+            if !self.take(b'#') {
+                return;
+            }
+            let mut escaped = false;
+            while let Some(b) = self.peek() {
+                self.pos += 1;
+                if b == b'\n' && !escaped {
+                    break;
                 }
+                escaped = b == b'\\' && !escaped;
+            }
+        }
+    }
+    fn expect(&mut self, b: u8) -> Parsed<()> {
+        self.space();
+        if self.take(b) {
+            Ok(())
+        } else {
+            Err(self.error(&format!("expected '{}'", b as char)))
+        }
+    }
+    fn at(&self, keyword: &str) -> bool {
+        self.rest().starts_with(keyword)
+            && !self
+                .text
+                .as_bytes()
+                .get(self.pos + keyword.len())
+                .is_some_and(|b| word(*b))
+    }
+    fn eat(&mut self, keyword: &str) -> bool {
+        self.space();
+        if !self.at(keyword) {
+            return false;
+        }
+        self.pos += keyword.len();
+        true
+    }
+    fn need(&mut self, keyword: &str) -> Parsed<()> {
+        if self.eat(keyword) {
+            Ok(())
+        } else {
+            Err(self.error(&format!("expected '{}'", keyword)))
+        }
+    }
+    fn name(&mut self) -> Parsed<String> {
+        let start = self.pos;
+        self.take(b'@');
+        if !matches!(self.peek(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_')) {
+            return Err(self.error("expected identifier"));
+        }
+        while self.peek().is_some_and(word) {
+            self.pos += 1;
+        }
+        while self.rest().starts_with("::") {
+            self.pos += 2;
+            if !self.peek().is_some_and(word) {
+                return Err(self.error("expected a qualified name"));
+            }
+            while self.peek().is_some_and(word) {
+                self.pos += 1;
+            }
+        }
+        Ok(self.text[start..self.pos].to_string())
+    }
+    fn var(&mut self) -> Parsed<String> {
+        self.expect(b'$')?;
+        self.name()
+    }
+    fn infix(&self, comma: bool) -> Option<(Infix, u8, usize)> {
+        let s = self.rest();
+        if s.starts_with("//=") {
+            return Some((Infix::Update(Assign::Default), 3, 3));
+        }
+        if s.starts_with("//") {
+            return Some((Infix::Alt, 4, 2));
+        }
+        if self.at("as") {
+            return Some((Infix::Bind, 2, 2));
+        }
+        if self.at("or") {
+            return Some((Infix::Logic(false), 5, 2));
+        }
+        if self.at("and") {
+            return Some((Infix::Logic(true), 6, 3));
+        }
+        let b = self.peek()?;
+        if self.text.as_bytes().get(self.pos + 1) == Some(&b'=') {
+            let op = match b {
+                b'=' => return Some((Infix::Binary(Op::Eq), 7, 2)),
+                b'!' => return Some((Infix::Binary(Op::Ne), 7, 2)),
+                b'<' => return Some((Infix::Binary(Op::Le), 8, 2)),
+                b'>' => return Some((Infix::Binary(Op::Ge), 8, 2)),
+                b'|' => Assign::Update,
+                b'+' => Assign::Math(Op::Add),
+                b'-' => Assign::Math(Op::Sub),
+                b'*' => Assign::Math(Op::Mul),
+                b'/' => Assign::Math(Op::Div),
+                b'%' => Assign::Math(Op::Rem),
+                _ => return None,
+            };
+            return Some((Infix::Update(op), 3, 2));
+        }
+        let (op, prec) = match b {
+            b'|' => return Some((Infix::Pipe, 0, 1)),
+            b',' if comma => return Some((Infix::Comma, 1, 1)),
+            b'=' => return Some((Infix::Update(Assign::Set), 3, 1)),
+            b'<' => (Op::Lt, 8),
+            b'>' => (Op::Gt, 8),
+            b'+' => (Op::Add, 9),
+            b'-' => (Op::Sub, 9),
+            b'*' => (Op::Mul, 10),
+            b'/' => (Op::Div, 10),
+            b'%' => (Op::Rem, 11),
+            _ => return None,
+        };
+        Some((Infix::Binary(op), prec, 1))
+    }
+    fn expression(&mut self, min: u8, comma: bool, depth: usize) -> Parsed<Expr> {
+        guard(depth)?;
+        let mut left = self.postfix(depth)?;
+        let mut height = depth;
+        self.space();
+        while let Some((op, prec, width)) = self.infix(comma) {
+            if prec < min {
+                break;
+            }
+            height += 1;
+            guard(height)?;
+            self.pos += width;
+            if matches!(op, Infix::Bind) {
+                let pat = self.pattern(depth + 1)?;
+                self.expect(b'|')?;
+                let body = self.expression(0, comma, depth + 1)?;
+                return Ok(Expr::Bind(Box::new(left), pat, Box::new(body)));
+            }
+            let next = if matches!(op, Infix::Pipe | Infix::Update(_)) {
+                prec
             } else {
+                prec + 1
+            };
+            let right = self.expression(next, comma, depth + 1)?;
+            let (l, r) = (Box::new(left), Box::new(right));
+            left = match op {
+                Infix::Pipe => Expr::Pipe(l, r),
+                Infix::Comma => Expr::Comma(l, r),
+                Infix::Binary(kind) => Expr::Binary(kind, l, r),
+                Infix::Logic(and) => Expr::Logic(and, l, r),
+                Infix::Alt => Expr::Alt(l, r),
+                Infix::Update(kind) => Expr::Update(kind, l, r),
+                Infix::Bind => return Err(self.error("invalid binding")),
+            };
+        }
+        Ok(left)
+    }
+    fn term(&mut self, depth: usize) -> Parsed<Expr> {
+        self.expression(0, true, depth)
+    }
+    fn postfix(&mut self, depth: usize) -> Parsed<Expr> {
+        guard(depth)?;
+        self.space();
+        let start = self.pos;
+        let mut base = self.atom(depth)?;
+        let mut steps: Vec<Step> = Vec::new();
+        let mut size = depth;
+        loop {
+            guard(size)?;
+            self.space();
+            let mut range = false;
+            let lookup = if self.take(b'.') {
+                let initial = self.pos == start + 1;
+                if matches!(self.peek(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')) {
+                    Lookup::Key(self.name()?)
+                } else {
+                    self.space();
+                    if self.peek() == Some(b'"') {
+                        Lookup::Index(self.interpolated("tostring", depth + 1)?)
+                    } else if self.peek() == Some(b'@') {
+                        let fmt = self.name()?;
+                        self.space();
+                        Lookup::Index(self.interpolated(&fmt, depth + 1)?)
+                    } else if initial || self.peek() == Some(b'[') {
+                        continue;
+                    } else {
+                        return Err(self.error("expected a field or index after '.'"));
+                    }
+                }
+            } else if self.take(b'[') {
+                self.space();
+                if self.take(b']') {
+                    Lookup::Each
+                } else {
+                    let has_low = self.peek() != Some(b':');
+                    let low = if has_low {
+                        self.term(depth + 1)?
+                    } else {
+                        Expr::Empty
+                    };
+                    let index = if self.take(b':') {
+                        range = true;
+                        self.space();
+                        let mut fields = Vec::new();
+                        if has_low {
+                            fields.push((string("start"), low));
+                        }
+                        if self.peek() != Some(b']') {
+                            fields.push((string("end"), self.term(depth + 1)?));
+                        }
+                        Expr::Object(fields)
+                    } else {
+                        low
+                    };
+                    self.expect(b']')?;
+                    Lookup::Index(index)
+                }
+            } else if self.take(b'?') {
+                if let Some(last) = steps.last_mut() {
+                    last.optional = true;
+                } else {
+                    base = Expr::Try(Box::new(base), Box::new(Expr::Empty));
+                    size += 1;
+                }
+                continue;
+            } else {
+                break;
+            };
+            steps.push(Step {
+                lookup,
+                range,
+                optional: false,
+            });
+            size += 1;
+        }
+        if steps.is_empty() {
+            Ok(base)
+        } else {
+            Ok(Expr::Path(Box::new(base), steps))
+        }
+    }
+    fn args(&mut self, depth: usize) -> Parsed<Vec<Expr>> {
+        let mut args = Vec::new();
+        self.space();
+        if self.take(b'(') {
+            loop {
+                args.push(self.term(depth + 1)?);
+                if !self.take(b';') {
+                    break;
+                }
+            }
+            self.expect(b')')?;
+        }
+        Ok(args)
+    }
+    fn atom(&mut self, depth: usize) -> Parsed<Expr> {
+        let Some(b) = self.peek() else {
+            return Err(self.error("expected a filter"));
+        };
+        if self.rest().starts_with("..") {
+            self.pos += 2;
+            return Ok(Expr::Call("recurse".to_string(), Vec::new()));
+        }
+        match b {
+            b'.' => Ok(Expr::Id),
+            b'$' => Ok(Expr::Var(self.var()?)),
+            b'(' => {
+                self.pos += 1;
+                let inner = self.term(depth + 1)?;
+                self.expect(b')')?;
+                Ok(inner)
+            }
+            b'[' => {
+                self.pos += 1;
+                self.space();
+                if self.take(b']') {
+                    return Ok(Expr::Literal(Value::array(Vec::new())));
+                }
+                let inner = self.term(depth + 1)?;
+                self.expect(b']')?;
+                Ok(Expr::Collect(Box::new(inner)))
+            }
+            b'{' => self.object(depth + 1),
+            b'"' => self.interpolated("tostring", depth + 1),
+            b'-' if !matches!(self.text.as_bytes().get(self.pos + 1), Some(b'0'..=b'9')) => {
+                self.pos += 1;
+                Ok(Expr::Neg(Box::new(self.postfix(depth + 1)?)))
+            }
+            b'0'..=b'9' | b'-' => Ok(Expr::Literal(literal(self.text, &mut self.pos)?)),
+            _ => self.named(depth),
+        }
+    }
+    fn named(&mut self, depth: usize) -> Parsed<Expr> {
+        let name = self.name()?;
+        match name.as_str() {
+            "def" => self.defs(depth + 1),
+            "if" => {
+                let mut cases = Vec::new();
+                loop {
+                    let condition = self.term(depth + 1)?;
+                    self.need("then")?;
+                    let yes = self.term(depth + 1)?;
+                    cases.push((condition, yes));
+                    if !self.eat("elif") {
+                        break;
+                    }
+                }
+                let other = if self.eat("else") {
+                    self.term(depth + 1)?
+                } else {
+                    Expr::Id
+                };
+                self.need("end")?;
+                Ok(Expr::If(cases, Box::new(other)))
+            }
+            "try" => {
+                let body = self.postfix(depth + 1)?;
+                let catch = if self.eat("catch") {
+                    self.postfix(depth + 1)?
+                } else {
+                    Expr::Empty
+                };
+                Ok(Expr::Try(Box::new(body), Box::new(catch)))
+            }
+            "label" => {
+                let var = self.var()?;
+                self.expect(b'|')?;
+                Ok(Expr::Label(var, Box::new(self.term(depth + 1)?)))
+            }
+            "break" => Ok(Expr::Break(self.var()?)),
+            "reduce" | "foreach" => {
+                let values = self.postfix(depth + 1)?;
+                self.need("as")?;
+                let pat = self.pattern(depth + 1)?;
+                let args = self.args(depth + 1)?;
+                let each = name.as_str() == "foreach";
+                if args.len() != 2 && !(each && args.len() == 3) {
+                    return Err(self.error("expected initializer, update and optional projection"));
+                }
+                Ok(Expr::Fold(each, Box::new(values), pat, args))
+            }
+            "end" | "then" | "elif" | "else" | "catch" | "as" => {
+                Err(self.error("unexpected keyword"))
+            }
+            _ => {
+                self.space();
+                if name.starts_with('@') && self.peek() == Some(b'"') {
+                    return self.interpolated(&name, depth + 1);
+                }
+                Ok(Expr::Call(name, self.args(depth)?))
+            }
+        }
+    }
+    fn defs(&mut self, depth: usize) -> Parsed<Expr> {
+        let mut items = Vec::new();
+        loop {
+            self.space();
+            let name = self.name()?;
+            self.space();
+            let mut args = Vec::new();
+            if self.take(b'(') {
+                loop {
+                    self.space();
+                    let var = self.take(b'$');
+                    let id = self.name()?;
+                    args.push(if var { format!("${}", id) } else { id });
+                    self.space();
+                    if !self.take(b';') {
+                        break;
+                    }
+                }
+                self.expect(b')')?;
+            }
+            self.expect(b':')?;
+            let body = self.term(depth + 1)?;
+            self.expect(b';')?;
+            items.push(Definition { name, args, body });
+            if !self.eat("def") {
                 break;
             }
         }
+        Ok(Expr::Def(items, Box::new(self.term(depth)?)))
     }
-
-    // Recognize .name and ."quoted key", leaving the bracket in .[index] for the parser.
-    fn field(&mut self) -> Result<Option<String>, String> {
-        self.pos += 1;
-        if self.peek() == Some(b'.') {
-            return Err(self.error("recursive descent is unsupported"));
+    fn key(&mut self, depth: usize) -> Parsed<Expr> {
+        self.space();
+        if self.take(b'(') {
+            let e = self.term(depth)?;
+            self.expect(b')')?;
+            Ok(e)
+        } else if self.peek() == Some(b'"') {
+            self.interpolated("tostring", depth)
+        } else if self.peek() == Some(b'$') {
+            Ok(Expr::Var(self.var()?))
+        } else {
+            Ok(Expr::Literal(Value::Str(self.name()?)))
         }
-        if let Some(byte) = self.peek() {
-            if byte.is_ascii_alphabetic() || byte == b'_' {
-                let start = self.pos;
-                while let Some(ch) = self.peek() {
-                    if !ch.is_ascii_alphanumeric() && ch != b'_' {
-                        break;
-                    }
+    }
+    fn object(&mut self, depth: usize) -> Parsed<Expr> {
+        guard(depth)?;
+        self.expect(b'{')?;
+        let mut pairs = Vec::new();
+        self.space();
+        while !self.take(b'}') {
+            let key = self.key(depth + 1)?;
+            self.space();
+            if self.take(b':') {
+                pairs.push((key, self.expression(0, false, depth + 1)?));
+            } else {
+                match key {
+                    Expr::Var(name) => pairs.push((string(&name), Expr::Var(name))),
+                    Expr::Literal(Value::Str(name)) => pairs.push((string(&name), field(name))),
+                    _ => return Err(self.error("expected ':' after object key")),
+                }
+            }
+            self.space();
+            if !self.take(b',') {
+                self.expect(b'}')?;
+                break;
+            }
+            self.space();
+        }
+        Ok(Expr::Object(pairs))
+    }
+    fn pattern(&mut self, depth: usize) -> Parsed<Pattern> {
+        guard(depth)?;
+        self.space();
+        if self.peek() == Some(b'$') {
+            return Ok(Pattern::Var(self.var()?));
+        }
+        let array = self.take(b'[');
+        if !array {
+            self.expect(b'{')?;
+        }
+        let end = if array { b']' } else { b'}' };
+        let mut entries = Vec::new();
+        self.space();
+        while !self.take(end) {
+            if array {
+                entries.push((
+                    Expr::Literal(Value::Int(entries.len() as i64)),
+                    self.pattern(depth + 1)?,
+                ));
+            } else {
+                let key = self.key(depth + 1)?;
+                self.space();
+                if self.take(b':') {
+                    entries.push((key, self.pattern(depth + 1)?));
+                } else if let Expr::Var(name) = key {
+                    entries.push((string(&name), Pattern::Var(name)));
+                } else {
+                    return Err(self.error("expected a binding"));
+                }
+            }
+            self.space();
+            if !self.take(b',') {
+                self.expect(end)?;
+                break;
+            }
+            self.space();
+        }
+        Ok(Pattern::Parts(entries))
+    }
+    fn interpolated(&mut self, fmt: &str, depth: usize) -> Parsed<Expr> {
+        guard(depth)?;
+        self.expect(b'"')?;
+        let mut start = self.pos;
+        let mut parts = Vec::new();
+        loop {
+            let Some(byte) = self.peek() else {
+                return Err(self.error("unterminated string"));
+            };
+            if byte == b'"' || (byte == b'\\' && self.rest().starts_with("\\(")) {
+                let token = format!("\"{}\"", &self.text[start..self.pos]);
+                let mut cursor = 0;
+                let text = literal(&token, &mut cursor)?;
+                parts.push(Expr::Literal(text));
+                self.pos += 1;
+                if byte == b'"' {
+                    break;
+                }
+                self.pos += 1;
+                let expr = self.term(depth + 1)?;
+                self.expect(b')')?;
+                parts.push(Expr::Pipe(
+                    Box::new(expr),
+                    Box::new(Expr::Call(fmt.to_string(), Vec::new())),
+                ));
+                start = self.pos;
+            } else {
+                self.pos += 1;
+                if byte == b'\\' && self.peek().is_some() {
                     self.pos += 1;
                 }
-                return Ok(Some(self.text[start..self.pos].to_string()));
             }
         }
-        self.space();
-        if self.peek() == Some(b'"') {
-            if let Value::Str(key) = literal(self.text, &mut self.pos)? {
-                return Ok(Some(key));
-            }
+        if parts.len() == 1 {
+            Ok(parts.remove(0))
+        } else {
+            Ok(Expr::Interpolate(parts))
         }
-        Ok(None)
-    }
-
-    // Return the operator, precedence and token width without consuming it.
-    // In jaq, % binds tighter than * and /, and ordering binds tighter than equality.
-    fn infix(&self) -> Option<(Infix, u8, usize)> {
-        let next = self.text.as_bytes().get(self.pos + 1).copied();
-        let (op, prec, width) = match self.peek()? {
-            b'|' => return Some((Infix::Pipe, 1, 1)),
-            b',' => return Some((Infix::Comma, 2, 1)),
-            b'=' if next == Some(b'=') => (Op::Eq, 3, 2),
-            b'!' if next == Some(b'=') => (Op::Ne, 3, 2),
-            b'<' if next == Some(b'=') => (Op::Le, 4, 2),
-            b'>' if next == Some(b'=') => (Op::Ge, 4, 2),
-            b'<' => (Op::Lt, 4, 1),
-            b'>' => (Op::Gt, 4, 1),
-            b'+' => (Op::Add, 5, 1),
-            b'-' => (Op::Sub, 5, 1),
-            b'*' => (Op::Mul, 6, 1),
-            b'/' => (Op::Div, 6, 1),
-            b'%' => (Op::Rem, 7, 1),
-            _ => return None,
-        };
-        Some((Infix::Binary(op), prec, width))
     }
 }
 
-pub fn parse(text: &str) -> Result<Expr, String> {
+pub fn parse(text: &str) -> Parsed<Expr> {
     let mut lex = Lexer { text, pos: 0 };
-    let (expr, _) = expression(&mut lex, 0, 0)?;
+    let expr = lex.term(0)?;
+    lex.space();
     if lex.peek().is_some() {
         return Err(lex.error("unexpected token after filter"));
     }
     Ok(expr)
-}
-
-// Bound both the parser call stack (e.g. nested parentheses) and the resulting
-// tree height (e.g. a long left-associative sum, parsed iteratively).
-fn expression(lex: &mut Lexer, min: u8, depth: usize) -> Result<(Expr, usize), String> {
-    lex.space();
-    if depth >= MAX_DEPTH {
-        return Err(lex.error("filter nesting limit exceeded"));
-    }
-    let (mut left, mut height) = postfix(lex, depth)?;
-    while let Some((op, prec, width)) = lex.infix() {
-        if prec < min {
-            break;
-        }
-        lex.pos += width;
-        let right_min = if matches!(op, Infix::Pipe) {
-            prec
-        } else {
-            prec + 1
-        };
-        let (right, size) = expression(lex, right_min, depth + 1)?;
-        let (lhs, rhs) = (Box::new(left), Box::new(right));
-        left = match op {
-            Infix::Pipe => Expr::Pipe(lhs, rhs),
-            Infix::Comma => Expr::Comma(lhs, rhs),
-            Infix::Binary(kind) => Expr::Binary(kind, lhs, rhs),
-        };
-        height = height.max(size) + 1;
-        if height > MAX_DEPTH {
-            return Err(lex.error("filter nesting limit exceeded"));
-        }
-    }
-    Ok((left, height))
-}
-
-// A parenthesized filter starts a fresh path. This matters for both the
-// scope of '?' and the order of multi-result indices.
-fn postfix(lex: &mut Lexer, depth: usize) -> Result<(Expr, usize), String> {
-    let start = lex.pos;
-    let (mut base, mut height) = atom(lex, depth)?;
-    let mut steps: Vec<Step> = Vec::new();
-    loop {
-        if height > MAX_DEPTH {
-            return Err(lex.error("filter nesting limit exceeded"));
-        }
-        lex.space();
-        let lookup = if lex.peek() == Some(b'.') {
-            let initial = lex.pos == start;
-            if let Some(key) = lex.field()? {
-                Lookup::Key(key)
-            } else if initial || lex.peek() == Some(b'[') {
-                continue;
-            } else {
-                return Err(lex.error("expected a field or index after '.'"));
-            }
-        } else if lex.take(b'[') {
-            lex.space();
-            if lex.take(b']') {
-                Lookup::Each
-            } else {
-                let (index, size) = expression(lex, 0, depth + 1)?;
-                if !lex.take(b']') {
-                    return Err(lex.error("expected ']' after index"));
-                }
-                height = height.max(size);
-                Lookup::Index(index)
-            }
-        } else if lex.take(b'?') {
-            if let Some(last) = steps.last_mut() {
-                last.optional = true;
-            } else {
-                base = Expr::Try(Box::new(base));
-                height += 1;
-            }
-            continue;
-        } else {
-            break;
-        };
-        steps.push(Step {
-            lookup,
-            optional: false,
-        });
-        height += 1;
-    }
-    if !steps.is_empty() {
-        base = Expr::Path(Box::new(base), steps);
-    }
-    Ok((base, height))
-}
-
-fn atom(lex: &mut Lexer, depth: usize) -> Result<(Expr, usize), String> {
-    match lex.peek() {
-        // The postfix loop consumes the dot, including an optional field name.
-        Some(b'.') => Ok((Expr::Id, 1)),
-        Some(b'(') => {
-            lex.pos += 1;
-            let inner = expression(lex, 0, depth + 1)?;
-            if !lex.take(b')') {
-                return Err(lex.error("expected ')'"));
-            }
-            Ok(inner)
-        }
-        Some(b'[') => {
-            lex.pos += 1;
-            lex.space();
-            if lex.take(b']') {
-                return Ok((Expr::Literal(Value::Array(Vec::new())), 1));
-            }
-            let (inner, size) = expression(lex, 0, depth + 1)?;
-            if !lex.take(b']') {
-                return Err(lex.error("expected ']' after array filter"));
-            }
-            Ok((Expr::Collect(Box::new(inner)), size + 1))
-        }
-        Some(b'e') if lex.text[lex.pos..].starts_with("empty") => {
-            lex.pos += 5;
-            Ok((Expr::Empty, 1))
-        }
-        Some(b'-') => {
-            // Keep the sign of integer literals so that i64::MIN is representable.
-            if matches!(
-                lex.text.as_bytes().get(lex.pos + 1).copied(),
-                Some(b'0'..=b'9')
-            ) {
-                return Ok((Expr::Literal(literal(lex.text, &mut lex.pos)?), 1));
-            }
-            lex.pos += 1;
-            let (inner, size) = expression(lex, 8, depth + 1)?;
-            Ok((Expr::Neg(Box::new(inner)), size + 1))
-        }
-        Some(b'"' | b'0'..=b'9' | b't' | b'f' | b'n') => {
-            Ok((Expr::Literal(literal(lex.text, &mut lex.pos)?), 1))
-        }
-        _ => Err(lex.error("expected a filter")),
-    }
 }

@@ -1,0 +1,813 @@
+//! A prioritized Thompson machine for the regular-expression filters.
+//! Indexing the subject by code point gives match offsets in the same units as
+//! length and string slices. Threads at the same instruction and input position
+//! are coalesced, even for nested quantifiers and nullable subexpressions.
+
+use super::*;
+
+#[derive(Clone)]
+enum Class {
+    Range(char, char),
+    Property(String, bool),
+}
+
+fn word(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+impl Class {
+    fn contains(&self, c: char, insensitive: bool) -> bool {
+        match self {
+            Self::Range(start, end) => {
+                let within = |x: char| *start <= x && x <= *end;
+                within(c)
+                    || (insensitive
+                        && (within(c.to_ascii_lowercase()) || within(c.to_ascii_uppercase())))
+            }
+            Self::Property(prop, invert) => {
+                *invert
+                    != match prop.as_str() {
+                        "digit" => c.is_ascii_digit(),
+                        "space" => c.is_ascii_whitespace() || c == '\x0b',
+                        "word" => word(c),
+                        "alnum" => c.is_ascii_alphanumeric(),
+                        "alpha" => c.is_ascii_alphabetic(),
+                        "ascii" => c.is_ascii(),
+                        "blank" => c == ' ' || c == '\t',
+                        "cntrl" => c.is_ascii_control(),
+                        "graph" => c.is_ascii_graphic(),
+                        "lower" => {
+                            c.is_ascii_lowercase() || (insensitive && c.is_ascii_uppercase())
+                        }
+                        "upper" => {
+                            c.is_ascii_uppercase() || (insensitive && c.is_ascii_lowercase())
+                        }
+                        "print" => c == ' ' || c.is_ascii_graphic(),
+                        "punct" => c.is_ascii_punctuation(),
+                        "xdigit" => c.is_ascii_hexdigit(),
+                        _ => false,
+                    }
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Atom {
+    classes: Vec<Class>,
+    inverted: bool,
+    insensitive: bool,
+}
+
+impl Atom {
+    fn matches(&self, c: char) -> bool {
+        self.inverted
+            != self
+                .classes
+                .iter()
+                .any(|class| class.contains(c, self.insensitive))
+    }
+}
+
+enum Pattern {
+    Letter(Atom),
+    Boundary(char),
+    Sequence(Vec<Pattern>),
+    Choice(Vec<Pattern>),
+    Group(usize, Box<Pattern>),
+    Repeat(Box<Pattern>, usize, Option<usize>, bool),
+}
+
+struct Parser {
+    chars: Vec<char>,
+    pos: usize,
+    names: Vec<Option<String>>,
+    flags: String,
+}
+
+fn error(reason: &str) -> String {
+    format!("invalid regex: {}", reason)
+}
+
+impl Parser {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+    fn read(&mut self) -> Result<char, String> {
+        let c = self
+            .peek()
+            .ok_or_else(|| error("unexpected end of pattern"))?;
+        self.pos += 1;
+        Ok(c)
+    }
+    fn eat(&mut self, c: char) -> bool {
+        if self.peek() == Some(c) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn space(&mut self) {
+        if self.flags.contains('x') {
+            while let Some(c) = self.peek() {
+                if c == '#' {
+                    while self.peek().is_some() && self.peek() != Some('\n') {
+                        self.pos += 1;
+                    }
+                } else if c.is_whitespace() {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    fn until(&mut self, c: char) -> Result<String, String> {
+        let mut out = String::new();
+        while !self.eat(c) {
+            out.push(self.read()?);
+        }
+        Ok(out)
+    }
+    fn class_item(&mut self) -> Result<Class, String> {
+        if self.peek() == Some('[') && self.chars.get(self.pos + 1) == Some(&':') {
+            self.pos += 2;
+            let inverted = self.eat('^');
+            let prop = self.until(':')?;
+            if !self.eat(']')
+                || !matches!(
+                    prop.as_str(),
+                    "digit"
+                        | "space"
+                        | "word"
+                        | "alnum"
+                        | "alpha"
+                        | "ascii"
+                        | "blank"
+                        | "cntrl"
+                        | "graph"
+                        | "lower"
+                        | "upper"
+                        | "print"
+                        | "punct"
+                        | "xdigit"
+                )
+            {
+                return Err(error("invalid ASCII character class"));
+            }
+            return Ok(Class::Property(prop, inverted));
+        }
+        let c = if self.eat('\\') {
+            let esc = self.read().map_err(|_| {
+                error("saw start of escape sequence, but saw end of pattern before it finished")
+            })?;
+            match esc {
+                'd' | 'D' | 'w' | 'W' | 's' | 'S' => {
+                    let prop = match esc.to_ascii_lowercase() {
+                        'd' => "digit",
+                        'w' => "word",
+                        _ => "space",
+                    };
+                    return Ok(Class::Property(prop.to_string(), esc.is_ascii_uppercase()));
+                }
+                'p' | 'P' => return Err(error("Unicode character classes are not supported")),
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                'a' => '\x07',
+                'f' => '\x0c',
+                'v' => '\x0b',
+                'x' | 'u' | 'U' => {
+                    let hex = if self.eat('{') {
+                        self.until('}')?
+                    } else {
+                        let mut hex = String::new();
+                        let size = match esc {
+                            'x' => 2,
+                            'u' => 4,
+                            _ => 8,
+                        };
+                        for _ in 0..size {
+                            hex.push(self.read()?);
+                        }
+                        hex
+                    };
+                    u32::from_str_radix(&hex, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .ok_or_else(|| error("invalid code point"))?
+                }
+                '0'..='9' => return Err(error("backreferences are not supported")),
+                _ if esc.is_alphanumeric() => return Err(error("unrecognized escape sequence")),
+                _ => esc,
+            }
+        } else {
+            self.read()?
+        };
+        Ok(Class::Range(c, c))
+    }
+
+    fn character(&mut self) -> Result<Pattern, String> {
+        let mut inverted = false;
+        let mut classes = Vec::new();
+        if self.eat('.') {
+            inverted = true;
+            if !self.flags.contains('s') && !self.flags.contains('p') {
+                classes.push(Class::Range('\n', '\n'));
+                if self.flags.contains('R') {
+                    classes.push(Class::Range('\r', '\r'));
+                }
+            }
+        } else if self.eat('[') {
+            inverted = self.eat('^');
+            if self.peek().is_none() {
+                return Err(error("found unclosed character class"));
+            }
+            while classes.is_empty() || !self.eat(']') {
+                match (self.peek(), self.chars.get(self.pos + 1)) {
+                    (Some('['), Some(':')) => {}
+                    (Some('['), _) => {
+                        return Err(error("nested character classes are not supported"))
+                    }
+                    (Some('&'), Some('&')) => {
+                        return Err(error("character class intersection is not supported"))
+                    }
+                    (Some('-'), Some('-')) => {
+                        return Err(error("character class difference is not supported"))
+                    }
+                    (Some('~'), Some('~')) => {
+                        return Err(error(
+                            "character class symmetric difference is not supported",
+                        ))
+                    }
+                    _ => {}
+                }
+                if self.peek().is_none() {
+                    return Err(error("non-empty character class has no closing bracket"));
+                }
+                let first = self.class_item()?;
+                if self.peek() == Some('-') && self.chars.get(self.pos + 1) != Some(&']') {
+                    self.pos += 1;
+                    if self.peek().is_none() {
+                        return Err(error(
+                            "non-empty character class has no closing bracket after dash",
+                        ));
+                    }
+                    match (first, self.class_item()?) {
+                        (Class::Range(lo, _), Class::Range(hi, _)) if lo <= hi => {
+                            classes.push(Class::Range(lo, hi))
+                        }
+                        _ => return Err(error("invalid range in character class")),
+                    }
+                } else {
+                    classes.push(first);
+                }
+            }
+        } else {
+            classes.push(self.class_item()?);
+        }
+        Ok(Pattern::Letter(Atom {
+            classes,
+            inverted,
+            insensitive: self.flags.contains('i'),
+        }))
+    }
+
+    fn atom(&mut self, depth: usize) -> Result<Pattern, String> {
+        if self.eat('(') {
+            let saved = self.flags.clone();
+            let mut capture = true;
+            let mut name = None;
+            if self.eat('?') {
+                if matches!(self.peek(), Some('=' | '!'))
+                    || (self.peek() == Some('<')
+                        && matches!(self.chars.get(self.pos + 1), Some('=' | '!')))
+                {
+                    return Err(error("look-around is not supported"));
+                }
+                if self.eat('P') || self.peek() == Some('<') {
+                    if !self.eat('<') {
+                        return Err(error("invalid capture"));
+                    }
+                    let s = self.until('>')?;
+                    if s.is_empty()
+                        || !s.chars().enumerate().all(|(i, c)| {
+                            c == '_'
+                                || c.is_alphabetic()
+                                || (i > 0 && (c.is_numeric() || matches!(c, '.' | '[' | ']')))
+                        })
+                    {
+                        return Err(error("invalid group name"));
+                    }
+                    if self.names.iter().any(|n| n.as_ref() == Some(&s)) {
+                        return Err(error("duplicate capture group name"));
+                    }
+                    name = Some(s);
+                } else {
+                    capture = false;
+                    let mut disable = false;
+                    let mut seen = String::new();
+                    while let Some(c) = self.peek() {
+                        if c == '-' {
+                            disable = true;
+                        } else if !"imsUxuR".contains(c) {
+                            break;
+                        } else if seen.contains(c) {
+                            return Err(error("duplicate inline flag is not allowed"));
+                        } else {
+                            seen.push(c);
+                            let f = if c == 'U' { 'l' } else { c };
+                            if disable {
+                                self.flags.retain(|v| v != f);
+                            } else {
+                                self.flags.push(f);
+                            }
+                        }
+                        self.pos += 1;
+                    }
+                    if self.eat(')') {
+                        return Ok(Pattern::Sequence(Vec::new()));
+                    }
+                    if !self.eat(':') {
+                        return Err(error("unrecognized inline flag"));
+                    }
+                }
+            }
+            let id = self.names.len();
+            if capture {
+                self.names.push(name);
+            }
+            let inner = self.expr(depth + 1)?;
+            self.flags = saved;
+            if !self.eat(')') {
+                return Err(error("found open group without closing ')'"));
+            }
+            if capture {
+                return Ok(Pattern::Group(id, Box::new(inner)));
+            }
+            return Ok(inner);
+        }
+        match self.peek() {
+            Some('^' | '$') => {
+                let c = self.read()?;
+                if self.flags.contains('m') || self.flags.contains('p') {
+                    let b = if !self.flags.contains('R') {
+                        c
+                    } else if c == '^' {
+                        '<'
+                    } else {
+                        '>'
+                    };
+                    Ok(Pattern::Boundary(b))
+                } else {
+                    Ok(Pattern::Boundary(if c == '^' { 'A' } else { 'z' }))
+                }
+            }
+            Some('\\') if matches!(self.chars.get(self.pos + 1), Some('b' | 'B' | 'A' | 'z')) => {
+                self.pos += 1;
+                Ok(Pattern::Boundary(self.read()?))
+            }
+            Some('*' | '+' | '?') => Err(error(
+                "uncounted repetition operator must be applied to a sub-expression",
+            )),
+            Some('{') => Err(error(
+                "counted repetition operator must be applied to a sub-expression",
+            )),
+            _ => self.character(),
+        }
+    }
+
+    fn count(&mut self) -> Result<usize, String> {
+        let mut n = String::new();
+        while matches!(self.peek(), Some('0'..='9')) {
+            n.push(self.read()?);
+        }
+        n.parse::<usize>()
+            .map_err(|_| error("invalid repetition count"))
+    }
+    fn piece(&mut self, depth: usize) -> Result<Pattern, String> {
+        let mut inner = self.atom(depth)?;
+        for _ in 0..128 {
+            self.space();
+            let (min, max) = if self.eat('*') {
+                (0, None)
+            } else if self.eat('+') {
+                (1, None)
+            } else if self.eat('?') {
+                (0, Some(1))
+            } else if self.eat('{') {
+                if self.peek().is_none() {
+                    return Err(error("found unclosed counted repetition operator"));
+                }
+                let min = self.count()?;
+                let max = if !self.eat(',') {
+                    Some(min)
+                } else if self.peek() == Some('}') {
+                    None
+                } else {
+                    Some(self.count()?)
+                };
+                if !self.eat('}') {
+                    return Err(error("found unclosed counted repetition operator"));
+                }
+                if matches!(max,Some(m) if m < min) {
+                    return Err(error(
+                        "found counted repetition with a min bigger than its max",
+                    ));
+                }
+                (min, max)
+            } else {
+                return Ok(inner);
+            };
+            let greedy = self.eat('?') == self.flags.contains('l');
+            inner = Pattern::Repeat(Box::new(inner), min, max, greedy);
+        }
+        Err(error("too many nested repetitions"))
+    }
+    fn expr(&mut self, depth: usize) -> Result<Pattern, String> {
+        if depth > 128 {
+            return Err(error("too many nested groups"));
+        }
+        let mut alternatives = Vec::new();
+        loop {
+            let mut items = Vec::new();
+            self.space();
+            while !matches!(self.peek(), None | Some(')' | '|')) {
+                items.push(self.piece(depth)?);
+                self.space();
+            }
+            alternatives.push(Pattern::Sequence(items));
+            if !self.eat('|') {
+                break;
+            }
+        }
+        Ok(Pattern::Choice(alternatives))
+    }
+}
+
+enum Inst {
+    Letter(Atom, usize),
+    Boundary(char, usize),
+    Fork(usize, usize),
+    Save(usize, usize),
+    End,
+}
+
+struct Machine {
+    code: Vec<Inst>,
+    budget: usize,
+}
+
+impl Machine {
+    fn push(&mut self, inst: Inst) -> usize {
+        let id = self.code.len();
+        self.code.push(inst);
+        id
+    }
+    // Compile each subexpression backwards so its continuation is known.
+    fn compile(&mut self, expr: &Pattern, mut next: usize) -> Result<usize, String> {
+        if self.budget == 0 {
+            return Err(error("compiled regex exceeded size limit"));
+        }
+        self.budget -= 1;
+        match expr {
+            Pattern::Letter(atom) => {
+                self.budget = self
+                    .budget
+                    .checked_sub(atom.classes.len())
+                    .ok_or_else(|| error("compiled regex exceeded size limit"))?;
+                Ok(self.push(Inst::Letter(atom.clone(), next)))
+            }
+            Pattern::Boundary(c) => Ok(self.push(Inst::Boundary(*c, next))),
+            Pattern::Sequence(items) => {
+                for item in items.iter().rev() {
+                    next = self.compile(item, next)?;
+                }
+                Ok(next)
+            }
+            Pattern::Choice(items) => {
+                let mut start = next;
+                for (i, item) in items.iter().rev().enumerate() {
+                    let a = self.compile(item, next)?;
+                    start = if i == 0 {
+                        a
+                    } else {
+                        self.push(Inst::Fork(a, start))
+                    };
+                }
+                Ok(start)
+            }
+            Pattern::Group(id, inner) => {
+                let end = self.push(Inst::Save(id * 2 + 1, next));
+                let body = self.compile(inner, end)?;
+                Ok(self.push(Inst::Save(id * 2, body)))
+            }
+            Pattern::Repeat(inner, min, max, greedy) => {
+                let branch = |a, b| {
+                    if *greedy {
+                        Inst::Fork(a, b)
+                    } else {
+                        Inst::Fork(b, a)
+                    }
+                };
+                if let Some(max) = max {
+                    let after = next;
+                    for _ in *min..*max {
+                        let body = self.compile(inner, next)?;
+                        next = self.push(branch(body, after));
+                    }
+                } else {
+                    let join = self.push(Inst::End);
+                    let body = self.compile(inner, join)?;
+                    self.code[join] = branch(body, next);
+                    // Enter the loop at a distinct instruction. A nullable body
+                    // may capture the empty string once before leaving the loop.
+                    next = if *min == 0 {
+                        self.push(branch(body, next))
+                    } else {
+                        join
+                    };
+                }
+                for _ in 0..*min {
+                    next = self.compile(inner, next)?;
+                }
+                Ok(next)
+            }
+        }
+    }
+}
+
+fn boundary(c: char, s: &[char], pos: usize) -> bool {
+    match c {
+        '<' => pos == 0 || s[pos - 1] == '\n' || (s[pos - 1] == '\r' && s.get(pos) != Some(&'\n')),
+        '>' => {
+            pos == s.len() || s[pos] == '\r' || (s[pos] == '\n' && (pos == 0 || s[pos - 1] != '\r'))
+        }
+        'A' => pos == 0,
+        'z' => pos == s.len(),
+        '^' => pos == 0 || s[pos - 1] == '\n',
+        '$' => pos == s.len() || s[pos] == '\n',
+        _ => {
+            let left = pos > 0 && word(s[pos - 1]);
+            let right = pos < s.len() && word(s[pos]);
+            (left != right) == (c == 'b')
+        }
+    }
+}
+
+struct Thread {
+    pc: usize,
+    slots: Vec<usize>,
+}
+
+fn search(
+    code: &[Inst],
+    start: usize,
+    captures: usize,
+    s: &[char],
+    offset: usize,
+) -> Option<Vec<usize>> {
+    let mut seen = vec![usize::MAX; code.len()];
+    let mut todo = Vec::new();
+    let mut next = Vec::new();
+    let mut best = None;
+    for pos in offset..=s.len() {
+        if best.is_none() {
+            let mut slots = vec![usize::MAX; 2 * captures];
+            slots[0] = pos;
+            todo.push(Thread { pc: start, slots });
+        }
+        todo.reverse();
+        while let Some(mut thread) = todo.pop() {
+            if seen[thread.pc] == pos {
+                continue;
+            }
+            seen[thread.pc] = pos;
+            match &code[thread.pc] {
+                Inst::Letter(atom, pc) => {
+                    if pos < s.len() && atom.matches(s[pos]) {
+                        thread.pc = *pc;
+                        next.push(thread);
+                    }
+                }
+                Inst::Boundary(c, pc) => {
+                    if boundary(*c, s, pos) {
+                        thread.pc = *pc;
+                        todo.push(thread);
+                    }
+                }
+                Inst::Save(slot, pc) => {
+                    thread.slots[*slot] = pos;
+                    thread.pc = *pc;
+                    todo.push(thread);
+                }
+                Inst::Fork(a, b) => {
+                    todo.push(Thread {
+                        pc: *b,
+                        slots: thread.slots.clone(),
+                    });
+                    thread.pc = *a;
+                    todo.push(thread);
+                }
+                Inst::End => {
+                    thread.slots[1] = pos;
+                    best = Some(thread.slots);
+                    // Only earlier threads can still yield a preferred match.
+                    todo.clear();
+                }
+            }
+        }
+        if best.is_some() && next.is_empty() {
+            break;
+        }
+        std::mem::swap(&mut todo, &mut next);
+    }
+    best
+}
+
+struct Subject<'a> {
+    chars: Vec<char>,
+    raw: Option<(&'a [u8], Vec<usize>)>,
+}
+
+impl<'a> Subject<'a> {
+    fn new(input: &'a Value) -> Result<Self, String> {
+        let Raw(bytes) = input else {
+            return Ok(Self {
+                chars: text(input)?.chars().collect(),
+                raw: None,
+            });
+        };
+        // Keep byte ranges for ill-formed input so the matched substring
+        // contains the original bytes, even when several map to one scalar.
+        let mut chars = Vec::new();
+        let mut offsets = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let (valid, invalid_len) = match std::str::from_utf8(&bytes[i..]) {
+                Ok(s) => (s, 0),
+                Err(e) => {
+                    let end = i + e.valid_up_to();
+                    let prefix =
+                        std::str::from_utf8(&bytes[i..end]).map_err(|_| error("invalid UTF-8"))?;
+                    (prefix, e.error_len().unwrap_or(bytes.len() - end))
+                }
+            };
+            for (j, c) in valid.char_indices() {
+                offsets.push(i + j);
+                chars.push(c);
+            }
+            i += valid.len();
+            if invalid_len != 0 {
+                offsets.push(i);
+                chars.push('\u{fffd}');
+                i += invalid_len;
+            }
+        }
+        offsets.push(i);
+        Ok(Self {
+            chars,
+            raw: Some((bytes, offsets)),
+        })
+    }
+
+    fn substring(&self, lo: usize, hi: usize) -> Value {
+        if let Some((bytes, offsets)) = &self.raw {
+            return string(bytes[offsets[lo]..offsets[hi]].to_vec());
+        }
+        Str(self.chars[lo..hi].iter().collect())
+    }
+}
+
+fn matches(
+    s: &Subject<'_>,
+    names: &[Option<String>],
+    slots: &[usize],
+    strings_only: bool,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let (lo, hi) = (slots[2 * i], slots[2 * i + 1]);
+        if lo == usize::MAX || hi == usize::MAX {
+            continue;
+        }
+        let string = s.substring(lo, hi);
+        if strings_only {
+            out.push(string);
+        } else {
+            let mut fields = vec![
+                ("offset".to_string(), Int(lo as i64)),
+                ("length".to_string(), Int((hi - lo) as i64)),
+                ("string".to_string(), string),
+            ];
+            if let Some(n) = name {
+                fields.push(("name".to_string(), Str(n.clone())));
+            }
+            out.push(Object(fields));
+        }
+    }
+    out
+}
+
+pub(super) fn apply(
+    name: &str,
+    args: &[Value],
+    input: &Value,
+    emit: &mut Emit<'_>,
+) -> Result<(), String> {
+    let flags = if args.len() < 2 { "" } else { text(&args[1])? };
+    for c in flags.chars() {
+        if !"gnimslxp".contains(c) {
+            return Err(format!("invalid regex flag: {}", c));
+        }
+    }
+    let mut parser = Parser {
+        chars: text(&args[0])?.chars().collect(),
+        pos: 0,
+        names: vec![None],
+        flags: flags.to_string(),
+    };
+    let expr = parser.expr(0)?;
+    if parser.peek().is_some() {
+        return Err(error("found closing ')' without matching '('"));
+    }
+    let mut machine = Machine {
+        code: vec![Inst::End],
+        budget: 100_000,
+    };
+    let start = machine.compile(&expr, 0)?;
+    if machine.code.len().saturating_mul(parser.names.len()) > 4_000_000 {
+        return Err(error("too many capture slots"));
+    }
+    let s = Subject::new(input)?;
+    let global = flags.contains('g') || matches!(name, "split" | "splits" | "scan");
+    let split = matches!(name, "split" | "split_" | "split_matches" | "splits");
+    let scan = matches!(name, "scan" | "scan_");
+    let mut parts = Vec::new();
+    let mut offset = 0;
+    let mut prev = None;
+    let mut tail = 0;
+    while let Some(slots) = search(&machine.code, start, parser.names.len(), &s.chars, offset) {
+        let (lo, hi) = (slots[0], slots[1]);
+        offset = hi + usize::from(lo == hi);
+        if lo == hi && (flags.contains('n') || prev == Some(hi)) {
+            continue;
+        }
+        prev = Some(hi);
+        if name == "test" {
+            return emit(&Bool(true));
+        }
+        if split {
+            let field = s.substring(tail, lo);
+            if name == "splits" {
+                emit(&field)?;
+            } else {
+                parts.push(field);
+            }
+            tail = hi;
+        }
+        if !split || name == "split_matches" {
+            let mut captures = matches(&s, &parser.names, &slots, scan);
+            match name {
+                "scan" | "scan_" => {
+                    let whole = captures.remove(0);
+                    if captures.is_empty() {
+                        emit(&whole)?;
+                    } else {
+                        emit(&Value::array(captures))?;
+                    }
+                }
+                "capture" => emit(&values::apply(
+                    "capture_of_match",
+                    &[],
+                    &Value::array(captures),
+                )?)?,
+                "match" => {
+                    if let Object(mut fields) = captures.remove(0) {
+                        fields.push(("captures".to_string(), Value::array(captures)));
+                        emit(&Object(fields))?;
+                    }
+                }
+                _ => parts.push(Value::array(captures)),
+            }
+        }
+        if !global {
+            break;
+        }
+    }
+    if name == "test" {
+        return emit(&Bool(false));
+    }
+    if split {
+        let field = s.substring(tail, s.chars.len());
+        if name == "splits" {
+            return emit(&field);
+        }
+        parts.push(field);
+    }
+    if split || name == "matches" {
+        emit(&Value::array(parts))?;
+    }
+    Ok(())
+}

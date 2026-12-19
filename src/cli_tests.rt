@@ -1,0 +1,69 @@
+//! jq-format test files contain a filter, an input line and zero or more
+//! expected outputs. A blank line separates cases.
+use crate::cli::{self, Failure};
+use crate::eval::{self, Runtime};
+use crate::json::{self, Value};
+use crate::{cli_modules, ops};
+use std::io::Read;
+
+fn check(filter: &str, input: &str, expected: &str) -> Result<(), String> {
+    let mut opts = cli::Options::default();
+    opts.filter = Some(filter.to_string());
+    let mut vars = opts.bindings().map_err(|(_, message)| message)?;
+    let expr = cli_modules::load(&opts, &mut vars).map_err(|(_, message)| message)?;
+    crate::validate::check(&expr, &vars)?;
+    let input = cli::single(input)?;
+    let want = Value::array(cli::many(expected)?);
+    let mut values = Vec::new();
+    let runtime = Runtime::new(vars, Vec::new());
+    eval::run(&expr, &input, &runtime, &mut |v| {
+        values.push(v.clone());
+        Ok(())
+    })?;
+    let got = Value::array(values);
+    if ops::compare(&want, &got) != std::cmp::Ordering::Equal {
+        return Err(format!(
+            "expected {}, obtained {}",
+            json::stringify(&want),
+            json::stringify(&got)
+        ));
+    }
+    Ok(())
+}
+
+pub fn run(path: Option<&String>) -> Result<i32, Failure> {
+    let data = if let Some(path) = path {
+        cli::text_file(path)?
+    } else {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| (2, e.to_string()))?;
+        text
+    };
+    let mut lines = data.lines();
+    let mut passed = 0;
+    let mut total = 0;
+    while let Some(filter) = lines.next() {
+        if filter.is_empty() || filter.starts_with('#') {
+            continue;
+        }
+        let Some(input) = lines.next() else { break };
+        let mut output = String::new();
+        while let Some(line) = lines.next() {
+            if line.is_empty() {
+                break;
+            }
+            output.push_str(line);
+            output.push('\n');
+        }
+        println!("Testing {}", filter);
+        match check(filter, input, &output) {
+            Ok(()) => passed += 1,
+            Err(e) => eprintln!("{}", e),
+        }
+        total += 1;
+    }
+    println!("{} out of {} tests passed", passed, total);
+    Ok(if total == passed { 0 } else { 1 })
+}

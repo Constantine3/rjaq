@@ -1,0 +1,310 @@
+//! XML nodes use jaq's {t, a, c} convention. Element text and attribute
+//! values retain their original entity spelling. No external resources are
+//! accessed during parsing, including for DOCTYPE declarations.
+use super::Emit;
+use crate::json::{self, Value};
+
+type Object = Vec<(String, Value)>;
+
+fn string(s: &str) -> Value {
+    Value::Str(s.to_string())
+}
+fn tagged(key: &str, value: Value) -> Value {
+    Value::Object(vec![(key.to_string(), value)])
+}
+
+struct Parser<'a> {
+    text: &'a str,
+}
+
+impl<'a> Parser<'a> {
+    fn take(&mut self, prefix: &str) -> bool {
+        if let Some(rest) = self.text.strip_prefix(prefix) {
+            self.text = rest;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn require(&mut self, prefix: &str) -> Result<(), String> {
+        if self.take(prefix) {
+            Ok(())
+        } else {
+            Err(format!("expected '{}' in XML", prefix))
+        }
+    }
+
+    fn before(&mut self, end: &str) -> Result<&'a str, String> {
+        let pos = self.text.find(end).ok_or("unexpected end of XML")?;
+        let text = &self.text[..pos];
+        self.text = &self.text[pos + end.len()..];
+        Ok(text)
+    }
+
+    fn name(&mut self) -> Result<&'a str, String> {
+        let mut end = 0;
+        for ch in self.text.chars() {
+            if ch.is_alphabetic()
+                || ch == '_'
+                || ch == ':'
+                || (end > 0 && (ch.is_ascii_digit() || ch == '-' || ch == '.'))
+            {
+                end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end == 0 {
+            return Err("expected an XML name".to_string());
+        }
+        let name = &self.text[..end];
+        self.text = &self.text[end..];
+        Ok(name)
+    }
+
+    fn quoted(&mut self) -> Result<&'a str, String> {
+        if self.take("\"") {
+            self.before("\"")
+        } else if self.take("'") {
+            self.before("'")
+        } else {
+            Err("expected a quoted XML value".to_string())
+        }
+    }
+
+    fn attributes(&mut self) -> Result<Object, String> {
+        let mut attrs = Vec::new();
+        loop {
+            let rest = self.text.trim_start();
+            let spaced = rest.len() != self.text.len();
+            self.text = rest;
+            if rest.starts_with('>') || rest.starts_with("/>") || rest.starts_with("?>") {
+                break;
+            }
+            if !spaced {
+                return Err("expected space before attribute".to_string());
+            }
+            let key = self.name()?;
+            self.text = self.text.trim_start();
+            self.require("=")?;
+            self.text = self.text.trim_start();
+            let val = self.quoted()?;
+            if val.contains('<') {
+                return Err("invalid XML attribute".to_string());
+            }
+            json::put(&mut attrs, key.to_string(), string(val));
+        }
+        Ok(attrs)
+    }
+
+    fn doctype(&mut self) -> Result<Value, String> {
+        self.text = self.text.trim_start();
+        let mut fields = vec![("name".to_string(), string(self.name()?))];
+        self.text = self.text.trim_start();
+        let public = self.take("PUBLIC");
+        if public || self.take("SYSTEM") {
+            self.text = self.text.trim_start();
+            let first = self.quoted()?;
+            let external = if public {
+                self.text = self.text.trim_start();
+                format!("PUBLIC {} {}", first, self.quoted()?)
+            } else {
+                format!("SYSTEM {}", first)
+            };
+            fields.push(("external".to_string(), Value::Str(external)));
+            self.text = self.text.trim_start();
+        }
+        if self.take("[") {
+            let body = self.before("]")?;
+            fields.push(("internal".to_string(), string(body)));
+            self.text = self.text.trim_start();
+        }
+        self.require(">")?;
+        Ok(tagged("doctype", Value::Object(fields)))
+    }
+
+    fn node(&mut self, depth: usize) -> Result<Value, String> {
+        if depth >= 128 {
+            return Err("XML nesting limit exceeded".to_string());
+        }
+        if self.take("<!--") {
+            return Ok(tagged("comment", string(self.before("-->")?)));
+        }
+        if self.take("<![CDATA[") {
+            return Ok(tagged("cdata", string(self.before("]]>")?)));
+        }
+        if self.take("<!DOCTYPE") {
+            return self.doctype();
+        }
+        if self.take("<?") {
+            let name = self.name()?;
+            if name == "xml" {
+                let attrs = self.attributes()?;
+                self.require("?>")?;
+                return Ok(tagged("xmldecl", Value::Object(attrs)));
+            }
+            let mut pi = vec![("target".to_string(), string(name))];
+            let rest = self.before("?>")?.trim_start();
+            if !rest.is_empty() {
+                pi.push(("content".to_string(), string(rest)));
+            }
+            return Ok(tagged("pi", Value::Object(pi)));
+        }
+        self.require("<")?;
+        let name = self.name()?;
+        let mut fields = vec![("t".to_string(), string(name))];
+        let attrs = self.attributes()?;
+        if !attrs.is_empty() {
+            fields.push(("a".to_string(), Value::Object(attrs)));
+        }
+        if self.take("/>") {
+            return Ok(Value::Object(fields));
+        }
+        self.require(">")?;
+        let mut children = Vec::new();
+        while !self.take("</") {
+            if self.text.starts_with('<') {
+                children.push(self.node(depth + 1)?);
+            } else {
+                let n = self
+                    .text
+                    .find('<')
+                    .ok_or_else(|| format!("unclosed XML tag {}", name))?;
+                children.push(string(&self.text[..n]));
+                self.text = &self.text[n..];
+            }
+        }
+        let end = self.name()?;
+        if name != end {
+            return Err(format!("expected </{}>, found </{}>", name, end));
+        }
+        self.text = self.text.trim_start();
+        self.require(">")?;
+        fields.push(("c".to_string(), Value::array(children)));
+        Ok(Value::Object(fields))
+    }
+}
+
+pub(super) fn parse(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
+    let mut parser = Parser {
+        text: text.trim_start_matches('\u{feff}'),
+    };
+    let mut root = false;
+    loop {
+        parser.text = parser.text.trim_start();
+        if parser.text.is_empty() {
+            return Ok(());
+        }
+        if !parser.text.starts_with("<?") && !parser.text.starts_with("<!") {
+            if root {
+                return Err("multiple XML roots".to_string());
+            }
+            root = true;
+        }
+        emit(&parser.node(0)?)?;
+    }
+}
+
+fn text(v: &Value) -> Result<&str, String> {
+    if let Value::Str(s) = v {
+        Ok(s)
+    } else {
+        Err("expected XML string".to_string())
+    }
+}
+
+fn object(v: &Value) -> Result<&Object, String> {
+    if let Value::Object(fields) = v {
+        Ok(fields)
+    } else {
+        Err("expected XML object".to_string())
+    }
+}
+
+fn get<'a>(fields: &'a Object, key: &str) -> Option<&'a Value> {
+    fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
+    for (key, value) in object(attrs)? {
+        out.push_str(&format!(" {}=\"{}\"", key, text(value)?));
+    }
+    Ok(())
+}
+
+fn write(out: &mut String, v: &Value) -> Result<(), String> {
+    match v {
+        Value::Array(items) => {
+            for child in items.iter() {
+                write(out, child)?;
+            }
+        }
+        Value::Str(s) => out.push_str(s),
+        Value::Object(fields) => {
+            if let Some(name) = get(fields, "t") {
+                let name = text(name)?;
+                if fields
+                    .iter()
+                    .any(|(k, _)| !matches!(k.as_str(), "t" | "a" | "c"))
+                {
+                    return Err("unexpected XML element field".to_string());
+                }
+                out.push('<');
+                out.push_str(name);
+                if let Some(attrs) = get(fields, "a") {
+                    attributes(out, attrs)?;
+                }
+                if let Some(children) = get(fields, "c") {
+                    out.push('>');
+                    write(out, children)?;
+                    out.push_str(&format!("</{}>", name));
+                } else {
+                    out.push_str("/>");
+                }
+            } else {
+                if fields.len() != 1 {
+                    return Err("expected XML node".to_string());
+                }
+                let (tag, val) = &fields[0];
+                match tag.as_str() {
+                    "comment" => out.push_str(&format!("<!--{}-->", text(val)?)),
+                    "cdata" => out.push_str(&format!("<![CDATA[{}]]>", text(val)?)),
+                    "xmldecl" => {
+                        out.push_str("<?xml");
+                        attributes(out, val)?;
+                        out.push_str("?>");
+                    }
+                    "pi" | "doctype" => {
+                        let pi = tag == "pi";
+                        let keys = object(val)?;
+                        out.push_str(if pi { "<?" } else { "<!DOCTYPE " });
+                        let name = get(keys, if pi { "target" } else { "name" })
+                            .ok_or("missing XML node name")?;
+                        out.push_str(text(name)?);
+                        if let Some(extra) = get(keys, if pi { "content" } else { "external" }) {
+                            out.push(' ');
+                            out.push_str(text(extra)?);
+                        }
+                        if !pi {
+                            if let Some(internal) = get(keys, "internal") {
+                                out.push_str(&format!(" [{}]", text(internal)?));
+                            }
+                        }
+                        out.push_str(if pi { "?>" } else { ">" });
+                    }
+                    _ => return Err("unknown XML node".to_string()),
+                }
+            }
+        }
+        Value::Map(_) => return Err("invalid XML key".to_string()),
+        _ => out.push_str(&json::stringify(v)),
+    }
+    Ok(())
+}
+
+pub(super) fn encode(v: &Value) -> Result<Vec<u8>, String> {
+    let mut out = String::new();
+    write(&mut out, v)?;
+    Ok(out.into_bytes())
+}
