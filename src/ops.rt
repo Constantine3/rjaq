@@ -393,6 +393,11 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             x.len().cmp(&y.len())
         }
         (Value::Object(x), Value::Object(y)) => {
+            // A singleton already has its fields in key order.
+            if let ([(k, a)], [(l, b)]) = (x.as_slice(), y.as_slice()) {
+                let order = k.cmp(l);
+                return if order == Ordering::Equal { compare(a, b) } else { order };
+            }
             let left = sorted(x);
             let right = sorted(y);
             for (l, r) in left.iter().zip(right.iter()) {

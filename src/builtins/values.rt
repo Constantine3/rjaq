@@ -35,14 +35,18 @@ fn elements(v: &Value) -> Result<Vec<&Value>, String> {
     }
 }
 
+pub(crate) fn entry(key: Value, val: &Value) -> Value {
+    Value::object(vec![
+        ("key".to_string(), key),
+        ("value".to_string(), val.clone()),
+    ])
+}
+
 fn entries(name: &str, v: &Value) -> ResultValue {
     let mut result = Vec::new();
     let mut push = |key: Value, val: &Value| {
         let item = match name {
-            "to_entries" => Value::object(vec![
-                ("key".to_string(), key),
-                ("value".to_string(), val.clone()),
-            ]),
+            "to_entries" => entry(key, val),
             "key_values" => Value::array(vec![key, val.clone()]),
             _ => key,
         };
@@ -72,24 +76,115 @@ fn entries(name: &str, v: &Value) -> ResultValue {
     Ok(Value::array(result))
 }
 
-fn from_entries(v: &Value, captures: bool) -> ResultValue {
-    let mut obj = Value::object(Vec::new());
-    for entry in elements(v)? {
-        let (key, val) = if captures {
-            let k = lookup(entry, &Str("name".to_string()))?;
-            if matches!(k, Null | Bool(false)) {
-                continue;
-            }
-            (k, lookup(entry, &Str("string".to_string()))?)
-        } else {
-            (
-                lookup(entry, &Str("key".to_string()))?,
-                lookup(entry, &Str("value".to_string()))?,
-            )
-        };
-        json::insert(&mut obj, key, val);
+// A promoted map can have arbitrary keys, including numbers and text in
+// different representations. Group equal keys with the normal comparison.
+// Keep the original key and position, and take the last value. NaN is
+// unequal even to itself, so such keys never enter the sorted sequence.
+fn compact(items: &mut Vec<(Value, Value)>) {
+    // Parse decimal keys once per batch. The original tokens remain in
+    // the map, and integer keys still use exact mixed-number comparison.
+    let decimals: Vec<_> = items.iter().filter(|(k, _)| matches!(k, Decimal(_)))
+        .map(|(k, _)| Float(ops::number(k).unwrap_or(f64::NAN)))
+        .collect();
+    let mut numbers = decimals.iter();
+    let mut rows = Vec::with_capacity(items.len());
+    for (i, (key, _)) in items.iter().enumerate() {
+        let k = if matches!(key, Decimal(_)) { numbers.next().unwrap_or(key) } else { key };
+        if same(k, k) {
+            rows.push((i, k));
+        }
     }
-    Ok(obj)
+    // Break ties by original position so the sort needs no scratch array.
+    rows.sort_unstable_by(|a, b| compare(a.1, b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut keep = vec![true; items.len()];
+    let mut changes = Vec::new();
+    let mut previous = None;
+    for (i, key) in rows {
+        if let Some((first, old)) = previous && same(key, old) {
+            if let Some(mark) = keep.get_mut(i) {
+                *mark = false;
+            }
+            changes.push((first, i));
+        } else {
+            previous = Some((i, key));
+        }
+    }
+    if changes.is_empty() { return; }
+    for (first, i) in changes {
+        if let Some((_, value)) = items.get_mut(i) {
+            let next = std::mem::replace(value, Null);
+            if let Some((_, old)) = items.get_mut(first) {
+                *old = next;
+            }
+        }
+    }
+    let mut mask = keep.into_iter();
+    items.retain(|_| mask.next().unwrap_or(true));
+}
+
+#[derive(Drop)]
+pub(crate) struct Entries {
+    out: Value,
+    limit: usize,
+    key: Value,
+    value: Value,
+    captures: bool,
+}
+
+impl Entries {
+    pub(crate) fn new(captures: bool) -> Self {
+        Self {
+            out: Value::object(Vec::new()),
+            limit: 128,
+            key: Str(if captures { "name" } else { "key" }.to_string()),
+            value: Str(if captures { "string" } else { "value" }.to_string()),
+            captures,
+        }
+    }
+
+    pub(crate) fn push(&mut self, entry: &Value) -> Result<(), String> {
+        let key = lookup(entry, &self.key)?;
+        if self.captures && matches!(key, Null | Bool(false)) {
+            return Ok(());
+        }
+        let value = lookup(entry, &self.value)?;
+        if let Map(items) = &mut self.out && items.len() >= 32 {
+            items.push((key, value));
+            // Keep storage proportional to distinct keys even if a callback
+            // produces many more entries than the input contained.
+            if items.len() >= self.limit {
+                compact(items);
+                self.limit = items.len().saturating_mul(2).max(128);
+            }
+        } else {
+            json::insert(&mut self.out, key, value);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Value {
+        if let Map(items) = &mut self.out && items.len() > 32 {
+            compact(items);
+        }
+        self.out
+    }
+}
+
+fn from_entries(v: &Value, captures: bool) -> ResultValue {
+    let mut out = Entries::new(captures);
+    match v {
+        Array(items) => {
+            for item in items.iter() { out.push(item)?; }
+        }
+        Object(fields) => {
+            for (_, item) in fields.iter() { out.push(item)?; }
+        }
+        Map(fields) => {
+            for (_, item) in fields { out.push(item)?; }
+        }
+        _ => return Err(type_error(v, "iterable (array or object)")),
+    }
+    Ok(out.finish())
 }
 
 fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
@@ -426,16 +521,17 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         }
         "transpose" => return transpose(input),
         "add" => return add(input),
-        "all" => Bool(
-            elements(input)?
-                .iter()
-                .all(|v| !matches!(v, Null | Bool(false))),
-        ),
-        "any" => Bool(
-            elements(input)?
-                .iter()
-                .any(|v| !matches!(v, Null | Bool(false))),
-        ),
+        "all" | "any" => {
+            let all = name == "all";
+            let expected = |v: &Value| !matches!(v, Null | Bool(false)) == all;
+            let complete = match input {
+                Array(a) => a.iter().all(expected),
+                Object(o) => o.iter().all(|(_, v)| expected(v)),
+                Map(o) => o.iter().all(|(_, v)| expected(v)),
+                _ => return Err(type_error(input, "iterable (array or object)")),
+            };
+            Bool(complete == all)
+        }
         "first" => return lookup(input, &Int(0)),
         "last" => return lookup(input, &Int(-1)),
         "nth" => return lookup(input, arg(args, 0)?),

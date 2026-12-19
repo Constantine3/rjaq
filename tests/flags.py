@@ -23,6 +23,15 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_with_entries_finishes_reading_before_conversion(self):
+        q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
+             'catch .,[inputs]]')
+        self.check(["-nc", q], b"4 5 6", b'["cannot index 5 with \\"key\\"",[5,6]]\n')
+
+    def test_nested_quantifier_leaves_unneeded_input_unread(self):
+        q = '[any((input,error("unread"));first((.,input|select(.)))),input]'
+        self.check(["-nc", q], b"false true 99", b"[true,99]\n")
+
     def test_root_path_short_circuit_leaves_input_for_the_caller(self):
         for selector in [
             '[]',

@@ -254,11 +254,7 @@ pub(super) fn builtin(
         ("walk" | "map_values" | "del" | "delpaths", 1) | ("setpath", 2) => {
             update::named(name, args, input, env, emit)
         }
-        ("with_entries", 1) => native("to_entries", &[], input, &mut |v| {
-            map(argument(args, 0)?, v, env, &mut |entries| {
-                native("from_entries", &[], entries, emit)
-            })
-        }),
+        ("with_entries", 1) => with_entries(argument(args, 0)?, input, env, emit),
         ("sub" | "gsub", 2..=3) => substitute::run(name, args, input, env, emit),
         _ if builtins::accepts(name, args.len()) => {
             arguments(args, input, env, &mut Vec::new(), &mut |xs| {
@@ -269,7 +265,41 @@ pub(super) fn builtin(
     }
 }
 
-// Builtins that use map internally must not resolve a caller's definition of map.
+// with_entries maps the entire input before decoding the transformed
+// entries. Avoid both intermediate arrays, but keep running the callback
+// after a conversion failure. Its errors and input reads take precedence.
+#[unconfined]
+fn with_entries(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if !matches!(input, Value::Array(_) | Value::Object(_) | Value::Map(_)) {
+        return Err(builtins::type_error(input, "iterable (array or object)").into());
+    }
+    if matches!(input, Value::Object(_)) && matches!(filter, Expr::Id) {
+        return emit(input);
+    }
+    let mut entries = builtins::Entries::new(false);
+    let mut error = None;
+    let mut visit = |key: Value, value: &Value| {
+        let item = builtins::entry(key, value);
+        eval(filter, &item, env, &mut |result| {
+            if error.is_none() {
+                error = entries.push(result).err();
+            }
+            Ok(())
+        })
+    };
+    if let Value::Object(fields) = input {
+        for (key, value) in fields.iter() {
+            visit(Value::Str(key.clone()), value)?;
+        }
+    } else {
+        paths::entries(input, false, &mut |key, value| visit(key.clone(), value))?;
+    }
+    if let Some(e) = error {
+        return Err(e.into());
+    }
+    emit(&entries.finish())
+}
+
 #[unconfined]
 fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let mut out = Vec::new();
