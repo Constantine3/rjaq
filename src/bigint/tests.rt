@@ -131,8 +131,21 @@ fn decimal_block_capacity() {
 }
 
 #[test]
+fn whole_blocks_and_signed_boundaries() {
+    for n in [0, 1, 999_999_999, 1_000_000_000, 999_999_999_999_999_999] {
+        assert!(block::number(block::from_number(n).unwrap()) == n);
+    }
+    assert!(block::from_number(1_000_000_000_000_000_000).is_none());
+    assert!(block::from_number(u64::MAX).is_none());
+    let high = Value::Big("999999999999999999999999999999999999999999999999999999".to_string());
+    let next = calculate(Op::Add, &high, &Value::Int(1)).unwrap();
+    assert!(matches!(&next, Value::Big(n) if n == "1000000000000000000000000000000000000000000000000000000"));
+    assert!(matches!(calculate(Op::Sub, &next, &high), Ok(Value::Int(1))));
+}
+
+#[test]
 fn malformed_integer_magnitudes() {
-    for invalid in ["a", "12x3", "123.45", "0e7"] {
+    for invalid in ["a", "12x3", "123.45", "0e7", "10000000000000000000000+12345678901234567"] {
         let x = Value::Big(invalid.to_string());
         assert!(calculate(Op::Add, &x, &Value::Int(1)).is_err());
         assert!(calculate(Op::Rem, &x, &Value::Int(3)).is_err());

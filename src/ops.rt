@@ -30,7 +30,17 @@ pub fn count(v: &Value) -> Result<usize, String> {
         .cast())
 }
 
-fn wide(n: i128) -> Value {
+// Decimal integers can leave the machine range and later return to it.
+// Keep the exact value until an operation actually requires more digits.
+pub(crate) fn integer128(v: &Value) -> Option<i128> {
+    match v {
+        Value::Int(n) => Some(*n as i128),
+        Value::Big(s) if s.len() <= 40 => s.parse::<i128>().ok(),
+        _ => None,
+    }
+}
+
+pub(crate) fn wide(n: i128) -> Value {
     if n >= i64::MIN as i128 && n <= i64::MAX as i128 {
         Value::Int(n as i64)
     } else {

@@ -392,6 +392,13 @@ fn add(v: &Value) -> ResultValue {
     let mut sum = ops::Accumulator::new(Null);
     match v {
         Array(items) => {
+            // Array values have already been evaluated. An integer sum
+            // can stay unboxed until completion, including across i64.
+            if !items.is_empty() && let Some(total) = items.iter().try_fold(0i128, |a, x| {
+                a.checked_add(ops::integer128(x)?)
+            }) {
+                return Ok(ops::wide(total));
+            }
             for item in items.iter() { sum.add(item)?; }
         }
         Object(fields) => {

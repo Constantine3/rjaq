@@ -355,6 +355,18 @@ fn range(args: &[Value], emit: &mut Emit<'_>) -> Flow {
     };
     let default_step = Value::Int(1);
     let step = args.get(2).unwrap_or(&default_step);
+    if let (Some(mut n), Some(stop), Some(delta)) = (
+        ops::integer128(&current), ops::integer128(end), ops::integer128(step),
+    ) {
+        // A zero step repeats a distinct starting value until the consumer
+        // stops. An overflowing step always moves past the finite bound.
+        while n != stop && ((n < stop && delta >= 0) || (n > stop && delta <= 0)) {
+            emit(&ops::wide(n))?;
+            let Some(next) = n.checked_add(delta) else { break; };
+            n = next;
+        }
+        return Ok(());
+    }
     let d = ops::compare(step, &Value::Int(0));
     loop {
         let order = ops::compare(&current, end);

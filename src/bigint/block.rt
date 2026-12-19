@@ -63,6 +63,18 @@ pub fn number(x: Block) -> u64
 }
 
 #[total]
+pub fn from_number(n: u64) -> Option<Block>
+    ensures exact { n < 10 ^ 18 → result ≡ Some n }
+    ensures full { 10 ^ 18 ≤ n → result ≡ None }
+{
+    let high = n / limb::BASE;
+    if high >= limb::BASE {
+        return None;
+    }
+    Some(Block { low: n % limb::BASE, high })
+}
+
+#[total]
 pub fn add(x: Block, y: Block, carry: bool) -> (Block, bool)
     ensures fits { result.0 < 10 ^ 18 }
     ensures exact { result.0 + cond result.1 (10 ^ 18) 0 ≡ x + y + cond carry 1 0 }
