@@ -1,10 +1,10 @@
 //! Preserve physical lines inside YAML block scalars before stripping
 //! comments or interpreting list markers and mapping punctuation.
-use super::{colon, delimiter, explicit_key, item};
+use super::{colon, delimiter, explicit_key, item, Scan};
 use crate::json::{self, Value};
 
 fn uncomment(s: &str) -> &str {
-    delimiter(s, b'#')
+    delimiter(s, b'#', false)
         .map(|(head, _)| head)
         .unwrap_or(s)
         .trim_end()
@@ -94,46 +94,17 @@ fn flow(
     i: &mut usize,
     parent: Option<usize>,
 ) -> Result<String, String> {
-    let mut depth = 0usize;
-    let mut quote = 0;
+    let mut scan = Scan::default();
     let mut out = String::new();
     let mut line = first;
     loop {
-        let mut escaped = false;
-        let mut previous = b' ';
-        let mut token_start = true;
-        let mut content = line;
-        for (index, b) in line.bytes().enumerate() {
-            if escaped {
-                escaped = false;
-            } else if quote != 0 {
-                if b == quote {
-                    quote = 0;
-                } else if b == b'\\' && quote == b'"' {
-                    escaped = true;
-                }
-            } else if b == b'#' && previous.is_ascii_whitespace() {
-                content = line.get(..index).ok_or("invalid YAML comment")?;
-                break;
-            } else if matches!(b, b'"' | b'\'')
-                && (token_start || (previous == b'\'' && b == b'\''))
-            {
-                quote = b;
-                token_start = false;
-            } else if matches!(b, b'[' | b'{') {
-                depth = depth.saturating_add(1);
-                token_start = true;
-            } else if matches!(b, b']' | b'}') {
-                depth = depth.saturating_sub(1);
-                token_start = false;
-            } else if !b.is_ascii_whitespace() {
-                token_start = matches!(b, b',' | b':');
-            }
-            previous = b;
-        }
-        if quote == 0 {
+        let content = match scan.find(line, b'#', false) {
+            Some(index) => line.get(..index).ok_or("invalid YAML comment")?,
+            None => line,
+        };
+        if scan.quote == 0 {
             out.push_str(content.trim_end());
-            if depth == 0 {
+            if scan.depth == 0 {
                 return Ok(out);
             }
             out.push(' ');
@@ -146,7 +117,7 @@ fn flow(
             .ok_or("unterminated YAML scalar or collection")?;
         *i += 1;
         line = next.trim_start_matches(|c| c == ' ' || c == '\t');
-        if quote != 0 && !line.is_empty() {
+        if scan.quote != 0 && !line.is_empty() {
             let space = next.len().saturating_sub(line.len());
             if parent.is_some_and(|level| space <= level) {
                 return Err("invalid indentation in quoted scalar".to_string());

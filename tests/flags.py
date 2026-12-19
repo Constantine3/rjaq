@@ -49,6 +49,15 @@ class Flags(unittest.TestCase):
                 self.check(["-c", "totoml | fromtoml"], source, source + b"\n")
         self.check(["--from", "toml"], b" = 1\n", status=5)
 
+    def test_toml_padded_decimals(self):
+        data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2],"y":-000.00}'
+        toml = b'x = [0.5, +1.30, -0.2, 1e-01, 0e2]\ny = -0.00\n'
+        expected = b'{"x":[0.5,1.3,-0.2,0.1,0.0],"y":-0.0}\n'
+        self.check(["-c", "."], data, data + b"\n")
+        self.check(["--to", "toml"], data, toml)
+        self.check(["--from", "toml", "-c"], toml, expected)
+        self.check(["-c", "totoml | fromtoml"], data, expected)
+
     def test_signed_json_tokens(self):
         self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"-12\n0\n12\n12\n-0.12\n-0e1\n")
         self.check(["-cs", "."], b"-042", b"[-42]\n")
@@ -93,6 +102,35 @@ class Flags(unittest.TestCase):
         yaml = b'---\n"a ": 1\na: 2\n"a\\t": 3\n"+1": "amy "\n".5": "+.5"\n...\n'
         self.check(["--to", "yaml"], source, yaml)
         self.check(["--from", "yaml", "-c"], yaml, source + b"\n")
+
+    def test_yaml_marker_prefixes(self):
+        for marker in (b"---", b"..."):
+            for space in (b" ", br"\t"):
+                source = b'"' + marker + space + b'x"'
+                yaml = b"---\n" + source + b"\n...\n"
+                self.check(["--to", "yaml"], source, yaml)
+                self.check(["--from", "yaml", "-c"], yaml, source + b"\n")
+            self.check(["-r", "toyaml"], b'"' + marker + b'x"', marker + b"x\n")
+
+    def test_yaml_colons_in_plain_keys(self):
+        source = b'{"a:b":1,"a:c":2}'
+        for data in (b'a:b: 1\na:c: 2\n', b'{a:b: 1, a:c: 2}', b'{"a:b":1,"a:c":2}'):
+            self.check(["--from", "yaml", "-c"], data, source + b"\n")
+        self.check(["--from", "yaml", "-c"], b"{a:b, c:d}", b'{"a:b":null,"c:d":null}\n')
+        self.check(["--from", "yaml", "-c"], b'http://host:80: up\n', b'{"http://host:80":"up"}\n')
+        self.check(["--from", "yaml", "-c"], b'{a:[1,2],b:{k: 3}}', b'{"a":[1,2],"b":{"k":3}}\n')
+
+    def test_yaml_quotes_in_plain_strings(self):
+        for data, expected in [
+            (b"[a 'b, 1]", b"""["a 'b",1]"""),
+            (b'[=", 1]', br'["=\"",1]'),
+            (b"['it''s, ok', 1]", b"""["it's, ok",1]"""),
+            (b'[&a "x,y", *a]', b'["x,y","x,y"]'),
+            (b'[!!str "a,b", 1]', b'["a,b",1]'),
+            (b"[&a 'a # b', *a]", b'["a # b","a # b"]'),
+        ]:
+            with self.subTest(data=data):
+                self.check(["--from", "yaml", "-c"], data, expected + b"\n")
 
     def test_xml_attribute_quotes(self):
         for document in [

@@ -10,39 +10,93 @@ mod yaml_lines;
 
 type Parsed = Result<Value, String>;
 
-// Find punctuation outside quotes and inline collections. Bytes are
-// inspected only for ASCII punctuation, so the split falls on UTF-8
-// boundaries. Literal apostrophes inside plain scalar text do not open quotes.
-fn delimiter(s: &str, wanted: u8) -> Option<(&str, &str)> {
-    let mut quote = 0;
-    let mut escape = false;
-    let mut depth = 0usize;
-    let mut previous = b' ';
-    for (i, b) in s.bytes().enumerate() {
-        if escape {
-            escape = false;
-        } else if quote != 0 {
-            if quote == b'"' && b == b'\\' {
-                escape = true;
-            } else if b == quote {
-                quote = 0;
+// Only the start of a YAML node can open a quoted scalar. Tags and
+// anchors can precede that scalar. A quote inside plain text is literal.
+#[derive(Clone, Copy, PartialEq, Drop)]
+enum Position {
+    Start,
+    Property,
+    Plain,
+    Closed,
+}
+
+// Use the same boundaries to gather multiline YAML, strip comments and
+// split collections. Only depth and an open quote persist across lines.
+#[derive(Default, Drop)]
+struct Scan {
+    depth: usize,
+    quote: u8,
+}
+
+impl Scan {
+    fn find(&mut self, s: &str, wanted: u8, toml: bool) -> Option<usize> {
+        let mut position = Position::Start;
+        let mut escaped = false;
+        let mut space = true;
+        for (i, b) in s.bytes().enumerate() {
+            let after_space = space;
+            space = b.is_ascii_whitespace();
+            let next = s.as_bytes().get(i.saturating_add(1));
+            if escaped {
+                escaped = false;
+                continue;
             }
-        } else if b == wanted && (depth == 0 || wanted == b'#') {
-            if wanted != b'#' || previous.is_ascii_whitespace() {
-                return Some((s.get(..i)?, s.get(i.checked_add(1)?..)?));
+            if self.quote != 0 {
+                if self.quote == b'"' && b == b'\\' {
+                    escaped = true;
+                } else if b == self.quote {
+                    if b == b'\'' && next == Some(&b'\'') {
+                        escaped = true;
+                    } else {
+                        self.quote = 0;
+                        position = Position::Closed;
+                    }
+                }
+                continue;
             }
-        } else if (matches!(b, b'"' | b'\'') && b" \t,:[{=.".contains(&previous))
-            || (b == b'\'' && previous == b'\'')
-        {
-            quote = b;
-        } else if matches!(b, b'[' | b'{') {
-            depth = depth.saturating_add(1);
-        } else if matches!(b, b']' | b'}') {
-            depth = depth.saturating_sub(1);
+            // In a:b: 1 only the second colon separates the mapping.
+            // A quoted key also permits the compact JSON form {"key":1}.
+            // Keep accepting a collection immediately after the colon.
+            let separated = next.is_none_or(u8::is_ascii_whitespace);
+            let colon = b == b':'
+                && (separated || position == Position::Closed || matches!(next, Some(b'[' | b'{')));
+            let boundary = match wanted {
+                b'#' => after_space,
+                b':' => self.depth == 0 && colon,
+                _ => self.depth == 0,
+            };
+            if b == wanted && boundary {
+                return Some(i);
+            }
+            match b {
+                b'"' | b'\'' if toml || position == Position::Start => self.quote = b,
+                b'[' | b'{' => {
+                    self.depth = self.depth.saturating_add(1);
+                    position = Position::Start;
+                }
+                b']' | b'}' => {
+                    self.depth = self.depth.saturating_sub(1);
+                    position = Position::Closed;
+                }
+                b'&' | b'!' if position == Position::Start => position = Position::Property,
+                b'?' | b'-' if position == Position::Start && separated => {}
+                _ if colon || b == b',' => position = Position::Start,
+                _ if position == Position::Property => {
+                    if space {
+                        position = Position::Start;
+                    }
+                }
+                _ if !space => position = Position::Plain,
+                _ => {}
+            }
         }
-        previous = b;
+        None
     }
-    None
+}
+
+fn delimiter(s: &str, wanted: u8, toml: bool) -> Option<(&str, &str)> {
+    let i = Scan::default().find(s, wanted, toml)?;
+    Some((s.get(..i)?, s.get(i.checked_add(1)?..)?))
 }
 
 fn pop(s: &mut &str) -> Result<char, String> {
@@ -339,7 +393,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     let mut object = Value::Object(Vec::new());
     let mut declared = Vec::new();
     while !rest.is_empty() {
-        let (field, next) = delimiter(rest, b',').unwrap_or((rest, ""));
+        let (field, next) = delimiter(rest, b',', toml).unwrap_or((rest, ""));
         let field = field.trim();
         if field.is_empty() {
             return Err("empty collection entry".to_string());
@@ -347,8 +401,12 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         if array {
             list.push(inline(field, toml, depth + 1, anchors)?);
         } else {
-            let (name, value) = delimiter(field, if toml { b'=' } else { b':' })
-                .ok_or("expected key-value pair")?;
+            let (name, value) = if toml {
+                delimiter(field, b'=', true).ok_or("expected key-value pair")?
+            } else {
+                // A flow mapping can omit the value, e.g. {a:b, c:d}.
+                delimiter(field, b':', false).unwrap_or((field, ""))
+            };
             let val = inline(value, toml, depth + 1, anchors)?;
             if toml {
                 let keys = path(name)?;
@@ -387,7 +445,7 @@ fn explicit_key(s: &str) -> Option<&str> {
 }
 
 fn colon(s: &str) -> Option<(&str, &str)> {
-    let (key, value) = delimiter(s, b':')?;
+    let (key, value) = delimiter(s, b':', false)?;
     if value.is_empty()
         || value
             .as_bytes()
@@ -577,7 +635,7 @@ pub(super) fn yaml(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
 fn path(mut s: &str) -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     loop {
-        let pair = delimiter(s, b'.');
+        let pair = delimiter(s, b'.', true);
         let key = pair.map(|(head, _)| head).unwrap_or(s).trim();
         if key.starts_with('"') || key.starts_with('\'') {
             keys.push(quoted(key)?);
@@ -716,7 +774,7 @@ pub(super) fn toml(text: &str) -> Parsed {
             declare(&mut declared, &table, 0, kind)?;
             set(&mut root, &table, None, append)?;
         } else {
-            let (name, value) = delimiter(s, b'=').ok_or("expected TOML assignment")?;
+            let (name, value) = delimiter(s, b'=', true).ok_or("expected TOML assignment")?;
             let mut key = table.clone();
             key.extend(path(name)?);
             declare(&mut declared, &key, table.len(), Declaration::Assigned)?;
@@ -758,6 +816,24 @@ fn literal(v: &Value) -> Result<String, String> {
                 fields.push(literal(v)?);
             }
             Ok(format!("[{}]", fields.join(", ")))
+        }
+        Value::Decimal(s) => {
+            // TOML forbids zero padding before the fraction or exponent.
+            // Keep the original sign, precision and exponent spelling.
+            let sign = if s.starts_with('-') {
+                "-"
+            } else if s.starts_with('+') {
+                "+"
+            } else {
+                ""
+            };
+            let digits = s.trim_start_matches(|c| matches!(c, '-' | '+' | '0'));
+            let zero = if digits.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                ""
+            } else {
+                "0"
+            };
+            Ok(format!("{}{}{}", sign, zero, digits))
         }
         Value::Float(n) if n.is_nan() => Ok("nan".to_string()),
         Value::Float(n) if !n.is_finite() => Ok(if *n < 0.0 { "-inf" } else { "inf" }.to_string()),

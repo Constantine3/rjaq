@@ -50,7 +50,9 @@ fn nested(v: &Value) -> bool {
 }
 
 fn yaml_plain(text: &str) -> bool {
-    if text.is_empty() || text.trim() != text || matches!(text, "~" | "---" | "...") {
+    let marker = (text.starts_with("---") || text.starts_with("..."))
+        && matches!(text.as_bytes().get(3), None | Some(b' ' | b'\t'));
+    if text.is_empty() || text.trim() != text || text == "~" || marker {
         return false;
     }
     if matches!(

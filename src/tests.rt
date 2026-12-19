@@ -228,3 +228,38 @@ fn paths_preserve_label_scope() {
         &["[[0],[1]]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn yaml_marker_prefix() {
+    check("toyaml | fromyaml", r#""--- x""#, &[r#""--- x""#]);
+    check("toyaml | fromyaml", r#""... x""#, &[r#""... x""#]);
+}
+
+#[test]
+#[unconfined]
+fn yaml_plain_mapping_colons() {
+    let quote = r#"{"a\":b":1}"#;
+    check("toyaml | fromyaml", quote, &[quote]);
+    let data = r#"{"a:b":1,"a:c":2}"#;
+    check("toyaml | fromyaml", data, &[data]);
+    check("fromyaml", r#""a:b: 1\na:c: 2\n""#, &[data]);
+}
+
+#[test]
+#[unconfined]
+fn yaml_quotes_in_plain_strings() {
+    let data = r#"["=\"",1,"x \"hi",2]"#;
+    check("toyaml | fromyaml", data, &[data]);
+    check("fromyaml", r#""[=\", 1, x \"hi, 2]""#, &[data]);
+}
+
+#[test]
+#[unconfined]
+fn toml_padded_decimals() {
+    check(
+        "totoml",
+        r#"{"a":[00.5,+001.30,-000.2,001e-01,00e2]}"#,
+        &[r#""a = [0.5, +1.30, -0.2, 1e-01, 0e2]\n""#],
+    );
+}
