@@ -2,8 +2,9 @@
 
 These examples were reproduced with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 on x86-64 Linux. The results describe that revision only. Run the examples
-again with `rjaq` in place of `jaq` to compare. The regression tests live
-in [tests/flags.py](../tests/flags.py).
+again with `rjaq` in place of `jaq` to compare. The [native tests](../src/tests.rt)
+cover the conversion filters and the [CLI tests](../tests/flags.py) check
+the bytes read and written by the executable.
 
 ## A negative number becomes two records
 
@@ -22,6 +23,10 @@ uses hifijson 0.5.1. Its [number scanner](https://github.com/01mf02/hifijson/blo
 ends the integer part after a minus followed by zero.
 
 rjaq reads one negative number and prints `[-42]` in all three examples.
+It removes leading zeros from integers even when they exceed the signed
+64-bit range. For example, `-009223372036854775809` compares equal to
+`-9223372036854775809`. Decimal and exponent spelling survive an identity
+filter.
 
 ## YAML changes string types and merges keys
 

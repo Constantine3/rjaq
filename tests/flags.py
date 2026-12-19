@@ -37,8 +37,17 @@ class Flags(unittest.TestCase):
                     self.assertEqual(set(Path(directory).iterdir()), {src, dest})
 
     def test_toml_empty_key(self):
-        self.check(["--to", "toml"], b'{"":1}', b'"" = 1\n')
-        self.check(["-c", "totoml | fromtoml"], b'{"":1}', b'{"":1}\n')
+        for source, toml in [
+            (b'{"":1}', b'"" = 1\n'),
+            (b'{"":{"":1}}', b'[""]\n"" = 1\n'),
+            (b'{"":[{"":1},{"":2}]}', b'[[""]]\n"" = 1\n\n[[""]]\n"" = 2\n'),
+            (b'{"a":[{"":1},2]}', b'a = [{"" = 1}, 2]\n'),
+        ]:
+            with self.subTest(source=source):
+                self.check(["--to", "toml"], source, toml)
+                self.check(["--from", "toml", "-c"], toml, source + b"\n")
+                self.check(["-c", "totoml | fromtoml"], source, source + b"\n")
+        self.check(["--from", "toml"], b" = 1\n", status=5)
 
     def test_signed_json_tokens(self):
         self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"-12\n0\n12\n12\n-0.12\n-0e1\n")
@@ -47,6 +56,14 @@ class Flags(unittest.TestCase):
         self.check(["-c"], b"[-01]", b"[-1]\n")
         self.check(["-nc", "[-01]"], expected=b"[-1]\n")
         self.check(["-nc", '"-042" | [fromjson, tonumber]'], expected=b"[-42,-42]\n")
+
+    def test_padded_integers_across_i64_limits(self):
+        for value in (-(2**63) - 1, -(2**63), 2**63 - 1, 2**63):
+            for sign in (["-"] if value < 0 else ["", "+"]):
+                data = f"{sign}00{abs(value)}".encode()
+                with self.subTest(data=data):
+                    self.check(["-c", "[., . == (. + 0)]"], data, f"[{value},true]\n".encode())
+                    self.check(["-nc", "--argjson", "x", data, "$x"], expected=f"{value}\n".encode())
 
     def test_nested_inputs(self):
         for n in (128, 129, 256, 511, 512):
@@ -65,12 +82,17 @@ class Flags(unittest.TestCase):
             (b'["+2e-3","+.INF","+0x10"]', b'["+2e-3", "+.INF", "+0x10"]'),
             (b'{"+1":"a",".5":"b"}', b'{"+1": a, ".5": b}'),
             (b'{"a ":1,"a":2}', b'{"a ": 1, a: 2}'),
+            (br'["amy ","amy\t","-.inf"]', br'["amy ", "amy\t", "-.inf"]'),
             (b'[".config","+tag","-path","+1h",".5s"]', b'[.config, +tag, -path, +1h, .5s]'),
         ]:
             with self.subTest(source=source):
                 self.check(["--to", "yaml", "-c"], source, b"---\n" + yaml + b"\n...\n")
                 self.check(["-c", "toyaml | fromyaml"], source, source + b"\n")
         self.check(["--to", "yaml"], b'{"x":"+1","y":".5"}', b'---\nx: "+1"\ny: ".5"\n...\n')
+        source = br'{"a ":1,"a":2,"a\t":3,"+1":"amy ",".5":"+.5"}'
+        yaml = b'---\n"a ": 1\na: 2\n"a\\t": 3\n"+1": "amy "\n".5": "+.5"\n...\n'
+        self.check(["--to", "yaml"], source, yaml)
+        self.check(["--from", "yaml", "-c"], yaml, source + b"\n")
 
     def test_xml_attribute_quotes(self):
         for document in [
@@ -81,6 +103,10 @@ class Flags(unittest.TestCase):
             with self.subTest(document=document):
                 self.check(["--from", "xml", "--to", "xml"], document, document)
                 self.check(["-r", "--from", "xml", "toxml"], document, document)
+        document = b"""<p title='say "hi" &amp; go' who="O'Reilly" ref="&quot;"/>\n"""
+        source = br"""{"t":"p","a":{"title":"say \"hi\" &amp; go","who":"O'Reilly","ref":"&quot;"}}"""
+        self.check(["--to", "xml"], source, document)
+        self.check(["--from", "xml", "-c"], document, source + b"\n")
         source = br"""{"t":"p","a":{"title":"it's \"A &amp; B\""}}"""
         self.check(["--to", "xml"], source, b"""<p title="it's &quot;A &amp; B&quot;"/>\n""")
 

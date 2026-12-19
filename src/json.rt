@@ -307,7 +307,16 @@ impl Reader<'_> {
         } else {
             match token.parse::<i64>() {
                 Ok(n) => Ok(Value::Int(n)),
-                Err(_) => Ok(Value::Big(token.trim_start_matches('+').to_string())),
+                Err(_) => {
+                    // Big integers compare by digit count and then by spelling.
+                    // Overflow guarantees a nonzero digit after the padding.
+                    let digits = token.trim_start_matches(|c| matches!(c, '+' | '-' | '0'));
+                    Ok(Value::Big(if negative {
+                        format!("-{}", digits)
+                    } else {
+                        digits.to_string()
+                    }))
+                }
             }
         }
     }

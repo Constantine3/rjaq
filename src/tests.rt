@@ -53,6 +53,57 @@ fn number_spelling_survives_identity() {
         &["[-0.00,1.2e+500,1.234567890123456789]"],
     );
 }
+
+#[test]
+#[unconfined]
+fn leading_zeros_in_xjon_numbers() {
+    check(
+        "[fromjson]",
+        r#""-042 042 +042 [-01] -00.5 -001e-02""#,
+        &["[-42,42,42,[-1],-00.5,-001e-02]"],
+    );
+    check(
+        "[fromjson, tonumber, tonumber == -9223372036854775809]",
+        r#""-009223372036854775809""#,
+        &["[-9223372036854775809,-9223372036854775809,true]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn yaml_preserves_string_keys_and_values() {
+    for data in [
+        r#"{"a ":1,"a":2,"a\t":3,"+1":"amy ",".5":"amy\t"}"#,
+        r#"["+1",".5","-.5","+.5","+0x10","+.Inf","-.inf"]"#,
+    ] {
+        check("toyaml | fromyaml", data, &[data]);
+    }
+}
+
+#[test]
+#[unconfined]
+fn toml_preserves_empty_keys() {
+    for data in [
+        r#"{"":1}"#,
+        r#"{"":{"a":1},"b":{"":[{"":2}]}}"#,
+        r#"{"a":[{"":1},2]}"#,
+    ] {
+        check("totoml | fromtoml", data, &[data]);
+    }
+}
+
+#[test]
+#[unconfined]
+fn xml_preserves_attribute_quotes_and_entities() {
+    let node = r#"{"t":"p","a":{"title":"say \"hi\" &amp; go","who":"O'Reilly","ref":"&quot;"}}"#;
+    check("toxml | fromxml", node, &[node]);
+    check(
+        "toxml | fromxml | .a.title",
+        r#"{"t":"p","a":{"title":"it's \"A &amp; B\""}}"#,
+        &[r#""it's &quot;A &amp; B&quot;""#],
+    );
+}
+
 #[test]
 #[unconfined]
 fn overflow_promotes_and_demotes() {
