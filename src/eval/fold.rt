@@ -6,12 +6,12 @@ use super::*;
 enum Update<'a> {
     Filter,
     Add,
-    Set(&'a Expr),
+    Set(Assign, &'a Expr),
 }
 
 #[derive(Drop)]
 enum Branch<'a> {
-    Run(Update<'a>, &'a Expr, Value),
+    Run(Update<'a>, &'a Expr, Value, Option<&'a [Definition]>),
     Ready(Value),
     Failed(Signal),
 }
@@ -51,6 +51,19 @@ fn single(expr: &Expr) -> bool {
             machine::single(k, None) && v.as_ref().is_none_or(|x| machine::single(x, None))
         }),
         _ => machine::single(expr, None),
+    }
+}
+
+// Only a guaranteed single result may write the accumulator in place.
+// A locally redefined conversion can yield a stream instead.
+fn single_rhs(expr: &Expr, env: &Env) -> bool {
+    match expr {
+        Expr::Pipe(l, r) => single_rhs(l, env) && single_rhs(r, env),
+        Expr::Call(name, args) => args.is_empty()
+            && matches!(name.as_str(), "tonumber" | "tostring" | "toboolean" | "tojson"
+                | "@json" | "@uri" | "@urid" | "@base64" | "@base64d")
+            && !env.shadows(name, 0),
+        _ => single(expr),
     }
 }
 
@@ -101,14 +114,14 @@ impl<'a> Fold<'a> {
 
     #[unconfined]
     fn visit(&mut self, at: usize, branch: Branch<'a>, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
-        let (mut update, mut expr, mut state) = match branch {
+        let (mut update, mut expr, mut state, mut scope) = match branch {
             Branch::Failed(error) => return Err(error),
             Branch::Ready(x) => {
                 self.project(&x, ctx, emit)?;
                 self.current = Some(x);
                 return Ok(());
             }
-            Branch::Run(update, expr, state) => (update, expr, state),
+            Branch::Run(update, expr, state, defs) => (update, expr, state, defs),
         };
         // Keep comma alternatives unevaluated until descendants finish.
         // This also applies to the RHS of an append or an assignment.
@@ -116,10 +129,22 @@ impl<'a> Fold<'a> {
             match expr {
                 Expr::Comma(l, r) if matches!(&**l, Expr::Empty) => expr = r,
                 Expr::Comma(l, r) => {
-                    self.pending.push((at, Branch::Run(update, r, state.clone())));
+                    self.pending.push((at, Branch::Run(update, r, state.clone(), scope)));
                     expr = l;
                 }
-                Expr::If(cases, other) if cases.iter().all(|(test, _)| single(test)) => {
+                // Keep the lexical scope with each delayed RHS. A local
+                // generator can be suspended without another call frame.
+                Expr::Def(defs, body) if scope.is_none() && !matches!(update, Update::Filter) => {
+                    let Expr::Call(name, args) = &**body else { break; };
+                    if !args.is_empty() { break; }
+                    let Some((i, def)) = defs.iter().enumerate().rev().find(|(_, d)| {
+                        d.name == *name && d.args.is_empty()
+                    }) else { break; };
+                    let Some(visible) = defs.get(..=i) else { break; };
+                    scope = Some(visible);
+                    expr = &def.body;
+                }
+                Expr::If(cases, other) if scope.is_none() && cases.iter().all(|(test, _)| single(test)) => {
                     expr = other;
                     for (test, body) in cases {
                         if truthy(&one(test, &state, ctx)?) {
@@ -134,8 +159,10 @@ impl<'a> Fold<'a> {
                     update = Update::Add;
                     expr = r;
                 }
-                Expr::Update(Assign::Set, place, rhs) if matches!(update, Update::Filter) => {
-                    update = Update::Set(place);
+                Expr::Update(kind, place, rhs) if matches!(update, Update::Filter)
+                    && matches!(kind, Assign::Set | Assign::Default) =>
+                {
+                    update = Update::Set(*kind, place);
                     expr = rhs;
                 }
                 _ => break,
@@ -158,51 +185,29 @@ impl<'a> Fold<'a> {
             self.current = Some(state);
             return Ok(());
         }
-        // For an ordinary reduction the RHS can be dynamically single-
-        // valued. Evaluate it before borrowing the accumulator for writing.
+        let local = scope.map(|defs| ctx.push(Binding::Functions(defs)));
+        let rhs = local.as_ref().unwrap_or(ctx);
         let key = match update {
-            Update::Set(place) if matches!(state, Value::Object(_)) => index(place),
+            Update::Set(_, place) if matches!(state, Value::Object(_)) => index(place),
             _ => None,
         };
-        if (matches!(update, Update::Add) || key.is_some()) && (!self.each || single(expr)) {
-            let mut values = Vec::new();
-            let last = if single(expr) {
-                one(expr, &state, ctx)?
+        if (matches!(update, Update::Add) || key.is_some()) && single_rhs(expr, rhs) {
+            let value = one(expr, &state, rhs)?;
+            if let Some(key) = key {
+                // Evaluate the RHS even when the previous value wins.
+                let key = one(key, &state, ctx)?;
+                let keep = matches!(update, Update::Set(Assign::Default, _))
+                    && matches!(&state, Value::Object(fields) if fields.lookup(&key).is_some_and(truthy));
+                if !keep {
+                    json::insert(&mut state, key, value);
+                }
             } else {
-                values = collect(expr, &state, ctx)?;
-                let Some(last) = values.pop() else { return Ok(()); };
-                last
-            };
-            let make = |state: &mut Value, value: Value| {
-                if let Some(key) = key {
-                    json::insert(state, one(key, state, ctx)?, value);
-                } else {
-                    match (state, value) {
-                        (Value::Array(xs), Value::Array(ys)) => {
-                            std::rc::Rc::make_mut(xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
-                        }
-                        (x, y) => ops::accumulate(x, &y)?,
+                match (&mut state, value) {
+                    (Value::Array(xs), Value::Array(ys)) => {
+                        std::rc::Rc::make_mut(xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
                     }
+                    (x, y) => ops::accumulate(x, &y)?,
                 }
-                Ok::<(), Signal>(())
-            };
-            let start = self.pending.len();
-            for value in values {
-                let mut child = state.clone();
-                make(&mut child, value)?;
-                if self.current.is_none() {
-                    self.current = Some(child);
-                } else {
-                    self.pending.push((at, Branch::Ready(child)));
-                }
-            }
-            make(&mut state, last)?;
-            if self.current.is_some() {
-                self.pending.push((at, Branch::Ready(state)));
-                if let Some(more) = self.pending.get_mut(start..) {
-                    more.reverse();
-                }
-                return Ok(());
             }
         } else {
             // Publish the first result within the producer's callback, so
@@ -219,10 +224,12 @@ impl<'a> Fold<'a> {
             };
             let result = match update {
                 Update::Filter => eval(expr, &state, ctx, &mut accept),
-                Update::Add => eval(expr, &state, ctx, &mut |x| {
+                Update::Add => eval(expr, &state, rhs, &mut |x| {
                     accept(&ops::binary(Op::Add, &state, x)?)
                 }),
-                Update::Set(place) => update::assign(Assign::Set, place, expr, &state, ctx, &mut accept),
+                Update::Set(kind, place) => eval(expr, &state, rhs, &mut |x| {
+                    update::assign_value(kind, place, x, &state, ctx, &mut accept)
+                }),
             };
             if let Err(error) = result {
                 if self.current.is_none() {
@@ -243,7 +250,7 @@ impl<'a> Fold<'a> {
     #[unconfined]
     fn advance(&mut self, at: usize, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
         if let Some(state) = self.current.take() {
-            self.visit(at, Branch::Run(Update::Filter, self.step, state), ctx, emit)?;
+            self.visit(at, Branch::Run(Update::Filter, self.step, state, None), ctx, emit)?;
         }
         Ok(())
     }
@@ -304,22 +311,18 @@ fn restore(names: &[&str], row: &[Value], env: &Env, body: &mut WithEnv<'_>) -> 
 // finishes. A single-valued tail advances in a loop.
 fn branching(expr: &Expr, env: &Env) -> bool {
     match expr {
-        Expr::If(cases, other) => cases.iter().any(|(_, x)| branching(x, env)) || branching(other, env),
-        Expr::Binary(_, l, r) => branching(l, env) || branching(r, env),
-        Expr::Update(_, _, rhs) => branching(rhs, env),
-        Expr::Pipe(l, r) => matches!(&**l, Expr::Comma(_, _)) || branching(l, env) || branching(r, env),
-        Expr::Call(name, args) => {
-            if let Some(resolved) = calls::resolve(name, args.len(), env) {
-                let body = match &resolved {
-                    calls::Resolved::Argument(body, _) => *body,
-                    calls::Resolved::Function(def, _) => &def.body,
-                };
-                matches!(body, Expr::Comma(_, _)) || args.iter().any(|a| branching(a, env))
-            } else {
-                name == "inputs"
-            }
-        }
-        _ => false,
+        // visit can suspend these alternatives itself.
+        Expr::Comma(l, r) => branching(l, env) || branching(r, env),
+        Expr::If(cases, other) => cases.iter().any(|(test, x)| {
+            !single(test) || branching(x, env)
+        }) || branching(other, env),
+        Expr::Binary(Op::Add, l, rhs) if matches!(&**l, Expr::Id) => branching(rhs, env),
+        Expr::Update(Assign::Set | Assign::Default, _, rhs) => branching(rhs, env),
+        Expr::Update(_, _, rhs) => !paths::single_key(rhs, env),
+        Expr::Call(name, args) if name == "setpath" && !env.shadows(name, args.len()) =>
+            !args.iter().all(single),
+        Expr::Empty | Expr::Break(_) => false,
+        _ => !single_rhs(expr, env) && !paths::single_key(expr, env),
     }
 }
 
@@ -331,7 +334,7 @@ fn queued(
     template: &Fold,
     values: &source::Values<'_>,
     mut at: usize,
-    name: &str,
+    pat: &Pattern,
     state: Value,
     env: &Env,
     emit: &mut product::Item<'_>,
@@ -348,12 +351,10 @@ fn queued(
     let mut work = None;
     loop {
         if let Some(v) = values.get(at)? {
-            let ctx = env.push(Binding::Variable(name, &v));
-            if let Some(branch) = work.take() {
-                fold.visit(at, branch, &ctx, emit)?;
-            } else {
-                fold.advance(at, &ctx, emit)?;
-            }
+            bind(pat, &v, env, &mut |ctx| match work.take() {
+                Some(branch) => fold.visit(at, branch, ctx, emit),
+                None => fold.advance(at, ctx, emit),
+            })?;
             if fold.current.is_some() {
                 at = at.saturating_add(1);
                 continue;
@@ -374,49 +375,64 @@ fn direct(
     fold: &Fold,
     values: &source::Values<'_>,
     mut at: usize,
-    name: &str,
+    pat: &Pattern,
     mut state: Value,
     env: &Env,
     emit: &mut product::Item<'_>,
     depth: usize,
 ) -> Flow {
     if depth >= 32 || !branching(fold.step, env) {
-        return queued(fold, values, at, name, state, env, emit);
+        return queued(fold, values, at, pat, state, env, emit);
     }
     let next_depth = depth + 1;
     while let Some(v) = values.get(at)? {
         at = at.saturating_add(1);
-        let ctx = env.push(Binding::Variable(name, &v));
-        let mut expr = fold.step;
-        while let Expr::If(cases, other) = expr {
-            if !cases.iter().all(|(p, _)| single(p)) {
-                break;
-            }
-            expr = other;
-            for (test, body) in cases {
-                if truthy(&one(test, &state, &ctx)?) {
-                    expr = body;
+        let mut next = None;
+        bind(pat, &v, env, &mut |ctx| {
+            let mut expr = fold.step;
+            while let Expr::If(cases, other) = expr {
+                if !cases.iter().all(|(p, _)| single(p)) {
                     break;
                 }
+                expr = other;
+                for (test, body) in cases {
+                    if truthy(&one(test, &state, ctx)?) {
+                        expr = body;
+                        break;
+                    }
+                }
             }
-        }
-        if paths::single_key(expr, &ctx) {
-            let mut next = None;
-            eval(expr, &state, &ctx, &mut |x| {
-                next = Some(x.clone());
+            if paths::single_key(expr, ctx) {
+                eval(expr, &state, ctx, &mut |x| {
+                    next = Some(x.clone());
+                    Ok(())
+                })?;
+                if let Some(x) = &next {
+                    fold.project(x, ctx, emit)?;
+                }
                 Ok(())
-            })?;
-            let Some(x) = next else { return Ok(()); };
-            fold.project(&x, &ctx, emit)?;
-            state = x;
-        } else {
-            return eval(expr, &state, &ctx, &mut |x| {
-                fold.project(x, &ctx, emit)?;
-                direct(fold, values, at, name, x.clone(), env, emit, next_depth)
-            });
-        }
+            } else {
+                eval(expr, &state, ctx, &mut |x| {
+                    fold.project(x, ctx, emit)?;
+                    direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
+                })
+            }
+        })?;
+        let Some(x) = next else { return Ok(()); };
+        state = x;
     }
     if fold.each { Ok(()) } else { emit(Ok(&state)) }
+}
+
+// A suspended branch may revisit a binding. Only replay patterns
+// whose keys are constants and therefore cannot consume additional input.
+fn repeatable(pat: &Pattern) -> bool {
+    match pat {
+        Pattern::Var(_) => true,
+        Pattern::Parts(parts) => parts.iter().all(|(key, inner)| {
+            matches!(key, Expr::Literal(_)) && repeatable(inner)
+        }),
+    }
 }
 
 #[unconfined]
@@ -441,14 +457,14 @@ pub(super) fn run(
         seeds: Vec::new(),
         input,
     };
-    if let Pattern::Var(name) = pat
+    if repeatable(pat)
         && (branching(step, env)
             || matches!(&*values, Expr::Call(n, xs) if n == "input" && xs.is_empty())
             || (!one_seed(init, env) && !matches!(init, Expr::Comma(_, _))))
         && source::incremental(values, input, env)
     {
         let stream = source::Values::new(values, input, env);
-        return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, name, s.clone(), env, emit, 0));
+        return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
     }
     let mut names = Vec::new();
     pat.variables(&mut |name| names.push(name));

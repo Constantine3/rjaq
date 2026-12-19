@@ -33,18 +33,31 @@ pub(super) fn assign(
         );
     }
     eval(rhs, input, env, &mut |val| {
-        apply(
-            place,
-            input,
-            env,
-            &mut |v, out| match kind {
-                Assign::Math(op) => out(&ops::binary(op, v, val)?),
-                Assign::Default if truthy(v) => out(v),
-                _ => out(val),
-            },
-            emit,
-        )
+        assign_value(kind, place, val, input, env, emit)
     })
+}
+
+// A local definition on the RHS must not affect the assignment target.
+#[unconfined]
+pub(super) fn assign_value(
+    kind: Assign,
+    place: &Expr,
+    val: &Value,
+    input: &Value,
+    env: &Env,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    apply(
+        place,
+        input,
+        env,
+        &mut |v, out| match kind {
+            Assign::Math(op) => out(&ops::binary(op, v, val)?),
+            Assign::Default if truthy(v) => out(v),
+            _ => out(val),
+        },
+        emit,
+    )
 }
 
 fn first(v: &Value, env: &Env, change: &Change<'_>) -> Result<Option<Value>, Signal> {
@@ -70,7 +83,11 @@ fn each(v: &Value, optional: bool, env: &Env, change: &Change<'_>, emit: &mut Em
             }
             emit(&Value::array(out))
         }
-        Value::Object(_) | Value::Map(_) => {
+        Value::Object(fields) => {
+            let out = fields.map_values(&mut |old| first(old, env, change))?;
+            emit(&out)
+        }
+        Value::Map(_) => {
             let mut out = Value::object(Vec::new());
             paths::entries(v, false, &mut |k, x| {
                 if let Some(y) = first(x, env, change)? {
@@ -427,7 +444,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     emit(&current)
                 }
                 ("error" | "error_empty", 0..=1) => eval(place, input, env, emit),
-                (n, 0) if paths::selector(n) => {
+                (n, 0) if crate::builtins::selector(n) => {
                     if collect(place, input, env)?.is_empty() {
                         emit(input)
                     } else {

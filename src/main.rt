@@ -44,13 +44,13 @@ struct Program {
 fn batch_output(expr: &parser::Expr) -> Option<bool> {
     use parser::Expr;
     match expr {
-        Expr::Id => Some(false),
+        Expr::Id | Expr::Literal(_) => Some(false),
         Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id)
             && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))) =>
         {
             Some(steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each)))
         }
-        Expr::Pipe(left, right) => {
+        Expr::Pipe(left, right) | Expr::Alt(left, right) => {
             let left = batch_output(left)?;
             let right = batch_output(right)?;
             Some(left || right)
@@ -62,7 +62,8 @@ fn batch_output(expr: &parser::Expr) -> Option<bool> {
         }
         Expr::Call(name, args) if args.is_empty() => match name.as_str() {
             "fromjson" => Some(true),
-            "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
+            name if builtins::selector(name) => Some(false),
+            "type" | "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
             | "trim" | "ltrim" | "rtrim" | "ascii_upcase" | "ascii_downcase"
             | "add" | "explode" | "implode" | "length" | "utf8bytelength"
             | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid" =>

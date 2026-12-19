@@ -300,9 +300,34 @@ fn arg(args: &[Value], position: usize) -> Result<&Value, String> {
         .ok_or_else(|| "missing filter argument".to_string())
 }
 
+pub(crate) fn selector(name: &str) -> bool {
+    selects(name, &Null).is_some()
+}
+
+// These calls operate on a single value without consulting the environment.
+// Selecting from an array visits the original elements in order, cloning
+// only those that survive.
+pub(crate) fn map_simple(name: &str, items: &[Value]) -> Option<ResultValue> {
+    match name {
+        "tonumber" | "toboolean" | "tostring" | "tojson" | "@json" => {
+            Some(map_conversion(name, items))
+        }
+        "type" => Some(Ok(Value::array(items.iter().map(type_value).collect()))),
+        _ if selector(name) => {
+            let kept = items.iter().filter(|x| selects(name, x) == Some(true));
+            Some(Ok(Value::array(kept.cloned().collect())))
+        }
+        _ => None,
+    }
+}
+
+fn type_value(item: &Value) -> Value {
+    Str(type_name(item).to_string())
+}
+
 // Each successful scalar conversion contributes exactly one owned value.
 // Stop on the first error, just as the ordinary map callback would.
-pub(crate) fn map_conversion(name: &str, items: &[Value]) -> ResultValue {
+fn map_conversion(name: &str, items: &[Value]) -> ResultValue {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         out.push(format::apply(name, &[], item)?);
@@ -329,7 +354,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         return if keep { emit(input) } else { Ok(()) };
     }
     let value = match name {
-        "type" => Str(type_name(input).to_string()),
+        "type" => type_value(input),
         "not" => Bool(matches!(input, Null | Bool(false))),
         "isboolean" => Bool(matches!(input, Bool(_))),
         "isnumber" => Bool(type_name(input) == "number"),

@@ -377,23 +377,6 @@ fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
     })
 }
 
-pub(super) fn selector(name: &str) -> bool {
-    matches!(
-        name,
-        "values"
-            | "nulls"
-            | "booleans"
-            | "numbers"
-            | "finites"
-            | "normals"
-            | "strings"
-            | "arrays"
-            | "objects"
-            | "iterables"
-            | "scalars"
-    )
-}
-
 #[unconfined]
 fn trace_fold(
     values: &source::Values<'_>,
@@ -500,7 +483,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 select(input, k, false, &mut |v| emit(&path, v))
             })
         }
-        Expr::Call(name, args) if args.is_empty() && selector(name) => {
+        Expr::Call(name, args) if args.is_empty() && crate::builtins::selector(name) => {
             eval(expr, input, env, &mut |x| emit(p, x))
         }
         Expr::Call(name, args) if args.len() == 1 && name == "getpath" => {

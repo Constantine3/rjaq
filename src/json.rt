@@ -27,7 +27,7 @@ pub enum Value {
 #[derive(Clone, Drop)]
 pub struct Fields {
     items: Vec<(String, Value)>,
-    index: Option<Box<BTreeMap<String, usize>>>,
+    index: Option<Rc<BTreeMap<String, usize>>>,
 }
 
 impl std::ops::Deref for Fields {
@@ -96,6 +96,36 @@ impl Fields {
         }
     }
 
+    // Value-only updates preserve the positions of every field, so the
+    // original and its replacement can share the immutable lookup index.
+    pub fn map_values<E: Drop>(
+        &self,
+        change: &mut (dyn FnMut(&Value) -> Result<Option<Value>, E> + Drop + std::marker::Unconditional),
+    ) -> Result<Value, E> {
+        let mut items = Vec::with_capacity(self.items.len());
+        for (key, old) in &self.items {
+            if let Some(value) = change(old)? {
+                items.push((key.clone(), value));
+            }
+        }
+        let index = if items.len() == self.items.len() {
+            self.index.clone()
+        } else if items.len() > 32 {
+            Some(Self::positions(&items))
+        } else {
+            None
+        };
+        Ok(Value::Object(Rc::new(Self { items, index })))
+    }
+
+    fn positions(items: &[(String, Value)]) -> Rc<BTreeMap<String, usize>> {
+        let mut positions = BTreeMap::new();
+        for (i, (name, _)) in items.iter().enumerate() {
+            positions.insert(name.clone(), i);
+        }
+        Rc::new(positions)
+    }
+
     // Structural edits outside insert can move fields to new positions.
     pub fn edit(&mut self) -> &mut Vec<(String, Value)> {
         self.index = None;
@@ -109,14 +139,14 @@ impl Fields {
         if self.items.len() < 32 {
             return put(&mut self.items, key, value);
         }
-        let index = self.index.get_or_insert_with(|| {
-            let mut positions = BTreeMap::new();
-            for (i, (name, _)) in self.items.iter().enumerate() {
-                positions.insert(name.clone(), i);
-            }
-            Box::new(positions)
-        });
-        let pos = *index.entry(key.clone()).or_insert(self.items.len());
+        let index = self.index.get_or_insert_with(|| Self::positions(&self.items));
+        if Rc::strong_count(index) > 1 && let Some(&i) = index.get(&key)
+            && let Some(field) = self.items.get_mut(i)
+        {
+            field.1 = value;
+            return;
+        }
+        let pos = *Rc::make_mut(index).entry(key.clone()).or_insert(self.items.len());
         if let Some(field) = self.items.get_mut(pos) {
             field.1 = value;
         } else {

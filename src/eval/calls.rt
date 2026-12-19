@@ -305,10 +305,10 @@ fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     if let Value::Array(items) = input
         && let Expr::Call(name, args) = filter
         && args.is_empty()
-        && matches!(name.as_str(), "tonumber" | "toboolean" | "tostring" | "tojson" | "@json")
         && !env.shadows(name, 0)
+        && let Some(mapped) = builtins::map_simple(name, items)
     {
-        return emit(&builtins::map_conversion(name, items)?);
+        return emit(&mapped?);
     }
     let mut out = Vec::new();
     paths::entries(input, false, &mut |_, item| {

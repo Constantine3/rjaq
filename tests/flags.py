@@ -431,6 +431,9 @@ class Flags(unittest.TestCase):
             ('.[] | ltrimstr("id:") | length', b'["id:a","id:bc"]', b"1\n2\n"),
             ('.[] | join(" ")', b'[["a","b"],[]]', b'"a b"\n""\n'),
             (".[] | add", b'[[1,2],[]]', b"3\nnull\n"),
+            (".[] | strings", b'[1,"x",false,"y"]', b'"x"\n"y"\n'),
+            (".[] // 9", b"[false,null,0,2]", b"0\n2\n"),
+            (".[] // 9", b"[false,null]", b"9\n"),
             ("fromjson | .[]", b'"[1,2]"', b"1\n2\n"),
         ]:
             flags = "-nc" if expr.startswith("input") else "-c"
@@ -557,6 +560,32 @@ class Flags(unittest.TestCase):
         self.check(["-c", r'[@html "<\(.[])-\(1,2)>"]'], b'["&","<"]',
                    b'["<&amp;-1>","<&amp;-2>","<&lt;-1>","<&lt;-2>"]\n')
         self.check(["-n", r'@missing "\(1)"'], status=3)
+
+    def test_fold_stops_reading_when_the_consumer_finishes(self):
+        for step in ('.[$k] = ', '.[$k] //= ', '. + '):
+            start = '0' if step == '. + ' else '{}'
+            expected = b'[1]' if start == '0' else b'[{"a":1}]'
+            for rhs in ('def opt: input,input,error(input); opt',
+                        'range(0;3) | input', 'limit(3;inputs)'):
+                expr = f'[[try first(reduce "a" as $k ({start}; {step}({rhs}))) catch .],[inputs]]'
+                with self.subTest(expr=expr):
+                    self.check(["-nc", expr], b'1 2 3 4', b'[' + expected + b',[2,3,4]]\n')
+        data = " ".join(map(str, range(1, 91))).encode()
+        self.check(["-nc", '[first(reduce range(40) as $k (0; . + (def opt: input,input; opt))), input]'],
+                   data, b'[820,41]\n')
+        self.check(["-nc", '[first(reduce [1] as [$k] (0; . + (range(2)|input))), input]'],
+                   data, b'[1,2]\n')
+        self.check(["-nc", 'def key: "a"; [0] | [limit(2; reduce (.[0:1][]) as $k '
+                   '({}; .[key] = (def key: input; def opt: key,key; opt))), input]'],
+                   data, b'[{"a":1},{"a":2},3]\n')
+
+    def test_default_input_order(self):
+        self.check(["-nc", '[[({} | .[input,input] //= 9)],[inputs]]'],
+                   b'"a" "b" "c" "d"', b'[[{"a":9,"b":9}],["c","d"]]\n')
+        self.check(["-nc", '[[try (input | (.a,.b) //= (input,error(input),input)) catch .],[inputs]]'],
+                   b'{"a":0,"b":false} 1 "bad" 3', b'[[{"a":0,"b":1},"bad"],[3]]\n')
+        self.check(["-nc", '[first((input,input,input) // error("late")),input,((false,null) // (input,false)),input]'],
+                   b'false true 42 43 44', b'[true,42,43,false,44]\n')
 
     def test_input_cursor(self):
         self.check(["-c", "[.,input]"], b'0 1\n2 3', b'[0,1]\n[2,3]\n')

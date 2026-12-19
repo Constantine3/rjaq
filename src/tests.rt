@@ -442,6 +442,71 @@ fn object_fold_preserves_branches_and_snapshots() {
 
 #[test]
 #[unconfined]
+fn fold_consumers_see_values_before_later_errors() {
+    check(
+        r#"def run: reduce "a" as $k ({}; .[$k] = (def opt: 1,error("late"); opt));
+           [[try first(run) catch .], [try run catch .], [try (run|error("downstream")) catch .]]"#,
+        "null",
+        &[r#"[[{"a":1}],[{"a":1},"late"],["downstream"]]"#],
+    );
+    check(
+        r#"def run: reduce ("a","b") as $k (0; . + (def opt: 1,2,error($k); opt));
+           [[try limit(2; run) catch .], [try run catch .]]"#,
+        "null",
+        &[r#"[[2,3],[2,3,"b"]]"#],
+    );
+    check(
+        r#"def tostring: 1,2; [reduce 0 as $i (0; . + ($i|tostring))]"#,
+        "null",
+        &["[1,2]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn default_assignment_keeps_snapshots_and_evaluates_the_rhs() {
+    check(
+        r#"[foreach .[] as $r ({"a":null,"b":0}; .[$r.name] //= $r.v)]"#,
+        r#"[{"name":"a","v":false},{"name":"b","v":1},{"name":"a","v":2}]"#,
+        &[r#"[{"a":false,"b":0},{"a":false,"b":0},{"a":2,"b":0}]"#],
+    );
+    check(
+        r#"[try (reduce "a" as $k ({a:true}; .[$k] //= .a.bad)) catch "rhs"]"#,
+        "null",
+        &[r#"["rhs"]"#],
+    );
+    check(
+        "[.a //= false // 60, ((.a //= false) // 60)]",
+        "{}",
+        &[r#"[{"a":60},{"a":false}]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn mapped_fields_share_positions_until_keys_change() {
+    check(
+        r#"reduce range(70) as $i ({}; .[($i|tostring)]=$i)
+           | . as $base | map_values(.+1) as $a | $a | .["1"] = 99 | .x = 70
+           | map_values(select(.%2==0)) | .z = 71
+           | [length,.["1"],.["69"],.x,.z,$a["1"],$a.x,$base["1"],$base.x]"#,
+        "null",
+        &["[36,null,70,70,71,2,null,1,null]"],
+    );
+}
+
+#[test]
+#[unconfined]
+fn mapped_selectors_respect_local_definitions() {
+    check(
+        "[map(numbers),map(type),(def numbers: false; map(numbers)),(def type: 0; map(type))]",
+        r#"[0,null,"a",false]"#,
+        &[r#"[[0],["number","null","string","boolean"],[false,false,false,false],[0,0,0,0]]"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn grouped_objects_share_no_mutations() {
     check(
         ". as $src | (group_by(.k) | .[2][0].v = 9) as $g |
