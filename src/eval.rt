@@ -296,6 +296,26 @@ fn object(
     obj: Value,
     emit: &mut Emit<'_>,
 ) -> Flow {
+    // The common literal-key prefix has only one possible object.
+    // Transfer it between fields instead of copying every earlier value.
+    // A generator keeps the original object for each of its branches.
+    let mut obj = obj;
+    let mut pairs = pairs;
+    while let Some(((Expr::Literal(key), value), more)) = pairs.split_first() {
+        let mut field = None;
+        let mut save = |v: &Value| {
+            field = Some(v.clone());
+            Ok(())
+        };
+        match value {
+            Some(expr) if machine::single(expr, None) => eval(expr, input, env, &mut save)?,
+            Some(_) => break,
+            None => paths::select(input, key, false, &mut save)?,
+        }
+        let Some(v) = field else { return Ok(()); };
+        json::insert(&mut obj, key.clone(), v);
+        pairs = more;
+    }
     let Some(((key, value), more)) = pairs.split_first() else {
         return emit(&obj);
     };

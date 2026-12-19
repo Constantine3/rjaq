@@ -66,6 +66,15 @@ class Flags(unittest.TestCase):
         self.check(["-c", "[.[input,1],[inputs]]"], b"[10,20,30]\n0\n1\n2\n",
                    b"[10,20,[1,2]]\n")
 
+    def test_conditional_updates_share_the_input_cursor(self):
+        for query, expected in [
+            ("first(until(true;.) |= (1,input))", b"[1,[2,3,4,5]]\n"),
+            ("first(select(input,input) |= (input,error(9)))", b"[5,[]]\n"),
+            ("first(select(limit(2;inputs)|.%2==0) |= (1,error(2)))", b"[1,[4,5]]\n"),
+            ("(select(inputs|.>0) |= empty)", b"[[3,4,5]]\n"),
+        ]:
+            self.check(["-nc", f"0 | [{query},[inputs]]"], b"2 3 4 5", expected)
+
     def test_input_returns_complete_object_on_open_pipe(self):
         # Keep the writer open. A self-delimiting value needs neither a
         # trailing newline nor EOF, and input should not wait for another.

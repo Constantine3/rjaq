@@ -234,21 +234,51 @@ fn branch(
     let Some(((test, yes), rest)) = cases.split_first() else {
         return apply(other, input, env, change, emit);
     };
+    choices(test, input, env, &|yes_branch, v, out| {
+        if yes_branch {
+            apply(yes, v, env, change, out)
+        } else {
+            branch(rest, other, v, env, change, out)
+        }
+    }, emit)
+}
+
+#[unconfined]
+fn choices(
+    test: &Expr,
+    input: &Value,
+    env: &Env,
+    act: &(dyn Fn(bool, &Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional),
+    emit: &mut Emit<'_>,
+) -> Flow {
+    updates(test, input, env, &|choice, v, out| act(truthy(choice), v, out), emit)
+}
+
+type StepUpdate<'a> =
+    dyn Fn(&Value, &Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional + 'a;
+
+// Conditions and variable bindings keep their original input while
+// replacements are threaded through successive choices. Follow the first
+// branch before asking for a sibling that first() may never need.
+#[unconfined]
+fn updates(
+    expr: &Expr,
+    input: &Value,
+    env: &Env,
+    step: &StepUpdate<'_>,
+    emit: &mut Emit<'_>,
+) -> Flow {
+    if machine::single(expr, None) {
+        return eval(expr, input, env, &mut |v| step(v, input, emit));
+    }
+    if source::incremental(expr, input, env) {
+        return update_values(&source::Values::new(expr, input, env), 0, input, step, emit);
+    }
     let mut states = vec![input.clone()];
     let id = env.id()?;
-    let result = eval(test, input, env, &mut |choice| {
-        advance(&mut states, &mut |v, out| {
-            if truthy(choice) {
-                apply(yes, v, env, change, out)
-            } else {
-                branch(rest, other, v, env, change, out)
-            }
-        })?;
-        if states.is_empty() {
-            Err(Signal::Stop(id))
-        } else {
-            Ok(())
-        }
+    let result = eval(expr, input, env, &mut |choice| {
+        advance(&mut states, &mut |v, out| step(choice, v, out))?;
+        if states.is_empty() { Err(Signal::Stop(id)) } else { Ok(()) }
     });
     calls::stopped(result, id)?;
     finish(&states, emit)
@@ -286,6 +316,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 out(current.as_ref().unwrap_or(child))
             }, emit)
         }
+        Expr::Bind(xs, Pattern::Var(name), body) => updates(xs, input, env, &|val, v, out| {
+            apply(body, v, &env.push(Binding::Variable(name, val)), change, out)
+        }, emit),
         Expr::Bind(xs, pat, body) => {
             let mut states = vec![input.clone()];
             let id = env.id()?;
@@ -325,6 +358,21 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             match (name.as_str(), args.len()) {
                 ("..", 0) => walk(input, env, change, emit),
                 ("recurse", 0..=2) => recurse(args, input, env, change, emit),
+                ("while" | "until", 2) => {
+                    let condition = argument(args, 0)?;
+                    let step = argument(args, 1)?;
+                    choices(condition, input, env, &|yes, v, out| {
+                        let mut next = |x: &Value| apply(step, x, env, &|child, send| {
+                            apply(place, child, env, change, send)
+                        }, out);
+                        match (name.as_str(), yes) {
+                            ("while", true) => change(v, &mut next),
+                            ("while", false) => out(v),
+                            (_, true) => change(v, out),
+                            (_, false) => next(v),
+                        }
+                    }, emit)
+                }
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),
@@ -410,8 +458,9 @@ fn function(
         && !matches!(def.body, Expr::Path(_, _))
         && source::incremental(arg, input, caller)
     {
-        let values = source::Values::new(arg, input, caller);
-        return bind_updates(&def.body, name, &values, 0, input, scope, change, emit);
+        return updates(arg, input, caller, &|val, v, out| {
+            apply(&def.body, v, &scope.push(Binding::Variable(name, val)), change, out)
+        }, emit);
     }
     let mut states = vec![input.clone()];
     let id = caller.id()?;
@@ -424,24 +473,19 @@ fn function(
 }
 
 #[unconfined]
-fn bind_updates(
-    body: &Expr,
-    name: &str,
+fn update_values(
     values: &source::Values<'_>,
     at: usize,
     input: &Value,
-    env: &Env,
-    change: &Change<'_>,
+    step: &StepUpdate<'_>,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    // Long sequences of value arguments use the same iterative update
-    // mechanism as an explicit binding in the filter.
+    // Bound recursion when a predicate produces many choices.
     if at >= 32 {
         let mut cursor = at;
         let mut states = vec![input.clone()];
         while let Some(v) = values.get(cursor)? {
-            let ctx = env.push(Binding::Variable(name, &v));
-            advance(&mut states, &mut |x, out| apply(body, x, &ctx, change, out))?;
+            advance(&mut states, &mut |x, out| step(&v, x, out))?;
             if states.is_empty() {
                 break;
             }
@@ -450,9 +494,8 @@ fn bind_updates(
         return finish(&states, emit);
     }
     let Some(v) = values.get(at)? else { return emit(input); };
-    let ctx = env.push(Binding::Variable(name, &v));
-    apply(body, input, &ctx, change, &mut |x| {
-        bind_updates(body, name, values, at.saturating_add(1), x, env, change, emit)
+    step(&v, input, &mut |x| {
+        update_values(values, at.saturating_add(1), x, step, emit)
     })
 }
 
@@ -509,20 +552,9 @@ fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit
 
 #[unconfined]
 fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
-    let mut states = vec![input.clone()];
-    let id = env.id()?;
-    let result = eval(test, input, env, &mut |choice| {
-        if truthy(choice) {
-            advance(&mut states, &mut |v, out| change(v, out))?;
-        }
-        if states.is_empty() {
-            Err(Signal::Stop(id))
-        } else {
-            Ok(())
-        }
-    });
-    calls::stopped(result, id)?;
-    finish(&states, emit)
+    choices(test, input, env, &|yes, v, out| {
+        if yes { change(v, out) } else { out(v) }
+    }, emit)
 }
 
 // The library definition of recurse(f) updates the parent, then follows

@@ -331,11 +331,21 @@ fn transpose(v: &Value) -> ResultValue {
     let rows = elements(v)?;
     let mut width = 0;
     for row in &rows {
-        width = width.max(integer(&length(row)?)?);
+        // Evaluate every length before indexing any row. Numeric rows
+        // cannot be indexed, so a positive number only needs to request
+        // column zero. Never reserve space based on its magnitude.
+        let len = length(row)?;
+        let n = match row {
+            Int(_) | Float(_) | Decimal(_) | Big(_) => {
+                if number(&len)? > 0.0 { 1 } else { 0 }
+            }
+            _ => integer(&len)?,
+        };
+        width = width.max(n);
     }
     let mut columns = Vec::new();
     for i in 0..width {
-        let mut column = Vec::new();
+        let mut column = Vec::with_capacity(rows.len());
         for row in &rows {
             column.push(lookup(row, &Int(i))?);
         }
@@ -442,16 +452,7 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
             }
             Value::array(values)
         }
-        "min" => array(input)?
-            .iter()
-            .min_by(|a, b| compare(a, b))
-            .cloned()
-            .unwrap_or(Null),
-        "max" => array(input)?
-            .iter()
-            .max_by(|a, b| compare(a, b))
-            .cloned()
-            .unwrap_or(Null),
+        "min" | "max" => ops::extreme(array(input)?, name == "max").cloned().unwrap_or(Null),
         "has" => Bool(has(input, arg(args, 0)?)?),
         "in" => Bool(has(arg(args, 0)?, input)?),
         "contains" => Bool(contains(input, arg(args, 0)?)),

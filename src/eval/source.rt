@@ -6,7 +6,7 @@ use std::cell::RefCell;
 #[derive(Drop)]
 enum Part<'a> {
     Filter(&'a Expr),
-    Inputs(usize),
+    Inputs(usize, Option<&'a Expr>),
     Range(i64, i64),
 }
 
@@ -35,6 +35,16 @@ fn reader(expr: &Expr, env: &Env) -> Option<usize> {
         ("limit", [Expr::Literal(n), inner]) => Some(ops::count(n).ok()?.min(reader(inner, env)?)),
         _ => None,
     }
+}
+
+// A scalar projection needs only the current record. Reading the whole
+// pipe here would steal input from the first replacement or fold step.
+fn records<'a>(expr: &'a Expr, env: &Env) -> Option<Part<'a>> {
+    if let Expr::Pipe(left, right) = expr {
+        let n = reader(left, env)?;
+        return paths::single_key(right, env).then_some(Part::Inputs(n, Some(right)));
+    }
+    Some(Part::Inputs(reader(expr, env)?, None))
 }
 
 fn range(expr: &Expr, env: &Env) -> Option<(i64, i64)> {
@@ -67,7 +77,7 @@ pub(super) fn incremental(expr: &Expr, input: &Value, env: &Env) -> bool {
         Expr::Call(name, args) if name == "error" && args.len() <= 1 => {
             !env.shadows(name, args.len())
         }
-        _ => paths::single_key(expr, env) || reader(expr, env).is_some()
+        _ => paths::single_key(expr, env) || records(expr, env).is_some()
             || range(expr, env).is_some() || array(expr, input).is_some(),
     }
 }
@@ -109,8 +119,8 @@ impl<'a> Values<'a> {
                     source.todo.push(Part::Filter(l));
                 }
                 Part::Filter(expr) => {
-                    if let Some(n) = reader(expr, self.env) {
-                        source.todo.push(Part::Inputs(n));
+                    if let Some(part) = records(expr, self.env) {
+                        source.todo.push(part);
                     } else if let Some((start, end)) = range(expr, self.env) {
                         source.todo.push(Part::Range(start, end));
                     } else if let Some(xs) = array(expr, self.input) {
@@ -123,11 +133,18 @@ impl<'a> Values<'a> {
                         source.error = result.err();
                     }
                 }
-                Part::Inputs(n) => {
+                Part::Inputs(n, project) => {
                     if n > 0 {
                         if let Some(v) = self.env.runtime.next_input().map_err(|(_, msg)| msg)? {
-                            source.seen.push(v);
-                            source.todo.push(Part::Inputs(n - 1));
+                            if let Some(f) = project {
+                                eval(f, &v, self.env, &mut |x| {
+                                    source.seen.push(x.clone());
+                                    Ok(())
+                                })?;
+                            } else {
+                                source.seen.push(v);
+                            }
+                            source.todo.push(Part::Inputs(n - 1, project));
                         }
                     }
                 }

@@ -48,6 +48,12 @@ pub(super) fn erf(x: f64, complementary: bool) -> f64 {
 
 fn erf_real(x: Real, complementary: bool) -> Real {
     let a = x.abs();
+    // The relative cubic correction is below 2^-57 here. Multiply
+    // once so an intermediate division cannot round a subnormal twice.
+    if a < 1e-9 {
+        let low = x * Real::new(std::f64::consts::FRAC_2_SQRT_PI);
+        return if complementary { Real::new(1.0) - low } else { low };
+    }
     let t = a * a;
     let (low, high): (Real, Real) = if a < 1.5 {
         let mut term: Real = 2.0;

@@ -327,6 +327,17 @@ fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
     items
 }
 
+// Compare the new item on the left. NaN sorts before itself, including
+// when nested inside an array or object. Equal keys keep the first
+// minimum or the last maximum.
+pub fn prefer(candidate: &Value, prior: &Value, max: bool) -> bool {
+    (compare(candidate, prior) == Ordering::Less) != max
+}
+
+pub fn extreme(xs: &[Value], max: bool) -> Option<&Value> {
+    xs.iter().reduce(|prior, x| if prefer(x, prior, max) { x } else { prior })
+}
+
 pub fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),

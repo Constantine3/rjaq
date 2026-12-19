@@ -35,7 +35,9 @@ pub(super) fn single_key(expr: &Expr, env: &Env) -> bool {
             }
             matches!(
                 (name.as_str(), args.len()),
-                ("input" | "first" | "last" | "length" | "utf8bytelength" | "tonumber"
+                ("type" | "not" | "isboolean" | "isnumber" | "isstring" | "isarray" | "isobject"
+                    | "isnan" | "isinfinite" | "isfinite" | "isnormal"
+                    | "input" | "first" | "last" | "length" | "utf8bytelength" | "tonumber"
                     | "tostring" | "floor" | "ceil" | "round" | "abs" | "keys" | "keys_unsorted", 0)
                     | ("first" | "last", 1) | ("nth", 2)
             )
