@@ -17,13 +17,13 @@ pub fn advance(pos: usize, width: usize, end: usize) -> usize
 
 // MAX_DEPTH is itself the rejection state. Once reached, a recursive
 // descent can never wrap to a permitted depth.
-pub const MAX_DEPTH: usize = 128;
+pub const MAX_DEPTH: usize = 512;
 
 #[total]
 pub fn deeper(depth: usize) -> usize
-    ensures bounded { result ≤ 128 }
-    ensures descend { depth < 128 → result ≡ depth + 1 }
-    ensures saturated { 128 ≤ depth → result ≡ 128 }
+    ensures bounded { result ≤ 512 }
+    ensures descend { depth < 512 → result ≡ depth + 1 }
+    ensures saturated { 512 ≤ depth → result ≡ 512 }
 {
     advance(depth, 1, MAX_DEPTH)
 }
@@ -40,7 +40,7 @@ fn cursor_wraparound() {
 
 #[test]
 fn rejection_is_stable() {
-    assert!(deeper(127) == 128);
-    assert!(deeper(128) == 128);
-    assert!(deeper(usize::MAX) == 128);
+    assert!(deeper(511) == 512);
+    assert!(deeper(512) == 512);
+    assert!(deeper(usize::MAX) == 512);
 }

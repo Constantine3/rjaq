@@ -2,37 +2,7 @@
 //! commas, comments and newlines inside them never delimit a statement.
 use crate::json::{self, Value};
 
-fn pop(s: &mut &str) -> Result<char, String> {
-    let c = s.chars().next().ok_or("unexpected end of TOML string")?;
-    *s = &s[c.len_utf8()..];
-    Ok(c)
-}
-
-fn escape(s: &mut &str) -> Result<char, String> {
-    match pop(s)? {
-        'n' => Ok('\n'),
-        't' => Ok('\t'),
-        'r' => Ok('\r'),
-        'f' => Ok('\x0c'),
-        'b' => Ok('\x08'),
-        'e' => Ok('\x1b'),
-        c @ ('\\' | '"') => Ok(c),
-        marker @ ('x' | 'u' | 'U') => {
-            let count = match marker {
-                'x' => 2,
-                'u' => 4,
-                _ => 8,
-            };
-            let mut n = 0u32;
-            for _ in 0..count {
-                let digit = pop(s)?.to_digit(16).ok_or("invalid TOML hex escape")?;
-                n = super::scalar_rules::extend(n, digit).ok_or("invalid TOML Unicode scalar")?;
-            }
-            char::from_u32(n).ok_or_else(|| "invalid TOML Unicode scalar".to_string())
-        }
-        _ => Err("invalid TOML escape".to_string()),
-    }
-}
+use super::{escape, pop};
 
 fn string(s: &mut &str, quote: char) -> Result<String, String> {
     let multiline = if quote == '"' {
@@ -72,7 +42,7 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
             {
                 *s = s.trim_start_matches(|c| matches!(c, ' ' | '\t' | '\n'));
             } else {
-                out.push(escape(s)?);
+                out.push(escape(s, false)?);
             }
         } else if ch == '\t' || (multiline && ch == '\n') || !ch.is_ascii_control() {
             out.push(ch);

@@ -281,7 +281,11 @@ impl Reader<'_> {
                 f64::INFINITY
             }));
         }
-        self.digits()?;
+        // The signed JSON lexer finishes the integer part at -0.
+        // Subsequent digits start another input or a container error.
+        if !(negative && !self.filter && self.take(b'0')) {
+            self.digits()?;
+        }
         let fraction = self.take(b'.');
         if fraction {
             self.digits()?;
@@ -464,7 +468,7 @@ fn quote(out: &mut String, text: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '\0'..='\x1f' => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            '\0'..='\x1f' | '\x7f' => out.push_str(&format!("\\u{:04x}", ch as u32)),
             _ => out.push(ch),
         }
     }
@@ -489,6 +493,8 @@ fn encode(out: &mut String, v: &Value) {
                 match b {
                     b'"' => out.push_str("\\\""),
                     b'\\' => out.push_str("\\\\"),
+                    8 => out.push_str("\\b"),
+                    12 => out.push_str("\\f"),
                     b'\t' => out.push_str("\\t"),
                     b'\n' => out.push_str("\\n"),
                     b'\r' => out.push_str("\\r"),

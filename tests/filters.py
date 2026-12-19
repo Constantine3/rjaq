@@ -1,0 +1,209 @@
+"""Exercise routine jaq filters against a reference CLI on deterministic inputs.
+
+Each row runs one named filter, including generators with zero or several
+results. Compact output is compared byte for byte so order, number spelling,
+binary strings, missing values and explicit nulls stay observable. Special
+functions use a numerical tolerance. Process filters run in isolation. The
+upstream Expect script exercises the remaining interactive repl/0 filter.
+"""
+
+import argparse
+import json
+import math
+from pathlib import Path
+import subprocess
+import time
+
+
+def groups():
+    words = ["", "a", "aba", "ababa", "ab a\nab", "a b c", "Bé雪🚀a", "\tA\u00a0\n"]
+    numbers = [0, -1, 9, -2.5, 1.25, 123456789012345678901234567890]
+    arrays = [[], [0], [3, 1, 2, 1], [False, None, "", [], {}], ["b", "a", "b"]]
+    objects = [{}, {"b": 1, "a": 2}, {"": None, "雪": [2, 3], "x": {"k": True}}]
+    mixed = [None, True, False, *words, *numbers, *arrays, *objects]
+    yield mixed, """type true false null empty not values booleans nulls arrays
+        numbers strings objects scalars iterables normals finites isnumber
+        isstring isobject isarray isboolean isnan isfinite isinfinite isnormal
+        tostring tojson @text @json""".split()
+    yield mixed, ["select(.!=null)", "isempty(values)", "recurse", "paths", "paths(scalars)",
+                  "walk(if isnumber then .+1 else . end)", "recurse(.[]?)",
+                  "recurse(.[]?; .!=null)"]
+    yield words, """length utf8bytelength explode tobytes ascii_downcase ascii_upcase
+        trim ltrim rtrim @uri encode_uri @base64 encode_base64""".split()
+    yield [*words, "%31%20%2F", "a+b%23c", "%E9%9B%AA"], ["@urid", "decode_uri"]
+    yield ["", "YQ==", "YWJj", "AAEC", "8J+agA=="], ["@base64d", "decode_base64"]
+    yield [*words, "A&B > 'x' < \"", "&amp;lt; &#39; &quot;", "$foo *"], [
+        "@html", "@htmld", "@sh", "escape_sh", "escape_html", "unescape_html"]
+    yield words, [f'{name}("a")' for name in
+                  "startswith endswith contains indices index rindex ltrimstr rtrimstr split".split()]
+    yield words, [f'{name}("(?<word>[a-z]+)"{flags})'
+                  for name in "test capture match scan splits".split()
+                  for flags in ("", '; "i"')]
+    yield words, [f'{name}("a+"; "g")' for name in
+                  "matches split split_ split_matches scan_".split()]
+    yield words, [f'{name}("(?<letter>a)"; .letter + "!"{flags})'
+                  for name in ("sub", "gsub") for flags in ("", '; "i"')]
+    yield [[{"name": "left", "string": "ab"}, {"name": None, "string": "x"}], []], [
+        "capture_of_match"]
+    yield [[], [0, 32, 65, 0x10FFFF], [233, 38634, 128640]], ["implode"]
+    yield [True, False, "true", "false"], ["toboolean"]
+    yield [*numbers, "-1.25", "1e-15", "2.00", "12345678901234567890"], ["tonumber"]
+    yield numbers, ["abs", "length"]
+    yield [0, -3, 3, 4], ["hypot(.; 4)", "nextafter(.; 1)", "nexttoward(.; -1)",
+                          "nan", "infinite"]
+    yield [0, -3, 0.125, 1.5, -2.5, 1024], [
+        *"floor ceil trunc round nearbyint rint modf frexp fabs".split(),
+        "copysign(.; -1)", "fdim(.; 1)", "fmax(.; 1)", "fmin(.; 1)", "fmod(.; 2)",
+        "remainder(.; 2)", "drem(.; 2)", "ldexp(.; 1)", "scalbln(.; -1)",
+        "scalb(.; 3)", "pow(.; 2)", "fma(.; 2; 3)"]
+    yield [0.5, 1, 2, 16, 256], ["log2", "ilogb", "logb", "significand", "sqrt"]
+    yield [*arrays, *objects], [
+        *"all any keys keys_unsorted key_values to_entries length".split(),
+        "all(values)", "any(isnumber)", "map(type)", "map_values([.,type])",
+        "with_entries(.value |= type)", "path(.[])", "path_value(.[])",
+        "first(.[])", "last(.[])", "nth(1; .[])", "skip(1; .[])", "limit(2; .[])",
+        "all(.[]; .!=null)", "any(.[]; isstring)", "add(.[] | select(isnumber))"]
+    yield arrays, [
+        *"first last sort reverse unique min max flatten".split(),
+        "has(-1)", "nth(-2)", "join(\" | \")", "flatten(1)", "combinations(2)",
+        "contains([1])", "indices([1])", "index(1)", "rindex(1)", "del(.[0]?)"]
+    yield [[], [0], [1, 1, 2, 3, 5]], ["bsearch(2)", "add"]
+    yield [[], [[1, 2], [3]], [[0], [], [4]], [["α"], ["β", "γ"]]], [
+        "transpose", "combinations"]
+    yield [[], [{"k": 2, "v": "a"}, {"k": 1, "v": "b"}, {"k": 2, "v": "c"}]], [
+        f"{name}(.k)" for name in
+        "group_by sort_by unique_by min_by max_by min_by_or_empty max_by_or_empty".split()]
+    yield objects, ['has("a")', 'getpath(["x","k"])', 'setpath(["a"]; 5)',
+                    'pick(.a,.b)', 'del(.b)']
+    yield [{"b": 2, "x": {"k": 3, "a": 4}}, objects[-1]], ['delpaths([["b"],["x","k"]])']
+    yield ["a", "b", "c"], ['in({a:1,b:null})', 'inside("abc")']
+    yield [[], [{"key": "x", "value": 1}, {"key": "x", "value": 2}]], ["from_entries"]
+    yield [0, 1, 3, 6], ["range(.)", "range(1; .)", "range(.; 0; -2)",
+                         "while(.>0; .-1)", "until(.==0; .-1)"]
+    yield [[], ["a", "b,c", "x\ty", "line\nbreak", 4, None, True]], [
+        "@csv", "@tsv", "tocsv", "totsv", "@sh"]
+    yield ["a,1\nb,2\n", '"a,b",,true'], ["fromcsv"]
+    yield ["a\t1\nb\t2\n", "\t2\ttrue"], ["fromtsv"]
+    yield ["level=info n=2\nlevel=warn n=3", 'msg="hello world"'], ["fromlogfmt"]
+    yield ["true 1 null", '[[],{"k":1}]', '"hi"'], ["fromjson"]
+    # CBOR encoded as ASCII bytes: unsigned integers, text, a two-value
+    # sequence and a byte string. The encoder is tested independently.
+    yield ["\x00", "\x19\x01\x00", "cabc", "axay", "BaB"], ["fromcbor"]
+    yield ["a: 1\nb: 2\n", "---\ntrue\n---\nfalse"], ["fromyaml"]
+    yield ['[config]\nname = "demo"\nenabled = true', "ids = [1, 2]"], ["fromtoml"]
+    yield ["<b/>", '<a k="v">text<b/></a>'], ["fromxml"]
+    yield [{"t": "a"}, {"t": "b", "a": {"id": "1"}, "c": ["hi"]}], ["toxml"]
+    yield [{"level": "warn", "msg": "a b", "n": 1}], ["tologfmt", "totoml"]
+    yield mixed, ["toyaml", "tocbor"]
+    yield [0, 86400, 951782400, 1609459200], [
+        "gmtime", "localtime", "todate", "todateiso8601",
+        'strftime("%F %T")', 'strflocaltime("%F %T")',
+    ]
+    yield ["1970-01-01T00:00:00Z", "2000-02-29T00:00:00Z"], ["fromdate", "fromdateiso8601"]
+    yield [[1970, 0, 1, 0, 0, 0, 4, 0], [2000, 1, 29, 0, 0, 0, 2, 59]], ["mktime"]
+    yield ["1970-01-01", "2000-02-29"], ['strptime("%F")']
+
+
+# Only use finite arguments inside each function's real domain. Special
+# functions are approximations, so compare numbers with an explicit tolerance.
+def floating_groups():
+    yield [0.125, 0.25, 0.5, 0.75], [
+        *"""acos asin asinh atan atanh cbrt cos cosh erf erfc exp exp10 exp2
+        expm1 gamma j0 j1 lgamma log log10 log1p pow10 sin sinh tan tanh tgamma
+        y0 y1""".split(), "atan2(.; 1)", "jn(2; .)", "yn(2; .)"]
+    yield [1, 2, 3.5, 16], ["acosh"]
+
+
+def process_cases():
+    for name in ("debug", "debug_empty", "stderr", "stderr_empty", "error", "error_empty",
+                 "halt", "halt_error"):
+        yield (name, 0), name, b'42\n'
+    for name, arg in [("debug", '"tag"'), ("error", '"hello"'), ("halt", 13), ("halt_error", 12)]:
+        yield (name, 1), f"{name}({arg})", b'42\n'
+    for name in ("input", "input_filename", "inputs"):
+        yield (name, 0), name, b"42\n7\n9\n"
+    yield ("env", 0), "env.RJAQ_TEST", b"null\n"
+    yield ("repeat", 1), "limit(3; repeat(.))", b'42\n'
+    yield ("now", 0), "now", b'null\n'
+
+
+# No inherited secrets and no dependence on the developer's time zone.
+ENV = {"TZ": "UTC", "LC_ALL": "C", "RJAQ_TEST": "fixture"}
+
+
+def process(program, signature, code, data):
+    flags = "-nc" if signature[0] in ("input", "input_filename", "inputs") else "-c"
+    start = time.time()
+    result = subprocess.run([program, flags, "--", code], capture_output=True, env=ENV,
+                            input=data, timeout=10)
+    if signature == ("now", 0):
+        if (result.returncode or result.stderr
+                or not start - 1 <= float(result.stdout) <= time.time() + 1):
+            raise AssertionError(f"{program} clock reading outside test interval")
+        return None
+    return result.returncode, result.stdout, result.stderr
+
+
+def run(program, code, rows):
+    data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode()
+    result = subprocess.run([program, "-c", "--", f"[{code}]"], input=data,
+                            capture_output=True, env=ENV, timeout=10)
+    lines = result.stdout.split(b"\n")
+    if result.returncode or result.stderr or len(lines) != len(rows) + 1 or lines[-1]:
+        raise AssertionError(f"{program} {code!r} returned {result.returncode}, "
+                             f"stderr {result.stderr[:300]!r}, stdout {result.stdout[:300]!r}")
+    return lines[:-1]
+
+
+def check(candidate, reference, source):
+    signatures = set()
+    count = 0
+    for rows, calls in groups():
+        for code in calls:
+            # Only the outer call uses argument separators in this corpus.
+            name, args, _ = code.partition("(")
+            signatures.add((name, code.count(";") + 1 if args else 0))
+            expected = run(reference, code, rows)
+            actual = run(candidate, code, rows)
+            for row, want, got in zip(rows, expected, actual):
+                if got != want:
+                    raise AssertionError(f"{code!r} on {row!r} expected {want!r}, got {got!r}")
+                count += 1
+    for rows, calls in floating_groups():
+        for code in calls:
+            signatures.add((code.partition("(")[0], 2 if ";" in code else 0))
+            expected = run(reference, code, rows)
+            actual = run(candidate, code, rows)
+            for row, want, got in zip(rows, expected, actual):
+                x, = json.loads(want)
+                y, = json.loads(got)
+                if not math.isclose(x, y, rel_tol=1e-12, abs_tol=1e-14):
+                    raise AssertionError(f"{code!r} on {row!r} expected {x}, got {y}")
+                count += 1
+    for signature, code, data in process_cases():
+        signatures.add(signature)
+        expected = process(reference, signature, code, data)
+        actual = process(candidate, signature, code, data)
+        if actual != expected:
+            raise AssertionError(f"{code!r} expected {expected!r}, got {actual!r}")
+        count += 1
+    if source:
+        from upstream.registry import signatures as collect
+        expected = set(collect(source)) - {("repl", 0)}
+        if signatures != expected:
+            raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
+    names = {name for name, _ in signatures}
+    inventory = count, len(signatures), len(names)
+    if inventory != (2183, 261, 234):
+        raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
+    print(f"{candidate} matched {reference} on {count} cases across "
+          f"{len(signatures)} signatures and {len(names)} names")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("candidate", help="path to rjaq")
+    parser.add_argument("--reference", required=True, help="path to pinned jaq")
+    parser.add_argument("--source", type=Path, help="check signatures against pinned jaq source")
+    args = parser.parse_args()
+    check(args.candidate, args.reference, args.source)

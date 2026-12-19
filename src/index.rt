@@ -69,3 +69,29 @@ fn extreme_distances() {
     assert!(clamp(3, false, usize::MAX) == 3);
     assert!(clamp(3, true, usize::MAX) == 0);
 }
+
+/// Advance one factor of the Cartesian product. The carry travels to the
+/// next factor only when this one wraps. An empty factor has no position.
+#[total]
+pub fn increment(position: usize, radix: usize) -> (usize, bool)
+    ensures bounded { 0 < radix → result.0 < radix }
+    ensures next { position + 1 < radix → result.0 ≡ position + 1 × result.1 ≡ false }
+    ensures wrap { radix ≤ position + 1 → result.0 ≡ 0 × result.1 ≡ true }
+    ensures progress { result.1 ≡ false → position < result.0 }
+{
+    if position >= radix || radix - position == 1 {
+        return (0, true);
+    }
+    (position + 1, false)
+}
+
+#[test]
+fn mixed_radix_carry() {
+    assert!(increment(0, 0) == (0, true));
+    assert!(increment(0, 1) == (0, true));
+    assert!(increment(0, 2) == (1, false));
+    assert!(increment(1, 2) == (0, true));
+    assert!(increment(usize::MAX - 2, usize::MAX) == (usize::MAX - 1, false));
+    assert!(increment(usize::MAX - 1, usize::MAX) == (0, true));
+    assert!(increment(usize::MAX, usize::MAX) == (0, true));
+}

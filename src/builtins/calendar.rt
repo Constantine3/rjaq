@@ -31,7 +31,7 @@ pub fn days(year: i64, month: i64) -> i64
 /// Split a day-relative microsecond count into civil time fields.
 /// The nanoseconds component is exact at microsecond resolution.
 #[total]
-pub fn split(us: u64) -> (u64,u64,u64,u64)
+pub fn split(us: u64) -> (u64, u64, u64, u64)
     ensures hour { result.0 < 24 }
     ensures minute { result.1 < 60 }
     ensures second { result.2 < 60 }
@@ -40,4 +40,26 @@ pub fn split(us: u64) -> (u64,u64,u64,u64)
 {
     let time = us % 86400000000;
     (time / 3600000000, time / 60000000 % 60, time / 1000000 % 60, time % 1000000 * 1000)
+}
+
+#[test]
+fn leap_centuries() {
+    assert!(days(1900, 2) == 28);
+    assert!(days(2000, 2) == 29);
+    assert!(days(2100, 2) == 28);
+    assert!(days(0, 2) == 29);
+    assert!(days(-400, 2) == 29);
+    assert!(start(1970) == 0);
+    assert!(start(2001) - start(2000) == 366);
+    assert!(start(1901) - start(1900) == 365);
+}
+
+#[test]
+fn midnight_rollover() {
+    let (h, m, s, ns) = split(86400000000 - 1);
+    assert!(h == 23 && m == 59 && s == 59 && ns == 999999000);
+    let (h, m, s, ns) = split(86400000000);
+    assert!(h == 0 && m == 0 && s == 0 && ns == 0);
+    let (h, m, s, ns) = split(86400000000 + 1);
+    assert!(h == 0 && m == 0 && s == 0 && ns == 1000);
 }

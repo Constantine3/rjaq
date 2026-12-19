@@ -11,6 +11,22 @@ fn rounded(n: i64) -> f64 {
     f64::from_bits(x.to_bits())
 }
 
+// jaq subtracts one per item while the argument compares greater than
+// zero. Fractional counts therefore round up. An unrepresentable count
+// cannot be reached by any addressable sequence.
+pub fn count(v: &Value) -> Result<usize, String> {
+    if let Value::Int(n) = v {
+        return Ok((*n).max(0) as usize);
+    }
+    if compare(v, &Value::Int(0)) != Ordering::Greater {
+        return Ok(0);
+    }
+    Ok(number(v)
+        .map_err(|_| format!("cannot calculate {} - 1", crate::json::stringify(v)))?
+        .ceil()
+        .cast())
+}
+
 fn wide(n: i128) -> Value {
     if n >= i64::MIN as i128 && n <= i64::MAX as i128 {
         Value::Int(n as i64)

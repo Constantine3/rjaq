@@ -265,6 +265,23 @@ pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_
     }
 }
 
+// The jaq definition folds over path[]. For objects this yields the
+// values in insertion order. Arrays already have the required layout.
+pub(super) fn with_keys(
+    path: &Value,
+    body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    if let Value::Array(keys) = path {
+        return body(keys);
+    }
+    let mut keys = Vec::new();
+    entries(path, false, &mut |_, key| {
+        keys.push(key.clone());
+        Ok(())
+    })?;
+    body(&keys)
+}
+
 pub(super) fn get(v: &Value, keys: &[Value], emit: &mut Emit<'_>) -> Flow {
     match keys.split_first() {
         Some((k, rest)) => select(v, k, false, &mut |next| get(next, rest, emit)),
@@ -404,6 +421,9 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 status
             });
             match r {
+                Err(Signal::Diagnostic(s)) if !downstream => {
+                    eval(catch, &Value::Str(s), env, &mut |x| Err(invalid(x)))
+                }
                 Err(Signal::Error(v)) if !downstream => {
                     eval(catch, &v, env, &mut |x| Err(invalid(x)))
                 }
@@ -429,12 +449,11 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }
         Expr::Call(name, args) if args.len() == 1 && name == "getpath" => {
             eval(argument(args, 0)?, input, env, &mut |keys| {
-                let Value::Array(keys) = keys else {
-                    return Err("expected path array".to_string().into());
-                };
-                let mut path = p.to_vec();
-                path.extend_from_slice(keys);
-                get(input, keys, &mut |v| emit(&path, v))
+                with_keys(keys, &mut |items| {
+                    let mut path = p.to_vec();
+                    path.extend_from_slice(items);
+                    get(input, items, &mut |v| emit(&path, v))
+                })
             })
         }
         Expr::Call(name, args) if args.len() == 1 && matches!(name.as_str(), "first" | "last") => {
@@ -470,7 +489,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
         {
             eval(argument(args, 0)?, input, env, &mut |n| {
-                let mut left = calls::count(n)?;
+                let mut left = ops::count(n)?;
                 let limit = name == "limit";
                 if limit && left == 0 {
                     return Ok(());

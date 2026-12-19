@@ -58,6 +58,31 @@ def cases():
         yield "[path(until(isnumber;.[]))]", items, [[j] for j in items]
         yield "[path(while(isarray;.[]))]", items, [[]]
 
+    # Path arguments are iterables. A root replacement can emit zero,
+    # one or many outputs, unlike an update at an indexed child.
+    obj = {"x": 1, "y": 2}
+    for code, expected in [
+        ("[delpaths([[]])]", []),
+        ("[delpaths([[],3])]", []),
+        ('delpaths({a:["x"]})', {"y": 2}),
+        ('delpaths([{field:"x"}])', {"y": 2}),
+        ('getpath({field:"x"})', 1),
+        ('path(getpath({field:"x"}))', ["x"]),
+        ('setpath({field:"x"}; 5)', {"x": 5, "y": 2}),
+        ('[setpath((["x"],["y"]); 5)]', [{"x": 5, "y": 2}, {"x": 1, "y": 5}]),
+        ('getpath((["x"],["y"])) |= .+1', {"x": 2, "y": 3}),
+        ('getpath((["x"],["y"])) |= empty', {}),
+        ("getpath({})", obj),
+        ("getpath(empty) |= error", obj),
+        ("[del(getpath([]))]", []),
+        ("[getpath([]) |= (1,2)]", [1, 2]),
+        ("[getpath([]) |= empty]", []),
+        ("[getpath(([],error)) |= empty]", []),
+        ("try getpath(3) catch .", "cannot use 3 as iterable (array or object)"),
+        ("try delpaths(null) catch .", "cannot use null as iterable (array or object)"),
+    ]:
+        yield code, obj, expected
+
     # Each example should return a single JSON value. Unused branches must
     # stay unevaluated, including a later generator that would never finish.
     for code, expected in [

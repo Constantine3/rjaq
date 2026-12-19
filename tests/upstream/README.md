@@ -125,6 +125,15 @@ An unknown name and `length` with an extra argument must both fail with
 status 3. The driver stops on a registry mismatch. These probes are reported
 separately from the per-case totals.
 
+With a reference from `--manual`, `--shell` or `--reference`, `--units` also
+runs [filters.py](../filters.py). It checks that the exercised signatures
+match the exported inventory except for `repl/0`, which runs under Expect.
+It compares compact output bytes for deterministic filters, uses numerical
+tolerances for special functions, and checks exit status and both output
+streams for process-control filters. Clock readings must fall within the
+invocation interval with one second of slack. These 2,183 extra comparisons
+are independent of the 1,528 cases in the full upstream report.
+
 | Source in jaq | Groups | Cases | Observation in rjaq |
 | --- | ---: | ---: | --- |
 | `jaq-core/src/compile.rs` | 1 | 7 | Compile the same filters with empty input. Several would diverge on a nonempty stream. |

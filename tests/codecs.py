@@ -9,6 +9,36 @@ import subprocess
 
 
 def cases():
+    yield "yaml", r'x: "\x09hello"', {"x": "\thello"}
+    yield "yaml", r'x: "\0\a\b\t\n\v\f\r\e"', {"x": "\0\a\b\t\n\v\f\r\x1b"}
+    yield "yaml", r'x: "\ \"\/\\\N\_\L\P"', {"x": ' "/\\\x85\xa0\u2028\u2029'}
+    yield "yaml", 'x: "\t\\\t"', {"x": "\t\t"}
+    yield "yaml", r'"\x6bey": "\u4e2d\u6587\U0001F680\U0010FFFF"', {"key": "中文🚀\U0010FFFF"}
+    yield "yaml", r'x: ["a\" # b", "\xC3\xA9", "\\n", "\x001"]', {"x": ['a" # b', "Ã©", "\\n", "\x001"]}
+    yield "yaml", 'x: "' + "".join(f"\\x{n:02X}" for n in range(256)) + '"', {
+        "x": "".join(chr(n) for n in range(256)),
+    }
+    yield "yaml", "x: '\\x09 and it''s # literal' # comment", {"x": "\\x09 and it's # literal"}
+    yield "yaml", 'x: "abc\\\r\n  def"', {"x": "abcdef"}
+    yield "yaml", 'x: "one\\\n\n   two"', {"x": "one\ntwo"}
+    yield "yaml", 'x: "one  \n  two\\ \n  three"', {"x": "one two  three"}
+    yield "yaml", 'x: "one\n  # text\n  two" # comment', {"x": "one # text two"}
+    yield "yaml", 'x: ["abc\n   #text", 1]', {"x": ["abc #text", 1]}
+    yield "yaml", "x: 'abc\n\n   def'", {"x": "abc\ndef"}
+    yield "yaml", "? foo\n: bar", {"foo": "bar"}
+    yield "yaml", '? "key: word"\n: "bar"\n? none\nother: true', {"key: word": "bar", "none": None, "other": True}
+    yield "yaml", "? foo\n:\n  ? x\n  : y", {"foo": {"x": "y"}}
+    yield "yaml", "- ? key\n  : value", [{"key": "value"}]
+    yield "yaml", "{? foo: bar}", {"foo": "bar"}
+    yield "yaml", "--- ? foo\n: bar", None
+    for bad in [r"\x", r"\x9", r"\x0Z", r"\u123", r"\uD800", r"\uD800\uDC00",
+                r"\uDFFF", r"\U00110000", r"\UFFFFFFFF", r"\q", r"\'", r"\#"]:
+        yield "yaml", f'x: "{bad}"', None
+    for bad in ['x: "abc', 'x: "one" "two"', "x: 'ab'cd'", 'x: "one\ntwo"', 'x: "a\x00b"']:
+        yield "yaml", bad, None
+    for bad in [r"\0", r"\a", r"\v", r"\N", r"\_", r"\L", r"\P"]:
+        yield "toml", f'x = "{bad}"', None
+
     yield "yaml", "|\n  one\n  two\n", "one\ntwo\n"
     yield "yaml", "a: >-\n  one\n  two\n\n  three\n", {"a": "one two\nthree"}
     yield "yaml", "a: >\n  one\n    two\n    three\n  four\n", {"a": "one\n  two\n  three\nfour\n"}

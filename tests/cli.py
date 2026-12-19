@@ -31,6 +31,13 @@ class CLI(unittest.TestCase):
 
 
 class Compatibility(CLI):
+    def test_nested_structures(self):
+        for n in (129, 150, 256, 511):
+            self.check(["-c", "(" * n + "." + ")" * n], "null", [None])
+            self.check(["-c", ".a" * n], "null", [None])
+            value = "[" * n + "]" * n
+            self.check(["-c", "."], value, value + "\n")
+
     def test_json_stream(self):
         self.check(["-c", "."], "", [])
         self.check(["-c", "."], 'null false\n-2\t1.25e2  [] {"k":true}',
@@ -136,12 +143,12 @@ class RjaqOnly(CLI):
 
     def test_bad_filter(self):
         for expr in ("", "1 +", ".a[", "(1,2", "unknown", '"unterminated',
-                     "(" * 150 + "." + ")" * 150, ".a" * 150):
+                     "(" * 513 + "." + ")" * 513, ".a" * 513):
             self.check(["-c", expr], "null", [], 3)
 
     def test_bad_input(self):
         for text in ("[1,]", '{"k":}', "1e",
-                     r'"\ud800"', r'"\ude80"', r'"\z"', "[" * 150 + "]" * 150):
+                     r'"\ud800"', r'"\ude80"', r'"\z"', "[" * 513 + "]" * 513):
             self.check(["-c", "."], text, [], 5)
         self.check(["-c", "."], "1 2 [", [1, 2], 5)
 

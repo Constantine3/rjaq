@@ -363,18 +363,20 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     finish(&states, emit)
                 }
                 ("getpath", 1) => {
-                    let mut current = input.clone();
-                    eval(argument(args, 0)?, input, env, &mut |path| {
-                        let Value::Array(keys) = path else {
-                            return Err("expected path array".to_string().into());
-                        };
-                        let old = current.clone();
-                        at(keys, &old, env, change, &mut |new| {
-                            current = new.clone();
+                    let mut states = vec![input.clone()];
+                    let id = env.id()?;
+                    let result = eval(argument(args, 0)?, input, env, &mut |path| {
+                        paths::with_keys(path, &mut |keys| {
+                            advance(&mut states, &mut |v, out| at(keys, v, env, change, out))
+                        })?;
+                        if states.is_empty() {
+                            Err(Signal::Stop(id))
+                        } else {
                             Ok(())
-                        })
-                    })?;
-                    emit(&current)
+                        }
+                    });
+                    calls::stopped(result, id)?;
+                    finish(&states, emit)
                 }
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
@@ -481,29 +483,31 @@ pub(super) fn named(
         ),
         "del" => apply(argument(args, 0)?, input, env, &mut |_, _| Ok(()), emit),
         "setpath" => eval(argument(args, 0)?, input, env, &mut |path| {
-            let Value::Array(keys) = path else {
-                return Err("expected path array".to_string().into());
-            };
             eval(argument(args, 1)?, input, env, &mut |val| {
-                at(keys, input, env, &mut |_, out| out(val), emit)
+                paths::with_keys(path, &mut |keys| {
+                    at(keys, input, env, &mut |_, out| out(val), emit)
+                })
             })
         }),
         _ => eval(argument(args, 0)?, input, env, &mut |paths| {
-            let Value::Array(all) = paths else {
-                return Err("expected array of paths".to_string().into());
-            };
-            let mut current = input.clone();
-            for path in all.iter() {
-                let Value::Array(keys) = path else {
-                    return Err("expected path array".to_string().into());
+            let mut current = Some(input.clone());
+            let id = env.id()?;
+            let result = paths::entries(paths, false, &mut |_, path| {
+                let Some(prev) = current.take() else {
+                    return Err(Signal::Stop(id));
                 };
-                let prev = current.clone();
-                at(keys, &prev, env, &mut |_, _| Ok(()), &mut |next| {
-                    current = next.clone();
-                    Ok(())
-                })?;
+                paths::with_keys(path, &mut |keys| {
+                    at(keys, &prev, env, &mut |_, _| Ok(()), &mut |next| {
+                        current = Some(next.clone());
+                        Ok(())
+                    })
+                })
+            });
+            calls::stopped(result, id)?;
+            match current {
+                Some(value) => emit(&value),
+                None => Ok(()),
             }
-            emit(&current)
         }),
     }
 }

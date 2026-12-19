@@ -88,7 +88,7 @@ operations use `#[total]` and functional contracts checked with the
 
 | Module | Contract coverage |
 | --- | --- |
-| [Indexing](src/index.rt) | Positive and negative offsets, empty sequences, saturated slice boundaries |
+| [Indexing](src/index.rt) | Positive and negative offsets, saturated slice boundaries, mixed-radix carries for combinations |
 | [Integer limbs](src/bigint/limb.rt) | Decimal digits, base decomposition, arithmetic bounds, carries and borrows |
 | [Integer blocks](src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](src/cursor.rt) | Progress, saturating bounds, parser depth |
@@ -97,7 +97,7 @@ operations use `#[total]` and functional contracts checked with the
 | [CBOR](src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](src/cli_formats/cbor/digits.rt) |
 | [Text formats](src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
 | [Encoding](src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
-| [Regex](src/builtins/progress.rt) | Forward progress after empty matches |
+| [Regex](src/builtins/progress.rt) | Forward progress after empty matches and disjoint [word boundaries](src/builtins/regex.rt) |
 | [Calendar](src/builtins/calendar.rt) | Month lengths, day bounds and microsecond decomposition |
 
 [Property tests](src/laws.rt) check assertions for arbitrary arguments
@@ -127,8 +127,11 @@ conversion, file replacement, regexes and time zones.
 The [upstream test driver](tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
 adapted integration tests, the REPL and the manual. It also checks all
-262 filter signatures across 235 names for name and arity resolution. The
-full run requires Make, Expect, Rust and jotdown. Its per-case report is saved under
+262 filter signatures across 235 names for name and arity resolution.
+[Runtime comparisons](tests/filters.py) exercise 261 signatures on 2,183
+inputs against the pinned reference. The upstream Expect script runs
+the remaining interactive `repl/0` filter. The full run requires Make,
+Expect, Rust and jotdown. The driver writes the upstream case report to
 `out/upstream/results.jsonl`.
 
 ```sh
@@ -144,8 +147,10 @@ original Rust suite exercises internal Rust APIs directly.
 ## Scope
 
 This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
-browser playground are separate upstream products. The parser currently
-limits nesting to 128 levels. The codecs, regex engine, mathematical
+browser playground are separate upstream products. The JSON reader accepts
+512 nested containers. Filter parsing rejects a depth of 512, including
+long chains of operators. Modules and some other formats have separate
+128-level limits. The codecs, regex engine, mathematical
 functions and time-zone handling are independent implementations. The
 pinned compatibility suite exercises specific inputs and leaves room for
 differences in other inputs, diagnostics, numerical rounding and resource

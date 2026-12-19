@@ -8,6 +8,7 @@ from pathlib import Path
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import registry
@@ -153,6 +154,7 @@ def generate_examples(work, args):
     if reference is None:
         subprocess.run(["cargo", "build", "--locked", "--bin", "jaq"], cwd=work, check=True)
         reference = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/jaq"
+    args.reference = reference.resolve()
     docs = work / "docs"
     files = (docs / "Makefile").read_text().split("FILES=", 1)[1].splitlines()[0].split()
     body = b"".join((docs / f).read_bytes() for f in files)
@@ -297,7 +299,7 @@ def main():
     shell = parser.add_mutually_exclusive_group()
     shell.add_argument("--shell", action="store_true", help="generate and run reviewed shell examples")
     shell.add_argument("--shell-tests", type=Path, help="run a matching pinned shell.tests file")
-    parser.add_argument("--reference", type=Path, help="pinned jaq executable for --manual or --shell")
+    parser.add_argument("--reference", type=Path, help="pinned jaq executable for --manual, --shell or --units")
     parser.add_argument("--jotdown", default="jotdown", help="jotdown 0.10.0 for --docs, --manual or --shell")
     args = parser.parse_args()
     if args.timeout < 1:
@@ -335,6 +337,12 @@ def main():
             expected["jaq-fmts/tests/unit_formats.rs"] = (12, 46)
         if args.manual or args.shell:
             generate_examples(work, args)
+        if args.units and args.reference:
+            # Use the same reference as the manual generator. These extra
+            # cases are tracked separately from upstream integration totals.
+            subprocess.run([sys.executable, HERE.parent / "filters.py", candidate,
+                            "--reference", args.reference.resolve(), "--source", work],
+                           check=True)
         if args.manual_tests:
             manual_cases(work, args)
             expected["docs/jq-tests.jq"] = (579, 579)

@@ -218,16 +218,49 @@ pub(crate) fn indices(input: &Value, needle: &Value) -> Result<Vec<Value>, Strin
     Ok(out)
 }
 
-fn flatten(v: &Value, depth: i64, out: &mut Vec<Value>) {
-    if depth > 0 {
-        if let Array(items) = v {
-            for item in items.iter() {
-                flatten(item, depth - 1, out);
+// With an explicit depth, jaq uses map(...) | add. An empty addition is
+// null, but reaching the depth limit contributes an array even if it is
+// empty. Track that distinction while appending into one output buffer.
+fn append_flat(item: &Value, depth: Option<&Value>, out: &mut Vec<Value>) -> Result<bool, String> {
+    let Array(items) = item else {
+        out.push(item.clone());
+        return Ok(true);
+    };
+    let next = match depth {
+        Some(depth) => {
+            let remaining = ops::binary(Op::Sub, depth, &Int(1))?;
+            if compare(&remaining, &Int(0)) != Ordering::Greater {
+                out.extend_from_slice(items);
+                return Ok(true);
             }
-            return;
+            Some(remaining)
         }
+        None => None,
+    };
+    let mut has_array = false;
+    for child in items.iter() {
+        has_array |= append_flat(child, next.as_ref(), out)?;
     }
-    out.push(v.clone());
+    Ok(has_array)
+}
+
+fn flatten(input: &Value, depth: Option<&Value>) -> ResultValue {
+    let mut out = Vec::new();
+    if let Some(d) = depth {
+        if compare(d, &Int(0)) != Ordering::Greater {
+            return Ok(input.clone());
+        }
+        let mut has_array = false;
+        for item in elements(input)? {
+            has_array |= append_flat(item, depth, &mut out)?;
+        }
+        if !has_array {
+            return Ok(Null);
+        }
+    } else {
+        append_flat(input, None, &mut out)?;
+    }
+    Ok(Value::array(out))
 }
 
 fn transpose(v: &Value) -> ResultValue {
@@ -266,7 +299,7 @@ pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Re
     let repeated;
     let items;
     if let Some(n) = args.first() {
-        let count = usize::try_from(integer(n)?).unwrap_or(0);
+        let count = ops::count(n)?;
         if count == 0 {
             return emit(&Value::array(Vec::new()));
         }
@@ -302,12 +335,12 @@ pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Re
         emit(&Value::array(tuple))?;
         let mut carry = true;
         for (factor, position) in factors.iter().zip(counters.iter_mut()).rev() {
-            if *position < factor.len().saturating_sub(1) {
-                *position = position.saturating_add(1);
+            let (next, overflow) = crate::index::increment(*position, factor.len());
+            *position = next;
+            if !overflow {
                 carry = false;
                 break;
             }
-            *position = 0;
         }
         if carry {
             return Ok(());
@@ -337,25 +370,7 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "first" => return lookup(input, &Int(0)),
         "last" => return lookup(input, &Int(-1)),
         "nth" => return lookup(input, arg(args, 0)?),
-        "flatten" => {
-            let mut out = Vec::new();
-            if let Some(d) = args.first() {
-                let depth = integer(d)?;
-                if depth <= 0 {
-                    return Ok(input.clone());
-                }
-                let items = elements(input)?;
-                if items.is_empty() {
-                    return Ok(Null);
-                }
-                for item in items.iter() {
-                    flatten(item, depth, &mut out);
-                }
-            } else {
-                flatten(input, i64::MAX, &mut out);
-            }
-            Value::array(out)
-        }
+        "flatten" => return flatten(input, args.first()),
         "reverse" | "sort" | "unique" => {
             let mut values = array(input)?.to_vec();
             if name == "reverse" {

@@ -67,6 +67,20 @@ def check(program, documents):
     if result.returncode or result.stderr or result.stdout != bytes(range(256)):
         raise AssertionError(f"{program} failed hexadecimal byte escape round trip")
 
+    # Verify exact spelling as well as decoding. jaq uses byte escapes
+    # outside printable ASCII and named escapes for backspace and form feed.
+    special = {8: r"\b", 9: r"\t", 10: r"\n", 12: r"\f", 13: r"\r", 34: r'\"', 92: r"\\"}
+    expected = 'b"' + "".join(special.get(i, chr(i) if 32 <= i < 127 else f"\\x{i:02x}")
+                              for i in range(256)) + '"\n'
+    result = subprocess.run([program, "-c", "."], input=data.encode(), capture_output=True, timeout=5)
+    if result.returncode or result.stderr or result.stdout != expected.encode():
+        raise AssertionError(f"{program} failed canonical byte-string output")
+    text = "".join(chr(i) for i in range(256))
+    raw = json.dumps(text, ensure_ascii=False).encode()
+    result = subprocess.run([program, "-c", "."], input=raw, capture_output=True, timeout=5)
+    if result.returncode or result.stderr or result.stdout != raw.replace(b"\x7f", b"\\u007f") + b"\n":
+        raise AssertionError(f"{program} failed canonical control character output")
+
     malformed = list(invalid())
     for text in malformed:
         result = subprocess.run([program, "-c", "."], input=text.encode(), capture_output=True, timeout=5)

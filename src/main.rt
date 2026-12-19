@@ -381,7 +381,7 @@ fn main() {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
             if code != 141 && !reason.is_empty() {
-                eprintln!("rjaq: {}", reason);
+                eprintln!("Error: {}", reason);
             }
             std::process::exit(code);
         }

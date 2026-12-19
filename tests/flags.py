@@ -36,6 +36,23 @@ class Flags(unittest.TestCase):
                     self.assertEqual(dest.read_bytes(), b"42")
                     self.assertEqual(set(Path(directory).iterdir()), {src, dest})
 
+    def test_signed_json_tokens(self):
+        self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"0\n12\n0\n0\n12\n12\n-0.12\n-0e1\n")
+        self.check(["-c"], b'{"x":-01}', status=5)
+        self.check(["-c"], b"[-01]", status=5)
+        self.check(["-nc", "[-01]"], expected=b"[-1]\n")
+
+    def test_nested_inputs(self):
+        for n in (128, 129, 256, 511, 512):
+            for opening, closing in [(b"[", b"]"), (b'{"a":', b"}")]:
+                data = opening * n + b"1" + closing * n
+                self.check(["-c", "."], data, data + b"\n")
+                self.check(["-c", "length"], data, b"1\n")
+            self.check(["-c", " | ".join(["."] * n)], b"42", b"42\n")
+            self.check(["-nc", "+".join(["1"] * n)], expected=f"{n}\n".encode())
+        self.check(["-c"], b"[" * 513 + b"1" + b"]" * 513, status=5)
+        self.check(["-nc", "(" * 512 + "." + ")" * 512], status=3)
+
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
         self.check(["--tab"], b'{"a":[1]}', b'{\n\t"a": [\n\t\t1\n\t]\n}\n')

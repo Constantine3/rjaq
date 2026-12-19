@@ -1,7 +1,6 @@
 //! Named filters receive either lexical closures or streams of argument values.
 use super::*;
 use crate::builtins;
-use std::num::casts::FloatCast;
 
 pub(super) fn stopped(result: Flow, id: usize) -> Flow {
     match result {
@@ -213,7 +212,7 @@ pub(super) fn call(
         }),
         ("first" | "last" | "isempty", 1) => take(name, 1, argument(args, 0)?, input, env, emit),
         ("limit" | "skip" | "nth", 2) => eval(argument(args, 0)?, input, env, &mut |n| {
-            take(name, count(n)?, argument(args, 1)?, input, env, emit)
+            take(name, ops::count(n)?, argument(args, 1)?, input, env, emit)
         }),
         ("range", 1..=3) => arguments(args, input, env, &mut Vec::new(), &mut |xs| range(xs, emit)),
         ("repeat", 1) => loop {
@@ -238,10 +237,7 @@ pub(super) fn call(
             paths::paths(name, args, input, env, emit)
         }
         ("getpath", 1) => eval(argument(args, 0)?, input, env, &mut |v| {
-            let Value::Array(keys) = v else {
-                return Err("expected a path array".to_string().into());
-            };
-            paths::get(input, keys, emit)
+            paths::with_keys(v, &mut |keys| paths::get(input, keys, emit))
         }),
         ("walk" | "map_values" | "del" | "delpaths", 1) | ("setpath", 2) => {
             update::named(name, args, input, env, emit)
@@ -259,22 +255,6 @@ pub(super) fn call(
         }
         _ => Err(format!("undefined filter: {}/{}", name, args.len()).into()),
     }
-}
-
-// jaq subtracts one per item while the argument compares greater than
-// zero. Fractional counts therefore round up. An unrepresentable count
-// cannot be reached by any addressable sequence.
-pub(super) fn count(v: &Value) -> Result<usize, Signal> {
-    if let Value::Int(n) = v {
-        return Ok((*n).max(0) as usize);
-    }
-    if ops::compare(v, &Value::Int(0)) != Ordering::Greater {
-        return Ok(0);
-    }
-    Ok(ops::number(v)
-        .map_err(|_| format!("cannot calculate {} - 1", stringify(v)))?
-        .ceil()
-        .cast())
 }
 
 #[unconfined]
@@ -565,7 +545,8 @@ fn repl(input: &Value, env: &Env, depth: usize) -> Flow {
                 });
                 env.runtime.repl_depth.set(depth);
                 match r {
-                    Err(Signal::Error(v)) => eprintln!("{}", stringify(&v)),
+                    Err(Signal::Diagnostic(s)) => eprintln!("Error: {}", s),
+                    Err(Signal::Error(v)) => eprintln!("Error: {}", stringify(&v)),
                     Err(other) => return Err(other),
                     Ok(()) => {}
                 }

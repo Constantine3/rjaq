@@ -69,10 +69,24 @@ impl Atom {
     }
 }
 
+#[derive(Clone, Copy, Drop)]
+enum Anchor {
+    Start,
+    End,
+    LineStart(bool),
+    LineEnd(bool),
+    Word,
+    NonWord,
+    WordStart,
+    WordEnd,
+    StartHalf,
+    EndHalf,
+}
+
 #[derive(Drop)]
 enum Pattern {
     Letter(Atom),
-    Boundary(char),
+    Boundary(Anchor),
     Sequence(Vec<Pattern>),
     Choice(Vec<Pattern>),
     Group(usize, Box<Pattern>),
@@ -201,6 +215,9 @@ impl Parser {
                         .ok_or_else(|| error("invalid code point"))?
                 }
                 '0'..='9' => return Err(error("backreferences are not supported")),
+                'b' | 'B' | '<' | '>' | 'A' | 'z' => {
+                    return Err(error("invalid escape sequence in character class"))
+                }
                 _ if esc.is_alphanumeric() => return Err(error("unrecognized escape sequence")),
                 _ => esc,
             }
@@ -354,28 +371,31 @@ impl Parser {
         }
         match self.peek() {
             Some('^' | '$') => {
-                let c = self.read()?;
-                if self.flags.contains('m') || self.flags.contains('p') {
-                    let b = if !self.flags.contains('R') {
-                        c
-                    } else if c == '^' {
-                        '<'
-                    } else {
-                        '>'
-                    };
-                    Ok(Pattern::Boundary(b))
-                } else {
-                    Ok(Pattern::Boundary(if c == '^' { 'A' } else { 'z' }))
-                }
+                let start = self.read()? == '^';
+                let multi = self.flags.contains('m') || self.flags.contains('p');
+                let crlf = self.flags.contains('R');
+                Ok(Pattern::Boundary(match (multi, start) {
+                    (true, true) => Anchor::LineStart(crlf),
+                    (true, false) => Anchor::LineEnd(crlf),
+                    (false, true) => Anchor::Start,
+                    (false, false) => Anchor::End,
+                }))
             }
             Some('\\')
                 if matches!(
                     self.chars.get(self.pos.saturating_add(1)),
-                    Some('b' | 'B' | 'A' | 'z')
+                    Some('b' | 'B' | 'A' | 'z' | '<' | '>')
                 ) =>
             {
                 self.pos = self.pos.saturating_add(1);
-                Ok(Pattern::Boundary(self.read()?))
+                Ok(Pattern::Boundary(match self.read()? {
+                    'A' => Anchor::Start,
+                    'z' => Anchor::End,
+                    '<' => Anchor::WordStart,
+                    '>' => Anchor::WordEnd,
+                    'B' => Anchor::NonWord,
+                    _ => self.word_boundary()?,
+                }))
             }
             Some('*' | '+' | '?') => Err(error(
                 "uncounted repetition operator must be applied to a sub-expression",
@@ -387,14 +407,91 @@ impl Parser {
         }
     }
 
+    // The opening brace in \b{...} can introduce a named word assertion
+    // or a numeric repetition. Leave a numeric brace for piece() to parse.
+    fn word_boundary(&mut self) -> Result<Anchor, String> {
+        let brace = self.pos;
+        if !self.eat('{') {
+            return Ok(Anchor::Word);
+        }
+        self.space();
+        let Some(first) = self.peek() else {
+            return Err(error("found start of special word boundary or repetition without an end"));
+        };
+        if !first.is_ascii_alphabetic() && first != '-' {
+            self.pos = brace;
+            return Ok(Anchor::Word);
+        }
+        let mut name = String::new();
+        while matches!(self.peek(), Some(c) if c.is_ascii_alphabetic() || c == '-') {
+            name.push(self.read()?);
+            self.space();
+        }
+        if !self.eat('}') {
+            return Err(error("special word boundary assertion is unclosed or has an invalid character"));
+        }
+        match name.as_str() {
+            "start" => Ok(Anchor::WordStart),
+            "end" => Ok(Anchor::WordEnd),
+            "start-half" => Ok(Anchor::StartHalf),
+            "end-half" => Ok(Anchor::EndHalf),
+            _ => Err(error("special word boundary assertion is unrecognized")),
+        }
+    }
+
+    // Counts permit surrounding whitespace even outside extended mode.
+    // Inside a numeral, only extended mode may skip whitespace and comments.
     fn count(&mut self) -> Result<usize, String> {
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.read()?;
+        }
         let mut n = String::new();
         while matches!(self.peek(), Some('0'..='9')) {
             n.push(self.read()?);
+            self.space();
         }
-        n.parse::<usize>()
-            .map_err(|_| error("invalid repetition count"))
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.read()?;
+        }
+        if n.is_empty() {
+            return Err(error("expected decimal number, but found no digits"));
+        }
+        n.parse::<u32>()
+            .map(|n| n as usize)
+            .map_err(|_| error("got invalid decimal number"))
     }
+
+    fn repetition(&mut self) -> Result<(usize, Option<usize>), String> {
+        self.space();
+        if self.peek().is_none() {
+            return Err(error("found unclosed counted repetition operator"));
+        }
+        let min = self.count()?;
+        if self.peek().is_none() {
+            return Err(error("found incomplete and unclosed counted repetition operator"));
+        }
+        let max = if self.eat(',') {
+            self.space();
+            match self.peek() {
+                None => return Err(error("found counted repetition operator with a comma that is unclosed")),
+                Some('}') => None,
+                _ => Some(self.count()?),
+            }
+        } else {
+            Some(min)
+        };
+        if self.peek().is_none() {
+            return Err(error("found counted repetition with min and max that is unclosed"));
+        }
+        if !self.eat('}') {
+            return Err(error("expected closing brace for counted repetition, but got something else"));
+        }
+        if matches!(max, Some(m) if m < min) {
+            return Err(error("found counted repetition with a min bigger than its max"));
+        }
+        Ok((min, max))
+    }
+
     fn piece(&mut self, depth: usize) -> Result<Pattern, String> {
         let mut inner = self.atom(depth)?;
         for _ in 0..128 {
@@ -406,29 +503,11 @@ impl Parser {
             } else if self.eat('?') {
                 (0, Some(1))
             } else if self.eat('{') {
-                if self.peek().is_none() {
-                    return Err(error("found unclosed counted repetition operator"));
-                }
-                let min = self.count()?;
-                let max = if !self.eat(',') {
-                    Some(min)
-                } else if self.peek() == Some('}') {
-                    None
-                } else {
-                    Some(self.count()?)
-                };
-                if !self.eat('}') {
-                    return Err(error("found unclosed counted repetition operator"));
-                }
-                if matches!(max,Some(m) if m < min) {
-                    return Err(error(
-                        "found counted repetition with a min bigger than its max",
-                    ));
-                }
-                (min, max)
+                self.repetition()?
             } else {
                 return Ok(inner);
             };
+            self.space();
             let greedy = self.eat('?') == self.flags.contains('l');
             inner = Pattern::Repeat(Box::new(inner), min, max, greedy);
         }
@@ -458,7 +537,7 @@ impl Parser {
 #[derive(Drop)]
 enum Inst {
     Letter(Atom, usize),
-    Boundary(char, usize),
+    Boundary(Anchor, usize),
     Fork(usize, usize),
     Save(usize, usize),
     End,
@@ -553,23 +632,40 @@ impl Machine {
     }
 }
 
-fn boundary(c: char, s: &[char], pos: usize) -> bool {
+/// Word start and word end are mutually exclusive. A half-boundary
+/// constrains only the character on one side of the position.
+#[total]
+fn word_edges(left: bool, right: bool) -> (bool, bool)
+    ensures start { left ≡ false → right ≡ true → result.0 ≡ true }
+    ensures end { left ≡ true → right ≡ false → result.1 ≡ true }
+    ensures same { left ≡ right → result.0 ≡ false × result.1 ≡ false }
+    ensures exclusive { result.0 ≡ true → result.1 ≡ false }
+{
+    (!left && right, left && !right)
+}
+
+fn boundary(anchor: Anchor, s: &[char], pos: usize) -> bool {
     let before = pos.checked_sub(1).and_then(|i| s.get(i)).copied();
     let after = s.get(pos).copied();
-    match c {
-        '<' => pos == 0 || before == Some('\n') || (before == Some('\r') && after != Some('\n')),
-        '>' => {
+    let left = before.is_some_and(word);
+    let right = after.is_some_and(word);
+    match anchor {
+        Anchor::Start => pos == 0,
+        Anchor::End => pos == s.len(),
+        Anchor::LineStart(false) => pos == 0 || before == Some('\n'),
+        Anchor::LineEnd(false) => pos == s.len() || after == Some('\n'),
+        Anchor::LineStart(true) => {
+            pos == 0 || before == Some('\n') || (before == Some('\r') && after != Some('\n'))
+        }
+        Anchor::LineEnd(true) => {
             pos == s.len() || after == Some('\r') || (after == Some('\n') && before != Some('\r'))
         }
-        'A' => pos == 0,
-        'z' => pos == s.len(),
-        '^' => pos == 0 || before == Some('\n'),
-        '$' => pos == s.len() || after == Some('\n'),
-        _ => {
-            let left = before.is_some_and(word);
-            let right = after.is_some_and(word);
-            (left != right) == (c == 'b')
-        }
+        Anchor::Word => left != right,
+        Anchor::NonWord => left == right,
+        Anchor::WordStart => word_edges(left, right).0,
+        Anchor::WordEnd => word_edges(left, right).1,
+        Anchor::StartHalf => !left,
+        Anchor::EndHalf => !right,
     }
 }
 

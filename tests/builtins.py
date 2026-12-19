@@ -40,11 +40,30 @@ def fixtures():
     yield "[flatten(0),flatten(1),flatten]", [[1, [2]], 3], [
         [[1, [2]], 3], [1, [2], 3], [1, 2, 3],
     ]
+    # A bounded flatten adds one array per item. Empty add is null, while
+    # an array at the depth limit contributes [] even if it has no items.
+    yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]], [1, 2]]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None]
+    yield "[flatten(1),flatten(2)]", {"a": [], "b": [1]}, [[1], [1]]
+    yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
+    yield 'flatten("irrelevant")', [1, 2], [1, 2]
+    yield 'try flatten("x") catch .', [[1]], 'cannot calculate "x" - 1'
+    yield "[flatten(2),flatten(99999999999999999999)]", [[None], []], [[None], [None]]
+    yield "[flatten,flatten(0)]", 12, [[12], 12]
+    yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
     yield "[all,any]", [], [True, False]
     yield "[all,any]", {"a": False, "b": 0}, [False, True]
     yield "[combinations]", [[1, 2], {"a": 3, "b": 4}], [[1, 3], [1, 4], [2, 3], [2, 4]]
     yield "[combinations]", [[1, 2], []], []
     yield "[combinations(0)]", [], [[]]
+    yield "try combinations({}) catch .", [1], "cannot calculate {} - 1"
+    for n in [-1, 0, 0.1, 1, 1.5, 2, 2.1, 3.8, None, False, True]:
+        count = 0 if n is None or isinstance(n, bool) else max(0, math.ceil(n))
+        for xs in [[], ["a"], [0, 1], [1, 2, 3]]:
+            yield f"[combinations({json.dumps(n)})]", xs, [
+                list(ys) for ys in itertools.product(xs, repeat=count)
+            ]
     yield '[fromjson]', '1 true {"a":null} []', [1, True, {"a": None}, []]
     yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
     yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [

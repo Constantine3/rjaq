@@ -161,6 +161,31 @@ def time_cases(batch):
 
 
 def regex_cases(batch):
+    # Word boundaries, half-boundaries and counted repetition share the
+    # opening brace. Exercise both extracted text and zero-width offsets.
+    edges = [
+        r"\<", r"\>", r"\b", r"\B",
+        r"\b{start}", r"\b{end}", r"\b{start-half}", r"\b{end-half}",
+        r"\<\w+\>", r"\b{start}\w+", r"\w+\b{end}",
+        r"\b{start-half}.", r".\b{end-half}", r"\b{1}", r"\b{1, 3}",
+        r"\w{1, 3}", r"\w{ 2 }", r"\w{ 1 , 3 }?", r"\w{1,}", r"\w{0, 2}",
+        r"\w{01, 02}", "\\w{1 , 2\t}", "\\w{1,\n 3}", "\\w{1,\u00a03}",
+        r"(?x)\w{1, }", r"(?x)\w{1 2}", r"(?x)\w{1 , 3 } ?",
+        r"(?x)\b{ s t a r t }", r"\<(?<word>\w+)\>", r"(?mR)^\<\w+\>$",
+    ]
+    subjects = ["", "a", "_", "!", "hello world", " foo!1_ ", "a\r\nb", "éA𐐀_b"]
+    pairs = list(itertools.product(subjects, edges))
+    batch(". as [$s,$p] | $s | scan($p)", pairs)
+    batch('. as [$s,$p] | $s | match($p;"g")', pairs)
+    batch(
+        '. as $p | "hello world" | test($p)',
+        [
+            r"\b{foo}", r"\b{end_half}", r"\b{start-half", r"\b{start }",
+            r"\b{ start }", r"\b{", r"\B{start}", r"\<{end}",
+            r"[\<\>]", r"[\b]", r"\w{1, }", r"\w{, 3}",
+            r"\w{1,3,}", r"\w{1, 0}", r"\w{1, 2", r"\w{4294967296}",
+        ],
+    )
     pats = [
         "",
         "^",
@@ -276,7 +301,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     regex_count = check(args.candidate, args.reference, regex_cases)
     time_count = check(args.candidate, args.reference, time_cases)
-    if (regex_count, time_count) != (2864, 230):
+    if (regex_count, time_count) != (3360, 230):
         raise AssertionError(
             f"unexpected inventory of {regex_count} regex and {time_count} date cases"
         )

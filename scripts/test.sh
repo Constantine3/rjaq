@@ -15,5 +15,6 @@ python3 tests/builtins.py "$program" "$@"
 python3 tests/semantics.py "$program" "$@"
 python3 tests/unicode.py "$program" "$@"
 if (( $# )); then
+    python3 tests/filters.py "$program" "$@"
     python3 tests/builtin_differential.py "$program" "$@"
 fi

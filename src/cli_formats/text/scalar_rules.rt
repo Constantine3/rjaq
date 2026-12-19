@@ -16,7 +16,7 @@ pub fn indent(parent: usize, indicator: u8) -> Option<usize>
     parent.checked_add((indicator - b'0') as usize)
 }
 
-/// TOML supports up to eight hex digits in a Unicode escape. Reject a
+/// YAML and TOML support up to eight hex digits per escape. Reject a
 /// prefix as soon as the next digit would put it above U+10FFFF. A high
 /// surrogate is only invalid at the end, when char::from_u32 checks it.
 #[total]
