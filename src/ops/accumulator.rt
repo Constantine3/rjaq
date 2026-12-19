@@ -1,0 +1,132 @@
+//! Aggregates whose intermediate values are private to the reduction.
+//! A general reduce or foreach can observe every prefix and cannot defer
+//! key deduplication or UTF-8 classification in this way.
+use super::{accumulate, compare, is_object, number};
+use crate::json::{self, Value, Value::*};
+use std::cmp::Ordering;
+
+// A promoted map can have arbitrary keys, including numbers and text in
+// different representations. Group equal keys with the normal comparison.
+// Keep the original key and position, and take the last value. NaN is
+// unequal even to itself, so such keys never enter the sorted sequence.
+fn compact(items: &mut Vec<(Value, Value)>) {
+    // Parse decimal keys once per batch. The original tokens remain in
+    // the map, and integer keys still use exact mixed-number comparison.
+    let decimals: Vec<_> = items.iter().filter(|(k, _)| matches!(k, Decimal(_)))
+        .map(|(k, _)| Float(number(k).unwrap_or(f64::NAN)))
+        .collect();
+    let mut numbers = decimals.iter();
+    let mut rows = Vec::with_capacity(items.len());
+    for (i, (key, _)) in items.iter().enumerate() {
+        let k = if matches!(key, Decimal(_)) { numbers.next().unwrap_or(key) } else { key };
+        if compare(k, k) == Ordering::Equal {
+            rows.push((i, k));
+        }
+    }
+    // Break ties by original position so the sort needs no scratch array.
+    rows.sort_unstable_by(|a, b| compare(a.1, b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut keep = vec![true; items.len()];
+    let mut changes = Vec::new();
+    let mut previous = None;
+    for (i, key) in rows {
+        if let Some((first, old)) = previous && compare(key, old) == Ordering::Equal {
+            if let Some(mark) = keep.get_mut(i) {
+                *mark = false;
+            }
+            changes.push((first, i));
+        } else {
+            previous = Some((i, key));
+        }
+    }
+    if changes.is_empty() { return; }
+    for (first, i) in changes {
+        if let Some((_, value)) = items.get_mut(i) {
+            let next = std::mem::replace(value, Null);
+            if let Some((_, old)) = items.get_mut(first) {
+                *old = next;
+            }
+        }
+    }
+    let mut mask = keep.into_iter();
+    items.retain(|_| mask.next().unwrap_or(true));
+}
+
+#[derive(Drop)]
+pub(crate) struct Accumulator {
+    out: Value,
+    limit: usize,
+}
+
+impl Accumulator {
+    pub(crate) fn new(out: Value) -> Self {
+        Self { out, limit: 128 }
+    }
+
+    pub(crate) fn insert(&mut self, key: Value, value: Value) {
+        if let Map(items) = &mut self.out && items.len() >= 32 {
+            items.push((key, value));
+            // Keep storage proportional to distinct keys even when a
+            // generator produces many more entries than it reads.
+            if items.len() >= self.limit {
+                compact(items);
+                self.limit = items.len().saturating_mul(2).max(128);
+            }
+        } else {
+            json::insert(&mut self.out, key, value);
+        }
+    }
+
+    pub(super) fn extend(&mut self, item: &Value) {
+        match item {
+            Object(fields) => {
+                for (key, value) in fields.iter() {
+                    self.insert(Str(key.clone()), value.clone());
+                }
+            }
+            Map(fields) => {
+                for (key, value) in fields {
+                    self.insert(key.clone(), value.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Map(items) = &mut self.out && items.len() > 32 {
+            compact(items);
+        }
+    }
+
+    pub(crate) fn add(&mut self, item: &Value) -> Result<(), String> {
+        if matches!(item, Null) {
+            return Ok(());
+        }
+        if is_object(&self.out) {
+            if is_object(item) {
+                self.extend(item);
+                return Ok(());
+            }
+            // A type error includes the current object in its diagnostic.
+            self.flush();
+        }
+        match (&mut self.out, item) {
+            (Raw(a), Raw(b)) => a.extend_from_slice(b),
+            (Str(a), Raw(b)) => {
+                let mut data = std::mem::take(a).into_bytes();
+                data.extend_from_slice(b);
+                self.out = Raw(data);
+            }
+            (out, value) => accumulate(out, value)?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Value {
+        self.flush();
+        match self.out {
+            Raw(bytes) => json::raw(bytes),
+            other => other,
+        }
+    }
+}

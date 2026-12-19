@@ -233,12 +233,12 @@ pub(super) fn builtin(
         ("recurse", 0..=2) | ("while" | "until", 2) => generate(name, args, input, env, emit),
         ("all" | "any", 1..=2) => quantifier(name == "all", args, input, env, emit),
         ("add", 1) => {
-            let mut out = Value::Null;
+            let mut out = ops::Accumulator::new(Value::Null);
             eval(argument(args, 0)?, input, env, &mut |x| {
-                ops::accumulate(&mut out, x)?;
+                out.add(x)?;
                 Ok(())
             })?;
-            emit(&out)
+            emit(&out.finish())
         }
         (
             "sort_by" | "group_by" | "unique_by" | "min_by" | "max_by" | "min_by_or_empty"

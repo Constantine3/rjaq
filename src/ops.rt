@@ -1,5 +1,8 @@
 //! Value ordering, overloaded arithmetic and exact integer operations.
 
+mod accumulator;
+pub(crate) use accumulator::Accumulator;
+
 use crate::json::Value;
 use crate::parser::Op;
 use std::cmp::Ordering;
@@ -47,10 +50,10 @@ fn is_object(v: &Value) -> bool {
     matches!(v, Value::Map(_) | Value::Object(_))
 }
 
-fn merge(a: &Value, b: &Value, recursive: bool) -> Value {
+fn merge(a: &Value, b: &Value) -> Value {
     let mut out = a.clone();
     for (key, v) in pairs(b) {
-        if recursive && is_object(v) {
+        if is_object(v) {
             let old = match &out {
                 Value::Object(xs) => xs.lookup(&key),
                 Value::Map(xs) => xs
@@ -61,7 +64,7 @@ fn merge(a: &Value, b: &Value, recursive: bool) -> Value {
             };
             if let Some(x) = old {
                 if is_object(x) {
-                    let value = merge(x, v, true);
+                    let value = merge(x, v);
                     crate::json::insert(&mut out, key, value);
                     continue;
                 }
@@ -120,10 +123,18 @@ pub fn negate(value: &Value) -> Result<Value, String> {
 // copy-on-write preserves input aliases without cloning every prefix.
 pub fn accumulate(total: &mut Value, item: &Value) -> Result<(), String> {
     use Value::*;
+    // A fold can inspect the joined prefix on its next iteration. Only
+    // another raw fragment can complete an unfinished UTF-8 sequence.
+    if let (Raw(a), Raw(b)) = (&mut *total, item) {
+        a.extend_from_slice(b);
+        *total = crate::json::raw(std::mem::take(a));
+        return Ok(());
+    }
     match (total, item) {
         (_, Null) => {}
         (Array(a), Array(b)) => std::rc::Rc::make_mut(a).extend_from_slice(b),
         (Str(a), Str(b)) => a.push_str(b),
+        (Raw(a), Str(b)) => a.extend_from_slice(b.as_bytes()),
         (Bytes(a), Bytes(b)) => a.extend_from_slice(b),
         (out @ Object(_), Object(fields)) => {
             for (name, value) in fields.iter() {
@@ -177,7 +188,7 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             }
         }
         Op::Mul => match (a, b) {
-            _ if is_object(a) && is_object(b) => return Ok(merge(a, b, true)),
+            _ if is_object(a) && is_object(b) => return Ok(merge(a, b)),
             (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), Value::Big(n))
             | (Value::Big(n), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_))) => {
                 if n.starts_with('-') {
@@ -229,16 +240,23 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             (Value::Raw(_), Value::Str(_))
             | (Value::Str(_), Value::Raw(_))
             | (Value::Raw(_), Value::Raw(_)) => {
-                let mut out = text_bytes(a).to_vec();
-                out.extend_from_slice(text_bytes(b));
-                return Ok(Value::Raw(out));
+                // Two incomplete byte sequences can form valid UTF-8.
+                let (left, right) = (text_bytes(a), text_bytes(b));
+                let mut out = Vec::with_capacity(left.len().saturating_add(right.len()));
+                out.extend_from_slice(left);
+                out.extend_from_slice(right);
+                return Ok(crate::json::raw(out));
             }
             (Value::Array(x), Value::Array(y)) => {
                 let mut out = x.to_vec();
                 out.extend_from_slice(y);
                 return Ok(Value::array(out));
             }
-            _ if is_object(a) && is_object(b) => return Ok(merge(a, b, false)),
+            _ if is_object(a) && is_object(b) => {
+                let mut out = Accumulator::new(a.clone());
+                out.extend(b);
+                return Ok(out.finish());
+            }
             _ => {}
         },
         _ => {}

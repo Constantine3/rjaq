@@ -207,7 +207,21 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
 }
 
 fn join(v: &Value, sep: &Value) -> ResultValue {
-    let items = array(v)?;
+    // join converts each member before slicing the array. For an object
+    // the converted values are therefore visible in the slice error.
+    let items = match v {
+        Array(items) => items.as_slice(),
+        Object(fields) => {
+            let mapped = Value::object(fields.iter()
+                .map(|(k, x)| (k.clone(), as_string(x))).collect());
+            return Err(type_error(&mapped, "array"));
+        }
+        Map(fields) => {
+            let mapped = Map(fields.iter().map(|(k, x)| (k.clone(), as_string(x))).collect());
+            return Err(type_error(&mapped, "array"));
+        }
+        _ => return Err(type_error(v, "iterable (array or object)")),
+    };
     // join adds the separator to each converted item except the last.
     // Empty and singleton arrays never use it.
     let delimiter = match (items, sep) {

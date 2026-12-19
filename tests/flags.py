@@ -429,6 +429,8 @@ class Flags(unittest.TestCase):
             (".[] | fromjson | tojson", b'["1 2","true"]', b'"1"\n"2"\n"true"\n'),
             (".[] | trim | ascii_downcase", b'[" A", "B "]', b'"a"\n"b"\n'),
             ('.[] | ltrimstr("id:") | length', b'["id:a","id:bc"]', b"1\n2\n"),
+            ('.[] | join(" ")', b'[["a","b"],[]]', b'"a b"\n""\n'),
+            (".[] | add", b'[[1,2],[]]', b"3\nnull\n"),
             ("fromjson | .[]", b'"[1,2]"', b"1\n2\n"),
         ]:
             flags = "-nc" if expr.startswith("input") else "-c"
@@ -481,6 +483,13 @@ class Flags(unittest.TestCase):
             self.check(["-Rsr", "trim | ascii_upcase"], pad + raw + pad, raw.upper() + b"\n")
             self.check(["-Rsr", "explode | implode"], raw + pad, raw + pad + b"\n")
         self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', b'"A"\n', status=5)
+
+    def test_raw_concatenation_recovers_utf8(self):
+        self.check(["-Rsc", r'split("|") | add as $p | "é" | test($p)'],
+                   b"\xc3|\xa9", b"true\n")
+        self.check(["-Rsc", r'split("|") | add(.[]) | explode'],
+                   b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,-255]\n")
+        self.check(["-c", '.[] | join("")'], b'[[1,2],false,["c"]]', b'"12"\n', status=5)
 
     def test_raw_record_boundaries(self):
         for size in (8191, 8192, 8193):
