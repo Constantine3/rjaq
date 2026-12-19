@@ -1,0 +1,42 @@
+{
+  "request": {
+    "model": "demo-planner",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "weather",
+          "description": "Look up the weather for a city.",
+          "parameters": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "timetable",
+          "description": "Find the next train.",
+          "parameters": {"type":"object","properties":{"station":{"type":"string"}},"required":["station"]}
+        }
+      }
+    ],
+    "messages": [
+      {"role":"system","content":"Help plan short trips. Use local time."},
+      {"role":"user","content":"我准备去杭州。"},
+      {"role":"assistant","content":"需要查天气和车次吗？"},
+      {"role":"user","content":[
+        {"type":"text","text":"是的，请看这张车票。"},
+        {"type":"image_url","image_url":{"url":"https://example.invalid/ticket.png"}}
+      ]},
+      {"role":"assistant","content":null,"tool_calls":[
+        {"id":"c1","type":"function","function":{"name":"weather","arguments":"{\"city\":\"杭州\"}"}},
+        {"id":"c2","type":"function","function":{"name":"timetable","arguments":"{\"station\":\"杭州东\"}"}}
+      ]},
+      {"role":"tool","tool_call_id":"c2","content":"{\"departure\":\"10:30\"}"},
+      {"role":"tool","tool_call_id":"c1","content":"{\"forecast\":\"小雨\"}"}
+    ]
+  },
+  "response": {
+    "choices": [{"message":{"role":"assistant","content":"10:30 发车。杭州有小雨，记得带伞。"},"finish_reason":"stop"}],
+    "usage": {"prompt_tokens":260,"completion_tokens":54,"total_tokens":314}
+  }
+}

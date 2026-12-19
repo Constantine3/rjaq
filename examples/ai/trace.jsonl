@@ -1,0 +1,10 @@
+{"run_id":"trip","seq":1,"event":"usage","span_id":"turn-1","input_tokens":120,"output_tokens":8}
+{"run_id":"alerts","seq":1,"event":"tool","call_id":"c1","tool":"lookup_alerts","attempt":1,"status":"started"}
+{"run_id":"trip","seq":2,"event":"usage","span_id":"turn-1","input_tokens":120,"output_tokens":32}
+{"run_id":"trip","seq":3,"event":"tool","call_id":"c1","tool":"weather","attempt":1,"status":"started"}
+{"run_id":"trip","seq":4,"event":"tool","call_id":"c2","tool":"timetable","attempt":1,"status":"ok","elapsed_ms":40}
+{"run_id":"trip","seq":6,"event":"tool","call_id":"c1","tool":"weather","attempt":2,"status":"started"}
+{"run_id":"trip","seq":7,"event":"tool","call_id":"c1","tool":"weather","attempt":2,"status":"ok","elapsed_ms":85}
+{"run_id":"trip","seq":5,"event":"tool","call_id":"c1","tool":"weather","attempt":1,"status":"error","elapsed_ms":200,"error":"timeout"}
+{"run_id":"trip","seq":8,"event":"usage","span_id":"turn-2","input_tokens":260,"output_tokens":54}
+{"run_id":"trip","seq":8,"event":"usage","span_id":"turn-2","input_tokens":260,"output_tokens":54}

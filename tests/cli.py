@@ -8,6 +8,9 @@ import tempfile
 import unittest
 
 
+AI = Path(__file__).resolve().parents[1] / "examples" / "ai"
+
+
 class CLI(unittest.TestCase):
     def check(self, args, stdin, expected, status=0):
         # A list describes the stream of JSON values. A string is exact raw output.
@@ -133,6 +136,61 @@ class Compatibility(CLI):
             first.write_text("1 2", encoding="utf-8")
             second.write_text("3", encoding="utf-8")
             self.check(["-c", ". + 1", first, second], "ignored", [2, 3, 4])
+
+    def test_agent_trace(self):
+        args = ["-cs", "-f", AI / "trace.jq"]
+        trace = AI / "trace.jsonl"
+        expected = [
+            {"run_id": "alerts", "input_tokens": 0, "output_tokens": 0, "calls": [
+                {"call_id": "c1", "tool": "lookup_alerts", "attempts": 1,
+                 "failures": 0, "status": "started", "elapsed_ms": None},
+            ]},
+            {"run_id": "trip", "input_tokens": 380, "output_tokens": 86, "calls": [
+                {"call_id": "c1", "tool": "weather", "attempts": 2,
+                 "failures": 1, "status": "ok", "elapsed_ms": 285},
+                {"call_id": "c2", "tool": "timetable", "attempts": 1,
+                 "failures": 0, "status": "ok", "elapsed_ms": 40},
+            ]},
+        ]
+        self.check([*args, trace], "", expected)
+        # Deliver every snapshot twice, in reverse sequence.
+        lines = trace.read_text(encoding="utf-8").splitlines()
+        self.check(args, "\n".join(lines[::-1] * 2), expected)
+        self.check(args, "", [])
+
+    def test_model_context(self):
+        self.check(["-c", "-f", AI / "context.jq", AI / "context.json"], "", [{
+            "model": "demo-planner", "messages": 7, "text_bytes": 161,
+            "calls": [{"tool": "weather", "returned": True},
+                      {"tool": "timetable", "returned": True}],
+            "finish_reason": "stop", "total_tokens": 314,
+        }])
+
+    def test_large_context_and_pending_call(self):
+        # Keep a large synthetic log out of the repository. Only the first
+        # record has a result for the reused call ID.
+        text = "文档 📎\n" * 120_000
+        messages = [
+            {"role": "user", "content": [{"type": "text", "text": text}]},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "c1", "function": {"name": "search", "arguments": "{}"}},
+            ]},
+        ]
+        result = {"role": "tool", "tool_call_id": "c1", "content": "ok"}
+        expected = []
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "requests.jsonl")
+            with log.open("w", encoding="utf-8") as stream:
+                for extra in ([result], []):
+                    record = {"request": {"model": "demo", "messages": messages + extra}}
+                    print(json.dumps(record, ensure_ascii=False), file=stream)
+                    expected.append({
+                        "model": "demo", "messages": len(messages) + len(extra),
+                        "text_bytes": len(text.encode()) + (2 if extra else 0),
+                        "calls": [{"tool": "search", "returned": bool(extra)}],
+                        "finish_reason": None, "total_tokens": None,
+                    })
+            self.check(["-c", "-f", AI / "context.jq", log], "", expected)
 
 
 class RjaqOnly(CLI):

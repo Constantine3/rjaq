@@ -79,6 +79,34 @@ input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
 file, following the pinned CLI.
 
+## Agent traces and model context logs
+
+Try the synthetic [agent trace](examples/ai/trace.jsonl) and
+[model request and response](examples/ai/context.json) from the repository root.
+
+```sh
+# Summarize token use, tool retries and failures per run.
+bazel-bin/rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+
+# Check which tools returned results and measure the request's message text.
+bazel-bin/rjaq -c -f examples/ai/context.jq examples/ai/context.json
+```
+
+The [trace filter](examples/ai/trace.jq) uses the highest `seq` for each
+model span and tool attempt within a run. Repeated or late snapshots do
+not inflate totals. The `trip` run uses 380 input and 86 output tokens.
+Its weather call succeeds on the second attempt after 285 ms across both
+attempts. The `-s` flag loads the whole file into memory. For a live stream,
+inspect individual failures as they arrive with
+`bazel-bin/rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`.
+
+The [context filter](examples/ai/context.jq) processes one JSON object at a
+time, including JSONL files. It matches tool results by call ID within each
+request and outputs model and tool names, counts and completion status.
+Message bodies, tool arguments and image URLs stay out of the summary.
+`text_bytes` counts UTF-8 bytes in message strings and text blocks.
+`total_tokens` comes from response usage and is `null` when absent.
+
 ## Native Rattle requirements
 
 [The crate root](src/main.rt) selects the native [Rattle](https://github.com/anthropics/rattle)
