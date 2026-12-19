@@ -194,6 +194,18 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_nanosecond_snapshots(self):
+        # The newest record arrives first. Converting its integer sequence
+        # to binary64 would tie it with the older snapshot.
+        events = [
+            {"run_id": "r", "event": "usage", "span_id": "s", "seq": seq,
+             "input_tokens": 42, "output_tokens": tokens}
+            for seq, tokens in [(1700000000000000001, 22), (1.7e18, 2)]
+        ]
+        for records in (events, events[::-1]):
+            self.check(["-cs", "-f", AI / "trace.jq"], "\n".join(map(json.dumps, records)),
+                       [{"run_id": "r", "input_tokens": 42, "output_tokens": 22, "calls": []}])
+
     def test_extreme_floats(self):
         self.check(["-nc", "[scalb(0.5;1024),scalb(2;-1075),scalb(0;1024)]"], "",
                    [[2.0**1023, 2.0**-1074, 0.0]])

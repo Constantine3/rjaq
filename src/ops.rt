@@ -5,7 +5,7 @@ use crate::parser::Op;
 use std::cmp::Ordering;
 use std::num::{casts::FloatCast, MaybeNan};
 
-// jaq rounds integer operands when the other side is a floating-point value.
+// Convert an integer for floating-point arithmetic.
 fn rounded(n: i64) -> f64 {
     let x: MaybeNan<f64> = n.cast();
     f64::from_bits(x.to_bits())
@@ -288,19 +288,11 @@ fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
 pub fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-        // A finite integer outside the binary64 range still sorts strictly
-        // between the infinities, including overflowing decimal literals.
-        (Value::Big(_), Value::Float(_) | Value::Decimal(_)) => {
-            let x = number(b).unwrap_or(f64::NAN);
-            if x.is_infinite() {
-                float_order(0.0, x)
-            } else {
-                float_order(number(a).unwrap_or(f64::NAN), x)
-            }
+        (Value::Int(_) | Value::Big(_), Value::Float(_) | Value::Decimal(_)) => {
+            integer_float_order(a, number(b).unwrap_or(f64::NAN))
         }
-        (Value::Float(_) | Value::Decimal(_), Value::Big(_)) => compare(b, a).reverse(),
-        (Value::Decimal(_), _) | (_, Value::Decimal(_)) if rank(a) == 2 && rank(b) == 2 => {
-            float_order(number(a).unwrap_or(f64::NAN), number(b).unwrap_or(f64::NAN))
+        (Value::Float(_) | Value::Decimal(_), Value::Int(_) | Value::Big(_)) => {
+            integer_float_order(b, number(a).unwrap_or(f64::NAN)).reverse()
         }
         (Value::Big(x), Value::Big(y)) => {
             if x.starts_with('-') != y.starts_with('-') {
@@ -334,9 +326,9 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         | (Value::Object(_), Value::Map(_))
         | (Value::Map(_), Value::Object(_)) => compare_maps(a, b),
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
-        (Value::Int(x), Value::Float(y)) => float_order(rounded(*x), *y),
-        (Value::Float(x), Value::Int(y)) => float_order(*x, rounded(*y)),
-        (Value::Float(x), Value::Float(y)) => float_order(*x, *y),
+        (Value::Float(_) | Value::Decimal(_), Value::Float(_) | Value::Decimal(_)) => {
+            float_order(number(a).unwrap_or(f64::NAN), number(b).unwrap_or(f64::NAN))
+        }
         (Value::Str(x), Value::Str(y)) => x.cmp(y),
         (Value::Array(x), Value::Array(y)) => {
             for (left, right) in x.iter().zip(y.iter()) {
@@ -368,6 +360,23 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             Ordering::Equal
         }
         _ => rank(a).cmp(&rank(b)),
+    }
+}
+
+// Above 2^53 a rounded tie can hide distinct integer timestamps.
+// Every finite binary64 value in that range is itself integral.
+fn integer_float_order(n: &Value, x: f64) -> Ordering {
+    if !x.is_finite() {
+        return float_order(0.0, x);
+    }
+    let order = float_order(number(n).unwrap_or(f64::NAN), x);
+    if order != Ordering::Equal || x.abs() < 9007199254740992.0 {
+        return order;
+    }
+    if x >= -9223372036854775808.0 && x < 9223372036854775808.0 {
+        compare(n, &Value::Int(x.cast()))
+    } else {
+        compare(n, &Value::Big(format!("{:.0}", x)))
     }
 }
 
