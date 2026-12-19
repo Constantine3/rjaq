@@ -43,6 +43,7 @@ def fixtures():
     # A bounded flatten adds one array per item. Empty add is null, while
     # an array at the depth limit contributes [] even if it has no items.
     yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]], [1, 2]]
+    yield "[flatten,flatten(0),flatten(1)]", [], [[], [], None]
     yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None]
     yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None]
     yield "[flatten(1),flatten(2)]", {"a": [], "b": [1]}, [[1], [1]]

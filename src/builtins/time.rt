@@ -111,6 +111,18 @@ impl Date {
         if !(0.0..60.0).contains(&s) {
             return Err("parameter 'second' is not in the required range of 0..=59".to_string());
         }
+        let nanos = s.fract() * 1e9;
+        let nearest = nanos.round();
+        // A seconds literal and gmtime's sum of whole and fractional seconds
+        // can round differently. Check both before truncating to nanoseconds.
+        let nanos = if nearest < 1e9
+            && (Real::new(s.floor()) + Real::new(nearest) / 1e9 == Real::new(s)
+                || (s * 1e9).round() / 1e9 == s)
+        {
+            nearest
+        } else {
+            nanos
+        };
         let date = Date {
             year: integer(&fields[0])?,
             month: integer(&fields[1])?.checked_add(1).ok_or_else(invalid)?,
@@ -118,7 +130,7 @@ impl Date {
             hour: integer(&fields[3])?,
             minute: integer(&fields[4])?,
             second: s.cast(),
-            nanos: (s.fract() * 1e9).cast(),
+            nanos: nanos.cast(),
         };
         date.validate()?;
         Ok(date)
@@ -778,7 +790,12 @@ fn micros(v: &Value) -> Result<i64, String> {
     if !n.is_finite() {
         return Err(invalid());
     }
-    checked_micros((Real::new(n) * real(SECOND)).cast())
+    // Round only if the whole microsecond represents the original input.
+    // Finer timestamps still truncate toward zero on conversion to i64.
+    let us = Real::new(n) * real(SECOND);
+    let nearest = us.round();
+    let result = if nearest / real(SECOND) == Real::new(n) { nearest } else { us };
+    checked_micros(result.cast())
 }
 
 // TZif stores UTC transition times followed by one type index per transition.
@@ -972,7 +989,7 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         "mktime" => {
             let date = Date::from_array(v)?;
             let us = date.timestamp(0)?;
-            Ok(epoch(us, us > 0 && date.nanos != 0))
+            Ok(epoch(us, date.nanos != 0))
         }
         "strptime" => Ok(parse(text(v)?, text(arg(args,0)?)?)?.array()),
         _ => {

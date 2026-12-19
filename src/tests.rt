@@ -279,3 +279,54 @@ fn toml_padded_decimals() {
         &[r#""a = [0.5, +1.30, -0.2, 1e-01, 0e2]\n""#],
     );
 }
+
+#[test]
+#[unconfined]
+fn negative_epoch_fractions() {
+    check("gmtime | mktime", "-0.5", &["-0.5"]);
+    check("gmtime | mktime", "-1.25", &["-1.25"]);
+    check("mktime", "[1969,11,31,23,59,59.9]", &["-0.1"]);
+}
+
+#[test]
+#[unconfined]
+fn fractional_seconds_in_date_arrays() {
+    check("mktime", "[1970,0,1,0,0,1.2]", &["1.2"]);
+    check("mktime", "[1970,0,1,0,0,2.97733]", &["2.97733"]);
+    check("gmtime | mktime", "59.9", &["59.9"]);
+}
+
+#[test]
+#[unconfined]
+fn epoch_microseconds() {
+    check("todate | fromdate", "1.000001", &["1.000001"]);
+    check("todate | fromdate", "-1.000001", &["-1.000001"]);
+    check("todate | fromdate", "1.0000019", &["1.000001"]);
+    check("todate | fromdate", "-1.0000019", &["-1.000001"]);
+}
+
+#[test]
+#[unconfined]
+fn padded_yaml_decimals() {
+    check(
+        "toyaml | fromyaml",
+        "[00.5,+001.30,-000.2,001e-01,00e2]",
+        &["[0.5,1.30,-0.2,1e-01,0e2]"],
+    );
+    check("fromyaml", r#""00.5""#, &[r#""00.5""#]);
+}
+
+#[test]
+#[unconfined]
+fn empty_tagged_yaml_scalars() {
+    check("tobytes | toyaml | fromyaml", "[]", &[r#"b"""#]);
+    check("fromyaml", r#""!!str""#, &[r#""""#]);
+}
+
+#[test]
+#[unconfined]
+fn yaml_decimal_point_before_exponent() {
+    check("fromyaml | . == 100", r#""1.e2""#, &["true"]);
+    check("fromyaml", r#""1.e""#, &[r#""1.e""#]);
+    check("fromyaml", r#""1.e2#abc""#, &[r#""1.e2#abc""#]);
+}

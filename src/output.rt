@@ -217,6 +217,7 @@ impl Printer {
                 self.fields(fields, out, depth, compact);
             }
             Value::Str(s) if yaml && yaml_plain(s) => self.token(out, 4, s.as_bytes()),
+            Value::Decimal(s) if yaml => self.token(out, 3, json::unpadded_decimal(s).as_bytes()),
             Value::Float(n) if yaml && !n.is_finite() => {
                 let text = if n.is_nan() {
                     ".nan"

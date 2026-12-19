@@ -85,6 +85,43 @@ class Flags(unittest.TestCase):
         self.check(["-c"], b"[" * 513 + b"1" + b"]" * 513, status=5)
         self.check(["-nc", "(" * 512 + "." + ")" * 512], status=3)
 
+    def test_negative_epoch_fractions(self):
+        self.check(["-c", "gmtime | mktime"], b"-1.25 -0.5 0 0.5", b"-1.25\n-0.5\n0\n0.5\n")
+        self.check(["-c", "mktime"], b"[1969,11,31,23,59,59.9]", b"-0.1\n")
+
+    def test_fractional_seconds_in_date_arrays(self):
+        dates = b"[1970,0,1,0,0,1.2] [1970,0,1,0,0,2.97733] [1970,0,1,0,0,1.999999999]"
+        self.check(["-c", '[mktime,strftime("%T%.f")]'], dates,
+                   b'[1.2,"00:00:01.2"]\n[2.97733,"00:00:02.97733"]\n[1.999999,"00:00:01.999999999"]\n')
+
+    def test_epoch_microseconds(self):
+        # Keep exact microseconds while truncating finer timestamps toward zero.
+        for sign, stamp in [(b"", b"1970-01-01T00:00:01.000001Z"),
+                            (b"-", b"1969-12-31T23:59:58.999999Z")]:
+            for seconds in (b"1.000001", b"1.0000019"):
+                self.check(["-r", "todate"], sign + seconds, stamp + b"\n")
+
+    def test_yaml_padded_decimals(self):
+        data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2,-000.00]}'
+        yaml = b"---\n{x: [0.5, +1.30, -0.2, 1e-01, 0e2, -0.00]}\n...\n"
+        expected = b'{"x":[0.5,1.30,-0.2,1e-01,0e2,-0.00]}\n'
+        self.check(["-c", "."], data, data + b"\n")
+        self.check(["--to", "yaml", "-c"], data, yaml)
+        self.check(["--from", "yaml", "-c"], yaml, expected)
+        self.check(["-c", "toyaml | fromyaml"], data, expected)
+
+    def test_yaml_empty_tags(self):
+        self.check(["--from", "yaml", "-c"], b"[!!binary, !!str, !!binary YQ==]", b'[b"","",b"a"]\n')
+        self.check(["-c", "map(tobytes) | toyaml | fromyaml"], b'[[],[0]]', b'[b"",b"\\x00"]\n')
+        self.check(["--from", "yaml"], b"!!int", status=5)
+
+    def test_yaml_exponent_after_point(self):
+        self.check(["--from", "yaml", "-c", "map(. + 0)"], b"[1.e2, -2.E+3, !!float +3.e-1]",
+                   b"[100.0,-2000.0,0.3]\n")
+        self.check(["--from", "yaml", "-c"], b'[1.e, .e2, 01.e2, 1.e+, 1.e2#x, "1.e2"]',
+                   b'["1.e",".e2","01.e2","1.e+","1.e2#x","1.e2"]\n')
+        self.check(["--from", "toml"], b"x = 1.e2", status=5)
+
     def test_yaml_string_types(self):
         for source, yaml in [
             (b'["+1",".5","-.5","+.5"]', b'["+1", ".5", "-.5", "+.5"]'),

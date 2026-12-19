@@ -29,7 +29,7 @@ def run(program, code, data, zone):
 def check(candidate, reference, cases):
     count = 0
 
-    def batch(code, rows, zone="UTC"):
+    def batch(code, rows, zone="UTC", *, expectation=None):
         nonlocal count
         data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
         expected = run(reference, code, data, zone)
@@ -39,6 +39,8 @@ def check(candidate, reference, cases):
                 f"{code!r} returned {len(expected)} and {len(actual)} records for {len(rows)} inputs"
             )
         for row, want, got in zip(rows, expected, actual):
+            if expectation is not None:
+                want = expectation(row, want)
             if json.dumps(want, sort_keys=True) != json.dumps(got, sort_keys=True):
                 raise AssertionError(f"{code!r}, {zone}, {row!r} expected {want!r}, got {got!r}")
             count += 1
@@ -48,6 +50,24 @@ def check(candidate, reference, cases):
 
 
 def time_cases(batch):
+    # The pinned jaq drops fractional seconds in mktime before 1970.
+    # Use the original epoch for that field and compare all others exactly.
+    def epoch_result(stamp, reference):
+        if isinstance(stamp, float) and stamp < 0:
+            (iso, civil, _, formatted), = reference
+            return [[iso, civil, stamp, formatted]]
+        return reference
+
+    # These decimal seconds lose a nanosecond when jaq splits the date
+    # array. Check the exact timestamp and formatted fraction independently.
+    def civil_result(row, reference):
+        exact = {
+            (1970, 0, 1, 0, 0, 1.222222): [1.222222, "1970-01-01 00:00:01.222222"],
+            (1969, 11, 31, 23, 59, 59.9): [-0.1, "1969-12-31 23:59:59.9"],
+            (2020, 0, 1, 0, 0, 1.999999999): [1577836801.999999, "2020-01-01 00:00:01.999999999"],
+        }
+        return [exact[tuple(row)]] if tuple(row) in exact else reference
+
     dirs = "a A b B c C d D e f F g G h H I j k l m M n p P Q r R s S t T u U V w W x X y Y z Z % + N v :z ::z :::z :Q 3f .3f .f 9f _d 0e -m ^A #b 6Y".split()
     batch(". as $f | 951789010.123456 | strftime($f)", ["%" + v for v in dirs])
     batch(". as $f | 0 | strftime($f)", ["%" + v for v in dirs])
@@ -97,6 +117,7 @@ def time_cases(batch):
             951782400,
             253402300799,
         ],
+        expectation=epoch_result,
     )
     batch(
         ". as [$s,$fmt] | $s | strptime($fmt)",
@@ -144,6 +165,7 @@ def time_cases(batch):
             [2023, 1, 29, 0, 0, 0],
             [1970, 0],
         ],
+        expectation=civil_result,
     )
     for zone in ["Asia/Kolkata", "America/New_York", "Europe/Vienna", "UTC"]:
         vals = [
@@ -306,5 +328,6 @@ if __name__ == "__main__":
             f"unexpected inventory of {regex_count} regex and {time_count} date cases"
         )
     print(
-        f"{args.candidate} matched {args.reference} on {regex_count} regex and {time_count} date/time cases"
+        f"{args.candidate} passed {regex_count} regex and {time_count} date/time cases "
+        f"using {args.reference} and exact fractional time expectations"
     )

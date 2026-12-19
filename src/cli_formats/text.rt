@@ -247,6 +247,19 @@ fn number(s: &str, toml: bool) -> Option<Value> {
     if body.starts_with('0') && body.as_bytes().get(1).is_some_and(|c| c.is_ascii_digit()) {
         return None;
     }
+    // YAML permits an empty fraction before the exponent. Consume the
+    // entire scalar so that text such as 1.e2#tag stays a string.
+    if !toml && let Some((whole, exp)) = body.split_once(".e").or_else(|| body.split_once(".E")) {
+        let digits = exp.strip_prefix('+').or_else(|| exp.strip_prefix('-')).unwrap_or(exp);
+        if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit())
+            || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let sign = if raw.starts_with('-') { "-" } else { "" };
+        let exp = exp.strip_prefix('+').unwrap_or(exp);
+        return Some(Value::Decimal(format!("{}{}.0e{}", sign, whole, exp)));
+    }
     if let Ok(v @ (Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_))) =
         cli::single(raw)
     {
@@ -276,7 +289,12 @@ fn number(s: &str, toml: bool) -> Option<Value> {
 fn scalar(s: &str, toml: bool) -> Parsed {
     if !toml {
         if let Some(rest) = s.strip_prefix("!!") {
-            let (tag, text) = rest.split_once(' ').ok_or("expected tagged scalar")?;
+            // An empty tagged string has no separating space after trimming.
+            let (tag, text) = match rest.split_once(' ') {
+                Some(pair) => pair,
+                None if matches!(rest, "binary" | "str") => (rest, ""),
+                None => return Err("expected tagged scalar".to_string()),
+            };
             let text = text.trim_start();
             if tag == "binary" || tag == "str" {
                 let bytes = if text.starts_with('"') || text.starts_with('\'') {
@@ -850,24 +868,7 @@ fn literal(v: &Value) -> Result<String, String> {
             }
             Ok(format!("[{}]", fields.join(", ")))
         }
-        Value::Decimal(s) => {
-            // TOML forbids zero padding before the fraction or exponent.
-            // Keep the original sign, precision and exponent spelling.
-            let sign = if s.starts_with('-') {
-                "-"
-            } else if s.starts_with('+') {
-                "+"
-            } else {
-                ""
-            };
-            let digits = s.trim_start_matches(|c| matches!(c, '-' | '+' | '0'));
-            let zero = if digits.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                ""
-            } else {
-                "0"
-            };
-            Ok(format!("{}{}{}", sign, zero, digits))
-        }
+        Value::Decimal(s) => Ok(json::unpadded_decimal(s)),
         Value::Float(n) if n.is_nan() => Ok("nan".to_string()),
         Value::Float(n) if !n.is_finite() => Ok(if *n < 0.0 { "-inf" } else { "inf" }.to_string()),
         Value::Raw(bytes) => Ok(json::stringify(&Value::Str(

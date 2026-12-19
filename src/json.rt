@@ -549,3 +549,22 @@ fn encode(out: &mut String, v: &Value) {
         }
     }
 }
+
+/// Strip XJON integer padding for YAML and TOML. Keep the sign, fractional
+/// precision and exponent spelling, including the zero before a decimal point.
+pub fn unpadded_decimal(s: &str) -> String {
+    let sign = if s.starts_with('-') {
+        "-"
+    } else if s.starts_with('+') {
+        "+"
+    } else {
+        ""
+    };
+    let digits = s.trim_start_matches(|c| matches!(c, '-' | '+' | '0'));
+    let zero = if digits.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        ""
+    } else {
+        "0"
+    };
+    format!("{}{}{}", sign, zero, digits)
+}
