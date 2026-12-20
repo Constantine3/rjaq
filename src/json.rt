@@ -629,6 +629,11 @@ enum StringMode<'a> {
     Event,
 }
 
+enum Member {
+    Text,
+    Integer(i64),
+}
+
 #[derive(Drop)]
 struct Reader<S: Source> {
     text: S,
@@ -884,10 +889,34 @@ impl<S: Source> Reader<S> {
         self.string(true)
     }
 
+    // Look ahead only through the key and an optional integer. Leave the
+    // opening quote of a string for the decoder so a large body that spans
+    // buffers is scanned exactly once. Other values resume at the key.
+    #[inline]
+    fn projected_member<'a>(&self, keep: &'a Keep<'_>) -> Option<(usize, Option<&'a String>, Member)> {
+        let bytes = self.text.buffer().get(self.pos..)?;
+        let [b'"', rest @ ..] = bytes else { return None; };
+        let (name, [b'"', b':', token @ ..]) = rest.split_at_checked(string_span(rest, false))?
+            else { return None; };
+        let key = match keep {
+            Keep::Fields(names) => names.iter().find(|s| s.as_bytes() == name),
+            Keep::Project(children) => children.iter().find(|(s, _)| s.as_bytes() == name).map(|(s, _)| s),
+            _ => return None,
+        };
+        let prefix = bytes.len().saturating_sub(token.len());
+        if token.first() == Some(&b'"') { return Some((prefix, key, Member::Text)); }
+        let (n, width) = integer_prefix(token, false)?;
+        if !matches!(token.get(width), Some(b',' | b'}')) { return None; }
+        Some((prefix.saturating_add(width), key, Member::Integer(n)))
+    }
+
     fn object(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
         self.advance(1);
         // Build the fields directly while this reader is the only owner.
-        let mut fields = Fields::new(Vec::new());
+        // A nested projection knows its maximum number of retained names.
+        // Avoid overallocating one-field leaves and growing common envelopes.
+        let capacity = match &keep { Keep::Project(children) => children.len().min(8), _ => 0 };
+        let mut fields = Fields::new(Vec::with_capacity(capacity));
         let mut general = None;
         self.space();
         if self.embedded() && self.peek().is_none() {
@@ -902,10 +931,30 @@ impl<S: Source> Reader<S> {
         }
         let skip = matches!(keep, Keep::Skip);
         let keys_only = matches!(keep, Keep::Keys);
+        let projected = matches!(keep, Keep::Fields(_) | Keep::Project(_));
         loop {
             // Most keys are ordinary strings. XJON also allows a complete
             // value as the key, with the same depth limit as its siblings.
             self.space();
+            if projected && general.is_none()
+                && let Some((width, key, member)) = self.projected_member(&keep)
+            {
+                self.advance(width);
+                let value = match member {
+                    Member::Integer(n) => Value::Int(n),
+                    Member::Text => {
+                        let v = self.string(key.is_some())?;
+                        self.space();
+                        v
+                    }
+                };
+                if let Some(k) = key { fields.insert(k.clone(), value); }
+                if self.take(b'}') { return Ok(Value::Object(Rc::new(fields))); }
+                if !self.take(b',') {
+                    return Err(self.expected("expected ',' or '}'", "comma or end of sequence expected"));
+                }
+                continue;
+            }
             let mut matched = false;
             let key = if self.peek() == Some(b'"') {
                 match &keep {

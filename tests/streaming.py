@@ -92,6 +92,53 @@ def snapshot_cases():
             yield query, b'[' + b','.join(entries) + b']', False
 
 
+def trace_cases():
+    # Compact and split members, skipped invalid text, duplicate names,
+    # general XJON keys and unselected rows still follow the full grammar.
+    inputs = [
+        b'{"k":"a","n":1}{"k":"b","n":2}\n{"k":"a","n":-1}',
+        b'{"k":"b","k":"a","n":2,"n":3}\n{"k":"a","k":"b","n":4}',
+        b'{"\\u006b":"a","n":+5}\n{"k":"\\u0061","n":-0.00e+1}',
+        b'{"k":"a","n":9223372036854775808,"body":"\\t\\n"}',
+        b'{"k":"a","n":3,"detail":{"n":7}}\n{"k":"b","detail":false}',
+        b'{b"k":"a","n":3,"k":"b"}\n{"k":"a",42:0,"n":8}',
+        b'{"k":"a","n":"\xff"}\n{"k":"a","n":0.1}',
+        b'{"k": "a", # comment\n "n":2}\nnull\n{}',
+        b'{"k":"b","n":1,"bad":"\\q"}',
+        b'{"k":"a","n":3}\n{"k":"b","value":32e}',
+        b'{"k":"a","n":0}\n{"k":"a","n":1,}',
+        b'{"k":"b","n":3}\n{"k":"a","detail":true}',
+        b'{"k":"a","n":1}\n[1,2]',
+        b'{"k":"a","n":2}\nfalse',
+    ]
+    for size in (8176, 8183, 8191, 16382):
+        inputs.append(b'{"log":"' + b'x' * size + b'","k":"a","n":101}')
+    for query in [
+        'select(.k == "a") | .n',
+        'select(.k == $k and .n > $min) | {k,n}',
+        'select(.k == $k or .detail.n > 0) | .n',
+        'select((.k // "a") == "a") | .n?',
+        'select(.k == "a" and .detail.n > 0) | {id:.n}',
+        'select(.k == $k) | .detail.n',
+    ]:
+        for data in inputs:
+            yield query, data, False
+    # Adjacent keys, a late out-of-order update and a tie. Retain the
+    # latest parent, decode escaped names and skip unused nested fields.
+    query = (Path(__file__).resolve().parents[1] / "examples/ai/otel.jq").read_text()
+    spans = [
+        dict(traceId=t, spanId=s, parentSpanId=p, seq=n, name="tool",
+             status=dict(code=code, log="x" * 8192), attributes={"ignored": [1, "y"]})
+        for t in ("雪", "trace-2")
+        for s, p, n, code in [("a", "", 2, 1), ("a", "lost", 1, 2), ("b", "a", 1, 1),
+                              ("b", "lost", 1, 2), ("c", "b", 1, 1), ("a", "", 3, 1)]
+    ]
+    data = b'\n'.join(map(wire, spans))
+    for payload in [data, data.replace(b'"code"', b'"c\\u006fde"'),
+                    data + b'\n{"status":{"code":1,"bad":"\\q"}}']:
+        yield query, payload, True
+
+
 def group_cases():
     # Grow the index several times after a long ordered prefix. Keep the
     # winner for a tied maximum and the first minimum in encounter order.
@@ -196,7 +243,8 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Also compare with a previous rjaq release")
     args = parser.parse_args()
     count = 0
-    for query, data, slurp in chain(cases(), snapshot_cases(), group_cases(), group_tail_cases(), event_cases()):
+    for query, data, slurp in chain(cases(), snapshot_cases(), trace_cases(), group_cases(),
+                                    group_tail_cases(), event_cases()):
         # A local definition keeps the control off all selective input paths.
         plain = run(args.program, "def original: .; original | (" + query + ")", data, slurp)
         fast = run(args.program, query, data, slurp)

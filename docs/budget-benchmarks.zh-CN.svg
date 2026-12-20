@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 367" width="960" height="367" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 448" width="960" height="448" role="img">
 <title>嵌套分组和 JSON 输出</title>
-<desc>rjaq 0.8.0 · jq 1.8.2 · jaq 3.2.0 · 耗时 (ms) · 峰值常驻内存 (MiB) · 越短越好</desc>
+<desc>rjaq 0.9.0 · jq 1.8.2 · jaq 3.2.0 · 耗时 (ms) · 峰值常驻内存 (MiB) · 越短越好</desc>
 <style>
 text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
 .bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
@@ -12,14 +12,14 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
   .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
 }
 </style>
-<rect class="bg" width="960" height="367"/>
+<rect class="bg" width="960" height="448"/>
 <rect class="rjaq" x="16" y="18" width="24" height="12" rx="2"/>
-<text x="49" y="30" class="label" text-anchor="start">rjaq 0.8.0</text>
+<text x="49" y="30" class="label" text-anchor="start">rjaq 0.9.0</text>
 <rect class="jq" x="173" y="18" width="24" height="12" rx="2"/>
 <text x="206" y="30" class="label" text-anchor="start">jq 1.8.2</text>
 <rect class="jaq" x="330" y="18" width="24" height="12" rx="2"/>
 <text x="363" y="30" class="label" text-anchor="start">jaq 3.2.0</text>
-<text x="500" y="30" class="note" text-anchor="start">rjaq 每个缓冲区 1 MiB</text>
+<text x="500" y="30" class="note" text-anchor="start">rjaq 共享 1 MiB</text>
 <text x="944" y="30" class="note" text-anchor="end">越短越好</text>
 <text x="16" y="78" class="label" text-anchor="start">场景</text>
 <path class="rule" d="M16 116H944"/>
@@ -40,62 +40,80 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 <text x="225" y="302" class="note" text-anchor="end">rjaq</text>
 <text x="225" y="324" class="note" text-anchor="end">jq</text>
 <text x="225" y="346" class="note" text-anchor="end">jaq</text>
+<path class="rule" d="M16 359H944"/>
+<text x="16" y="395" class="label" text-anchor="start">共享预算</text>
+<text x="16" y="418" class="note" text-anchor="start">3 项嵌套统计</text>
+<text x="225" y="383" class="note" text-anchor="end">rjaq</text>
+<text x="225" y="405" class="note" text-anchor="end">jq</text>
+<text x="225" y="427" class="note" text-anchor="end">jaq</text>
 <text x="240" y="78" class="label" text-anchor="start">耗时 (ms)</text>
 <text x="240" y="105" class="note" text-anchor="middle">0</text>
-<path class="axis" d="M240 116V359"/>
-<text x="306" y="105" class="note" text-anchor="middle">800</text>
-<path class="rule" d="M306 116V359"/>
-<text x="372" y="105" class="note" text-anchor="middle">1600</text>
-<path class="rule" d="M372 116V359"/>
-<text x="438" y="105" class="note" text-anchor="middle">2400</text>
-<path class="rule" d="M438 116V359"/>
-<text x="504" y="105" class="note" text-anchor="middle">3200</text>
-<path class="rule" d="M504 116V359"/>
-<rect class="rjaq" x="240" y="128" width="43.08" height="12" rx="1"/>
-<text x="579" y="140" class="label" text-anchor="end">522.13</text>
-<rect class="jq" x="240" y="150" width="230.83" height="12" rx="1"/>
-<text x="579" y="162" class="" text-anchor="end">2797.90</text>
-<rect class="jaq" x="240" y="172" width="88.80" height="12" rx="1"/>
-<text x="579" y="184" class="" text-anchor="end">1076.39</text>
-<rect class="rjaq" x="240" y="209" width="47.39" height="12" rx="1"/>
-<text x="579" y="221" class="label" text-anchor="end">574.45</text>
-<rect class="jq" x="240" y="231" width="239.35" height="12" rx="1"/>
-<text x="579" y="243" class="" text-anchor="end">2901.22</text>
-<rect class="jaq" x="240" y="253" width="148.88" height="12" rx="1"/>
-<text x="579" y="265" class="" text-anchor="end">1804.65</text>
-<rect class="rjaq" x="240" y="290" width="69.16" height="12" rx="1"/>
-<text x="579" y="302" class="label" text-anchor="end">838.36</text>
-<rect class="jq" x="240" y="312" width="249.05" height="12" rx="1"/>
-<text x="579" y="324" class="" text-anchor="end">3018.76</text>
-<rect class="jaq" x="240" y="334" width="93.75" height="12" rx="1"/>
-<text x="579" y="346" class="" text-anchor="end">1136.31</text>
+<path class="axis" d="M240 116V440"/>
+<text x="306" y="105" class="note" text-anchor="middle">1400</text>
+<path class="rule" d="M306 116V440"/>
+<text x="372" y="105" class="note" text-anchor="middle">2800</text>
+<path class="rule" d="M372 116V440"/>
+<text x="438" y="105" class="note" text-anchor="middle">4200</text>
+<path class="rule" d="M438 116V440"/>
+<text x="504" y="105" class="note" text-anchor="middle">5600</text>
+<path class="rule" d="M504 116V440"/>
+<rect class="rjaq" x="240" y="128" width="23.01" height="12" rx="1"/>
+<text x="579" y="140" class="label" text-anchor="end">488.13</text>
+<rect class="jq" x="240" y="150" width="129.41" height="12" rx="1"/>
+<text x="579" y="162" class="" text-anchor="end">2745.12</text>
+<rect class="jaq" x="240" y="172" width="50.18" height="12" rx="1"/>
+<text x="579" y="184" class="" text-anchor="end">1064.50</text>
+<rect class="rjaq" x="240" y="209" width="25.63" height="12" rx="1"/>
+<text x="579" y="221" class="label" text-anchor="end">543.71</text>
+<rect class="jq" x="240" y="231" width="140.49" height="12" rx="1"/>
+<text x="579" y="243" class="" text-anchor="end">2979.99</text>
+<rect class="jaq" x="240" y="253" width="86.50" height="12" rx="1"/>
+<text x="579" y="265" class="" text-anchor="end">1834.88</text>
+<rect class="rjaq" x="240" y="290" width="26.53" height="12" rx="1"/>
+<text x="579" y="302" class="label" text-anchor="end">562.80</text>
+<rect class="jq" x="240" y="312" width="151.06" height="12" rx="1"/>
+<text x="579" y="324" class="" text-anchor="end">3204.31</text>
+<rect class="jaq" x="240" y="334" width="53.27" height="12" rx="1"/>
+<text x="579" y="346" class="" text-anchor="end">1129.98</text>
+<rect class="rjaq" x="240" y="371" width="36.31" height="12" rx="1"/>
+<text x="579" y="383" class="label" text-anchor="end">770.30</text>
+<rect class="jq" x="240" y="393" width="255.38" height="12" rx="1"/>
+<text x="579" y="405" class="" text-anchor="end">5417.05</text>
+<rect class="jaq" x="240" y="415" width="88.09" height="12" rx="1"/>
+<text x="579" y="427" class="" text-anchor="end">1868.57</text>
 <text x="605" y="78" class="label" text-anchor="start">峰值常驻内存 (MiB)</text>
 <text x="605" y="105" class="note" text-anchor="middle">0</text>
-<path class="axis" d="M605 116V359"/>
+<path class="axis" d="M605 116V440"/>
 <text x="671" y="105" class="note" text-anchor="middle">110</text>
-<path class="rule" d="M671 116V359"/>
+<path class="rule" d="M671 116V440"/>
 <text x="737" y="105" class="note" text-anchor="middle">220</text>
-<path class="rule" d="M737 116V359"/>
+<path class="rule" d="M737 116V440"/>
 <text x="803" y="105" class="note" text-anchor="middle">330</text>
-<path class="rule" d="M803 116V359"/>
+<path class="rule" d="M803 116V440"/>
 <text x="869" y="105" class="note" text-anchor="middle">440</text>
-<path class="rule" d="M869 116V359"/>
-<rect class="rjaq" x="605" y="128" width="2.91" height="12" rx="1"/>
-<text x="944" y="140" class="label" text-anchor="end">4.85</text>
+<path class="rule" d="M869 116V440"/>
+<rect class="rjaq" x="605" y="128" width="2.89" height="12" rx="1"/>
+<text x="944" y="140" class="label" text-anchor="end">4.82</text>
 <rect class="jq" x="605" y="150" width="192.88" height="12" rx="1"/>
 <text x="944" y="162" class="" text-anchor="end">321.46</text>
-<rect class="jaq" x="605" y="172" width="164.89" height="12" rx="1"/>
-<text x="944" y="184" class="" text-anchor="end">274.81</text>
-<rect class="rjaq" x="605" y="209" width="2.91" height="12" rx="1"/>
-<text x="944" y="221" class="label" text-anchor="end">4.85</text>
+<rect class="jaq" x="605" y="172" width="164.87" height="12" rx="1"/>
+<text x="944" y="184" class="" text-anchor="end">274.79</text>
+<rect class="rjaq" x="605" y="209" width="2.89" height="12" rx="1"/>
+<text x="944" y="221" class="label" text-anchor="end">4.82</text>
 <rect class="jq" x="605" y="231" width="245.02" height="12" rx="1"/>
 <text x="944" y="243" class="" text-anchor="end">408.37</text>
-<rect class="jaq" x="605" y="253" width="161.17" height="12" rx="1"/>
-<text x="944" y="265" class="" text-anchor="end">268.62</text>
-<rect class="rjaq" x="605" y="290" width="3.36" height="12" rx="1"/>
-<text x="944" y="302" class="label" text-anchor="end">5.60</text>
+<rect class="jaq" x="605" y="253" width="161.18" height="12" rx="1"/>
+<text x="944" y="265" class="" text-anchor="end">268.64</text>
+<rect class="rjaq" x="605" y="290" width="3.34" height="12" rx="1"/>
+<text x="944" y="302" class="label" text-anchor="end">5.57</text>
 <rect class="jq" x="605" y="312" width="210.32" height="12" rx="1"/>
 <text x="944" y="324" class="" text-anchor="end">350.53</text>
-<rect class="jaq" x="605" y="334" width="164.78" height="12" rx="1"/>
-<text x="944" y="346" class="" text-anchor="end">274.63</text>
+<rect class="jaq" x="605" y="334" width="164.89" height="12" rx="1"/>
+<text x="944" y="346" class="" text-anchor="end">274.82</text>
+<rect class="rjaq" x="605" y="371" width="3.64" height="12" rx="1"/>
+<text x="944" y="383" class="label" text-anchor="end">6.07</text>
+<rect class="jq" x="605" y="393" width="210.32" height="12" rx="1"/>
+<text x="944" y="405" class="" text-anchor="end">350.54</text>
+<rect class="jaq" x="605" y="415" width="168.39" height="12" rx="1"/>
+<text x="944" y="427" class="" text-anchor="end">280.65</text>
 </svg>

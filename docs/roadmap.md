@@ -58,10 +58,19 @@ checks, measurements and support in the Rattle toolchain.
 - Compare with 0.7.0 and stable jq and jaq. Rerun SWE-smith, BFCL and
   synthetic traces. Add [nested and large result workloads](ai-benchmarks.md#nested-groups-and-output).
 
+## 0.9.0 · Trace filters and a shared grouping budget
+
+- Compile simple trace predicates once per input stream. Read projected
+  fields in place and reuse adjacent compound keys for OpenTelemetry spans.
+- Share `--max-group-bytes` across outer and nested sorts and staged JSON.
+  Spill the largest sibling buffer first and test `--no-spill` at the shared limit.
+- Compare 0.8.0 and stable jq and jaq on synthetic AI logs, SWE-smith,
+  BFCL and [competing nested statistics](ai-benchmarks.md#nested-groups-and-output).
+
 ## Next · Total working memory
 
-- Share a budget across concurrent buffers. Cover single-group accumulators
-  and subsequent pipeline stages.
+- Extend accounting to single-group accumulators, merge buffers and
+  subsequent pipeline stages.
 - Report spilled bytes, merge passes and output memory. Reduce repeated
   sorting and disk I/O for nested arrays.
 

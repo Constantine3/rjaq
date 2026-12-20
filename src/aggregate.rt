@@ -13,6 +13,20 @@ use crate::json::{ArraySink, Value};
 use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
 use crate::{builtins, cli, eval, fixed_keys, ops};
 
+// Compile a pure, single-output predicate once for a stream of records.
+// The caller has already checked that both sides use only projected fields.
+#[derive(Drop)]
+pub(crate) struct Predicate(Test);
+
+impl Predicate {
+    pub(crate) fn compile<'a>(expr: &'a Expr, vars: &cli::Bindings) -> Option<(Self, &'a Expr)> {
+        let (Some(test), Some(tail)) = condition::selected(expr, vars)? else { return None; };
+        Some((Self(test), tail))
+    }
+
+    pub(crate) fn accepts(&self, row: &Value) -> Result<bool, String> { self.0.accepts(row) }
+}
+
 // Reuse the single-output predicate evaluator for materialized arrays.
 // There are no CLI bindings in this context. Dynamic variables fall back.
 pub(crate) fn select_rows(filter: &Expr, items: &[Value]) -> Option<Result<Value, String>> {

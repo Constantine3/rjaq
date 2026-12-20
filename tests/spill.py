@@ -141,6 +141,53 @@ def nested_and_output(root):
     assert not list(root.iterdir())
 
 
+def shared_budget(root):
+    data = b"1 2 3 4"
+    # Calibrate the exact size of four sort slots on this build. The
+    # distinct-count plan uses the same slots and has no staged array.
+    lo, hi = 0, 4096
+    while hi - lo > 1:
+        n = (lo + hi) // 2
+        result = run(data, "group_by(.) | length", "--max-group-bytes", str(n), "--no-spill")
+        if result[0]:
+            failed(result, 5, b"group buffer")
+            lo = n
+        else:
+            assert result[1:] == (b"4\n", b"")
+            hi = n
+    slots = hi
+    # The outer vector remains allocated while earlier groups emit values.
+    # Each individual buffer fits. Together they must spill or fail cleanly.
+    one = "group_by(.) | map(group_by(.) | length)"
+    two = "group_by(.) | map({a:(unique_by(.)|length),b:(group_by(.)|length)})"
+    cases = [(data, "group_by(.) | map(length)", slots, b"group output"),
+             (data, one, slots, b"group buffer"),
+             (b"1 1 1 1", two, slots * 2, b"group buffer")]
+    assert run(b"1 1 1 1", one, "--no-spill", "--max-group-bytes", str(slots * 2)) == (0, b"[1]\n", b"")
+    for rows, query, budget, error in cases:
+        args = ["--max-group-bytes", str(budget)]
+        expected = run(rows, query)
+        assert expected[0] == 0
+        failed(run(rows, query, *args, "--no-spill"), 5, error)
+        failed(run(rows, query, *args, "--spill-dir", str(root / "missing")), 2, b"group spill")
+        assert run(rows, query, *args, "--spill-dir", str(root)) == expected
+        assert run(rows, query, "--max-group-bytes", str(slots * 4), "--no-spill") == expected
+    # These groups recycle reservations many times while output grows.
+    # Check mixed positional projections across multi-pass sorted runs.
+    rows = wire(dict(k=i % 79, v=i if i % 3 else "s", seq=i % 5) for i in range(2200))
+    for query in [
+        "group_by(.k) | map({a:(group_by(.v)|length),b:(group_by(.seq)|map(.[1].v))})",
+        "group_by(.k) | map(group_by(.seq) | map(group_by(.v) | length)) | .[]",
+        "group_by(.k) | map(.[1].v)",
+        "unique_by(.seq) | length",
+    ]:
+        expected = run(rows, "def ordinary: .; ordinary | (" + query + ")")
+        assert expected[0] == 0
+        for limit in (1024, 2048, 16384):
+            assert run(rows, query, "--max-group-bytes", str(limit), "--spill-dir", str(root)) == expected
+    assert not list(root.iterdir())
+
+
 def ordering(root):
     flags = ["--max-group-bytes", "4096", "--spill-dir", str(root)]
     rng = random.Random(8037)
@@ -200,6 +247,7 @@ def maps():
 with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     groups(Path(temp))
     nested_and_output(Path(temp))
+    shared_budget(Path(temp))
     ordering(Path(temp))
 maps()
 print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")

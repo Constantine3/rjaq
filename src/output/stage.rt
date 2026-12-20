@@ -83,27 +83,48 @@ impl Stage {
     }
 
     #[unconfined]
+    pub(crate) fn spill_pending(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        if self.pending.is_empty() { return Ok(()); }
+        self.start_file(budget)
+    }
+
+    #[unconfined]
+    fn start_file(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        if budget.no_spill {
+            return Err((5, format!("group output exceeds --max-group-bytes {} (--no-spill)", budget.limit)));
+        }
+        let mut file = BufWriter::new(temporary(budget.dir)?);
+        file.write_all(&self.pending).map_err(disk)?;
+        let held = self.pending.capacity();
+        self.pending = Vec::new();
+        budget.resize(held, 0);
+        self.file = Some(file);
+        Ok(())
+    }
+
+    #[unconfined]
     fn stage(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
         let n = self.pending.len().saturating_add(self.bytes.len());
-        if self.file.is_none() && n > budget.limit {
-            if budget.no_spill {
-                return Err((5, format!("group output exceeds --max-group-bytes {} (--no-spill)", budget.limit)));
-            }
-            let mut file = BufWriter::new(temporary(budget.dir)?);
-            file.write_all(&self.pending).map_err(disk)?;
-            self.pending = Vec::new();
-            self.file = Some(file);
+        let held = self.pending.capacity();
+        let limit = budget.allowance(held);
+        if self.file.is_none() && n > limit {
+            self.start_file(budget)?;
         }
         if let Some(file) = &mut self.file {
             file.write_all(&self.bytes).map_err(disk)?;
         } else {
-            if n > self.pending.capacity() {
-                let cap = n.max(self.pending.capacity().saturating_mul(2)).min(budget.limit);
+            if n > held {
+                let cap = n.max(held.saturating_mul(2)).min(limit);
                 self.pending.reserve_exact(cap.saturating_sub(self.pending.len()));
+                budget.resize(held, self.pending.capacity());
             }
             self.pending.extend_from_bytes(&self.bytes);
         }
-        self.bytes.clear();
+        if self.bytes.capacity() > budget.limit.min(262144) {
+            self.bytes = Vec::new();
+        } else {
+            self.bytes.clear();
+        }
         Ok(())
     }
 
