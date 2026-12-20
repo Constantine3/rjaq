@@ -120,6 +120,11 @@ def trace_cases():
         'select((.k // "a") == "a") | .n?',
         'select(.k == "a" and .detail.n > 0) | {id:.n}',
         'select(.k == $k) | .detail.n',
+        'select(.k == $k) | {n, k, n:.detail.n}',
+        'select(.k == "a") | {x:(.n // 7), y:.detail.n}',
+        'select(.k == $k) | .n[0]',
+        'select(.k == $k) | {v:.detail.n?}',
+        'select(.k == $k) | .n // false',
     ]:
         for data in inputs:
             yield query, data, False

@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.9.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.9.0"
-  sha256 "78786bf9b2a8d40706df69171eb70d8775cd7d0a0a81df47c6e0c530c51b19e3"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.10.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.10.0"
+  sha256 "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -34,5 +34,10 @@ class Rjaq < Formula
     shared = "group_by(.id) | map({count:(unique_by(.n)|length),sizes:(group_by(.seq)|map(length))})"
     expected = '[{"count":1,"sizes":[50]},{"count":2,"sizes":[100]}]'
     assert_equal expected, pipe_output("#{spill} '#{shared}'", records * 50, 0).strip
+    regroup = "#{latest} | group_by(.) | map(length)"
+    cmd = "#{spill} --group-stats '#{regroup}' 2> stats.json"
+    assert_equal "[1,1]", pipe_output(cmd, records * 50, 0).strip
+    assert_match(/"spill_bytes":[1-9]/, (testpath/"stats.json").read)
+    assert_match(/"output_bytes":6/, (testpath/"stats.json").read)
   end
 end

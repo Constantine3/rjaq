@@ -2,12 +2,13 @@
 //! rows, not partial sums. Equal keys can straddle runs, and regrouping
 //! floating-point additions or breaking winner ties would change results.
 use super::groups::{Grouping, Sorted};
-use super::{Kind, Plan};
+use super::pipeline::{Next, ResultSet};
+use crate::parser::Expr;
+use super::{Budget, Kind, Plan};
 use crate::cli::Failure;
 use crate::json::{self, Value};
 use crate::ops;
 use crate::output::Stage;
-use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
@@ -26,37 +27,6 @@ pub(super) enum Payload {
     Encoded(Vec<u8>),
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Budget<'a> {
-    pub(crate) limit: usize,
-    pub(crate) dir: &'a str,
-    pub(crate) no_spill: bool,
-    used: &'a Cell<usize>,
-}
-
-#[total]
-fn allowance(limit: usize, used: usize, held: usize) -> usize
-    ensures bound { result ≤ limit }
-    ensures exact { held ≤ used → used ≤ limit → result + used ≡ limit + held }
-    ensures invalid { used < held → result ≡ 0 }
-    ensures exceeded { limit < used → result ≡ 0 }
-{
-    if held > used || used > limit { return 0; }
-    limit - (used - held)
-}
-
-impl Budget<'_> {
-    // All copies borrow the same counter for one invocation. A buffer
-    // resizing in place can reuse its own reservation, never its siblings'.
-    pub(crate) fn allowance(self, held: usize) -> usize {
-        allowance(self.limit, self.used.get(), held)
-    }
-
-    pub(crate) fn resize(self, old: usize, new: usize) {
-        self.used.set(self.used.get().saturating_sub(old).saturating_add(new));
-    }
-}
-
 #[derive(Drop)]
 struct Record {
     key: Value,
@@ -65,9 +35,9 @@ struct Record {
 }
 
 // Charge owned capacities, including spare slots. Charge shared children
-// again for each reference. The input row, merge heads and formatter
-// scratch are separate from the shared sort and staged output budget.
-fn heap(v: &Value) -> usize {
+// again for each reference. The current input and formatting scratch
+// are transient and do not count towards retained storage.
+pub(super) fn heap(v: &Value) -> usize {
     match v {
         Value::Str(s) | Value::Decimal(s) | Value::Big(s) => s.capacity(),
         Value::Raw(b) | Value::Bytes(b) => b.capacity(),
@@ -117,9 +87,9 @@ struct Buffer {
 }
 
 impl Buffer {
-    fn claim(&mut self, extra: usize, budget: Budget<'_>) -> bool {
+    fn claim(&mut self, extra: usize, budget: Budget<'_>, reserve: usize) -> bool {
         let old = self.used;
-        if !self.reserve(extra, budget.allowance(old)) { return false; }
+        if !self.reserve(extra, budget.allowance(old).saturating_sub(reserve)) { return false; }
         budget.resize(old, self.used);
         true
     }
@@ -176,16 +146,20 @@ pub(crate) fn temporary(dir: &str) -> Result<File, Failure> {
 }
 
 #[derive(Drop)]
-struct Writer {
+struct Writer<'a> {
+    budget: Budget<'a>,
     file: BufWriter<File>,
     bytes: Vec<u8>,
     last_id: Option<i64>,
 }
 
-impl Writer {
+impl<'a> Writer<'a> {
     #[unconfined]
-    fn new(dir: &str) -> Result<Self, Failure> {
-        Ok(Self { file: BufWriter::new(temporary(dir)?), bytes: Vec::new(), last_id: None })
+    fn new(budget: Budget<'a>) -> Result<Self, Failure> {
+        let n = budget.io_capacity();
+        let file = BufWriter::with_capacity(n, temporary(budget.dir)?);
+        budget.charge(&budget.stats.merge, 0, n);
+        Ok(Self { budget, file, bytes: Vec::new(), last_id: None })
     }
 
     // The low bits describe the payload. Bit 2 selects an XJON key
@@ -207,6 +181,7 @@ impl Writer {
             Payload::Projected(_) => 3,
             _ => 2,
         };
+        let old = self.bytes.capacity();
         let bytes = &mut self.bytes;
         bytes.clear();
         if let Value::Int(i) = key {
@@ -230,15 +205,25 @@ impl Writer {
             }
             Payload::Encoded(data) => {
                 self.file.write_all(bytes).map_err(disk)?;
-                return self.file.write_all(data).map_err(disk);
+                self.file.write_all(data).map_err(disk)?;
+                self.budget.stats.spill(data.len());
             }
         }
-        self.file.write_all(bytes).map_err(disk)
+        if !matches!(row, Payload::Encoded(_)) { self.file.write_all(bytes).map_err(disk)?; }
+        let b = self.budget;
+        b.stats.spill(bytes.len());
+        if old != bytes.capacity() {
+            if bytes.capacity() > b.allowance(old).min(8192) { *bytes = Vec::new(); }
+            b.charge(&b.stats.merge, old, bytes.capacity());
+        }
+        Ok(())
     }
 
     #[unconfined]
     fn finish(mut self) -> Result<File, Failure> {
         self.file.flush().map_err(disk)?;
+        let n = self.file.capacity().saturating_add(self.bytes.capacity());
+        self.budget.charge(&self.budget.stats.merge, n, 0);
         let mut file = self.file.into_inner().map_err(|e| disk(e.into_error()))?;
         file.rewind().map_err(disk)?;
         Ok(file)
@@ -255,77 +240,170 @@ fn integer(input: &mut BufReader<File>) -> Result<i64, Failure> {
 #[unconfined]
 fn line(input: &mut BufReader<File>) -> Result<Vec<u8>, Failure> {
     let mut data = Vec::new();
-    input.read_until(b'\n', &mut data).map_err(disk)?;
+    if input.capacity() == 0 {
+        let mut byte = [0u8; 1];
+        while input.read(&mut byte).map_err(disk)? != 0 {
+            data.push(byte[0]);
+            if byte[0] == b'\n' { break; }
+        }
+    } else {
+        input.read_until(b'\n', &mut data).map_err(disk)?;
+    }
     if data.last() != Some(&b'\n') { return Err((2, "truncated spill record".to_string())); }
     Ok(data)
 }
 
 #[unconfined]
-fn next(input: &mut BufReader<File>) -> Result<Option<(Value, Payload)>, Failure> {
-    if input.fill_buf().map_err(disk)?.is_empty() { return Ok(None); }
+fn header(input: &mut BufReader<File>) -> Result<Option<(Value, u8, usize)>, Failure> {
     let mut tag = [0u8; 1];
-    input.read_exact(&mut tag).map_err(disk)?;
-    let key = if tag[0] & 4 == 0 {
-        Value::Int(integer(input)?)
-    } else {
-        json::run_value(&line(input)?).map_err(evaluation)?
-    };
-    let row = match tag[0] & 3 {
+    if input.read(&mut tag).map_err(disk)? == 0 { return Ok(None); }
+    if tag[0] & 4 == 0 {
+        return Ok(Some((Value::Int(integer(input)?), tag[0], 9)));
+    }
+    let bytes = line(input)?;
+    let key = json::run_value(&bytes).map_err(evaluation)?;
+    Ok(Some((key, tag[0], bytes.len().saturating_add(1))))
+}
+
+#[unconfined]
+fn payload(input: &mut BufReader<File>, tag: u8) -> Result<Payload, Failure> {
+    Ok(match tag & 3 {
         0 => Payload::KeyOnly,
         1 => Payload::Integers(integer(input)?, integer(input)?),
         2 => Payload::Encoded(line(input)?),
         3 => Payload::Projected(integer(input)?),
         _ => return Err((2, "invalid spill record".to_string())),
-    };
-    Ok(Some((key, row)))
+    })
 }
 
-// Keep at most one lookahead record per active run. The last merge
-// feeds the reducer directly, saving an entire write and read pass.
 const FAN_IN: usize = 8;
+
+#[derive(Drop)]
+struct Run {
+    stream: BufReader<File>,
+    head: Option<(Value, u8)>,
+    held: usize,
+    rewind: usize,
+    done: bool,
+}
+
+impl Run {
+    // Cache keys only. An unusually wide key can be compared directly
+    // from the file on each scan. Never hold a payload for a losing run.
+    #[unconfined]
+    fn peek(&mut self, b: Budget<'_>) -> Result<(), Failure> {
+        if self.head.is_some() || self.done { return Ok(()); }
+        let Some((key, tag, len)) = header(&mut self.stream)? else {
+            self.done = true;
+            return Ok(());
+        };
+        let n = heap(&key);
+        if n <= (b.limit / 32).min(b.allowance(0)) {
+            self.held = n;
+            if n != 0 { b.charge(&b.stats.merge, 0, n); }
+        } else {
+            self.rewind = len;
+        }
+        self.head = Some((key, tag));
+        Ok(())
+    }
+
+    #[unconfined]
+    fn park(&mut self) -> Result<(), Failure> {
+        if self.rewind != 0 {
+            self.head = None;
+            let delta = i64::try_from(self.rewind).ok().and_then(|n| n.checked_neg())
+                .ok_or((2, "spill key offset overflow".to_string()))?;
+            self.stream.seek_relative(delta).map_err(disk)?;
+            self.rewind = 0;
+        }
+        Ok(())
+    }
+}
+
+// A wider key can displace a cached one. Keep at most the two
+// operands of the current comparison outside the cache.
+#[unconfined]
+fn wide_key(inputs: &mut [Run], b: Budget<'_>) -> Result<Option<usize>, Failure> {
+    let mut best: Option<usize> = None;
+    for i in 0..inputs.len() {
+        let Some(run) = inputs.get_mut(i) else { continue; };
+        run.peek(b)?;
+        let Some((key, _)) = inputs.get(i).and_then(|r| r.head.as_ref()) else { continue; };
+        let prior = best.and_then(|j| inputs.get(j)).and_then(|r| r.head.as_ref());
+        let loser = if prior.is_none_or(|(old, _)| ops::compare(key, old) == Ordering::Less) {
+            best.replace(i)
+        } else { Some(i) };
+        if let Some(other) = loser.and_then(|j| inputs.get_mut(j)) { other.park()?; }
+    }
+    Ok(best)
+}
 
 #[unconfined]
 fn merge(
-    runs: Vec<(usize, File)>,
+    b: Budget<'_>, runs: Vec<(usize, File)>,
     emit: &mut (dyn FnMut(Value, Payload) -> Result<(), Failure> + Drop + std::marker::Unconditional),
-) -> Result<(), Failure> {
+) -> Result<usize, Failure> {
     let mut inputs = Vec::with_capacity(runs.len());
-    for (_, file) in runs {
-        let mut stream = BufReader::new(file);
-        let head = next(&mut stream)?;
-        inputs.push((stream, head));
+    let mut depth = 0usize;
+    for (level, file) in runs {
+        depth = depth.max(level);
+        let n = b.io_capacity();
+        b.charge(&b.stats.merge, 0, n);
+        inputs.push(Run { stream: BufReader::with_capacity(n, file), head: None,
+                          held: 0, rewind: 0, done: false });
+    }
+    if inputs.len() > 1 {
+        depth = depth.saturating_add(1);
+        b.stats.passes(depth);
+    }
+    let mut reread = false;
+    for run in &mut inputs {
+        run.peek(b)?;
+        reread = reread || run.rewind != 0;
+        run.park()?;
     }
     loop {
-        // Scan in encounter order. A later run wins only for Less, which
-        // also gives distinct NaN keys the same order as the group index.
-        let mut best: Option<(usize, &Value)> = None;
-        for (i, (_, head)) in inputs.iter().enumerate() {
-            if let Some((key, _)) = head
-                && best.is_none_or(|(_, old)| ops::compare(key, old) == Ordering::Less)
-            {
-                best = Some((i, key));
+        let best = if reread {
+            wide_key(&mut inputs, b)?
+        } else {
+            let mut best: Option<(usize, &Value)> = None;
+            for (i, run) in inputs.iter().enumerate() {
+                if let Some((key, _)) = &run.head
+                    && best.is_none_or(|(_, old)| ops::compare(key, old) == Ordering::Less)
+                {
+                    best = Some((i, key));
+                }
             }
-        }
-        let Some((i, _)) = best else { return Ok(()); };
-        let (input, head) = inputs.get_mut(i).ok_or((5, "missing spill input".to_string()))?;
-        let (key, row) = head.take().ok_or((5, "missing spill row".to_string()))?;
-        emit(key, row)?;
-        *head = next(input)?;
+            best.map(|(i, _)| i)
+        };
+        let Some(i) = best else { break; };
+        let run = inputs.get_mut(i).ok_or((5, "missing spill input".to_string()))?;
+        let (key, tag) = run.head.take().ok_or((5, "missing spill row".to_string()))?;
+        if run.held != 0 { b.charge(&b.stats.merge, run.held, 0); }
+        run.held = 0;
+        run.rewind = 0;
+        emit(key, payload(&mut run.stream, tag)?)?;
+        run.peek(b)?;
+        reread = reread || run.rewind != 0;
+        run.park()?;
     }
+    for run in inputs { b.charge(&b.stats.merge, run.stream.capacity(), 0); }
+    Ok(depth)
 }
 
 #[unconfined]
-fn combine(dir: &str, runs: &mut Vec<(usize, File)>, level: usize) -> Result<(), Failure> {
-    let mut out = Writer::new(dir)?;
+fn combine(budget: Budget<'_>, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
+    let mut out = Writer::new(budget)?;
     let tail = runs.split_off(runs.len().saturating_sub(FAN_IN));
-    merge(tail, &mut |key, row| out.push(&key, &row))?;
+    let level = merge(budget, tail, &mut |key, row| out.push(&key, &row))?;
     runs.push((level, out.finish()?));
     Ok(())
 }
 
 #[unconfined]
-fn write_run(dir: &str, buffer: Buffer) -> Result<File, Failure> {
-    let mut out = Writer::new(dir)?;
+fn write_run(budget: Budget<'_>, buffer: Buffer) -> Result<File, Failure> {
+    let mut out = Writer::new(budget)?;
     for record in buffer.ordered() { out.push(&record.key, &record.row)?; }
     out.finish()
 }
@@ -333,12 +411,12 @@ fn write_run(dir: &str, buffer: Buffer) -> Result<File, Failure> {
 // Merge adjacent ranges of the same size like carries in a base-eight
 // counter. Even one row per run needs only logarithmically many files.
 #[unconfined]
-fn enqueue(dir: &str, file: File, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
+fn enqueue(budget: Budget<'_>, file: File, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
     runs.push((0, file));
     let mut level = 0usize;
     while runs.len() >= FAN_IN && runs.get(runs.len().saturating_sub(FAN_IN)).is_some_and(|(n, _)| *n == level) {
         level = level.saturating_add(1);
-        combine(dir, runs, level)?;
+        combine(budget, runs)?;
     }
     Ok(())
 }
@@ -352,12 +430,14 @@ pub(super) struct Sorter {
 }
 
 impl Sorter {
+    pub(super) fn held(&self) -> usize { self.buffer.used }
+
     #[unconfined]
-    fn flush(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+    pub(super) fn flush(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
         let used = self.buffer.used;
-        let file = write_run(budget.dir, std::mem::take(&mut self.buffer))?;
+        let file = write_run(budget, std::mem::take(&mut self.buffer))?;
         budget.resize(used, 0);
-        enqueue(budget.dir, file, &mut self.runs)
+        enqueue(budget, file, &mut self.runs)
     }
 
     #[unconfined]
@@ -366,13 +446,16 @@ impl Sorter {
         mut stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
     ) -> Result<(), Failure> {
         let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
-        let row = g.payload(row);
+        let row = g.payload(&key, row);
         let extra = extra_bytes(&key, &row);
         let limit = budget.limit;
         if !fits(size_of::<Record>(), extra, limit) {
             return Err((5, format!("projected row exceeds --max-group-bytes {}", limit)));
         }
-        while !self.buffer.claim(extra, budget) {
+        // Once external sorting is necessary, leave a small share for
+        // buffered writes, otherwise a nearly full run forces one syscall per row.
+        let reserve = if self.runs.is_empty() || limit < 65536 { 0 } else { (limit / 32).min(16384) };
+        while !self.buffer.claim(extra, budget, reserve) {
             if budget.no_spill {
                 return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
             }
@@ -392,9 +475,9 @@ impl Sorter {
             } else {
                 // Ancestors can still hold every slot. Forward this row
                 // without allocating another in-memory run.
-                let mut writer = Writer::new(budget.dir)?;
+                let mut writer = Writer::new(budget)?;
                 writer.push(&key, &row)?;
-                return enqueue(budget.dir, writer.finish()?, &mut self.runs);
+                return enqueue(budget, writer.finish()?, &mut self.runs);
             }
         }
         let position = self.buffer.rows.len();
@@ -406,7 +489,16 @@ impl Sorter {
     pub(super) fn finish(
         self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
     ) -> Result<Value, Failure> {
-        let mut sorted = Sorted::new(g, budget, stage, depth);
+        if g.array_result() && stage.is_none() { return self.nested_value(g, budget, depth); }
+        self.reduce(g, budget, stage, depth, None)
+    }
+
+    #[unconfined]
+    pub(super) fn reduce(
+        self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
+        next: Option<&mut Next>,
+    ) -> Result<Value, Failure> {
+        let mut sorted = Sorted::new(g, budget, stage, depth, next);
         let mut runs = self.runs;
         let mut held = self.buffer.used;
         if runs.is_empty() {
@@ -423,11 +515,11 @@ impl Sorter {
             // The last run can participate in the final merge directly.
             // Do not trigger a carry just because it completes a level.
             if !self.buffer.rows.is_empty() {
-                runs.push((0, write_run(budget.dir, self.buffer)?));
+                runs.push((0, write_run(budget, self.buffer)?));
             }
             budget.resize(held, 0);
-            while runs.len() > FAN_IN { combine(budget.dir, &mut runs, 0)?; }
-            merge(runs, &mut |key, row| sorted.push(key, row))?;
+            while runs.len() > FAN_IN { combine(budget, &mut runs)?; }
+            merge(budget, runs, &mut |key, row| sorted.push(key, row))?;
         }
         sorted.finish()
     }
@@ -435,15 +527,11 @@ impl Sorter {
 
 impl Plan {
     #[unconfined]
-    pub(crate) fn bounded<R: Read + Drop>(
-        &self, input: &mut json::Stream<R>, limit: usize, directory: Option<&str>, no_spill: bool,
-        stage: Option<&mut Stage>,
-    ) -> Result<Option<Value>, Failure> {
+    pub(crate) fn bounded<'e, R: Read + Drop>(
+        &self, input: &mut json::Stream<R>, budget: Budget<'_>,
+        tail: Option<&'e Expr>, vars: &crate::cli::Bindings, printer: &crate::output::Printer,
+    ) -> Result<ResultSet<'e>, Failure> {
         let Kind::Groups(g) = &self.spec.kind else { return Err((2, BUDGET_USAGE.to_string())); };
-        let temp = std::env::var("TMPDIR").unwrap_or_default();
-        let dir = directory.unwrap_or(if temp.is_empty() { "/tmp" } else { temp.as_str() });
-        let used = Cell::new(0);
-        let budget = Budget { limit, dir, no_spill, used: &used };
         let mut sorter = Sorter::default();
         let mut error = None;
         while let Some(mut row) = input.read_item(self)? {
@@ -456,11 +544,7 @@ impl Plan {
             }
         }
         if let Some(e) = error { return Err(evaluation(e)); }
-        if let Some(s) = stage && g.array_result() {
-            sorter.finish(g, budget, Some(s), 0)?;
-            return Ok(None);
-        }
-        sorter.finish(g, budget, None, 0).map(Some)
+        sorter.result(g, budget, tail, vars, printer)
     }
 }
 
@@ -478,20 +562,17 @@ fn budget_boundaries() {
 
 #[test]
 fn sorters_share_capacity_with_output() {
-    let used = Cell::new(0);
+    let stats = super::Stats::default();
     let unit = size_of::<Record>();
-    let budget = Budget { limit: unit.saturating_mul(2).saturating_add(8), dir: "", no_spill: true, used: &used };
+    let budget = Budget { limit: unit.saturating_mul(2).saturating_add(8), dir: "", no_spill: true, stats: &stats, later: false };
     let mut a = Buffer::default();
     let mut b = Buffer::default();
-    assert!(a.claim(3, budget));
-    assert!(b.claim(5, budget));
+    assert!(a.claim(3, budget, 0));
+    assert!(b.claim(5, budget, 0));
     assert_eq!(budget.allowance(0), 0);
-    assert!(!a.claim(1, budget));
+    assert!(!a.claim(1, budget, 0));
     budget.resize(b.used, 0);
     assert_eq!(budget.allowance(0), b.used);
     budget.resize(0, b.used);
     assert_eq!(budget.allowance(a.used), a.used);
-    assert_eq!(allowance(usize::MAX, usize::MAX, 42), 42);
-    assert_eq!(allowance(5, 6, 2), 0);
-    assert_eq!(allowance(5, 4, 5), 0);
 }

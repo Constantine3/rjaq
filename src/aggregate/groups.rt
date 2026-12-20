@@ -4,10 +4,12 @@
 //! input order so first values, floating-point sums and errors stay stable.
 use super::group_index::Index;
 use super::winner::Candidates;
-use super::spill::{Budget, Payload, Sorter};
+use super::spill::{heap, Payload, Sorter};
+use super::Budget;
+use super::pipeline::Next;
 use super::State;
 use crate::cli::Failure;
-use crate::output::Stage;
+use crate::output::{Parts, Stage};
 use super::{condition, length, nth, path, plan, Kind, Needs, Progress, Spec};
 use crate::cli::Bindings;
 use crate::json::{self, Value};
@@ -177,7 +179,7 @@ impl Grouping {
         matches!(self.end, End::Array) && !matches!(self.output, Output::Count)
     }
 
-    pub(super) fn payload(&self, row: &Value) -> Payload {
+    pub(super) fn payload(&self, key: &Value, row: &Value) -> Payload {
         if matches!(self.output, Output::Count) { return Payload::KeyOnly; }
         // A positional scalar needs just one field. Keep all positions,
         // including rows with errors, until the stable merge picks one.
@@ -188,6 +190,17 @@ impl Grouping {
         }
         if let (Output::Scalar, [Spec { kind: Kind::Best(choice), .. }]) = (&self.output, self.stats.as_slice())
             && let Some((rank, value)) = choice.integers(row)
+        {
+            return Payload::Integers(rank, value);
+        }
+        // A key plus a winning value is common in grouped traces. The
+        // run already stores the key. Only reuse it for the exact integer
+        // representation, never for an equal decimal or a missing field.
+        if let (Output::Object(_), [first, best]) = (&self.output, self.stats.as_slice())
+            && matches!(first.kind, Kind::Nth(0)) && first.test.is_none()
+            && let Kind::Best(choice) = &best.kind
+            && let (Value::Int(k), Some(Value::Int(id))) = (key, first.field.borrowed(row))
+            && id == k && let Some((rank, value)) = choice.integers(row)
         {
             return Payload::Integers(rank, value);
         }
@@ -330,6 +343,10 @@ pub(super) struct Sorted<'a, 'b> {
     count: usize,
     error: Option<String>,
     collected: Collected,
+    retained: usize,
+    folded: usize,
+    next: Option<&'b mut Next>,
+    parts: Option<Parts>,
 }
 
 fn evaluation(error: String) -> Failure { (5, error) }
@@ -337,26 +354,110 @@ fn evaluation(error: String) -> Failure { (5, error) }
 impl<'a, 'b> Sorted<'a, 'b> {
     pub(super) fn new(
         grouping: &'a Grouping, budget: Budget<'a>, mut stage: Option<&'b mut Stage>, depth: usize,
+        next: Option<&'b mut Next>,
     ) -> Self {
         let each = stage.as_mut().is_some_and(|s| std::mem::take(&mut s.each));
         if !each && let Some(s) = &mut stage { s.open(false); }
-        Self { grouping, budget, stage, depth, each, last: None, values: Vec::new(),
-               nested: Vec::new(), count: 0, error: None, collected: Collected::new(grouping.end, 0) }
+        Self { grouping, budget, stage, depth, each, next, parts: None, last: None, values: Vec::new(),
+               retained: 0, folded: 0, nested: Vec::new(), count: 0, error: None, collected: Collected::new(grouping.end, 0) }
+    }
+
+    // Only the final scalar projection can stream a prefix without
+    // exposing it to another filter or an object field replacement.
+    #[unconfined]
+    fn drain_add(&mut self) -> Result<bool, Failure> {
+        if !matches!(self.grouping.output, Output::Scalar) { return Ok(false); }
+        let Some(stage) = &mut self.stage else { return Ok(false); };
+        let [progress] = self.values.as_mut_slice() else { return Ok(false); };
+        if progress.map_error.is_some() { return Ok(false); }
+        let State::Add(sum) = &mut progress.state else { return Ok(false); };
+        let depth = if self.each { 0 } else { self.depth.saturating_add(1) };
+        if self.parts.is_none() {
+            if !matches!(sum.value(), Value::Str(_) | Value::Array(_)) { return Ok(false); }
+            if !self.each { stage.item(self.depth, self.count.saturating_sub(1)); }
+            self.parts = Some(stage.begin_parts(depth, matches!(sum.value(), Value::Array(_))));
+        }
+        let Some(parts) = &mut self.parts else { return Ok(false); };
+        let v = std::mem::replace(sum, ops::Accumulator::new(Value::Null)).finish();
+        stage.part(self.budget, depth, parts, &v)?;
+        Ok(true)
+    }
+
+    // Per-key statistics live until projection. The sorted input, other
+    // reductions and staged output can still be live at the same time.
+    #[unconfined]
+    fn account(&mut self) -> Result<(), Failure> {
+        let b = self.budget;
+        let mut n = self.last.as_ref().map_or(0, heap);
+        for progress in &self.values { n = n.saturating_add(progress.retained()); }
+        if (self.parts.is_some() || (!b.no_spill && n > b.allowance(self.retained)))
+            && self.drain_add()?
+        {
+            n = self.last.as_ref().map_or(0, heap);
+        }
+        if n == self.retained { return Ok(()); }
+        if n > b.allowance(self.retained) && !b.no_spill {
+            if let Some(stage) = &mut self.stage { stage.spill_pending(b)?; }
+            if let Some(next) = &mut self.next { next.reclaim(b)?; }
+            while n > b.allowance(self.retained) {
+                let Some(peer) = self.nested.iter_mut().flatten().max_by_key(|s| s.held()) else { break; };
+                if peer.held() == 0 { break; }
+                peer.flush(b)?;
+            }
+        }
+        if n > b.allowance(self.retained) { return Err(b.exceeded("group accumulator")); }
+        b.charge(&b.stats.accumulator, self.retained, n);
+        self.retained = n;
+        Ok(())
+    }
+
+    #[unconfined]
+    fn collect(&mut self, value: Value) -> Result<(), Failure> {
+        if let Some(next) = &mut self.next { return next.push(self.budget, value); }
+        self.collected.push(value);
+        let b = self.budget;
+        let n = match self.collected.end {
+            End::Add => heap(self.collected.add.value()),
+            End::Sum => heap(&self.collected.sum),
+            _ => 0,
+        };
+        if n > b.allowance(self.folded) { return Err(b.exceeded("pipeline accumulator")); }
+        if self.folded != n {
+            b.charge(&b.stats.pipeline, self.folded, n);
+            self.folded = n;
+        }
+        Ok(())
     }
 
     #[unconfined]
     fn project(&mut self) -> Result<(), Failure> {
         let g = self.grouping;
         let depth = if self.each { 0 } else { self.depth.saturating_add(1) };
+        if let Some(parts) = self.parts.take() && let Some(stage) = &mut self.stage {
+            for value in std::mem::take(&mut self.values) { value.finish().map_err(evaluation)?; }
+            return stage.end_parts(self.budget, depth, parts);
+        }
         if !self.each && let Some(s) = &mut self.stage {
             s.item(self.depth, self.count.saturating_sub(1));
         }
         let mut values = std::mem::take(&mut self.values);
+        // Other nested sorters cannot be reached by a child merger.
+        // Release their largest buffers before handing it control.
+        if !self.budget.no_spill && !self.nested.is_empty() {
+            let headroom = (self.budget.limit / 3).min(8192);
+            if self.budget.allowance(0) < headroom && let Some(next) = &mut self.next {
+                next.reclaim(self.budget)?;
+            }
+            while self.budget.allowance(0) < headroom {
+                let Some(peer) = self.nested.iter_mut().flatten().max_by_key(|s| s.held()) else { break; };
+                if peer.held() == 0 { break; }
+                peer.flush(self.budget)?;
+            }
+        }
         if self.nested.is_empty() {
             let v = g.output.project(values).map_err(evaluation)?;
             if let Some(stage) = &mut self.stage { return stage.value(self.budget, depth, &v); }
-            self.collected.push(v);
-            return Ok(());
+            return self.collect(v);
         }
         // A nested result can write directly into its parent. Preserve
         // duplicate field replacement with the ordinary object builder.
@@ -398,13 +499,17 @@ impl<'a, 'b> Sorted<'a, 'b> {
             }
         }
         if let Some(stage) = &mut self.stage { stage.value(self.budget, depth, &obj)?; }
-        else { self.collected.push(obj); }
+        else { self.collect(obj)?; }
         Ok(())
     }
 
     #[unconfined]
     fn close(&mut self) -> Result<(), Failure> {
-        if self.last.is_none() || self.error.is_some() || matches!(self.grouping.output, Output::Count) {
+        if self.last.is_none() { return Ok(()); }
+        self.last = None;
+        self.budget.charge(&self.budget.stats.accumulator, self.retained, 0);
+        self.retained = 0;
+        if self.error.is_some() || matches!(self.grouping.output, Output::Count) {
             return Ok(());
         }
         match self.project() {
@@ -439,19 +544,24 @@ impl<'a, 'b> Sorted<'a, 'b> {
         }
         if self.error.is_some() { return Ok(()); }
         let row = match row {
-            Payload::KeyOnly => return Ok(()),
+            Payload::KeyOnly => return self.account(),
             Payload::Projected(n) => {
                 let Some(p) = self.values.first_mut() else { return Err((5, "missing projection".to_string())); };
                 if let State::Nth(left, slot) = &mut p.state {
                     if *left == 0 && slot.is_none() { *slot = Some(Value::Int(n)); }
                     *left = left.saturating_sub(1);
                 }
-                return Ok(());
+                return self.account();
             }
             Payload::Integers(rank, n) => {
-                let Some(p) = self.values.first_mut() else { return Err((5, "missing winner".to_string())); };
+                if let [first, _] = self.values.as_mut_slice()
+                    && let State::Nth(_, slot) = &mut first.state && slot.is_none()
+                {
+                    *slot = self.last.clone();
+                }
+                let Some(p) = self.values.last_mut() else { return Err((5, "missing winner".to_string())); };
                 if let State::Best(w) = &mut p.state { w.push_integers(rank, n); }
-                return Ok(());
+                return self.account();
             }
             Payload::Row(value) => value,
             Payload::Encoded(bytes) => {
@@ -476,7 +586,7 @@ impl<'a, 'b> Sorted<'a, 'b> {
                 spec.push(p, &row);
             }
         }
-        Ok(())
+        self.account()
     }
 
     #[unconfined]
@@ -488,6 +598,7 @@ impl<'a, 'b> Sorted<'a, 'b> {
             return Ok(Value::Null);
         }
         if matches!(self.grouping.output, Output::Count) { return Ok(builtins::size(self.count)); }
+        self.budget.charge(&self.budget.stats.pipeline, self.folded, 0);
         self.collected.finish(self.count).map_err(evaluation)
     }
 }

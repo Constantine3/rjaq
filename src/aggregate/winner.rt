@@ -8,7 +8,7 @@ use crate::parser::Expr;
 use crate::{eval, ops};
 
 #[derive(Drop)]
-enum Projection {
+pub(super) enum Projection {
     Field(Field),
     Object(Vec<(String, Field)>),
 }
@@ -26,21 +26,9 @@ pub(super) struct Winner {
     best: Option<(Value, Result<Value, String>)>,
 }
 
-impl Choice {
-    pub(super) fn compile(expr: &Expr) -> Option<Rc<Self>> {
-        let (head, tail) = match expr {
-            Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
-            _ => (expr, None),
-        };
-        let Expr::Call(name, args) = head else { return None; };
-        let [arg] = args.as_slice() else { return None; };
-        let maximum = match name.as_str() {
-            "max_by" => true,
-            "min_by" => false,
-            _ => return None,
-        };
-        let key = path(arg, None)?;
-        let output = match tail {
+impl Projection {
+    pub(super) fn compile(tail: Option<&Expr>) -> Option<Self> {
+        Some(match tail {
             None => Projection::Field(Field::default()),
             Some(Expr::Object(pairs)) => {
                 let mut cols = Vec::new();
@@ -55,7 +43,36 @@ impl Choice {
                 Projection::Object(cols)
             }
             Some(e) => Projection::Field(field(e, None)?),
+        })
+    }
+
+    pub(super) fn read(&self, row: &Value) -> Result<Value, String> {
+        match self {
+            Self::Field(f) => f.read(row),
+            Self::Object(cols) => {
+                let mut output = json::Fields::new(Vec::with_capacity(cols.len()));
+                for (k, f) in cols { output.insert(k.clone(), f.read(row)?); }
+                Ok(Value::Object(Rc::new(output)))
+            }
+        }
+    }
+}
+
+impl Choice {
+    pub(super) fn compile(expr: &Expr) -> Option<Rc<Self>> {
+        let (head, tail) = match expr {
+            Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
+            _ => (expr, None),
         };
+        let Expr::Call(name, args) = head else { return None; };
+        let [arg] = args.as_slice() else { return None; };
+        let maximum = match name.as_str() {
+            "max_by" => true,
+            "min_by" => false,
+            _ => return None,
+        };
+        let key = path(arg, None)?;
+        let output = Projection::compile(tail)?;
         Some(Rc::new(Self { key, maximum, output }))
     }
 
@@ -100,6 +117,14 @@ impl Choice {
 }
 
 impl Winner {
+    pub(super) fn retained(&self) -> usize {
+        let Some((rank, value)) = &self.best else { return 0; };
+        super::spill::heap(rank).saturating_add(match value {
+            Ok(v) => super::spill::heap(v),
+            Err(_) => 0,
+        })
+    }
+
     pub(super) fn new(choice: Rc<Choice>) -> Self {
         Self { choice, best: None }
     }
@@ -129,14 +154,7 @@ impl Winner {
         let Some((_, retained)) = self.best else { return Ok(Value::Null); };
         match &self.choice.output {
             Projection::Field(_) => retained,
-            Projection::Object(cols) => {
-                let row = retained?;
-                let mut output = json::Fields::new(Vec::with_capacity(cols.len()));
-                for (k, f) in cols {
-                    output.insert(k.clone(), f.read(&row)?);
-                }
-                Ok(Value::Object(Rc::new(output)))
-            }
+            Projection::Object(_) => self.choice.output.read(&retained?),
         }
     }
 }

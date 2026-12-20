@@ -50,6 +50,12 @@ BUDGETS = [
      ("Result objects", "200,000 calls"), ("结果对象", "200,000 次调用")),
     ("Emit two nested arrays of 200,000 counts",
      ("Nested arrays", "200,000 items each"), ("嵌套数组", "每组 200,000 项")),
+    ("Sum tokens after projecting 200,000 call objects",
+     ("Sum latest tokens", "200,000 objects"), ("汇总最新 token 数", "200,000 个对象")),
+    ("Group 200,000 calls again by latest token count",
+     ("Regroup by tokens", "200,000 calls"), ("按 token 数再次分组", "200,000 次调用")),
+    ("Join 2,048 response chunks into one 16 MiB string",
+     ("Join one response", "2,048 chunks"), ("拼接单条回复", "2,048 个分片")),
     ("Compute three nested statistics and emit token arrays",
      ("Shared budget", "3 nested statistics"), ("共享预算", "3 项嵌套统计")),
 ]
@@ -167,7 +173,7 @@ def charts():
     versions, rows = read_table()
     for stem, workloads, en, cn in [
         ("trace-benchmarks", TRACES, "Trace filters and OpenTelemetry span links", "轨迹筛选和 OpenTelemetry 父子关系"),
-        ("budget-benchmarks", BUDGETS, "Nested groups and JSON output", "嵌套分组和 JSON 输出"),
+        ("budget-benchmarks", BUDGETS, "Groups, pipelines and JSON output", "分组、流水线和 JSON 输出"),
         ("public-benchmarks", PUBLIC, "Public agent data", "公开智能体数据性能对比"),
         ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),
         ("group-benchmarks", GROUPS, "Grouping call snapshots", "调用快照分组性能对比"),

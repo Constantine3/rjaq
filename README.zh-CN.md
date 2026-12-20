@@ -46,22 +46,34 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-从 100,000 次工具调用中筛选失败记录，rjaq 0.9.0 用时 **39.33 ms**，0.8.0 用时
-65.43 ms。峰值常驻内存从 2.10 MiB 增至 2.32 MiB。OpenTelemetry 父子关系查询
-用时从 17.96 ms 降至 **15.35 ms**。下图取 Linux x86-64 上 9 次测量的中位数。
+从 100,000 次工具调用中筛选失败记录，rjaq 0.10.0 的峰值常驻内存为
+**2.08 MiB**，低于 0.9.0 的 2.32 MiB。耗时从 39.04 ms 变为
+**38.99 ms**。固定投影只读取过滤器可能用到的字段，正常记录跳过通用求值器。
+下图取 Linux x86-64 上 9 次测量的中位数。
 
 ![轨迹筛选和 OpenTelemetry 父子关系查询的耗时与峰值常驻内存](docs/trace-benchmarks.zh-CN.svg)
 
 <details>
-<summary>嵌套分组与大结果输出</summary>
+<summary>分组、流水线与大结果输出</summary>
 
-`-s --max-group-bytes 1048576` 让首层排序、嵌套排序和暂存的 JSON 输出共享 1 MiB。
-在 400,000 条快照上同时计算 3 项嵌套统计，峰值常驻内存从 8.60 MiB 降至 6.07 MiB，
-耗时从 1,098.27 ms 降至 770.30 ms。下图取 3 次测量的中位数，jq 和 jaq 使用默认设置。
-[使用指南](docs/guide.zh-CN.md)说明了共享额度、额外内存开销以及 `--spill-dir`、
-`--no-spill` 和 `--max-groups` 的用法。
+`-s --max-group-bytes 1048576` 让排序、保留的单组状态、归并缓冲区、支持的后续阶段
+和暂存的 JSON 输出共享 1 MiB。对 400,000 条快照取最新值再求和，耗时从
+514.74 ms 降至 **298.92 ms**，峰值常驻内存从 75.75 MiB 降至
+**3.83 MiB**。按最新值再次分组时，内存从 19.82 MiB 降至 3.83 MiB，
+耗时从 272.50 ms 变为 340.62 ms。下图取 3 次测量的中位数，jq 和 jaq 使用默认设置。
 
-![嵌套分组和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
+用 `--group-stats` 将溢写字节数、归并轮次和内存峰值以 JSON 形式写入标准错误。
+下面的示例调低预算，让小文件也能触发溢写。
+
+```sh
+rjaq -cs --max-group-bytes 1024 --group-stats 'group_by(.run_id) | map(length)' examples/ai/trace.jsonl
+# [1,9]
+```
+
+[使用指南](docs/guide.zh-CN.md)介绍了 `--spill-dir`、`--no-spill`、`--max-groups`
+和预算外的内存开销。进程常驻内存可能超过预算。
+
+![分组、流水线和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 
 </details>
 

@@ -46,24 +46,37 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-Filtering 100,000 tool calls for failures took **39.33 ms** in rjaq 0.9.0,
-down from 65.43 ms in 0.8.0. Peak RSS rose from 2.10 to 2.32 MiB.
-OpenTelemetry parent lookups fell from 17.96 to **15.35 ms**.
+For 100,000 tool calls, filtering failures in rjaq 0.10.0 used
+**2.08 MiB** peak RSS, down from 2.32 MiB in 0.9.0. Time went
+from 39.04 to **38.99 ms**. Fixed projections read only the fields
+the filter can see and skip general evaluation on successful records.
 The chart shows medians of 9 runs on Linux x86-64.
 
 ![Time and peak RSS for trace filters and OpenTelemetry parent lookups](docs/trace-benchmarks.svg)
 
 <details>
-<summary>Nested groups and large results</summary>
+<summary>Groups, pipelines and large results</summary>
 
-`-s --max-group-bytes 1048576` shares 1 MiB across the outer sort, nested
-sorts and staged JSON output. Computing 3 nested statistics together on
-400,000 snapshots reduced peak RSS from 8.60 to 6.07 MiB and elapsed time
-from 1,098.27 to 770.30 ms. The chart shows medians of 3 runs with jq and
-jaq at their defaults. The [guide](docs/guide.md) explains the shared
-limit, additional memory use, `--spill-dir`, `--no-spill` and `--max-groups`.
+With `-s --max-group-bytes 1048576`, sorts, retained group values, merge
+buffers, supported later stages and staged JSON share 1 MiB. On 400,000
+snapshots, projecting the latest values and summing them took **298.92 ms**
+at **3.83 MiB** peak RSS, down from 514.74 ms and 75.75 MiB.
+Grouping those values again used 3.83 MiB instead of 19.82 MiB
+and took 340.62 ms versus 272.50 ms. The chart shows medians of
+3 runs with jq and jaq at their defaults.
 
-![Time and peak RSS for nested groups and large outputs](docs/budget-benchmarks.svg)
+Use `--group-stats` to send spill bytes, merge passes and memory peaks
+to stderr as JSON. This small example uses a lower budget to trigger a spill.
+
+```sh
+rjaq -cs --max-group-bytes 1024 --group-stats 'group_by(.run_id) | map(length)' examples/ai/trace.jsonl
+# [1,9]
+```
+
+The [guide](docs/guide.md) covers `--spill-dir`, `--no-spill`, `--max-groups`
+and allocations outside the budget. Process RSS can exceed the limit.
+
+![Time and peak RSS for groups, pipelines and large outputs](docs/budget-benchmarks.svg)
 
 </details>
 

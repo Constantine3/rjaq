@@ -1,6 +1,6 @@
 //! Record formatting shared by stdout, --output and --in-place.
 mod stage;
-pub(crate) use stage::Stage;
+pub(crate) use stage::{Parts, Stage};
 
 use crate::cli::Options;
 use crate::json::{self, Value};

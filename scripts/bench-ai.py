@@ -50,10 +50,14 @@ def group_fixtures(root):
 
 
 def budget_fixtures(root):
-    """Exercise one inner table, wide output, nested arrays and competing sorters."""
+    """Exercise sibling and chained groups, wide output and a downstream fold."""
     count = 200_000
     source = next(path for case, path, _, _ in group_fixtures(root) if case == "shuffled IDs")
     tokens = [1 + i % 100 for i in range(count)]
+    chunks = root / "response.jsonl"
+    with chunks.open("wb") as out:
+        for i in range(2048):
+            out.write(compact(dict(run=1, delta=str(i).ljust(8192, "x"))))
     return [
         ("nested distinct", source, ["-s", "group_by(.seq) | map(unique_by(.call_id) | length)"],
          compact([count, count])),
@@ -61,6 +65,12 @@ def budget_fixtures(root):
          compact([dict(id=i, tokens=value) for i, value in enumerate(tokens)])),
         ("nested arrays", source, ["-s", "group_by(.seq) | map(group_by(.call_id) | map(.[0].tokens))"],
          compact([[0] * count, tokens])),
+        ("pipeline fold", source, ["-s", "group_by(.call_id) | map({id:.[0].call_id,tokens:(max_by(.seq)|.tokens)})"
+                                    " | map(.tokens) | add"], compact(sum(tokens))),
+        ("regroup", source, ["-s", "group_by(.call_id) | map(max_by(.seq)|.tokens) | group_by(.) | map(length)"],
+         compact([count // 100] * 100)),
+        ("response chunks", chunks, ["-s", "group_by(.run) | map(map(.delta) | add)"],
+         compact(["".join(str(i).ljust(8192, "x") for i in range(2048))])),
         ("shared budget", source, ["-s", "group_by(.seq) | map({calls:(unique_by(.call_id)|length),"
                                    "sizes:(unique_by(.tokens)|length),tokens:(group_by(.call_id)|map(.[0].tokens))})"],
          compact([dict(calls=count, sizes=1, tokens=[0] * count), dict(calls=count, sizes=100, tokens=tokens)])),
@@ -317,8 +327,12 @@ def main():
                    help="Require lower time and peak RSS for the span query than --before")
     p.add_argument("--budget-suite", action="store_true",
                    help="Nested groups and large outputs with --max-group-bytes 1048576")
+    p.add_argument("--budget-stats", action="store_true",
+                   help="Collect --group-stats for --rjaq in a separate untimed --budget-suite run")
     p.add_argument("--check-trace", action="store_true",
                    help="Require faster trace filtering, error counting and span links than --before")
+    p.add_argument("--check-trace-memory", action="store_true",
+                   help="Require lower median RSS for both trace projections with at most 10%% more time")
     p.add_argument("--check-ids", action="store_true",
                    help="Require faster sparse numeric and string ID aggregation than --before")
     p.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
@@ -330,7 +344,9 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
-    checking = checking or args.check_otel or args.check_ids or args.check_trace
+    checking = checking or args.check_otel or args.check_ids or args.check_trace or args.check_trace_memory
+    if args.budget_stats and (not args.budget_suite or not args.rjaq):
+        p.error("--budget-stats requires --budget-suite and --rjaq")
     if args.budget_suite and (checking or args.public_dir or args.large_prompt):
         p.error("--budget-suite runs separately from other workloads")
     if args.download and not args.public_dir:
@@ -386,22 +402,39 @@ def main():
                                           version=versions[name], args=commands[name], error=limits[name],
                                           exit_status=5, samples=[])), flush=True)
                     continue
+                extra = {}
+                if args.budget_stats and name == "rjaq":
+                    with source.open("rb") as data:
+                        proc = subprocess.run([programs[name], "-c", "--group-stats", *commands[name]],
+                                              stdin=data, capture_output=True, check=True, timeout=120)
+                    stats = json.loads(proc.stderr)
+                    if (proc.stdout != expected or stats["output_bytes"] != len(expected)
+                            or stats["materialized"] or stats["peak_bytes"] > stats["limit_bytes"]
+                            or not stats["spill_bytes"] or not stats["merge_passes"]):
+                        raise RuntimeError((case, stats))
+                    extra["group_stats"] = stats
                 ms, mib = map(statistics.median, zip(*samples))
                 medians[case, name] = {"ms": ms, "peak_MiB": mib}
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
-                                      version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
+                                      version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples, **extra)),
                       flush=True)
     if args.budget_suite:
         for case, _, _, _ in workloads:
             if medians[case, "rjaq"]["peak_MiB"] >= 16:
                 raise SystemExit(f"{case} reached 16 MiB RSS with --max-group-bytes 1048576")
     check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming,
-                  args.check_groups, args.check_otel, args.check_ids, args.check_trace)
+                  args.check_groups, args.check_otel, args.check_ids, args.check_trace, args.check_trace_memory)
 
 
-def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False, trace=False):
+def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False, trace=False,
+                  trace_memory=False):
     checks = []
     failures = []
+    if trace_memory:
+        for case in ("trace", "trace detail"):
+            checks.append((case, "peak_MiB", "before"))
+            if medians[case, "rjaq"]["ms"] > 1.10 * medians[case, "before"]["ms"]:
+                failures.append(f"{case} took over 10% longer than --before")
     if trace:
         checks.extend((case, "ms", "before") for case in ("trace", "trace detail", "trace errors", "span edges"))
         # A failed compact-field probe must not rescan long, split strings.

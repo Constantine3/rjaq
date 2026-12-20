@@ -188,6 +188,98 @@ def shared_budget(root):
     assert not list(root.iterdir())
 
 
+def accounting(root):
+    def measured(rows, query, limit, *flags):
+        args = ["--max-group-bytes", str(limit), "--group-stats", *flags]
+        actual = run(rows, query, *args)
+        ref = run(rows, "def ordinary: .; ordinary | (" + query + ")", *(f for f in flags if f != "--no-spill"))
+        assert actual[:2] == ref[:2] and ref[0] == 0, (query, limit, actual[2][:300], ref[2][:200])
+        stats = json.loads(actual[2])
+        assert stats["limit_bytes"] == limit and stats["output_bytes"] == len(actual[1])
+        assert 0 <= stats["peak_bytes"] <= limit
+        for metric in ("merge", "accumulator", "pipeline", "output"):
+            assert 0 <= stats[f"peak_{metric}_bytes"] <= stats["peak_bytes"], stats
+        return stats
+
+    failed(run(b"1", "group_by(.)|length", "--group-stats"), 2, b"--max-group-bytes")
+    stats = measured(b"1 2 1", "group_by(.) | map(length)", 4096, "--no-spill")
+    assert stats["spill_bytes"] == stats["merge_passes"] == stats["peak_merge_bytes"] == 0
+    assert stats["peak_output_bytes"] >= len(b"[2,1]\n") and not stats["materialized"]
+    # The current target stores a projected row in 72 bytes. Two runs
+    # of distinct integers write a tag and eight bytes per key exactly once.
+    unit = measured(b"1", "group_by(.) | length", 4096)["peak_bytes"]
+    for n, passes, written in [(2, 1, 2), (9, 2, 9 + 8), (65, 3, 65 + 64 + 64)]:
+        stats = measured(wire(range(n)), "group_by(.) | length", unit)
+        assert stats["merge_passes"] == passes and stats["spill_bytes"] == 9 * written, stats
+        assert stats["peak_merge_bytes"] > 0 and stats["peak_output_bytes"] == 0
+
+    # A deferred failure is diagnostic text. A full sort must not
+    # replace the type error with an accumulator limit error.
+    bad = "group_by(.) | map({id:.[0]}) | reduce .[] as $i (0; . + $i)"
+    ref = run(wire(range(7)), bad)
+    failed(ref, 5, b"cannot calculate")
+    assert run(wire(range(7)), bad, "--max-group-bytes", str(unit * 7)) == ref
+
+    # Wide keys do not fit in the lookahead cache. The stable merge
+    # must reread a parked key without consuming its payload.
+    data = wire(dict(k=("x" * 90) + str(i % 17), n=i, s=i % 3) for i in range(400))
+    q = "group_by(.k) | map(max_by(.s) | .n)"
+    stats = measured(data, q, 512)
+    assert stats["peak_accumulator_bytes"] >= 91 and stats["merge_passes"] >= 2
+    # Compact integer pairs and ordinary projected rows can alternate
+    # within one key, including ties and different numeric representations.
+    data = b'{"k":1.0,"v":1,"s":4}{"k":1,"v":2,"s":4}{"k":2,"v":"s","s":3}{"k":2,"v":9,"s":1}' * 128
+    for expr in ("{id:.[0].k,n:(max_by(.s)|.v)}", "{id:.[0].v,n:(min_by(.s)|.v)}"):
+        measured(data, "group_by(.k) | map(" + expr + ")", 1024)
+    # Multiple stages share capacity.
+    data = wire(dict(k=i % 601, s=i % 7, n=i % 29) for i in range(1920))
+    for suffix in ["group_by(.) | map(length)", "group_by(.) | map(length) | reverse",
+                   "group_by(.) | map(length) | group_by(.) | length",
+                   "map(select(. > 12)) | length", "reduce .[] as $i (0; . + $i)",
+                   "map(select(. > 12) | {size:.})", "map(select(. > 12)) | .[]",
+                   "reverse", "group_by(.) | map(.[0]) | .[]"]:
+        stats = measured(data, q + " | " + suffix, 2048)
+        assert not stats["materialized"] and stats["spill_bytes"] > 0
+        if suffix.startswith("group_by") or suffix == "reverse":
+            assert stats["peak_pipeline_bytes"] > 0
+    for suffix in ("map(select(. > 12))", "map({k:.}) | .[]"):
+        measured(data, q + " | " + suffix, 2048, "-S")
+    stats = measured(data, q + " | sort", 2048)
+    assert stats["materialized"] and stats["peak_pipeline_bytes"] > 0
+    for end in ("reverse", "group_by(.) | map(length)"):
+        failed(run(b"1 2 3 4 5", "group_by(.) | map(.[0]) | " + end,
+                   "--max-group-bytes", str(unit * 5), "--no-spill"), 5, b"--no-spill")
+
+    # A previous reversed result must release its buffer before a child
+    # sorter starts projecting groups of non-integer keys.
+    rows = wire(dict(k=i % 3, g=[i % 17], n=i) for i in range(240))
+    q = "group_by(.k) | map(group_by(.g) | map(max_by(.n) | .n)) | reverse"
+    measured(rows, q, 2048, "-S")
+    # Single-group string and array concatenation can drain complete
+    # prefixes into the output transaction. No unbounded accumulator.
+    q = "group_by(.k) | map(map(.v) | add)"
+    for pieces in [["雪\n\"\\x" * 16, None, "z" * 100], [[1, 2, "雪"], None, [4, {"b": 3, "a": 2}]]]:
+        rows = wire(dict(k=k, v=v) for _ in range(64) for k in (1, 2) for v in pieces)
+        for extra in ([], ["-C"], ["-S"], ["-r"], ["-j"], ["--raw-output0"]):
+            stats = measured(rows, q + (" | .[]" if extra else ""), 2048, *extra)
+            assert stats["peak_accumulator_bytes"] > 0 and stats["spill_bytes"] >= stats["output_bytes"]
+        failed(run(rows + b'{"k":3,"v":1}{"k":3,"v":"x"}', q,
+                   "--max-group-bytes", "2048"), 5, b"cannot")
+    rows = wire(dict(k=1, v={"key" + str(i): i}) for i in range(100))
+    failed(run(rows, q, "--max-group-bytes", "2048"), 5, b"group accumulator")
+    failed(run(rows, "group_by(.k) | map(.[0].k)", "--max-group-bytes", "1024",
+               "--group-stats", full=True), 2, b"group spill")
+    # Each file gets a fresh ledger and exactly one JSON diagnostic.
+    f = root / "trace.jsonl"
+    f.write_bytes(b"1 2 3")
+    result = subprocess.run([program, "-cs", "--max-group-bytes", "4096", "--group-stats",
+                             "group_by(.)|map(length)", f, f], capture_output=True, check=True)
+    f.unlink()
+    first, second = map(json.loads, result.stderr.splitlines())
+    assert first == second and first["output_bytes"] * 2 == len(result.stdout)
+    assert not list(root.iterdir())
+
+
 def ordering(root):
     flags = ["--max-group-bytes", "4096", "--spill-dir", str(root)]
     rng = random.Random(8037)
@@ -249,5 +341,6 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     nested_and_output(Path(temp))
     shared_budget(Path(temp))
     ordering(Path(temp))
+    accounting(Path(temp))
 maps()
 print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")
