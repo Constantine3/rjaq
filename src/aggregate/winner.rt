@@ -1,0 +1,126 @@
+//! Keep one candidate per group. A later row wins a max_by tie, just as
+//! in the evaluator. Report projection errors only after all keys succeed:
+//! a losing row may have an invalid path in the output projection.
+use std::rc::Rc;
+use super::{condition, field, path, Field, Needs, Node};
+use crate::json::{self, Value};
+use crate::parser::Expr;
+use crate::{eval, ops};
+
+#[derive(Drop)]
+enum Projection {
+    Field(Field),
+    Object(Vec<(String, Field)>),
+}
+
+#[derive(Drop)]
+pub(super) struct Choice {
+    key: Vec<Value>,
+    maximum: bool,
+    output: Projection,
+}
+
+#[derive(Drop)]
+pub(super) struct Winner {
+    choice: Rc<Choice>,
+    best: Option<(Value, Result<Value, String>)>,
+}
+
+impl Choice {
+    pub(super) fn compile(expr: &Expr) -> Option<Rc<Self>> {
+        let (head, tail) = match expr {
+            Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
+            _ => (expr, None),
+        };
+        let Expr::Call(name, args) = head else { return None; };
+        let [arg] = args.as_slice() else { return None; };
+        let maximum = match name.as_str() {
+            "max_by" => true,
+            "min_by" => false,
+            _ => return None,
+        };
+        let key = path(arg, None)?;
+        let output = match tail {
+            None => Projection::Field(Field::default()),
+            Some(Expr::Object(pairs)) => {
+                let mut cols = Vec::new();
+                for (k, v) in pairs {
+                    let Expr::Literal(Value::Str(s)) = k else { return None; };
+                    let f = match v {
+                        Some(e) => field(e, None)?,
+                        None => Field { path: vec![Value::Str(s.clone())], ..Field::default() },
+                    };
+                    cols.push((s.clone(), f));
+                }
+                Projection::Object(cols)
+            }
+            Some(e) => Projection::Field(field(e, None)?),
+        };
+        Some(Rc::new(Self { key, maximum, output }))
+    }
+
+    // A provider envelope can put usage beside a very large response body.
+    // Reuse the summary projection tree when top-level fields are too broad.
+    pub(super) fn selection(&self, group_keys: &[Vec<Value>]) -> Option<Node> {
+        let mut paths = vec![self.key.as_slice()];
+        for key in group_keys { paths.push(key.as_slice()); }
+        match &self.output {
+            Projection::Field(f) if f.literal.is_none() => paths.push(f.path.as_slice()),
+            Projection::Object(cols) => {
+                for (_, f) in cols {
+                    if f.literal.is_none() { paths.push(f.path.as_slice()); }
+                }
+            }
+            _ => {}
+        }
+        if !paths.iter().any(|p| p.len() > 1) { return None; }
+        let mut root = Node::Branch(Vec::new());
+        for path in paths { root.add(path, 0, None)?; }
+        Some(root)
+    }
+
+    pub(super) fn include(&self, needs: &mut Needs) {
+        condition::include(needs, &self.key);
+        match &self.output {
+            Projection::Field(f) => f.include(needs),
+            Projection::Object(cols) => {
+                for (_, f) in cols { f.include(needs); }
+            }
+        }
+    }
+}
+
+impl Winner {
+    pub(super) fn new(choice: Rc<Choice>) -> Self {
+        Self { choice, best: None }
+    }
+
+    pub(super) fn push(&mut self, row: &Value) -> Result<(), String> {
+        let key = eval::fixed_path(row, &self.choice.key)?;
+        if self.best.as_ref().is_none_or(|(prior, _)| ops::prefer(&key, prior, self.choice.maximum)) {
+            // Keep a scalar projection instead of the whole row for each
+            // distinct key. Build multi-field objects just once at finish.
+            let retained = match &self.choice.output {
+                Projection::Field(f) => f.read(row),
+                Projection::Object(_) => Ok(row.clone()),
+            };
+            self.best = Some((key, retained));
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Result<Value, String> {
+        let Some((_, retained)) = self.best else { return Ok(Value::Null); };
+        match &self.choice.output {
+            Projection::Field(_) => retained,
+            Projection::Object(cols) => {
+                let row = retained?;
+                let mut output = Value::object(Vec::new());
+                for (k, f) in cols {
+                    json::insert(&mut output, Value::Str(k.clone()), f.read(&row)?);
+                }
+                Ok(output)
+            }
+        }
+    }
+}

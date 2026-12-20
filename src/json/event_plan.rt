@@ -1,0 +1,188 @@
+//! For ordinary streaming events the path and arity are known before
+//! reading a scalar. Only accept tests that cannot fail or read input.
+//! Recovery events have a different shape and use the original filter.
+use super::{StringMode, Value};
+use crate::cli::Bindings;
+use crate::parser::{Expr, Lookup, Op};
+use crate::{builtins, ops};
+use std::cmp::Ordering;
+
+#[derive(Drop)]
+enum Test {
+    All,
+    Never,
+    Leaf(bool),
+    Path(Vec<Value>),
+    Last(Value),
+    Logic(bool, Box<Test>, Box<Test>),
+}
+
+#[derive(Clone, Copy, Drop)]
+enum Pick {
+    Event,
+    Path,
+    Value,
+    Width,
+    Depth,
+    Length,
+}
+
+#[derive(Drop)]
+pub(crate) struct EventPlan {
+    test: Test,
+    pick: Pick,
+}
+
+// Keep evaluation errors separate from JSON errors. For example, the
+// length of a boolean must fail even when --stream-errors is active.
+#[derive(Drop)]
+pub(super) enum Output {
+    Ready(Value),
+    Measure(Value),
+}
+
+fn call(e: &Expr, want: &str) -> bool {
+    matches!(e, Expr::Call(n, a) if n == want && a.is_empty())
+}
+
+fn index(e: &Expr, want: i64) -> bool {
+    let Expr::Path(base, steps) = e else { return false; };
+    let [step] = steps.as_slice() else { return false; };
+    matches!(base.as_ref(), Expr::Id) && !step.range
+        && matches!(&step.lookup, Lookup::Index(Expr::Literal(Value::Int(i))) if *i == want)
+}
+
+fn last(e: &Expr) -> bool {
+    let Expr::Path(base, steps) = e else { return false; };
+    let [head, tail] = steps.as_slice() else { return false; };
+    matches!(base.as_ref(), Expr::Id) && !head.range && !tail.range
+        && matches!(&head.lookup, Lookup::Index(Expr::Literal(Value::Int(0))))
+        && matches!(&tail.lookup, Lookup::Index(Expr::Literal(Value::Int(-1))))
+}
+
+fn constant(e: &Expr, vars: &Bindings) -> Option<Value> {
+    match e {
+        Expr::Literal(v) => Some(v.clone()),
+        Expr::Var(k) => Some(vars.iter().rev().find(|(name, _)| name == k)?.1.clone()),
+        _ => None,
+    }
+}
+
+fn keys(e: &Expr, vars: &Bindings, path: &mut Vec<Value>) -> Option<()> {
+    if let Expr::Comma(l, r) = e {
+        keys(l, vars, path)?;
+        keys(r, vars, path)?;
+    } else {
+        path.push(constant(e, vars)?);
+    }
+    Some(())
+}
+
+impl Test {
+    fn parse(e: &Expr, vars: &Bindings) -> Option<Self> {
+        if let Expr::Logic(and, l, r) = e {
+            return Some(Self::Logic(*and, Box::new(Self::parse(l, vars)?), Box::new(Self::parse(r, vars)?)));
+        }
+        if let Expr::Pipe(l, r) = e && index(l, 0)
+            && let Expr::Binary(Op::Eq, a, b) = r.as_ref() && call(a, "type")
+            && matches!(b.as_ref(), Expr::Literal(Value::Str(s)) if s == "string")
+        {
+            return Some(Self::Never);
+        }
+        let Expr::Binary(Op::Eq, l, r) = e else { return None; };
+        if call(l, "length") {
+            return match constant(r, vars)? {
+                Value::Int(2) => Some(Self::Leaf(true)),
+                Value::Int(1) => Some(Self::Leaf(false)),
+                _ => None,
+            };
+        }
+        if matches!(l.as_ref(), Expr::Pipe(x, y) if index(x, 0) && call(y, "type"))
+            && matches!(r.as_ref(), Expr::Literal(Value::Str(s)) if s == "string")
+        {
+            return Some(Self::Never);
+        }
+        if last(l) { return Some(Self::Last(constant(r, vars)?)); }
+        if !index(l, 0) { return None; }
+        let mut path = Vec::new();
+        if let Expr::Collect(body) = r.as_ref() {
+            keys(body, vars, &mut path)?;
+        } else {
+            let Value::Array(values) = constant(r, vars)? else { return None; };
+            path = values.as_ref().clone();
+        }
+        Some(Self::Path(path))
+    }
+
+    fn accepts(&self, path: &[Value], leaf: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Never => false,
+            Self::Leaf(b) => *b == leaf,
+            Self::Path(keys) => keys.len() == path.len()
+                && keys.iter().zip(path).all(|(a, b)| ops::compare(a, b) == Ordering::Equal),
+            Self::Last(key) => ops::compare(path.last().unwrap_or(&Value::Null), key) == Ordering::Equal,
+            Self::Logic(and, l, r) => {
+                if l.accepts(path, leaf) == *and { r.accepts(path, leaf) } else { !*and }
+            }
+        }
+    }
+}
+
+impl EventPlan {
+    pub(super) fn all() -> Self { Self { test: Test::All, pick: Pick::Event } }
+
+    pub(crate) fn compile(expr: &Expr, vars: &Bindings) -> Option<Self> {
+        let (head, tail) = match expr {
+            Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
+            _ => (expr, None),
+        };
+        let (test, result) = if let Expr::Call(n, args) = head && n == "select" {
+            let [e] = args.as_slice() else { return None; };
+            (Test::parse(e, vars)?, tail)
+        } else {
+            (Test::All, Some(expr))
+        };
+        let pick = match result {
+            None | Some(Expr::Id) => Pick::Event,
+            Some(e) if index(e, 0) => Pick::Path,
+            Some(e) if index(e, 1) => Pick::Value,
+            Some(e) if call(e, "length") => Pick::Width,
+            Some(Expr::Pipe(l, r)) if call(r, "length") && index(l, 0) => Pick::Depth,
+            Some(Expr::Pipe(l, r)) if call(r, "length") && index(l, 1) => Pick::Length,
+            _ => return None,
+        };
+        if matches!((&test, pick), (Test::All, Pick::Event)) { return None; }
+        Some(Self { test, pick })
+    }
+
+    pub(super) fn accepts(&self, path: &[Value], leaf: bool) -> bool {
+        self.test.accepts(path, leaf)
+    }
+
+    pub(super) fn mode<'a>(&self, accept: bool, count: &'a mut usize) -> StringMode<'a> {
+        if !accept { return StringMode::Skip; }
+        match self.pick {
+            Pick::Length => StringMode::Count(count),
+            Pick::Value | Pick::Event => StringMode::Event,
+            _ => StringMode::Skip,
+        }
+    }
+
+    pub(super) fn output(&self, path: &[Value], value: Option<Value>) -> Output {
+        Output::Ready(match self.pick {
+            Pick::Event => {
+                let key = Value::array(path.to_vec());
+                match value {
+                    Some(v) => Value::array(vec![key, v]),
+                    None => Value::array(vec![key]),
+                }
+            }
+            Pick::Path => Value::array(path.to_vec()),
+            Pick::Depth => builtins::size(path.len()),
+            Pick::Width => Value::Int(if value.is_some() { 2 } else { 1 }),
+            Pick::Value => value.unwrap_or(Value::Null),
+            Pick::Length => return Output::Measure(value.unwrap_or(Value::Null)),
+        })
+    }
+}

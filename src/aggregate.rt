@@ -3,6 +3,7 @@
 mod condition;
 mod groups;
 mod summary;
+mod winner;
 pub(crate) use summary::Node;
 use condition::{Needs, Test};
 use crate::json::{ArraySink, Value};
@@ -17,6 +18,7 @@ enum Kind {
     Reduce(Op, Value),
     Nth(usize),
     Groups(groups::Grouping),
+    Best(std::rc::Rc<winner::Choice>),
 }
 
 #[derive(Clone, Default, Drop)]
@@ -54,6 +56,7 @@ enum State {
     Total(Value),
     Nth(usize, Option<Value>),
     Groups(Box<groups::Groups>),
+    Best(Box<winner::Winner>),
     Failed(String),
 }
 
@@ -85,6 +88,7 @@ impl Progress {
             State::Total(v) => v,
             State::Nth(_, v) => v.unwrap_or(Value::Null),
             State::Groups(g) => g.finish()?,
+            State::Best(winner) => winner.finish()?,
             State::Failed(e) => return Err(e),
         })
     }
@@ -98,6 +102,8 @@ impl Spec {
     fn include(&self, needs: &mut Needs) {
         if let Kind::Groups(g) = &self.kind {
             g.include(needs);
+        } else if let Kind::Best(choice) = &self.kind {
+            choice.include(needs);
         } else {
             condition::inputs(needs, self.test.as_ref(), &self.field, &self.kind);
         }
@@ -111,6 +117,7 @@ impl Spec {
             Kind::Reduce(_, seed) => State::Total(seed.clone()),
             Kind::Nth(index) => State::Nth(*index, None),
             Kind::Groups(g) => State::Groups(Box::new(g.start())),
+            Kind::Best(c) => State::Best(Box::new(winner::Winner::new(c.clone()))),
         };
         Progress { state, map_error: None }
     }
@@ -120,6 +127,12 @@ impl Spec {
         let state = &mut progress.state;
         match state {
             State::Failed(_) if !self.eager_map => return,
+            State::Best(winner) => {
+                if let Err(e) = winner.push(item) {
+                    progress.map_error = Some(e);
+                }
+                return;
+            }
             State::Groups(groups) => {
                 if let Kind::Groups(g) = &self.kind {
                     if let Err(e) = g.push(groups, item) {
@@ -171,7 +184,7 @@ impl Spec {
                 Kind::Reduce(op, _) => ops::binary(*op, total, &value).map(|v| *total = v),
                 _ => builtins::sum_item(total, &value),
             },
-            State::Failed(_) | State::Groups(_) => return,
+            State::Failed(_) | State::Groups(_) | State::Best(_) => return,
         };
         if let Err(e) = result {
             *state = State::Failed(e);
@@ -183,6 +196,7 @@ impl Spec {
 pub(crate) struct Plan {
     spec: Spec,
     fields: Needs,
+    selection: Option<Box<Node>>,
     progress: Option<Progress>,
 }
 
@@ -193,7 +207,11 @@ impl Plan {
             fields = Some(Vec::new());
             spec.include(&mut fields);
         }
-        Self { spec, fields, progress: None }
+        let selection = match &spec.kind {
+            Kind::Groups(g) => g.selection().map(Box::new),
+            _ => None,
+        };
+        Self { spec, fields, selection, progress: None }
     }
 
     pub(crate) fn finish(&mut self) -> Result<Option<Value>, cli::Failure> {
@@ -218,6 +236,8 @@ impl ArraySink for Plan {
     fn begin(&mut self) { self.progress = Some(self.spec.start()); }
 
     fn item_fields(&self) -> Option<&[String]> { self.fields.as_deref() }
+
+    fn selection(&self) -> Option<&Node> { self.selection.as_deref() }
 
     fn item_path(&self) -> Option<&[Value]> {
         if self.spec.test.is_some() || matches!(self.spec.kind, Kind::Groups(_) | Kind::Nth(_)) {
@@ -387,4 +407,27 @@ fn recognize(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Kind, Opt
 pub(crate) fn plan(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Plan)> {
     let (path, kind, test, field, eager_map) = recognize(expr, vars)?;
     Some((path, Plan::new(Spec { kind, field, test, eager_map })))
+}
+
+// Slurp consumes the entire file before any output. Once a pure grouping
+// has produced its summary, the rest of the filter can use the ordinary
+// evaluator with an exhausted input cursor, including additional groups.
+pub(crate) fn pipeline<'a>(
+    expr: &'a Expr, vars: &cli::Bindings, slurp: bool, limit: Option<usize>,
+) -> Option<(Vec<Value>, Plan, Option<&'a Expr>)> {
+    if slurp && let Expr::Pipe(left, right) = expr
+        && let Expr::Pipe(map, tail) = right.as_ref()
+        && let Some(mut grouping) = groups::compile(left, map, vars)
+    {
+        grouping.limit = limit;
+        let spec = Spec::new(Kind::Groups(grouping), Field::default());
+        return Some((Vec::new(), Plan::new(spec), Some(tail.as_ref())));
+    }
+    let (keys, mut p) = plan(expr, vars)?;
+    if slurp && !keys.is_empty() { return None; }
+    if limit.is_some() {
+        let Kind::Groups(g) = &mut p.spec.kind else { return None; };
+        g.limit = limit;
+    }
+    Some((keys, p, None))
 }

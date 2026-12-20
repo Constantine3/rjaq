@@ -159,8 +159,19 @@ printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
 [流式事件](https://jqlang.org/manual/v1.8/#streaming)保留输入顺序和重复键。
 `--stream` 遇到标量或空容器时输出 `[path,value]`，非空容器结束时输出
 `[lastChildPath]`。例如 `[1,{}]` 会依次产生 `[[0],1]`、`[[1],{}]` 和 `[[1]]`。
-解析器只保留当前路径和正在读取的值。单个超长字符串仍是一个事件，
-收集事件的过滤器也会占用相应内存。
+用 `length == 2` 排除重复最后一个子项路径的结束事件。
+下面两条查询分别返回模型名称及其 Unicode 字符数。
+
+```sh
+rjaq --stream 'select(length == 2 and .[0] == ["request","model"]) | .[1]' examples/ai/context.json
+rjaq --stream 'select(length == 2 and .[0][-1] == "model") | (.[1] | length)' examples/ai/context.json
+```
+
+在 `--stream` 和 `--stream-errors` 模式下，解析器可以在分配字符串前判断
+完整路径或最后一个路径分量是否匹配。跳过的正文仍会校验，字符数按解码后的
+Unicode 标量分块计算，包括跨缓冲区的转义。只取路径的 `.[0]` 也会跳过正文。
+当前路径及对象键仍需放入内存。返回原值或收集完整事件时可能需要容纳整条字符串。
+任意读取输入的过滤器、`-s` 和 `-n` 沿用普通事件处理。
 
 遇到 JSON 语法错误时，`--stream` 保留已输出的事件，以状态码 5 退出。
 `--stream-errors` 自动开启流式解析，输出 `[message,path]`，从下一行继续读取，
@@ -218,7 +229,39 @@ rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usa
   `unique_by` 后接 `length` 可统计不同键的数量。组按键排序，组内按输入顺序累加。
   内存随组数、去重键数量和各累加器大小增长。
 - 返回完整组、读取额外输入、具有多个输出的谓词及动态路径仍可使用通用求值器。
-  对超长字符串使用 `--stream` 时，每条字符串事件仍需容纳完整值。
+
+### 乱序轨迹和分组上限
+
+在仓库根目录运行以下合成 JSONL 示例。示例使用带有稳定标识符和数字序号的记录。
+处理供应商导出数据时，请先按示例整理字段。
+
+```sh
+rjaq -cs --max-groups 10000 -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/usage.jq examples/ai/usage.jsonl
+rjaq -cs -f examples/ai/otel.jq examples/ai/otel.jsonl
+rjaq -cs -f examples/ai/mcp.jq examples/ai/mcp.jsonl
+```
+
+- [最新轨迹](../examples/ai/trace-latest.jq)按运行、事件、区段、调用和尝试分组。
+  取 `seq` 最大的快照，最大值相同时保留最后出现的一条。失败后重试成功会增加
+  `failed_attempts`，`failed_calls` 保持不变。没有最终结果的调用计为待完成。
+  同一组的快照须使用稳定的标识符。
+- [Token 用量](../examples/ai/usage.jq)读取简化的 Claude、OpenAI 和 Codex 记录。
+  每轮对话保留一条累计用量快照，按来源、模型、会话和智能体汇总已有的输入和输出
+  计数。缺少计数的轮次会计入 `incomplete`。若原始记录是增量，请先转换为累计快照。
+- [OpenTelemetry](../examples/ai/otel.jq)读取展平的追踪区段，输出父子关系，
+  统计缺失的父区段和状态码为 2 的错误区段。
+- [MCP](../examples/ai/mcp.jq)读取已关联请求和响应、带有尝试编号的 `tools/call` 记录。
+  缺少 `elapsed_ms` 的尝试计为待完成。错误率按已完成的尝试计算，包含 RPC 错误和工具失败。
+
+解释器能识别 `group_by` 后接 `map(max_by(.seq) | .status)` 的查询，
+也支持类似的 `min_by` 和固定对象投影。每个键保留一个候选结果。使用 `-s` 时，
+后续过滤器可继续处理结果数组。分组键有序时无需查找索引，首次乱序时才构建索引。
+
+`--max-groups N` 是 rjaq 的可选参数，用于 `-s` 读取 JSONL 时限制每个文件首个
+流式分组表或去重计数表的键数。达到上限后仍可更新已有键。遇到新键时以状态码 5 退出，
+不输出该文件的部分摘要。不支持的查询以状态码 2 退出。上限只约束键数，
+大字段、嵌套表和后续过滤器仍可能占用更多内存。默认不限制。
 
 ### 为什么这些查询更快
 
@@ -282,7 +325,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-发布 0.4.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
+发布 0.5.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[源码统计](../scripts/check-dialect.py)
 显示，`src/` 中有 52 个 `#[total]` 标注和 191 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。

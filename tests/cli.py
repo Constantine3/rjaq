@@ -209,6 +209,38 @@ class Compatibility(CLI):
             ]])
         self.check(args, "", [[]])
 
+    def test_latest_trace_and_usage(self):
+        for example, source, expected in [
+            ("trace-latest", "trace", [
+                dict(run_id="alerts", input_tokens=0, output_tokens=0, calls=1, attempts=1,
+                     retries=0, failed_attempts=0, failed_calls=0, pending=1),
+                dict(run_id="trip", input_tokens=380, output_tokens=86, calls=2, attempts=3,
+                     retries=1, failed_attempts=1, failed_calls=0, pending=0)]),
+            ("usage", "usage", [
+                dict(source="claude", model="demo-b", session_id="s1", agent_id="reviewer",
+                     turns=1, incomplete=0, input_tokens=200, output_tokens=60),
+                dict(source="codex", model="demo-c", session_id="s2", agent_id="worker",
+                     turns=2, incomplete=1, input_tokens=300, output_tokens=21),
+                dict(source="openai", model="demo-a", session_id="s1", agent_id="planner",
+                     turns=2, incomplete=0, input_tokens=180, output_tokens=54)]),
+            ("otel", "otel", [
+                dict(trace="abc", spans=3, roots=1, errors=1, missing_parents=0, edges=[
+                    dict(parent="01", child="02", name="tools/call"),
+                    dict(parent="02", child="03", name="db.read")]),
+                dict(trace="def", spans=1, roots=0, errors=0, missing_parents=1, edges=[
+                    dict(parent="01", child="02", name="model.request")])]),
+            ("mcp", "mcp", [
+                dict(tool="read", completed=1, pending=0, errors=1, error_percent=100, total_ms=20, max_ms=20),
+                dict(tool="search", completed=2, pending=0, errors=1, error_percent=50, total_ms=160, max_ms=100),
+                dict(tool="write", completed=0, pending=1, errors=0, error_percent=None, total_ms=0, max_ms=None)]),
+        ]:
+            args = ["-cs", "-f", AI / (example + ".jq")]
+            fixture = AI / (source + ".jsonl")
+            self.check([*args, fixture], "", [expected])
+            rows = fixture.read_text(encoding="utf-8").splitlines()
+            self.check(args, "\n".join(rows[::-1] * 2), [expected])
+            self.check(args, "", [[]])
+
     def test_wide_object_index(self):
         names = ["雪", "a\0b", ""] + [f"call-{i}" for i in range(256)]
         events = [{"id": name, "n": i} for i, name in enumerate(names + names[::-1])]

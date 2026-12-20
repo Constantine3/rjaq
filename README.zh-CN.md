@@ -31,13 +31,13 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 ```
 
 在仓库根目录运行以下命令，一次扫描提取[模型日志](examples/ai/context.json)中的多项数据，
-或按运行分组[统计调用和重试次数](examples/ai/trace-summary.jq)，输入来自[示例轨迹](examples/ai/trace.jsonl)。
+或按运行分组[区分重试与最终失败](examples/ai/trace-latest.jq)，输入来自[示例轨迹](examples/ai/trace.jsonl)。
 
 ```sh
 rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usage.total_tokens}' examples/ai/context.json
 # {"model":"demo-planner","n":7,"tokens":314}
 
-rjaq -cs -f examples/ai/trace-summary.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 ```
 
 作为智能体工具使用时，用 `--arg` 或 `--argjson` 传参，配合 `-c` 返回紧凑的 JSON。
@@ -47,19 +47,20 @@ rjaq -cs -f examples/ai/trace-summary.jq examples/ai/trace.jsonl
 ## AI 日志性能
 
 每格为**耗时（毫秒）/ 峰值常驻内存（MiB）**，分别取 Linux x86-64 上 5 次测量的中位数。
-[完整基准](docs/ai-benchmarks.md)覆盖 22 个合成场景，并列出与 rjaq 0.3.0 的对比。
+[完整基准](docs/ai-benchmarks.md)覆盖 29 个合成场景和 3 项独立的 1 GiB 查询，并列出与 rjaq 0.4.0 的对比。
 
-| 场景 | rjaq 0.4.0 | jq 1.8.2 | jaq 3.2.0 |
+| 场景 | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| 统计 100,000 次调用中的错误数 | 57.47 / 2.08 | 412.43 / 114.77 | 269.95 / 140.53 |
-| 对 8,192 条消息中的助手 token 求和 | 25.01 / 2.08 | 344.04 / 71.00 | 107.52 / 80.36 |
-| 提取 4 项上下文信息 | 25.45 / 2.08 | 351.14 / 71.00 | 114.38 / 82.57 |
-| 按 5,000 次运行分组统计 | 80.41 / 5.33 | 548.17 / 127.04 | 405.78 / 152.84 |
-| 对 32,768 条事件中的重试去重 | 54.17 / 12.87 | 297.54 / 50.04 | 268.40 / 72.82 |
+| 用 `--stream` 跨过 64 MiB 提示词读取 token 数 | 21.34 / 2.10 | 323.67 / 130.25 | — |
+| 提取 4 项上下文信息 | 24.75 / 2.10 | 334.79 / 71.00 | 103.65 / 82.54 |
+| 汇总 18,432 条乱序快照 | 42.80 / 10.18 | 245.08 / 42.03 | 178.65 / 62.78 |
+| 汇总 1,536 轮对话的 token 用量 | 21.80 / 7.00 | 115.30 / 28.50 | 82.95 / 44.63 |
+| 检查 128 条轨迹的父子关系和缺失的父区段 | 20.74 / 9.11 | 129.91 / 30.50 | 80.49 / 46.87 |
+| 统计 4,096 次 MCP 工具调用尝试 | 37.26 / 11.88 | 205.95 / 48.48 | 142.43 / 64.77 |
 
-0.4.0 可以为支持的过滤器一次扫描提取多个字段、聚合满足条件的记录、按组生成摘要。
-解析时会校验未使用的正文，并跳过其内存分配。分组键越多、保留的值越大，内存占用也越高。
-较复杂的过滤器仍使用通用求值器。
+横线表示不支持该选项。0.5.0 支持部分 `--stream` 过滤器跳过无关正文或分块统计字符数。
+[1 GiB 单字符串测试](tests/stream_scale.py)的峰值常驻内存最高为 2.10 MiB。返回完整字符串仍需相应内存。
+可配合 `-s` 使用 `--max-groups` 限制首个流式分组表的键数。
 
 ## Rattle 形式化验证
 

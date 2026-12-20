@@ -1,0 +1,5 @@
+{"traceId":"abc","spanId":"02","parentSpanId":"01","seq":4,"name":"tools/call","status":{"code":2}}
+{"traceId":"abc","spanId":"01","parentSpanId":"","seq":1,"name":"agent.run","status":{"code":1}}
+{"traceId":"abc","spanId":"02","parentSpanId":"01","seq":2,"name":"tools/call","status":{"code":0}}
+{"traceId":"abc","spanId":"03","parentSpanId":"02","seq":5,"name":"db.read","status":{"code":1}}
+{"traceId":"def","spanId":"02","parentSpanId":"01","seq":2,"name":"model.request"}

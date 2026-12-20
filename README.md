@@ -31,13 +31,13 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 ```
 
 From the repository root, try a single pass over the [model log](examples/ai/context.json)
-or [count calls and retries](examples/ai/trace-summary.jq) per run in the [trace](examples/ai/trace.jsonl).
+or [separate retries from final failures](examples/ai/trace-latest.jq) per run in the [trace](examples/ai/trace.jsonl).
 
 ```sh
 rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usage.total_tokens}' examples/ai/context.json
 # {"model":"demo-planner","n":7,"tokens":314}
 
-rjaq -cs -f examples/ai/trace-summary.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 ```
 
 For agent tools, bind inputs with `--arg` or `--argjson` and return compact JSON with `-c`.
@@ -47,20 +47,21 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 ## Performance on AI logs
 
 Each cell shows **milliseconds / peak RSS in MiB**, medians of 5 runs on Linux x86-64.
-The [full benchmark](docs/ai-benchmarks.md) covers 22 synthetic workloads and compares against rjaq 0.3.0.
+The [full benchmark](docs/ai-benchmarks.md) compares 29 synthetic workloads and 3 separate 1 GiB queries against rjaq 0.4.0.
 
-| Workload | rjaq 0.4.0 | jq 1.8.2 | jaq 3.2.0 |
+| Workload | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| Count errors in 100,000 calls | 57.47 / 2.08 | 412.43 / 114.77 | 269.95 / 140.53 |
-| Sum assistant tokens in 8,192 messages | 25.01 / 2.08 | 344.04 / 71.00 | 107.52 / 80.36 |
-| Read 4 context statistics | 25.45 / 2.08 | 351.14 / 71.00 | 114.38 / 82.57 |
-| Summarize 5,000 runs | 80.41 / 5.33 | 548.17 / 127.04 | 405.78 / 152.84 |
-| Deduplicate retries in 32,768 events | 54.17 / 12.87 | 297.54 / 50.04 | 268.40 / 72.82 |
+| Find tokens past a 64 MiB prompt with `--stream` | 21.34 / 2.10 | 323.67 / 130.25 | — |
+| Read 4 context fields and statistics | 24.75 / 2.10 | 334.79 / 71.00 | 103.65 / 82.54 |
+| Resolve 18,432 out-of-order snapshots | 42.80 / 10.18 | 245.08 / 42.03 | 178.65 / 62.78 |
+| Sum token usage across 1,536 turns | 21.80 / 7.00 | 115.30 / 28.50 | 82.95 / 44.63 |
+| Find span links and missing parents in 128 traces | 20.74 / 9.11 | 129.91 / 30.50 | 80.49 / 46.87 |
+| Measure 4,096 MCP tool attempts | 37.26 / 11.88 | 205.95 / 48.48 | 142.43 / 64.77 |
 
-In 0.4.0, supported filters can read several fields, aggregate matching rows and
-summarize groups in one pass. Skipping unused text while validating it saves
-allocations. Memory still grows with distinct keys and retained values.
-More complex filters use the general evaluator.
+A dash marks an unsupported option. In 0.5.0, supported `--stream` filters can
+skip unused strings or count characters in chunks. The [1 GiB test](tests/stream_scale.py)
+peaked at 2.10 MiB RSS. Returning a whole string still needs memory for it.
+Use `--max-groups` with `-s` to cap distinct keys in the first streaming table.
 
 ## Formal verification with Rattle
 

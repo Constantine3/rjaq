@@ -1,0 +1,7 @@
+{"source":"openai","model":"demo-a","session_id":"s1","agent_id":"planner","turn_id":"t1","seq":2,"response":{"usage":{"input_tokens":120,"output_tokens":42}}}
+{"source":"claude","model":"demo-b","session_id":"s1","agent_id":"reviewer","turn_id":"t2","seq":3,"message":{"usage":{"input_tokens":200,"output_tokens":60}}}
+{"source":"openai","model":"demo-a","session_id":"s1","agent_id":"planner","turn_id":"t1","seq":1,"response":{"usage":{"input_tokens":120,"output_tokens":8}}}
+{"source":"codex","model":"demo-c","session_id":"s2","agent_id":"worker","turn_id":"t1","seq":7,"payload":{"info":{"last_token_usage":{"input_tokens":300,"output_tokens":21}}}}
+{"source":"openai","model":"demo-a","session_id":"s1","agent_id":"planner","turn_id":"t2","seq":4,"response":{"usage":{"input_tokens":60,"output_tokens":12}}}
+{"source":"claude","model":"demo-b","session_id":"s1","agent_id":"reviewer","turn_id":"t2","seq":3,"message":{"usage":{"input_tokens":200,"output_tokens":60}}}
+{"source":"codex","model":"demo-c","session_id":"s2","agent_id":"worker","turn_id":"t2","seq":8,"payload":{"info":{}}}

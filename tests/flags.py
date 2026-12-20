@@ -653,6 +653,49 @@ class Flags(unittest.TestCase):
                 self.check(["-c", "length"], b'"' + text + b'"', f"{want}\n".encode())
         self.check(["-c", ".prompt | length"], b'{"prompt":"' + b"a" * 16384 + b'\\q"}', status=5)
 
+    def test_projected_events_validate_skipped_strings(self):
+        prefix = b'{"skip":"' + b'x' * 65537
+        good = prefix + b'","usage":{"total":5}}\n'
+        bad = prefix + b'\\q","usage":{"total":8}}\n'
+        query = 'select(length == 2 and .[0] == $path) | .[1]'
+        flags = ["-c", "--argjson", "path", '["usage","total"]', query]
+        self.check(["--stream", *flags], good + bad, b'5\n', status=5)
+        self.check(["--stream-errors", *flags], bad + good, b'5\n')
+        self.check(["--stream-errors", "-c", 'select(.[0] | type == "string") | .[1]'],
+                   good + bad + good + bad, b'["skip"]\n["skip"]\n')
+        self.check(["-ce", "--stream", 'select(length == 2 and .[0][-1] == "total") | .[1]'],
+                   good + good, b'5\n5\n')
+        self.check(["-ce", "--stream", 'select(.[0] == ["absent"]) | .[1]'], good, status=4)
+
+    def test_projected_event_lengths_and_close_events(self):
+        text = b'x' * 8186 + '雪'.encode() + b'\\n\\uD83D\\uDE00'
+        data = b'{"s":"' + text + b'","s":"other","a":[{}]}'
+        self.check(["-c", "--stream", '.[1] | length'], data, b'8189\n5\n0\n0\n0\n')
+        self.check(["-c", "--stream", '.[0] | length'], data, b'1\n1\n2\n2\n1\n')
+        self.check(["-c", "--stream", 'select(.[0] == ["s"]) | .[1]'], data,
+                   b'"' + b'x' * 8186 + '雪\\n😀'.encode() + b'"\n"other"\n')
+        self.check(["-c", "--stream-errors", '.[1] | length'], b'"abc" true\n123', b'3\n', status=5)
+        self.check(["-c", "--stream", 'select(length == 1) | .[1]'], data, b'null\nnull\n')
+
+    def test_max_groups_limit_and_index_transition(self):
+        data = b'{"k":1,"seq":1}\n{"k":2,"seq":2}\n{"k":1,"seq":3}\n{"k":2,"seq":2}\n'
+        flags = ["-cs", "--max-groups", "2"]
+        for query, expected in [
+            ("group_by(.k) | map(max_by(.seq) | .seq)", b"[3,2]\n"),
+            ("group_by(.k) | map(length) | add", b"4\n"),
+            ("group_by(.k) | length", b"2\n"),
+            ("unique_by(.k) | length", b"2\n"),
+        ]:
+            self.check([*flags, query], data, expected)
+            self.check([*flags, query], data + b'{"k":3}', status=5)
+            self.check([*flags, query], b'{"k":1} {"k":2} {"k":3}', status=5)
+        count = "group_by(.k) | length"
+        self.check(["-cs", "--max-groups", "0", count], b"", b"0\n")
+        self.check(["-cs", "--max-groups", "0", count], data, status=5)
+        self.check(["-cs", "--max-groups", "-1", count], data, status=2)
+        self.check([*flags, "group_by(.k)"], data, status=2)
+        self.check(["--max-groups", "2", count], b"[]", status=2)
+
     def test_json_stream_events(self):
         data = b'{"a":1,"a":[true,{},[[]],null],"b":"ok"}\n[] {} 42'
         events = (b'[["a"],1]\n[["a",0],true]\n[["a",1],{}]\n[["a",2,0],[]]\n'

@@ -67,7 +67,7 @@ pub(crate) enum Node {
 impl Node {
     // Whole values and reductions over the same subtree cannot be
     // projected independently. Leave those queries to the evaluator.
-    fn add(&mut self, path: &[Value], index: usize, fold: Option<Plan>) -> Option<()> {
+    pub(super) fn add(&mut self, path: &[Value], index: usize, fold: Option<Plan>) -> Option<()> {
         if let Some((Value::Str(key), tail)) = path.split_first() {
             let Self::Branch(children) = self else {
                 return if fold.is_none() && matches!(self, Self::Whole) { Some(()) } else { None };

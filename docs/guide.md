@@ -171,8 +171,21 @@ printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
 order and duplicate keys. `--stream` emits `[path,value]` for a scalar or
 empty container and `[lastChildPath]` when a nonempty container ends.
 For example, `[1,{}]` gives `[[0],1]`, `[[1],{}]`, then `[[1]]`.
-The reader retains the open path and current token. A large string is
-one event, and filters that collect events need memory for them.
+Use `length == 2` to exclude close events that repeat the last child path.
+The two queries below return the model name and its Unicode character count.
+
+```sh
+rjaq --stream 'select(length == 2 and .[0] == ["request","model"]) | .[1]' examples/ai/context.json
+rjaq --stream 'select(length == 2 and .[0][-1] == "model") | (.[1] | length)' examples/ai/context.json
+```
+
+In `--stream` or `--stream-errors`, the reader can test an exact path or its
+last component before allocating a string value. It validates skipped text
+and counts decoded Unicode scalars in chunks, including escapes split over
+reads. A path-only `.[0]` projection also skips the payload. The open path,
+including object keys, must still fit in memory. Requesting an actual value
+or collecting complete events can require space for the full string.
+Filters that inspect arbitrary input, `-s` and `-n` use ordinary events.
 
 On malformed JSON, `--stream` stops with status 5 after any complete
 events. `--stream-errors` enables streaming, emits `[message,path]` and
@@ -240,8 +253,48 @@ filter above for the final status by `seq`.
   distinct counts. Groups are sorted by key and accumulated in input order.
   Memory grows with groups, distinct keys and the size of each accumulator.
 - Queries returning whole groups, reading more inputs or using multi-output
-  predicates or dynamic paths can use the general evaluator. Each string
-  event in `--stream` still needs room for the full value.
+  predicates or dynamic paths can use the general evaluator.
+
+### Out-of-order traces and group limits
+
+Try these synthetic JSONL examples from the repository root. They assume
+an explicit envelope with stable identifiers and numeric sequence numbers.
+Adapt a provider export to the sample fields before running these filters.
+
+```sh
+rjaq -cs --max-groups 10000 -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/usage.jq examples/ai/usage.jsonl
+rjaq -cs -f examples/ai/otel.jq examples/ai/otel.jsonl
+rjaq -cs -f examples/ai/mcp.jq examples/ai/mcp.jsonl
+```
+
+- [Latest trace](../examples/ai/trace-latest.jq) groups by run, event, span,
+  call and attempt. The largest `seq` wins. An equal maximum keeps the last
+  occurrence. A failed attempt followed by a successful retry contributes
+  to `failed_attempts` and leaves `failed_calls` unchanged. Calls without
+  a final outcome are pending. Use stable IDs on every snapshot.
+- [Token usage](../examples/ai/usage.jq) reads simplified Claude, OpenAI
+  and Codex records. It keeps one cumulative snapshot per turn and totals
+  available input and output counts by source, model, session and agent.
+  Missing counts increment `incomplete`. These records represent snapshots,
+  so convert token deltas before using this example.
+- [OpenTelemetry](../examples/ai/otel.jq) takes flattened spans, reports
+  parent-child edges and counts missing parents and spans with status code 2.
+- [MCP](../examples/ai/mcp.jq) expects joined `tools/call` records with an
+  attempt number. A missing `elapsed_ms` marks a pending attempt. The error
+  percentage counts RPC errors and tool failures among completed attempts.
+
+The interpreter recognizes `group_by` followed by `map(max_by(.seq) | .status)`
+and similar `min_by` or fixed object projections. It keeps a candidate for
+each key. With `-s`, the rest of the filter can process the resulting array.
+Ordered groups need no lookup index until a key arrives out of order.
+
+`--max-groups N` is an optional rjaq limit on the first streaming grouping
+or distinct-count table per JSONL file with `-s`. Existing keys can update
+at capacity. An additional key fails with exit status 5 and no partial
+summary for that file. Unsupported plans fail with status 2. This limit
+counts keys, so large values, nested tables and subsequent filters can
+still use more memory. The default is unlimited.
 
 ### Why these queries are faster
 
@@ -321,7 +374,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.4.0 we also reran the `verdict` step for both targets with
+For 0.5.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
 [Source counts](../scripts/check-dialect.py) include 52 `#[total]` annotations

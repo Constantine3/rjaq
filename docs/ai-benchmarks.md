@@ -2,47 +2,45 @@
 
 ## Reproduce the comparison
 
-Use the Linux x86-64 downloads from [rjaq 0.4.0](https://github.com/Constantine3/rjaq/releases/tag/v0.4.0),
+Use the Linux x86-64 downloads from [rjaq 0.5.0](https://github.com/Constantine3/rjaq/releases/tag/v0.5.0),
 [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0).
 The measured jq asset was `jq-linux-amd64` and the jaq asset was
 `jaq-x86_64-unknown-linux-gnu`. Put the executables on `PATH` as
 `rjaq`, `jq` and `jaq`. Run the [benchmark](../scripts/bench-ai.py)
-with Python 3 and GNU time at `/usr/bin/time`. It creates about 180 MiB
+with Python 3 and GNU time at `/usr/bin/time`. It creates about 248 MiB
 of temporary synthetic data under `TMPDIR` and removes it after the run.
 
 ```sh
 python3 scripts/bench-ai.py --repeat 5 > results.jsonl
 ```
 
-For a before-and-after run, also download [rjaq 0.3.0](https://github.com/Constantine3/rjaq/releases/tag/v0.3.0)
+For a before-and-after run, also download [rjaq 0.4.0](https://github.com/Constantine3/rjaq/releases/tag/v0.4.0)
 and supply it with `--before`. The measurements here used CPU 28 on an
 AMD EPYC 9K65. Choose a logical CPU available on your machine.
 
 ```sh
-taskset -c 28 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.4.0 \
-  --before /path/to/rjaq-0.3.0 --jq /path/to/jq-1.8.2 \
-  --jaq /path/to/jaq-3.2.0 --repeat 5 --check-summaries > results.jsonl
+taskset -c 28 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.5.0 \
+  --before /path/to/rjaq-0.4.0 --jq /path/to/jq-1.8.2 \
+  --jaq /path/to/jaq-3.2.0 --repeat 5 --check-streaming > results.jsonl
 ```
 
-The optional `--check-summaries` flag requires both median time and
-peak RSS to improve over 0.3.0 for each of the seven new summaries.
-The separate `--check-regressions` flag retains the trace and event
-checks from the [0.3.0 benchmark](https://github.com/Constantine3/rjaq/blob/v0.3.0/docs/ai-benchmarks.md).
-To repeat those checks, use `--before /path/to/rjaq-0.2.0` and
-`--check-regressions`. Both trace filters must run faster than 0.2.0
-and context event RSS must be lower than both 0.2.0 and jq. Against
-0.3.0, the single-condition filter time and context event RSS increased
-slightly, as shown below. Use at least three runs on a controlled host.
-Different allocators, CPUs and system load can change the results.
+The optional `--check-streaming` flag checks the 0.5.0 changes against
+0.4.0. All three 64 MiB string event queries must use less than 8 MiB RSS
+and improve on the baseline. Context event extraction and JSONL recovery
+must run faster. The five new grouping workloads must improve on both
+time and peak RSS. The earlier `--check-summaries` and `--check-regressions`
+flags keep their [original baselines](https://github.com/Constantine3/rjaq/blob/v0.4.0/docs/ai-benchmarks.md).
+Run these optional checks on a controlled host with at least three repetitions.
+Allocators, CPUs and system load affect the measurements.
 
 Each invocation reads the same regular file through stdin and uses compact
 output. The harness verifies exit status, empty stderr and exact stdout
-on every run. It warms up each pair of program and workload once, then
+for every measured sample. It warms up each pair of program and workload once, then
 shuffles the order with a fixed seed for each repetition. The timer covers
 process launch, parsing, evaluation, writing and waiting for the child.
-The peak resident set size comes from GNU time's `%M` in KiB. Each JSONL
-result contains the two medians and all measured samples.
+The peak resident set size comes from GNU time's `%M` in KiB. Each successful
+JSONL result contains both medians and all measured samples.
 
 ## Stable releases
 
@@ -51,73 +49,87 @@ separate medians of five runs. A dash indicates an unsupported filter
 or option. The shared token summation test uses the same `map` and `add`
 query on all three releases.
 
-| Workload | rjaq 0.4.0 | jq 1.8.2 | jaq 3.2.0 |
+| Workload | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| Count errors in 100,000 calls | 57.47 / 2.08 | 412.43 / 114.77 | 269.95 / 140.53 |
-| Sum assistant tokens in 8,192 messages | 25.01 / 2.08 | 344.04 / 71.00 | 107.52 / 80.36 |
-| Read message count and final token count | 24.62 / 1.83 | 350.70 / 71.00 | 106.44 / 80.55 |
-| Read 4 context statistics | 25.45 / 2.08 | 351.14 / 71.00 | 114.38 / 82.57 |
-| Count calls by status | 52.17 / 2.08 | 525.00 / 127.02 | 222.21 / 160.84 |
-| Summarize 5,000 runs | 80.41 / 5.33 | 548.17 / 127.04 | 405.78 / 152.84 |
-| Deduplicate retries in 32,768 events | 54.17 / 12.87 | 297.54 / 50.04 | 268.40 / 72.82 |
-| Read final token count | 23.45 / 2.08 | 342.44 / 71.00 | 96.36 / 80.34 |
-| Read last role | 23.62 / 2.08 | 366.12 / 71.00 | 98.73 / 80.31 |
-| Read token count via `--stream` | 58.75 / 2.08 | 322.31 / 2.25 | — |
-| Skip 64 MiB prompt | 20.24 / 2.08 | 329.80 / 130.25 | 90.67 / 154.29 |
-| Read token count via `--stream` past one 64 MiB string | 41.28 / 66.33 | 324.86 / 130.25 | — |
-| 64 MiB prompt length | 21.84 / 2.08 | 410.50 / 130.25 | 93.39 / 154.56 |
-| Count 8,192 messages | 23.45 / 2.08 | 335.30 / 71.00 | 95.20 / 80.53 |
-| Total tokens with `map` and `add` | 24.27 / 2.08 | 339.07 / 71.25 | 102.45 / 80.34 |
-| Total tokens with `sum` | 24.20 / 2.08 | — | — |
-| Total tokens with `reduce` | 24.46 / 2.08 | 335.29 / 71.00 | 99.89 / 82.34 |
-| Count 100,000 JSONL records | 46.84 / 1.83 | 327.42 / 114.76 | 173.75 / 140.54 |
-| Total tool duration with `reduce` | 52.47 / 2.08 | 356.63 / 114.52 | 219.83 / 142.34 |
-| Select failed tool calls | 66.80 / 2.08 | 253.86 / 2.25 | 232.22 / 12.28 |
-| Filter tool calls by status and duration | 73.32 / 2.08 | 259.70 / 2.25 | 240.08 / 12.35 |
-| Find JSONL errors via `--stream-errors` | 20.71 / 2.08 | 20.00 / 2.25 | — |
+| Count errors in 100,000 calls | 49.13 / 2.10 | 361.06 / 114.77 | 255.85 / 140.56 |
+| Sum assistant tokens in 8,192 messages | 24.96 / 2.10 | 335.07 / 71.00 | 103.65 / 80.36 |
+| Read message count and final token count | 23.59 / 1.85 | 329.12 / 71.00 | 94.98 / 80.53 |
+| Read 4 context statistics | 24.75 / 2.10 | 334.79 / 71.00 | 103.65 / 82.54 |
+| Count calls by status | 53.00 / 2.10 | 488.16 / 127.02 | 222.59 / 160.78 |
+| Summarize 5,000 runs | 68.83 / 5.10 | 525.85 / 127.04 | 402.60 / 152.80 |
+| Deduplicate retries in 32,768 events | 53.89 / 10.87 | 288.31 / 50.04 | 265.27 / 72.84 |
+| Read final token count | 23.75 / 2.10 | 328.41 / 71.00 | 94.97 / 80.34 |
+| Read last role | 23.64 / 2.10 | 329.55 / 71.00 | 94.87 / 80.28 |
+| Read token count via `--stream` | 24.31 / 2.10 | 309.66 / 2.25 | — |
+| Skip 64 MiB prompt | 21.37 / 2.10 | 322.79 / 130.25 | 92.52 / 154.29 |
+| Read token count via `--stream` past one 64 MiB string | 21.34 / 2.10 | 323.67 / 130.25 | — |
+| 64 MiB prompt length | 22.55 / 2.10 | 404.96 / 130.25 | 94.14 / 154.34 |
+| Count 8,192 messages | 23.68 / 2.10 | 329.23 / 71.00 | 94.44 / 80.61 |
+| Total tokens with `map` and `add` | 24.60 / 2.10 | 332.79 / 71.25 | 100.05 / 80.32 |
+| Total tokens with `sum` | 24.56 / 2.10 | — | — |
+| Total tokens with `reduce` | 24.84 / 2.10 | 331.88 / 71.00 | 99.55 / 82.32 |
+| Count 100,000 JSONL records | 46.34 / 1.85 | 316.96 / 114.76 | 167.85 / 140.52 |
+| Total tool duration with `reduce` | 52.05 / 2.10 | 343.98 / 114.52 | 221.91 / 142.33 |
+| Select failed tool calls | 64.74 / 2.10 | 253.66 / 2.25 | 239.81 / 12.31 |
+| Filter tool calls by status and duration | 70.14 / 2.10 | 258.29 / 2.25 | 246.25 / 12.28 |
+| Find JSONL errors via `--stream-errors` | 3.15 / 2.10 | 19.78 / 2.25 | — |
+| Character count via `--stream` for a 64 MiB string | 22.75 / 2.10 | 403.67 / 130.25 | — |
+| Match the last path component past a 64 MiB string | 21.13 / 2.10 | 322.80 / 130.25 | — |
+| Group 100,000 distinct call IDs | 77.98 / 47.80 | 550.85 / 147.27 | 463.54 / 158.77 |
+| Resolve 18,432 out-of-order snapshots | 42.80 / 10.18 | 245.08 / 42.03 | 178.65 / 62.78 |
+| Sum token usage across 1,536 turns | 21.80 / 7.00 | 115.30 / 28.50 | 82.95 / 44.63 |
+| Find span links and missing parents in 128 traces | 20.74 / 9.11 | 129.91 / 30.50 | 80.49 / 46.87 |
+| Measure 4,096 MCP tool attempts | 37.26 / 11.88 | 205.95 / 48.48 | 142.43 / 64.77 |
 
-## What changed since rjaq 0.3.0
+## What changed since rjaq 0.4.0
 
-Both tables use the same host, inputs and measurement method.
-The older release ran in the same shuffled sequence. Each cell again gives
-**milliseconds / peak RSS in MiB**.
+Both tables use the same host, inputs and measurements. Each cell gives
+**milliseconds / peak RSS in MiB**. Releases ran in the same shuffled sequence.
 
-| Workload | rjaq 0.3.0 | rjaq 0.4.0 |
+| Workload | rjaq 0.4.0 | rjaq 0.5.0 |
 |---|---:|---:|
-| Count errors in 100,000 calls | 90.34 / 91.48 | 57.47 / 2.08 |
-| Sum assistant tokens in 8,192 messages | 44.10 / 86.21 | 25.01 / 2.08 |
-| Read message count and final token count | 47.95 / 85.65 | 24.62 / 1.83 |
-| Read 4 context statistics | 43.34 / 86.09 | 25.45 / 2.08 |
-| Count calls by status | 93.69 / 95.93 | 52.17 / 2.08 |
-| Summarize 5,000 runs | 109.03 / 99.51 | 80.41 / 5.33 |
-| Deduplicate retries in 32,768 events | 65.66 / 42.03 | 54.17 / 12.87 |
-| Read final token count | 29.39 / 1.84 | 23.45 / 2.08 |
-| Read last role | 23.54 / 1.84 | 23.62 / 2.08 |
-| Read token count via `--stream` | 58.07 / 1.84 | 58.75 / 2.08 |
-| Skip 64 MiB prompt | 20.67 / 1.84 | 20.24 / 2.08 |
-| Read token count via `--stream` past one 64 MiB string | 40.85 / 66.09 | 41.28 / 66.33 |
-| 64 MiB prompt length | 21.76 / 1.84 | 21.84 / 2.08 |
-| Count 8,192 messages | 28.13 / 1.84 | 23.45 / 2.08 |
-| Total tokens with `map` and `add` | 24.16 / 2.09 | 24.27 / 2.08 |
-| Total tokens with `sum` | 24.18 / 2.09 | 24.20 / 2.08 |
-| Total tokens with `reduce` | 23.87 / 2.09 | 24.46 / 2.08 |
-| Count 100,000 JSONL records | 44.54 / 1.84 | 46.84 / 1.83 |
-| Total tool duration with `reduce` | 53.36 / 2.09 | 52.47 / 2.08 |
-| Select failed tool calls | 65.23 / 1.84 | 66.80 / 2.08 |
-| Filter tool calls by status and duration | 74.56 / 1.84 | 73.32 / 2.08 |
-| Find JSONL errors via `--stream-errors` | 20.51 / 1.84 | 20.71 / 2.08 |
+| Count errors in 100,000 calls | 50.65 / 2.08 | 49.13 / 2.10 |
+| Sum assistant tokens in 8,192 messages | 25.01 / 2.08 | 24.96 / 2.10 |
+| Read message count and final token count | 23.85 / 1.83 | 23.59 / 1.85 |
+| Read 4 context statistics | 25.03 / 2.08 | 24.75 / 2.10 |
+| Count calls by status | 52.13 / 2.08 | 53.00 / 2.10 |
+| Summarize 5,000 runs | 81.18 / 5.33 | 68.83 / 5.10 |
+| Deduplicate retries in 32,768 events | 53.12 / 12.87 | 53.89 / 10.87 |
+| Read final token count | 23.65 / 2.08 | 23.75 / 2.10 |
+| Read last role | 23.77 / 2.08 | 23.64 / 2.10 |
+| Read token count via `--stream` | 55.62 / 2.08 | 24.31 / 2.10 |
+| Skip 64 MiB prompt | 21.33 / 2.08 | 21.37 / 2.10 |
+| Read token count via `--stream` past one 64 MiB string | 40.96 / 66.33 | 21.34 / 2.10 |
+| 64 MiB prompt length | 22.58 / 2.08 | 22.55 / 2.10 |
+| Count 8,192 messages | 23.78 / 2.08 | 23.68 / 2.10 |
+| Total tokens with `map` and `add` | 24.83 / 2.08 | 24.60 / 2.10 |
+| Total tokens with `sum` | 24.66 / 2.08 | 24.56 / 2.10 |
+| Total tokens with `reduce` | 24.55 / 2.08 | 24.84 / 2.10 |
+| Count 100,000 JSONL records | 46.09 / 1.83 | 46.34 / 1.85 |
+| Total tool duration with `reduce` | 51.19 / 2.08 | 52.05 / 2.10 |
+| Select failed tool calls | 67.53 / 2.08 | 64.74 / 2.10 |
+| Filter tool calls by status and duration | 73.07 / 2.08 | 70.14 / 2.10 |
+| Find JSONL errors via `--stream-errors` | 19.96 / 2.08 | 3.15 / 2.10 |
+| Character count via `--stream` for a 64 MiB string | 42.16 / 66.33 | 22.75 / 2.10 |
+| Match the last path component past a 64 MiB string | 40.41 / 66.33 | 21.13 / 2.10 |
+| Group 100,000 distinct call IDs | 113.25 / 115.90 | 77.98 / 47.80 |
+| Resolve 18,432 out-of-order snapshots | 53.92 / 45.40 | 42.80 / 10.18 |
+| Sum token usage across 1,536 turns | 24.97 / 32.42 | 21.80 / 7.00 |
+| Find span links and missing parents in 128 traces | 22.67 / 34.09 | 20.74 / 9.11 |
+| Measure 4,096 MCP tool attempts | 42.37 / 45.46 | 37.26 / 11.88 |
 
-The first seven filters now use selective parsing and incremental
-aggregates. For example, the four-field summary reads the message
-array once, retains the role at one index and accumulates the assistant
-token count. Group summaries store keys and per-group state. The retry
-query also needs sets of distinct calls and attempts.
+For a supported path query the event reader knows which strings to skip
+before decoding their contents. It still checks syntax and escapes. With
+`--stream-errors` the error-only query can discard all valid events and
+pass the original error pairs to the filter. Recovery took 3.15 ms, down
+from 19.96 ms.
 
-Ordinary single-condition filtering took 1.57 ms longer in this run,
-while the two-condition filter took 1.24 ms less. Counting a whole trace
-took 2.30 ms longer. The context event query used about 0.24 MiB more
-resident memory and remained below jq. A single 64 MiB string still
-requires a full string event. Small differences can vary between runs.
+Snapshot queries retain candidates by key, including only the selected
+parts of nested records. When keys arrive in order the first grouping
+stage needs no separate lookup index. All five new grouping workloads
+used less time and memory. Some older queries moved in the other
+direction. Counting calls by status took 0.87 ms longer, summing trace
+durations took 0.86 ms longer, and several queries used 0.02 MiB more RSS.
 
 ## Fixtures and filters
 
@@ -156,7 +168,8 @@ returns 1,000 failed call IDs. With `--arg s error`, the filter
 returns 498 records. The recovery test finds 100 malformed
 token fields in a separate 10,000-record JSONL stream with
 `--stream-errors` and `select(.[0] | type == "string") | .[1]`.
-jq was slightly faster on recovery in this run.
+The additional `--stream` queries either count characters in `prompt` or match
+`.[0][-1] == "total_tokens"` after it.
 
 The trace summaries use `-s`. They count 1,000 errors, group calls by
 status or compute calls, errors and cumulative duration for each of
@@ -174,24 +187,78 @@ second attempt arriving first. The [retry summary](../examples/ai/trace-summary.
 returns 256 events, 64 distinct calls, 128 distinct attempts, 64 retries
 and 128 error events per run. Errors include duplicate snapshots.
 
+### Out-of-order and high-cardinality traces
+
+The distinct-key test uses `group_by(.call_id) | map(max_by(.duration_ms) | .status) | map(select(. == "error")) | length`
+on the 100,000-call trace. The four new synthetic logs below use sequence
+numbers 3, 1, 3 and 2 for each logical record. They repeat the newest
+snapshot and finish with an older one. Use `-cs -f` with the linked filters.
+
+- [Latest trace](../examples/ai/trace-latest.jq) reads 19.62 MiB across 128 runs.
+  Each run has 16 calls, 32 attempts and 4 model spans. Of 20 failed
+  attempts, 4 calls remain failed after retry.
+- [Token usage](../examples/ai/usage.jq) reads 12.93 MiB of simplified Claude,
+  Codex and OpenAI envelopes. There are 48 source, model, session and
+  agent combinations, each with 32 turns and 3,696 input and 96 output tokens.
+- [OpenTelemetry](../examples/ai/otel.jq) reads 16.84 MiB. Each of 128 traces
+  has 16 spans, 2 error statuses and 1 missing parent.
+- [MCP](../examples/ai/mcp.jq) reads 18.06 MiB. Each of 8 tools has 512
+  completed attempts and 64 errors, split between RPC and tool failures.
+  The total duration is 52,992 ms per tool.
+
+## Single 1 GiB string
+
+Run the separate comparison on a machine with several GiB of free memory
+and disk space. It uses the same versions, CPU and protocol as above.
+The input contains a single 1 GiB ASCII string followed by a usage object.
+The fixed path and the streaming path return `314`. The streaming character
+count returns `1073741824`. All three jq 1.8.2 queries consistently exited
+with status 5 and `Token too long` on this input. The script records this
+diagnostic separately and excludes failed runs from performance figures.
+A dash indicates an unsupported option. Cells show ms / peak RSS in MiB.
+
+```sh
+taskset -c 28 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.5.0 \
+  --before /path/to/rjaq-0.4.0 --jq /path/to/jq-1.8.2 \
+  --jaq /path/to/jaq-3.2.0 --repeat 5 --large-prompt > large.jsonl
+```
+
+| Workload | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
+|---|---:|---:|---:|
+| Read token count by fixed path | 308.31 / 2.10 | Token too long | 1451.62 / 2586.28 |
+| Read token count via `--stream` | 307.50 / 2.10 | Token too long | — |
+| Count characters via `--stream` | 329.68 / 2.10 | Token too long | — |
+
+| Workload | rjaq 0.4.0 | rjaq 0.5.0 |
+|---|---:|---:|
+| Read token count by fixed path | 308.71 / 2.08 | 308.31 / 2.10 |
+| Read token count via `--stream` | 623.27 / 1026.33 | 307.50 / 2.10 |
+| Count characters via `--stream` | 650.85 / 1026.33 | 329.68 / 2.10 |
+
+The [release check](../tests/stream_scale.py) also runs five queries under
+a 320 MiB virtual address space limit. It requires each to stay below
+8 MiB peak RSS. The fixed streaming path and suffix queries peaked at
+2.10 MiB. Character counting, returning just the paths and scanning
+for errors peaked at 1.85 MiB. RSS measures resident pages.
+
+```sh
+python3 tests/stream_scale.py rjaq
+```
+
 ## Memory and compatibility limits
 
-A separate scale check used a 1,079,902,260-byte object with 131,072
-assistant messages of 8 KiB and 512 tokens each, then one 6-token tool
-message. Under a 320 MiB virtual address space limit, a summary with the
-count, token sum and last role peaked at 2.08 MiB RSS. The assistant
-subtotal, counts by role, message count and three ways of summing tokens
-each peaked at 2.08 MiB as well. Summing individual content lengths
-peaked at 4.41 MiB. RSS measures resident pages. On this host the runtime
-reserves about 268 MiB of virtual address space at startup. A 32 MiB
-address space limit is too low even for `-n '1'`.
+`--max-groups N` caps the first streaming group or distinct-count table with
+`-s`. The default is unlimited. A cap on keys does not cap bytes, nested
+tables, subsequent pipeline stages or output. See the [guide](guide.md)
+for selection rules and error handling.
 
 Simple reductions retain the current selected fields and accumulator.
 Distinct object keys, a large selected element or a growing result may
 use substantial memory. Expressions with dynamic indexes, branching
 updates or additional input reads use the general evaluator. A type
-error can retain the offending value for diagnostics. `--stream` emits
-each string as a single event, so collecting events can also be costly.
+error can retain the offending value for diagnostics. When a filter requests the
+original string, `--stream` returns it as one event. Collecting complete
+events can also use substantial memory.
 
 The event format follows [jq streaming](https://jqlang.org/manual/v1.8/#streaming).
 rjaq preserves decimal spellings such as `1.2e3`. jq may print `1.2E+3`.

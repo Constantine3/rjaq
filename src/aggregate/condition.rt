@@ -41,7 +41,7 @@ impl Field {
         }
     }
 
-    fn include(&self, needs: &mut Needs) {
+    pub(super) fn include(&self, needs: &mut Needs) {
         if self.literal.is_none() {
             include(needs, &self.path);
         }

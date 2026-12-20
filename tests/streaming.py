@@ -1,6 +1,7 @@
 """Compare streaming plans with ordinary evaluation, including errors and fallbacks."""
 
 import argparse
+from itertools import chain
 import json
 from pathlib import Path
 import random
@@ -60,8 +61,60 @@ def cases():
             yield query, data, False
 
 
+def snapshot_cases():
+    rng = random.Random(501)
+    rows = [wire(dict(k=i % 65, seq=(i * 11) % 17, n=i, response={"usage": {"n": i}},
+                      log="skip" * 256)) for i in range(260)]
+    shuffled = rows.copy()
+    rng.shuffle(shuffled)
+    for query in [
+        'group_by(.k) | map(max_by(.seq) | {k,n,usage:.response.usage.n})',
+        'group_by(.k) | map(max_by(.seq) | .response.usage.n)',
+        'group_by(.k) | map(min_by(.seq))',
+        'group_by([.k,.seq]) | map(max_by(.n) | {k,n}) | group_by(.k) | map(length)',
+        'group_by(.k) | map({k:.[0].k,n:length,first:(min_by(.seq)|.n),last:(max_by(.seq)|.n)})',
+        'group_by(.k) | map(max_by(.seq) | .response.usage.n) | add',
+        'group_by(.k) | map(max_by(.seq.x) | .n)',
+        'group_by(.k) | map(max_by(.seq) | .response.usage.n) | (., inputs)',
+        'group_by(.k) | map(max_by(.seq) | .n, .[0])',
+        'group_by(.k) | map(max_by(.seq) | .n) | .[] | select(. > 10)',
+    ]:
+        for entries in [
+            [], rows, rows[::-1], shuffled, shuffled + shuffled,
+            sorted(rows, key=lambda x: json.loads(x)["k"]) + rows[:2],
+            [b'{"seq":9,"response":0}', b'{"seq":10,"response":{"usage":{"n":5}}}'],
+            [b'{"seq":1,"response":{"usage":{"n":3}},"response":{"usage":{"n":9}}}'],
+            [b'{"k":"a","seq":2,"n":1}', b'{"k":b"a","seq":2,"n":2}', b'{"k":0}', b'null'],
+            [b'{"seq":1,"response":true}', b'{"seq":2,"bad":"\\q"}'],
+            [b'{"seq":1,"k":1}', b'false', b'{"k":3}'],
+        ]:
+            yield query, b'\n'.join(entries), True
+            yield query, b'[' + b','.join(entries) + b']', False
+
+
+def event_cases():
+    data = [b'{} [] null 0 -1.5 "str"', b'{"t":"a","t":"\\uD83D\\uDE00","a":[{},[],4]}',
+            b'{"t":"' + b'x'*8183 + '雪'.encode() + b'\\n' + b'\\u263a'*3000 + b'"}',
+            b'"' + b'x'*8190 + b'\xe2\x82\xac\xff\xf0\x9f"', b'{"t":true,"v":false}',
+            b'{"bad":"' + b'v'*8193 + b'\\q"}\n{"t":"ok"}\n',
+            b'[1,]\nnull\n"z" "a"\n{"a":}\n[{}]', b'{"t":[1,2,{"t":3}]}', b'["abc" 1]']
+    for query in [
+        '.[0]', '.[1]', 'length', '.[1] | length', '.[0] | length',
+        'select(length == 2 and .[0] == ["t"]) | .[1]',
+        'select(.[0][-1] == "t" and length == 2) | (.[1] | length)',
+        'select(.[0] == ["t",2,"t"] or .[0] == [])',
+        'select(.[0] == $path) | .[1]', 'select(.[0] | type == "string") | .[1]',
+        'select((.[0]|type)=="string")', 'select(length == 1) | .[0]',
+        'select(.[1] != null) | .[0]', 'select(.[0] == ["t"]) | (.[1], .)',
+    ]:
+        for raw in data:
+            for mode in ["--stream", "--stream-errors"]:
+                yield query, raw, mode
+
+
 def run(program, query, data, slurp):
-    proc = subprocess.run([program, "-sc" if slurp else "-c", "--argjson", "min", "0",
+    flags = ["-c", slurp] if isinstance(slurp, str) else ["-sc" if slurp else "-c"]
+    proc = subprocess.run([program, *flags, "--argjson", "path", '["t"]', "--argjson", "min", "0",
                            "--arg", "k", "a", query], input=data, capture_output=True, timeout=10)
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -72,7 +125,7 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Also compare with a previous rjaq release")
     args = parser.parse_args()
     count = 0
-    for query, data, slurp in cases():
+    for query, data, slurp in chain(cases(), snapshot_cases(), event_cases()):
         # A local definition keeps the control off all selective input paths.
         plain = run(args.program, "def original: .; original | (" + query + ")", data, slurp)
         fast = run(args.program, query, data, slurp)

@@ -15,15 +15,26 @@ checks, measurements and support in the Rattle toolchain.
 - Compare with 0.3.0 and stable jq and jaq. Check malformed input, duplicate
   keys, empty selections, mixed group keys and failure ordering.
 
-## Next · Large values and richer traces
+## 0.5.0 · Large strings and out-of-order traces
 
-- Avoid building a single huge string when an event filter only needs
-  its path or length. Preserve complete values for observable events.
-- Track the latest snapshot per run, span, call and attempt for unordered
-  logs. Keep retries and duplicate snapshots distinct. Explore bounded
-  memory for high-cardinality grouping and spill to disk.
-- Extend examples and benchmarks to model-provider logs, OpenTelemetry
-  spans and MCP tool traffic. Include out-of-order and partial records.
+- Stream path and length queries over a 1 GiB string with less than 8 MiB
+  peak RSS in the [scale check](../tests/stream_scale.py). Preserve full
+  values when requested and validate unselected strings.
+- Retain the latest snapshot per group with `max_by`, resolve retries and
+  handle missing or repeated records. Bound the first streaming table
+  with `--max-groups`. Ordered keys can avoid a separate lookup index.
+- Ship [examples](../examples/ai/) for Claude, OpenAI and Codex token usage,
+  OpenTelemetry spans and MCP tools. Compare 29 workloads with 0.4.0
+  and stable jq and jaq.
+
+## Next · 0.6.0 target for large groups
+
+- Measure peak RSS as the number of keys grows from 100,000 to 1,000,000
+  and 10,000,000, including shuffled and interleaved traces.
+- Explore byte budgets and spilling group state to disk. Check ordering,
+  tied sequence numbers, error precedence and temporary file cleanup.
+- Extend limits to nested groups and later stages. Track memory separately
+  for input, intermediate tables and output.
 
 ## Ongoing · Reliability and releases
 
@@ -37,7 +48,7 @@ checks, measurements and support in the Rattle toolchain.
   field selection and aggregate invariants.
 - Document the project license once the owner selects the terms.
 
-## Later · CLI compatibility and platforms
+## Later · 0.7.0 CLI goals and the path to 1.0
 
 - Evaluate `fromstream`, `tostream`, `truncate_stream`, `--jsonargs`, `--seq`
   and `--unbuffered`. Document intentional jq and jaq differences.

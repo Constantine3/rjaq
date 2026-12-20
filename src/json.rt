@@ -8,6 +8,8 @@ use std::rc::Rc;
 use crate::aggregate::Node;
 use crate::cursor::{deeper, MAX_DEPTH};
 
+mod event_plan;
+pub(crate) use event_plan::EventPlan;
 mod events;
 pub(crate) use events::Events;
 
@@ -487,6 +489,7 @@ pub(crate) trait ArraySink: Drop {
     // None discards an element after validating it. An empty path keeps it.
     fn item_path(&self) -> Option<&[Value]> { Some(&[]) }
     fn item_fields(&self) -> Option<&[String]> { None }
+    fn selection(&self) -> Option<&Node> { None }
     fn push(&mut self, item: &Value);
 }
 
@@ -497,6 +500,7 @@ enum Keep<'a> {
     All,
     Fields(&'a [String]),
     Branch(&'a mut [(String, Node)]),
+    Project(&'a [(String, Node)]),
     Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
     Fold(&'a mut (dyn ArraySink + 'static)),
     Keys,
@@ -514,6 +518,9 @@ impl<'a> Keep<'a> {
     }
 
     fn item(sink: &'a dyn ArraySink) -> Self {
+        if let Some(Node::Branch(children)) = sink.selection() {
+            return Self::Project(children);
+        }
         match sink.item_fields() {
             Some([]) => Self::Skip,
             Some(fields) => Self::Fields(fields),
@@ -544,6 +551,13 @@ impl<'a> Keep<'a> {
         match self {
             // The in-buffer key scan already ruled out these fields.
             Self::Fields(_) | Self::Path(Value::Str(_), _, _) if matches!(key, Value::Null) => Keep::Skip,
+            Self::Project(children) => {
+                match children.iter().find(|(s, _)| crate::ops::string_key(key, s)) {
+                    Some((_, Node::Branch(sub))) => Keep::Project(sub),
+                    Some(_) => Keep::All,
+                    None => Keep::Skip,
+                }
+            }
             Self::Branch(children) => {
                 match children.iter_mut().find(|(s, _)| crate::ops::string_key(key, s)) {
                     Some((_, child)) => Keep::node(child),
@@ -752,7 +766,7 @@ impl<S: Source> Reader<S> {
                 Err(self.error("JSON nesting limit exceeded"))
             }
             // A type error includes the original value in its diagnostic.
-            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _) | Keep::Fields(_) | Keep::Branch(_)) => {
+            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_)) => {
                 self.array(deeper(depth), Keep::All)
             }
             Some(b'[') => self.array(deeper(depth), keep),
@@ -815,7 +829,7 @@ impl<S: Source> Reader<S> {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Keys | Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);

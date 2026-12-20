@@ -2020,3 +2020,68 @@ fn numeric_aggregates_keep_lexemes_and_respect_local_converters() {
     check("def convert(toboolean): map(toboolean); convert(not)", "[true,false]", &["[false,true]"]);
     check("try map(tonumber) catch .", r#"["2","x","z"]"#, &[r#""cannot parse \"x\" as number""#]);
 }
+
+#[test]
+#[unconfined]
+fn projected_events_split_utf8_and_escapes() {
+    let data = format!(r#"{{"drop":"{}","t":"{}雪\uD83D\uDE00\n"}}"#, "q".repeat(19000), "x".repeat(8189));
+    for (query, expected) in [
+        (r#"select(.[0] == ["t"] and length == 2) | .[1] | length"#, "8192"),
+        (r#"select(.[0][-1] == "t" and length == 2) | .[0]"#, r#"["t"]"#),
+        ("select(length == 1) | .[1]", "null"),
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        for width in [1, 2, 3, 17, 4096, 8191, 8192] {
+            let plan = json::EventPlan::compile(&expr, &Vec::new()).unwrap();
+            let mut events = json::Events::planned(false, plan);
+            let source = Cursor::new(data.as_bytes().to_vec());
+            let mut stream = json::Stream::new(BufReader::with_capacity(width, source));
+            let value = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(json::stringify(&value).as_str(), expected);
+            assert!(events.read(&mut stream).unwrap().is_none());
+        }
+    }
+    for q in ["select(.[1]) | .[0]", "select(input)", ".[1] | length, .", ".[1] | inputs"] {
+        let expr = crate::parser::parse(q).unwrap();
+        assert!(json::EventPlan::compile(&expr, &Vec::new()).is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn latest_snapshot_projects_nested_envelopes_and_keeps_last_tie() {
+    use crate::json::ArraySink;
+    let query = "group_by(.k) | map(max_by(.seq) | {k, n:.response.usage.n}) | length";
+    let expr = crate::parser::parse(query).unwrap();
+    let (_, mut plan, tail) = crate::aggregate::pipeline(&expr, &Vec::new(), true, Some(2)).unwrap();
+    assert!(tail.is_some());
+    assert!(plan.selection().is_some());
+    let data = r#"{"k":1,"seq":1,"response":5}
+        {"k":2,"seq":9,"response":{"usage":{"n":8,"extra":2},"text":"hidden"}}
+        {"k":1,"seq":3,"response":{"usage":{"n":4}}}
+        {"k":2,"seq":1,"response":true}
+        {"k":1,"seq":3,"response":{"usage":{"n":5}}}"#;
+    let mut stream = json::Stream::new(BufReader::with_capacity(3, Cursor::new(data.as_bytes().to_vec())));
+    plan.begin();
+    while let Some(row) = stream.read_item(&plan).unwrap() {
+        let projected = json::stringify(&row);
+        assert!(!projected.contains("hidden") && !projected.contains("extra"));
+        plan.push(&row);
+    }
+    let result = plan.finish().unwrap().unwrap();
+    assert_eq!(json::stringify(&result).as_str(), r#"[{"k":1,"n":5},{"k":2,"n":8}]"#);
+}
+
+#[test]
+#[unconfined]
+fn snapshot_projection_errors_follow_the_winning_row() {
+    use crate::json::ArraySink;
+    for (order, fails) in [("max_by", false), ("min_by", true)] {
+        let expr = crate::parser::parse(&format!("group_by(.k) | map({}(.seq) | .details.n)", order)).unwrap();
+        let (_, mut plan) = crate::aggregate::plan(&expr, &Vec::new()).unwrap();
+        plan.begin();
+        plan.push(&cli::single(r#"{"seq":1,"details":true}"#).unwrap());
+        plan.push(&cli::single(r#"{"seq":2,"details":{"n":7}}"#).unwrap());
+        assert_eq!(plan.finish().is_err(), fails);
+    }
+}

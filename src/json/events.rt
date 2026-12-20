@@ -1,7 +1,8 @@
 //! Pull one jq streaming event per input request. The path doubles as
 //! the stack. Each open array stores its index, each open object its
 //! current key (null until the colon). No parent value is constructed.
-use super::{BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
+use super::event_plan::{EventPlan, Output};
+use super::{StringMode, BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
 
 #[derive(Clone, Copy, Drop)]
 enum State {
@@ -16,11 +17,20 @@ pub(crate) struct Events {
     path: Vec<Value>,
     state: State,
     errors: bool,
+    plan: EventPlan,
 }
 
 impl Events {
     pub(crate) fn new(errors: bool) -> Self {
-        Self { path: Vec::new(), state: State::First, errors }
+        Self::planned(errors, EventPlan::all())
+    }
+
+    pub(crate) fn planned(errors: bool, plan: EventPlan) -> Self {
+        Self { path: Vec::new(), state: State::First, errors, plan }
+    }
+
+    pub(crate) fn recovering(&self) -> bool {
+        matches!(self.state, State::Recover)
     }
 
     pub(crate) fn read<R: Read + Drop>(
@@ -33,7 +43,9 @@ impl Events {
             return Err((2, error));
         }
         match result {
-            Ok(event) => Ok(event),
+            Ok(None) => Ok(None),
+            Ok(Some(Output::Ready(v))) => Ok(Some(v)),
+            Ok(Some(Output::Measure(v))) => crate::builtins::length(&v).map(Some).map_err(|e| (5, e)),
             Err(e) if self.errors => {
                 // Do not wait for another line before delivering the error.
                 self.state = State::Recover;
@@ -46,15 +58,12 @@ impl Events {
         }
     }
 
-    fn leaf(&mut self, value: Value) -> Value {
-        self.state = State::AfterValue;
-        Value::array(vec![Value::array(self.path.clone()), value])
-    }
-
-    fn next<S: Source>(&mut self, r: &mut Reader<S>) -> Result<Option<Value>, String> {
+    fn next<S: Source>(&mut self, r: &mut Reader<S>) -> Result<Option<Output>, String> {
         if matches!(self.state, State::Recover) {
             while !matches!(r.peek(), None | Some(b'\n')) {
-                r.advance(1);
+                let bytes = r.text.buffer().get(r.pos..).ok_or("invalid recovery offset")?;
+                let n = bytes.iter().position(|b| *b == b'\n').unwrap_or(bytes.len());
+                r.advance(n);
             }
             self.state = State::First;
         }
@@ -79,9 +88,13 @@ impl Events {
                 if r.take(end) {
                     // The close event names the last child, even if that
                     // child was itself a non-empty container.
-                    let path = Value::array(self.path.clone());
+                    if self.plan.accepts(&self.path, false) {
+                        let output = self.plan.output(&self.path, None);
+                        self.path.pop();
+                        return Ok(Some(output));
+                    }
                     self.path.pop();
-                    return Ok(Some(Value::array(vec![path])));
+                    continue;
                 }
                 if !r.take(b',') {
                     return Err(r.separator_error());
@@ -105,7 +118,11 @@ impl Events {
                 r.advance(1);
                 self.path.pop();
                 let empty = if array { Value::array(Vec::new()) } else { Value::object(Vec::new()) };
-                return Ok(Some(self.leaf(empty)));
+                self.state = State::AfterValue;
+                if self.plan.accepts(&self.path, true) {
+                    return Ok(Some(self.plan.output(&self.path, Some(empty))));
+                }
+                continue;
             }
 
             if matches!(self.path.last(), Some(Value::Null)) {
@@ -130,7 +147,11 @@ impl Events {
                 Some(b']') => return Err(r.unmatched(false)),
                 None => return Err(r.event_error("Unfinished JSON term at EOF")),
                 _ => {
-                    let value = r.event_scalar(self.path.is_empty())?;
+                    let accept = self.plan.accepts(&self.path, true);
+                    let mut count = 0;
+                    let mode = self.plan.mode(accept, &mut count);
+                    let counted = r.peek() == Some(b'"') && matches!(mode, StringMode::Count(_));
+                    let value = r.event_scalar(self.path.is_empty(), mode)?;
                     // A nested scalar is complete only once its enclosing
                     // separator is known. Leave that byte for the next pull.
                     if !self.path.is_empty() {
@@ -142,7 +163,9 @@ impl Events {
                             _ => return Err(r.separator_error()),
                         }
                     }
-                    return Ok(Some(self.leaf(value)));
+                    self.state = State::AfterValue;
+                    if counted { return Ok(Some(Output::Ready(crate::builtins::size(count)))); }
+                    if accept { return Ok(Some(self.plan.output(&self.path, Some(value)))); }
                 }
             }
         }
@@ -180,7 +203,7 @@ impl<S: Source> Reader<S> {
             _ => {
                 // Locate the end of the adjacent token for the diagnostic.
                 let quote = self.peek() == Some(b'"');
-                if let Err(e) = self.event_scalar(false) {
+                if let Err(e) = self.event_scalar(false, StringMode::Skip) {
                     return e;
                 }
                 if quote {
@@ -203,7 +226,7 @@ impl<S: Source> Reader<S> {
             }
             _ => {}
         }
-        let key = self.event_scalar(false)?;
+        let key = self.event_scalar(false, StringMode::Event)?;
         if !matches!(key, Value::Str(_) | Value::Raw(_)) {
             return Err(self.event_error("Object keys must be strings"));
         }
@@ -219,11 +242,11 @@ impl<S: Source> Reader<S> {
         Ok(key)
     }
 
-    fn event_scalar(&mut self, top: bool) -> Result<Value, String> {
+    fn event_scalar(&mut self, top: bool, mode: StringMode<'_>) -> Result<Value, String> {
         let first = self.peek();
         match first {
             Some(b'"') => {
-                return self.decode_string(super::StringMode::Event).map_err(|e| {
+                return self.decode_string(mode).map_err(|e| {
                     if self.peek().is_none() {
                         return self.event_error("Unfinished string at EOF");
                     }

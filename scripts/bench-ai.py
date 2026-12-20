@@ -14,6 +14,110 @@ def compact(value):
     return (json.dumps(value, separators=(",", ":")) + "\n").encode()
 
 
+def trace_fixtures(root):
+    """Out-of-order snapshots repeat the newest version. Compute answers independently."""
+    examples = Path(__file__).resolve().parents[1] / "examples" / "ai"
+    payload = "synthetic log ".ljust(1024, "x")
+    phases = (3, 1, 3, 2)
+
+    def job(name, path, example, expected):
+        query = (examples / (example + ".jq")).read_text(encoding="utf-8").strip()
+        return name, path, ["-s", query], compact(expected)
+
+    timeline = root / "timeline.jsonl"
+    with timeline.open("wb") as out:
+        for seq in phases:
+            for call in range(16):
+                for run in range(128):
+                    for attempt in (2, 1):
+                        failed = attempt == 1 or call % 4 == 0
+                        status = ("error" if failed else "ok") if seq == 3 else "started"
+                        out.write(compact(dict(run_id=run, event="tool", call_id=call, seq=seq,
+                                               attempt=attempt, status=status, result=payload)))
+                    if call < 4:
+                        out.write(compact(dict(run_id=run, event="usage", span_id=call, seq=seq,
+                                               input_tokens=100 + call, output_tokens=7 + call + seq,
+                                               content=payload)))
+    expected = [dict(run_id=i, input_tokens=406, output_tokens=46, calls=16, attempts=32,
+                     retries=16, failed_attempts=20, failed_calls=4, pending=0) for i in range(128)]
+    jobs = [job("latest trace", timeline, "trace-latest", expected)]
+
+    usage = root / "usage.jsonl"
+    expected = []
+    with usage.open("wb") as out:
+        for source in ("claude", "codex", "openai"):
+            for model in ("a", "b"):
+                for session in range(4):
+                    for agent in range(2):
+                        base = dict(source=source, model=model, session_id=session, agent_id=agent)
+                        expected.append(dict(**base, turns=32, incomplete=0, input_tokens=3696, output_tokens=96))
+                        for seq in phases:
+                            for turn in range(32):
+                                tokens = dict(input_tokens=100 + turn, output_tokens=seq)
+                                if source == "claude":
+                                    body = dict(message=dict(usage=tokens, content=payload * 2))
+                                elif source == "codex":
+                                    body = dict(payload=dict(info=dict(last_token_usage=tokens), text=payload * 2))
+                                else:
+                                    body = dict(response=dict(usage=tokens, output=payload * 2))
+                                out.write(compact(dict(**base, seq=seq, turn_id=turn, **body)))
+    jobs.append(job("provider usage", usage, "usage", expected))
+
+    spans = root / "spans.jsonl"
+    expected = []
+    with spans.open("wb") as out:
+        for trace in range(128):
+            edges = []
+            for span in range(16):
+                parent = "" if span == 0 else ("lost" if span == 15 else f"{span - 1:02}")
+                if span:
+                    edges.append(dict(parent=parent, child=f"{span:02}", name="model"))
+                for seq in phases:
+                    code = 2 if span < 2 and seq == 3 else 1
+                    out.write(compact(dict(traceId=trace, spanId=f"{span:02}", parentSpanId=parent,
+                                           name="model", status=dict(code=code), seq=seq, attributes=payload * 2)))
+            expected.append(dict(trace=trace, spans=16, roots=1, errors=2, missing_parents=1, edges=edges))
+    jobs.append(job("span edges", spans, "otel", expected))
+
+    mcp = root / "mcp.jsonl"
+    with mcp.open("wb") as out:
+        for seq in phases:
+            for i in range(128):
+                for session in range(4):
+                    for tool in range(8):
+                        row = dict(session_id=session, id=i * 8 + tool, attempt=1, seq=seq, method="tools/call",
+                                   params=dict(name=f"tool-{tool}", arguments=payload))
+                        if seq == 3:
+                            row["elapsed_ms"] = 40 + i
+                            if i % 16 == 0:
+                                row["error"] = {"code": -32603}
+                            else:
+                                row["result"] = {"isError": i % 16 == 8}
+                        out.write(compact(row))
+    expected = [dict(tool=f"tool-{i}", completed=512, pending=0, errors=64, error_percent=12.5,
+                     total_ms=52992, max_ms=167) for i in range(8)]
+    jobs.append(job("MCP tools", mcp, "mcp", expected))
+    return jobs
+
+
+def large_prompt(root):
+    """Use a separate run so comparison programs may allocate the whole string."""
+    source = root / "large.json"
+    with source.open("wb") as out:
+        out.write(b'{"prompt":"')
+        block = b"0123456789abcdef" * 65536
+        for _ in range(1024):
+            out.write(block)
+        out.write(b'","usage":{"total_tokens":314}}\n')
+    return [
+        ("large field", source, [".usage.total_tokens"], compact(314)),
+        ("large path", source, ["--stream", 'select(length == 2 and .[0] == ["usage","total_tokens"]) | .[1]'],
+         compact(314)),
+        ("large length", source, ["--stream", 'select(length == 2 and .[0] == ["prompt"]) | (.[1] | length)'],
+         compact(1 << 30)),
+    ]
+
+
 def fixtures(root):
     context = root / "context.json"
     tokens = assistant = 0
@@ -120,15 +224,25 @@ def fixtures(root):
          "select(.status == $s and .duration_ms > 300) | {run_id,call_id}"], "".join(slow).encode()),
         ("recovery", broken, ["--stream-errors", 'select(.[0] | type == "string") | .[1]'],
          b'["tokens"]\n' * 100),
-    ]
+        ("event length", prompt, ["--stream", 'select(length == 2 and .[0] == ["prompt"]) | (.[1] | length)'],
+         compact(64 << 20)),
+        ("event suffix", prompt, ["--stream", 'select(length == 2 and .[0][-1] == "total_tokens") | .[1]'],
+         compact(4152)),
+        ("call groups", trace, ["-s", 'group_by(.call_id) | map(max_by(.duration_ms) | .status) | '
+                                'map(select(. == "error")) | length'], compact(len(failed))),
+    ] + trace_fixtures(root)
 
 
-def measure(program, source, args, expected, rss):
+def measure(program, source, args, expected, rss, *, check_token_limit=False):
     with source.open("rb") as data:
         start = time.perf_counter_ns()
         proc = subprocess.run(["/usr/bin/time", "-o", rss, "-f", "%M", program, "-c", *args],
                               stdin=data, capture_output=True, timeout=120)
         ms = (time.perf_counter_ns() - start) / 1e6
+    # A rejected 1 GiB token is a compatibility result, never a timing.
+    if (check_token_limit and proc.returncode == 5 and not proc.stdout
+            and proc.stderr.startswith(b"jq: parse error: Token too long at line ")):
+        return proc.stderr.decode().strip()
     if proc.returncode or proc.stderr or proc.stdout != expected:
         raise RuntimeError((program, args, proc.returncode, proc.stderr[:200], proc.stdout[:100]))
     return ms, int(rss.read_text()) / 1024
@@ -142,13 +256,19 @@ def main():
                    help="Check median trace time and event RSS on a controlled Linux host")
     p.add_argument("--check-summaries", action="store_true",
                    help="Check the time and peak RSS of all seven streaming summaries")
+    p.add_argument("--check-streaming", action="store_true",
+                   help="Check large string, error recovery and snapshot queries against 0.4.0")
+    p.add_argument("--large-prompt", action="store_true",
+                   help="Only measure a 1 GiB string. Allow several GiB of free RAM and disk space.")
     p.add_argument("--jq", default="jq")
     p.add_argument("--jaq", default="jaq")
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
+    if args.large_prompt and (args.check_regressions or args.check_summaries or args.check_streaming):
+        p.error("the regression checks run on the standard fixtures, omit --large-prompt")
     if args.repeat < 1:
         p.error("--repeat must be positive")
-    if (args.check_regressions or args.check_summaries) and (not args.before or args.repeat < 3):
+    if (args.check_regressions or args.check_summaries or args.check_streaming) and (not args.before or args.repeat < 3):
         p.error("performance checks need --before and at least 3 measured runs")
     programs = {"rjaq": args.rjaq, "before": args.before, "jq": args.jq,
                 "jaq": args.jaq}
@@ -158,27 +278,41 @@ def main():
     medians = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
-        for case, source, flags, expected in fixtures(root):
+        workloads = large_prompt(root) if args.large_prompt else fixtures(root)
+        for case, source, flags, expected in workloads:
             order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
                      and (case != "sum builtin" or k == "rjaq" or
                           (k == "before" and versions[k] != "rjaq 0.1.0"))]
             results = {k: [] for k in order}
+            limits = {}
             for iteration in range(args.repeat + 1):
                 rng.shuffle(order)
                 for name in order:
-                    sample = measure(programs[name], source, flags, expected, root / "rss")
-                    if iteration:
+                    sample = measure(programs[name], source, flags, expected, root / "rss",
+                                     check_token_limit=args.large_prompt and name == "jq")
+                    if isinstance(sample, str):
+                        if iteration and limits.get(name) != sample:
+                            raise RuntimeError(f"inconsistent token limit for {name} on {case}")
+                        limits[name] = sample
+                    elif name in limits:
+                        raise RuntimeError(f"inconsistent success for {name} on {case}")
+                    elif iteration:
                         results[name].append(sample)
             for name, samples in results.items():
+                if name in limits:
+                    print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
+                                          version=versions[name], args=flags, error=limits[name],
+                                          exit_status=5, samples=[])), flush=True)
+                    continue
                 ms, mib = map(statistics.median, zip(*samples))
                 medians[case, name] = {"ms": ms, "peak_MiB": mib}
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
                                       version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
-    check_results(medians, args.check_regressions, args.check_summaries)
+    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming)
 
 
-def check_results(medians, traces, summaries):
+def check_results(medians, traces, summaries, streaming):
     checks = []
     if traces:
         checks.extend([("trace", "ms", "before"),
@@ -190,6 +324,15 @@ def check_results(medians, traces, summaries):
                      "status groups", "run groups", "retry groups"):
             checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
     failures = []
+    if streaming:
+        for case in ("prompt events", "event length", "event suffix"):
+            if medians[case, "rjaq"]["peak_MiB"] >= 8:
+                failures.append(f"{case} reached 8 MiB RSS")
+            checks.append((case, "peak_MiB", "before"))
+        for case in ("events", "recovery"):
+            checks.append((case, "ms", "before"))
+        for case in ("call groups", "latest trace", "provider usage", "span edges", "MCP tools"):
+            checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
     for case, metric, baseline in checks:
         new = medians[case, "rjaq"][metric]
         old = medians[case, baseline][metric]

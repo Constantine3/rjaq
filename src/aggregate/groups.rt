@@ -7,6 +7,7 @@ use crate::cli::Bindings;
 use crate::json::{self, Value};
 use crate::parser::Expr;
 use crate::{builtins, eval, ops};
+use std::cmp::Ordering;
 
 #[derive(Clone, Drop)]
 enum Output {
@@ -17,6 +18,7 @@ enum Output {
 
 #[derive(Drop)]
 pub(super) struct Grouping {
+    pub(super) limit: Option<usize>,
     keys: Vec<Vec<Value>>,
     test: Option<condition::Test>,
     stats: Vec<Spec>,
@@ -48,6 +50,9 @@ fn key_paths(expr: &Expr, paths: &mut Vec<Vec<Value>>) -> Option<()> {
 }
 
 fn stat(expr: &Expr, vars: &Bindings) -> Option<Spec> {
+    if let Some(choice) = super::winner::Choice::compile(expr) {
+        return Some(Spec::new(Kind::Best(choice), super::Field::default()));
+    }
     if let Some(keys) = path(expr, None) {
         let (prefix, spec) = nth(&keys)?;
         return prefix.is_empty().then_some(spec);
@@ -95,10 +100,16 @@ pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grou
             Output::Scalar
         }
     };
-    Some(Grouping { keys, test, stats, output })
+    Some(Grouping { keys, test, stats, output, limit: None })
 }
 
 impl Grouping {
+    pub(super) fn selection(&self) -> Option<super::Node> {
+        let [stat] = self.stats.as_slice() else { return None; };
+        let Kind::Best(c) = &stat.kind else { return None; };
+        c.selection(&self.keys)
+    }
+
     pub(super) fn include(&self, needs: &mut Needs) {
         if let Some(t) = &self.test { t.include(needs); }
         for key in &self.keys { condition::include(needs, key); }
@@ -107,7 +118,9 @@ impl Grouping {
 
     pub(super) fn start(&self) -> Groups {
         Groups {
-            index: Value::object(Vec::new()),
+            // Null means all groups so far arrived in key order. A distinct
+            // count has no entries, so it always uses a set.
+            index: if matches!(self.output, Output::Count) { Value::object(Vec::new()) } else { Value::Null },
             entries: Vec::new(),
             output: self.output.clone(),
         }
@@ -117,7 +130,7 @@ impl Grouping {
         if let [single] = self.keys.as_slice() {
             return eval::fixed_path(row, single);
         }
-        let mut keys = Vec::new();
+        let mut keys = Vec::with_capacity(self.keys.len());
         for path in &self.keys { keys.push(eval::fixed_path(row, path)?); }
         Ok(Value::array(keys))
     }
@@ -125,31 +138,74 @@ impl Grouping {
     pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
         if let Some(t) = &self.test && !t.accepts(row)? { return Ok(()); }
         let key = self.key(row)?;
-        // Distinct counts need a set, with no per-key aggregate or output.
+        // A count only needs a set. Repeats are allowed at the limit.
         if matches!(self.output, Output::Count) {
+            if self.limit.is_some() {
+                let len = match &groups.index {
+                    Value::Object(f) => f.len(),
+                    Value::Map(f) => f.len(),
+                    _ => return Err("invalid group index".to_string()),
+                };
+                if self.limit == Some(len) && lookup(&groups.index, &key).is_none() {
+                    self.check_room(len)?;
+                }
+            }
             json::insert(&mut groups.index, key, Value::Null);
             return Ok(());
         }
-        let found = match &groups.index {
-            Value::Object(fields) => fields.lookup(&key),
-            Value::Map(fields) => fields.lookup(&key),
-            _ => None,
-        };
-        let index = match found {
+        if matches!(groups.index, Value::Null) && let Some(last) = groups.entries.last_mut() {
+            match ops::compare(&key, &last.key) {
+                Ordering::Equal => {
+                    self.accumulate(last, row);
+                    return Ok(());
+                }
+                Ordering::Greater => {}
+                Ordering::Less => {
+                    // First out-of-order key. Build the ordinary index once.
+                    groups.index = Value::object(Vec::new());
+                    for (i, g) in groups.entries.iter().enumerate() {
+                        json::insert(&mut groups.index, g.key.clone(), builtins::size(i));
+                    }
+                }
+            }
+        }
+        let index = match lookup(&groups.index, &key) {
             Some(Value::Int(i)) => usize::try_from(*i).map_err(|_| "invalid group position")?,
             _ => {
                 let i = groups.entries.len();
-                json::insert(&mut groups.index, key.clone(), builtins::size(i));
+                self.check_room(i)?;
+                if !matches!(groups.index, Value::Null) {
+                    json::insert(&mut groups.index, key.clone(), builtins::size(i));
+                }
                 let values = self.stats.iter().map(|s| s.start()).collect();
                 groups.entries.push(Group { key, values });
                 i
             }
         };
         let group = groups.entries.get_mut(index).ok_or("invalid group position")?;
+        self.accumulate(group, row);
+        Ok(())
+    }
+
+    fn check_room(&self, count: usize) -> Result<(), String> {
+        if let Some(max) = self.limit && count >= max {
+            return Err(format!("streaming group limit exceeded (--max-groups {})", max));
+        }
+        Ok(())
+    }
+
+    fn accumulate(&self, group: &mut Group, row: &Value) {
         for (spec, progress) in self.stats.iter().zip(group.values.iter_mut()) {
             spec.push(progress, row);
         }
-        Ok(())
+    }
+}
+
+fn lookup<'a>(index: &'a Value, key: &Value) -> Option<&'a Value> {
+    match index {
+        Value::Object(f) => f.lookup(key),
+        Value::Map(f) => f.lookup(key),
+        _ => None,
     }
 }
 
@@ -158,8 +214,12 @@ impl Groups {
         if matches!(self.output, Output::Count) {
             return builtins::length(&self.index);
         }
-        self.index = Value::Null;
-        let entries = ops::sort_groups(self.entries, |l, r| ops::compare(&l.key, &r.key));
+        let entries = if matches!(self.index, Value::Null) {
+            self.entries
+        } else {
+            self.index = Value::Null;
+            ops::sort_groups(self.entries, |l, r| ops::compare(&l.key, &r.key))
+        };
         let mut result = Vec::with_capacity(entries.len());
         for mut group in entries {
             if let Output::Object(names) = &self.output {

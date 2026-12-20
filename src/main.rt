@@ -223,8 +223,10 @@ impl Program {
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
         if format == "json" && !opts.stream && !opts.null_input
-            && let Some((keys, mut plan)) = aggregate::plan(&self.expr, &vars)
-            && (!opts.slurp || keys.is_empty())
+            && (opts.max_groups.is_none() || opts.slurp)
+            && let Some((keys, mut plan, tail)) = aggregate::pipeline(
+                &self.expr, &vars, opts.slurp, opts.max_groups,
+            )
         {
             use json::ArraySink;
             let mut json = json::Stream::new(reader);
@@ -236,7 +238,7 @@ impl Program {
                     plan.push(&item);
                 }
                 let value = plan.finish()?.ok_or((5, "missing slurp result".to_string()))?;
-                self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
+                self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, &mut status, false)?;
             } else {
                 while let Some(row) = json.read_fold(&keys, &mut plan)? {
                     // A missing field, scalar or object still needs the
@@ -248,6 +250,9 @@ impl Program {
                 }
             }
             return Ok(status);
+        }
+        if opts.max_groups.is_some() {
+            return Err((2, "--max-groups requires -s and a streamable JSON group or distinct count".to_string()));
         }
         if format == "json" && !opts.stream && !opts.null_input
             && let Some(mut root) = aggregate::Node::compile(&self.expr, &vars, opts.slurp)
@@ -270,6 +275,19 @@ impl Program {
                     let value = root.finish(&self.expr, &row, &runtime)?;
                     self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
                 }
+            }
+            return Ok(status);
+        }
+        if format == "json" && opts.stream && !opts.slurp && !opts.null_input
+            && let Some(plan) = json::EventPlan::compile(&self.expr, &vars)
+        {
+            let mut events = json::Events::planned(opts.stream_errors, plan);
+            let mut json = json::Stream::new(reader);
+            let mut runtime = Runtime::new(vars, Vec::new());
+            runtime.printer = Some(self.printer.clone());
+            while let Some(value) = events.read(&mut json)? {
+                let expr = if events.recovering() { &self.expr } else { &parser::Expr::Id };
+                self.apply(expr, &runtime, &value, out, &mut status, false)?;
             }
             return Ok(status);
         }
@@ -504,7 +522,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.4.0");
+        println!("rjaq 0.5.0");
         return Ok(0);
     }
     if opts.help {
