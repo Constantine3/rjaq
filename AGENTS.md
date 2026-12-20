@@ -12,6 +12,15 @@ build scripts and external dependencies.
   Never fall back to the Rust dialect, including through
   `#![dialect(Rust)]` in a file or an inline module.
 
+## Keep both READMEs in sync
+
+After every change to `README.md` or `README.zh-CN.md`, check the English
+and Simplified Chinese versions together. Update both in the same change.
+Compare the meaning of each section, installation and build commands,
+examples, links, supported platforms, limitations, versions and performance
+figures. Run `python3 scripts/check-readmes.py` from the repository root
+and review the translated prose before committing.
+
 ## Required before every commit
 
 Run the dialect check from the repository root and fix any failures

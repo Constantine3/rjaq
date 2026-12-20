@@ -12,14 +12,17 @@ import time
 
 def fixtures(root):
     context = root / "context.json"
+    tokens = 0
     with context.open("w", encoding="utf-8") as out:
         out.write('{"messages":[')
         for i in range(8192):
             if i:
                 out.write(",")
-            json.dump({"role": "assistant" if i % 2 else "user",
+            measured = 40 + i % 193
+            tokens += measured
+            json.dump({"tokens": measured, "role": "assistant" if i % 2 else "user",
                        "content": f"msg {i} ".ljust(8192, "t")}, out, separators=(",", ":"))
-        out.write('],"usage":{"total_tokens":4152}}\n')
+        out.write('],"usage":{"total_tokens":' + str(tokens) + '}}\n')
 
     prompt = root / "prompt.json"
     with prompt.open("wb") as out:
@@ -31,12 +34,14 @@ def fixtures(root):
 
     trace = root / "trace.jsonl"
     failed = []
+    duration = 0
     with trace.open("w", encoding="utf-8") as out:
         for i in range(100000):
             status = "error" if i % 100 == 0 else "ok"
             if status == "error":
                 failed.append(f"{i}\n")
-            row = {"run_id": i // 20, "call_id": i, "tool": "search", "status": status,
+            duration += i % 601
+            row = {"duration_ms": i % 601, "run_id": i // 20, "call_id": i, "tool": "search", "status": status,
                    "result": "synthetic trace " * 16}
             out.write(json.dumps(row, separators=(",", ":")) + "\n")
 
@@ -48,12 +53,20 @@ def fixtures(root):
 
     usage = ".usage.total_tokens"
     stream = 'select(length == 2 and .[0] == ["usage","total_tokens"]) | .[1]'
+    total = f"{tokens}\n".encode()
     return [
-        ("context", context, [usage], b"4152\n"),
+        ("context", context, [usage], total),
         ("last role", context, [".messages[8191].role"], b'"assistant"\n'),
-        ("events", context, ["--stream", stream], b"4152\n"),
+        ("events", context, ["--stream", stream], total),
         ("prompt", prompt, [usage], b"4152\n"),
+        ("prompt length", prompt, [".prompt | length"], b"67108864\n"),
         ("count", context, [".messages | length"], b"8192\n"),
+        ("token sum", context, [".messages | map(.tokens) | add"], total),
+        ("sum builtin", context, ["sum(.messages[].tokens)"], total),
+        ("reduce", context, ["reduce .messages[] as $m (0; . + $m.tokens)"], total),
+        ("trace count", trace, ["-s", "length"], b"100000\n"),
+        ("trace reduce", trace, ["-s", "reduce .[] as $e (0; . + $e.duration_ms)"],
+         f"{duration}\n".encode()),
         ("trace", trace, ['select(.status == "error") | .call_id'], "".join(failed).encode()),
         ("recovery", broken, ["--stream-errors", 'select(.[0] | type == "string") | .[1]'],
          b'["tokens"]\n' * 100),
@@ -73,23 +86,24 @@ def measure(program, source, args, expected, rss):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--rjaq", default="bazel-bin/rjaq")
-    p.add_argument("--before", help="Previous rjaq binary without streaming flags")
+    p.add_argument("--rjaq", default="rjaq")
+    p.add_argument("--before", help="Optional rjaq 0.1.0 baseline")
     p.add_argument("--jq", default="jq")
-    p.add_argument("--jq-master")
     p.add_argument("--jaq", default="jaq")
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     if args.repeat < 1:
         p.error("--repeat must be positive")
     programs = {"rjaq": args.rjaq, "before": args.before, "jq": args.jq,
-                "jq-master": args.jq_master, "jaq": args.jaq}
+                "jaq": args.jaq}
+    versions = {k: subprocess.check_output([v, "--version"], text=True).strip()
+                for k, v in programs.items() if v}
     rng = random.Random(20261220)
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
         for case, source, flags, expected in fixtures(root):
-            order = [k for k, v in programs.items() if v and
-                     (not flags[0].startswith("--stream") or k not in ("before", "jaq"))]
+            order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
+                     and (case != "sum builtin" or k == "rjaq")]
             results = {k: [] for k in order}
             for iteration in range(args.repeat + 1):
                 rng.shuffle(order)
@@ -100,7 +114,7 @@ def main():
             for name, samples in results.items():
                 ms, mib = map(statistics.median, zip(*samples))
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
-                                      ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
+                                      version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
 
 

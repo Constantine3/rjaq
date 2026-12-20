@@ -2,6 +2,7 @@
 #![dialect(Rattle)]
 #![targets("x86_64-linux")]
 
+mod aggregate;
 mod bigint;
 mod builtins;
 mod cli;
@@ -41,7 +42,7 @@ struct Program {
 // Only a literal path may observe a projected record. A computed index
 // can consult siblings, and input/inputs must still see complete records.
 fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
-    use parser::{Expr, Lookup};
+    use parser::Expr;
     if let Expr::Pipe(left, right) = expr {
         // The same conservative check used for batching establishes
         // that the remainder of this pipeline cannot read other inputs.
@@ -54,6 +55,11 @@ fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
     if !matches!(base.as_ref(), Expr::Id) {
         return None;
     }
+    fixed_keys(steps)
+}
+
+fn fixed_keys(steps: &[parser::Step]) -> Option<Vec<Value>> {
+    use parser::{Expr, Lookup};
     let mut path = Vec::new();
     for step in steps {
         if step.range {
@@ -109,6 +115,7 @@ impl Program {
     #[unconfined]
     fn apply(
         &self,
+        expr: &parser::Expr,
         runtime: &Runtime,
         input: &Value,
         out: &mut dyn Write,
@@ -117,7 +124,7 @@ impl Program {
     ) -> Result<(), Failure> {
         let mut code = 5;
         let mut buffer = Vec::new();
-        let halted = eval::run(&self.expr, input, runtime, &mut |value| {
+        let halted = eval::run(expr, input, runtime, &mut |value| {
             let (bytes, end) = self.printer.record(value, &mut buffer).map_err(|e| {
                 code = 2;
                 e
@@ -169,6 +176,33 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
+        if format == "json" && !opts.stream && !opts.null_input
+            && let Some((keys, mut plan)) = aggregate::plan(&self.expr)
+            && (!opts.slurp || keys.is_empty())
+        {
+            use json::ArraySink;
+            let mut json = json::Stream::new(reader);
+            let mut runtime = Runtime::new(vars, Vec::new());
+            runtime.printer = Some(self.printer.clone());
+            if opts.slurp {
+                plan.begin();
+                while let Some(item) = json.read_item(plan.item_path())? {
+                    plan.push(&item);
+                }
+                let value = plan.finish()?.ok_or((5, "missing slurp result".to_string()))?;
+                self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
+            } else {
+                while let Some(row) = json.read_fold(&keys, &mut plan)? {
+                    // A missing field, scalar or object still needs the
+                    // ordinary filter, including its type diagnostics.
+                    match plan.finish()? {
+                        Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
+                        None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
+                    }
+                }
+            }
+            return Ok(status);
+        }
         let mode = match format {
             "json" if opts.stream => JsonInput::Events(json::Events::new(opts.stream_errors)),
             "json" if !opts.slurp && !opts.null_input => {
@@ -184,10 +218,10 @@ impl Program {
         let batch = batch_output(&self.expr) == Some(true);
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
-                self.apply(&runtime, &Value::Null, sink, &mut status, batch)?;
+                self.apply(&self.expr, &runtime, &Value::Null, sink, &mut status, batch)?;
             } else {
                 while let Some(value) = runtime.next_input()? {
-                    self.apply(&runtime, &value, sink, &mut status, batch)?;
+                    self.apply(&self.expr, &runtime, &value, sink, &mut status, batch)?;
                 }
             }
             Ok(status)
@@ -395,7 +429,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.1.0");
+        println!("rjaq 0.2.0");
         return Ok(0);
     }
     if opts.help {

@@ -517,6 +517,70 @@ class Flags(unittest.TestCase):
         self.check(["-c", ".x[1:]"], b'{"x":[1,2,3]}', b"[2,3]\n")
         self.check(["-c", ".x |= .+1"], b'{"x":2,"y":4}', b'{"x":3,"y":4}\n')
 
+    def test_streaming_context_aggregates(self):
+        content = b'run \\u96ea\\n' * 128
+        row = b'{"tokens":7,"usage":{"n":9},"content":"' + content + b'"}'
+        data = b'{"messages":[' + b','.join([row] * 1024) + b']}'
+        for query, expected in [
+            (".messages | length", b"1024\n"),
+            (".messages | map(.tokens) | add", b"7168\n"),
+            ("[.messages[].tokens] | sum", b"7168\n"),
+            ("sum(.messages[].usage.n)", b"9216\n"),
+            ("add(.messages[].tokens)", b"7168\n"),
+            (".messages | map(.content | length) | add", b"786432\n"),
+            ("reduce .messages[] as $m (1; . + $m.tokens)", b"7169\n"),
+            (".messages | reduce .[] as $m (0; . += $m.usage.n)", b"9216\n"),
+            ("reduce .messages[] as $m (0; . + 1)", b"1024\n"),
+        ]:
+            self.check(["-c", query], data, expected)
+
+    def test_streaming_aggregates_defer_results_and_errors(self):
+        # Earlier values and their evaluation errors can be superseded by
+        # a duplicate field. Syntax errors in skipped data still win.
+        self.check(["-c", ".a.rows | sum"],
+                   b'{"a":{"rows":[1,"bad"]},"a":{"rows":[4,8]}}', b'12\n')
+        self.check(["-c", ".a.rows | length"],
+                   b'{"a":{"rows":[1,2]},"a":{}} {"a":{"rows":[],"rows":"hi"}}', b"0\n2\n")
+        self.check(["-c", ".a[1].rows | length"],
+                   b'{"a":[1,{"rows":[1,2,3]}]} {"a":[]}', b"3\n0\n")
+        self.check(["-c", ".rows | length"],
+                   b'{"rows":[1,2],"unused":"bad\\q"}', status=5)
+        self.check(["-c", "sum"], b'[1,2]\n[3,4,]', b"3\n", status=5)
+        self.check(["-c", "map(.x) | add"], b'[{"x":1},{"x":"a"},true]', status=5)
+        self.check(["-c", "sum"], b'[1,"bad"]', status=5)
+        self.check(["-c", "sum"], b'[] [null] [1,null,2] {"a":4,"b":6,"a":2}', b"0\n0\n3\n8\n")
+        self.check(["-c", "add"], b'[] ["a","b"] [{"a":0},{"a":1}]', b'null\n"ab"\n{"a":1}\n')
+        self.check(["-c", "length"], b'{"foo":1,b"foo":2,1:4,1.0:5} true', b'2\n', status=5)
+        self.check(["-ce", "add"], b'[]', b'null\n', status=1)
+
+    def test_streaming_slurp_and_fallbacks(self):
+        data = b'{"usage":{"tokens":2}}\n{"usage":null}\n{"usage":{"tokens":6}}\n'
+        self.check(["-cs", "length"], data, b'3\n')
+        self.check(["-cs", "map(.usage.tokens // 0) | sum"], data, b'8\n')
+        self.check(["-cs", "reduce .[] as $v (10; . + ($v.usage.tokens // 0))"], data, b'18\n')
+        self.check(["-cs", "length"], data + b'[1,]', status=5)
+        self.check(["-cs", "sum"], b'', b'0\n')
+        self.check(["-cs", "length"], b'', b'0\n')
+        self.check(["-cs", ".[1].rows | length"], b'0 {"rows":[1,2]}', b'2\n')
+        self.check(["-nc", "sum(inputs | .usage.tokens)"], data, b'8\n')
+        self.check(["-c", "def sum: 42; .rows | sum"], b'{"rows":[1,2]}', b'42\n')
+        self.check(["-c", "map(.n?) | add"], b'[{"n":1},true,{"n":2}]', b'3\n')
+        self.check(["-c", "reduce .[] as $x (0; . + $x, . - $x)"], b'[2]', b'2\n-2\n')
+        self.check(["-c", "reduce .values[] as $x (.seed; . + $x)"],
+                   b'{"seed":8,"values":[1,2]}', b'11\n')
+        self.check(["-c", "map(input) | add"], b'[1,2]\n3\n4\n', b'7\n')
+        self.check(["-c", "--stream", "length"], b'[0,1]', b'2\n2\n1\n')
+
+    def test_streaming_string_length(self):
+        # Split multi-byte scalars, raw invalid bytes and escaped surrogate
+        # pairs at the reader and the decoder's independent chunk boundaries.
+        for n in range(8186, 8197):
+            for suffix in ["雪😀".encode(), b"\xf0\x90\x80\xff", b"\xe4\xb8"]:
+                text = b"x" * n + suffix + b"\\uD83D\\uDE00\\n"
+                want = n + len(suffix.decode("utf-8", errors="replace")) + 2
+                self.check(["-c", "length"], b'"' + text + b'"', f"{want}\n".encode())
+        self.check(["-c", ".prompt | length"], b'{"prompt":"' + b"a" * 16384 + b'\\q"}', status=5)
+
     def test_json_stream_events(self):
         data = b'{"a":1,"a":[true,{},[[]],null],"b":"ok"}\n[] {} 42'
         events = (b'[["a"],1]\n[["a",0],true]\n[["a",1],{}]\n[["a",2,0],[]]\n'

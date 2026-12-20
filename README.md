@@ -2,7 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
-rjaq is a command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq).
+rjaq is a command-line interpreter for the [jaq filter language](https://github.com/01mf02/jaq),
+written in Anthropic’s [Rattle](https://github.com/anthropics/rattle).
 It targets [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
 The executable parses and evaluates filters itself. Running it requires
 neither jaq nor a Rust toolchain.
@@ -19,15 +20,34 @@ count includes every source file under [`src/`](src/). It excludes
 external tests and their adapters in [`tests/`](tests/), build scripts
 and external dependencies.
 
+## Install the prebuilt binary
+
+The [latest stable release](https://github.com/Constantine3/rjaq/releases/latest)
+includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
+Run these commands in an empty directory. The executable runs without
+building Rattle. Source build instructions follow the examples.
+
+```sh
+url=https://github.com/Constantine3/rjaq/releases/latest/download
+curl -fLO "$url/rjaq-linux-x86_64"
+curl -fLO "$url/SHA256SUMS"
+sha256sum -c SHA256SUMS &&
+  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq"
+export PATH="$HOME/.local/bin:$PATH"
+rjaq --version
+```
+
+## Quick start
+
 ```sh
 printf '%s\n' '{"users":[{"name":"Ada","active":true},{"name":"Lin","active":false}]}' |
-  bazel-bin/rjaq -r '.users[] | select(.active) | .name'
+  rjaq -r '.users[] | select(.active) | .name'
 # Ada
 
-bazel-bin/rjaq -nc 'def square: . * .; [range(5) | square]'
+rjaq -nc 'def square: . * .; [range(5) | square]'
 # [0,1,4,9,16]
 
-echo '{"prices":[2,3,5]}' | bazel-bin/rjaq -c '.prices[] *= 2'
+echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 # {"prices":[4,6,10]}
 ```
 
@@ -42,7 +62,8 @@ machine. Rattle is a research preview and is unsuitable for production deploymen
 
 ```sh
 ./scripts/setup.sh
-bazel-bin/rjaq --help
+export PATH="$PWD/bazel-bin:$PATH"
+rjaq --help
 ```
 
 The script checks out [the pinned upstream commit](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56) in the ignored `.rattle`
@@ -53,7 +74,7 @@ and `x86-model/` before the first setup. For later edits run
 
 ## Usage
 
-Run `bazel-bin/rjaq [options] [FILTER] [FILE ...]`. The default filter is
+Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
 `.`. Standard input supplies the values when no file is given. JSON is
 pretty printed by default. Pass `-c` for compact records, `-r` for raw
 strings and `-n` for one null input. Use `--help` to see all options.
@@ -62,7 +83,7 @@ The evaluator supports streams, recursive definitions, filter parameters,
 lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
 `include` and `import`. Use `-f` to run a filter file. For interactive
-evaluation try `bazel-bin/rjaq -n repl`. Ctrl-D exits a prompt. Interactive
+evaluation try `rjaq -n repl`. Ctrl-D exits a prompt. Interactive
 sessions append commands to `jaq-history` in the user cache directory
 (`XDG_CACHE_HOME` or `$HOME/.cache`) when available. In terminal line mode
 press Up then Enter to recall a previous command. This uses terminal line
@@ -75,10 +96,10 @@ multiplication and remainder promote to arbitrary precision. Floating-point
 operations use binary64.
 
 ```sh
-printf 'a=1 b=two\n' | bazel-bin/rjaq --from logfmt -c 'keys'
+printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 # ["a","b"]
 
-bazel-bin/rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
+rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
@@ -95,23 +116,23 @@ Try the synthetic [agent trace](examples/ai/trace.jsonl) and
 
 ```sh
 # Give the agent only the matching failures, without the prompt or arguments.
-bazel-bin/rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
+rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
   {call_id, tool, attempt}' examples/ai/trace.jsonl
 
 # Summarize token use, tool retries and failures per run.
-bazel-bin/rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
 
 # Check which tools returned results and measure the request's message text.
-bazel-bin/rjaq -c -f examples/ai/context.jq examples/ai/context.json
+rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
 The [trace filter](examples/ai/trace.jq) uses the highest `seq` for each
 model span and tool attempt within a run. Repeated or late snapshots do
 not inflate totals. The `trip` run uses 380 input and 86 output tokens.
 Its weather call succeeds on the second attempt after 285 ms across both
-attempts. The `-s` flag loads the whole file into memory. For a live stream,
+attempts. This example uses `-s` to load the whole file into memory. For a live stream,
 inspect individual failures as they arrive with
-`bazel-bin/rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`.
+`rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`.
 
 The [context filter](examples/ai/context.jq) processes one JSON object at a
 time, including JSONL files. It matches tool results by call ID within each
@@ -126,22 +147,22 @@ A fixed path such as `.usage.total_tokens` or `.messages[8191].role`
 automatically skips unrelated values while validating the entire record.
 Quoted keys and nonnegative integer indexes work too. The last duplicate
 key wins. A pipeline such as `.messages[0].content | length` can also
-use this optimization. Dynamic indexes, updates and `-s` use the ordinary
-reader. The selected subtree still has to fit in memory.
+use this optimization. Dynamic indexes and general updates use the ordinary
+reader. A subtree returned in full still has to fit in memory.
 
 ```sh
 # Read one field without retaining the request.
-bazel-bin/rjaq -c '.response.usage.total_tokens' examples/ai/context.json
+rjaq -c '.response.usage.total_tokens' examples/ai/context.json
 # 314
 
 # Stop after the first matching event, even if the input is still open.
-bazel-bin/rjaq -nc --stream \
+rjaq -nc --stream \
   'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
 # "demo-planner"
 
 # Report malformed records with their JSON paths.
 printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
-  bazel-bin/rjaq -c --stream-errors 'select(.[0] | type == "string")'
+  rjaq -c --stream-errors 'select(.[0] | type == "string")'
 # ["Invalid numeric literal at line 1, column 14",["tokens"]]
 ```
 
@@ -157,24 +178,62 @@ events. `--stream-errors` enables streaming, emits `[message,path]` and
 resumes at the next line. This recovery works best with JSONL. Both
 options expect string object keys. Raw input flags keep their usual behavior.
 
+### Streaming aggregates
+
+For a JSON array or JSONL file, rjaq can count or sum values as it reads
+them. Use the normal filters. `--stream` would change the input to events.
+
+```sh
+# Count messages in one model request.
+rjaq '.request.messages | length' examples/ai/context.json
+# 7
+
+# Count JSONL records without retaining them all.
+rjaq -s length examples/ai/trace.jsonl
+# 10
+
+# Three ways to total per-message token counts.
+data='{"messages":[{"tokens":120},{"tokens":8}]}'
+printf '%s\n' "$data" | rjaq '.messages | map(.tokens) | add'
+printf '%s\n' "$data" | rjaq 'sum(.messages[].tokens)'
+printf '%s\n' "$data" | rjaq 'reduce .messages[] as $m (0; . + $m.tokens)'
+# 128
+```
+
+`sum` and `sum(filter)` are rjaq extensions. They ignore `null`, return
+`0` for no numbers and reject other nonnumeric values. For a filter
+shared with jq and jaq, use `add`, which returns `null` on an empty array.
+
+The optimization covers fixed paths, simple field mappings and single
+accumulator reductions with a literal seed. String `length` counts Unicode
+characters in chunks. Object `length` retains distinct keys. Multi-result
+updates, computed paths and filters reading additional input use the
+general evaluator. Large selected values or growing accumulators still
+need memory. Syntax errors anywhere in a record prevent its aggregate
+from being emitted.
+
 ### AI workload measurements
 
-Each cell gives **elapsed ms / peak RSS in MiB**. These are medians of
-five warm-cache runs on one AMD EPYC 9K65 CPU thread under Linux.
-The previous rjaq build and jaq do not support the two streaming flags.
+These stable releases ran on the same logical CPU under Linux. Each cell
+shows **elapsed ms / peak RSS in MiB**, the median of 5 measured runs
+after warmup. The synthetic context is 64.35 MiB and the tool trace is
+33.14 MiB.
 
-| Synthetic workload | rjaq | rjaq `4782848` | jq 1.8.2 | jq `dd3604a` | jaq `6ff4cef` |
-|---|---:|---:|---:|---:|---:|
-| Read final token count, 64.25 MiB | **22.96 / 1.84** | 40.73 / 85.75 | 286.87 / 70.96 | 262.46 / 70.98 | 94.86 / 80.25 |
-| Same count via `--stream` | 46.51 / 4.18 | — | 276.13 / 3.28 | 250.39 / 3.22 | — |
-| Skip one 64 MiB prompt | **19.60 / 1.84** | 38.72 / 65.81 | 300.77 / 131.23 | 273.95 / 131.22 | 90.12 / 152.27 |
-| Count all 8,192 messages | 39.99 / 86.28 | 40.15 / 86.00 | 284.36 / 71.03 | 260.38 / 70.96 | 95.68 / 80.36 |
-| Select failures in 100,000 trace rows | 84.59 / 1.84 | 83.43 / 1.81 | 223.47 / 3.28 | 198.64 / 3.23 | 223.22 / 12.29 |
+| Workload | rjaq 0.2.0 | jq 1.8.2 | jaq 3.2.0 |
+|---|---:|---:|---:|
+| Read final token count | 22.63 / 1.82 | 330.08 / 71.00 | 94.28 / 80.34 |
+| Count 8,192 messages | 23.30 / 1.82 | 339.49 / 71.00 | 96.89 / 80.57 |
+| Total tokens with `map` and `add` | 24.57 / 1.82 | 335.47 / 71.25 | 101.15 / 80.28 |
+| Total tokens with `reduce` | 25.47 / 1.82 | 344.45 / 71.00 | 102.79 / 82.29 |
+| 64 MiB prompt length | 22.83 / 1.82 | 511.81 / 130.25 | 97.21 / 154.55 |
+| Count 100,000 JSONL records | 44.62 / 1.82 | 498.25 / 114.76 | 242.71 / 140.56 |
+| Total tool duration with `reduce` | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
+| Select failed tool calls | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
 
-A fixed path cut peak RSS by 97.9% on the token count query.
-`.messages | length` still retains the entire selected array, and the
-trace filter took 1.4% longer here. See [method, error recovery and
-reproduction steps](docs/ai-benchmarks.md) and the [benchmark script](scripts/bench-ai.py).
+Compared with rjaq 0.1.0, message counting went from 85.94 MiB to
+1.82 MiB peak RSS. Ordinary trace filtering took 2.2% longer.
+See [fixtures and full results](docs/ai-benchmarks.md) and the
+[benchmark script](scripts/bench-ai.py).
 
 ## Native Rattle requirements
 

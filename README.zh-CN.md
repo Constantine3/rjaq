@@ -2,7 +2,8 @@
 
 [English](README.md) | 简体中文
 
-rjaq 是 [jaq 过滤器语言](https://github.com/01mf02/jaq)的命令行解释器，兼容性以
+rjaq 使用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 实现，
+是 [jaq 过滤器语言](https://github.com/01mf02/jaq)的命令行解释器，兼容性以
 [jaq 的 6ff4cef 提交](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)为准。
 可执行文件自行解析并执行过滤器，运行时无需安装 jaq 或 Rust 工具链。
 
@@ -15,15 +16,33 @@ rjaq 适合作为 **Agent 调用的命令行工具**。通过标准输入传递�
 [`src/`](src/) 下的全部源码文件，不包括 [`tests/`](tests/) 中的外部测试及其适配器、
 构建脚本和外部依赖。
 
+## 安装预编译版本
+
+[最新稳定版](https://github.com/Constantine3/rjaq/releases/latest)提供静态链接的
+Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
+运行时无需编译 Rattle。源码构建步骤见下文。
+
+```sh
+url=https://github.com/Constantine3/rjaq/releases/latest/download
+curl -fLO "$url/rjaq-linux-x86_64"
+curl -fLO "$url/SHA256SUMS"
+sha256sum -c SHA256SUMS &&
+  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq"
+export PATH="$HOME/.local/bin:$PATH"
+rjaq --version
+```
+
+## 快速开始
+
 ```sh
 printf '%s\n' '{"users":[{"name":"Ada","active":true},{"name":"Lin","active":false}]}' |
-  bazel-bin/rjaq -r '.users[] | select(.active) | .name'
+  rjaq -r '.users[] | select(.active) | .name'
 # Ada
 
-bazel-bin/rjaq -nc 'def square: . * .; [range(5) | square]'
+rjaq -nc 'def square: . * .; [range(5) | square]'
 # [0,1,4,9,16]
 
-echo '{"prices":[2,3,5]}' | bazel-bin/rjaq -c '.prices[] *= 2'
+echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 # {"prices":[4,6,10]}
 ```
 
@@ -39,7 +58,8 @@ echo '{"prices":[2,3,5]}' | bazel-bin/rjaq -c '.prices[] *= 2'
 
 ```sh
 ./scripts/setup.sh
-bazel-bin/rjaq --help
+export PATH="$PWD/bazel-bin:$PATH"
+rjaq --help
 ```
 
 安装脚本会在 Git 忽略的 `.rattle` 目录中检出
@@ -50,14 +70,14 @@ bazel-bin/rjaq --help
 
 ## 用法
 
-运行 `bazel-bin/rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
+运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
 未指定文件时，rjaq 从标准输入读取数据。默认输出带缩进的 JSON。
 用 `-c` 紧凑输出每条记录，用 `-r` 直接输出字符串内容，用 `-n` 将单个 null
 作为输入。使用 `--help` 查看全部选项。
 
 求值器支持流、递归定义、过滤器参数、词法作用域变量、解构、标签、条件表达式、
 路径表达式、更新、折叠和字符串插值。用 `-L`、`include` 和 `import` 指定模块搜索路径并加载模块。
-用 `-f` 执行过滤器文件。运行 `bazel-bin/rjaq -n repl` 进入交互式求值环境，
+用 `-f` 执行过滤器文件。运行 `rjaq -n repl` 进入交互式求值环境，
 按 Ctrl-D 退出。如果用户缓存目录可用，交互会话会将命令追加到其中的 `jaq-history` 文件。
 缓存目录由 `XDG_CACHE_HOME` 指定，默认为 `$HOME/.cache`。终端行模式下，按上方向键再按回车键
 可调出上一条命令。此模式使用终端的行编辑功能，不提供 rustyline 的实时编辑界面。
@@ -67,10 +87,10 @@ XML、TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始�
 整数加、减、乘和取余运算可自动提升到任意精度。浮点运算使用 binary64。
 
 ```sh
-printf 'a=1 b=two\n' | bazel-bin/rjaq --from logfmt -c 'keys'
+printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 # ["a","b"]
 
-bazel-bin/rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
+rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
@@ -86,22 +106,22 @@ bazel-bin/rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 ```sh
 # 只把匹配的失败记录交给智能体，省略提示词和工具参数。
-bazel-bin/rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
+rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
   {call_id, tool, attempt}' examples/ai/trace.jsonl
 
 # 按运行汇总 token 用量、工具重试和失败。
-bazel-bin/rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
 
 # 检查工具是否返回结果，统计请求中的文本量。
-bazel-bin/rjaq -c -f examples/ai/context.jq examples/ai/context.json
+rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
 [轨迹过滤器](examples/ai/trace.jq)按运行汇总 token 用量、工具重试和失败情况。
 在每次运行中，每个模型调用的追踪区段（span）和每次工具调用尝试都只取 `seq` 最大的快照，
 避免因快照重复或延迟到达而多计。示例中的 `trip` 运行使用了 380 个输入 token 和
 86 个输出 token。天气工具第二次调用成功，两次尝试共耗时 285 毫秒。
-`-s` 会将整个文件载入内存。处理实时流时，可用
-`bazel-bin/rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`
+该示例用 `-s` 将整个文件载入内存。处理实时流时，可用
+`rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`
 逐条查看刚发生的失败。
 
 [上下文过滤器](examples/ai/context.jq)每次处理一个 JSON 对象，也支持 JSONL 文件。
@@ -114,50 +134,84 @@ UTF-8 字节数。`total_tokens` 取自响应中的用量信息，缺失时为 `
 查询 `.usage.total_tokens` 或 `.messages[8191].role` 这类固定路径时，
 rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键名和非负整数下标，
 重复键取最后一次出现的值。`.messages[0].content | length` 这类管道也可使用该优化。
-动态下标、更新表达式和 `-s` 沿用常规解析。选中的子树仍需放进内存。
+动态下标和常规更新表达式沿用通用解析。直接输出的子树仍需放进内存。
 
 ```sh
 # 只取响应里的一个字段，跳过请求正文。
-bazel-bin/rjaq -c '.response.usage.total_tokens' examples/ai/context.json
+rjaq -c '.response.usage.total_tokens' examples/ai/context.json
 # 314
 
 # 匹配到第一个事件就返回，无需等待输入结束。
-bazel-bin/rjaq -nc --stream \
+rjaq -nc --stream \
   'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
 # "demo-planner"
 
 # 只输出坏记录的错误信息和 JSON 路径。
 printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
-  bazel-bin/rjaq -c --stream-errors 'select(.[0] | type == "string")'
+  rjaq -c --stream-errors 'select(.[0] | type == "string")'
 # ["Invalid numeric literal at line 1, column 14",["tokens"]]
 ```
 
 [流式事件](https://jqlang.org/manual/v1.8/#streaming)保留输入顺序和重复键。
-`--stream` 遇到标量或空容器时输出 `[路径,值]`，非空容器结束时输出
-`[最后一个子项的路径]`。例如 `[1,{}]` 会依次产生 `[[0],1]`、`[[1],{}]` 和 `[[1]]`。
+`--stream` 遇到标量或空容器时输出 `[path,value]`，非空容器结束时输出
+`[lastChildPath]`。例如 `[1,{}]` 会依次产生 `[[0],1]`、`[[1],{}]` 和 `[[1]]`。
 解析器只保留当前路径和正在读取的值。单个超长字符串仍是一个事件，
 收集事件的过滤器也会占用相应内存。
 
 遇到 JSON 语法错误时，`--stream` 保留已输出的事件，以状态码 5 退出。
-`--stream-errors` 自动开启流式解析，输出 `[错误信息,路径]`，从下一行继续读取，
+`--stream-errors` 自动开启流式解析，输出 `[message,path]`，从下一行继续读取，
 适合处理 JSONL。两种模式都要求对象键为字符串。原始文本输入选项仍按原有方式工作。
+
+### 流式聚合
+
+对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。
+`--stream` 会把过滤器接收的输入改为事件。
+
+```sh
+# 统计一次模型请求中的消息数。
+rjaq '.request.messages | length' examples/ai/context.json
+# 7
+
+# 统计 JSONL 记录数，无需保留所有记录。
+rjaq -s length examples/ai/trace.jsonl
+# 10
+
+# 对每条消息的 token 数求和，以下三种写法等价。
+data='{"messages":[{"tokens":120},{"tokens":8}]}'
+printf '%s\n' "$data" | rjaq '.messages | map(.tokens) | add'
+printf '%s\n' "$data" | rjaq 'sum(.messages[].tokens)'
+printf '%s\n' "$data" | rjaq 'reduce .messages[] as $m (0; . + $m.tokens)'
+# 128
+```
+
+`sum` 和 `sum(filter)` 是 rjaq 扩展。它们忽略 `null`，没有数值时返回 `0`，
+遇到其他非数值会报错。要与 jq、jaq 共用过滤器，可使用 `add`，空数组会返回 `null`。
+
+优化覆盖固定路径、简单字段映射，以及用字面量初始化的单累加器归约。
+字符串的 `length` 分块统计 Unicode 字符，对象的 `length` 会保留去重后的键。
+多结果更新、动态路径和读取额外输入的过滤器沿用通用求值器。
+选中的大字段或持续增长的累加器仍会占用相应内存。
+记录中任何位置存在语法错误时，都不会输出该条记录的聚合结果。
 
 ### AI 场景性能实测
 
-每格为**耗时（毫秒）/ 峰值 RSS（MiB）**。在 Linux 上绑定一个 AMD EPYC 9K65
-逻辑核，预热后取五次运行的中位数。旧版 rjaq 和 jaq 不支持这两个流式选项。
+以下为三个稳定版在 Linux 同一逻辑核上的实测结果。每格为**耗时（毫秒）/ 峰值 RSS（MiB）**，
+预热后取 5 次运行的中位数。合成模型上下文为 64.35 MiB，工具轨迹为 33.14 MiB。
 
-| 合成数据场景 | rjaq | rjaq `4782848` | jq 1.8.2 | jq `dd3604a` | jaq `6ff4cef` |
-|---|---:|---:|---:|---:|---:|
-| 取 64.25 MiB 上下文末尾的 token 数 | **22.96 / 1.84** | 40.73 / 85.75 | 286.87 / 70.96 | 262.46 / 70.98 | 94.86 / 80.25 |
-| 通过 `--stream` 取同一字段 | 46.51 / 4.18 | — | 276.13 / 3.28 | 250.39 / 3.22 | — |
-| 跳过单个 64 MiB 提示词 | **19.60 / 1.84** | 38.72 / 65.81 | 300.77 / 131.23 | 273.95 / 131.22 | 90.12 / 152.27 |
-| 统计全部 8,192 条消息 | 39.99 / 86.28 | 40.15 / 86.00 | 284.36 / 71.03 | 260.38 / 70.96 | 95.68 / 80.36 |
-| 筛选 10 万行工具轨迹中的失败调用 | 84.59 / 1.84 | 83.43 / 1.81 | 223.47 / 3.28 | 198.64 / 3.23 | 223.22 / 12.29 |
+| 场景 | rjaq 0.2.0 | jq 1.8.2 | jaq 3.2.0 |
+|---|---:|---:|---:|
+| 读取末尾 token 总数 | 22.63 / 1.82 | 330.08 / 71.00 | 94.28 / 80.34 |
+| 统计 8,192 条消息 | 23.30 / 1.82 | 339.49 / 71.00 | 96.89 / 80.57 |
+| 用 `map` 和 `add` 汇总 token | 24.57 / 1.82 | 335.47 / 71.25 | 101.15 / 80.28 |
+| 用 `reduce` 汇总 token | 25.47 / 1.82 | 344.45 / 71.00 | 102.79 / 82.29 |
+| 统计 64 MiB 提示词字符数 | 22.83 / 1.82 | 511.81 / 130.25 | 97.21 / 154.55 |
+| 统计 100,000 条 JSONL 记录 | 44.62 / 1.82 | 498.25 / 114.76 | 242.71 / 140.56 |
+| 用 `reduce` 汇总工具耗时 | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
+| 筛选失败的工具调用 | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
 
-用固定路径取 token 数时，峰值 RSS 降低了 97.9%。`.messages | length` 仍需保留
-整个消息数组，轨迹筛选在这次测试中慢了 1.4%。详见[测量方法、错误恢复和复现步骤](docs/ai-benchmarks.md)
-及[基准测试脚本](scripts/bench-ai.py)。
+与 rjaq 0.1.0 相比，消息计数的峰值 RSS 从 85.94 MiB 降至 1.82 MiB，
+普通轨迹筛选慢了 2.2%。详见[数据生成与完整结果](docs/ai-benchmarks.md)和
+[基准测试脚本](scripts/bench-ai.py)。
 
 ## 原生 Rattle 要求
 

@@ -239,6 +239,14 @@ pub(super) fn builtin(
         ("..", 0) => generate("recurse", args, input, env, emit),
         ("recurse", 0..=2) | ("while" | "until", 2) => generate(name, args, input, env, emit),
         ("all" | "any", 1..=2) => quantifier(name == "all", args, input, env, emit),
+        ("sum", 1) => {
+            let mut total = Value::Int(0);
+            eval(argument(args, 0)?, input, env, &mut |x| {
+                builtins::sum_item(&mut total, x)?;
+                Ok(())
+            })?;
+            emit(&total)
+        }
         ("add", 1) => {
             let mut out = ops::Accumulator::new(Value::Null);
             eval(argument(args, 0)?, input, env, &mut |x| {
@@ -700,6 +708,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                         | "isempty"
                         | "repeat"
                         | "add"
+                        | "sum"
                         | "sort_by"
                         | "group_by"
                         | "unique_by"

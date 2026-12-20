@@ -9,7 +9,7 @@ fn same(x: &Value, y: &Value) -> bool {
     compare(x, y) == Ordering::Equal
 }
 
-fn length(input: &Value) -> ResultValue {
+pub(crate) fn length(input: &Value) -> ResultValue {
     Ok(match input {
         Null => Int(0),
         Int(n) if *n == i64::MIN => Big(n.unsigned_abs().to_string()),
@@ -388,6 +388,15 @@ fn transpose(v: &Value) -> ResultValue {
     Ok(Value::array(columns))
 }
 
+// sum is numeric, with zero as the identity for missing measurements.
+pub(crate) fn sum_item(total: &mut Value, item: &Value) -> Result<(), String> {
+    match item {
+        Null => Ok(()),
+        Int(_) | Big(_) | Decimal(_) | Float(_) => ops::accumulate(total, item),
+        _ => Err(type_error(item, "number")),
+    }
+}
+
 fn add(v: &Value) -> ResultValue {
     let mut sum = ops::Accumulator::new(Null);
     match v {
@@ -476,6 +485,13 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         }
         "transpose" => return transpose(input),
         "add" => return add(input),
+        "sum" => {
+            let mut total = Int(0);
+            for item in elements(input)? {
+                sum_item(&mut total, item)?;
+            }
+            total
+        }
         "all" | "any" => {
             let all = name == "all";
             let expected = |v: &Value| !matches!(v, Null | Bool(false)) == all;

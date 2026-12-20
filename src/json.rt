@@ -403,7 +403,24 @@ impl<R: Read + Drop> Stream<R> {
     }
 
     pub fn read_path(&mut self, path: &[Value]) -> Result<Option<Value>, (i32, String)> {
-        let result = self.0.next(true, Keep::path(path));
+        self.read_selected(Keep::path(path, None))
+    }
+
+    pub(crate) fn read_item(&mut self, path: Option<&[Value]>) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(match path {
+            Some(keys) => Keep::path(keys, None),
+            None => Keep::Skip,
+        })
+    }
+
+    pub(crate) fn read_fold(
+        &mut self, path: &[Value], sink: &mut (dyn ArraySink + 'static),
+    ) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(Keep::path(path, Some(sink)))
+    }
+
+    fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
+        let result = self.0.next(true, keep);
         if let Some(error) = self.0.io_error.take() {
             return Err((2, error));
         }
@@ -427,30 +444,79 @@ impl<R: Read + Drop> Stream<R> {
     }
 }
 
+// Match length's lossy UTF-8 decoding, carrying only an incomplete
+// final scalar across input buffers. Escapes have already been decoded.
+fn count_chunk(bytes: &mut Vec<u8>) -> Result<usize, String> {
+    let mut total = 0usize;
+    let mut rest = bytes.as_slice();
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(text) => {
+                total = total.saturating_add(text.chars().count());
+                bytes.clear();
+                return Ok(total);
+            }
+            Err(e) => {
+                let (valid, tail) = rest.split_at_checked(e.valid_up_to()).ok_or("invalid UTF-8 offset")?;
+                let text = std::str::from_utf8(valid).map_err(|_| "invalid UTF-8 prefix")?;
+                total = total.saturating_add(text.chars().count());
+                let Some(n) = e.error_len() else {
+                    *bytes = tail.to_vec();
+                    return Ok(total);
+                };
+                total = total.saturating_add(1);
+                rest = tail.get(n..).ok_or("invalid UTF-8 length")?;
+            }
+        }
+    }
+}
+
+// A sink sees one selected array at a time. It cannot emit a result
+// until the whole record is valid and the last matching key is known.
+pub(crate) trait ArraySink: Drop {
+    fn reset(&mut self);
+    fn begin(&mut self);
+    fn counts_input(&self) -> bool;
+    fn set_count(&mut self, n: usize);
+    // None discards an element after validating it. An empty path keeps it.
+    fn item_path(&self) -> Option<&[Value]>;
+    fn push(&mut self, item: &Value);
+}
+
 // Skipped subtrees still go through the same grammar, nesting limits
-// and escape checks. A path ends by retaining the whole selected value.
-#[derive(Clone, Copy, Drop)]
+// and escape checks. Only the requested child inherits the sink.
+#[derive(Drop)]
 enum Keep<'a> {
     All,
-    Path(&'a Value, &'a [Value]),
+    Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
+    Fold(&'a mut (dyn ArraySink + 'static)),
+    Keys,
     Skip,
 }
 
 impl<'a> Keep<'a> {
-    fn path(path: &'a [Value]) -> Self {
+    fn path(path: &'a [Value], mut sink: Option<&'a mut (dyn ArraySink + 'static)>) -> Self {
+        // A duplicate ancestor can replace an earlier array with a missing
+        // key, another type, or an entirely different aggregate.
+        if let Some(out) = &mut sink {
+            out.reset();
+        }
         match path.split_first() {
-            Some((key, rest)) => Self::Path(key, rest),
-            None => Self::All,
+            Some((key, rest)) => Self::Path(key, rest, sink),
+            None => match sink {
+                Some(out) => Self::Fold(out),
+                None => Self::All,
+            },
         }
     }
 
-    fn child(self, key: &Value) -> Self {
+    fn child(&mut self, key: &Value) -> Keep<'_> {
         match self {
-            Self::Path(want, rest) if crate::ops::compare(want, key) == Ordering::Equal => {
-                Self::path(rest)
+            Self::Path(want, rest, sink) if crate::ops::compare(want, key) == Ordering::Equal => {
+                Keep::path(rest, sink.as_deref_mut())
             }
-            Self::Path(_, _) => Self::Skip,
-            other => other,
+            Self::Path(_, _, _) | Self::Keys | Self::Skip => Keep::Skip,
+            _ => Keep::All,
         }
     }
 }
@@ -626,34 +692,60 @@ impl<S: Source> Reader<S> {
                 Err(self.error("JSON nesting limit exceeded"))
             }
             // A type error includes the original value in its diagnostic.
-            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _)) => {
+            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _)) => {
                 self.array(deeper(depth), Keep::All)
             }
             Some(b'[') => self.array(deeper(depth), keep),
+            // Object length needs the distinct keys, including XJON aliases.
+            // Other object folds require the final values in insertion order.
+            Some(b'{') if matches!(keep, Keep::Fold(ref out) if out.counts_input()) => {
+                self.object(deeper(depth), Keep::Keys)
+            }
+            Some(b'{') if matches!(keep, Keep::Fold(_)) => self.object(deeper(depth), Keep::All),
+            Some(b'"') if matches!(keep, Keep::Fold(ref out) if out.counts_input()) => {
+                let mut count = 0;
+                self.decode_string(true, Some(&mut count))?;
+                if let Keep::Fold(out) = keep {
+                    out.set_count(count);
+                }
+                Ok(Value::Null)
+            }
             Some(b'{') => self.object(deeper(depth), keep),
             _ => self.scalar(!matches!(keep, Keep::Skip)),
         }
     }
 
-    fn array(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
+    fn array(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
         self.advance(1);
         let mut items = Vec::new();
         self.space();
         if self.embedded() && self.peek().is_none() {
             return Err(self.error("value or end of sequence expected"));
         }
+        if let Keep::Fold(out) = &mut keep {
+            out.begin();
+        }
         if self.take(b']') {
             return Ok(if matches!(keep, Keep::All) { Value::array(items) } else { Value::Null });
         }
         let mut index = 0i64;
         loop {
-            let child = match keep {
-                Keep::Path(Value::Int(i), rest) if *i == index => Keep::path(rest),
-                Keep::Path(_, _) => Keep::Skip,
-                other => other,
+            let child = match &mut keep {
+                Keep::Path(Value::Int(i), rest, sink) if *i == index => {
+                    Keep::path(rest, sink.as_deref_mut())
+                }
+                Keep::Fold(out) => match out.item_path() {
+                    Some(path) => Keep::path(path, None),
+                    None => Keep::Skip,
+                },
+                Keep::All => Keep::All,
+                _ => Keep::Skip,
             };
+            let retain = !matches!(child, Keep::Skip);
             let item = self.value(depth, child)?;
-            if !matches!(child, Keep::Skip) {
+            if let Keep::Fold(out) = &mut keep {
+                out.push(&item);
+            } else if retain {
                 items.push(item);
             }
             self.space();
@@ -662,11 +754,11 @@ impl<S: Source> Reader<S> {
                 // A one-entry map avoids allocating all preceding slots.
                 return Ok(match keep {
                     Keep::All => Value::array(items),
-                    Keep::Path(key, _) => match items.pop() {
+                    Keep::Path(key, _, _) => match items.pop() {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);
@@ -676,7 +768,7 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn object(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
+    fn object(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
         self.advance(1);
         // Build the fields directly while this reader is the only owner.
         let mut fields = Fields::new(Vec::new());
@@ -693,6 +785,7 @@ impl<S: Source> Reader<S> {
             });
         }
         let skip = matches!(keep, Keep::Skip);
+        let keys_only = matches!(keep, Keep::Keys);
         loop {
             // Most keys are ordinary strings. XJON also allows a complete
             // value as the key, with the same depth limit as its siblings.
@@ -707,9 +800,11 @@ impl<S: Source> Reader<S> {
                 return Err(self.expected("expected ':' after object key", "colon expected"));
             }
             let child = keep.child(&key);
+            let retain = !matches!(child, Keep::Skip);
             let value = self.value(depth, child)?;
+            let value = if keys_only { Value::Null } else { value };
             // A later occurrence of the target key replaces this one.
-            if !matches!(child, Keep::Skip) {
+            if retain || keys_only {
                 if general.is_some() || !matches!(key, Value::Str(_)) {
                     let obj = general.get_or_insert_with(|| {
                         crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
@@ -893,11 +988,18 @@ impl<S: Source> Reader<S> {
     }
 
     fn string(&mut self, keep: bool) -> Result<Value, String> {
+        self.decode_string(keep, None)
+    }
+
+    fn decode_string(&mut self, keep: bool, mut count: Option<&mut usize>) -> Result<Value, String> {
         if !self.take(b'"') {
             return Err(self.error("expected quoted string"));
         }
         let mut result = Vec::new();
         loop {
+            if result.len() >= 8192 && let Some(n) = &mut count {
+                **n = n.saturating_add(count_chunk(&mut result)?);
+            }
             // Copy ordinary text and simple escapes directly out of this
             // buffer. Only a split escape or a Unicode escape needs peek().
             let buffer = self.text.buffer();
@@ -925,6 +1027,10 @@ impl<S: Source> Reader<S> {
             match bytes.first().copied() {
                 Some(b'"') => {
                     self.advance(1);
+                    if let Some(n) = count {
+                        *n = n.saturating_add(String::from_utf8_lossy(&result).chars().count());
+                        return Ok(Value::Null);
+                    }
                     return Ok(if keep { raw(result) } else { Value::Null });
                 }
                 Some(b'\\') => {

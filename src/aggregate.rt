@@ -1,0 +1,285 @@
+//! Plan a single, side-effect-free fold over a JSON array or slurped
+//! sequence. Each item must yield exactly one value. Anything that could
+//! branch, read inputs, or depend on the original container stays in eval.
+use crate::json::{ArraySink, Value};
+use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
+use crate::{builtins, cli, eval, fixed_keys, ops};
+
+#[derive(Drop)]
+enum Kind {
+    Count,
+    Add,
+    Sum,
+    Reduce(Op, Value),
+}
+
+#[derive(Default, Drop)]
+struct Field {
+    path: Vec<Value>,
+    literal: Option<Value>,
+    length: bool,
+    default: Option<Value>,
+}
+
+impl Field {
+    fn identity(&self) -> bool {
+        self.path.is_empty() && self.literal.is_none() && !self.length && self.default.is_none()
+    }
+
+    fn read(&self, row: &Value) -> Result<Value, String> {
+        let value = match &self.literal {
+            Some(v) => v.clone(),
+            None => eval::fixed_path(row, &self.path)?,
+        };
+        if self.length {
+            return builtins::length(&value);
+        }
+        if matches!(value, Value::Null | Value::Bool(false)) && let Some(v) = &self.default {
+            return Ok(v.clone());
+        }
+        Ok(value)
+    }
+}
+
+#[derive(Drop)]
+enum State {
+    Count(usize),
+    Add(ops::Accumulator),
+    Total(Value),
+    Failed(String),
+}
+
+#[derive(Drop)]
+pub(crate) struct Plan {
+    kind: Kind,
+    field: Field,
+    // A materialized map would finish before add begins. Its errors
+    // take priority even if an earlier pair of elements cannot be added.
+    eager_map: bool,
+    state: Option<State>,
+    map_error: Option<String>,
+}
+
+impl Plan {
+    pub(crate) fn finish(&mut self) -> Result<Option<Value>, cli::Failure> {
+        if let Some(e) = self.map_error.take() {
+            return Err((5, e));
+        }
+        Ok(match self.state.take() {
+            None => None,
+            Some(State::Count(n)) => Some(builtins::size(n)),
+            Some(State::Add(sum)) => Some(sum.finish()),
+            Some(State::Total(v)) => Some(v),
+            Some(State::Failed(e)) => return Err((5, e)),
+        })
+    }
+}
+
+impl ArraySink for Plan {
+    fn reset(&mut self) {
+        self.state = None;
+        self.map_error = None;
+    }
+
+    fn counts_input(&self) -> bool {
+        matches!(self.kind, Kind::Count) && !self.eager_map
+    }
+
+    fn set_count(&mut self, n: usize) {
+        self.state = Some(State::Count(n));
+    }
+
+    fn begin(&mut self) {
+        self.state = Some(match &self.kind {
+            Kind::Count => State::Count(0),
+            Kind::Add => State::Add(ops::Accumulator::new(Value::Null)),
+            Kind::Sum => State::Total(Value::Int(0)),
+            Kind::Reduce(_, seed) => State::Total(seed.clone()),
+        });
+    }
+
+    fn item_path(&self) -> Option<&[Value]> {
+        if self.map_error.is_some() || self.field.literal.is_some()
+            || self.counts_input()
+            || (matches!(self.state, Some(State::Failed(_))) && !self.eager_map)
+        {
+            None
+        } else {
+            Some(&self.field.path)
+        }
+    }
+
+    fn push(&mut self, item: &Value) {
+        if self.map_error.is_some() {
+            return;
+        }
+        let Some(state) = &mut self.state else { return; };
+        if !self.eager_map {
+            match state {
+                State::Count(n) => {
+                    *n = n.saturating_add(1);
+                    return;
+                }
+                State::Failed(_) => return,
+                _ => {}
+            }
+        }
+        let value = match self.field.read(item) {
+            Ok(v) => v,
+            Err(e) => {
+                self.map_error = Some(e);
+                return;
+            }
+        };
+        let result = match state {
+            State::Count(n) => {
+                *n = n.saturating_add(1);
+                return;
+            }
+            State::Add(sum) => sum.add(&value),
+            State::Total(total) => match &self.kind {
+                Kind::Reduce(Op::Add, _) => ops::accumulate(total, &value),
+                Kind::Reduce(op, _) => ops::binary(*op, total, &value).map(|v| *total = v),
+                _ => builtins::sum_item(total, &value),
+            },
+            State::Failed(_) => return,
+        };
+        if let Err(e) = result {
+            *state = State::Failed(e);
+        }
+    }
+}
+
+fn keys(steps: &[Step]) -> Option<Vec<Value>> {
+    if steps.iter().any(|step| step.optional) {
+        return None;
+    }
+    fixed_keys(steps)
+}
+
+fn root(expr: &Expr, var: Option<&str>) -> bool {
+    match (expr, var) {
+        (Expr::Id, None) => true,
+        (Expr::Var(name), Some(v)) => name == v,
+        _ => false,
+    }
+}
+
+fn path(expr: &Expr, var: Option<&str>) -> Option<Vec<Value>> {
+    match expr {
+        Expr::Path(base, steps) if root(base, var) => keys(steps),
+        _ if root(expr, var) => Some(Vec::new()),
+        _ => None,
+    }
+}
+
+fn length(expr: &Expr) -> bool {
+    matches!(expr, Expr::Call(name, args) if name == "length" && args.is_empty())
+}
+
+fn field(expr: &Expr, var: Option<&str>) -> Option<Field> {
+    let mut f = Field::default();
+    match expr {
+        Expr::Literal(v) => f.literal = Some(v.clone()),
+        Expr::Pipe(left, right) if length(right) => {
+            f.path = path(left, var)?;
+            f.length = true;
+        }
+        Expr::Alt(left, right) => {
+            let Expr::Literal(v) = right.as_ref() else { return None; };
+            f.path = path(left, var)?;
+            f.default = Some(v.clone());
+        }
+        _ if length(expr) && var.is_none() => f.length = true,
+        _ => f.path = path(expr, var)?,
+    }
+    Some(f)
+}
+
+// Split .messages[].usage.tokens at its only iterator.
+fn generator(expr: &Expr) -> Option<(Vec<Value>, Field)> {
+    if let Expr::Pipe(left, right) = expr {
+        let (array, f) = generator(left)?;
+        if !f.identity() {
+            return None;
+        }
+        return Some((array, field(right, None)?));
+    }
+    let Expr::Path(base, steps) = expr else { return None; };
+    if !matches!(base.as_ref(), Expr::Id) {
+        return None;
+    }
+    let i = steps.iter().position(|s| matches!(s.lookup, Lookup::Each))?;
+    let (prefix, rest) = steps.split_at_checked(i)?;
+    let (each, suffix) = rest.split_first()?;
+    if each.optional {
+        return None;
+    }
+    let mut f = Field::default();
+    f.path = keys(suffix)?;
+    Some((keys(prefix)?, f))
+}
+
+fn terminal(expr: &Expr) -> Option<Kind> {
+    let Expr::Call(name, args) = expr else { return None; };
+    if !args.is_empty() {
+        return None;
+    }
+    match name.as_str() {
+        "length" => Some(Kind::Count),
+        "add" => Some(Kind::Add),
+        "sum" => Some(Kind::Sum),
+        _ => None,
+    }
+}
+
+fn recognize(expr: &Expr) -> Option<(Vec<Value>, Kind, Field, bool)> {
+    match expr {
+        Expr::Pipe(left, right) => {
+            if let Expr::Call(name, args) = left.as_ref()
+                && name == "map" && let [mapper] = args.as_slice()
+            {
+                return Some((Vec::new(), terminal(right)?, field(mapper, None)?, true));
+            }
+            if let Expr::Collect(values) = left.as_ref() {
+                let (array, f) = generator(values)?;
+                return Some((array, terminal(right)?, f, true));
+            }
+            let mut prefix = path(left, None)?;
+            let (rest, kind, f, eager) = recognize(right)?;
+            prefix.extend(rest);
+            Some((prefix, kind, f, eager))
+        }
+        Expr::Fold(false, source, Pattern::Var(name), args) => {
+            let [Expr::Literal(seed), update] = args.as_slice() else { return None; };
+            let (op, l, r) = match update {
+                Expr::Binary(op, l, r) | Expr::Update(Assign::Math(op), l, r) => (op, l, r),
+                _ => return None,
+            };
+            if !matches!(l.as_ref(), Expr::Id) {
+                return None;
+            }
+            let (array, f) = generator(source)?;
+            let item = if matches!(r.as_ref(), Expr::Var(v) if v == name) {
+                f
+            } else {
+                if !f.identity() {
+                    return None;
+                }
+                field(r, Some(name))?
+            };
+            Some((array, Kind::Reduce(*op, seed.clone()), item, false))
+        }
+        Expr::Call(name, args) if matches!(name.as_str(), "add" | "sum") && args.len() == 1 => {
+            let (array, f) = generator(args.first()?)?;
+            let kind = if name == "sum" { Kind::Sum } else { Kind::Add };
+            Some((array, kind, f, false))
+        }
+        _ => Some((Vec::new(), terminal(expr)?, Field::default(), false)),
+    }
+}
+
+pub(crate) fn plan(expr: &Expr) -> Option<(Vec<Value>, Plan)> {
+    let (path, kind, field, eager_map) = recognize(expr)?;
+    Some((path, Plan { kind, field, eager_map, state: None, map_error: None }))
+}

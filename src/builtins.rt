@@ -14,7 +14,7 @@ mod values;
 
 pub use format::split;
 pub(crate) use format::append_text;
-pub(crate) use values::{entry, indices, Entries};
+pub(crate) use values::{entry, indices, length, sum_item, Entries};
 
 use crate::json::Value::{
     Array, Big, Bool, Bytes, Decimal, Float, Int, Map, Null, Object, Raw, Str,
@@ -86,6 +86,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                     | "first"
                     | "last"
                     | "add"
+                    | "sum"
                     | "all"
                     | "any"
                     | "combinations"
@@ -381,7 +382,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         | "split_matches" => return regex::apply(name, args, input, emit),
         "length" | "keys" | "keys_unsorted" | "key_values" | "to_entries" | "from_entries"
         | "capture_of_match" | "transpose" | "reverse" | "sort" | "unique" | "min" | "max"
-        | "flatten" | "first" | "last" | "nth" | "add" | "all" | "any" | "has" | "in"
+        | "flatten" | "first" | "last" | "nth" | "add" | "sum" | "all" | "any" | "has" | "in"
         | "contains" | "inside" | "indices" | "index" | "rindex" | "bsearch" => {
             values::apply(name, args, input)?
         }

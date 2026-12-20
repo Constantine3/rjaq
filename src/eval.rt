@@ -163,6 +163,24 @@ pub fn run(
     }
 }
 
+// The streaming planner admits only literal, nonoptional keys. Reuse
+// the ordinary lookup rules for null, sparse indices and mixed XJON keys.
+pub(crate) fn fixed_path(input: &Value, keys: &[Value]) -> Result<Value, String> {
+    let mut value = input.clone();
+    for key in keys {
+        let mut next = Value::Null;
+        match paths::select(&value, key, false, &mut |v| {
+            next = v.clone();
+            Ok(())
+        }) {
+            Ok(()) => value = next,
+            Err(Signal::Diagnostic(e)) => return Err(e),
+            Err(_) => return Err("unexpected path control flow".to_string()),
+        }
+    }
+    Ok(value)
+}
+
 fn stage(expr: &Expr) -> (&Expr, Option<&Expr>) {
     match expr {
         Expr::Pipe(head, rest) => (head, Some(rest)),

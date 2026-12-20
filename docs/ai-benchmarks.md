@@ -1,30 +1,28 @@
 # Measuring rjaq on AI logs
 
-A fixed path is a good fit for a tool that only needs one field. For a
-consumer that needs to see individual messages before the request ends,
-use `--stream`. It also exposes duplicate keys in their original order.
-
 ## Reproduce the comparison
 
-Build [rjaq](../README.md#build) and put jq 1.8.2 and
-[jaq `6ff4cef`](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
-on `PATH`. Run the [benchmark](../scripts/bench-ai.py) on Linux with Python 3
-and GNU time at `/usr/bin/time`. It creates about 160 MiB of temporary
-synthetic data under `TMPDIR` and removes it after the run.
+Use the Linux x86-64 downloads from [rjaq 0.2.0](https://github.com/Constantine3/rjaq/releases/tag/v0.2.0),
+[jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
+[jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0).
+The measured jq asset was `jq-linux-amd64` and the jaq asset was
+`jaq-x86_64-unknown-linux-gnu`. Put the executables on `PATH` as
+`rjaq`, `jq` and `jaq`. Run the [benchmark](../scripts/bench-ai.py)
+with Python 3 and GNU time at `/usr/bin/time`. It creates about 162 MiB
+of temporary synthetic data under `TMPDIR` and removes it after the run.
 
 ```sh
-python3 scripts/bench-ai.py --rjaq bazel-bin/rjaq --repeat 5 > results.jsonl
+python3 scripts/bench-ai.py --repeat 5 > results.jsonl
 ```
 
-The comparison below also includes [the previous rjaq binary](https://github.com/Constantine3/rjaq/tree/478284857a4c089e78ea6b12f41ca0da9056755e)
-and [jq master at `dd3604a`](https://github.com/jqlang/jq/commit/dd3604a).
-To include those two columns, supply the corresponding executables and
-choose an available logical CPU. This run used CPU 28 on an AMD EPYC 9K65.
+For a before-and-after run, also download [rjaq 0.1.0](https://github.com/Constantine3/rjaq/releases/tag/v0.1.0)
+and supply it with `--before`. The measurements here used CPU 28 on an
+AMD EPYC 9K65. Choose a logical CPU available on your machine.
 
 ```sh
-taskset -c 28 python3 scripts/bench-ai.py --rjaq bazel-bin/rjaq \
-  --before /path/to/rjaq-4782848 --jq-master /path/to/jq-dd3604a \
-  --jq /path/to/jq-1.8.2 --jaq /path/to/jaq-6ff4cef --repeat 5 > results.jsonl
+taskset -c 28 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.2.0 \
+  --before /path/to/rjaq-0.1.0 --jq /path/to/jq-1.8.2 \
+  --jaq /path/to/jaq-3.2.0 --repeat 5 > results.jsonl
 ```
 
 Each invocation reads the same regular file through stdin and uses compact
@@ -35,57 +33,90 @@ process launch, parsing, evaluation, writing and waiting for the child.
 The peak resident set size comes from GNU time's `%M` in KiB. Each JSONL
 result contains the two medians and all measured samples.
 
-## Results
+## Stable releases
 
-Each cell gives **wall time in ms / peak RSS in MiB**, with separate
-medians over five runs. A dash means that the tested build lacks the
-streaming option. These measurements describe the specific builds,
-filters and data below.
+Each cell gives **wall time in ms / peak RSS in MiB**. The table uses
+separate medians of five runs. A dash indicates an unsupported filter
+or option. The shared token summation test uses the same `map` and `add`
+query on all three releases.
 
-| Workload | rjaq | rjaq `4782848` | jq 1.8.2 | jq `dd3604a` | jaq `6ff4cef` |
-|---|---:|---:|---:|---:|---:|
-| Context | 22.96 / 1.84 | 40.73 / 85.75 | 286.87 / 70.96 | 262.46 / 70.98 | 94.86 / 80.25 |
-| Last role | 22.46 / 1.84 | 40.07 / 85.75 | 283.68 / 70.98 | 260.71 / 70.98 | 93.30 / 80.26 |
-| Events | 46.51 / 4.18 | — | 276.13 / 3.28 | 250.39 / 3.22 | — |
-| Prompt | 19.60 / 1.84 | 38.72 / 65.81 | 300.77 / 131.23 | 273.95 / 131.22 | 90.12 / 152.27 |
-| Count | 39.99 / 86.28 | 40.15 / 86.00 | 284.36 / 71.03 | 260.38 / 70.96 | 95.68 / 80.36 |
-| Trace | 84.59 / 1.84 | 83.43 / 1.81 | 223.47 / 3.28 | 198.64 / 3.23 | 223.22 / 12.29 |
-| Recovery | 20.30 / 1.84 | — | 19.55 / 3.28 | 17.32 / 3.23 | — |
+| Workload | rjaq 0.2.0 | jq 1.8.2 | jaq 3.2.0 |
+|---|---:|---:|---:|
+| Read final token count | 22.63 / 1.82 | 330.08 / 71.00 | 94.28 / 80.34 |
+| Read last role | 23.11 / 1.82 | 329.15 / 71.00 | 94.81 / 80.32 |
+| Read token count via `--stream` | 55.58 / 4.16 | 309.53 / 2.25 | — |
+| Skip 64 MiB prompt | 20.85 / 1.82 | 329.53 / 130.25 | 91.84 / 154.32 |
+| 64 MiB prompt length | 22.83 / 1.82 | 511.81 / 130.25 | 97.21 / 154.55 |
+| Count 8,192 messages | 23.30 / 1.82 | 339.49 / 71.00 | 96.89 / 80.57 |
+| Total tokens with `map` and `add` | 24.57 / 1.82 | 335.47 / 71.25 | 101.15 / 80.28 |
+| Total tokens with `sum` | 24.21 / 1.82 | — | — |
+| Total tokens with `reduce` | 25.47 / 1.82 | 344.45 / 71.00 | 102.79 / 82.29 |
+| Count 100,000 JSONL records | 44.62 / 1.82 | 498.25 / 114.76 | 242.71 / 140.56 |
+| Total tool duration with `reduce` | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
+| Select failed tool calls | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
+| Find JSONL errors via `--stream-errors` | 20.38 / 1.82 | 20.22 / 2.25 | — |
 
-- **Context** contains 8,192 messages of 8 KiB each, followed by usage
-  metadata in a single 64.25 MiB JSON object. `.usage.total_tokens`
-  returns `4152`. **Last role** reads `.messages[8191].role`.
-- **Events** extracts the same token count with `--stream` and
-  `select(length == 2 and .[0] == ["usage","total_tokens"]) | .[1]`.
-  The length check excludes the container close event at the same path.
-  Both jq builds used less RSS than rjaq in this mode.
-- **Prompt** uses a single 64 MiB string followed by usage metadata.
-  The fixed path skips the string while checking its syntax.
-- **Count** uses `.messages | length` on the same context. It retains
-  the entire selected array and therefore still needs about 86 MiB.
-- **Trace** filters 100,000 JSONL tool calls with
-  `select(.status == "error") | .call_id`. This returned 1,000 IDs
-  and took 1.4% longer than the previous rjaq build.
-- **Recovery** locates 100 malformed token fields in 10,000 JSONL
-  records with `--stream-errors` and `select(.[0] | type == "string") | .[1]`.
-  Both jq builds were faster on this small, event-heavy input.
+## What changed since rjaq 0.1.0
+
+Each entry below compares elapsed time and peak RSS for the same query
+with the same input. Both versions validate every record before emitting
+the aggregate.
+
+- Message counting went from **43.81 ms / 85.94 MiB** to **23.30 ms / 1.82 MiB**.
+- Token summation via `map` and `add` went from **43.72 ms / 86.20 MiB** to **24.57 ms / 1.82 MiB**.
+- Token summation via `reduce` went from **44.60 ms / 85.70 MiB** to **25.47 ms / 1.82 MiB**.
+- Counting characters in a single prompt went from **46.43 ms / 66.34 MiB** to **22.83 ms / 1.82 MiB**.
+- Counting JSONL records went from **77.62 ms / 91.51 MiB** to **44.62 ms / 1.82 MiB**.
+- Summing tool durations went from **138.40 ms / 91.48 MiB** to **75.90 ms / 1.82 MiB**.
+- Filtering failed calls went from **91.92 ms / 1.84 MiB** to **93.92 ms / 1.82 MiB**, a 2.2% increase in elapsed time.
+
+## Fixtures and filters
+
+The 64.35 MiB context holds 8,192 messages with 8 KiB of text each.
+The token count for message `i` is `40 + i % 193`. The harness computes
+the expected total of 1,109,511 independently and stores it at the end
+of the context. It checks the following queries.
+
+```jq
+.usage.total_tokens
+.messages[8191].role
+.messages | length
+.messages | map(.tokens) | add
+sum(.messages[].tokens)
+reduce .messages[] as $m (0; . + $m.tokens)
+```
+
+The `--stream` test reads the same total with
+`select(length == 2 and .[0] == ["usage","total_tokens"]) | .[1]`.
+The length check excludes the close event at the same path. jq used
+less memory on this test. A separate prompt contains one 64 MiB ASCII
+string. The two prompt queries use `.usage.total_tokens` and `.prompt | length`.
+
+The 33.14 MiB trace has 100,000 JSONL tool calls. With `-s`, `length`
+returns the record count and `reduce .[] as $e (0; . + $e.duration_ms)`
+returns 29,957,061. Without `-s`, `select(.status == "error") | .call_id`
+returns 1,000 failed call IDs. The recovery test finds 100 malformed
+token fields in a separate 10,000-record JSONL stream with
+`--stream-errors` and `select(.[0] | type == "string") | .[1]`.
+jq was slightly faster on recovery in this run.
 
 ## Memory and compatibility limits
 
-A separate scale check used a 1,078,198,333-byte JSON object with
-131,072 assistant messages of 8 KiB each, a final tool message and usage
-metadata. Under a 320 MiB virtual address space limit, the fixed token
-and role paths peaked at 1.84 MiB RSS. Filtering for the token count with
-either streaming option peaked at 4.18 MiB. Resident memory measures live
-pages. Both rjaq builds reserved about 268 MiB of virtual address space
-at startup on this machine and failed to start under a 32 MiB address
-space limit, even with `-n '1'`.
+A separate scale check used a 1,079,902,260-byte object with 131,072
+assistant messages of 8 KiB and 512 tokens each, then one 6-token tool
+message. Under a 320 MiB virtual address space limit, counting messages
+and summing tokens with all three rjaq filters peaked at 1.82 MiB RSS.
+Summing individual content lengths peaked at 4.39 MiB. RSS measures
+resident pages. On this host the runtime reserves about 268 MiB of
+virtual address space at startup. A 32 MiB address space limit is too
+low even for `-n '1'`.
 
-A fixed path validates the entire input record, including skipped values.
-A type error may require retaining the offending value for the diagnostic.
-The event reader retains the current token and path, so a single long
-string can dominate memory. `-s` and filters that collect all events can
-also exceed the figures above.
+Simple reductions retain the current selected fields and accumulator.
+Distinct object keys, a large selected element or a growing result may
+use substantial memory. Expressions with dynamic indexes, branching
+updates or additional input reads use the general evaluator. A type
+error can retain the offending value for diagnostics. `--stream` emits
+each string as a single event, so collecting events can also be costly.
 
 The event format follows [jq streaming](https://jqlang.org/manual/v1.8/#streaming).
 rjaq preserves decimal spellings such as `1.2e3`. jq may print `1.2E+3`.

@@ -827,6 +827,73 @@ fn projected_records_discard_siblings_but_validate_their_tokens() {
 
 #[test]
 #[unconfined]
+fn numeric_sum_is_defined_outside_the_input_optimization() {
+    check("sum", "[]", &["0"]);
+    check("sum", "[null,1,2,null]", &["3"]);
+    check("sum", r#"{"input":120,"output":30}"#, &["150"]);
+    check("[sum, add]", "[]", &["[0,null]"]);
+    check("sum(.[] | .n)", r#"[{"n":9223372036854775807},{},{"n":1}]"#,
+        &["9223372036854775808"]);
+    check("def sum(x): x + 1; sum(40)", "null", &["41"]);
+    assert!(run("sum", r#"[1,"2"]"#).is_err());
+}
+
+#[test]
+#[unconfined]
+fn streaming_folds_keep_only_the_selected_item_fields() {
+    use crate::json::ArraySink;
+    for (query, expected) in [
+        (".rows | length", "2"),
+        (".rows | map(.t) | add", "7"),
+        ("[.rows[].t] | sum", "7"),
+        ("sum(.rows[].t)", "7"),
+        ("reduce .rows[] as $r (2; . + $r.t)", "9"),
+        ("reduce .rows[] as $r (2; . += $r.t)", "9"),
+        ("reduce .rows[] as $r (10; . - $r.t)", "3"),
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        let (keys, mut fold) = crate::aggregate::plan(&expr).unwrap();
+        fold.begin();
+        if query == ".rows | length" {
+            assert!(fold.item_path().is_none());
+        } else {
+            assert!(matches!(fold.item_path(), Some([json::Value::Str(k)]) if k == "t"));
+        }
+        let data = r#"{"rows":[1,2],"rows":[{"t":3,"skip":"\u96ea"},{"t":4}]} {"rows":[{"t":5}],"rows":null}"#;
+        for size in 1..=16 {
+            let mut reader = json::Stream::new(BufReader::with_capacity(size,
+                Cursor::new(data.as_bytes().to_vec())));
+            let row = reader.read_fold(&keys, &mut fold).unwrap().unwrap();
+            assert_eq!(json::stringify(&row).as_str(), r#"{"rows":null}"#);
+            let result = fold.finish().unwrap().unwrap();
+            assert_eq!(json::stringify(&result).as_str(), expected);
+            assert!(reader.read_fold(&keys, &mut fold).unwrap().is_some());
+            assert!(fold.finish().unwrap().is_none());
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn streaming_folds_require_pure_single_valued_updates() {
+    for code in [
+        "map(input) | add",
+        "map(.t?) | sum",
+        "map(.a, .b) | length",
+        ".a[.i] | length",
+        "reduce .rows[] as $r (.seed; . + $r.t)",
+        "reduce .[] as $x (0; . + $x, . - $x)",
+        "reduce .[] as $x (0; . + .n)",
+        "def length: 99; .a | length",
+        "foreach .[] as $x (0; . + $x)",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        assert!(crate::aggregate::plan(&expr).is_none());
+    }
+}
+
+#[test]
+#[unconfined]
 fn json_events_split_tokens_and_container_closes() {
     let data = r#"{"\u96ea":[-12.3e-4,{},{"k":"\uD83D\uDE00"}],"雪":[]} true"#;
     for size in 1..=24 {
