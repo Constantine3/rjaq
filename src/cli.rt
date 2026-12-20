@@ -13,7 +13,8 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
       --max-groups N        Limit distinct keys in the first streaming group table with -s
-      --max-group-bytes N   Share N bytes across -s group sorts and staged JSON output
+      --max-group-bytes N   Share N bytes across -s group buffers, folds and output
+      --group-stats         Report grouping memory and spill counters as JSON on stderr
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
       --stream              Emit JSON [path, value] and [path] events
@@ -62,6 +63,7 @@ pub struct Options {
     pub max_group_bytes: Option<usize>,
     pub spill_dir: Option<String>,
     pub no_spill: bool,
+    pub group_stats: bool,
     pub compact: bool,
     pub join: bool,
     pub sort: bool,
@@ -150,6 +152,9 @@ impl Options {
                 opts.files.push(arg);
             }
         }
+        if opts.group_stats && opts.max_group_bytes.is_none() {
+            return Err("--group-stats requires --max-group-bytes".to_string());
+        }
         if (opts.no_spill || opts.spill_dir.is_some()) && opts.max_group_bytes.is_none() {
             return Err("--spill-dir and --no-spill require --max-group-bytes".to_string());
         }
@@ -176,6 +181,7 @@ impl Options {
                 if dir.is_empty() { return Err("--spill-dir expects a directory".to_string()); }
                 self.spill_dir = Some(dir);
             }
+            "group-stats" => self.group_stats = true,
             "no-spill" => self.no_spill = true,
             "stream" => self.stream = true,
             "stream-errors" => {

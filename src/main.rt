@@ -222,6 +222,33 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
+        if format == "json" && !opts.stream && !opts.null_input && !opts.slurp
+            && opts.max_groups.is_none() && opts.max_group_bytes.is_none()
+            && let Some(fields) = selected_fields(&self.expr)
+            && let Some(select) = aggregate::Selection::compile(&self.expr, &vars)
+        {
+            let mut input = json::Stream::new(reader);
+            let mut buffer = Vec::new();
+            while let Some(row) = input.read_fields(&fields)? {
+                let value = match select.read(&row) {
+                    Ok(None) => continue,
+                    Ok(Some(v)) => v,
+                    Err(_) => {
+                        // Replay only this record for the precise interpreter diagnostic.
+                        let mut runtime = Runtime::new(vars.clone(), Vec::new());
+                        runtime.printer = Some(self.printer.clone());
+                        self.apply(&self.expr, &runtime, &row, out, &mut status, false)?;
+                        continue;
+                    }
+                };
+                let (bytes, end) = self.printer.record(&value, &mut buffer).map_err(|e| (2, e))?;
+                out.write_all(bytes).and_then(|_| out.write_all(end))
+                    .and_then(|_| out.flush()).map_err(output_error)?;
+                if buffer.capacity() > 262144 { buffer = Vec::new(); }
+                status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
+            }
+            return Ok(status);
+        }
         if format == "json" && !opts.stream && !opts.null_input
             && (opts.slurp || (opts.max_groups.is_none() && opts.max_group_bytes.is_none()))
             && let Some((keys, mut plan, tail)) = aggregate::pipeline(
@@ -233,13 +260,23 @@ impl Program {
             let mut runtime = Runtime::new(vars, Vec::new());
             runtime.printer = Some(self.printer.clone());
             if opts.slurp {
-                let value = if let Some(bytes) = opts.max_group_bytes {
-                    let mut stage = output::Stage::new(&self.printer, tail);
-                    match plan.bounded(&mut json, bytes, opts.spill_dir.as_deref(), opts.no_spill, stage.as_mut())? {
-                        Some(value) => value,
-                        None => return stage.ok_or((5, "missing grouped output".to_string()))?.commit(out),
+                if let Some(limit) = opts.max_group_bytes {
+                    let stats = aggregate::Stats::default();
+                    let temp = std::env::var("TMPDIR").unwrap_or_default();
+                    let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
+                    let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
+                    match plan.bounded(&mut json, budget, tail, &runtime.vars, &self.printer)? {
+                        aggregate::ResultSet::Apply(value, tail) => {
+                            let mut sink = Counted { out, stats: &stats };
+                            self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
+                                       &mut sink, &mut status, false)?;
+                        }
+                        aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
                     }
-                } else {
+                    if opts.group_stats { stats.report(limit); }
+                    return Ok(status);
+                }
+                let value = {
                     plan.begin();
                     while let Some(item) = json.read_item(&plan)? {
                         plan.push(&item);
@@ -379,6 +416,24 @@ impl Program {
         }
         Ok(status)
     }
+}
+
+#[derive(Drop)]
+struct Counted<'a> {
+    out: &'a mut dyn Write,
+    stats: &'a aggregate::Stats,
+}
+
+impl Write for Counted<'_> {
+    #[unconfined]
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.out.write(buf)?;
+        self.stats.written(n);
+        Ok(n)
+    }
+
+    #[unconfined]
+    fn flush(&mut self) -> io::Result<()> { self.out.flush() }
 }
 
 fn output_error(e: io::Error) -> Failure {
@@ -546,7 +601,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.9.0");
+        println!("rjaq 0.10.0");
         return Ok(0);
     }
     if opts.help {

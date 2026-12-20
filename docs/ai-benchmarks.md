@@ -2,7 +2,7 @@
 
 ## Reproduce the comparison
 
-Use the Linux x86-64 downloads from [rjaq 0.9.0](https://github.com/Constantine3/rjaq/releases/tag/v0.9.0),
+Use the Linux x86-64 downloads from [rjaq 0.10.0](https://github.com/Constantine3/rjaq/releases/tag/v0.10.0),
 [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0).
 The measured jq asset was `jq-linux-amd64` and the jaq asset was
@@ -15,22 +15,21 @@ of temporary synthetic data under `TMPDIR` and removes it after the run.
 python3 scripts/bench-ai.py --repeat 9 > results.jsonl
 ```
 
-For a before-and-after run, also download [rjaq 0.8.0](https://github.com/Constantine3/rjaq/releases/tag/v0.8.0)
+For a before-and-after run, also download [rjaq 0.9.0](https://github.com/Constantine3/rjaq/releases/tag/v0.9.0)
 and supply it with `--before`. The measurements here used CPU 26 on an
 AMD EPYC 9K65. Choose a logical CPU available on your machine.
 
 ```sh
-taskset -c 26 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.9.0 \
-  --before /path/to/rjaq-0.8.0 --jq /path/to/jq-1.8.2 \
-  --jaq /path/to/jaq-3.2.0 --repeat 9 --check-trace > results.jsonl
+taskset -c 26 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.10.0 \
+  --before /path/to/rjaq-0.9.0 --jq /path/to/jq-1.8.2 \
+  --jaq /path/to/jaq-3.2.0 --repeat 9 --check-trace-memory > results.jsonl
 ```
 
-The optional `--check-trace` check requires faster median times than
-`--before` for simple and compound trace filters, counting errors and
-finding span links. It also flags a slowdown over 10% for the assistant
-token sum or the four-field context summary. Run it on a controlled
-host with at least three repetitions. Other checks keep their
-[earlier baselines](https://github.com/Constantine3/rjaq/blob/v0.8.0/docs/ai-benchmarks.md).
+The optional `--check-trace-memory` check requires lower median peak RSS
+for both trace projections than `--before`, with at most a 10% increase
+in elapsed time for either. Use a controlled Linux host and at least
+three repetitions. See the [previous report](https://github.com/Constantine3/rjaq/blob/v0.9.0/docs/ai-benchmarks.md)
+for the earlier timing checks.
 
 Each invocation reads the same regular file through stdin and uses compact
 output. The harness verifies exit status, empty stderr and exact stdout
@@ -39,7 +38,7 @@ shuffles the order with a fixed seed for each repetition. The timer covers
 process launch, parsing, evaluation, writing and waiting for the child.
 The peak resident set size comes from GNU time's `%M` in KiB. Each successful
 JSONL result contains both medians and all measured samples. The
-[measurement log](benchmarks/v0.9.0.jsonl) includes the command arguments,
+[measurement log](benchmarks/v0.10.0.jsonl) includes the command arguments,
 program versions, logical CPUs and individual time/RSS pairs.
 
 ## Public data
@@ -51,8 +50,8 @@ for the inputs and conversion. Use a virtual environment for DuckDB.
 
 ```sh
 python3 -m pip install duckdb==1.4.3
-taskset -c 24 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.9.0 \
-  --before /path/to/rjaq-0.8.0 --jq /path/to/jq-1.8.2 \
+taskset -c 24 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.10.0 \
+  --before /path/to/rjaq-0.9.0 --jq /path/to/jq-1.8.2 \
   --jaq /path/to/jaq-3.2.0 --repeat 5 --public-dir "${TMPDIR:-/tmp}/rjaq-public" \
   --download > public.jsonl
 ```
@@ -88,147 +87,168 @@ better. Each metric is a separate median following one warmup.
 
 - The first three rows use five runs on public datasets.
 - The next 35 rows use nine runs on synthetic inputs with default settings.
-- The last four rows use three runs on [nested groups and output](#nested-groups-and-output).
-  Both rjaq releases received `--max-group-bytes 1048576`. Version 0.9.0
-  shares the 1 MiB across live sort and output buffers. Version 0.8.0
-  allows 1 MiB per buffer. jq and jaq use their default settings.
+- The last seven rows use three runs on [nested groups and output](#nested-groups-and-output).
+  Both rjaq releases received `--max-group-bytes 1048576`. Version 0.10.0
+  also charges retained group values, merge buffers and supported later
+  stages to that 1 MiB. jq and jaq use their default settings.
 - A dash indicates an unsupported filter or option. See separate results for
   [disk spill](#disk-spill) and a [1 GiB string](#single-1-gib-string).
 
-The [chart generator](../scripts/benchmark_charts.py) reads 22 rows from
+The [chart generator](../scripts/benchmark_charts.py) reads 25 rows from
 this table. Run `python3 scripts/benchmark_charts.py` and
 `python3 scripts/check-readmes.py` after changing the measurements.
 
-| Workload | rjaq 0.9.0 | jq 1.8.2 | jaq 3.2.0 |
+| Workload | rjaq 0.10.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| Count messages in 3,013 SWE-smith trajectories | 530.60 / 10.23 | 2252.56 / 593.00 | 1073.16 / 816.62 |
-| Group SWE-smith outcomes by model | 354.32 / 2.32 | 2255.34 / 593.25 | 1075.58 / 816.72 |
-| Count turns in 200 BFCL tasks | 2.60 / 2.32 | 6.36 / 4.50 | 5.63 / 12.54 |
-| Count errors in 100,000 calls | 36.79 / 2.32 | 371.82 / 114.77 | 255.57 / 140.58 |
-| Sum assistant tokens in 8,192 messages | 24.28 / 2.32 | 342.72 / 71.25 | 106.18 / 80.33 |
-| Read message count and final token count | 23.73 / 2.07 | 331.29 / 71.00 | 96.17 / 80.37 |
-| Read 4 context statistics | 24.15 / 2.32 | 336.40 / 71.00 | 105.35 / 82.54 |
-| Count calls by status | 41.10 / 2.32 | 473.07 / 127.03 | 214.36 / 160.64 |
-| Summarize 5,000 runs | 59.86 / 5.07 | 534.24 / 127.04 | 411.66 / 152.80 |
-| Deduplicate retries in 32,768 events | 33.83 / 6.81 | 295.01 / 50.05 | 260.86 / 72.81 |
-| Read final token count | 23.60 / 2.07 | 328.48 / 71.00 | 95.56 / 80.33 |
-| Read last role | 23.29 / 2.07 | 329.23 / 71.00 | 95.39 / 80.36 |
-| Read token count via `--stream` | 23.92 / 2.07 | 309.32 / 2.25 | — |
-| Skip 64 MiB prompt | 21.29 / 2.07 | 323.92 / 130.25 | 91.88 / 154.29 |
-| Read token count via `--stream` past one 64 MiB string | 21.02 / 2.07 | 325.39 / 130.25 | — |
-| 64 MiB prompt length | 22.55 / 2.07 | 405.43 / 130.25 | 93.54 / 154.53 |
-| Count 8,192 messages | 23.34 / 2.07 | 329.90 / 71.00 | 94.94 / 80.53 |
-| Total tokens with `map` and `add` | 24.13 / 2.32 | 333.44 / 71.25 | 100.35 / 80.32 |
-| Total tokens with `sum` | 24.07 / 2.32 | — | — |
-| Total tokens with `reduce` | 23.97 / 2.32 | 327.89 / 71.00 | 99.42 / 82.29 |
-| Count 100,000 JSONL records | 46.40 / 2.07 | 315.12 / 114.76 | 159.89 / 140.53 |
-| Total tool duration with `reduce` | 50.21 / 2.07 | 358.37 / 114.76 | 214.13 / 142.29 |
-| Select failed tool calls | 39.33 / 2.32 | 256.14 / 2.25 | 233.25 / 12.31 |
-| Filter tool calls by status and duration | 43.21 / 2.32 | 260.13 / 2.25 | 239.21 / 12.32 |
-| Find JSONL errors via `--stream-errors` | 3.11 / 2.07 | 20.07 / 2.25 | — |
-| Character count via `--stream` for a 64 MiB string | 22.05 / 2.07 | 403.91 / 130.25 | — |
-| Match the last path component past a 64 MiB string | 20.76 / 2.07 | 323.40 / 130.25 | — |
-| Group 100,000 distinct call IDs | 54.00 / 15.07 | 560.33 / 147.27 | 463.09 / 158.80 |
-| Resolve 18,432 out-of-order snapshots | 28.23 / 7.89 | 242.05 / 42.04 | 174.59 / 62.83 |
-| Sum token usage across 1,536 turns | 16.85 / 7.02 | 116.11 / 28.50 | 82.25 / 44.77 |
-| Find span links and missing parents in 128 traces | 15.35 / 5.07 | 130.30 / 30.50 | 79.41 / 46.79 |
-| Measure 4,096 MCP tool attempts | 25.73 / 9.64 | 210.08 / 48.47 | 139.91 / 64.79 |
-| Sum latest tokens for 200,000 ordered call IDs | 86.43 / 7.32 | 1176.27 / 337.43 | 813.97 / 268.85 |
-| Sum latest tokens for 200,000 shuffled call IDs | 120.72 / 15.32 | 2412.06 / 341.18 | 1264.81 / 270.80 |
-| Count 200,000 distinct shuffled call IDs | 99.86 / 12.07 | 1962.10 / 341.16 | 674.31 / 266.80 |
-| Sum latest tokens for 100,000 sparse call IDs | 60.30 / 9.07 | 1095.21 / 173.58 | 608.16 / 138.83 |
-| Sum latest tokens for 100,000 string call IDs | 72.95 / 12.32 | 1053.29 / 170.53 | 718.53 / 166.78 |
-| Sum latest tokens for 100,000 run and call ID pairs | 118.98 / 23.40 | 1518.89 / 201.50 | 840.72 / 216.88 |
-| Count distinct IDs in two nested groups | 488.13 / 4.82 | 2745.12 / 321.46 | 1064.50 / 274.79 |
-| Emit 200,000 latest call objects | 543.71 / 4.82 | 2979.99 / 408.37 | 1834.88 / 268.64 |
-| Emit two nested arrays of 200,000 counts | 562.80 / 5.57 | 3204.31 / 350.53 | 1129.98 / 274.82 |
-| Compute three nested statistics and emit token arrays | 770.30 / 6.07 | 5417.05 / 350.54 | 1868.57 / 280.65 |
+| Count messages in 3,013 SWE-smith trajectories | 524.05 / 10.24 | 3009.56 / 593.00 | 1605.90 / 816.61 |
+| Group SWE-smith outcomes by model | 356.34 / 2.33 | 2865.86 / 593.25 | 1062.94 / 816.71 |
+| Count turns in 200 BFCL tasks | 2.56 / 2.33 | 6.64 / 4.50 | 5.50 / 12.52 |
+| Count errors in 100,000 calls | 38.40 / 2.33 | 409.13 / 114.77 | 256.76 / 140.55 |
+| Sum assistant tokens in 8,192 messages | 73.41 / 2.33 | 852.90 / 71.00 | 276.31 / 80.33 |
+| Read message count and final token count | 24.61 / 2.08 | 401.48 / 71.00 | 102.13 / 80.34 |
+| Read 4 context statistics | 24.30 / 2.33 | 336.28 / 71.00 | 104.74 / 82.57 |
+| Count calls by status | 59.37 / 2.33 | 529.60 / 127.02 | 235.19 / 160.78 |
+| Summarize 5,000 runs | 49.46 / 5.08 | 523.83 / 127.03 | 401.02 / 152.80 |
+| Deduplicate retries in 32,768 events | 34.75 / 6.82 | 292.64 / 50.05 | 293.85 / 72.79 |
+| Read final token count | 23.75 / 2.08 | 329.16 / 71.00 | 94.49 / 80.33 |
+| Read last role | 23.09 / 2.08 | 327.05 / 71.00 | 94.62 / 80.31 |
+| Read token count via `--stream` | 23.83 / 2.08 | 307.86 / 2.25 | — |
+| Skip 64 MiB prompt | 20.74 / 2.08 | 322.20 / 130.25 | 91.42 / 154.37 |
+| Read token count via `--stream` past one 64 MiB string | 20.98 / 2.08 | 323.63 / 130.25 | — |
+| 64 MiB prompt length | 22.25 / 2.08 | 404.56 / 130.25 | 93.03 / 154.53 |
+| Count 8,192 messages | 23.23 / 2.08 | 328.99 / 71.00 | 94.45 / 80.54 |
+| Total tokens with `map` and `add` | 24.65 / 2.33 | 332.66 / 71.25 | 99.96 / 80.32 |
+| Total tokens with `sum` | 24.41 / 2.33 | — | — |
+| Total tokens with `reduce` | 24.48 / 2.33 | 330.64 / 71.00 | 99.17 / 82.31 |
+| Count 100,000 JSONL records | 47.18 / 2.08 | 312.83 / 114.77 | 161.65 / 140.55 |
+| Total tool duration with `reduce` | 53.08 / 2.33 | 353.44 / 114.52 | 214.86 / 142.33 |
+| Select failed tool calls | 38.99 / 2.08 | 252.31 / 2.25 | 234.21 / 12.32 |
+| Filter tool calls by status and duration | 41.73 / 2.08 | 255.14 / 2.25 | 240.38 / 12.33 |
+| Find JSONL errors via `--stream-errors` | 3.50 / 2.33 | 20.21 / 2.25 | — |
+| Character count via `--stream` for a 64 MiB string | 22.34 / 2.08 | 404.14 / 130.25 | — |
+| Match the last path component past a 64 MiB string | 20.88 / 2.08 | 324.46 / 130.25 | — |
+| Group 100,000 distinct call IDs | 52.09 / 15.08 | 565.00 / 147.27 | 467.36 / 158.80 |
+| Resolve 18,432 out-of-order snapshots | 28.73 / 7.91 | 254.11 / 42.04 | 178.81 / 62.79 |
+| Sum token usage across 1,536 turns | 17.28 / 7.04 | 117.13 / 28.50 | 82.58 / 42.81 |
+| Find span links and missing parents in 128 traces | 15.73 / 5.08 | 131.90 / 30.50 | 83.88 / 46.83 |
+| Measure 4,096 MCP tool attempts | 25.70 / 9.65 | 207.96 / 48.47 | 142.96 / 64.79 |
+| Sum latest tokens for 200,000 ordered call IDs | 82.78 / 7.33 | 1161.71 / 337.43 | 831.31 / 268.85 |
+| Sum latest tokens for 200,000 shuffled call IDs | 130.81 / 15.33 | 2657.21 / 341.18 | 1343.15 / 270.81 |
+| Count 200,000 distinct shuffled call IDs | 94.00 / 12.08 | 2102.01 / 341.17 | 699.47 / 266.79 |
+| Sum latest tokens for 100,000 sparse call IDs | 61.14 / 9.08 | 1207.11 / 173.58 | 629.58 / 138.79 |
+| Sum latest tokens for 100,000 string call IDs | 78.58 / 12.33 | 1129.17 / 170.53 | 755.72 / 166.84 |
+| Sum latest tokens for 100,000 run and call ID pairs | 149.84 / 23.67 | 1619.93 / 201.50 | 889.84 / 216.81 |
+| Count distinct IDs in two nested groups | 528.97 / 4.83 | 3008.95 / 321.46 | 1053.92 / 274.85 |
+| Emit 200,000 latest call objects | 320.45 / 3.83 | 2836.08 / 408.37 | 1815.19 / 268.82 |
+| Emit two nested arrays of 200,000 counts | 606.24 / 5.58 | 3200.55 / 350.53 | 1137.22 / 274.81 |
+| Sum tokens after projecting 200,000 call objects | 298.92 / 3.83 | 2857.77 / 412.38 | 1822.51 / 268.82 |
+| Group 200,000 calls again by latest token count | 340.62 / 3.83 | 3060.53 / 341.18 | 1288.70 / 270.86 |
+| Join 2,048 response chunks into one 16 MiB string | 56.41 / 9.71 | 229.66 / 43.00 | 44.34 / 64.81 |
+| Compute three nested statistics and emit token arrays | 845.72 / 6.83 | 5100.46 / 350.54 | 1889.17 / 280.65 |
 
-## What changed since rjaq 0.8.0
+## What changed since rjaq 0.9.0
 
-[Trace filters](../src/main.rt) can compile a pure predicate once per
-input stream and skip evaluation of the projection on rejected records. The
-[JSON reader](../src/json.rt) matches common field names in place. It
-leaves strings to the decoder, so a large skipped value spanning input
-buffers is scanned once. Adjacent [compound keys](../src/aggregate/group_index.rt)
-can match a prior trace and span without allocating a new key array.
+[Trace selection](../src/main.rt) now evaluates the predicate and a
+fixed projection directly. A type error replays that record in the regular
+interpreter. For 100,000 tool calls the median peak RSS went from
+2.32 to 2.08 MiB and elapsed time from 39.04 to 38.99 ms.
+The compound filter went from 2.32 to 2.08 MiB.
+A separate [30-run comparison](#checking-the-trace-regressions) includes
+0.8.0 as a memory reference.
 
-[Shared accounting](../src/aggregate/spill.rt) charges all active sort
-buffers and [staged output](../src/output/stage.rt) against one allowance.
-A large sibling sort can release its space to another statistic. Integer
-projections for positional queries can go directly to disk, and consecutive
-equal integer keys in a distinct count need only one entry per run.
+[Grouped pipelines](../src/aggregate/pipeline.rt) can feed one result at
+a time into a second grouping or fold. An integer ID, rank and winning
+value can share a compact spill record. For 200,000 projected call
+objects followed by a token sum, RSS went from 75.75 to 3.83 MiB
+and time from 514.74 to 298.92 ms. Grouping again by token
+count changed RSS from 19.82 to 3.83 MiB and time from
+272.50 to 340.62 ms. The second grouping can require another external
+sort. The [spill counters](#nested-groups-and-output) show the cost of
+extra passes. The two nested arrays took 606.24 ms versus 561.07 ms.
+Computing three nested statistics together took 845.72 ms at 6.83 MiB,
+up from 772.41 ms at 6.07 MiB. A shared buffer limit still leaves other
+allocations in RSS.
 
-The next tables show **ms / peak RSS in MiB** on the same fixtures.
-Trace filters now use about 0.22 MiB more peak RSS. SWE-smith timings
-changed by less than 1%. The smaller BFCL fixture took 2.60 ms versus
-2.50 ms. Different suites ran on distinct logical CPUs with some overlap
-on a shared machine. Small differences can vary with host load.
+On public inputs, SWE-smith message counting took 524.05 ms versus
+544.74 ms. Grouping outcomes took 356.34 ms versus 351.16 ms. BFCL
+turn counting stayed within 0.02 ms of the previous release.
+The 1 GiB fixed path was slower at 351.78 ms versus 310.75 ms.
+The 1 GiB streaming path and character count changed by less than 1%.
 
-| Workload | rjaq 0.8.0 | rjaq 0.9.0 |
+The tables use **ms / peak RSS in MiB**. Suites ran on distinct logical
+CPUs with some overlap on a shared host. The seven budget cases were
+rerun together after adding the response test. Their table uses that
+complete run. Short queries are sensitive to
+process startup and host load. Compare versions within each row.
+
+| Workload | rjaq 0.9.0 | rjaq 0.10.0 |
 |---|---:|---:|
-| Count messages in 3,013 SWE-smith trajectories | 534.63 / 10.26 | 530.60 / 10.23 |
-| Group SWE-smith outcomes by model | 355.92 / 2.10 | 354.32 / 2.32 |
-| Count turns in 200 BFCL tasks | 2.50 / 2.35 | 2.60 / 2.32 |
-| Count errors in 100,000 calls | 49.27 / 2.10 | 36.79 / 2.32 |
-| Sum assistant tokens in 8,192 messages | 25.22 / 2.35 | 24.28 / 2.32 |
-| Read message count and final token count | 23.52 / 2.10 | 23.73 / 2.07 |
-| Read 4 context statistics | 25.34 / 2.35 | 24.15 / 2.32 |
-| Count calls by status | 52.42 / 2.10 | 41.10 / 2.32 |
-| Summarize 5,000 runs | 66.63 / 5.10 | 59.86 / 5.07 |
-| Deduplicate retries in 32,768 events | 41.69 / 6.60 | 33.83 / 6.81 |
-| Read final token count | 23.40 / 2.10 | 23.60 / 2.07 |
-| Read last role | 23.14 / 2.10 | 23.29 / 2.07 |
-| Read token count via `--stream` | 23.91 / 2.10 | 23.92 / 2.07 |
-| Skip 64 MiB prompt | 21.10 / 2.10 | 21.29 / 2.07 |
-| Read token count via `--stream` past one 64 MiB string | 21.07 / 2.10 | 21.02 / 2.07 |
-| 64 MiB prompt length | 22.50 / 2.10 | 22.55 / 2.07 |
-| Count 8,192 messages | 23.25 / 2.10 | 23.34 / 2.07 |
-| Total tokens with `map` and `add` | 24.55 / 2.35 | 24.13 / 2.32 |
-| Total tokens with `sum` | 24.29 / 2.35 | 24.07 / 2.32 |
-| Total tokens with `reduce` | 24.30 / 2.10 | 23.97 / 2.32 |
-| Count 100,000 JSONL records | 46.60 / 2.10 | 46.40 / 2.07 |
-| Total tool duration with `reduce` | 51.12 / 2.10 | 50.21 / 2.07 |
-| Select failed tool calls | 65.43 / 2.10 | 39.33 / 2.32 |
-| Filter tool calls by status and duration | 74.21 / 2.10 | 43.21 / 2.32 |
-| Find JSONL errors via `--stream-errors` | 3.20 / 2.10 | 3.11 / 2.07 |
-| Character count via `--stream` for a 64 MiB string | 22.09 / 2.10 | 22.05 / 2.07 |
-| Match the last path component past a 64 MiB string | 20.55 / 2.10 | 20.76 / 2.07 |
-| Group 100,000 distinct call IDs | 67.63 / 14.85 | 54.00 / 15.07 |
-| Resolve 18,432 out-of-order snapshots | 31.82 / 7.93 | 28.23 / 7.89 |
-| Sum token usage across 1,536 turns | 18.87 / 7.09 | 16.85 / 7.02 |
-| Find span links and missing parents in 128 traces | 17.96 / 5.10 | 15.35 / 5.07 |
-| Measure 4,096 MCP tool attempts | 30.39 / 9.78 | 25.73 / 9.64 |
-| Sum latest tokens for 200,000 ordered call IDs | 116.63 / 7.10 | 86.43 / 7.32 |
-| Sum latest tokens for 200,000 shuffled call IDs | 154.85 / 15.10 | 120.72 / 15.32 |
-| Count 200,000 distinct shuffled call IDs | 127.70 / 11.85 | 99.86 / 12.07 |
-| Sum latest tokens for 100,000 sparse call IDs | 76.97 / 8.85 | 60.30 / 9.07 |
-| Sum latest tokens for 100,000 string call IDs | 92.82 / 12.10 | 72.95 / 12.32 |
-| Sum latest tokens for 100,000 run and call ID pairs | 147.03 / 23.44 | 118.98 / 23.40 |
-| Count distinct IDs in two nested groups | 534.34 / 4.85 | 488.13 / 4.82 |
-| Emit 200,000 latest call objects | 580.74 / 4.85 | 543.71 / 4.82 |
-| Emit two nested arrays of 200,000 counts | 851.78 / 5.60 | 562.80 / 5.57 |
-| Compute three nested statistics and emit token arrays | 1098.27 / 8.60 | 770.30 / 6.07 |
+| Count messages in 3,013 SWE-smith trajectories | 544.74 / 10.23 | 524.05 / 10.24 |
+| Group SWE-smith outcomes by model | 351.16 / 2.32 | 356.34 / 2.33 |
+| Count turns in 200 BFCL tasks | 2.57 / 2.32 | 2.56 / 2.33 |
+| Count errors in 100,000 calls | 37.07 / 2.32 | 38.40 / 2.33 |
+| Sum assistant tokens in 8,192 messages | 72.93 / 2.32 | 73.41 / 2.33 |
+| Read message count and final token count | 23.81 / 2.07 | 24.61 / 2.08 |
+| Read 4 context statistics | 24.07 / 2.32 | 24.30 / 2.33 |
+| Count calls by status | 60.72 / 2.32 | 59.37 / 2.33 |
+| Summarize 5,000 runs | 52.05 / 5.07 | 49.46 / 5.08 |
+| Deduplicate retries in 32,768 events | 33.96 / 6.81 | 34.75 / 6.82 |
+| Read final token count | 23.31 / 2.07 | 23.75 / 2.08 |
+| Read last role | 23.21 / 2.07 | 23.09 / 2.08 |
+| Read token count via `--stream` | 23.61 / 2.07 | 23.83 / 2.08 |
+| Skip 64 MiB prompt | 21.04 / 2.07 | 20.74 / 2.08 |
+| Read token count via `--stream` past one 64 MiB string | 21.03 / 2.07 | 20.98 / 2.08 |
+| 64 MiB prompt length | 22.38 / 2.07 | 22.25 / 2.08 |
+| Count 8,192 messages | 23.35 / 2.07 | 23.23 / 2.08 |
+| Total tokens with `map` and `add` | 24.16 / 2.32 | 24.65 / 2.33 |
+| Total tokens with `sum` | 24.11 / 2.32 | 24.41 / 2.33 |
+| Total tokens with `reduce` | 24.11 / 2.32 | 24.48 / 2.33 |
+| Count 100,000 JSONL records | 46.24 / 2.07 | 47.18 / 2.08 |
+| Total tool duration with `reduce` | 50.29 / 2.07 | 53.08 / 2.33 |
+| Select failed tool calls | 39.04 / 2.32 | 38.99 / 2.08 |
+| Filter tool calls by status and duration | 42.15 / 2.32 | 41.73 / 2.08 |
+| Find JSONL errors via `--stream-errors` | 3.44 / 2.07 | 3.50 / 2.33 |
+| Character count via `--stream` for a 64 MiB string | 22.46 / 2.07 | 22.34 / 2.08 |
+| Match the last path component past a 64 MiB string | 20.88 / 2.07 | 20.88 / 2.08 |
+| Group 100,000 distinct call IDs | 52.25 / 15.07 | 52.09 / 15.08 |
+| Resolve 18,432 out-of-order snapshots | 28.29 / 7.89 | 28.73 / 7.91 |
+| Sum token usage across 1,536 turns | 17.29 / 7.02 | 17.28 / 7.04 |
+| Find span links and missing parents in 128 traces | 15.39 / 5.07 | 15.73 / 5.08 |
+| Measure 4,096 MCP tool attempts | 25.83 / 9.64 | 25.70 / 9.65 |
+| Sum latest tokens for 200,000 ordered call IDs | 86.50 / 7.32 | 82.78 / 7.33 |
+| Sum latest tokens for 200,000 shuffled call IDs | 145.00 / 15.32 | 130.81 / 15.33 |
+| Count 200,000 distinct shuffled call IDs | 96.92 / 12.07 | 94.00 / 12.08 |
+| Sum latest tokens for 100,000 sparse call IDs | 63.37 / 9.07 | 61.14 / 9.08 |
+| Sum latest tokens for 100,000 string call IDs | 78.61 / 12.32 | 78.58 / 12.33 |
+| Sum latest tokens for 100,000 run and call ID pairs | 149.02 / 23.40 | 149.84 / 23.67 |
+| Count distinct IDs in two nested groups | 531.58 / 4.82 | 528.97 / 4.83 |
+| Emit 200,000 latest call objects | 537.35 / 4.82 | 320.45 / 3.83 |
+| Emit two nested arrays of 200,000 counts | 561.07 / 5.57 | 606.24 / 5.58 |
+| Sum tokens after projecting 200,000 call objects | 514.74 / 75.75 | 298.92 / 3.83 |
+| Group 200,000 calls again by latest token count | 272.50 / 19.82 | 340.62 / 3.83 |
+| Join 2,048 response chunks into one 16 MiB string | 62.69 / 40.25 | 56.41 / 9.71 |
+| Compute three nested statistics and emit token arrays | 772.41 / 6.07 | 845.72 / 6.83 |
 
 ### Checking the trace regressions
 
 A separate control on CPU 18 rotates the execution order of the three
 rjaq releases on each repetition. After one warmup, each release ran
 the four filters 30 times against the same synthetic inputs, checking
-each output. See the `control` rows in the [sample log](benchmarks/v0.9.0.jsonl).
-The two main tables keep their nine-run medians.
+each output. See the `control` rows in the [sample log](benchmarks/v0.10.0.jsonl).
+The main tables keep their nine-run medians.
 
-| Workload | rjaq 0.7.0 | rjaq 0.8.0 | rjaq 0.9.0 |
+| Workload | rjaq 0.8.0 | rjaq 0.9.0 | rjaq 0.10.0 |
 |---|---:|---:|---:|
-| Select failed tool calls | 63.14 / 2.11 | 65.45 / 2.10 | 39.44 / 2.32 |
-| Filter tool calls by status and duration | 68.42 / 2.11 | 75.22 / 2.10 | 43.49 / 2.32 |
-| Find span links and missing parents in 128 traces | 18.17 / 5.11 | 18.66 / 5.10 | 15.57 / 5.07 |
-| Count errors in 100,000 calls | 47.52 / 2.11 | 48.59 / 2.10 | 36.21 / 2.32 |
+| Select failed tool calls | 66.63 / 2.10 | 39.88 / 2.32 | 39.97 / 2.08 |
+| Filter tool calls by status and duration | 76.33 / 2.10 | 43.63 / 2.32 | 43.51 / 2.08 |
+| Find span links and missing parents in 128 traces | 31.62 / 5.10 | 25.90 / 5.07 | 25.86 / 5.08 |
+| Count errors in 100,000 calls | 52.64 / 2.10 | 37.84 / 2.32 | 40.22 / 2.33 |
 
-All four medians improved over both 0.7.0 and 0.8.0. Error filtering
-fell from 65.45 to 39.44 ms and span lookup from 18.66 to 15.57 ms
-compared with 0.8.0. The [previous report](https://github.com/Constantine3/rjaq/blob/v0.8.0/docs/ai-benchmarks.md)
-covers the earlier sparse and string ID comparisons.
+Across the 30 repetitions, peak RSS for the simple projection went from
+2.32 to 2.08 MiB and time from 39.88 to 39.97 ms
+compared with 0.9.0. The status and duration projection went from
+2.32 to 2.08 MiB and 43.63 to 43.51 ms.
+Error counting and span lookup exercise different paths.
 
 ## Fixtures and filters
 
@@ -323,39 +343,71 @@ group_by([.run_id,.call_id]) | map(max_by(.seq) | .tokens) | add
 
 ## Nested groups and output
 
-The budget suite uses 400,000 shuffled snapshots from the grouping test.
+Six budget queries use 400,000 shuffled snapshots from the grouping test.
 For each rjaq invocation the harness adds `--max-group-bytes 1048576`.
 All four tools receive the same filters, input and compact output request.
 The first query counts distinct calls per sequence. The second emits the
 latest value for each of 200,000 IDs. The third emits one array of token
-counts per sequence. The fourth adds two distinct counts to each array.
+counts per sequence. The fourth sums the projected objects' token
+counts. The fifth groups the latest counts again to produce a histogram.
+The sixth joins 2,048 text deltas of 8 KiB each for one model response,
+using a separate JSONL file. The seventh adds two distinct counts
+alongside each nested array.
 Every output byte is compared with an independent Python result. The
 harness also checks a 16 MiB median peak RSS ceiling for the current
 rjaq binary on these fixtures.
 
 ```sh
-taskset -c 22 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.9.0 \
-  --before /path/to/rjaq-0.8.0 --jq /path/to/jq-1.8.2 \
-  --jaq /path/to/jaq-3.2.0 --repeat 3 --budget-suite > budgets.jsonl
+taskset -c 22 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.10.0 \
+  --before /path/to/rjaq-0.9.0 --jq /path/to/jq-1.8.2 \
+  --jaq /path/to/jaq-3.2.0 --repeat 3 --budget-suite --budget-stats > budgets.jsonl
 ```
 
 ```jq
 group_by(.seq) | map(unique_by(.call_id) | length)
 group_by(.call_id) | map({id:.[0].call_id,tokens:(max_by(.seq)|.tokens)})
 group_by(.seq) | map(group_by(.call_id) | map(.[0].tokens))
+group_by(.call_id) | map({id:.[0].call_id,tokens:(max_by(.seq)|.tokens)}) | map(.tokens) | add
+group_by(.call_id) | map(max_by(.seq)|.tokens) | group_by(.) | map(length)
+group_by(.run) | map(map(.delta) | add)
 group_by(.seq) | map({calls:(unique_by(.call_id)|length),sizes:(unique_by(.tokens)|length),tokens:(group_by(.call_id)|map(.[0].tokens))})
 ```
 
-The fourth query keeps three nested statistics live for each sequence.
-With a shared 1 MiB allowance it took 770.30 ms and peaked at 6.07 MiB,
-down from 1098.27 ms and 8.60 MiB. A separate untimed run on these
-inputs counted 411 temporary file unlinks in 0.9.0 and 414 in 0.8.0
-using `strace -c -e unlink,unlinkat`. These counts depend on the run
-format, query, input order and budget.
+The harness runs `--group-stats` once more outside the timer for each
+0.10.0 query. It verifies identical stdout and checks the budget. All
+sizes below are bytes. Spill traffic includes intermediate writes and
+temporary output. Passes count the deepest chain of merges. The last
+column counts bytes written to stdout. Independent peaks occur at
+different times, so adding the columns can overstate memory use.
 
-The [CLI tests](../tests/spill.py) also exercise `--no-spill` when
-each buffer fits by itself but their combined size exceeds the budget.
-They check that a failure leaves no partial output.
+| Query | Shared peak | Spilled | Passes | Merge peak | Accumulator peak | Pipeline peak | Output peak | Stdout |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| nested distinct | 1,048,556 | 45,694,690 | 3 | 122,896 | 0 | 0 | 32,768 | 16 |
+| output objects | 1,048,576 | 23,680,167 | 2 | 73,760 | 0 | 0 | 991,232 | 5,072,892 |
+| nested arrays | 1,048,564 | 67,353,267 | 3 | 98,336 | 0 | 0 | 786,432 | 984,006 |
+| pipeline fold | 1,048,546 | 18,607,275 | 2 | 73,760 | 0 | 0 | 0 | 9 |
+| regroup | 1,048,570 | 22,285,066 | 2 | 131,088 | 0 | 991,224 | 640 | 502 |
+| response chunks | 1,045,327 | 46,351,755 | 2 | 73,744 | 524,288 | 0 | 32,768 | 16,777,221 |
+| shared budget | 1,048,568 | 79,590,686 | 3 | 98,336 | 0 | 0 | 524,288 | 984,080 |
+
+The response query joins 16 MiB of text under a 1 MiB shared allowance.
+The completed string prefixes move to staged output as the accumulator
+grows. Peak RSS and execution time include formatting all output bytes.
+jaq completed this case in 44.34 ms at 64.81 MiB, compared with
+56.41 ms at 9.71 MiB for rjaq. The [response scale check](../tests/group_response.py)
+also verifies a 384 MiB response byte for byte under a 320 MiB virtual
+address space limit. Allow several GiB of disk space in `TMPDIR`.
+
+```sh
+python3 tests/group_response.py rjaq
+```
+
+The integer accumulators use fixed storage, so their variable-size
+peak is zero. Scalar output can bypass staging. A spilled array uses an
+output copy buffer even when the final result is short. The
+[CLI tests](../tests/spill.py) cover growing string and array sums,
+indivisible objects, tight budgets, failed writes, wide keys and late
+errors. They also verify exact spill traffic and merge depth on small runs.
 
 ## Disk spill
 
@@ -367,25 +419,25 @@ Each cell gives **ms / peak RSS in MiB** for three measured runs after one
 warmup on CPU 16. The budgeted runs use `--max-group-bytes 4194304`.
 
 ```sh
-for bin in /path/to/rjaq-0.8.0 /path/to/rjaq-0.9.0; do
+for bin in /path/to/rjaq-0.9.0 /path/to/rjaq-0.10.0; do
   taskset -c 16 python3 tests/group_scale.py "$bin" --groups 200000 1000000 --repeat 3
   taskset -c 16 python3 tests/group_scale.py "$bin" --groups 200000 1000000 \
     --repeat 3 --max-group-bytes 4194304
 done
 ```
 
-| Query | Keys | 0.8.0 default | 0.9.0 default | 0.8.0 with 4 MiB | 0.9.0 with 4 MiB |
+| Query | Keys | 0.9.0 default | 0.10.0 default | 0.9.0 with 4 MiB | 0.10.0 with 4 MiB |
 |---|---:|---:|---:|---:|---:|
-| Distinct count | 200,000 | 136.02 / 11.85 | 106.83 / 12.07 | 204.58 / 6.35 | 183.15 / 6.57 |
-| Latest token sum | 200,000 | 171.83 / 15.10 | 132.93 / 15.32 | 239.44 / 6.60 | 229.10 / 6.57 |
-| Distinct count | 1,000,000 | 963.82 / 50.10 | 800.15 / 50.32 | 1126.87 / 6.60 | 1000.43 / 6.82 |
-| Latest token sum | 1,000,000 | 1393.27 / 65.60 | 942.23 / 65.82 | 1415.60 / 6.85 | 1255.55 / 6.82 |
+| Distinct count | 200,000 | 107.93 / 12.07 | 119.37 / 12.08 | 176.12 / 6.57 | 189.54 / 6.58 |
+| Latest token sum | 200,000 | 148.12 / 15.32 | 155.71 / 15.33 | 224.13 / 6.57 | 284.12 / 6.58 |
+| Distinct count | 1,000,000 | 776.94 / 50.32 | 802.85 / 50.33 | 1119.72 / 6.82 | 1368.68 / 6.83 |
+| Latest token sum | 1,000,000 | 1007.56 / 65.82 | 976.30 / 65.83 | 1263.92 / 6.82 | 1284.39 / 6.83 |
 
-For one million IDs, the budgeted latest-token sum took **1.26 s**
-with **6.82 MiB** peak RSS. The in-memory index finished in 0.94 s
-using 65.82 MiB. Prefer the default if the index fits in memory.
-Choose a disk-backed `TMPDIR` with space for intermediate runs when
-spilling. A memory-backed filesystem can still consume system memory.
+For one million IDs, the budgeted latest-token sum took **1.28 s**
+with **6.83 MiB** peak RSS. The default index finished in
+0.98 s using 65.83 MiB. Choose a disk-backed
+`TMPDIR` with space for the runs when spilling. A memory-backed filesystem
+can still consume system memory.
 
 The test checks every answer and peak RSS. These numeric fixtures allow
 16 MiB plus either twice the configured buffer or, in default mode, 64 bytes
@@ -404,27 +456,27 @@ diagnostic separately and excludes failed runs from performance figures.
 A dash indicates an unsupported option. Cells show ms / peak RSS in MiB.
 
 ```sh
-taskset -c 20 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.9.0 \
-  --before /path/to/rjaq-0.8.0 --jq /path/to/jq-1.8.2 \
+taskset -c 20 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.10.0 \
+  --before /path/to/rjaq-0.9.0 --jq /path/to/jq-1.8.2 \
   --jaq /path/to/jaq-3.2.0 --repeat 5 --large-prompt > large.jsonl
 ```
 
-| Workload | rjaq 0.9.0 | jq 1.8.2 | jaq 3.2.0 |
+| Workload | rjaq 0.10.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| Read token count by fixed path | 305.91 / 2.07 | Token too long | 1466.03 / 2586.28 |
-| Read token count via `--stream` | 305.84 / 2.07 | Token too long | — |
-| Count characters via `--stream` | 330.17 / 2.07 | Token too long | — |
+| Read token count by fixed path | 351.78 / 2.08 | Token too long | 1548.16 / 2586.29 |
+| Read token count via `--stream` | 303.82 / 2.08 | Token too long | — |
+| Count characters via `--stream` | 325.17 / 2.08 | Token too long | — |
 
-| Workload | rjaq 0.8.0 | rjaq 0.9.0 |
+| Workload | rjaq 0.9.0 | rjaq 0.10.0 |
 |---|---:|---:|
-| Read token count by fixed path | 308.49 / 2.10 | 305.91 / 2.07 |
-| Read token count via `--stream` | 306.58 / 2.10 | 305.84 / 2.07 |
-| Count characters via `--stream` | 327.69 / 2.10 | 330.17 / 2.07 |
+| Read token count by fixed path | 310.75 / 2.07 | 351.78 / 2.08 |
+| Read token count via `--stream` | 302.93 / 2.07 | 303.82 / 2.08 |
+| Count characters via `--stream` | 326.29 / 2.07 | 325.17 / 2.08 |
 
 The [release check](../tests/stream_scale.py) also runs five queries under
 a 320 MiB virtual address space limit. It requires each to stay below
 8 MiB peak RSS. The fixed streaming path, suffix query, character count,
-path-only query and error scan each peaked at 2.07 MiB on this run.
+path-only query and error scan peaked between 2.08 and 2.12 MiB across two checks.
 
 ```sh
 python3 tests/stream_scale.py rjaq
@@ -433,11 +485,12 @@ python3 tests/stream_scale.py rjaq
 ## Memory and compatibility limits
 
 `--max-groups N` counts distinct keys at the first streaming level under
-`-s`. `--max-group-bytes N` shares a limit across active sort buffers
-and staged output for direct JSON arrays or a final `.[]`. Input, merge
-heads, I/O buffers, single-group accumulators, formatting a single
-item and later filters may need extra memory. See the
-[guide](guide.md#budget-the-grouping-buffer) for scope and errors.
+`-s`. `--max-group-bytes N` shares a limit across active sort buffers,
+variable-size accumulator state, merge buffers, supported later stages
+and staged JSON output. The current record, scratch space, diagnostics,
+fixed control structures and whole-array evaluation can raise RSS above
+the allowance. `--group-stats` reports when an array is materialized.
+See the [guide](guide.md#budget-the-grouping-buffer) for scope and errors.
 
 Simple reductions retain the current selected fields and accumulator.
 Distinct object keys, a large selected element or a growing result may

@@ -67,12 +67,23 @@ checks, measurements and support in the Rattle toolchain.
 - Compare 0.8.0 and stable jq and jaq on synthetic AI logs, SWE-smith,
   BFCL and [competing nested statistics](ai-benchmarks.md#nested-groups-and-output).
 
-## Next · Total working memory
+## 0.10.0 · Trace memory and later grouping stages
 
-- Extend accounting to single-group accumulators, merge buffers and
-  subsequent pipeline stages.
-- Report spilled bytes, merge passes and output memory. Reduce repeated
-  sorting and disk I/O for nested arrays.
+- Evaluate fixed projections directly after a trace predicate. Compare median
+  peak RSS with 0.9.0 for simple and compound filters.
+- Share `--max-group-bytes` across retained group state, merge buffers,
+  supported later groups, folds, mapped fields, reverse traversal and output.
+  Test simultaneous reservations, stable ties, wide keys and late errors.
+- Add `--group-stats` for spill traffic, merge depth and memory peaks.
+  Compare 7 [budgeted workloads](ai-benchmarks.md#nested-groups-and-output)
+  and the public and synthetic suites with 0.9.0 and stable jq and jaq.
+
+## Next · Reduce repeated grouping work
+
+- Avoid sorting an entire second time for small sets of repeated keys.
+  Track spill bytes, elapsed time and peak RSS on the same fixtures.
+- Reduce merge overhead in nested arrays. Extend streaming to more filters
+  that currently need a complete array. Use `materialized` to check coverage.
 
 ## Ongoing · Reliability and releases
 

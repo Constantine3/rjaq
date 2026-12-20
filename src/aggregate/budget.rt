@@ -1,0 +1,149 @@
+//! Every live sorter, merger, reduction and output for one input borrows
+//! this ledger. Only retained storage participates in the byte limit.
+use std::cell::Cell;
+use super::spill::heap;
+use super::{Progress, State};
+use crate::cli::Failure;
+
+impl Progress {
+    pub(super) fn retained(&self) -> usize {
+        match &self.state {
+            State::Add(a) => heap(a.value()),
+            State::Total(v) | State::Nth(_, Some(v)) => heap(v),
+            State::Best(w) => w.retained(),
+            // Preserve the original error even if the sort owns every
+            // slot. Diagnostic text is not a live reduction value.
+            State::Failed(_) => 0,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default, Drop)]
+pub(crate) struct Meter {
+    current: Cell<usize>,
+    peak: Cell<usize>,
+}
+
+#[total]
+fn update(current: usize, old: usize, new: usize) -> usize
+    ensures shrinking { old ≤ current → new ≤ old → result + old ≡ current + new }
+    ensures replacement { old ≡ current → result ≡ new }
+{
+    if current <= old { return new; }
+    if new <= old { return current - (old - new); }
+    (current - old).saturating_add(new)
+}
+
+impl Meter {
+    fn resize(&self, old: usize, new: usize) {
+        let used = update(self.current.get(), old, new);
+        self.current.set(used);
+        self.peak.set(used.max(self.peak.get()));
+    }
+}
+
+#[derive(Default, Drop)]
+pub(crate) struct Stats {
+    total: Meter,
+    pub(crate) merge: Meter,
+    pub(crate) accumulator: Meter,
+    pub(crate) pipeline: Meter,
+    pub(crate) output: Meter,
+    spilled: Cell<usize>,
+    passes: Cell<usize>,
+    written: Cell<usize>,
+    pub(super) materialized: Cell<bool>,
+}
+
+impl Stats {
+    pub(crate) fn spill(&self, bytes: usize) {
+        self.spilled.set(self.spilled.get().saturating_add(bytes));
+    }
+
+    pub(crate) fn written(&self, bytes: usize) {
+        self.written.set(self.written.get().saturating_add(bytes));
+    }
+
+    pub(crate) fn passes(&self, depth: usize) {
+        self.passes.set(depth.max(self.passes.get()));
+    }
+
+    #[unconfined]
+    pub(crate) fn report(&self, limit: usize) {
+        eprintln!(concat!("{{\"limit_bytes\":{},\"peak_bytes\":{},\"spill_bytes\":{},",
+                         "\"merge_passes\":{},\"peak_merge_bytes\":{},\"peak_accumulator_bytes\":{},",
+                         "\"peak_pipeline_bytes\":{},\"peak_output_bytes\":{},\"output_bytes\":{},\"materialized\":{}}}"),
+            limit, self.total.peak.get(), self.spilled.get(), self.passes.get(),
+            self.merge.peak.get(), self.accumulator.peak.get(), self.pipeline.peak.get(),
+            self.output.peak.get(), self.written.get(), self.materialized.get());
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Budget<'a> {
+    pub(crate) limit: usize,
+    pub(crate) dir: &'a str,
+    pub(crate) no_spill: bool,
+    pub(crate) stats: &'a Stats,
+    pub(crate) later: bool,
+}
+
+#[total]
+fn allowance(limit: usize, used: usize, held: usize) -> usize
+    ensures bound { result ≤ limit }
+    ensures exact { held ≤ used → used ≤ limit → result + used ≡ limit + held }
+    ensures invalid { used < held → result ≡ 0 }
+    ensures exceeded { limit < used → result ≡ 0 }
+{
+    if held > used || used > limit { return 0; }
+    limit - (used - held)
+}
+
+impl Budget<'_> {
+    pub(crate) fn allowance(self, held: usize) -> usize {
+        allowance(self.limit, self.stats.total.current.get(), held)
+    }
+
+    pub(crate) fn resize(self, old: usize, new: usize) {
+        self.stats.total.resize(old, new);
+        if self.later { self.stats.pipeline.resize(old, new); }
+    }
+
+    pub(super) fn downstream(self) -> Self { Self { later: true, ..self } }
+
+    pub(crate) fn charge(self, meter: &Meter, old: usize, new: usize) {
+        self.stats.total.resize(old, new);
+        meter.resize(old, new);
+    }
+
+    pub(crate) fn exceeded(self, what: &str) -> Failure {
+        let policy = if self.no_spill { " (--no-spill)" } else { "" };
+        (5, format!("{} exceeds --max-group-bytes {}{}", what, self.limit, policy))
+    }
+
+    // Leave room for the other merge inputs and the consumer. With no
+    // spare capacity, use direct file I/O instead of an implicit 8 KiB.
+    pub(crate) fn io_capacity(self) -> usize {
+        (self.limit / 64).min(8192).min(self.allowance(0) / 4)
+    }
+}
+
+#[test]
+fn shared_meters() {
+    let stats = Stats::default();
+    let b = Budget { limit: 64, dir: "", no_spill: false, stats: &stats, later: false };
+    b.charge(&stats.merge, 0, 15);
+    b.charge(&stats.accumulator, 0, 49);
+    assert_eq!(b.allowance(0), 0);
+    b.charge(&stats.merge, 15, 0);
+    assert_eq!(b.allowance(0), 15);
+    assert_eq!(stats.total.peak.get(), 64);
+    assert_eq!(stats.merge.peak.get(), 15);
+    assert_eq!(update(usize::MAX, 0, 2), usize::MAX);
+    assert_eq!(update(usize::MAX, usize::MAX, 1), 1);
+    assert_eq!(update(15, 10, 7), 12);
+    assert_eq!(allowance(usize::MAX, usize::MAX, 42), 42);
+    assert_eq!(allowance(5, 6, 2), 0);
+    assert_eq!(allowance(5, 4, 5), 0);
+}

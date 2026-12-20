@@ -1,0 +1,282 @@
+//! A downstream group or fold consumes rows directly. A reverse traversal
+//! can use a length suffix on disk instead of a growing vector of offsets.
+use super::groups::Grouping;
+use super::spill::{heap, Sorter};
+use super::{disk, temporary, Budget, Kind, Plan};
+use crate::cli::{Bindings, Failure};
+use crate::json::{self, Value};
+use crate::output::{Printer, Stage};
+use crate::parser::Expr;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::mem::size_of;
+
+#[derive(Drop)]
+pub(crate) enum ResultSet<'e> {
+    Output(Stage),
+    Apply(Value, Option<&'e Expr>),
+}
+
+#[derive(Default, Drop)]
+struct Replay {
+    rows: Vec<Value>,
+    held: usize,
+    file: Option<BufWriter<File>>,
+    reverse: bool,
+}
+
+impl Replay {
+    #[unconfined]
+    fn write(&mut self, b: Budget<'_>, value: &Value) -> Result<(), Failure> {
+        let mut bytes = Vec::new();
+        json::append_json(&mut bytes, value);
+        if self.reverse {
+            bytes.extend_from_bytes(&bytes.len().to_le_bytes());
+        } else {
+            bytes.push(b'\n');
+        }
+        let file = self.file.as_mut().ok_or((5, "missing pipeline file".to_string()))?;
+        file.write_all(&bytes).map_err(disk)?;
+        b.stats.spill(bytes.len());
+        Ok(())
+    }
+
+    #[unconfined]
+    fn spill(&mut self, b: Budget<'_>) -> Result<(), Failure> {
+        if self.file.is_some() { return Ok(()); }
+        if b.no_spill { return Err(b.exceeded("pipeline buffer")); }
+        let n = b.io_capacity();
+        self.file = Some(BufWriter::with_capacity(n, temporary(b.dir)?));
+        b.charge(&b.stats.pipeline, 0, n);
+        for value in std::mem::take(&mut self.rows) { self.write(b, &value)?; }
+        b.charge(&b.stats.pipeline, self.held, 0);
+        self.held = 0;
+        Ok(())
+    }
+
+    #[unconfined]
+    fn push(&mut self, b: Budget<'_>, value: Value) -> Result<(), Failure> {
+        if self.file.is_some() { return self.write(b, &value); }
+        let free = b.allowance(0);
+        let extra = heap(&value);
+        let slots = if self.rows.len() == self.rows.capacity() {
+            self.rows.len().max(1).min(free.saturating_sub(extra) / size_of::<Value>().max(1))
+        } else { 0 };
+        if extra > free || (slots == 0 && self.rows.len() == self.rows.capacity()) {
+            self.spill(b)?;
+            return self.write(b, &value);
+        }
+        self.rows.reserve_exact(slots);
+        let n = extra.saturating_add(slots.saturating_mul(size_of::<Value>()));
+        self.held = self.held.saturating_add(n);
+        b.charge(&b.stats.pipeline, 0, n);
+        self.rows.push(value);
+        Ok(())
+    }
+
+    #[unconfined]
+    fn finish<'e>(self, b: Budget<'_>, reverse: Option<Stage>, tail: Option<&'e Expr>)
+        -> Result<ResultSet<'e>, Failure>
+    {
+        let file = if let Some(mut writer) = self.file {
+            writer.flush().map_err(disk)?;
+            b.charge(&b.stats.pipeline, writer.capacity(), 0);
+            Some(writer.into_inner().map_err(|e| disk(e.into_error()))?)
+        } else { None };
+        if let Some(mut stage) = reverse {
+            let mut count = 0usize;
+            stage.open(false);
+            if let Some(mut file) = file {
+                let mut end = file.stream_position().map_err(disk)?;
+                while end != 0 {
+                    let short = || (2, "truncated pipeline record".to_string());
+                    let mut length = [0u8; size_of::<usize>()];
+                    end = end.checked_sub(length.len() as u64).ok_or_else(short)?;
+                    file.seek(SeekFrom::Start(end)).map_err(disk)?;
+                    file.read_exact(&mut length).map_err(disk)?;
+                    let len = usize::from_le_bytes(length);
+                    end = end.checked_sub(len as u64).ok_or_else(short)?;
+                    file.seek(SeekFrom::Start(end)).map_err(disk)?;
+                    let mut data = vec![0u8; len];
+                    file.read_exact(&mut data).map_err(disk)?;
+                    let value = json::run_value(&data).map_err(|e| (5, e))?;
+                    stage.item(0, count);
+                    stage.value(b, 1, &value)?;
+                    count = count.saturating_add(1);
+                }
+            } else {
+                let mut held = self.held;
+                for value in self.rows.into_iter().rev() {
+                    let n = heap(&value);
+                    b.charge(&b.stats.pipeline, n, 0);
+                    held = held.saturating_sub(n);
+                    stage.item(0, count);
+                    stage.value(b, 1, &value)?;
+                    count = count.saturating_add(1);
+                }
+                b.charge(&b.stats.pipeline, held, 0);
+            }
+            stage.close(b, 0, count, false)?;
+            return Ok(ResultSet::Output(stage));
+        }
+        // The general evaluator requires a complete input value. Explicitly
+        // signal the boundary to callers inspecting the budget counters.
+        b.stats.materialized.set(true);
+        let value = if let Some(mut file) = file {
+            file.rewind().map_err(disk)?;
+            let n = b.io_capacity().max(1);
+            if n > b.allowance(0) { return Err(b.exceeded("pipeline reader")); }
+            b.charge(&b.stats.pipeline, 0, n);
+            let reader = json::Stream::new(BufReader::with_capacity(n, file));
+            let value = reader.read_array().map_err(|e| (2, e))?;
+            b.charge(&b.stats.pipeline, n, 0);
+            value
+        } else {
+            b.charge(&b.stats.pipeline, self.held, 0);
+            Value::array(self.rows)
+        };
+        Ok(ResultSet::Apply(value, tail))
+    }
+}
+
+// Compile only single-output paths and fixed objects. A predicate may
+// suppress an entire row, so separators follow emitted items.
+#[derive(Drop)]
+struct Mapper {
+    test: Option<super::Test>,
+    projection: super::winner::Projection,
+    stage: Stage,
+    count: usize,
+}
+
+impl Mapper {
+    fn compile(expr: &Expr, vars: &Bindings, printer: &Printer) -> Option<Self> {
+        let (call, tail) = match expr {
+            Expr::Pipe(left, right) => (left.as_ref(), Some(right.as_ref())),
+            _ => (expr, None),
+        };
+        let Expr::Call(name, args) = call else { return None; };
+        if name != "map" { return None; }
+        let [body] = args.as_slice() else { return None; };
+        let (test, result) = super::condition::selected(body, vars)?;
+        let projection = super::winner::Projection::compile(result)?;
+        let mut stage = Stage::new(printer, tail)?;
+        if !stage.each { stage.open(false); }
+        Some(Self { test, projection, stage, count: 0 })
+    }
+
+    #[unconfined]
+    fn push(&mut self, b: Budget<'_>, value: &Value) -> Result<(), Failure> {
+        if let Some(test) = &self.test && !test.accepts(value).map_err(|e| (5, e))? {
+            return Ok(());
+        }
+        let v = self.projection.read(value).map_err(|e| (5, e))?;
+        if !self.stage.each { self.stage.item(0, self.count); }
+        self.stage.value(b, usize::from(!self.stage.each), &v)?;
+        self.count = self.count.saturating_add(1);
+        Ok(())
+    }
+}
+
+#[derive(Default, Drop)]
+pub(super) struct Next {
+    mapper: Option<Mapper>,
+    plan: Option<Plan>,
+    sorter: Sorter,
+    replay: Replay,
+    held: usize,
+    error: Option<Failure>,
+}
+
+impl Next {
+    #[unconfined]
+    pub(super) fn reclaim(&mut self, b: Budget<'_>) -> Result<(), Failure> {
+        if let Some(mapper) = &mut self.mapper { mapper.stage.spill_pending(b)?; }
+        if self.sorter.held() != 0 { self.sorter.flush(b.downstream())?; }
+        if self.replay.held != 0 { self.replay.spill(b)?; }
+        Ok(())
+    }
+
+    #[unconfined]
+    pub(super) fn push(&mut self, b: Budget<'_>, value: Value) -> Result<(), Failure> {
+        if self.error.is_some() { return Ok(()); }
+        if let Some(mapper) = &mut self.mapper {
+            self.error = mapper.push(b, &value).err();
+            return Ok(());
+        }
+        let Some(plan) = &mut self.plan else { return self.replay.push(b, value); };
+        // Defer later-stage failures until all earlier projections succeed.
+        if let Kind::Groups(g) = &plan.spec.kind {
+            self.error = self.sorter.push(g, b.downstream(), &value, None, &mut []).err();
+        } else if let Some(p) = &mut plan.progress {
+            plan.spec.push(p, &value);
+            let n = p.retained();
+            if n > b.allowance(self.held) {
+                self.error = Some(b.exceeded("pipeline accumulator"));
+                plan.progress = None;
+                b.charge(&b.stats.pipeline, self.held, 0);
+            } else {
+                b.charge(&b.stats.pipeline, self.held, n);
+                self.held = n;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Sorter {
+    // When a child array has to become one value for a parent expression,
+    // budget its construction just like the input of a later filter.
+    #[unconfined]
+    pub(super) fn nested_value(
+        self, g: &Grouping, b: Budget<'_>, depth: usize,
+    ) -> Result<Value, Failure> {
+        let mut next = Next::default();
+        self.reduce(g, b, None, depth, Some(&mut next))?;
+        match next.replay.finish(b, None, None)? {
+            ResultSet::Apply(v, _) => Ok(v),
+            _ => Err((5, "missing nested array".to_string())),
+        }
+    }
+
+    #[unconfined]
+    pub(super) fn result<'e>(
+        self, g: &Grouping, b: Budget<'_>, tail: Option<&'e Expr>, vars: &Bindings, printer: &Printer,
+    ) -> Result<ResultSet<'e>, Failure> {
+        if !g.array_result() {
+            return Ok(ResultSet::Apply(self.finish(g, b, None, 0)?, tail));
+        }
+        if let Some(mut stage) = Stage::new(printer, tail) {
+            self.finish(g, b, Some(&mut stage), 0)?;
+            return Ok(ResultSet::Output(stage));
+        }
+        let mut next = Next::default();
+        let mut rest = None;
+        let mut reverse = None;
+        if let Some(expr) = tail {
+            if let Some((_, mut plan, remaining)) = super::pipeline(expr, vars, true, None) {
+                if !matches!(plan.spec.kind, Kind::Groups(_)) { plan.progress = Some(plan.spec.start()); }
+                next.plan = Some(plan);
+                rest = remaining;
+            } else if matches!(expr, Expr::Call(name, args) if name == "reverse" && args.is_empty()) {
+                reverse = Stage::new(printer, None);
+                next.replay.reverse = reverse.is_some();
+            } else {
+                next.mapper = Mapper::compile(expr, vars, printer);
+            }
+        }
+        self.reduce(g, b, None, 0, Some(&mut next))?;
+        if let Some(error) = next.error { return Err(error); }
+        if let Some(mut mapper) = next.mapper {
+            if !mapper.stage.each { mapper.stage.close(b, 0, mapper.count, false)?; }
+            return Ok(ResultSet::Output(mapper.stage));
+        }
+        let Some(mut plan) = next.plan else { return next.replay.finish(b, reverse, tail); };
+        if let Kind::Groups(inner) = &plan.spec.kind {
+            return next.sorter.result(inner, b.downstream(), rest, vars, printer);
+        }
+        b.charge(&b.stats.pipeline, next.held, 0);
+        let v = plan.finish()?.ok_or((5, "missing pipeline result".to_string()))?;
+        Ok(ResultSet::Apply(v, rest))
+    }
+}

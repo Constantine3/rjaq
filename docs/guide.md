@@ -311,50 +311,72 @@ still use more memory. The default is unlimited.
 
 ### Budget the grouping buffer
 
-For supported `-s` JSON grouping and distinct counts, `--max-group-bytes N`
-sets one positive byte limit shared by the outer sort, all nested sorts
-and staged JSON output. The default uses an in-memory index. Both examples
-share 4 MiB across these buffers and spill in the current directory.
-The second emits one record per run with snapshot counts in call ID order.
+For a supported `-s` JSON grouping or distinct count, `--max-group-bytes N`
+sets one positive byte allowance per file. The default uses an in-memory
+index. These examples share 4 MiB across active buffers and put temporary
+files in the current directory. The second also reports memory and disk use.
 
 ```sh
 rjaq -cs --max-group-bytes 4194304 --spill-dir . \
   'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
-rjaq -cs --max-group-bytes 4194304 --spill-dir . \
-  'group_by(.run_id) | map({run:.[0].run_id,calls:(group_by(.call_id) | map(length))}) | .[]' calls.jsonl
+rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
+  'group_by(.call_id) | map(max_by(.seq) | .tokens) | group_by(.) | map(length)' calls.jsonl
 ```
 
-- The shared budget counts keys, projected records, pending output and
-  spare container capacity. Each reference to a shared child is charged
-  separately. Space released by a sort or output becomes available to
-  the other buffers. Child runs close with their parent group.
-- When space runs out, rjaq can move staged output to disk and spill the
-  largest sort buffer among sibling statistics. Integer ranks and values
-  use compact records. Intermediate merges forward encoded rows for decoding in the
-  final reduction. Merges read up to 8 runs at a time and preserve arrival
-  order for ties and floating-point addition. `--max-groups` still counts
-  distinct keys at the first level.
-- Direct arrays and a terminal `.[]` format one item at a time. Spilled
-  results stay in a temporary file until all groups succeed.
-  A failed final projection leaves no partial output for that
-  input. Choose a local disk with spare space using `--spill-dir DIR`.
-  The default is `TMPDIR` or `/tmp` if unset or empty. Files are created
-  exclusively with mode `0600`, unlinked before writing and reclaimed on
-  close. Data is unencrypted. Allow extra space for intermediate runs.
-- An oversized projected row exits with status 5. Replace `--spill-dir DIR`
-  with `--no-spill` to exit with status 5 whenever a sort or output buffer
-  needs to spill. Since 0.9.0 this can happen even when each buffer would fit
-  on its own in 0.8.0. Unsupported grouping queries and disk errors exit with status 2.
-- **Total process memory may exceed the shared budget.** Input, merge
-  heads, file I/O buffers, single-group accumulators and formatting one item use additional
-  space. Objects with duplicate fields, other output formats, filters that
-  need a whole array and subsequent independent grouping stages may still
-  materialize results. See [measured costs](ai-benchmarks.md#disk-spill).
+- Sorts, nested groups, retained keys and accumulator values, merge buffers,
+  downstream grouping and staged JSON output draw from the same allowance.
+  Spare capacity counts. Shared children count once per reference. A sort
+  can flush a large sibling or pending output to make room.
+- Merges compare keys from up to 8 runs. Only the selected run supplies
+  a payload. Wide keys can be reread from disk. Ties and floating-point
+  additions preserve input order. `--max-groups` applies to the first table.
+- Supported later groups, distinct counts, folds and simple `map` projections
+  consume completed groups directly. A terminal `reverse` can read records
+  backwards from disk. Direct array and `.[]` output stays private until
+  all groups succeed. A final scalar `add` over strings or arrays can
+  stage complete prefixes under pressure.
+- Use `--spill-dir DIR` on a local disk with room for intermediate runs.
+  The default is `TMPDIR` or `/tmp`. Temporary files are created exclusively
+  with mode `0600`, unlinked before use and reclaimed on close. Data is
+  unencrypted. Replace `--spill-dir DIR` with `--no-spill` to exit with
+  status 5 when a spill is needed. An indivisible projected row or
+  accumulator that cannot fit also exits with status 5. Unsupported initial
+  grouping queries and disk errors exit with status 2.
 
-For a trace filter such as `select(.status == "error") | .call_id`, rjaq
-compiles the predicate once and reads compact integer and string fields
-directly from the input buffer. Escaped, split or nested fields use the
-full parser. Skipped values still undergo syntax checks.
+With `--group-stats`, each successfully processed input file adds one JSON
+line to stderr in input order. This requires `--max-group-bytes` and
+leaves stdout and `-e` behavior unchanged.
+
+- `limit_bytes` and `peak_bytes` give the allowance and peak simultaneous
+  charges. `peak_merge_bytes` includes run I/O and cached keys.
+  `peak_accumulator_bytes` covers retained group keys and variable-size
+  reduction state. `peak_pipeline_bytes` covers later sort, fold and replay
+  buffers. `peak_output_bytes` includes staged bytes and output file buffers.
+  Peaks can occur at different times. Direct scalar output can have zero
+  staging cost even when `output_bytes` includes a line terminator.
+- `spill_bytes` counts bytes written to temporary files, including rewrites,
+  replay data and staged output. `merge_passes` is the deepest merge path
+  across the file, counting a final merge of multiple runs. Reading one run
+  adds no pass. `materialized` flags a complete array handed to an expression
+  that needs it, such as a general `sort`.
+
+**Process RSS can exceed the allowance.** Fixed control structures, the
+current input, comparison operands, per-item parsing and formatting scratch,
+diagnostics and the general evaluator need additional space. Whole-array
+filters, some nested results, duplicate output fields and other formats may
+still materialize arrays. See [measured costs](ai-benchmarks.md#disk-spill).
+
+A virtual address space limit (`RLIMIT_AS`) counts mappings that are
+not resident. On our Linux host, 0.9.0 and 0.10.0 each mapped about
+268 MiB while waiting for input. With a 32 MiB address space limit, both
+terminated with `SIGSEGV` even on `--version`. The
+[response test](../tests/group_response.py) checks 384 MiB of output
+under a 320 MiB address space limit with a 1 MiB grouping budget.
+
+For `select(.status == "error") | .call_id`, rjaq compiles the predicate
+and fixed projection once, skips the general evaluator on successful
+records and replays type errors for accurate diagnostics. Skipped fields
+still undergo syntax checks.
 
 In the [OpenTelemetry example](../examples/ai/otel.jq), adjacent snapshots
 can reuse the previous compound key. During the second grouping rjaq
@@ -440,11 +462,11 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.9.0 we also reran the `verdict` step for both targets with
+For 0.10.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 55 `#[total]` annotations
-and 199 `ensures` clauses across `src/`. Each operation can generate
+[Source counts](../scripts/check-dialect.py) include 56 `#[total]` annotations
+and 201 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -456,7 +478,8 @@ additional proof obligations.
 | [Integer blocks](../src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](../src/cursor.rt) | Progress, saturating bounds, parser depth |
 | [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
-| [Grouping byte budget](../src/aggregate/spill.rt) | Check additions for overflow and compute the exact allowance of a buffer given the reservations of all others |
+| [Grouping byte budget](../src/aggregate/spill.rt) | Check whether a projected row fits without overflowing the byte count |
+| [Group reservations](../src/aggregate/budget.rt) | Compute remaining capacity across live buffers and verify shrinking or replacing a reservation |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
 | [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |

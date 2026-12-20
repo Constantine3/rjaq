@@ -93,17 +93,21 @@ impl Stage {
         if budget.no_spill {
             return Err((5, format!("group output exceeds --max-group-bytes {} (--no-spill)", budget.limit)));
         }
-        let mut file = BufWriter::new(temporary(budget.dir)?);
+        let mut file = temporary(budget.dir)?;
         file.write_all(&self.pending).map_err(disk)?;
         let held = self.pending.capacity();
+        budget.stats.spill(self.pending.len());
         self.pending = Vec::new();
-        budget.resize(held, 0);
-        self.file = Some(file);
+        budget.charge(&budget.stats.output, held, 0);
+        let n = budget.io_capacity();
+        budget.charge(&budget.stats.output, 0, n);
+        self.file = Some(BufWriter::with_capacity(n, file));
         Ok(())
     }
 
     #[unconfined]
     fn stage(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        budget.stats.written(self.bytes.len());
         let n = self.pending.len().saturating_add(self.bytes.len());
         let held = self.pending.capacity();
         let limit = budget.allowance(held);
@@ -112,11 +116,12 @@ impl Stage {
         }
         if let Some(file) = &mut self.file {
             file.write_all(&self.bytes).map_err(disk)?;
+            budget.stats.spill(self.bytes.len());
         } else {
             if n > held {
                 let cap = n.max(held.saturating_mul(2)).min(limit);
                 self.pending.reserve_exact(cap.saturating_sub(self.pending.len()));
-                budget.resize(held, self.pending.capacity());
+                budget.charge(&budget.stats.output, held, self.pending.capacity());
             }
             self.pending.extend_from_bytes(&self.bytes);
         }
@@ -129,12 +134,16 @@ impl Stage {
     }
 
     #[unconfined]
-    pub(crate) fn commit(self, out: &mut dyn Write) -> Result<i32, Failure> {
+    pub(crate) fn commit(self, budget: Budget<'_>, out: &mut dyn Write) -> Result<i32, Failure> {
         if let Some(mut file) = self.file {
             file.flush().map_err(disk)?;
+            let held = file.capacity();
             let mut input = file.into_inner().map_err(|e| disk(e.into_error()))?;
             input.rewind().map_err(disk)?;
-            let mut chunk = vec![0u8; 32768];
+            let cap = budget.allowance(held).min(32768);
+            if cap == 0 { return Err(budget.exceeded("output read buffer")); }
+            budget.charge(&budget.stats.output, held, cap);
+            let mut chunk = vec![0u8; cap];
             loop {
                 let n = input.read(&mut chunk).map_err(disk)?;
                 if n == 0 { break; }
@@ -142,10 +151,79 @@ impl Stage {
                     out.write_all(bytes).map_err(crate::output_error)?;
                 }
             }
+            budget.charge(&budget.stats.output, cap, 0);
         } else {
+            budget.charge(&budget.stats.output, self.pending.capacity(), 0);
             out.write_all(&self.pending).map_err(crate::output_error)?;
         }
         out.flush().map_err(crate::output_error)?;
         Ok(self.status)
+    }
+}
+// A final array or string sum can move completed prefixes to the output
+// transaction. Keep separators, color and the record terminator outside
+// the fragments so the wire format is independent of the budget.
+#[derive(Drop)]
+pub(crate) enum Parts {
+    Array(usize),
+    Text(bool, bool),
+}
+
+impl Stage {
+    pub(crate) fn begin_parts(&mut self, depth: usize, array: bool) -> Parts {
+        if array {
+            self.open(false);
+            return Parts::Array(0);
+        }
+        let raw = depth == 0 && matches!(self.printer.format.as_str(), "raw" | "raw0");
+        let color = !raw && self.printer.start_style(&mut self.bytes, 4);
+        if !raw { self.bytes.push(b'"'); }
+        Parts::Text(raw, color)
+    }
+
+    #[unconfined]
+    pub(crate) fn part(
+        &mut self, b: Budget<'_>, depth: usize, parts: &mut Parts, value: &Value,
+    ) -> Result<(), Failure> {
+        match (parts, value) {
+            (_, Value::Null) => {}
+            (Parts::Array(count), Value::Array(items)) => {
+                for item in items.iter() {
+                    self.item(depth, *count);
+                    self.value(b, depth.saturating_add(1), item)?;
+                    *count = count.saturating_add(1);
+                }
+            }
+            (Parts::Text(raw, _), Value::Str(s)) => {
+                if *raw {
+                    if self.printer.format == "raw0" && s.as_bytes().contains(&0) {
+                        return Err((2, "NUL in --raw-output0 string".to_string()));
+                    }
+                    self.bytes.extend_from_bytes(s.as_bytes());
+                } else {
+                    json::quote_body(&mut self.bytes, s.as_bytes(), false);
+                }
+                self.stage(b)?;
+            }
+            _ => return Err(b.exceeded("mixed group accumulator")),
+        }
+        Ok(())
+    }
+
+    #[unconfined]
+    pub(crate) fn end_parts(&mut self, b: Budget<'_>, depth: usize, parts: Parts) -> Result<(), Failure> {
+        match parts {
+            Parts::Array(n) => self.close(b, depth, n, false),
+            Parts::Text(raw, color) => {
+                if !raw { self.bytes.push(b'"'); }
+                if color { self.bytes.extend_from_bytes(b"\x1b[0m"); }
+                if depth == 0 {
+                    self.status = 0;
+                    if self.printer.format == "raw0" { self.bytes.push(0); }
+                    else if !self.printer.join { self.bytes.push(b'\n'); }
+                }
+                self.stage(b)
+            }
+        }
     }
 }

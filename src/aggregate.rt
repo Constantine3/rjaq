@@ -1,10 +1,14 @@
 //! Stream pure folds over an array or a slurped input. A mapper emits
 //! at most one value per item. General generators stay in the evaluator.
+mod budget;
 mod condition;
 mod group_index;
 mod groups;
+mod pipeline;
+pub(crate) use pipeline::ResultSet;
 mod spill;
-pub(crate) use spill::{Budget, BUDGET_USAGE, disk, temporary};
+pub(crate) use budget::{Budget, Stats};
+pub(crate) use spill::{ BUDGET_USAGE, disk, temporary};
 mod summary;
 mod winner;
 pub(crate) use summary::Node;
@@ -25,6 +29,23 @@ impl Predicate {
     }
 
     pub(crate) fn accepts(&self, row: &Value) -> Result<bool, String> { self.0.accepts(row) }
+}
+
+// A selection with one fixed result needs no general evaluation stack.
+// The caller checks which top-level fields must still be parsed.
+#[derive(Drop)]
+pub(crate) struct Selection(Predicate, winner::Projection);
+
+impl Selection {
+    pub(crate) fn compile(expr: &Expr, vars: &cli::Bindings) -> Option<Self> {
+        let (test, tail) = Predicate::compile(expr, vars)?;
+        Some(Self(test, winner::Projection::compile(Some(tail))?))
+    }
+
+    pub(crate) fn read(&self, row: &Value) -> Result<Option<Value>, String> {
+        if !self.0.accepts(row)? { return Ok(None); }
+        self.1.read(row).map(Some)
+    }
 }
 
 // Reuse the single-output predicate evaluator for materialized arrays.

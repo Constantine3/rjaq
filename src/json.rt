@@ -1396,6 +1396,11 @@ pub fn append_key(out: &mut Vec<u8>, key: &str) {
 
 fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
     out.push(b'"');
+    quote_body(out, data, binary);
+    out.push(b'"');
+}
+
+pub(crate) fn quote_body(out: &mut Vec<u8>, data: &[u8], binary: bool) {
     let mut rest = data;
     while !rest.is_empty() {
         if !binary && rest.len() >= 32 {
@@ -1430,7 +1435,6 @@ fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
             _ => out.push(b),
         }
     }
-    out.push(b'"');
 }
 
 // Write directly into the record, including i64::MIN, without allocating

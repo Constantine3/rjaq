@@ -148,6 +148,8 @@ impl Accumulator {
         Ok(())
     }
 
+    pub(crate) fn value(&self) -> &Value { &self.out }
+
     pub(crate) fn finish(mut self) -> Value {
         self.flush();
         match self.out {
