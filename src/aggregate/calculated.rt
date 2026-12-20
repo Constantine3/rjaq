@@ -1,0 +1,202 @@
+//! A group can bind a filtered subset, then use it in several statistics.
+//! Keep the predicate and its count, and feed each matching row to the
+//! dependent folds. Only scalar results reach the final expressions.
+use super::{condition, nth, path, terminal, Field, Kind, Progress, Spec, Test};
+use crate::cli::Bindings;
+use crate::json::{self, Value};
+use crate::parser::{Expr, Op, Pattern};
+use crate::{eval, ops};
+
+#[derive(Drop)]
+enum Scalar {
+    Slot(usize),
+    Literal(Value),
+    Binary(Op, Box<Scalar>, Box<Scalar>),
+    Default(Box<Scalar>, Box<Scalar>),
+    If(Box<Scalar>, Box<Scalar>, Box<Scalar>),
+}
+
+impl Scalar {
+    fn read(&self, results: &[Result<Value, String>]) -> Result<Value, String> {
+        match self {
+            Self::Slot(i) => results.get(*i).ok_or("missing group statistic")?.clone(),
+            Self::Literal(v) => Ok(v.clone()),
+            Self::Binary(op, l, r) => ops::binary(*op, &l.read(results)?, &r.read(results)?),
+            Self::Default(l, r) => {
+                let v = l.read(results)?;
+                if eval::truthy(&v) { Ok(v) } else { r.read(results) }
+            }
+            Self::If(test, yes, no) => {
+                if eval::truthy(&test.read(results)?) { yes.read(results) } else { no.read(results) }
+            }
+        }
+    }
+}
+
+#[derive(Drop)]
+pub(super) struct Columns {
+    bound: usize,
+    fields: Vec<(String, Scalar)>,
+}
+
+impl Columns {
+    pub(super) fn project(&self, values: Vec<Progress>) -> Result<Value, String> {
+        let results: Vec<_> = values.into_iter().map(Progress::finish).collect();
+        // Bindings are eager. A branch of an if or // only observes its
+        // own errors when selected, in the original object field order.
+        for result in results.iter().take(self.bound) {
+            if let Err(e) = result { return Err(e.clone()); }
+        }
+        let mut object = Value::object(Vec::new());
+        for (name, field) in &self.fields {
+            json::insert(&mut object, Value::Str(name.clone()), field.read(&results)?);
+        }
+        Ok(object)
+    }
+}
+
+#[derive(Drop)]
+struct Compiler<'a> {
+    vars: &'a Bindings,
+    stats: Vec<Spec>,
+    subsets: Vec<(String, usize)>,
+    scalars: Vec<(String, usize)>,
+}
+
+impl Compiler<'_> {
+    fn add(&mut self, spec: Spec) -> Scalar {
+        let i = self.stats.len();
+        self.stats.push(spec);
+        Scalar::Slot(i)
+    }
+
+    // Every statistic runs before we know which branch is taken. Reading
+    // a bound result is safe, but even an unused fold can exhaust the
+    // shared budget. Leave branches needing new folds to the evaluator.
+    fn branch(&mut self, expr: &Expr) -> Option<Scalar> {
+        let before = self.stats.len();
+        let result = self.scalar(expr)?;
+        (before == self.stats.len()).then_some(result)
+    }
+
+    fn scalar(&mut self, expr: &Expr) -> Option<Scalar> {
+        Some(match expr {
+            Expr::Literal(v) => Scalar::Literal(v.clone()),
+            Expr::Var(name) => Scalar::Slot(self.scalars.iter().find(|(n, _)| n == name)?.1),
+            Expr::Binary(op, l, r) =>
+                Scalar::Binary(*op, Box::new(self.scalar(l)?), Box::new(self.scalar(r)?)),
+            Expr::Alt(l, r) => Scalar::Default(Box::new(self.scalar(l)?), Box::new(self.branch(r)?)),
+            Expr::If(cases, other) => {
+                let [(test, yes)] = cases.as_slice() else { return None; };
+                Scalar::If(Box::new(self.scalar(test)?), Box::new(self.branch(yes)?),
+                           Box::new(self.branch(other)?))
+            }
+            Expr::Path(..) => {
+                let keys = path(expr, None)?;
+                let (prefix, spec) = nth(&keys)?;
+                if !prefix.is_empty() { return None; }
+                self.add(spec)
+            }
+            _ => self.fold(expr)?,
+        })
+    }
+
+    fn fold(&mut self, mut expr: &Expr) -> Option<Scalar> {
+        let mut test = None;
+        if let Expr::Pipe(source, rest) = expr && let Expr::Var(name) = source.as_ref() {
+            let &(_, i) = self.subsets.iter().find(|(n, _)| n == name)?;
+            if super::length(rest) { return Some(Scalar::Slot(i)); }
+            test = self.stats.get(i)?.test.clone();
+            expr = rest;
+        }
+        let mut field = Field::default();
+        let mut eager_map = false;
+        if let Expr::Pipe(map, rest) = expr {
+            let Expr::Call(name, args) = map.as_ref() else { return None; };
+            let [body] = args.as_slice() else { return None; };
+            if name != "map" { return None; }
+            let (inner, f) = condition::mapper(body, self.vars)?;
+            test = match (test, inner) {
+                (Some(a), Some(b)) => Some(Test::Logic(true, Box::new(a), Box::new(b))),
+                (a, b) => a.or(b),
+            };
+            field = f;
+            eager_map = true;
+            expr = rest;
+        }
+        // In map(.n) | add // 0 the alternative belongs to the fold.
+        let (end, default) = match expr {
+            Expr::Alt(l, r) => (l.as_ref(), Some(r)),
+            _ => (expr, None),
+        };
+        let kind = match end {
+            Expr::Call(name, args) if name == "max" && args.is_empty() => Kind::Maximum,
+            _ => terminal(end)?,
+        };
+        let slot = self.add(Spec { kind, field, test, eager_map });
+        if let Some(right) = default {
+            let Expr::Literal(v) = right.as_ref() else { return None; };
+            Some(Scalar::Default(Box::new(slot), Box::new(Scalar::Literal(v.clone()))))
+        } else { Some(slot) }
+    }
+}
+
+pub(super) fn compile(mut body: &Expr, vars: &Bindings) -> Option<(Vec<Spec>, Columns)> {
+    let mut c = Compiler { vars, stats: Vec::new(), subsets: Vec::new(), scalars: Vec::new() };
+    while let Expr::Bind(source, Pattern::Var(name), rest) = body {
+        // Tests may resolve CLI variables. Shadowing needs lexical lookup.
+        if vars.iter().any(|(n, _)| n == name)
+            || c.subsets.iter().chain(&c.scalars).any(|(n, _)| n == name) { return None; }
+        if let Expr::Call(map, args) = source.as_ref() && map == "map" {
+            let [filter] = args.as_slice() else { return None; };
+            let (Some(test), None) = condition::selected(filter, vars)? else { return None; };
+            c.subsets.push((name.clone(), c.stats.len()));
+            c.stats.push(Spec { kind: Kind::Count, field: Field::default(),
+                                test: Some(test), eager_map: true });
+        } else {
+            let Scalar::Slot(i) = c.scalar(source)? else { return None; };
+            c.scalars.push((name.clone(), i));
+        }
+        body = rest;
+    }
+    let Expr::Object(pairs) = body else { return None; };
+    let mut columns = Columns { bound: c.stats.len(), fields: Vec::new() };
+    for (key, value) in pairs {
+        let Expr::Literal(Value::Str(name)) = key else { return None; };
+        columns.fields.push((name.clone(), c.scalar(value.as_ref()?)?));
+    }
+    Some((c.stats, columns))
+}
+
+#[test]
+#[unconfined]
+fn filtered_statistics_keep_null_defaults_and_skip_unused_errors() {
+    let mut opts = crate::cli::Options::default();
+    opts.filter = Some(r#"map(select(. > 0)) as $s | ($s | length) as $n |
+        ($s | add) as $total |
+        {n:$n, pending:(length - $n), max:($s | max), sum:($total // 0),
+         ratio:(if $n > 0 then $total / $n else null end),
+         safe:(if false then 1 + "bad" else 1 end)}"#.to_string());
+    let mut vars = Vec::new();
+    let expr = crate::cli_modules::load(&opts, &mut vars).unwrap();
+    let (stats, columns) = compile(&expr, &vars).unwrap();
+    for (rows, expected) in [
+        ([-4, 0], r#"{"n":0,"pending":2,"max":null,"sum":0,"ratio":null,"safe":1}"#),
+        ([3, 6], r#"{"n":2,"pending":0,"max":6,"sum":9,"ratio":4.5,"safe":1}"#),
+    ] {
+        let mut values: Vec<_> = stats.iter().map(Spec::start).collect();
+        for row in rows {
+            for (spec, value) in stats.iter().zip(values.iter_mut()) {
+                spec.push(value, &Value::Int(row));
+            }
+        }
+        assert_eq!(json::stringify(&columns.project(values).unwrap()).as_str(), expected);
+    }
+    // The streaming compiler must leave multi-output expressions alone.
+    let many = crate::parser::parse("map(select(.a, .b)) as $s | {n:($s | length)}").unwrap();
+    assert!(compile(&many, &Vec::new()).is_none());
+    for query in ["{x:(if length > 0 then 1 else add end)}", "{x:(length // add)}"] {
+        let expr = crate::parser::parse(query).unwrap();
+        assert!(compile(&expr, &Vec::new()).is_none());
+    }
+}

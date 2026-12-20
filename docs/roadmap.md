@@ -10,32 +10,6 @@ The planned versions are tentative. Scope and timing depend on
 correctness checks, measurements and Rattle support. Each release needs
 a user-visible improvement with evidence in the release notes.
 
-## 0.11.0 · Token usage, MCP and repeated grouping (P0)
-
-The [scale tests in #7](https://github.com/Constantine3/rjaq/issues/7) increase
-the number of turns or sessions while keeping the final output at 48 usage
-groups or 8 tools. The table shows median peak RSS in MiB over
-3 runs of 0.10.0 on Linux x86-64 with `--max-group-bytes 1048576`.
-This limit covers shared grouping buffers. Process RSS includes other allocations.
-
-| Query | 1× | 4× | 16× |
-|---|---:|---:|---:|
-| [Token usage](../examples/ai/usage.jq) | 6.96 | 17.74 | 54.57 |
-| [MCP summary](../examples/ai/mcp.jq) | 5.58 | 10.83 | 33.88 |
-| MCP control with the same deduplication and only counts per tool | 4.83 | 4.83 | 5.08 |
-
-- Add these cases to the [benchmark suite](../scripts/bench-ai.py) with independent
-  output checks. Stream provider selection, default values and conditional
-  statistics without rewriting either example. At 16×, target `materialized=false`
-  in `--group-stats` and median peak RSS below 16 MiB for both full queries.
-- When the second grouping has few distinct keys, count by key and sort only
-  those keys. Preserve counts when switching to external sorting. For the
-  [regroup benchmark](ai-benchmarks.md#nested-groups-and-output) with 200,000
-  calls and 100 token values, target at least 10% less time and 10% fewer
-  spill bytes than 0.10.0 on the same host, with median peak RSS below 5 MiB.
-- Compare with ordinary evaluation on missing fields, tied snapshots, mixed
-  keys and late failures. Preserve output order, diagnostics and exit status.
-
 ## 0.12.0 · Nested groups and complex traces (P1)
 
 - [Reduce merge costs in #8](https://github.com/Constantine3/rjaq/issues/8)
@@ -50,8 +24,7 @@ This limit covers shared grouping buffers. Process RSS includes other allocation
 ## Ongoing · CI and release automation (P1)
 
 - Set up [continuous integration (#11)](https://github.com/Constantine3/rjaq/issues/11)
-  alongside 0.11.0.
-  Run dialect, bilingual documentation and chart checks on pull requests.
+  to check the dialect, bilingual documentation and charts on pull requests.
   Check in seeded differential tests. Run Rattle proofs, native tests,
   [upstream compatibility checks](../tests/upstream/README.md) and performance
   comparisons on dedicated workers. Track peak RSS and throughput over releases.
@@ -157,3 +130,17 @@ This limit covers shared grouping buffers. Process RSS includes other allocation
 - Add `--group-stats` for spill traffic, merge depth and memory peaks.
   Compare 7 [budgeted workloads](ai-benchmarks.md#nested-groups-and-output)
   and the public and synthetic suites with 0.9.0 and stable jq and jaq.
+
+### 0.11.0 · Token usage, MCP and repeated grouping
+
+- With `--max-group-bytes`, stream deduplicated snapshots through the
+  [usage](../examples/ai/usage.jq) and [MCP](../examples/ai/mcp.jq) summaries.
+  Track missing token counts, keep pending calls separate and count
+  overlapping errors once per attempt.
+- For a downstream `group_by(.) | map(length)` with few keys, count first
+  and sort distinct keys. Charge the index to the shared budget and keep
+  partial counts when switching to disk.
+- [Issue #7](https://github.com/Constantine3/rjaq/issues/7) adds 1×, 4× and 16×
+  [scale measurements](ai-benchmarks.md#streaming-summaries-and-repeated-grouping).
+  At 16× with a 1 MiB grouping budget, both full queries reported
+  `materialized=false` and median peak RSS below 5 MiB.

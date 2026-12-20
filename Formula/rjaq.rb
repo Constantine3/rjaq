@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.10.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.10.0"
-  sha256 "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.11.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.11.0"
+  sha256 "6fd38c77eeecda02d942006215b1e9bcafdeccdee385a1b1e014fd9d96d25fa0"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -39,5 +39,12 @@ class Rjaq < Formula
     assert_equal "[1,1]", pipe_output(cmd, records * 50, 0).strip
     assert_match(/"spill_bytes":[1-9]/, (testpath/"stats.json").read)
     assert_match(/"output_bytes":6/, (testpath/"stats.json").read)
+    summary = "group_by(.id) | map(max_by(.seq)) | map((.n // .fallback) as $n | {n:$n}) | " \
+              "group_by(.tool) | map(map(select(.n != null)) as $done | " \
+              "{pending:(length - ($done | length)),total:($done | map(.n) | add // 0),max:($done | map(.n) | max)})"
+    cmd = "#{bin}/rjaq -cs --max-group-bytes 1048576 --group-stats '#{summary}' 2> stats.json"
+    pending = records + %({"id":3,"seq":1}\n)
+    assert_equal '[{"pending":1,"total":9,"max":7}]', pipe_output(cmd, pending, 0).strip
+    assert_match(/"materialized":false/, (testpath/"stats.json").read)
   end
 end

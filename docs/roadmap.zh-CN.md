@@ -8,28 +8,6 @@
 以下版本号暂定，体现工作优先级。具体范围和时间取决于正确性检查、实测结果和
 Rattle 工具链的支持。每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
 
-## 0.11.0 · Token 用量、MCP 与二次分组（P0）
-
-[#7 中的规模测试](https://github.com/Constantine3/rjaq/issues/7)增加对话轮次或会话数，
-最终输出固定为 48 个用量分组或 8 个工具。
-下表为 0.10.0 在 Linux x86-64 上使用 `--max-group-bytes 1048576` 时，
-3 次测量的峰值 RSS 中位数，单位为 MiB。该选项限制共享分组缓冲区，进程 RSS 还包括其他内存开销。
-
-| 查询 | 1× | 4× | 16× |
-|---|---:|---:|---:|
-| [Token 用量](../examples/ai/usage.jq) | 6.96 | 17.74 | 54.57 |
-| [MCP 汇总](../examples/ai/mcp.jq) | 5.58 | 10.83 | 33.88 |
-| MCP 对照组（相同去重步骤，随后只按工具计数） | 4.83 | 4.83 | 5.08 |
-
-- 将这些用例加入[基准测试](../scripts/bench-ai.py)，用独立计算的预期结果核对输出。
-  保持两个示例的原始写法，逐条处理来源选择、默认值和条件统计。目标是在 16 倍规模下，
-  两个完整查询的 `--group-stats` 都报告 `materialized=false`，峰值 RSS 中位数均低于 16 MiB。
-- 二次分组的不同键较少时，先按键计数，再对去重后的键排序。切换到外部排序时保留累计次数。
-  在[二次分组基准](ai-benchmarks.md#nested-groups-and-output)中，200,000 次调用按最新 token 数分为 100 组。
-  目标是与同机运行的 0.10.0 相比，耗时至少降低 10%，溢写字节数至少减少 10%，
-  峰值 RSS 中位数低于 5 MiB。
-- 在字段缺失、快照序号并列、混合键和末尾报错时与通用求值器对比，保持输出顺序、诊断和退出码一致。
-
 ## 0.12.0 · 嵌套分组与复杂轨迹（P1）
 
 - [降低归并开销（#8）](https://github.com/Constantine3/rjaq/issues/8)，重点关注嵌套数组、去重计数和同组多项统计。
@@ -40,8 +18,8 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 
 ## 持续改进 · CI 与发布自动化（P1）
 
-- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)与 0.11.0 同步推进。
-  对每个 PR 检查方言、双语文档和图表。将固定种子的差分用例纳入仓库。
+- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)将覆盖每个 PR。
+  检查方言、双语文档和图表。将固定种子的差分用例纳入仓库。
   在专用机器上运行 Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
   和性能对比，跟踪各版本的峰值 RSS 和吞吐量。
 - [自动发布 Linux x86-64 版本（#12）](https://github.com/Constantine3/rjaq/issues/12)，
@@ -133,3 +111,15 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 - 增加 `--group-stats`，报告溢写流量、归并深度和各项内存峰值。
   用 7 项[预算测试](ai-benchmarks.md#nested-groups-and-output)、公开数据集和
   合成日志与 0.9.0、jq 和 jaq 稳定版对比。
+
+### 0.11.0 · Token 用量、MCP 与二次分组
+
+- 启用 `--max-group-bytes` 时，[用量](../examples/ai/usage.jq)与
+  [MCP](../examples/ai/mcp.jq) 汇总逐组处理已去重的快照。
+  用量统计保留缺失计数。MCP 单独统计未完成调用，同一次调用的多种错误只计一次。
+- 二次分组的键较少时，`group_by(.) | map(length)` 先计数，再对不同的键排序。
+  索引计入共享预算，切换到磁盘排序时保留计数。
+- [#7](https://github.com/Constantine3/rjaq/issues/7) 增加了 1×、4×、16×
+  [规模测试](ai-benchmarks.md#streaming-summaries-and-repeated-grouping)。
+  在 1 MiB 分组预算下，16× 的两个完整查询均报告 `materialized=false`，
+  峰值 RSS 中位数均低于 5 MiB。

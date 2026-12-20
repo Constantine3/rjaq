@@ -1,6 +1,7 @@
 """Measure synthetic or public agent workloads with GNU time on Linux. Set TMPDIR for fixtures."""
 
 import argparse
+from itertools import product
 import json
 from pathlib import Path
 import random
@@ -77,7 +78,7 @@ def budget_fixtures(root):
     ]
 
 
-def trace_fixtures(root):
+def trace_fixtures(root, scale=None):
     """Out-of-order snapshots repeat the newest version. Compute answers independently."""
     examples = Path(__file__).resolve().parents[1] / "examples" / "ai"
     payload = "synthetic log ".ljust(1024, "x")
@@ -86,6 +87,9 @@ def trace_fixtures(root):
     def job(name, path, example, expected):
         query = (examples / (example + ".jq")).read_text(encoding="utf-8").strip()
         return name, path, ["-s", query], compact(expected)
+
+    if scale is not None:
+        return summaries(root, scale, job, phases, payload, control=True)
 
     timeline = root / "timeline.jsonl"
     with timeline.open("wb") as out:
@@ -105,27 +109,8 @@ def trace_fixtures(root):
                      retries=16, failed_attempts=20, failed_calls=4, pending=0) for i in range(128)]
     jobs = [job("latest trace", timeline, "trace-latest", expected)]
 
-    usage = root / "usage.jsonl"
-    expected = []
-    with usage.open("wb") as out:
-        for source in ("claude", "codex", "openai"):
-            for model in ("a", "b"):
-                for session in range(4):
-                    for agent in range(2):
-                        base = dict(source=source, model=model, session_id=session, agent_id=agent)
-                        expected.append(dict(**base, turns=32, incomplete=0, input_tokens=3696, output_tokens=96))
-                        for seq in phases:
-                            for turn in range(32):
-                                tokens = dict(input_tokens=100 + turn, output_tokens=seq)
-                                if source == "claude":
-                                    body = dict(message=dict(usage=tokens, content=payload * 2))
-                                elif source == "codex":
-                                    body = dict(payload=dict(info=dict(last_token_usage=tokens), text=payload * 2))
-                                else:
-                                    body = dict(response=dict(usage=tokens, output=payload * 2))
-                                out.write(compact(dict(**base, seq=seq, turn_id=turn, **body)))
-    jobs.append(job("provider usage", usage, "usage", expected))
-
+    usage, mcp = summaries(root, 1, job, phases, payload)
+    jobs.append(usage)
     spans = root / "spans.jsonl"
     expected = []
     with spans.open("wb") as out:
@@ -142,24 +127,56 @@ def trace_fixtures(root):
             expected.append(dict(trace=trace, spans=16, roots=1, errors=2, missing_parents=1, edges=edges))
     jobs.append(job("span edges", spans, "otel", expected))
 
-    mcp = root / "mcp.jsonl"
+    jobs.append(mcp)
+    return jobs
+
+
+def summaries(root, scale, job, phases, payload, control=False):
+    """Grow the number of distinct snapshots without increasing the final group count."""
+    jobs = []
+    usage = root / f"usage-{scale}.jsonl"
+    expected = []
+    with usage.open("wb") as out:
+        groups = product(range(scale), ("claude", "codex", "openai"), ("a", "b"), range(4), range(2))
+        for block, source, model, session, agent in groups:
+            base = dict(source=source, model=model, session_id=session, agent_id=agent)
+            if block == 0:
+                expected.append(dict(**base, turns=32 * scale, incomplete=0,
+                                     input_tokens=3696 * scale, output_tokens=96 * scale))
+            for seq, turn in product(phases, range(32)):
+                tokens = dict(input_tokens=100 + turn, output_tokens=seq)
+                if source == "claude":
+                    body = dict(message=dict(usage=tokens, content=payload * 2))
+                elif source == "codex":
+                    body = dict(payload=dict(info=dict(last_token_usage=tokens), text=payload * 2))
+                else:
+                    body = dict(response=dict(usage=tokens, output=payload * 2))
+                out.write(compact(dict(**base, seq=seq, turn_id=block * 32 + turn, **body)))
+    jobs.append(job("provider usage", usage, "usage", expected))
+
+    mcp = root / f"mcp-{scale}.jsonl"
     with mcp.open("wb") as out:
-        for seq in phases:
-            for i in range(128):
-                for session in range(4):
-                    for tool in range(8):
-                        row = dict(session_id=session, id=i * 8 + tool, attempt=1, seq=seq, method="tools/call",
-                                   params=dict(name=f"tool-{tool}", arguments=payload))
-                        if seq == 3:
-                            row["elapsed_ms"] = 40 + i
-                            if i % 16 == 0:
-                                row["error"] = {"code": -32603}
-                            else:
-                                row["result"] = {"isError": i % 16 == 8}
-                        out.write(compact(row))
-    expected = [dict(tool=f"tool-{i}", completed=512, pending=0, errors=64, error_percent=12.5,
-                     total_ms=52992, max_ms=167) for i in range(8)]
+        snapshots = product(range(scale), phases, range(128), range(4), range(8))
+        for block, seq, i, session, tool in snapshots:
+            row = dict(session_id=4 * block + session, id=i * 8 + tool, attempt=1, seq=seq,
+                       method="tools/call", params=dict(name=f"tool-{tool}", arguments=payload))
+            if seq == 3:
+                row["elapsed_ms"] = 40 + i
+                if i % 16 == 0:
+                    row["error"] = {"code": -32603}
+                else:
+                    row["result"] = {"isError": i % 16 == 8}
+            out.write(compact(row))
+    expected = [dict(tool=f"tool-{i}", completed=512 * scale, pending=0, errors=64 * scale, error_percent=12.5,
+                     total_ms=52992 * scale, max_ms=167) for i in range(8)]
     jobs.append(job("MCP tools", mcp, "mcp", expected))
+    if control:
+        # Keep the same first stage, replacing just the per-tool statistics.
+        first, sep, _ = jobs[-1][2][1].partition("group_by(.tool)")
+        if not sep:
+            raise ValueError("MCP filter changed, check the count-only control")
+        jobs.append(("MCP counts", mcp, ["-s", first + sep + " | map(length)"], compact([512 * scale] * 8)))
+        return [(f"{case} {scale}x", path, args, output) for case, path, args, output in jobs]
     return jobs
 
 
@@ -329,6 +346,10 @@ def main():
                    help="Nested groups and large outputs with --max-group-bytes 1048576")
     p.add_argument("--budget-stats", action="store_true",
                    help="Collect --group-stats for --rjaq in a separate untimed --budget-suite run")
+    p.add_argument("--summary-scale", action="store_true",
+                   help="Measure usage and MCP at 1x, 4x and 16x with a 1 MiB budget and group statistics")
+    p.add_argument("--check-regroup", action="store_true",
+                   help="Check regroup time, spill traffic and RSS against --before in --budget-suite")
     p.add_argument("--check-trace", action="store_true",
                    help="Require faster trace filtering, error counting and span links than --before")
     p.add_argument("--check-trace-memory", action="store_true",
@@ -345,10 +366,16 @@ def main():
     args = p.parse_args()
     checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
     checking = checking or args.check_otel or args.check_ids or args.check_trace or args.check_trace_memory
-    if args.budget_stats and (not args.budget_suite or not args.rjaq):
-        p.error("--budget-stats requires --budget-suite and --rjaq")
-    if args.budget_suite and (checking or args.public_dir or args.large_prompt):
-        p.error("--budget-suite runs separately from other workloads")
+    if args.check_regroup:
+        if not args.budget_suite or not args.before or args.repeat < 3:
+            p.error("--check-regroup needs --budget-suite, --before and at least 3 measured runs")
+        args.budget_stats = True
+    budgeted = args.budget_suite or args.summary_scale
+    if args.budget_stats and not budgeted:
+        p.error("--budget-stats requires --budget-suite or --summary-scale")
+    if budgeted and (not args.rjaq or checking or args.public_dir or args.large_prompt
+                     or (args.budget_suite and args.summary_scale)):
+        p.error("choose one budget suite with --rjaq and no other workloads")
     if args.download and not args.public_dir:
         p.error("--download requires --public-dir")
     if args.public_dir and (checking or args.large_prompt):
@@ -369,6 +396,8 @@ def main():
         root = Path(temp)
         if args.budget_suite:
             workloads = budget_fixtures(root)
+        elif args.summary_scale:
+            workloads = [job for scale in (1, 4, 16) for job in trace_fixtures(root, scale)]
         elif args.public_dir:
             import public_data
             workloads = public_data.fixtures(args.public_dir, root, args.download, compact)
@@ -379,7 +408,7 @@ def main():
                      and (case != "sum builtin" or k == "rjaq" or
                           (k == "before" and versions[k] != "rjaq 0.1.0"))]
             commands = {name: (["--max-group-bytes", "1048576", *flags]
-                               if args.budget_suite and name in ("rjaq", "before") else flags)
+                               if budgeted and name in ("rjaq", "before") else flags)
                         for name in order}
             results = {k: [] for k in order}
             limits = {}
@@ -403,25 +432,34 @@ def main():
                                           exit_status=5, samples=[])), flush=True)
                     continue
                 extra = {}
-                if args.budget_stats and name == "rjaq":
+                if ((args.summary_scale and name in ("rjaq", "before"))
+                        or (args.budget_stats and name == "rjaq")
+                        or (args.check_regroup and name == "before" and case == "regroup")):
                     with source.open("rb") as data:
                         proc = subprocess.run([programs[name], "-c", "--group-stats", *commands[name]],
                                               stdin=data, capture_output=True, check=True, timeout=120)
                     stats = json.loads(proc.stderr)
                     if (proc.stdout != expected or stats["output_bytes"] != len(expected)
-                            or stats["materialized"] or stats["peak_bytes"] > stats["limit_bytes"]
-                            or not stats["spill_bytes"] or not stats["merge_passes"]):
+                            or stats["limit_bytes"] != 1048576 or stats["peak_bytes"] > stats["limit_bytes"]
+                            or (name == "rjaq" and stats["materialized"])
+                            or (args.budget_suite and (not stats["spill_bytes"] or not stats["merge_passes"]))):
                         raise RuntimeError((case, stats))
                     extra["group_stats"] = stats
                 ms, mib = map(statistics.median, zip(*samples))
                 medians[case, name] = {"ms": ms, "peak_MiB": mib}
+                if "group_stats" in extra:
+                    medians[case, name]["spill_bytes"] = extra["group_stats"]["spill_bytes"]
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
                                       version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples, **extra)),
                       flush=True)
-    if args.budget_suite:
+    if budgeted:
         for case, _, _, _ in workloads:
             if medians[case, "rjaq"]["peak_MiB"] >= 16:
                 raise SystemExit(f"{case} reached 16 MiB RSS with --max-group-bytes 1048576")
+    if args.check_regroup:
+        new, old = medians["regroup", "rjaq"], medians["regroup", "before"]
+        if new["peak_MiB"] >= 5 or any(new[k] > old[k] * .90 for k in ("ms", "spill_bytes")):
+            raise SystemExit(f"regroup missed 5 MiB or 10% improvement targets: {new} vs {old}")
     check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming,
                   args.check_groups, args.check_otel, args.check_ids, args.check_trace, args.check_trace_memory)
 

@@ -188,19 +188,25 @@ def shared_budget(root):
     assert not list(root.iterdir())
 
 
-def accounting(root):
-    def measured(rows, query, limit, *flags):
-        args = ["--max-group-bytes", str(limit), "--group-stats", *flags]
-        actual = run(rows, query, *args)
-        ref = run(rows, "def ordinary: .; ordinary | (" + query + ")", *(f for f in flags if f != "--no-spill"))
-        assert actual[:2] == ref[:2] and ref[0] == 0, (query, limit, actual[2][:300], ref[2][:200])
-        stats = json.loads(actual[2])
-        assert stats["limit_bytes"] == limit and stats["output_bytes"] == len(actual[1])
-        assert 0 <= stats["peak_bytes"] <= limit
-        for metric in ("merge", "accumulator", "pipeline", "output"):
-            assert 0 <= stats[f"peak_{metric}_bytes"] <= stats["peak_bytes"], stats
-        return stats
+def measured(rows, query, limit, *flags, root=None, error=False):
+    args = ["--max-group-bytes", str(limit), "--group-stats", *flags]
+    if root is not None and "--no-spill" not in flags:
+        args.extend(["--spill-dir", str(root)])
+    actual = run(rows, query, *args)
+    ref = run(rows, "def ordinary: .; ordinary | (" + query + ")", *(f for f in flags if f != "--no-spill"))
+    if error:
+        assert ref[:2] == (5, b"") and actual == ref, (ref, actual)
+        return
+    assert actual[:2] == ref[:2] and ref[0] == 0 and not ref[2], (query, limit, actual[2][:300], ref[2][:200])
+    stats = json.loads(actual[2])
+    assert stats["limit_bytes"] == limit and stats["output_bytes"] == len(actual[1])
+    assert 0 <= stats["peak_bytes"] <= limit
+    for metric in ("merge", "accumulator", "pipeline", "output"):
+        assert 0 <= stats[f"peak_{metric}_bytes"] <= stats["peak_bytes"], stats
+    return stats
 
+
+def accounting(root):
     failed(run(b"1", "group_by(.)|length", "--group-stats"), 2, b"--max-group-bytes")
     stats = measured(b"1 2 1", "group_by(.) | map(length)", 4096, "--no-spill")
     assert stats["spill_bytes"] == stats["merge_passes"] == stats["peak_merge_bytes"] == 0
@@ -308,6 +314,94 @@ def ordering(root):
     assert not list(root.iterdir())
 
 
+def downstream_summaries(root):
+    examples = Path(__file__).resolve().parents[1] / "examples/ai"
+    usage = (examples / "usage.jq").read_text()
+    mcp = (examples / "mcp.jq").read_text()
+
+    def check(data, query, limit=4096, *, materialized=False, error=False, options=()):
+        stats = measured(data, query, limit, *options, root=root, error=error)
+        if not error:
+            assert stats["materialized"] == materialized, stats
+        return stats
+
+    for name, query in (("usage", usage), ("mcp", mcp)):
+        rows = (examples / (name + ".jsonl")).read_bytes()
+        check(rows, query, options=("-S", "-e"))
+        check(b"", query)
+        check(rows, query, 1048576, options=("--no-spill",))
+        failed(run(rows * 32, query, "--max-group-bytes", "4096", "--no-spill"), 5, b"--no-spill")
+        failed(run(rows * 32, query, "--max-group-bytes", "4096", full=True), 2, b"group spill")
+
+    # The second equal rank wins. A missing count and a false first
+    # alternative must survive selection across multiple sorted runs.
+    rows = wire(dict(source="s", model="m", session_id=i % 5, agent_id=1, turn_id=i, seq=seq,
+                     response={"usage": False}, message={"usage": value})
+                for seq, value in [(3, {"input_tokens": 1}), (2, "old"),
+                                   (3, {"output_tokens": 9}), (1, {})] for i in range(150))
+    assert check(rows, usage)["merge_passes"] > 0
+    check(rows + b'{"source":"z","response":{"usage":1}}', usage, error=True)
+    check(rows + b'{"source":"z","response":{"usage":1}}\n{"source":"zz","response":2}',
+          usage, error=True)
+
+    rows = wire(dict(session_id=1, id=i, attempt=1, seq=3, params={"name": str(i % 3)},
+                     elapsed_ms=None if i % 3 == 0 else i - 1000,
+                     error={"code": 1}, result={"isError": True}) for i in range(300))
+    assert check(rows, mcp)["spill_bytes"] > 0
+    check(rows + b'{"id":301,"params":{"name":"z"},"elapsed_ms":"bad"}\n'
+                 b'{"id":302,"params":{"name":"z"},"elapsed_ms":1}', mcp, error=True)
+
+    base = "group_by(.id) | map(max_by(.seq) | .x) | "
+    sizes = "group_by(.) | map(length)"
+    # The prefix collapses into three counters. Adding many distinct
+    # keys fills the index, then later runs revisit the original keys.
+    small = wire(dict(id=i, seq=1, x=i % 3) for i in range(800))
+    stats = check(small, base + sizes)
+    assert stats["peak_pipeline_bytes"] > 0
+    assert stats["spill_bytes"] == check(small, base + "add")["spill_bytes"]
+    keys = [None, True, "snow", 0.0, [1], [1.0], {"b": 2, "a": 1}, {"a": 1, "b": 2.0}]
+    # A NaN cannot be looked up in the index, even inside an array.
+    mixed = keys * 12 + [float("nan"), [float("nan")]] * 2 + keys
+    check(wire(dict(id=i, seq=1, x=x) for i, x in enumerate(mixed)), base + sizes, 1048576)
+    data = small + wire(dict(id=800 + i, seq=1, x=x)
+                        for i, x in enumerate(list(range(600)) + keys * 30 + [1, 2, 0, 1.0]))
+    assert check(data, base + sizes)["merge_passes"] >= 2
+    check(data, base + sizes + " | reverse", 2048)
+    check(data, base + sizes + " | add", 1024)
+    check(data, base + "sort", materialized=True)
+    check(data, base + "map(.[]?) | group_by(.) | map(length)", materialized=True)
+    # Keep the first sort in memory so failures occur in the histogram.
+    few = wire(dict(id=i, seq=1, x=i % 3) for i in range(128))
+    many = wire(dict(id=i, seq=1, x=i) for i in range(128))
+    limit = check(many, base + "add", 1048576)["peak_bytes"] * 3 // 2
+    assert check(few, base + sizes, limit, options=("--no-spill",))["spill_bytes"] == 0
+    failed(run(many, base + sizes, "--max-group-bytes", str(limit), "--no-spill"), 5, b"--no-spill")
+    failed(run(many, base + sizes, "--max-group-bytes", str(limit), full=True), 2, b"group spill")
+    # An earlier downstream key failure must wait for a later map error.
+    check(wire([dict(id=1, x={"a": 0}), dict(id=2, x=3)]),
+          base + "map(.a) | group_by(.bad) | map(length)", error=True)
+
+    # The optional index must yield space to the live first-stage values
+    # before resorting to a spill or a --no-spill failure.
+    wide = wire([dict(k=0, v=""), dict(k=1, v="x" * 960)])
+    projected = "group_by(.k) | map({a:.[0].v,b:.[0].v,c:.[0].v,d:.[0].v}) | group_by(.same) | map(length)"
+    for flags in [(), ("--no-spill",)]:
+        assert check(wide, projected, options=flags)["spill_bytes"] == 0
+
+    # Unselected branches cannot exhaust the budget or mask a selected
+    # error. The growing string also needs replay for a general reduce.
+    wide = wire(dict(id=i, k=0, x="x" * 100) for i in range(100))
+    head = "group_by(.id) | map(max_by(.seq)) | "
+    group = head + "group_by(.k) | map({x:("
+    for expr in ["if length > 0 then 1 else (map(.x) | add) end",
+                 "if length < 2 then (map(.x) | add) else 1 end",
+                 "length // (map(.x) | add)"]:
+        check(wide, group + expr + ")})", materialized=True)
+    check(wide, group + 'if false then (map(.x) | add) else 1 + "bad" end)})', error=True)
+    check(wide, head + 'map(.x) | reduce .[] as $v (""; . + $v)', materialized=True)
+    assert not list(root.iterdir())
+
+
 def maps():
     data = wire([{"a": "left", "n": 1}, {"a": "right", "n": 2}, {}, None])
     for query, expected in [
@@ -342,5 +436,6 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     shared_budget(Path(temp))
     ordering(Path(temp))
     accounting(Path(temp))
+    downstream_summaries(Path(temp))
 maps()
 print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")

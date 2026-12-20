@@ -21,6 +21,7 @@ pub(crate) const BUDGET_USAGE: &str =
 #[derive(Drop)]
 pub(super) enum Payload {
     KeyOnly,
+    Count(usize),
     Integers(i64, i64),
     Projected(i64),
     Row(Value),
@@ -162,7 +163,7 @@ impl<'a> Writer<'a> {
         Ok(Self { budget, file, bytes: Vec::new(), last_id: None })
     }
 
-    // The low bits describe the payload. Bit 2 selects an XJON key
+    // Bits 0, 1 and 3 describe the payload. Bit 2 selects an XJON key
     // instead of an eight-byte integer. Forward encoded rows unchanged
     // through intermediate passes and decode only in the final reducer.
     #[unconfined]
@@ -179,6 +180,9 @@ impl<'a> Writer<'a> {
             Payload::KeyOnly => 0,
             Payload::Integers(..) => 1,
             Payload::Projected(_) => 3,
+            // After the index fills, most entries represent a single row.
+            Payload::Count(1) => 8,
+            Payload::Count(_) => 9,
             _ => 2,
         };
         let old = self.bytes.capacity();
@@ -193,7 +197,8 @@ impl<'a> Writer<'a> {
             bytes.push(b'\n');
         }
         match row {
-            Payload::KeyOnly => {}
+            Payload::KeyOnly | Payload::Count(1) => {}
+            Payload::Count(n) => bytes.extend_from_bytes(&n.to_le_bytes()),
             Payload::Projected(n) => bytes.extend_from_bytes(&n.to_le_bytes()),
             Payload::Integers(rank, value) => {
                 bytes.extend_from_bytes(&rank.to_le_bytes());
@@ -267,11 +272,17 @@ fn header(input: &mut BufReader<File>) -> Result<Option<(Value, u8, usize)>, Fai
 
 #[unconfined]
 fn payload(input: &mut BufReader<File>, tag: u8) -> Result<Payload, Failure> {
-    Ok(match tag & 3 {
+    Ok(match tag & !4 {
         0 => Payload::KeyOnly,
         1 => Payload::Integers(integer(input)?, integer(input)?),
         2 => Payload::Encoded(line(input)?),
         3 => Payload::Projected(integer(input)?),
+        8 => Payload::Count(1),
+        9 => {
+            let mut count = [0u8; size_of::<usize>()];
+            input.read_exact(&mut count).map_err(disk)?;
+            Payload::Count(usize::from_le_bytes(count))
+        }
         _ => return Err((2, "invalid spill record".to_string())),
     })
 }
@@ -427,13 +438,60 @@ fn enqueue(budget: Budget<'_>, file: File, runs: &mut Vec<(usize, File)>) -> Res
 pub(super) struct Sorter {
     buffer: Buffer,
     runs: Vec<(usize, File)>,
+    counts: Vec<usize>,
 }
 
 impl Sorter {
-    pub(super) fn held(&self) -> usize { self.buffer.used }
+    pub(super) fn held(&self) -> usize {
+        self.buffer.used.saturating_add(self.counts.capacity().saturating_mul(size_of::<usize>()))
+    }
+
+    pub(super) fn release_counts(&mut self, b: Budget<'_>) {
+        if !self.counts.is_empty() {
+            b.resize(self.counts.capacity().saturating_mul(size_of::<usize>()), 0);
+            self.counts = Vec::new();
+        }
+    }
+
+    // A downstream histogram often has many more rows than distinct keys.
+    // Index positions in the sort buffer itself. A partial count travels
+    // with its key through every merge, even after we discard the index.
+    // None means the row was counted. Otherwise return the insertion
+    // slot, or usize::MAX to append without maintaining an index.
+    fn count_slot(&mut self, b: Budget<'_>, key: &Value) -> Option<usize> {
+        if self.buffer.rows.is_empty() && self.runs.is_empty() {
+            // Bound the optional index to 1/32 of free space on x86-64.
+            let n = (b.allowance(0) / 256).min(4096);
+            if n >= 8 {
+                self.counts = vec![usize::MAX; n];
+                b.resize(0, self.counts.capacity().saturating_mul(size_of::<usize>()));
+            }
+        }
+        let n = self.counts.len();
+        if n > 0 && let Some(hash) = super::group_index::fingerprint(key) {
+            let start = hash as usize % n;
+            for j in (start..n).chain(0..start) {
+                let Some(&pos) = self.counts.get(j) else { break; };
+                if pos == usize::MAX {
+                    if self.buffer.rows.len() < n - n / 4 { return Some(j); }
+                    break;
+                }
+                if let Some(rec) = self.buffer.rows.get_mut(pos)
+                    && ops::compare(key, &rec.key).is_eq()
+                    && let Payload::Count(k) = &mut rec.row
+                {
+                    *k = k.saturating_add(1);
+                    return None;
+                }
+            }
+        }
+        self.release_counts(b);
+        Some(usize::MAX)
+    }
 
     #[unconfined]
     pub(super) fn flush(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        self.release_counts(budget);
         let used = self.buffer.used;
         let file = write_run(budget, std::mem::take(&mut self.buffer))?;
         budget.resize(used, 0);
@@ -446,7 +504,12 @@ impl Sorter {
         mut stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
     ) -> Result<(), Failure> {
         let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
-        let row = g.payload(&key, row);
+        let mut slot = usize::MAX;
+        let row = if budget.later && g.counts_rows() {
+            let Some(i) = self.count_slot(budget, &key) else { return Ok(()); };
+            slot = i;
+            Payload::Count(1)
+        } else { g.payload(&key, row) };
         let extra = extra_bytes(&key, &row);
         let limit = budget.limit;
         if !fits(size_of::<Record>(), extra, limit) {
@@ -456,6 +519,10 @@ impl Sorter {
         // buffered writes, otherwise a nearly full run forces one syscall per row.
         let reserve = if self.runs.is_empty() || limit < 65536 { 0 } else { (limit / 32).min(16384) };
         while !self.buffer.claim(extra, budget, reserve) {
+            if !self.counts.is_empty() {
+                self.release_counts(budget);
+                continue;
+            }
             if budget.no_spill {
                 return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
             }
@@ -466,8 +533,8 @@ impl Sorter {
             }
             // Choose the largest live run. Always spilling the requester
             // can make a small sibling write a file for every input.
-            if let Some(peer) = siblings.iter_mut().flatten().max_by_key(|s| s.buffer.used)
-                && peer.buffer.used > self.buffer.used
+            if let Some(peer) = siblings.iter_mut().flatten().max_by_key(|s| s.held())
+                && peer.held() > self.held()
             {
                 peer.flush(budget)?;
             } else if !self.buffer.rows.is_empty() {
@@ -481,6 +548,7 @@ impl Sorter {
             }
         }
         let position = self.buffer.rows.len();
+        if let Some(i) = self.counts.get_mut(slot) { *i = position; }
         self.buffer.rows.push(Record { key, row, position });
         Ok(())
     }
@@ -495,9 +563,10 @@ impl Sorter {
 
     #[unconfined]
     pub(super) fn reduce(
-        self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
-        next: Option<&mut Next>,
+        mut self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
+        next: Option<&mut Next<'_>>,
     ) -> Result<Value, Failure> {
+        self.release_counts(budget);
         let mut sorted = Sorted::new(g, budget, stage, depth, next);
         let mut runs = self.runs;
         let mut held = self.buffer.used;
@@ -529,7 +598,7 @@ impl Plan {
     #[unconfined]
     pub(crate) fn bounded<'e, R: Read + Drop>(
         &self, input: &mut json::Stream<R>, budget: Budget<'_>,
-        tail: Option<&'e Expr>, vars: &crate::cli::Bindings, printer: &crate::output::Printer,
+        tail: Option<&'e Expr>, runtime: &crate::Runtime, printer: &crate::output::Printer,
     ) -> Result<ResultSet<'e>, Failure> {
         let Kind::Groups(g) = &self.spec.kind else { return Err((2, BUDGET_USAGE.to_string())); };
         let mut sorter = Sorter::default();
@@ -544,8 +613,34 @@ impl Plan {
             }
         }
         if let Some(e) = error { return Err(evaluation(e)); }
-        sorter.result(g, budget, tail, vars, printer)
+        sorter.result(g, budget, tail, runtime, printer)
     }
+}
+
+#[test]
+#[unconfined]
+fn counted_prefix_survives_index_release() {
+    let stats = super::Stats::default();
+    let b = Budget { limit: 4096, dir: "", no_spill: true, stats: &stats, later: true };
+    let query = crate::parser::parse("group_by(.) | map(length)").unwrap();
+    let (_, plan) = super::plan(&query, &Vec::new()).unwrap();
+    let Kind::Groups(g) = &plan.spec.kind else { panic!("expected a group"); };
+    let mut sorter = Sorter::default();
+    for _ in 0..200 {
+        sorter.push(g, b, &Value::Int(1), None, &mut []).unwrap();
+        sorter.push(g, b, &Value::Decimal("1.0".to_string()), None, &mut []).unwrap();
+    }
+    assert_eq!(sorter.buffer.rows.len(), 1);
+    assert!(sorter.held() > sorter.buffer.used);
+    assert_eq!(b.allowance(0), b.limit.saturating_sub(sorter.held()));
+    for key in 1..=14 {
+        sorter.push(g, b, &Value::Int(key), None, &mut []).unwrap();
+    }
+    assert!(sorter.counts.is_empty());
+    sorter.push(g, b, &Value::Int(1), None, &mut []).unwrap();
+    let result = sorter.reduce(g, b, None, 0, None).unwrap();
+    assert_eq!(json::stringify(&result).as_str(), "[402,1,1,1,1,1,1,1,1,1,1,1,1,1]");
+    assert_eq!(b.allowance(0), b.limit);
 }
 
 #[test]

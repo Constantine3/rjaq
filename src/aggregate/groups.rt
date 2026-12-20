@@ -21,6 +21,7 @@ enum Output {
     Count,
     Scalar,
     Object(Vec<String>),
+    Calculated(std::rc::Rc<super::calculated::Columns>),
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +67,22 @@ fn key_paths(expr: &Expr, paths: &mut Vec<Vec<Value>>) -> Option<()> {
         _ => paths.push(path(expr, None)?),
     }
     Some(())
+}
+
+// Only a downstream group sees complete rows from the previous stage.
+// Its output can combine several reductions and local bindings.
+pub(super) fn calculated(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grouping> {
+    let (Expr::Call(group, keys), Expr::Call(map, bodies)) = (left, right) else { return None; };
+    if group != "group_by" || map != "map" { return None; }
+    let ([key], [body]) = (keys.as_slice(), bodies.as_slice()) else { return None; };
+    let mut paths = Vec::new();
+    match key {
+        Expr::Collect(inner) => key_paths(inner, &mut paths)?,
+        _ => key_paths(key, &mut paths)?,
+    }
+    let (stats, columns) = super::calculated::compile(body, vars)?;
+    let output = Output::Calculated(std::rc::Rc::new(columns));
+    Some(Grouping { keys: paths, test: None, stats, output, limit: None, end: End::Array })
 }
 
 fn stat(expr: &Expr, vars: &Bindings) -> Option<Spec> {
@@ -158,8 +175,7 @@ impl Grouping {
     pub(super) fn start(&self) -> Groups {
         let results = match (&self.output, self.stats.as_slice()) {
             (Output::Count, _) => Results::Count,
-            (Output::Scalar, [s]) if matches!(s.kind, Kind::Count)
-                && s.test.is_none() && s.field.identity() => Results::Lengths(Vec::new()),
+            _ if self.counts_rows() => Results::Lengths(Vec::new()),
             (Output::Scalar, [Spec { kind: Kind::Best(c), .. }]) => Results::Best(Candidates::new(c.clone())),
             _ => Results::General(self.output.clone(), Vec::new()),
         };
@@ -177,6 +193,12 @@ impl Grouping {
 
     pub(super) fn array_result(&self) -> bool {
         matches!(self.end, End::Array) && !matches!(self.output, Output::Count)
+    }
+
+    pub(super) fn counts_rows(&self) -> bool {
+        matches!(self.output, Output::Scalar) &&
+            matches!(self.stats.as_slice(), [s] if matches!(s.kind, Kind::Count)
+                     && s.test.is_none() && s.field.identity())
     }
 
     pub(super) fn payload(&self, key: &Value, row: &Value) -> Payload {
@@ -278,6 +300,7 @@ impl Groups {
 
 impl Output {
     fn project(&self, mut values: Vec<Progress>) -> Result<Value, String> {
+        if let Self::Calculated(columns) = self { return columns.project(values); }
         if let Self::Object(names) = self {
             let mut obj = Value::object(Vec::new());
             for (name, value) in names.iter().zip(values) {
@@ -331,7 +354,7 @@ impl Collected {
 // A stable merge keeps one outer key live. Each nested statistic
 // sorts just that key's rows and releases its runs before the next key.
 #[derive(Drop)]
-pub(super) struct Sorted<'a, 'b> {
+pub(super) struct Sorted<'a, 'b, 'e> {
     grouping: &'a Grouping,
     budget: Budget<'a>,
     stage: Option<&'b mut Stage>,
@@ -345,16 +368,16 @@ pub(super) struct Sorted<'a, 'b> {
     collected: Collected,
     retained: usize,
     folded: usize,
-    next: Option<&'b mut Next>,
+    next: Option<&'b mut Next<'e>>,
     parts: Option<Parts>,
 }
 
 fn evaluation(error: String) -> Failure { (5, error) }
 
-impl<'a, 'b> Sorted<'a, 'b> {
+impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
     pub(super) fn new(
         grouping: &'a Grouping, budget: Budget<'a>, mut stage: Option<&'b mut Stage>, depth: usize,
-        next: Option<&'b mut Next>,
+        next: Option<&'b mut Next<'e>>,
     ) -> Self {
         let each = stage.as_mut().is_some_and(|s| std::mem::take(&mut s.each));
         if !each && let Some(s) = &mut stage { s.open(false); }
@@ -396,6 +419,12 @@ impl<'a, 'b> Sorted<'a, 'b> {
             n = self.last.as_ref().map_or(0, heap);
         }
         if n == self.retained { return Ok(()); }
+        // The next group can give up its optional histogram index without
+        // spilling or losing counts, even when --no-spill is active.
+        if n > b.allowance(self.retained) {
+            if let Some(next) = &mut self.next { next.release_index(b); }
+            for sorter in self.nested.iter_mut().flatten() { sorter.release_counts(b); }
+        }
         if n > b.allowance(self.retained) && !b.no_spill {
             if let Some(stage) = &mut self.stage { stage.spill_pending(b)?; }
             if let Some(next) = &mut self.next { next.reclaim(b)?; }
@@ -545,6 +574,13 @@ impl<'a, 'b> Sorted<'a, 'b> {
         if self.error.is_some() { return Ok(()); }
         let row = match row {
             Payload::KeyOnly => return self.account(),
+            Payload::Count(n) => {
+                let Some(Progress { state: State::Count(count), .. }) = self.values.first_mut() else {
+                    return Err((5, "missing group count".to_string()));
+                };
+                *count = count.saturating_add(n);
+                return self.account();
+            }
             Payload::Projected(n) => {
                 let Some(p) = self.values.first_mut() else { return Err((5, "missing projection".to_string())); };
                 if let State::Nth(left, slot) = &mut p.state {

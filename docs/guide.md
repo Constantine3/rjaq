@@ -335,6 +335,15 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   backwards from disk. Direct array and `.[]` output stays private until
   all groups succeed. A final scalar `add` over strings or arrays can
   stage complete prefixes under pressure.
+- rjaq 0.11.0 streams the [usage](../examples/ai/usage.jq) and
+  [MCP](../examples/ai/mcp.jq) summaries under this option. It selects
+  the provider's token counts per turn and computes per-tool error rates
+  and durations from completed attempts. A downstream `group_by(.) | map(length)` can
+  count repeated keys before sorting. The index shares the budget and
+  partial counts survive a switch to disk. When a branch of `if` or the
+  right side of `//` would start a new reduction, rjaq can return to
+  ordinary evaluation to skip unused work. See the
+  [scale measurements](ai-benchmarks.md#streaming-summaries-and-repeated-grouping).
 - Use `--spill-dir DIR` on a local disk with room for intermediate runs.
   The default is `TMPDIR` or `/tmp`. Temporary files are created exclusively
   with mode `0600`, unlinked before use and reclaimed on close. Data is
@@ -367,7 +376,7 @@ filters, some nested results, duplicate output fields and other formats may
 still materialize arrays. See [measured costs](ai-benchmarks.md#disk-spill).
 
 A virtual address space limit (`RLIMIT_AS`) counts mappings that are
-not resident. On our Linux host, 0.9.0 and 0.10.0 each mapped about
+not resident. On our Linux host, 0.10.0 and 0.11.0 each mapped about
 268 MiB while waiting for input. With a 32 MiB address space limit, both
 terminated with `SIGSEGV` even on `--version`. The
 [response test](../tests/group_response.py) checks 384 MiB of output
@@ -462,7 +471,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.10.0 we also reran the `verdict` step for both targets with
+For 0.11.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
 [Source counts](../scripts/check-dialect.py) include 56 `#[total]` annotations
