@@ -12,6 +12,8 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -n, --null-input          Run once on null
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
+      --stream              Emit JSON [path, value] and [path] events
+      --stream-errors       Stream JSON and emit [message, path] on parse errors
   -s, --slurp               Collect each file into an array, or one string with -R
       --from FORMAT         Set the input format
   -c, --compact-output      Emit compact JSON
@@ -50,6 +52,8 @@ pub struct Options {
     pub to: Option<String>,
     pub null_input: bool,
     pub slurp: bool,
+    pub stream: bool,
+    pub stream_errors: bool,
     pub compact: bool,
     pub join: bool,
     pub sort: bool,
@@ -144,6 +148,11 @@ impl Options {
     fn option(&mut self, flag: &str, args: &mut std::env::Args) -> Result<(), String> {
         match flag {
             "null-input" | "n" => self.null_input = true,
+            "stream" => self.stream = true,
+            "stream-errors" => {
+                self.stream = true;
+                self.stream_errors = true;
+            }
             "slurp" | "s" => self.slurp = true,
             "raw-input" | "R" => self.from = Some("raw".to_string()),
             "raw-input0" => self.from = Some("raw0".to_string()),

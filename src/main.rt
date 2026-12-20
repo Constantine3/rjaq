@@ -38,6 +38,37 @@ struct Program {
     printer: output::Printer,
 }
 
+// Only a literal path may observe a projected record. A computed index
+// can consult siblings, and input/inputs must still see complete records.
+fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
+    use parser::{Expr, Lookup};
+    if let Expr::Pipe(left, right) = expr {
+        // The same conservative check used for batching establishes
+        // that the remainder of this pipeline cannot read other inputs.
+        batch_output(right)?;
+        return projection(left);
+    }
+    let Expr::Path(base, steps) = expr else {
+        return None;
+    };
+    if !matches!(base.as_ref(), Expr::Id) {
+        return None;
+    }
+    let mut path = Vec::new();
+    for step in steps {
+        if step.range {
+            return None;
+        }
+        path.push(match &step.lookup {
+            Lookup::Key(key) => Value::Str(key.clone()),
+            Lookup::Index(Expr::Literal(Value::Str(key))) => Value::Str(key.clone()),
+            Lookup::Index(Expr::Literal(Value::Int(i))) if *i >= 0 => Value::Int(*i),
+            _ => return None,
+        });
+    }
+    Some(path)
+}
+
 // A static pipeline can batch writes until the input record ends, even
 // when fromjson yields several values. Return None if the filter could
 // read additional input or emit diagnostics between outputs.
@@ -138,7 +169,16 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
-        let stream = Records::new(reader, format.to_string());
+        let mode = match format {
+            "json" if opts.stream => JsonInput::Events(json::Events::new(opts.stream_errors)),
+            "json" if !opts.slurp && !opts.null_input => {
+                JsonInput::Records(projection(&self.expr).unwrap_or_default())
+            }
+            "raw" | "raw0" => JsonInput::Records(Vec::new()),
+            _ if opts.stream => return Err((2, "--stream requires JSON input".to_string())),
+            _ => JsonInput::Records(Vec::new()),
+        };
+        let stream = Records { reader: json::Stream::new(reader), mode, format: format.to_string() };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
         runtime.printer = Some(self.printer.clone());
         let batch = batch_output(&self.expr) == Some(true);
@@ -235,19 +275,19 @@ fn replace_file(
 }
 
 #[derive(Drop)]
+enum JsonInput {
+    Records(Vec<Value>),
+    Events(json::Events),
+}
+
+#[derive(Drop)]
 struct Records<R: Read + Drop> {
     reader: json::Stream<R>,
+    mode: JsonInput,
     format: String,
 }
 
 impl<R: Read + Drop + 'static> Records<R> {
-    fn new(reader: BufReader<R>, format: String) -> Self {
-        Self {
-            reader: json::Stream::new(reader),
-            format,
-        }
-    }
-
     fn runtime(mut self, vars: Bindings, slurp: bool) -> Result<Runtime, Failure> {
         if matches!(self.format.as_str(), "yaml" | "xml" | "toml") {
             // These formats require UTF-8 up front. Keep parse errors in
@@ -344,7 +384,10 @@ impl<R: Read + Drop + 'static> Records<R> {
             }
             return Ok(Some(cli::raw(bytes)));
         }
-        self.reader.read()
+        match &mut self.mode {
+            JsonInput::Events(events) => events.read(&mut self.reader),
+            JsonInput::Records(path) => self.reader.read_path(path),
+        }
     }
 }
 

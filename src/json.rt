@@ -7,6 +7,9 @@ use std::rc::Rc;
 
 use crate::cursor::{deeper, MAX_DEPTH};
 
+mod events;
+pub(crate) use events::Events;
+
 #[derive(Clone, Drop)]
 pub enum Value {
     Null,
@@ -322,7 +325,7 @@ pub fn raw(bytes: Vec<u8>) -> Value {
 /// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
     let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Input);
-    let value = reader.next(false)?;
+    let value = reader.next(false, Keep::All)?;
     *pos = reader.pos;
     Ok(value)
 }
@@ -338,14 +341,14 @@ impl<'a> Embedded<'a> {
     }
 
     pub fn read(&mut self) -> Result<Option<Value>, String> {
-        self.0.next(false)
+        self.0.next(false, Keep::All)
     }
 }
 
 /// The filter lexer consumes one scalar and handles its own delimiters.
 pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
     let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Filter);
-    let value = reader.scalar()?;
+    let value = reader.scalar(true)?;
     *pos = reader.pos;
     Ok(value)
 }
@@ -399,8 +402,8 @@ impl<R: Read + Drop> Stream<R> {
         &mut self.0.text
     }
 
-    pub fn read(&mut self) -> Result<Option<Value>, (i32, String)> {
-        let result = self.0.next(true);
+    pub fn read_path(&mut self, path: &[Value]) -> Result<Option<Value>, (i32, String)> {
+        let result = self.0.next(true, Keep::path(path));
         if let Some(error) = self.0.io_error.take() {
             return Err((2, error));
         }
@@ -411,7 +414,7 @@ impl<R: Read + Drop> Stream<R> {
     pub fn read_array(mut self) -> Result<Value, String> {
         let mut values = Vec::new();
         loop {
-            let result = self.0.next(false);
+            let result = self.0.next(false, Keep::All);
             if let Some(error) = self.0.io_error.take() {
                 return Err(error);
             }
@@ -420,6 +423,34 @@ impl<R: Read + Drop> Stream<R> {
             };
             value.compact_row();
             values.push(value);
+        }
+    }
+}
+
+// Skipped subtrees still go through the same grammar, nesting limits
+// and escape checks. A path ends by retaining the whole selected value.
+#[derive(Clone, Copy, Drop)]
+enum Keep<'a> {
+    All,
+    Path(&'a Value, &'a [Value]),
+    Skip,
+}
+
+impl<'a> Keep<'a> {
+    fn path(path: &'a [Value]) -> Self {
+        match path.split_first() {
+            Some((key, rest)) => Self::Path(key, rest),
+            None => Self::All,
+        }
+    }
+
+    fn child(self, key: &Value) -> Self {
+        match self {
+            Self::Path(want, rest) if crate::ops::compare(want, key) == Ordering::Equal => {
+                Self::path(rest)
+            }
+            Self::Path(_, _) => Self::Skip,
+            other => other,
         }
     }
 }
@@ -467,7 +498,7 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn next(&mut self, line_offsets: bool) -> Result<Option<Value>, String> {
+    fn next(&mut self, line_offsets: bool, keep: Keep<'_>) -> Result<Option<Value>, String> {
         self.space();
         // A new record can start on the closing line of a multi-line
         // value. Record the line origin only after skipping separators.
@@ -477,7 +508,7 @@ impl<S: Source> Reader<S> {
         }
         match self.peek() {
             None => Ok(None),
-            Some(_) => self.value(0).map(Some),
+            Some(_) => self.value(0, keep).map(Some),
         }
     }
 
@@ -566,6 +597,10 @@ impl<S: Source> Reader<S> {
     }
 
     fn space(&mut self) {
+        self.skip_space(true);
+    }
+
+    fn skip_space(&mut self, comments: bool) {
         loop {
             match self.peek() {
                 Some(b' ' | b'\t' | b'\r') => self.advance(1),
@@ -574,7 +609,7 @@ impl<S: Source> Reader<S> {
                     self.line = self.line.saturating_add(1);
                     self.line_start = self.base.saturating_add(self.pos);
                 }
-                Some(b'#') => {
+                Some(b'#') if comments => {
                     while !matches!(self.peek(), None | Some(b'\n')) {
                         self.advance(1);
                     }
@@ -584,19 +619,23 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Value, String> {
+    fn value(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
         self.space();
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_DEPTH => {
                 Err(self.error("JSON nesting limit exceeded"))
             }
-            Some(b'[') => self.array(deeper(depth)),
-            Some(b'{') => self.object(deeper(depth)),
-            _ => self.scalar(),
+            // A type error includes the original value in its diagnostic.
+            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _)) => {
+                self.array(deeper(depth), Keep::All)
+            }
+            Some(b'[') => self.array(deeper(depth), keep),
+            Some(b'{') => self.object(deeper(depth), keep),
+            _ => self.scalar(!matches!(keep, Keep::Skip)),
         }
     }
 
-    fn array(&mut self, depth: usize) -> Result<Value, String> {
+    fn array(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
         self.advance(1);
         let mut items = Vec::new();
         self.space();
@@ -604,21 +643,40 @@ impl<S: Source> Reader<S> {
             return Err(self.error("value or end of sequence expected"));
         }
         if self.take(b']') {
-            return Ok(Value::array(items));
+            return Ok(if matches!(keep, Keep::All) { Value::array(items) } else { Value::Null });
         }
+        let mut index = 0i64;
         loop {
-            items.push(self.value(depth)?);
+            let child = match keep {
+                Keep::Path(Value::Int(i), rest) if *i == index => Keep::path(rest),
+                Keep::Path(_, _) => Keep::Skip,
+                other => other,
+            };
+            let item = self.value(depth, child)?;
+            if !matches!(child, Keep::Skip) {
+                items.push(item);
+            }
             self.space();
             if self.take(b']') {
-                return Ok(Value::array(items));
+                // This index is the only observable lookup on the array.
+                // A one-entry map avoids allocating all preceding slots.
+                return Ok(match keep {
+                    Keep::All => Value::array(items),
+                    Keep::Path(key, _) => match items.pop() {
+                        Some(v) => Value::map(vec![(key.clone(), v)]),
+                        None => Value::Null,
+                    },
+                    Keep::Skip => Value::Null,
+                });
             }
+            index = index.saturating_add(1);
             if !self.take(b',') {
                 return Err(self.expected("expected ',' or ']'", "comma or end of sequence expected"));
             }
         }
     }
 
-    fn object(&mut self, depth: usize) -> Result<Value, String> {
+    fn object(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
         self.advance(1);
         // Build the fields directly while this reader is the only owner.
         let mut fields = Fields::new(Vec::new());
@@ -628,26 +686,44 @@ impl<S: Source> Reader<S> {
             return Err(self.error("value or end of sequence expected"));
         }
         if self.take(b'}') {
-            return Ok(Value::Object(Rc::new(fields)));
+            return Ok(if matches!(keep, Keep::Skip) {
+                Value::Null
+            } else {
+                Value::Object(Rc::new(fields))
+            });
         }
+        let skip = matches!(keep, Keep::Skip);
         loop {
+            // Most keys are ordinary strings. XJON also allows a complete
+            // value as the key, with the same depth limit as its siblings.
             self.space();
-            let key = self.value(depth)?;
+            let key = if self.peek() == Some(b'"') {
+                self.string(!skip)?
+            } else {
+                self.value(depth, if skip { Keep::Skip } else { Keep::All })?
+            };
             self.space();
             if !self.take(b':') {
                 return Err(self.expected("expected ':' after object key", "colon expected"));
             }
-            let value = self.value(depth)?;
-            if general.is_some() || !matches!(key, Value::Str(_)) {
-                let obj = general.get_or_insert_with(|| {
-                    crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
-                });
-                obj.insert(key, value);
-            } else if let Value::Str(key) = key {
-                fields.insert(key, value);
+            let child = keep.child(&key);
+            let value = self.value(depth, child)?;
+            // A later occurrence of the target key replaces this one.
+            if !matches!(child, Keep::Skip) {
+                if general.is_some() || !matches!(key, Value::Str(_)) {
+                    let obj = general.get_or_insert_with(|| {
+                        crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
+                    });
+                    obj.insert(key, value);
+                } else if let Value::Str(key) = key {
+                    fields.insert(key, value);
+                }
             }
             self.space();
             if self.take(b'}') {
+                if matches!(keep, Keep::Skip) {
+                    return Ok(Value::Null);
+                }
                 return Ok(match general {
                     Some(map) => map.finish(),
                     None => Value::Object(Rc::new(fields)),
@@ -659,13 +735,13 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn scalar(&mut self) -> Result<Value, String> {
+    fn scalar(&mut self, keep: bool) -> Result<Value, String> {
         let (keyword, value) = match self.peek() {
-            Some(b'"') => return self.string(),
-            Some(b'b') => return self.bytes(),
+            Some(b'"') => return self.string(keep),
+            Some(b'b') => return self.bytes(keep),
             Some(b'I') => ("Infinity", Value::Float(f64::INFINITY)),
             Some(b'N') => ("NaN", Value::Float(f64::NAN)),
-            Some(b'+' | b'-' | b'0'..=b'9') => return self.number(),
+            Some(b'+' | b'-' | b'0'..=b'9') => return self.number(keep),
             Some(b'n') => ("null", Value::Null),
             Some(b't') => ("true", Value::Bool(true)),
             Some(b'f') => ("false", Value::Bool(false)),
@@ -698,7 +774,7 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn number(&mut self) -> Result<Value, String> {
+    fn number(&mut self, keep: bool) -> Result<Value, String> {
         let start = self.pos;
         let negative;
         if let Some(bytes) = self.text.buffer().get(start..)
@@ -709,10 +785,10 @@ impl<S: Source> Reader<S> {
                 return Ok(Value::Int(n));
             }
             // Reuse the integer run and keep its spelling, including -0.
-            self.number_start = Some(start);
+            self.number_start = keep.then_some(start);
             negative = n < 0;
         } else {
-            self.number_start = Some(start);
+            self.number_start = keep.then_some(start);
             negative = self.take(b'-');
             if !negative {
                 self.take(b'+');
@@ -747,6 +823,9 @@ impl<S: Source> Reader<S> {
             }
             self.digits()?;
         }
+        if !keep {
+            return Ok(Value::Null);
+        }
         let start = self.number_start.take().ok_or("missing number start")?;
         let last = self.text.buffer().get(start..self.pos)
             .ok_or("invalid token boundaries")?;
@@ -778,7 +857,7 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn bytes(&mut self) -> Result<Value, String> {
+    fn bytes(&mut self, keep: bool) -> Result<Value, String> {
         self.advance(1);
         if !self.take(b'"') {
             if self.embedded() {
@@ -789,30 +868,31 @@ impl<S: Source> Reader<S> {
         let mut out = Vec::new();
         while let Some(byte) = self.peek() {
             self.advance(1);
-            match byte {
+            let decoded = match byte {
                 b'"' => return Ok(Value::Bytes(out)),
                 b'\\' if self.take(b'x') => {
                     let mut value = 0;
                     for _ in 0..2 {
                         value = self.hex_step(value)?;
                     }
-                    out.push(u8::try_from(value).map_err(|_| self.error("invalid byte escape"))?);
+                    u8::try_from(value).map_err(|_| self.error("invalid byte escape"))?
                 }
                 b'\\' if self.peek() == Some(b'u') => {
                     return Err(self.bad_escape("invalid byte escape", "escape"));
                 }
-                b'\\' => out.push(
-                    u8::try_from(self.escape()? as u32)
-                        .map_err(|_| self.error("invalid byte escape"))?,
-                ),
+                b'\\' => u8::try_from(self.escape()? as u32)
+                    .map_err(|_| self.error("invalid byte escape"))?,
                 0..=31 => return Err(self.expected("unescaped control character", "invalid string control character")),
-                _ => out.push(byte),
+                _ => byte,
+            };
+            if keep {
+                out.push(decoded);
             }
         }
         Err(self.expected("unterminated byte string", "unterminated string"))
     }
 
-    fn string(&mut self) -> Result<Value, String> {
+    fn string(&mut self, keep: bool) -> Result<Value, String> {
         if !self.take(b'"') {
             return Err(self.error("expected quoted string"));
         }
@@ -826,10 +906,14 @@ impl<S: Source> Reader<S> {
                 let (plain, tail) = bytes
                     .split_at_checked(string_span(bytes, false))
                     .ok_or("invalid token boundaries")?;
-                result.extend_from_bytes(plain);
+                if keep {
+                    result.extend_from_bytes(plain);
+                }
                 if let [b'\\', code, rest @ ..] = tail {
                     if let Some(c) = simple_escape(*code) {
-                        result.push(c);
+                        if keep {
+                            result.push(c);
+                        }
                         bytes = rest;
                         continue;
                     }
@@ -841,12 +925,15 @@ impl<S: Source> Reader<S> {
             match bytes.first().copied() {
                 Some(b'"') => {
                     self.advance(1);
-                    return Ok(raw(result));
+                    return Ok(if keep { raw(result) } else { Value::Null });
                 }
                 Some(b'\\') => {
                     self.advance(1);
                     let mut buf = [0; 4];
-                    result.extend_from_bytes(self.escape()?.encode_utf8(&mut buf).as_bytes());
+                    let ch = self.escape()?;
+                    if keep {
+                        result.extend_from_bytes(ch.encode_utf8(&mut buf).as_bytes());
+                    }
                 }
                 Some(c) if matches!(self.syntax, Syntax::Filter) => {
                     result.push(c);

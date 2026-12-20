@@ -791,10 +791,79 @@ fn json_stream_boundaries() {
             "{}",
             "42",
         ] {
-            let v = stream.read().unwrap().unwrap();
+            let v = stream.read_path(&[]).unwrap().unwrap();
             assert_eq!(json::stringify(&v).as_str(), expected);
         }
-        assert!(stream.read().unwrap().is_none());
+        assert!(stream.read_path(&[]).unwrap().is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn projected_records_discard_siblings_but_validate_their_tokens() {
+    use json::Value;
+    let path = vec![Value::Str("x".to_string()), Value::Int(1)];
+    let data = r#"{"x":[4,0],"unused":{"s":"雪\uD83D\uDE00\n","b":b"\x01\t","n":12345678901234567890.5e+10},"\u0078":[1,{"keep":true},3]}"#;
+    for size in 1..=24 {
+        let source = Cursor::new(data.as_bytes().to_vec());
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
+        let row = stream.read_path(&path).unwrap().unwrap();
+        assert_eq!(json::stringify(&row).as_str(), r#"{"x":{1:{"keep":true}}}"#);
+        assert!(stream.read_path(&path).unwrap().is_none());
+        for bad in [
+            r#"{"x":[],"y":"\uD800\u1234"}"#,
+            r#"{"x":[],"y":b"\xzz"}"#,
+            r#"{"x":[],"y":[1234567890.01e+]}"#,
+        ] {
+            let source = Cursor::new(bad.as_bytes().to_vec());
+            let reader = BufReader::with_capacity(size, source);
+            let mut full = json::Stream::new(reader);
+            let source = Cursor::new(bad.as_bytes().to_vec());
+            let mut projected = json::Stream::new(BufReader::with_capacity(size, source));
+            assert_eq!(projected.read_path(&path).err().unwrap(), full.read_path(&[]).err().unwrap());
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn json_events_split_tokens_and_container_closes() {
+    let data = r#"{"\u96ea":[-12.3e-4,{},{"k":"\uD83D\uDE00"}],"雪":[]} true"#;
+    for size in 1..=24 {
+        let source = Cursor::new(data.as_bytes().to_vec());
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
+        let mut events = json::Events::new(false);
+        for expected in [
+            r#"[["雪",0],-12.3e-4]"#,
+            r#"[["雪",1],{}]"#,
+            r#"[["雪",2,"k"],"😀"]"#,
+            r#"[["雪",2,"k"]]"#,
+            r#"[["雪",2]]"#,
+            r#"[["雪"],[]]"#,
+            r#"[["雪"]]"#,
+            "[[],true]",
+        ] {
+            let event = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(json::stringify(&event).as_str(), expected);
+        }
+        assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn json_events_recover_after_split_invalid_numbers() {
+    let data = b"{\r\n\"a\":[12345678901234567890e+]}\r\n123456789012345678901\n";
+    for size in 1..=24 {
+        let source = Cursor::new(data.to_vec());
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
+        let mut events = json::Events::new(true);
+        let error = events.read(&mut stream).unwrap().unwrap();
+        assert_eq!(json::stringify(&error).as_str(),
+            r#"["Invalid numeric literal at line 2, column 28",["a",0]]"#);
+        let next = events.read(&mut stream).unwrap().unwrap();
+        assert_eq!(json::stringify(&next).as_str(), "[[],123456789012345678901]");
+        assert!(events.read(&mut stream).unwrap().is_none());
     }
 }
 
@@ -804,8 +873,8 @@ fn json_stream_error_position() {
     for size in 1..=20 {
         let source = Cursor::new(b"9\n[\n \"abcd\\uD800\\u1234\"]\n".to_vec());
         let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
-        assert!(matches!(stream.read(), Ok(Some(json::Value::Int(9)))));
-        let error = stream.read().err().unwrap();
+        assert!(matches!(stream.read_path(&[]), Ok(Some(json::Value::Int(9)))));
+        let error = stream.read_path(&[]).err().unwrap();
         assert_eq!(error.0, 5);
         assert_eq!(error.1.as_str(), "input starting at line 2: invalid low surrogate at byte 16");
     }

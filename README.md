@@ -7,6 +7,13 @@ It targets [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4b
 The executable parses and evaluates filters itself. Running it requires
 neither jaq nor a Rust toolchain.
 
+**AI workloads are a development priority.** We test long agent traces,
+tool retries and full model contexts. rjaq is designed to work as an
+**agent tool**. Pass data on stdin, bind parameters with `--arg` or
+`--argjson`, and return just the fields the next tool needs. Use `-c` for
+one compact record per result and `-e` for decisions based on exit status.
+See the [agent examples](#agent-traces-and-model-context-logs).
+
 The interpreter and its native tests are **100% Native Rattle**. This
 count includes every source file under [`src/`](src/). It excludes
 external tests and their adapters in [`tests/`](tests/), build scripts
@@ -87,6 +94,10 @@ Try the synthetic [agent trace](examples/ai/trace.jsonl) and
 [model request and response](examples/ai/context.json) from the repository root.
 
 ```sh
+# Give the agent only the matching failures, without the prompt or arguments.
+bazel-bin/rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
+  {call_id, tool, attempt}' examples/ai/trace.jsonl
+
 # Summarize token use, tool retries and failures per run.
 bazel-bin/rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
 
@@ -108,6 +119,62 @@ request and outputs model and tool names, counts and completion status.
 Message bodies, tool arguments and image URLs stay out of the summary.
 `text_bytes` counts UTF-8 bytes in message strings and text blocks.
 `total_tokens` comes from response usage and is `null` when absent.
+
+### Large JSON records
+
+A fixed path such as `.usage.total_tokens` or `.messages[8191].role`
+automatically skips unrelated values while validating the entire record.
+Quoted keys and nonnegative integer indexes work too. The last duplicate
+key wins. A pipeline such as `.messages[0].content | length` can also
+use this optimization. Dynamic indexes, updates and `-s` use the ordinary
+reader. The selected subtree still has to fit in memory.
+
+```sh
+# Read one field without retaining the request.
+bazel-bin/rjaq -c '.response.usage.total_tokens' examples/ai/context.json
+# 314
+
+# Stop after the first matching event, even if the input is still open.
+bazel-bin/rjaq -nc --stream \
+  'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
+# "demo-planner"
+
+# Report malformed records with their JSON paths.
+printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
+  bazel-bin/rjaq -c --stream-errors 'select(.[0] | type == "string")'
+# ["Invalid numeric literal at line 1, column 14",["tokens"]]
+```
+
+[Streaming events](https://jqlang.org/manual/v1.8/#streaming) preserve input
+order and duplicate keys. `--stream` emits `[path,value]` for a scalar or
+empty container and `[lastChildPath]` when a nonempty container ends.
+For example, `[1,{}]` gives `[[0],1]`, `[[1],{}]`, then `[[1]]`.
+The reader retains the open path and current token. A large string is
+one event, and filters that collect events need memory for them.
+
+On malformed JSON, `--stream` stops with status 5 after any complete
+events. `--stream-errors` enables streaming, emits `[message,path]` and
+resumes at the next line. This recovery works best with JSONL. Both
+options expect string object keys. Raw input flags keep their usual behavior.
+
+### AI workload measurements
+
+Each cell gives **elapsed ms / peak RSS in MiB**. These are medians of
+five warm-cache runs on one AMD EPYC 9K65 CPU thread under Linux.
+The previous rjaq build and jaq do not support the two streaming flags.
+
+| Synthetic workload | rjaq | rjaq `4782848` | jq 1.8.2 | jq `dd3604a` | jaq `6ff4cef` |
+|---|---:|---:|---:|---:|---:|
+| Read final token count, 64.25 MiB | **22.96 / 1.84** | 40.73 / 85.75 | 286.87 / 70.96 | 262.46 / 70.98 | 94.86 / 80.25 |
+| Same count via `--stream` | 46.51 / 4.18 | — | 276.13 / 3.28 | 250.39 / 3.22 | — |
+| Skip one 64 MiB prompt | **19.60 / 1.84** | 38.72 / 65.81 | 300.77 / 131.23 | 273.95 / 131.22 | 90.12 / 152.27 |
+| Count all 8,192 messages | 39.99 / 86.28 | 40.15 / 86.00 | 284.36 / 71.03 | 260.38 / 70.96 | 95.68 / 80.36 |
+| Select failures in 100,000 trace rows | 84.59 / 1.84 | 83.43 / 1.81 | 223.47 / 3.28 | 198.64 / 3.23 | 223.22 / 12.29 |
+
+A fixed path cut peak RSS by 97.9% on the token count query.
+`.messages | length` still retains the entire selected array, and the
+trace filter took 1.4% longer here. See [method, error recovery and
+reproduction steps](docs/ai-benchmarks.md) and the [benchmark script](scripts/bench-ai.py).
 
 ## Native Rattle requirements
 

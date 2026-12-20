@@ -6,6 +6,11 @@ rjaq 是 [jaq 过滤器语言](https://github.com/01mf02/jaq)的命令行解释�
 [jaq 的 6ff4cef 提交](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)为准。
 可执行文件自行解析并执行过滤器，运行时无需安装 jaq 或 Rust 工具链。
 
+**AI 场景是项目的重点方向**，测试覆盖超长智能体轨迹、工具重试和完整模型上下文。
+rjaq 适合作为 **Agent 调用的命令行工具**。通过标准输入传递数据，用 `--arg`
+或 `--argjson` 绑定参数，只返回下一步需要的字段。用 `-c` 逐条输出紧凑记录，
+用 `-e` 让调用方按退出状态决定下一步。参见[智能体示例](#智能体执行轨迹与模型上下文日志)。
+
 解释器及其原生测试均为 **100% Native Rattle**。统计范围涵盖
 [`src/`](src/) 下的全部源码文件，不包括 [`tests/`](tests/) 中的外部测试及其适配器、
 构建脚本和外部依赖。
@@ -80,10 +85,14 @@ bazel-bin/rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 和[模型请求与响应](examples/ai/context.json)。
 
 ```sh
-# Summarize token use, tool retries and failures per run.
+# 只把匹配的失败记录交给智能体，省略提示词和工具参数。
+bazel-bin/rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
+  {call_id, tool, attempt}' examples/ai/trace.jsonl
+
+# 按运行汇总 token 用量、工具重试和失败。
 bazel-bin/rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
 
-# Check which tools returned results and measure the request's message text.
+# 检查工具是否返回结果，统计请求中的文本量。
 bazel-bin/rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
@@ -99,6 +108,56 @@ bazel-bin/rjaq -c -f examples/ai/context.jq examples/ai/context.json
 它在每个请求内按调用 ID 匹配工具结果，输出模型和工具名称、计数及完成状态。
 摘要不包含消息正文、工具参数或图片 URL。`text_bytes` 统计消息字符串和文本块中的
 UTF-8 字节数。`total_tokens` 取自响应中的用量信息，缺失时为 `null`。
+
+### 超大单条 JSON
+
+查询 `.usage.total_tokens` 或 `.messages[8191].role` 这类固定路径时，
+rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键名和非负整数下标，
+重复键取最后一次出现的值。`.messages[0].content | length` 这类管道也可使用该优化。
+动态下标、更新表达式和 `-s` 沿用常规解析。选中的子树仍需放进内存。
+
+```sh
+# 只取响应里的一个字段，跳过请求正文。
+bazel-bin/rjaq -c '.response.usage.total_tokens' examples/ai/context.json
+# 314
+
+# 匹配到第一个事件就返回，无需等待输入结束。
+bazel-bin/rjaq -nc --stream \
+  'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
+# "demo-planner"
+
+# 只输出坏记录的错误信息和 JSON 路径。
+printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
+  bazel-bin/rjaq -c --stream-errors 'select(.[0] | type == "string")'
+# ["Invalid numeric literal at line 1, column 14",["tokens"]]
+```
+
+[流式事件](https://jqlang.org/manual/v1.8/#streaming)保留输入顺序和重复键。
+`--stream` 遇到标量或空容器时输出 `[路径,值]`，非空容器结束时输出
+`[最后一个子项的路径]`。例如 `[1,{}]` 会依次产生 `[[0],1]`、`[[1],{}]` 和 `[[1]]`。
+解析器只保留当前路径和正在读取的值。单个超长字符串仍是一个事件，
+收集事件的过滤器也会占用相应内存。
+
+遇到 JSON 语法错误时，`--stream` 保留已输出的事件，以状态码 5 退出。
+`--stream-errors` 自动开启流式解析，输出 `[错误信息,路径]`，从下一行继续读取，
+适合处理 JSONL。两种模式都要求对象键为字符串。原始文本输入选项仍按原有方式工作。
+
+### AI 场景性能实测
+
+每格为**耗时（毫秒）/ 峰值 RSS（MiB）**。在 Linux 上绑定一个 AMD EPYC 9K65
+逻辑核，预热后取五次运行的中位数。旧版 rjaq 和 jaq 不支持这两个流式选项。
+
+| 合成数据场景 | rjaq | rjaq `4782848` | jq 1.8.2 | jq `dd3604a` | jaq `6ff4cef` |
+|---|---:|---:|---:|---:|---:|
+| 取 64.25 MiB 上下文末尾的 token 数 | **22.96 / 1.84** | 40.73 / 85.75 | 286.87 / 70.96 | 262.46 / 70.98 | 94.86 / 80.25 |
+| 通过 `--stream` 取同一字段 | 46.51 / 4.18 | — | 276.13 / 3.28 | 250.39 / 3.22 | — |
+| 跳过单个 64 MiB 提示词 | **19.60 / 1.84** | 38.72 / 65.81 | 300.77 / 131.23 | 273.95 / 131.22 | 90.12 / 152.27 |
+| 统计全部 8,192 条消息 | 39.99 / 86.28 | 40.15 / 86.00 | 284.36 / 71.03 | 260.38 / 70.96 | 95.68 / 80.36 |
+| 筛选 10 万行工具轨迹中的失败调用 | 84.59 / 1.84 | 83.43 / 1.81 | 223.47 / 3.28 | 198.64 / 3.23 | 223.22 / 12.29 |
+
+用固定路径取 token 数时，峰值 RSS 降低了 97.9%。`.messages | length` 仍需保留
+整个消息数组，轨迹筛选在这次测试中慢了 1.4%。详见[测量方法、错误恢复和复现步骤](docs/ai-benchmarks.md)
+及[基准测试脚本](scripts/bench-ai.py)。
 
 ## 原生 Rattle 要求
 

@@ -1,0 +1,282 @@
+//! Pull one jq streaming event per input request. The path doubles as
+//! the stack. Each open array stores its index, each open object its
+//! current key (null until the colon). No parent value is constructed.
+use super::{BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
+
+#[derive(Clone, Copy, Drop)]
+enum State {
+    First,
+    AfterComma,
+    AfterValue,
+    Recover,
+}
+
+#[derive(Drop)]
+pub(crate) struct Events {
+    path: Vec<Value>,
+    state: State,
+    errors: bool,
+}
+
+impl Events {
+    pub(crate) fn new(errors: bool) -> Self {
+        Self { path: Vec::new(), state: State::First, errors }
+    }
+
+    pub(crate) fn read<R: Read + Drop>(
+        &mut self,
+        stream: &mut Stream<R>,
+    ) -> Result<Option<Value>, (i32, String)> {
+        let reader = &mut stream.0;
+        let result = self.next(reader);
+        if let Some(error) = reader.io_error.take() {
+            return Err((2, error));
+        }
+        match result {
+            Ok(event) => Ok(event),
+            Err(e) if self.errors => {
+                // Do not wait for another line before delivering the error.
+                self.state = State::Recover;
+                reader.number_start = None;
+                reader.prefix.clear();
+                let path = Value::array(std::mem::take(&mut self.path));
+                Ok(Some(Value::array(vec![Value::Str(e), path])))
+            }
+            Err(e) => Err((5, e)),
+        }
+    }
+
+    fn leaf(&mut self, value: Value) -> Value {
+        self.state = State::AfterValue;
+        Value::array(vec![Value::array(self.path.clone()), value])
+    }
+
+    fn next<S: Source>(&mut self, r: &mut Reader<S>) -> Result<Option<Value>, String> {
+        if matches!(self.state, State::Recover) {
+            while !matches!(r.peek(), None | Some(b'\n')) {
+                r.advance(1);
+            }
+            self.state = State::First;
+        }
+        loop {
+            r.skip_space(false);
+            let Some(byte) = r.peek() else {
+                if self.path.is_empty() {
+                    return Ok(None);
+                }
+                return Err(r.event_error("Unfinished JSON term at EOF"));
+            };
+            let array = matches!(self.path.last(), Some(Value::Int(_)));
+            let end = if array { b']' } else { b'}' };
+            if self.path.is_empty() {
+                self.state = State::First;
+                if matches!(byte, b']' | b'}') {
+                    return Err(r.event_error(&format!("Unmatched '{}' at the top-level", byte as char)));
+                }
+            } else if matches!(byte, b']' | b'}') && byte != end {
+                return Err(r.unmatched(array));
+            } else if matches!(self.state, State::AfterValue) {
+                if r.take(end) {
+                    // The close event names the last child, even if that
+                    // child was itself a non-empty container.
+                    let path = Value::array(self.path.clone());
+                    self.path.pop();
+                    return Ok(Some(Value::array(vec![path])));
+                }
+                if !r.take(b',') {
+                    return Err(r.separator_error());
+                }
+                if let Some(slot) = self.path.last_mut() {
+                    *slot = match slot {
+                        Value::Int(i) => Value::Int(i.saturating_add(1)),
+                        _ => Value::Null,
+                    };
+                }
+                self.state = State::AfterComma;
+                continue;
+            } else if byte == end {
+                if matches!(self.state, State::AfterComma) {
+                    return Err(r.event_error(if array {
+                        "Expected another array element"
+                    } else {
+                        "Expected another key:value pair"
+                    }));
+                }
+                r.advance(1);
+                self.path.pop();
+                let empty = if array { Value::array(Vec::new()) } else { Value::object(Vec::new()) };
+                return Ok(Some(self.leaf(empty)));
+            }
+
+            if matches!(self.path.last(), Some(Value::Null)) {
+                let key = r.event_key()?;
+                if let Some(slot) = self.path.last_mut() {
+                    *slot = key;
+                }
+                r.skip_space(false);
+                if r.peek() == Some(b'}') {
+                    return Err(r.event_error("Missing value in key:value pair"));
+                }
+            }
+            match r.peek() {
+                Some(open @ (b'[' | b'{')) => {
+                    if self.path.len() >= MAX_DEPTH {
+                        return Err(r.event_error("JSON nesting limit exceeded"));
+                    }
+                    r.advance(1);
+                    self.path.push(if open == b'[' { Value::Int(0) } else { Value::Null });
+                    self.state = State::First;
+                }
+                Some(b']') => return Err(r.unmatched(false)),
+                None => return Err(r.event_error("Unfinished JSON term at EOF")),
+                _ => {
+                    let value = r.event_scalar(self.path.is_empty())?;
+                    // A nested scalar is complete only once its enclosing
+                    // separator is known. Leave that byte for the next pull.
+                    if !self.path.is_empty() {
+                        r.skip_space(false);
+                        match r.peek() {
+                            Some(c) if c == end || c == b',' => {}
+                            Some(b']' | b'}') => return Err(r.unmatched(array)),
+                            None => return Err(r.event_error("Unfinished JSON term at EOF")),
+                            _ => return Err(r.separator_error()),
+                        }
+                    }
+                    return Ok(Some(self.leaf(value)));
+                }
+            }
+        }
+    }
+}
+
+fn boundary(byte: Option<u8>) -> bool {
+    matches!(byte, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b':' | b'[' | b']' | b'{' | b'}' | b'"'))
+}
+
+impl<S: Source> Reader<S> {
+    fn event_error(&mut self, message: &str) -> String {
+        let next = self.peek();
+        let column = self.base.saturating_add(self.pos).saturating_sub(self.line_start);
+        let (line, column) = match next {
+            Some(b'\n') => (self.line.saturating_add(1), 0),
+            Some(_) => (self.line, column.saturating_add(1)),
+            None => (self.line, column),
+        };
+        format!("{} at line {}, column {}", message, line, column)
+    }
+
+    fn unmatched(&mut self, array: bool) -> String {
+        self.event_error(if array {
+            "Unmatched '}' in the middle of an array"
+        } else {
+            "Unmatched ']' in the middle of an object"
+        })
+    }
+
+    fn separator_error(&mut self) -> String {
+        match self.peek() {
+            Some(b':') => self.event_error("':' not as part of an object"),
+            Some(b'[' | b'{') => self.event_error("Expected a separator between values"),
+            _ => {
+                // Locate the end of the adjacent token for the diagnostic.
+                let quote = self.peek() == Some(b'"');
+                if let Err(e) = self.event_scalar(false) {
+                    return e;
+                }
+                if quote {
+                    let column = self.base.saturating_add(self.pos).saturating_sub(self.line_start);
+                    format!("Expected separator between values at line {}, column {}", self.line, column)
+                } else if self.peek().is_none() {
+                    self.event_error("Expected separator between values at EOF")
+                } else {
+                    self.event_error("Expected separator between values")
+                }
+            }
+        }
+    }
+
+    fn event_key(&mut self) -> Result<Value, String> {
+        match self.peek() {
+            Some(b':') => return Err(self.event_error("Expected string key before ':'")),
+            Some(c @ (b'[' | b'{')) => {
+                return Err(self.event_error(&format!("Expected string key after '{{', not '{}'", c as char)));
+            }
+            _ => {}
+        }
+        let key = self.event_scalar(false)?;
+        if !matches!(key, Value::Str(_) | Value::Raw(_)) {
+            return Err(self.event_error("Object keys must be strings"));
+        }
+        self.skip_space(false);
+        if !self.take(b':') {
+            return Err(match self.peek() {
+                None => self.event_error("Unfinished JSON term at EOF"),
+                Some(b']') => self.unmatched(false),
+                Some(b'}' | b',') => self.event_error("Objects must consist of key:value pairs"),
+                _ => self.separator_error(),
+            });
+        }
+        Ok(key)
+    }
+
+    fn event_scalar(&mut self, top: bool) -> Result<Value, String> {
+        let first = self.peek();
+        match first {
+            Some(b'"') => {
+                return self.string(true).map_err(|e| {
+                    if self.peek().is_none() {
+                        return self.event_error("Unfinished string at EOF");
+                    }
+                    let message = if e.contains("low surrogate") {
+                        "Invalid \\uXXXX\\uXXXX surrogate pair escape"
+                    } else if e.starts_with("expected hexadecimal digit") && self.peek() == Some(b'"') {
+                        "Invalid \\uXXXX escape"
+                    } else if e.starts_with("expected hexadecimal digit") {
+                        "Invalid characters in \\uXXXX escape"
+                    } else if e.starts_with("unescaped control") {
+                        "Invalid string: control characters from U+0000 through U+001F must be escaped"
+                    } else {
+                        "Invalid escape"
+                    };
+                    while !matches!(self.peek(), None | Some(b'"' | b'\n')) {
+                        self.advance(1);
+                    }
+                    self.event_error(message)
+                });
+            }
+            Some(b',') => return Err(self.event_error("Expected value before ','")),
+            Some(b':') => return Err(self.event_error("':' not as part of an object")),
+            _ => {}
+        }
+        let start = self.offset();
+        if !matches!(first, Some(b'b')) && let Ok(value) = self.scalar(true)
+            && boundary(self.peek())
+        {
+            // A bare token ends at its delimiter. A quote, by contrast,
+            // completes a top-level string without consuming another byte.
+            if top {
+                match self.peek() {
+                    Some(b',') => return Err(self.event_error("Expected value before ','")),
+                    Some(b':') => return Err(self.event_error("':' not as part of an object")),
+                    Some(c @ (b']' | b'}')) => {
+                        return Err(self.event_error(&format!("Unmatched '{}' at the top-level", c as char)));
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(value);
+        }
+        self.number_start = None;
+        self.prefix.clear();
+        let literal = matches!(first, Some(b't' | b'f'))
+            || (first == Some(b'n') && self.offset().saturating_sub(start) >= 2);
+        while !boundary(self.peek()) {
+            self.advance(1);
+        }
+        let message = if literal { "Invalid literal" } else { "Invalid numeric literal" };
+        if self.peek().is_none() {
+            return Err(self.event_error(&format!("{} at EOF", message)));
+        }
+        Err(self.event_error(message))
+    }
+}

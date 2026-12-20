@@ -485,6 +485,89 @@ class Flags(unittest.TestCase):
 
         self.check(["-c", ".[] | fromjson | @json"], b'["1 2","["]', b'"1"\n"2"\n', status=5)
 
+    def test_projection_scans_the_entire_record(self):
+        # One oversized field, then an array of logs. Only the last usage wins.
+        text = b'abc\\n\\t\\uD83D\\uDE00' * 65536
+        data = (b'{"usage":4,"messages":[{"content":"' + text +
+                b'"},{"role":"tool","content":[1,{},false]}],'
+                b'"us\\u0061ge":{"total_tokens":4152}}')
+        self.check(["-c", ".usage.total_tokens"], data, b"4152\n")
+        self.check(["-c", '.["messages"][1].role'], data, b'"tool"\n')
+        self.check(["-c", ".messages[1].content | length"], data, b"3\n")
+        self.check(["-c", ".messages[1]"], data, b'{"role":"tool","content":[1,{},false]}\n')
+        self.check(["-c", ".messages[999999999]"], data, b"null\n")
+        self.check(["-c", ".usage.total_tokens"], data + b'\n{"usage":null}\n{}',
+                   b"4152\nnull\nnull\n")
+        for tail in [b'"bad\\q"', b'"\\ud800"', b'{"k":}', b'[1,]', b'1e+', b'[[']:
+            self.check(["-c", ".x"], b'{"x":1}\n{"x":2,"unused":' + tail + b'}',
+                       b"1\n", status=5)
+        self.check(["-c", ".x"], b'{"x":1,"unused":' + b'[' * 512 + b']' * 512 + b'}',
+                   status=5)
+
+    def test_projection_preserves_filter_semantics(self):
+        self.check(["-c", ".x.y?"], b'{"x":[1]} {"x":{"y":true}}', b"true\n")
+        self.check(["-c", ".x.y"], b'{"x":[1]}', status=5)
+        self.check(["-c", ".x[0]"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"null\n5\n")
+        self.check(["-c", ".x"], b'{"x":1,b"x":2} # comment\n{1:2,"x":3}', b"2\n3\n")
+        self.check(["-sc", ".[1].x"], b'{"x":1}\n{"x":2}', b"2\n")
+        self.check(["-c", ".x | input"], b'{"x":1} {"y":2}', b'{"y":2}\n')
+        self.check(["-c", ".x | .y // .z"], b'{"x":{"z":3},"z":1}', b"3\n")
+        self.check(["-c", ".x[.i]"], b'{"i":1,"x":[2,3]}', b"3\n")
+        self.check(["-c", ".x[-1]"], b'{"x":[1,2]}', b"2\n")
+        self.check(["-c", ".x[1:]"], b'{"x":[1,2,3]}', b"[2,3]\n")
+        self.check(["-c", ".x |= .+1"], b'{"x":2,"y":4}', b'{"x":3,"y":4}\n')
+
+    def test_json_stream_events(self):
+        data = b'{"a":1,"a":[true,{},[[]],null],"b":"ok"}\n[] {} 42'
+        events = (b'[["a"],1]\n[["a",0],true]\n[["a",1],{}]\n[["a",2,0],[]]\n'
+                  b'[["a",2,0]]\n[["a",3],null]\n[["a",3]]\n[["b"],"ok"]\n'
+                  b'[["b"]]\n[[],[]]\n[[],{}]\n[[],42]\n')
+        for flags in [["--stream"], ["--stream-errors"], ["--stream-errors", "--stream"]]:
+            self.check(["-c", *flags, "."], data, events)
+        self.check(["-nc", "--stream", "input, inputs"], data, events)
+        self.check(["--stream", "-cs", "."], data,
+                   b"[" + b",".join(events.splitlines()) + b"]\n")
+        self.check(["--stream", "-c", "select(.[0] == [\"b\"] and length == 2) | .[1]"],
+                   data, b'"ok"\n')
+        self.check(["--stream", "-c"], b" \r\n")
+        self.check(["--stream", "-cR"], b"[1]\n", b'"[1]"\n')
+        self.check(["--stream", "--from", "yaml", "."], b"a: 1", status=2)
+        self.check(["--stream", "-c", "first(.)"], b'[' * 513 + b']' * 513, status=5)
+
+    def test_json_stream_error_paths_and_recovery(self):
+        for data, expected in [
+            (b'[1,2', b'[[0],1]\n["Unfinished JSON term at EOF at line 1, column 4",[1]]\n'),
+            (b'{"a":1,}', b'[["a"],1]\n["Expected another key:value pair at line 1, column 8",[null]]\n'),
+            (b'{"k": }', b'["Missing value in key:value pair at line 1, column 7",["k"]]\n'),
+            (b'["a",n]', b'[[0],"a"]\n["Invalid numeric literal at line 1, column 7",[1]]\n'),
+            (b'{"x":[1,]}', b'[["x",0],1]\n["Expected another array element at line 1, column 9",["x",1]]\n'),
+            (b'{"x":bad}\n3\n[4,]\n[]', b'["Invalid numeric literal at line 1, column 9",["x"]]\n'
+             b'[[],3]\n[[0],4]\n["Expected another array element at line 3, column 4",[1]]\n[[],[]]\n'),
+        ]:
+            self.check(["--stream-errors", "-c", "."], data, expected)
+        self.check(["--stream", "-c", "."], b'[1,]\n2', b"[[0],1]\n", status=5)
+        self.check(["--stream-errors", "-nc", "inputs | select(.[0] | type == \"string\")"],
+                   b'{"a":1}\n[1e]\n2', b'["Invalid numeric literal at line 2, column 4",[0]]\n')
+
+    def test_json_stream_can_stop_with_stdin_open(self):
+        for flag, data, expected in [
+            ("--stream", b'{"messages":[{"role":"user",', b'[["messages",0,"role"],"user"]\n'),
+            ("--stream-errors", b'[oops,', b'["Invalid numeric literal at line 1, column 6",[0]]\n'),
+        ]:
+            with self.subTest(flag=flag), subprocess.Popen(
+                [self.program, flag, "-nc", "first(inputs)"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as proc:
+                try:
+                    proc.stdin.write(data)
+                    proc.stdin.flush()
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                    self.assertEqual(proc.stdout.read(), expected)
+                    self.assertEqual(proc.stderr.read(), b"")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
     def test_fromjson_reports_offsets_within_each_input_string(self):
         records = '{"ok":"雪"}\n# 注意\n"雪\\q"\n'.encode()
         q = '[try fromjson catch (split(" as JSON: ")[-1])]'
