@@ -1,0 +1,135 @@
+//! A predicate must produce exactly one value or fail. Multiple truthy
+//! results from select would duplicate a row and change the reduction.
+use super::{field, Field, Kind};
+use crate::cli::Bindings;
+use crate::json::Value;
+use crate::parser::{Expr, Op};
+use crate::{eval, ops};
+
+#[derive(Clone, Drop)]
+pub(super) enum Test {
+    Truth(Field),
+    Compare(Op, Field, Field),
+    Logic(bool, Box<Test>, Box<Test>),
+    Not(Box<Test>),
+}
+
+// None needs the full row. An empty list needs no fields at all.
+pub(super) type Needs = Option<Vec<String>>;
+
+pub(super) fn include(needs: &mut Needs, path: &[Value]) {
+    if let Some(fields) = needs {
+        if let Some(Value::Str(k)) = path.first() {
+            if !fields.contains(k) {
+                fields.push(k.clone());
+            }
+        } else {
+            *needs = None;
+        }
+    }
+}
+
+impl Field {
+    fn borrowed<'a>(&'a self, row: &'a Value) -> Option<&'a Value> {
+        if self.length || self.default.is_some() { return None; }
+        if let Some(v) = &self.literal { return Some(v); }
+        match (row, self.path.as_slice()) {
+            (_, []) => Some(row),
+            (Value::Object(fields), [key]) => Some(fields.lookup(key).unwrap_or(&Value::Null)),
+            (Value::Map(fields), [key]) => Some(fields.lookup(key).unwrap_or(&Value::Null)),
+            _ => None,
+        }
+    }
+
+    fn include(&self, needs: &mut Needs) {
+        if self.literal.is_none() {
+            include(needs, &self.path);
+        }
+    }
+}
+
+pub(super) fn inputs(needs: &mut Needs, test: Option<&Test>, field: &Field, kind: &Kind) {
+    if let Some(t) = test {
+        t.include(needs);
+    }
+    if !matches!(kind, Kind::Count) || !field.identity() {
+        field.include(needs);
+    }
+}
+
+fn operand(expr: &Expr, vars: &Bindings) -> Option<Field> {
+    if let Expr::Var(name) = expr {
+        let (_, value) = vars.iter().rev().find(|(key, _)| key == name)?;
+        return Some(Field { literal: Some(value.clone()), ..Field::default() });
+    }
+    field(expr, None)
+}
+
+impl Test {
+    fn parse(expr: &Expr, vars: &Bindings) -> Option<Self> {
+        Some(match expr {
+            Expr::Logic(and, l, r) => Self::Logic(*and,
+                Box::new(Self::parse(l, vars)?), Box::new(Self::parse(r, vars)?)),
+            Expr::Binary(op, l, r) if matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) =>
+                Self::Compare(*op, operand(l, vars)?, operand(r, vars)?),
+            Expr::Pipe(l, r) if matches!(r.as_ref(), Expr::Call(n, a) if n == "not" && a.is_empty()) =>
+                Self::Not(Box::new(Self::parse(l, vars)?)),
+            _ => Self::Truth(operand(expr, vars)?),
+        })
+    }
+
+    pub(super) fn include(&self, needs: &mut Needs) {
+        match self {
+            Self::Truth(f) => f.include(needs),
+            Self::Compare(_, l, r) => {
+                l.include(needs);
+                r.include(needs);
+            }
+            Self::Logic(_, l, r) => {
+                l.include(needs);
+                r.include(needs);
+            }
+            Self::Not(t) => t.include(needs),
+        }
+    }
+
+    pub(super) fn accepts(&self, row: &Value) -> Result<bool, String> {
+        Ok(match self {
+            Self::Truth(f) => eval::truthy(&f.read(row)?),
+            Self::Compare(op, l, r) => {
+                let value = match (l.borrowed(row), r.borrowed(row)) {
+                    (Some(a), Some(b)) => ops::binary(*op, a, b)?,
+                    _ => ops::binary(*op, &l.read(row)?, &r.read(row)?)?,
+                };
+                eval::truthy(&value)
+            }
+            Self::Logic(and, l, r) => {
+                if l.accepts(row)? == *and { r.accepts(row)? } else { !*and }
+            }
+            Self::Not(t) => !t.accepts(row)?,
+        })
+    }
+}
+
+pub(super) fn selected<'a>(
+    expr: &'a Expr, vars: &Bindings,
+) -> Option<(Option<Test>, Option<&'a Expr>)> {
+    let (head, tail) = match expr {
+        Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
+        _ => (expr, None),
+    };
+    if let Expr::Call(name, args) = head && name == "select" {
+        let [predicate] = args.as_slice() else { return None; };
+        return Some((Some(Test::parse(predicate, vars)?), tail));
+    }
+    Some((None, Some(expr)))
+}
+
+pub(super) fn mapper(expr: &Expr, vars: &Bindings) -> Option<(Option<Test>, Field)> {
+    let (test, tail) = selected(expr, vars)?;
+    let f = match tail {
+        Some(e) => field(e, None)?,
+        None => Field::default(),
+    };
+    Some((test, f))
+}

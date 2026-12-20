@@ -1,6 +1,10 @@
-//! Plan a single, side-effect-free fold over a JSON array or slurped
-//! sequence. Each item must yield exactly one value. Anything that could
-//! branch, read inputs, or depend on the original container stays in eval.
+//! Stream pure folds over an array or a slurped input. A mapper emits
+//! at most one value per item. General generators stay in the evaluator.
+mod condition;
+mod groups;
+mod summary;
+pub(crate) use summary::Node;
+use condition::{Needs, Test};
 use crate::json::{ArraySink, Value};
 use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
 use crate::{builtins, cli, eval, fixed_keys, ops};
@@ -11,9 +15,11 @@ enum Kind {
     Add,
     Sum,
     Reduce(Op, Value),
+    Nth(usize),
+    Groups(groups::Grouping),
 }
 
-#[derive(Default, Drop)]
+#[derive(Clone, Default, Drop)]
 struct Field {
     path: Vec<Value>,
     literal: Option<Value>,
@@ -46,88 +52,107 @@ enum State {
     Count(usize),
     Add(ops::Accumulator),
     Total(Value),
+    Nth(usize, Option<Value>),
+    Groups(Box<groups::Groups>),
     Failed(String),
 }
 
+// Grouped reductions share the compiled expressions. Only their state
+// and deferred errors are duplicated per distinct key.
 #[derive(Drop)]
-pub(crate) struct Plan {
+struct Spec {
     kind: Kind,
     field: Field,
-    // A materialized map would finish before add begins. Its errors
-    // take priority even if an earlier pair of elements cannot be added.
+    test: Option<Test>,
+    // Errors from materializing a map precede errors from reducing it.
     eager_map: bool,
-    state: Option<State>,
+}
+
+#[derive(Drop)]
+struct Progress {
+    state: State,
     map_error: Option<String>,
 }
 
-impl Plan {
-    pub(crate) fn finish(&mut self) -> Result<Option<Value>, cli::Failure> {
-        if let Some(e) = self.map_error.take() {
-            return Err((5, e));
+impl Progress {
+    fn finish(self) -> Result<Value, String> {
+        if let Some(e) = self.map_error {
+            return Err(e);
         }
-        Ok(match self.state.take() {
-            None => None,
-            Some(State::Count(n)) => Some(builtins::size(n)),
-            Some(State::Add(sum)) => Some(sum.finish()),
-            Some(State::Total(v)) => Some(v),
-            Some(State::Failed(e)) => return Err((5, e)),
+        Ok(match self.state {
+            State::Count(n) => builtins::size(n),
+            State::Add(sum) => sum.finish(),
+            State::Total(v) => v,
+            State::Nth(_, v) => v.unwrap_or(Value::Null),
+            State::Groups(g) => g.finish()?,
+            State::Failed(e) => return Err(e),
         })
     }
 }
 
-impl ArraySink for Plan {
-    fn reset(&mut self) {
-        self.state = None;
-        self.map_error = None;
+impl Spec {
+    fn new(kind: Kind, field: Field) -> Self {
+        Self { kind, field, test: None, eager_map: false }
     }
 
-    fn counts_input(&self) -> bool {
-        matches!(self.kind, Kind::Count) && !self.eager_map
+    fn include(&self, needs: &mut Needs) {
+        if let Kind::Groups(g) = &self.kind {
+            g.include(needs);
+        } else {
+            condition::inputs(needs, self.test.as_ref(), &self.field, &self.kind);
+        }
     }
 
-    fn set_count(&mut self, n: usize) {
-        self.state = Some(State::Count(n));
-    }
-
-    fn begin(&mut self) {
-        self.state = Some(match &self.kind {
+    fn start(&self) -> Progress {
+        let state = match &self.kind {
             Kind::Count => State::Count(0),
             Kind::Add => State::Add(ops::Accumulator::new(Value::Null)),
             Kind::Sum => State::Total(Value::Int(0)),
             Kind::Reduce(_, seed) => State::Total(seed.clone()),
-        });
+            Kind::Nth(index) => State::Nth(*index, None),
+            Kind::Groups(g) => State::Groups(Box::new(g.start())),
+        };
+        Progress { state, map_error: None }
     }
 
-    fn item_path(&self) -> Option<&[Value]> {
-        if self.map_error.is_some() || self.field.literal.is_some()
-            || self.counts_input()
-            || (matches!(self.state, Some(State::Failed(_))) && !self.eager_map)
-        {
-            None
-        } else {
-            Some(&self.field.path)
+    fn push(&self, progress: &mut Progress, item: &Value) {
+        if progress.map_error.is_some() { return; }
+        let state = &mut progress.state;
+        match state {
+            State::Failed(_) if !self.eager_map => return,
+            State::Groups(groups) => {
+                if let Kind::Groups(g) = &self.kind {
+                    if let Err(e) = g.push(groups, item) {
+                        progress.map_error = Some(e);
+                    }
+                }
+                return;
+            }
+            State::Nth(left, slot) if slot.is_some() || *left != 0 => {
+                *left = left.saturating_sub(1);
+                return;
+            }
+            _ => {}
         }
-    }
-
-    fn push(&mut self, item: &Value) {
-        if self.map_error.is_some() {
-            return;
-        }
-        let Some(state) = &mut self.state else { return; };
-        if !self.eager_map {
-            match state {
-                State::Count(n) => {
-                    *n = n.saturating_add(1);
+        if let Some(t) = &self.test {
+            match t.accepts(item) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => {
+                    progress.map_error = Some(e);
                     return;
                 }
-                State::Failed(_) => return,
-                _ => {}
             }
+        }
+        // A count with a nontrivial mapper must still observe mapper errors.
+        if let State::Count(n) = state && self.field.identity() {
+            *n = n.saturating_add(1);
+            return;
         }
         let value = match self.field.read(item) {
             Ok(v) => v,
             Err(e) => {
-                self.map_error = Some(e);
+                progress.map_error = Some(e);
                 return;
             }
         };
@@ -136,18 +161,93 @@ impl ArraySink for Plan {
                 *n = n.saturating_add(1);
                 return;
             }
+            State::Nth(_, slot) => {
+                *slot = Some(value);
+                return;
+            }
             State::Add(sum) => sum.add(&value),
             State::Total(total) => match &self.kind {
                 Kind::Reduce(Op::Add, _) => ops::accumulate(total, &value),
                 Kind::Reduce(op, _) => ops::binary(*op, total, &value).map(|v| *total = v),
                 _ => builtins::sum_item(total, &value),
             },
-            State::Failed(_) => return,
+            State::Failed(_) | State::Groups(_) => return,
         };
         if let Err(e) = result {
             *state = State::Failed(e);
         }
     }
+}
+
+#[derive(Drop)]
+pub(crate) struct Plan {
+    spec: Spec,
+    fields: Needs,
+    progress: Option<Progress>,
+}
+
+impl Plan {
+    fn new(spec: Spec) -> Self {
+        let mut fields = None;
+        if spec.test.is_some() || matches!(spec.kind, Kind::Groups(_) | Kind::Nth(_)) {
+            fields = Some(Vec::new());
+            spec.include(&mut fields);
+        }
+        Self { spec, fields, progress: None }
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<Option<Value>, cli::Failure> {
+        match self.progress.take() {
+            Some(progress) => progress.finish().map(Some).map_err(|e| (5, e)),
+            None => Ok(None),
+        }
+    }
+}
+
+impl ArraySink for Plan {
+    fn reset(&mut self) { self.progress = None; }
+
+    fn counts_input(&self) -> bool {
+        matches!(self.spec.kind, Kind::Count) && !self.spec.eager_map
+    }
+
+    fn set_count(&mut self, n: usize) {
+        self.progress = Some(Progress { state: State::Count(n), map_error: None });
+    }
+
+    fn begin(&mut self) { self.progress = Some(self.spec.start()); }
+
+    fn item_fields(&self) -> Option<&[String]> { self.fields.as_deref() }
+
+    fn item_path(&self) -> Option<&[Value]> {
+        if self.spec.test.is_some() || matches!(self.spec.kind, Kind::Groups(_) | Kind::Nth(_)) {
+            return Some(&[]);
+        }
+        if self.spec.field.literal.is_some() || self.counts_input()
+            || self.progress.as_ref().is_some_and(|p| p.map_error.is_some()
+                || (matches!(p.state, State::Failed(_)) && !self.spec.eager_map))
+        {
+            None
+        } else {
+            Some(&self.spec.field.path)
+        }
+    }
+
+    fn push(&mut self, item: &Value) {
+        if let Some(progress) = &mut self.progress {
+            self.spec.push(progress, item);
+        }
+    }
+}
+
+// A fixed array index inside a summary needs only the selected row's
+// suffix. On a missing index that suffix would be applied to null.
+fn nth(path: &[Value]) -> Option<(&[Value], Spec)> {
+    let pos = path.iter().position(|k| matches!(k, Value::Int(_)))?;
+    let (head, tail) = path.split_at_checked(pos)?;
+    let (Value::Int(n), rest) = tail.split_first()? else { return None; };
+    let f = Field { path: rest.to_vec(), ..Field::default() };
+    Some((head, Spec::new(Kind::Nth(usize::try_from(*n).ok()?), f)))
 }
 
 fn keys(steps: &[Step]) -> Option<Vec<Value>> {
@@ -197,13 +297,14 @@ fn field(expr: &Expr, var: Option<&str>) -> Option<Field> {
 }
 
 // Split .messages[].usage.tokens at its only iterator.
-fn generator(expr: &Expr) -> Option<(Vec<Value>, Field)> {
+fn generator(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Option<Test>, Field)> {
     if let Expr::Pipe(left, right) = expr {
-        let (array, f) = generator(left)?;
-        if !f.identity() {
+        let (array, test, f) = generator(left, vars)?;
+        if test.is_some() || !f.identity() {
             return None;
         }
-        return Some((array, field(right, None)?));
+        let (test, field) = condition::mapper(right, vars)?;
+        return Some((array, test, field));
     }
     let Expr::Path(base, steps) = expr else { return None; };
     if !matches!(base.as_ref(), Expr::Id) {
@@ -217,7 +318,7 @@ fn generator(expr: &Expr) -> Option<(Vec<Value>, Field)> {
     }
     let mut f = Field::default();
     f.path = keys(suffix)?;
-    Some((keys(prefix)?, f))
+    Some((keys(prefix)?, None, f))
 }
 
 fn terminal(expr: &Expr) -> Option<Kind> {
@@ -233,22 +334,26 @@ fn terminal(expr: &Expr) -> Option<Kind> {
     }
 }
 
-fn recognize(expr: &Expr) -> Option<(Vec<Value>, Kind, Field, bool)> {
+fn recognize(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Kind, Option<Test>, Field, bool)> {
     match expr {
         Expr::Pipe(left, right) => {
+            if let Some(groups) = groups::compile(left, right, vars) {
+                return Some((Vec::new(), Kind::Groups(groups), None, Field::default(), false));
+            }
             if let Expr::Call(name, args) = left.as_ref()
                 && name == "map" && let [mapper] = args.as_slice()
             {
-                return Some((Vec::new(), terminal(right)?, field(mapper, None)?, true));
+                let (test, field) = condition::mapper(mapper, vars)?;
+                return Some((Vec::new(), terminal(right)?, test, field, true));
             }
             if let Expr::Collect(values) = left.as_ref() {
-                let (array, f) = generator(values)?;
-                return Some((array, terminal(right)?, f, true));
+                let (array, test, f) = generator(values, vars)?;
+                return Some((array, terminal(right)?, test, f, true));
             }
             let mut prefix = path(left, None)?;
-            let (rest, kind, f, eager) = recognize(right)?;
+            let (rest, kind, test, f, eager) = recognize(right, vars)?;
             prefix.extend(rest);
-            Some((prefix, kind, f, eager))
+            Some((prefix, kind, test, f, eager))
         }
         Expr::Fold(false, source, Pattern::Var(name), args) => {
             let [Expr::Literal(seed), update] = args.as_slice() else { return None; };
@@ -259,7 +364,7 @@ fn recognize(expr: &Expr) -> Option<(Vec<Value>, Kind, Field, bool)> {
             if !matches!(l.as_ref(), Expr::Id) {
                 return None;
             }
-            let (array, f) = generator(source)?;
+            let (array, test, f) = generator(source, vars)?;
             let item = if matches!(r.as_ref(), Expr::Var(v) if v == name) {
                 f
             } else {
@@ -268,18 +373,18 @@ fn recognize(expr: &Expr) -> Option<(Vec<Value>, Kind, Field, bool)> {
                 }
                 field(r, Some(name))?
             };
-            Some((array, Kind::Reduce(*op, seed.clone()), item, false))
+            Some((array, Kind::Reduce(*op, seed.clone()), test, item, false))
         }
         Expr::Call(name, args) if matches!(name.as_str(), "add" | "sum") && args.len() == 1 => {
-            let (array, f) = generator(args.first()?)?;
+            let (array, test, f) = generator(args.first()?, vars)?;
             let kind = if name == "sum" { Kind::Sum } else { Kind::Add };
-            Some((array, kind, f, false))
+            Some((array, kind, test, f, false))
         }
-        _ => Some((Vec::new(), terminal(expr)?, Field::default(), false)),
+        _ => Some((Vec::new(), terminal(expr)?, None, Field::default(), false)),
     }
 }
 
-pub(crate) fn plan(expr: &Expr) -> Option<(Vec<Value>, Plan)> {
-    let (path, kind, field, eager_map) = recognize(expr)?;
-    Some((path, Plan { kind, field, eager_map, state: None, map_error: None }))
+pub(crate) fn plan(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Plan)> {
+    let (path, kind, test, field, eager_map) = recognize(expr, vars)?;
+    Some((path, Plan::new(Spec { kind, field, test, eager_map })))
 }

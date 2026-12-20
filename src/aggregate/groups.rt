@@ -1,0 +1,177 @@
+//! Group keys use the same XJON equality and ordering as group_by.
+//! Store group positions in a normal indexed object or mixed-key map.
+//! Only the final groups need sorting. Within each group, accumulate in
+//! input order so first values, floating-point sums and errors stay stable.
+use super::{condition, length, nth, path, plan, Kind, Needs, Progress, Spec};
+use crate::cli::Bindings;
+use crate::json::{self, Value};
+use crate::parser::Expr;
+use crate::{builtins, eval, ops};
+
+#[derive(Clone, Drop)]
+enum Output {
+    Count,
+    Scalar,
+    Object(Vec<String>),
+}
+
+#[derive(Drop)]
+pub(super) struct Grouping {
+    keys: Vec<Vec<Value>>,
+    test: Option<condition::Test>,
+    stats: Vec<Spec>,
+    output: Output,
+}
+
+#[derive(Drop)]
+struct Group {
+    key: Value,
+    values: Vec<Progress>,
+}
+
+#[derive(Drop)]
+pub(super) struct Groups {
+    index: Value,
+    entries: Vec<Group>,
+    output: Output,
+}
+
+fn key_paths(expr: &Expr, paths: &mut Vec<Vec<Value>>) -> Option<()> {
+    match expr {
+        Expr::Comma(left, right) => {
+            key_paths(left, paths)?;
+            key_paths(right, paths)?;
+        }
+        _ => paths.push(path(expr, None)?),
+    }
+    Some(())
+}
+
+fn stat(expr: &Expr, vars: &Bindings) -> Option<Spec> {
+    if let Some(keys) = path(expr, None) {
+        let (prefix, spec) = nth(&keys)?;
+        return prefix.is_empty().then_some(spec);
+    }
+    let (prefix, p) = plan(expr, vars)?;
+    prefix.is_empty().then_some(p.spec)
+}
+
+pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grouping> {
+    let Expr::Call(name, args) = left else { return None; };
+    let [key] = args.as_slice() else { return None; };
+    let mut keys = Vec::new();
+    let mut stats = Vec::new();
+    let distinct = name == "unique_by" && length(right);
+    let mapped = name == "map" && matches!(right, Expr::Pipe(u, n)
+        if matches!(u.as_ref(), Expr::Call(k, a) if k == "unique" && a.is_empty()) && length(n));
+    if name != "group_by" && !distinct && !mapped { return None; }
+    let (test, key) = if mapped {
+        condition::selected(key, vars)?
+    } else {
+        (None, Some(key))
+    };
+    match key {
+        None => keys.push(Vec::new()),
+        Some(Expr::Collect(inner)) => key_paths(inner, &mut keys)?,
+        Some(expr) if mapped => keys.push(path(expr, None)?),
+        Some(expr) => key_paths(expr, &mut keys)?,
+    }
+    let output = if length(right) || mapped {
+        Output::Count
+    } else {
+        let Expr::Call(map, args) = right else { return None; };
+        if map != "map" { return None; }
+        let [body] = args.as_slice() else { return None; };
+        if let Expr::Object(pairs) = body {
+            let mut names = Vec::new();
+            for (name, value) in pairs {
+                let Expr::Literal(Value::Str(k)) = name else { return None; };
+                names.push(k.clone());
+                stats.push(stat(value.as_ref()?, vars)?);
+            }
+            Output::Object(names)
+        } else {
+            stats.push(stat(body, vars)?);
+            Output::Scalar
+        }
+    };
+    Some(Grouping { keys, test, stats, output })
+}
+
+impl Grouping {
+    pub(super) fn include(&self, needs: &mut Needs) {
+        if let Some(t) = &self.test { t.include(needs); }
+        for key in &self.keys { condition::include(needs, key); }
+        for stat in &self.stats { stat.include(needs); }
+    }
+
+    pub(super) fn start(&self) -> Groups {
+        Groups {
+            index: Value::object(Vec::new()),
+            entries: Vec::new(),
+            output: self.output.clone(),
+        }
+    }
+
+    fn key(&self, row: &Value) -> Result<Value, String> {
+        if let [single] = self.keys.as_slice() {
+            return eval::fixed_path(row, single);
+        }
+        let mut keys = Vec::new();
+        for path in &self.keys { keys.push(eval::fixed_path(row, path)?); }
+        Ok(Value::array(keys))
+    }
+
+    pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
+        if let Some(t) = &self.test && !t.accepts(row)? { return Ok(()); }
+        let key = self.key(row)?;
+        // Distinct counts need a set, with no per-key aggregate or output.
+        if matches!(self.output, Output::Count) {
+            json::insert(&mut groups.index, key, Value::Null);
+            return Ok(());
+        }
+        let found = match &groups.index {
+            Value::Object(fields) => fields.lookup(&key),
+            Value::Map(fields) => fields.lookup(&key),
+            _ => None,
+        };
+        let index = match found {
+            Some(Value::Int(i)) => usize::try_from(*i).map_err(|_| "invalid group position")?,
+            _ => {
+                let i = groups.entries.len();
+                json::insert(&mut groups.index, key.clone(), builtins::size(i));
+                let values = self.stats.iter().map(|s| s.start()).collect();
+                groups.entries.push(Group { key, values });
+                i
+            }
+        };
+        let group = groups.entries.get_mut(index).ok_or("invalid group position")?;
+        for (spec, progress) in self.stats.iter().zip(group.values.iter_mut()) {
+            spec.push(progress, row);
+        }
+        Ok(())
+    }
+}
+
+impl Groups {
+    pub(super) fn finish(mut self) -> Result<Value, String> {
+        if matches!(self.output, Output::Count) {
+            return builtins::length(&self.index);
+        }
+        self.index = Value::Null;
+        let entries = ops::sort_groups(self.entries, |l, r| ops::compare(&l.key, &r.key));
+        let mut result = Vec::with_capacity(entries.len());
+        for mut group in entries {
+            if let Output::Object(names) = &self.output {
+                let mut obj = Value::object(Vec::new());
+                for (name, value) in names.iter().zip(group.values) {
+                    json::insert(&mut obj, Value::Str(name.clone()), value.finish()?);
+                }
+                result.push(obj);
+            } else {
+                result.push(group.values.pop().ok_or("missing group statistic")?.finish()?);
+            }
+        }
+        Ok(Value::array(result))
+    }
+}

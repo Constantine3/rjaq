@@ -20,7 +20,7 @@ def sections(path):
         if target not in anchors:
             raise ValueError(f"{path} has a broken section link {target}")
         text = text.replace(f"]({target})", f"](section-{anchors.index(target)})")
-    text = text.replace("](README.zh-CN.md)", "](README.md)")
+    text = text.replace(".zh-CN.md)", ".md)")
     facts = {"commands and examples": blocks,
              "heading levels": [level for level, _ in headings]}
     for i, body in enumerate(re.split(r"^#+ .+$", text, flags=re.M)[1:]):
@@ -34,16 +34,21 @@ def sections(path):
     return facts
 
 
-def main():
-    en, zh = sections("README.md"), sections("README.zh-CN.md")
+def compare(stem):
+    en, zh = sections(stem + ".md"), sections(stem + ".zh-CN.md")
     differences = sorted(k for k in en.keys() | zh.keys() if en.get(k) != zh.get(k))
     for key in differences:
-        print(f"Mismatch in {key}", file=sys.stderr)
+        print(f"Mismatch in {stem} {key}", file=sys.stderr)
         for doc in (en, zh):
             print(str(doc.get(key))[:500], file=sys.stderr)
-    if differences:
+    return not differences
+
+
+def main():
+    checks = [compare(stem) for stem in ("README", "docs/guide", "docs/roadmap")]
+    if not all(checks):
         return 1
-    print("README commands, examples, links, inline code and figures match.")
+    print("README, guide and roadmap commands, examples, links, inline code and figures match.")
     return 0
 
 

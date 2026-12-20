@@ -97,3 +97,14 @@ documents that entities are kept verbatim. Using a single-quoted delimiter
 for this input keeps the value intact without decoding or re-encoding any
 entity. rjaq does this and only escapes embedded double quotes as
 `&quot;` when a constructed value contains both kinds of quotation mark.
+
+## Grouping nonstandard numeric keys
+
+Standard JSON does not include `NaN`. In XJON, `NaN` compares unequal to
+itself, including inside arrays and objects. Each such key therefore forms
+a separate group. Starting with 0.4.0, when both keys compare less than
+each other, `group_by` orders them by reverse encounter order. This keeps
+the streaming summary and the ordinary evaluator consistent even when
+the number of duplicate rows changes. jaq 3.2.0 and older rjaq releases
+can produce a different relative order for these groups. If the order
+matters across implementations, normalize nonstandard keys before grouping.

@@ -544,6 +544,51 @@ class Flags(unittest.TestCase):
         self.check(["-c", "select(.status?) | .id"], b'[42] 12 ' + row, b"2\n")
         self.check(["-c", "select(.status) | .id"], b'[42]', status=5)
 
+    def test_conditional_streaming_folds(self):
+        rows = (b'{"k":"ok","n":"skip"}\n{"k":"ok","\\u006b":"fail","n":3}\n'
+                b'{"k":"fail","n":9}\n{"k":"fail","n":null}')
+        for tail, expected in [
+            ('map(select(.k == $key)) | length', b"3\n"),
+            ('map(select(.k == $key and .n > 4) | .n) | add', b"9\n"),
+            ('map(select(.k == $key) | .n) | sum', b"12\n"),
+            ('[.[] | select(.k == "missing") | .n] | add', b"null\n"),
+            ('sum(.[] | select(.k == "missing") | .n)', b"0\n"),
+        ]:
+            self.check(["-sc", "--arg", "key", "fail", tail], rows, expected)
+        # A selected value must be valid, even for length. A skipped
+        # mapper must never run, and a skipped subtree must still parse.
+        query = 'map(select(.ok) | .n.x) | length'
+        self.check(["-c", query], b'[{"ok":false,"n":1}]', b'0\n')
+        self.check(["-c", query], b'[{"ok":true,"n":1}]', status=5)
+        self.check(["-c", query], b'[{"ok":false,"n":"\\q"}]', status=5)
+
+    def test_streaming_summary_duplicate_ancestors_and_slurp(self):
+        query = '{count:(.m|length),total:(.m|map(.n)|add),last:.m[1].n,model:.meta.name}'
+        data = (b'{"m":[1],"m":[{"n":2},{"n":4}],"meta":{"name":"a","log":"'
+                + b'x' * 16390 + b'"}}\n{"m":[]}\n')
+        want = (b'{"count":2,"total":6,"last":4,"model":"a"}\n'
+                b'{"count":0,"total":null,"last":null,"model":null}\n')
+        self.check(["-c", query], data, want)
+        self.check(["-c", query], data + b'{"m":[],"unused":[0,]}', want, status=5)
+        self.check(["-c", '{a:(.x.a|length),b:(.x.b|length)}'],
+                   b'{"x":{"a":[1],"b":[2]},"x":{"a":[3,4]}}', b'{"a":2,"b":0}\n')
+        self.check(["-sc", '{n:length,total:(map(.ms)|add),first:.[0].ms}'],
+                   b'{"ms":4}\n{"ms":8}', b'{"n":2,"total":12,"first":4}\n')
+
+    def test_grouping_unordered_numeric_keys(self):
+        # Different group cardinalities used to change the relative order
+        # of NaN keys when the sorter changed algorithms.
+        positions = {1, 2, 5, 12, 45, 62, 63, 64, 65}
+        for key in [b'NaN', b'{"x":NaN}']:
+            rows = [b'{"key":' + (key if i in positions else b'0') + b',"id":%d}' % i
+                    for i in range(66)]
+            data = b'[' + b','.join(rows) + b']'
+            order = sorted(positions, reverse=True)
+            expected = order + [0] if key == b'NaN' else [0] + order
+            for prefix in ["", "def original: .; original | "]:
+                self.check(["-c", prefix + "group_by(.key) | map(.[0].id)"], data,
+                           ("[" + ",".join(map(str, expected)) + "]\n").encode())
+
     def test_streaming_context_aggregates(self):
         content = b'run \\u96ea\\n' * 128
         row = b'{"tokens":7,"usage":{"n":9},"content":"' + content + b'"}'

@@ -644,7 +644,11 @@ fn order_by<K: Drop>(
     compare: impl Fn(&K, &K) -> Ordering + Drop + std::marker::Unconditional,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    keyed.sort_by(|a, b| compare(&a.0, &b.0));
+    if name == "group_by" {
+        keyed = ops::sort_groups(keyed, |a, b| compare(&a.0, &b.0));
+    } else {
+        keyed.sort_by(|a, b| compare(&a.0, &b.0));
+    }
     if name == "sort_by" {
         return emit(&Value::array(keyed.into_iter().map(|(_, v)| v.clone()).collect()));
     }

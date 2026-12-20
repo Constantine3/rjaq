@@ -10,7 +10,7 @@ if [[ "$(uname -sm)" != 'Linux x86_64' ]] || ! grep -qw avx2 /proc/cpuinfo; then
     exit 1
 fi
 for tool in git bazel; do
-    command -v "$tool" >/dev/null || { echo "Missing $tool. See README.md." >&2; exit 1; }
+    command -v "$tool" >/dev/null || { echo "Missing $tool. See docs/guide.md." >&2; exit 1; }
 done
 
 if [[ ! -e .rattle && ! -L .rattle ]]; then
@@ -28,7 +28,7 @@ if [[ "$(git -C .rattle rev-parse HEAD)" != "$revision" ]]; then
 fi
 if [[ ! -x .rattle/rattle/build/rattle ]]; then
     for tool in gcc rustup; do
-        command -v "$tool" >/dev/null || { echo "Missing $tool. See README.md." >&2; exit 1; }
+        command -v "$tool" >/dev/null || { echo "Missing $tool. See docs/guide.md." >&2; exit 1; }
     done
     (cd .rattle/antt && rustup toolchain install --no-self-update && rustup target add x86_64-unknown-linux-musl)
     (cd .rattle/rattle && ./bootstrap.sh)

@@ -197,6 +197,18 @@ class Compatibility(CLI):
         self.check(args, "\n".join(lines[::-1] * 2), expected)
         self.check(args, "", [])
 
+    def test_trace_summary_counts_distinct_attempts_across_snapshots(self):
+        args = ["-cs", "-f", AI / "trace-summary.jq"]
+        lines = (AI / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+        for copies in (1, 2):
+            self.check(args, "\n".join(lines[::-1] * copies), [[
+                {"run_id": "alerts", "events": copies, "calls": 1, "attempts": 1,
+                 "retries": 0, "errors": 0},
+                {"run_id": "trip", "events": 9 * copies, "calls": 2, "attempts": 3,
+                 "retries": 1, "errors": copies},
+            ]])
+        self.check(args, "", [[]])
+
     def test_wide_object_index(self):
         names = ["雪", "a\0b", ""] + [f"call-{i}" for i in range(256)]
         events = [{"id": name, "n": i} for i, name in enumerate(names + names[::-1])]

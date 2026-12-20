@@ -21,6 +21,13 @@ examples, links, supported platforms, limitations, versions and performance
 figures. Run `python3 scripts/check-readmes.py` from the repository root
 and review the translated prose before committing.
 
+## Version changes
+
+Every version bump must ship a concrete, verifiable improvement. Describe
+the user-visible change in the release notes and include evidence such as
+a regression test, a reproducible measurement or an installation check.
+Do not bump the version for a planned milestone or a version-only change.
+
 ## Required before every commit
 
 Run the dialect check from the repository root and fix any failures

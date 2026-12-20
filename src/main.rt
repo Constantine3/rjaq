@@ -223,7 +223,7 @@ impl Program {
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
         if format == "json" && !opts.stream && !opts.null_input
-            && let Some((keys, mut plan)) = aggregate::plan(&self.expr)
+            && let Some((keys, mut plan)) = aggregate::plan(&self.expr, &vars)
             && (!opts.slurp || keys.is_empty())
         {
             use json::ArraySink;
@@ -232,7 +232,7 @@ impl Program {
             runtime.printer = Some(self.printer.clone());
             if opts.slurp {
                 plan.begin();
-                while let Some(item) = json.read_item(plan.item_path())? {
+                while let Some(item) = json.read_item(&plan)? {
                     plan.push(&item);
                 }
                 let value = plan.finish()?.ok_or((5, "missing slurp result".to_string()))?;
@@ -245,6 +245,30 @@ impl Program {
                         Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
                         None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
                     }
+                }
+            }
+            return Ok(status);
+        }
+        if format == "json" && !opts.stream && !opts.null_input
+            && let Some(mut root) = aggregate::Node::compile(&self.expr, &vars, opts.slurp)
+        {
+            use json::ArraySink;
+            let mut json = json::Stream::new(reader);
+            let mut runtime = Runtime::new(vars, Vec::new());
+            runtime.printer = Some(self.printer.clone());
+            if opts.slurp {
+                if let aggregate::Node::Folds(batch) = &mut root {
+                    batch.begin();
+                    while let Some(item) = json.read_item(batch)? {
+                        batch.push(&item);
+                    }
+                }
+                let value = root.finish(&self.expr, &Value::Null, &runtime)?;
+                self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
+            } else {
+                while let Some(row) = json.read_summary(&mut root)? {
+                    let value = root.finish(&self.expr, &row, &runtime)?;
+                    self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
                 }
             }
             return Ok(status);
@@ -480,7 +504,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.3.0");
+        println!("rjaq 0.4.0");
         return Ok(0);
     }
     if opts.help {

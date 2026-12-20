@@ -363,6 +363,29 @@ pub fn extreme(xs: &[Value], max: bool) -> Option<&Value> {
     xs.iter().reduce(|prior, x| if prefer(x, prior, max) { x } else { prior })
 }
 
+// NaN compares less than itself, even inside a compound key. Two such
+// keys form separate groups. Break a mutual "less" by reverse encounter
+// order so sorting one entry per group agrees with sorting every row.
+pub(crate) fn sort_groups<T: Drop>(
+    mut rows: Vec<T>,
+    cmp: impl Fn(&T, &T) -> Ordering + Drop + std::marker::Unconditional,
+) -> Vec<T> {
+    if rows.iter().all(|v| cmp(v, v) == Ordering::Equal) {
+        rows.sort_by(cmp);
+        return rows;
+    }
+    let mut numbered: Vec<_> = rows.into_iter().enumerate().collect();
+    numbered.sort_by(|(i, a), (j, b)| {
+        let order = cmp(a, b);
+        if order == Ordering::Less && cmp(b, a) == Ordering::Less {
+            j.cmp(i)
+        } else {
+            order
+        }
+    });
+    numbered.into_iter().map(|(_, row)| row).collect()
+}
+
 pub fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),

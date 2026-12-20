@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::rc::Rc;
 
+use crate::aggregate::Node;
 use crate::cursor::{deeper, MAX_DEPTH};
 
 mod events;
@@ -410,11 +411,12 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::Fields(fields))
     }
 
-    pub(crate) fn read_item(&mut self, path: Option<&[Value]>) -> Result<Option<Value>, (i32, String)> {
-        self.read_selected(match path {
-            Some(keys) => Keep::path(keys, None),
-            None => Keep::Skip,
-        })
+    pub(crate) fn read_summary(&mut self, root: &mut Node) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(Keep::node(root))
+    }
+
+    pub(crate) fn read_item(&mut self, sink: &dyn ArraySink) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(Keep::item(sink))
     }
 
     pub(crate) fn read_fold(
@@ -483,7 +485,8 @@ pub(crate) trait ArraySink: Drop {
     fn counts_input(&self) -> bool;
     fn set_count(&mut self, n: usize);
     // None discards an element after validating it. An empty path keeps it.
-    fn item_path(&self) -> Option<&[Value]>;
+    fn item_path(&self) -> Option<&[Value]> { Some(&[]) }
+    fn item_fields(&self) -> Option<&[String]> { None }
     fn push(&mut self, item: &Value);
 }
 
@@ -493,6 +496,7 @@ pub(crate) trait ArraySink: Drop {
 enum Keep<'a> {
     All,
     Fields(&'a [String]),
+    Branch(&'a mut [(String, Node)]),
     Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
     Fold(&'a mut (dyn ArraySink + 'static)),
     Keys,
@@ -500,6 +504,26 @@ enum Keep<'a> {
 }
 
 impl<'a> Keep<'a> {
+    fn node(node: &'a mut Node) -> Self {
+        node.reset();
+        match node {
+            Node::Whole => Self::All,
+            Node::Branch(children) => Self::Branch(children),
+            Node::Folds(out) => Self::Fold(out),
+        }
+    }
+
+    fn item(sink: &'a dyn ArraySink) -> Self {
+        match sink.item_fields() {
+            Some([]) => Self::Skip,
+            Some(fields) => Self::Fields(fields),
+            None => match sink.item_path() {
+                Some(path) => Self::path(path, None),
+                None => Self::Skip,
+            },
+        }
+    }
+
     fn path(path: &'a [Value], mut sink: Option<&'a mut (dyn ArraySink + 'static)>) -> Self {
         // A duplicate ancestor can replace an earlier array with a missing
         // key, another type, or an entirely different aggregate.
@@ -515,11 +539,27 @@ impl<'a> Keep<'a> {
         }
     }
 
-    fn child(&mut self, key: &Value) -> Keep<'_> {
+    #[inline]
+    fn child(&mut self, key: &Value, matched: bool) -> Keep<'_> {
         match self {
+            // The in-buffer key scan already ruled out these fields.
+            Self::Fields(_) | Self::Path(Value::Str(_), _, _) if matches!(key, Value::Null) => Keep::Skip,
+            Self::Branch(children) => {
+                match children.iter_mut().find(|(s, _)| crate::ops::string_key(key, s)) {
+                    Some((_, child)) => Keep::node(child),
+                    None => Keep::Skip,
+                }
+            }
             Self::Fields(fields) => {
-                if fields.iter().any(|s| crate::ops::string_key(key, s)) {
+                if matched || fields.iter().any(|s| crate::ops::string_key(key, s)) {
                     Keep::All
+                } else {
+                    Keep::Skip
+                }
+            }
+            Self::Path(Value::Str(name), rest, sink) => {
+                if matched || crate::ops::string_key(key, name) {
+                    Keep::path(rest, sink.as_deref_mut())
                 } else {
                     Keep::Skip
                 }
@@ -712,7 +752,7 @@ impl<S: Source> Reader<S> {
                 Err(self.error("JSON nesting limit exceeded"))
             }
             // A type error includes the original value in its diagnostic.
-            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _) | Keep::Fields(_)) => {
+            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _) | Keep::Fields(_) | Keep::Branch(_)) => {
                 self.array(deeper(depth), Keep::All)
             }
             Some(b'[') => self.array(deeper(depth), keep),
@@ -754,10 +794,7 @@ impl<S: Source> Reader<S> {
                 Keep::Path(Value::Int(i), rest, sink) if *i == index => {
                     Keep::path(rest, sink.as_deref_mut())
                 }
-                Keep::Fold(out) => match out.item_path() {
-                    Some(path) => Keep::path(path, None),
-                    None => Keep::Skip,
-                },
+                Keep::Fold(out) => Keep::item(*out),
                 Keep::All => Keep::All,
                 _ => Keep::Skip,
             };
@@ -778,7 +815,7 @@ impl<S: Source> Reader<S> {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Fold(_) | Keep::Fields(_) | Keep::Keys | Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);
@@ -790,10 +827,12 @@ impl<S: Source> Reader<S> {
 
     // Compare plain keys in place. Split or escaped keys must go through
     // the normal decoder. Null cannot match any of these string lookups.
-    fn field_key(&mut self, fields: &[String]) -> Result<Value, String> {
+    #[inline]
+    fn field_key(&mut self, fields: &[String], matched: &mut bool) -> Result<Value, String> {
         if let Some([b'"', bytes @ ..]) = self.text.buffer().get(self.pos..) {
             if let Some((name, [b'"', ..])) = bytes.split_at_checked(string_span(bytes, false)) {
                 let key = fields.iter().find(|s| s.as_bytes() == name);
+                *matched = key.is_some();
                 self.advance(name.len().saturating_add(2));
                 return Ok(match key {
                     Some(s) => Value::Str(s.clone()),
@@ -826,10 +865,11 @@ impl<S: Source> Reader<S> {
             // Most keys are ordinary strings. XJON also allows a complete
             // value as the key, with the same depth limit as its siblings.
             self.space();
+            let mut matched = false;
             let key = if self.peek() == Some(b'"') {
                 match &keep {
-                    Keep::Fields(fields) => self.field_key(fields)?,
-                    Keep::Path(Value::Str(name), _, _) => self.field_key(std::slice::from_ref(name))?,
+                    Keep::Fields(fields) => self.field_key(fields, &mut matched)?,
+                    Keep::Path(Value::Str(name), _, _) => self.field_key(std::slice::from_ref(name), &mut matched)?,
                     _ => self.string(!skip)?,
                 }
             } else {
@@ -839,7 +879,7 @@ impl<S: Source> Reader<S> {
             if !self.take(b':') {
                 return Err(self.expected("expected ':' after object key", "colon expected"));
             }
-            let child = keep.child(&key);
+            let child = keep.child(&key, matched);
             let retain = !matches!(child, Keep::Skip);
             let value = self.value(depth, child)?;
             let value = if keys_only { Value::Null } else { value };

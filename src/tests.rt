@@ -877,7 +877,7 @@ fn streaming_folds_keep_only_the_selected_item_fields() {
         ("reduce .rows[] as $r (10; . - $r.t)", "3"),
     ] {
         let expr = crate::parser::parse(query).unwrap();
-        let (keys, mut fold) = crate::aggregate::plan(&expr).unwrap();
+        let (keys, mut fold) = crate::aggregate::plan(&expr, &Vec::new()).unwrap();
         fold.begin();
         if query == ".rows | length" {
             assert!(fold.item_path().is_none());
@@ -913,7 +913,82 @@ fn streaming_folds_require_pure_single_valued_updates() {
         "foreach .[] as $x (0; . + $x)",
     ] {
         let expr = crate::parser::parse(code).unwrap();
-        assert!(crate::aggregate::plan(&expr).is_none());
+        assert!(crate::aggregate::plan(&expr, &Vec::new()).is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn conditional_folds_read_only_the_predicate_and_mapped_fields() {
+    use crate::json::ArraySink;
+    let vars = vec![("s".to_string(), json::Value::Str("error".to_string()))];
+    for (query, expected) in [
+        ("map(select(.status == $s)) | length", "2"),
+        ("[.[] | select(.status == $s) | .ms] | add", "15"),
+        ("sum(.[] | select(.status == $s) | .ms)", "15"),
+        ("reduce (.[] | select(.status == $s)) as $x (10; . + $x.ms)", "25"),
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        let (keys, mut p) = crate::aggregate::plan(&expr, &vars).unwrap();
+        let fields = p.item_fields().unwrap();
+        assert_eq!(fields.len(), if expected == "2" { 1 } else { 2 });
+        assert!(fields.iter().any(|s| s == "status"));
+        let data = r#"[{"status":"ok","ms":{}},{"status":"error","ms":9,"body":"x"},{"st\u0061tus":"error","ms":6}]"#;
+        for size in 1..=17 {
+            let mut input = json::Stream::new(BufReader::with_capacity(size,
+                Cursor::new(data.as_bytes().to_vec())));
+            input.read_fold(&keys, &mut p).unwrap().unwrap();
+            let result = p.finish().unwrap().unwrap();
+            assert_eq!(json::stringify(&result).as_str(), expected);
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn summary_resets_all_folds_under_a_replaced_branch() {
+    let query = r#"{count:(.req.rows|length), sum:(.req.rows|map(.n)|add), first:.req.rows[0].n, total:.usage.total}"#;
+    let expr = crate::parser::parse(query).unwrap();
+    let mut tree = crate::aggregate::Node::compile(&expr, &Vec::new(), false).unwrap();
+    let runtime = eval::Runtime::new(Vec::new(), Vec::new());
+    let data = r#"{"req":{"rows":[1]},"req":{"rows":[{"n":3,"extra":1},{"n":4}]},"usage":{"total":9,"body":"x"},"log":[3]}"#;
+    for size in 1..=25 {
+        let mut input = json::Stream::new(BufReader::with_capacity(size,
+            Cursor::new(data.as_bytes().to_vec())));
+        let row = input.read_summary(&mut tree).unwrap().unwrap();
+        assert_eq!(json::stringify(&row).as_str(), r#"{"req":{"rows":null},"usage":{"total":9}}"#);
+        let result = tree.finish(&expr, &row, &runtime).unwrap();
+        assert_eq!(json::stringify(&result).as_str(), r#"{"count":2,"sum":7,"first":3,"total":9}"#);
+    }
+}
+
+#[test]
+#[unconfined]
+fn streaming_groups_preserve_order_aliases_and_conditional_counts() {
+    use crate::json::ArraySink;
+    let query = r#"group_by(.run) | map({key:.[0].run,n:length,ms:(map(.ms)|add),calls:(map(select(.ok)|.id)|unique|length)})"#;
+    let expr = crate::parser::parse(query).unwrap();
+    let (_, mut p) = crate::aggregate::plan(&expr, &Vec::new()).unwrap();
+    assert_eq!(p.item_fields().unwrap().len(), 4);
+    p.begin();
+    for row in [
+        r#"{"run":"x","ms":4,"ok":true,"id":"c"}"#,
+        r#"{"run":1,"ms":5,"ok":false}"#,
+        r#"{"run":b"x","ms":2,"ok":true,"id":"c"}"#,
+        r#"{"run":1.0,"ms":1,"ok":false}"#,
+    ] {
+        p.push(&cli::single(row).unwrap());
+    }
+    let result = p.finish().unwrap().unwrap();
+    assert_eq!(json::stringify(&result).as_str(),
+        r#"[{"key":1,"n":2,"ms":6,"calls":0},{"key":"x","n":2,"ms":6,"calls":1}]"#);
+    for q in [
+        "group_by(.k) | map(.)", "group_by(.k?) | map(length)",
+        "map(select(.x,.y)) | length", "map(select(input)) | length",
+        "map(select(.x) | inputs) | add", "group_by(input) | map(length)",
+    ] {
+        let expr = crate::parser::parse(q).unwrap();
+        assert!(crate::aggregate::plan(&expr, &Vec::new()).is_none());
     }
 }
 

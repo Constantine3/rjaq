@@ -118,7 +118,7 @@ impl<'a> Env<'a> {
     }
 }
 
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     !matches!(v, Value::Null | Value::Bool(false))
 }
 
@@ -166,6 +166,13 @@ pub fn run(
 // The streaming planner admits only literal, nonoptional keys. Reuse
 // the ordinary lookup rules for null, sparse indices and mixed XJON keys.
 pub(crate) fn fixed_path(input: &Value, keys: &[Value]) -> Result<Value, String> {
+    if let [key] = keys {
+        match input {
+            Value::Object(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
+            Value::Map(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
+            _ => {}
+        }
+    }
     let mut value = input.clone();
     for key in keys {
         let mut next = Value::Null;

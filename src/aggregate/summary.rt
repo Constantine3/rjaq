@@ -1,0 +1,180 @@
+//! Compile a fixed-key output object into a tree of input paths. Folds
+//! at the same leaf share one pass over the items. Keep values and errors
+//! separate by output position, even when two columns have the same name.
+use super::{field, nth, plan, Needs, Plan};
+use crate::cli::{Bindings, Failure};
+use crate::json::{self, ArraySink, Value};
+use crate::parser::Expr;
+use crate::{eval, Runtime};
+
+#[derive(Drop)]
+pub(crate) struct Batch {
+    pub(super) fields: Needs,
+    pub(super) plans: Vec<(usize, Plan)>,
+}
+
+impl Batch {
+    pub(super) fn new() -> Self {
+        Self { fields: Some(Vec::new()), plans: Vec::new() }
+    }
+
+    pub(super) fn add(&mut self, index: usize, p: Plan) {
+        p.spec.include(&mut self.fields);
+        self.plans.push((index, p));
+    }
+
+    pub(super) fn result(&mut self, index: usize) -> Result<Option<Value>, Failure> {
+        match self.plans.iter_mut().find(|(i, _)| *i == index) {
+            Some((_, p)) => p.finish(),
+            None => Ok(None),
+        }
+    }
+}
+
+impl ArraySink for Batch {
+    fn reset(&mut self) {
+        for (_, p) in &mut self.plans { p.reset(); }
+    }
+
+    fn begin(&mut self) {
+        for (_, p) in &mut self.plans { p.begin(); }
+    }
+
+    fn counts_input(&self) -> bool {
+        self.plans.iter().all(|(_, p)| p.counts_input())
+    }
+
+    fn set_count(&mut self, n: usize) {
+        for (_, p) in &mut self.plans { p.set_count(n); }
+    }
+
+    fn item_fields(&self) -> Option<&[String]> {
+        self.fields.as_deref()
+    }
+
+    fn push(&mut self, item: &Value) {
+        for (_, p) in &mut self.plans { p.push(item); }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) enum Node {
+    Whole,
+    Branch(Vec<(String, Node)>),
+    Folds(Batch),
+}
+
+impl Node {
+    // Whole values and reductions over the same subtree cannot be
+    // projected independently. Leave those queries to the evaluator.
+    fn add(&mut self, path: &[Value], index: usize, fold: Option<Plan>) -> Option<()> {
+        if let Some((Value::Str(key), tail)) = path.split_first() {
+            let Self::Branch(children) = self else {
+                return if fold.is_none() && matches!(self, Self::Whole) { Some(()) } else { None };
+            };
+            if let Some((_, child)) = children.iter_mut().find(|(s, _)| s == key) {
+                return child.add(tail, index, fold);
+            }
+            let mut child = Self::Branch(Vec::new());
+            child.add(tail, index, fold)?;
+            children.push((key.clone(), child));
+        } else if let Some(p) = fold {
+            if !path.is_empty() { return None; }
+            if matches!(self, Self::Branch(c) if c.is_empty()) {
+                *self = Self::Folds(Batch::new());
+            }
+            let Self::Folds(batch) = self else { return None; };
+            batch.add(index, p);
+        } else {
+            if self.has_folds() { return None; }
+            *self = Self::Whole;
+        }
+        Some(())
+    }
+
+    fn has_folds(&self) -> bool {
+        match self {
+            Self::Whole => false,
+            Self::Folds(_) => true,
+            Self::Branch(nodes) => nodes.iter().any(|(_, n)| n.has_folds()),
+        }
+    }
+
+    // A later duplicate ancestor replaces even a subtree that failed.
+    pub(crate) fn reset(&mut self) {
+        match self {
+            Self::Whole => {}
+            Self::Folds(batch) => batch.reset(),
+            Self::Branch(nodes) => {
+                for (_, n) in nodes { n.reset(); }
+            }
+        }
+    }
+
+    fn result(&mut self, index: usize) -> Result<Option<Value>, Failure> {
+        match self {
+            Self::Whole => {}
+            Self::Folds(batch) => return batch.result(index),
+            Self::Branch(nodes) => {
+                for (_, n) in nodes {
+                    if let Some(v) = n.result(index)? { return Ok(Some(v)); }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn compile(expr: &Expr, vars: &Bindings, slurp: bool) -> Option<Self> {
+        let Expr::Object(pairs) = expr else { return None; };
+        let mut root = Self::Branch(Vec::new());
+        for (i, (key, value)) in pairs.iter().enumerate() {
+            let Expr::Literal(Value::Str(name)) = key else { return None; };
+            if let Some(e) = value {
+                if let Some((path, p)) = plan(e, vars) {
+                    root.add(&path, i, Some(p))?;
+                } else {
+                    let f = field(e, None)?;
+                    if f.identity() { return None; }
+                    if f.default.is_none() && let Some((prefix, spec)) = nth(&f.path) {
+                        root.add(prefix, i, Some(Plan::new(spec)))?;
+                    } else if f.literal.is_none() {
+                        root.add(&f.path, i, None)?;
+                    }
+                }
+            } else {
+                root.add(&[Value::Str(name.clone())], i, None)?;
+            }
+        }
+        if matches!(root, Self::Whole) || (slurp && !matches!(root, Self::Folds(_))) {
+            return None;
+        }
+        Some(root)
+    }
+
+    #[unconfined]
+    pub(crate) fn finish(
+        &mut self, expr: &Expr, row: &Value, runtime: &Runtime,
+    ) -> Result<Value, Failure> {
+        let Expr::Object(pairs) = expr else { return Err((5, "expected summary".to_string())); };
+        let mut result = Value::object(Vec::new());
+        for (i, (key, column)) in pairs.iter().enumerate() {
+            let Expr::Literal(k) = key else { return Err((5, "expected fixed key".to_string())); };
+            let value = if let Some(v) = self.result(i)? {
+                v
+            } else if let Some(e) = column {
+                // A missing path or a non-array retains its original value
+                // and must follow the normal filter's type and error rules.
+                let mut slot = Value::Null;
+                eval::run(e, row, runtime, &mut |v| {
+                    slot = v.clone();
+                    Ok(())
+                }).map_err(|e| (5, e))?;
+                slot
+            } else {
+                eval::fixed_path(row, std::slice::from_ref(k)).map_err(|e| (5, e))?
+            };
+            json::insert(&mut result, k.clone(), value);
+        }
+        Ok(result)
+    }
+}
