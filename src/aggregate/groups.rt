@@ -179,6 +179,13 @@ impl Grouping {
 
     pub(super) fn payload(&self, row: &Value) -> Payload {
         if matches!(self.output, Output::Count) { return Payload::KeyOnly; }
+        // A positional scalar needs just one field. Keep all positions,
+        // including rows with errors, until the stable merge picks one.
+        if let (Output::Scalar, [Spec { kind: Kind::Nth(_), field, test: None, .. }]) = (&self.output, self.stats.as_slice())
+            && let Some(Value::Int(n)) = field.borrowed(row)
+        {
+            return Payload::Projected(*n);
+        }
         if let (Output::Scalar, [Spec { kind: Kind::Best(choice), .. }]) = (&self.output, self.stats.as_slice())
             && let Some((rank, value)) = choice.integers(row)
         {
@@ -194,7 +201,11 @@ impl Grouping {
 
     pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
         if let Some(test) = &self.test && !test.accepts(row)? { return Ok(()); }
-        let i = groups.index.position(self.key(row)?, self.limit)?;
+        let i = if self.keys.len() > 1 && let Some(last) = groups.index.adjacent(&self.keys, row) {
+            last
+        } else {
+            groups.index.position(self.key(row)?, self.limit)?
+        };
         match &mut groups.results {
             Results::Count => {}
             Results::Lengths(counts) => {
@@ -429,6 +440,14 @@ impl<'a, 'b> Sorted<'a, 'b> {
         if self.error.is_some() { return Ok(()); }
         let row = match row {
             Payload::KeyOnly => return Ok(()),
+            Payload::Projected(n) => {
+                let Some(p) = self.values.first_mut() else { return Err((5, "missing projection".to_string())); };
+                if let State::Nth(left, slot) = &mut p.state {
+                    if *left == 0 && slot.is_none() { *slot = Some(Value::Int(n)); }
+                    *left = left.saturating_sub(1);
+                }
+                return Ok(());
+            }
             Payload::Integers(rank, n) => {
                 let Some(p) = self.values.first_mut() else { return Err((5, "missing winner".to_string())); };
                 if let State::Best(w) = &mut p.state { w.push_integers(rank, n); }
@@ -444,9 +463,11 @@ impl<'a, 'b> Sorted<'a, 'b> {
         for (i, (spec, p)) in g.stats.iter().zip(self.values.iter_mut()).enumerate() {
             if p.map_error.is_some() { continue; }
             if let Kind::Groups(inner) = &spec.kind {
-                let sorter = self.nested.get_mut(i).and_then(|n| n.as_mut())
+                let mut sorter = self.nested.get_mut(i).and_then(|n| n.take())
                     .ok_or((5, "missing nested sorter".to_string()))?;
-                match sorter.push(inner, self.budget, &row) {
+                let result = sorter.push(inner, self.budget, &row, self.stage.as_deref_mut(), &mut self.nested);
+                if let Some(slot) = self.nested.get_mut(i) { *slot = Some(sorter); }
+                match result {
                     Ok(()) => {}
                     Err((5, e)) => p.map_error = Some(e),
                     Err(e) => return Err(e),

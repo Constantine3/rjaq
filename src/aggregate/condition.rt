@@ -30,7 +30,7 @@ pub(super) fn include(needs: &mut Needs, path: &[Value]) {
 }
 
 impl Field {
-    fn borrowed<'a>(&'a self, row: &'a Value) -> Option<&'a Value> {
+    pub(super) fn borrowed<'a>(&'a self, row: &'a Value) -> Option<&'a Value> {
         if self.length || self.default.is_some() { return None; }
         if let Some(v) = &self.literal { return Some(v); }
         match (row, self.path.as_slice()) {

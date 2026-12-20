@@ -302,11 +302,15 @@ impl Program {
             }
             return Ok(status);
         }
+        let mut predicate = None;
         let mode = match format {
             "json" if opts.stream => JsonInput::Events(json::Events::new(opts.stream_errors)),
             "json" if !opts.slurp && !opts.null_input => {
                 match selected_fields(&self.expr) {
-                    Some(fields) => JsonInput::Fields(fields),
+                    Some(fields) => {
+                        predicate = aggregate::Predicate::compile(&self.expr, &vars);
+                        JsonInput::Fields(fields)
+                    }
                     None => JsonInput::Records(projection(&self.expr).unwrap_or_default()),
                 }
             }
@@ -323,7 +327,16 @@ impl Program {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, &mut status, batch)?;
             } else {
                 while let Some(value) = runtime.next_input()? {
-                    self.apply(&self.expr, &runtime, &value, sink, &mut status, batch)?;
+                    let mut expr = &self.expr;
+                    if let Some((test, tail)) = &predicate {
+                        // Keep the original evaluator's diagnostics on type errors.
+                        match test.accepts(&value) {
+                            Ok(false) => continue,
+                            Ok(true) => expr = tail,
+                            Err(_) => {}
+                        }
+                    }
+                    self.apply(expr, &runtime, &value, sink, &mut status, batch)?;
                 }
             }
             Ok(status)
@@ -533,7 +546,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.8.0");
+        println!("rjaq 0.9.0");
         return Ok(0);
     }
     if opts.help {

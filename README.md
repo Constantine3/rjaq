@@ -46,20 +46,26 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-Summing the latest token counts for 1,000,000 interleaved call IDs with a
-4 MiB sort buffer took **1.41 s in 0.8.0, down from 3.83 s in 0.7.0**.
-Peak RSS fell from 8.11 to 6.85 MiB. With enough memory, the default is
-faster at 1.13 s and 65.60 MiB peak RSS.
+Filtering 100,000 tool calls for failures took **39.33 ms** in rjaq 0.9.0,
+down from 65.43 ms in 0.8.0. Peak RSS rose from 2.10 to 2.32 MiB.
+OpenTelemetry parent lookups fell from 17.96 to **15.35 ms**.
+The chart shows medians of 9 runs on Linux x86-64.
 
-`-s --max-group-bytes 4194304` limits each group sort buffer and the final
-JSON output buffer separately. Nested groups and large results can spill
-to disk. The [guide](docs/guide.md) covers `--spill-dir`, `--no-spill`,
-`--max-groups` and the scope of the budget.
+![Time and peak RSS for trace filters and OpenTelemetry parent lookups](docs/trace-benchmarks.svg)
 
-This chart shows medians of 3 runs over 400,000 call snapshots on Linux
-x86-64. rjaq uses 1 MiB per buffer. jq and jaq use their default settings.
+<details>
+<summary>Nested groups and large results</summary>
+
+`-s --max-group-bytes 1048576` shares 1 MiB across the outer sort, nested
+sorts and staged JSON output. Computing 3 nested statistics together on
+400,000 snapshots reduced peak RSS from 8.60 to 6.07 MiB and elapsed time
+from 1,098.27 to 770.30 ms. The chart shows medians of 3 runs with jq and
+jaq at their defaults. The [guide](docs/guide.md) explains the shared
+limit, additional memory use, `--spill-dir`, `--no-spill` and `--max-groups`.
 
 ![Time and peak RSS for nested groups and large outputs](docs/budget-benchmarks.svg)
+
+</details>
 
 <details>
 <summary>Public SWE-smith and Berkeley BFCL data</summary>
@@ -74,7 +80,7 @@ It shows medians of 5 runs. Compare bars within each row.
 </details>
 
 <details>
-<summary>Call IDs, model context, OpenTelemetry and MCP tools</summary>
+<summary>Call IDs, model context and MCP tools</summary>
 
 These charts show medians of 9 runs. The first uses the default in-memory
 index to count distinct IDs or sum the latest token counts. The second
@@ -82,7 +88,7 @@ starts with a `--stream` query, which jaq 3.2.0 does not support.
 
 ![Time and peak RSS for grouped call snapshots](docs/group-benchmarks.svg)
 
-![Wall time and peak RSS across six AI workloads](docs/ai-benchmarks.svg)
+![Wall time and peak RSS across five AI workloads](docs/ai-benchmarks.svg)
 
 </details>
 

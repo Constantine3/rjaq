@@ -7,6 +7,18 @@ from pathlib import Path
 REPORT = Path("docs/ai-benchmarks.md")
 TOOLS = ("rjaq", "jq", "jaq")
 # Report row, English caption, Chinese caption. Each caption occupies two lines.
+TRACES = [
+    ("Select failed tool calls",
+     ("Filter failed calls", "100,000 calls"), ("筛选失败调用", "100,000 次调用")),
+    ("Filter tool calls by status and duration",
+     ("Status + duration", "100,000 calls"), ("按状态和耗时筛选", "100,000 次调用")),
+    ("Count errors in 100,000 calls",
+     ("Count errors", "100,000 calls"), ("统计错误", "100,000 次调用")),
+    ("Find span links and missing parents in 128 traces",
+     ("Check span links", "128 traces"), ("检查父子关系", "128 条轨迹")),
+]
+
+
 WORKLOADS = [
     ("Read token count via `--stream` past one 64 MiB string",
      ("Read token count", "64 MiB · --stream"), ("读取 token 数", "64 MiB · --stream")),
@@ -16,8 +28,6 @@ WORKLOADS = [
      ("Latest snapshots", "18,432 out of order"), ("取最新快照", "18,432 条乱序记录")),
     ("Sum token usage across 1,536 turns",
      ("Sum tokens", "1,536 turns"), ("汇总 token 用量", "1,536 轮对话")),
-    ("Find span links and missing parents in 128 traces",
-     ("Check span links", "128 traces"), ("检查父子关系", "128 条轨迹")),
     ("Measure 4,096 MCP tool attempts",
      ("MCP tools", "4,096 attempts"), ("MCP 工具", "4,096 次调用尝试")),
 ]
@@ -40,6 +50,8 @@ BUDGETS = [
      ("Result objects", "200,000 calls"), ("结果对象", "200,000 次调用")),
     ("Emit two nested arrays of 200,000 counts",
      ("Nested arrays", "200,000 items each"), ("嵌套数组", "每组 200,000 项")),
+    ("Compute three nested statistics and emit token arrays",
+     ("Shared budget", "3 nested statistics"), ("共享预算", "3 项嵌套统计")),
 ]
 
 
@@ -113,7 +125,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
     if relative:
         text(500, 30, note, "note")
     elif workloads is BUDGETS:
-        text(500, 30, "rjaq 每个缓冲区 1 MiB" if zh else "rjaq · 1 MiB per buffer", "note")
+        text(500, 30, "rjaq 共享 1 MiB" if zh else "rjaq · 1 MiB shared", "note")
     text(944, 30, lower, "note", "end")
     text(16, 78, "场景" if zh else "Workload", "label")
     for i, (_, en, cn) in enumerate(workloads):
@@ -154,6 +166,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 def charts():
     versions, rows = read_table()
     for stem, workloads, en, cn in [
+        ("trace-benchmarks", TRACES, "Trace filters and OpenTelemetry span links", "轨迹筛选和 OpenTelemetry 父子关系"),
         ("budget-benchmarks", BUDGETS, "Nested groups and JSON output", "嵌套分组和 JSON 输出"),
         ("public-benchmarks", PUBLIC, "Public agent data", "公开智能体数据性能对比"),
         ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),

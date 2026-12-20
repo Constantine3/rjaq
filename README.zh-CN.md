@@ -46,18 +46,24 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-对 1,000,000 个调用 ID 的乱序快照，设置 4 MiB 排序缓冲区后，取最新 token 数并求和
-的耗时从 0.7.0 的 **3.83 秒降到 0.8.0 的 1.41 秒**，峰值常驻内存从 8.11 MiB 降至
-6.85 MiB。内存充足时默认设置更快，耗时 1.13 秒，峰值常驻内存 65.60 MiB。
+从 100,000 次工具调用中筛选失败记录，rjaq 0.9.0 用时 **39.33 ms**，0.8.0 用时
+65.43 ms。峰值常驻内存从 2.10 MiB 增至 2.32 MiB。OpenTelemetry 父子关系查询
+用时从 17.96 ms 降至 **15.35 ms**。下图取 Linux x86-64 上 9 次测量的中位数。
 
-`-s --max-group-bytes 4194304` 分别限制每个分组排序缓冲区和最终 JSON 输出缓冲区。
-嵌套分组和大结果可溢写到磁盘。[使用指南](docs/guide.zh-CN.md)介绍了 `--spill-dir`、
-`--no-spill`、`--max-groups` 和预算范围。
+![轨迹筛选和 OpenTelemetry 父子关系查询的耗时与峰值常驻内存](docs/trace-benchmarks.zh-CN.svg)
 
-下图对比 400,000 条调用快照的处理开销，取 Linux x86-64 上 3 次测量的中位数。
-rjaq 每个缓冲区限制为 1 MiB，jq 和 jaq 使用默认设置。
+<details>
+<summary>嵌套分组与大结果输出</summary>
+
+`-s --max-group-bytes 1048576` 让首层排序、嵌套排序和暂存的 JSON 输出共享 1 MiB。
+在 400,000 条快照上同时计算 3 项嵌套统计，峰值常驻内存从 8.60 MiB 降至 6.07 MiB，
+耗时从 1,098.27 ms 降至 770.30 ms。下图取 3 次测量的中位数，jq 和 jaq 使用默认设置。
+[使用指南](docs/guide.zh-CN.md)说明了共享额度、额外内存开销以及 `--spill-dir`、
+`--no-spill` 和 `--max-groups` 的用法。
 
 ![嵌套分组和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
+
+</details>
 
 <details>
 <summary>公开数据集 SWE-smith 和 Berkeley BFCL</summary>
@@ -71,14 +77,14 @@ rjaq 每个缓冲区限制为 1 MiB，jq 和 jaq 使用默认设置。
 </details>
 
 <details>
-<summary>调用 ID、模型上下文、OpenTelemetry 和 MCP 工具</summary>
+<summary>调用 ID、模型上下文和 MCP 工具</summary>
 
 以下两图取 9 次测量的中位数。第一张图采用默认内存索引，统计不同 ID 的数量或
 按组汇总最新 token 数。第二张图的首项使用 `--stream`，jaq 3.2.0 不支持该选项。
 
 ![调用快照分组的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
 
-![六个 AI 场景下的耗时与峰值常驻内存](docs/ai-benchmarks.zh-CN.svg)
+![五个 AI 场景下的耗时与峰值常驻内存](docs/ai-benchmarks.zh-CN.svg)
 
 </details>
 

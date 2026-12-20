@@ -108,6 +108,20 @@ impl Index {
         }
     }
 
+    // Span and retry snapshots often arrive together. Compare simple
+    // compound keys in place before allocating another array of IDs.
+    pub(super) fn adjacent(&self, paths: &[Vec<Value>], row: &Value) -> Option<usize> {
+        let (Self::Mixed(t), Value::Object(fields)) = (self, row) else { return None; };
+        if !t.slots.is_empty() { return None; }
+        let Value::Array(prior) = t.keys.last()? else { return None; };
+        if prior.len() != paths.len() { return None; }
+        for (path, old) in paths.iter().zip(prior.iter()) {
+            let [key] = path.as_slice() else { return None; };
+            if !ops::compare(fields.lookup(key).unwrap_or(&Value::Null), old).is_eq() { return None; }
+        }
+        t.keys.len().checked_sub(1)
+    }
+
     pub(super) fn position(&mut self, key: Value, limit: Option<usize>) -> Result<usize, String> {
         if let Self::Integers(t) = self && t.keys.is_empty() && matches!(key, Value::Str(_)) {
             *self = Self::Strings(Table { keys: Vec::new(), slots: Vec::new() });

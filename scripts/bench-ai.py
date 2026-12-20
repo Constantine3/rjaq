@@ -50,7 +50,7 @@ def group_fixtures(root):
 
 
 def budget_fixtures(root):
-    """Isolate one large inner table, a wide output and a nested array."""
+    """Exercise one inner table, wide output, nested arrays and competing sorters."""
     count = 200_000
     source = next(path for case, path, _, _ in group_fixtures(root) if case == "shuffled IDs")
     tokens = [1 + i % 100 for i in range(count)]
@@ -61,6 +61,9 @@ def budget_fixtures(root):
          compact([dict(id=i, tokens=value) for i, value in enumerate(tokens)])),
         ("nested arrays", source, ["-s", "group_by(.seq) | map(group_by(.call_id) | map(.[0].tokens))"],
          compact([[0] * count, tokens])),
+        ("shared budget", source, ["-s", "group_by(.seq) | map({calls:(unique_by(.call_id)|length),"
+                                   "sizes:(unique_by(.tokens)|length),tokens:(group_by(.call_id)|map(.[0].tokens))})"],
+         compact([dict(calls=count, sizes=1, tokens=[0] * count), dict(calls=count, sizes=100, tokens=tokens)])),
     ]
 
 
@@ -313,7 +316,9 @@ def main():
     p.add_argument("--check-otel", action="store_true",
                    help="Require lower time and peak RSS for the span query than --before")
     p.add_argument("--budget-suite", action="store_true",
-                   help="Nested groups and large outputs with 1 MiB buffers in both rjaq versions")
+                   help="Nested groups and large outputs with --max-group-bytes 1048576")
+    p.add_argument("--check-trace", action="store_true",
+                   help="Require faster trace filtering, error counting and span links than --before")
     p.add_argument("--check-ids", action="store_true",
                    help="Require faster sparse numeric and string ID aggregation than --before")
     p.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
@@ -325,7 +330,7 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
-    checking = checking or args.check_otel or args.check_ids
+    checking = checking or args.check_otel or args.check_ids or args.check_trace
     if args.budget_suite and (checking or args.public_dir or args.large_prompt):
         p.error("--budget-suite runs separately from other workloads")
     if args.download and not args.public_dir:
@@ -389,13 +394,20 @@ def main():
     if args.budget_suite:
         for case, _, _, _ in workloads:
             if medians[case, "rjaq"]["peak_MiB"] >= 16:
-                raise SystemExit(f"{case} exceeded 16 MiB RSS with 1 MiB buffers")
+                raise SystemExit(f"{case} reached 16 MiB RSS with --max-group-bytes 1048576")
     check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming,
-                  args.check_groups, args.check_otel, args.check_ids)
+                  args.check_groups, args.check_otel, args.check_ids, args.check_trace)
 
 
-def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False):
+def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False, trace=False):
     checks = []
+    failures = []
+    if trace:
+        checks.extend((case, "ms", "before") for case in ("trace", "trace detail", "trace errors", "span edges"))
+        # A failed compact-field probe must not rescan long, split strings.
+        for case in ("assistant tokens", "context summary"):
+            if medians[case, "rjaq"]["ms"] > 1.10 * medians[case, "before"]["ms"]:
+                failures.append(f"{case} took over 10% longer than --before")
     if ids:
         checks.extend([(case, "ms", "before") for case in ("sparse IDs", "string IDs")])
     if otel:
@@ -409,7 +421,6 @@ def check_results(medians, traces, summaries, streaming, groups, otel=False, ids
         for case in ("trace errors", "assistant tokens", "context fields", "context summary",
                      "status groups", "run groups", "retry groups"):
             checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
-    failures = []
     if streaming:
         for case in ("prompt events", "event length", "event suffix"):
             if medians[case, "rjaq"]["peak_MiB"] >= 8:

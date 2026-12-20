@@ -312,11 +312,10 @@ still use more memory. The default is unlimited.
 ### Budget the grouping buffer
 
 For supported `-s` JSON grouping and distinct counts, `--max-group-bytes N`
-sets a positive byte limit on each outer or nested group sort buffer and
-on the final JSON output buffer separately. The default uses an in-memory
-index. Both examples allow 4 MiB per buffer and spill in the current
-directory. The second emits one record per run with snapshot counts in
-call ID order.
+sets one positive byte limit shared by the outer sort, all nested sorts
+and staged JSON output. The default uses an in-memory index. Both examples
+share 4 MiB across these buffers and spill in the current directory.
+The second emits one record per run with snapshot counts in call ID order.
 
 ```sh
 rjaq -cs --max-group-bytes 4194304 --spill-dir . \
@@ -325,32 +324,41 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . \
   'group_by(.run_id) | map({run:.[0].run_id,calls:(group_by(.call_id) | map(length))}) | .[]' calls.jsonl
 ```
 
-- Multiple buffers may be live at once. The sort budget includes keys,
-  projected records and spare container capacity. Each reference to a
-  shared child is charged separately. Child runs close with their parent group.
-- Full sort buffers become sorted runs. Integer ranks and values use compact
-  records. Intermediate merges forward encoded rows for decoding in the
+- The shared budget counts keys, projected records, pending output and
+  spare container capacity. Each reference to a shared child is charged
+  separately. Space released by a sort or output becomes available to
+  the other buffers. Child runs close with their parent group.
+- When space runs out, rjaq can move staged output to disk and spill the
+  largest sort buffer among sibling statistics. Integer ranks and values
+  use compact records. Intermediate merges forward encoded rows for decoding in the
   final reduction. Merges read up to 8 runs at a time and preserve arrival
   order for ties and floating-point addition. `--max-groups` still counts
   distinct keys at the first level.
-- Direct arrays and a terminal `.[]` format one item at a time. Results
-  exceeding the output budget stay in a temporary file until all groups
-  succeed. A failed final projection leaves no partial output for that
+- Direct arrays and a terminal `.[]` format one item at a time. Spilled
+  results stay in a temporary file until all groups succeed.
+  A failed final projection leaves no partial output for that
   input. Choose a local disk with spare space using `--spill-dir DIR`.
   The default is `TMPDIR` or `/tmp` if unset or empty. Files are created
   exclusively with mode `0600`, unlinked before writing and reclaimed on
   close. Data is unencrypted. Allow extra space for intermediate runs.
 - An oversized projected row exits with status 5. Replace `--spill-dir DIR`
   with `--no-spill` to exit with status 5 whenever a sort or output buffer
-  needs to spill. Unsupported grouping queries and disk errors exit with status 2.
-- **Total process memory may exceed one buffer's budget.** Input, merge
-  heads, single-group accumulators and formatting one item use additional
+  needs to spill. Since 0.9.0 this can happen even when each buffer would fit
+  on its own in 0.8.0. Unsupported grouping queries and disk errors exit with status 2.
+- **Total process memory may exceed the shared budget.** Input, merge
+  heads, file I/O buffers, single-group accumulators and formatting one item use additional
   space. Objects with duplicate fields, other output formats, filters that
   need a whole array and subsequent independent grouping stages may still
   materialize results. See [measured costs](ai-benchmarks.md#disk-spill).
 
-In the second grouping of the [OpenTelemetry example](../examples/ai/otel.jq),
-rjaq builds one sorted index of string IDs per trace for repeated parent
+For a trace filter such as `select(.status == "error") | .call_id`, rjaq
+compiles the predicate once and reads compact integer and string fields
+directly from the input buffer. Escaped, split or nested fields use the
+full parser. Skipped values still undergo syntax checks.
+
+In the [OpenTelemetry example](../examples/ai/otel.jq), adjacent snapshots
+can reuse the previous compound key. During the second grouping rjaq
+builds one sorted index of string IDs per trace for repeated parent
 lookups. Mixed types, array subsequence matches and redefined builtins
 continue through the general evaluator.
 
@@ -432,11 +440,11 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.8.0 we also reran the `verdict` step for both targets with
+For 0.9.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 54 `#[total]` annotations
-and 195 `ensures` clauses across `src/`. Each operation can generate
+[Source counts](../scripts/check-dialect.py) include 55 `#[total]` annotations
+and 199 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -448,7 +456,7 @@ additional proof obligations.
 | [Integer blocks](../src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](../src/cursor.rt) | Progress, saturating bounds, parser depth |
 | [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
-| [Grouping byte budget](../src/aggregate/spill.rt) | Decide whether used and additional bytes fit the budget without overflowing the addition |
+| [Grouping byte budget](../src/aggregate/spill.rt) | Check additions for overflow and compute the exact allowance of a buffer given the reservations of all others |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
 | [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |

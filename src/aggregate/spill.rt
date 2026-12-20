@@ -7,6 +7,7 @@ use crate::cli::Failure;
 use crate::json::{self, Value};
 use crate::ops;
 use crate::output::Stage;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
@@ -20,6 +21,7 @@ pub(crate) const BUDGET_USAGE: &str =
 pub(super) enum Payload {
     KeyOnly,
     Integers(i64, i64),
+    Projected(i64),
     Row(Value),
     Encoded(Vec<u8>),
 }
@@ -29,6 +31,30 @@ pub(crate) struct Budget<'a> {
     pub(crate) limit: usize,
     pub(crate) dir: &'a str,
     pub(crate) no_spill: bool,
+    used: &'a Cell<usize>,
+}
+
+#[total]
+fn allowance(limit: usize, used: usize, held: usize) -> usize
+    ensures bound { result ≤ limit }
+    ensures exact { held ≤ used → used ≤ limit → result + used ≡ limit + held }
+    ensures invalid { used < held → result ≡ 0 }
+    ensures exceeded { limit < used → result ≡ 0 }
+{
+    if held > used || used > limit { return 0; }
+    limit - (used - held)
+}
+
+impl Budget<'_> {
+    // All copies borrow the same counter for one invocation. A buffer
+    // resizing in place can reuse its own reservation, never its siblings'.
+    pub(crate) fn allowance(self, held: usize) -> usize {
+        allowance(self.limit, self.used.get(), held)
+    }
+
+    pub(crate) fn resize(self, old: usize, new: usize) {
+        self.used.set(self.used.get().saturating_sub(old).saturating_add(new));
+    }
 }
 
 #[derive(Drop)]
@@ -39,8 +65,8 @@ struct Record {
 }
 
 // Charge owned capacities, including spare slots. Charge shared children
-// again for each reference. This budget covers the run buffer only, not
-// the input row under construction, allocator overhead or result storage.
+// again for each reference. The input row, merge heads and formatter
+// scratch are separate from the shared sort and staged output budget.
 fn heap(v: &Value) -> usize {
     match v {
         Value::Str(s) | Value::Decimal(s) | Value::Big(s) => s.capacity(),
@@ -69,6 +95,13 @@ fn heap(v: &Value) -> usize {
     }
 }
 
+fn extra_bytes(key: &Value, row: &Payload) -> usize {
+    heap(key).saturating_add(match row {
+        Payload::Row(v) => heap(v),
+        _ => 0,
+    })
+}
+
 #[total]
 fn fits(used: usize, extra: usize, limit: usize) -> bool
     ensures admitted { result ≡ true → used + extra ≤ limit }
@@ -84,6 +117,13 @@ struct Buffer {
 }
 
 impl Buffer {
+    fn claim(&mut self, extra: usize, budget: Budget<'_>) -> bool {
+        let old = self.used;
+        if !self.reserve(extra, budget.allowance(old)) { return false; }
+        budget.resize(old, self.used);
+        true
+    }
+
     fn reserve(&mut self, extra: usize, limit: usize) -> bool {
         if !fits(self.used, extra, limit) { return false; }
         if self.rows.len() == self.rows.capacity() {
@@ -139,12 +179,13 @@ pub(crate) fn temporary(dir: &str) -> Result<File, Failure> {
 struct Writer {
     file: BufWriter<File>,
     bytes: Vec<u8>,
+    last_id: Option<i64>,
 }
 
 impl Writer {
     #[unconfined]
     fn new(dir: &str) -> Result<Self, Failure> {
-        Ok(Self { file: BufWriter::new(temporary(dir)?), bytes: Vec::new() })
+        Ok(Self { file: BufWriter::new(temporary(dir)?), bytes: Vec::new(), last_id: None })
     }
 
     // The low bits describe the payload. Bit 2 selects an XJON key
@@ -152,9 +193,18 @@ impl Writer {
     // through intermediate passes and decode only in the final reducer.
     #[unconfined]
     fn push(&mut self, key: &Value, row: &Payload) -> Result<(), Failure> {
+        // Consecutive equal keys in a distinct count have no payload or
+        // ordering effects. Coalesce them on both initial and merged runs.
+        let id = match (key, row) {
+            (Value::Int(n), Payload::KeyOnly) => Some(*n),
+            _ => None,
+        };
+        if id.is_some() && self.last_id == id { return Ok(()); }
+        self.last_id = id;
         let tag = match row {
             Payload::KeyOnly => 0,
             Payload::Integers(..) => 1,
+            Payload::Projected(_) => 3,
             _ => 2,
         };
         let bytes = &mut self.bytes;
@@ -169,6 +219,7 @@ impl Writer {
         }
         match row {
             Payload::KeyOnly => {}
+            Payload::Projected(n) => bytes.extend_from_bytes(&n.to_le_bytes()),
             Payload::Integers(rank, value) => {
                 bytes.extend_from_bytes(&rank.to_le_bytes());
                 bytes.extend_from_bytes(&value.to_le_bytes());
@@ -223,6 +274,7 @@ fn next(input: &mut BufReader<File>) -> Result<Option<(Value, Payload)>, Failure
         0 => Payload::KeyOnly,
         1 => Payload::Integers(integer(input)?, integer(input)?),
         2 => Payload::Encoded(line(input)?),
+        3 => Payload::Projected(integer(input)?),
         _ => return Err((2, "invalid spill record".to_string())),
     };
     Ok(Some((key, row)))
@@ -281,8 +333,8 @@ fn write_run(dir: &str, buffer: Buffer) -> Result<File, Failure> {
 // Merge adjacent ranges of the same size like carries in a base-eight
 // counter. Even one row per run needs only logarithmically many files.
 #[unconfined]
-fn spill(dir: &str, buffer: Buffer, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
-    runs.push((0, write_run(dir, buffer)?));
+fn enqueue(dir: &str, file: File, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
+    runs.push((0, file));
     let mut level = 0usize;
     while runs.len() >= FAN_IN && runs.get(runs.len().saturating_sub(FAN_IN)).is_some_and(|(n, _)| *n == level) {
         level = level.saturating_add(1);
@@ -301,23 +353,49 @@ pub(super) struct Sorter {
 
 impl Sorter {
     #[unconfined]
-    pub(super) fn push(&mut self, g: &Grouping, budget: Budget<'_>, row: &Value) -> Result<(), Failure> {
+    fn flush(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        let used = self.buffer.used;
+        let file = write_run(budget.dir, std::mem::take(&mut self.buffer))?;
+        budget.resize(used, 0);
+        enqueue(budget.dir, file, &mut self.runs)
+    }
+
+    #[unconfined]
+    pub(super) fn push(
+        &mut self, g: &Grouping, budget: Budget<'_>, row: &Value,
+        mut stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
+    ) -> Result<(), Failure> {
         let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
         let row = g.payload(row);
-        let extra = heap(&key).saturating_add(match &row {
-            Payload::Row(v) => heap(v),
-            _ => 0,
-        });
+        let extra = extra_bytes(&key, &row);
         let limit = budget.limit;
         if !fits(size_of::<Record>(), extra, limit) {
             return Err((5, format!("projected row exceeds --max-group-bytes {}", limit)));
         }
-        if !self.buffer.reserve(extra, limit) {
+        while !self.buffer.claim(extra, budget) {
             if budget.no_spill {
                 return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
             }
-            spill(budget.dir, std::mem::take(&mut self.buffer), &mut self.runs)?;
-            if !self.buffer.reserve(extra, limit) { return Err((5, "cannot fit group row".to_string())); }
+            // A large earlier result must not starve later nested groups.
+            if let Some(s) = stage.take() {
+                s.spill_pending(budget)?;
+                continue;
+            }
+            // Choose the largest live run. Always spilling the requester
+            // can make a small sibling write a file for every input.
+            if let Some(peer) = siblings.iter_mut().flatten().max_by_key(|s| s.buffer.used)
+                && peer.buffer.used > self.buffer.used
+            {
+                peer.flush(budget)?;
+            } else if !self.buffer.rows.is_empty() {
+                self.flush(budget)?;
+            } else {
+                // Ancestors can still hold every slot. Forward this row
+                // without allocating another in-memory run.
+                let mut writer = Writer::new(budget.dir)?;
+                writer.push(&key, &row)?;
+                return enqueue(budget.dir, writer.finish()?, &mut self.runs);
+            }
         }
         let position = self.buffer.rows.len();
         self.buffer.rows.push(Record { key, row, position });
@@ -330,14 +408,24 @@ impl Sorter {
     ) -> Result<Value, Failure> {
         let mut sorted = Sorted::new(g, budget, stage, depth);
         let mut runs = self.runs;
+        let mut held = self.buffer.used;
         if runs.is_empty() {
             for record in self.buffer.ordered() {
+                // The vector allocation stays live for the whole iteration.
+                // Transfer the current key and payload out before recursing.
+                let extra = extra_bytes(&record.key, &record.row);
+                held = held.saturating_sub(extra);
+                budget.resize(extra, 0);
                 sorted.push(record.key, record.row)?;
             }
+            budget.resize(held, 0);
         } else {
             // The last run can participate in the final merge directly.
             // Do not trigger a carry just because it completes a level.
-            runs.push((0, write_run(budget.dir, self.buffer)?));
+            if !self.buffer.rows.is_empty() {
+                runs.push((0, write_run(budget.dir, self.buffer)?));
+            }
+            budget.resize(held, 0);
             while runs.len() > FAN_IN { combine(budget.dir, &mut runs, 0)?; }
             merge(runs, &mut |key, row| sorted.push(key, row))?;
         }
@@ -354,13 +442,14 @@ impl Plan {
         let Kind::Groups(g) = &self.spec.kind else { return Err((2, BUDGET_USAGE.to_string())); };
         let temp = std::env::var("TMPDIR").unwrap_or_default();
         let dir = directory.unwrap_or(if temp.is_empty() { "/tmp" } else { temp.as_str() });
-        let budget = Budget { limit, dir, no_spill };
+        let used = Cell::new(0);
+        let budget = Budget { limit, dir, no_spill, used: &used };
         let mut sorter = Sorter::default();
         let mut error = None;
         while let Some(mut row) = input.read_item(self)? {
             if error.is_some() { continue; }
             row.discard_indexes();
-            match sorter.push(g, budget, &row) {
+            match sorter.push(g, budget, &row, None, &mut []) {
                 Ok(()) => {}
                 Err((5, e)) => error = Some(e),
                 Err(e) => return Err(e),
@@ -385,4 +474,24 @@ fn budget_boundaries() {
     assert!(!buffer.reserve(1, unit + 5));
     assert!(!fits(usize::MAX, 1, usize::MAX));
     assert!(fits(usize::MAX, 0, usize::MAX));
+}
+
+#[test]
+fn sorters_share_capacity_with_output() {
+    let used = Cell::new(0);
+    let unit = size_of::<Record>();
+    let budget = Budget { limit: unit.saturating_mul(2).saturating_add(8), dir: "", no_spill: true, used: &used };
+    let mut a = Buffer::default();
+    let mut b = Buffer::default();
+    assert!(a.claim(3, budget));
+    assert!(b.claim(5, budget));
+    assert_eq!(budget.allowance(0), 0);
+    assert!(!a.claim(1, budget));
+    budget.resize(b.used, 0);
+    assert_eq!(budget.allowance(0), b.used);
+    budget.resize(0, b.used);
+    assert_eq!(budget.allowance(a.used), a.used);
+    assert_eq!(allowance(usize::MAX, usize::MAX, 42), 42);
+    assert_eq!(allowance(5, 6, 2), 0);
+    assert_eq!(allowance(5, 4, 5), 0);
 }
