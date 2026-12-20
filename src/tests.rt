@@ -827,6 +827,31 @@ fn projected_records_discard_siblings_but_validate_their_tokens() {
 
 #[test]
 #[unconfined]
+fn trace_selection_keeps_predicate_and_result_fields_only() {
+    let query = r#"select(.status == "error" and .meta.attempt > 1) | {call_id, tool: .meta.tool}"#;
+    let fields = crate::selected_fields(&crate::parser::parse(query).unwrap()).unwrap();
+    let data = r#"{"call_id":1,"ignored":["\u96ea",2],"meta":{"tool":"read","attempt":2},"status":"ok","\u0073tatus":"error","call_id":5}"#;
+    let want = r#"{"call_id":5,"meta":{"tool":"read","attempt":2},"status":"error"}"#;
+    for size in 1..=32 {
+        let source = Cursor::new(data.as_bytes().to_vec());
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
+        let row = stream.read_fields(&fields).unwrap().unwrap();
+        assert_eq!(json::stringify(&row).as_str(), want);
+        assert!(stream.read_fields(&fields).unwrap().is_none());
+    }
+    for query in [
+        "select(.status)", "select(.status) | .", "select(.) | .id",
+        "select(.status) | .[.key]", "select(.status) | {id, row: .}",
+        "select(.status) | input", "select(inputs) | .id",
+        "def select(f): .; select(.status) | .id",
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        assert!(crate::selected_fields(&expr).is_none());
+    }
+}
+
+#[test]
+#[unconfined]
 fn numeric_sum_is_defined_outside_the_input_optimization() {
     check("sum", "[]", &["0"]);
     check("sum", "[null,1,2,null]", &["3"]);
@@ -912,6 +937,27 @@ fn json_events_split_tokens_and_container_closes() {
         ] {
             let event = events.read(&mut stream).unwrap().unwrap();
             assert_eq!(json::stringify(&event).as_str(), expected);
+        }
+        assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn split_event_strings_reuse_the_same_capacity_across_offsets() {
+    use json::Value;
+    let body = "x".repeat(8187);
+    let data = format!("\"head\\n{}\" \"head-{}\"", body, body);
+    for size in [127, 1023, 4037, 4096, 7179, 8192] {
+        let source = Cursor::new(data.as_bytes().to_vec());
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
+        let mut events = json::Events::new(false);
+        for prefix in ["head\n", "head-"] {
+            let event = events.read(&mut stream).unwrap().unwrap();
+            let Value::Array(pair) = event else { panic!("expected event") };
+            let Some(Value::Str(s)) = pair.get(1) else { panic!("expected string") };
+            assert_eq!(s.as_str(), format!("{}{}", prefix, body).as_str());
+            assert_eq!(s.capacity(), 8192);
         }
         assert!(events.read(&mut stream).unwrap().is_none());
     }

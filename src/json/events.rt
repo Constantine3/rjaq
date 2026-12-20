@@ -223,7 +223,7 @@ impl<S: Source> Reader<S> {
         let first = self.peek();
         match first {
             Some(b'"') => {
-                return self.string(true).map_err(|e| {
+                return self.decode_string(super::StringMode::Event).map_err(|e| {
                     if self.peek().is_none() {
                         return self.event_error("Unfinished string at EOF");
                     }

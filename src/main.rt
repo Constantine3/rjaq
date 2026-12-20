@@ -75,6 +75,52 @@ fn fixed_keys(steps: &[parser::Step]) -> Option<Vec<Value>> {
     Some(path)
 }
 
+// A select followed by a projection can only observe the fields used by
+// its predicate and its output. Keep whole subtrees for those fields and
+// leave evaluation (including errors and optional paths) to the interpreter.
+fn selected_fields(expr: &parser::Expr) -> Option<Vec<String>> {
+    use parser::Expr;
+    let Expr::Pipe(left, right) = expr else { return None };
+    let Expr::Call(name, args) = left.as_ref() else { return None };
+    let [condition] = args.as_slice() else { return None };
+    if name != "select" {
+        return None;
+    }
+    let mut fields = Vec::new();
+    collect_fields(condition, &mut fields)?;
+    collect_fields(right, &mut fields)?;
+    Some(fields)
+}
+
+// Reject anything that might inspect the whole record, read another
+// input, or invoke a user-defined filter.
+fn collect_fields(expr: &parser::Expr, fields: &mut Vec<String>) -> Option<()> {
+    use parser::Expr;
+    match expr {
+        Expr::Literal(_) | Expr::Var(_) => (),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
+            let path = fixed_keys(steps)?;
+            let Value::Str(key) = path.first()? else { return None };
+            fields.push(key.clone());
+        }
+        Expr::Binary(_, left, right) | Expr::Logic(_, left, right) | Expr::Alt(left, right) => {
+            collect_fields(left, fields)?;
+            collect_fields(right, fields)?;
+        }
+        Expr::Object(pairs) => {
+            for (key, value) in pairs {
+                let Expr::Literal(Value::Str(name)) = key else { return None };
+                match value {
+                    Some(v) => collect_fields(v, fields)?,
+                    None => fields.push(name.clone()),
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
 // A static pipeline can batch writes until the input record ends, even
 // when fromjson yields several values. Return None if the filter could
 // read additional input or emit diagnostics between outputs.
@@ -206,7 +252,10 @@ impl Program {
         let mode = match format {
             "json" if opts.stream => JsonInput::Events(json::Events::new(opts.stream_errors)),
             "json" if !opts.slurp && !opts.null_input => {
-                JsonInput::Records(projection(&self.expr).unwrap_or_default())
+                match selected_fields(&self.expr) {
+                    Some(fields) => JsonInput::Fields(fields),
+                    None => JsonInput::Records(projection(&self.expr).unwrap_or_default()),
+                }
             }
             "raw" | "raw0" => JsonInput::Records(Vec::new()),
             _ if opts.stream => return Err((2, "--stream requires JSON input".to_string())),
@@ -311,6 +360,7 @@ fn replace_file(
 #[derive(Drop)]
 enum JsonInput {
     Records(Vec<Value>),
+    Fields(Vec<String>),
     Events(json::Events),
 }
 
@@ -420,6 +470,7 @@ impl<R: Read + Drop + 'static> Records<R> {
         }
         match &mut self.mode {
             JsonInput::Events(events) => events.read(&mut self.reader),
+            JsonInput::Fields(fields) => self.reader.read_fields(fields),
             JsonInput::Records(path) => self.reader.read_path(path),
         }
     }
@@ -429,7 +480,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.2.0");
+        println!("rjaq 0.3.0");
         return Ok(0);
     }
     if opts.help {

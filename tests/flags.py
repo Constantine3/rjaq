@@ -517,6 +517,33 @@ class Flags(unittest.TestCase):
         self.check(["-c", ".x[1:]"], b'{"x":[1,2,3]}', b"[2,3]\n")
         self.check(["-c", ".x |= .+1"], b'{"x":2,"y":4}', b'{"x":3,"y":4}\n')
 
+    def test_trace_selection_uses_the_final_values_and_checks_skipped_data(self):
+        trace = (b'{"status":"error","call_id":9,"status":"ok"}\n'
+                 b'{"call_id":0,"result":"' + b'x' * 16377 +
+                 b'","meta":{"attempt":3},"status":"ok","st\\u0061tus":"error","call_id":2}\n'
+                 b'{"status":"ok",b"status":"error","call_id":4}\n'
+                 b'{"status":"error"}\n')
+        query = 'select(.status == "error") | .call_id'
+        self.check(["-c", query], trace, b"2\n4\nnull\n")
+        self.check(["-c", "--arg", "s", "error",
+                    'select(.status == $s and .meta.attempt > 1) | {call_id, n: .meta.attempt}'],
+                   trace, b'{"call_id":2,"n":3}\n')
+        self.check(["-c", "select(.status == .expected) | .id // 0"],
+                   b'{} {"status":1} {"expected":2,"status":2,"id":7}', b"0\n7\n")
+        for invalid in [b'"\\q"', b'"\\ud800"', b'[1,]', b'1e+', b'{"key":}']:
+            for status in [b"ok", b"error"]:
+                bad = b'{"status":"' + status + b'","call_id":3,"ignored":' + invalid + b'}'
+                self.check(["-c", query], b'{"status":"error","call_id":1}\n' + bad, b"1\n", status=5)
+
+    def test_trace_selection_keeps_full_inputs_for_dynamic_filters(self):
+        row = b'{"status":"error","id":2,"key":"id","body":42}'
+        self.check(["-c", "select(.status) | ."], row, row + b"\n")
+        self.check(["-c", "select(.status) | .[.key]"], row, b"2\n")
+        self.check(["-c", "select(.status) | input"], row + b' {"other":1}', b'{"other":1}\n')
+        self.check(["-c", "def select(f): {id: .body}; select(.status) | .id"], row, b"42\n")
+        self.check(["-c", "select(.status?) | .id"], b'[42] 12 ' + row, b"2\n")
+        self.check(["-c", "select(.status) | .id"], b'[42]', status=5)
+
     def test_streaming_context_aggregates(self):
         content = b'run \\u96ea\\n' * 128
         row = b'{"tokens":7,"usage":{"n":9},"content":"' + content + b'"}'
@@ -597,6 +624,17 @@ class Flags(unittest.TestCase):
         self.check(["--stream", "-cR"], b"[1]\n", b'"[1]"\n')
         self.check(["--stream", "--from", "yaml", "."], b"a: 1", status=2)
         self.check(["--stream", "-c", "first(.)"], b'[' * 513 + b']' * 513, status=5)
+
+    def test_json_stream_long_escaped_strings_at_different_offsets(self):
+        values = [b'head\\n' + b'v' * n + b'\\uD83D\\uDE00' for n in
+                  (1023, 4096, 8182, 8191, 8192, 8193, 16384, 65537)]
+        data = b"".join(b'{"text":"' + v + b'"}\n' for v in values)
+        want = b"".join(b'"' + v.replace(b'\\uD83D\\uDE00', "😀".encode()) + b'"\n' for v in values)
+        query = 'select(length == 2 and .[0] == ["text"]) | .[1]'
+        self.check(["--stream", "-c", query], data, want)
+        bad = b'{"text":"' + b'z' * 16385 + b'\\q"}\n'
+        self.check(["--stream", "-c", query], data + bad, want, status=5)
+        self.check(["--stream-errors", "-c", query], bad + data, want)
 
     def test_json_stream_error_paths_and_recovery(self):
         for data, expected in [

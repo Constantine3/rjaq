@@ -14,10 +14,14 @@ neither jaq nor a Rust toolchain.
 where an agent needs a small answer from a large input. We test long
 agent traces, tool retries and full model contexts.
 
+- **Rattle checks proofs at build time.** [Formal verification](#formal-verification-with-rattle)
+  covers memory safety and checks such as array bounds and arithmetic
+  overflow. For example, the JSON reader’s [cursor](src/cursor.rt) must
+  stay within the buffer for every possible offset and advance width.
 - **Use familiar filters on large logs.** rjaq can [aggregate as it reads](#why-these-queries-are-faster).
   In our [test with a single JSON record over 1 GiB](docs/ai-benchmarks.md#memory-and-compatibility-limits),
   `.messages | map(.tokens) | add` summed token counts across 131,073
-  messages with just 1.82 MiB of peak resident memory.
+  messages with just 2.09 MiB of peak resident memory.
 - **Choose when to return an answer.** A fixed path checks the whole JSON
   record and honors the last occurrence of a duplicate key. On an open
   pipe, `rjaq -nc --stream 'first(inputs)'` returns the first event
@@ -32,10 +36,26 @@ agent traces, tool retries and full model contexts.
 The interpreter and its native tests are **100% Native Rattle**. This
 count includes every source file under [`src/`](src/). It excludes
 external tests and their adapters in [`tests/`](tests/), build scripts
-and external dependencies. The build [checks contracts](#verification)
-for operations including integer arithmetic, indexing and Unicode decoding.
+and external dependencies.
 
-## Install the prebuilt binary
+## Installation
+
+### Homebrew on Linux
+
+The [formula](Formula/rjaq.rb) installs the Linux x86-64 release binary
+and verifies its SHA-256 checksum. The tap lives in this repository.
+The current Rattle toolchain targets Linux x86-64 only. There is no
+native macOS or ARM build.
+
+```sh
+brew tap constantine3/rjaq https://github.com/Constantine3/rjaq.git
+brew install constantine3/rjaq/rjaq
+rjaq --version
+```
+
+To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
+
+### Direct download
 
 The [latest stable release](https://github.com/Constantine3/rjaq/releases/latest)
 includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
@@ -234,16 +254,20 @@ shows **elapsed ms / peak RSS in MiB**, the median of 5 measured runs
 after warmup. The synthetic context is 64.35 MiB and the tool trace is
 33.14 MiB.
 
-| Workload | rjaq 0.2.0 | jq 1.8.2 | jaq 3.2.0 |
+| Workload | rjaq 0.3.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
-| Read final token count | 22.63 / 1.82 | 330.08 / 71.00 | 94.28 / 80.34 |
-| Count 8,192 messages | 23.30 / 1.82 | 339.49 / 71.00 | 96.89 / 80.57 |
-| Total tokens with `map` and `add` | 24.57 / 1.82 | 335.47 / 71.25 | 101.15 / 80.28 |
-| Total tokens with `reduce` | 25.47 / 1.82 | 344.45 / 71.00 | 102.79 / 82.29 |
-| 64 MiB prompt length | 22.83 / 1.82 | 511.81 / 130.25 | 97.21 / 154.55 |
-| Count 100,000 JSONL records | 44.62 / 1.82 | 498.25 / 114.76 | 242.71 / 140.56 |
-| Total tool duration with `reduce` | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
-| Select failed tool calls | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
+| Select failed tool calls | 65.47 / 1.84 | 254.43 / 2.25 | 234.25 / 12.36 |
+| Filter tool calls by status and duration | 74.69 / 1.84 | 256.98 / 2.25 | 240.38 / 12.28 |
+| Read final token count via `--stream` | 55.74 / 1.84 | 313.41 / 2.25 | — |
+| Read final token count | 23.77 / 1.84 | 334.29 / 71.00 | 96.63 / 80.36 |
+| Count 8,192 messages | 23.47 / 1.84 | 330.21 / 71.00 | 94.76 / 80.53 |
+| Total tokens with `map` and `add` | 24.63 / 2.09 | 334.76 / 71.25 | 99.46 / 80.32 |
+| Total tokens with `reduce` | 24.46 / 2.09 | 333.53 / 71.00 | 99.54 / 82.34 |
+| 64 MiB prompt length | 22.83 / 1.84 | 407.86 / 130.25 | 93.62 / 154.54 |
+| Count 100,000 JSONL records | 44.41 / 1.84 | 319.20 / 114.76 | 162.57 / 140.54 |
+| Total tool duration with `reduce` | 53.43 / 2.09 | 350.45 / 114.52 | 216.82 / 142.32 |
+
+jaq 3.2.0 lacks `--stream`. See the [fixtures, commands and full results](docs/ai-benchmarks.md).
 
 ### Why these queries are faster
 
@@ -261,12 +285,16 @@ time. It checks the whole record without allocating strings for the
 message bodies. Each token count goes straight into a running total,
 so there is no intermediate array of counts to build or traverse.
 
-For this query, streaming aggregation brought rjaq from 43.72 ms and
-86.20 MiB in 0.1.0 to 24.57 ms and 1.82 MiB in 0.2.0. The gain depends on
-how much data the filter can discard. Ordinary trace filtering took 2.2%
-longer in 0.2.0. In the separate [streaming event test](docs/ai-benchmarks.md#stable-releases),
-jq used less memory than rjaq to read the final token count with
-`--stream` (2.25 MiB vs 4.16 MiB).
+For `select(.status == "error") | .call_id`, rjaq 0.3.0 keeps only
+`status` and `call_id`, checks the rest of the record and compares the
+field value directly. This preserves the last occurrence of a duplicate
+key. Filtering 100,000 tool calls took 65.47 ms, down from 93.30 ms in
+0.2.0. Filters that can return the whole record still read all fields.
+
+With `--stream`, strings can cross input buffers at different offsets.
+Growing split strings in powers of 2 lets the allocator reuse storage.
+Peak RSS on the context dropped from 4.16 to 1.84 MiB. Each string still
+forms one event. A single 64 MiB prompt took 66.09 MiB of peak RSS.
 
 ## Native Rattle requirements
 
@@ -286,13 +314,58 @@ python3 scripts/check-dialect.py
 The [checker](scripts/check-dialect.py) scans `src/` for Rust files and
 Rust dialect overrides. It also reports module, line and contract counts.
 
-## Verification
+## Formal verification with Rattle
 
-The default build checks the program and test crate, including the theorem
-and verdict for the executable. Functions that can perform external I/O,
-including calls into user filters, declare `#[unconfined]`. Individual
-operations use `#[total]` and functional contracts checked with the
-[AnTT default tactic](proofs/Lib.antt).
+The [default build](BUILD.bazel) requires proofs for the interpreter
+and its native tests. An unresolved proof obligation fails the build.
+These checks also apply to code without hand-written contracts.
+
+- **Memory and ownership.** The type and borrow checkers track how
+  values are consumed and which references can read or modify them.
+  Rattle generates proof obligations for safety properties that these
+  checks cannot establish on their own.
+- **Arithmetic and indexing.** [Native operators](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#operators-need-proofs)
+  require proofs for integer overflow, nonzero divisors, valid shift
+  counts, narrowing conversions, array bounds and UTF-8 string slice
+  boundaries. For example, `cursor::advance` checks the remaining space
+  before adding. Its contract guarantees the exact position when the
+  step fits and the buffer end otherwise.
+- **Floating point.** Native floating-point arithmetic operators require
+  proof that the result cannot be NaN. Where a filter can legitimately
+  produce NaN, [rjaq’s arithmetic](src/ops.rt) uses `MaybeNan<f64>`
+  to represent that possibility explicitly.
+- **Function behavior.** Callers establish `requires`. A function must
+  satisfy `ensures` whenever it returns. A `ghost` field can carry an
+  invariant without occupying runtime storage. Under Rattle’s scheduling
+  assumptions, `#[total]` proves termination and rules out panics.
+  `#[unconfined]` permits external I/O and process exit.
+- **Executable.** The `theorem` step checks the program’s contracts and
+  proofs on Rattle’s intermediate representation (MIR), using the
+  [AnTT default tactic](proofs/Lib.antt). The `verdict` step combines
+  the program and dependency theorems, checks types and produces the
+  executable. The [verified backend](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md)
+  carries the MIR guarantees to machine code for this build without
+  foreign code.
+
+After [setup](#build), run the proofs and native tests. The `cmp` commands
+check that the program and test runner match their respective verdict
+outputs byte for byte.
+
+```sh
+bazel build //:rjaq
+bazel test //:rjaq_test --test_output=all
+cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
+cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
+```
+
+For 0.3.0 we also reran the `verdict` step for both targets with
+`--no-fallback` to disable optimizer retries. The outputs matched the
+binaries we tested.
+[Source counts](scripts/check-dialect.py) include 52 `#[total]` annotations
+and 191 `ensures` clauses across `src/`. Each operation can generate
+additional proof obligations.
+
+### Examples of checked contracts
 
 | Module | Contract coverage |
 | --- | --- |
@@ -311,11 +384,14 @@ operations use `#[total]` and functional contracts checked with the
 [Property tests](src/laws.rt) check assertions for arbitrary arguments
 under `#[total]` and exercise the compiled code on boundary inputs.
 
-These properties apply to the named operations. Filter equivalence to jaq,
-termination of arbitrary user programs and correctness of all codecs are
-outside the proofs. The pinned jaq checkout supplies Rust tests, doctests,
-the REPL script and documentation examples. It has no separate formal proof
-suite.
+### Limits of the proofs
+
+The guarantees depend on [Rattle’s assumptions and known limitations](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md),
+including the compiler front end and the machine model. Stack or heap
+exhaustion can still stop execution. These proofs do not establish
+termination of arbitrary filters, equivalence to jaq, correctness of
+every codec or any performance bound. We check compatibility with
+[tests](#tests) and measure time and memory [separately](docs/ai-benchmarks.md).
 
 ## Tests
 

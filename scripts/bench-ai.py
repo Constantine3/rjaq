@@ -34,12 +34,15 @@ def fixtures(root):
 
     trace = root / "trace.jsonl"
     failed = []
+    slow = []
     duration = 0
     with trace.open("w", encoding="utf-8") as out:
         for i in range(100000):
             status = "error" if i % 100 == 0 else "ok"
             if status == "error":
                 failed.append(f"{i}\n")
+                if i % 601 > 300:
+                    slow.append(f'{{"run_id":{i // 20},"call_id":{i}}}\n')
             duration += i % 601
             row = {"duration_ms": i % 601, "run_id": i // 20, "call_id": i, "tool": "search", "status": status,
                    "result": "synthetic trace " * 16}
@@ -59,6 +62,7 @@ def fixtures(root):
         ("last role", context, [".messages[8191].role"], b'"assistant"\n'),
         ("events", context, ["--stream", stream], total),
         ("prompt", prompt, [usage], b"4152\n"),
+        ("prompt events", prompt, ["--stream", stream], b"4152\n"),
         ("prompt length", prompt, [".prompt | length"], b"67108864\n"),
         ("count", context, [".messages | length"], b"8192\n"),
         ("token sum", context, [".messages | map(.tokens) | add"], total),
@@ -68,6 +72,8 @@ def fixtures(root):
         ("trace reduce", trace, ["-s", "reduce .[] as $e (0; . + $e.duration_ms)"],
          f"{duration}\n".encode()),
         ("trace", trace, ['select(.status == "error") | .call_id'], "".join(failed).encode()),
+        ("trace detail", trace, ["--arg", "s", "error",
+         "select(.status == $s and .duration_ms > 300) | {run_id,call_id}"], "".join(slow).encode()),
         ("recovery", broken, ["--stream-errors", 'select(.[0] | type == "string") | .[1]'],
          b'["tokens"]\n' * 100),
     ]
@@ -87,23 +93,29 @@ def measure(program, source, args, expected, rss):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rjaq", default="rjaq")
-    p.add_argument("--before", help="Optional rjaq 0.1.0 baseline")
+    p.add_argument("--before", help="Previous rjaq binary for a paired comparison")
+    p.add_argument("--check-regressions", action="store_true",
+                   help="Check median trace time and event RSS on a controlled Linux host")
     p.add_argument("--jq", default="jq")
     p.add_argument("--jaq", default="jaq")
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     if args.repeat < 1:
         p.error("--repeat must be positive")
+    if args.check_regressions and (not args.before or args.repeat < 3):
+        p.error("--check-regressions needs --before and at least 3 measured runs")
     programs = {"rjaq": args.rjaq, "before": args.before, "jq": args.jq,
                 "jaq": args.jaq}
     versions = {k: subprocess.check_output([v, "--version"], text=True).strip()
                 for k, v in programs.items() if v}
     rng = random.Random(20261220)
+    medians = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
         for case, source, flags, expected in fixtures(root):
             order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
-                     and (case != "sum builtin" or k == "rjaq")]
+                     and (case != "sum builtin" or k == "rjaq" or
+                          (k == "before" and versions[k] != "rjaq 0.1.0"))]
             results = {k: [] for k in order}
             for iteration in range(args.repeat + 1):
                 rng.shuffle(order)
@@ -113,9 +125,22 @@ def main():
                         results[name].append(sample)
             for name, samples in results.items():
                 ms, mib = map(statistics.median, zip(*samples))
+                medians[case, name] = {"ms": ms, "peak_MiB": mib}
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
                                       version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
+    if args.check_regressions:
+        failures = []
+        for case, metric, baseline in [("trace", "ms", "before"),
+                                       ("trace detail", "ms", "before"),
+                                       ("events", "peak_MiB", "before"),
+                                       ("events", "peak_MiB", "jq")]:
+            new = medians[case, "rjaq"][metric]
+            old = medians[case, baseline][metric]
+            if new >= old:
+                failures.append(f"{case} {metric}: rjaq {new:.3f} >= {baseline} {old:.3f}")
+        if failures:
+            raise SystemExit("\n".join(failures))
 
 
 if __name__ == "__main__":

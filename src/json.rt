@@ -406,6 +406,10 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::path(path, None))
     }
 
+    pub(crate) fn read_fields(&mut self, fields: &[String]) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(Keep::Fields(fields))
+    }
+
     pub(crate) fn read_item(&mut self, path: Option<&[Value]>) -> Result<Option<Value>, (i32, String)> {
         self.read_selected(match path {
             Some(keys) => Keep::path(keys, None),
@@ -488,6 +492,7 @@ pub(crate) trait ArraySink: Drop {
 #[derive(Drop)]
 enum Keep<'a> {
     All,
+    Fields(&'a [String]),
     Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
     Fold(&'a mut (dyn ArraySink + 'static)),
     Keys,
@@ -512,6 +517,13 @@ impl<'a> Keep<'a> {
 
     fn child(&mut self, key: &Value) -> Keep<'_> {
         match self {
+            Self::Fields(fields) => {
+                if fields.iter().any(|s| crate::ops::string_key(key, s)) {
+                    Keep::All
+                } else {
+                    Keep::Skip
+                }
+            }
             Self::Path(want, rest, sink) if crate::ops::compare(want, key) == Ordering::Equal => {
                 Keep::path(rest, sink.as_deref_mut())
             }
@@ -526,6 +538,14 @@ enum Syntax {
     Input,
     Filter,
     Embedded,
+}
+
+#[derive(Drop)]
+enum StringMode<'a> {
+    Value,
+    Skip,
+    Count(&'a mut usize),
+    Event,
 }
 
 #[derive(Drop)]
@@ -692,7 +712,7 @@ impl<S: Source> Reader<S> {
                 Err(self.error("JSON nesting limit exceeded"))
             }
             // A type error includes the original value in its diagnostic.
-            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _)) => {
+            Some(b'[') if matches!(keep, Keep::Path(Value::Str(_), _, _) | Keep::Fields(_)) => {
                 self.array(deeper(depth), Keep::All)
             }
             Some(b'[') => self.array(deeper(depth), keep),
@@ -704,7 +724,7 @@ impl<S: Source> Reader<S> {
             Some(b'{') if matches!(keep, Keep::Fold(_)) => self.object(deeper(depth), Keep::All),
             Some(b'"') if matches!(keep, Keep::Fold(ref out) if out.counts_input()) => {
                 let mut count = 0;
-                self.decode_string(true, Some(&mut count))?;
+                self.decode_string(StringMode::Count(&mut count))?;
                 if let Keep::Fold(out) = keep {
                     out.set_count(count);
                 }
@@ -758,7 +778,7 @@ impl<S: Source> Reader<S> {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Fold(_) | Keep::Keys | Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Fields(_) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);
@@ -766,6 +786,22 @@ impl<S: Source> Reader<S> {
                 return Err(self.expected("expected ',' or ']'", "comma or end of sequence expected"));
             }
         }
+    }
+
+    // Compare plain keys in place. Split or escaped keys must go through
+    // the normal decoder. Null cannot match any of these string lookups.
+    fn field_key(&mut self, fields: &[String]) -> Result<Value, String> {
+        if let Some([b'"', bytes @ ..]) = self.text.buffer().get(self.pos..) {
+            if let Some((name, [b'"', ..])) = bytes.split_at_checked(string_span(bytes, false)) {
+                let key = fields.iter().find(|s| s.as_bytes() == name);
+                self.advance(name.len().saturating_add(2));
+                return Ok(match key {
+                    Some(s) => Value::Str(s.clone()),
+                    None => Value::Null,
+                });
+            }
+        }
+        self.string(true)
     }
 
     fn object(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
@@ -791,7 +827,11 @@ impl<S: Source> Reader<S> {
             // value as the key, with the same depth limit as its siblings.
             self.space();
             let key = if self.peek() == Some(b'"') {
-                self.string(!skip)?
+                match &keep {
+                    Keep::Fields(fields) => self.field_key(fields)?,
+                    Keep::Path(Value::Str(name), _, _) => self.field_key(std::slice::from_ref(name))?,
+                    _ => self.string(!skip)?,
+                }
             } else {
                 self.value(depth, if skip { Keep::Skip } else { Keep::All })?
             };
@@ -988,16 +1028,17 @@ impl<S: Source> Reader<S> {
     }
 
     fn string(&mut self, keep: bool) -> Result<Value, String> {
-        self.decode_string(keep, None)
+        self.decode_string(if keep { StringMode::Value } else { StringMode::Skip })
     }
 
-    fn decode_string(&mut self, keep: bool, mut count: Option<&mut usize>) -> Result<Value, String> {
+    fn decode_string(&mut self, mut mode: StringMode<'_>) -> Result<Value, String> {
         if !self.take(b'"') {
             return Err(self.error("expected quoted string"));
         }
+        let keep = !matches!(mode, StringMode::Skip);
         let mut result = Vec::new();
         loop {
-            if result.len() >= 8192 && let Some(n) = &mut count {
+            if result.len() >= 8192 && let StringMode::Count(n) = &mut mode {
                 **n = n.saturating_add(count_chunk(&mut result)?);
             }
             // Copy ordinary text and simple escapes directly out of this
@@ -1008,6 +1049,17 @@ impl<S: Source> Reader<S> {
                 let (plain, tail) = bytes
                     .split_at_checked(string_span(bytes, false))
                     .ok_or("invalid token boundaries")?;
+                // Buffer boundaries and escapes split similar event strings
+                // at many offsets. Round growth so the allocator can reuse
+                // blocks across events. Keep exact fits for one-span strings.
+                if matches!(mode, StringMode::Event)
+                    && (!result.is_empty() || !matches!(tail.first(), Some(b'"')))
+                {
+                    let needed = result.len().saturating_add(plain.len());
+                    if needed > result.capacity() && let Some(size) = needed.checked_next_power_of_two() {
+                        result.reserve_exact(size.saturating_sub(result.len()));
+                    }
+                }
                 if keep {
                     result.extend_from_bytes(plain);
                 }
@@ -1027,7 +1079,7 @@ impl<S: Source> Reader<S> {
             match bytes.first().copied() {
                 Some(b'"') => {
                     self.advance(1);
-                    if let Some(n) = count {
+                    if let StringMode::Count(n) = mode {
                         *n = n.saturating_add(String::from_utf8_lossy(&result).chars().count());
                         return Ok(Value::Null);
                     }

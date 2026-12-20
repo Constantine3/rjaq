@@ -41,6 +41,14 @@ fn atom<'a>(expr: &'a Expr, input: &'a Value, env: &'a Env) -> Option<&'a Value>
         Expr::Id => Some(input),
         Expr::Literal(v) => Some(v),
         Expr::Var(name) => env.variable(name),
+        // A fixed field on an object always yields one value, including
+        // null for a missing key. Borrow it directly for comparisons.
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
+            let Value::Object(fields) = input else { return None };
+            let [Step { lookup: Lookup::Key(key), range: false, .. }] = steps.as_slice()
+                else { return None };
+            Some(fields.field(key).unwrap_or(&Value::Null))
+        }
         _ => None,
     }
 }
