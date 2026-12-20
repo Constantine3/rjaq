@@ -47,12 +47,23 @@ checks, measurements and support in the Rattle toolchain.
 - Compare default time and peak RSS against a 4 MiB sort buffer for
   200,000 and 1,000,000 keys in the [scale check](../tests/group_scale.py).
 
-## Next · Total costs of grouping
+## 0.8.0 · Faster spills, nested groups and output
 
-- Report spilled bytes, merge passes and output memory separately. Reduce
-  temporary I/O and repeated parsing.
-- Extend budgets to large individual groups, nested grouping and later
-  pipeline stages. Explore incremental result output.
+- Pack integer snapshots and forward encoded records during merges.
+  Improve sorting and aggregation for sparse integers and string IDs.
+  Skip final ordering when integer results can be summed exactly.
+- Apply `--max-group-bytes` separately to each nested sort buffer and
+  the final JSON buffer. Support arrays and terminal `.[]` output.
+  Test failed writes, exit status and late projection failures.
+- Compare with 0.7.0 and stable jq and jaq. Rerun SWE-smith, BFCL and
+  synthetic traces. Add [nested and large result workloads](ai-benchmarks.md#nested-groups-and-output).
+
+## Next · Total working memory
+
+- Share a budget across concurrent buffers. Cover single-group accumulators
+  and subsequent pipeline stages.
+- Report spilled bytes, merge passes and output memory. Reduce repeated
+  sorting and disk I/O for nested arrays.
 
 ## Ongoing · Reliability and releases
 

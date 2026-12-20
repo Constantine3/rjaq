@@ -100,6 +100,75 @@ def groups(root):
     assert not list(root.iterdir())
 
 
+def nested_and_output(root):
+    flags = ["--max-group-bytes", "2048", "--spill-dir", str(root)]
+    rows = wire(dict(parent=i % 2, child=(i * 647) % 307, seq=i % 5, n=i) for i in range(1301))
+    cases = [
+        "group_by(.parent) | map(group_by(.child) | length)",
+        "group_by(.parent) | map(map(select(.n>2) | .child) | unique | length)",
+        "group_by(.parent) | map(group_by(.child) | map(max_by(.seq) | .n) | add)",
+        "group_by(.parent) | map({p:.[0].parent,c:(group_by(.child) | map({id:.[0].child,n:length}))})",
+        "group_by(.parent) | map(group_by(.child) | map(group_by(.seq) | map(length)))",
+        "group_by(.parent) | map({x:length,x:(group_by(.child) | map(length))})",
+        "group_by(.parent) | map({n:length,a:(unique_by(.child) | length),b:(group_by(.seq)|map(length))})",
+    ]
+    for query in cases:
+        expected = run(rows, "def ordinary: .; ordinary | (" + query + ")")
+        assert expected[0] == 0, (query, expected[2])
+        assert run(rows, query, *flags) == expected, query
+    for opt in [[], ["-S"], ["-C"], ["-j"], ["--raw-output0"], ["-r"], ["--indent", "3"]]:
+        for query in [cases[3], cases[4] + " | .[]", "group_by(.n) | map(.[0].child) | .[]"]:
+            args = ["-s", *opt, query]
+            ref = subprocess.run([program, *args], input=rows, capture_output=True, check=True, timeout=15)
+            got = subprocess.run([program, *flags, *args], input=rows, capture_output=True, timeout=15)
+            assert (got.returncode, got.stdout, got.stderr) == (0, ref.stdout, b""), (query, opt, got.stderr)
+    # The only disk I/O here is output staging. The sort fits comfortably.
+    large = ["-s", "--indent", "4096", "--max-group-bytes", "1024"]
+    query = "group_by(.) | map(length)"
+    for opts, code, message in [(["--no-spill"], 5, b"group output"),
+                                (["--spill-dir", str(root / "missing")], 2, b"group spill")]:
+        proc = subprocess.run([program, *large, *opts, query], input=b"1 2", capture_output=True)
+        failed((proc.returncode, proc.stdout, proc.stderr), code, message)
+    for data, status in [(b"", 4), (b"null", 1), (b"false", 1), (b"1", 0)]:
+        q = "group_by(.) | map(.[0]) | .[]"
+        expected = run(data, q, "-e")
+        assert expected[0] == status and run(data, q, *flags, "-e") == expected
+    # The final projection fails after more than one output buffer. No
+    # bytes from previous groups may have escaped to the caller.
+    data = wire(dict(k=i, v={"n": i}) for i in range(1200)) + b'{"k":1200,"v":1}\n'
+    for suffix in ["", " | .[]"]:
+        failed(run(data, "group_by(.k) | map(.[0].v.n)" + suffix, *flags), 5, b"index")
+    assert not list(root.iterdir())
+
+
+def ordering(root):
+    flags = ["--max-group-bytes", "4096", "--spill-dir", str(root)]
+    rng = random.Random(8037)
+    for keys in [
+        [i * 1000003 for i in range(-900, 900)] + [-2**63, 2**63 - 1],
+        [f"雪\x00{i:05d}" for i in range(1800)],
+        [f"tool-{i:07}" for i in range(1800)] + ["late", -1, None, 0.0],
+    ]:
+        rng.shuffle(keys)
+        data = wire(dict(k=k, seq=1, n=n) for n, k in enumerate(keys))
+        q = "group_by(.k) | map({key:.[0].k,token:(max_by(.seq)|.n)})"
+        ref = run(data, "def ordinary: .; ordinary | (" + q + ")")
+        assert ref[0] == 0 and run(data, q) == ref and run(data, q, *flags) == ref
+    # Typed runs can change to general values halfway through a key.
+    seq = [0, -2**63, 2**63 - 1, 1.0, "z", None]
+    data = wire(dict(k=i % 17, seq=rng.choice(seq), n=rng.choice([i, None, 0.25, "x\n雪"]))
+                for i in range(1203))
+    for winner in ["max_by", "min_by"]:
+        query = f"group_by(.k) | map({winner}(.seq) | .n)"
+        assert run(data, query, *flags) == run(data, query)
+    for tail in ["add", "sum"]:
+        data = wire(dict(k=i, seq=1, n=2**63 - 1) for i in reversed(range(100)))
+        q = "group_by(.k) | map(max_by(.seq) | .n) | " + tail
+        expected = (0, wire([100 * (2**63 - 1)]), b"")
+        assert run(data, q) == expected and run(data, q, *flags) == expected
+    assert not list(root.iterdir())
+
+
 def maps():
     data = wire([{"a": "left", "n": 1}, {"a": "right", "n": 2}, {}, None])
     for query, expected in [
@@ -130,5 +199,7 @@ def maps():
 
 with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     groups(Path(temp))
+    nested_and_output(Path(temp))
+    ordering(Path(temp))
 maps()
-print(f"Spill and map regressions passed ({count} CLI runs)")
+print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")

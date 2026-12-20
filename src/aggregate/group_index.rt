@@ -9,6 +9,7 @@ use std::num::casts::FloatCast;
 #[derive(Drop)]
 pub(super) enum Index {
     Integers(Table<i64>),
+    Strings(Table<String>),
     Mixed(Table<Value>),
 }
 
@@ -25,6 +26,11 @@ trait Key: Drop {
 
 impl Key for i64 {
     fn hash(&self) -> Option<u64> { Some(hash_one(self)) }
+    fn compare(&self, other: &Self) -> Ordering { self.cmp(other) }
+}
+
+impl Key for String {
+    fn hash(&self) -> Option<u64> { Some(hash_one(&self.as_bytes())) }
     fn compare(&self, other: &Self) -> Ordering { self.cmp(other) }
 }
 
@@ -97,11 +103,20 @@ impl Index {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Integers(t) => t.keys.len(),
+            Self::Strings(t) => t.keys.len(),
             Self::Mixed(t) => t.keys.len(),
         }
     }
 
     pub(super) fn position(&mut self, key: Value, limit: Option<usize>) -> Result<usize, String> {
+        if let Self::Integers(t) = self && t.keys.is_empty() && matches!(key, Value::Str(_)) {
+            *self = Self::Strings(Table { keys: Vec::new(), slots: Vec::new() });
+        }
+        if let Self::Strings(t) = self {
+            if let Value::Str(s) = key { return t.position(s, limit); }
+            let keys = std::mem::take(&mut t.keys).into_iter().map(Value::Str).collect();
+            *self = Self::Mixed(Table { keys, slots: std::mem::take(&mut t.slots) });
+        }
         if let Self::Integers(t) = self {
             if let Value::Int(n) = key { return t.position(n, limit); }
             // The same integer hash in both representations keeps all
@@ -119,6 +134,27 @@ impl Index {
                 if !t.slots.is_empty() && dense_order(&t.keys, &mut t.slots) {
                     return t.slots;
                 }
+                if t.keys.len() >= 1024 && !t.slots.is_empty() {
+                    radix(&mut t.slots, t.keys.len(), 8, |i, j| {
+                        let bytes = t.keys.get(i).copied().unwrap_or(0).to_be_bytes();
+                        bytes.get(j).copied().unwrap_or(0) ^ if j == 0 { 128 } else { 0 }
+                    });
+                    return t.slots;
+                }
+                t.order()
+            }
+            Self::Strings(mut t) => {
+                // Fixed-width IDs permit bytewise ordering even with
+                // non-ASCII text or embedded NULs. Mixed widths use cmp.
+                if !t.slots.is_empty() && t.keys.len() >= 1024
+                    && let Some(first) = t.keys.first()
+                    && first.len() <= 16 && t.keys.iter().all(|s| s.len() == first.len())
+                {
+                    radix(&mut t.slots, t.keys.len(), first.len(), |i, j| {
+                        t.keys.get(i).and_then(|s| s.as_bytes().get(j)).copied().unwrap_or(0)
+                    });
+                    return t.slots;
+                }
                 t.order()
             }
             Self::Mixed(t) => t.order(),
@@ -126,8 +162,39 @@ impl Index {
     }
 }
 
+// Stable least-significant-byte passes move positions only. Skip a
+// digit shared by all keys, such as the common prefix of call IDs.
+fn radix(
+    order: &mut Vec<usize>, n: usize, width: usize,
+    digit: impl Fn(usize, usize) -> u8 + Drop + std::marker::Unconditional,
+) {
+    order.clear();
+    order.extend(0..n);
+    let mut scratch = vec![0usize; n];
+    for j in (0..width).rev() {
+        let mut counts = [0usize; 256];
+        for i in 0..n {
+            let k = digit(i, j) as usize;
+            counts[k] = counts[k].saturating_add(1);
+        }
+        if counts.contains(&n) { continue; }
+        let mut start = 0usize;
+        for len in &mut counts {
+            let next = start.saturating_add(*len);
+            *len = start;
+            start = next;
+        }
+        for &i in order.iter() {
+            let k = digit(i, j) as usize;
+            if let Some(slot) = scratch.get_mut(counts[k]) { *slot = i; }
+            counts[k] = counts[k].saturating_add(1);
+        }
+        std::mem::swap(order, &mut scratch);
+    }
+}
+
 // For nearby integers the existing buffer also fits the whole key range.
-// Never allocate by key magnitude. Sparse keys use the comparison sort.
+// Never allocate by key magnitude. Large sparse tables use radix passes.
 fn dense_order(keys: &[i64], slots: &mut Vec<usize>) -> bool {
     let Some(&min) = keys.iter().min() else { return false; };
     slots.fill(EMPTY);
@@ -266,4 +333,25 @@ fn mixed_group_comparison_includes_bytes_and_nan() {
         assert_eq!(groups.position(nan, None).unwrap(), i);
     }
     assert_eq!(groups.order(), vec![1, 5, 4, 3, 2, 0]);
+}
+
+#[test]
+#[unconfined]
+fn radix_and_string_promotion_preserve_group_positions() {
+    let mut ids = Index::new();
+    let mut texts = Index::new();
+    for n in (0i64..2048).rev() {
+        let id = n.saturating_sub(1024).saturating_mul(1000003);
+        ids.position(Value::Int(id), None).unwrap();
+        texts.position(Value::Str(format!("字{:04}", n)), None).unwrap();
+    }
+    let expected: Vec<usize> = (0usize..2048).rev().collect();
+    assert_eq!(ids.order(), expected);
+    assert_eq!(texts.order(), expected);
+
+    let mut mixed = Index::new();
+    mixed.position(Value::Str("b".to_string()), None).unwrap();
+    mixed.position(Value::Str("a".to_string()), None).unwrap();
+    assert_eq!(mixed.position(Value::Bytes(vec![98]), Some(2)).unwrap(), 0);
+    assert_eq!(mixed.order(), vec![1, 0]);
 }

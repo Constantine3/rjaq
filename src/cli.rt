@@ -13,7 +13,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
       --max-groups N        Limit distinct keys in the first streaming group table with -s
-      --max-group-bytes N   Budget the first -s grouping sort buffer in bytes
+      --max-group-bytes N   Budget each -s group sort and JSON result buffer in bytes
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
       --stream              Emit JSON [path, value] and [path] events

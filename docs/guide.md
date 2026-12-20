@@ -311,33 +311,43 @@ still use more memory. The default is unlimited.
 
 ### Budget the grouping buffer
 
-`--max-group-bytes N` sets a positive byte budget for the sort buffer of the
-first streamable `-s` JSON grouping or distinct count in each file. The
-default path still uses an in-memory index. This example allows 4 MiB and
-spills in the current directory. For large logs, choose a directory on a
-local disk with ample space.
+For supported `-s` JSON grouping and distinct counts, `--max-group-bytes N`
+sets a positive byte limit on each outer or nested group sort buffer and
+on the final JSON output buffer separately. The default uses an in-memory
+index. Both examples allow 4 MiB per buffer and spill in the current
+directory. The second emits one record per run with snapshot counts in
+call ID order.
 
 ```sh
 rjaq -cs --max-group-bytes 4194304 --spill-dir . \
   'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
+rjaq -cs --max-group-bytes 4194304 --spill-dir . \
+  'group_by(.run_id) | map({run:.[0].run_id,calls:(group_by(.call_id) | map(length))}) | .[]' calls.jsonl
 ```
 
-- The buffer holds keys and projected records. Accounting includes spare
-  container capacity and charges shared children for each reference. Full
-  buffers become sorted runs in `--spill-dir DIR`, defaulting to `TMPDIR` or
-  `/tmp` if unset or empty. Files are created exclusively with mode `0600`,
-  unlinked before writing and reclaimed on close. Records are plaintext.
-  Allow extra space for intermediate runs during merges.
-- Merges read up to 8 runs at once. Equal keys retain input order for ties
-  and floating-point addition. Combine with `--max-groups` to count distinct
-  keys across runs. A single projected record over budget exits with status 5.
-  To prohibit disk writes, replace `--spill-dir DIR` with `--no-spill`.
-  Exceeding the buffer then exits with status 5. Unsupported queries and
-  disk I/O failures exit with status 2.
-- **Only the sort buffer is budgeted.** The incoming record, merge heads,
-  one group's accumulators, nested groups, output arrays and later filters
-  require additional memory. Use separate OS resource controls for a process
-  memory limit. See the [measured costs](ai-benchmarks.md#disk-spill).
+- Multiple buffers may be live at once. The sort budget includes keys,
+  projected records and spare container capacity. Each reference to a
+  shared child is charged separately. Child runs close with their parent group.
+- Full sort buffers become sorted runs. Integer ranks and values use compact
+  records. Intermediate merges forward encoded rows for decoding in the
+  final reduction. Merges read up to 8 runs at a time and preserve arrival
+  order for ties and floating-point addition. `--max-groups` still counts
+  distinct keys at the first level.
+- Direct arrays and a terminal `.[]` format one item at a time. Results
+  exceeding the output budget stay in a temporary file until all groups
+  succeed. A failed final projection leaves no partial output for that
+  input. Choose a local disk with spare space using `--spill-dir DIR`.
+  The default is `TMPDIR` or `/tmp` if unset or empty. Files are created
+  exclusively with mode `0600`, unlinked before writing and reclaimed on
+  close. Data is unencrypted. Allow extra space for intermediate runs.
+- An oversized projected row exits with status 5. Replace `--spill-dir DIR`
+  with `--no-spill` to exit with status 5 whenever a sort or output buffer
+  needs to spill. Unsupported grouping queries and disk errors exit with status 2.
+- **Total process memory may exceed one buffer's budget.** Input, merge
+  heads, single-group accumulators and formatting one item use additional
+  space. Objects with duplicate fields, other output formats, filters that
+  need a whole array and subsequent independent grouping stages may still
+  materialize results. See [measured costs](ai-benchmarks.md#disk-spill).
 
 In the second grouping of the [OpenTelemetry example](../examples/ai/otel.jq),
 rjaq builds one sorted index of string IDs per trace for repeated parent
@@ -422,7 +432,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.7.0 we also reran the `verdict` step for both targets with
+For 0.8.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
 [Source counts](../scripts/check-dialect.py) include 54 `#[total]` annotations

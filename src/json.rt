@@ -346,6 +346,12 @@ pub fn raw(bytes: Vec<u8>) -> Value {
     }
 }
 
+// Spill records are XJON input, including byte strings and raw text.
+pub(crate) fn run_value(bytes: &[u8]) -> Result<Value, String> {
+    Reader::new(bytes, 0, Syntax::Input).next(false, Keep::All)?
+        .ok_or_else(|| "empty spill value".to_string())
+}
+
 /// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
     let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Input);

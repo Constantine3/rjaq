@@ -33,6 +33,16 @@ PUBLIC = [
 ]
 
 
+BUDGETS = [
+    ("Count distinct IDs in two nested groups",
+     ("Nested counts", "200,000 IDs each"), ("嵌套去重计数", "每组 200,000 个 ID")),
+    ("Emit 200,000 latest call objects",
+     ("Result objects", "200,000 calls"), ("结果对象", "200,000 次调用")),
+    ("Emit two nested arrays of 200,000 counts",
+     ("Nested arrays", "200,000 items each"), ("嵌套数组", "每组 200,000 项")),
+]
+
+
 GROUPS = [
     ("Sum latest tokens for 200,000 ordered call IDs",
      ("Ordered IDs", "200,000 calls"), ("有序数字 ID", "200,000 次调用")),
@@ -102,6 +112,8 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
         text(x + 33, 30, version, "label")
     if relative:
         text(500, 30, note, "note")
+    elif workloads is BUDGETS:
+        text(500, 30, "rjaq 每个缓冲区 1 MiB" if zh else "rjaq · 1 MiB per buffer", "note")
     text(944, 30, lower, "note", "end")
     text(16, 78, "场景" if zh else "Workload", "label")
     for i, (_, en, cn) in enumerate(workloads):
@@ -142,6 +154,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 def charts():
     versions, rows = read_table()
     for stem, workloads, en, cn in [
+        ("budget-benchmarks", BUDGETS, "Nested groups and JSON output", "嵌套分组和 JSON 输出"),
         ("public-benchmarks", PUBLIC, "Public agent data", "公开智能体数据性能对比"),
         ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),
         ("group-benchmarks", GROUPS, "Grouping call snapshots", "调用快照分组性能对比"),

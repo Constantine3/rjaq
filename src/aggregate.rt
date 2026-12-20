@@ -4,7 +4,7 @@ mod condition;
 mod group_index;
 mod groups;
 mod spill;
-pub(crate) use spill::BUDGET_USAGE;
+pub(crate) use spill::{Budget, BUDGET_USAGE, disk, temporary};
 mod summary;
 mod winner;
 pub(crate) use summary::Node;
