@@ -14,6 +14,41 @@ def compact(value):
     return (json.dumps(value, separators=(",", ":")) + "\n").encode()
 
 
+def group_fixtures(root):
+    """Two snapshots per call. Change only their order for the numeric control."""
+    jobs = []
+    rng = random.Random(617)
+    for case, count, key in [
+        ("ordered IDs", 200_000, ".call_id"),
+        ("shuffled IDs", 200_000, ".call_id"),
+        ("sparse IDs", 100_000, ".call_id"),
+        ("string IDs", 100_000, ".call_id"),
+        ("compound IDs", 100_000, "[.run_id,.call_id]"),
+    ]:
+        source = root / (case + ".jsonl")
+        order = list(range(2 * count))
+        if case != "ordered IDs":
+            rng.shuffle(order)
+        with source.open("wb") as out:
+            for pos in order:
+                call, seq = divmod(pos, 2)
+                if case == "compound IDs":
+                    fields = f'"run_id":{call // 100},"call_id":{call % 100}'
+                elif case == "sparse IDs":
+                    fields = f'"call_id":{(call - 50_000) * 1000003}'
+                elif case == "string IDs":
+                    fields = f'"call_id":"call-{call:06}"'
+                else:
+                    fields = f'"call_id":{call}'
+                tokens = call % 100 + 1 if seq else 0
+                out.write(f'{{{fields},"seq":{seq},"tokens":{tokens}}}\n'.encode())
+        query = f"group_by({key}) | map(max_by(.seq) | .tokens) | add"
+        jobs.append((case, source, ["-s", query], compact(sum(i % 100 + 1 for i in range(count)))))
+        if case == "shuffled IDs":
+            jobs.append(("distinct IDs", source, ["-s", "group_by(.call_id) | length"], compact(count)))
+    return jobs
+
+
 def trace_fixtures(root):
     """Out-of-order snapshots repeat the newest version. Compute answers independently."""
     examples = Path(__file__).resolve().parents[1] / "examples" / "ai"
@@ -230,7 +265,7 @@ def fixtures(root):
          compact(4152)),
         ("call groups", trace, ["-s", 'group_by(.call_id) | map(max_by(.duration_ms) | .status) | '
                                 'map(select(. == "error")) | length'], compact(len(failed))),
-    ] + trace_fixtures(root)
+    ] + trace_fixtures(root) + group_fixtures(root)
 
 
 def measure(program, source, args, expected, rss, *, check_token_limit=False):
@@ -258,17 +293,20 @@ def main():
                    help="Check the time and peak RSS of all seven streaming summaries")
     p.add_argument("--check-streaming", action="store_true",
                    help="Check large string, error recovery and snapshot queries against 0.4.0")
+    p.add_argument("--check-groups", action="store_true",
+                   help="Check unordered group time and peak RSS against 0.5.0")
     p.add_argument("--large-prompt", action="store_true",
                    help="Only measure a 1 GiB string. Allow several GiB of free RAM and disk space.")
     p.add_argument("--jq", default="jq")
     p.add_argument("--jaq", default="jaq")
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
-    if args.large_prompt and (args.check_regressions or args.check_summaries or args.check_streaming):
+    checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
+    if args.large_prompt and checking:
         p.error("the regression checks run on the standard fixtures, omit --large-prompt")
     if args.repeat < 1:
         p.error("--repeat must be positive")
-    if (args.check_regressions or args.check_summaries or args.check_streaming) and (not args.before or args.repeat < 3):
+    if checking and (not args.before or args.repeat < 3):
         p.error("performance checks need --before and at least 3 measured runs")
     programs = {"rjaq": args.rjaq, "before": args.before, "jq": args.jq,
                 "jaq": args.jaq}
@@ -309,10 +347,10 @@ def main():
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
                                       version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
-    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming)
+    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming, args.check_groups)
 
 
-def check_results(medians, traces, summaries, streaming):
+def check_results(medians, traces, summaries, streaming, groups):
     checks = []
     if traces:
         checks.extend([("trace", "ms", "before"),
@@ -332,6 +370,9 @@ def check_results(medians, traces, summaries, streaming):
         for case in ("events", "recovery"):
             checks.append((case, "ms", "before"))
         for case in ("call groups", "latest trace", "provider usage", "span edges", "MCP tools"):
+            checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
+    if groups:
+        for case in ("shuffled IDs", "distinct IDs", "sparse IDs", "string IDs", "compound IDs"):
             checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
     for case, metric, baseline in checks:
         new = medians[case, "rjaq"][metric]

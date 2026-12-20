@@ -124,3 +124,59 @@ impl Winner {
         }
     }
 }
+
+// Most token summaries keep just a sequence number and a projected count.
+// A mixed projection or a deferred error promotes the table once. Keep
+// the original order so group positions stay valid across promotion.
+#[derive(Drop)]
+pub(super) struct Candidates {
+    choice: Rc<Choice>,
+    integers: Vec<(i64, i64)>,
+    general: Vec<Result<Winner, String>>,
+}
+
+impl Candidates {
+    pub(super) fn new(choice: Rc<Choice>) -> Self {
+        Self { choice, integers: Vec::new(), general: Vec::new() }
+    }
+
+    pub(super) fn push(&mut self, i: usize, row: &Value) -> Result<(), String> {
+        if self.general.is_empty() {
+            if let Projection::Field(f) = &self.choice.output
+                && let Ok(Value::Int(seq)) = eval::fixed_path(row, &self.choice.key)
+            {
+                if let Some(&(old, _)) = self.integers.get(i)
+                    && (seq < old) == self.choice.maximum
+                {
+                    return Ok(());
+                }
+                if let Ok(Value::Int(n)) = f.read(row) {
+                    if i == self.integers.len() {
+                        self.integers.push((seq, n));
+                    } else {
+                        *self.integers.get_mut(i).ok_or("invalid integer candidate")? = (seq, n);
+                    }
+                    return Ok(());
+                }
+            }
+            self.general.reserve(self.integers.len());
+            for (seq, n) in std::mem::take(&mut self.integers) {
+                self.general.push(Ok(Winner {
+                    choice: self.choice.clone(),
+                    best: Some((Value::Int(seq), Ok(Value::Int(n)))),
+                }));
+            }
+        }
+        if i == self.general.len() { self.general.push(Ok(Winner::new(self.choice.clone()))); }
+        let slot = self.general.get_mut(i).ok_or("invalid group candidate")?;
+        // A ranking error stays with its group until groups finish in key order.
+        if let Ok(w) = slot && let Err(e) = w.push(row) { *slot = Err(e); }
+        Ok(())
+    }
+
+    pub(super) fn take(&mut self, i: usize) -> Result<Value, String> {
+        if let Some(&(_, n)) = self.integers.get(i) { return Ok(Value::Int(n)); }
+        let slot = self.general.get_mut(i).ok_or("missing group candidate")?;
+        std::mem::replace(slot, Err(String::new()))?.finish()
+    }
+}

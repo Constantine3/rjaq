@@ -23,6 +23,22 @@ WORKLOADS = [
 ]
 
 
+GROUPS = [
+    ("Sum latest tokens for 200,000 ordered call IDs",
+     ("Ordered IDs", "200,000 calls"), ("有序数字 ID", "200,000 次调用")),
+    ("Sum latest tokens for 200,000 shuffled call IDs",
+     ("Shuffled IDs", "200,000 calls"), ("乱序数字 ID", "200,000 次调用")),
+    ("Count 200,000 distinct shuffled call IDs",
+     ("Count distinct IDs", "200,000 shuffled"), ("乱序 ID 去重计数", "200,000 次调用")),
+    ("Sum latest tokens for 100,000 sparse call IDs",
+     ("Sparse IDs", "100,000 calls"), ("稀疏数字 ID", "100,000 次调用")),
+    ("Sum latest tokens for 100,000 string call IDs",
+     ("String IDs", "100,000 calls"), ("字符串 ID", "100,000 次调用")),
+    ("Sum latest tokens for 100,000 run and call ID pairs",
+     ("Run + call IDs", "100,000 pairs"), ("运行与调用 ID", "100,000 对复合键")),
+]
+
+
 def read_table():
     section = REPORT.read_text(encoding="utf-8").split("## Stable releases\n", 1)[1]
     section = section.split("\n## ", 1)[0]
@@ -38,16 +54,17 @@ def read_table():
         for pair in rows[name]:
             if pair and (len(pair) != 2 or not all(isfinite(float(v)) and float(v) >= 0 for v in pair)):
                 raise ValueError(f"Invalid time or memory figure for {name}")
-    return header[1:], [rows[name] for name, _, _ in WORKLOADS]
+    return header[1:], rows
 
 
-def render(versions, rows, zh):
+def render(versions, table, workloads, title, zh):
+    rows = [table[name] for name, _, _ in workloads]
     titles = ("耗时 (ms)", "峰值常驻内存 (MiB)") if zh else ("Wall time (ms)", "Peak RSS (MiB)")
     lower = "越短越好" if zh else "Shorter is better"
     missing = "不支持" if zh else "Unsupported"
     chart = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img">',
-        '<title>' + ("AI 日志性能对比" if zh else "AI log benchmarks") + '</title>',
+        f'<title>{escape(title)}</title>',
         '<desc>' + escape(" · ".join(versions + [*titles, lower])) + '</desc>',
         '''<style>
 text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
@@ -72,7 +89,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
         text(x + 33, 30, version, "label")
     text(944, 30, lower, "note", "end")
     text(16, 78, "场景" if zh else "Workload", "label")
-    for i, (_, en, cn) in enumerate(WORKLOADS):
+    for i, (_, en, cn) in enumerate(workloads):
         y = 116 + i * 81
         title, detail = cn if zh else en
         chart.append(f'<path class="rule" d="M16 {y}H944"/>')
@@ -83,7 +100,8 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 
     for metric, x in enumerate((240, 605)):
         values = [float(pair[metric]) for row in rows for pair in row if pair]
-        step = max(10, ceil(max(values) / 40) * 10)
+        unit = 100 if max(values) >= 1000 else 10
+        step = max(1, ceil(max(values) / (4 * unit))) * unit
         text(x, 78, titles[metric], "label")
         for tick in range(5):
             pos = x + tick * 66
@@ -106,9 +124,13 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 
 def charts():
     versions, rows = read_table()
-    for suffix in ("", ".zh-CN"):
-        path = REPORT.with_name(f"ai-benchmarks{suffix}.svg")
-        yield path, render(versions, rows, bool(suffix))
+    for stem, workloads, en, cn in [
+        ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),
+        ("group-benchmarks", GROUPS, "Grouping call snapshots", "调用快照分组性能对比"),
+    ]:
+        for suffix in ("", ".zh-CN"):
+            path = REPORT.with_name(f"{stem}{suffix}.svg")
+            yield path, render(versions, rows, workloads, cn if suffix else en, bool(suffix))
 
 
 if __name__ == "__main__":

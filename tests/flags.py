@@ -677,6 +677,17 @@ class Flags(unittest.TestCase):
         self.check(["-c", "--stream-errors", '.[1] | length'], b'"abc" true\n123', b'3\n', status=5)
         self.check(["-c", "--stream", 'select(length == 1) | .[1]'], data, b'null\nnull\n')
 
+    def test_max_groups_after_growth_and_equivalent_keys(self):
+        items = [str(i) for i in range(32)] + [str(i) for i in range(200, 31, -1)]
+        items += [f"{i}.0" for i in range(201)]
+        data = ("\n".join(items) + "\n").encode()
+        for q, answer in [("unique_by(.) | length", 201), ("group_by(.) | length", 201),
+                          ("group_by(.) | map(length) | add", 402),
+                          ("group_by(.) | map(max_by(.)) | length", 201)]:
+            flags = ["-cs", "--max-groups", "201", q]
+            self.check(flags, data, f"{answer}\n".encode())
+            self.check(flags, data + b"201\n", status=5)
+
     def test_max_groups_limit_and_index_transition(self):
         data = b'{"k":1,"seq":1}\n{"k":2,"seq":2}\n{"k":1,"seq":3}\n{"k":2,"seq":2}\n'
         flags = ["-cs", "--max-groups", "2"]

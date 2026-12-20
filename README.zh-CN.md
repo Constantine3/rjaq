@@ -46,17 +46,28 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
+在包含 200,000 次调用的 400,000 条乱序快照中，rjaq 0.6.0 按调用取最新的 token 数再求和，
+耗时 **172.92 ms**，峰值常驻内存 **15.12 MiB**。
+与 0.5.0 相比，这项查询的速度提升至 **8.7 倍**，内存占用减少 **86%**。
+
+图表取 Linux x86-64 上 9 次测量的中位数。下图除 ID 去重计数外，
+其余查询均按组汇总最新的 token 数。
+
+![rjaq、jq 和 jaq 对调用快照分组时的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
+
+<details>
+<summary>模型上下文、智能体轨迹和 MCP 工具</summary>
+
 第一项查询用 `--stream` 跳过 64 MiB 的提示词，读取后面的 token 数。
-jaq 3.2.0 不支持该选项。每根横条表示 Linux x86-64 上 5 次测量的中位数。
+jaq 3.2.0 不支持该选项。
 
 ![rjaq、jq 和 jaq 在六个 AI 日志场景下的耗时与峰值常驻内存对比](docs/ai-benchmarks.zh-CN.svg)
 
-[完整结果与测试方法](docs/ai-benchmarks.md)涵盖 29 个合成场景、3 项独立的 1 GiB 查询，
-并列出与 rjaq 0.4.0 的对比。
+</details>
 
-0.5.0 支持部分 `--stream` 过滤器跳过无关正文或分块统计字符数。
-[1 GiB 单字符串测试](tests/stream_scale.py)的峰值常驻内存最高为 2.10 MiB。返回完整字符串仍需相应内存。
-可配合 `-s` 使用 `--max-groups` 限制首个流式分组表的键数。
+[完整结果与测试方法](docs/ai-benchmarks.md)涵盖 35 个合成场景、3 项针对 1 GiB 提示词的查询，
+以及多达 10,000,000 个不同 ID 的规模测试。内存占用仍随组数增长。
+用 `-s --max-groups N` 可限制首个流式分组表的键数。
 
 ## Rattle 形式化验证
 

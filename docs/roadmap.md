@@ -27,14 +27,23 @@ checks, measurements and support in the Rattle toolchain.
   OpenTelemetry spans and MCP tools. Compare 29 workloads with 0.4.0
   and stable jq and jaq.
 
-## Next · 0.6.0 target for large groups
+## 0.6.0 · Large out-of-order groups
 
-- Measure peak RSS as the number of keys grows from 100,000 to 1,000,000
-  and 10,000,000, including shuffled and interleaved traces.
-- Explore byte budgets and spilling group state to disk. Check ordering,
-  tied sequence numbers, error precedence and temporary file cleanup.
-- Extend limits to nested groups and later stages. Track memory separately
-  for input, intermediate tables and output.
+- Index positions once per distinct key. Keep integer IDs and integer
+  snapshot pairs compact. Reuse the index buffer for the final ordering.
+- Fold `add`, `sum` or `length` directly after a supported grouped `map`
+  with `-s`. Preserve ties, mixed-key equality and error order.
+- Compare 35 AI workloads against 0.5.0 and stable jq and jaq. The
+  [scale check](../tests/group_scale.py) exercises 100,000, 1,000,000
+  and 10,000,000 interleaved call IDs with a peak RSS budget.
+
+## Next · Memory budgets for groups
+
+- Measure key storage, aggregate state and output separately. Explore a
+  byte budget alongside the existing `--max-groups` key limit.
+- Evaluate spilling group state to disk. Check ordering, ties, error
+  precedence, temporary file cleanup and behavior when disk space runs out.
+- Extend limits to nested groups and later pipeline stages.
 
 ## Ongoing · Reliability and releases
 

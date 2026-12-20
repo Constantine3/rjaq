@@ -288,6 +288,19 @@ The interpreter recognizes `group_by` followed by `map(max_by(.seq) | .status)`
 and similar `min_by` or fixed object projections. It keeps a candidate for
 each key. With `-s`, the rest of the filter can process the resulting array.
 Ordered groups need no lookup index until a key arrives out of order.
+The [group index](../src/aggregate/group_index.rt) stores the positions of distinct
+keys. Integer IDs use compact storage. Text, arrays, objects and mixed
+numeric representations use the same equality rules as the evaluator.
+
+For a supported `-s` grouping that ends in `map(...)` followed by `add`, `sum`
+or `length`, rjaq processes the mapped results in group order without
+building the intermediate array. A tied `max_by` keeps the last arrival
+and a tied `min_by` keeps the first. For example, to sum each call’s latest
+token count, run the following command on cumulative snapshots.
+
+```sh
+rjaq -cs 'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
+```
 
 `--max-groups N` is an optional rjaq limit on the first streaming grouping
 or distinct-count table per JSONL file with `-s`. Existing keys can update
@@ -374,11 +387,11 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.5.0 we also reran the `verdict` step for both targets with
+For 0.6.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 52 `#[total]` annotations
-and 191 `ensures` clauses across `src/`. Each operation can generate
+[Source counts](../scripts/check-dialect.py) include 53 `#[total]` annotations
+and 193 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -389,6 +402,7 @@ additional proof obligations.
 | [Integer limbs](../src/bigint/limb.rt) | Decimal digits, base decomposition, arithmetic bounds, carries and borrows |
 | [Integer blocks](../src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](../src/cursor.rt) | Progress, saturating bounds, parser depth |
+| [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
 | [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |

@@ -1,6 +1,7 @@
 //! Stream pure folds over an array or a slurped input. A mapper emits
 //! at most one value per item. General generators stay in the evaluator.
 mod condition;
+mod group_index;
 mod groups;
 mod summary;
 mod winner;
@@ -420,8 +421,9 @@ pub(crate) fn pipeline<'a>(
         && let Some(mut grouping) = groups::compile(left, map, vars)
     {
         grouping.limit = limit;
+        let remaining = if grouping.fold_tail(tail) { None } else { Some(tail.as_ref()) };
         let spec = Spec::new(Kind::Groups(grouping), Field::default());
-        return Some((Vec::new(), Plan::new(spec), Some(tail.as_ref())));
+        return Some((Vec::new(), Plan::new(spec), remaining));
     }
     let (keys, mut p) = plan(expr, vars)?;
     if slurp && !keys.is_empty() { return None; }

@@ -92,6 +92,77 @@ def snapshot_cases():
             yield query, b'[' + b','.join(entries) + b']', False
 
 
+def group_cases():
+    # Grow the index several times after a long ordered prefix. Keep the
+    # winner for a tied maximum and the first minimum in encounter order.
+    rng = random.Random(602)
+    ids = list(range(257))
+    rows = [wire(dict(k=k, seq=2, n=k)) for k in ids[:90]]
+    for seq in (2, 1, 1):
+        rng.shuffle(ids)
+        rows.extend(wire(dict(k=k, seq=seq, n=i, sub=k % 7)) for i, k in enumerate(ids))
+    # Equal numeric spellings, reordered fields, bytes, signed zeros,
+    # large adjacent timestamps and non-reflexive nested keys.
+    keys = [b'1', b'1.0', b'1e0', b'-0.0', b'0', b'"a"', b'b"a"', b'null', b'false',
+            b'9007199254740992', b'9007199254740993', b'9007199254740992.0',
+            b'9223372036854775808', b'9223372036854775808.0', b'-9223372036854775808.0',
+            b'{"a":2,"b":[1]}', b'{"b":[1.0],"a":2.0}', b'{"a":3}', b'[0.0]', b'[-0]',
+            b'NaN', b'[NaN]', b'{"x":NaN}']
+    mixed = [b'{"k":' + k + b',"seq":1,"n":' + wire(i) + b'}'
+             for i, k in enumerate(keys + list(reversed(keys)))]
+    for query in [
+        'group_by(.k) | length', 'unique_by(.k) | length',
+        'group_by(.k) | map(length)', 'group_by([.sub,.k]) | map(length)',
+        'group_by(.k) | map(max_by(.seq) | .n)', 'group_by(.k) | map(min_by(.seq) | .n)',
+        'group_by(.k) | map({k:.[0].k,n:length,s:(map(.n)|add)})',
+        'group_by(.k) | map({k:.[0].k,count:(group_by(.n)|length)})',
+    ]:
+        for items in (rows, mixed, rows + mixed):
+            yield query, b'\n'.join(items), True
+            yield query, b'[' + b','.join(items) + b']', False
+
+    # Promote a large integer table on the last few rows. Keep earlier
+    # winners and their first/last tie rules across that transition.
+    for op in ("min_by", "max_by"):
+        query = f'group_by(.k) | map({op}(.seq) | .n)'
+        base = [wire(dict(k=k, seq=4, n=k)) for k in ids]
+        for extra in [
+            [dict(k=7, seq=4, n="tie"), dict(k=8, seq=4, n=-1)],
+            [dict(k=7, seq=4.5, n=-2), dict(k=7, seq=3.5, n=-3)],
+            [dict(k="late", seq=0, n=False), dict(k=2.0, seq=4, n=-4)],
+            [dict(k=1, seq=10), dict(k=1, seq=12, n="new")],
+        ]:
+            items = base + list(map(wire, extra))
+            yield query, b'\n'.join(items), True
+            yield query, b'[' + b','.join(items) + b']', False
+
+    # Finish the groups in key order even when two groups fail. A losing
+    # projection can fail, while a bad comparison key must still be reported.
+    for query in ('group_by(.k) | map(max_by(.seq.x) | .out.y)',
+                  'group_by(.k) | map(min_by(.seq.x) | .out.y)'):
+        for items in [
+            [dict(k=3, seq=9), dict(k=1, seq=7)],
+            [dict(k=3, seq=9), dict(k=1, seq={}, out=False)],
+            [dict(k=3, seq=dict(x=2), out=5), dict(k=1), dict(k=3, seq=dict(x=3), out=dict(y=4))],
+        ]:
+            yield query, b'\n'.join(map(wire, items)), True
+            yield query, wire(items), False
+
+
+def group_tail_cases():
+    # A fused fold must keep group order, including for non-associative
+    # additions. Mapping errors precede errors from add or sum.
+    for end in ("length", "add", "sum"):
+        for values in [[], [1.0e30, -1.0e30, 3], [2**63, 5, -2**63], [1, None, 2],
+                       ["a", "c", "b"], [[1], [3], [2]], [{"a": 1}, {"a": 2}], [1, "b", 2]]:
+            rows = [wire(dict(k=i, n=n)) for i, n in enumerate(values)]
+            yield f'group_by(.k) | map(max_by(.k) | .n) | {end}', b'\n'.join(reversed(rows)), True
+        rows = [dict(k=2, out=3), dict(k=0, out=dict(n=5)), dict(k=1, out=dict(n="x"))]
+        yield f'group_by(.k) | map(max_by(.k) | .out.n) | {end}', b'\n'.join(map(wire, rows)), True
+        yield f'group_by(.k) | map({{key:.[0].k}}) | {end}', b'\n'.join(map(wire, rows)), True
+        yield f'group_by(.k) | length | {end}', b'\n'.join(map(wire, rows)), True
+
+
 def event_cases():
     data = [b'{} [] null 0 -1.5 "str"', b'{"t":"a","t":"\\uD83D\\uDE00","a":[{},[],4]}',
             b'{"t":"' + b'x'*8183 + '雪'.encode() + b'\\n' + b'\\u263a'*3000 + b'"}',
@@ -125,7 +196,7 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Also compare with a previous rjaq release")
     args = parser.parse_args()
     count = 0
-    for query, data, slurp in chain(cases(), snapshot_cases(), event_cases()):
+    for query, data, slurp in chain(cases(), snapshot_cases(), group_cases(), group_tail_cases(), event_cases()):
         # A local definition keeps the control off all selective input paths.
         plain = run(args.program, "def original: .; original | (" + query + ")", data, slurp)
         fast = run(args.program, query, data, slurp)

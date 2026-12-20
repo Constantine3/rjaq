@@ -1,13 +1,14 @@
 //! Group keys use the same XJON equality and ordering as group_by.
-//! Store group positions in a normal indexed object or mixed-key map.
+//! Index positions independently of the per-group statistics.
 //! Only the final groups need sorting. Within each group, accumulate in
 //! input order so first values, floating-point sums and errors stay stable.
+use super::group_index::Index;
+use super::winner::Candidates;
 use super::{condition, length, nth, path, plan, Kind, Needs, Progress, Spec};
 use crate::cli::Bindings;
 use crate::json::{self, Value};
 use crate::parser::Expr;
 use crate::{builtins, eval, ops};
-use std::cmp::Ordering;
 
 #[derive(Clone, Drop)]
 enum Output {
@@ -16,8 +17,17 @@ enum Output {
     Object(Vec<String>),
 }
 
+#[derive(Clone, Copy)]
+enum End {
+    Array,
+    Length,
+    Add,
+    Sum,
+}
+
 #[derive(Drop)]
 pub(super) struct Grouping {
+    end: End,
     pub(super) limit: Option<usize>,
     keys: Vec<Vec<Value>>,
     test: Option<condition::Test>,
@@ -25,17 +35,20 @@ pub(super) struct Grouping {
     output: Output,
 }
 
+// Common single-statistic plans need no per-group vector or boxed state.
 #[derive(Drop)]
-struct Group {
-    key: Value,
-    values: Vec<Progress>,
+enum Results {
+    Count,
+    Lengths(Vec<usize>),
+    Best(Candidates),
+    General(Output, Vec<Vec<Progress>>),
 }
 
 #[derive(Drop)]
 pub(super) struct Groups {
-    index: Value,
-    entries: Vec<Group>,
-    output: Output,
+    end: End,
+    index: Index,
+    results: Results,
 }
 
 fn key_paths(expr: &Expr, paths: &mut Vec<Vec<Value>>) -> Option<()> {
@@ -100,10 +113,23 @@ pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grou
             Output::Scalar
         }
     };
-    Some(Grouping { keys, test, stats, output, limit: None })
+    Some(Grouping { keys, test, stats, output, limit: None, end: End::Array })
 }
 
 impl Grouping {
+    // Only a mapped grouping produces an array. A distinct count already
+    // returns a scalar, so its tail must run in the ordinary evaluator.
+    pub(super) fn fold_tail(&mut self, expr: &Expr) -> bool {
+        if matches!(self.output, Output::Count) { return false; }
+        self.end = match super::terminal(expr) {
+            Some(Kind::Count) => End::Length,
+            Some(Kind::Add) => End::Add,
+            Some(Kind::Sum) => End::Sum,
+            _ => return false,
+        };
+        true
+    }
+
     pub(super) fn selection(&self) -> Option<super::Node> {
         let [stat] = self.stats.as_slice() else { return None; };
         let Kind::Best(c) = &stat.kind else { return None; };
@@ -117,13 +143,14 @@ impl Grouping {
     }
 
     pub(super) fn start(&self) -> Groups {
-        Groups {
-            // Null means all groups so far arrived in key order. A distinct
-            // count has no entries, so it always uses a set.
-            index: if matches!(self.output, Output::Count) { Value::object(Vec::new()) } else { Value::Null },
-            entries: Vec::new(),
-            output: self.output.clone(),
-        }
+        let results = match (&self.output, self.stats.as_slice()) {
+            (Output::Count, _) => Results::Count,
+            (Output::Scalar, [s]) if matches!(s.kind, Kind::Count)
+                && s.test.is_none() && s.field.identity() => Results::Lengths(Vec::new()),
+            (Output::Scalar, [Spec { kind: Kind::Best(c), .. }]) => Results::Best(Candidates::new(c.clone())),
+            _ => Results::General(self.output.clone(), Vec::new()),
+        };
+        Groups { index: Index::new(), results, end: self.end }
     }
 
     fn key(&self, row: &Value) -> Result<Value, String> {
@@ -137,101 +164,74 @@ impl Grouping {
 
     pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
         if let Some(t) = &self.test && !t.accepts(row)? { return Ok(()); }
-        let key = self.key(row)?;
-        // A count only needs a set. Repeats are allowed at the limit.
-        if matches!(self.output, Output::Count) {
-            if self.limit.is_some() {
-                let len = match &groups.index {
-                    Value::Object(f) => f.len(),
-                    Value::Map(f) => f.len(),
-                    _ => return Err("invalid group index".to_string()),
-                };
-                if self.limit == Some(len) && lookup(&groups.index, &key).is_none() {
-                    self.check_room(len)?;
+        let i = groups.index.position(self.key(row)?, self.limit)?;
+        match &mut groups.results {
+            Results::Count => {}
+            Results::Lengths(counts) => {
+                if i == counts.len() { counts.push(0); }
+                let n = counts.get_mut(i).ok_or("invalid group count")?;
+                *n = n.saturating_add(1);
+            }
+            Results::Best(winners) => winners.push(i, row)?,
+            Results::General(_, entries) => {
+                if i == entries.len() {
+                    entries.push(self.stats.iter().map(|s| s.start()).collect());
+                }
+                let values = entries.get_mut(i).ok_or("invalid group position")?;
+                for (spec, progress) in self.stats.iter().zip(values.iter_mut()) {
+                    spec.push(progress, row);
                 }
             }
-            json::insert(&mut groups.index, key, Value::Null);
-            return Ok(());
-        }
-        if matches!(groups.index, Value::Null) && let Some(last) = groups.entries.last_mut() {
-            match ops::compare(&key, &last.key) {
-                Ordering::Equal => {
-                    self.accumulate(last, row);
-                    return Ok(());
-                }
-                Ordering::Greater => {}
-                Ordering::Less => {
-                    // First out-of-order key. Build the ordinary index once.
-                    groups.index = Value::object(Vec::new());
-                    for (i, g) in groups.entries.iter().enumerate() {
-                        json::insert(&mut groups.index, g.key.clone(), builtins::size(i));
-                    }
-                }
-            }
-        }
-        let index = match lookup(&groups.index, &key) {
-            Some(Value::Int(i)) => usize::try_from(*i).map_err(|_| "invalid group position")?,
-            _ => {
-                let i = groups.entries.len();
-                self.check_room(i)?;
-                if !matches!(groups.index, Value::Null) {
-                    json::insert(&mut groups.index, key.clone(), builtins::size(i));
-                }
-                let values = self.stats.iter().map(|s| s.start()).collect();
-                groups.entries.push(Group { key, values });
-                i
-            }
-        };
-        let group = groups.entries.get_mut(index).ok_or("invalid group position")?;
-        self.accumulate(group, row);
-        Ok(())
-    }
-
-    fn check_room(&self, count: usize) -> Result<(), String> {
-        if let Some(max) = self.limit && count >= max {
-            return Err(format!("streaming group limit exceeded (--max-groups {})", max));
         }
         Ok(())
-    }
-
-    fn accumulate(&self, group: &mut Group, row: &Value) {
-        for (spec, progress) in self.stats.iter().zip(group.values.iter_mut()) {
-            spec.push(progress, row);
-        }
-    }
-}
-
-fn lookup<'a>(index: &'a Value, key: &Value) -> Option<&'a Value> {
-    match index {
-        Value::Object(f) => f.lookup(key),
-        Value::Map(f) => f.lookup(key),
-        _ => None,
     }
 }
 
 impl Groups {
     pub(super) fn finish(mut self) -> Result<Value, String> {
-        if matches!(self.output, Output::Count) {
-            return builtins::length(&self.index);
-        }
-        let entries = if matches!(self.index, Value::Null) {
-            self.entries
-        } else {
-            self.index = Value::Null;
-            ops::sort_groups(self.entries, |l, r| ops::compare(&l.key, &r.key))
-        };
-        let mut result = Vec::with_capacity(entries.len());
-        for mut group in entries {
-            if let Output::Object(names) = &self.output {
-                let mut obj = Value::object(Vec::new());
-                for (name, value) in names.iter().zip(group.values) {
-                    json::insert(&mut obj, Value::Str(name.clone()), value.finish()?);
+        let len = self.index.len();
+        if matches!(self.results, Results::Count) { return Ok(builtins::size(len)); }
+        let order = self.index.order();
+        let mut result = Vec::with_capacity(if matches!(self.end, End::Array) { len } else { 0 });
+        let mut add = ops::Accumulator::new(Value::Null);
+        let mut sum = Value::Int(0);
+        let mut reduction = Ok(());
+        for pos in 0..len {
+            let i = order.get(pos).copied().unwrap_or(pos);
+            let value = match &mut self.results {
+                Results::Count => return Err("invalid group output".to_string()),
+                Results::Lengths(counts) => builtins::size(*counts.get(i).ok_or("missing group count")?),
+                Results::Best(winners) => winners.take(i)?,
+                Results::General(output, entries) => {
+                    let mut values = std::mem::take(entries.get_mut(i).ok_or("missing group")?);
+                    if let Output::Object(names) = output {
+                        let mut obj = Value::object(Vec::new());
+                        for (name, value) in names.iter().zip(values) {
+                            json::insert(&mut obj, Value::Str(name.clone()), value.finish()?);
+                        }
+                        obj
+                    } else {
+                        values.pop().ok_or("missing group statistic")?.finish()?
+                    }
                 }
-                result.push(obj);
-            } else {
-                result.push(group.values.pop().ok_or("missing group statistic")?.finish()?);
+            };
+            // A later projection error takes precedence over a reduction
+            // error, just as if map had materialized its entire result.
+            if reduction.is_ok() {
+                match self.end {
+                    End::Array => result.push(value),
+                    End::Length => {}
+                    End::Add => reduction = add.add(&value),
+                    End::Sum => reduction = builtins::sum_item(&mut sum, &value),
+                }
             }
         }
-        Ok(Value::array(result))
+        reduction?;
+        Ok(match self.end {
+            End::Array => Value::array(result),
+            End::Length => builtins::size(len),
+            End::Add => add.finish(),
+            End::Sum => sum,
+        })
     }
 }

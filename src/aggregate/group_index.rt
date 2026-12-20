@@ -1,0 +1,269 @@
+//! Store each group key once. Slots hold positions, never copies of keys
+//! or accumulators. Ordered input needs neither slots nor a final sort.
+use crate::json::Value;
+use crate::ops;
+use std::cmp::Ordering;
+use std::hash::{hash_one, FoldHasher, Hasher};
+use std::num::casts::FloatCast;
+
+#[derive(Drop)]
+pub(super) enum Index {
+    Integers(Table<i64>),
+    Mixed(Table<Value>),
+}
+
+#[derive(Drop)]
+pub(super) struct Table<K> {
+    keys: Vec<K>,
+    slots: Vec<usize>,
+}
+
+trait Key: Drop {
+    fn hash(&self) -> Option<u64>;
+    fn compare(&self, other: &Self) -> Ordering;
+}
+
+impl Key for i64 {
+    fn hash(&self) -> Option<u64> { Some(hash_one(self)) }
+    fn compare(&self, other: &Self) -> Ordering { self.cmp(other) }
+}
+
+impl Key for Value {
+    fn hash(&self) -> Option<u64> { fingerprint(self) }
+    fn compare(&self, other: &Self) -> Ordering { ops::compare(self, other) }
+}
+
+const EMPTY: usize = usize::MAX;
+
+// Equal keys must reach the same probe sequence. Hash collisions still
+// require a full XJON comparison. NaNs (even nested) never match a key.
+fn fingerprint(key: &Value) -> Option<u64> {
+    use Value::*;
+    Some(match key {
+        Null => 0,
+        Bool(b) => if *b { 2 } else { 1 },
+        Int(i) => hash_one(i),
+        Big(text) => hash_one(&text.as_bytes()),
+        Decimal(_) | Float(_) => {
+            let x = ops::number(key).ok()?;
+            if x.is_nan() { return None; }
+            if !x.is_finite() || x.fract() != 0.0 {
+                hash_one(&x.to_bits())
+            } else if x >= -9223372036854775808.0 && x < 9223372036854775808.0 {
+                let n: i64 = x.cast();
+                hash_one(&n)
+            } else {
+                hash_one(&format!("{:.0}", x).as_bytes())
+            }
+        }
+        Str(s) => hash_one(&s.as_bytes()),
+        Raw(b) | Bytes(b) => hash_one(&b.as_slice()),
+        Array(items) => {
+            let mut h = FoldHasher::default();
+            for item in items.iter() { h.write_u64(fingerprint(item)?); }
+            h.finish()
+        }
+        // Object equality ignores field order. A map with byte keys can
+        // compare equal to an ordinary object with text keys.
+        Object(fields) => {
+            let mut sum = 0u64;
+            for (k, v) in fields.iter() {
+                sum = sum.wrapping_add(pair(hash_one(&k.as_bytes()), fingerprint(v)?));
+            }
+            sum
+        }
+        Map(fields) => {
+            let mut sum = 0u64;
+            for (k, v) in fields.iter() {
+                sum = sum.wrapping_add(pair(fingerprint(k)?, fingerprint(v)?));
+            }
+            sum
+        }
+    })
+}
+
+fn pair(key: u64, value: u64) -> u64 {
+    let mut h = FoldHasher::default();
+    h.write_u64(key);
+    h.write_u64(value);
+    h.finish()
+}
+
+impl Index {
+    pub(super) fn new() -> Self {
+        Self::Integers(Table { keys: Vec::new(), slots: Vec::new() })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Integers(t) => t.keys.len(),
+            Self::Mixed(t) => t.keys.len(),
+        }
+    }
+
+    pub(super) fn position(&mut self, key: Value, limit: Option<usize>) -> Result<usize, String> {
+        if let Self::Integers(t) = self {
+            if let Value::Int(n) = key { return t.position(n, limit); }
+            // The same integer hash in both representations keeps all
+            // existing slots valid, even if the new key is a decimal tie.
+            let keys = std::mem::take(&mut t.keys).into_iter().map(Value::Int).collect();
+            *self = Self::Mixed(Table { keys, slots: std::mem::take(&mut t.slots) });
+        }
+        let Self::Mixed(t) = self else { return Err("invalid group table".to_string()); };
+        t.position(key, limit)
+    }
+
+    pub(super) fn order(self) -> Vec<usize> {
+        match self {
+            Self::Integers(mut t) => {
+                if !t.slots.is_empty() && dense_order(&t.keys, &mut t.slots) {
+                    return t.slots;
+                }
+                t.order()
+            }
+            Self::Mixed(t) => t.order(),
+        }
+    }
+}
+
+// For nearby integers the existing buffer also fits the whole key range.
+// Never allocate by key magnitude. Sparse keys use the comparison sort.
+fn dense_order(keys: &[i64], slots: &mut Vec<usize>) -> bool {
+    let Some(&min) = keys.iter().min() else { return false; };
+    slots.fill(EMPTY);
+    for (i, &k) in keys.iter().enumerate() {
+        let Some(delta) = k.checked_sub(min) else { return false; };
+        let Ok(offset) = usize::try_from(delta) else { return false; };
+        let Some(place) = slots.get_mut(offset) else { return false; };
+        *place = i;
+    }
+    slots.retain(|&i| i != EMPTY);
+    true
+}
+
+impl<K: Key> Table<K> {
+    // No deletions. The first empty slot ends a search, even after wraparound.
+    fn probe(&self, key: &K, hash: u64) -> Result<(usize, usize), String> {
+        let n = self.slots.len();
+        if n > 0 {
+            let start = hash as usize % n;
+            for slot in (start..n).chain(0..start) {
+                let Some(&i) = self.slots.get(slot) else { break; };
+                if i == EMPTY || self.keys.get(i).is_some_and(|k| k.compare(key) == Ordering::Equal) {
+                    return Ok((slot, i));
+                }
+            }
+        }
+        Err("invalid group index".to_string())
+    }
+
+    fn rebuild(&mut self) -> Result<(), String> {
+        let size = self.slots.len().max(self.keys.len()).max(8);
+        // Discard the old slots before allocating the larger table.
+        self.slots = Vec::new();
+        self.slots = vec![EMPTY; size.saturating_mul(2)];
+        for (i, key) in self.keys.iter().enumerate() {
+            if let Some(hash) = key.hash() {
+                let (slot, _) = self.probe(key, hash)?;
+                *self.slots.get_mut(slot).ok_or("invalid group slot")? = i;
+            }
+        }
+        Ok(())
+    }
+
+    fn position(&mut self, key: K, limit: Option<usize>) -> Result<usize, String> {
+        let len = self.keys.len();
+        if self.slots.is_empty() && let Some(last) = self.keys.last() {
+            match key.compare(last) {
+                Ordering::Equal => return Ok(len.saturating_sub(1)),
+                Ordering::Less => self.rebuild()?,
+                Ordering::Greater => {}
+            }
+        }
+        if !self.slots.is_empty() && let Some(hash) = key.hash() {
+            let (mut slot, i) = self.probe(&key, hash)?;
+            if i != EMPTY { return Ok(i); }
+            check_room(len, limit)?;
+            let n = self.slots.len();
+            if len >= n - n / 4 {
+                self.rebuild()?;
+                slot = self.probe(&key, hash)?.0;
+            }
+            *self.slots.get_mut(slot).ok_or("invalid group slot")? = len;
+        } else {
+            check_room(len, limit)?;
+        }
+        self.keys.push(key);
+        Ok(len)
+    }
+
+    // Reuse the slot buffer for the permutation. Move only positions while
+    // sorting, then free all keys before materializing the output array.
+    fn order(mut self) -> Vec<usize> {
+        if self.slots.is_empty() { return self.slots; }
+        let keys = self.keys;
+        self.slots.clear();
+        self.slots.extend(0..keys.len());
+        let has_nan = keys.iter().any(|k| k.compare(k) != Ordering::Equal);
+        self.slots.sort_unstable_by(|i, j| {
+            let (Some(a), Some(b)) = (keys.get(*i), keys.get(*j)) else { return i.cmp(j); };
+            let order = a.compare(b);
+            if has_nan && order == Ordering::Less && b.compare(a) == Ordering::Less {
+                j.cmp(i)
+            } else {
+                order
+            }
+        });
+        self.slots
+    }
+}
+
+// Apply a group cap only after the lookup has established a new key.
+#[total]
+fn within_limit(count: usize, max: usize) -> bool
+    ensures room { result ≡ true → count + 1 ≤ max }
+    ensures full { result ≡ false → max ≤ count }
+{
+    count < max
+}
+
+fn check_room(count: usize, limit: Option<usize>) -> Result<(), String> {
+    if let Some(max) = limit && !within_limit(count, max) {
+        return Err(format!("streaming group limit exceeded (--max-groups {})", max));
+    }
+    Ok(())
+}
+
+#[test]
+#[unconfined]
+fn sparse_integer_order_and_late_mixed_keys() {
+    let mut sparse = Index::new();
+    for n in [i64::MAX, 0, i64::MIN, i64::MAX] {
+        sparse.position(Value::Int(n), Some(3)).unwrap();
+    }
+    assert_eq!(sparse.order(), vec![2, 1, 0]);
+    let mut mixed = Index::new();
+    for i in (0..160).rev() {
+        mixed.position(Value::Int(i), Some(160)).unwrap();
+    }
+    assert_eq!(mixed.position(Value::Float(-0.0), Some(160)).unwrap(), 159);
+    assert_eq!(mixed.position(Value::Decimal("159.0".to_string()), Some(160)).unwrap(), 0);
+    assert!(mixed.position(Value::Null, Some(160)).is_err());
+    assert_eq!(mixed.len(), 160);
+}
+
+#[test]
+#[unconfined]
+fn mixed_group_comparison_includes_bytes_and_nan() {
+    let mut groups = Index::new();
+    let a = Value::object(vec![("a".to_string(), Value::Int(1)), ("b".to_string(), Value::Null)]);
+    let b = Value::map(vec![(Value::Bytes(vec![98]), Value::Null), (Value::Raw(vec![97]), Value::Float(1.0))]);
+    assert_eq!(groups.position(a, None).unwrap(), 0);
+    assert_eq!(groups.position(Value::Null, None).unwrap(), 1);
+    assert_eq!(groups.position(b, None).unwrap(), 0);
+    for i in 2..6 {
+        let nan = Value::array(vec![Value::Float(f64::NAN)]);
+        assert_eq!(groups.position(nan, None).unwrap(), i);
+    }
+    assert_eq!(groups.order(), vec![1, 5, 4, 3, 2, 0]);
+}

@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.5.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.5.0"
-  sha256 "ac2ec22d15b5382cafd5f87e862fbd092569e557bbb7496afc678ce09ccf042a"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.6.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.6.0"
+  sha256 "9d17bb251559533b88035ce5ab5aa99570cb8ab80c11676be385fd990c091637"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -24,5 +24,7 @@ class Rjaq < Formula
     snapshots = '[{"seq":2,"n":4},{"seq":1,"n":0}]'
     latest = "group_by(.id) | map(max_by(.seq) | .n)"
     assert_equal "[4]", pipe_output("#{bin}/rjaq -c '#{latest}'", snapshots, 0).strip
+    records = %({"id":2,"seq":1,"n":1}\n{"id":1,"seq":3,"n":2}\n{"id":2,"seq":1,"n":7}\n)
+    assert_equal "9", pipe_output("#{bin}/rjaq -cs --max-groups 2 '#{latest} | add'", records, 0).strip
   end
 end

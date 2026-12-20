@@ -257,6 +257,17 @@ rjaq -cs -f examples/ai/mcp.jq examples/ai/mcp.jsonl
 解释器能识别 `group_by` 后接 `map(max_by(.seq) | .status)` 的查询，
 也支持类似的 `min_by` 和固定对象投影。每个键保留一个候选结果。使用 `-s` 时，
 后续过滤器可继续处理结果数组。分组键有序时无需查找索引，首次乱序时才构建索引。
+[分组索引](../src/aggregate/group_index.rt)记录不同键的位置。整数 ID 采用紧凑存储。
+文本、数组、对象和混合数字类型沿用求值器的相等判断规则。
+
+在支持的 `-s` 分组查询中，若 `map(...)` 后接 `add`、`sum` 或 `length` 并结束，
+rjaq 会按组键顺序直接汇总映射结果，省去中间数组。序号相同的情况下，
+`max_by` 保留最后到达的记录，`min_by` 保留最先到达的记录。
+例如，对累计快照运行以下命令，可以将每次调用最新的 token 数相加。
+
+```sh
+rjaq -cs 'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
+```
 
 `--max-groups N` 是 rjaq 的可选参数，用于 `-s` 读取 JSONL 时限制每个文件首个
 流式分组表或去重计数表的键数。达到上限后仍可更新已有键。遇到新键时以状态码 5 退出，
@@ -325,9 +336,9 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-发布 0.5.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
+发布 0.6.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[源码统计](../scripts/check-dialect.py)
-显示，`src/` 中有 52 个 `#[total]` 标注和 191 条 `ensures` 子句。
+显示，`src/` 中有 53 个 `#[total]` 标注和 193 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。
 
 ### 已验证的合约示例
@@ -338,6 +349,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 | [大整数数位](../src/bigint/limb.rt) | 十进制数字、按基数分解、算术运算范围、进位与借位 |
 | [大整数分块](../src/bigint/block.rt) | 用幽灵字段（ghost）约束双数位块的取值范围，验证加法、减法、十进制扩展和乘加运算的精确性 |
 | [游标](../src/cursor.rt) | 游标推进、边界饱和处理、解析深度 |
+| [分组上限](../src/aggregate/group_index.rt) | 新增一组后仍在上限以内，或当前组数已达到上限 |
 | [流配额](../src/quota.rt) | 限制和跳过输出、配额耗尽与处理进度 |
 | [Unicode](../src/unicode.rt) | 十六进制解码、UTF-16 代理项验证与标量值重建 |
 | [CBOR](../src/cli_formats/cbor/width.rt) | 数据头宽度的往返转换、保留标记和[大整数转换](../src/cli_formats/cbor/digits.rt) |

@@ -46,18 +46,29 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-The first query uses `--stream` to read the token count after a 64 MiB prompt.
-jaq 3.2.0 does not support this option. Each bar shows the median of 5 runs on Linux x86-64.
+With 400,000 shuffled snapshots across 200,000 calls, rjaq 0.6.0 summed
+the latest token counts in **172.92 ms** with **15.12 MiB** peak RSS.
+That was **8.7× faster** with **86% less memory** than 0.5.0 on this input.
+
+The charts show medians of 9 runs on Linux x86-64. Each grouping query
+sums the latest counts except the distinct ID count.
+
+![Wall time and peak RSS for rjaq, jq and jaq grouping call snapshots](docs/group-benchmarks.svg)
+
+<details>
+<summary>Model context, agent traces and MCP tools</summary>
+
+The first query reads the token count after a 64 MiB prompt using `--stream`.
+jaq 3.2.0 does not support this option.
 
 ![Wall time and peak RSS for rjaq, jq and jaq across six AI log workloads](docs/ai-benchmarks.svg)
 
-The [full results and methodology](docs/ai-benchmarks.md) cover 29 synthetic workloads,
-3 separate 1 GiB queries and a comparison with rjaq 0.4.0.
+</details>
 
-In 0.5.0, supported `--stream` filters can
-skip unused strings or count characters in chunks. The [1 GiB test](tests/stream_scale.py)
-peaked at 2.10 MiB RSS. Returning a whole string still needs memory for it.
-Use `--max-groups` with `-s` to cap distinct keys in the first streaming table.
+[Full results and methodology](docs/ai-benchmarks.md) cover 35 synthetic workloads,
+3 queries on a 1 GiB prompt and scaling to 10,000,000 distinct IDs.
+Memory still grows with group count. Use `-s --max-groups N` to cap
+distinct keys in the first streaming table.
 
 ## Formal verification with Rattle
 
