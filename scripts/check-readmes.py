@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import sys
 
+from benchmark_charts import charts
+
 
 def sections(path):
     text = Path(path).read_text(encoding="utf-8")
@@ -20,7 +22,7 @@ def sections(path):
         if target not in anchors:
             raise ValueError(f"{path} has a broken section link {target}")
         text = text.replace(f"]({target})", f"](section-{anchors.index(target)})")
-    text = text.replace(".zh-CN.md)", ".md)")
+    text = text.replace(".zh-CN.md)", ".md)").replace(".zh-CN.svg)", ".svg)")
     facts = {"commands and examples": blocks,
              "heading levels": [level for level, _ in headings]}
     for i, body in enumerate(re.split(r"^#+ .+$", text, flags=re.M)[1:]):
@@ -46,9 +48,18 @@ def compare(stem):
 
 def main():
     checks = [compare(stem) for stem in ("README", "docs/guide", "docs/roadmap")]
+    for path, expected in charts():
+        readme = Path("README.zh-CN.md" if ".zh-CN." in path.name else "README.md")
+        images = re.findall(r"!\[[^\]]+\]\(([^)]+)\)", readme.read_text(encoding="utf-8"))
+        if path.as_posix() not in images:
+            print(f"{readme} must embed {path}", file=sys.stderr)
+            return 1
+        if not path.is_file() or path.read_text(encoding="utf-8") != expected:
+            print(f"Regenerate {path} with python3 scripts/benchmark_charts.py", file=sys.stderr)
+            return 1
     if not all(checks):
         return 1
-    print("README, guide and roadmap commands, examples, links, inline code and figures match.")
+    print("README, guide and roadmap facts match. Benchmark charts are up to date.")
     return 0
 
 

@@ -1,0 +1,117 @@
+"""Render the README charts from the stable-release table in docs/ai-benchmarks.md."""
+
+from html import escape
+from math import ceil, isfinite
+from pathlib import Path
+
+REPORT = Path("docs/ai-benchmarks.md")
+TOOLS = ("rjaq", "jq", "jaq")
+# Report row, English caption, Chinese caption. Each caption occupies two lines.
+WORKLOADS = [
+    ("Read token count via `--stream` past one 64 MiB string",
+     ("Read token count", "64 MiB · --stream"), ("读取 token 数", "64 MiB · --stream")),
+    ("Read 4 context statistics",
+     ("Model context", "4 fields & metrics"), ("模型上下文", "提取 4 项信息")),
+    ("Resolve 18,432 out-of-order snapshots",
+     ("Latest snapshots", "18,432 out of order"), ("取最新快照", "18,432 条乱序记录")),
+    ("Sum token usage across 1,536 turns",
+     ("Sum tokens", "1,536 turns"), ("汇总 token 用量", "1,536 轮对话")),
+    ("Find span links and missing parents in 128 traces",
+     ("Check span links", "128 traces"), ("检查父子关系", "128 条轨迹")),
+    ("Measure 4,096 MCP tool attempts",
+     ("MCP tools", "4,096 attempts"), ("MCP 工具", "4,096 次调用尝试")),
+]
+
+
+def read_table():
+    section = REPORT.read_text(encoding="utf-8").split("## Stable releases\n", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    header, *data = [[cell.strip() for cell in line.split("|")[1:-1]]
+                     for line in section.splitlines() if line.startswith("| ")]
+    if [v.split()[0] for v in header[1:]] != list(TOOLS):
+        raise ValueError("Unexpected tool order in the stable-release table")
+    rows = {}
+    for name, *cells in data:
+        if name in rows or len(cells) != len(TOOLS):
+            raise ValueError(f"Invalid benchmark row {name}")
+        rows[name] = [None if v == "—" else v.split(" / ") for v in cells]
+        for pair in rows[name]:
+            if pair and (len(pair) != 2 or not all(isfinite(float(v)) and float(v) >= 0 for v in pair)):
+                raise ValueError(f"Invalid time or memory figure for {name}")
+    return header[1:], [rows[name] for name, _, _ in WORKLOADS]
+
+
+def render(versions, rows, zh):
+    titles = ("耗时 (ms)", "峰值常驻内存 (MiB)") if zh else ("Wall time (ms)", "Peak RSS (MiB)")
+    lower = "越短越好" if zh else "Shorter is better"
+    missing = "不支持" if zh else "Unsupported"
+    chart = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img">',
+        '<title>' + ("AI 日志性能对比" if zh else "AI log benchmarks") + '</title>',
+        '<desc>' + escape(" · ".join(versions + [*titles, lower])) + '</desc>',
+        '''<style>
+text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
+.bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
+.label { font-weight: 700 } .note { fill: #536377; font-size: 15px }
+.rjaq { fill: #008367 } .jq { fill: #4775bc } .jaq { fill: #c4751d }
+@media (prefers-color-scheme: dark) {
+  text { fill: #e6edf3 } .bg { fill: #0d1117 } .note { fill: #aebdce }
+  .rule { stroke: #2a3645 } .axis { stroke: #526174 }
+  .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
+}
+</style>''',
+        '<rect class="bg" width="960" height="610"/>',
+    ]
+
+    def text(x, y, value, style="", align="start"):
+        chart.append(f'<text x="{x}" y="{y}" class="{style}" text-anchor="{align}">{escape(value)}</text>')
+
+    for i, (tool, version) in enumerate(zip(TOOLS, versions)):
+        x = 16 + i * 157
+        chart.append(f'<rect class="{tool}" x="{x}" y="18" width="24" height="12" rx="2"/>')
+        text(x + 33, 30, version, "label")
+    text(944, 30, lower, "note", "end")
+    text(16, 78, "场景" if zh else "Workload", "label")
+    for i, (_, en, cn) in enumerate(WORKLOADS):
+        y = 116 + i * 81
+        title, detail = cn if zh else en
+        chart.append(f'<path class="rule" d="M16 {y}H944"/>')
+        text(16, y + 36, title, "label")
+        text(16, y + 59, detail, "note")
+        for j, tool in enumerate(TOOLS):
+            text(225, y + 24 + j * 22, tool, "note", "end")
+
+    for metric, x in enumerate((240, 605)):
+        values = [float(pair[metric]) for row in rows for pair in row if pair]
+        step = max(10, ceil(max(values) / 40) * 10)
+        text(x, 78, titles[metric], "label")
+        for tick in range(5):
+            pos = x + tick * 66
+            text(pos, 105, str(tick * step), "note", "middle")
+            style = "rule" if tick else "axis"
+            chart.append(f'<path class="{style}" d="M{pos} 116V602"/>')
+        for i, row in enumerate(rows):
+            for j, (tool, pair) in enumerate(zip(TOOLS, row)):
+                y = 134 + i * 81 + j * 22
+                if pair is None:
+                    chart.append(f'<rect class="bg" x="{x + 1}" y="{y - 10}" width="264" height="20"/>')
+                    text(x + 8, y + 6, missing, "note")
+                    continue
+                value = pair[metric]
+                width = 66 * float(value) / step
+                chart.append(f'<rect class="{tool}" x="{x}" y="{y - 6}" width="{width:.2f}" height="12" rx="1"/>')
+                text(x + 339, y + 6, value, "label" if j == 0 else "", "end")
+    return "\n".join(chart + ["</svg>", ""])
+
+
+def charts():
+    versions, rows = read_table()
+    for suffix in ("", ".zh-CN"):
+        path = REPORT.with_name(f"ai-benchmarks{suffix}.svg")
+        yield path, render(versions, rows, bool(suffix))
+
+
+if __name__ == "__main__":
+    for path, chart in charts():
+        path.write_text(chart, encoding="utf-8")
+        print(path)

@@ -46,19 +46,15 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-Each cell shows **milliseconds / peak RSS in MiB**, medians of 5 runs on Linux x86-64.
-The [full benchmark](docs/ai-benchmarks.md) compares 29 synthetic workloads and 3 separate 1 GiB queries against rjaq 0.4.0.
+The first query uses `--stream` to read the token count after a 64 MiB prompt.
+jaq 3.2.0 does not support this option. Each bar shows the median of 5 runs on Linux x86-64.
 
-| Workload | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
-|---|---:|---:|---:|
-| Find tokens past a 64 MiB prompt with `--stream` | 21.34 / 2.10 | 323.67 / 130.25 | — |
-| Read 4 context fields and statistics | 24.75 / 2.10 | 334.79 / 71.00 | 103.65 / 82.54 |
-| Resolve 18,432 out-of-order snapshots | 42.80 / 10.18 | 245.08 / 42.03 | 178.65 / 62.78 |
-| Sum token usage across 1,536 turns | 21.80 / 7.00 | 115.30 / 28.50 | 82.95 / 44.63 |
-| Find span links and missing parents in 128 traces | 20.74 / 9.11 | 129.91 / 30.50 | 80.49 / 46.87 |
-| Measure 4,096 MCP tool attempts | 37.26 / 11.88 | 205.95 / 48.48 | 142.43 / 64.77 |
+![Wall time and peak RSS for rjaq, jq and jaq across six AI log workloads](docs/ai-benchmarks.svg)
 
-A dash marks an unsupported option. In 0.5.0, supported `--stream` filters can
+The [full results and methodology](docs/ai-benchmarks.md) cover 29 synthetic workloads,
+3 separate 1 GiB queries and a comparison with rjaq 0.4.0.
+
+In 0.5.0, supported `--stream` filters can
 skip unused strings or count characters in chunks. The [1 GiB test](tests/stream_scale.py)
 peaked at 2.10 MiB RSS. Returning a whole string still needs memory for it.
 Use `--max-groups` with `-s` to cap distinct keys in the first streaming table.

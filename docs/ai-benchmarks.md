@@ -49,6 +49,10 @@ separate medians of five runs. A dash indicates an unsupported filter
 or option. The shared token summation test uses the same `map` and `add`
 query on all three releases.
 
+The [README chart generator](../scripts/benchmark_charts.py) reads six rows from this table.
+After editing the measurements, run `python3 scripts/benchmark_charts.py`
+and `python3 scripts/check-readmes.py` from the repository root.
+
 | Workload | rjaq 0.5.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|
 | Count errors in 100,000 calls | 49.13 / 2.10 | 361.06 / 114.77 | 255.85 / 140.56 |
