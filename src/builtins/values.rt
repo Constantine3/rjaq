@@ -64,7 +64,7 @@ fn entries(name: &str, v: &Value) -> ResultValue {
             }
         }
         Map(o) => {
-            for (k, item) in o {
+            for (k, item) in o.iter() {
                 push(k.clone(), item);
             }
         }
@@ -119,7 +119,7 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
             for (_, item) in fields.iter() { out.push(item)?; }
         }
         Map(fields) => {
-            for (_, item) in fields { out.push(item)?; }
+            for (_, item) in fields.iter() { out.push(item)?; }
         }
         _ => return Err(type_error(v, "iterable (array or object)")),
     }
@@ -130,7 +130,7 @@ fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
     match (input, key) {
         (Null, _) => Ok(None),
         (Object(o), _) => Ok(o.lookup(key).cloned()),
-        (Map(o), _) => Ok(o.iter().find(|(s, _)| same(s, key)).map(|(_, v)| v.clone())),
+        (Map(o), _) => Ok(o.lookup(key).cloned()),
         (Array(items), Int(i)) => {
             let j = crate::index::offset(items.len(), *i < 0, i.unsigned_abs() as usize);
             Ok(j.and_then(|j| items.get(j)).cloned())
@@ -405,7 +405,7 @@ fn add(v: &Value) -> ResultValue {
             for (_, item) in fields.iter() { sum.add(item)?; }
         }
         Map(fields) => {
-            for (_, item) in fields { sum.add(item)?; }
+            for (_, item) in fields.iter() { sum.add(item)?; }
         }
         _ => return Err(type_error(v, "iterable (array or object)")),
     }

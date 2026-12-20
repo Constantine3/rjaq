@@ -1,6 +1,7 @@
 //! CBOR sequences, including indefinite containers, binary strings and
 //! integer tags 2 and 3. Never allocate based on an unchecked wire length.
-use crate::json::{self, Value};
+use crate::json::Value;
+use crate::ops::Accumulator;
 use std::io::BufRead;
 
 mod digits;
@@ -164,7 +165,7 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
             let indefinite = info == 31;
             let mut remaining = if indefinite { 0 } else { length(reader, info)? };
             let mut items = Vec::new();
-            let mut object = Value::object(Vec::new());
+            let mut object = Accumulator::new(Value::object(Vec::new()));
             while indefinite || remaining != 0 {
                 let next = byte(reader)?;
                 if indefinite && next == 255 {
@@ -175,7 +176,7 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
                     items.push(item);
                 } else {
                     let next = byte(reader)?;
-                    json::insert(&mut object, item, value(reader, next, depth + 1)?);
+                    object.insert(item, value(reader, next, depth + 1)?);
                 }
                 if !indefinite {
                     remaining -= 1;
@@ -184,7 +185,7 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
             if kind == 4 {
                 Ok(Value::array(items))
             } else {
-                Ok(object)
+                Ok(object.finish())
             }
         }
         6 => {
@@ -332,7 +333,7 @@ pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
         }
         Value::Map(items) => {
             header(out, 5, items.len() as u64);
-            for (k, v) in items {
+            for (k, v) in items.iter() {
                 write(out, k)?;
                 write(out, v)?;
             }

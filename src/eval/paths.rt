@@ -219,14 +219,7 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
     match (v, k) {
         (Value::Null, _) => return emit(v),
         (Value::Object(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
-        (Value::Map(fields), _) => {
-            for (key, x) in fields {
-                if ops::compare(key, k) == Ordering::Equal {
-                    return emit(x);
-                }
-            }
-            return emit(&Value::Null);
-        }
+        (Value::Map(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
         (Value::Array(_) | Value::Bytes(_), Value::Big(_)) => return emit(&Value::Null),
         (Value::Array(xs), Value::Int(i)) => {
             return match offset(xs.len(), *i) {
@@ -287,7 +280,7 @@ pub(super) fn entries(
             }
         }
         Value::Map(fields) => {
-            for (k, x) in fields {
+            for (k, x) in fields.iter() {
                 body(k, x)?;
             }
         }

@@ -211,7 +211,7 @@ pub(super) fn logfmt(input: &Value) -> Result<Vec<u8>, String> {
             }
         }
         Value::Map(fields) => {
-            for (key, value) in fields {
+            for (key, value) in fields.iter() {
                 let bytes = match key {
                     Value::Str(s) => s.as_bytes(),
                     Value::Raw(b) => b.as_slice(),

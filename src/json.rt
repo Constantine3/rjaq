@@ -1,5 +1,6 @@
 //! JSON values shared by the input reader, filter lexer and evaluator.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::rc::Rc;
@@ -19,7 +20,94 @@ pub enum Value {
     Raw(Vec<u8>),
     Array(Rc<Vec<Value>>),
     Object(Rc<Fields>),
-    Map(Vec<(Value, Value)>),
+    Map(Rc<MapFields>),
+}
+
+// Mixed keys use the filter language's comparison, including equality
+// between byte strings and text. The index contains positions only, so
+// iteration still follows input order and retains the first key spelling.
+#[derive(Clone, Drop)]
+pub struct MapFields {
+    items: Vec<(Value, Value)>,
+    order: Vec<usize>,
+}
+
+impl std::ops::Deref for MapFields {
+    type Target = Vec<(Value, Value)>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+
+impl MapFields {
+    // Return the existing item's position, or the insertion point in order.
+    fn search(&self, key: &Value) -> Result<usize, usize> {
+        if self.order.is_empty() {
+            return self.items.iter()
+                .position(|(k, _)| crate::ops::compare(k, key) == Ordering::Equal)
+                .ok_or(0);
+        }
+        let pos = self.order.partition_point(|&i| {
+            self.items.get(i).is_some_and(|(k, _)| crate::ops::compare(k, key) == Ordering::Less)
+        });
+        if let Some(&i) = self.order.get(pos) && let Some((k, _)) = self.items.get(i)
+            && crate::ops::compare(k, key) == Ordering::Equal
+        {
+            return Ok(i);
+        }
+        Err(pos)
+    }
+
+    pub(crate) fn lookup(&self, key: &Value) -> Option<&Value> {
+        self.items.get(self.search(key).ok()?).map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, key: Value, value: Value) {
+        // A filter can grow a map one entry at a time, without an accumulator.
+        if self.items.len() >= 32 && !self.indexed() {
+            self.reindex();
+        }
+        match self.search(&key) {
+            Ok(i) => {
+                if let Some((_, old)) = self.items.get_mut(i) {
+                    *old = value;
+                }
+            }
+            Err(pos) => {
+                if self.indexed() && pos <= self.order.len()
+                    && crate::ops::compare(&key, &key) == Ordering::Equal
+                {
+                    self.order.insert(pos, self.items.len());
+                }
+                self.items.push((key, value));
+            }
+        }
+    }
+
+    pub(crate) fn remove_key(&mut self, key: &Value) {
+        if let Ok(i) = self.search(key) && i < self.items.len() {
+            self.items.remove(i);
+            self.order.retain_mut(|pos| {
+                if *pos == i { return false; }
+                if *pos > i { *pos = pos.saturating_sub(1); }
+                true
+            });
+        }
+    }
+
+    pub(crate) fn edit(&mut self) -> &mut Vec<(Value, Value)> {
+        self.order.clear();
+        &mut self.items
+    }
+
+    pub(crate) fn indexed(&self) -> bool {
+        !self.order.is_empty()
+    }
+
+    pub(crate) fn reindex(&mut self) {
+        self.order = crate::ops::compact(&mut self.items, true);
+    }
 }
 
 // Keep insertion order independent of the optional lookup index. Arrays
@@ -156,6 +244,10 @@ impl Fields {
 }
 
 impl Value {
+    pub(crate) fn map(items: Vec<(Value, Value)>) -> Self {
+        Self::Map(Rc::new(MapFields { items, order: Vec::new() }))
+    }
+
     pub fn object(items: Vec<(String, Value)>) -> Self {
         Self::Object(Rc::new(Fields::new(items)))
     }
@@ -164,6 +256,12 @@ impl Value {
     // on input without copying any shared data.
     pub fn compact_row(&mut self) {
         match self {
+            Value::Map(fields) => {
+                if let Some(fields) = Rc::get_mut(fields) {
+                    fields.items.shrink_to_fit();
+                    fields.order.shrink_to_fit();
+                }
+            }
             Value::Object(fields) => {
                 if let Some(fields) = Rc::get_mut(fields) {
                     fields.items.shrink_to_fit();
@@ -206,16 +304,10 @@ pub fn insert(obj: &mut Value, key: Value, value: Value) {
         for (name, old) in std::mem::take(Rc::make_mut(fields).edit()) {
             map.push((Value::Str(name), old));
         }
-        *obj = Value::Map(map);
+        *obj = Value::map(map);
     }
     if let Value::Map(fields) = obj {
-        for (k, v) in fields.iter_mut() {
-            if crate::ops::compare(k, &key) == std::cmp::Ordering::Equal {
-                *v = value;
-                return;
-            }
-        }
-        fields.push((key, value));
+        Rc::make_mut(fields).insert(key, value);
     }
 }
 
@@ -548,15 +640,18 @@ impl<S: Source> Reader<S> {
             let value = self.value(depth)?;
             if general.is_some() || !matches!(key, Value::Str(_)) {
                 let obj = general.get_or_insert_with(|| {
-                    Value::object(std::mem::take(fields.edit()))
+                    crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
                 });
-                insert(obj, key, value);
+                obj.insert(key, value);
             } else if let Value::Str(key) = key {
                 fields.insert(key, value);
             }
             self.space();
             if self.take(b'}') {
-                return Ok(general.unwrap_or_else(|| Value::Object(Rc::new(fields))));
+                return Ok(match general {
+                    Some(map) => map.finish(),
+                    None => Value::Object(Rc::new(fields)),
+                });
             }
             if !self.take(b',') {
                 return Err(self.expected("expected ',' or '}'", "comma or end of sequence expected"));

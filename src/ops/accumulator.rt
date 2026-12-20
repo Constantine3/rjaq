@@ -4,12 +4,13 @@
 use super::{accumulate, compare, is_object, number};
 use crate::json::{self, Value, Value::*};
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 // A promoted map can have arbitrary keys, including numbers and text in
 // different representations. Group equal keys with the normal comparison.
 // Keep the original key and position, and take the last value. NaN is
 // unequal even to itself, so such keys never enter the sorted sequence.
-fn compact(items: &mut Vec<(Value, Value)>) {
+pub(crate) fn compact(items: &mut Vec<(Value, Value)>, indexed: bool) -> Vec<usize> {
     // Parse decimal keys once per batch. The original tokens remain in
     // the map, and integer keys still use exact mixed-number comparison.
     let decimals: Vec<_> = items.iter().filter(|(k, _)| matches!(k, Decimal(_)))
@@ -27,6 +28,7 @@ fn compact(items: &mut Vec<(Value, Value)>) {
     rows.sort_unstable_by(|a, b| compare(a.1, b.1).then_with(|| a.0.cmp(&b.0)));
     let mut keep = vec![true; items.len()];
     let mut changes = Vec::new();
+    let mut order = if indexed { Vec::with_capacity(rows.len()) } else { Vec::new() };
     let mut previous = None;
     for (i, key) in rows {
         if let Some((first, old)) = previous && compare(key, old) == Ordering::Equal {
@@ -35,10 +37,13 @@ fn compact(items: &mut Vec<(Value, Value)>) {
             }
             changes.push((first, i));
         } else {
+            if indexed {
+                order.push(i);
+            }
             previous = Some((i, key));
         }
     }
-    if changes.is_empty() { return; }
+    if changes.is_empty() { return order; }
     for (first, i) in changes {
         if let Some((_, value)) = items.get_mut(i) {
             let next = std::mem::replace(value, Null);
@@ -47,8 +52,24 @@ fn compact(items: &mut Vec<(Value, Value)>) {
             }
         }
     }
-    let mut mask = keep.into_iter();
-    items.retain(|_| mask.next().unwrap_or(true));
+    let mut mask = keep.iter();
+    items.retain(|_| mask.next().copied().unwrap_or(true));
+    // Translate the sorted positions through stable removal of duplicate
+    // keys. Items without a reflexive comparison stay in insertion order
+    // but cannot match a lookup and never appear in the search index.
+    if indexed {
+        let mut next = 0usize;
+        let mut positions = Vec::with_capacity(keep.len());
+        for &kept in &keep {
+            positions.push(next);
+            next = next.saturating_add(usize::from(kept));
+        }
+        for i in &mut order {
+            let Some(&pos) = positions.get(*i) else { return Vec::new(); };
+            *i = pos;
+        }
+    }
+    order
 }
 
 #[derive(Drop)]
@@ -64,12 +85,17 @@ impl Accumulator {
 
     pub(crate) fn insert(&mut self, key: Value, value: Value) {
         if let Map(items) = &mut self.out && items.len() >= 32 {
+            let items = Rc::make_mut(items).edit();
             items.push((key, value));
             // Keep storage proportional to distinct keys even when a
             // generator produces many more entries than it reads.
             if items.len() >= self.limit {
-                compact(items);
-                self.limit = items.len().saturating_mul(2).max(128);
+                let before = items.len();
+                compact(items, false);
+                // When all keys were distinct, spend less time re-sorting
+                // the same prefix. Tighten the bound again on duplicates.
+                let growth = if items.len() == before { 4 } else { 2 };
+                self.limit = items.len().saturating_mul(growth).max(128);
             }
         } else {
             json::insert(&mut self.out, key, value);
@@ -84,7 +110,7 @@ impl Accumulator {
                 }
             }
             Map(fields) => {
-                for (key, value) in fields {
+                for (key, value) in fields.iter() {
                     self.insert(key.clone(), value.clone());
                 }
             }
@@ -93,8 +119,8 @@ impl Accumulator {
     }
 
     fn flush(&mut self) {
-        if let Map(items) = &mut self.out && items.len() > 32 {
-            compact(items);
+        if let Map(items) = &mut self.out && items.len() > 32 && !items.indexed() {
+            Rc::make_mut(items).reindex();
         }
     }
 

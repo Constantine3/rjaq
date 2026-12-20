@@ -1,7 +1,7 @@
 //! Value ordering, overloaded arithmetic and exact integer operations.
 
 mod accumulator;
-pub(crate) use accumulator::Accumulator;
+pub(crate) use accumulator::{compact, Accumulator};
 
 use crate::json::Value;
 use crate::parser::Op;
@@ -66,10 +66,7 @@ fn merge(a: &Value, b: &Value) -> Value {
         if is_object(v) {
             let old = match &out {
                 Value::Object(xs) => xs.lookup(&key),
-                Value::Map(xs) => xs
-                    .iter()
-                    .find(|(k, _)| compare(k, &key) == Ordering::Equal)
-                    .map(|(_, x)| x),
+                Value::Map(xs) => xs.lookup(&key),
                 _ => None,
             };
             if let Some(x) = old {

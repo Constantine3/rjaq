@@ -220,7 +220,7 @@ fn join(v: &Value, sep: &Value) -> ResultValue {
             return Err(type_error(&mapped, "array"));
         }
         Map(fields) => {
-            let mapped = Map(fields.iter().map(|(k, x)| (k.clone(), as_string(x))).collect());
+            let mapped = Value::map(fields.iter().map(|(k, x)| (k.clone(), as_string(x))).collect());
             return Err(type_error(&mapped, "array"));
         }
         _ => return Err(type_error(v, "iterable (array or object)")),

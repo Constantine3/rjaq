@@ -755,6 +755,14 @@ class Flags(unittest.TestCase):
         for damaged in ["1c", "1d", "1e", "ff", "19ff", "81", "a101", "9bffffffffffffffff"]:
             self.check(["--from", "cbor"], bytes.fromhex(damaged), status=5)
 
+    def test_cbor_map_equivalent_keys_across_batches(self):
+        pairs = b"".join(bytes([0x18, i, 0x18, i]) for i in range(24, 168))
+        # Half-precision 32.0 overwrites integer 32. Text and binary t share a key.
+        pairs += bytes.fromhex("f95000 09 6174 01 4174 02")
+        query = "[length,.[32],.[167],.t,keys_unsorted[8],keys_unsorted[-1]]"
+        for data in (b"\xb8\x93" + pairs, b"\xbf" + pairs + b"\xff"):
+            self.check(["--from", "cbor", "-c", query], data, b'[145,9,167,2,32,"t"]\n')
+
     def test_cbor_simple_values(self):
         args = ["--from", "cbor", "-c"]
         self.check(args, bytes.fromhex("83f4f5f6"), b"[false,true,null]\n")

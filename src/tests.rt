@@ -1466,6 +1466,62 @@ fn from_entries_keeps_the_first_key_and_last_value_across_batches() {
 
 #[test]
 #[unconfined]
+fn decoded_map_keeps_key_positions_across_duplicate_batches() {
+    let mut doc = String::from(r#"{"tag":1,"#);
+    for i in 0..150 {
+        doc.push_str(&format!("{}:{},{}.0:{},", i, i, i, i + 1000));
+    }
+    doc.push_str(r#"b"tag":2,[1,2]:3,[1.0,2]:4}"#);
+    check(
+        r#"[length,.tag,.[[1,2]],has([1,2]),has(150),
+            (keys_unsorted | [.[0],.[1],.[64],.[-2],.[-1]]),
+            ([range(150) as $i | .[$i] == $i+1000] | all),
+            (tocbor | fromcbor | .[149])]"#,
+        &doc, &[r#"[152,2,4,true,false,["tag",0,63,149,[1,2]],true,1149]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn incremental_map_edits_keep_the_lookup_index() {
+    use json::Value::{Int, Map};
+    let mut map = json::Value::object(Vec::new());
+    for i in (0..80).rev() {
+        json::insert(&mut map, Int(i), Int(i));
+    }
+    let original = map.clone();
+    json::insert(&mut map, Int(80), Int(800));
+    assert!(matches!(&original, Map(m) if m.indexed() && m.lookup(&Int(80)).is_none()));
+    assert!(matches!(&map, Map(m) if m.indexed()));
+    if let Map(m) = &mut map {
+        std::rc::Rc::make_mut(m).remove_key(&Int(42));
+        assert!(m.indexed());
+        assert!(m.lookup(&Int(42)).is_none());
+        assert!(matches!(m.lookup(&Int(41)), Some(Int(41))));
+        assert!(matches!(m.lookup(&Int(80)), Some(Int(800))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn map_edits_preserve_aliases_and_reindex_after_removal() {
+    check(
+        r#"[range(140)|{key:.,value:.}] | from_entries
+           | . as $base | .[63] = -1 | .[] |= .+10 | . as $copy
+           | del(.[1]) | .[141] = 7
+           | [$base[1],$base[63],$copy[1],$copy[63],has(1),.[63],.[139],.[141],
+              keys_unsorted[-1]]"#,
+        "null", &["[1,63,11,9,false,9,149,7,141]"],
+    );
+    check(
+        r#"[range(160)|{key:.,value:.},{key:[nan],value:.}] | from_entries
+           | [length,.[0],.[159],has([nan]),.[[nan]]]"#,
+        "null", &["[320,0,159,false,null]"],
+    );
+}
+
+#[test]
+#[unconfined]
 fn map_keys_preserve_decimal_spelling_and_large_integer_distinctions() {
     check(
         r#"[{key:1.00,value:"a"}]+[range(42)|{key:.,value:.}]

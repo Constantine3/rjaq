@@ -87,15 +87,14 @@ fn each(v: &Value, optional: bool, env: &Env, change: &Change<'_>, emit: &mut Em
             let out = fields.map_values(&mut |old| first(old, env, change))?;
             emit(&out)
         }
-        Value::Map(_) => {
-            let mut out = Value::object(Vec::new());
-            paths::entries(v, false, &mut |k, x| {
-                if let Some(y) = first(x, env, change)? {
-                    json::insert(&mut out, k.clone(), y);
+        Value::Map(items) => {
+            let mut out = ops::Accumulator::new(Value::object(Vec::new()));
+            for (key, old) in items.iter() {
+                if let Some(value) = first(old, env, change)? {
+                    out.insert(key.clone(), value);
                 }
-                Ok(())
-            })?;
-            emit(&out)
+            }
+            emit(&out.finish())
         }
         _ if optional => emit(v),
         _ => Err(format!("cannot use {} as iterable (array or object)", stringify(v)).into()),
@@ -176,9 +175,7 @@ fn indexed(
                                 .edit()
                                 .retain(|(name, _)| !ops::string_key(k, name))
                         }
-                        (Value::Map(entries), _) => {
-                            entries.retain(|(name, _)| ops::compare(name, k) != Ordering::Equal)
-                        }
+                        (Value::Map(entries), _) => std::rc::Rc::make_mut(entries).remove_key(k),
                         _ => {}
                     }
                 }
