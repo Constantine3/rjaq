@@ -2,11 +2,12 @@
 //! can use a length suffix on disk instead of a growing vector of offsets.
 use super::groups::Grouping;
 use super::spill::{heap, Sorter};
-use super::{disk, temporary, Budget, Kind, Plan};
+use super::{disk, temporary, Budget, Field, Kind, Plan, Spec};
 use crate::cli::{Bindings, Failure};
 use crate::json::{self, Value};
 use crate::output::{Printer, Stage};
-use crate::parser::Expr;
+use crate::parser::{Expr, Pattern};
+use crate::{eval, Runtime};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
@@ -178,9 +179,54 @@ impl Mapper {
     }
 }
 
+// A map followed by another group may select between several envelopes
+// and bind the result locally. Let the evaluator handle lexical scope and
+// alternatives, but admit only pure expressions with exactly one result.
+fn single(expr: &Expr) -> bool {
+    match expr {
+        Expr::Id | Expr::Literal(_) | Expr::Var(_) => true,
+        Expr::Path(base, steps) => single(base) && super::keys(steps).is_some(),
+        Expr::Alt(a, b) | Expr::Bind(a, Pattern::Var(_), b) => single(a) && single(b),
+        Expr::Object(fields) => fields.iter().all(|(k, v)|
+            matches!(k, Expr::Literal(Value::Str(_))) && v.as_ref().is_none_or(single)),
+        _ => false,
+    }
+}
+
+fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
+    -> Option<(Option<&'e Expr>, Plan, Option<&'e Expr>)>
+{
+    if let Some((_, plan, tail)) = super::pipeline(expr, vars, true, None) {
+        return Some((None, plan, tail));
+    }
+    let (mut project, mut group) = (None, expr);
+    if let Expr::Pipe(map, rest) = expr
+        && let Expr::Call(name, args) = map.as_ref() && name == "map"
+        && let [body] = args.as_slice() && single(body)
+    {
+        project = Some(body);
+        group = rest;
+        // Only fuse the extra projection into another grouping. A general
+        // fold may need a growing value that previously ran after replay.
+        if let Some((_, plan, tail)) = super::pipeline(group, vars, true, None)
+            && matches!(plan.spec.kind, Kind::Groups(_))
+        {
+            return Some((project, plan, tail));
+        }
+    }
+    let Expr::Pipe(left, right) = group else { return None; };
+    let (map, tail) = match right.as_ref() {
+        Expr::Pipe(map, rest) => (map.as_ref(), Some(rest.as_ref())),
+        map => (map, None),
+    };
+    let g = super::groups::calculated(left, map, vars)?;
+    Some((project, Plan::new(Spec::new(Kind::Groups(g), Field::default())), tail))
+}
+
 #[derive(Default, Drop)]
-pub(super) struct Next {
+pub(super) struct Next<'e> {
     mapper: Option<Mapper>,
+    project: Option<(&'e Expr, &'e Runtime)>,
     plan: Option<Plan>,
     sorter: Sorter,
     replay: Replay,
@@ -188,7 +234,11 @@ pub(super) struct Next {
     error: Option<Failure>,
 }
 
-impl Next {
+impl Next<'_> {
+    pub(super) fn release_index(&mut self, b: Budget<'_>) {
+        self.sorter.release_counts(b.downstream());
+    }
+
     #[unconfined]
     pub(super) fn reclaim(&mut self, b: Budget<'_>) -> Result<(), Failure> {
         if let Some(mapper) = &mut self.mapper { mapper.stage.spill_pending(b)?; }
@@ -198,7 +248,21 @@ impl Next {
     }
 
     #[unconfined]
-    pub(super) fn push(&mut self, b: Budget<'_>, value: Value) -> Result<(), Failure> {
+    pub(super) fn push(&mut self, b: Budget<'_>, mut value: Value) -> Result<(), Failure> {
+        // A later map failure precedes even an earlier downstream key
+        // error. Keep checking the map until it fails or the input ends.
+        if let Some((expr, runtime)) = self.project {
+            let mut mapped = Value::Null;
+            if let Err(e) = eval::run(expr, &value, runtime, &mut |v| {
+                mapped = v.clone();
+                Ok(())
+            }) {
+                self.error = Some((5, e));
+                self.project = None;
+                return Ok(());
+            }
+            value = mapped;
+        }
         if self.error.is_some() { return Ok(()); }
         if let Some(mapper) = &mut self.mapper {
             self.error = mapper.push(b, &value).err();
@@ -241,7 +305,7 @@ impl Sorter {
 
     #[unconfined]
     pub(super) fn result<'e>(
-        self, g: &Grouping, b: Budget<'_>, tail: Option<&'e Expr>, vars: &Bindings, printer: &Printer,
+        self, g: &Grouping, b: Budget<'_>, tail: Option<&'e Expr>, runtime: &Runtime, printer: &Printer,
     ) -> Result<ResultSet<'e>, Failure> {
         if !g.array_result() {
             return Ok(ResultSet::Apply(self.finish(g, b, None, 0)?, tail));
@@ -254,7 +318,8 @@ impl Sorter {
         let mut rest = None;
         let mut reverse = None;
         if let Some(expr) = tail {
-            if let Some((_, mut plan, remaining)) = super::pipeline(expr, vars, true, None) {
+            if let Some((project, mut plan, remaining)) = downstream(expr, &runtime.vars) {
+                next.project = project.map(|e| (e, runtime));
                 if !matches!(plan.spec.kind, Kind::Groups(_)) { plan.progress = Some(plan.spec.start()); }
                 next.plan = Some(plan);
                 rest = remaining;
@@ -262,7 +327,7 @@ impl Sorter {
                 reverse = Stage::new(printer, None);
                 next.replay.reverse = reverse.is_some();
             } else {
-                next.mapper = Mapper::compile(expr, vars, printer);
+                next.mapper = Mapper::compile(expr, &runtime.vars, printer);
             }
         }
         self.reduce(g, b, None, 0, Some(&mut next))?;
@@ -273,7 +338,7 @@ impl Sorter {
         }
         let Some(mut plan) = next.plan else { return next.replay.finish(b, reverse, tail); };
         if let Kind::Groups(inner) = &plan.spec.kind {
-            return next.sorter.result(inner, b.downstream(), rest, vars, printer);
+            return next.sorter.result(inner, b.downstream(), rest, runtime, printer);
         }
         b.charge(&b.stats.pipeline, next.held, 0);
         let v = plan.finish()?.ok_or((5, "missing pipeline result".to_string()))?;

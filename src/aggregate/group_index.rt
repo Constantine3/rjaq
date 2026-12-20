@@ -43,7 +43,7 @@ const EMPTY: usize = usize::MAX;
 
 // Equal keys must reach the same probe sequence. Hash collisions still
 // require a full XJON comparison. NaNs (even nested) never match a key.
-fn fingerprint(key: &Value) -> Option<u64> {
+pub(super) fn fingerprint(key: &Value) -> Option<u64> {
     use Value::*;
     Some(match key {
         Null => 0,

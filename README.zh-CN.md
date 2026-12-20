@@ -46,21 +46,30 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-从 100,000 次工具调用中筛选失败记录，rjaq 0.10.0 的峰值常驻内存为
-**2.08 MiB**，低于 0.9.0 的 2.32 MiB。耗时从 39.04 ms 变为
-**38.99 ms**。固定投影只读取过滤器可能用到的字段，正常记录跳过通用求值器。
-下图取 Linux x86-64 上 9 次测量的中位数。
+使用 `-s --max-group-bytes 1048576` 时，rjaq 0.11.0 可以流式处理
+[用量](examples/ai/usage.jq)和 [MCP](examples/ai/mcp.jq) 汇总。
+在[放大到 16 倍的日志](docs/ai-benchmarks.md#streaming-summaries-and-repeated-grouping)上，
+两项查询的峰值常驻内存（RSS）均低于 **5 MiB**。下表取 Linux x86-64 上
+3 次测量的峰值 RSS 中位数，并列出临时文件写入量的变化。
 
-![轨迹筛选和 OpenTelemetry 父子关系查询的耗时与峰值常驻内存](docs/trace-benchmarks.zh-CN.svg)
+| 查询 | 0.10.0 | 0.11.0 | Δ `spill_bytes` |
+|---|---:|---:|---:|
+| Token 用量 | 54.51 MiB | 4.61 MiB | +2.3% |
+| MCP 工具 | 33.82 MiB | 4.86 MiB | +8.5% |
+
+将 200,000 次调用按最新 token 数再次分组，5 次测量的耗时中位数从
+395.82 ms 降至 **304.18 ms**。先对 100 个不同的值计数再排序，
+临时文件写入量减少了 **16.5%**。峰值 RSS 为 3.86 MiB。
+各分组缓冲区共享 1 MiB 预算。
+[单独对比两个版本](docs/ai-benchmarks.md#separate-runs-of-the-two-rjaq-versions)时，
+二次分组耗时降低了 23.0%，两项完整汇总耗时分别增加了 0.6% 和 3.4%。
+
+下图取 5 次测量的中位数，jq 和 jaq 使用默认设置。
+
+![分组、流水线和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 
 <details>
-<summary>分组、流水线与大结果输出</summary>
-
-`-s --max-group-bytes 1048576` 让排序、保留的单组状态、归并缓冲区、支持的后续阶段
-和暂存的 JSON 输出共享 1 MiB。对 400,000 条快照取最新值再求和，耗时从
-514.74 ms 降至 **298.92 ms**，峰值常驻内存从 75.75 MiB 降至
-**3.83 MiB**。按最新值再次分组时，内存从 19.82 MiB 降至 3.83 MiB，
-耗时从 272.50 ms 变为 340.62 ms。下图取 3 次测量的中位数，jq 和 jaq 使用默认设置。
+<summary>查看分组内存与磁盘用量</summary>
 
 用 `--group-stats` 将溢写字节数、归并轮次和内存峰值以 JSON 形式写入标准错误。
 下面的示例调低预算，让小文件也能触发溢写。
@@ -72,8 +81,6 @@ rjaq -cs --max-group-bytes 1024 --group-stats 'group_by(.run_id) | map(length)' 
 
 [使用指南](docs/guide.zh-CN.md)介绍了 `--spill-dir`、`--no-spill`、`--max-groups`
 和预算外的内存开销。进程常驻内存可能超过预算。
-
-![分组、流水线和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 
 </details>
 
@@ -89,10 +96,13 @@ rjaq -cs --max-group-bytes 1024 --group-stats 'group_by(.run_id) | map(length)' 
 </details>
 
 <details>
-<summary>调用 ID、模型上下文和 MCP 工具</summary>
+<summary>轨迹筛选、调用 ID、模型上下文和 MCP 工具</summary>
 
-以下两图取 9 次测量的中位数。第一张图采用默认内存索引，统计不同 ID 的数量或
-按组汇总最新 token 数。第二张图的首项使用 `--stream`，jaq 3.2.0 不支持该选项。
+以下图表取默认内存设置下 9 次测量的中位数。第一张图涵盖轨迹筛选和追踪区段查询。
+第二张图使用内存索引处理调用 ID。最后一张图的首项使用 `--stream`，
+jaq 3.2.0 不支持该选项。
+
+![轨迹筛选和 OpenTelemetry 父子关系查询的耗时与峰值常驻内存](docs/trace-benchmarks.zh-CN.svg)
 
 ![调用快照分组的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
 

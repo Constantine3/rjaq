@@ -296,6 +296,12 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   末尾的 `reverse` 可以从磁盘逆向读取。直接输出数组或以 `.[]` 结尾时，
   所有组成功后才写出结果。单组最终只输出一项字符串或数组 `add` 结果时，
   可在内存紧张时分段暂存已经拼接好的部分。
+- 启用此选项后，rjaq 0.11.0 可以流式处理[用量](../examples/ai/usage.jq)和
+  [MCP](../examples/ai/mcp.jq) 汇总，逐轮选取服务商的 token 数，
+  并根据已完成的调用统计各工具的错误率和耗时。后续的 `group_by(.) | map(length)`
+  可先对重复键计数再排序。索引计入共享预算，切换到磁盘排序时保留已有计数。
+  如果 `if` 分支或 `//` 右侧需要单独归约，rjaq 可以回到通用求值器，跳过未选中的计算。
+  参见[不同输入规模的实测结果](ai-benchmarks.md#streaming-summaries-and-repeated-grouping)。
 - 用 `--spill-dir DIR` 指定留有归并空间的本地磁盘目录。默认使用 `TMPDIR` 或 `/tmp`。
   临时文件以 `0600` 权限独占创建，使用前移除目录项，关闭时回收，数据未加密。
   用 `--no-spill` 替换 `--spill-dir DIR` 后，需要溢写时以状态码 5 退出。
@@ -322,7 +328,7 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
 参见[实测开销](ai-benchmarks.md#disk-spill)。
 
 虚拟地址空间限制（`RLIMIT_AS`）也会计算没有常驻物理内存的映射。在本次 Linux
-测试机上，0.9.0 和 0.10.0 等待输入时各映射约 268 MiB。把地址空间上限设为
+测试机上，0.10.0 和 0.11.0 等待输入时各映射约 268 MiB。把地址空间上限设为
 32 MiB 后，两版即使只运行 `--version` 也会因 `SIGSEGV` 退出。
 [回复拼接测试](../tests/group_response.py)在 320 MiB 地址空间上限下，用 1 MiB
 分组预算核对 384 MiB 的输出。
@@ -398,7 +404,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-发布 0.10.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
+发布 0.11.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[源码统计](../scripts/check-dialect.py)
 显示，`src/` 中有 56 个 `#[total]` 标注和 201 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。

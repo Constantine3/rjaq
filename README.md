@@ -46,24 +46,31 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-For 100,000 tool calls, filtering failures in rjaq 0.10.0 used
-**2.08 MiB** peak RSS, down from 2.32 MiB in 0.9.0. Time went
-from 39.04 to **38.99 ms**. Fixed projections read only the fields
-the filter can see and skip general evaluation on successful records.
-The chart shows medians of 9 runs on Linux x86-64.
+rjaq 0.11.0 can stream the [usage](examples/ai/usage.jq) and
+[MCP](examples/ai/mcp.jq) summaries with `-s --max-group-bytes 1048576`.
+On the [16× logs](docs/ai-benchmarks.md#streaming-summaries-and-repeated-grouping),
+both queries kept peak RSS below **5 MiB**. The table shows median
+peak RSS over 3 runs on Linux x86-64 and the change in temporary bytes written.
 
-![Time and peak RSS for trace filters and OpenTelemetry parent lookups](docs/trace-benchmarks.svg)
+| Query | 0.10.0 | 0.11.0 | Δ `spill_bytes` |
+|---|---:|---:|---:|
+| Token usage | 54.51 MiB | 4.61 MiB | +2.3% |
+| MCP tools | 33.82 MiB | 4.86 MiB | +8.5% |
+
+For 200,000 calls grouped again by latest token count, median time
+fell from 395.82 to **304.18 ms** over 5 runs. Counting the 100 distinct
+values before sorting cut temporary writes by **16.5%**. Peak RSS was
+3.86 MiB. The 1 MiB allowance covers shared grouping buffers.
+In a [separate comparison](docs/ai-benchmarks.md#separate-runs-of-the-two-rjaq-versions),
+regrouping took 23.0% less time while the two full summaries took 0.6%
+and 3.4% longer.
+
+The chart shows medians of 5 runs with jq and jaq at their defaults.
+
+![Time and peak RSS for groups, pipelines and large outputs](docs/budget-benchmarks.svg)
 
 <details>
-<summary>Groups, pipelines and large results</summary>
-
-With `-s --max-group-bytes 1048576`, sorts, retained group values, merge
-buffers, supported later stages and staged JSON share 1 MiB. On 400,000
-snapshots, projecting the latest values and summing them took **298.92 ms**
-at **3.83 MiB** peak RSS, down from 514.74 ms and 75.75 MiB.
-Grouping those values again used 3.83 MiB instead of 19.82 MiB
-and took 340.62 ms versus 272.50 ms. The chart shows medians of
-3 runs with jq and jaq at their defaults.
+<summary>Inspect grouping memory and disk use</summary>
 
 Use `--group-stats` to send spill bytes, merge passes and memory peaks
 to stderr as JSON. This small example uses a lower budget to trigger a spill.
@@ -75,8 +82,6 @@ rjaq -cs --max-group-bytes 1024 --group-stats 'group_by(.run_id) | map(length)' 
 
 The [guide](docs/guide.md) covers `--spill-dir`, `--no-spill`, `--max-groups`
 and allocations outside the budget. Process RSS can exceed the limit.
-
-![Time and peak RSS for groups, pipelines and large outputs](docs/budget-benchmarks.svg)
 
 </details>
 
@@ -93,11 +98,14 @@ It shows medians of 5 runs. Compare bars within each row.
 </details>
 
 <details>
-<summary>Call IDs, model context and MCP tools</summary>
+<summary>Trace filters, call IDs, model context and MCP tools</summary>
 
-These charts show medians of 9 runs. The first uses the default in-memory
-index to count distinct IDs or sum the latest token counts. The second
-starts with a `--stream` query, which jaq 3.2.0 does not support.
+These charts show medians of 9 runs with default memory settings.
+The first covers trace filters and span lookups. The second uses the
+in-memory index for call IDs. The last starts with a `--stream` query,
+which jaq 3.2.0 does not support.
+
+![Time and peak RSS for trace filters and OpenTelemetry parent lookups](docs/trace-benchmarks.svg)
 
 ![Time and peak RSS for grouped call snapshots](docs/group-benchmarks.svg)
 
