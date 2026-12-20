@@ -8,17 +8,32 @@ It targets [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4b
 The executable parses and evaluates filters itself. Running it requires
 neither jaq nor a Rust toolchain.
 
-**AI workloads are a development priority.** We test long agent traces,
-tool retries and full model contexts. rjaq is designed to work as an
-**agent tool**. Pass data on stdin, bind parameters with `--arg` or
-`--argjson`, and return just the fields the next tool needs. Use `-c` for
-one compact record per result and `-e` for decisions based on exit status.
-See the [agent examples](#agent-traces-and-model-context-logs).
+## Why rjaq
+
+**AI workloads are a development priority.** rjaq is designed for jobs
+where an agent needs a small answer from a large input. We test long
+agent traces, tool retries and full model contexts.
+
+- **Use familiar filters on large logs.** rjaq can [aggregate as it reads](#why-these-queries-are-faster).
+  In our [test with a single JSON record over 1 GiB](docs/ai-benchmarks.md#memory-and-compatibility-limits),
+  `.messages | map(.tokens) | add` summed token counts across 131,073
+  messages with just 1.82 MiB of peak resident memory.
+- **Choose when to return an answer.** A fixed path checks the whole JSON
+  record and honors the last occurrence of a duplicate key. On an open
+  pipe, `rjaq -nc --stream 'first(inputs)'` returns the first event
+  without waiting for the rest of the record.
+- **Keep agent tool responses small.** Pass data on stdin, bind parameters
+  with `--arg` or `--argjson` and use `-c` for compact output. Given the
+  [sample model log](examples/ai/context.json) on stdin,
+  `rjaq -ce '.response.usage.total_tokens'` returns just `314`. With `-e`,
+  a count of `0` succeeds and a missing field returns `null` with exit
+  status `1`. See the [agent examples](#agent-traces-and-model-context-logs).
 
 The interpreter and its native tests are **100% Native Rattle**. This
 count includes every source file under [`src/`](src/). It excludes
 external tests and their adapters in [`tests/`](tests/), build scripts
-and external dependencies.
+and external dependencies. The build [checks contracts](#verification)
+for operations including integer arithmetic, indexing and Unicode decoding.
 
 ## Install the prebuilt binary
 
@@ -230,10 +245,28 @@ after warmup. The synthetic context is 64.35 MiB and the tool trace is
 | Total tool duration with `reduce` | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
 | Select failed tool calls | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
 
-Compared with rjaq 0.1.0, message counting went from 85.94 MiB to
-1.82 MiB peak RSS. Ordinary trace filtering took 2.2% longer.
-See [fixtures and full results](docs/ai-benchmarks.md) and the
-[benchmark script](scripts/bench-ai.py).
+### Why these queries are faster
+
+Consider `.messages | map(.tokens) | add`. In the [benchmark input](scripts/bench-ai.py),
+8,192 messages carry 8 KiB of text each. That accounts for 64 MiB of the
+64.35 MiB record, and the sum needs only the token counts.
+
+In their default JSON modes, [jq 1.8.2](https://github.com/jqlang/jq/blob/jq-1.8.2/src/jv_parse.c#L158-L239)
+and [jaq 3.2.0](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/read.rs#L128-L147)
+build a complete top-level value before running the filter. rjaq's
+[aggregate planner](src/aggregate.rt) recognizes this filter before
+reading the input. The [JSON reader](src/json.rt) scans the message text
+for quotes, escapes and control characters, checking up to 8 bytes at a
+time. It checks the whole record without allocating strings for the
+message bodies. Each token count goes straight into a running total,
+so there is no intermediate array of counts to build or traverse.
+
+For this query, streaming aggregation brought rjaq from 43.72 ms and
+86.20 MiB in 0.1.0 to 24.57 ms and 1.82 MiB in 0.2.0. The gain depends on
+how much data the filter can discard. Ordinary trace filtering took 2.2%
+longer in 0.2.0. In the separate [streaming event test](docs/ai-benchmarks.md#stable-releases),
+jq used less memory than rjaq to read the final token count with
+`--stream` (2.25 MiB vs 4.16 MiB).
 
 ## Native Rattle requirements
 

@@ -7,14 +7,28 @@ rjaq 使用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 实现�
 [jaq 的 6ff4cef 提交](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)为准。
 可执行文件自行解析并执行过滤器，运行时无需安装 jaq 或 Rust 工具链。
 
-**AI 场景是项目的重点方向**，测试覆盖超长智能体轨迹、工具重试和完整模型上下文。
-rjaq 适合作为 **Agent 调用的命令行工具**。通过标准输入传递数据，用 `--arg`
-或 `--argjson` 绑定参数，只返回下一步需要的字段。用 `-c` 逐条输出紧凑记录，
-用 `-e` 让调用方按退出状态决定下一步。参见[智能体示例](#智能体执行轨迹与模型上下文日志)。
+## 为什么选择 rjaq
+
+**AI 场景是项目的重点方向**。当智能体只需要从大量输入中提取少量结果时，
+rjaq 尤其适用。测试覆盖超长智能体轨迹、工具重试和完整模型上下文。
+
+- **用熟悉的过滤器处理大日志。** rjaq 可以[边读边聚合](#为什么这些查询更快)。
+  在[单条 JSON 超过 1 GiB 的测试](docs/ai-benchmarks.md#memory-and-compatibility-limits)中，
+  `.messages | map(.tokens) | add` 汇总了 131,073 条消息的 token 数，
+  峰值常驻内存仅为 1.82 MiB。
+- **按需选择返回时机。** 固定路径查询会校验整条 JSON 记录，重复键取最后一次出现的值。
+  对于仍在写入的管道，`rjaq -nc --stream 'first(inputs)'` 拿到第一个事件就返回，
+  无需等待记录的剩余部分。
+- **让 Agent 工具只返回必要信息。** 通过标准输入传入数据，用 `--arg` 或 `--argjson`
+  绑定参数，用 `-c` 紧凑输出。将[示例模型日志](examples/ai/context.json)作为标准输入，
+  执行 `rjaq -ce '.response.usage.total_tokens'`，
+  只会得到 `314`。加上 `-e` 后，计数为 `0` 时命令仍然成功，字段缺失时则输出
+  `null` 并返回退出码 `1`。参见[智能体示例](#智能体执行轨迹与模型上下文日志)。
 
 解释器及其原生测试均为 **100% Native Rattle**。统计范围涵盖
 [`src/`](src/) 下的全部源码文件，不包括 [`tests/`](tests/) 中的外部测试及其适配器、
-构建脚本和外部依赖。
+构建脚本和外部依赖。构建时会[检查功能合约](#验证)，覆盖整数运算、索引和
+Unicode 解码等操作。
 
 ## 安装预编译版本
 
@@ -209,9 +223,23 @@ printf '%s\n' "$data" | rjaq 'reduce .messages[] as $m (0; . + $m.tokens)'
 | 用 `reduce` 汇总工具耗时 | 75.90 / 1.82 | 360.37 / 114.52 | 273.33 / 142.34 |
 | 筛选失败的工具调用 | 93.92 / 1.82 | 254.73 / 2.25 | 232.75 / 12.31 |
 
-与 rjaq 0.1.0 相比，消息计数的峰值 RSS 从 85.94 MiB 降至 1.82 MiB，
-普通轨迹筛选慢了 2.2%。详见[数据生成与完整结果](docs/ai-benchmarks.md)和
-[基准测试脚本](scripts/bench-ai.py)。
+### 为什么这些查询更快
+
+以 `.messages | map(.tokens) | add` 为例。[基准测试数据](scripts/bench-ai.py)中有
+8,192 条消息，每条正文 8 KiB。整条记录共 64.35 MiB，其中 64 MiB 都是正文，
+而求和只需要每条消息的 token 数。
+
+在默认 JSON 模式下，[jq 1.8.2](https://github.com/jqlang/jq/blob/jq-1.8.2/src/jv_parse.c#L158-L239)
+和 [jaq 3.2.0](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/read.rs#L128-L147)
+会先构造完整的顶层值，再执行过滤器。rjaq 的[聚合规划器](src/aggregate.rt)在读取输入前
+就能识别这条查询。[JSON 读取器](src/json.rt)每次最多检查 8 个字节，查找引号、
+转义符和控制字符。它会校验整条记录，省去为消息正文分配内存和复制字符串的开销。
+每读出一个 token 数就直接累加，无需构造和遍历保存这些计数的中间数组。
+
+同一条求和查询，rjaq 0.1.0 耗时 43.72 ms、峰值 RSS 为 86.20 MiB，
+0.2.0 引入流式聚合后降至 24.57 ms 和 1.82 MiB。收益取决于查询能跳过多少数据。
+普通轨迹筛选在 0.2.0 中慢了 2.2%。另一个[流式事件测试](docs/ai-benchmarks.md#stable-releases)
+用 `--stream` 读取末尾的 token 总数，jq 的峰值 RSS 为 2.25 MiB，低于 rjaq 的 4.16 MiB。
 
 ## 原生 Rattle 要求
 
