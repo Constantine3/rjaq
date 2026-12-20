@@ -274,6 +274,33 @@ rjaq -cs 'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
 不输出该文件的部分摘要。不支持的查询以状态码 2 退出。上限只约束键数，
 大字段、嵌套表和后续过滤器仍可能占用更多内存。默认不限制。
 
+### 按字节限制分组缓冲区
+
+设置 `--max-group-bytes N` 后，rjaq 按正整数字节数限制每个文件首个可流式处理的
+`-s` JSON 分组或去重计数查询的排序缓冲区。默认仍使用内存索引。下面的示例
+将预算设为 4 MiB，并在当前目录溢写。处理大型日志时，请选择有足够空间的本地磁盘目录。
+
+```sh
+rjaq -cs --max-group-bytes 4194304 --spill-dir . \
+  'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
+```
+
+- 缓冲区存放分组键和查询需要的记录字段，计入预留的容器空间，重复引用的内容重复计费。
+  缓冲区满后，rjaq 将排好序的记录写到 `--spill-dir DIR`，默认使用 `TMPDIR`，未设置或为空时
+  使用 `/tmp`。临时文件按 `0600` 权限独占创建，写入前就移除目录项，关闭时回收。
+  记录以明文存储。归并期间请为中间文件预留额外空间。
+- 最多同时归并 8 路，按输入顺序处理同键记录，保留并列值取舍及浮点累加顺序。
+  可以同时使用 `--max-groups`，跨所有分段统计不同键。单条投影记录超过预算时
+  以状态码 5 退出。如果禁止写盘，可用 `--no-spill` 替换 `--spill-dir DIR`，
+  缓冲区满后再写入也会以状态码 5 退出。不支持的查询和磁盘读写失败以状态码 2 退出。
+- **预算只约束排序缓冲区。** 当前输入、归并时各路的首条记录、单组累加器、
+  嵌套分组、结果数组和后续过滤器都会额外占用内存。需要按进程限制 RSS 时，
+  应另设系统资源上限。参见[实测开销](ai-benchmarks.md#disk-spill)。
+
+在 [OpenTelemetry](../examples/ai/otel.jq) 的第二次分组中，rjaq 为每条轨迹的字符串
+ID 建立一次排序索引，供多个父节点查询复用。混合类型、数组子序列匹配及被重新定义的
+内置函数仍走通用求值器。
+
 ### 为什么这些查询更快
 
 以 `.messages | map(.tokens) | add` 为例。[基准测试数据](../scripts/bench-ai.py)中有
@@ -336,9 +363,9 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-发布 0.6.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
+发布 0.7.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[源码统计](../scripts/check-dialect.py)
-显示，`src/` 中有 53 个 `#[total]` 标注和 193 条 `ensures` 子句。
+显示，`src/` 中有 54 个 `#[total]` 标注和 195 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。
 
 ### 已验证的合约示例
@@ -350,6 +377,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 | [大整数分块](../src/bigint/block.rt) | 用幽灵字段（ghost）约束双数位块的取值范围，验证加法、减法、十进制扩展和乘加运算的精确性 |
 | [游标](../src/cursor.rt) | 游标推进、边界饱和处理、解析深度 |
 | [分组上限](../src/aggregate/group_index.rt) | 新增一组后仍在上限以内，或当前组数已达到上限 |
+| [分组字节预算](../src/aggregate/spill.rt) | 判定已用字节与新增字节之和是否在预算内，避免加法溢出 |
 | [流配额](../src/quota.rt) | 限制和跳过输出、配额耗尽与处理进度 |
 | [Unicode](../src/unicode.rt) | 十六进制解码、UTF-16 代理项验证与标量值重建 |
 | [CBOR](../src/cli_formats/cbor/width.rt) | 数据头宽度的往返转换、保留标记和[大整数转换](../src/cli_formats/cbor/digits.rt) |

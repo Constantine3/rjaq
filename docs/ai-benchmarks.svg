@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img">
 <title>AI log benchmarks</title>
-<desc>rjaq 0.6.0 · jq 1.8.2 · jaq 3.2.0 · Wall time (ms) · Peak RSS (MiB) · Shorter is better</desc>
+<desc>rjaq 0.7.0 · jq 1.8.2 · jaq 3.2.0 · Wall time (ms) · Peak RSS (MiB) · Shorter is better</desc>
 <style>
 text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
 .bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
@@ -14,7 +14,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 </style>
 <rect class="bg" width="960" height="610"/>
 <rect class="rjaq" x="16" y="18" width="24" height="12" rx="2"/>
-<text x="49" y="30" class="label" text-anchor="start">rjaq 0.6.0</text>
+<text x="49" y="30" class="label" text-anchor="start">rjaq 0.7.0</text>
 <rect class="jq" x="173" y="18" width="24" height="12" rx="2"/>
 <text x="206" y="30" class="label" text-anchor="start">jq 1.8.2</text>
 <rect class="jaq" x="330" y="18" width="24" height="12" rx="2"/>
@@ -60,50 +60,50 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 <text x="240" y="78" class="label" text-anchor="start">Wall time (ms)</text>
 <text x="240" y="105" class="note" text-anchor="middle">0</text>
 <path class="axis" d="M240 116V602"/>
-<text x="306" y="105" class="note" text-anchor="middle">100</text>
+<text x="306" y="105" class="note" text-anchor="middle">90</text>
 <path class="rule" d="M306 116V602"/>
-<text x="372" y="105" class="note" text-anchor="middle">200</text>
+<text x="372" y="105" class="note" text-anchor="middle">180</text>
 <path class="rule" d="M372 116V602"/>
-<text x="438" y="105" class="note" text-anchor="middle">300</text>
+<text x="438" y="105" class="note" text-anchor="middle">270</text>
 <path class="rule" d="M438 116V602"/>
-<text x="504" y="105" class="note" text-anchor="middle">400</text>
+<text x="504" y="105" class="note" text-anchor="middle">360</text>
 <path class="rule" d="M504 116V602"/>
-<rect class="rjaq" x="240" y="128" width="12.87" height="12" rx="1"/>
-<text x="579" y="140" class="label" text-anchor="end">19.50</text>
-<rect class="jq" x="240" y="150" width="214.84" height="12" rx="1"/>
-<text x="579" y="162" class="" text-anchor="end">325.51</text>
+<rect class="rjaq" x="240" y="128" width="15.36" height="12" rx="1"/>
+<text x="579" y="140" class="label" text-anchor="end">20.94</text>
+<rect class="jq" x="240" y="150" width="237.41" height="12" rx="1"/>
+<text x="579" y="162" class="" text-anchor="end">323.74</text>
 <rect class="bg" x="241" y="168" width="264" height="20"/>
 <text x="248" y="184" class="note" text-anchor="start">Unsupported</text>
-<rect class="rjaq" x="240" y="209" width="15.91" height="12" rx="1"/>
-<text x="579" y="221" class="label" text-anchor="end">24.10</text>
-<rect class="jq" x="240" y="231" width="256.80" height="12" rx="1"/>
-<text x="579" y="243" class="" text-anchor="end">389.09</text>
-<rect class="jaq" x="240" y="253" width="73.31" height="12" rx="1"/>
-<text x="579" y="265" class="" text-anchor="end">111.07</text>
-<rect class="rjaq" x="240" y="290" width="21.82" height="12" rx="1"/>
-<text x="579" y="302" class="label" text-anchor="end">33.06</text>
-<rect class="jq" x="240" y="312" width="166.31" height="12" rx="1"/>
-<text x="579" y="324" class="" text-anchor="end">251.98</text>
-<rect class="jaq" x="240" y="334" width="119.26" height="12" rx="1"/>
-<text x="579" y="346" class="" text-anchor="end">180.69</text>
-<rect class="rjaq" x="240" y="371" width="14.40" height="12" rx="1"/>
-<text x="579" y="383" class="label" text-anchor="end">21.82</text>
-<rect class="jq" x="240" y="393" width="83.22" height="12" rx="1"/>
-<text x="579" y="405" class="" text-anchor="end">126.09</text>
-<rect class="jaq" x="240" y="415" width="61.55" height="12" rx="1"/>
-<text x="579" y="427" class="" text-anchor="end">93.25</text>
-<rect class="rjaq" x="240" y="452" width="15.93" height="12" rx="1"/>
-<text x="579" y="464" class="label" text-anchor="end">24.14</text>
-<rect class="jq" x="240" y="474" width="94.29" height="12" rx="1"/>
-<text x="579" y="486" class="" text-anchor="end">142.87</text>
-<rect class="jaq" x="240" y="496" width="57.88" height="12" rx="1"/>
-<text x="579" y="508" class="" text-anchor="end">87.69</text>
-<rect class="rjaq" x="240" y="533" width="24.60" height="12" rx="1"/>
-<text x="579" y="545" class="label" text-anchor="end">37.28</text>
-<rect class="jq" x="240" y="555" width="153.87" height="12" rx="1"/>
-<text x="579" y="567" class="" text-anchor="end">233.13</text>
-<rect class="jaq" x="240" y="577" width="104.65" height="12" rx="1"/>
-<text x="579" y="589" class="" text-anchor="end">158.56</text>
+<rect class="rjaq" x="240" y="209" width="18.40" height="12" rx="1"/>
+<text x="579" y="221" class="label" text-anchor="end">25.09</text>
+<rect class="jq" x="240" y="231" width="250.10" height="12" rx="1"/>
+<text x="579" y="243" class="" text-anchor="end">341.05</text>
+<rect class="jaq" x="240" y="253" width="77.54" height="12" rx="1"/>
+<text x="579" y="265" class="" text-anchor="end">105.73</text>
+<rect class="rjaq" x="240" y="290" width="22.76" height="12" rx="1"/>
+<text x="579" y="302" class="label" text-anchor="end">31.03</text>
+<rect class="jq" x="240" y="312" width="184.02" height="12" rx="1"/>
+<text x="579" y="324" class="" text-anchor="end">250.94</text>
+<rect class="jaq" x="240" y="334" width="129.93" height="12" rx="1"/>
+<text x="579" y="346" class="" text-anchor="end">177.18</text>
+<rect class="rjaq" x="240" y="371" width="13.75" height="12" rx="1"/>
+<text x="579" y="383" class="label" text-anchor="end">18.75</text>
+<rect class="jq" x="240" y="393" width="86.72" height="12" rx="1"/>
+<text x="579" y="405" class="" text-anchor="end">118.25</text>
+<rect class="jaq" x="240" y="415" width="60.36" height="12" rx="1"/>
+<text x="579" y="427" class="" text-anchor="end">82.31</text>
+<rect class="rjaq" x="240" y="452" width="13.25" height="12" rx="1"/>
+<text x="579" y="464" class="label" text-anchor="end">18.07</text>
+<rect class="jq" x="240" y="474" width="95.59" height="12" rx="1"/>
+<text x="579" y="486" class="" text-anchor="end">130.35</text>
+<rect class="jaq" x="240" y="496" width="58.09" height="12" rx="1"/>
+<text x="579" y="508" class="" text-anchor="end">79.22</text>
+<rect class="rjaq" x="240" y="533" width="21.37" height="12" rx="1"/>
+<text x="579" y="545" class="label" text-anchor="end">29.14</text>
+<rect class="jq" x="240" y="555" width="152.84" height="12" rx="1"/>
+<text x="579" y="567" class="" text-anchor="end">208.42</text>
+<rect class="jaq" x="240" y="577" width="105.92" height="12" rx="1"/>
+<text x="579" y="589" class="" text-anchor="end">144.43</text>
 <text x="605" y="78" class="label" text-anchor="start">Peak RSS (MiB)</text>
 <text x="605" y="105" class="note" text-anchor="middle">0</text>
 <path class="axis" d="M605 116V602"/>
@@ -115,38 +115,38 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 <path class="rule" d="M803 116V602"/>
 <text x="869" y="105" class="note" text-anchor="middle">160</text>
 <path class="rule" d="M869 116V602"/>
-<rect class="rjaq" x="605" y="128" width="3.09" height="12" rx="1"/>
-<text x="944" y="140" class="label" text-anchor="end">1.87</text>
+<rect class="rjaq" x="605" y="128" width="3.48" height="12" rx="1"/>
+<text x="944" y="140" class="label" text-anchor="end">2.11</text>
 <rect class="jq" x="605" y="150" width="214.91" height="12" rx="1"/>
 <text x="944" y="162" class="" text-anchor="end">130.25</text>
 <rect class="bg" x="606" y="168" width="264" height="20"/>
 <text x="613" y="184" class="note" text-anchor="start">Unsupported</text>
-<rect class="rjaq" x="605" y="209" width="3.50" height="12" rx="1"/>
-<text x="944" y="221" class="label" text-anchor="end">2.12</text>
+<rect class="rjaq" x="605" y="209" width="3.89" height="12" rx="1"/>
+<text x="944" y="221" class="label" text-anchor="end">2.36</text>
 <rect class="jq" x="605" y="231" width="117.15" height="12" rx="1"/>
 <text x="944" y="243" class="" text-anchor="end">71.00</text>
-<rect class="jaq" x="605" y="253" width="136.19" height="12" rx="1"/>
-<text x="944" y="265" class="" text-anchor="end">82.54</text>
-<rect class="rjaq" x="605" y="290" width="12.29" height="12" rx="1"/>
-<text x="944" y="302" class="label" text-anchor="end">7.45</text>
+<rect class="jaq" x="605" y="253" width="136.17" height="12" rx="1"/>
+<text x="944" y="265" class="" text-anchor="end">82.53</text>
+<rect class="rjaq" x="605" y="290" width="13.10" height="12" rx="1"/>
+<text x="944" y="302" class="label" text-anchor="end">7.94</text>
 <rect class="jq" x="605" y="312" width="69.35" height="12" rx="1"/>
 <text x="944" y="324" class="" text-anchor="end">42.03</text>
-<rect class="jaq" x="605" y="334" width="100.39" height="12" rx="1"/>
-<text x="944" y="346" class="" text-anchor="end">60.84</text>
-<rect class="rjaq" x="605" y="371" width="11.32" height="12" rx="1"/>
-<text x="944" y="383" class="label" text-anchor="end">6.86</text>
+<rect class="jaq" x="605" y="334" width="103.72" height="12" rx="1"/>
+<text x="944" y="346" class="" text-anchor="end">62.86</text>
+<rect class="rjaq" x="605" y="371" width="11.73" height="12" rx="1"/>
+<text x="944" y="383" class="label" text-anchor="end">7.11</text>
 <rect class="jq" x="605" y="393" width="47.02" height="12" rx="1"/>
 <text x="944" y="405" class="" text-anchor="end">28.50</text>
-<rect class="jaq" x="605" y="415" width="73.94" height="12" rx="1"/>
-<text x="944" y="427" class="" text-anchor="end">44.81</text>
-<rect class="rjaq" x="605" y="452" width="11.52" height="12" rx="1"/>
-<text x="944" y="464" class="label" text-anchor="end">6.98</text>
+<rect class="jaq" x="605" y="415" width="73.92" height="12" rx="1"/>
+<text x="944" y="427" class="" text-anchor="end">44.80</text>
+<rect class="rjaq" x="605" y="452" width="8.43" height="12" rx="1"/>
+<text x="944" y="464" class="label" text-anchor="end">5.11</text>
 <rect class="jq" x="605" y="474" width="50.33" height="12" rx="1"/>
 <text x="944" y="486" class="" text-anchor="end">30.50</text>
-<rect class="jaq" x="605" y="496" width="77.29" height="12" rx="1"/>
-<text x="944" y="508" class="" text-anchor="end">46.84</text>
-<rect class="rjaq" x="605" y="533" width="15.74" height="12" rx="1"/>
-<text x="944" y="545" class="label" text-anchor="end">9.54</text>
+<rect class="jaq" x="605" y="496" width="77.20" height="12" rx="1"/>
+<text x="944" y="508" class="" text-anchor="end">46.79</text>
+<rect class="rjaq" x="605" y="533" width="16.15" height="12" rx="1"/>
+<text x="944" y="545" class="label" text-anchor="end">9.79</text>
 <rect class="jq" x="605" y="555" width="79.98" height="12" rx="1"/>
 <text x="944" y="567" class="" text-anchor="end">48.47</text>
 <rect class="jaq" x="605" y="577" width="106.99" height="12" rx="1"/>

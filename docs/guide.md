@@ -309,6 +309,41 @@ summary for that file. Unsupported plans fail with status 2. This limit
 counts keys, so large values, nested tables and subsequent filters can
 still use more memory. The default is unlimited.
 
+### Budget the grouping buffer
+
+`--max-group-bytes N` sets a positive byte budget for the sort buffer of the
+first streamable `-s` JSON grouping or distinct count in each file. The
+default path still uses an in-memory index. This example allows 4 MiB and
+spills in the current directory. For large logs, choose a directory on a
+local disk with ample space.
+
+```sh
+rjaq -cs --max-group-bytes 4194304 --spill-dir . \
+  'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
+```
+
+- The buffer holds keys and projected records. Accounting includes spare
+  container capacity and charges shared children for each reference. Full
+  buffers become sorted runs in `--spill-dir DIR`, defaulting to `TMPDIR` or
+  `/tmp` if unset or empty. Files are created exclusively with mode `0600`,
+  unlinked before writing and reclaimed on close. Records are plaintext.
+  Allow extra space for intermediate runs during merges.
+- Merges read up to 8 runs at once. Equal keys retain input order for ties
+  and floating-point addition. Combine with `--max-groups` to count distinct
+  keys across runs. A single projected record over budget exits with status 5.
+  To prohibit disk writes, replace `--spill-dir DIR` with `--no-spill`.
+  Exceeding the buffer then exits with status 5. Unsupported queries and
+  disk I/O failures exit with status 2.
+- **Only the sort buffer is budgeted.** The incoming record, merge heads,
+  one group's accumulators, nested groups, output arrays and later filters
+  require additional memory. Use separate OS resource controls for a process
+  memory limit. See the [measured costs](ai-benchmarks.md#disk-spill).
+
+In the second grouping of the [OpenTelemetry example](../examples/ai/otel.jq),
+rjaq builds one sorted index of string IDs per trace for repeated parent
+lookups. Mixed types, array subsequence matches and redefined builtins
+continue through the general evaluator.
+
 ### Why these queries are faster
 
 Consider `.messages | map(.tokens) | add`. In the [benchmark input](../scripts/bench-ai.py),
@@ -387,11 +422,11 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.6.0 we also reran the `verdict` step for both targets with
+For 0.7.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 53 `#[total]` annotations
-and 193 `ensures` clauses across `src/`. Each operation can generate
+[Source counts](../scripts/check-dialect.py) include 54 `#[total]` annotations
+and 195 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -403,6 +438,7 @@ additional proof obligations.
 | [Integer blocks](../src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](../src/cursor.rt) | Progress, saturating bounds, parser depth |
 | [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
+| [Grouping byte budget](../src/aggregate/spill.rt) | Decide whether used and additional bytes fit the budget without overflowing the addition |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
 | [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |

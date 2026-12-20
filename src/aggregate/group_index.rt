@@ -227,7 +227,7 @@ fn within_limit(count: usize, max: usize) -> bool
     count < max
 }
 
-fn check_room(count: usize, limit: Option<usize>) -> Result<(), String> {
+pub(super) fn check_room(count: usize, limit: Option<usize>) -> Result<(), String> {
     if let Some(max) = limit && !within_limit(count, max) {
         return Err(format!("streaming group limit exceeded (--max-groups {})", max));
     }

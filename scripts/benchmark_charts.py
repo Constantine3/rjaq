@@ -23,6 +23,16 @@ WORKLOADS = [
 ]
 
 
+PUBLIC = [
+    ("Count messages in 3,013 SWE-smith trajectories",
+     ("SWE-smith", "Count messages"), ("SWE-smith", "统计消息数")),
+    ("Group SWE-smith outcomes by model",
+     ("SWE-smith", "Group outcomes"), ("SWE-smith", "按模型统计结果")),
+    ("Count turns in 200 BFCL tasks",
+     ("BFCL", "Count turns"), ("BFCL", "统计对话轮次")),
+]
+
+
 GROUPS = [
     ("Sum latest tokens for 200,000 ordered call IDs",
      ("Ordered IDs", "200,000 calls"), ("有序数字 ID", "200,000 次调用")),
@@ -62,8 +72,11 @@ def render(versions, table, workloads, title, zh):
     titles = ("耗时 (ms)", "峰值常驻内存 (MiB)") if zh else ("Wall time (ms)", "Peak RSS (MiB)")
     lower = "越短越好" if zh else "Shorter is better"
     missing = "不支持" if zh else "Unsupported"
+    bottom = 116 + 81 * len(rows)
+    relative = workloads is PUBLIC
+    note = ("每行按该项最大值缩放" if zh else "Each row scales to its maximum") if relative else ""
     chart = [
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 {bottom + 8}" width="960" height="{bottom + 8}" role="img">',
         f'<title>{escape(title)}</title>',
         '<desc>' + escape(" · ".join(versions + [*titles, lower])) + '</desc>',
         '''<style>
@@ -77,7 +90,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
   .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
 }
 </style>''',
-        '<rect class="bg" width="960" height="610"/>',
+        f'<rect class="bg" width="960" height="{bottom + 8}"/>',
     ]
 
     def text(x, y, value, style="", align="start"):
@@ -87,6 +100,8 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
         x = 16 + i * 157
         chart.append(f'<rect class="{tool}" x="{x}" y="18" width="24" height="12" rx="2"/>')
         text(x + 33, 30, version, "label")
+    if relative:
+        text(500, 30, note, "note")
     text(944, 30, lower, "note", "end")
     text(16, 78, "场景" if zh else "Workload", "label")
     for i, (_, en, cn) in enumerate(workloads):
@@ -105,10 +120,12 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
         text(x, 78, titles[metric], "label")
         for tick in range(5):
             pos = x + tick * 66
-            text(pos, 105, str(tick * step), "note", "middle")
+            text(pos, 105, f"{tick * 25}%" if relative else str(tick * step), "note", "middle")
             style = "rule" if tick else "axis"
-            chart.append(f'<path class="{style}" d="M{pos} 116V602"/>')
+            chart.append(f'<path class="{style}" d="M{pos} 116V{bottom}"/>')
         for i, row in enumerate(rows):
+            if relative:
+                step = max(float(pair[metric]) for pair in row if pair) / 4
             for j, (tool, pair) in enumerate(zip(TOOLS, row)):
                 y = 134 + i * 81 + j * 22
                 if pair is None:
@@ -125,6 +142,7 @@ text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-s
 def charts():
     versions, rows = read_table()
     for stem, workloads, en, cn in [
+        ("public-benchmarks", PUBLIC, "Public agent data", "公开智能体数据性能对比"),
         ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),
         ("group-benchmarks", GROUPS, "Grouping call snapshots", "调用快照分组性能对比"),
     ]:

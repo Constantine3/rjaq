@@ -325,6 +325,17 @@ fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     {
         return emit(&mapped?);
     }
+    if let Value::Array(items) = input {
+        if let Some(projected) = project_rows(filter, items).or_else(|| membership(filter, items, env)) {
+            return emit(&projected);
+        }
+        if matches!(filter, Expr::Call(name, _) if name == "select")
+            && !env.shadows("select", 1) && !env.shadows("not", 0) && !env.shadows("length", 0)
+            && let Some(selected) = crate::aggregate::select_rows(filter, items)
+        {
+            return emit(&selected?);
+        }
+    }
     let mut out = Vec::new();
     paths::entries(input, false, &mut |_, item| {
         eval(filter, item, env, &mut |x| {
@@ -515,6 +526,74 @@ fn field_at<'a>(path: &[Step], mut x: &'a Value, null: &'a Value) -> Option<&'a 
         x = fields.field(name).unwrap_or(null);
     }
     Some(x)
+}
+
+// map(path as $x | select(($values | index($x)) == null)) is an
+// anti-join. Index borrowed strings once, also handling the positive join.
+// Other values (notably array needles with subsequence semantics) and
+// user-defined filters must go through the ordinary evaluator.
+fn membership(filter: &Expr, items: &[Value], env: &Env) -> Option<Value> {
+    let Expr::Bind(field, Pattern::Var(bound), body) = filter else { return None; };
+    let Expr::Call(select, args) = body.as_ref() else { return None; };
+    let [Expr::Binary(op, left, right)] = args.as_slice() else { return None; };
+    let want_found = match op { Op::Eq => false, Op::Ne => true, _ => return None };
+    if select != "select" || !matches!(right.as_ref(), Expr::Literal(Value::Null)) { return None; }
+    let Expr::Pipe(source, lookup) = left.as_ref() else { return None; };
+    let Expr::Var(name) = source.as_ref() else { return None; };
+    let Expr::Call(index, params) = lookup.as_ref() else { return None; };
+    if name == bound || index != "index" || !matches!(params.as_slice(), [Expr::Var(v)] if v == bound)
+        || env.shadows("select", 1) || env.shadows("index", 1) { return None; }
+    let path = field_path(field)?;
+    let Value::Array(values) = env.variable(name)? else { return None; };
+    let mut keys = Vec::with_capacity(values.len());
+    for value in values.iter() {
+        let Value::Str(key) = value else { return None; };
+        keys.push(key.as_str());
+    }
+    keys.sort_unstable();
+    let mut out = Vec::new();
+    for item in items {
+        let Value::Str(key) = field_at(path, item, &Value::Null)? else { return None; };
+        if keys.binary_search(&key.as_str()).is_ok() == want_found { out.push(item.clone()); }
+    }
+    Some(Value::array(out))
+}
+
+// Compile static projections once per map. No user code runs here, so a
+// non-object path can safely restart in the ordinary evaluator.
+fn project_rows(filter: &Expr, items: &[Value]) -> Option<Value> {
+    let null = Value::Null;
+    if let Some(path) = field_path(filter) {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items { out.push(field_at(path, item, &null)?.clone()); }
+        return Some(Value::array(out));
+    }
+    let Expr::Object(pairs) = filter else { return None; };
+    // Wide objects benefit from the indexed builder in the evaluator.
+    if pairs.len() > 32 { return None; }
+    let mut paths = Vec::with_capacity(pairs.len());
+    for (name, value) in pairs {
+        let Expr::Literal(Value::Str(key)) = name else { return None; };
+        paths.push((key, match value {
+            Some(expr) => Some(field_path(expr)?),
+            None => None,
+        }));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let mut obj = Vec::with_capacity(paths.len());
+        for (name, path) in &paths {
+            let value = match (path, item) {
+                (Some(p), _) => field_at(p, item, &null)?,
+                (None, Value::Object(fields)) => fields.field(name).unwrap_or(&null),
+                (None, Value::Null) => &null,
+                _ => return None,
+            };
+            json::put(&mut obj, (*name).clone(), value.clone());
+        }
+        out.push(Value::object(obj));
+    }
+    Some(Value::array(out))
 }
 
 fn keyed_rows<'a, K: Drop>(

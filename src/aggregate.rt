@@ -3,6 +3,8 @@
 mod condition;
 mod group_index;
 mod groups;
+mod spill;
+pub(crate) use spill::BUDGET_USAGE;
 mod summary;
 mod winner;
 pub(crate) use summary::Node;
@@ -10,6 +12,21 @@ use condition::{Needs, Test};
 use crate::json::{ArraySink, Value};
 use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
 use crate::{builtins, cli, eval, fixed_keys, ops};
+
+// Reuse the single-output predicate evaluator for materialized arrays.
+// There are no CLI bindings in this context. Dynamic variables fall back.
+pub(crate) fn select_rows(filter: &Expr, items: &[Value]) -> Option<Result<Value, String>> {
+    let (Some(test), None) = condition::selected(filter, &Vec::new())? else { return None; };
+    let mut selected = Vec::new();
+    for item in items {
+        match test.accepts(item) {
+            Ok(true) => selected.push(item.clone()),
+            Ok(false) => {}
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    Some(Ok(Value::array(selected)))
+}
 
 #[derive(Drop)]
 enum Kind {

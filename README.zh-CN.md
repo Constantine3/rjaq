@@ -46,28 +46,39 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-在包含 200,000 次调用的 400,000 条乱序快照中，rjaq 0.6.0 按调用取最新的 token 数再求和，
-耗时 **172.92 ms**，峰值常驻内存 **15.12 MiB**。
-与 0.5.0 相比，这项查询的速度提升至 **8.7 倍**，内存占用减少 **86%**。
+rjaq 0.7.0 统计 3,013 条 [SWE-smith 轨迹](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories)中的
+182,865 条消息，耗时 **529 ms**，峰值常驻内存 **10.27 MiB**。
+下图还涵盖 200 个 [Berkeley BFCL 任务](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard)。
+数据取 Linux x86-64 上 5 次测量的中位数，请在同一行内比较条形长度。
 
-图表取 Linux x86-64 上 9 次测量的中位数。下图除 ID 去重计数外，
-其余查询均按组汇总最新的 token 数。
+![在公开的 SWE-smith 和 BFCL 数据上测得的耗时与峰值常驻内存](docs/public-benchmarks.zh-CN.svg)
 
-![rjaq、jq 和 jaq 对调用快照分组时的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
+处理 1,000,000 个调用 ID 时，设置 4 MiB 排序缓冲区使峰值常驻内存从 **65.86 MiB 降至
+8.11 MiB**，耗时从 **1.09 秒增至 3.82 秒**。对支持的分组查询使用
+`-s --max-group-bytes 4194304`，预算只约束首个排序缓冲区。
+[溢写选项与限制](docs/guide.zh-CN.md)介绍了临时存储、`--no-spill` 和 `--max-groups`。
 
 <details>
-<summary>模型上下文、智能体轨迹和 MCP 工具</summary>
+<summary>模型上下文、OpenTelemetry 和 MCP 工具</summary>
 
-第一项查询用 `--stream` 跳过 64 MiB 的提示词，读取后面的 token 数。
-jaq 3.2.0 不支持该选项。
+与 0.6.0 相比，OpenTelemetry 父节点查询耗时降低 15.3%，峰值常驻内存降低 26.7%。
+两张合成数据图均取 9 次测量的中位数。第一项查询使用 `--stream`，jaq 3.2.0 不支持该选项。
 
-![rjaq、jq 和 jaq 在六个 AI 日志场景下的耗时与峰值常驻内存对比](docs/ai-benchmarks.zh-CN.svg)
+![六个 AI 场景下的耗时与峰值常驻内存](docs/ai-benchmarks.zh-CN.svg)
 
 </details>
 
-[完整结果与测试方法](docs/ai-benchmarks.md)涵盖 35 个合成场景、3 项针对 1 GiB 提示词的查询，
-以及多达 10,000,000 个不同 ID 的规模测试。内存占用仍随组数增长。
-用 `-s --max-groups N` 可限制首个流式分组表的键数。
+<details>
+<summary>调用快照分组</summary>
+
+这些查询使用默认的内存索引。除 ID 去重计数外，其余查询均按组汇总最新的 token 数。
+
+![调用快照分组的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
+
+</details>
+
+[完整结果、原始测量值与复现步骤](docs/ai-benchmarks.md)涵盖上述公开数据、35 个合成场景
+和 3 项针对 1 GiB 提示词的查询。
 
 ## Rattle 形式化验证
 

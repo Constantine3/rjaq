@@ -153,7 +153,7 @@ impl Grouping {
         Groups { index: Index::new(), results, end: self.end }
     }
 
-    fn key(&self, row: &Value) -> Result<Value, String> {
+    pub(super) fn key(&self, row: &Value) -> Result<Value, String> {
         if let [single] = self.keys.as_slice() {
             return eval::fixed_path(row, single);
         }
@@ -162,9 +162,14 @@ impl Grouping {
         Ok(Value::array(keys))
     }
 
+    pub(super) fn selected_key(&self, row: &Value) -> Result<Option<Value>, String> {
+        if let Some(t) = &self.test && !t.accepts(row)? { return Ok(None); }
+        self.key(row).map(Some)
+    }
+
     pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
-        if let Some(t) = &self.test && !t.accepts(row)? { return Ok(()); }
-        let i = groups.index.position(self.key(row)?, self.limit)?;
+        let Some(key) = self.selected_key(row)? else { return Ok(()); };
+        let i = groups.index.position(key, self.limit)?;
         match &mut groups.results {
             Results::Count => {}
             Results::Lengths(counts) => {
@@ -192,10 +197,7 @@ impl Groups {
         let len = self.index.len();
         if matches!(self.results, Results::Count) { return Ok(builtins::size(len)); }
         let order = self.index.order();
-        let mut result = Vec::with_capacity(if matches!(self.end, End::Array) { len } else { 0 });
-        let mut add = ops::Accumulator::new(Value::Null);
-        let mut sum = Value::Int(0);
-        let mut reduction = Ok(());
+        let mut collected = Collected::new(self.end, len);
         for pos in 0..len {
             let i = order.get(pos).copied().unwrap_or(pos);
             let value = match &mut self.results {
@@ -203,35 +205,116 @@ impl Groups {
                 Results::Lengths(counts) => builtins::size(*counts.get(i).ok_or("missing group count")?),
                 Results::Best(winners) => winners.take(i)?,
                 Results::General(output, entries) => {
-                    let mut values = std::mem::take(entries.get_mut(i).ok_or("missing group")?);
-                    if let Output::Object(names) = output {
-                        let mut obj = Value::object(Vec::new());
-                        for (name, value) in names.iter().zip(values) {
-                            json::insert(&mut obj, Value::Str(name.clone()), value.finish()?);
-                        }
-                        obj
-                    } else {
-                        values.pop().ok_or("missing group statistic")?.finish()?
-                    }
+                    let values = std::mem::take(entries.get_mut(i).ok_or("missing group")?);
+                    output.project(values)?
                 }
             };
-            // A later projection error takes precedence over a reduction
-            // error, just as if map had materialized its entire result.
-            if reduction.is_ok() {
-                match self.end {
-                    End::Array => result.push(value),
-                    End::Length => {}
-                    End::Add => reduction = add.add(&value),
-                    End::Sum => reduction = builtins::sum_item(&mut sum, &value),
-                }
+            collected.push(value);
+        }
+        collected.finish(len)
+    }
+}
+
+impl Output {
+    fn project(&self, mut values: Vec<Progress>) -> Result<Value, String> {
+        if let Self::Object(names) = self {
+            let mut obj = Value::object(Vec::new());
+            for (name, value) in names.iter().zip(values) {
+                json::insert(&mut obj, Value::Str(name.clone()), value.finish()?);
+            }
+            Ok(obj)
+        } else {
+            values.pop().ok_or("missing group statistic")?.finish()
+        }
+    }
+}
+
+// The in-memory table and the external merge project groups in key order.
+// A later projection error precedes a reduction error in either path.
+#[derive(Drop)]
+struct Collected {
+    end: End,
+    items: Vec<Value>,
+    add: ops::Accumulator,
+    sum: Value,
+    reduction: Result<(), String>,
+}
+
+impl Collected {
+    fn new(end: End, len: usize) -> Self {
+        let items = Vec::with_capacity(if matches!(end, End::Array) { len } else { 0 });
+        Self { end, items, add: ops::Accumulator::new(Value::Null), sum: Value::Int(0), reduction: Ok(()) }
+    }
+
+    fn push(&mut self, value: Value) {
+        if self.reduction.is_err() { return; }
+        match self.end {
+            End::Array => self.items.push(value),
+            End::Length => {}
+            End::Add => self.reduction = self.add.add(&value),
+            End::Sum => self.reduction = builtins::sum_item(&mut self.sum, &value),
+        }
+    }
+
+    fn finish(self, len: usize) -> Result<Value, String> {
+        self.reduction?;
+        Ok(match self.end {
+            End::Array => Value::array(self.items),
+            End::Length => builtins::size(len),
+            End::Add => self.add.finish(),
+            End::Sum => self.sum,
+        })
+    }
+}
+
+// Consume a stable merge using only one group's aggregate state. Keep
+// counting after a failed projection so a global group cap still applies.
+#[derive(Drop)]
+pub(super) struct Sorted<'a> {
+    grouping: &'a Grouping,
+    last: Option<Value>,
+    values: Vec<Progress>,
+    count: usize,
+    error: Option<String>,
+    collected: Collected,
+}
+
+impl<'a> Sorted<'a> {
+    pub(super) fn new(grouping: &'a Grouping) -> Self {
+        Self { grouping, last: None, values: Vec::new(), count: 0, error: None,
+               collected: Collected::new(grouping.end, 0) }
+    }
+
+    fn close(&mut self) {
+        if self.last.is_none() || self.error.is_some() || matches!(self.grouping.output, Output::Count) {
+            return;
+        }
+        match self.grouping.output.project(std::mem::take(&mut self.values)) {
+            Ok(value) => self.collected.push(value),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub(super) fn push(&mut self, key: Value, row: &Value) -> Result<(), String> {
+        if self.last.as_ref().is_none_or(|k| !ops::compare(k, &key).is_eq()) {
+            super::group_index::check_room(self.count, self.grouping.limit)?;
+            self.close();
+            self.count = self.count.saturating_add(1);
+            self.last = Some(key);
+            if self.error.is_none() {
+                self.values = self.grouping.stats.iter().map(|s| s.start()).collect();
             }
         }
-        reduction?;
-        Ok(match self.end {
-            End::Array => Value::array(result),
-            End::Length => builtins::size(len),
-            End::Add => add.finish(),
-            End::Sum => sum,
-        })
+        for (spec, progress) in self.grouping.stats.iter().zip(self.values.iter_mut()) {
+            spec.push(progress, row);
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> Result<Value, String> {
+        self.close();
+        if let Some(error) = self.error { return Err(error); }
+        if matches!(self.grouping.output, Output::Count) { return Ok(builtins::size(self.count)); }
+        self.collected.finish(self.count)
     }
 }

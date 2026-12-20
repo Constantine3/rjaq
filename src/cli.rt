@@ -13,6 +13,9 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
       --max-groups N        Limit distinct keys in the first streaming group table with -s
+      --max-group-bytes N   Budget the first -s grouping sort buffer in bytes
+      --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
+      --no-spill            Fail instead of spilling at --max-group-bytes
       --stream              Emit JSON [path, value] and [path] events
       --stream-errors       Stream JSON and emit [message, path] on parse errors
   -s, --slurp               Collect each file into an array, or one string with -R
@@ -56,6 +59,9 @@ pub struct Options {
     pub stream: bool,
     pub stream_errors: bool,
     pub max_groups: Option<usize>,
+    pub max_group_bytes: Option<usize>,
+    pub spill_dir: Option<String>,
+    pub no_spill: bool,
     pub compact: bool,
     pub join: bool,
     pub sort: bool,
@@ -144,6 +150,12 @@ impl Options {
                 opts.files.push(arg);
             }
         }
+        if (opts.no_spill || opts.spill_dir.is_some()) && opts.max_group_bytes.is_none() {
+            return Err("--spill-dir and --no-spill require --max-group-bytes".to_string());
+        }
+        if opts.no_spill && opts.spill_dir.is_some() {
+            return Err("--spill-dir conflicts with --no-spill".to_string());
+        }
         Ok(opts)
     }
 
@@ -154,6 +166,17 @@ impl Options {
                 self.max_groups = Some(argument(args, flag)?.parse::<usize>()
                     .map_err(|_| "--max-groups expects a nonnegative integer".to_string())?);
             }
+            "max-group-bytes" => {
+                let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
+                if n == 0 { return Err("--max-group-bytes expects a positive byte count".to_string()); }
+                self.max_group_bytes = Some(n);
+            }
+            "spill-dir" => {
+                let dir = argument(args, flag)?;
+                if dir.is_empty() { return Err("--spill-dir expects a directory".to_string()); }
+                self.spill_dir = Some(dir);
+            }
+            "no-spill" => self.no_spill = true,
             "stream" => self.stream = true,
             "stream-errors" => {
                 self.stream = true;

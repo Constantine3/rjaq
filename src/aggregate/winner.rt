@@ -115,7 +115,7 @@ impl Winner {
             Projection::Field(_) => retained,
             Projection::Object(cols) => {
                 let row = retained?;
-                let mut output = Value::object(Vec::new());
+                let mut output = Value::object(Vec::with_capacity(cols.len()));
                 for (k, f) in cols {
                     json::insert(&mut output, Value::Str(k.clone()), f.read(&row)?);
                 }

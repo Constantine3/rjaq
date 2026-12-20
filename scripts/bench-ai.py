@@ -1,4 +1,4 @@
-"""Measure synthetic agent workloads with GNU time on Linux. Set TMPDIR for fixtures."""
+"""Measure synthetic or public agent workloads with GNU time on Linux. Set TMPDIR for fixtures."""
 
 import argparse
 import json
@@ -295,6 +295,10 @@ def main():
                    help="Check large string, error recovery and snapshot queries against 0.4.0")
     p.add_argument("--check-groups", action="store_true",
                    help="Check unordered group time and peak RSS against 0.5.0")
+    p.add_argument("--check-otel", action="store_true",
+                   help="Require lower time and peak RSS for the span query than --before")
+    p.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
+    p.add_argument("--download", action="store_true", help="Fetch missing files into --public-dir")
     p.add_argument("--large-prompt", action="store_true",
                    help="Only measure a 1 GiB string. Allow several GiB of free RAM and disk space.")
     p.add_argument("--jq", default="jq")
@@ -302,6 +306,11 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
+    checking = checking or args.check_otel
+    if args.download and not args.public_dir:
+        p.error("--download requires --public-dir")
+    if args.public_dir and (checking or args.large_prompt):
+        p.error("--public-dir runs separately from synthetic or large prompt checks")
     if args.large_prompt and checking:
         p.error("the regression checks run on the standard fixtures, omit --large-prompt")
     if args.repeat < 1:
@@ -316,7 +325,11 @@ def main():
     medians = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
-        workloads = large_prompt(root) if args.large_prompt else fixtures(root)
+        if args.public_dir:
+            import public_data
+            workloads = public_data.fixtures(args.public_dir, root, args.download, compact)
+        else:
+            workloads = large_prompt(root) if args.large_prompt else fixtures(root)
         for case, source, flags, expected in workloads:
             order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
                      and (case != "sum builtin" or k == "rjaq" or
@@ -347,11 +360,13 @@ def main():
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
                                       version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
-    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming, args.check_groups)
+    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming, args.check_groups, args.check_otel)
 
 
-def check_results(medians, traces, summaries, streaming, groups):
+def check_results(medians, traces, summaries, streaming, groups, otel=False):
     checks = []
+    if otel:
+        checks.extend([("span edges", "ms", "before"), ("span edges", "peak_MiB", "before")])
     if traces:
         checks.extend([("trace", "ms", "before"),
                        ("trace detail", "ms", "before"),

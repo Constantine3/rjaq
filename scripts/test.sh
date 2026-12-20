@@ -9,6 +9,7 @@ program=./bazel-bin/rjaq
 python3 tests/cli.py "$program" "$@"
 python3 tests/flags.py "$program"
 python3 tests/streaming.py "$program"
+python3 tests/spill.py "$program"
 python3 tests/repl.py "$program"
 python3 tests/codecs.py "$program" "$@"
 python3 tests/roundtrip.py "$program"

@@ -37,13 +37,22 @@ checks, measurements and support in the Rattle toolchain.
   [scale check](../tests/group_scale.py) exercises 100,000, 1,000,000
   and 10,000,000 interleaved call IDs with a peak RSS budget.
 
-## Next · Memory budgets for groups
+## 0.7.0 · Spilling groups and looking up parents
 
-- Measure key storage, aggregate state and output separately. Explore a
-  byte budget alongside the existing `--max-groups` key limit.
-- Evaluate spilling group state to disk. Check ordering, ties, error
-  precedence, temporary file cleanup and behavior when disk space runs out.
-- Extend limits to nested groups and later pipeline stages.
+- Budget the first supported `-s` grouping or distinct count with
+  `--max-group-bytes`, `--spill-dir`, `--no-spill` and a global `--max-groups`
+  across runs. Test stable merging, errors, failed writes and cleanup.
+- Reuse a string index for OpenTelemetry parent lookups. Compare with 0.6.0
+  and stable jq and jaq on synthetic logs and [public SWE-smith and BFCL data](ai-benchmarks.md#public-data).
+- Compare default time and peak RSS against a 4 MiB sort buffer for
+  200,000 and 1,000,000 keys in the [scale check](../tests/group_scale.py).
+
+## Next · Total costs of grouping
+
+- Report spilled bytes, merge passes and output memory separately. Reduce
+  temporary I/O and repeated parsing.
+- Extend budgets to large individual groups, nested grouping and later
+  pipeline stages. Explore incremental result output.
 
 ## Ongoing · Reliability and releases
 
@@ -57,7 +66,7 @@ checks, measurements and support in the Rattle toolchain.
   field selection and aggregate invariants.
 - Document the project license once the owner selects the terms.
 
-## Later · 0.7.0 CLI goals and the path to 1.0
+## Later · CLI goals and the path to 1.0
 
 - Evaluate `fromstream`, `tostream`, `truncate_stream`, `--jsonargs`, `--seq`
   and `--unbuffered`. Document intentional jq and jaq differences.

@@ -258,6 +258,27 @@ impl Value {
         Self::Object(Rc::new(Fields::new(items)))
     }
 
+    // Freshly parsed spill records have no shared descendants yet.
+    // Discard secondary indexes before charging vector and string storage.
+    pub(crate) fn discard_indexes(&mut self) {
+        match self {
+            Value::Object(o) => if let Some(fields) = Rc::get_mut(o) {
+                for (_, v) in fields.edit() { v.discard_indexes(); }
+            }
+            Value::Map(m) => if let Some(fields) = Rc::get_mut(m) {
+                fields.order = Vec::new();
+                for (k, v) in &mut fields.items {
+                    k.discard_indexes();
+                    v.discard_indexes();
+                }
+            }
+            Value::Array(a) => if let Some(items) = Rc::get_mut(a) {
+                for item in items { item.discard_indexes(); }
+            }
+            _ => {}
+        }
+    }
+
     // Slurping keeps every row alive at once. Release spare vector slots
     // on input without copying any shared data.
     pub fn compact_row(&mut self) {

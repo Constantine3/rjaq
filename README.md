@@ -46,29 +46,42 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-With 400,000 shuffled snapshots across 200,000 calls, rjaq 0.6.0 summed
-the latest token counts in **172.92 ms** with **15.12 MiB** peak RSS.
-That was **8.7× faster** with **86% less memory** than 0.5.0 on this input.
+rjaq 0.7.0 counted 182,865 messages in **529 ms** with **10.27 MiB** peak RSS
+on 3,013 [SWE-smith trajectories](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories).
+The chart also covers 200 [Berkeley BFCL tasks](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard).
+It shows medians of 5 runs on Linux x86-64. Compare bars within each row.
 
-The charts show medians of 9 runs on Linux x86-64. Each grouping query
-sums the latest counts except the distinct ID count.
+![Time and peak RSS on public SWE-smith and BFCL inputs](docs/public-benchmarks.svg)
 
-![Wall time and peak RSS for rjaq, jq and jaq grouping call snapshots](docs/group-benchmarks.svg)
+For 1,000,000 call IDs, a 4 MiB sort buffer cut peak RSS from **65.86 to
+8.11 MiB** and increased elapsed time from **1.09 to 3.82 s**. Use
+`-s --max-group-bytes 4194304` for supported grouping queries. The budget
+covers the first sort buffer. [Spill options and limits](docs/guide.md)
+explain temporary storage, `--no-spill` and `--max-groups`.
 
 <details>
-<summary>Model context, agent traces and MCP tools</summary>
+<summary>Model context, OpenTelemetry and MCP tools</summary>
 
-The first query reads the token count after a 64 MiB prompt using `--stream`.
-jaq 3.2.0 does not support this option.
+The OpenTelemetry parent lookup took 15.3% less time and 26.7% less peak
+RSS than 0.6.0. Both synthetic charts show medians of 9 runs. The first
+query uses `--stream`, which jaq 3.2.0 does not support.
 
-![Wall time and peak RSS for rjaq, jq and jaq across six AI log workloads](docs/ai-benchmarks.svg)
+![Wall time and peak RSS across six AI workloads](docs/ai-benchmarks.svg)
 
 </details>
 
-[Full results and methodology](docs/ai-benchmarks.md) cover 35 synthetic workloads,
-3 queries on a 1 GiB prompt and scaling to 10,000,000 distinct IDs.
-Memory still grows with group count. Use `-s --max-groups N` to cap
-distinct keys in the first streaming table.
+<details>
+<summary>Grouping call snapshots</summary>
+
+These queries use the default in-memory index. Each sums the latest
+token counts except the distinct ID count.
+
+![Time and peak RSS for grouped call snapshots](docs/group-benchmarks.svg)
+
+</details>
+
+[Full results, samples and reproduction steps](docs/ai-benchmarks.md) cover
+the public data, 35 synthetic workloads and 3 queries on a 1 GiB prompt.
 
 ## Formal verification with Rattle
 
