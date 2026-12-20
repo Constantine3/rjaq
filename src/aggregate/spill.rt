@@ -6,9 +6,10 @@ use super::{Kind, Plan};
 use crate::cli::Failure;
 use crate::json::{self, Value};
 use crate::ops;
+use crate::output::Stage;
 use std::cmp::Ordering;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
 use std::mem::size_of;
 use std::os::unix::fs::OpenOptionsExt;
 
@@ -16,9 +17,24 @@ pub(crate) const BUDGET_USAGE: &str =
     "--max-group-bytes requires -s and a streamable JSON group or distinct count";
 
 #[derive(Drop)]
+pub(super) enum Payload {
+    KeyOnly,
+    Integers(i64, i64),
+    Row(Value),
+    Encoded(Vec<u8>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Budget<'a> {
+    pub(crate) limit: usize,
+    pub(crate) dir: &'a str,
+    pub(crate) no_spill: bool,
+}
+
+#[derive(Drop)]
 struct Record {
     key: Value,
-    row: Value,
+    row: Payload,
     position: usize,
 }
 
@@ -98,13 +114,13 @@ impl Buffer {
     }
 }
 
-fn disk(e: io::Error) -> Failure { (2, format!("group spill: {}", e)) }
+pub(crate) fn disk(e: io::Error) -> Failure { (2, format!("group spill: {}", e)) }
 fn evaluation(e: String) -> Failure { (5, e) }
 
 // Create exclusively and unlink before writing any data. Even a failed
 // write, interrupted merge or early exit only has file descriptors to drop.
 #[unconfined]
-fn temporary(dir: &str) -> Result<File, Failure> {
+pub(crate) fn temporary(dir: &str) -> Result<File, Failure> {
     for i in 0..32 {
         let path = format!("{}/.rjaq-{}-{}.run", dir, std::process::id(), i);
         match fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path.as_str()) {
@@ -131,12 +147,42 @@ impl Writer {
         Ok(Self { file: BufWriter::new(temporary(dir)?), bytes: Vec::new() })
     }
 
+    // The low bits describe the payload. Bit 2 selects an XJON key
+    // instead of an eight-byte integer. Forward encoded rows unchanged
+    // through intermediate passes and decode only in the final reducer.
     #[unconfined]
-    fn push(&mut self, row: &Value) -> Result<(), Failure> {
-        self.bytes.clear();
-        json::append_json(&mut self.bytes, row);
-        self.bytes.push(b'\n');
-        self.file.write_all(&self.bytes).map_err(disk)
+    fn push(&mut self, key: &Value, row: &Payload) -> Result<(), Failure> {
+        let tag = match row {
+            Payload::KeyOnly => 0,
+            Payload::Integers(..) => 1,
+            _ => 2,
+        };
+        let bytes = &mut self.bytes;
+        bytes.clear();
+        if let Value::Int(i) = key {
+            bytes.push(tag);
+            bytes.extend_from_bytes(&i.to_le_bytes());
+        } else {
+            bytes.push(tag | 4);
+            json::append_json(bytes, key);
+            bytes.push(b'\n');
+        }
+        match row {
+            Payload::KeyOnly => {}
+            Payload::Integers(rank, value) => {
+                bytes.extend_from_bytes(&rank.to_le_bytes());
+                bytes.extend_from_bytes(&value.to_le_bytes());
+            }
+            Payload::Row(value) => {
+                json::append_json(bytes, value);
+                bytes.push(b'\n');
+            }
+            Payload::Encoded(data) => {
+                self.file.write_all(bytes).map_err(disk)?;
+                return self.file.write_all(data).map_err(disk);
+            }
+        }
+        self.file.write_all(bytes).map_err(disk)
     }
 
     #[unconfined]
@@ -149,9 +195,37 @@ impl Writer {
 }
 
 #[unconfined]
-fn next(input: &mut json::Stream<File>, g: &Grouping) -> Result<Option<(Value, Value)>, Failure> {
-    let Some(row) = input.read_path(&[])? else { return Ok(None); };
-    Ok(Some((g.key(&row).map_err(evaluation)?, row)))
+fn integer(input: &mut BufReader<File>) -> Result<i64, Failure> {
+    let mut bytes = [0u8; 8];
+    input.read_exact(&mut bytes).map_err(disk)?;
+    Ok(i64::from_le_bytes(bytes))
+}
+
+#[unconfined]
+fn line(input: &mut BufReader<File>) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::new();
+    input.read_until(b'\n', &mut data).map_err(disk)?;
+    if data.last() != Some(&b'\n') { return Err((2, "truncated spill record".to_string())); }
+    Ok(data)
+}
+
+#[unconfined]
+fn next(input: &mut BufReader<File>) -> Result<Option<(Value, Payload)>, Failure> {
+    if input.fill_buf().map_err(disk)?.is_empty() { return Ok(None); }
+    let mut tag = [0u8; 1];
+    input.read_exact(&mut tag).map_err(disk)?;
+    let key = if tag[0] & 4 == 0 {
+        Value::Int(integer(input)?)
+    } else {
+        json::run_value(&line(input)?).map_err(evaluation)?
+    };
+    let row = match tag[0] & 3 {
+        0 => Payload::KeyOnly,
+        1 => Payload::Integers(integer(input)?, integer(input)?),
+        2 => Payload::Encoded(line(input)?),
+        _ => return Err((2, "invalid spill record".to_string())),
+    };
+    Ok(Some((key, row)))
 }
 
 // Keep at most one lookahead record per active run. The last merge
@@ -160,13 +234,13 @@ const FAN_IN: usize = 8;
 
 #[unconfined]
 fn merge(
-    g: &Grouping, runs: Vec<(usize, File)>,
-    emit: &mut (dyn FnMut(Value, &Value) -> Result<(), Failure> + Drop + std::marker::Unconditional),
+    runs: Vec<(usize, File)>,
+    emit: &mut (dyn FnMut(Value, Payload) -> Result<(), Failure> + Drop + std::marker::Unconditional),
 ) -> Result<(), Failure> {
     let mut inputs = Vec::with_capacity(runs.len());
     for (_, file) in runs {
-        let mut stream = json::Stream::new(BufReader::new(file));
-        let head = next(&mut stream, g)?;
+        let mut stream = BufReader::new(file);
+        let head = next(&mut stream)?;
         inputs.push((stream, head));
     }
     loop {
@@ -183,82 +257,121 @@ fn merge(
         let Some((i, _)) = best else { return Ok(()); };
         let (input, head) = inputs.get_mut(i).ok_or((5, "missing spill input".to_string()))?;
         let (key, row) = head.take().ok_or((5, "missing spill row".to_string()))?;
-        emit(key, &row)?;
-        *head = next(input, g)?;
+        emit(key, row)?;
+        *head = next(input)?;
     }
 }
 
 #[unconfined]
-fn combine(dir: &str, g: &Grouping, runs: &mut Vec<(usize, File)>, level: usize) -> Result<(), Failure> {
+fn combine(dir: &str, runs: &mut Vec<(usize, File)>, level: usize) -> Result<(), Failure> {
     let mut out = Writer::new(dir)?;
     let tail = runs.split_off(runs.len().saturating_sub(FAN_IN));
-    merge(g, tail, &mut |_, row| out.push(row))?;
+    merge(tail, &mut |key, row| out.push(&key, &row))?;
     runs.push((level, out.finish()?));
     Ok(())
+}
+
+#[unconfined]
+fn write_run(dir: &str, buffer: Buffer) -> Result<File, Failure> {
+    let mut out = Writer::new(dir)?;
+    for record in buffer.ordered() { out.push(&record.key, &record.row)?; }
+    out.finish()
 }
 
 // Merge adjacent ranges of the same size like carries in a base-eight
 // counter. Even one row per run needs only logarithmically many files.
 #[unconfined]
-fn spill(dir: &str, g: &Grouping, buffer: Buffer, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
-    let mut out = Writer::new(dir)?;
-    for record in buffer.ordered() { out.push(&record.row)?; }
-    runs.push((0, out.finish()?));
+fn spill(dir: &str, buffer: Buffer, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
+    runs.push((0, write_run(dir, buffer)?));
     let mut level = 0usize;
     while runs.len() >= FAN_IN && runs.get(runs.len().saturating_sub(FAN_IN)).is_some_and(|(n, _)| *n == level) {
         level = level.saturating_add(1);
-        combine(dir, g, runs, level)?;
+        combine(dir, runs, level)?;
     }
     Ok(())
+}
+
+// A nested statistic uses the same run format, ordering and spill policy
+// as a root grouping. Empty sorters allocate no files or row slots.
+#[derive(Default, Drop)]
+pub(super) struct Sorter {
+    buffer: Buffer,
+    runs: Vec<(usize, File)>,
+}
+
+impl Sorter {
+    #[unconfined]
+    pub(super) fn push(&mut self, g: &Grouping, budget: Budget<'_>, row: &Value) -> Result<(), Failure> {
+        let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
+        let row = g.payload(row);
+        let extra = heap(&key).saturating_add(match &row {
+            Payload::Row(v) => heap(v),
+            _ => 0,
+        });
+        let limit = budget.limit;
+        if !fits(size_of::<Record>(), extra, limit) {
+            return Err((5, format!("projected row exceeds --max-group-bytes {}", limit)));
+        }
+        if !self.buffer.reserve(extra, limit) {
+            if budget.no_spill {
+                return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
+            }
+            spill(budget.dir, std::mem::take(&mut self.buffer), &mut self.runs)?;
+            if !self.buffer.reserve(extra, limit) { return Err((5, "cannot fit group row".to_string())); }
+        }
+        let position = self.buffer.rows.len();
+        self.buffer.rows.push(Record { key, row, position });
+        Ok(())
+    }
+
+    #[unconfined]
+    pub(super) fn finish(
+        self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
+    ) -> Result<Value, Failure> {
+        let mut sorted = Sorted::new(g, budget, stage, depth);
+        let mut runs = self.runs;
+        if runs.is_empty() {
+            for record in self.buffer.ordered() {
+                sorted.push(record.key, record.row)?;
+            }
+        } else {
+            // The last run can participate in the final merge directly.
+            // Do not trigger a carry just because it completes a level.
+            runs.push((0, write_run(budget.dir, self.buffer)?));
+            while runs.len() > FAN_IN { combine(budget.dir, &mut runs, 0)?; }
+            merge(runs, &mut |key, row| sorted.push(key, row))?;
+        }
+        sorted.finish()
+    }
 }
 
 impl Plan {
     #[unconfined]
     pub(crate) fn bounded<R: Read + Drop>(
         &self, input: &mut json::Stream<R>, limit: usize, directory: Option<&str>, no_spill: bool,
-    ) -> Result<Value, Failure> {
+        stage: Option<&mut Stage>,
+    ) -> Result<Option<Value>, Failure> {
         let Kind::Groups(g) = &self.spec.kind else { return Err((2, BUDGET_USAGE.to_string())); };
         let temp = std::env::var("TMPDIR").unwrap_or_default();
         let dir = directory.unwrap_or(if temp.is_empty() { "/tmp" } else { temp.as_str() });
-        let mut runs = Vec::new();
-        let mut buffer = Buffer::default();
+        let budget = Budget { limit, dir, no_spill };
+        let mut sorter = Sorter::default();
         let mut error = None;
         while let Some(mut row) = input.read_item(self)? {
-            // A later input syntax error precedes a filter failure.
             if error.is_some() { continue; }
             row.discard_indexes();
-            let key = match g.selected_key(&row) {
-                Ok(Some(key)) => key,
-                Ok(None) => continue,
-                Err(e) => { error = Some(e); continue; }
-            };
-            let extra = heap(&key).saturating_add(heap(&row));
-            if !fits(size_of::<Record>(), extra, limit) {
-                return Err((5, format!("projected row exceeds --max-group-bytes {}", limit)));
+            match sorter.push(g, budget, &row) {
+                Ok(()) => {}
+                Err((5, e)) => error = Some(e),
+                Err(e) => return Err(e),
             }
-            if !buffer.reserve(extra, limit) {
-                if no_spill {
-                    return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
-                }
-                spill(dir, g, buffer, &mut runs)?;
-                buffer = Buffer::default();
-                if !buffer.reserve(extra, limit) { return Err((5, "cannot fit group row".to_string())); }
-            }
-            let position = buffer.rows.len();
-            buffer.rows.push(Record { key, row, position });
         }
         if let Some(e) = error { return Err(evaluation(e)); }
-        let mut sorted = Sorted::new(g);
-        if runs.is_empty() {
-            for record in buffer.ordered() {
-                sorted.push(record.key, &record.row).map_err(evaluation)?;
-            }
-        } else {
-            spill(dir, g, buffer, &mut runs)?;
-            while runs.len() > FAN_IN { combine(dir, g, &mut runs, 0)?; }
-            merge(g, runs, &mut |key, row| sorted.push(key, row).map_err(evaluation))?;
+        if let Some(s) = stage && g.array_result() {
+            sorter.finish(g, budget, Some(s), 0)?;
+            return Ok(None);
         }
-        sorted.finish().map_err(evaluation)
+        sorter.finish(g, budget, None, 0).map(Some)
     }
 }
 

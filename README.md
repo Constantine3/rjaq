@@ -46,42 +46,48 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-rjaq 0.7.0 counted 182,865 messages in **529 ms** with **10.27 MiB** peak RSS
-on 3,013 [SWE-smith trajectories](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories).
-The chart also covers 200 [Berkeley BFCL tasks](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard).
-It shows medians of 5 runs on Linux x86-64. Compare bars within each row.
+Summing the latest token counts for 1,000,000 interleaved call IDs with a
+4 MiB sort buffer took **1.41 s in 0.8.0, down from 3.83 s in 0.7.0**.
+Peak RSS fell from 8.11 to 6.85 MiB. With enough memory, the default is
+faster at 1.13 s and 65.60 MiB peak RSS.
 
-![Time and peak RSS on public SWE-smith and BFCL inputs](docs/public-benchmarks.svg)
+`-s --max-group-bytes 4194304` limits each group sort buffer and the final
+JSON output buffer separately. Nested groups and large results can spill
+to disk. The [guide](docs/guide.md) covers `--spill-dir`, `--no-spill`,
+`--max-groups` and the scope of the budget.
 
-For 1,000,000 call IDs, a 4 MiB sort buffer cut peak RSS from **65.86 to
-8.11 MiB** and increased elapsed time from **1.09 to 3.82 s**. Use
-`-s --max-group-bytes 4194304` for supported grouping queries. The budget
-covers the first sort buffer. [Spill options and limits](docs/guide.md)
-explain temporary storage, `--no-spill` and `--max-groups`.
+This chart shows medians of 3 runs over 400,000 call snapshots on Linux
+x86-64. rjaq uses 1 MiB per buffer. jq and jaq use their default settings.
+
+![Time and peak RSS for nested groups and large outputs](docs/budget-benchmarks.svg)
 
 <details>
-<summary>Model context, OpenTelemetry and MCP tools</summary>
+<summary>Public SWE-smith and Berkeley BFCL data</summary>
 
-The OpenTelemetry parent lookup took 15.3% less time and 26.7% less peak
-RSS than 0.6.0. Both synthetic charts show medians of 9 runs. The first
-query uses `--stream`, which jaq 3.2.0 does not support.
+The 3,013 [SWE-smith trajectories](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories)
+contain 182,865 messages. The chart also covers 200
+[Berkeley BFCL tasks](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard).
+It shows medians of 5 runs. Compare bars within each row.
+
+![Time and peak RSS on SWE-smith and BFCL](docs/public-benchmarks.svg)
+
+</details>
+
+<details>
+<summary>Call IDs, model context, OpenTelemetry and MCP tools</summary>
+
+These charts show medians of 9 runs. The first uses the default in-memory
+index to count distinct IDs or sum the latest token counts. The second
+starts with a `--stream` query, which jaq 3.2.0 does not support.
+
+![Time and peak RSS for grouped call snapshots](docs/group-benchmarks.svg)
 
 ![Wall time and peak RSS across six AI workloads](docs/ai-benchmarks.svg)
 
 </details>
 
-<details>
-<summary>Grouping call snapshots</summary>
-
-These queries use the default in-memory index. Each sums the latest
-token counts except the distinct ID count.
-
-![Time and peak RSS for grouped call snapshots](docs/group-benchmarks.svg)
-
-</details>
-
-[Full results, samples and reproduction steps](docs/ai-benchmarks.md) cover
-the public data, 35 synthetic workloads and 3 queries on a 1 GiB prompt.
+[Full results, samples and reproduction steps](docs/ai-benchmarks.md)
+also cover the previous version and a 1 GiB prompt.
 
 ## Formal verification with Rattle
 

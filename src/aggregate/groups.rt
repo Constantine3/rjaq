@@ -4,6 +4,10 @@
 //! input order so first values, floating-point sums and errors stay stable.
 use super::group_index::Index;
 use super::winner::Candidates;
+use super::spill::{Budget, Payload, Sorter};
+use super::State;
+use crate::cli::Failure;
+use crate::output::Stage;
 use super::{condition, length, nth, path, plan, Kind, Needs, Progress, Spec};
 use crate::cli::Bindings;
 use crate::json::{self, Value};
@@ -69,6 +73,13 @@ fn stat(expr: &Expr, vars: &Bindings) -> Option<Spec> {
     if let Some(keys) = path(expr, None) {
         let (prefix, spec) = nth(&keys)?;
         return prefix.is_empty().then_some(spec);
+    }
+    if let Expr::Pipe(left, right) = expr
+        && let Expr::Pipe(map, tail) = right.as_ref()
+        && let Some(mut grouping) = compile(left, map, vars)
+        && grouping.fold_tail(tail)
+    {
+        return Some(Spec::new(Kind::Groups(grouping), super::Field::default()));
     }
     let (prefix, p) = plan(expr, vars)?;
     prefix.is_empty().then_some(p.spec)
@@ -162,14 +173,28 @@ impl Grouping {
         Ok(Value::array(keys))
     }
 
+    pub(super) fn array_result(&self) -> bool {
+        matches!(self.end, End::Array) && !matches!(self.output, Output::Count)
+    }
+
+    pub(super) fn payload(&self, row: &Value) -> Payload {
+        if matches!(self.output, Output::Count) { return Payload::KeyOnly; }
+        if let (Output::Scalar, [Spec { kind: Kind::Best(choice), .. }]) = (&self.output, self.stats.as_slice())
+            && let Some((rank, value)) = choice.integers(row)
+        {
+            return Payload::Integers(rank, value);
+        }
+        Payload::Row(row.clone())
+    }
+
     pub(super) fn selected_key(&self, row: &Value) -> Result<Option<Value>, String> {
         if let Some(t) = &self.test && !t.accepts(row)? { return Ok(None); }
         self.key(row).map(Some)
     }
 
     pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
-        let Some(key) = self.selected_key(row)? else { return Ok(()); };
-        let i = groups.index.position(key, self.limit)?;
+        if let Some(test) = &self.test && !test.accepts(row)? { return Ok(()); }
+        let i = groups.index.position(self.key(row)?, self.limit)?;
         match &mut groups.results {
             Results::Count => {}
             Results::Lengths(counts) => {
@@ -196,6 +221,18 @@ impl Groups {
     pub(super) fn finish(mut self) -> Result<Value, String> {
         let len = self.index.len();
         if matches!(self.results, Results::Count) { return Ok(builtins::size(len)); }
+        // An exact integer fold has no ordering or deferred-error effects.
+        // Keep the usual order for decimals, floats, mixed values and maps.
+        if len != 0 && !matches!(self.end, End::Array) {
+            let total = match &self.results {
+                Results::Best(winners) => winners.integer_total(),
+                Results::Lengths(ns) => ns.iter().try_fold(0i128, |a, n| a.checked_add(*n as i128)),
+                _ => None,
+            };
+            if let Some(n) = total {
+                return Ok(if matches!(self.end, End::Length) { builtins::size(len) } else { ops::wide(n) });
+            }
+        }
         let order = self.index.order();
         let mut collected = Collected::new(self.end, len);
         for pos in 0..len {
@@ -267,54 +304,187 @@ impl Collected {
     }
 }
 
-// Consume a stable merge using only one group's aggregate state. Keep
-// counting after a failed projection so a global group cap still applies.
+// A stable merge keeps one outer key live. Each nested statistic
+// sorts just that key's rows and releases its runs before the next key.
 #[derive(Drop)]
-pub(super) struct Sorted<'a> {
+pub(super) struct Sorted<'a, 'b> {
     grouping: &'a Grouping,
+    budget: Budget<'a>,
+    stage: Option<&'b mut Stage>,
+    depth: usize,
+    each: bool,
     last: Option<Value>,
     values: Vec<Progress>,
+    nested: Vec<Option<Sorter>>,
     count: usize,
     error: Option<String>,
     collected: Collected,
 }
 
-impl<'a> Sorted<'a> {
-    pub(super) fn new(grouping: &'a Grouping) -> Self {
-        Self { grouping, last: None, values: Vec::new(), count: 0, error: None,
-               collected: Collected::new(grouping.end, 0) }
+fn evaluation(error: String) -> Failure { (5, error) }
+
+impl<'a, 'b> Sorted<'a, 'b> {
+    pub(super) fn new(
+        grouping: &'a Grouping, budget: Budget<'a>, mut stage: Option<&'b mut Stage>, depth: usize,
+    ) -> Self {
+        let each = stage.as_mut().is_some_and(|s| std::mem::take(&mut s.each));
+        if !each && let Some(s) = &mut stage { s.open(false); }
+        Self { grouping, budget, stage, depth, each, last: None, values: Vec::new(),
+               nested: Vec::new(), count: 0, error: None, collected: Collected::new(grouping.end, 0) }
     }
 
-    fn close(&mut self) {
-        if self.last.is_none() || self.error.is_some() || matches!(self.grouping.output, Output::Count) {
-            return;
+    #[unconfined]
+    fn project(&mut self) -> Result<(), Failure> {
+        let g = self.grouping;
+        let depth = if self.each { 0 } else { self.depth.saturating_add(1) };
+        if !self.each && let Some(s) = &mut self.stage {
+            s.item(self.depth, self.count.saturating_sub(1));
         }
-        match self.grouping.output.project(std::mem::take(&mut self.values)) {
-            Ok(value) => self.collected.push(value),
-            Err(e) => self.error = Some(e),
+        let mut values = std::mem::take(&mut self.values);
+        if self.nested.is_empty() {
+            let v = g.output.project(values).map_err(evaluation)?;
+            if let Some(stage) = &mut self.stage { return stage.value(self.budget, depth, &v); }
+            self.collected.push(v);
+            return Ok(());
         }
-    }
-
-    pub(super) fn push(&mut self, key: Value, row: &Value) -> Result<(), String> {
-        if self.last.as_ref().is_none_or(|k| !ops::compare(k, &key).is_eq()) {
-            super::group_index::check_room(self.count, self.grouping.limit)?;
-            self.close();
-            self.count = self.count.saturating_add(1);
-            self.last = Some(key);
-            if self.error.is_none() {
-                self.values = self.grouping.stats.iter().map(|s| s.start()).collect();
+        // A nested result can write directly into its parent. Preserve
+        // duplicate field replacement with the ordinary object builder.
+        if let Some(stage) = &mut self.stage && let Output::Object(names) = &g.output
+            && names.iter().enumerate().all(|(i, k)| names.get(..i).is_some_and(|prior| !prior.contains(k)))
+        {
+            let mut fields: Vec<_> = names.iter().enumerate().zip(values).collect();
+            if stage.sorted() { fields.sort_unstable_by(|a, b| a.0.1.cmp(b.0.1)); }
+            stage.open(true);
+            let mut error: Option<(usize, String)> = None;
+            for (pos, ((i, name), progress)) in fields.into_iter().enumerate() {
+                // -S changes emission order, but the first projection
+                // error in declaration order still wins.
+                if error.as_ref().is_some_and(|(failed, _)| i > *failed) { continue; }
+                stage.field(depth, pos, name);
+                match statistic(g, i, progress, &mut self.nested, self.budget,
+                                Some(stage), depth.saturating_add(1)) {
+                    Err((5, e)) => error = Some((i, e)),
+                    Err(e) => return Err(e),
+                    Ok(_) => {}
+                }
+            }
+            if let Some((_, e)) = error { return Err(evaluation(e)); }
+            return stage.close(self.budget, depth, names.len(), true);
+        }
+        if matches!(g.output, Output::Scalar) && let Some(stage) = &mut self.stage {
+            let progress = values.pop().ok_or((5, "missing scalar group".to_string()))?;
+            statistic(g, 0, progress, &mut self.nested, self.budget, Some(stage), depth)?;
+            return Ok(());
+        }
+        let mut obj = Value::object(Vec::new());
+        for (i, progress) in values.into_iter().enumerate() {
+            let v = statistic(g, i, progress, &mut self.nested, self.budget, None, depth)?;
+            if let Output::Object(names) = &g.output {
+                let name = names.get(i).ok_or((5, "missing group field".to_string()))?;
+                json::insert(&mut obj, Value::Str(name.clone()), v);
+            } else {
+                obj = v;
             }
         }
-        for (spec, progress) in self.grouping.stats.iter().zip(self.values.iter_mut()) {
-            spec.push(progress, row);
+        if let Some(stage) = &mut self.stage { stage.value(self.budget, depth, &obj)?; }
+        else { self.collected.push(obj); }
+        Ok(())
+    }
+
+    #[unconfined]
+    fn close(&mut self) -> Result<(), Failure> {
+        if self.last.is_none() || self.error.is_some() || matches!(self.grouping.output, Output::Count) {
+            return Ok(());
+        }
+        match self.project() {
+            Ok(()) => {}
+            Err((5, e)) => self.error = Some(e),
+            Err(e) => return Err(e),
         }
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<Value, String> {
-        self.close();
-        if let Some(error) = self.error { return Err(error); }
-        if matches!(self.grouping.output, Output::Count) { return Ok(builtins::size(self.count)); }
-        self.collected.finish(self.count)
+    #[unconfined]
+    pub(super) fn push(&mut self, key: Value, row: Payload) -> Result<(), Failure> {
+        let g = self.grouping;
+        if self.last.as_ref().is_none_or(|k| !ops::compare(k, &key).is_eq()) {
+            super::group_index::check_room(self.count, g.limit).map_err(evaluation)?;
+            self.close()?;
+            self.count = self.count.saturating_add(1);
+            self.last = Some(key);
+            if self.error.is_none() {
+                self.values = g.stats.iter().map(|s| {
+                    if matches!(s.kind, Kind::Groups(_)) {
+                        Progress { state: State::Total(Value::Null), map_error: None }
+                    } else { s.start() }
+                }).collect();
+                for (i, spec) in g.stats.iter().enumerate() {
+                    if matches!(spec.kind, Kind::Groups(_)) {
+                        while self.nested.len() <= i { self.nested.push(None); }
+                        if let Some(slot) = self.nested.get_mut(i) { *slot = Some(Sorter::default()); }
+                    }
+                }
+            }
+        }
+        if self.error.is_some() { return Ok(()); }
+        let row = match row {
+            Payload::KeyOnly => return Ok(()),
+            Payload::Integers(rank, n) => {
+                let Some(p) = self.values.first_mut() else { return Err((5, "missing winner".to_string())); };
+                if let State::Best(w) = &mut p.state { w.push_integers(rank, n); }
+                return Ok(());
+            }
+            Payload::Row(value) => value,
+            Payload::Encoded(bytes) => {
+                let mut v = json::run_value(&bytes).map_err(evaluation)?;
+                if !self.nested.is_empty() { v.discard_indexes(); }
+                v
+            }
+        };
+        for (i, (spec, p)) in g.stats.iter().zip(self.values.iter_mut()).enumerate() {
+            if p.map_error.is_some() { continue; }
+            if let Kind::Groups(inner) = &spec.kind {
+                let sorter = self.nested.get_mut(i).and_then(|n| n.as_mut())
+                    .ok_or((5, "missing nested sorter".to_string()))?;
+                match sorter.push(inner, self.budget, &row) {
+                    Ok(()) => {}
+                    Err((5, e)) => p.map_error = Some(e),
+                    Err(e) => return Err(e),
+                }
+            } else {
+                spec.push(p, &row);
+            }
+        }
+        Ok(())
     }
+
+    #[unconfined]
+    pub(super) fn finish(mut self) -> Result<Value, Failure> {
+        self.close()?;
+        if let Some(error) = self.error { return Err(evaluation(error)); }
+        if let Some(stage) = &mut self.stage {
+            if !self.each { stage.close(self.budget, self.depth, self.count, false)?; }
+            return Ok(Value::Null);
+        }
+        if matches!(self.grouping.output, Output::Count) { return Ok(builtins::size(self.count)); }
+        self.collected.finish(self.count).map_err(evaluation)
+    }
+}
+
+#[unconfined]
+fn statistic(
+    g: &Grouping, i: usize, progress: Progress, nested: &mut [Option<Sorter>],
+    budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
+) -> Result<Value, Failure> {
+    let value = if let Some(Spec { kind: Kind::Groups(inner), .. }) = g.stats.get(i) {
+        if let Some(e) = progress.map_error { return Err(evaluation(e)); }
+        let sorter = nested.get_mut(i).and_then(|n| n.take())
+            .ok_or((5, "missing nested sorter".to_string()))?;
+        if inner.array_result() { return sorter.finish(inner, budget, stage, depth); }
+        sorter.finish(inner, budget, None, depth)?
+    } else {
+        progress.finish().map_err(evaluation)?
+    };
+    if let Some(s) = stage { s.value(budget, depth, &value)?; }
+    Ok(value)
 }

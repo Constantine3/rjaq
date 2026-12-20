@@ -49,6 +49,21 @@ def group_fixtures(root):
     return jobs
 
 
+def budget_fixtures(root):
+    """Isolate one large inner table, a wide output and a nested array."""
+    count = 200_000
+    source = next(path for case, path, _, _ in group_fixtures(root) if case == "shuffled IDs")
+    tokens = [1 + i % 100 for i in range(count)]
+    return [
+        ("nested distinct", source, ["-s", "group_by(.seq) | map(unique_by(.call_id) | length)"],
+         compact([count, count])),
+        ("output objects", source, ["-s", "group_by(.call_id) | map({id:.[0].call_id,tokens:(max_by(.seq)|.tokens)})"],
+         compact([dict(id=i, tokens=value) for i, value in enumerate(tokens)])),
+        ("nested arrays", source, ["-s", "group_by(.seq) | map(group_by(.call_id) | map(.[0].tokens))"],
+         compact([[0] * count, tokens])),
+    ]
+
+
 def trace_fixtures(root):
     """Out-of-order snapshots repeat the newest version. Compute answers independently."""
     examples = Path(__file__).resolve().parents[1] / "examples" / "ai"
@@ -297,6 +312,10 @@ def main():
                    help="Check unordered group time and peak RSS against 0.5.0")
     p.add_argument("--check-otel", action="store_true",
                    help="Require lower time and peak RSS for the span query than --before")
+    p.add_argument("--budget-suite", action="store_true",
+                   help="Nested groups and large outputs with 1 MiB buffers in both rjaq versions")
+    p.add_argument("--check-ids", action="store_true",
+                   help="Require faster sparse numeric and string ID aggregation than --before")
     p.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
     p.add_argument("--download", action="store_true", help="Fetch missing files into --public-dir")
     p.add_argument("--large-prompt", action="store_true",
@@ -306,7 +325,9 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     args = p.parse_args()
     checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
-    checking = checking or args.check_otel
+    checking = checking or args.check_otel or args.check_ids
+    if args.budget_suite and (checking or args.public_dir or args.large_prompt):
+        p.error("--budget-suite runs separately from other workloads")
     if args.download and not args.public_dir:
         p.error("--download requires --public-dir")
     if args.public_dir and (checking or args.large_prompt):
@@ -325,7 +346,9 @@ def main():
     medians = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
-        if args.public_dir:
+        if args.budget_suite:
+            workloads = budget_fixtures(root)
+        elif args.public_dir:
             import public_data
             workloads = public_data.fixtures(args.public_dir, root, args.download, compact)
         else:
@@ -334,12 +357,15 @@ def main():
             order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
                      and (case != "sum builtin" or k == "rjaq" or
                           (k == "before" and versions[k] != "rjaq 0.1.0"))]
+            commands = {name: (["--max-group-bytes", "1048576", *flags]
+                               if args.budget_suite and name in ("rjaq", "before") else flags)
+                        for name in order}
             results = {k: [] for k in order}
             limits = {}
             for iteration in range(args.repeat + 1):
                 rng.shuffle(order)
                 for name in order:
-                    sample = measure(programs[name], source, flags, expected, root / "rss",
+                    sample = measure(programs[name], source, commands[name], expected, root / "rss",
                                      check_token_limit=args.large_prompt and name == "jq")
                     if isinstance(sample, str):
                         if iteration and limits.get(name) != sample:
@@ -352,19 +378,26 @@ def main():
             for name, samples in results.items():
                 if name in limits:
                     print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
-                                          version=versions[name], args=flags, error=limits[name],
+                                          version=versions[name], args=commands[name], error=limits[name],
                                           exit_status=5, samples=[])), flush=True)
                     continue
                 ms, mib = map(statistics.median, zip(*samples))
                 medians[case, name] = {"ms": ms, "peak_MiB": mib}
                 print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
-                                      version=versions[name], args=flags, ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
+                                      version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples)),
                       flush=True)
-    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming, args.check_groups, args.check_otel)
+    if args.budget_suite:
+        for case, _, _, _ in workloads:
+            if medians[case, "rjaq"]["peak_MiB"] >= 16:
+                raise SystemExit(f"{case} exceeded 16 MiB RSS with 1 MiB buffers")
+    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming,
+                  args.check_groups, args.check_otel, args.check_ids)
 
 
-def check_results(medians, traces, summaries, streaming, groups, otel=False):
+def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False):
     checks = []
+    if ids:
+        checks.extend([(case, "ms", "before") for case in ("sparse IDs", "string IDs")])
     if otel:
         checks.extend([("span edges", "ms", "before"), ("span edges", "peak_MiB", "before")])
     if traces:

@@ -234,7 +234,11 @@ impl Program {
             runtime.printer = Some(self.printer.clone());
             if opts.slurp {
                 let value = if let Some(bytes) = opts.max_group_bytes {
-                    plan.bounded(&mut json, bytes, opts.spill_dir.as_deref(), opts.no_spill)?
+                    let mut stage = output::Stage::new(&self.printer, tail);
+                    match plan.bounded(&mut json, bytes, opts.spill_dir.as_deref(), opts.no_spill, stage.as_mut())? {
+                        Some(value) => value,
+                        None => return stage.ok_or((5, "missing grouped output".to_string()))?.commit(out),
+                    }
                 } else {
                     plan.begin();
                     while let Some(item) = json.read_item(&plan)? {
@@ -529,7 +533,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.7.0");
+        println!("rjaq 0.8.0");
         return Ok(0);
     }
     if opts.help {

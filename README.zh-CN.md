@@ -46,39 +46,43 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-rjaq 0.7.0 统计 3,013 条 [SWE-smith 轨迹](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories)中的
-182,865 条消息，耗时 **529 ms**，峰值常驻内存 **10.27 MiB**。
-下图还涵盖 200 个 [Berkeley BFCL 任务](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard)。
-数据取 Linux x86-64 上 5 次测量的中位数，请在同一行内比较条形长度。
+对 1,000,000 个调用 ID 的乱序快照，设置 4 MiB 排序缓冲区后，取最新 token 数并求和
+的耗时从 0.7.0 的 **3.83 秒降到 0.8.0 的 1.41 秒**，峰值常驻内存从 8.11 MiB 降至
+6.85 MiB。内存充足时默认设置更快，耗时 1.13 秒，峰值常驻内存 65.60 MiB。
 
-![在公开的 SWE-smith 和 BFCL 数据上测得的耗时与峰值常驻内存](docs/public-benchmarks.zh-CN.svg)
+`-s --max-group-bytes 4194304` 分别限制每个分组排序缓冲区和最终 JSON 输出缓冲区。
+嵌套分组和大结果可溢写到磁盘。[使用指南](docs/guide.zh-CN.md)介绍了 `--spill-dir`、
+`--no-spill`、`--max-groups` 和预算范围。
 
-处理 1,000,000 个调用 ID 时，设置 4 MiB 排序缓冲区使峰值常驻内存从 **65.86 MiB 降至
-8.11 MiB**，耗时从 **1.09 秒增至 3.82 秒**。对支持的分组查询使用
-`-s --max-group-bytes 4194304`，预算只约束首个排序缓冲区。
-[溢写选项与限制](docs/guide.zh-CN.md)介绍了临时存储、`--no-spill` 和 `--max-groups`。
+下图对比 400,000 条调用快照的处理开销，取 Linux x86-64 上 3 次测量的中位数。
+rjaq 每个缓冲区限制为 1 MiB，jq 和 jaq 使用默认设置。
+
+![嵌套分组和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 
 <details>
-<summary>模型上下文、OpenTelemetry 和 MCP 工具</summary>
+<summary>公开数据集 SWE-smith 和 Berkeley BFCL</summary>
 
-与 0.6.0 相比，OpenTelemetry 父节点查询耗时降低 15.3%，峰值常驻内存降低 26.7%。
-两张合成数据图均取 9 次测量的中位数。第一项查询使用 `--stream`，jaq 3.2.0 不支持该选项。
+3,013 条 [SWE-smith 轨迹](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories)含 182,865 条消息。
+图中还包括 200 个 [Berkeley BFCL 任务](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard)。
+结果取 5 次测量的中位数，请在同一行内比较条形长度。
+
+![SWE-smith 和 BFCL 的耗时与峰值常驻内存](docs/public-benchmarks.zh-CN.svg)
+
+</details>
+
+<details>
+<summary>调用 ID、模型上下文、OpenTelemetry 和 MCP 工具</summary>
+
+以下两图取 9 次测量的中位数。第一张图采用默认内存索引，统计不同 ID 的数量或
+按组汇总最新 token 数。第二张图的首项使用 `--stream`，jaq 3.2.0 不支持该选项。
+
+![调用快照分组的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
 
 ![六个 AI 场景下的耗时与峰值常驻内存](docs/ai-benchmarks.zh-CN.svg)
 
 </details>
 
-<details>
-<summary>调用快照分组</summary>
-
-这些查询使用默认的内存索引。除 ID 去重计数外，其余查询均按组汇总最新的 token 数。
-
-![调用快照分组的耗时与峰值常驻内存](docs/group-benchmarks.zh-CN.svg)
-
-</details>
-
-[完整结果、原始测量值与复现步骤](docs/ai-benchmarks.md)涵盖上述公开数据、35 个合成场景
-和 3 项针对 1 GiB 提示词的查询。
+[完整数据、各轮测量值和复现步骤](docs/ai-benchmarks.md)还涵盖上版对照和 1 GiB 提示词测试。
 
 ## Rattle 形式化验证
 

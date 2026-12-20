@@ -1,0 +1,130 @@
+//! Stage terminal JSON arrays until the last group succeeds. Only a single
+//! field or item is formatted at a time, even for nested group arrays.
+use super::Printer;
+use crate::aggregate::{disk, temporary, Budget};
+use crate::cli::Failure;
+use crate::json::{self, Value};
+use crate::parser::{Expr, Lookup};
+use std::fs::File;
+use std::io::{BufWriter, Read, Seek, Write};
+
+#[derive(Drop)]
+pub(crate) struct Stage {
+    printer: Printer,
+    pub(crate) each: bool,
+    status: i32,
+    bytes: Vec<u8>,
+    pending: Vec<u8>,
+    file: Option<BufWriter<File>>,
+}
+
+impl Stage {
+    pub(crate) fn new(printer: &Printer, tail: Option<&Expr>) -> Option<Self> {
+        let each = match tail {
+            None | Some(Expr::Id) => false,
+            Some(Expr::Path(base, steps)) if matches!(base.as_ref(), Expr::Id)
+                && matches!(steps.as_slice(), [s] if !s.range && matches!(s.lookup, Lookup::Each)) => true,
+            _ => return None,
+        };
+        if !matches!(printer.format.as_str(), "json" | "raw" | "raw0") { return None; }
+        Some(Self { printer: printer.clone(), each, status: if each { 4 } else { 0 },
+                    bytes: Vec::new(), pending: Vec::new(), file: None })
+    }
+
+    pub(crate) fn sorted(&self) -> bool { self.printer.sort }
+
+    pub(crate) fn open(&mut self, object: bool) {
+        if object { self.printer.token(&mut self.bytes, 6, b"{"); }
+        else { self.printer.token(&mut self.bytes, 5, b"["); }
+    }
+
+    pub(crate) fn item(&mut self, depth: usize, i: usize) {
+        self.printer.start_item(&mut self.bytes, depth, self.printer.compact, i);
+    }
+
+    pub(crate) fn field(&mut self, depth: usize, i: usize, name: &str) {
+        self.item(depth, i);
+        let p = &self.printer;
+        let colored = p.start_style(&mut self.bytes, 7) || p.start_style(&mut self.bytes, 4);
+        json::append_key(&mut self.bytes, name);
+        if colored { self.bytes.extend_from_bytes(b"\x1b[0m"); }
+        p.token(&mut self.bytes, 6, b":");
+        if !p.compact { self.bytes.push(b' '); }
+    }
+
+    #[unconfined]
+    pub(crate) fn close(
+        &mut self, budget: Budget<'_>, depth: usize, n: usize, object: bool,
+    ) -> Result<(), Failure> {
+        let p = &self.printer;
+        if object { p.close(&mut self.bytes, depth, n, p.compact, 6, b"}"); }
+        else { p.close(&mut self.bytes, depth, n, p.compact, 5, b"]"); }
+        if depth == 0 {
+            self.status = 0;
+            if p.format == "raw0" { self.bytes.push(0); }
+            else if !p.join { self.bytes.push(b'\n'); }
+        }
+        self.stage(budget)
+    }
+
+    #[unconfined]
+    pub(crate) fn value(&mut self, budget: Budget<'_>, depth: usize, value: &Value) -> Result<(), Failure> {
+        if depth == 0 {
+            // A terminal .[] uses ordinary record formatting and -e status.
+            self.status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
+            let mut scratch = Vec::new();
+            let (bytes, end) = self.printer.record(value, &mut scratch).map_err(|e| (2, e))?;
+            self.bytes.extend_from_bytes(bytes);
+            self.bytes.extend_from_bytes(end);
+        } else {
+            self.printer.value(value, &mut self.bytes, depth, self.printer.compact);
+        }
+        self.stage(budget)
+    }
+
+    #[unconfined]
+    fn stage(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        let n = self.pending.len().saturating_add(self.bytes.len());
+        if self.file.is_none() && n > budget.limit {
+            if budget.no_spill {
+                return Err((5, format!("group output exceeds --max-group-bytes {} (--no-spill)", budget.limit)));
+            }
+            let mut file = BufWriter::new(temporary(budget.dir)?);
+            file.write_all(&self.pending).map_err(disk)?;
+            self.pending = Vec::new();
+            self.file = Some(file);
+        }
+        if let Some(file) = &mut self.file {
+            file.write_all(&self.bytes).map_err(disk)?;
+        } else {
+            if n > self.pending.capacity() {
+                let cap = n.max(self.pending.capacity().saturating_mul(2)).min(budget.limit);
+                self.pending.reserve_exact(cap.saturating_sub(self.pending.len()));
+            }
+            self.pending.extend_from_bytes(&self.bytes);
+        }
+        self.bytes.clear();
+        Ok(())
+    }
+
+    #[unconfined]
+    pub(crate) fn commit(self, out: &mut dyn Write) -> Result<i32, Failure> {
+        if let Some(mut file) = self.file {
+            file.flush().map_err(disk)?;
+            let mut input = file.into_inner().map_err(|e| disk(e.into_error()))?;
+            input.rewind().map_err(disk)?;
+            let mut chunk = vec![0u8; 32768];
+            loop {
+                let n = input.read(&mut chunk).map_err(disk)?;
+                if n == 0 { break; }
+                if let Some(bytes) = chunk.get(..n) {
+                    out.write_all(bytes).map_err(crate::output_error)?;
+                }
+            }
+        } else {
+            out.write_all(&self.pending).map_err(crate::output_error)?;
+        }
+        out.flush().map_err(crate::output_error)?;
+        Ok(self.status)
+    }
+}
