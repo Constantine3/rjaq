@@ -532,12 +532,20 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 
 ## 测试
 
-完成环境配置后，用 Python 3 运行本地测试套件。第二条命令还会用参考程序核对共同的预期结果。
+完成环境配置后，用 Python 3 运行本地测试套件。要与正式版对比，给
+`--stable` 传入 [jq](https://github.com/jqlang/jq/releases/latest) 和
+[jaq](https://github.com/01mf02/jaq/releases/latest) 官方发布的可执行文件。
+脚本会打印版本号并用这两个程序进行对照。`--reference` 选项运行 CI 使用的 jaq 开发版测试套件。
 
 ```sh
 ./scripts/test.sh
-./scripts/test.sh --reference /path/to/jaq
+./scripts/test.sh --stable /path/to/jq /path/to/jaq
+./scripts/test.sh --reference /path/to/jaq-dev
 ```
+
+正式版测试对照 jq 1.8.2 检查流式过滤器和脚本调用选项，
+还用 2,190 个输入检查 jaq 3.2.0 的 260 个过滤器签名。
+正式版与开发版的差异见[兼容性说明](compatibility.md#jaq-conversions)。
 
 要快速运行原生测试，可使用 `bazel test //:rjaq_test --test_output=all`。
 本地测试覆盖所有 Unicode 标量值、格式错误的编码、有符号索引的极限值、大整数、

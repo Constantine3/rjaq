@@ -615,13 +615,22 @@ every codec or any performance bound. We check compatibility with
 
 ## Tests
 
-Run the local suites with Python 3 after setup. The second command also
-checks shared expectations against a reference executable.
+Run the local suites with Python 3 after setup. For a release comparison,
+pass the official [jq](https://github.com/jqlang/jq/releases/latest) and
+[jaq](https://github.com/01mf02/jaq/releases/latest) executables to
+`--stable`. The script prints their versions and uses the supplied binaries.
+The `--reference` option selects the separate jaq development suite used by CI.
 
 ```sh
 ./scripts/test.sh
-./scripts/test.sh --reference /path/to/jaq
+./scripts/test.sh --stable /path/to/jq /path/to/jaq
+./scripts/test.sh --reference /path/to/jaq-dev
 ```
+
+The release suite compares jq 1.8.2 stream filters and scripting options.
+It also checks 260 jaq 3.2.0 filter signatures on 2,190 inputs.
+See the [compatibility notes](compatibility.md#jaq-conversions) for the
+differences between the release and development builds.
 
 For a quick native run use `bazel test //:rjaq_test --test_output=all`.
 The local suites cover all Unicode scalars, malformed encodings, signed
