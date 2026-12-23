@@ -647,6 +647,40 @@ Linux x86-64 KVM 虚拟机（AMD EPYC 9K65，32 个逻辑 CPU，绑定 CPU 26，
 GNU time 1.9）。绑定 CPU 后，宿主机资源争用、时钟频率和缓存状态仍不可控。
 这些样本仅用于本地核验。
 
+### 比较过滤器的不同写法
+
+`equivalent` 套件沿用上述计时和校验方法。每轮把所有构建的命令放在一起随机打乱，
+每个构建有 14 条命令。只测一个构建时，去掉 `--before "$BEFORE"`。
+
+```sh
+BEFORE=./out/v0.14.0/rjaq-linux-x86_64
+taskset -c 26 python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 > equivalent.jsonl
+python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 --check-report equivalent.jsonl
+```
+
+每组（`family`）共用一份输入。Python 逐一核对每种写法（`variant`）的答案，包括末尾的换行符。
+三组的基准过滤器分别为 `.usage.total`（4 种字段访问，结果为 314）、
+`.rows | map(.n) | add`（4 种求和，结果为 16384）和
+`group_by(.call_id) | length`（6 种分组查询，结果为 100000）。
+计算 `time_ratio` 和 `rss_ratio` 时，用该写法的耗时和峰值内存中位数，分别除以同一构建、
+同组基准写法（`canonical_id`）的对应中位数。计算前保留原始精度，比值保留 6 位小数。
+读取完整输入的对照项 `group.ordinary` 的 `control` 为真，不列入优化目标。
+
+[双构建基线报告](benchmarks/equivalent-dbb7fb1.jsonl)使用上述机器，测量了提交 `dbb7fb1`
+构建的程序和本地 `v0.14.0` 发布版。排除对照项后，以下三种写法在两个构建中的峰值 RSS
+比值均位居前三，表格按当前构建的比值降序排列。
+
+| 查询 | `rjaq` | `before` |
+| --- | ---: | ---: |
+| `group_by(. \| .call_id) \| length` | 19.316× | 19.351× |
+| `group_by(.call_id) \| . \| length` | 15.408× | 15.435× |
+| `(group_by(.call_id) \| length) \| .` | 15.407× | 15.441× |
+
+在这些输入上输出相同，不能证明不同写法会产生相同的错误或按相同顺序报错。
+仅凭耗时也无法判断执行计划。
+
 ### 本地验证与基准测试
 
 发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。

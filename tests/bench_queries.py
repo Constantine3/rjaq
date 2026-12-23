@@ -40,6 +40,30 @@ class Harness(unittest.TestCase):
         self.root = Path(temp.name)
         self.program = self.root / "test program"
         self.report = self.root / "report.jsonl"
+
+    def invoke(self, *extra):
+        argv = ["scripts/bench-queries.py", "--suite", self.suite, "--rjaq", str(self.program),
+                "--repeat", "5", "--seed", "617", *extra]
+        output = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(output):
+            try:
+                bench.main()
+            except SystemExit as error:
+                self.assertEqual(output.getvalue(), "")
+                self.assertIn("Replay with " + shlex.join(["python3", *argv]), str(error))
+                raise
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def check(self, rows, *extra):
+        self.report.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual(self.invoke(*extra, "--check-report", str(self.report)), [])
+
+
+class GeneralHarness(Harness):
+    suite = "general"
+
+    def setUp(self):
+        super().setUp()
         # Two shuffled rows exercise the same command lines with tiny outputs.
         trace = b'{"call_id":1,"seq":2,"tokens":8}\n{"call_id":0,"seq":1,"tokens":0}\n'
         writer = patch.object(bench, "write_trace", lambda path, groups: path.write_bytes(trace))
@@ -63,19 +87,6 @@ case "$*" in
 esac
 """ % copy)
         self.program.chmod(0o755)
-
-    def invoke(self, *extra):
-        argv = ["scripts/bench-queries.py", "--suite", "general", "--rjaq", str(self.program),
-                "--repeat", "5", "--seed", "617", *extra]
-        output = io.StringIO()
-        with patch.object(sys, "argv", argv), redirect_stdout(output):
-            try:
-                bench.main()
-            except SystemExit as error:
-                self.assertEqual(output.getvalue(), "")
-                self.assertIn("Replay with " + shlex.join(["python3", *argv]), str(error))
-                raise
-        return [json.loads(line) for line in output.getvalue().splitlines()]
 
     def test_single_and_same_binary_twice(self):
         log = self.program.with_suffix(".log")
@@ -103,10 +114,6 @@ esac
             self.check(rows, *extra)
             self.assertEqual(log.read_text().splitlines(), commands)
 
-    def check(self, rows, *extra):
-        self.report.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        self.assertEqual(self.invoke(*extra, "--check-report", str(self.report)), [])
-
     def test_wrong_bytes(self):
         self.install("sed 's/:8}/:7}/'")
         with self.assertRaisesRegex(SystemExit, "copy/rjaq .*stdout mismatch"):
@@ -131,12 +138,121 @@ esac
         self.report.write_text(json.dumps(rows[0]) + "\n" + json.dumps(rows[1])[:-1])
         with self.assertRaisesRegex(SystemExit, "dynamic/rjaq invalid JSONL row 2"):
             self.invoke("--check-report", str(self.report))
-        rows[1]["samples"].pop()
+        truncated = dict(rows[1], samples=rows[1]["samples"][:-1])
         with self.assertRaisesRegex(SystemExit, "dynamic/rjaq expected 5 samples"):
-            self.check(rows)
-        rows[0]["ms"] += 1
-        with self.assertRaisesRegex(SystemExit, "copy/rjaq incorrect metadata or medians"):
-            self.check(rows)
+            self.check([rows[0], truncated, *rows[2:]])
+        with self.assertRaisesRegex(SystemExit, "copy/rjaq incorrect ms"):
+            self.check([dict(rows[0], ms=rows[0]["ms"] + 1), *rows[1:]])
+
+
+class EquivalentHarness(Harness):
+    suite = "equivalent"
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.cases = bench.equivalent(Path(temp.name))
+
+    def setUp(self):
+        super().setUp()
+        fixtures = patch.object(bench, "equivalent", return_value=self.cases)
+        fixtures.start()
+        self.addCleanup(fixtures.stop)
+        self.program.write_text("#!/bin/sh\necho 0\n")
+        self.program.chmod(0o755)
+
+    def test_fixture_digests(self):
+        # Pin the complete compact inputs, including record order and trailing LF.
+        expected = {
+            "path.direct": "e4207caff01422cc2f58f97d50c8ba98dde1e97cacf413e25ac0422e7bda3ca7",
+            "fold.map": "d1b82d4d3104727983fca04318ff61c23c0480afe631f0f286dee217eb081408",
+            "group.count": "984f03029aa6f7de6b5967848dcd23f40a9612246477dfdf2abbaa61acb1e53d",
+        }
+        for key, digest in expected.items():
+            self.assertEqual(hashlib.sha256(self.cases[key].source.read_bytes()).hexdigest(), digest)
+
+    def test_inventory_and_answers(self):
+        families = {
+            "path": ("-c", b"314\n", [
+                ".usage.total", ".usage | .total", "(.usage).total", '.usage["total"]']),
+            "fold": ("-c", b"16384\n", [
+                ".rows | map(.n) | add", "(.rows | map(.n)) | add",
+                ".rows | map(.n) | . | add", "[.rows[].n] | add"]),
+            "group": ("-cs", b"100000\n", [
+                "group_by(.call_id) | length", "group_by(.call_id) | . | length",
+                "(group_by(.call_id) | length) | .", 'group_by(.["call_id"]) | length',
+                "group_by(. | .call_id) | length",
+                "def ordinary: .; ordinary | (group_by(.call_id) | length)"]),
+        }
+        self.assertEqual(len(self.cases), 14)
+        for family, (flag, answer, queries) in families.items():
+            cases = {k: c for k, c in self.cases.items() if c.labels["family"] == family}
+            self.assertEqual([c.args for c in cases.values()], [[flag, q] for q in queries])
+            self.assertEqual({c.expected for c in cases.values()}, {answer})
+            self.assertEqual(len({c.source for c in cases.values()}), 1)
+            self.assertEqual({c.labels["canonical_id"] for c in cases.values()}, {next(iter(cases))})
+            for key, case in cases.items():
+                self.assertEqual(key, f"{family}.{case.labels['variant']}")
+                self.assertIs(case.labels["control"], key == "group.ordinary")
+
+    def test_ratios_use_unrounded_medians_in_each_build(self):
+        before = self.root / "before"
+        before.symlink_to(self.program)
+        extra = ["--before", str(before)]
+        # The first pair is the warmup. Use different denominators for identical binaries.
+        reference = iter([[99, 99], [1, 6], [3, 2], [2.0004, 4], [4, 1], [1, 7]])
+
+        def measure(argv, case, root):
+            if argv == [str(before), "-c", ".usage.total"]:
+                return next(reference)
+            if argv[1:] == ["-c", ".usage | .total"]:
+                return [9, 12]
+            return [3, 2]
+
+        with patch.object(bench, "measure", measure):
+            rows = self.invoke(*extra)
+        self.assertEqual(len(rows), 28)
+        self.assertEqual(sum(len(row["samples"]) for row in rows), 140)
+        ratios = {(r["case"], r["program"]): (r["time_ratio"], r["rss_ratio"]) for r in rows}
+        self.assertEqual(ratios["path.pipe", "before"], (round(9 / 2.0004, 6), 3))
+        self.assertEqual(ratios["path.pipe", "rjaq"], (3, 6))
+        self.assertEqual(ratios["group.ordinary", "before"], (1, 1))
+        self.check(rows[::-1], *extra)
+
+    def test_incomplete_or_mislabelled_family(self):
+        with patch.object(bench, "measure", return_value=[10, 2]):
+            rows = self.invoke()
+        self.assertEqual(len(rows), 14)
+        self.assertEqual(sum(len(row["samples"]) for row in rows), 70)
+        with self.assertRaisesRegex(SystemExit, "group.ordinary/rjaq missing row"):
+            self.check(rows[:-1])
+        with self.assertRaisesRegex(SystemExit, "path.direct/rjaq missing row"):
+            self.check(rows[1:])
+        with self.assertRaisesRegex(SystemExit, "path.direct/rjaq duplicate"):
+            self.check(rows + rows[:1])
+        for field, value in [("variant", "direct"), ("family", "fold"), ("canonical_id", "fold.map"),
+                             ("control", True), ("input_sha256", rows[-1]["input_sha256"]),
+                             ("output_sha256", rows[-1]["output_sha256"]), ("time_ratio", 2),
+                             ("rss_ratio", 2)]:
+            error = f"path.pipe/rjaq incorrect {field}"
+            with self.subTest(field=field), self.assertRaisesRegex(SystemExit, error):
+                self.check([rows[0], dict(rows[1], **{field: value}), *rows[2:]])
+
+    def test_zero_denominator(self):
+        with patch.object(bench, "measure", return_value=[10, 0]):
+            with self.assertRaisesRegex(SystemExit, "path.direct/rjaq .*nonpositive"):
+                self.invoke()
+
+    def test_wrong_answer_in_both_builds(self):
+        with self.assertRaisesRegex(SystemExit, "stdout mismatch"):
+            self.invoke("--before", str(self.program))
+
+    def test_wrong_expected_bytes(self):
+        self.program.write_text("#!/bin/sh\necho 314\n")
+        case = self.cases["path.direct"]._replace(expected=b"314")
+        with self.assertRaisesRegex(ValueError, "stdout mismatch"):
+            bench.measure([str(self.program), *case.args], case, self.root)
 
 
 if __name__ == "__main__":

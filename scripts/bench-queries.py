@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from group_scale import write_trace
@@ -23,6 +23,7 @@ class Case(NamedTuple):
     source: Path
     args: list
     expected: bytes
+    labels: Optional[dict] = None
 
 
 def compact(value):
@@ -63,6 +64,51 @@ def general(root):
     }
 
 
+def equivalent(root):
+    path, fold, trace = root / "path.json", root / "fold.json", root / "trace.jsonl"
+    document = {"usage": {"prompt": "x" * (1 << 25), "total": 314}, "tail": {"num": 42}}
+    rows = [{"name": "Y" * 1024, "n": 1}] * 16_384
+    groups = 100_000
+    path.write_bytes(compact(document))
+    fold.write_bytes(compact({"rows": rows}))
+    write_trace(trace, groups)
+
+    cases = {}
+
+    def family(name, source, flag, answer, variants):
+        # The first expression in each family is the reference for both ratios.
+        canonical = f"{name}.{variants[0][0]}"
+        for variant, query in variants:
+            case_id = f"{name}.{variant}"
+            if case_id in cases:
+                raise ValueError(f"{case_id} duplicate variant")
+            labels = dict(family=name, variant=variant, canonical_id=canonical,
+                          control=variant == "ordinary")
+            cases[case_id] = Case(source, [flag, query], compact(answer), labels)
+
+    family("path", path, "-c", document["usage"]["total"], [
+        ("direct", ".usage.total"),
+        ("pipe", ".usage | .total"),
+        ("parenthesized", "(.usage).total"),
+        ("quoted", '.usage["total"]'),
+    ])
+    family("fold", fold, "-c", sum(row["n"] for row in rows), [
+        ("map", ".rows | map(.n) | add"),
+        ("parenthesized", "(.rows | map(.n)) | add"),
+        ("identity", ".rows | map(.n) | . | add"),
+        ("collect", "[.rows[].n] | add"),
+    ])
+    family("group", trace, "-cs", groups, [
+        ("count", "group_by(.call_id) | length"),
+        ("identity", "group_by(.call_id) | . | length"),
+        ("tail", "(group_by(.call_id) | length) | ."),
+        ("quoted", 'group_by(.["call_id"]) | length'),
+        ("key-identity", "group_by(. | .call_id) | length"),
+        ("ordinary", "def ordinary: .; ordinary | (group_by(.call_id) | length)"),
+    ])
+    return cases
+
+
 def identify(program):
     path = shutil.which(program)
     if not path:
@@ -88,7 +134,7 @@ def measure(argv, case, root):
     return [ms, int(rss.read_text()) / 1024]
 
 
-def summarize(job, samples, repeat):
+def medians(job, samples, repeat):
     name = f"{job['case']}/{job['program']}"
     if not isinstance(samples, list) or len(samples) != repeat:
         raise ValueError(f"{name} expected {repeat} samples")
@@ -96,12 +142,28 @@ def summarize(job, samples, repeat):
         if (not isinstance(pair, list) or len(pair) != 2 or
                 not all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in pair)):
             raise ValueError(f"{name} invalid sample {pair!r}")
-    ms, mib = map(statistics.median, zip(*samples))
-    return dict(job, samples=samples, ms=round(ms, 3), peak_MiB=round(mib, 3))
+    return tuple(map(statistics.median, zip(*samples)))
+
+
+def summarize(jobs, samples, repeat):
+    values = {key: medians(job, samples.get(key), repeat) for key, job in jobs.items()}
+    rows = {}
+    for key, job in jobs.items():
+        ms, mib = values[key]
+        row = dict(job, samples=samples[key], ms=round(ms, 3), peak_MiB=round(mib, 3))
+        if job["suite"] == "equivalent":
+            ref = job["canonical_id"], job["program"]
+            if ref not in values or min(values[ref]) <= 0:
+                raise ValueError(f"{ref[0]}/{ref[1]} missing or nonpositive canonical median")
+            base_ms, base_mib = values[ref]
+            row.update(time_ratio=round(ms / base_ms, 6), rss_ratio=round(mib / base_mib, 6))
+        rows[key] = row
+    return rows
 
 
 def check_report(path, jobs, repeat):
     pending = jobs.copy()
+    saved = {}
     with path.open("rb") as report:
         for number, line in enumerate(report, 1):
             try:
@@ -113,12 +175,18 @@ def check_report(path, jobs, repeat):
                 raise ValueError(f"{case}/{role} invalid JSONL row {number}") from error
             if job is None:
                 raise ValueError(f"{key[0]}/{key[1]} duplicate or unexpected row")
-            expected = summarize(job, row.get("samples"), repeat)
-            if row != expected:
-                raise ValueError(f"{key[0]}/{key[1]} incorrect metadata or medians")
+            saved[key] = row
     if pending:
         case, role = next(iter(pending))
         raise ValueError(f"{case}/{role} missing row")
+    samples = {key: row.get("samples") for key, row in saved.items()}
+    for key, expected in summarize(jobs, samples, repeat).items():
+        row = saved[key]
+        if row.keys() != expected.keys():
+            raise ValueError(f"{key[0]}/{key[1]} missing or unexpected report fields")
+        for field, value in expected.items():
+            if row[field] != value or (field == "control" and row[field] is not value):
+                raise ValueError(f"{key[0]}/{key[1]} incorrect {field}")
 
 
 def make_jobs(args, cases):
@@ -134,12 +202,12 @@ def make_jobs(args, cases):
             jobs[name, role] = dict(suite=args.suite, case=name, program=role, **builds[role],
                                     argv=[program, *case.args], bytes=case.source.stat().st_size,
                                     input_sha256=inputs[case.source], seed=args.seed, positions=[],
-                                    output_sha256=output)
+                                    output_sha256=output, **(case.labels or {}))
     return jobs
 
 
 def run(args, root):
-    cases = general(root)
+    cases = equivalent(root) if args.suite == "equivalent" else general(root)
     jobs = make_jobs(args, cases)
     rng = random.Random(args.seed)
     samples = {key: [] for key in jobs}
@@ -162,14 +230,13 @@ def run(args, root):
     if args.check_report:
         check_report(args.check_report, jobs, args.repeat)
         return
-    rows = [summarize(job, samples[key], args.repeat) for key, job in jobs.items()]
-    for row in rows:
+    for row in summarize(jobs, samples, args.repeat).values():
         print(json.dumps(row))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["general"], required=True)
+    parser.add_argument("--suite", choices=["general", "equivalent"], required=True)
     parser.add_argument("--rjaq", default="./bazel-bin/rjaq")
     parser.add_argument("--before", help="Second local executable for a paired run")
     parser.add_argument("--repeat", type=int, default=5)
