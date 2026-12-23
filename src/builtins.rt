@@ -155,6 +155,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | "endswith"
                 | "ltrimstr"
                 | "rtrimstr"
+                | "trimstr"
                 | "split"
                 | "strptime"
                 | "strftime"

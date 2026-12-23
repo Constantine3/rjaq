@@ -14,6 +14,54 @@ def run(program, args, data=b""):
 
 
 class AgentCLI(unittest.TestCase):
+    def test_trimstr(self):
+        # jq 1.8.2 tests/jq.test and additional overlap and generator cases.
+        for query, data, want in [
+            ('[.[]|trimstr("foo")]', b'["fo","foo","barfoo","foobarfoo","foob"]',
+             b'["fo","","bar","bar","b"]\n'),
+            ('[.[]|trimstr("")]', b'["a","xx",""]', b'["a","xx",""]\n'),
+            ('[trimstr("aa","a")]', b'"aaa"', b'["a","a"]\n'),
+            ('trimstr("雪")', '"雪雪山雪雪"'.encode(), '"雪山雪"\n'.encode()),
+            ('try trimstr(false) catch .', b'"a"', b'"startswith() requires string inputs"\n'),
+        ]:
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+
+    def test_output_paths(self):
+        # jaq 3.2.0 docs/cli.dj, including format inference and atomic replacement.
+        for program in filter(None, [self.program, self.reference]):
+            with tempfile.TemporaryDirectory() as tmp:
+                for name, flags, query, expected in [
+                    ("foo.toml", [], "{a:1}", b"a = 1\n"),
+                    ("foo.json", [], "{a:1}", b'{\n  "a": 1\n}\n'),
+                    (".csv", ["-c"], "[1,2]", b"[1,2]\n"),
+                    (".hidden.csv", [], "[1,2]", b"1,2\n"),
+                    ("x" * 250 + ".csv", [], "[1,2]", b"1,2\n"),
+                    ("data.csv", ["-c", "--to", "json"], "[1,2]", b"[1,2]\n"),
+                ]:
+                    with self.subTest(program=program, name=name):
+                        dest = Path(tmp, name)
+                        p = run(program, ["-n", *flags, query, "-o", dest])
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                        self.assertEqual(dest.read_bytes(), expected)
+                        dest.unlink()
+                with self.subTest(program=program, mode="overwrite"):
+                    dest = Path(tmp, "y" * 250 + ".json")
+                    extra = Path(tmp, ".yaml")
+                    dest.write_bytes(b"1 2\n")
+                    extra.write_bytes(b"3 4\n")
+                    for query, status, expected in [
+                        ('if .==4 then error("stop") else . end', 5, b"1 2\n"),
+                        (".+1", 0, b"2\n3\n4\n5\n"),
+                    ]:
+                        p = run(program, ["--output", dest, query, dest, extra])
+                        self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
+                        self.assertEqual(bool(p.stderr), bool(status))
+                        self.assertEqual(dest.read_bytes(), expected)
+                        self.assertEqual(set(dest.parent.iterdir()), {dest, extra})
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
@@ -133,7 +181,7 @@ class AgentCLI(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program")
-    parser.add_argument("--reference", help="pinned jaq")
+    parser.add_argument("--reference", help="compare shared cases with jaq 3.2.0")
     parser.add_argument("--jq", help="compare jq-compatible cases with jq 1.8.2")
     options = parser.parse_args()
     AgentCLI.program, AgentCLI.reference, AgentCLI.jq = options.program, options.reference, options.jq

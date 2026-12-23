@@ -105,13 +105,25 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
+
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+# agent
 ```
+
+`trimstr(s)` removes one matching prefix, then one matching suffix from
+what remains. An empty string leaves the input unchanged.
+
+Use `-o FILE` or `--output FILE` to collect results in a file, even one of
+the inputs. rjaq writes to a short temporary name in the same directory
+and replaces the destination only after success. A file named `.csv`
+defaults to JSON, while `.data.csv` selects CSV. Use `--to` to override
+the inferred format.
 
 With `-e` the exit status is 1 for a final false or null, 4 for no output
 and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
 input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
-file, following the pinned CLI.
+file, following jaq 3.2.0.
 
 ### Scripting options
 

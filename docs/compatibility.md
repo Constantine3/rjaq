@@ -111,13 +111,23 @@ matters across implementations, normalize nonstandard keys before grouping.
 
 ## Scripting options
 
-The [CLI cases](../tests/agent_cli.py) compare rjaq 0.13.0 with jq 1.8.2
-and the pinned jaq 3.2.0 where supported. Run them after building.
+The [CLI cases](../tests/agent_cli.py) compare shared behavior with the
+[jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
+[jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) releases.
+Use the release binaries for this check. The [upstream suite](../tests/upstream/README.md)
+also tests a later jaq development snapshot.
 
 ```sh
-python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference /path/to/jaq
+python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
 ```
 
+- jq's [`trimstr` cases](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/jq.test#L1528-L1542)
+  cover both ends and the empty pattern. rjaq also checks overlapping patterns,
+  multiple arguments from a generator and multibyte text.
+- jaq's [`-o` examples](https://github.com/01mf02/jaq/blob/v3.2.0/docs/cli.dj#L198-L220)
+  use the destination extension to select TOML or JSON. Both tools can write
+  a full-length filename and replace one of several inputs after all succeed.
+  A leading dot alone does not introduce an extension on input or output.
 - All three support string positionals with `--args` and named JSON with
   `--argjson`. jq and rjaq allow `--jsonargs` and `--args` to switch modes
   mid-command. Both exit with status 2 for truncated or multiple positional

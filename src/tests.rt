@@ -63,6 +63,16 @@ fn halt_checks_the_signed_exit_code_before_truncating() {
 
 #[test]
 #[unconfined]
+fn trimstr_strips_each_end_once_per_argument() {
+    check(r#"[trimstr("aa","a","")]"#, r#""aaaaaa""#, &[r#"["aa","aaaa","aaaaaa"]"#]);
+    check(r#"trimstr("aba")"#, r#""ababa""#, &[r#""ba""#]);
+    check(r#"trimstr("x")"#, r#"b"xyx""#, &[r#"b"y""#]);
+    check(r#"try trimstr("x") catch ."#, "null", &[r#""startswith() requires string inputs""#]);
+    check(r#"def trimstr(x): x; trimstr(42)"#, "null", &["42"]);
+}
+
+#[test]
+#[unconfined]
 fn offsets_and_slice_in_a_pipeline() {
     check(
         "[.[-1], .[-99:2], .[1:-1]]",
