@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -118,19 +119,33 @@ def nonnegative(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
-def check_samples(row, repeats, label):
+def check_samples(row, repeats, median_digits, label):
+    size = row.get("bytes")
     samples = row.get("samples")
     rates = row.get("throughput_MiB_s")
+    require(type(size) is int and size >= 0, f"{label} missing or invalid bytes")
     require(isinstance(samples, list) and len(samples) == repeats, f"{label} expected {repeats} samples")
-    require(isinstance(rates, list) and len(rates) == repeats, f"{label} expected {repeats} throughput values")
+    require(isinstance(rates, list) and len(rates) == repeats,
+            f"{label} expected {repeats} throughput_MiB_s values")
     for i, (pair, rate) in enumerate(zip(samples, rates), 1):
         require(isinstance(pair, list) and len(pair) == 2 and all(map(nonnegative, pair)) and pair[0] > 0,
                 f"{label} invalid elapsed time or RSS in sample {i}")
-        require(nonnegative(rate), f"{label} invalid throughput in sample {i}")
-    if "ms" in row:
-        require(nonnegative(row["ms"]) and row["ms"] > 0, f"{label} invalid ms")
-    if "peak_MiB" in row:
-        require(nonnegative(row["peak_MiB"]), f"{label} invalid peak_MiB")
+        # Both producers divide by each unrounded elapsed time in sample order.
+        try:
+            expected = round(size * 1000 / (1 << 20) / pair[0], 3)
+        except OverflowError as error:
+            raise ValueError(f"{label} overflow computing throughput_MiB_s from bytes and sample {i}") from error
+        require(nonnegative(rate) and rate == expected,
+                f"{label} invalid throughput_MiB_s in sample {i}, expected {expected} from bytes and elapsed time")
+
+    elapsed, rss = zip(*samples)
+    ms = round(statistics.median(elapsed), median_digits)
+    peak = round(statistics.median(rss), median_digits)
+    require(nonnegative(row.get("ms")) and row["ms"] > 0 and row["ms"] == ms,
+            f"{label} invalid ms, expected {ms} from samples")
+    require(nonnegative(row.get("peak_MiB")) and row["peak_MiB"] == peak,
+            f"{label} invalid peak_MiB, expected {peak} from samples")
+
     stats = row.get("group_stats")
     for key in ("spill_bytes", "merge_passes"):
         require(isinstance(stats, dict) and type(stats.get(key)) is int and stats[key] >= 0,
@@ -182,21 +197,23 @@ def check_measurements(name, data, candidate):
         fields = ("groups", "query", "max_group_bytes")
         expected = {(n, query, 4_194_304) for n in (200_000, 1_000_000) for query in GROUP_QUERIES}
         repeats = 3
+        median_digits = 2  # tests/group_scale.py
     else:
         require(name in COMPARISONS, f"unexpected benchmark report {name}")
         fields = ("case", "program", "version")
         repeats, cases = COMPARISONS[name]
+        median_digits = 3  # scripts/bench-ai.py
         versions = {"rjaq": candidate, "before": "rjaq 0.10.0"}
         expected = {(case, program, value) for case in cases for program, value in versions.items()}
 
     seen = set()
-    for _, row in report_rows(name, data):
+    for label, row in report_rows(name, data):
         key = tuple(row.get(field) for field in fields)
         require(all(type(v) in (str, int) for v in key) and key in expected,
                 f"{name} unexpected measurement {key}")
         require(key not in seen, f"{name} duplicate measurement {key}")
         seen.add(key)
-        check_samples(row, repeats, f"{name} {key}")
+        check_samples(row, repeats, median_digits, f"{label} {key}")
     missing = expected - seen
     require(not missing, f"{name} missing measurements {sorted(missing)}")
 

@@ -26,7 +26,12 @@ def upstream_rows(digest):
 def performance_rows():
     """Small stand-ins for the four ci.sh outputs, independent of the validator."""
     def row(repeats=3, **identity):
-        return dict(identity, samples=[[10, 0] for _ in range(repeats)], throughput_MiB_s=[0] * repeats,
+        # The two medians come from different samples. The group time and
+        # comparison RSS round ties to even. Rates use the full 5.0625 ms.
+        samples = [[20, 3.1875], [5.0625, 4], [10.125, 2], [8, 1], [25, 5]]
+        ms, peak = (10.12, 3.19) if "groups" in identity else (10.125, 3.188)
+        return dict(identity, bytes=1 << 20, samples=samples[:repeats], ms=ms, peak_MiB=peak,
+                    throughput_MiB_s=[50, 197.531, 98.765, 125, 40][:repeats],
                     group_stats=dict(spill_bytes=0, merge_passes=0))
 
     def comparisons(cases, repeats=3):
@@ -281,22 +286,80 @@ class ReportChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "performance/groups.jsonl line 2"):
                     self.verify(fresh=True)
 
+    def test_measurement_consistency(self):
+        self.assertEqual(self.verify(fresh=True), self.digest)
+        for suite, rows in self.rows.items():
+            first, *rest = rows
+            identity = first["query" if suite == "groups" else "case"]
+            for field in ("bytes", "ms", "peak_MiB", "samples", "throughput_MiB_s"):
+                with self.subTest(suite=suite, missing=field):
+                    changed = first.copy()
+                    del changed[field]
+                    self.reject(suite, [changed, *rest], field, identity)
+
+            # Changing the slow sample's time leaves both medians intact.
+            (elapsed, rss), *tail = first["samples"]
+            for change, reason in [
+                (dict(ms=99999), "invalid ms"),
+                (dict(peak_MiB=first["peak_MiB"] + 0.0001), "peak_MiB"),
+                (dict(bytes=2 << 20), "throughput_MiB_s.*bytes"),
+                (dict(throughput_MiB_s=[51, *first["throughput_MiB_s"][1:]]), "throughput_MiB_s"),
+                (dict(throughput_MiB_s=first["throughput_MiB_s"][::-1]), "throughput_MiB_s"),
+                (dict(samples=[[elapsed + 1, rss], *tail]), "throughput_MiB_s"),
+                (dict(samples=[[elapsed, rss + 1], *tail]), "peak_MiB"),
+            ]:
+                with self.subTest(suite=suite, change=change):
+                    self.reject(suite, [dict(first, **change), *rest], reason, identity)
+
+    def test_zero_rates_and_numeric_types(self):
+        # One byte over two milliseconds rounds to zero MiB/s. Make booleans
+        # equal to the expected numbers so equality alone cannot pass this test.
+        rows = self.rows["groups"]
+        rows[0].update(bytes=1, samples=[[1, 0], [2, 0], [1, 0]], ms=1, peak_MiB=0,
+                       throughput_MiB_s=[0.001, 0, 0.001])
+        rows[1].update(bytes=0, throughput_MiB_s=[0, 0, 0])
+        (self.root / "performance/groups.jsonl").write_bytes(jsonl(rows))
+        self.assertEqual(self.verify(fresh=True), self.digest)
+        first, *rest = rows
+        for field, value in [
+            ("bytes", True), ("bytes", 1.0), ("bytes", -1),
+            ("ms", True), ("peak_MiB", False), ("throughput_MiB_s", [0.001, False, 0.001]),
+        ]:
+            with self.subTest(field=field, value=value):
+                self.reject("groups", [dict(first, **{field: value}), *rest], field, first["query"])
+
+    def test_measurement_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        path = self.root / "performance/groups.jsonl"
+        digest = release.sha(path)
+        first, *rest = self.rows["groups"]
+        path.write_bytes(jsonl([dict(first, ms=10.125), *rest]))
+        self.marker.write_text(self.marker.read_text().replace(digest, release.sha(path)))
+        with self.assertRaisesRegex(ValueError, "performance/groups.jsonl.*invalid ms"):
+            self.verify()
+        self.assertFalse(self.archive.exists())
+
     def test_invalid_measurements(self):
         first, *rest = self.rows["summaries"]
+        rates = first["throughput_MiB_s"]
         for change, reason in [
+            (dict(bytes=10 ** 400), "overflow.*bytes"),
             (dict(samples=[[1, 0]] * 2, throughput_MiB_s=[0] * 2), "expected 3 samples"),
             (dict(samples=[[1, 0]] * 4, throughput_MiB_s=[0] * 4), "expected 3 samples"),
             (dict(throughput_MiB_s=[1]), "throughput"),
             (dict(samples=None), "samples"),
             (dict(samples=[[1]] * 3), "sample"),
             (dict(samples=[["1", 2]] * 3), "elapsed"),
+            (dict(samples=[[True, 2]] * 3), "elapsed"),
             (dict(samples=[[0, 1]] * 3), "elapsed"),
             (dict(samples=[[float("nan"), 1]] * 3), "elapsed"),
             (dict(samples=[[1, -1]] * 3), "RSS"),
+            (dict(samples=[[1, False]] * 3), "RSS"),
             (dict(samples=[[1, float("inf")]] * 3), "RSS"),
-            (dict(throughput_MiB_s=[1, -1, 1]), "throughput"),
-            (dict(throughput_MiB_s=[1, float("nan"), 1]), "throughput"),
-            (dict(throughput_MiB_s=[1, True, 1]), "throughput"),
+            (dict(throughput_MiB_s=[*rates[:-1], -1]), "throughput"),
+            (dict(throughput_MiB_s=[*rates[:-1], float("nan")]), "throughput"),
+            (dict(throughput_MiB_s=[*rates[:-1], True]), "throughput"),
             (dict(group_stats=dict(spill_bytes=0)), "merge_passes"),
             (dict(group_stats=dict(spill_bytes=-1, merge_passes=0)), "spill_bytes"),
             (dict(group_stats=dict(spill_bytes=0, merge_passes=False)), "merge_passes"),
