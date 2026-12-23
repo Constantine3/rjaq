@@ -1,4 +1,6 @@
 //! Inspect the decision separately from the values emitted by its executor.
+mod reference;
+
 use super::{choose, Input, Limit, Mode, Plan};
 use crate::cli::Options;
 use crate::parser::{parse, Expr};

@@ -39,22 +39,41 @@ def check(program, output, seed, name, flags, query, data, status):
     plain = ["-c", *(["-s"] if "-s" in flags else []), "def ordinary: .; ordinary | (" + query + ")"]
     optimized = ["-c", *flags, query]
     report = dict(seed=seed, case=name, ordinary=plain, optimized=optimized, expected_status=status)
+    compare(program, output, report, data, (status,))
+
+
+def compare(program, output, report, data, statuses, expected=None):
+    """Run both argv lists on identical bytes and preserve a failing pair for replay."""
     results = {}
-    try:
-        for mode in ("ordinary", "optimized"):
+    for mode in ("ordinary", "optimized"):
+        try:
             p = subprocess.run([program, *report[mode]], input=data, capture_output=True, timeout=30)
             results[mode] = (p.returncode, p.stdout, p.stderr)
-        if results["ordinary"][0] != status or results["ordinary"] != results["optimized"]:
-            raise AssertionError(f"{name} seed={seed} differs, see {output}")
-    except (AssertionError, subprocess.TimeoutExpired, OSError):
-        output.mkdir(parents=True, exist_ok=True)
-        (output / "input.jsonl").write_bytes(data)
-        for mode, (code, out, err) in results.items():
-            report[mode + "_status"] = code
-            (output / (mode + ".stdout")).write_bytes(out)
-            (output / (mode + ".stderr")).write_bytes(err)
-        (output / "failure.json").write_text(json.dumps(report, indent=2) + "\n")
-        raise
+        except subprocess.TimeoutExpired as error:
+            report[mode + "_error"] = str(error)
+            results[mode] = (None, error.stdout or b"", error.stderr or b"")
+        except OSError as error:
+            report[mode + "_error"] = str(error)
+            results[mode] = (None, b"", b"")
+    ordinary = results["ordinary"]
+    if (ordinary[0] in statuses and ordinary == results["optimized"]
+            and (expected is None or ordinary == expected)):
+        return
+
+    output.mkdir(parents=True, exist_ok=True)
+    report["program"] = str(program)
+    (output / "input.jsonl").write_bytes(data)
+    if expected is not None:
+        results["expected"] = expected
+    for mode, (code, out, err) in results.items():
+        report[mode + "_status"] = code
+        (output / (mode + ".stdout")).write_bytes(out)
+        (output / (mode + ".stderr")).write_bytes(err)
+    (output / "failure.json").write_text(json.dumps(report, indent=2) + "\n")
+    name = report["case"]
+    if "seed" in report:
+        name += f" seed={report['seed']}"
+    raise AssertionError(f"{name} differs, see {output}")
 
 
 def main():
