@@ -103,6 +103,46 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 使用 `-i` 时，rjaq 会在成功处理每个输入文件后替换该文件。指定输入文件并同时使用
 `-i` 和 `-o` 时，还会清空输出文件，这与指定版本的 jaq 命令行行为一致。
 
+### 脚本调用选项
+
+从 0.13.0 起，`--args` 和 `--jsonargs` 决定如何把过滤器之后的后续参数放入
+`$ARGS.positional`。前者保留字符串，后者用与 `--argjson` 相同的扩展 JSON
+解析器，将每个参数解析为单个值。传 JSON 字符串时，需在 shell 参数中保留双引号。
+位置参数中的 JSON 无效时退出码为 2。命名参数的行为不变。使用 `--` 结束选项解析，
+当前参数模式仍然有效。
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
+
+```sh
+printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
+# 3
+# 5
+printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
+# [["a",0],1]
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+```
+
+启用 `--unbuffered` 后，即使同一条输入产生多个结果，也会逐个刷新。默认模式可以
+等到当前记录结束后批量刷新。收集全部输入时仍要等到输入结束。暂存的分组结果会在
+所有分组成功后才输出，文件也只在成功后替换。
+
+最后一个示例中，第一行写入标准输出，第二行写入标准错误。把 `--json-errors` 放在
+最前面，就能捕获后续选项的解析错误。每个未捕获的命令行错误占一行 JSON。
+`kind` 为 `diagnostic`，`category` 取值为 `usage`、`compile`、`io`、`input`
+或 `evaluation`，另有错误消息 `message` 和数值退出码 `status`。
+能确定文件时，`file` 标明输入文件或过滤器文件。过滤器语法错误的 `byte`
+是从源码起始处算起的字节偏移，从零开始。对于 JSON 记录，`line` 是记录的起始行号，
+从 1 开始，字节偏移从该行开头起算。流式解析错误包含读取器报告的行号、列号
+`column` 和路径 `path`。换行处的列号可能为 0。
+
+在此模式下，`--group-stats` 的统计记录会增加值为 `group-stats` 的类型字段。
+`--stream-errors` 仍把可恢复的错误作为数据写入标准输出。`-e` 的正常返回码、
+过滤器主动写入标准错误的内容、交互模式和测试文件运行器都保持原有行为。
+详见[兼容性说明](compatibility.md#scripting-options)。
+
 ## 智能体执行轨迹与模型上下文日志
 
 可以在仓库根目录试用两组模拟数据，分别是[智能体执行轨迹](../examples/ai/trace.jsonl)

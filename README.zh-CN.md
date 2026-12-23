@@ -44,6 +44,15 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 开启 `-e` 后，计数为 `0` 时命令成功，字段缺失返回 `null` 时退出码为 `1`。
 用 `--stream` 读取路径事件，或用 `--stream-errors` 在出错后从 JSONL 的下一行恢复读取。
 
+从 0.13.0 起，可以从 `--args` 切换到 `--jsonargs`，保留位置参数的 JSON 类型。
+用 `--unbuffered` 逐条刷新结果。把 `--json-errors` 放在最前面，即可从标准错误读取
+[结构化诊断](docs/guide.zh-CN.md)。
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
+
 ## AI 日志性能
 
 使用 `-s --max-group-bytes 1048576` 时，rjaq 0.12.0 可以按运行汇总

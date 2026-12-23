@@ -108,3 +108,25 @@ the streaming summary and the ordinary evaluator consistent even when
 the number of duplicate rows changes. jaq 3.2.0 and older rjaq releases
 can produce a different relative order for these groups. If the order
 matters across implementations, normalize nonstandard keys before grouping.
+
+## Scripting options
+
+The [CLI cases](../tests/agent_cli.py) compare rjaq 0.13.0 with jq 1.8.2
+and the pinned jaq 3.2.0 where supported. Run them after building.
+
+```sh
+python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference /path/to/jaq
+```
+
+- All three support string positionals with `--args` and named JSON with
+  `--argjson`. jq and rjaq allow `--jsonargs` and `--args` to switch modes
+  mid-command. Both exit with status 2 for truncated or multiple positional
+  values. rjaq accepts the same XJON extensions as its named JSON reader,
+  including `+3`. The existing invalid `--argjson` status remains 5.
+- jq and rjaq support `--unbuffered` and emit results while stdin stays open.
+  rjaq also flushes at record boundaries by default. Its budgeted grouping
+  plans retain the existing all-or-nothing output rule.
+- The pinned jaq rejects both new jq options. The
+  [JSON error format](guide.md#scripting-options) is specific to rjaq.
+  Neither reference accepts `--json-errors`. Default rjaq text errors and
+  untagged grouping statistics remain available without this flag.

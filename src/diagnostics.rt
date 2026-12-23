@@ -1,0 +1,98 @@
+//! Opt-in metadata for the CLI. An input error can pass through input/inputs
+//! and try/catch. Only report its location if that error escapes the filter.
+use crate::builtins::size;
+use crate::json::{self, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Position {
+    Record(usize, usize),
+    Event(usize, usize),
+}
+
+#[derive(Drop)]
+struct InputError {
+    message: String,
+    fields: Vec<(String, Value)>,
+}
+
+#[derive(Clone, Default, Drop)]
+pub(crate) struct InputLog(Option<Rc<RefCell<Option<InputError>>>>);
+
+impl InputLog {
+    pub fn enabled() -> Self { Self(Some(Rc::new(RefCell::new(None)))) }
+
+    pub fn record(&self, message: &str, position: Option<Position>, path: Option<&[Value]>) {
+        let Some(log) = &self.0 else { return };
+        let mut fields = Vec::new();
+        match position {
+            Some(Position::Record(first, byte)) => {
+                fields.push(("line".to_string(), size(first)));
+                fields.push(("byte".to_string(), size(byte)));
+            }
+            Some(Position::Event(line, column)) => {
+                fields.push(("line".to_string(), size(line)));
+                fields.push(("column".to_string(), size(column)));
+            }
+            None => {}
+        }
+        if let Some(keys) = path {
+            fields.push(("path".to_string(), Value::array(keys.to_vec())));
+        }
+        *log.borrow_mut() = Some(InputError { message: message.to_string(), fields });
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Diagnostic {
+    pub category: &'static str,
+    pub file: Option<String>,
+    pub input: InputLog,
+    pub byte: Option<usize>,
+}
+
+impl Diagnostic {
+    pub fn new() -> Self {
+        Self { category: "usage", file: None, byte: None, input: InputLog::default() }
+    }
+
+    pub fn render(&self, code: i32, message: &str) -> String {
+        let mut fields = vec![("kind".to_string(), Value::Str("diagnostic".to_string()))];
+        let mut category = self.category;
+        if let Some(log) = &self.input.0 && let Some(error) = &*log.borrow()
+            && error.message == message
+        {
+            category = "input";
+            fields.extend(error.fields.clone());
+        }
+        if let Some(byte) = self.byte {
+            fields.push(("byte".to_string(), size(byte)));
+        }
+        if let Some(file) = &self.file {
+            fields.push(("file".to_string(), Value::Str(file.clone())));
+        }
+        fields.push(("category".to_string(), Value::Str(category.to_string())));
+        fields.push(("message".to_string(), Value::Str(message.to_string())));
+        fields.push(("status".to_string(), Value::Int(i64::from(code))));
+        json::stringify(&Value::object(fields))
+    }
+}
+
+#[test]
+fn diagnostics_escape_strings_and_discard_caught_locations() {
+    let mut d = Diagnostic::new();
+    d.category = "evaluation";
+    d.input = InputLog::enabled();
+    d.file = Some("a\n\"b".to_string());
+    let error = "invalid at line 2, column 4";
+    d.input.record(error, Some(Position::Event(2, 4)), Some(&[Value::Int(0)]));
+    let text = d.render(5, error);
+    assert!(crate::cli::single(&text).is_ok());
+    assert!(text.contains(r#""path":[0]"#));
+    assert!(text.contains(r#""category":"input""#));
+    assert!(!text.contains('\n'));
+    let later = d.render(5, "other");
+    assert!(later.contains(r#""category":"evaluation""#));
+    assert!(!later.contains("path"));
+}

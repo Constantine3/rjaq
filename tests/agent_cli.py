@@ -1,0 +1,140 @@
+"""Check the scripting interface, including open pipes and mixed stderr records."""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+import unittest
+
+
+def run(program, args, data=b""):
+    return subprocess.run([program, *args], input=data, capture_output=True, timeout=10)
+
+
+class AgentCLI(unittest.TestCase):
+    def test_arguments(self):
+        for args, expected in [
+            (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
+             b'["a",1,-3,true,null,[],{"k":2}]\n'),
+            (["--args", "$ARGS.positional", "1", "--jsonargs", "2", "false", "--args", "3"],
+             b'["1",2,false,"3"]\n'),
+            (["--jsonargs", "--argjson", "n", "[2]", "[$n,$ARGS.positional]", "--", "-1", '"--args"'],
+             b'[[2],[-1,"--args"]]\n'),
+            (["--args", "--argjson", "n", "[1]", "[$ARGS.positional,$n]", "a", "3"],
+             b'[["a","3"],[1]]\n'),
+        ]:
+            programs = [self.program, self.jq]
+            if "--jsonargs" not in args:
+                programs.append(self.reference)
+            for program in filter(None, programs):
+                with self.subTest(program=program, args=args):
+                    p = run(program, ["-nc", *args])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        for invalid in ["[", "1 2", ""]:
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(program=program, invalid=invalid):
+                    p = run(program, ["-nc", "--jsonargs", "42", invalid])
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    self.assertIn(b"--jsonargs", p.stderr)
+
+    def test_diagnostics(self):
+        for args, data, category, code, extra in [
+            (["--bad"], b"", "usage", 2, {}),
+            (["-nc", "--jsonargs", ".", "["], b"", "usage", 2, {}),
+            (["--argjson", "n", "["], b"", "usage", 5, {}),
+            (["-n", "  [."], b"", "compile", 3, {"byte": 4}),
+            (["-n", "undefined"], b"", "compile", 3, {}),
+            (["-c", ".x"], b'{"x":2}\n{bad}', "input", 5, {"line": 2, "byte": 2}),
+            (["-nc", "inputs"], b'{"k":}', "input", 5, {"line": 1}),
+            (["--from", "toml", "."], b'a = [', "input", 5, {}),
+            (["-c", "--stream", "."], b'{"a":[1,]}', "input", 5,
+             {"line": 1, "column": 9, "path": ["a", 1]}),
+            (["-nc", "--stream", "input"], b'{"x":}', "input", 5, {"path": ["x"]}),
+            (["-nc", 'try input catch error("later")'], b'bad', "evaluation", 5, {}),
+            (["-c", ".x"], b'2', "evaluation", 5, {"file": "<stdin>"}),
+            (["-nc", 'error("x\\ny")'], b"", "evaluation", 5, {}),
+            (["--max-group-bytes", "1024", "."], b"", "usage", 2, {}),
+        ]:
+            with self.subTest(args=args):
+                default = run(self.program, args, data)
+                p = run(self.program, ["--json-errors", *args], data)
+                self.assertEqual((p.returncode, p.stdout), (code, default.stdout))
+                self.assertEqual(p.returncode, default.returncode)
+                self.assertEqual(len(p.stderr.splitlines()), 1)
+                event = json.loads(p.stderr)
+                self.assertEqual(default.stderr, ("Error: " + event["message"] + "\n").encode())
+                for key, value in dict(kind="diagnostic", category=category, status=code, **extra).items():
+                    self.assertEqual(event[key], value)
+                if category == "evaluation":
+                    self.assertNotIn("line", event)
+                    self.assertNotIn("path", event)
+
+    def test_files_and_statistics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp, 'a')
+            bad = Path(tmp, 'b"\n.json')
+            good.write_bytes(b'1 2 1')
+            bad.write_bytes(b'1\n[1,]')
+            args = ["-cs", "--max-group-bytes", "1024", "--group-stats",
+                    "group_by(.) | map(length)", good, bad]
+            old = run(self.program, args)
+            new = run(self.program, ["--json-errors", *args])
+            self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n"))
+            self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
+            stats, error = map(json.loads, new.stderr.splitlines())
+            self.assertEqual(stats.pop("kind"), "group-stats")
+            self.assertEqual(stats, json.loads(old.stderr.splitlines()[0]))
+            self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
+                             ("diagnostic", "input", str(bad), 2))
+            missing = Path(tmp, "missing")
+            for arg in [[".", missing], ["-f", missing]]:
+                p = run(self.program, ["--json-errors", *arg])
+                self.assertEqual(p.returncode, 2)
+                self.assertEqual(json.loads(p.stderr)["file"], str(missing))
+                self.assertEqual(json.loads(p.stderr)["category"], "io")
+
+    def test_expected_status_and_recovery(self):
+        for args, data, code in [(["-ne", "false"], b"", 1), (["-ne", "empty"], b"", 4),
+                                 (["-ce", "--stream-errors", "."], b'[1,]\n2', 0),
+                                 (["-n", "halt(7)"], b"", 7),
+                                 (["-nc", "--args", "$ARGS.positional", "--", "--json-errors"], b"", 0)]:
+            p = run(self.program, ["--json-errors", *args], data)
+            self.assertEqual((p.returncode, p.stderr), (code, b""))
+            self.assertEqual(p.stdout, run(self.program, args, data).stdout)
+
+    def test_open_pipe(self):
+        for program in filter(None, [self.program, self.jq]):
+            with self.subTest(program=program), subprocess.Popen(
+                [program, "--unbuffered", "-j", ".[]"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            ) as p:
+                try:
+                    p.stdin.write(b'["first"]\n')
+                    self.assertTrue(select.select([p.stdout], [], [], 5)[0])
+                    self.assertEqual(os.read(p.stdout.fileno(), 32), b"first")
+                    self.assertIsNone(p.poll())
+                    self.assertEqual(p.communicate(b'["next"]\n', timeout=5), (b"next", b""))
+                    self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
+    def test_group_failure_emits_nothing(self):
+        args = ["--unbuffered", "-cs", "--max-group-bytes", "1024",
+                "group_by(.k) | map(.[0].v.n) | .[]"]
+        data = b'{"k":1,"v":{"n":3}}\n{"k":2,"v":1}\n'
+        p = run(self.program, args, data)
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertIn(b"cannot index", p.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program")
+    parser.add_argument("--reference", help="pinned jaq")
+    parser.add_argument("--jq", help="compare jq-compatible cases with jq 1.8.2")
+    options = parser.parse_args()
+    AgentCLI.program, AgentCLI.reference, AgentCLI.jq = options.program, options.reference, options.jq
+    unittest.main(argv=["agent_cli"])

@@ -2105,3 +2105,41 @@ fn ordered_group_folds_do_not_need_an_intermediate_array() {
         assert_eq!(json::stringify(&plan.finish().unwrap().unwrap()).as_str(), number);
     }
 }
+
+#[derive(Default, Drop)]
+struct FlushLog {
+    bytes: Vec<u8>,
+    boundaries: Vec<usize>,
+}
+
+impl std::io::Write for FlushLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.boundaries.push(self.bytes.len());
+        Ok(())
+    }
+}
+
+#[test]
+#[unconfined]
+fn unbuffered_flushes_each_result_within_one_record() {
+    for unbuffered in [false, true] {
+        let mut opts = cli::Options::default();
+        opts.unbuffered = unbuffered;
+        let program = crate::Program {
+            expr: crate::parser::parse(".[]").unwrap(),
+            printer: crate::output::Printer::new(&opts).unwrap(),
+            vars: Vec::new(),
+        };
+        let mut log = FlushLog::default();
+        let input = BufReader::new(Cursor::new(b"[1,2]".to_vec()));
+        program.process(input, "x", &opts, &mut log, &mut crate::Diagnostic::new()).unwrap();
+        assert_eq!(log.bytes.as_slice(), b"1\n2\n");
+        let expected = if unbuffered { vec![2, 4] } else { vec![4] };
+        assert_eq!(log.boundaries, expected);
+    }
+}

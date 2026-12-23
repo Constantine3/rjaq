@@ -110,6 +110,49 @@ input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
 file, following the pinned CLI.
 
+### Scripting options
+
+In 0.13.0, `--args` and `--jsonargs` select how subsequent operands after the
+filter enter `$ARGS.positional`. The former keeps strings. The latter parses
+each argument as a single value using the same extended JSON reader as
+`--argjson`. Quote JSON strings inside the shell argument. Invalid positional
+JSON exits with status 2. Named bindings keep their existing behavior. Use
+`--` to end option parsing without changing the selected mode.
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
+
+```sh
+printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
+# 3
+# 5
+printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
+# [["a",0],1]
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+```
+
+With `--unbuffered`, even a single input that yields multiple outputs flushes
+each result separately. The default can batch until the record ends. Slurping
+still waits for input to finish and staged groups remain private until all
+groups succeed. File replacement still waits for success.
+
+In the last example the first line goes to stdout and the second to stderr.
+Place `--json-errors` first so it is active if a later option fails. Each
+uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
+a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
+and numeric exit `status`. When available, `file` identifies the input or
+filter. Filter syntax errors use a zero-based `byte` in the source. For JSON
+records, `line` is the first line of the record, counted from 1, and the byte
+offset starts at the beginning of that line. Stream errors include the
+reader's line, `column` and `path`. A column can be 0 at a line break.
+
+In this mode `--group-stats` adds a kind of `group-stats` to its counters.
+`--stream-errors` still emits recoverable errors as data on stdout. Expected
+`-e` statuses, explicit filter writes to stderr, the REPL and the test-file
+runner keep their own behavior. See the [compatibility notes](compatibility.md#scripting-options).
+
 ## Agent traces and model context logs
 
 Try the synthetic [agent trace](../examples/ai/trace.jsonl) and
