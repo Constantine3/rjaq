@@ -40,6 +40,65 @@ pub(super) struct Grouping {
     test: Option<condition::Test>,
     stats: Vec<Spec>,
     output: Output,
+    packed: Option<Box<NestedFields>>,
+}
+
+// If all child sorters need at most two distinct integer fields, share
+// their positions across siblings. Other rows keep the ordinary payload,
+// even in the same run, so missing fields and decimals never lose type.
+#[derive(Drop)]
+struct NestedFields {
+    names: Vec<String>,
+    children: Vec<(usize, Option<usize>)>,
+}
+
+impl NestedFields {
+    fn column(&mut self, path: &[Value]) -> Option<usize> {
+        let [Value::Str(name)] = path else { return None; };
+        if let Some(i) = self.names.iter().position(|k| k == name) { return Some(i); }
+        let i = self.names.len();
+        if i >= 2 { return None; }
+        self.names.push(name.clone());
+        Some(i)
+    }
+
+    fn compile(stats: &[Spec]) -> Option<Box<Self>> {
+        if stats.is_empty() { return None; }
+        let mut fields = Self { names: Vec::new(), children: Vec::new() };
+        for spec in stats {
+            let Kind::Groups(g) = &spec.kind else { return None; };
+            if g.test.is_some() { return None; }
+            let [path] = g.keys.as_slice() else { return None; };
+            let key = fields.column(path)?;
+            let value = match (&g.output, g.stats.as_slice()) {
+                (Output::Count, []) => None,
+                (Output::Scalar, [Spec { kind: Kind::Nth(_), field, test: None, .. }]) =>
+                    Some(fields.column(&field.path)?),
+                _ => return None,
+            };
+            fields.children.push((key, value));
+        }
+        Some(Box::new(fields))
+    }
+
+    fn read(&self, row: &Value) -> Option<Payload> {
+        let Value::Object(obj) = row else { return None; };
+        let Value::Int(a) = obj.field(self.names.first()?)? else { return None; };
+        let second = if let Some(name) = self.names.get(1) {
+            let Value::Int(b) = obj.field(name)? else { return None; };
+            Some(*b)
+        } else { None };
+        Some(Payload::Nested(*a, second))
+    }
+
+    fn child(&self, i: usize, row: &[i64]) -> Option<(Value, Payload)> {
+        let &(key, value) = self.children.get(i)?;
+        let payload = match value {
+            Some(col) => Payload::Projected(*row.get(col)?),
+            None => Payload::KeyOnly,
+        };
+        Some((Value::Int(*row.get(key)?), payload))
+    }
 }
 
 // Common single-statistic plans need no per-group vector or boxed state.
@@ -82,7 +141,7 @@ pub(super) fn calculated(left: &Expr, right: &Expr, vars: &Bindings) -> Option<G
     }
     let (stats, columns) = super::calculated::compile(body, vars)?;
     let output = Output::Calculated(std::rc::Rc::new(columns));
-    Some(Grouping { keys: paths, test: None, stats, output, limit: None, end: End::Array })
+    Some(Grouping { keys: paths, test: None, stats, output, limit: None, end: End::Array, packed: None })
 }
 
 fn stat(expr: &Expr, vars: &Bindings) -> Option<Spec> {
@@ -143,7 +202,8 @@ pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grou
             Output::Scalar
         }
     };
-    Some(Grouping { keys, test, stats, output, limit: None, end: End::Array })
+    let packed = NestedFields::compile(&stats);
+    Some(Grouping { keys, test, stats, output, limit: None, end: End::Array, packed })
 }
 
 impl Grouping {
@@ -203,6 +263,7 @@ impl Grouping {
 
     pub(super) fn payload(&self, key: &Value, row: &Value) -> Payload {
         if matches!(self.output, Output::Count) { return Payload::KeyOnly; }
+        if let Some(fields) = &self.packed && let Some(data) = fields.read(row) { return data; }
         // A positional scalar needs just one field. Keep all positions,
         // including rows with errors, until the stable merge picks one.
         if let (Output::Scalar, [Spec { kind: Kind::Nth(_), field, test: None, .. }]) = (&self.output, self.stats.as_slice())
@@ -373,6 +434,22 @@ pub(super) struct Sorted<'a, 'b, 'e> {
 }
 
 fn evaluation(error: String) -> Failure { (5, error) }
+
+#[test]
+fn packed_columns_follow_child_order() {
+    let query = crate::parser::parse("group_by(.run) | map({ids:(unique_by(.id)|length), \
+        values:(group_by(.id)|map(.[1].n)), sizes:(unique_by(.n)|length)})").unwrap();
+    let (_, plan) = plan(&query, &Vec::new()).unwrap();
+    let Kind::Groups(g) = &plan.spec.kind else { panic!("expected groups"); };
+    let layout = g.packed.as_ref().unwrap();
+    let row = json::run_value(br#"{"id":-4,"n":7}"#).unwrap();
+    assert!(matches!(layout.read(&row), Some(Payload::Nested(-4, Some(7)))));
+    assert!(matches!(layout.child(1, &[-4, 7]), Some((Value::Int(-4), Payload::Projected(7)))));
+    assert!(matches!(layout.child(2, &[-4, 7]), Some((Value::Int(7), Payload::KeyOnly))));
+    for input in [r#"{"id":4}"#, r#"{"id":4,"n":7.0}"#, r#"{"id":"4","n":7}"#] {
+        assert!(layout.read(&json::run_value(input.as_bytes()).unwrap()).is_none());
+    }
+}
 
 impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
     pub(super) fn new(
@@ -572,6 +649,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             }
         }
         if self.error.is_some() { return Ok(()); }
+        let mut packed = None;
         let row = match row {
             Payload::KeyOnly => return self.account(),
             Payload::Count(n) => {
@@ -599,6 +677,10 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
                 if let State::Best(w) = &mut p.state { w.push_integers(rank, n); }
                 return self.account();
             }
+            Payload::Nested(first, second) => {
+                packed = Some([first, second.unwrap_or(0)]);
+                Value::Null
+            }
             Payload::Row(value) => value,
             Payload::Encoded(bytes) => {
                 let mut v = json::run_value(&bytes).map_err(evaluation)?;
@@ -611,7 +693,13 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             if let Kind::Groups(inner) = &spec.kind {
                 let mut sorter = self.nested.get_mut(i).and_then(|n| n.take())
                     .ok_or((5, "missing nested sorter".to_string()))?;
-                let result = sorter.push(inner, self.budget, &row, self.stage.as_deref_mut(), &mut self.nested);
+                let result = if let Some(data) = &packed {
+                    let (key, payload) = g.packed.as_ref().and_then(|f| f.child(i, data))
+                        .ok_or((5, "missing nested field".to_string()))?;
+                    sorter.insert(self.budget, key, payload, usize::MAX, self.stage.as_deref_mut(), &mut self.nested)
+                } else {
+                    sorter.push(inner, self.budget, &row, self.stage.as_deref_mut(), &mut self.nested)
+                };
                 if let Some(slot) = self.nested.get_mut(i) { *slot = Some(sorter); }
                 match result {
                     Ok(()) => {}

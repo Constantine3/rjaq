@@ -50,7 +50,11 @@ pub(crate) struct Stats {
     pub(crate) accumulator: Meter,
     pub(crate) pipeline: Meter,
     pub(crate) output: Meter,
-    spilled: Cell<usize>,
+    pub(super) spilled: Cell<usize>,
+    pub(super) rewritten: Cell<usize>,
+    pub(super) encoded: Cell<usize>,
+    pub(super) payload_buffers: Cell<usize>,
+    pub(super) group_rows: Cell<usize>,
     passes: Cell<usize>,
     written: Cell<usize>,
     pub(super) materialized: Cell<bool>,
@@ -72,9 +76,12 @@ impl Stats {
     #[unconfined]
     pub(crate) fn report(&self, limit: usize) {
         eprintln!(concat!("{{\"limit_bytes\":{},\"peak_bytes\":{},\"spill_bytes\":{},",
+                         "\"merge_write_bytes\":{},\"encoded_rows\":{},\"payload_buffers\":{},\"peak_group_rows\":{},",
                          "\"merge_passes\":{},\"peak_merge_bytes\":{},\"peak_accumulator_bytes\":{},",
                          "\"peak_pipeline_bytes\":{},\"peak_output_bytes\":{},\"output_bytes\":{},\"materialized\":{}}}"),
-            limit, self.total.peak.get(), self.spilled.get(), self.passes.get(),
+            limit, self.total.peak.get(), self.spilled.get(),
+            self.rewritten.get(), self.encoded.get(), self.payload_buffers.get(), self.group_rows.get(),
+            self.passes.get(),
             self.merge.peak.get(), self.accumulator.peak.get(), self.pipeline.peak.get(),
             self.output.peak.get(), self.written.get(), self.materialized.get());
     }

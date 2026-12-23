@@ -1,13 +1,13 @@
 //! A downstream group or fold consumes rows directly. A reverse traversal
 //! can use a length suffix on disk instead of a growing vector of offsets.
 use super::groups::Grouping;
-use super::spill::{heap, Sorter};
+use super::spill::{heap, Payload, Sorter};
 use super::{disk, temporary, Budget, Field, Kind, Plan, Spec};
 use crate::cli::{Bindings, Failure};
 use crate::json::{self, Value};
 use crate::output::{Printer, Stage};
 use crate::parser::{Expr, Pattern};
-use crate::{eval, Runtime};
+use crate::{eval, ops, Runtime};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
@@ -56,7 +56,7 @@ impl Replay {
     }
 
     #[unconfined]
-    fn push(&mut self, b: Budget<'_>, value: Value) -> Result<(), Failure> {
+    fn push(&mut self, b: Budget<'_>, value: Value, stage: Option<&mut Stage>) -> Result<(), Failure> {
         if self.file.is_some() { return self.write(b, &value); }
         let free = b.allowance(0);
         let extra = heap(&value);
@@ -64,6 +64,10 @@ impl Replay {
             self.rows.len().max(1).min(free.saturating_sub(extra) / size_of::<Value>().max(1))
         } else { 0 };
         if extra > free || (slots == 0 && self.rows.len() == self.rows.capacity()) {
+            if !b.no_spill && let Some(out) = stage {
+                out.spill_pending(b)?;
+                return self.push(b, value, None);
+            }
             self.spill(b)?;
             return self.write(b, &value);
         }
@@ -137,6 +141,131 @@ impl Replay {
             Value::array(self.rows)
         };
         Ok(ResultSet::Apply(value, tail))
+    }
+}
+
+// A retry lookup or parent join needs several related arrays. Restrict
+// this path to pure expressions: a later key error must precede the first
+// map error, and no output or side effect may escape a failed group.
+fn local(expr: &Expr) -> bool {
+    match expr {
+        Expr::Id | Expr::Literal(_) | Expr::Var(_) => true,
+        Expr::Path(base, steps) => local(base) && super::keys(steps).is_some(),
+        Expr::Binary(_, a, b) | Expr::Logic(_, a, b) | Expr::Alt(a, b)
+        | Expr::Pipe(a, b) | Expr::Bind(a, Pattern::Var(_), b) => local(a) && local(b),
+        Expr::Object(fields) => fields.iter().all(|(k, v)|
+            matches!(k, Expr::Literal(Value::Str(_))) && v.as_ref().is_none_or(local)),
+        Expr::Call(name, args) => match (name.as_str(), args.as_slice()) {
+            ("length" | "add", []) => true,
+            ("map" | "select" | "group_by" | "max_by" | "min_by" | "index", [arg]) => local(arg),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+#[test]
+fn group_map_requires_local_expressions() {
+    for (body, pure) in [
+        ("map(.id) as $ids | {n:($ids | length)}", true),
+        ("map(select(.x)) as $s | ($s | group_by(.k) | map(max_by(.v)))", true),
+        ("map(input) as $a | $a", false),
+        ("map(.a) as $a | {x:($a | debug)}", false),
+        (". as $a | halt", false),
+    ] {
+        assert_eq!(local(&crate::parser::parse(body).unwrap()), pure);
+    }
+}
+
+#[derive(Drop)]
+struct Partition<'e> {
+    path: Vec<Value>,
+    body: &'e Expr,
+    stage: Stage,
+    count: usize,
+}
+
+impl<'e> Partition<'e> {
+    fn compile(expr: &'e Expr, printer: &Printer) -> Option<Self> {
+        let Expr::Pipe(group, rest) = expr else { return None; };
+        let (map, tail) = match rest.as_ref() {
+            Expr::Pipe(head, tail) => (head.as_ref(), Some(tail.as_ref())),
+            head => (head, None),
+        };
+        let (Expr::Call(g, keys), Expr::Call(m, args)) = (group.as_ref(), map) else { return None; };
+        let ([key], [body]) = (keys.as_slice(), args.as_slice()) else { return None; };
+        if g != "group_by" || m != "map" || !matches!(body, Expr::Bind(..)) || !local(body) {
+            return None;
+        }
+        let path = super::path(key, None)?;
+        let mut stage = Stage::new(printer, tail)?;
+        if !stage.each { stage.open(false); }
+        Some(Self { path, body, stage, count: 0 })
+    }
+
+    // The sorted input holds a single contiguous range for this key.
+    // Keep its slots charged during evaluation. An oversized range takes
+    // the ordinary replay path, which reports materialization explicitly.
+    #[unconfined]
+    fn project(&mut self, b: Budget<'_>, rows: Replay, runtime: &Runtime) -> Result<(), Failure> {
+        let held = rows.held;
+        let input = if rows.file.is_none() {
+            Value::array(rows.rows)
+        } else {
+            let ResultSet::Apply(v, _) = rows.finish(b, None, None)? else {
+                return Err((5, "missing group rows".to_string()));
+            };
+            v
+        };
+        if let Value::Array(a) = &input {
+            let peak = &b.stats.group_rows;
+            peak.set(peak.get().max(a.len()));
+        }
+        let mut failure = None;
+        let result = eval::run(self.body, &input, runtime, &mut |value| {
+            if !self.stage.each { self.stage.item(0, self.count); }
+            let depth = usize::from(!self.stage.each);
+            if let Err(e) = self.stage.value(b, depth, value) {
+                failure = Some(e);
+                return Err(String::new());
+            }
+            self.count = self.count.saturating_add(1);
+            Ok(())
+        });
+        b.charge(&b.stats.pipeline, held, 0);
+        if let Some(e) = failure { return Err(e); }
+        result.map_err(|e| (5, e))?;
+        Ok(())
+    }
+
+    #[unconfined]
+    fn finish(mut self, sorter: Sorter, b: Budget<'_>, runtime: &Runtime) -> Result<Stage, Failure> {
+        let mut previous = None;
+        let mut held = 0usize;
+        let mut rows = Replay::default();
+        sorter.visit(b, &mut |key, payload| {
+            if previous.as_ref().is_none_or(|k| !ops::compare(k, &key).is_eq()) {
+                if previous.is_some() {
+                    self.project(b, std::mem::take(&mut rows), runtime)?;
+                }
+                let n = heap(&key);
+                if n > b.allowance(held) && !b.no_spill { self.stage.spill_pending(b)?; }
+                if n > b.allowance(held) { return Err(b.exceeded("group key")); }
+                b.charge(&b.stats.accumulator, held, n);
+                held = n;
+                previous = Some(key);
+            }
+            let value = match payload {
+                Payload::Row(v) => v,
+                Payload::Encoded(data) => json::run_value(&data).map_err(|e| (5, e))?,
+                _ => return Err((5, "missing group row".to_string())),
+            };
+            rows.push(b, value, Some(&mut self.stage))
+        })?;
+        b.charge(&b.stats.accumulator, held, 0);
+        if previous.is_some() { self.project(b, rows, runtime)?; }
+        if !self.stage.each { self.stage.close(b, 0, self.count, false)?; }
+        Ok(self.stage)
     }
 }
 
@@ -226,6 +355,7 @@ fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
 #[derive(Default, Drop)]
 pub(super) struct Next<'e> {
     mapper: Option<Mapper>,
+    partition: Option<Box<Partition<'e>>>,
     project: Option<(&'e Expr, &'e Runtime)>,
     plan: Option<Plan>,
     sorter: Sorter,
@@ -268,7 +398,15 @@ impl Next<'_> {
             self.error = mapper.push(b, &value).err();
             return Ok(());
         }
-        let Some(plan) = &mut self.plan else { return self.replay.push(b, value); };
+        if let Some(partition) = &self.partition {
+            self.error = match eval::fixed_path(&value, &partition.path) {
+                Ok(key) => self.sorter.insert(b.downstream(), key, Payload::Row(value),
+                                              usize::MAX, None, &mut []).err(),
+                Err(e) => Some((5, e)),
+            };
+            return Ok(());
+        }
+        let Some(plan) = &mut self.plan else { return self.replay.push(b, value, None); };
         // Defer later-stage failures until all earlier projections succeed.
         if let Kind::Groups(g) = &plan.spec.kind {
             self.error = self.sorter.push(g, b.downstream(), &value, None, &mut []).err();
@@ -326,12 +464,18 @@ impl Sorter {
             } else if matches!(expr, Expr::Call(name, args) if name == "reverse" && args.is_empty()) {
                 reverse = Stage::new(printer, None);
                 next.replay.reverse = reverse.is_some();
+            } else if let Some(partition) = Partition::compile(expr, printer) {
+                next.partition = Some(Box::new(partition));
             } else {
                 next.mapper = Mapper::compile(expr, &runtime.vars, printer);
             }
         }
         self.reduce(g, b, None, 0, Some(&mut next))?;
         if let Some(error) = next.error { return Err(error); }
+        if let Some(partition) = next.partition {
+            let stage = partition.finish(next.sorter, b.downstream(), runtime)?;
+            return Ok(ResultSet::Output(stage));
+        }
         if let Some(mut mapper) = next.mapper {
             if !mapper.stage.each { mapper.stage.close(b, 0, mapper.count, false)?; }
             return Ok(ResultSet::Output(mapper.stage));

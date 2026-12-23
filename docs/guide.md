@@ -344,6 +344,14 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   right side of `//` would start a new reduction, rjaq can return to
   ordinary evaluation to skip unused work. See the
   [scale measurements](ai-benchmarks.md#streaming-summaries-and-repeated-grouping).
+- In a source build, the [retry](../examples/ai/trace-latest.jq) and
+  [span](../examples/ai/otel.jq) queries sort the winning snapshots by run
+  or trace and apply the final map to one group at a time. The evaluator
+  still needs the current group, its local arrays and the resulting object.
+  One very large trace can therefore increase RSS. If the group spills,
+  rjaq reads it back as an array before evaluation. Group maps with side
+  effects or unsupported expressions keep the ordinary evaluation path.
+  See the [two scale tests](ai-benchmarks.md#nested-groups-and-trace-joins).
 - Use `--spill-dir DIR` on a local disk with room for intermediate runs.
   The default is `TMPDIR` or `/tmp`. Temporary files are created exclusively
   with mode `0600`, unlinked before use and reclaimed on close. Data is
@@ -366,8 +374,14 @@ leaves stdout and `-e` behavior unchanged.
 - `spill_bytes` counts bytes written to temporary files, including rewrites,
   replay data and staged output. `merge_passes` is the deepest merge path
   across the file, counting a final merge of multiple runs. Reading one run
-  adds no pass. `materialized` flags a complete array handed to an expression
-  that needs it, such as a general `sort`.
+  adds no pass. `materialized` flags a complete intermediate array replayed
+  for general evaluation, including a spilled group or the input to `sort`.
+- Source builds also report `merge_write_bytes` (intermediate merge writes
+  included in `spill_bytes`), `encoded_rows` (row payloads encoded as XJON),
+  `payload_buffers` (temporary XJON row buffers read across passes) and
+  `peak_group_rows` (largest group handed to a local map with bindings).
+  An in-budget group can have a nonzero row count with `materialized=false`.
+  The local map's own temporary arrays fall outside the grouping budget.
 
 **Process RSS can exceed the allowance.** Fixed control structures, the
 current input, comparison operands, per-item parsing and formatting scratch,

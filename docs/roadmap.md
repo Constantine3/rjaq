@@ -13,8 +13,9 @@ a user-visible improvement with evidence in the release notes.
 ## 0.12.0 · Nested groups and complex traces (P1)
 
 - [Reduce merge costs in #8](https://github.com/Constantine3/rjaq/issues/8)
-  for nested arrays, distinct counts and concurrent statistics. Rerun all 7
-  budget workloads, recording time, spill bytes and merge passes. Keep
+  for nested arrays, distinct counts and concurrent statistics. The
+  [source build measurements](ai-benchmarks.md#nested-groups-and-trace-joins)
+  cover time, spill bytes and merge passes for all 7 budget workloads. Keep
   median peak RSS below 16 MiB for each workload.
 - Extend the scale checks to [retries](../examples/ai/trace-latest.jq) and
   [OpenTelemetry spans](../examples/ai/otel.jq). Vary trace count and

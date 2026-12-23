@@ -402,6 +402,62 @@ def downstream_summaries(root):
     assert not list(root.iterdir())
 
 
+def nested_fields(root):
+    data = wire(dict(k=i % 11, id=i % 53, n=300-i) for i in range(300))
+    fields = "ids:(unique_by(.id)|length), values:(group_by(.id)|map(.[1].n)), sizes:(unique_by(.n)|length)"
+    query = "group_by(.k) | map({" + fields + "})"
+    for q in (query, "group_by(.k) | map(unique_by(.id)|length)"):
+        stats = measured(data, q, 2048, "-S", root=root)
+        assert stats["encoded_rows"] == stats["payload_buffers"] == 0
+        assert 0 < stats["merge_write_bytes"] < stats["spill_bytes"]
+    mixed = data + wire([dict(k=1, id="x", n=0), dict(k=2, id=5.0, n=0),
+                         dict(k=3, id=6), dict(k=4, id=1, n="x")])
+    stats = measured(mixed, query, 2048, root=root)
+    assert stats["payload_buffers"] >= stats["encoded_rows"] >= 4
+    for q in [query, "group_by(.k) | map({a:(unique_by(.k)|length)," + fields + "})",
+              "group_by(.k) | map(map(select(.n>1) | .id) | unique | length)"]:
+        measured(mixed, q, 1048576, "--no-spill")
+
+
+def trace_joins(root):
+    examples = Path(__file__).resolve().parents[1] / "examples/ai"
+    retry = (examples / "trace-latest.jq").read_text()
+    spans = (examples / "otel.jq").read_text()
+    # A later equal rank wins, including after the last stale snapshot.
+    # Some calls recover, others stay pending or finish in error.
+    attempts = wire(dict(run_id=r, event="tool", call_id=i, attempt=a, seq=seq,
+                         status=("error" if a == 1 or not final else ["ok", "started", "error"][i]))
+                    for seq, final in [(3, False), (1, False), (3, True), (2, False)]
+                    for r in reversed(range(60)) for i in range(3) for a in [2, 1])
+    edges = wire(dict(traceId=r, spanId=i, seq=seq, name="agent", status={"code": 1},
+                      parentSpanId=("" if i == "root" else parent if i == "b" else "lost"))
+                 for seq, parent in [(2, "missing"), (1, "old"), (2, "root")]
+                 for r in reversed(range(100)) for i in ["root", "b", "a"])
+    for query, rows, size in [(retry, attempts, 6), (spans, edges, 3)]:
+        for suffix, options in [("", []), (" | .[]", ["-S", "-e"]), ("", ["-C"])]:
+            stats = measured(rows, query + suffix, 32768, *options, root=root)
+            assert stats["peak_group_rows"] == size and not stats["materialized"], stats
+            assert stats["merge_passes"] >= 2 and stats["peak_pipeline_bytes"] > 0
+        assert measured(b"", query, 1024, root=root)["peak_group_rows"] == 0
+        failed(run(rows, query, "--max-group-bytes", "4096", "--no-spill"), 5, b"--no-spill")
+        failed(run(rows, query, "--max-group-bytes", "4096", full=True), 2, b"group spill")
+
+    huge = wire(dict(traceId=0, spanId=i, parentSpanId=i-1, name="m") for i in range(120))
+    stats = measured(huge, spans, 4096, root=root)
+    assert stats["peak_group_rows"] == 120 and stats["materialized"]
+    # A bad late group must suppress even the earlier staged output. All
+    # first-stage projections and second-stage keys precede map evaluation.
+    bad = wire(dict(run_id=100, event="usage", span_id=i, seq=3, input_tokens=v)
+               for i, v in enumerate([1, "x"]))
+    measured(attempts + bad, retry, 16384, root=root, error=True)
+    q = ("group_by(.id) | map(max_by(.seq) | {k:.x.key,v:.y.value}) | "
+         "group_by(.k.g) | map(map(.v) as $v | {bad:($v | add)})")
+    rows = [dict(id=i, x={"key": {"g": i//2}}, y={"value": i if i else "bad"}) for i in range(70)]
+    for extra in [[], [dict(id=71, x={"key": 1})], [dict(id=71, x={"key": 1}), dict(id=72, y=False)]]:
+        measured(wire(rows + extra), q, 8192, root=root, error=True)
+    assert not list(root.iterdir())
+
+
 def maps():
     data = wire([{"a": "left", "n": 1}, {"a": "right", "n": 2}, {}, None])
     for query, expected in [
@@ -437,5 +493,7 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     ordering(Path(temp))
     accounting(Path(temp))
     downstream_summaries(Path(temp))
+    nested_fields(Path(temp))
+    trace_joins(Path(temp))
 maps()
 print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")

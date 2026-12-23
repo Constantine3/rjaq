@@ -11,7 +11,8 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 ## 0.12.0 · 嵌套分组与复杂轨迹（P1）
 
 - [降低归并开销（#8）](https://github.com/Constantine3/rjaq/issues/8)，重点关注嵌套数组、去重计数和同组多项统计。
-  复测全部 7 项预算基准，记录耗时、溢写字节数和归并轮数，每项峰值 RSS 中位数保持在 16 MiB 以下。
+  [源码构建实测](ai-benchmarks.md#nested-groups-and-trace-joins)覆盖全部 7 项预算基准的耗时、
+  溢写字节数和归并轮数。每项峰值 RSS 中位数保持在 16 MiB 以下。
 - 将规模测试扩展到[重试轨迹](../examples/ai/trace-latest.jq)和
   [OpenTelemetry 追踪区段](../examples/ai/otel.jq)。分别增加轨迹数量和单条轨迹的大小，
   逐条处理已完成的轨迹，核对最终失败、待完成调用、缺失的父区段和父子关系输出顺序。

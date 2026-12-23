@@ -24,6 +24,7 @@ pub(super) enum Payload {
     Count(usize),
     Integers(i64, i64),
     Projected(i64),
+    Nested(i64, Option<i64>),
     Row(Value),
     Encoded(Vec<u8>),
 }
@@ -183,6 +184,8 @@ impl<'a> Writer<'a> {
             // After the index fills, most entries represent a single row.
             Payload::Count(1) => 8,
             Payload::Count(_) => 9,
+            Payload::Nested(_, None) => 10,
+            Payload::Nested(_, Some(_)) => 11,
             _ => 2,
         };
         let old = self.bytes.capacity();
@@ -204,7 +207,13 @@ impl<'a> Writer<'a> {
                 bytes.extend_from_bytes(&rank.to_le_bytes());
                 bytes.extend_from_bytes(&value.to_le_bytes());
             }
+            Payload::Nested(first, second) => {
+                bytes.extend_from_bytes(&first.to_le_bytes());
+                if let Some(n) = second { bytes.extend_from_bytes(&n.to_le_bytes()); }
+            }
             Payload::Row(value) => {
+                let rows = &self.budget.stats.encoded;
+                rows.set(rows.get().saturating_add(1));
                 json::append_json(bytes, value);
                 bytes.push(b'\n');
             }
@@ -278,6 +287,8 @@ fn payload(input: &mut BufReader<File>, tag: u8) -> Result<Payload, Failure> {
         2 => Payload::Encoded(line(input)?),
         3 => Payload::Projected(integer(input)?),
         8 => Payload::Count(1),
+        10 => Payload::Nested(integer(input)?, None),
+        11 => Payload::Nested(integer(input)?, Some(integer(input)?)),
         9 => {
             let mut count = [0u8; size_of::<usize>()];
             input.read_exact(&mut count).map_err(disk)?;
@@ -394,7 +405,12 @@ fn merge(
         if run.held != 0 { b.charge(&b.stats.merge, run.held, 0); }
         run.held = 0;
         run.rewind = 0;
-        emit(key, payload(&mut run.stream, tag)?)?;
+        let row = payload(&mut run.stream, tag)?;
+        if matches!(row, Payload::Encoded(_)) {
+            let buffers = &b.stats.payload_buffers;
+            buffers.set(buffers.get().saturating_add(1));
+        }
+        emit(key, row)?;
         run.peek(b)?;
         reread = reread || run.rewind != 0;
         run.park()?;
@@ -407,7 +423,11 @@ fn merge(
 fn combine(budget: Budget<'_>, runs: &mut Vec<(usize, File)>) -> Result<(), Failure> {
     let mut out = Writer::new(budget)?;
     let tail = runs.split_off(runs.len().saturating_sub(FAN_IN));
+    let before = budget.stats.spilled.get();
     let level = merge(budget, tail, &mut |key, row| out.push(&key, &row))?;
+    let written = budget.stats.spilled.get().saturating_sub(before);
+    let total = &budget.stats.rewritten;
+    total.set(total.get().saturating_add(written));
     runs.push((level, out.finish()?));
     Ok(())
 }
@@ -501,7 +521,7 @@ impl Sorter {
     #[unconfined]
     pub(super) fn push(
         &mut self, g: &Grouping, budget: Budget<'_>, row: &Value,
-        mut stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
+        stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
     ) -> Result<(), Failure> {
         let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
         let mut slot = usize::MAX;
@@ -510,6 +530,14 @@ impl Sorter {
             slot = i;
             Payload::Count(1)
         } else { g.payload(&key, row) };
+        self.insert(budget, key, row, slot, stage, siblings)
+    }
+
+    #[unconfined]
+    pub(super) fn insert(
+        &mut self, budget: Budget<'_>, key: Value, row: Payload, slot: usize,
+        mut stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
+    ) -> Result<(), Failure> {
         let extra = extra_bytes(&key, &row);
         let limit = budget.limit;
         if !fits(size_of::<Record>(), extra, limit) {
@@ -563,11 +591,20 @@ impl Sorter {
 
     #[unconfined]
     pub(super) fn reduce(
-        mut self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
+        self, g: &Grouping, budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
         next: Option<&mut Next<'_>>,
     ) -> Result<Value, Failure> {
-        self.release_counts(budget);
         let mut sorted = Sorted::new(g, budget, stage, depth, next);
+        self.visit(budget, &mut |key, row| sorted.push(key, row))?;
+        sorted.finish()
+    }
+
+    #[unconfined]
+    pub(super) fn visit(
+        mut self, budget: Budget<'_>,
+        emit: &mut (dyn FnMut(Value, Payload) -> Result<(), Failure> + Drop + std::marker::Unconditional),
+    ) -> Result<(), Failure> {
+        self.release_counts(budget);
         let mut runs = self.runs;
         let mut held = self.buffer.used;
         if runs.is_empty() {
@@ -577,7 +614,7 @@ impl Sorter {
                 let extra = extra_bytes(&record.key, &record.row);
                 held = held.saturating_sub(extra);
                 budget.resize(extra, 0);
-                sorted.push(record.key, record.row)?;
+                emit(record.key, record.row)?;
             }
             budget.resize(held, 0);
         } else {
@@ -588,9 +625,9 @@ impl Sorter {
             }
             budget.resize(held, 0);
             while runs.len() > FAN_IN { combine(budget, &mut runs)?; }
-            merge(budget, runs, &mut |key, row| sorted.push(key, row))?;
+            merge(budget, runs, emit)?;
         }
-        sorted.finish()
+        Ok(())
     }
 }
 

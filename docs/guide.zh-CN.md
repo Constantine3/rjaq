@@ -302,6 +302,12 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   可先对重复键计数再排序。索引计入共享预算，切换到磁盘排序时保留已有计数。
   如果 `if` 分支或 `//` 右侧需要单独归约，rjaq 可以回到通用求值器，跳过未选中的计算。
   参见[不同输入规模的实测结果](ai-benchmarks.md#streaming-summaries-and-repeated-grouping)。
+- 从当前源码构建时，[重试](../examples/ai/trace-latest.jq)和
+  [追踪区段](../examples/ai/otel.jq)查询会将选出的快照按运行或轨迹排序，
+  逐组执行最后的映射。通用求值器仍需保留当前组、组内局部数组和结果对象。
+  单条轨迹很大时，RSS 仍会增长。如果当前组发生溢写，rjaq 会在求值前将该组
+  读回为数组。有副作用或包含不支持表达式的分组映射仍走普通求值路径。
+  参见[两种规模测试](ai-benchmarks.md#nested-groups-and-trace-joins)。
 - 用 `--spill-dir DIR` 指定留有归并空间的本地磁盘目录。默认使用 `TMPDIR` 或 `/tmp`。
   临时文件以 `0600` 权限独占创建，使用前移除目录项，关闭时回收，数据未加密。
   用 `--no-spill` 替换 `--spill-dir DIR` 后，需要溢写时以状态码 5 退出。
@@ -319,8 +325,13 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   直接输出标量时暂存开销可以为零，`output_bytes` 仍统计实际写出的字节，包括行尾符。
 - `spill_bytes` 统计临时文件的累计写入字节，包括归并重写、回读数据和暂存输出。
   `merge_passes` 是文件内最长归并路径的轮数，包含最后一次多路归并。
-  仅读取单路文件不增加轮数。`materialized` 表示是否向需要完整数组的表达式
-  交付过物化数组，例如通用的 `sort`。
+  仅读取单路文件不增加轮数。`materialized` 表示是否为通用求值器重建过完整的
+  中间数组，包括溢写后读回的单组数据或交给 `sort` 的全部输入。
+- 从当前源码构建时还会报告 `merge_write_bytes`（计入 `spill_bytes` 的中间归并写入量）、
+  `encoded_rows`（以 XJON 编码的记录负载数）、`payload_buffers`（各轮读取
+  XJON 记录负载时创建的临时缓冲区总数）和 `peak_group_rows`（交给含变量绑定的
+  局部映射的最大分组行数）。组内数据能放入预算时，行数可以大于零且
+  `materialized=false`。局部映射在求值期间建立的临时数组不计入分组预算。
 
 **进程峰值常驻内存可能超过预算。** 固定控制结构、当前输入、比较操作数、单项解析和
 格式化临时空间、诊断文本以及通用求值器都需要额外内存。依赖完整数组的过滤器、

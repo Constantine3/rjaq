@@ -28,7 +28,8 @@ taskset -c 26 python3 scripts/bench-ai.py --rjaq /path/to/rjaq-0.11.0 \
 The [0.10.0 report](https://github.com/Constantine3/rjaq/blob/v0.10.0/docs/ai-benchmarks.md)
 documents the earlier trace memory checks. The
 [0.11.0 checks](#streaming-summaries-and-repeated-grouping) cover streaming
-summaries and repeated grouping.
+summaries and repeated grouping. The [source build measurements](#nested-groups-and-trace-joins)
+cover nested groups, retries and OpenTelemetry span links.
 
 Each invocation reads the same regular file through stdin and uses compact
 output. The harness verifies exit status, empty stderr and exact stdout
@@ -214,6 +215,106 @@ and startup costs can affect short timings. Compare tools within a row.
 | Group 200,000 calls again by latest token count | 395.82 / 3.83 | 304.18 / 3.86 |
 | Join 2,048 response chunks into one 16 MiB string | 56.55 / 9.71 | 55.88 / 9.73 |
 | Compute three nested statistics and emit token arrays | 853.83 / 6.83 | 855.96 / 6.61 |
+
+## Nested groups and trace joins
+
+For [#8](https://github.com/Constantine3/rjaq/issues/8), both binaries ran
+on CPU 18 of the same AMD EPYC 9K65 host. The [raw samples](benchmarks/issue-8.jsonl)
+identify each binary by SHA-256. The source build (`542b6f6a4e5d`) still
+prints `rjaq 0.11.0`. Use a fresh build for the candidate.
+
+```sh
+taskset -c 18 python3 scripts/bench-ai.py --rjaq ./bazel-bin/rjaq \
+  --before /path/to/rjaq-0.10.0 --jq '' --jaq '' \
+  --budget-suite --budget-stats --repeat 5 > budgets.jsonl
+taskset -c 18 python3 scripts/bench-ai.py --rjaq ./bazel-bin/rjaq \
+  --before /path/to/rjaq-0.10.0 --jq '' --jaq '' \
+  --trace-scale --repeat 3 > traces.jsonl
+```
+
+Each cell below gives **0.10.0 → source build**. Times and peak RSS are
+medians of five samples after one warmup. Separate `--group-stats` runs
+measure spill traffic and merge depth for both programs. All outputs matched
+the Python results byte for byte and all shared peaks stayed within 1 MiB.
+
+| [Budget workload](#nested-groups-and-output) | Time (ms) | Peak RSS (MiB) | Spill (bytes) | Passes |
+|---|---:|---:|---:|---:|
+| Nested distinct | 529.008 → 352.510 | 4.828 → 3.816 | 45,694,690 → 18,206,683 | 3 → 2 |
+| Output objects | 321.281 → 322.158 | 3.828 → 3.816 | 23,680,167 → 23,680,167 | 2 → 2 |
+| Nested arrays | 609.946 → 397.484 | 5.578 → 4.316 | 67,353,267 → 30,066,137 | 3 → 2 |
+| Pipeline fold | 299.960 → 308.189 | 3.828 → 3.816 | 18,607,275 → 18,607,275 | 2 → 2 |
+| Regroup | 342.466 → 282.674 | 3.828 → 3.816 | 22,285,066 → 18,607,275 | 2 → 2 |
+| Response chunks | 55.516 → 54.258 | 9.703 → 9.691 | 46,351,755 → 46,351,755 | 2 → 2 |
+| Shared budget | 847.004 → 629.613 | 7.078 → 6.066 | 79,590,686 → 40,358,484 | 3 → 2 |
+
+Nested distinct, nested arrays and shared budget took 33.4%, 34.8% and
+25.7% less time, respectively. Their slowest candidate runs (356.05,
+398.22 and 631.15 ms) finished faster than the fastest baseline runs
+(527.05, 607.48 and 842.59 ms).
+Output objects took 0.3% longer, with overlapping ranges. The pipeline
+fold took 2.7% longer (306.05–310.54 vs 299.54–302.24 ms).
+
+A second five-sample run (`budget-repeat`) reproduced the three reductions
+within 0.3 percentage points. Output objects and the pipeline fold took
+1.0% and 2.9% longer. All seven median RSS values, spill counts and merge
+depths matched the first run for both binaries.
+
+An earlier instrumented build measured the cost of carrying full row
+payloads through the sort. Each of the three nested workloads encoded
+400,000 rows once.
+Intermediate merges forwarded those bytes but still allocated a temporary
+buffer on each payload read. These counts cover the XJON payload path
+only. They exclude keys, other allocations and replay files.
+
+| Workload | Temporary payload buffers in control | Intermediate merge writes in bytes, control → source |
+|---|---:|---:|
+| Nested distinct | 1,132,036 | 27,916,894 → 7,806,667 |
+| Nested arrays | 1,189,025 | 40,807,481 → 12,282,131 |
+| Shared budget | 1,189,025 | 49,406,684 → 18,936,244 |
+
+When nested counts and positional projections use at most two integer
+fields, sibling groups can share the same compact record. These three
+inputs then need zero XJON payload encodings and zero temporary XJON
+payload buffers. Rows with missing fields, decimals or other types can
+use the full representation in the same run.
+
+### Scaling retries and span links
+
+The harness checks the unchanged [retry](../examples/ai/trace-latest.jq)
+and [span](../examples/ai/otel.jq) filters against both ordinary evaluation
+and independent Python answers. Each table entry is median **ms / peak RSS
+in MiB** over three samples. First grow the number of traces, keeping 36
+winning snapshots per run or 16 spans per trace.
+
+| Traces | Retries 0.10.0 | Retries source | Spans 0.10.0 | Spans source |
+|---:|---:|---:|---:|---:|
+| 128 | 73.58 / 7.52 | 72.48 / 4.32 | 26.81 / 5.33 | 27.68 / 4.57 |
+| 512 | 300.11 / 17.00 | 295.70 / 4.32 | 117.57 / 14.16 | 117.51 / 5.07 |
+| 2,048 | 1302.84 / 58.66 | 1295.48 / 4.82 | 511.69 / 40.21 | 508.18 / 5.82 |
+
+The first grouping selects the latest snapshots. A second stable sort
+puts each run or trace together. The final map evaluates one group at a
+time and stages its output until the query succeeds. At 2,048 traces,
+spill traffic grew from 99,256,737 to 113,651,401 bytes for retries and
+from 38,933,078 to 43,475,106 for spans. All six source runs reported
+`materialized=false`. Version 0.10.0 rebuilt the entire intermediate array.
+
+Now grow a single run or trace. The left column gives the two values of
+`peak_group_rows` for retries and spans.
+
+| Winners / spans | Retries 0.10.0 | Retries source | Spans 0.10.0 | Spans source |
+|---:|---:|---:|---:|---:|
+| 36 / 16 | 1.77 / 2.58 | 1.81 / 2.57 | 1.53 / 2.58 | 1.55 / 2.57 |
+| 576 / 256 | 8.68 / 4.08 | 8.95 / 3.82 | 3.26 / 3.33 | 3.31 / 3.57 |
+| 4,608 / 2,048 | 73.83 / 8.02 | 79.58 / 7.79 | 27.17 / 5.58 | 28.00 / 5.57 |
+
+The evaluator still needs a complete group. The sort, in-memory group
+buffer and staged output share the budget. A spilled group is read back
+as an array for evaluation (`materialized=true` for the 4,608-row run).
+That array and local values such as the attempts, latest calls, usage,
+span IDs, children and edge list can grow with the largest trace. The
+16 MiB RSS check applies to the seven budget workloads and the many-trace
+fixtures. Single-trace cases record growth without imposing this ceiling.
 
 ## Streaming summaries and repeated grouping
 
@@ -416,8 +517,9 @@ group_by(.run) | map(map(.delta) | add)
 group_by(.seq) | map({calls:(unique_by(.call_id)|length),sizes:(unique_by(.tokens)|length),tokens:(group_by(.call_id)|map(.[0].tokens))})
 ```
 
-The harness runs `--group-stats` once more outside the timer for each
-0.11.0 query and the 0.10.0 regroup control. It verifies identical stdout
+The published run collected `--group-stats` outside the timer for each
+0.11.0 query and the 0.10.0 regroup control. The current harness collects
+both sides for all seven queries with `--budget-stats`. It verifies identical stdout
 and checks the budget. All sizes below are bytes. Spill traffic includes intermediate writes and
 temporary output. Passes count the deepest chain of merges. The last
 column counts bytes written to stdout. Independent peaks occur at
