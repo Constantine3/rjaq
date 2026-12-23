@@ -1,5 +1,6 @@
 //! Choose the input reader and its per-file state before any records are read.
 mod mode;
+pub(crate) mod view;
 use mode::{Limit, Mode};
 use crate::cli::{Bindings, Options};
 use crate::json::{self, Value};
@@ -81,47 +82,26 @@ pub(crate) fn choose<'e>(
 
 // Only a literal path may observe a projected record. A computed index
 // can consult siblings, and input/inputs must still see complete records.
-fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
-    use parser::Expr;
-    if let Expr::Pipe(left, right) = expr {
-        // The same conservative check used for batching establishes
-        // that the remainder of this pipeline cannot read other inputs.
-        batch_output(right)?;
-        return projection(left);
-    }
-    let Expr::Path(base, steps) = expr else {
-        return None;
-    };
-    if !matches!(base.as_ref(), Expr::Id) {
-        return None;
-    }
-    fixed_keys(steps)
-}
-
-pub(crate) fn fixed_keys(steps: &[parser::Step]) -> Option<Vec<Value>> {
-    use parser::{Expr, Lookup};
-    let mut path = Vec::new();
-    for step in steps {
-        if step.range {
-            return None;
+fn projection(expr: &Expr) -> Option<Vec<Value>> {
+    let mut first = None;
+    view::stages(expr, &mut |stage| {
+        if first.is_none() {
+            first = Some(view::Path::new(stage)?);
+        } else {
+            // Only check that later stages cannot read other inputs.
+            // They still execute as written, even if they are also paths.
+            batch_stage(stage)?;
         }
-        path.push(match &step.lookup {
-            Lookup::Key(key) => Value::Str(key.clone()),
-            Lookup::Index(Expr::Literal(Value::Str(key))) => Value::Str(key.clone()),
-            Lookup::Index(Expr::Literal(Value::Int(i))) if *i >= 0 => Value::Int(*i),
-            _ => return None,
-        });
-    }
-    Some(path)
+        Some(())
+    })?;
+    first?.retained()
 }
 
 // A select followed by a projection can only observe the fields used by
 // its predicate and its output. Keep whole subtrees for those fields and
 // leave evaluation (including errors and optional paths) to the interpreter.
-pub(crate) fn selected_fields(expr: &parser::Expr) -> Option<Vec<String>> {
-    use parser::Expr;
-    let Expr::Pipe(left, right) = expr else { return None };
-    let Expr::Call(name, args) = left.as_ref() else { return None };
+pub(crate) fn selected_fields(expr: &Expr) -> Option<Vec<String>> {
+    let (Expr::Call(name, args), Some(right)) = view::split(expr) else { return None };
     let [condition] = args.as_slice() else { return None };
     if name != "select" {
         return None;
@@ -134,12 +114,11 @@ pub(crate) fn selected_fields(expr: &parser::Expr) -> Option<Vec<String>> {
 
 // Reject anything that might inspect the whole record, read another
 // input, or invoke a user-defined filter.
-fn collect_fields(expr: &parser::Expr, fields: &mut Vec<String>) -> Option<()> {
-    use parser::Expr;
+fn collect_fields(expr: &Expr, fields: &mut Vec<String>) -> Option<()> {
     match expr {
         Expr::Literal(_) | Expr::Var(_) => (),
-        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
-            let path = fixed_keys(steps)?;
+        Expr::Path(..) => {
+            let path = view::Path::new(expr)?.retained()?;
             let Value::Str(key) = path.first()? else { return None };
             fields.push(key.clone());
         }
@@ -164,8 +143,17 @@ fn collect_fields(expr: &parser::Expr, fields: &mut Vec<String>) -> Option<()> {
 // A static pipeline can batch writes until the input record ends, even
 // when fromjson yields several values. Return None if the filter could
 // read additional input or emit diagnostics between outputs.
-fn batch_output(expr: &parser::Expr) -> Option<bool> {
-    use parser::Expr;
+fn batch_output(expr: &Expr) -> Option<bool> {
+    let mut batch = false;
+    view::stages(expr, &mut |stage| {
+        // Even after a generator, check every subsequent stage for effects.
+        batch |= batch_stage(stage)?;
+        Some(())
+    })?;
+    Some(batch)
+}
+
+fn batch_stage(expr: &Expr) -> Option<bool> {
     match expr {
         Expr::Id | Expr::Literal(_) => Some(false),
         Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id)
@@ -173,7 +161,7 @@ fn batch_output(expr: &parser::Expr) -> Option<bool> {
         {
             Some(steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each)))
         }
-        Expr::Pipe(left, right) | Expr::Alt(left, right) => {
+        Expr::Alt(left, right) => {
             let left = batch_output(left)?;
             let right = batch_output(right)?;
             Some(left || right)

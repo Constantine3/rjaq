@@ -1,5 +1,6 @@
 //! Inspect the decision separately from the values emitted by its executor.
 mod reference;
+mod view;
 
 use super::{choose, Input, Limit, Mode, Plan};
 use crate::cli::Options;
@@ -118,6 +119,31 @@ fn select_can_keep_projected_fields_without_a_direct_result() {
 }
 
 #[test]
+fn selection_distinguishes_constants_fields_and_whole_rows() {
+    let opts = Options::default();
+    let expr = parse("select(.ok) | {n,copy:.n}").unwrap();
+    let Plan::Direct { fields, .. } = plan(&expr, &opts) else { panic!("expected selection"); };
+    assert!(fields.iter().any(|k| k == "ok") && fields.iter().any(|k| k == "n"));
+    let expr = parse("select(1) | 7").unwrap();
+    assert!(matches!(plan(&expr, &opts), Plan::Direct { fields, .. } if fields.is_empty()));
+    let expr = parse("select(.ok) | .").unwrap();
+    assert!(matches!(plan(&expr, &opts), Plan::Regular { input: Input::Records, .. }));
+}
+
+#[test]
+fn empty_item_paths_keep_rows_while_empty_field_lists_skip_them() {
+    use crate::json::ArraySink;
+    let fold = |code: &str| aggregate::plan(&parse(code).unwrap(), &Vec::new()).unwrap().1;
+    assert!(fold("map(1) | add").item_path().is_none());
+    assert!(matches!(fold("map(.) | add").item_path(), Some([])));
+    assert!(matches!(fold("map(.a) | add").item_path(), Some([Value::Str(k)]) if k == "a"));
+    let filtered = fold("map(select(.a) | .) | add");
+    assert!(filtered.item_fields().is_none());
+    assert!(matches!(filtered.item_path(), Some([])));
+    assert!(matches!(fold("map(select(1)) | length").item_fields(), Some([])));
+}
+
+#[test]
 fn fixed_paths_folds_summaries_and_whole_records() {
     let opts = Options::default();
     let path = parse(".usage.total").unwrap();
@@ -180,6 +206,12 @@ fn batching_does_not_change_the_reader() {
     let mut opts = Options::default();
     let each = parse(".[]").unwrap();
     assert!(matches!(plan(&each, &opts), Plan::Regular { input: Input::Records, batch: true }));
+    let projected = parse("(.a | .[]) | .b").unwrap();
+    assert!(matches!(plan(&projected, &opts), Plan::Regular { input: Input::Path(_), batch: true }));
+    let effect = parse(".a | .[] | inputs").unwrap();
+    assert!(matches!(plan(&effect, &opts), Plan::Regular { input: Input::Records, batch: false }));
+    let alt = parse("(.a | .[]) // .b").unwrap();
+    assert!(matches!(plan(&alt, &opts), Plan::Regular { input: Input::Records, batch: true }));
     opts.unbuffered = true;
     assert!(matches!(plan(&each, &opts), Plan::Regular { input: Input::Records, batch: false }));
 }

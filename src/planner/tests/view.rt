@@ -1,0 +1,84 @@
+//! Inspect the borrowed syntax separately from the chosen execution plan.
+use crate::aggregate;
+use crate::json::{ArraySink, Value};
+use crate::parser::{parse, Expr};
+use crate::planner::{projection, view};
+
+fn stages(expr: &Expr) -> Vec<&Expr> {
+    let mut items = Vec::new();
+    view::stages(expr, &mut |stage| {
+        items.push(stage);
+        Some(())
+    }).unwrap();
+    items
+}
+
+#[test]
+fn ordered_stages_keep_the_original_splits() {
+    for (code, grouped_left) in [
+        (".rows | map(.n) | add", false),
+        ("(.rows | map(.n)) | add", true),
+    ] {
+        let expr = parse(code).unwrap();
+        let (left, right) = view::split(&expr);
+        assert_eq!(matches!(left, Expr::Pipe(..)), grouped_left);
+        assert_eq!(matches!(right.unwrap(), Expr::Pipe(..)), !grouped_left);
+        let items = stages(&expr);
+        let [rows, map, add] = items.as_slice() else { panic!("expected three stages"); };
+        assert!(matches!(view::Path::new(rows).unwrap().retained().unwrap().as_slice(),
+                         [Value::Str(k)] if k == "rows"));
+        assert!(matches!(map, Expr::Call(n, args) if n == "map" && args.len() == 1));
+        assert!(matches!(add, Expr::Call(n, args) if n == "add" && args.is_empty()));
+    }
+}
+
+#[test]
+fn identities_stay_visible_and_nested_pipes_stay_opaque() {
+    let expr = parse("map(.a | .b) | . | (.a | .b).c").unwrap();
+    assert!(matches!(stages(&expr).as_slice(), [Expr::Call(..), Expr::Id, Expr::Path(..)]));
+    let def = parse("def f: .a | .b; f | .c").unwrap();
+    assert!(matches!(stages(&def).as_slice(), [Expr::Def(..)]));
+    for code in ["(.usage | .total) | .", ".usage | .total | ."] {
+        let expr = parse(code).unwrap();
+        assert!(matches!(projection(&expr).unwrap().as_slice(), [Value::Str(k)] if k == "usage"));
+    }
+    assert!(projection(&parse(".usage | .total | inputs").unwrap()).is_none());
+}
+
+#[test]
+fn optional_steps_can_be_retained_but_are_not_single_valued() {
+    for code in [r#".a["b.c"][2]"#, r#".a?["b.c"][2]"#] {
+        let expr = parse(code).unwrap();
+        let path = view::Path::new(&expr).unwrap();
+        assert!(matches!(path.base, Expr::Id));
+        let [a, b, c] = path.steps else { panic!("expected three steps"); };
+        assert_eq!(a.optional, code.contains('?'));
+        assert!(!b.optional && !c.optional);
+        assert!(matches!(path.retained().unwrap().as_slice(),
+            [Value::Str(x), Value::Str(y), Value::Int(2)] if x == "a" && y == "b.c"));
+        assert_eq!(view::single_keys(path.steps).is_some(), !a.optional);
+    }
+    let expr = parse("$row.n").unwrap();
+    let var = view::Path::new(&expr).unwrap();
+    assert!(matches!(var.base, Expr::Var(name) if name == "row"));
+    assert!(var.retained().is_none());
+    let reduce = parse("reduce .[] as $row (0; . + $row.n)").unwrap();
+    let (_, fold) = aggregate::plan(&reduce, &Vec::new()).unwrap();
+    assert!(matches!(fold.item_path(), Some([Value::Str(k)]) if k == "n"));
+}
+
+#[test]
+fn unsupported_steps_and_roots_are_never_fixed_paths() {
+    for code in [".[.key]", ".[-1]", ".[0:1]", ".[]"] {
+        let expr = parse(code).unwrap();
+        let path = view::Path::new(&expr).unwrap();
+        assert_eq!(path.steps.iter().any(|s| s.range), code == ".[0:1]");
+        assert!(path.retained().is_none());
+        assert!(view::single_keys(path.steps).is_none());
+    }
+    for code in ["def f: .; f | .n", "unknown(.a)", "(.a).b", "(f).n"] {
+        let expr = parse(code).unwrap();
+        assert!(projection(&expr).is_none());
+        assert!(aggregate::plan(&expr, &Vec::new()).is_none());
+    }
+}

@@ -1,0 +1,74 @@
+//! Borrow the parsed filter during planning. A rule can inspect stages in
+//! order, but must check the original splits before consuming a subtree.
+//! Unknown stages stay opaque. Rejecting a match leaves the original
+//! expression available to the next rule and to the ordinary evaluator.
+use crate::json::Value;
+use crate::parser::{Expr, Lookup, Step};
+
+// Preserve the actual grouping. In (a | b) | c the head is still (a | b).
+pub(crate) fn split(expr: &Expr) -> (&Expr, Option<&Expr>) {
+    match expr {
+        Expr::Pipe(left, right) => (left, Some(right)),
+        _ => (expr, None),
+    }
+}
+
+// Visit just this pipe spine. Keep identities and never enter a call,
+// definition, path base or other stage to discover more pipes.
+pub(crate) fn stages<'e>(
+    expr: &'e Expr,
+    visit: &mut (impl FnMut(&'e Expr) -> Option<()> + Drop + std::marker::Unconditional),
+) -> Option<()> {
+    let (head, tail) = split(expr);
+    if let Some(rest) = tail {
+        stages(head, visit)?;
+        stages(rest, visit)
+    } else {
+        visit(head)
+    }
+}
+
+// One segment only. Keep the base and the original optional and range
+// flags until the consumer has checked its own root and cardinality.
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct Path<'e> {
+    pub(crate) base: &'e Expr,
+    pub(crate) steps: &'e [Step],
+}
+
+impl<'e> Path<'e> {
+    pub(crate) fn new(expr: &'e Expr) -> Option<Self> {
+        match expr {
+            Expr::Path(base, steps) => Some(Self { base, steps }),
+            Expr::Id | Expr::Var(_) => Some(Self { base: expr, steps: &[] }),
+            _ => None,
+        }
+    }
+
+    // A reader can retain an optional lookup because the original filter
+    // still decides whether a failed lookup emits a result.
+    pub(super) fn retained(self) -> Option<Vec<Value>> {
+        if !matches!(self.base, Expr::Id) || self.steps.is_empty() { return None; }
+        fixed_keys(self.steps)
+    }
+}
+
+// A compiled mapper must produce exactly one value, including when its
+// path is the empty identity. A generator checks its two sides separately.
+pub(crate) fn single_keys(steps: &[Step]) -> Option<Vec<Value>> {
+    if steps.iter().any(|step| step.optional) { return None; }
+    fixed_keys(steps)
+}
+
+fn fixed_keys(steps: &[Step]) -> Option<Vec<Value>> {
+    let mut keys = Vec::new();
+    for step in steps {
+        if step.range { return None; }
+        keys.push(match &step.lookup {
+            Lookup::Key(k) | Lookup::Index(Expr::Literal(Value::Str(k))) => Value::Str(k.clone()),
+            Lookup::Index(Expr::Literal(Value::Int(i))) if *i >= 0 => Value::Int(*i),
+            _ => return None,
+        });
+    }
+    Some(keys)
+}

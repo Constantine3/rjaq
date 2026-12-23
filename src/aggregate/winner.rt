@@ -5,6 +5,7 @@ use std::rc::Rc;
 use super::{condition, field, path, Field, Needs, Node};
 use crate::json::{self, Value};
 use crate::parser::Expr;
+use crate::planner::view;
 use crate::{eval, ops};
 
 #[derive(Drop)]
@@ -60,10 +61,7 @@ impl Projection {
 
 impl Choice {
     pub(super) fn compile(expr: &Expr) -> Option<Rc<Self>> {
-        let (head, tail) = match expr {
-            Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
-            _ => (expr, None),
-        };
+        let (head, tail) = view::split(expr);
         let Expr::Call(name, args) = head else { return None; };
         let [arg] = args.as_slice() else { return None; };
         let maximum = match name.as_str() {
