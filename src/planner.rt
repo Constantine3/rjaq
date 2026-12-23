@@ -59,6 +59,10 @@ pub(crate) fn choose<'e>(
         }
         None => {}
     }
+    // Keep explicit limits on the original set of streamable filters.
+    if opts.slurp && mode.aggregate() && let Some(plan) = aggregate::identity_count(expr) {
+        return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail: None });
+    }
     if mode.summary() && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
         return Ok(Plan::Summary(root));
     }

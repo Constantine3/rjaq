@@ -32,6 +32,11 @@ fn all_input_modes_match_the_reader_table() {
     let pipe = parse(".usage | .total").unwrap();
     let nested = parse("(.usage).total").unwrap();
     let count = parse("group_by(.k) | length").unwrap();
+    let identities = [
+        parse("group_by(.k) | . | length").unwrap(),
+        parse("(group_by(.k) | length) | .").unwrap(),
+        parse("group_by(. | .k) | length").unwrap(),
+    ];
     let summary = parse("{n:length}").unwrap();
     let event = parse(".[0]").unwrap();
     for bits in 0u8..128 {
@@ -60,6 +65,11 @@ fn all_input_modes_match_the_reader_table() {
         assert!(matches!(route(&pipe), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&nested), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&count), Ok(Plan::Aggregate { .. })) == fold);
+        for expr in &identities {
+            let result = route(expr);
+            assert!(matches!(result, Ok(Plan::Aggregate { .. })) == (bits == 68));
+            assert_eq!(result.is_err(), limit.is_some());
+        }
         assert!(matches!(route(&summary), Ok(Plan::Summary(_))) == summarize);
         assert!(matches!(route(&event), Ok(Plan::PlannedEvents(_))) == events);
     }
@@ -184,6 +194,27 @@ fn folds_summaries_and_whole_records() {
     for code in [".[.key]", "select(.ok) | .", ".usage | input"] {
         let expr = parse(code).unwrap();
         assert!(matches!(plan(&expr, &opts), Plan::Regular { input: Input::Records, .. }));
+    }
+}
+
+#[test]
+fn distinct_counts_require_one_identity_and_a_single_mandatory_field() {
+    let opts = options(68);
+    for code in [
+        "group_by(.k)", "group_by(.k) | .", "group_by(.k) | . | map(length)",
+        "group_by(.k) | . | length | add", "(group_by(.k) | length) | type",
+        "group_by(.k) | . | . | length", "group_by(. | .k) | . | length",
+        "group_by(. | .k?) | length", "group_by(.k.n) | . | length",
+        "group_by(. | .[0]) | length", "group_by(.[$key]) | . | length",
+        "group_by(. | $row.k) | length", "group_by(. | .[]) | length",
+        "group_by(.k, .v) | . | length", "group_by([.k]) | . | length",
+        "unique_by(.k) | . | length", "INDEX(. | .k) | length", "JOIN(. | .k) | length",
+        "group_by(.k; .v) | . | length", "group_by(. | .k) | length(.)",
+    ] {
+        // Inspect syntax directly, including unknown calls and unsupported arities.
+        let expr = parse(code).unwrap();
+        let result = choose(&expr, &Vec::new(), "json", &opts).unwrap();
+        assert!(matches!(result, Plan::Regular { input: Input::Records, .. }), "{}", code);
     }
 }
 

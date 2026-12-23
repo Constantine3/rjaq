@@ -639,6 +639,102 @@ The test checks every answer and peak RSS. These numeric fixtures allow
 per key for counts and 96 for sums. The [0.6.0 report](https://github.com/Constantine3/rjaq/blob/v0.6.0/docs/ai-benchmarks.md#scale-with-the-number-of-groups)
 also covers ten million keys.
 
+## Counting distinct groups
+
+For ordinary JSON input with `-s`, the [#43 change](https://github.com/Constantine3/rjaq/issues/43)
+keeps just the key index when a distinct count includes one identity
+filter (`.`) in any of the three positions below. It requires the built-in
+`group_by` and `length` and a single mandatory field with a literal string
+name. The reader validates the rest of each record. Missing and null keys
+share a group, while `1` and `"1"` select different groups.
+
+The [fixture](../tests/group_scale.py) contains two shuffled passes over
+100,000 IDs. All six filters printed `100000` followed by a newline, with
+exit status 0 and empty stderr. The last row uses a function to force
+the ordinary evaluator, which still builds the groups.
+
+Both source builds report `rjaq 0.14.0`. The parent is
+[`eb97104`](https://github.com/Constantine3/rjaq/commit/eb9710415b1653022dbc6a23beadc3ac872ea4e8).
+The [equivalent queries](benchmarks/equivalent-group-count-eb97104.jsonl) and
+[general controls](benchmarks/general-group-count-eb97104.jsonl) record
+each executable's SHA-256. Both ran on CPU 26 on Linux x86-64 (AMD EPYC
+9K65) with Python 3.15.3 and GNU time 1.9. Each build and filter had one
+warmup and five interleaved runs with seed 617. Cells give independent
+medians of **wall time in ms / peak RSS in MiB**. The last column compares
+each new time with the new first row.
+
+| Filter | `eb97104` | With #43 | Time change | Relative to first row |
+|---|---:|---:|---:|---:|
+| `group_by(.call_id) \| length` | 41.021 / 6.090 | 40.906 / 6.094 | -0.28% | 1.000× |
+| `group_by(.call_id) \| . \| length` | 107.322 / 93.664 | 39.745 / 6.094 | -62.97% | 0.972× |
+| `(group_by(.call_id) \| length) \| .` | 105.921 / 93.664 | 40.252 / 6.094 | -62.00% | 0.984× |
+| `group_by(.["call_id"]) \| length` | 41.693 / 6.090 | 40.348 / 6.094 | -3.23% | 0.986× |
+| `group_by(. \| .call_id) \| length` | 236.649 / 117.418 | 40.251 / 6.094 | -82.99% | 0.984× |
+| `def ordinary: .; ordinary \| (group_by(.call_id) \| length)` | 104.161 / 93.520 | 108.816 / 93.523 | +4.47% | 2.660× |
+
+The three new cases took 39.745–40.252 ms, below the 55.18 ms limit
+(1.30 times the first row plus 2 ms). Peak RSS fell by 87.570–111.324 MiB.
+All five filters that use the index stayed below 12 MiB.
+
+### Explicit group limits
+
+The planner checks the existing limit rules before trying the new forms.
+On two input lines, `{"call_id":0}` and `{"call_id":1}`, both builds gave
+the following results with `-cs`. Errors produced no stdout. The
+[CLI tests](../tests/planner.py) check exact text and JSON diagnostics.
+
+| Filter | `--max-group-bytes 1048576` | `--max-groups 1` |
+|---|---|---|
+| Direct or quoted field, no identity | Exit 0, prints `2` | Exit 5, group limit exceeded |
+| Any of the three identity forms above | Exit 2, usage error | Exit 2, usage error |
+
+The parentheses in `(group_by(.call_id) | length) | .` matter for limits.
+The existing planner can apply a trailing filter in
+`group_by(.call_id) | length | .` after the count, so that spelling still
+accepts both options.
+
+<details>
+<summary>General controls, paths and folds</summary>
+
+The six general controls ran 0.52%–7.16% slower. None exceeded both
+10% and 2 ms of extra time or added more than 2 MiB of peak RSS.
+The largest increase was 7.16% for `input`. The ordinary group control
+above ran 4.47% slower. These are local measurements.
+
+| Case | `eb97104` | With #43 | Time change |
+|---|---:|---:|---:|
+| `copy` | 176.138 / 2.305 | 183.012 / 2.309 | +3.90% |
+| `dynamic` | 219.694 / 2.305 | 220.834 / 2.309 | +0.52% |
+| `update` | 248.060 / 2.305 | 250.623 / 2.309 | +1.03% |
+| `sort` | 90.127 / 84.695 | 94.789 / 84.695 | +5.17% |
+| `input` | 88.872 / 2.305 | 95.236 / 2.309 | +7.16% |
+| `int` | 13.612 / 2.305 | 13.748 / 2.309 | +1.00% |
+| `path.direct` | 11.640 / 2.305 | 11.422 / 2.309 | -1.87% |
+| `path.pipe` | 11.550 / 2.305 | 11.543 / 2.309 | -0.06% |
+| `path.parenthesized` | 11.524 / 2.305 | 11.450 / 2.309 | -0.64% |
+| `path.quoted` | 11.663 / 2.305 | 11.628 / 2.309 | -0.31% |
+| `fold.map` | 11.078 / 2.340 | 11.384 / 2.344 | +2.76% |
+| `fold.parenthesized` | 13.969 / 26.605 | 13.888 / 26.605 | -0.58% |
+| `fold.identity` | 13.891 / 26.609 | 13.764 / 26.609 | -0.91% |
+| `fold.collect` | 11.280 / 2.340 | 11.252 / 2.344 | -0.25% |
+
+</details>
+
+To repeat the comparison, save the parent executable at `$BEFORE` before
+building the updated source. Choose the same available CPU for both.
+The [runner](../scripts/bench-queries.py) checks stdout, stderr and status
+on every run, including warmups.
+
+```sh
+BEFORE=./out/issue-43/rjaq-eb97104
+for suite in general equivalent; do
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 > "$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 --check-report "$suite.jsonl" || exit 1
+done
+```
+
 ## Fixed object paths
 
 The [#41 change](https://github.com/Constantine3/rjaq/issues/41) lets the

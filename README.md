@@ -63,6 +63,31 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
+### Counting distinct groups
+
+With ordinary JSON input and `-s`, the [source build with #43](docs/ai-benchmarks.md#counting-distinct-groups)
+can count distinct values of a single mandatory field using just a key index.
+On 200,000 rows, all five filters returned `100000`. For the three filters
+with an identity stage (`.`), peak RSS fell from **93.664–117.418 MiB to
+6.094 MiB** and wall time fell by 62.00%–82.99%.
+
+Both builds report `0.14.0`. Each cell shows median **ms / peak RSS in MiB**
+over 5 runs on Linux x86-64.
+
+| Filter | `eb97104` | [#43](https://github.com/Constantine3/rjaq/issues/43) |
+|---|---:|---:|
+| `group_by(.call_id) \| length` | 41.021 / 6.090 | 40.906 / 6.094 |
+| `group_by(.call_id) \| . \| length` | 107.322 / 93.664 | 39.745 / 6.094 |
+| `(group_by(.call_id) \| length) \| .` | 105.921 / 93.664 | 40.252 / 6.094 |
+| `group_by(.["call_id"]) \| length` | 41.693 / 6.090 | 40.348 / 6.094 |
+| `group_by(. \| .call_id) \| length` | 236.649 / 117.418 | 40.251 / 6.094 |
+
+The three forms with `.` still exit with status 2 when given
+`--max-groups` or `--max-group-bytes`. Use the first or fourth filter
+with [explicit limits](docs/ai-benchmarks.md#explicit-group-limits).
+The six general controls ran 0.52%–7.16% slower. The ordinary evaluator
+took 4.47% longer on the same count.
+
 ### Fixed object paths
 
 The [source build with #41](docs/ai-benchmarks.md#fixed-object-paths) reads
