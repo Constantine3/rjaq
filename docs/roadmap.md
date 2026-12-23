@@ -18,15 +18,6 @@ a user-visible improvement with evidence in the release notes.
   [upstream compatibility checks](../tests/upstream/README.md) and performance
   comparisons. Track peak RSS and throughput over releases.
 
-## 0.14.0 · jq streaming compatibility (P2)
-
-- Check event order, round trips, malformed events and early cancellation for
-  [stream filters (#10)](https://github.com/Constantine3/rjaq/issues/10)
-  `fromstream`, `tostream` and `truncate_stream`.
-- Track [JSON text sequences (#17)](https://github.com/Constantine3/rjaq/issues/17)
-  separately. Test `--seq` framing and recovery at the next record separator.
-  Document differences from jq and jaq in the [compatibility notes](compatibility.md).
-
 ## Long-term · Stability and support before 1.0
 
 - Define [CLI stability and maintenance policies (#13)](https://github.com/Constantine3/rjaq/issues/13),
@@ -147,3 +138,13 @@ a user-visible improvement with evidence in the release notes.
 - [Release checks (#12)](https://github.com/Constantine3/rjaq/issues/12) compare
   two clean builds with the verified binary. The [dry run](../scripts/release.py)
   checks direct installation, a fresh Homebrew install and an upgrade.
+
+### 0.14.0 · Stream filters and JSON text sequences
+
+- [Stream filters (#10)](https://github.com/Constantine3/rjaq/issues/10) add
+  `tostream`, `fromstream` and `truncate_stream` for rebuilding nonempty
+  objects from a large array one row at a time.
+- [JSON text sequences (#17)](https://github.com/Constantine3/rjaq/issues/17)
+  add `--seq` to recover at the next record separator after a damaged text.
+  [Tests](../tests/streaming.py) compare output, diagnostics and exit status
+  with jq 1.8.2. See [compatibility notes](compatibility.md) for differences.

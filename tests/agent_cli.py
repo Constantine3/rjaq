@@ -121,6 +121,36 @@ class AgentCLI(unittest.TestCase):
                     if p.poll() is None:
                         p.kill()
 
+    def test_sequence_open_pipe(self):
+        # Neither a completed root nor a stream error waits for the next RS.
+        for flags, query, chunk, output in [
+            ([], ".", b"\x1e1\n", b"\x1e1\n"),
+            (["--stream-errors"], ".[1]", b"\x1e[1,]", b"\x1e1\n\x1e[1]\n"),
+            (["-n", "--stream"], "first(fromstream(1|truncate_stream(inputs)))",
+             b'\x1e[{"n":1},', b'\x1e{"n":1}\n'),
+        ]:
+            with self.subTest(query=query), subprocess.Popen(
+                [self.program, "--seq", "-c", *flags, query], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            ) as p:
+                try:
+                    p.stdin.write(chunk)
+                    result = b""
+                    while len(result) < len(output):
+                        self.assertTrue(select.select([p.stdout], [], [], 5)[0])
+                        part = os.read(p.stdout.fileno(), 256)
+                        self.assertTrue(part)
+                        result += part
+                    self.assertEqual(result, output)
+                    if "-n" in flags:
+                        self.assertEqual(p.wait(timeout=5), 0)
+                    else:
+                        self.assertEqual(p.communicate(b"\x1e2\n", timeout=5), (b"\x1e2\n", b""))
+                        self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
     def test_group_failure_emits_nothing(self):
         args = ["--unbuffered", "-cs", "--max-group-bytes", "1024",
                 "group_by(.k) | map(.[0].v.n) | .[]"]

@@ -235,6 +235,191 @@ def event_cases():
                 yield query, raw, mode
 
 
+def events(value, path=()):
+    if not isinstance(value, (list, dict)) or not value:
+        yield [path, value]
+        return
+    for key, child in (value.items() if isinstance(value, dict) else enumerate(value)):
+        yield from events(child, (*path, key))
+    yield [(*path, key)]
+
+
+def filter_cases():
+    # jq 1.8.2 tests/man.test, then the same operations on a stream of roots.
+    stream = '[[0],"a"],[[1,0],"b"],[[1,0]],[[1]]'
+    yield [], f"truncate_stream({stream})", b"1", b'[[0],"b"]\n[[0]]\n'
+    yield ["-n"], f"fromstream(1|truncate_stream({stream}))", b"", b'["b"]\n'
+    yield [], ". as $dot|fromstream($dot|tostream)|.==$dot", b'[0,[1,{"a":1},{"b":2}]]', b"true\n"
+    roots = [None, False, True, 0, -5, "", "雪", [], {}, [1, [2], 3],
+             {"z": [], "a": [{"β": {}}, None], "": False}, {"foo": [[], [{}]]},
+             {str(i): [i, {"id": i}] for i in range(64)}]
+    values = b"".join(wire(v) + b"\n" for v in roots)
+    paths = b"".join(wire(e) + b"\n" for v in roots for e in events(v))
+    yield [], "tostream", values, paths
+    yield [], "fromstream(tostream)", values, values
+    yield ["-n"], "fromstream(inputs)", paths, values
+    yield ["-n", "--stream"], "fromstream(inputs)", values, values
+    yield ["-n", "--stream"], "fromstream(inputs)", b'{"k":1,"k":2}', b'{"k":2}\n'
+    yield ["-n", "--stream"], "fromstream(inputs)", b'{"k":{"x":1},"k":{"y":2}}', b'{"k":{"x":1,"y":2}}\n'
+    yield [], "tostream", b'{"k":1,"k":2}', b'[["k"],2]\n[["k"]]\n'
+    data = b'[0,{"a":1},[],[false],{},null,{"k":[1,2]}]'
+    yield ["-n", "--stream"], "fromstream(1|truncate_stream(inputs))", data, b'{"a":1}\n[false]\n{"k":[1,2]}\n'
+    yield ["-n", "--stream"], "[first(fromstream(1|truncate_stream(inputs))),input]", data, b'[{"a":1},[[2],[]]]\n'
+    yield ["-n"], "[first(fromstream(inputs|[[],.])),input]", b"1 2 3", b"[1,2]\n"
+    yield ["-n"], "[first(0|truncate_stream(inputs|[[1],.])),input]", b"1 2 3", b"[[[1],1],2]\n"
+    yield ["-n"], 'first(fromstream([[],false],error("late")))', b"", b"false\n"
+    yield ["-n"], 'first(0|truncate_stream([[1]],error("late")))', b"", b"[[1]]\n"
+    yield ["-n"], 'first([1,2,3]|tostream)', b"", b"[[0],1]\n"
+    yield ["-n"], 'fromstream([[2],3],[[-1],4],[[2]],[[0]],[[0],5])', b"", b"[null,null,4]\nnull\n"
+    yield ["-n"], 'fromstream(null,[],[[]],[[0],1],[[],false],[[0],2])', b"", b"false\n"
+    yield ["-n"], 'fromstream([[1],3],[[1],4,5])', b"", b"[null,3]\n"
+    yield ["-n"], 'truncate_stream(null,[],[null],[[1],1])', b"", b"[null]\n[null]\n[null]\n[[1],1]\n"
+    yield [], 'truncate_stream([[1,2,3],.])', b"0 1 2 3 4 -1 -4 1.5", (
+        b"[[1,2,3],null]\n[[2,3],null]\n[[3],null]\n[[3],null]\n[[1,2,3],null]\n[[2,3],null]\n")
+    yield ["-ne"], "fromstream([[0],4])", b"", b"", 4
+    yield ["-ne"], "fromstream([[],false])", b"", b"false\n", 1
+    for query, output, message in [
+        ("fromstream(0)", b"", b"Cannot index number with number (0)"),
+        ("truncate_stream(42)", b"", b"Cannot index number with number (0)"),
+        ('fromstream([[0],1],[["x"],2])', b"", b'Cannot index array with string ("x")'),
+        ('fromstream([["a"],1],[["a","b"],2])', b"", b'Cannot index number with string ("b")'),
+        ("fromstream([[null],1])", b"", b"Cannot index null with null (null)"),
+        ("fromstream([[nan],1])", b"", b"Cannot set array element at NaN index"),
+        ("fromstream([true,1])", b"", b"boolean (true) has no length"),
+        ('fromstream(["a",1])', b"", b'array (["x"]) and string ("a") cannot be added'),
+        ("fromstream([[],1],[[-1],2])", b"1\n", b"Out of bounds negative array index"),
+        ("fromstream([[1],2],[[1]],true)", b"[null,2]\n", b"boolean (true) has no length"),
+        ("fromstream([[999999999999],1])", b"", b"Array index too large"),
+    ]:
+        yield ["-n"], query, b"", output, 5, message
+
+
+def check_filters(program, jq):
+    def check(flags, query, data, output, status=0, error=b""):
+        for exe, prefix in [(program, b"Error: "), (jq, b"jq: error (at <unknown>): ")]:
+            if exe is None:
+                continue
+            p = subprocess.run([exe, "-c", *flags, query], input=data, capture_output=True, timeout=10)
+            expected = (status, output, prefix + error + b"\n" if error else b"")
+            if (p.returncode, p.stdout, p.stderr) != expected:
+                raise AssertionError((exe, query, data[:100], expected[0], output[:200], error,
+                                      p.returncode, p.stdout[:200], p.stderr[:200]))
+
+    count = 0
+    for case in filter_cases():
+        check(*case)
+        count += 1
+    return count
+
+
+def framed(*values):
+    return b"".join(b"\x1e" + wire(v) + b"\n" for v in values)
+
+
+def sequence_cases():
+    # Whole records, path events, and recoverable events have different
+    # completion rules. Freeze the actual bytes for runs without jq.
+    records = [1, {"a": [[], "雪", "\x1e"]}, {}, "hello", False]
+    data = b"prefix\n\x1e" + framed(*records).replace(b'{"a":', b'{\r\n  "a":')
+    yield [], ".", data, (1, framed(*records), b"")
+    yield ["-s"], ".", data, (0, framed(records), b"")
+    yield ["-n"], "fromstream(inputs)", framed([[], 1], [[0], True], [[0]]), (0, framed(1, [True]), b"")
+    yield ["-n", "--stream"], "fromstream(inputs)", data, (1, framed(*records), b"")
+    yield ["-n", "--stream"], "fromstream(1|truncate_stream(inputs))", framed([{"x": 1}, {"y": 2}]), (
+        0, framed({"x": 1}, {"y": 2}), b"")
+    yield [], ".,.", framed(3), (0, framed(3, 3), b"")
+    yield ["-n"], "1,2", b"", (0, framed(1, 2), b"")
+    yield ["-r"], ".", framed("x", 1), (0, b"x\n\x1e1\n", b"")
+    yield ["-j"], ".", framed("x", 1), (0, b"x\x1e1", b"")
+    yield ["--raw-output0"], ".", framed("x", 1), (0, b"x\0\x1e1\0", b"")
+    yield ["-R"], ".", framed(1), (0, framed("\x1e1"), b"")
+    yield [], ".", b'\x1e{"a":[1,2],"a":[3]}', (0, framed({"a": [3]}), b"")
+    yield [], ".", b'\x1e"one"\x1e{"a":1}\x1e[]\x1etrue', (0, framed("one", {"a": 1}, [], True), b"")
+    yield [], ".", b'\x1e1 \x1e2\t\x1e3\r\n', (0, framed(1, 2, 3), b"")
+    yield [], ".", b'\x1e[1,\n\x1e2\n', (0, framed(2), b"")
+    yield [], ".", b'\x1e1 2 3\n\x1e{}[]', (0, framed(1, 2, 3, {}, []), b"")
+    yield [], ".", b'\x1e\x1e\n', (4, b"", b"")
+    yield [], "empty", data, (4, b"", b"")
+    yield ["--stream"], ".", b"\x1e1\x1e2", (0, framed([[], 1], [[], 2]), b"")
+    for mode in ["--stream", "--stream-errors"]:
+        yield [mode], ".", data, (0, framed(*(e for v in records for e in events(v))), b"")
+        for width in (8189, 8190, 8191, 8192, 16383):
+            text = "a" * width + "雪\n"
+            yield [mode], ".[1]|length", framed(text), (0, framed(len(text)), b"")
+
+    def warning(msg):
+        return b"jq: ignoring parse error: " + msg.encode() + b"\n"
+
+    suffix = " (need RS to resync)"
+    invalid = "Invalid numeric literal at line 3, column 0" + suffix
+    bad = b"\x1e1\n\x1ebad\n\x1e2\n"
+    yield [], ".", bad, (0, framed(1, 2), warning(invalid))
+    yield ["-s"], ".", bad, (0, framed([1, 2]), warning(invalid))
+    yield ["--stream"], ".", bad, (0, framed([[], 1], [[], 2]), warning(invalid))
+    yield ["--stream-errors"], ".", bad, (0, framed([[], 1], [invalid, []], [[], 2]), b"")
+    yield ["--stream-errors"], 'select(.[0]|type=="string")', bad, (0, framed([invalid, []]), b"")
+    yield [], ".", b"\x1efalse\n\x1ebad\n", (1, framed(False), warning(invalid))
+    yield [], ".", b"\x1e1\x1e2", (4, b"", warning("Potentially truncated top-level numeric value at line 1, column 3")
+                                    + warning("Potentially truncated top-level numeric value at EOF at line 1, column 4"))
+    yield [], ".", b"\x1efalse\x1e3\n", (0, framed(3), warning("Truncated value at line 1, column 7"))
+    # jq 1.8.2 tests/shtest combines adjacent values and interrupted strings.
+    head = b'1\x1e2 3\n[0,1\x1e[4,5]true"ab"{"c":4\x1e{}{"d":5,"e":6"'
+    for tail, value, last in [(b"\x1efalse\n", False, (2, 41)), (b"false\n\x1enull", None, (3, 1))]:
+        errors = b"".join(warning(f"Truncated value at line {line}, column {col}")
+                          for line, col in [(2, 5), (2, 25), last])
+        yield ["-s"], ".", head + tail, (0, framed([2, 3, [4, 5], True, "ab", {}, value]), errors)
+    for payload, msg, path in [
+        (b"", "Unfinished abandoned text at EOF at line 1, column 0", []),
+        (b"unframed\n", "Unfinished abandoned text at EOF at line 2, column 0", []),
+        (b'\x1e"abc', "Unfinished string at EOF at line 1, column 5", []),
+        (b'\x1ebad', "Invalid numeric literal at EOF at line 1, column 4", []),
+        (b'\x1e[1', "Unfinished JSON term at EOF at line 1, column 3", [0]),
+        (b'\x1e{"x":', "Unfinished JSON term at EOF at line 1, column 6", ["x"]),
+        (b'\x1etru\n', "Invalid literal at line 2, column 0" + suffix, []),
+        (b'\x1e{bad}\n', "Invalid numeric literal at line 1, column 6" + suffix, [None]),
+        (b'\x1e"\\q"\n', "Invalid escape at line 1, column 5" + suffix, []),
+        (b'\x1e[1\x1e', "Truncated value at line 1, column 4", [0]),
+        (b'\x1e{"x":\x1e', "Truncated value at line 1, column 7", ["x"]),
+    ]:
+        for flags in ([], ["--stream"]):
+            yield flags, ".", payload, (4, b"", warning(msg))
+        yield ["--stream-errors"], ".", payload, (0, framed([msg, path]), b"")
+    msg = "Expected another array element at line 1, column 5" + suffix
+    data = b"\x1e[1,]\n\x1e2\n"
+    yield [], ".", data, (0, framed(2), warning(msg))
+    yield ["--stream"], ".", data, (0, framed([[0], 1], [[], 2]), warning(msg))
+    yield ["--stream-errors"], ".", data, (0, framed([[0], 1], [msg, [1]], [[], 2]), b"")
+
+
+def check_sequences(program, jq):
+    def check(exe, flags, query, data, expected):
+        p = subprocess.run([exe, "-ce", "--seq", *flags, query], input=data, capture_output=True, timeout=10)
+        actual = p.returncode, p.stdout, p.stderr
+        if actual != expected:
+            raise AssertionError((exe, flags, query, data[:100], str(expected)[:400], str(actual)[:400]))
+
+    count = 0
+    for case in sequence_cases():
+        check(program, *case)
+        if jq:
+            check(jq, *case)
+        count += 1
+
+    # A damaged text can contain apparent JSONL records. Ignore its entire
+    # suffix, even if jq would accept a token before the next RS.
+    bad = b'\x1e{"a":[1,]}\n99\n' + b'x' * 32768 + b'\n\x1e2\n'
+    message = "Expected another array element at line 1, column 10 (need RS to resync)"
+    diagnostic = dict(kind="diagnostic", recoverable=True, line=1, column=10, path=["a", 1],
+                      file="<stdin>", category="input", message=message, status=0)
+    check(program, ["--json-errors"], ".", bad, (0, framed(2), wire(diagnostic) + b"\n"))
+    check(program, ["--json-errors", "--stream"], ".", bad,
+          (0, framed([["a", 0], 1], [[], 2]), wire(diagnostic) + b"\n"))
+    check(program, ["--json-errors", "--stream-errors"], ".", bad,
+          (0, framed([["a", 0], 1], [message, ["a", 1]], [[], 2]), b""))
+    check(program, ["--stream-errors"], ".[1]|length", framed(True), (5, b"", b"Error: true has no length\n"))
+    return count
+
+
 def run(program, query, data, slurp):
     flags = ["-c", slurp] if isinstance(slurp, str) else ["-sc" if slurp else "-c"]
     proc = subprocess.run([program, *flags, "--argjson", "path", '["t"]', "--argjson", "min", "0",
@@ -246,7 +431,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", type=Path)
     parser.add_argument("--baseline", type=Path, help="Also compare with a previous rjaq release")
+    parser.add_argument("--jq", help="also check stream filters and sequences with jq 1.8.2")
     args = parser.parse_args()
+    if args.jq and subprocess.check_output([args.jq, "--version"]).strip() != b"jq-1.8.2":
+        parser.error("--jq expects jq 1.8.2")
+    sequences = check_sequences(args.program, args.jq)
+    print(f"{sequences} JSON sequence cases passed" + (f" with {args.jq}" if args.jq else ""))
+    checked = check_filters(args.program, args.jq)
+    print(f"{checked} stream filter cases passed" + (f" with {args.jq}" if args.jq else ""))
     count = 0
     for query, data, slurp in chain(cases(), snapshot_cases(), trace_cases(), group_cases(),
                                     group_tail_cases(), event_cases()):

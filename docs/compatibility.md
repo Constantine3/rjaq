@@ -1,7 +1,9 @@
-# Format compatibility with jaq
+# Compatibility with jq and jaq
 
-These examples were reproduced with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
-on x86-64 Linux. The results describe that revision only. Run the examples
+For stable releases see [scripting options](#scripting-options),
+[stream filters](#stream-filters) and [JSON text sequences](#json-text-sequences). The format examples below were reproduced
+with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
+on x86-64 Linux. Those results describe that revision only. Run the examples
 again with `rjaq` in place of `jaq` to compare. The [native tests](../src/tests.rt)
 cover the conversion filters and the [CLI tests](../tests/flags.py) check
 the bytes read and written by the executable.
@@ -126,7 +128,66 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference /path/to/jaq
 - jq and rjaq support `--unbuffered` and emit results while stdin stays open.
   rjaq also flushes at record boundaries by default. Its budgeted grouping
   plans retain the existing all-or-nothing output rule.
-- The pinned jaq rejects both new jq options. The
+- jaq 3.2.0 rejects `--jsonargs` and `--unbuffered`. The
   [JSON error format](guide.md#scripting-options) is specific to rjaq.
   Neither reference accepts `--json-errors`. Default rjaq text errors and
   untagged grouping statistics remain available without this flag.
+
+## Stream filters
+
+The [stream cases](../tests/streaming.py) include the
+[jq 1.8.2 manual examples](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/man.test#L956-L968).
+They check output bytes, exit status and diagnostics, including each CLI's
+error prefix. jaq 3.2.0 reports all three filters as undefined (status 3).
+
+```sh
+python3 tests/streaming.py ./bazel-bin/rjaq --jq jq
+python3 tests/stream_scale.py ./bazel-bin/rjaq
+```
+
+- `tostream` traverses an already parsed value in insertion order. Parsing
+  has resolved duplicate keys. With `--stream`, repeated keys reach
+  `fromstream(inputs)` in order. The last value at an identical path wins.
+  Distinct children of a repeated key can survive together.
+- `fromstream(f)` emits a root on `[[],value]` or a close event at depth one.
+  It drops an unfinished root at end of input. It retains the current root
+  in memory. Use the [row example](guide.md#reconstruct-values-from-events)
+  for large arrays of nonempty objects. The Linux scale test round-trips
+  16,384 rows under an 8 MiB peak RSS limit.
+- `n | truncate_stream(f)` runs `f` on `null` with the caller's bindings.
+  For nonnegative integer `n`, it discards events at depth `n` or less and
+  removes the first `n` components from each remaining path.
+- Reconstruction supports JSON paths with string keys and array indices.
+  It accepts paths up to 512 components and allows at most 1,048,576 implicit
+  nulls per event when filling gaps in arrays. This padding limit is specific
+  to rjaq. Dense arrays do not consume it. Slice objects in paths and exact
+  jq diagnostics for arbitrary malformed events are outside this scope.
+
+## JSON text sequences
+
+[Sequence cases](../tests/streaming.py) pin [jq 1.8.2](https://github.com/jqlang/jq/tree/jq-1.8.2)
+and include its [shell examples](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/shtest#L60-L97).
+Run the stream commands above to compare stdout and stderr byte for byte,
+including RS and LF, and to check exit status. Both jaq 3.2.0 and the
+pinned development revision reject `--seq` with status 2.
+
+- The reader skips the prefix before the first RS. With no RS at all, it
+  reports an abandoned text at EOF. Empty frames are allowed. Keep a newline
+  after each number. At EOF or an immediate RS, ordinary mode discards a
+  potentially truncated number. Event mode emits it. Incomplete containers
+  followed by whitespace and RS are silently discarded in ordinary mode.
+- Plain warnings retain jq's `jq: ignoring parse error: ` prefix. A warning
+  does not change the last result for `-e`. With `--json-errors`, status 0
+  on a recoverable diagnostic describes that record. Evaluation failures
+  still stop the command. `--stream-errors` sends recovery events to stdout.
+- rjaq always discards the damaged suffix up to the next RS. For instance,
+  after `\036bad\n99\n\0362\n`, jq 1.8.2 can emit both 99 and 2. rjaq emits
+  only 2 and reports the first error once. It applies the same recovery
+  to `input` and `inputs`, where jq may raise an evaluation error. Exact
+  diagnostics for arbitrary malformed tokens, nonstandard numbers and
+  incomplete string fragments can differ. Streaming events already emitted
+  cannot be retracted. Use whole records to keep partial data out of a filter.
+- The [Linux scale check](../tests/stream_scale.py) measures a 1 GiB string
+  and skips a damaged text of the same size under an 8 MiB peak RSS limit
+  with selected event paths. Materializing a whole value or slurping all
+  records requires memory proportional to the data retained.

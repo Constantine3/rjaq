@@ -220,6 +220,52 @@ Unicode 标量分块计算，包括跨缓冲区的转义。只取路径的 `.[0]
 `--stream-errors` 自动开启流式解析，输出 `[message,path]`，从下一行继续读取，
 适合处理 JSONL。两种模式都要求对象键为字符串。原始文本输入选项仍按原有方式工作。
 
+### 从事件重建值
+
+`tostream` 把已有的值转换为事件。`fromstream(f)` 读取 `f` 产生的事件，
+每重建一个完整的值就输出一次。使用 `-n --stream` 时，过滤器可以通过
+`inputs` 从第一个事件开始读取。
+
+```sh
+printf '%s\n' '{"k":[1,{}]}' | rjaq -c 'fromstream(tostream)'
+# {"k":[1,{}]}
+
+printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
+  rjaq -nc --stream 'fromstream(1 | truncate_stream(inputs))'
+# {"id":1}
+# {"id":2}
+```
+
+第二条查询逐条重建记录，内存需要能容纳单条记录。`1 | truncate_stream(inputs)`
+只保留深度大于一的路径，再去掉第一个分量。因此它会跳过数组里的标量和空容器，
+也会跳过外层数组的结束事件。用 `first(...)` 包裹整个过滤器，可以在重建第一条
+完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.md#stream-filters)。
+
+### JSON 文本序列
+
+从 0.14.0 起，`--seq` 读取以 ASCII 记录分隔符（RS，`0x1e`）开头的 JSON 文本。
+每个 JSON 结果前都有 RS，默认以换行符结束。第一条命令会在标准错误上报告坏记录，
+标准输出保留两个数字。第二条命令从跨行数组中逐条提取对象的 ID。
+
+```sh
+printf '\0361\n\036bad\n\0362\n' | rjaq --seq -c . | od -An -tx1
+# 1e 31 0a 1e 32 0a
+
+printf '\036[\n{"id":1},\n{"id":2}\n]\n' |
+  rjaq --seq -nc --stream 'fromstream(1 | truncate_stream(inputs)) | .id'
+```
+
+解析出错时，`--seq` 跳过下一个 RS 之前的全部内容。`--stream` 会保留已经输出的事件。
+使用 `--stream-errors` 可把错误作为 `[message,path]` 发到标准输出。否则，
+把 `--json-errors` 放在最前面，就能在标准错误上收到带 `"recoverable":true`
+和 `"status":0` 的 JSON 诊断。`-e` 仍按最后一个结果决定退出码。
+不加 `--seq` 时，`--stream-errors` 仍按 JSONL 的换行符恢复。
+
+普通模式需要在内存中容纳当前值，`-s` 会收集整个文件。处理超长字符串时，
+用 `--stream` 选择路径或计算长度。顶层数字后请保留换行符，避免数字被当作截断值丢弃。
+原始字符串输出不加 RS。其他输入输出格式及分组内存限制不支持序列模式。
+详见[兼容性说明](compatibility.md#json-text-sequences)。
+
 ### 流式聚合
 
 对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。
@@ -583,7 +629,7 @@ gh workflow run ci.yml --ref main
 或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
 
 ```sh
-tag=v0.13.0
+tag=v0.14.0
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -604,7 +650,7 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
 的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
-构建记录 `out/v0.13.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+构建记录 `out/v0.14.0/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录中仅发布 `rjaq-linux-x86_64` 和 `SHA256SUMS`，再按直接安装步骤验证线上下载。

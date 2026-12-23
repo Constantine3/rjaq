@@ -47,6 +47,11 @@ For agent tools, bind inputs with `--arg` or `--argjson` and return compact JSON
 With `-e`, a count of `0` succeeds and a missing field returning `null` exits with status `1`.
 Use `--stream` for path events or `--stream-errors` to recover at the next JSONL line.
 
+In 0.14.0, `tostream` and `fromstream` convert between JSON values and path events.
+Use `truncate_stream` to rebuild nonempty objects one at a time from a large array.
+For multiline JSON text sequences, `--seq` recovers at the next record separator.
+See the [examples and limits](docs/guide.md).
+
 In 0.13.0, switch from `--args` to `--jsonargs` to pass typed positional values.
 Use `--unbuffered` to flush each result and put `--json-errors` first for
 [structured diagnostics](docs/guide.md) on stderr.

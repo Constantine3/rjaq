@@ -1,0 +1,161 @@
+//! JSON text sequences share the event parser. Normal --seq assembles
+//! only the current root. In event mode the stack stays unallocated.
+use super::{Events, Reader, Source, State, Value};
+use crate::diagnostics::Diagnostic;
+use crate::json::{self, Syntax};
+use std::rc::Rc;
+
+pub(super) const RS: u8 = 0x1e;
+
+#[derive(Drop)]
+pub(super) struct Sequence {
+    pub(super) stack: Option<Vec<Value>>,
+    file: Option<String>,
+}
+
+impl Events {
+    pub(crate) fn framed(mut self, opts: &crate::cli::Options, path: &str) -> Self {
+        if opts.seq {
+            self.state = State::Start;
+            self.sequence = Some(Sequence {
+                stack: if opts.stream { None } else { Some(Vec::new()) },
+                file: opts.json_errors.then(|| path.to_string()),
+            });
+        }
+        self
+    }
+
+    // In ordinary sequence mode jq quietly abandons an incomplete
+    // container if whitespace immediately preceded the next RS. Event mode
+    // reports the path instead, including after a newline.
+    pub(super) fn space<S: Source>(&mut self, r: &mut Reader<S>) -> bool {
+        if !r.whole_record() {
+            r.skip_space(false);
+            return false;
+        }
+        let before = r.offset();
+        r.skip_space(false);
+        if r.offset() != before && r.peek() == Some(RS) {
+            self.path.clear();
+            if let Some(stack) = self.stack() { stack.clear(); }
+            self.state = State::First;
+            r.advance(1);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn stack(&mut self) -> Option<&mut Vec<Value>> {
+        self.sequence.as_mut()?.stack.as_mut()
+    }
+}
+
+// Attach only finished children. A repeated key whose second value is a
+// container replaces its predecessor, including all its old descendants.
+pub(super) fn attach(stack: &mut [Value], path: &[Value], value: Value) -> Option<Value> {
+    let Some(parent) = stack.last_mut() else { return Some(value); };
+    if let Value::Array(items) = parent {
+        Rc::make_mut(items).push(value);
+    } else if let Some(key) = path.last() {
+        json::insert(parent, key.clone(), value);
+    }
+    None
+}
+
+impl Sequence {
+    #[unconfined]
+    pub(super) fn warning<S: Source>(&self, r: &Reader<S>, path: &[Value], message: &str) {
+        if let Some(file) = &self.file {
+            eprintln!("{}", Diagnostic::recovered(file, message, r.error_position.get(), path));
+        } else {
+            eprintln!("jq: ignoring parse error: {}", message);
+        }
+    }
+}
+
+impl<S: Source> Reader<S> {
+    pub(super) fn sequence(&self) -> bool {
+        matches!(self.syntax, Syntax::Sequence { .. })
+    }
+
+    pub(super) fn whole_record(&self) -> bool {
+        matches!(self.syntax, Syntax::Sequence { records: true })
+    }
+
+    pub(super) fn begin_sequence(&mut self, records: bool) {
+        self.syntax = Syntax::Sequence { records };
+    }
+
+    // jq treats a number without terminating whitespace as potentially
+    // truncated in record mode. Path events have different framing rules.
+    pub(super) fn check_terminator(&mut self, value: &Value) -> Result<(), String> {
+        let numeric = !matches!(value, Value::Bool(_) | Value::Null);
+        match self.peek() {
+            None if numeric => Err(self.event_error("Potentially truncated top-level numeric value at EOF")),
+            Some(RS) if numeric => Err(self.event_error("Potentially truncated top-level numeric value")),
+            Some(RS) => Err(self.event_error("Truncated value")),
+            _ => Ok(()),
+        }
+    }
+
+    // No record-sized read_until buffer, including during recovery.
+    pub(super) fn seek_rs(&mut self) -> bool {
+        while let Some(c) = self.peek() {
+            if c == RS {
+                self.advance(1);
+                return true;
+            }
+            if c == b'\n' {
+                self.skip_space(false);
+                continue;
+            }
+            let Some(bytes) = self.text.buffer().get(self.pos..) else { return false; };
+            let n = bytes.iter().position(|b| matches!(*b, RS | b'\n')).unwrap_or(bytes.len());
+            self.advance(n);
+        }
+        false
+    }
+}
+
+#[test]
+#[unconfined]
+fn sequence_whole_records_across_buffers() {
+    use std::io::{BufReader, Cursor};
+    let data = b"junk\n\x1e\x1e{\n\"x\":{\"a\":1},\"x\":{\"b\":[{},[],2]}}\n\x1e\"\\u001e\"\n\x1efalse";
+    let mut opts = crate::cli::Options::default();
+    opts.seq = true;
+    for size in 1..=24 {
+        let mut events = Events::new(false).framed(&opts, "test");
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, Cursor::new(data.to_vec())));
+        for expected in [r#"{"x":{"b":[{},[],2]}}"#, r#""\u001e""#, "false"] {
+            let value = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(json::stringify(&value).as_str(), expected);
+        }
+        assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn sequence_error_skips_lines_and_resets_paths() {
+    use std::io::{BufReader, Cursor};
+    let data = b"\x1e{\"a\":[1,]}\n99\n\x1e[2\x1e3\n\x1e[4";
+    let mut opts = crate::cli::Options::default();
+    opts.seq = true;
+    opts.stream = true;
+    for size in 1..=24 {
+        let mut events = Events::new(true).framed(&opts, "test");
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, Cursor::new(data.to_vec())));
+        for expected in [
+            r#"[["a",0],1]"#,
+            r#"["Expected another array element at line 1, column 10 (need RS to resync)",["a",1]]"#,
+            r#"["Truncated value at line 3, column 4",[0]]"#,
+            "[[],3]",
+            r#"["Unfinished JSON term at EOF at line 4, column 3",[0]]"#,
+        ] {
+            let event = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(json::stringify(&event).as_str(), expected);
+        }
+        assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}

@@ -14,6 +14,15 @@ pub(crate) use event_plan::EventPlan;
 mod events;
 pub(crate) use events::Events;
 
+// Both --stream and tostream use the last child's path for a close event.
+pub(crate) fn event(path: &[Value], value: Option<Value>) -> Value {
+    let key = Value::array(path.to_vec());
+    match value {
+        Some(v) => Value::array(vec![key, v]),
+        None => Value::array(vec![key]),
+    }
+}
+
 #[derive(Clone, Drop)]
 pub enum Value {
     Null,
@@ -339,6 +348,27 @@ pub fn insert(obj: &mut Value, key: Value, value: Value) {
     }
 }
 
+// Descend into a field without copying the subtree when a stream supplies
+// another leaf under the same prefix. Raw keys can promote an object to a map.
+pub(crate) fn object_slot<'a>(obj: &'a mut Value, key: &Value) -> Option<&'a mut Value> {
+    let present = match &*obj {
+        Value::Object(o) => o.lookup(key).is_some(),
+        Value::Map(m) => m.lookup(key).is_some(),
+        _ => return None,
+    };
+    if !present {
+        insert(obj, key.clone(), Value::Null);
+    }
+    match (obj, key) {
+        (Value::Object(o), Value::Str(name)) => Rc::make_mut(o).field_mut(name),
+        (Value::Map(m), _) => {
+            let i = m.search(key).ok()?;
+            Rc::make_mut(m).items.get_mut(i).map(|(_, v)| v)
+        }
+        _ => None,
+    }
+}
+
 /// Keep undecodable bytes as a text string, distinct from a byte string.
 pub fn raw(bytes: Vec<u8>) -> Value {
     match String::from_utf8(bytes) {
@@ -625,6 +655,7 @@ impl<'a> Keep<'a> {
 #[derive(Clone, Copy, Drop)]
 enum Syntax {
     Input,
+    Sequence { records: bool },
     Filter,
     Embedded,
 }

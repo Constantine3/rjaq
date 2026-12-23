@@ -15,15 +15,6 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
   Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
   和性能对比，跟踪各版本的峰值 RSS 和吞吐量。
 
-## 0.14.0 · jq 流式处理兼容性（P2）
-
-- 针对[流式过滤器（#10）](https://github.com/Constantine3/rjaq/issues/10)
-  `fromstream`、`tostream` 和 `truncate_stream` 测试事件顺序、往返转换、
-  格式错误的事件和提前取消。
-- 单独跟踪 [JSON 文本序列（#17）](https://github.com/Constantine3/rjaq/issues/17)，
-  测试 `--seq` 的记录边界和在下一个分隔符处恢复的行为。
-  在[兼容性说明](compatibility.md)中记录与 jq 和 jaq 的差异。
-
 ## 长期跟踪 · 1.0 之前的稳定性与支持范围
 
 - [明确命令行稳定范围与维护策略（#13）](https://github.com/Constantine3/rjaq/issues/13)，写明兼容性承诺。
@@ -127,3 +118,11 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 - [发布检查（#12）](https://github.com/Constantine3/rjaq/issues/12)将两次干净构建与
   已验证的二进制文件比对。[演练脚本](../scripts/release.py)检查直接安装、
   Homebrew 全新安装和升级。
+
+### 0.14.0 · 流式过滤器与 JSON 文本序列
+
+- [流式过滤器（#10）](https://github.com/Constantine3/rjaq/issues/10)支持
+  `tostream`、`fromstream` 和 `truncate_stream`，可以按行重建大数组中的非空对象。
+- [JSON 文本序列（#17）](https://github.com/Constantine3/rjaq/issues/17)支持 `--seq`，
+  遇到坏记录后从下一个记录分隔符恢复。[测试](../tests/streaming.py)对照 jq 1.8.2
+  检查输出、诊断和退出码，差异见[兼容性说明](compatibility.md)。

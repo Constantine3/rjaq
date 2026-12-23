@@ -172,6 +172,9 @@ pub(super) fn builtin(
             Ok(())
         }
         ("repl", 0) => repl::run(input, env),
+        ("tostream", 0) => stream::to_stream(input, &mut Vec::new(), emit),
+        ("fromstream", 1) => stream::from_stream(argument(args, 0)?, input, env, emit),
+        ("truncate_stream", 1) => stream::truncate(argument(args, 0)?, input, env, emit),
         ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
         ("debug" | "stderr" | "debug_empty" | "stderr_empty", 0) => {
             diagnostic(name.starts_with("debug"), input)?;
@@ -776,6 +779,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 "input"
                     | "inputs"
                     | "input_filename"
+                    | "tostream"
                     | "repl"
                     | "error_empty"
                     | "stderr"
@@ -785,6 +789,8 @@ pub fn accepts(name: &str, arity: usize) -> bool {
             ) | ("debug" | "halt" | "halt_error" | "error" | "paths", 0..=1)
                 | (
                     "select"
+                        | "fromstream"
+                        | "truncate_stream"
                         | "map"
                         | "first"
                         | "last"

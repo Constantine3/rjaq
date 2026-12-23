@@ -171,13 +171,7 @@ impl EventPlan {
 
     pub(super) fn output(&self, path: &[Value], value: Option<Value>) -> Output {
         Output::Ready(match self.pick {
-            Pick::Event => {
-                let key = Value::array(path.to_vec());
-                match value {
-                    Some(v) => Value::array(vec![key, v]),
-                    None => Value::array(vec![key]),
-                }
-            }
+            Pick::Event => super::event(path, value),
             Pick::Path => Value::array(path.to_vec()),
             Pick::Depth => builtins::size(path.len()),
             Pick::Width => Value::Int(if value.is_some() { 2 } else { 1 }),

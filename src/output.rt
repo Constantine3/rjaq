@@ -12,6 +12,7 @@ pub struct Printer {
     format: String,
     indent: String,
     compact: bool,
+    seq: bool,
     join: bool,
     sort: bool,
     colors: Vec<String>,
@@ -116,6 +117,9 @@ impl Printer {
             cli_formats::infer(path).to_string()
         });
         cli_formats::check(&format)?;
+        if opts.seq && !matches!(format.as_str(), "json" | "raw" | "raw0") {
+            return Err("--seq requires JSON or raw output".to_string());
+        }
         let indent = if opts.tab {
             "\t".to_string()
         } else {
@@ -129,6 +133,7 @@ impl Printer {
             format,
             indent,
             compact: opts.compact,
+            seq: opts.seq,
             join: opts.join,
             sort: opts.sort,
             colors: palette(opts),
@@ -168,7 +173,11 @@ impl Printer {
         } else {
             b""
         };
-        if let Some(bytes) = raw.filter(|_| matches!(format, "raw" | "raw0")) {
+        let verbatim = raw.filter(|_| matches!(format, "raw" | "raw0"));
+        if self.seq && verbatim.is_none() {
+            result.push(0x1e);
+        }
+        if let Some(bytes) = verbatim {
             if format == "raw0" && bytes.contains(&0) {
                 return Err("NUL in --raw-output0 string".to_string());
             }
@@ -396,6 +405,7 @@ pub fn yaml(value: &Value) -> Vec<u8> {
         format: "yaml".to_string(),
         indent: String::new(),
         compact: true,
+        seq: false,
         join: true,
         sort: false,
         colors: Vec::new(),
