@@ -146,6 +146,48 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), b"1\n")
                     self.assertEqual(set(source.parent.iterdir()), {source})
 
+    def test_output_failure_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "out").mkdir()
+            files = {"a.json": b"1\n", "b.json": b"2\n", "bad.json": b"2\n[1,]",
+                     "keep.json": b"original\n"}
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+
+            def check(dest, inputs, *, query=".", data=b"", failed_input=None, category="io", code=2, **position):
+                args = ["-c", "-o", dest, query, *inputs]
+                plain = run(self.program, args, data, cwd=tmp)
+                structured = run(self.program, ["--json-errors", *args], data, cwd=tmp)
+                for result in (plain, structured):
+                    self.assertEqual((result.returncode, result.stdout), (code, b""))
+                self.assertEqual(len(structured.stderr.splitlines()), 1)
+                event = json.loads(structured.stderr)
+                message = event.pop("message")
+                self.assertTrue(message)
+                self.assertEqual(event, dict(kind="diagnostic", file=failed_input or dest,
+                                             category=category, status=code, **position))
+                prefix = f"{failed_input}: " if failed_input and inputs else ""
+                self.assertEqual(plain.stderr, f"Error: {prefix}{message}\n".encode())
+                self.assertEqual({p.name for p in root.iterdir()}, {*files, "out"})
+                self.assertEqual(list((root / "out").iterdir()), [])
+                for name, contents in files.items():
+                    self.assertEqual((root / name).read_bytes(), contents)
+
+            # Staging succeeds beside a directory, then the final rename fails.
+            for inputs in [[], ["a.json"], ["a.json", "b.json"]]:
+                with self.subTest(inputs=inputs):
+                    check("./out", inputs, data=b"1\n")
+            check("./out", ["bad.json"], query="try input catch empty")
+            check("missing/out", ["a.json"])
+            check("keep.json", ["a.json", "missing.json"], failed_input="missing.json")
+            check("keep.json", ["a.json", "bad.json"], failed_input="bad.json",
+                  category="input", code=5, line=2, byte=3)
+            check("keep.json", [], data=files["bad.json"], failed_input="<stdin>",
+                  category="input", code=5, line=2, byte=3)
+            check("keep.json", ["a.json", "b.json"], query='if . == 2 then error("stop") else . end',
+                  failed_input="b.json", category="evaluation", code=5)
+
     def test_sequence_file_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "x" * 250 + ".json")

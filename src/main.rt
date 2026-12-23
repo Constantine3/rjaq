@@ -704,15 +704,17 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         vars,
         printer,
     };
-    report.file = opts.output.clone();
-    if opts.in_place && !opts.files.is_empty() && let Some(path) = &opts.output {
-        report.category = "io";
-        check_in_place_output(path, opts, report)?;
-    }
-    report.category = "evaluation";
     let result = if let Some(path) = &opts.output {
-        replace_file(path, false, &mut |sink| program.files(opts, sink, report))
+        report.category = "io";
+        report.file = Some(path.clone());
+        if opts.in_place && !opts.files.is_empty() {
+            check_in_place_output(path, opts, report)?;
+        }
+        replace_file(path, false, &mut |sink| {
+            report.with_inputs(&mut |input| program.files(opts, sink, input))
+        })
     } else {
+        report.category = "evaluation";
         program.files(opts, &mut io::stdout().lock(), report)
     };
     let status = result.map_err(|e| {

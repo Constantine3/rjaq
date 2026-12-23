@@ -1,6 +1,7 @@
 //! Opt-in metadata for the CLI. An input error can pass through input/inputs
 //! and try/catch. Only report its location if that error escapes the filter.
 use crate::builtins::size;
+use crate::cli::Failure;
 use crate::json::{self, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,6 +58,22 @@ impl Diagnostic {
         Self { category: "usage", file: None, byte: None, input: InputLog::default() }
     }
 
+    // Keep the destination context for staging and commit. Only an error
+    // escaping the filter should carry the input file and its coordinates.
+    #[unconfined]
+    pub fn with_inputs(
+        &mut self,
+        run: &mut (dyn FnMut(&mut Diagnostic) -> Result<i32, Failure> + Drop + std::marker::Unconditional),
+    ) -> Result<i32, Failure> {
+        let mut input = Self::new();
+        input.category = "evaluation";
+        let result = run(&mut input);
+        if result.is_err() {
+            *self = input;
+        }
+        result
+    }
+
     pub fn render(&self, code: i32, message: &str) -> String {
         self.render_input(code, message, false)
     }
@@ -92,6 +109,43 @@ impl Diagnostic {
         fields.push(("status".to_string(), Value::Int(i64::from(code))));
         json::stringify(&Value::object(fields))
     }
+}
+
+#[test]
+#[unconfined]
+fn successful_inputs_leave_no_locations_on_output_errors() {
+    let mut report = Diagnostic::new();
+    report.category = "io";
+    report.file = Some("./out".to_string());
+    // A caught input error can have the same message as a later I/O error.
+    let status = report.with_inputs(&mut |input| {
+        input.file = Some("last.json".to_string());
+        input.input = InputLog::enabled();
+        input.input.record("failed", Some(Position::Event(2, 4)), Some(&[Value::Int(0)]));
+        Ok(4)
+    });
+    assert_eq!(status.unwrap(), 4);
+    assert_eq!(report.render(2, "failed").as_str(),
+               r#"{"kind":"diagnostic","file":"./out","category":"io","message":"failed","status":2}"#);
+}
+
+#[test]
+#[unconfined]
+fn failed_inputs_keep_their_own_diagnostic() {
+    let mut report = Diagnostic::new();
+    report.category = "io";
+    report.file = Some("out".to_string());
+    let result = report.with_inputs(&mut |input| {
+        input.file = Some("bad.json".to_string());
+        input.input = InputLog::enabled();
+        input.input.record("invalid", Some(Position::Record(3, 7)), None);
+        Err((5, "invalid".to_string()))
+    });
+    let (code, message) = result.unwrap_err();
+    let text = report.render(code, &message);
+    assert!(text.contains(r#""category":"input""#));
+    assert!(text.contains(r#""file":"bad.json""#));
+    assert!(text.contains(r#""line":3,"byte":7"#));
 }
 
 #[test]
