@@ -29,6 +29,8 @@ fn all_input_modes_match_the_reader_table() {
     let vars = Vec::new();
     let select = parse("select(.ok) | .n").unwrap();
     let path = parse(".usage.total").unwrap();
+    let pipe = parse(".usage | .total").unwrap();
+    let nested = parse("(.usage).total").unwrap();
     let count = parse("group_by(.k) | length").unwrap();
     let summary = parse("{n:length}").unwrap();
     let event = parse(".[0]").unwrap();
@@ -55,6 +57,8 @@ fn all_input_modes_match_the_reader_table() {
         let route = |e| choose(e, &vars, format, &opts);
         assert!(matches!(route(&select), Ok(Plan::Direct { .. })) == project);
         assert!(matches!(route(&path), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
+        assert!(matches!(route(&pipe), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
+        assert!(matches!(route(&nested), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&count), Ok(Plan::Aggregate { .. })) == fold);
         assert!(matches!(route(&summary), Ok(Plan::Summary(_))) == summarize);
         assert!(matches!(route(&event), Ok(Plan::PlannedEvents(_))) == events);
@@ -144,12 +148,33 @@ fn empty_item_paths_keep_rows_while_empty_field_lists_skip_them() {
 }
 
 #[test]
-fn fixed_paths_folds_summaries_and_whole_records() {
+fn equivalent_object_paths_keep_the_complete_key_sequence() {
     let opts = Options::default();
-    let path = parse(".usage.total").unwrap();
-    let Plan::Regular { input: Input::Path(keys), .. } = plan(&path, &opts)
-        else { panic!("expected a fixed path"); };
-    assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b)] if a == "usage" && b == "total"));
+    for code in [
+        ".usage.total", ".usage | .total", "(.usage).total", r#".usage["total"]"#,
+        r#".["usage"] | .["total"]"#,
+    ] {
+        let expr = parse(code).unwrap();
+        let Plan::Regular { input: Input::Path(keys), .. } = plan(&expr, &opts)
+            else { panic!("expected a fixed path"); };
+        assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b)] if a == "usage" && b == "total"));
+    }
+    for code in [
+        r#".response | .["token.count"] | .sum"#,
+        r#"(.response | .["token.count"]).sum"#,
+        r#"((.response)["token.count"]).sum"#,
+    ] {
+        let expr = parse(code).unwrap();
+        let Plan::Regular { input: Input::Path(keys), .. } = plan(&expr, &opts)
+            else { panic!("expected three keys"); };
+        assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b), Value::Str(c)]
+            if a == "response" && b == "token.count" && c == "sum"));
+    }
+}
+
+#[test]
+fn folds_summaries_and_whole_records() {
+    let opts = Options::default();
     let fold = parse(".rows | map(.n) | add").unwrap();
     let Plan::Aggregate { keys, tail: None, .. } = plan(&fold, &opts)
         else { panic!("expected a fold"); };

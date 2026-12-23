@@ -112,10 +112,25 @@ fn literal_paths_keep_their_reader_and_error_behavior() {
 
 #[test]
 #[unconfined]
+fn complete_object_paths_match_whole_records() {
+    for code in [".usage | .total", "(.usage).total", r#".["usage"] | .["total"]"#] {
+        check(code, false, "path", br#"{} {"usage":{}}"#, 1);
+        check(code, false, "path", br#"{"usage":{"total":false}}"#, 1);
+        check(code, false, "path", br#"{"usage":{"total":null}}"#, 1);
+        check(code, false, "path", br#"{"usage":7}"#, 5);
+        check(code, false, "path", br#"{"usage":{"total":2},"\u0075sage":{}}"#, 1);
+        check(code, false, "path", br#"{"usage":7,"usage":{"\u0074otal":314}}"#, 0);
+        check(code, false, "path", br#"{"usage":{"total":1,"skip":"\q"}}"#, 5);
+        check(code, false, "path", b"{\"usage\":{\"total\":2}}\n{\"usage\":{\"total\":1},\"skip\":\"\\q\"}\n", 5);
+    }
+    check(r#"(.response | .["token.count"]).sum"#, false, "path",
+          br#"{"response":{"token.count":{"sum":7},"token":{"count":null}}}"#, 0);
+}
+
+#[test]
+#[unconfined]
 fn pipeline_grouping_and_identities_keep_their_routes() {
     let data = br#"{"usage":{"total":7},"rows":[{"n":2}]}"#;
-    check(".usage | .total", false, "path", data, 0);
-    check("(.usage).total", false, "records", data, 0);
     check("(.rows | map(.n)) | add", false, "records", data, 0);
     check(".rows | map(.n) | . | add", false, "records", data, 0);
     check("group_by(.call_id) | . | length", true, "records", data, 0);
