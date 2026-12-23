@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+If Homebrew flags an untrusted formula, review the [formula](../Formula/rjaq.rb).
+If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry installation.
+
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
@@ -609,6 +612,7 @@ Run the [workflow](../.github/workflows/ci.yml) jobs from the repository root.
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
+python3 tests/release_checks.py
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
 ```
@@ -663,6 +667,50 @@ The workflow archives `out/ci/` even on failure. It includes build identities,
 the upstream report, timing and memory samples, and the seed, arguments,
 input and both outputs of a failing [differential case](../tests/differential.py).
 Use `CI_REPORTS` to select another local report directory.
+
+## Linux release rehearsal
+
+Use a full checkout with the previous release tag, a working pinned compiler
+and a dedicated Linux Homebrew prefix with its dependencies. Allow space
+under `TMPDIR` for a clean Bazel build and a private copy of the prefix.
+Start by updating the program version, both guides and the release notes.
+Describe a user-visible change and link a regression test, measurement or
+installation check. The [release helper](../scripts/release.py) can update
+the formula from the proof-checked binary.
+
+```sh
+tag=v0.13.0
+./scripts/setup.sh
+python3 scripts/release.py formula "$tag"
+```
+
+Review and commit the changes after the dialect and documentation checks.
+Run the following commands on that clean revision. To reuse a successful
+verification artifact from that revision, skip the first command and pass
+`--verification DIR` pointing to the extracted reports.
+
+```sh
+./scripts/ci.sh verify
+python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
+```
+
+The dry run never publishes. It rejects inconsistent metadata and exercises
+the [negative tests](../tests/release_checks.py). It compares two new source
+exports with independent Bazel output directories, then checks the result
+against the verified binary. Investigate any difference between `build-1`
+and `build-2` before claiming reproducibility.
+
+The helper tests direct installation, a clean Homebrew install and an
+upgrade. It uses separate copies of the supplied prefix with private caches
+and configuration. It seeds the original formula URLs with the staged
+downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
+previous tag's formula. Both paths run the formula tests and verify the
+installed executable. The build record in `out/v0.13.0/release.json` identifies
+the tested tree, Rattle revision and checksums.
+
+After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
+on that commit. Publish only `rjaq-linux-x86_64` and `SHA256SUMS` from the staged
+directory. Verify the published downloads using the direct installation steps.
 
 ## Scope
 

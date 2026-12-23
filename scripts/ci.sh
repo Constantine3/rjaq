@@ -20,6 +20,7 @@ case ${1:-} in
 esac
 
 mkdir -p "$reports"
+if [[ $1 == verify ]]; then : > "$reports/verified.sha256"; fi
 ./scripts/setup.sh
 cmp "$program" "$program.verdict"
 {
@@ -48,6 +49,8 @@ if [[ $1 == verify ]]; then
     "$reference" --version | tee -a "$reports/build.txt"
     sha256sum "$reference" | tee -a "$reports/build.txt"
     ./scripts/test.sh --reference "$reference"
+    # A partial or failed run must never qualify as a release verification.
+    sha256sum "$reports/build.txt" "$reports/upstream.jsonl" | cut -d' ' -f1 > "$reports/verified.sha256"
     exit 0
 fi
 

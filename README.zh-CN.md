@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+如果 Homebrew 提示配方尚未受信任，请先查看[配方](Formula/rjaq.rb)。
+确认后运行 `brew trust --formula constantine3/rjaq/rjaq`，再重试安装。
+
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 也可以[直接下载二进制文件和校验文件](https://github.com/Constantine3/rjaq/releases/latest)。
 
@@ -121,7 +124,7 @@ jaq 3.2.0 不支持该选项。
 
 </details>
 
-[完整数据、各轮测量值和复现步骤](docs/ai-benchmarks.md)还涵盖上版对照和 1 GiB 提示词测试。
+[完整数据、各轮测量值和复现步骤](docs/ai-benchmarks.md)还涵盖早期版本对照和 1 GiB 提示词测试。
 
 ## Rattle 形式化验证
 

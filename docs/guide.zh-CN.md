@@ -18,6 +18,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+如果 Homebrew 提示配方尚未受信任，请先查看[配方](../Formula/rjaq.rb)。
+确认后运行 `brew trust --formula constantine3/rjaq/rjaq`，再重试安装。
+
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 
 ### 直接下载
@@ -525,6 +528,7 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
+python3 tests/release_checks.py
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
 ```
@@ -570,6 +574,40 @@ gh workflow run ci.yml --ref main
 可用 `RJAQ_BASELINE` 复用已下载的程序。工作流即使失败也会归档 `out/ci/`，
 其中包括构建版本信息、上游报告、耗时与内存样本，以及[差分用例](../tests/differential.py)
 失败时的种子、参数、输入和双方输出。可用 `CI_REPORTS` 指定其他本地报告目录。
+
+## Linux 发布演练
+
+准备包含上一版标签的完整仓库、可用的指定版本编译器和已装好依赖的 Linux Homebrew
+专用目录。在 `TMPDIR` 下为一次干净的 Bazel 构建和 Homebrew 目录副本预留空间。
+先更新程序版本、双语指南和发布说明，写明用户能感知的改进，并附上回归测试、测量
+或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
+
+```sh
+tag=v0.13.0
+./scripts/setup.sh
+python3 scripts/release.py formula "$tag"
+```
+
+核对改动，完成方言与文档检查后提交。在该提交的干净工作区运行以下命令。
+如果已有同一提交的成功验证产物，可跳过第一条命令，通过 `--verification DIR`
+指定解压后的报告目录。
+
+```sh
+./scripts/ci.sh verify
+python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
+```
+
+演练不会对外发布。脚本会拒绝不一致的元数据，运行[反例测试](../tests/release_checks.py)，
+从同一提交分别导出两份源码，使用独立的 Bazel 输出目录构建，逐字节比较两次构建
+和已验证的二进制文件。若 `build-1` 与 `build-2` 有差异，先调查原因再判断能否复现。
+
+脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
+的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
+提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
+构建记录 `out/v0.13.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+
+在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
+从暂存目录中仅发布 `rjaq-linux-x86_64` 和 `SHA256SUMS`，再按直接安装步骤验证线上下载。
 
 ## 适用范围
 

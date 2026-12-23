@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+If Homebrew flags an untrusted formula, review the [formula](Formula/rjaq.rb).
+If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry installation.
+
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 You can also [download the binary and checksums](https://github.com/Constantine3/rjaq/releases/latest).
 
@@ -125,7 +128,7 @@ which jaq 3.2.0 does not support.
 </details>
 
 [Full results, samples and reproduction steps](docs/ai-benchmarks.md)
-also cover the previous version and a 1 GiB prompt.
+also cover earlier versions and a 1 GiB prompt.
 
 ## Formal verification with Rattle
 
