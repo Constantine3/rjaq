@@ -12,6 +12,15 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+from upstream import inventory
+
+
+def upstream_rows(digest):
+    # Test names are local to a suite. Some tests have multiple invocations.
+    return [dict(suite=suite, case=i, test=f"test_{min(i, tests)}",
+                 revision=inventory.REV, binary_sha256=digest, passed=True)
+            for suite, (tests, cases) in inventory.RELEASE.items()
+            for i in range(1, cases + 1)]
 
 
 def performance_rows():
@@ -43,6 +52,19 @@ def jsonl(rows):
 
 
 class ReleaseChecks(unittest.TestCase):
+    def test_upstream_profiles(self):
+        # Pin the published totals without copying the per-suite inventory.
+        for options, totals in [
+            ({}, (12, 376, 716)),
+            (dict(units=True), (14, 399, 849)),
+            (dict(manual=True), (13, 955, 1295)),
+            (dict(shell=True), (13, 476, 816)),
+        ]:
+            with self.subTest(options=options):
+                suites = inventory.expected_suites(**options)
+                tests, cases = zip(*suites.values())
+                self.assertEqual((len(suites), sum(tests), sum(cases)), totals)
+
     def test_repository_versions(self):
         formula = (ROOT / release.FORMULA).read_text()
         fields = release.formula_fields(formula)
@@ -114,7 +136,9 @@ class ReportChecks(unittest.TestCase):
         (self.root / "performance").mkdir()
         (self.root / "build.txt").write_text(build + "CLI tests passed\n")
         (self.root / "performance/build.txt").write_text(build + "rjaq 0.10.0\n")
-        (self.root / "upstream.jsonl").write_bytes(jsonl([dict(binary_sha256=self.digest, passed=True)]))
+        self.upstream = upstream_rows(self.digest)
+        self.report = self.root / "upstream.jsonl"
+        self.report.write_bytes(jsonl(random.Random(55).sample(self.upstream, len(self.upstream))))
         for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
             (self.root / name).write_text("passed\n")
         (self.root / "private.log").write_text("local log")
@@ -129,6 +153,9 @@ class ReportChecks(unittest.TestCase):
                                     self.archive, fresh=fresh)
 
     def test_verification(self):
+        self.assertEqual(len({r["suite"] for r in self.upstream}), 16)
+        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1078)
+        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1528)
         self.assertEqual({name: len(rows) for name, rows in self.rows.items()},
                          dict(budgets=14, summaries=18, traces=24, groups=4))
         self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)
@@ -151,10 +178,62 @@ class ReportChecks(unittest.TestCase):
         bench.write_text(build.replace(self.digest, "c" * 64))
         with self.assertRaisesRegex(ValueError, "different build"):
             self.verify(fresh=True)
-        bench.write_text(build)
-        (self.root / "upstream.jsonl").write_bytes(jsonl([dict(binary_sha256=self.digest, passed=False)]))
-        with self.assertRaisesRegex(ValueError, "upstream"):
+
+    def reject_upstream(self, data, reason):
+        self.report.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, reason) as caught:
             self.verify(fresh=True)
+        self.assertIn("upstream.jsonl", str(caught.exception))
+        self.assertEqual(self.marker.read_bytes(), b"")
+        self.assertFalse(self.archive.exists())
+
+    def test_upstream_inventory(self):
+        self.verify(fresh=True)
+        self.reject_upstream(jsonl([dict(binary_sha256=self.digest, passed=True)]), "line 1.*suite")
+        self.reject_upstream(b"", "empty")
+        self.reject_upstream(jsonl(self.upstream[:1]) + b"{\n", "line 2.*invalid JSON")
+        self.reject_upstream(jsonl([None]), "line 1.*object")
+        last = self.upstream[-1]
+        self.reject_upstream(jsonl(self.upstream[:-1]), f"{last['suite']}.*missing case {last['case']}")
+        subset = [r for r in self.upstream if r["suite"] in inventory.INTEGRATION]
+        self.reject_upstream(jsonl(subset), "missing suite")
+        first, second, *rest = self.upstream
+        self.reject_upstream(jsonl([second, second, *rest]), "line 2.*duplicate case 2")
+        self.reject_upstream(jsonl([dict(first, test=second["test"]), second, *rest]),
+                             f"{first['suite']}.*expected .* distinct tests")
+
+    def test_upstream_fields(self):
+        first, *rest = self.upstream
+        tail = jsonl(rest)
+        for field, invalid in [
+            ("suite", ["unknown", []]),
+            ("case", [0, inventory.RELEASE[first["suite"]][1] + 1, True, 1.0, "1"]),
+            ("test", ["", "  ", 1]),
+            ("revision", ["0" * 40]),
+            ("binary_sha256", ["c" * 64]),
+            ("passed", [False, "false", 1]),
+        ]:
+            for value in [None, *invalid]:
+                with self.subTest(field=field, value=value):
+                    row = first.copy()
+                    if value is None:
+                        del row[field]
+                    else:
+                        row[field] = value
+                    self.reject_upstream(jsonl([row]) + tail, f"line 1.*{field}")
+
+    def test_upstream_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        digest = release.sha(self.report)
+        self.report.write_bytes(jsonl(self.upstream[:-1]))
+        with self.assertRaisesRegex(ValueError, "incomplete verification results"):
+            self.verify()
+        # A matching manifest alone cannot certify an incomplete run.
+        self.marker.write_text(self.marker.read_text().replace(digest, release.sha(self.report)))
+        with self.assertRaisesRegex(ValueError, "upstream.jsonl.*missing case"):
+            self.verify()
+        self.assertFalse(self.archive.exists())
 
     def reject(self, suite, rows, reason, identity):
         name = f"performance/{suite}.jsonl"

@@ -12,31 +12,14 @@ import sys
 import tempfile
 
 import registry
+from inventory import REV, expected_suites
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "out" / "upstream"
-REV = "6ff4cef8c8ed6ad4bcf6684771e5776786896cfc"
 PACKAGES = ("jaq-core", "jaq-fmts", "jaq-json", "jaq-std")
 MANUAL_DIGEST = "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90"
 SHELL_DIGEST = "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18"
-
-# Check both libtest functions and individual invocations. Some functions
-# construct dozens of cases. A missing invocation must fail collection too.
-INVENTORY = {
-    "jaq-core/tests/defs.rs": (21, 25),
-    "jaq-core/tests/funs.rs": (24, 29),
-    "jaq-core/tests/path.rs": (23, 81),
-    "jaq-core/tests/tests.rs": (109, 177),
-    "jaq-fmts/tests/formats.rs": (4, 62),
-    "jaq-fmts/tests/funs.rs": (23, 23),
-    "jaq-json/tests/defs.rs": (13, 30),
-    "jaq-json/tests/funs.rs": (35, 91),
-    "jaq-std/tests/defs.rs": (50, 75),
-    "jaq-std/tests/funs.rs": (52, 101),
-    "jaq/tests/golden.rs": (21, 21),
-    "jaq/tests/repl.exp": (1, 1),
-}
 
 
 def export(source, work):
@@ -324,7 +307,8 @@ def main():
         digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
         print(f"Testing {args.program} (SHA256 {digest})")
         export(args.source, work)
-        expected = dict(INVENTORY)
+        expected = expected_suites(units=args.units, manual=args.manual or args.manual_tests is not None,
+                                   shell=args.shell or args.shell_tests is not None)
         if args.cargo_tests:
             print("Running upstream Cargo control separately from the candidate results", flush=True)
             subprocess.run(["cargo", "test", "--workspace", "--locked"], cwd=work, check=True)
@@ -333,8 +317,6 @@ def main():
         if args.units:
             registry.check(candidate, work)
             unit_cases(work)
-            expected["jaq-core/tests/unit_probes.rs"] = (11, 87)
-            expected["jaq-fmts/tests/unit_formats.rs"] = (12, 46)
         if args.manual or args.shell:
             generate_examples(work, args)
         if args.units and args.reference:
@@ -345,9 +327,6 @@ def main():
                            check=True)
         if args.manual_tests:
             manual_cases(work, args)
-            expected["docs/jq-tests.jq"] = (579, 579)
-        if args.shell_tests:
-            expected["docs/shelltest.rs"] = (100, 100)
         prepare(work)
         executables = build(work)
         suites = [*sorted(executables.items()), (Path("jaq/tests/repl.exp"), None)]

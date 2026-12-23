@@ -8,10 +8,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from upstream import inventory
+
 FORMULA = Path("Formula/rjaq.rb")
 ASSET = "rjaq-linux-x86_64"
 ARCHIVE = "verification.zip"
@@ -133,6 +137,46 @@ def check_samples(row, repeats, label):
                 f"{label} missing or invalid {key}")
 
 
+def report_rows(name, data):
+    for number, line in enumerate(data.splitlines(), 1):
+        label = f"{name} line {number}"
+        try:
+            row = json.loads(line)
+        except ValueError as error:
+            raise ValueError(f"{label} invalid JSON: {error}") from error
+        require(isinstance(row, dict), f"{label} expected a JSON object")
+        yield label, row
+
+
+def check_upstream(data, digest):
+    # Case numbers restart at one in each suite. One test can own several cases.
+    missing = {suite: set(range(1, count + 1)) for suite, (_, count) in inventory.RELEASE.items()}
+    tests = {suite: set() for suite in inventory.RELEASE}
+    for label, row in report_rows("upstream.jsonl", data):
+        suite = row.get("suite")
+        require(isinstance(suite, str) and suite, f"{label} missing or invalid suite")
+        require(suite in missing, f"{label} unexpected suite {suite!r}")
+        label = f"{label} {suite}"
+        case = row.get("case")
+        count = inventory.RELEASE[suite][1]
+        require(type(case) is int and 1 <= case <= count, f"{label} invalid case {case!r}, expected 1..{count}")
+        require(case in missing[suite], f"{label} duplicate case {case}")
+        missing[suite].remove(case)
+        test = row.get("test")
+        require(isinstance(test, str) and test.strip(), f"{label} missing or invalid test")
+        require(row.get("revision") == inventory.REV, f"{label} expected revision {inventory.REV}")
+        require(row.get("binary_sha256") == digest, f"{label} binary_sha256 mismatch")
+        require(row.get("passed") is True, f"{label} expected passed=true")
+        tests[suite].add(test)
+
+    for suite, (expected, _) in inventory.RELEASE.items():
+        require(tests[suite], f"upstream.jsonl missing suite {suite}")
+        if missing[suite]:
+            raise ValueError(f"upstream.jsonl {suite} missing case {min(missing[suite])}")
+        require(len(tests[suite]) == expected,
+                f"upstream.jsonl {suite} expected {expected} distinct tests, got {len(tests[suite])}")
+
+
 def check_measurements(name, data, candidate):
     if name == GROUP_REPORT:
         fields = ("groups", "query", "max_group_bytes")
@@ -146,12 +190,7 @@ def check_measurements(name, data, candidate):
         expected = {(case, program, value) for case in cases for program, value in versions.items()}
 
     seen = set()
-    for number, line in enumerate(data.splitlines(), 1):
-        try:
-            row = json.loads(line)
-        except ValueError as error:
-            raise ValueError(f"{name} line {number} invalid JSON: {error}") from error
-        require(isinstance(row, dict), f"{name} line {number} expected a measurement object")
+    for _, row in report_rows(name, data):
         key = tuple(row.get(field) for field in fields)
         require(all(type(v) in (str, int) for v in key) and key in expected,
                 f"{name} unexpected measurement {key}")
@@ -173,9 +212,7 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     require(files["performance/build.txt"].decode().splitlines()[:5] == lines[:5],
             "benchmarks used a different build")
     digest = lines[3].split()[0]
-    cases = [json.loads(line) for line in files["upstream.jsonl"].splitlines()]
-    require(cases and all(c.get("passed") and c.get("binary_sha256") == digest for c in cases),
-            "upstream results do not match the verified binary")
+    check_upstream(files["upstream.jsonl"], digest)
     for name in MEASUREMENT_REPORTS:
         check_measurements(name, files[name], lines[2])
     return digest
