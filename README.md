@@ -63,6 +63,30 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
+### Streaming map and add
+
+When summing a fixed field in an array, the [source build with #42](docs/ai-benchmarks.md#streaming-map-and-add)
+reads ordinary JSON records one array item at a time. This now works with
+parentheses around the first two stages or a single `.` before `add`.
+For 16,384 items with 1 KiB names,
+peak RSS for these two filters fell from **about 26.61 MiB to 2.344 MiB**.
+They took 20.19% and 21.21% less time. All four filters returned `16384`.
+
+Both builds report `0.14.0`. Each cell shows median **ms / peak RSS in MiB**
+over 5 runs on Linux x86-64.
+
+| Filter | `547b82e` | [#42](https://github.com/Constantine3/rjaq/issues/42) |
+|---|---:|---:|
+| `.rows \| map(.n) \| add` | 11.133 / 2.344 | 10.999 / 2.344 |
+| `(.rows \| map(.n)) \| add` | 13.969 / 26.609 | 11.149 / 2.344 |
+| `.rows \| map(.n) \| . \| add` | 14.099 / 26.613 | 11.109 / 2.344 |
+| `[.rows[].n] \| add` | 11.212 / 2.344 | 11.151 / 2.344 |
+
+An empty array still returns `null`, and [errors from field lookups](docs/ai-benchmarks.md#error-order-and-fallback)
+still take precedence over addition errors. In the other measurements,
+the largest slowdowns were 1.03% among general controls and 4.03% for
+the direct group count.
+
 ### Counting distinct groups
 
 With ordinary JSON input and `-s`, the [source build with #43](docs/ai-benchmarks.md#counting-distinct-groups)

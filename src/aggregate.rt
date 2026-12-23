@@ -461,6 +461,49 @@ pub(crate) fn plan(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Pla
     Some((path, Plan::new(Spec { kind, field, test, eager_map })))
 }
 
+// Match only (path | map(field)) | add and path | map(field) | . | add.
+// Keep this out of recursive recognition for summaries and nested groups.
+pub(crate) fn map_add(expr: &Expr) -> Option<(Vec<Value>, Plan)> {
+    let (head, Some(tail)) = view::split(expr) else { return None; };
+    let (array, map, add) = match view::split(head) {
+        (array, Some(map)) => (array, map, tail),
+        (array, None) => {
+            let (map, Some(rest)) = view::split(tail) else { return None; };
+            let (Expr::Id, Some(add)) = view::split(rest) else { return None; };
+            (array, map, add)
+        }
+    };
+    let Expr::Call(name, args) = map else { return None; };
+    if name != "map" || !matches!(terminal(add), Some(Kind::Add)) { return None; }
+    let [mapper] = args.as_slice() else { return None; };
+    let keys = path(array, None)?;
+    let fields = path(mapper, None)?;
+    if keys.is_empty() || fields.is_empty() || !fields.iter().all(|k| matches!(k, Value::Str(_))) {
+        return None;
+    }
+    let field = Field { path: fields, ..Field::default() };
+    // A later lookup error must still win over an earlier addition error.
+    let spec = Spec { kind: Kind::Add, field, test: None, eager_map: true };
+    Some((keys, Plan::new(spec)))
+}
+
+#[test]
+fn map_add_variants_use_the_eager_array_fold() {
+    for code in [
+        ".rows | map(.n) | add", "(.rows | map(.n)) | add",
+        ".rows | map(.n) | . | add", "[.rows[].n] | add",
+        r#"(.["rows"] | map(.["n"])) | add"#,
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let result = crate::planner::choose(&expr, &Vec::new(), "json", &cli::Options::default()).unwrap();
+        let crate::planner::Plan::Aggregate { keys, plan, tail: None } = result
+            else { panic!("expected an array fold"); };
+        assert!(matches!(keys.as_slice(), [Value::Str(k)] if k == "rows"));
+        assert!(matches!(plan.item_path(), Some([Value::Str(k)]) if k == "n"));
+        assert!(matches!(plan.spec.kind, Kind::Add) && plan.spec.eager_map && plan.spec.test.is_none());
+    }
+}
+
 // Match one identity in an entire slurped count. Keep the original splits
 // so an existing group tail still belongs to the ordinary pipeline rule.
 pub(crate) fn identity_count(expr: &Expr) -> Option<Plan> {

@@ -31,6 +31,10 @@ fn all_input_modes_match_the_reader_table() {
     let path = parse(".usage.total").unwrap();
     let pipe = parse(".usage | .total").unwrap();
     let nested = parse("(.usage).total").unwrap();
+    let sums = [
+        parse("(.rows | map(.n)) | add").unwrap(),
+        parse(".rows | map(.n) | . | add").unwrap(),
+    ];
     let count = parse("group_by(.k) | length").unwrap();
     let identities = [
         parse("group_by(.k) | . | length").unwrap(),
@@ -64,6 +68,11 @@ fn all_input_modes_match_the_reader_table() {
         assert!(matches!(route(&path), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&pipe), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&nested), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
+        for expr in &sums {
+            let result = route(expr);
+            assert!(matches!(result, Ok(Plan::Aggregate { .. })) == project);
+            assert_eq!(result.is_err(), limit.is_some());
+        }
         assert!(matches!(route(&count), Ok(Plan::Aggregate { .. })) == fold);
         for expr in &identities {
             let result = route(expr);
@@ -194,6 +203,25 @@ fn folds_summaries_and_whole_records() {
     for code in [".[.key]", "select(.ok) | .", ".usage | input"] {
         let expr = parse(code).unwrap();
         assert!(matches!(plan(&expr, &opts), Plan::Regular { input: Input::Records, .. }));
+    }
+}
+
+#[test]
+fn grouped_map_add_requires_fixed_paths_and_exact_stages() {
+    let opts = Options::default();
+    for code in [
+        "(.rows? | map(.n)) | add", "(.items[] | map(.n)) | add",
+        "(.[.key] | map(.n)) | add", "(.rows | map(.n?)) | add",
+        "(.rows | map(.n,.n)) | add", "(.rows | map(.[])) | add",
+        "(.rows | map(.n // 0)) | add", "(.rows | map(input)) | add",
+        ".rows | map(select(.ok) | .n) | . | add", ".rows | map(.) | . | add",
+        ".rows | map(.n) | . | . | add", ".rows | map(.n) | . | sum",
+        "(.rows | map(.n)) | add | length", "(.rows | map(.n)) | add(.[])",
+        "(.rows | map(.n; .n)) | add", "{total: ((.rows | map(.n)) | add)}",
+    ] {
+        let expr = parse(code).unwrap();
+        let result = choose(&expr, &Vec::new(), "json", &opts).unwrap();
+        assert!(matches!(result, Plan::Regular { input: Input::Records, .. }), "{}", code);
     }
 }
 
