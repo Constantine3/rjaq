@@ -105,13 +105,33 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
+
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+# agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
 ```
+
+`trimstr(s)` removes one matching prefix, then one matching suffix from
+what remains. An empty string leaves the input unchanged.
+
+`totype(p; e)` keeps the input if it satisfies `p`. Otherwise it uses
+`fromjson` to decode the input and tests each decoded value again. Only
+values that still fail the test go through `e`. Invalid JSON raises a
+parse error. Use `try` to handle it.
+
+Use `-o FILE` or `--output FILE` to collect results in a file, even one of
+the inputs. rjaq writes to a short temporary name in the same directory
+and replaces the destination only after success. A file named `.csv`
+defaults to JSON, while `.data.csv` selects CSV. Use `--to` to override
+the inferred format.
 
 With `-e` the exit status is 1 for a final false or null, 4 for no output
 and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
 input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
-file, following the pinned CLI.
+file, following jaq 3.2.0.
 
 ### Scripting options
 
@@ -624,13 +644,22 @@ every codec or any performance bound. We check compatibility with
 
 ## Tests
 
-Run the local suites with Python 3 after setup. The second command also
-checks shared expectations against a reference executable.
+Run the local suites with Python 3 after setup. For a release comparison,
+pass the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
+[jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) executables to
+`--stable`. The script prints their versions and uses the supplied binaries.
+The `--reference` option selects the separate jaq development suite used by CI.
 
 ```sh
 ./scripts/test.sh
-./scripts/test.sh --reference /path/to/jaq
+./scripts/test.sh --stable /path/to/jq /path/to/jaq
+./scripts/test.sh --reference /path/to/jaq-dev
 ```
+
+The release suite compares stream filters, JSON text sequences and scripting
+options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
+See the [compatibility notes](compatibility.md#jaq-conversions) for the
+differences between the release and development builds.
 
 For a quick native run use `bazel test //:rjaq_test --test_output=all`.
 The local suites cover all Unicode scalars, malformed encodings, signed

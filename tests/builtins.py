@@ -14,7 +14,7 @@ import urllib.parse
 import zoneinfo
 
 
-def fixtures():
+def fixtures(jaq_release=False):
     mixed = [None, False, True, 0, 10, "", [], {}]
     yield "[[.[]|values], [.[]|scalars], [.[]|iterables], [.[]|type]]", mixed, [
         mixed[1:], mixed[:6], mixed[6:],
@@ -84,7 +84,11 @@ def fixtures():
     ]
     yield "@htmld", "&amp;lt;&amp;quot;&amp;amp;", "&lt;&quot;&amp;"
     yield "[.[]|try toboolean catch null]", ["true", False, "True", None, 0], [True, False, None, None, None]
-    yield "[.[]|try tonumber catch null]", ["+1", "0.25", "2e2", "1 ", "2a", True], [1, 0.25, 200, None, None, None]
+    # jaq 3.2.0 parses a stream of values. rjaq and jq require one complete
+    # number. Keep the results for each string separate, including errors.
+    trailing = [[1], [2, None], [1, 2]] if jaq_release else [[None], [None], [None]]
+    yield "map([try tonumber catch null])", ["+1", "0.25", "2e2", "1 ", "2a", "1 2", True], [
+        [1], [0.25], [200], *trailing, [None]]
     yield "implode|explode", [-255, -254, -192, 65, 0], [-255, -254, -192, 65, 0]
     yield "tobytes|[length,(tostring|explode)]", [0, [127, 128], 255], [4, [0, 127, -128, -255]]
     yield 'has("Aa"|tobytes)', {"Aa": None}, True
@@ -164,8 +168,8 @@ def fixtures():
         yield f'strptime("{pattern}")', text, [2024, 1, 29, 0, 0, 0, 4, 59]
 
 
-def cases():
-    yield from fixtures()
+def cases(jaq_release=False):
+    yield from fixtures(jaq_release)
     rng = random.Random(497)
     for _ in range(128):
         xs = [rng.randrange(-50, 51) for _ in range(rng.randrange(48))]
@@ -261,12 +265,14 @@ def check(program, groups, zone="UTC"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", help="path to the rjaq binary")
-    parser.add_argument("--reference", help="also check a jaq executable")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--reference", help="also check the development jaq used in CI")
+    reference.add_argument("--jaq-release", help="also check the official jaq 3.2.0 binary")
     args = parser.parse_args()
-    groups = {}
-    for code, value, expected in cases():
-        groups.setdefault(code, []).append((value, expected))
-    for program in (args.program, args.reference):
+    for program, release in [(args.program, False), (args.reference, False), (args.jaq_release, True)]:
         if program:
+            groups = {}
+            for code, value, expected in cases(release):
+                groups.setdefault(code, []).append((value, expected))
             count = check(program, groups) + check_zones(program)
             print(f"{program} passed {count} builtin cases across {len(groups)+1} filters")

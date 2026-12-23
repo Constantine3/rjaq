@@ -99,12 +99,29 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
+
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+# agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
 ```
+
+`trimstr(s)` 先移除一次匹配的前缀，再从剩余字符串中移除一次匹配的后缀。
+参数为空字符串时，输入保持不变。
+
+`totype(p; e)` 在输入满足 `p` 时保留原值。否则，它用 `fromjson` 解码输入，
+逐个检查解码后的值，只对仍不满足条件的值执行 `e`。无效 JSON 会引发解析错误，
+可用 `try` 处理。
+
+用 `-o FILE` 或 `--output FILE` 把结果写入文件，目标也可以是输入文件之一。
+rjaq 先在同一目录写入短名称的临时文件，成功后再替换目标文件。文件名为
+`.csv` 时默认使用 JSON，`.data.csv` 则使用 CSV。可用 `--to` 显式指定输出格式。
 
 使用 `-e` 时，若最后一个输出为 false 或 null，退出码为 1。没有输出时为 4，
 其余情况为 0。用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
 使用 `-i` 时，rjaq 会在成功处理每个输入文件后替换该文件。指定输入文件并同时使用
-`-i` 和 `-o` 时，还会清空输出文件，这与指定版本的 jaq 命令行行为一致。
+`-i` 和 `-o` 时，还会清空输出文件，这与 jaq 3.2.0 的行为一致。
 
 ### 脚本调用选项
 
@@ -540,12 +557,20 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 
 ## 测试
 
-完成环境配置后，用 Python 3 运行本地测试套件。第二条命令还会用参考程序核对共同的预期结果。
+完成环境配置后，用 Python 3 运行本地测试套件。要与正式版对比，给
+`--stable` 传入 [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) 和
+[jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) 官方发布的可执行文件。
+脚本会打印版本号并用这两个程序进行对照。`--reference` 选项运行 CI 使用的 jaq 开发版测试套件。
 
 ```sh
 ./scripts/test.sh
-./scripts/test.sh --reference /path/to/jaq
+./scripts/test.sh --stable /path/to/jq /path/to/jaq
+./scripts/test.sh --reference /path/to/jaq-dev
 ```
+
+正式版测试对照 jq 检查流式过滤器、JSON 文本序列和脚本调用选项，
+还用 2,190 个输入检查 jaq 的 260 个过滤器签名。
+正式版与开发版的差异见[兼容性说明](compatibility.md#jaq-conversions)。
 
 要快速运行原生测试，可使用 `bazel test //:rjaq_test --test_output=all`。
 本地测试覆盖所有 Unicode 标量值、格式错误的编码、有符号索引的极限值、大整数、

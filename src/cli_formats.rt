@@ -13,12 +13,20 @@ mod xml;
 type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional + 'a;
 
 pub fn infer(path: &str) -> &str {
-    match path.rsplit_once('.') {
-        Some((_, "yml")) => "yaml",
-        Some((_, "xhtml")) => "xml",
-        Some((_, ext @ ("cbor" | "toml" | "xml" | "yaml" | "logfmt" | "csv" | "tsv"))) => ext,
+    match std::path::RefPath::new(path).extension().and_then(|ext| ext.to_str()) {
+        Some("yml") => "yaml",
+        Some("xhtml") => "xml",
+        Some(ext @ ("cbor" | "toml" | "xml" | "yaml" | "logfmt" | "csv" | "tsv")) => ext,
         _ => "json",
     }
+}
+
+#[test]
+fn infer_only_from_a_file_extension() {
+    assert_eq!(infer(".csv"), "json");
+    assert_eq!(infer("some.dir/.yaml"), "json");
+    assert_eq!(infer(".data.csv"), "csv");
+    assert_eq!(infer("some.dir/data.yml"), "yaml");
 }
 
 pub fn check(format: &str) -> Result<(), String> {

@@ -15,7 +15,7 @@ import subprocess
 import time
 
 
-def groups():
+def groups(jaq_release=False):
     words = ["", "a", "aba", "ababa", "ab a\nab", "a b c", "Bé雪🚀a", "\tA\u00a0\n"]
     numbers = [0, -1, 9, -2.5, 1.25, 123456789012345678901234567890]
     arrays = [[], [0], [3, 1, 2, 1], [False, None, "", [], {}], ["b", "a", "b"]]
@@ -48,6 +48,10 @@ def groups():
     yield [[], [0, 32, 65, 0x10FFFF], [233, 38634, 128640]], ["implode"]
     yield [True, False, "true", "false"], ["toboolean"]
     yield [*numbers, "-1.25", "1e-15", "2.00", "12345678901234567890"], ["tonumber"]
+    if jaq_release:
+        # jaq 3.2.0 exposes this helper. The later development tree removed it.
+        yield [1, -2, "0", "true", "null", '"雪"', "[2]", '{"n":3}', "", "1 false 3"], [
+            "totype(isnumber; {other:.})"]
     yield numbers, ["abs", "length"]
     yield [0, -3, 3, 4], ["hypot(.; 4)", "nextafter(.; 1)", "nexttoward(.; -1)",
                           "nan", "infinite"]
@@ -84,7 +88,9 @@ def groups():
         "@csv", "@tsv", "tocsv", "totsv", "@sh"]
     yield ["a,1\nb,2\n", '"a,b",,true'], ["fromcsv"]
     yield ["a\t1\nb\t2\n", "\t2\ttrue"], ["fromtsv"]
-    yield ["level=info n=2\nlevel=warn n=3", 'msg="hello world"'], ["fromlogfmt"]
+    if not jaq_release:
+        yield ["level=info n=2\nlevel=warn n=3", 'msg="hello world"'], ["fromlogfmt"]
+        yield [{"level": "warn", "msg": "a b", "n": 1}], ["tologfmt"]
     yield ["true 1 null", '[[],{"k":1}]', '"hi"'], ["fromjson"]
     # CBOR encoded as ASCII bytes: unsigned integers, text, a two-value
     # sequence and a byte string. The encoder is tested independently.
@@ -93,7 +99,7 @@ def groups():
     yield ['[config]\nname = "demo"\nenabled = true', "ids = [1, 2]"], ["fromtoml"]
     yield ["<b/>", '<a k="v">text<b/></a>'], ["fromxml"]
     yield [{"t": "a"}, {"t": "b", "a": {"id": "1"}, "c": ["hi"]}], ["toxml"]
-    yield [{"level": "warn", "msg": "a b", "n": 1}], ["tologfmt", "totoml"]
+    yield [{"level": "warn", "msg": "a b", "n": 1}], ["totoml"]
     yield mixed, ["toyaml", "tocbor"]
     yield [0, 86400, 951782400, 1609459200], [
         "gmtime", "localtime", "todate", "todateiso8601",
@@ -155,10 +161,10 @@ def run(program, code, rows):
     return lines[:-1]
 
 
-def check(candidate, reference, source):
+def check(candidate, reference, source, jaq_release=False):
     signatures = set()
     count = 0
-    for rows, calls in groups():
+    for rows, calls in groups(jaq_release):
         for code in calls:
             # Only the outer call uses argument separators in this corpus.
             name, args, _ = code.partition("(")
@@ -194,7 +200,8 @@ def check(candidate, reference, source):
             raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
     names = {name for name, _ in signatures}
     inventory = count, len(signatures), len(names)
-    if inventory != (2183, 261, 234):
+    expected_inventory = (2190, 260, 233) if jaq_release else (2183, 261, 234)
+    if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
     print(f"{candidate} matched {reference} on {count} cases across "
           f"{len(signatures)} signatures and {len(names)} names")
@@ -203,7 +210,9 @@ def check(candidate, reference, source):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", help="path to rjaq")
-    parser.add_argument("--reference", required=True, help="path to pinned jaq")
-    parser.add_argument("--source", type=Path, help="check signatures against pinned jaq source")
+    reference = parser.add_mutually_exclusive_group(required=True)
+    reference.add_argument("--reference", help="path to the development jaq used in CI")
+    reference.add_argument("--jaq-release", help="path to the official jaq 3.2.0 binary")
+    parser.add_argument("--source", type=Path, help="check signatures against matching jaq source")
     args = parser.parse_args()
-    check(args.candidate, args.reference, args.source)
+    check(args.candidate, args.jaq_release or args.reference, args.source, bool(args.jaq_release))

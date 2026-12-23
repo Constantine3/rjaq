@@ -577,15 +577,22 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         },
         "startswith" => Bool(bytes(v)?.starts_with(bytes(arg(args, 0)?)?)),
         "endswith" => Bool(bytes(v)?.ends_with(bytes(arg(args, 0)?)?)),
-        "ltrimstr" | "rtrimstr" => {
-            let s = bytes(v)?;
-            let pat = bytes(arg(args, 0)?)?;
-            let sub = if name == "ltrimstr" {
-                s.strip_prefix(pat)
-            } else {
-                s.strip_suffix(pat)
+        "ltrimstr" | "rtrimstr" | "trimstr" => {
+            let pattern = arg(args, 0)?;
+            // jq's trimstr checks the prefix first, then checks the remaining
+            // bytes for a suffix. An overlapping match can only be used once.
+            let (mut s, pat) = match (bytes(v), bytes(pattern)) {
+                (Ok(s), Ok(p)) => (s, p),
+                _ if name == "trimstr" => return Err("startswith() requires string inputs".to_string()),
+                (Err(e), _) | (_, Err(e)) => return Err(e),
             };
-            let data = sub.unwrap_or(s).to_vec();
+            if name != "rtrimstr" {
+                s = s.strip_prefix(pat).unwrap_or(s);
+            }
+            if name != "ltrimstr" {
+                s = s.strip_suffix(pat).unwrap_or(s);
+            }
+            let data = s.to_vec();
             if matches!(v, Bytes(_)) {
                 Bytes(data)
             } else {

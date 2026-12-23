@@ -63,6 +63,30 @@ fn halt_checks_the_signed_exit_code_before_truncating() {
 
 #[test]
 #[unconfined]
+fn trimstr_strips_each_end_once_per_argument() {
+    check(r#"[trimstr("aa","a","")]"#, r#""aaaaaa""#, &[r#"["aa","aaaa","aaaaaa"]"#]);
+    check(r#"trimstr("aba")"#, r#""ababa""#, &[r#""ba""#]);
+    check(r#"trimstr("x")"#, r#"b"xyx""#, &[r#"b"y""#]);
+    check(r#"try trimstr("x") catch ."#, "null", &[r#""startswith() requires string inputs""#]);
+    check(r#"def trimstr(x): x; trimstr(42)"#, "null", &["42"]);
+}
+
+#[test]
+#[unconfined]
+fn totype_tests_the_input_then_each_decoded_value() {
+    check(r#"totype(isnumber; error("unused"))"#, "42", &["42"]);
+    check(r#"totype(isstring; error("unused"))"#, r#""bad JSON""#, &[r#""bad JSON""#]);
+    check(r#"totype(isnumber; {other:.})"#, r#""1 false 2""#, &["1", r#"{"other":false}"#, "2"]);
+    check(r#"totype((true,false); .)"#, r#""1""#, &[r#""1""#, "1", "1"]);
+    check("totype(empty; 0)", "null", &[]);
+    check(r#"first(totype(isnumber; error("late")))"#, r#""1 bad""#, &["1"]);
+    check("try totype(isnumber; 0) catch .", "false", &[r#""cannot use false as string""#]);
+    check("def totype(p; e): e; totype(true; 42)", "null", &["42"]);
+    assert!(run("totype(.)", "null").is_err());
+}
+
+#[test]
+#[unconfined]
 fn stream_events_name_the_last_child_on_close() {
     check(
         "tostream",
