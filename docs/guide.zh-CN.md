@@ -613,6 +613,40 @@ python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
 
+### 离线通用查询基准
+
+在装有 GNU time 的 Linux 上，从仓库根目录运行这组可选测试。它独立于 AI 基准和发布检查。
+只测一个构建时，从下面两条命令中都去掉 `--before "$BEFORE"`。要用同一个程序自检，
+可设置 `BEFORE=./bazel-bin/rjaq`。请为 `taskset` 选择一个可用的逻辑 CPU。
+
+```sh
+bazel build //:rjaq
+python3 tests/bench_queries.py
+BEFORE=./out/v0.14.0/rjaq-linux-x86_64
+taskset -c 26 python3 scripts/bench-queries.py --suite general --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 > general.jsonl
+python3 scripts/bench-queries.py --suite general --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 --check-report general.jsonl
+```
+
+`copy`、`dynamic`、`update`、`sort` 和 `input` 共用一份含 200,000 条记录、
+共 7,469,780 字节的[乱序追踪数据](../tests/group_scale.py)。`int` 的标准输入为空。
+每次运行（包括预热）结束后，Python 都会检查退出码，确认标准错误为空，并将标准输出
+与独立计算的答案逐字节比较。计时包括 GNU time 的开销、进程启动、读取输入、写入普通文件
+和进程退出。生成输入和检查输出都在计时区间外完成。
+
+每行 JSONL 标明用例和程序角色（`rjaq` 或 `before`）。`positions` 依次记录该用例在随机
+打乱的预热轮和各测量轮中的执行位置，从零开始计数。`samples` 保存各轮的耗时（毫秒）
+和峰值 RSS（MiB）。`ms` 和 `peak_MiB` 分别为两项的中位数，四舍五入到小数点后三位。
+使用相同的可执行文件路径和选项时，`--check-report` 会检查用例是否齐全，核对命令、
+执行顺序、摘要、样本和中位数，无需重新计时。
+
+[双构建样本](benchmarks/general-0de13da.jsonl)使用提交 `0de13da` 构建的程序和本地
+`v0.14.0` 发布版。两者均输出 `rjaq 0.14.0`，可通过 `binary_sha256` 区分。测试环境为
+Linux x86-64 KVM 虚拟机（AMD EPYC 9K65，32 个逻辑 CPU，绑定 CPU 26，Python 3.15.3，
+GNU time 1.9）。绑定 CPU 后，宿主机资源争用、时钟频率和缓存状态仍不可控。
+这些样本仅用于本地核验。
+
 ### 本地验证与基准测试
 
 发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。

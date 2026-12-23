@@ -712,6 +712,45 @@ python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
 
+### Offline general queries
+
+Run this optional suite from the repository root on Linux with GNU time.
+It runs separately from the AI benchmarks and release checks. For a single
+build, omit `--before "$BEFORE"` from both commands below. For a self-check,
+set `BEFORE=./bazel-bin/rjaq`. Choose an available logical CPU for `taskset`.
+
+```sh
+bazel build //:rjaq
+python3 tests/bench_queries.py
+BEFORE=./out/v0.14.0/rjaq-linux-x86_64
+taskset -c 26 python3 scripts/bench-queries.py --suite general --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 > general.jsonl
+python3 scripts/bench-queries.py --suite general --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 --check-report general.jsonl
+```
+
+`copy`, `dynamic`, `update`, `sort` and `input` share a [shuffled trace](../tests/group_scale.py)
+of 200,000 records (7,469,780 bytes). `int` reads empty stdin. After each run,
+including warmup, Python checks the exit status, empty stderr and exact
+stdout bytes against independently computed answers. Elapsed time includes
+GNU time, process startup, reading, writing to a regular file and process
+exit. Fixture generation and output checks happen outside the timer.
+
+Each JSONL row identifies the case and role (`rjaq` or `before`).
+`positions` gives the zero-based slot in the shuffled warmup round followed
+by each measured round. `samples` holds elapsed milliseconds and peak RSS
+in MiB per run. `ms` and `peak_MiB` are separate medians rounded to three
+decimal places. With the same executable paths and options, `--check-report`
+checks coverage, commands, order, digests, samples and medians without
+timing the queries again.
+
+The [paired sample](benchmarks/general-0de13da.jsonl) used commit `0de13da`
+and the local `v0.14.0` release binary. Both print `rjaq 0.14.0` and have
+distinct `binary_sha256` values. The host was a Linux x86-64 KVM guest
+(AMD EPYC 9K65, 32 logical CPUs, CPU 26, Python 3.15.3, GNU time 1.9).
+CPU affinity leaves host contention, clock frequency and cache state
+uncontrolled. Treat these samples as a local check.
+
 ### Local verification and benchmarks
 
 Before a release, use a clean, trusted checkout on a quiet Linux x86-64
