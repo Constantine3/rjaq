@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+If Homebrew flags an untrusted formula, review the [formula](Formula/rjaq.rb).
+If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry installation.
+
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 You can also [download the binary and checksums](https://github.com/Constantine3/rjaq/releases/latest).
 
@@ -43,6 +46,15 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 For agent tools, bind inputs with `--arg` or `--argjson` and return compact JSON with `-c`.
 With `-e`, a count of `0` succeeds and a missing field returning `null` exits with status `1`.
 Use `--stream` for path events or `--stream-errors` to recover at the next JSONL line.
+
+In 0.13.0, switch from `--args` to `--jsonargs` to pass typed positional values.
+Use `--unbuffered` to flush each result and put `--json-errors` first for
+[structured diagnostics](docs/guide.md) on stderr.
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
 
 ## Performance on AI logs
 
@@ -116,7 +128,7 @@ which jaq 3.2.0 does not support.
 </details>
 
 [Full results, samples and reproduction steps](docs/ai-benchmarks.md)
-also cover the previous version and a 1 GiB prompt.
+also cover earlier versions and a 1 GiB prompt.
 
 ## Formal verification with Rattle
 

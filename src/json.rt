@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::rc::Rc;
 
 use crate::aggregate::Node;
+use crate::diagnostics::{InputLog, Position};
 use crate::cursor::{deeper, MAX_DEPTH};
 
 mod event_plan;
@@ -420,16 +421,19 @@ impl<R: Read + Drop> Source for BufReader<R> {
 }
 
 #[derive(Drop)]
-pub struct Stream<R: Read + Drop>(Reader<BufReader<R>>);
+pub struct Stream<R: Read + Drop> {
+    reader: Reader<BufReader<R>>,
+    pub(crate) diagnostics: InputLog,
+}
 
 impl<R: Read + Drop> Stream<R> {
     pub fn new(input: BufReader<R>) -> Self {
-        Self(Reader::new(input, 0, Syntax::Input))
+        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default() }
     }
 
     // Non-JSON formats use the underlying reader exclusively.
     pub fn inner_mut(&mut self) -> &mut BufReader<R> {
-        &mut self.0.text
+        &mut self.reader.text
     }
 
     pub fn read_path(&mut self, path: &[Value]) -> Result<Option<Value>, (i32, String)> {
@@ -455,19 +459,23 @@ impl<R: Read + Drop> Stream<R> {
     }
 
     fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
-        let result = self.0.next(true, keep);
-        if let Some(error) = self.0.io_error.take() {
+        let result = self.reader.next(true, keep);
+        if let Some(error) = self.reader.io_error.take() {
             return Err((2, error));
         }
-        result.map_err(|e| (5, format!("input starting at line {}: {}", self.0.first, e)))
+        result.map_err(|e| {
+            let message = format!("input starting at line {}: {}", self.reader.first, e);
+            self.diagnostics.record(&message, self.reader.error_position.get(), None);
+            (5, message)
+        })
     }
 
     // Imports and --slurpfile report offsets from the start of the file.
     pub fn read_array(mut self) -> Result<Value, String> {
         let mut values = Vec::new();
         loop {
-            let result = self.0.next(false, Keep::All);
-            if let Some(error) = self.0.io_error.take() {
+            let result = self.reader.next(false, Keep::All);
+            if let Some(error) = self.reader.io_error.take() {
                 return Err(error);
             }
             let Some(mut value) = result? else {
@@ -641,6 +649,7 @@ struct Reader<S: Source> {
     syntax: Syntax,
     eof: bool,
     io_error: Option<String>,
+    error_position: std::cell::Cell<Option<Position>>,
     // Absolute byte offset of this buffer, then the line and byte origins
     // used for diagnostics on a possibly multi-line record.
     base: usize,
@@ -660,6 +669,7 @@ impl<S: Source> Reader<S> {
             syntax,
             eof: S::FIXED,
             io_error: None,
+            error_position: std::cell::Cell::new(None),
             base: 0,
             line: 1,
             line_start: 0,
@@ -696,6 +706,7 @@ impl<S: Source> Reader<S> {
         if self.embedded() {
             format!("byte offset {}: {}", offset, message)
         } else {
+            self.error_position.set(Some(Position::Record(self.first, offset)));
             format!("{} at byte {}", message, offset)
         }
     }
@@ -1283,12 +1294,7 @@ impl<S: Source> Reader<S> {
             match crate::unicode::compose(first, second) {
                 Some(code) => code,
                 None if self.embedded() => return Err(self.error("expected low surrogate")),
-                None => {
-                    return Err(format!(
-                        "invalid low surrogate at byte {}",
-                        self.offset().saturating_sub(4)
-                    ))
-                }
+                None => return Err(self.error_at("invalid low surrogate", self.offset().saturating_sub(4))),
             }
         } else {
             first
@@ -1296,10 +1302,7 @@ impl<S: Source> Reader<S> {
         match char::from_u32(code) {
             Some(ch) => Ok(ch),
             None if self.embedded() => Err(self.error(&format!("invalid character with index {}", code))),
-            None => Err(format!(
-                "unpaired surrogate at byte {}",
-                self.offset().saturating_sub(4)
-            )),
+            None => Err(self.error_at("unpaired surrogate", self.offset().saturating_sub(4))),
         }
     }
 }

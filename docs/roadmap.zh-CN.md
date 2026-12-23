@@ -8,30 +8,23 @@
 以下版本号暂定，体现工作优先级。具体范围和时间取决于正确性检查、实测结果和
 Rattle 工具链的支持。每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
 
-## 持续改进 · CI 与发布自动化（P1）
+## 持续改进 · CI 运行器（P1）
 
 - [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)在每个 PR 上检查方言、双语文档和图表。
   [配置运行器](guide.zh-CN.md)后，运行固定种子的差分测试、
   Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
   和性能对比，跟踪各版本的峰值 RSS 和吞吐量。
-- [自动发布 Linux x86-64 版本（#12）](https://github.com/Constantine3/rjaq/issues/12)，
-  生成可复现的二进制文件和校验文件，更新 [Homebrew 配方](../Formula/rjaq.rb)。
-  核对版本标签与 `--version`，验证全新安装和升级。
-
-## 0.13.0 · 面向智能体的命令行选项（P2）
-
-- [评估结构化诊断与命令行选项（#9）](https://github.com/Constantine3/rjaq/issues/9)。
-  测试可选的结构化诊断、`--unbuffered` 和 `--jsonargs`。
-  验证输入管道关闭前能否读取已完成的结果、位置参数的类型以及与 `--group-stats` 的配合。
-  保持默认输出、诊断和退出码不变。
 
 ## 0.14.0 · jq 流式处理兼容性（P2）
 
-- [评估 jq 流式过滤器和 JSON 文本序列（#10）](https://github.com/Constantine3/rjaq/issues/10)。
-  针对 `fromstream`、`tostream`、`truncate_stream` 和 `--seq` 测试事件顺序、往返转换、格式错误的记录和出错恢复。
-  在[兼容性说明](compatibility.md)中记录支持范围以及与 jq、jaq 有意保留的差异。
+- 针对[流式过滤器（#10）](https://github.com/Constantine3/rjaq/issues/10)
+  `fromstream`、`tostream` 和 `truncate_stream` 测试事件顺序、往返转换、
+  格式错误的事件和提前取消。
+- 单独跟踪 [JSON 文本序列（#17）](https://github.com/Constantine3/rjaq/issues/17)，
+  测试 `--seq` 的记录边界和在下一个分隔符处恢复的行为。
+  在[兼容性说明](compatibility.md)中记录与 jq 和 jaq 的差异。
 
-## 1.0 之前 · 稳定性与支持范围（P2）
+## 长期跟踪 · 1.0 之前的稳定性与支持范围
 
 - [明确命令行稳定范围与维护策略（#13）](https://github.com/Constantine3/rjaq/issues/13)，写明兼容性承诺。
   由项目所有者确定许可条款后补充许可证。
@@ -125,3 +118,12 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
   [规模测试](ai-benchmarks.md#trace-count-and-trace-size)分别增加轨迹数量和单条轨迹大小。
   单条轨迹仍需保留完整分组。
 - [#15](https://github.com/Constantine3/rjaq/issues/15) 为全部月份的天数和公历闰年规则补上合约证明。
+
+### 0.13.0 · 脚本调用与 Linux 发布检查
+
+- [命令行选项（#9）](https://github.com/Constantine3/rjaq/issues/9)新增 `--jsonargs`
+  传递带类型的位置参数、`--unbuffered` 逐条刷新结果，以及 `--json-errors` 按需输出
+  结构化诊断。[测试](../tests/agent_cli.py)覆盖管道、分组输出、错误和参数模式切换。
+- [发布检查（#12）](https://github.com/Constantine3/rjaq/issues/12)将两次干净构建与
+  已验证的二进制文件比对。[演练脚本](../scripts/release.py)检查直接安装、
+  Homebrew 全新安装和升级。

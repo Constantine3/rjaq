@@ -8,6 +8,7 @@ bazel test //:rjaq_test --test_output=errors
 program=./bazel-bin/rjaq
 python3 tests/cli.py "$program" "$@"
 python3 tests/flags.py "$program"
+python3 tests/agent_cli.py "$program" "$@"
 python3 tests/streaming.py "$program"
 python3 tests/spill.py "$program"
 python3 tests/repl.py "$program"

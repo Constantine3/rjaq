@@ -33,6 +33,18 @@ impl Runtime {
         }
     }
 
+    // Non-JSON codecs have no path stack. Capture failures at the input
+    // boundary, even for reads initiated by the filter itself.
+    pub fn track_input(&mut self, log: crate::diagnostics::InputLog) {
+        let mut source = self.source.borrow_mut();
+        if let Some(mut next) = source.take() {
+            *source = Some(Box::new(move || next().map_err(|e| {
+                if e.0 == 5 { log.record(&e.1, None, None); }
+                e
+            })));
+        }
+    }
+
     /// The consumer of a malformed record receives its error. Once an input
     /// ends or fails the same record must not be replayed by a later input.
     pub fn next_input(&self) -> Result<Option<Value>, Failure> {

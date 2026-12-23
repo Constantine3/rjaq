@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+If Homebrew flags an untrusted formula, review the [formula](../Formula/rjaq.rb).
+If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry installation.
+
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
@@ -109,6 +112,49 @@ and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
 input or evaluation errors 5. The `-i` option replaces each input file on
 success. Combining `-i` and `-o` with file inputs also empties the output
 file, following the pinned CLI.
+
+### Scripting options
+
+In 0.13.0, `--args` and `--jsonargs` select how subsequent operands after the
+filter enter `$ARGS.positional`. The former keeps strings. The latter parses
+each argument as a single value using the same extended JSON reader as
+`--argjson`. Quote JSON strings inside the shell argument. Invalid positional
+JSON exits with status 2. Named bindings keep their existing behavior. Use
+`--` to end option parsing without changing the selected mode.
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
+
+```sh
+printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
+# 3
+# 5
+printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
+# [["a",0],1]
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+```
+
+With `--unbuffered`, even a single input that yields multiple outputs flushes
+each result separately. The default can batch until the record ends. Slurping
+still waits for input to finish and staged groups remain private until all
+groups succeed. File replacement still waits for success.
+
+In the last example the first line goes to stdout and the second to stderr.
+Place `--json-errors` first so it is active if a later option fails. Each
+uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
+a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
+and numeric exit `status`. When available, `file` identifies the input or
+filter. Filter syntax errors use a zero-based `byte` in the source. For JSON
+records, `line` is the first line of the record, counted from 1, and the byte
+offset starts at the beginning of that line. Stream errors include the
+reader's line, `column` and `path`. A column can be 0 at a line break.
+
+In this mode `--group-stats` adds a kind of `group-stats` to its counters.
+`--stream-errors` still emits recoverable errors as data on stdout. Expected
+`-e` statuses, explicit filter writes to stderr, the REPL and the test-file
+runner keep their own behavior. See the [compatibility notes](compatibility.md#scripting-options).
 
 ## Agent traces and model context logs
 
@@ -566,6 +612,7 @@ Run the [workflow](../.github/workflows/ci.yml) jobs from the repository root.
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
+python3 tests/release_checks.py
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
 ```
@@ -620,6 +667,50 @@ The workflow archives `out/ci/` even on failure. It includes build identities,
 the upstream report, timing and memory samples, and the seed, arguments,
 input and both outputs of a failing [differential case](../tests/differential.py).
 Use `CI_REPORTS` to select another local report directory.
+
+## Linux release rehearsal
+
+Use a full checkout with the previous release tag, a working pinned compiler
+and a dedicated Linux Homebrew prefix with its dependencies. Allow space
+under `TMPDIR` for a clean Bazel build and a private copy of the prefix.
+Start by updating the program version, both guides and the release notes.
+Describe a user-visible change and link a regression test, measurement or
+installation check. The [release helper](../scripts/release.py) can update
+the formula from the proof-checked binary.
+
+```sh
+tag=v0.13.0
+./scripts/setup.sh
+python3 scripts/release.py formula "$tag"
+```
+
+Review and commit the changes after the dialect and documentation checks.
+Run the following commands on that clean revision. To reuse a successful
+verification artifact from that revision, skip the first command and pass
+`--verification DIR` pointing to the extracted reports.
+
+```sh
+./scripts/ci.sh verify
+python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
+```
+
+The dry run never publishes. It rejects inconsistent metadata and exercises
+the [negative tests](../tests/release_checks.py). It compares two new source
+exports with independent Bazel output directories, then checks the result
+against the verified binary. Investigate any difference between `build-1`
+and `build-2` before claiming reproducibility.
+
+The helper tests direct installation, a clean Homebrew install and an
+upgrade. It uses separate copies of the supplied prefix with private caches
+and configuration. It seeds the original formula URLs with the staged
+downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
+previous tag's formula. Both paths run the formula tests and verify the
+installed executable. The build record in `out/v0.13.0/release.json` identifies
+the tested tree, Rattle revision and checksums.
+
+After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
+on that commit. Publish only `rjaq-linux-x86_64` and `SHA256SUMS` from the staged
+directory. Verify the published downloads using the direct installation steps.
 
 ## Scope
 

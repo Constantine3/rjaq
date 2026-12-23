@@ -720,11 +720,15 @@ impl Lexer<'_> {
 }
 
 pub fn parse(text: &str) -> Parsed<Expr> {
+    parse_located(text).map_err(|(_, message)| message)
+}
+
+pub(crate) fn parse_located(text: &str) -> Result<Expr, (usize, String)> {
     let mut lex = Lexer { text, pos: 0 };
-    let expr = lex.term(0)?;
+    let expr = lex.term(0).map_err(|e| (lex.pos, e))?;
     lex.space();
     if lex.peek().is_some() {
-        return Err(lex.error("unexpected token after filter"));
+        return Err((lex.pos, lex.error("unexpected token after filter")));
     }
     Ok(expr)
 }

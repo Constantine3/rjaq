@@ -10,6 +10,7 @@ mod cli_formats;
 mod cli_modules;
 mod cli_tests;
 mod cursor;
+mod diagnostics;
 mod eval;
 mod index;
 mod json;
@@ -26,6 +27,7 @@ mod unicode;
 mod validate;
 
 use cli::{Bindings, Failure, Options};
+use diagnostics::{Diagnostic, InputLog};
 use eval::Runtime;
 use json::Value;
 use std::fs;
@@ -213,6 +215,7 @@ impl Program {
         path: &str,
         opts: &Options,
         out: &mut dyn Write,
+        report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
         let mut vars = self.vars.clone();
         vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
@@ -222,14 +225,19 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
+        let mut json = json::Stream::new(reader);
+        if opts.json_errors {
+            report.file = Some(path.to_string());
+            report.input = InputLog::enabled();
+            json.diagnostics = report.input.clone();
+        }
         if format == "json" && !opts.stream && !opts.null_input && !opts.slurp
             && opts.max_groups.is_none() && opts.max_group_bytes.is_none()
             && let Some(fields) = selected_fields(&self.expr)
             && let Some(select) = aggregate::Selection::compile(&self.expr, &vars)
         {
-            let mut input = json::Stream::new(reader);
             let mut buffer = Vec::new();
-            while let Some(row) = input.read_fields(&fields)? {
+            while let Some(row) = json.read_fields(&fields)? {
                 let value = match select.read(&row) {
                     Ok(None) => continue,
                     Ok(Some(v)) => v,
@@ -256,7 +264,6 @@ impl Program {
             )
         {
             use json::ArraySink;
-            let mut json = json::Stream::new(reader);
             let mut runtime = Runtime::new(vars, Vec::new());
             runtime.printer = Some(self.printer.clone());
             if opts.slurp {
@@ -273,7 +280,7 @@ impl Program {
                         }
                         aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
                     }
-                    if opts.group_stats { stats.report(limit); }
+                    if opts.group_stats { stats.report(limit, opts.json_errors); }
                     return Ok(status);
                 }
                 let value = {
@@ -297,16 +304,17 @@ impl Program {
             return Ok(status);
         }
         if opts.max_group_bytes.is_some() {
+            report.category = "usage";
             return Err((2, aggregate::BUDGET_USAGE.to_string()));
         }
         if opts.max_groups.is_some() {
+            report.category = "usage";
             return Err((2, "--max-groups requires -s and a streamable JSON group or distinct count".to_string()));
         }
         if format == "json" && !opts.stream && !opts.null_input
             && let Some(mut root) = aggregate::Node::compile(&self.expr, &vars, opts.slurp)
         {
             use json::ArraySink;
-            let mut json = json::Stream::new(reader);
             let mut runtime = Runtime::new(vars, Vec::new());
             runtime.printer = Some(self.printer.clone());
             if opts.slurp {
@@ -330,7 +338,6 @@ impl Program {
             && let Some(plan) = json::EventPlan::compile(&self.expr, &vars)
         {
             let mut events = json::Events::planned(opts.stream_errors, plan);
-            let mut json = json::Stream::new(reader);
             let mut runtime = Runtime::new(vars, Vec::new());
             runtime.printer = Some(self.printer.clone());
             while let Some(value) = events.read(&mut json)? {
@@ -352,13 +359,19 @@ impl Program {
                 }
             }
             "raw" | "raw0" => JsonInput::Records(Vec::new()),
-            _ if opts.stream => return Err((2, "--stream requires JSON input".to_string())),
+            _ if opts.stream => {
+                report.category = "usage";
+                return Err((2, "--stream requires JSON input".to_string()));
+            }
             _ => JsonInput::Records(Vec::new()),
         };
-        let stream = Records { reader: json::Stream::new(reader), mode, format: format.to_string() };
+        let stream = Records { reader: json, mode, format: format.to_string() };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
+        if opts.json_errors && format != "json" {
+            runtime.track_input(report.input.clone());
+        }
         runtime.printer = Some(self.printer.clone());
-        let batch = batch_output(&self.expr) == Some(true);
+        let batch = !opts.unbuffered && batch_output(&self.expr) == Some(true);
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, &mut status, batch)?;
@@ -386,16 +399,16 @@ impl Program {
     }
 
     #[unconfined]
-    fn files(&self, opts: &Options, out: &mut dyn Write) -> Result<i32, Failure> {
+    fn files(&self, opts: &Options, out: &mut dyn Write, report: &mut Diagnostic) -> Result<i32, Failure> {
         let mut status = 4;
         if opts.files.is_empty() {
-            return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out);
+            return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out, report);
         }
         for file in &opts.files {
             let path = file.as_str();
             let mut run = |sink: &mut dyn Write| {
                 let input = fs::File::open(path).map_err(io_error)?;
-                self.process(BufReader::new(input), path, opts, sink)
+                self.process(BufReader::new(input), path, opts, sink, report)
             };
             let file_status = if opts.in_place {
                 replace_file(path, true, &mut run)
@@ -403,7 +416,8 @@ impl Program {
                 run(out)
             }
             .map_err(|(code, e)| {
-                if e.is_empty() {
+                if opts.json_errors { report.file = Some(file.clone()); }
+                if e.is_empty() || opts.json_errors {
                     (code, e)
                 } else {
                     (code, format!("{}: {}", path, e))
@@ -598,10 +612,9 @@ impl<R: Read + Drop + 'static> Records<R> {
 }
 
 #[unconfined]
-fn cli() -> Result<i32, Failure> {
-    let opts = Options::parse().map_err(|e| (2, e))?;
+fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.version {
-        println!("rjaq 0.12.0");
+        println!("rjaq 0.13.0");
         return Ok(0);
     }
     if opts.help {
@@ -609,32 +622,56 @@ fn cli() -> Result<i32, Failure> {
         return Ok(0);
     }
     if opts.tests {
+        report.category = "io";
         return cli_tests::run(opts.files.last());
     }
-    let mut vars = opts.bindings()?;
-    let expr = cli_modules::load(&opts, &mut vars)?;
+    let mut vars = opts.bindings().map_err(|e| {
+        if e.0 == 2 { report.category = "io"; }
+        e
+    })?;
+    if opts.from_file { report.file = opts.filter.clone(); }
+    report.category = "compile";
+    let expr = cli_modules::load_located(opts, &mut vars, &mut report.byte).map_err(|e| {
+        if e.0 == 2 { report.category = "io"; }
+        e
+    })?;
     validate::check(&expr, &vars).map_err(|e| (3, e))?;
-    let printer = output::Printer::new(&opts).map_err(|e| (2, e))?;
+    report.category = "usage";
+    report.file = None;
+    let printer = output::Printer::new(opts).map_err(|e| (2, e))?;
     let program = Program {
         expr,
         vars,
         printer,
     };
-    let status = if let Some(path) = &opts.output {
-        replace_file(path, false, &mut |sink| program.files(&opts, sink))?
+    report.category = "evaluation";
+    let result = if let Some(path) = &opts.output {
+        report.file = Some(path.clone());
+        replace_file(path, false, &mut |sink| program.files(opts, sink, report))
     } else {
-        program.files(&opts, &mut io::stdout().lock())?
+        program.files(opts, &mut io::stdout().lock(), report)
     };
+    let status = result.map_err(|e| {
+        if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
+        e
+    })?;
     Ok(if opts.exit_status { status } else { 0 })
 }
 
 #[unconfined]
 fn main() {
-    match cli() {
+    let mut opts = Options::default();
+    let mut report = Diagnostic::new();
+    let result = opts.parse().map_err(|e| (2, e)).and_then(|_| cli(&opts, &mut report));
+    match result {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
             if code != 141 && !reason.is_empty() {
-                eprintln!("Error: {}", reason);
+                if opts.json_errors {
+                    eprintln!("{}", report.render(code, &reason));
+                } else {
+                    eprintln!("Error: {}", reason);
+                }
             }
             std::process::exit(code);
         }

@@ -372,7 +372,7 @@ fixtures. Single-trace cases record growth without imposing this ceiling.
 ## Streaming summaries and repeated grouping
 
 The following tables compare **0.10.0 and 0.11.0**. See the
-[0.12.0 measurements](#trace-count-and-trace-size) for the current release.
+[0.12.0 measurements](#trace-count-and-trace-size) for retries and OpenTelemetry spans.
 
 The [scale suite](https://github.com/Constantine3/rjaq/issues/7) repeats
 the [synthetic snapshots](#out-of-order-and-high-cardinality-traces) at

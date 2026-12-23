@@ -18,6 +18,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+如果 Homebrew 提示配方尚未受信任，请先查看[配方](../Formula/rjaq.rb)。
+确认后运行 `brew trust --formula constantine3/rjaq/rjaq`，再重试安装。
+
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 
 ### 直接下载
@@ -102,6 +105,46 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 其余情况为 0。用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
 使用 `-i` 时，rjaq 会在成功处理每个输入文件后替换该文件。指定输入文件并同时使用
 `-i` 和 `-o` 时，还会清空输出文件，这与指定版本的 jaq 命令行行为一致。
+
+### 脚本调用选项
+
+从 0.13.0 起，`--args` 和 `--jsonargs` 决定如何把过滤器之后的后续参数放入
+`$ARGS.positional`。前者保留字符串，后者用与 `--argjson` 相同的扩展 JSON
+解析器，将每个参数解析为单个值。传 JSON 字符串时，需在 shell 参数中保留双引号。
+位置参数中的 JSON 无效时退出码为 2。命名参数的行为不变。使用 `--` 结束选项解析，
+当前参数模式仍然有效。
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
+
+```sh
+printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
+# 3
+# 5
+printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
+# [["a",0],1]
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+```
+
+启用 `--unbuffered` 后，即使同一条输入产生多个结果，也会逐个刷新。默认模式可以
+等到当前记录结束后批量刷新。收集全部输入时仍要等到输入结束。暂存的分组结果会在
+所有分组成功后才输出，文件也只在成功后替换。
+
+最后一个示例中，第一行写入标准输出，第二行写入标准错误。把 `--json-errors` 放在
+最前面，就能捕获后续选项的解析错误。每个未捕获的命令行错误占一行 JSON。
+`kind` 为 `diagnostic`，`category` 取值为 `usage`、`compile`、`io`、`input`
+或 `evaluation`，另有错误消息 `message` 和数值退出码 `status`。
+能确定文件时，`file` 标明输入文件或过滤器文件。过滤器语法错误的 `byte`
+是从源码起始处算起的字节偏移，从零开始。对于 JSON 记录，`line` 是记录的起始行号，
+从 1 开始，字节偏移从该行开头起算。流式解析错误包含读取器报告的行号、列号
+`column` 和路径 `path`。换行处的列号可能为 0。
+
+在此模式下，`--group-stats` 的统计记录会增加值为 `group-stats` 的类型字段。
+`--stream-errors` 仍把可恢复的错误作为数据写入标准输出。`-e` 的正常返回码、
+过滤器主动写入标准错误的内容、交互模式和测试文件运行器都保持原有行为。
+详见[兼容性说明](compatibility.md#scripting-options)。
 
 ## 智能体执行轨迹与模型上下文日志
 
@@ -485,6 +528,7 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
+python3 tests/release_checks.py
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
 ```
@@ -530,6 +574,40 @@ gh workflow run ci.yml --ref main
 可用 `RJAQ_BASELINE` 复用已下载的程序。工作流即使失败也会归档 `out/ci/`，
 其中包括构建版本信息、上游报告、耗时与内存样本，以及[差分用例](../tests/differential.py)
 失败时的种子、参数、输入和双方输出。可用 `CI_REPORTS` 指定其他本地报告目录。
+
+## Linux 发布演练
+
+准备包含上一版标签的完整仓库、可用的指定版本编译器和已装好依赖的 Linux Homebrew
+专用目录。在 `TMPDIR` 下为一次干净的 Bazel 构建和 Homebrew 目录副本预留空间。
+先更新程序版本、双语指南和发布说明，写明用户能感知的改进，并附上回归测试、测量
+或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
+
+```sh
+tag=v0.13.0
+./scripts/setup.sh
+python3 scripts/release.py formula "$tag"
+```
+
+核对改动，完成方言与文档检查后提交。在该提交的干净工作区运行以下命令。
+如果已有同一提交的成功验证产物，可跳过第一条命令，通过 `--verification DIR`
+指定解压后的报告目录。
+
+```sh
+./scripts/ci.sh verify
+python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
+```
+
+演练不会对外发布。脚本会拒绝不一致的元数据，运行[反例测试](../tests/release_checks.py)，
+从同一提交分别导出两份源码，使用独立的 Bazel 输出目录构建，逐字节比较两次构建
+和已验证的二进制文件。若 `build-1` 与 `build-2` 有差异，先调查原因再判断能否复现。
+
+脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
+的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
+提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
+构建记录 `out/v0.13.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+
+在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
+从暂存目录中仅发布 `rjaq-linux-x86_64` 和 `SHA256SUMS`，再按直接安装步骤验证线上下载。
 
 ## 适用范围
 

@@ -10,32 +10,24 @@ The planned versions are tentative. Scope and timing depend on
 correctness checks, measurements and Rattle support. Each release needs
 a user-visible improvement with evidence in the release notes.
 
-## Ongoing · CI and release automation (P1)
+## Ongoing · CI workers (P1)
 
 - [Continuous integration (#11)](https://github.com/Constantine3/rjaq/issues/11)
   checks the dialect, bilingual documentation and charts on pull requests.
   [Configure workers](guide.md) for seeded differential tests, Rattle proofs, native tests,
   [upstream compatibility checks](../tests/upstream/README.md) and performance
   comparisons. Track peak RSS and throughput over releases.
-- Automate [Linux x86-64 releases (#12)](https://github.com/Constantine3/rjaq/issues/12)
-  with reproducible binaries, checksums and updates to the [Homebrew formula](../Formula/rjaq.rb).
-  Match the tag to `--version` and verify both clean installs and upgrades.
-
-## 0.13.0 · CLI options for agents (P2)
-
-- Evaluate [structured diagnostics and CLI options (#9)](https://github.com/Constantine3/rjaq/issues/9).
-  Test opt-in diagnostics alongside `--unbuffered` and `--jsonargs`. Check output before the input
-  pipe closes, typed positional arguments and interactions with `--group-stats`.
-  Preserve default output, diagnostics and exit codes.
 
 ## 0.14.0 · jq streaming compatibility (P2)
 
-- Evaluate [jq stream filters and JSON text sequences (#10)](https://github.com/Constantine3/rjaq/issues/10).
-  Test `fromstream`, `tostream`, `truncate_stream` and `--seq` for event ordering, round trips,
-  malformed records and recovery. Document supported behavior and intentional
-  differences from jq and jaq in the [compatibility notes](compatibility.md).
+- Check event order, round trips, malformed events and early cancellation for
+  [stream filters (#10)](https://github.com/Constantine3/rjaq/issues/10)
+  `fromstream`, `tostream` and `truncate_stream`.
+- Track [JSON text sequences (#17)](https://github.com/Constantine3/rjaq/issues/17)
+  separately. Test `--seq` framing and recovery at the next record separator.
+  Document differences from jq and jaq in the [compatibility notes](compatibility.md).
 
-## Before 1.0 · Stability and support (P2)
+## Long-term · Stability and support before 1.0
 
 - Define [CLI stability and maintenance policies (#13)](https://github.com/Constantine3/rjaq/issues/13),
   including compatibility commitments. Document the license once the
@@ -145,3 +137,13 @@ a user-visible improvement with evidence in the release notes.
   count and individual trace size. One trace still needs a complete group.
 - [#15](https://github.com/Constantine3/rjaq/issues/15) proves every month
   length and the Gregorian leap-year rule.
+
+### 0.13.0 · Scripting and Linux release checks
+
+- [CLI options (#9)](https://github.com/Constantine3/rjaq/issues/9) add typed positional
+  arguments with `--jsonargs`, per-result flushing with `--unbuffered` and opt-in
+  diagnostics with `--json-errors`. [Tests](../tests/agent_cli.py) cover pipes,
+  grouped output, errors and mixed argument modes.
+- [Release checks (#12)](https://github.com/Constantine3/rjaq/issues/12) compare
+  two clean builds with the verified binary. The [dry run](../scripts/release.py)
+  checks direct installation, a fresh Homebrew install and an upgrade.

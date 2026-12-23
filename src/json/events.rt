@@ -2,7 +2,7 @@
 //! the stack. Each open array stores its index, each open object its
 //! current key (null until the colon). No parent value is constructed.
 use super::event_plan::{EventPlan, Output};
-use super::{StringMode, BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
+use super::{Position, StringMode, BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
 
 #[derive(Clone, Copy, Drop)]
 enum State {
@@ -37,7 +37,7 @@ impl Events {
         &mut self,
         stream: &mut Stream<R>,
     ) -> Result<Option<Value>, (i32, String)> {
-        let reader = &mut stream.0;
+        let reader = &mut stream.reader;
         let result = self.next(reader);
         if let Some(error) = reader.io_error.take() {
             return Err((2, error));
@@ -54,7 +54,10 @@ impl Events {
                 let path = Value::array(std::mem::take(&mut self.path));
                 Ok(Some(Value::array(vec![Value::Str(e), path])))
             }
-            Err(e) => Err((5, e)),
+            Err(e) => {
+                stream.diagnostics.record(&e, reader.error_position.get(), Some(&self.path));
+                Err((5, e))
+            }
         }
     }
 
@@ -185,6 +188,7 @@ impl<S: Source> Reader<S> {
             Some(_) => (self.line, column.saturating_add(1)),
             None => (self.line, column),
         };
+        self.error_position.set(Some(Position::Event(line, column)));
         format!("{} at line {}, column {}", message, line, column)
     }
 
@@ -208,6 +212,7 @@ impl<S: Source> Reader<S> {
                 }
                 if quote {
                     let column = self.base.saturating_add(self.pos).saturating_sub(self.line_start);
+                    self.error_position.set(Some(Position::Event(self.line, column)));
                     format!("Expected separator between values at line {}, column {}", self.line, column)
                 } else if self.peek().is_none() {
                     self.event_error("Expected separator between values at EOF")

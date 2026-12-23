@@ -19,6 +19,9 @@ brew install constantine3/rjaq/rjaq
 rjaq --version
 ```
 
+如果 Homebrew 提示配方尚未受信任，请先查看[配方](Formula/rjaq.rb)。
+确认后运行 `brew trust --formula constantine3/rjaq/rjaq`，再重试安装。
+
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 也可以[直接下载二进制文件和校验文件](https://github.com/Constantine3/rjaq/releases/latest)。
 
@@ -43,6 +46,15 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 作为智能体工具使用时，用 `--arg` 或 `--argjson` 传参，配合 `-c` 返回紧凑的 JSON。
 开启 `-e` 后，计数为 `0` 时命令成功，字段缺失返回 `null` 时退出码为 `1`。
 用 `--stream` 读取路径事件，或用 `--stream-errors` 在出错后从 JSONL 的下一行恢复读取。
+
+从 0.13.0 起，可以从 `--args` 切换到 `--jsonargs`，保留位置参数的 JSON 类型。
+用 `--unbuffered` 逐条刷新结果。把 `--json-errors` 放在最前面，即可从标准错误读取
+[结构化诊断](docs/guide.zh-CN.md)。
+
+```sh
+rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
+# ["worker",3,false,{"ok":true}]
+```
 
 ## AI 日志性能
 
@@ -112,7 +124,7 @@ jaq 3.2.0 不支持该选项。
 
 </details>
 
-[完整数据、各轮测量值和复现步骤](docs/ai-benchmarks.md)还涵盖上版对照和 1 GiB 提示词测试。
+[完整数据、各轮测量值和复现步骤](docs/ai-benchmarks.md)还涵盖早期版本对照和 1 GiB 提示词测试。
 
 ## Rattle 形式化验证
 

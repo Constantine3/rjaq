@@ -15,6 +15,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --group-stats         Report grouping memory and spill counters as JSON on stderr
+      --json-errors         Write CLI errors as JSON on stderr (place before other options)
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
       --stream              Emit JSON [path, value] and [path] events
@@ -25,6 +26,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -r, --raw-output          Write strings without quotes
       --raw-output0         Terminate each output with NUL
   -j, --join-output         Raw output without newlines
+      --unbuffered          Flush each result (grouped output still waits for success)
   -S, --sort-keys           Sort object keys
   -C, --color-output        Force color
   -M, --monochrome-output   Disable color
@@ -39,7 +41,8 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --argjson NAME JSON   Bind a JSON variable
       --rawfile NAME FILE   Bind the file contents
       --slurpfile NAME FILE Bind an array of JSON values from FILE
-      --args                Put remaining positional arguments in $ARGS.positional
+      --args                Add subsequent positional arguments to $ARGS.positional as strings
+      --jsonargs            Add subsequent positional arguments as individual JSON values
       --run-tests [FILE]    Run jq-format tests from FILE or stdin
   -e, --exit-status         Exit 1 for false/null, 4 for no output
   -h, --help                Show this help
@@ -64,6 +67,8 @@ pub struct Options {
     pub spill_dir: Option<String>,
     pub no_spill: bool,
     pub group_stats: bool,
+    pub json_errors: bool,
+    pub unbuffered: bool,
     pub compact: bool,
     pub join: bool,
     pub sort: bool,
@@ -81,9 +86,15 @@ pub struct Options {
     pub help: bool,
     pub version: bool,
     pub tests: bool,
-    args: bool,
+    arguments: Option<Arguments>,
     positional: Vec<Value>,
     named: Vec<(String, String, String)>,
+}
+
+#[derive(Clone, Copy, Drop)]
+enum Arguments {
+    Text,
+    Json,
 }
 
 fn argument(args: &mut std::env::Args, option: &str) -> Result<String, String> {
@@ -123,8 +134,8 @@ pub fn text_file(path: &str) -> Result<String, Failure> {
 }
 
 impl Options {
-    pub fn parse() -> Result<Self, String> {
-        let mut opts = Self::default();
+    // Keep options already consumed on failure, including --json-errors.
+    pub fn parse(&mut self) -> Result<(), String> {
         let mut args = std::env::args();
         args.next();
         let mut flags = true;
@@ -132,36 +143,51 @@ impl Options {
             if flags && arg.as_str() == "--" {
                 flags = false;
             } else if flags && arg.as_str() == "--run-tests" {
-                opts.tests = true;
-                opts.files = args.collect();
+                self.tests = true;
+                self.files = args.collect();
                 break;
             } else if flags && arg.starts_with("--") {
                 if arg.len() == 3 {
                     return Err(format!("unknown option: {}", arg));
                 }
-                opts.option(&arg[2..], &mut args)?;
-            } else if flags && arg.starts_with('-') {
+                self.option(&arg[2..], &mut args)?;
+            } else if flags && arg.starts_with('-')
+                && !(matches!(self.arguments, Some(Arguments::Json)) && self.filter.is_some()
+                    && (arg == "-" || arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit())))
+            {
                 for c in arg[1..].chars() {
-                    opts.option(&c.to_string(), &mut args)?;
+                    self.option(&c.to_string(), &mut args)?;
                 }
-            } else if opts.filter.is_none() {
-                opts.filter = Some(arg);
-            } else if opts.args {
-                opts.positional.push(Value::Str(arg));
+            } else if self.filter.is_none() {
+                self.filter = Some(arg);
             } else {
-                opts.files.push(arg);
+                self.operand(arg)?;
             }
         }
-        if opts.group_stats && opts.max_group_bytes.is_none() {
+        if self.group_stats && self.max_group_bytes.is_none() {
             return Err("--group-stats requires --max-group-bytes".to_string());
         }
-        if (opts.no_spill || opts.spill_dir.is_some()) && opts.max_group_bytes.is_none() {
+        if (self.no_spill || self.spill_dir.is_some()) && self.max_group_bytes.is_none() {
             return Err("--spill-dir and --no-spill require --max-group-bytes".to_string());
         }
-        if opts.no_spill && opts.spill_dir.is_some() {
+        if self.no_spill && self.spill_dir.is_some() {
             return Err("--spill-dir conflicts with --no-spill".to_string());
         }
-        Ok(opts)
+        Ok(())
+    }
+
+    fn operand(&mut self, arg: String) -> Result<(), String> {
+        match self.arguments {
+            None => self.files.push(arg),
+            Some(Arguments::Text) => self.positional.push(Value::Str(arg)),
+            Some(Arguments::Json) => {
+                let value = single(&arg).map_err(|e| format!(
+                    "--jsonargs argument {}: {}", self.positional.len().saturating_add(1), e
+                ))?;
+                self.positional.push(value);
+            }
+        }
+        Ok(())
     }
 
     fn option(&mut self, flag: &str, args: &mut std::env::Args) -> Result<(), String> {
@@ -182,6 +208,8 @@ impl Options {
                 self.spill_dir = Some(dir);
             }
             "group-stats" => self.group_stats = true,
+            "json-errors" => self.json_errors = true,
+            "unbuffered" => self.unbuffered = true,
             "no-spill" => self.no_spill = true,
             "stream" => self.stream = true,
             "stream-errors" => {
@@ -235,7 +263,8 @@ impl Options {
                     argument(args, flag)?,
                 ));
             }
-            "args" => self.args = true,
+            "args" => self.arguments = Some(Arguments::Text),
+            "jsonargs" => self.arguments = Some(Arguments::Json),
             "exit-status" | "e" => self.exit_status = true,
             "version" | "V" => self.version = true,
             "help" | "h" => self.help = true,
@@ -284,4 +313,21 @@ impl Options {
         ));
         Ok(vars)
     }
+}
+
+#[test]
+fn positional_values_follow_the_current_mode() {
+    let mut opts = Options::default();
+    opts.operand("records".to_string()).unwrap();
+    opts.arguments = Some(Arguments::Text);
+    opts.operand("1".to_string()).unwrap();
+    opts.arguments = Some(Arguments::Json);
+    for text in ["-2", "true", "null", r#""x""#, "[]", r#"{"a":1}"#] {
+        opts.operand(text.to_string()).unwrap();
+    }
+    for invalid in ["", "[", "1 2"] {
+        assert!(opts.operand(invalid.to_string()).is_err());
+    }
+    assert_eq!(opts.files.len(), 1);
+    assert_eq!(json::stringify(&Value::array(opts.positional)), r#"["1",-2,true,null,"x",[],{"a":1}]"#);
 }

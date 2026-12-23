@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.12.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.12.0"
-  sha256 "1f1e93de05c47021962920fd8cf043570265237b34538d0fbf5d2325a9e043ba"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.13.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.13.0"
+  sha256 "8d97ddf6cbfd3707ad3c9e4512f7750de8065d6d1f7e58e097972eda521aab9e"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -14,6 +14,10 @@ class Rjaq < Formula
 
   test do
     assert_equal "rjaq #{version}", shell_output("#{bin}/rjaq --version").strip
+    args = "#{bin}/rjaq -nc --unbuffered --args '$ARGS.positional' worker --jsonargs 3 false"
+    assert_equal '["worker",3,false]', shell_output(args).strip
+    assert_empty pipe_output("#{bin}/rjaq --json-errors .name 2> error.json", "1", 5)
+    assert_match(/"category":"evaluation"/, (testpath/"error.json").read)
     data = '{"messages":[{"tokens":2},{"tokens":3}]}'
     assert_equal "5", pipe_output("#{bin}/rjaq 'sum(.messages[].tokens)'", data, 0).strip
     query = "{n:(.messages|length),large:(.messages|map(select(.tokens>2)|.tokens)|add)}"

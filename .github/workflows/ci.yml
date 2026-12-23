@@ -20,6 +20,8 @@ jobs:
         run: ./scripts/ci.sh check
       - name: Check failure propagation
         run: python3 tests/ci_checks.py
+      - name: Check release metadata and reject mismatched assets
+        run: python3 tests/release_checks.py
 
   verify:
     needs: checks
