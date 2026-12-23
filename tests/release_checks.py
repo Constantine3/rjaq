@@ -1,6 +1,7 @@
 """Exercise the release guards without a compiler, Homebrew or network."""
 import json
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,34 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+
+
+def performance_rows():
+    """Small stand-ins for the four ci.sh outputs, independent of the validator."""
+    def row(repeats=3, **identity):
+        return dict(identity, samples=[[10, 0] for _ in range(repeats)], throughput_MiB_s=[0] * repeats,
+                    group_stats=dict(spill_bytes=0, merge_passes=0))
+
+    def comparisons(cases, repeats=3):
+        return [row(repeats, case=case, program=program, version=version) for case in cases
+                for program, version in [("rjaq", "rjaq 1.2.3"), ("before", "rjaq 0.10.0")]]
+
+    return {
+        "groups": [row(groups=groups, query=query, max_group_bytes=4 << 20)
+                   for groups in (200_000, 1_000_000)
+                   for query in ("group_by(.call_id) | length",
+                                 "group_by(.call_id) | map(max_by(.seq) | .tokens) | add")],
+        "budgets": comparisons(["nested distinct", "output objects", "nested arrays", "pipeline fold",
+                                "regroup", "response chunks", "shared budget"], 5),
+        "summaries": comparisons(f"{case} {scale}x" for case in ("provider usage", "MCP tools", "MCP counts")
+                                 for scale in (1, 4, 16)),
+        "traces": comparisons(f"{case} {traces}x{width}" for case in ("latest trace", "span edges")
+                              for traces, width in [(128, 1), (512, 1), (2048, 1), (1, 1), (1, 16), (1, 128)]),
+    }
+
+
+def jsonl(rows):
+    return "".join(json.dumps(row) + "\n" for row in rows).encode()
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -54,60 +83,6 @@ class ReleaseChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
                 release.check_assets(stage, tag)
 
-    def test_verification(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "performance").mkdir()
-            digest, compiler = "a" * 64, "b" * 64
-            build = (f"rjaq revision abc\nRattle revision def\nrjaq 1.2.3\n{digest}  ./bazel-bin/rjaq\n"
-                     f"{compiler}  .rattle/rattle/build/rattle\n")
-            (root / "build.txt").write_text(build + "CLI tests passed\n")
-            bench = root / "performance/build.txt"
-            bench.write_text(build + "rjaq 0.10.0\n")
-            upstream = root / "upstream.jsonl"
-            upstream.write_text(json.dumps(dict(binary_sha256=digest, passed=True)) + "\n")
-            for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
-                (root / name).write_text("passed\n")
-            metrics = dict(samples=[[10, 2]], throughput_MiB_s=[100], group_stats=dict(spill_bytes=5, merge_passes=1))
-            (root / "performance/groups.jsonl").write_text(
-                "".join(json.dumps(dict(metrics, groups=n)) + "\n" for n in (200000, 1000000)))
-            pair = [json.dumps(dict(metrics, case="regroup", program=program, version=version)) + "\n"
-                    for program, version in [("rjaq", "rjaq 1.2.3"), ("before", "rjaq 0.10.0")]]
-            for name in ("budgets", "summaries", "traces"):
-                (root / f"performance/{name}.jsonl").write_text("".join(pair))
-            (root / "private.log").write_text("local log")
-            archive = root / release.ARCHIVE
-
-            def verify(revision="abc", fresh=False):
-                return release.verification(root, revision, "def", compiler, "v1.2.3", archive, fresh=fresh)
-
-            self.assertEqual(verify(fresh=True), digest)
-            with zipfile.ZipFile(archive) as bundle:
-                self.assertEqual(set(bundle.namelist()), {*release.REPORTS, "verified.sha256"})
-                self.assertIsNone(bundle.testzip())
-            checksum = release.sha(archive)
-            self.assertEqual(verify(), digest)
-            self.assertEqual(release.sha(archive), checksum)
-            with self.assertRaisesRegex(ValueError, "revision"):
-                verify("other")
-            bench.write_text(build.replace(digest, "c" * 64))
-            with self.assertRaisesRegex(ValueError, "different build"):
-                verify(fresh=True)
-            bench.write_text(build + "rjaq 0.10.0\n")
-            traces = root / "performance/traces.jsonl"
-            traces.write_text(pair[0])
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                verify()
-            with self.assertRaisesRegex(ValueError, "missing comparison"):
-                verify(fresh=True)
-            traces.write_text("".join(pair).replace("merge_passes", "other"))
-            with self.assertRaisesRegex(ValueError, "incomplete measurements"):
-                verify(fresh=True)
-            traces.write_text("".join(pair))
-            upstream.write_text(json.dumps(dict(binary_sha256=digest, passed=False)) + "\n")
-            with self.assertRaisesRegex(ValueError, "upstream"):
-                verify(fresh=True)
-
     def test_failed_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -124,6 +99,133 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0][-1], failed_step)
                 self.assertEqual(marker.read_bytes(), b"")
                 self.assertFalse(archive.exists())
+
+
+class ReportChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.archive = self.root / release.ARCHIVE
+        self.marker = self.root / "verified.sha256"
+        self.digest, self.compiler = "a" * 64, "b" * 64
+        build = (f"rjaq revision abc\nRattle revision def\nrjaq 1.2.3\n{self.digest}  ./bazel-bin/rjaq\n"
+                 f"{self.compiler}  .rattle/rattle/build/rattle\n")
+        (self.root / "performance").mkdir()
+        (self.root / "build.txt").write_text(build + "CLI tests passed\n")
+        (self.root / "performance/build.txt").write_text(build + "rjaq 0.10.0\n")
+        (self.root / "upstream.jsonl").write_bytes(jsonl([dict(binary_sha256=self.digest, passed=True)]))
+        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+            (self.root / name).write_text("passed\n")
+        (self.root / "private.log").write_text("local log")
+        self.rows = performance_rows()
+        rng = random.Random(26)
+        for suite, rows in self.rows.items():
+            rng.shuffle(rows)
+            (self.root / f"performance/{suite}.jsonl").write_bytes(jsonl(rows))
+
+    def verify(self, revision="abc", *, fresh=False):
+        return release.verification(self.root, revision, "def", self.compiler, "v1.2.3",
+                                    self.archive, fresh=fresh)
+
+    def test_verification(self):
+        self.assertEqual({name: len(rows) for name, rows in self.rows.items()},
+                         dict(budgets=14, summaries=18, traces=24, groups=4))
+        self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)
+        self.assertEqual(self.verify(fresh=True), self.digest)
+        with zipfile.ZipFile(self.archive) as bundle:
+            self.assertEqual(set(bundle.namelist()), {*release.REPORTS, "verified.sha256"})
+            self.assertIsNone(bundle.testzip())
+        checksum = release.sha(self.archive)
+        self.assertEqual(self.verify(), self.digest)
+        self.assertEqual(release.sha(self.archive), checksum)
+        with self.assertRaisesRegex(ValueError, "revision"):
+            self.verify("other")
+        (self.root / "performance/traces.jsonl").write_bytes(jsonl(self.rows["traces"][1:]))
+        with self.assertRaisesRegex(ValueError, "incomplete verification results"):
+            self.verify()
+
+    def test_mismatched_reports(self):
+        bench = self.root / "performance/build.txt"
+        build = bench.read_text()
+        bench.write_text(build.replace(self.digest, "c" * 64))
+        with self.assertRaisesRegex(ValueError, "different build"):
+            self.verify(fresh=True)
+        bench.write_text(build)
+        (self.root / "upstream.jsonl").write_bytes(jsonl([dict(binary_sha256=self.digest, passed=False)]))
+        with self.assertRaisesRegex(ValueError, "upstream"):
+            self.verify(fresh=True)
+
+    def reject(self, suite, rows, reason, identity):
+        name = f"performance/{suite}.jsonl"
+        path = self.root / name
+        path.write_bytes(jsonl(rows))
+        try:
+            with self.assertRaisesRegex(ValueError, reason) as caught:
+                self.verify(fresh=True)
+            self.assertIn(name, str(caught.exception))
+            self.assertIn(identity, str(caught.exception))
+            self.assertEqual(self.marker.read_bytes(), b"")
+            self.assertFalse(self.archive.exists())
+        finally:
+            path.write_bytes(jsonl(self.rows[suite]))
+
+    def test_missing_workloads(self):
+        # Start with a real success marker and archive, then lose a complete pair.
+        self.verify(fresh=True)
+        budgets = self.rows["budgets"]
+        self.reject("budgets", [r for r in budgets if r["case"] != "regroup"], "missing", "regroup")
+        traces = self.rows["traces"]
+        self.reject("traces", traces[1:], "missing", traces[0]["case"])
+        groups = self.rows["groups"]
+        self.reject("groups", [r for r in groups if r["query"].endswith("length")], "missing", "max_by(.seq)")
+
+    def test_duplicate_and_unexpected_workloads(self):
+        for suite, rows in self.rows.items():
+            key = "query" if suite == "groups" else "case"
+            with self.subTest(suite=suite):
+                self.reject(suite, rows + [rows[0]], "duplicate", rows[0][key])
+                changed = [dict(r, **{key: "dummy"}) if r[key] == rows[0][key] else r for r in rows]
+                self.reject(suite, changed, "unexpected", "dummy")
+        for suite, field, value in [("groups", "max_group_bytes", 1024), ("groups", "groups", 42),
+                                    ("groups", "query", []), ("summaries", "version", "rjaq 0.0.1"),
+                                    ("budgets", "program", "unknown")]:
+            with self.subTest(field=field):
+                first, *rest = self.rows[suite]
+                self.reject(suite, [dict(first, **{field: value}), *rest], "unexpected", str(value))
+
+    def test_malformed_rows(self):
+        for line in [b"{", b"null", b"[]"]:
+            with self.subTest(line=line):
+                path = self.root / "performance/groups.jsonl"
+                path.write_bytes(jsonl(self.rows["groups"][:1]) + line + b"\n")
+                with self.assertRaisesRegex(ValueError, "performance/groups.jsonl line 2"):
+                    self.verify(fresh=True)
+
+    def test_invalid_measurements(self):
+        first, *rest = self.rows["summaries"]
+        for change, reason in [
+            (dict(samples=[[1, 0]] * 2, throughput_MiB_s=[0] * 2), "expected 3 samples"),
+            (dict(samples=[[1, 0]] * 4, throughput_MiB_s=[0] * 4), "expected 3 samples"),
+            (dict(throughput_MiB_s=[1]), "throughput"),
+            (dict(samples=None), "samples"),
+            (dict(samples=[[1]] * 3), "sample"),
+            (dict(samples=[["1", 2]] * 3), "elapsed"),
+            (dict(samples=[[0, 1]] * 3), "elapsed"),
+            (dict(samples=[[float("nan"), 1]] * 3), "elapsed"),
+            (dict(samples=[[1, -1]] * 3), "RSS"),
+            (dict(samples=[[1, float("inf")]] * 3), "RSS"),
+            (dict(throughput_MiB_s=[1, -1, 1]), "throughput"),
+            (dict(throughput_MiB_s=[1, float("nan"), 1]), "throughput"),
+            (dict(throughput_MiB_s=[1, True, 1]), "throughput"),
+            (dict(group_stats=dict(spill_bytes=0)), "merge_passes"),
+            (dict(group_stats=dict(spill_bytes=-1, merge_passes=0)), "spill_bytes"),
+            (dict(group_stats=dict(spill_bytes=0, merge_passes=False)), "merge_passes"),
+            (dict(ms=float("inf")), "invalid ms"),
+            (dict(peak_MiB=-1), "peak_MiB"),
+        ]:
+            with self.subTest(change=change):
+                self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
 
 
 if __name__ == "__main__":
