@@ -751,6 +751,45 @@ distinct `binary_sha256` values. The host was a Linux x86-64 KVM guest
 CPU affinity leaves host contention, clock frequency and cache state
 uncontrolled. Treat these samples as a local check.
 
+### Comparing filter spellings
+
+The `equivalent` suite uses the same timing and validation procedure.
+It shuffles all 14 commands per build together in each round. Omit
+`--before "$BEFORE"` for a single build.
+
+```sh
+BEFORE=./out/v0.14.0/rjaq-linux-x86_64
+taskset -c 26 python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 > equivalent.jsonl
+python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
+  --before "$BEFORE" --repeat 5 --seed 617 --check-report equivalent.jsonl
+```
+
+Each `family` shares one input. Python checks the answer for every `variant`,
+including the final LF. The reference filters are `.usage.total` (4 path
+variants, answer 314), `.rows | map(.n) | add` (4 sums, answer 16384) and
+`group_by(.call_id) | length` (6 group queries, answer 100000).
+For each build, `time_ratio` and `rss_ratio` divide the variant's unrounded
+median by the corresponding median for `canonical_id` in that family.
+Ratios are rounded to 6 decimal places. The full-input control
+`group.ordinary` has `control` set to true and is excluded from optimization
+targets.
+
+The [paired baseline](benchmarks/equivalent-dbb7fb1.jsonl) used `dbb7fb1`
+and the local `v0.14.0` release on the host above. These queries had the
+three largest peak RSS ratios in both builds after excluding the control,
+ordered by the current build.
+
+| Query | `rjaq` | `before` |
+| --- | ---: | ---: |
+| `group_by(. \| .call_id) \| length` | 19.316× | 19.351× |
+| `group_by(.call_id) \| . \| length` | 15.408× | 15.435× |
+| `(group_by(.call_id) \| length) \| .` | 15.407× | 15.441× |
+
+Matching output on these inputs does not establish that the filters
+produce the same errors or report them in the same order. Timing alone
+cannot identify the execution plan.
+
 ### Local verification and benchmarks
 
 Before a release, use a clean, trusted checkout on a quiet Linux x86-64
