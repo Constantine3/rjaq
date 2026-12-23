@@ -1,0 +1,119 @@
+//! Inspect the decision separately from the values emitted by its executor.
+use super::{choose, Input, Plan};
+use crate::cli::Options;
+use crate::parser::{parse, Expr};
+use crate::{aggregate, cli_formats, output, validate, Diagnostic, Program, Value};
+use std::io::{BufReader, Cursor};
+
+fn plan<'e>(expr: &'e Expr, opts: &Options) -> Plan<'e> {
+    let vars = Vec::new();
+    validate::check(expr, &vars).unwrap();
+    choose(expr, &vars, "json", opts).unwrap()
+}
+
+#[test]
+fn select_can_keep_projected_fields_without_a_direct_result() {
+    let opts = Options::default();
+    let direct = parse("select(.ok) | .n").unwrap();
+    assert!(matches!(plan(&direct, &opts), Plan::Direct { .. }));
+
+    let computed = parse("select(.ok) | .n + 1").unwrap();
+    let Plan::Regular { input: Input::Fields(fields, Some(_)), .. } = plan(&computed, &opts)
+        else { panic!("expected a projected predicate"); };
+    assert_eq!(fields, vec!["ok".to_string(), "n".to_string()]);
+    let test = parse("select(.n + 1) | .ok").unwrap();
+    assert!(matches!(plan(&test, &opts), Plan::Regular { input: Input::Fields(_, None), .. }));
+}
+
+#[test]
+fn fixed_paths_folds_summaries_and_whole_records() {
+    let opts = Options::default();
+    let path = parse(".usage.total").unwrap();
+    let Plan::Regular { input: Input::Path(keys), .. } = plan(&path, &opts)
+        else { panic!("expected a fixed path"); };
+    assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b)] if a == "usage" && b == "total"));
+    let fold = parse(".rows | map(.n) | add").unwrap();
+    let Plan::Aggregate { keys, tail: None, .. } = plan(&fold, &opts)
+        else { panic!("expected a fold"); };
+    assert!(matches!(keys.as_slice(), [Value::Str(k)] if k == "rows"));
+    let summary = parse("{count: (.rows | length), id}").unwrap();
+    assert!(matches!(plan(&summary, &opts), Plan::Summary(_)));
+    for code in [".[.key]", "select(.ok) | .", ".usage | input"] {
+        let expr = parse(code).unwrap();
+        assert!(matches!(plan(&expr, &opts), Plan::Regular { input: Input::Records, .. }));
+    }
+}
+
+#[test]
+fn slurp_preserves_the_group_tail_and_rejects_unmatched_limits() {
+    let mut opts = Options::default();
+    opts.slurp = true;
+    let count = parse("group_by(.call_id) | length").unwrap();
+    let whole = parse("def f: .; f | (group_by(.call_id) | length)").unwrap();
+    let tail = parse("group_by(.call_id) | length | [input_filename, .]").unwrap();
+    assert!(matches!(plan(&count, &opts), Plan::Aggregate { tail: None, .. }));
+    assert!(matches!(plan(&whole, &opts), Plan::Regular { input: Input::Records, .. }));
+    assert!(matches!(plan(&tail, &opts), Plan::Aggregate { tail: Some(_), .. }));
+    opts.max_groups = Some(5);
+    assert!(matches!(plan(&count, &opts), Plan::Aggregate { .. }));
+    let error = choose(&whole, &Vec::new(), "json", &opts).err().unwrap();
+    assert!(error.starts_with("--max-groups requires"));
+    opts.max_group_bytes = Some(1024);
+    assert!(matches!(plan(&count, &opts), Plan::Aggregate { .. }));
+    let summary = parse("{n: length}").unwrap();
+    let error = choose(&summary, &Vec::new(), "json", &opts).err().unwrap();
+    assert_eq!(error.as_str(), aggregate::BUDGET_USAGE);
+}
+
+#[test]
+fn event_projection_respects_framing_slurp_and_null_input() {
+    let mut opts = Options::default();
+    let value = parse(".[1]").unwrap();
+    opts.seq = true;
+    assert!(matches!(plan(&value, &opts), Plan::Regular { input: Input::Events, .. }));
+    opts.stream = true;
+    opts.stream_errors = true;
+    assert!(matches!(plan(&value, &opts), Plan::PlannedEvents(_)));
+    opts.seq = false;
+    assert!(matches!(plan(&value, &opts), Plan::PlannedEvents(_)));
+    opts.slurp = true;
+    assert!(matches!(plan(&value, &opts), Plan::Regular { input: Input::Events, .. }));
+    opts.slurp = false;
+    opts.null_input = true;
+    assert!(matches!(plan(&value, &opts), Plan::Regular { input: Input::Events, .. }));
+}
+
+#[test]
+fn batching_does_not_change_the_reader() {
+    let mut opts = Options::default();
+    let each = parse(".[]").unwrap();
+    assert!(matches!(plan(&each, &opts), Plan::Regular { input: Input::Records, batch: true }));
+    opts.unbuffered = true;
+    assert!(matches!(plan(&each, &opts), Plan::Regular { input: Input::Records, batch: false }));
+}
+
+#[test]
+#[unconfined]
+fn each_file_gets_its_own_format_state_and_filename() {
+    let mut opts = Options::default();
+    opts.slurp = true;
+    opts.compact = true;
+    let expr = parse("group_by(.call_id) | length | [input_filename, .]").unwrap();
+    let json = cli_formats::infer("a.json");
+    let yaml = cli_formats::infer("b.yml");
+    assert!(matches!(choose(&expr, &Vec::new(), json, &opts), Ok(Plan::Aggregate { .. })));
+    assert!(matches!(choose(&expr, &Vec::new(), yaml, &opts),
+                     Ok(Plan::Regular { input: Input::Records, .. })));
+    let program = Program { expr, vars: Vec::new(), printer: output::Printer::new(&opts).unwrap() };
+    let mut out = Vec::new();
+    let mut report = Diagnostic::new();
+    for (file, data) in [
+        ("a.json", r#"{"call_id":1} {"call_id":2}"#),
+        ("b.yml", "call_id: 3\n"),
+        ("c.json", r#"{"call_id":3} {"call_id":3}"#),
+    ] {
+        let reader = BufReader::new(Cursor::new(data.as_bytes().to_vec()));
+        program.process(reader, file, &opts, &mut out, &mut report).unwrap();
+    }
+    assert_eq!(out.as_slice(), b"[\"a.json\",2]\n[\"b.yml\",1]\n[\"c.json\",1]\n");
+}

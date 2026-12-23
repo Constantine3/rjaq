@@ -317,6 +317,29 @@ class AgentCLI(unittest.TestCase):
                     if p.poll() is None:
                         p.kill()
 
+    def test_unsupported_limits_fail_with_stdin_still_open(self):
+        for args, flag, category in [
+            (["--max-groups", "2", "select(.ok) | .id"], "--max-groups", "usage"),
+            (["--stream", "--max-groups", "2", ".[1]"], "--max-groups", "usage"),
+            (["-s", "--max-group-bytes", "1024", "."], "--max-group-bytes", "usage"),
+            (["-s", "--max-group-bytes", "1024", "length"], "--max-group-bytes", "io"),
+            (["-s", "--max-groups", "2", "--max-group-bytes", "1024", "{n:length}"],
+             "--max-group-bytes", "usage"),
+        ]:
+            with self.subTest(args=args), subprocess.Popen(
+                [self.program, "--json-errors", *args], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as p:
+                try:
+                    self.assertEqual(p.wait(timeout=5), 2)
+                    self.assertEqual(p.stdout.read(), b"")
+                    error = json.loads(p.stderr.read())
+                    self.assertEqual(error["category"], category)
+                    self.assertTrue(error["message"].startswith(flag + " requires"))
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
     def test_sequence_open_pipe(self):
         # Neither a completed root nor a stream error waits for the next RS.
         for flags, query, chunk, output in [

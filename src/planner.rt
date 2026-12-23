@@ -1,0 +1,197 @@
+//! Choose the input reader and its per-file state before any records are read.
+use crate::cli::{Bindings, Options};
+use crate::json::{self, Value};
+use crate::parser::{self, Expr};
+use crate::{aggregate, builtins};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub(crate) enum Plan<'e> {
+    Direct { fields: Vec<String>, select: aggregate::Selection },
+    Aggregate { keys: Vec<Value>, plan: aggregate::Plan, tail: Option<&'e Expr> },
+    Summary(aggregate::Node),
+    PlannedEvents(json::EventPlan),
+    Regular { input: Input<'e>, batch: bool },
+}
+
+// These readers feed the ordinary evaluator, which can also request input itself.
+#[derive(Drop)]
+pub(crate) enum Input<'e> {
+    Records,
+    Path(Vec<Value>),
+    Fields(Vec<String>, Option<(aggregate::Predicate, &'e Expr)>),
+    Events,
+}
+
+pub(crate) fn choose<'e>(
+    expr: &'e Expr, vars: &Bindings, format: &str, opts: &Options,
+) -> Result<Plan<'e>, String> {
+    let records = format == "json" && !opts.seq && !opts.stream && !opts.null_input;
+    let limited = opts.max_groups.is_some() || opts.max_group_bytes.is_some();
+    let mut projected = None;
+    if records && !opts.slurp && !limited && let Some(fields) = selected_fields(expr) {
+        let predicate = if let Some((test, tail)) = aggregate::Predicate::compile(expr, vars) {
+            match aggregate::Selection::compile(test, tail) {
+                Ok(select) => return Ok(Plan::Direct { fields, select }),
+                Err(test) => Some((test, tail)),
+            }
+        } else {
+            None
+        };
+        projected = Some(Input::Fields(fields, predicate));
+    }
+
+    if records && (opts.slurp || !limited)
+        && let Some((keys, plan, tail)) = aggregate::pipeline(expr, vars, opts.slurp, opts.max_groups)
+    {
+        return Ok(Plan::Aggregate { keys, plan, tail });
+    }
+    // No other reader enforces group limits. Reject before a fallback can read.
+    if opts.max_group_bytes.is_some() {
+        return Err(aggregate::BUDGET_USAGE.to_string());
+    }
+    if opts.max_groups.is_some() {
+        return Err("--max-groups requires -s and a streamable JSON group or distinct count".to_string());
+    }
+    if records && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
+        return Ok(Plan::Summary(root));
+    }
+    if format == "json" && opts.stream && !opts.slurp && !opts.null_input
+        && let Some(plan) = json::EventPlan::compile(expr, vars)
+    {
+        return Ok(Plan::PlannedEvents(plan));
+    }
+
+    let input = match format {
+        "json" if opts.seq || opts.stream => Input::Events,
+        "json" if !opts.slurp && !opts.null_input => match projected {
+            Some(fields) => fields,
+            None => projection(expr).map_or(Input::Records, Input::Path),
+        },
+        "raw" | "raw0" => Input::Records,
+        _ if opts.stream => return Err("--stream requires JSON input".to_string()),
+        _ => Input::Records,
+    };
+    let batch = !opts.unbuffered && batch_output(expr) == Some(true);
+    Ok(Plan::Regular { input, batch })
+}
+
+// Only a literal path may observe a projected record. A computed index
+// can consult siblings, and input/inputs must still see complete records.
+fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
+    use parser::Expr;
+    if let Expr::Pipe(left, right) = expr {
+        // The same conservative check used for batching establishes
+        // that the remainder of this pipeline cannot read other inputs.
+        batch_output(right)?;
+        return projection(left);
+    }
+    let Expr::Path(base, steps) = expr else {
+        return None;
+    };
+    if !matches!(base.as_ref(), Expr::Id) {
+        return None;
+    }
+    fixed_keys(steps)
+}
+
+pub(crate) fn fixed_keys(steps: &[parser::Step]) -> Option<Vec<Value>> {
+    use parser::{Expr, Lookup};
+    let mut path = Vec::new();
+    for step in steps {
+        if step.range {
+            return None;
+        }
+        path.push(match &step.lookup {
+            Lookup::Key(key) => Value::Str(key.clone()),
+            Lookup::Index(Expr::Literal(Value::Str(key))) => Value::Str(key.clone()),
+            Lookup::Index(Expr::Literal(Value::Int(i))) if *i >= 0 => Value::Int(*i),
+            _ => return None,
+        });
+    }
+    Some(path)
+}
+
+// A select followed by a projection can only observe the fields used by
+// its predicate and its output. Keep whole subtrees for those fields and
+// leave evaluation (including errors and optional paths) to the interpreter.
+pub(crate) fn selected_fields(expr: &parser::Expr) -> Option<Vec<String>> {
+    use parser::Expr;
+    let Expr::Pipe(left, right) = expr else { return None };
+    let Expr::Call(name, args) = left.as_ref() else { return None };
+    let [condition] = args.as_slice() else { return None };
+    if name != "select" {
+        return None;
+    }
+    let mut fields = Vec::new();
+    collect_fields(condition, &mut fields)?;
+    collect_fields(right, &mut fields)?;
+    Some(fields)
+}
+
+// Reject anything that might inspect the whole record, read another
+// input, or invoke a user-defined filter.
+fn collect_fields(expr: &parser::Expr, fields: &mut Vec<String>) -> Option<()> {
+    use parser::Expr;
+    match expr {
+        Expr::Literal(_) | Expr::Var(_) => (),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
+            let path = fixed_keys(steps)?;
+            let Value::Str(key) = path.first()? else { return None };
+            fields.push(key.clone());
+        }
+        Expr::Binary(_, left, right) | Expr::Logic(_, left, right) | Expr::Alt(left, right) => {
+            collect_fields(left, fields)?;
+            collect_fields(right, fields)?;
+        }
+        Expr::Object(pairs) => {
+            for (key, value) in pairs {
+                let Expr::Literal(Value::Str(name)) = key else { return None };
+                match value {
+                    Some(v) => collect_fields(v, fields)?,
+                    None => fields.push(name.clone()),
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+// A static pipeline can batch writes until the input record ends, even
+// when fromjson yields several values. Return None if the filter could
+// read additional input or emit diagnostics between outputs.
+fn batch_output(expr: &parser::Expr) -> Option<bool> {
+    use parser::Expr;
+    match expr {
+        Expr::Id | Expr::Literal(_) => Some(false),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id)
+            && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))) =>
+        {
+            Some(steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each)))
+        }
+        Expr::Pipe(left, right) | Expr::Alt(left, right) => {
+            let left = batch_output(left)?;
+            let right = batch_output(right)?;
+            Some(left || right)
+        }
+        Expr::Call(name, args) if matches!(args.as_slice(), [Expr::Literal(_)])
+            && matches!(name.as_str(), "join" | "ltrimstr" | "rtrimstr" | "trimstr" | "startswith" | "endswith") =>
+        {
+            Some(false)
+        }
+        Expr::Call(name, args) if args.is_empty() => match name.as_str() {
+            "fromjson" => Some(true),
+            name if builtins::selector(name) => Some(false),
+            "type" | "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
+            | "trim" | "ltrim" | "rtrim" | "ascii_upcase" | "ascii_downcase"
+            | "add" | "explode" | "implode" | "length" | "utf8bytelength"
+            | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid" =>
+                Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}

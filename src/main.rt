@@ -19,6 +19,7 @@ mod laws;
 mod ops;
 mod output;
 mod parser;
+mod planner;
 mod quota;
 mod runtime;
 #[cfg(test)]
@@ -41,122 +42,12 @@ struct Program {
     printer: output::Printer,
 }
 
-// Only a literal path may observe a projected record. A computed index
-// can consult siblings, and input/inputs must still see complete records.
-fn projection(expr: &parser::Expr) -> Option<Vec<Value>> {
-    use parser::Expr;
-    if let Expr::Pipe(left, right) = expr {
-        // The same conservative check used for batching establishes
-        // that the remainder of this pipeline cannot read other inputs.
-        batch_output(right)?;
-        return projection(left);
-    }
-    let Expr::Path(base, steps) = expr else {
-        return None;
-    };
-    if !matches!(base.as_ref(), Expr::Id) {
-        return None;
-    }
-    fixed_keys(steps)
-}
-
-fn fixed_keys(steps: &[parser::Step]) -> Option<Vec<Value>> {
-    use parser::{Expr, Lookup};
-    let mut path = Vec::new();
-    for step in steps {
-        if step.range {
-            return None;
-        }
-        path.push(match &step.lookup {
-            Lookup::Key(key) => Value::Str(key.clone()),
-            Lookup::Index(Expr::Literal(Value::Str(key))) => Value::Str(key.clone()),
-            Lookup::Index(Expr::Literal(Value::Int(i))) if *i >= 0 => Value::Int(*i),
-            _ => return None,
-        });
-    }
-    Some(path)
-}
-
-// A select followed by a projection can only observe the fields used by
-// its predicate and its output. Keep whole subtrees for those fields and
-// leave evaluation (including errors and optional paths) to the interpreter.
-fn selected_fields(expr: &parser::Expr) -> Option<Vec<String>> {
-    use parser::Expr;
-    let Expr::Pipe(left, right) = expr else { return None };
-    let Expr::Call(name, args) = left.as_ref() else { return None };
-    let [condition] = args.as_slice() else { return None };
-    if name != "select" {
-        return None;
-    }
-    let mut fields = Vec::new();
-    collect_fields(condition, &mut fields)?;
-    collect_fields(right, &mut fields)?;
-    Some(fields)
-}
-
-// Reject anything that might inspect the whole record, read another
-// input, or invoke a user-defined filter.
-fn collect_fields(expr: &parser::Expr, fields: &mut Vec<String>) -> Option<()> {
-    use parser::Expr;
-    match expr {
-        Expr::Literal(_) | Expr::Var(_) => (),
-        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
-            let path = fixed_keys(steps)?;
-            let Value::Str(key) = path.first()? else { return None };
-            fields.push(key.clone());
-        }
-        Expr::Binary(_, left, right) | Expr::Logic(_, left, right) | Expr::Alt(left, right) => {
-            collect_fields(left, fields)?;
-            collect_fields(right, fields)?;
-        }
-        Expr::Object(pairs) => {
-            for (key, value) in pairs {
-                let Expr::Literal(Value::Str(name)) = key else { return None };
-                match value {
-                    Some(v) => collect_fields(v, fields)?,
-                    None => fields.push(name.clone()),
-                }
-            }
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-// A static pipeline can batch writes until the input record ends, even
-// when fromjson yields several values. Return None if the filter could
-// read additional input or emit diagnostics between outputs.
-fn batch_output(expr: &parser::Expr) -> Option<bool> {
-    use parser::Expr;
-    match expr {
-        Expr::Id | Expr::Literal(_) => Some(false),
-        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id)
-            && steps.iter().all(|s| !matches!(s.lookup, parser::Lookup::Index(_))) =>
-        {
-            Some(steps.iter().any(|s| matches!(s.lookup, parser::Lookup::Each)))
-        }
-        Expr::Pipe(left, right) | Expr::Alt(left, right) => {
-            let left = batch_output(left)?;
-            let right = batch_output(right)?;
-            Some(left || right)
-        }
-        Expr::Call(name, args) if matches!(args.as_slice(), [Expr::Literal(_)])
-            && matches!(name.as_str(), "join" | "ltrimstr" | "rtrimstr" | "trimstr" | "startswith" | "endswith") =>
-        {
-            Some(false)
-        }
-        Expr::Call(name, args) if args.is_empty() => match name.as_str() {
-            "fromjson" => Some(true),
-            name if builtins::selector(name) => Some(false),
-            "type" | "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
-            | "trim" | "ltrim" | "rtrim" | "ascii_upcase" | "ascii_downcase"
-            | "add" | "explode" | "implode" | "length" | "utf8bytelength"
-            | "@sh" | "@html" | "@htmld" | "@base64" | "@base64d" | "@uri" | "@urid" =>
-                Some(false),
-            _ => None,
-        },
-        _ => None,
-    }
+#[derive(Drop)]
+struct InputFile<'a> {
+    path: &'a str,
+    format: &'a str,
+    opts: &'a Options,
+    vars: Bindings,
 }
 
 impl Program {
@@ -219,13 +110,11 @@ impl Program {
     ) -> Result<i32, Failure> {
         let mut vars = self.vars.clone();
         vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
-        let mut status = 4;
         let format = opts
             .from
             .as_deref()
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
-        let mut json = json::Stream::new(reader);
         if opts.seq && !matches!(format, "json" | "raw" | "raw0") {
             report.category = "usage";
             return Err((2, "--seq requires JSON or raw input".to_string()));
@@ -233,143 +122,133 @@ impl Program {
         if opts.json_errors {
             report.file = Some(path.to_string());
             report.input = InputLog::enabled();
+        }
+        let plan = planner::choose(&self.expr, &vars, format, opts).map_err(|message| {
+            report.category = "usage";
+            (2, message)
+        })?;
+        let file = InputFile { path, format, opts, vars };
+        self.execute(reader, file, plan, out, report)
+    }
+
+    #[unconfined]
+    fn execute<R: Read + Drop + 'static>(
+        &self,
+        reader: BufReader<R>,
+        file: InputFile<'_>,
+        plan: planner::Plan<'_>,
+        out: &mut dyn Write,
+        report: &mut Diagnostic,
+    ) -> Result<i32, Failure> {
+        use planner::{Input, Plan};
+        let InputFile { path, format, opts, vars } = file;
+        let mut status = 4;
+        let mut json = json::Stream::new(reader);
+        if opts.json_errors {
             json.diagnostics = report.input.clone();
         }
-        if format == "json" && !opts.seq && !opts.stream && !opts.null_input && !opts.slurp
-            && opts.max_groups.is_none() && opts.max_group_bytes.is_none()
-            && let Some(fields) = selected_fields(&self.expr)
-            && let Some(select) = aggregate::Selection::compile(&self.expr, &vars)
-        {
-            let mut buffer = Vec::new();
-            while let Some(row) = json.read_fields(&fields)? {
-                let value = match select.read(&row) {
-                    Ok(None) => continue,
-                    Ok(Some(v)) => v,
-                    Err(_) => {
-                        // Replay only this record for the precise interpreter diagnostic.
-                        let mut runtime = Runtime::new(vars.clone(), Vec::new());
-                        runtime.printer = Some(self.printer.clone());
-                        self.apply(&self.expr, &runtime, &row, out, &mut status, false)?;
-                        continue;
-                    }
-                };
-                let (bytes, end) = self.printer.record(&value, &mut buffer).map_err(|e| (2, e))?;
-                out.write_all(bytes).and_then(|_| out.write_all(end))
-                    .and_then(|_| out.flush()).map_err(output_error)?;
-                if buffer.capacity() > 262144 { buffer = Vec::new(); }
-                status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
-            }
-            return Ok(status);
-        }
-        if format == "json" && !opts.seq && !opts.stream && !opts.null_input
-            && (opts.slurp || (opts.max_groups.is_none() && opts.max_group_bytes.is_none()))
-            && let Some((keys, mut plan, tail)) = aggregate::pipeline(
-                &self.expr, &vars, opts.slurp, opts.max_groups,
-            )
-        {
-            use json::ArraySink;
-            let mut runtime = Runtime::new(vars, Vec::new());
-            runtime.printer = Some(self.printer.clone());
-            if opts.slurp {
-                if let Some(limit) = opts.max_group_bytes {
-                    let stats = aggregate::Stats::default();
-                    let temp = std::env::var("TMPDIR").unwrap_or_default();
-                    let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
-                    let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
-                    match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)? {
-                        aggregate::ResultSet::Apply(value, tail) => {
-                            let mut sink = Counted { out, stats: &stats };
-                            self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
-                                       &mut sink, &mut status, false)?;
+        let (input, batch) = match plan {
+            Plan::Direct { fields, select } => {
+                let mut buffer = Vec::new();
+                while let Some(row) = json.read_fields(&fields)? {
+                    let value = match select.read(&row) {
+                        Ok(None) => continue,
+                        Ok(Some(v)) => v,
+                        Err(_) => {
+                            // Replay only this record for the precise interpreter diagnostic.
+                            let mut runtime = Runtime::new(vars.clone(), Vec::new());
+                            runtime.printer = Some(self.printer.clone());
+                            self.apply(&self.expr, &runtime, &row, out, &mut status, false)?;
+                            continue;
                         }
-                        aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
-                    }
-                    if opts.group_stats { stats.report(limit, opts.json_errors); }
-                    return Ok(status);
+                    };
+                    let (bytes, end) = self.printer.record(&value, &mut buffer).map_err(|e| (2, e))?;
+                    out.write_all(bytes).and_then(|_| out.write_all(end))
+                        .and_then(|_| out.flush()).map_err(output_error)?;
+                    if buffer.capacity() > 262144 { buffer = Vec::new(); }
+                    status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
                 }
-                let value = {
-                    plan.begin();
-                    while let Some(item) = json.read_item(&plan)? {
-                        plan.push(&item);
-                    }
-                    plan.finish()?.ok_or((5, "missing slurp result".to_string()))?
-                };
-                self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, &mut status, false)?;
-            } else {
-                while let Some(row) = json.read_fold(&keys, &mut plan)? {
-                    // A missing field, scalar or object still needs the
-                    // ordinary filter, including its type diagnostics.
-                    match plan.finish()? {
-                        Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
-                        None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
-                    }
-                }
+                return Ok(status);
             }
-            return Ok(status);
-        }
-        if opts.max_group_bytes.is_some() {
-            report.category = "usage";
-            return Err((2, aggregate::BUDGET_USAGE.to_string()));
-        }
-        if opts.max_groups.is_some() {
-            report.category = "usage";
-            return Err((2, "--max-groups requires -s and a streamable JSON group or distinct count".to_string()));
-        }
-        if format == "json" && !opts.seq && !opts.stream && !opts.null_input
-            && let Some(mut root) = aggregate::Node::compile(&self.expr, &vars, opts.slurp)
-        {
-            use json::ArraySink;
-            let mut runtime = Runtime::new(vars, Vec::new());
-            runtime.printer = Some(self.printer.clone());
-            if opts.slurp {
-                if let aggregate::Node::Folds(batch) = &mut root {
-                    batch.begin();
-                    while let Some(item) = json.read_item(batch)? {
-                        batch.push(&item);
+            Plan::Aggregate { keys, mut plan, tail } => {
+                use json::ArraySink;
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.printer = Some(self.printer.clone());
+                if opts.slurp {
+                    if let Some(limit) = opts.max_group_bytes {
+                        let stats = aggregate::Stats::default();
+                        let temp = std::env::var("TMPDIR").unwrap_or_default();
+                        let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
+                        let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
+                        match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)? {
+                            aggregate::ResultSet::Apply(value, tail) => {
+                                let mut sink = Counted { out, stats: &stats };
+                                self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
+                                           &mut sink, &mut status, false)?;
+                            }
+                            aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
+                        }
+                        if opts.group_stats { stats.report(limit, opts.json_errors); }
+                        return Ok(status);
+                    }
+                    let value = {
+                        plan.begin();
+                        while let Some(item) = json.read_item(&plan)? {
+                            plan.push(&item);
+                        }
+                        plan.finish()?.ok_or((5, "missing slurp result".to_string()))?
+                    };
+                    self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, &mut status, false)?;
+                } else {
+                    while let Some(row) = json.read_fold(&keys, &mut plan)? {
+                        // A missing field, scalar or object still needs the
+                        // ordinary filter, including its type diagnostics.
+                        match plan.finish()? {
+                            Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
+                            None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
+                        }
                     }
                 }
-                let value = root.finish(&self.expr, &Value::Null, &runtime)?;
-                self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
-            } else {
-                while let Some(row) = json.read_summary(&mut root)? {
-                    let value = root.finish(&self.expr, &row, &runtime)?;
+                return Ok(status);
+            }
+            Plan::Summary(mut root) => {
+                use json::ArraySink;
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.printer = Some(self.printer.clone());
+                if opts.slurp {
+                    if let aggregate::Node::Folds(batch) = &mut root {
+                        batch.begin();
+                        while let Some(item) = json.read_item(batch)? {
+                            batch.push(&item);
+                        }
+                    }
+                    let value = root.finish(&self.expr, &Value::Null, &runtime)?;
                     self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
-                }
-            }
-            return Ok(status);
-        }
-        if format == "json" && opts.stream && !opts.slurp && !opts.null_input
-            && let Some(plan) = json::EventPlan::compile(&self.expr, &vars)
-        {
-            let mut events = json::Events::planned(opts.stream_errors, plan).framed(opts, path);
-            let mut runtime = Runtime::new(vars, Vec::new());
-            runtime.printer = Some(self.printer.clone());
-            while let Some(value) = events.read(&mut json)? {
-                let expr = if events.recovering() { &self.expr } else { &parser::Expr::Id };
-                self.apply(expr, &runtime, &value, out, &mut status, false)?;
-            }
-            return Ok(status);
-        }
-        let mut predicate = None;
-        let mode = match format {
-            "json" if opts.seq || opts.stream => {
-                JsonInput::Events(json::Events::new(opts.stream_errors).framed(opts, path))
-            }
-            "json" if !opts.slurp && !opts.null_input => {
-                match selected_fields(&self.expr) {
-                    Some(fields) => {
-                        predicate = aggregate::Predicate::compile(&self.expr, &vars);
-                        JsonInput::Fields(fields)
+                } else {
+                    while let Some(row) = json.read_summary(&mut root)? {
+                        let value = root.finish(&self.expr, &row, &runtime)?;
+                        self.apply(&parser::Expr::Id, &runtime, &value, out, &mut status, false)?;
                     }
-                    None => JsonInput::Records(projection(&self.expr).unwrap_or_default()),
                 }
+                return Ok(status);
             }
-            "raw" | "raw0" => JsonInput::Records(Vec::new()),
-            _ if opts.stream => {
-                report.category = "usage";
-                return Err((2, "--stream requires JSON input".to_string()));
+            Plan::PlannedEvents(plan) => {
+                let mut events = json::Events::planned(opts.stream_errors, plan).framed(opts, path);
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.printer = Some(self.printer.clone());
+                while let Some(value) = events.read(&mut json)? {
+                    let expr = if events.recovering() { &self.expr } else { &parser::Expr::Id };
+                    self.apply(expr, &runtime, &value, out, &mut status, false)?;
+                }
+                return Ok(status);
             }
-            _ => JsonInput::Records(Vec::new()),
+            Plan::Regular { input, batch } => (input, batch),
+        };
+        let (mode, predicate) = match input {
+            Input::Events => (JsonInput::Events(json::Events::new(opts.stream_errors).framed(opts, path)), None),
+            Input::Fields(fields, predicate) => (JsonInput::Fields(fields), predicate),
+            Input::Path(keys) => (JsonInput::Records(keys), None),
+            Input::Records => (JsonInput::Records(Vec::new()), None),
         };
         let stream = Records { reader: json, mode, format: format.to_string() };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
@@ -377,7 +256,6 @@ impl Program {
             runtime.track_input(report.input.clone());
         }
         runtime.printer = Some(self.printer.clone());
-        let batch = !opts.unbuffered && batch_output(&self.expr) == Some(true);
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, &mut status, batch)?;

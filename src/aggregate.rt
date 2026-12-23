@@ -16,7 +16,8 @@ pub(crate) use summary::Node;
 use condition::{Needs, Test};
 use crate::json::{ArraySink, Value};
 use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
-use crate::{builtins, cli, eval, fixed_keys, ops};
+use crate::planner::fixed_keys;
+use crate::{builtins, cli, eval, ops};
 
 // Compile a pure, single-output predicate once for a stream of records.
 // The caller has already checked that both sides use only projected fields.
@@ -38,9 +39,12 @@ impl Predicate {
 pub(crate) struct Selection(Predicate, winner::Projection);
 
 impl Selection {
-    pub(crate) fn compile(expr: &Expr, vars: &cli::Bindings) -> Option<Self> {
-        let (test, tail) = Predicate::compile(expr, vars)?;
-        Some(Self(test, winner::Projection::compile(Some(tail))?))
+    // Keep the compiled predicate when the output needs the ordinary evaluator.
+    pub(crate) fn compile(test: Predicate, tail: &Expr) -> Result<Self, Predicate> {
+        match winner::Projection::compile(Some(tail)) {
+            Some(output) => Ok(Self(test, output)),
+            None => Err(test),
+        }
     }
 
     pub(crate) fn read(&self, row: &Value) -> Result<Option<Value>, String> {
