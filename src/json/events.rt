@@ -1,11 +1,14 @@
 //! Pull one jq streaming event per input request. The path doubles as
 //! the stack. Each open array stores its index, each open object its
-//! current key (null until the colon). No parent value is constructed.
+//! current key (null until the colon). Only whole-record --seq builds parents.
+mod sequence;
+use sequence::{RS, Sequence};
 use super::event_plan::{EventPlan, Output};
 use super::{Position, StringMode, BufReader, Read, Reader, Source, Stream, Value, MAX_DEPTH};
 
 #[derive(Clone, Copy, Drop)]
 enum State {
+    Start,
     First,
     AfterComma,
     AfterValue,
@@ -18,6 +21,7 @@ pub(crate) struct Events {
     state: State,
     errors: bool,
     plan: EventPlan,
+    sequence: Option<Sequence>,
 }
 
 impl Events {
@@ -26,43 +30,72 @@ impl Events {
     }
 
     pub(crate) fn planned(errors: bool, plan: EventPlan) -> Self {
-        Self { path: Vec::new(), state: State::First, errors, plan }
+        Self { path: Vec::new(), state: State::First, errors, plan, sequence: None }
     }
 
     pub(crate) fn recovering(&self) -> bool {
         matches!(self.state, State::Recover)
     }
 
+    #[unconfined]
     pub(crate) fn read<R: Read + Drop>(
         &mut self,
         stream: &mut Stream<R>,
     ) -> Result<Option<Value>, (i32, String)> {
         let reader = &mut stream.reader;
-        let result = self.next(reader);
-        if let Some(error) = reader.io_error.take() {
-            return Err((2, error));
-        }
-        match result {
-            Ok(None) => Ok(None),
-            Ok(Some(Output::Ready(v))) => Ok(Some(v)),
-            Ok(Some(Output::Measure(v))) => crate::builtins::length(&v).map(Some).map_err(|e| (5, e)),
-            Err(e) if self.errors => {
-                // Do not wait for another line before delivering the error.
-                self.state = State::Recover;
-                reader.number_start = None;
-                reader.prefix.clear();
+        loop {
+            let result = self.next(reader);
+            if let Some(error) = reader.io_error.take() {
+                return Err((2, error));
+            }
+            let message = match result {
+                Ok(None) => return Ok(None),
+                Ok(Some(Output::Ready(v))) => return Ok(Some(v)),
+                Ok(Some(Output::Measure(v))) => {
+                    return crate::builtins::length(&v).map(Some).map_err(|e| (5, e));
+                }
+                Err(e) => e,
+            };
+            if let Some(seq) = &mut self.sequence {
+                if let Some(stack) = &mut seq.stack { stack.clear(); }
+                if !self.errors {
+                    seq.warning(reader, &self.path, &message);
+                }
+            } else if !self.errors {
+                stream.diagnostics.record(&message, reader.error_position.get(), Some(&self.path));
+                return Err((5, message));
+            }
+            self.state = State::Recover;
+            reader.number_start = None;
+            reader.prefix.clear();
+            if self.errors {
+                // Return the error before waiting for another line or RS.
                 let path = Value::array(std::mem::take(&mut self.path));
-                Ok(Some(Value::array(vec![Value::Str(e), path])))
+                return Ok(Some(Value::array(vec![Value::Str(message), path])));
             }
-            Err(e) => {
-                stream.diagnostics.record(&e, reader.error_position.get(), Some(&self.path));
-                Err((5, e))
-            }
+            self.path.clear();
         }
     }
 
+    fn attach(&mut self, value: Value) -> Option<Output> {
+        if let Some(seq) = &mut self.sequence && let Some(stack) = &mut seq.stack {
+            return sequence::attach(stack, &self.path, value).map(Output::Ready);
+        }
+        Some(self.plan.output(&self.path, Some(value)))
+    }
+
     fn next<S: Source>(&mut self, r: &mut Reader<S>) -> Result<Option<Output>, String> {
-        if matches!(self.state, State::Recover) {
+        if self.sequence.is_some() && matches!(self.state, State::Start | State::Recover) {
+            let first = matches!(self.state, State::Start);
+            self.state = State::First;
+            if first { r.begin_sequence(self.stack().is_some()); }
+            if !r.seek_rs() {
+                if first {
+                    return Err(r.event_error("Unfinished abandoned text at EOF"));
+                }
+                return Ok(None);
+            }
+        } else if matches!(self.state, State::Recover) {
             while !matches!(r.peek(), None | Some(b'\n')) {
                 let bytes = r.text.buffer().get(r.pos..).ok_or("invalid recovery offset")?;
                 let n = bytes.iter().position(|b| *b == b'\n').unwrap_or(bytes.len());
@@ -71,13 +104,20 @@ impl Events {
             self.state = State::First;
         }
         loop {
-            r.skip_space(false);
+            if self.space(r) { continue; }
             let Some(byte) = r.peek() else {
                 if self.path.is_empty() {
                     return Ok(None);
                 }
                 return Err(r.event_error("Unfinished JSON term at EOF"));
             };
+            if byte == RS && r.sequence() {
+                if !self.path.is_empty() {
+                    return Err(r.event_error("Truncated value"));
+                }
+                r.advance(1);
+                continue;
+            }
             let array = matches!(self.path.last(), Some(Value::Int(_)));
             let end = if array { b']' } else { b'}' };
             if self.path.is_empty() {
@@ -89,6 +129,14 @@ impl Events {
                 return Err(r.unmatched(array));
             } else if matches!(self.state, State::AfterValue) {
                 if r.take(end) {
+                    if let Some(stack) = self.stack() {
+                        let value = stack.pop().ok_or("missing sequence container")?;
+                        self.path.pop();
+                        if let Some(output) = self.attach(value) {
+                            return Ok(Some(output));
+                        }
+                        continue;
+                    }
                     // The close event names the last child, even if that
                     // child was itself a non-empty container.
                     if self.plan.accepts(&self.path, false) {
@@ -120,20 +168,28 @@ impl Events {
                 }
                 r.advance(1);
                 self.path.pop();
-                let empty = if array { Value::array(Vec::new()) } else { Value::object(Vec::new()) };
+                let empty = if let Some(stack) = self.stack() {
+                    stack.pop().ok_or("missing sequence container")?
+                } else if array {
+                    Value::array(Vec::new())
+                } else {
+                    Value::object(Vec::new())
+                };
                 self.state = State::AfterValue;
-                if self.plan.accepts(&self.path, true) {
-                    return Ok(Some(self.plan.output(&self.path, Some(empty))));
+                if self.plan.accepts(&self.path, true) && let Some(output) = self.attach(empty) {
+                    return Ok(Some(output));
                 }
                 continue;
             }
 
             if matches!(self.path.last(), Some(Value::Null)) {
                 let key = r.event_key()?;
+                if self.space(r) { continue; }
+                r.event_colon()?;
                 if let Some(slot) = self.path.last_mut() {
                     *slot = key;
                 }
-                r.skip_space(false);
+                if self.space(r) { continue; }
                 if r.peek() == Some(b'}') {
                     return Err(r.event_error("Missing value in key:value pair"));
                 }
@@ -144,6 +200,9 @@ impl Events {
                         return Err(r.event_error("JSON nesting limit exceeded"));
                     }
                     r.advance(1);
+                    if let Some(stack) = self.stack() {
+                        stack.push(if open == b'[' { Value::array(Vec::new()) } else { Value::object(Vec::new()) });
+                    }
                     self.path.push(if open == b'[' { Value::Int(0) } else { Value::Null });
                     self.state = State::First;
                 }
@@ -153,14 +212,21 @@ impl Events {
                     let accept = self.plan.accepts(&self.path, true);
                     let mut count = 0;
                     let mode = self.plan.mode(accept, &mut count);
-                    let counted = r.peek() == Some(b'"') && matches!(mode, StringMode::Count(_));
+                    let quoted = r.peek() == Some(b'"');
+                    let counted = quoted && matches!(mode, StringMode::Count(_));
                     let value = r.event_scalar(self.path.is_empty(), mode)?;
+                    if !quoted && self.path.is_empty() && r.whole_record() {
+                        r.check_terminator(&value)?;
+                    }
                     // A nested scalar is complete only once its enclosing
                     // separator is known. Leave that byte for the next pull.
                     if !self.path.is_empty() {
-                        r.skip_space(false);
+                        if self.space(r) { continue; }
                         match r.peek() {
                             Some(c) if c == end || c == b',' => {}
+                            Some(b'}') if r.whole_record() => {
+                                return Err(r.event_error("Objects must consist of key:value pairs"));
+                            }
                             Some(b']' | b'}') => return Err(r.unmatched(array)),
                             None => return Err(r.event_error("Unfinished JSON term at EOF")),
                             _ => return Err(r.separator_error()),
@@ -168,20 +234,29 @@ impl Events {
                     }
                     self.state = State::AfterValue;
                     if counted { return Ok(Some(Output::Ready(crate::builtins::size(count)))); }
-                    if accept { return Ok(Some(self.plan.output(&self.path, Some(value)))); }
+                    if accept && let Some(output) = self.attach(value) { return Ok(Some(output)); }
                 }
             }
         }
     }
 }
 
-fn boundary(byte: Option<u8>) -> bool {
-    matches!(byte, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b':' | b'[' | b']' | b'{' | b'}' | b'"'))
+fn boundary(byte: Option<u8>, seq: bool) -> bool {
+    (seq && byte == Some(RS)) || matches!(byte, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b':' | b'[' | b']' | b'{' | b'}' | b'"'))
 }
 
 impl<S: Source> Reader<S> {
     fn event_error(&mut self, message: &str) -> String {
         let next = self.peek();
+        let message = if self.whole_record() {
+            match message {
+                "Unmatched ']' at the top-level" | "Unmatched ']' in the middle of an object" => "Unmatched ']'",
+                "Unmatched '}' at the top-level" | "Unmatched '}' in the middle of an array"
+                | "Missing value in key:value pair" => "Unmatched '}'",
+                "Expected another key:value pair" => "Expected another key-value pair",
+                _ => message,
+            }
+        } else { message };
         let column = self.base.saturating_add(self.pos).saturating_sub(self.line_start);
         let (line, column) = match next {
             Some(b'\n') => (self.line.saturating_add(1), 0),
@@ -189,7 +264,10 @@ impl<S: Source> Reader<S> {
             None => (self.line, column),
         };
         self.error_position.set(Some(Position::Event(line, column)));
-        format!("{} at line {}, column {}", message, line, column)
+        let suffix = if self.sequence() && !matches!(next, None | Some(RS)) {
+            " (need RS to resync)"
+        } else { "" };
+        format!("{} at line {}, column {}{}", message, line, column, suffix)
     }
 
     fn unmatched(&mut self, array: bool) -> String {
@@ -235,7 +313,10 @@ impl<S: Source> Reader<S> {
         if !matches!(key, Value::Str(_) | Value::Raw(_)) {
             return Err(self.event_error("Object keys must be strings"));
         }
-        self.skip_space(false);
+        Ok(key)
+    }
+
+    fn event_colon(&mut self) -> Result<(), String> {
         if !self.take(b':') {
             return Err(match self.peek() {
                 None => self.event_error("Unfinished JSON term at EOF"),
@@ -244,7 +325,7 @@ impl<S: Source> Reader<S> {
                 _ => self.separator_error(),
             });
         }
-        Ok(key)
+        Ok(())
     }
 
     fn event_scalar(&mut self, top: bool, mode: StringMode<'_>) -> Result<Value, String> {
@@ -266,6 +347,18 @@ impl<S: Source> Reader<S> {
                     } else {
                         "Invalid escape"
                     };
+                    if self.sequence() {
+                        while !matches!(self.peek(), None | Some(b'"' | RS)) {
+                            if self.peek() == Some(b'\n') { self.skip_space(false); }
+                            else { self.advance(1); }
+                        }
+                        if self.peek() == Some(RS) {
+                            return self.event_error(if top && !self.whole_record() {
+                                "Invalid numeric literal"
+                            } else { "Truncated value" });
+                        }
+                        if self.peek().is_none() { return self.event_error("Unfinished string at EOF"); }
+                    }
                     while !matches!(self.peek(), None | Some(b'"' | b'\n')) {
                         self.advance(1);
                     }
@@ -278,7 +371,7 @@ impl<S: Source> Reader<S> {
         }
         let start = self.offset();
         if !matches!(first, Some(b'b')) && let Ok(value) = self.scalar(true)
-            && boundary(self.peek())
+            && boundary(self.peek(), self.sequence())
         {
             // A bare token ends at its delimiter. A quote, by contrast,
             // completes a top-level string without consuming another byte.
@@ -298,8 +391,11 @@ impl<S: Source> Reader<S> {
         self.prefix.clear();
         let literal = matches!(first, Some(b't' | b'f'))
             || (first == Some(b'n') && self.offset().saturating_sub(start) >= 2);
-        while !boundary(self.peek()) {
+        while !boundary(self.peek(), self.sequence()) {
             self.advance(1);
+        }
+        if self.sequence() && self.peek() == Some(RS) && (!top || self.whole_record()) {
+            return Err(self.event_error("Truncated value"));
         }
         let message = if literal { "Invalid literal" } else { "Invalid numeric literal" };
         if self.peek().is_none() {

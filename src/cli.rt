@@ -18,6 +18,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --json-errors         Write CLI errors as JSON on stderr (place before other options)
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
+      --seq                 Read and write RS-prefixed JSON texts, recover at the next RS
       --stream              Emit JSON [path, value] and [path] events
       --stream-errors       Stream JSON and emit [message, path] on parse errors
   -s, --slurp               Collect each file into an array, or one string with -R
@@ -60,6 +61,7 @@ pub struct Options {
     pub to: Option<String>,
     pub null_input: bool,
     pub slurp: bool,
+    pub seq: bool,
     pub stream: bool,
     pub stream_errors: bool,
     pub max_groups: Option<usize>,
@@ -211,6 +213,7 @@ impl Options {
             "json-errors" => self.json_errors = true,
             "unbuffered" => self.unbuffered = true,
             "no-spill" => self.no_spill = true,
+            "seq" => self.seq = true,
             "stream" => self.stream = true,
             "stream-errors" => {
                 self.stream = true;

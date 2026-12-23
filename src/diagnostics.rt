@@ -58,7 +58,22 @@ impl Diagnostic {
     }
 
     pub fn render(&self, code: i32, message: &str) -> String {
+        self.render_input(code, message, false)
+    }
+
+    pub fn recovered(file: &str, message: &str, position: Option<Position>, path: &[Value]) -> String {
+        let mut report = Self::new();
+        report.file = Some(file.to_string());
+        report.input = InputLog::enabled();
+        report.input.record(message, position, Some(path));
+        report.render_input(0, message, true)
+    }
+
+    fn render_input(&self, code: i32, message: &str, recovered: bool) -> String {
         let mut fields = vec![("kind".to_string(), Value::Str("diagnostic".to_string()))];
+        if recovered {
+            fields.push(("recoverable".to_string(), Value::Bool(true)));
+        }
         let mut category = self.category;
         if let Some(log) = &self.input.0 && let Some(error) = &*log.borrow()
             && error.message == message

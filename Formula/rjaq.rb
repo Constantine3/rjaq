@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.13.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.13.0"
-  sha256 "8d97ddf6cbfd3707ad3c9e4512f7750de8065d6d1f7e58e097972eda521aab9e"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.14.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.14.0"
+  sha256 "adf93445e3bbd8c0fdf93149fb9f9697c3de8fb75c280be3682f359cda634cef"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -25,6 +25,9 @@ class Rjaq < Formula
     assert_equal "[2,1]", pipe_output("#{bin}/rjaq -cs 'group_by(.) | map(length)'", "1\n2\n1\n", 0).strip
     size_query = 'select(length == 2 and .[0] == ["t"]) | .[1] | length'
     assert_equal "3", pipe_output("#{bin}/rjaq --stream '#{size_query}'", '{"t":"abc"}', 0).strip
+    sequence = "\x1e[{\"n\":2},{\"n\":3}]\n"
+    rows = "fromstream(1 | truncate_stream(inputs)) | fromstream(tostream) | .n"
+    assert_equal "\x1e2\n\x1e3\n", pipe_output("#{bin}/rjaq -nc --seq --stream '#{rows}'", sequence, 0)
     snapshots = '[{"seq":2,"n":4},{"seq":1,"n":0}]'
     latest = "group_by(.id) | map(max_by(.seq) | .n)"
     assert_equal "[4]", pipe_output("#{bin}/rjaq -c '#{latest}'", snapshots, 0).strip
