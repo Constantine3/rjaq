@@ -906,7 +906,7 @@ fn projected_records_discard_siblings_but_validate_their_tokens() {
 #[unconfined]
 fn trace_selection_keeps_predicate_and_result_fields_only() {
     let query = r#"select(.status == "error" and .meta.attempt > 1) | {call_id, tool: .meta.tool}"#;
-    let fields = crate::selected_fields(&crate::parser::parse(query).unwrap()).unwrap();
+    let fields = crate::planner::selected_fields(&crate::parser::parse(query).unwrap()).unwrap();
     let data = r#"{"call_id":1,"ignored":["\u96ea",2],"meta":{"tool":"read","attempt":2},"status":"ok","\u0073tatus":"error","call_id":5}"#;
     let want = r#"{"call_id":5,"meta":{"tool":"read","attempt":2},"status":"error"}"#;
     for size in 1..=32 {
@@ -923,7 +923,7 @@ fn trace_selection_keeps_predicate_and_result_fields_only() {
         "def select(f): .; select(.status) | .id",
     ] {
         let expr = crate::parser::parse(query).unwrap();
-        assert!(crate::selected_fields(&expr).is_none());
+        assert!(crate::planner::selected_fields(&expr).is_none());
     }
 }
 
