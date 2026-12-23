@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+from typing import NamedTuple
 
 
 def compact(value):
@@ -346,66 +347,116 @@ def measure(program, source, args, expected, rss, *, check_token_limit=False):
     return ms, int(rss.read_text()) / 1024
 
 
-def main():
+class Profile(NamedTuple):
+    help: str
+    comparisons: tuple = ()
+    time_guards: tuple = ()
+    rss_guards: tuple = ()
+    budget_suite: bool = False
+    min_repeat: int = 3
+
+    @property
+    def required_programs(self):
+        # Every check is paired. Derive additional references from the comparisons themselves.
+        return {"rjaq", "before"}.union(reference for _, _, reference in self.comparisons)
+
+
+def lower_than_before(cases, *metrics):
+    return tuple((case, metric, "before") for case in cases for metric in metrics)
+
+
+TRACE_PROJECTIONS = ("trace", "trace detail")
+LARGE_EVENTS = ("prompt events", "event length", "event suffix")
+# Preserve the order of diagnostics when several checks fail in the same run.
+PROFILES = {
+    "trace-memory": Profile(
+        "Require lower median RSS for both trace projections with at most 10%% more time",
+        lower_than_before(TRACE_PROJECTIONS, "peak_MiB"), time_guards=TRACE_PROJECTIONS),
+    "trace": Profile(
+        "Require faster trace filtering, error counting and span links than --before",
+        lower_than_before((*TRACE_PROJECTIONS, "trace errors", "span edges"), "ms"),
+        # A failed compact-field probe must not rescan long, split strings.
+        time_guards=("assistant tokens", "context summary")),
+    "ids": Profile(
+        "Require faster sparse numeric and string ID aggregation than --before",
+        lower_than_before(("sparse IDs", "string IDs"), "ms")),
+    "otel": Profile(
+        "Require lower time and peak RSS for the span query than --before",
+        lower_than_before(("span edges",), "ms", "peak_MiB")),
+    "regressions": Profile(
+        "Check median trace time and event RSS against --before and event RSS against --jq",
+        lower_than_before(TRACE_PROJECTIONS, "ms") + (
+            ("events", "peak_MiB", "before"), ("events", "peak_MiB", "jq"))),
+    "summaries": Profile(
+        "Check the time and peak RSS of all seven streaming summaries",
+        lower_than_before(("trace errors", "assistant tokens", "context fields", "context summary",
+                           "status groups", "run groups", "retry groups"), "ms", "peak_MiB")),
+    "streaming": Profile(
+        "Check large string, error recovery and snapshot queries against 0.4.0",
+        lower_than_before(LARGE_EVENTS, "peak_MiB") + lower_than_before(("events", "recovery"), "ms") +
+        lower_than_before(("call groups", "latest trace", "provider usage", "span edges", "MCP tools"),
+                          "ms", "peak_MiB"),
+        rss_guards=LARGE_EVENTS),
+    "groups": Profile(
+        "Check unordered group time and peak RSS against 0.5.0",
+        lower_than_before(("shuffled IDs", "distinct IDs", "sparse IDs", "string IDs", "compound IDs"),
+                          "ms", "peak_MiB")),
+    "regroup": Profile(
+        "Check regroup time, spill traffic and RSS against --before in --budget-suite", budget_suite=True),
+}
+
+
+def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rjaq", default="rjaq")
     p.add_argument("--before", help="Previous rjaq binary for a paired comparison")
-    p.add_argument("--check-regressions", action="store_true",
-                   help="Check median trace time and event RSS on a controlled Linux host")
-    p.add_argument("--check-summaries", action="store_true",
-                   help="Check the time and peak RSS of all seven streaming summaries")
-    p.add_argument("--check-streaming", action="store_true",
-                   help="Check large string, error recovery and snapshot queries against 0.4.0")
-    p.add_argument("--check-groups", action="store_true",
-                   help="Check unordered group time and peak RSS against 0.5.0")
-    p.add_argument("--check-otel", action="store_true",
-                   help="Require lower time and peak RSS for the span query than --before")
-    p.add_argument("--budget-suite", action="store_true",
-                   help="Nested groups and large outputs with --max-group-bytes 1048576")
+    for name, profile in PROFILES.items():
+        p.add_argument(f"--check-{name}", dest="checks", action="append_const", const=name,
+                       default=[], help=profile.help)
+    suite = p.add_mutually_exclusive_group()
+    suite.add_argument("--budget-suite", action="store_true",
+                       help="Nested groups and large outputs with --max-group-bytes 1048576")
+    suite.add_argument("--trace-scale", action="store_true",
+                       help="Scale retries and span links by trace count and by size of a single trace")
+    suite.add_argument("--summary-scale", action="store_true",
+                       help="Measure usage and MCP at 1x, 4x and 16x with a 1 MiB budget and group statistics")
+    suite.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
+    suite.add_argument("--large-prompt", action="store_true",
+                       help="Only measure a 1 GiB string. Allow several GiB of free RAM and disk space.")
     p.add_argument("--budget-stats", action="store_true",
                    help="Collect both rjaq binaries' group statistics in separate untimed runs")
-    p.add_argument("--trace-scale", action="store_true",
-                   help="Scale retries and span links by trace count and by size of a single trace")
-    p.add_argument("--summary-scale", action="store_true",
-                   help="Measure usage and MCP at 1x, 4x and 16x with a 1 MiB budget and group statistics")
-    p.add_argument("--check-regroup", action="store_true",
-                   help="Check regroup time, spill traffic and RSS against --before in --budget-suite")
-    p.add_argument("--check-trace", action="store_true",
-                   help="Require faster trace filtering, error counting and span links than --before")
-    p.add_argument("--check-trace-memory", action="store_true",
-                   help="Require lower median RSS for both trace projections with at most 10%% more time")
-    p.add_argument("--check-ids", action="store_true",
-                   help="Require faster sparse numeric and string ID aggregation than --before")
-    p.add_argument("--public-dir", type=Path, help="Run only the pinned SWE-smith and BFCL workloads")
     p.add_argument("--download", action="store_true", help="Fetch missing files into --public-dir")
-    p.add_argument("--large-prompt", action="store_true",
-                   help="Only measure a 1 GiB string. Allow several GiB of free RAM and disk space.")
     p.add_argument("--jq", default="jq")
     p.add_argument("--jaq", default="jaq")
     p.add_argument("--repeat", type=int, default=5)
-    args = p.parse_args()
-    checking = args.check_regressions or args.check_summaries or args.check_streaming or args.check_groups
-    checking = checking or args.check_otel or args.check_ids or args.check_trace or args.check_trace_memory
-    if args.check_regroup:
-        if not args.budget_suite or not args.before or args.repeat < 3:
-            p.error("--check-regroup needs --budget-suite, --before and at least 3 measured runs")
-        args.budget_stats = True
-    budgeted = args.budget_suite or args.summary_scale or args.trace_scale
-    if args.budget_stats and not budgeted:
+    args = p.parse_args(argv)
+    args.budgeted = args.budget_suite or args.summary_scale or args.trace_scale
+    args.checks = {name: profile for name, profile in PROFILES.items() if name in args.checks}
+    for name, profile in args.checks.items():
+        if profile.budget_suite:
+            if not args.budget_suite:
+                p.error(f"--check-{name} requires --budget-suite")
+            args.budget_stats = True
+        elif args.budgeted or args.public_dir or args.large_prompt:
+            p.error(f"--check-{name} requires the standard fixtures")
+        missing = sorted(f"--{role}" for role in profile.required_programs if not getattr(args, role))
+        if missing:
+            p.error(f"--check-{name} requires {', '.join(missing)}")
+        if args.repeat < profile.min_repeat:
+            p.error(f"--check-{name} requires --repeat of at least {profile.min_repeat}")
+    if args.budget_stats and not args.budgeted:
         p.error("--budget-stats requires a budget suite")
-    if budgeted and (not args.rjaq or checking or args.public_dir or args.large_prompt
-                     or sum([args.budget_suite, args.summary_scale, args.trace_scale]) > 1):
-        p.error("choose one budget suite with --rjaq and no other workloads")
+    if args.budgeted and not args.rjaq:
+        p.error("budget suites require --rjaq")
     if args.download and not args.public_dir:
         p.error("--download requires --public-dir")
-    if args.public_dir and (checking or args.large_prompt):
-        p.error("--public-dir runs separately from synthetic or large prompt checks")
-    if args.large_prompt and checking:
-        p.error("the regression checks run on the standard fixtures, omit --large-prompt")
     if args.repeat < 1:
         p.error("--repeat must be positive")
-    if checking and (not args.before or args.repeat < 3):
-        p.error("performance checks need --before and at least 3 measured runs")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     programs = {"rjaq": args.rjaq, "before": args.before, "jq": args.jq,
                 "jaq": args.jaq}
     versions = {k: subprocess.check_output([v, "--version"], text=True).strip()
@@ -437,7 +488,7 @@ def main():
                      and (case != "sum builtin" or k == "rjaq" or
                           (k == "before" and versions[k] != "rjaq 0.1.0"))]
             commands = {name: (["--max-group-bytes", "1048576", *flags]
-                               if budgeted and name in ("rjaq", "before") else flags)
+                               if args.budgeted and name in ("rjaq", "before") else flags)
                         for name in order}
             results = {k: [] for k in order}
             limits = {}
@@ -482,63 +533,32 @@ def main():
                                       throughput_MiB_s=[round(size * 1000 / (1 << 20) / t, 3) for t, _ in samples],
                                       version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples, **extra)),
                       flush=True)
-    if budgeted:
+    if args.budgeted:
         for case, _, _, _ in workloads:
             if sizes.get(case, (0, 0))[0] != 1 and medians[case, "rjaq"]["peak_MiB"] >= 16:
                 raise SystemExit(f"{case} reached 16 MiB RSS with --max-group-bytes 1048576")
-    if args.check_regroup:
+    check_results(medians, args.checks)
+
+
+def check_results(medians, checks):
+    if "regroup" in checks:
         new, old = medians["regroup", "rjaq"], medians["regroup", "before"]
         if new["peak_MiB"] >= 5 or any(new[k] > old[k] * .90 for k in ("ms", "spill_bytes")):
             raise SystemExit(f"regroup missed 5 MiB or 10% improvement targets: {new} vs {old}")
-    check_results(medians, args.check_regressions, args.check_summaries, args.check_streaming,
-                  args.check_groups, args.check_otel, args.check_ids, args.check_trace, args.check_trace_memory)
-
-
-def check_results(medians, traces, summaries, streaming, groups, otel=False, ids=False, trace=False,
-                  trace_memory=False):
-    checks = []
     failures = []
-    if trace_memory:
-        for case in ("trace", "trace detail"):
-            checks.append((case, "peak_MiB", "before"))
+    for profile in checks.values():
+        for case in profile.time_guards:
             if medians[case, "rjaq"]["ms"] > 1.10 * medians[case, "before"]["ms"]:
                 failures.append(f"{case} took over 10% longer than --before")
-    if trace:
-        checks.extend((case, "ms", "before") for case in ("trace", "trace detail", "trace errors", "span edges"))
-        # A failed compact-field probe must not rescan long, split strings.
-        for case in ("assistant tokens", "context summary"):
-            if medians[case, "rjaq"]["ms"] > 1.10 * medians[case, "before"]["ms"]:
-                failures.append(f"{case} took over 10% longer than --before")
-    if ids:
-        checks.extend([(case, "ms", "before") for case in ("sparse IDs", "string IDs")])
-    if otel:
-        checks.extend([("span edges", "ms", "before"), ("span edges", "peak_MiB", "before")])
-    if traces:
-        checks.extend([("trace", "ms", "before"),
-                       ("trace detail", "ms", "before"),
-                       ("events", "peak_MiB", "before"),
-                       ("events", "peak_MiB", "jq")])
-    if summaries:
-        for case in ("trace errors", "assistant tokens", "context fields", "context summary",
-                     "status groups", "run groups", "retry groups"):
-            checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
-    if streaming:
-        for case in ("prompt events", "event length", "event suffix"):
+        for case in profile.rss_guards:
             if medians[case, "rjaq"]["peak_MiB"] >= 8:
                 failures.append(f"{case} reached 8 MiB RSS")
-            checks.append((case, "peak_MiB", "before"))
-        for case in ("events", "recovery"):
-            checks.append((case, "ms", "before"))
-        for case in ("call groups", "latest trace", "provider usage", "span edges", "MCP tools"):
-            checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
-    if groups:
-        for case in ("shuffled IDs", "distinct IDs", "sparse IDs", "string IDs", "compound IDs"):
-            checks.extend([(case, "ms", "before"), (case, "peak_MiB", "before")])
-    for case, metric, baseline in checks:
-        new = medians[case, "rjaq"][metric]
-        old = medians[case, baseline][metric]
-        if new >= old:
-            failures.append(f"{case} {metric}: rjaq {new:.3f} >= {baseline} {old:.3f}")
+    for profile in checks.values():
+        for case, metric, baseline in profile.comparisons:
+            new = medians[case, "rjaq"][metric]
+            old = medians[case, baseline][metric]
+            if new >= old:
+                failures.append(f"{case} {metric}: rjaq {new:.3f} >= {baseline} {old:.3f}")
     if failures:
         raise SystemExit("\n".join(failures))
 
