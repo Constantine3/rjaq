@@ -105,11 +105,25 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
+```
 
-printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+### Filters and dotfiles
+
+If you installed v0.14.0 via Homebrew or direct download, see the
+[v0.14.0 guide](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/guide.md).
+The release and the current source build both print `rjaq 0.14.0` for `--version`.
+
+After v0.14.0, [#20](https://github.com/Constantine3/rjaq/pull/20) added
+`trimstr` and `totype` and changed the default format for a file named exactly
+`.csv` from CSV to JSON. The release reports either filter as undefined and
+exits with status 3. To try them, [build the current source](#build) and
+run these commands from the repository root.
+
+```sh
+printf '%s\n' '"::agent::"' | ./bazel-bin/rjaq -r 'trimstr("::")'
 # agent
 
-printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+printf '%s\n' '[7,"8","false"]' | ./bazel-bin/rjaq -c 'map(totype(isnumber; null))'
 # [7,8,null]
 ```
 
@@ -121,11 +135,34 @@ what remains. An empty string leaves the input unchanged.
 values that still fail the test go through `e`. Invalid JSON raises a
 parse error. Use `try` to handle it.
 
+On v0.14.0, these commands give the same results for the two inputs above.
+The second command returns `null` for any string it cannot convert to a number.
+
+```sh
+printf '%s\n' '"::agent::"' | rjaq -r 'ltrimstr("::") | rtrimstr("::")'
+# agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
+# [7,8,null]
+```
+
+### Output files and exit status
+
 Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
-the destination can be one of the inputs. rjaq writes to a temporary file
-with a short name in the same directory and replaces the destination only
-after success. A file named `.csv` defaults to JSON, while `.data.csv` selects
-CSV. Use `--to` to override the inferred format.
+the destination can be one of the inputs. rjaq writes to a temporary file in
+the same directory and replaces the destination only after success. The
+current source build uses a short temporary filename.
+
+Both builds infer CSV for `.data.csv`. If the filename is just `.csv`,
+v0.14.0 writes the array below as `1,2` by default and the source build
+writes `[1,2]`. Use `--to json` to write JSON on either build.
+
+```sh
+d=$(mktemp -d) &&
+  rjaq -nco "$d/.csv" --to json '[1,2]' &&
+  cat "$d/.csv"
+# [1,2]
+```
 
 With `-i`, rjaq replaces each input file after processing it successfully.
 If you also pass `-o`, a separate destination will be empty on success.
