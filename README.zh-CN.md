@@ -62,6 +62,18 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
+### 三项输入规划优化的综合结果
+
+[综合测试](docs/ai-benchmarks.md#input-planner-integration)在 Linux x86-64 上
+对比了源码构建 `9c8e41a` 和 `9c9ff4b`，两者的版本号均为 `0.14.0`。
+在全部 5 批测试中，`9c9ff4b` 的峰值常驻内存（RSS）中位数保持一致。
+4 种对象路径写法均为 **2.059 MiB**，4 种数组求和写法均为 **2.344 MiB**，
+5 种使用索引的分组计数写法均为 **6.094 MiB**。
+
+第 2、4、5 批中，13 种写法的耗时均达标。两种分组计数写法各超限一次，
+随后各自的两次[复测](docs/ai-benchmarks.md#rechecks-and-raw-samples)均达标。
+6 项通用对照的耗时最大增幅为 3.18%。下文分别将各项优化与各自的父提交构建进行比较。
+
 ### 逐项读取数组并求和
 
 对普通 JSON 记录中数组元素的固定字段求和时，

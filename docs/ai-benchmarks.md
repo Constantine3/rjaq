@@ -639,6 +639,168 @@ The test checks every answer and peak RSS. These numeric fixtures allow
 per key for counts and 96 for sums. The [0.6.0 report](https://github.com/Constantine3/rjaq/blob/v0.6.0/docs/ai-benchmarks.md#scale-with-the-number-of-groups)
 also covers ten million keys.
 
+## Input planner integration
+
+The [combined check for #44](https://github.com/Constantine3/rjaq/issues/44)
+tested the three optimizations on one build. All 13 target filters met
+their time and memory limits together in batches 2, 4 and 5. Two different
+group counts exceeded their time limits once each. Both passed their two
+rechecks. The full-input control still used 93.520 MiB.
+
+Both source builds identify themselves as `rjaq 0.14.0`. The baseline
+precedes the introduction of the planner. The candidate includes all
+[nine changes](#what-the-checks-cover).
+
+| Source | Executable SHA-256 |
+|---|---|
+| Before, [`9c8e41a`](https://github.com/Constantine3/rjaq/commit/9c8e41a7e518b764bda4921153aac8eb29c0137e) | `1508de1a60092027088dd39ee565ded7d269c0c88de0fa30239db7e78bfc423c` |
+| Candidate, [`9c9ff4b`](https://github.com/Constantine3/rjaq/commit/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b) | `c5a76c7a068cb8b36672fdb04fa42483e91f158e55f18339a15718069d6c5e59` |
+
+### Results on the same build
+
+These tables use the last complete batch, with one warmup and five
+interleaved rounds per filter and build. Cells give independent medians
+of **wall time in ms / peak RSS in MiB**. Time change compares the two
+builds. The ratio compares each candidate time to the first candidate
+time in its family. All runs matched the expected stdout including the
+final newline, with empty stderr and exit status 0.
+
+| Filter ID | `9c8e41a` | `9c9ff4b` | Time change | Ratio |
+|---|---:|---:|---:|---:|
+| `path.direct` | 11.693 / 2.328 | 11.194 / 2.059 | -4.27% | 1.000× |
+| `path.pipe` | 21.352 / 34.578 | 11.531 / 2.059 | -46.00% | 1.030× |
+| `path.parenthesized` | 20.990 / 34.578 | 11.578 / 2.059 | -44.84% | 1.034× |
+| `path.quoted` | 11.492 / 2.328 | 11.394 / 2.059 | -0.85% | 1.018× |
+| `fold.map` | 10.873 / 2.328 | 10.994 / 2.344 | +1.11% | 1.000× |
+| `fold.parenthesized` | 13.935 / 26.633 | 11.178 / 2.344 | -19.78% | 1.017× |
+| `fold.identity` | 14.389 / 26.602 | 11.286 / 2.344 | -21.57% | 1.027× |
+| `fold.collect` | 11.032 / 2.328 | 11.238 / 2.344 | +1.86% | 1.022× |
+| `group.count` | 41.863 / 6.078 | 40.866 / 6.094 | -2.38% | 1.000× |
+| `group.identity` | 112.074 / 93.652 | 40.736 / 6.094 | -63.65% | 0.997× |
+| `group.tail` | 111.078 / 93.652 | 41.567 / 6.094 | -62.58% | 1.017× |
+| `group.quoted` | 41.209 / 6.078 | 40.649 / 6.094 | -1.36% | 0.995× |
+| `group.key-identity` | 254.132 / 117.406 | 40.870 / 6.094 | -83.92% | 1.000× |
+| `group.ordinary` | 109.870 / 93.512 | 112.412 / 93.520 | +2.31% | 2.751× |
+
+- [Object paths](#fixed-object-paths) returned `314` past a 32 MiB prompt.
+  The two new forms took at most 11.578 ms against a 15.993 ms limit.
+- [Array folds](#streaming-map-and-add) returned `16384` for 16,384 rows.
+  The two new forms took at most 11.286 ms against a 15.742 ms limit.
+- [Distinct counts](#counting-distinct-groups) returned `100000` on
+  200,000 rows. The three new forms took at most 41.567 ms against a
+  55.126 ms limit. The function wrapper in `group.ordinary` forces the
+  ordinary evaluator and is excluded from the targets.
+
+The time limit is 1.25 times the candidate reference median plus 2 ms
+for paths and folds, and 1.30 times that median plus 2 ms for counts.
+All five batches had the same candidate median peaks of 2.059 MiB for
+paths, 2.344 MiB for folds and 6.094 MiB for indexed counts, below the
+respective limits of 8, 8 and 12 MiB.
+
+| General control | `9c8e41a` | `9c9ff4b` | Time change |
+|---|---:|---:|---:|
+| `copy` | 178.462 / 2.328 | 181.984 / 2.059 | +1.97% |
+| `dynamic` | 222.118 / 2.328 | 221.060 / 2.059 | -0.48% |
+| `update` | 244.860 / 2.328 | 248.854 / 2.059 | +1.63% |
+| `sort` | 91.776 / 84.688 | 91.852 / 84.695 | +0.08% |
+| `input` | 93.202 / 2.293 | 92.820 / 2.309 | -0.41% |
+| `int` | 13.879 / 2.293 | 13.746 / 2.309 | -0.95% |
+
+### Rechecks and raw samples
+
+We repeated both suites twice after `group.identity` exceeded its limit
+in batch 1, then twice more after `group.tail` exceeded its limit in
+batch 3. The table shows each batch separately. Bold times exceeded the
+limit computed from that batch's unrounded `group.count` median. Each
+pair of reports has 40 rows and 200 timed samples.
+
+| Batch | Samples | Reference ms | Limit ms | `group.identity` ms | `group.tail` ms | Largest general slowdown |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | [general](benchmarks/general-planner-9c9ff4b-1.jsonl) · [equivalent](benchmarks/equivalent-planner-9c9ff4b-1.jsonl) | 43.672 | 58.774 | **62.099** | 42.920 | `dynamic` +1.06% |
+| 2 | [general](benchmarks/general-planner-9c9ff4b-2.jsonl) · [equivalent](benchmarks/equivalent-planner-9c9ff4b-2.jsonl) | 45.290 | 60.877 | 45.195 | 43.879 | `copy` +2.75% |
+| 3 | [general](benchmarks/general-planner-9c9ff4b-3.jsonl) · [equivalent](benchmarks/equivalent-planner-9c9ff4b-3.jsonl) | 42.202 | 56.862 | 41.201 | **57.625** | `copy` +3.18% |
+| 4 | [general](benchmarks/general-planner-9c9ff4b-4.jsonl) · [equivalent](benchmarks/equivalent-planner-9c9ff4b-4.jsonl) | 41.327 | 55.725 | 40.919 | 41.235 | `update` +1.62% |
+| 5 | [general](benchmarks/general-planner-9c9ff4b-5.jsonl) · [equivalent](benchmarks/equivalent-planner-9c9ff4b-5.jsonl) | 40.866 | 55.126 | 40.736 | 41.567 | `copy` +1.97% |
+
+No general control slowed by both more than 10% and more than 2 ms,
+or added over 2 MiB of peak RSS in any batch. The largest increases
+were 3.18% in time and 0.016 MiB in peak RSS. Measurements are local
+to this machine. CPU affinity still allows contention and variation
+in clock speed.
+
+### What the checks cover
+
+Both binaries passed [2,206 planner comparisons](../tests/planner.py)
+against the ordinary evaluator, including 94 independently specified
+answers. Replaying the same 2,206 commands across the two builds also
+matched stdout and stderr byte for byte and preserved every exit status.
+
+- A bad escape after a requested field still invalidated that record.
+  An earlier valid record kept its output.
+- With `-e`, the [four array folds](#error-order-and-fallback) returned
+  `null` and exited 1 on an empty array. When addition failed before a
+  later lookup, the lookup error took precedence.
+- On two distinct IDs, the [group limit checks](#explicit-group-limits)
+  preserved the direct count's statuses 0 and 5 and the three identity
+  forms' usage status 2 in both text and JSON diagnostics.
+
+The candidate passed 238 native tests, including all 128 combinations of
+input modes and limits, 42 differential cases, 1,027 streaming comparisons,
+15 agent CLI tests and 380 spill checks plus formatting comparisons.
+The [stream scale suite](../tests/stream_scale.py) passed at 1 GiB.
+Both the executable and native test harness matched their Rattle verdicts
+byte for byte.
+
+Rattle checks necessary and sufficient **mode conditions** for trying a
+reader and the precedence of unmatched limits. In an isolated copy of the source,
+we tested two changes separately. Removing `!self.null_input` failed
+`events_require`, and adding `!self.seq` failed `events_accept`. Both
+failures occurred at the theorem step with the original contracts.
+Filter recognition and output equivalence are tested separately.
+See the [English guide](guide.md#examples-of-checked-contracts) and
+[Chinese guide](guide.zh-CN.md#已验证的合约示例).
+
+<details>
+<summary>All nine changes in the measured build</summary>
+
+| Issue | Merged PR | Implementation in `9c9ff4b` |
+|---|---|---|
+| [#35](https://github.com/Constantine3/rjaq/issues/35) | [#48](https://github.com/Constantine3/rjaq/pull/48) | [Six general queries with independent expected outputs](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/scripts/bench-queries.py#L37-L65) |
+| [#36](https://github.com/Constantine3/rjaq/issues/36) | [#49](https://github.com/Constantine3/rjaq/pull/49) | [Fourteen spellings, including the whole-input control](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/scripts/bench-queries.py#L67-L108) |
+| [#37](https://github.com/Constantine3/rjaq/issues/37) | [#52](https://github.com/Constantine3/rjaq/pull/52) | [One reader choice per file before reading input](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/planner.rt#L30-L84) |
+| [#38](https://github.com/Constantine3/rjaq/issues/38) | [#58](https://github.com/Constantine3/rjaq/pull/58) | [Mode eligibility and precedence of unmatched limits](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/planner/mode.rt) |
+| [#39](https://github.com/Constantine3/rjaq/issues/39) | [#59](https://github.com/Constantine3/rjaq/pull/59) | [Planned execution compared with a whole-record reader](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/planner/tests/reference.rt) |
+| [#40](https://github.com/Constantine3/rjaq/issues/40) | [#60](https://github.com/Constantine3/rjaq/pull/60) | [Read-only view of stages, grouping and path steps](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/planner/view.rt) |
+| [#41](https://github.com/Constantine3/rjaq/issues/41) | [#61](https://github.com/Constantine3/rjaq/pull/61) | [Full object paths through pipes and parentheses](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/planner.rt#L90-L112) |
+| [#42](https://github.com/Constantine3/rjaq/issues/42) | [#68](https://github.com/Constantine3/rjaq/pull/68) | [Eager map and add across a grouped prefix or identity](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/aggregate.rt#L464-L488) |
+| [#43](https://github.com/Constantine3/rjaq/issues/43) | [#67](https://github.com/Constantine3/rjaq/pull/67) | [Distinct count using just the key index](https://github.com/Constantine3/rjaq/blob/9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b/src/aggregate.rt#L507-L531) |
+
+</details>
+
+### Repeating the planner comparison
+
+The runs used CPU 26 on Linux x86-64 (AMD EPYC 9K65), GNU time 1.9,
+Python 3.15.3 and Rattle [`3237c14`](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+[Build](guide.md#build) the unmodified baseline and save its executable
+at `$BEFORE` before building the candidate. From the candidate checkout,
+choose the same available CPU for both programs. The following commands
+produce and check one new batch.
+
+```sh
+BEFORE=./out/issue-44/rjaq-9c8e41a
+for suite in general equivalent; do
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 > "$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 --check-report "$suite.jsonl" || exit 1
+done
+```
+
+To check a saved batch without timing it again, use only the second
+command with the corresponding JSONL path. The [checker](../scripts/bench-queries.py)
+requires matching executable hashes and argument paths and recomputes
+medians and ratios. Compare those values with the limits above.
+
 ## Streaming map and add
 
 The [#42 change](https://github.com/Constantine3/rjaq/issues/42) lets
