@@ -453,8 +453,9 @@ def run(program, query, data, slurp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("program", type=Path)
-    parser.add_argument("--baseline", type=Path, help="Also compare with a previous rjaq release")
+    # Path("./rjaq") drops the slash and makes subprocess search PATH.
+    parser.add_argument("program")
+    parser.add_argument("--baseline", help="Also compare with a previous rjaq release")
     parser.add_argument("--jq", help="also check stream filters and sequences with jq 1.8.2")
     args = parser.parse_args()
     if args.jq and subprocess.check_output([args.jq, "--version"]).strip() != b"jq-1.8.2":
@@ -472,7 +473,7 @@ def main():
         fast = run(args.program, query, data, slurp)
         if fast != plain or fast[0] not in (0, 5):
             raise AssertionError((query, data[:100], slurp, str(fast)[:200], str(plain)[:200]))
-        if args.baseline and fast != run(args.baseline, query, data, slurp):
+        if args.baseline is not None and fast != run(args.baseline, query, data, slurp):
             raise AssertionError(("baseline", query, data[:100], slurp))
         count += 1
     print(f"{count} streaming comparisons matched stdout, diagnostics and exit status")
