@@ -13,12 +13,23 @@ pub fn start(year: i64) -> i64
     365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) - 719162
 }
 
+ghost { from RattleIntegers.Integer use ◌%ℤ◌ };
+
 #[total]
 pub fn days(year: i64, month: i64) -> i64
     ensures bounds { pos 28 ≤ℤ result × result ≤ℤ pos 31 }
     ensures feb { month ≡ pos 2 → result ≤ℤ pos 29 }
-    ensures january { month ≡ pos 1 → result ≡ pos 31 }
-    ensures april { month ≡ pos 4 → result ≡ pos 30 }
+    ensures leap {
+        month ≡ pos 2 → (result ≡ pos 29 ↔
+            ((year %ℤ pos 4 ≡ pos 0) × ((year %ℤ pos 100 ≢ pos 0) ⊎ (year %ℤ pos 400 ≡ pos 0))))
+    }
+    ensures short_month {
+        ((month ≡ pos 4) ⊎ (month ≡ pos 6) ⊎ (month ≡ pos 9) ⊎ (month ≡ pos 11)) → result ≡ pos 30
+    }
+    ensures long_month {
+        ((month ≡ pos 1) ⊎ (month ≡ pos 3) ⊎ (month ≡ pos 5) ⊎ (month ≡ pos 7) ⊎
+         (month ≡ pos 8) ⊎ (month ≡ pos 10) ⊎ (month ≡ pos 12)) → result ≡ pos 31
+    }
 {
     match month {
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
@@ -40,6 +51,16 @@ pub fn split(us: u64) -> (u64, u64, u64, u64)
 {
     let time = us % 86400000000;
     (time / 3600000000, time / 60000000 % 60, time / 1000000 % 60, time % 1000000 * 1000)
+}
+
+#[test]
+fn gregorian_month_lengths() {
+    for (year, february) in [(-100, 28), (-4, 29), (2023, 28), (2024, 29)] {
+        let lengths = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        for (month, length) in (1i64..=12).zip(lengths) {
+            assert!(days(year, month) == length);
+        }
+    }
 }
 
 #[test]

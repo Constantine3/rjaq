@@ -474,8 +474,8 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 For 0.11.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 56 `#[total]` annotations
-and 201 `ensures` clauses across `src/`. Each operation can generate
+The [current source](../scripts/check-dialect.py) has 56 `#[total]` annotations
+and 202 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -495,7 +495,7 @@ additional proof obligations.
 | [Text formats](../src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
 | [Encoding](../src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
 | [Regex](../src/builtins/progress.rt) | Forward progress after empty matches and disjoint [word boundaries](../src/builtins/regex.rt) |
-| [Calendar](../src/builtins/calendar.rt) | Month lengths, day bounds and microsecond decomposition |
+| [Calendar](../src/builtins/calendar.rt) | All month lengths including the Gregorian leap-year rule, day bounds and microsecond decomposition |
 
 [Property tests](../src/laws.rt) check assertions for arbitrary arguments
 under `#[total]` and exercise the compiled code on boundary inputs.

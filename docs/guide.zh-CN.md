@@ -405,8 +405,8 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
 发布 0.11.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
-`verdict` 校验。产物均与实际测试的二进制文件一致。[源码统计](../scripts/check-dialect.py)
-显示，`src/` 中有 56 个 `#[total]` 标注和 201 条 `ensures` 子句。
+`verdict` 校验。产物均与实际测试的二进制文件一致。[当前源码统计](../scripts/check-dialect.py)
+显示，`src/` 中有 56 个 `#[total]` 标注和 202 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。
 
 ### 已验证的合约示例
@@ -426,7 +426,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 | [文本格式](../src/cli_formats/text/scalar_rules.rt) | YAML 缩进和 TOML Unicode 转义的边界 |
 | [编码](../src/builtins/encoding.rt) | Base64 数据块和字符表的往返转换、URI 十六进制数字对 |
 | [正则表达式](../src/builtins/progress.rt) | 空匹配后继续推进，以及[单词边界](../src/builtins/regex.rt)判定条件的互斥性 |
-| [日历](../src/builtins/calendar.rt) | 每月天数、日期范围和微秒分解 |
+| [日历](../src/builtins/calendar.rt) | 全部月份的天数及公历闰年规则、日期范围和微秒分解 |
 
 [性质测试](../src/laws.rt)在 `#[total]` 下检查断言对任意参数是否成立，
 并用边界输入运行编译后的代码。
