@@ -14,6 +14,20 @@ build scripts and external dependencies.
 
 ## Keep both READMEs in sync
 
+Update both `README.md` and `README.zh-CN.md` in the same commit as
+**every performance optimization or rjaq version bump**.
+
+- For an optimization, even without a version bump, rerun the affected
+  benchmarks on the previous and updated builds. Report the measured
+  changes, including regressions.
+- For a version bump, name the new version, summarize user-visible changes
+  and verify the examples and limits. Rerun all benchmarks shown in the
+  READMEs with the new binary, even for a release with no performance changes.
+- Save the samples in `docs/benchmarks/`. Refresh the README summaries,
+  tables and [benchmark report](docs/ai-benchmarks.md) from those samples.
+  Run `python3 scripts/benchmark_charts.py` to regenerate the charts in both
+  languages. Label historical results with the version actually measured.
+
 After every change to `README.md` or `README.zh-CN.md`, check the English
 and Simplified Chinese versions together. Update both in the same change.
 Compare the meaning of each section, installation and build commands,

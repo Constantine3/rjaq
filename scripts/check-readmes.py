@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from benchmark_charts import charts
+from benchmark_charts import charts, read_table
 
 
 def sections(path):
@@ -48,10 +48,24 @@ def compare(stem):
 
 def main():
     checks = [compare(stem) for stem in ("README", "docs/guide", "docs/roadmap")]
+    versions, _ = read_table()
+    rjaq = versions[0]
+    if f'println!("{rjaq}")' not in Path("src/main.rt").read_text(encoding="utf-8"):
+        print(f"Benchmark table still reports {rjaq}. Rerun benchmarks for the CLI version.", file=sys.stderr)
+        return 1
+    images = {}
+    for name in ("README.md", "README.zh-CN.md"):
+        text = Path(name).read_text(encoding="utf-8")
+        # A release mentioned in the introduction can coexist with stale results.
+        performance = next((block for block in re.split(r"^## ", text, flags=re.M)
+                            if "docs/budget-benchmarks" in block), "")
+        if rjaq not in re.findall(r"rjaq \d+\.\d+\.\d+", performance):
+            print(f"Refresh {name} performance results for {rjaq}", file=sys.stderr)
+            return 1
+        images[name] = re.findall(r"!\[[^\]]+\]\(([^)]+)\)", text)
     for path, expected in charts():
-        readme = Path("README.zh-CN.md" if ".zh-CN." in path.name else "README.md")
-        images = re.findall(r"!\[[^\]]+\]\(([^)]+)\)", readme.read_text(encoding="utf-8"))
-        if path.as_posix() not in images:
+        readme = "README.zh-CN.md" if ".zh-CN." in path.name else "README.md"
+        if path.as_posix() not in images[readme]:
             print(f"{readme} must embed {path}", file=sys.stderr)
             return 1
         if not path.is_file() or path.read_text(encoding="utf-8") != expected:

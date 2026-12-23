@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -57,12 +58,21 @@ def main():
         source = main.read_text()
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
+        version = re.search(r"rjaq \d+\.\d+\.\d+", source).group()
+        main.write_text(source.replace(version, "rjaq 999.0.0"))
+        check(1, "Benchmark table still reports")
         main.write_text(source)
         roadmap = work / "docs/roadmap.zh-CN.md"
         roadmap.write_text(roadmap.read_text() + "\n999999\n")
         check(1, "Mismatch in docs/roadmap")
+        shutil.copy(ROOT / "docs/roadmap.zh-CN.md", roadmap)
+        # Both translations agree and mention the release outside the stale table.
+        for name in ("README.md", "README.zh-CN.md"):
+            doc = work / name
+            doc.write_text(version + "\n" + doc.read_text().replace(version, "rjaq 0.0.0"))
+        check(1, "Refresh README.md performance results")
         check_differential_failure(work)
-    print("Rejected both broken fixtures and replayed a failed differential comparison")
+    print("Rejected broken fixtures and stale benchmarks and replayed a failed differential comparison")
 
 
 if __name__ == "__main__":

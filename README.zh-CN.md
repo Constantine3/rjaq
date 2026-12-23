@@ -62,27 +62,21 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
-使用 `-s --max-group-bytes 1048576` 时，rjaq 0.12.0 可以按运行汇总
-[重试](examples/ai/trace-latest.jq)，逐条轨迹汇总
-[OpenTelemetry 追踪区段](examples/ai/otel.jq)，原有过滤器无需改动。
-在 [2,048 条轨迹](docs/ai-benchmarks.md#trace-count-and-trace-size)上，
-两项查询的峰值常驻内存（RSS）均低于 **6 MiB**。下表取 Linux x86-64 上
-3 次测量的峰值 RSS 中位数，并列出临时文件写入量的变化。
+在 [2,048 条轨迹](docs/ai-benchmarks.md#trace-scaling)上，rjaq 0.14.0
+使用 `-s --max-group-bytes 1048576` 执行以下两项查询，峰值常驻内存（RSS）均低于 **6 MiB**。
+耗时和峰值 RSS 取 [Linux x86-64 上 3 次测量](docs/benchmarks/v0.14.0.jsonl)的中位数。
+另加 `--group-stats` 单独测量临时文件写入量。
 
-| 查询 | 0.11.0 | 0.12.0 | Δ `spill_bytes` |
+| 查询 | ms | RSS (MiB) | `spill_bytes` |
 |---|---:|---:|---:|
-| 重试汇总 | 58.75 MiB | 4.82 MiB | +14.5% |
-| 追踪区段关联 | 40.19 MiB | 5.82 MiB | +11.7% |
+| [重试汇总](examples/ai/trace-latest.jq) | 1,328.27 | 4.82 | 113,651,401 |
+| [OpenTelemetry 追踪区段关联](examples/ai/otel.jq) | 505.71 | 5.82 | 43,475,106 |
 
-各分组缓冲区共享 1 MiB 预算。求值器仍需保留当前组和组内数组，
-单条轨迹很大时，RSS 仍会增长。
+各分组缓冲区共享 1 MiB 预算。rjaq 每次只处理一组数据，重试按运行分组，区段关联按轨迹分组。
+单个分组及其组内数组较大时，RSS 仍会增长。
 
-[单独对比两个版本](docs/ai-benchmarks.md#two-binary-comparison)时，
-5 次测量的结果显示，嵌套去重计数、嵌套数组和同组多项统计的耗时分别
-**降低了 27.7%、30.9% 和 21.2%**。输出对象、流水线归约和二次分组的耗时
-分别增加了 8.0%、12.2% 和 10.7%。
-
-下图取 5 次测量的中位数，jq 和 jaq 使用默认设置。
+[分组与输出测试](docs/ai-benchmarks.md#nested-groups-and-output)中，rjaq 沿用相同的预算，
+jq 和 jaq 使用默认设置。下图取 5 次测量的中位数。
 
 ![分组、流水线和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 

@@ -63,28 +63,23 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
-rjaq 0.12.0 processes the [retry](examples/ai/trace-latest.jq) and
-[OpenTelemetry](examples/ai/otel.jq) summaries one run or trace at a time
-with `-s --max-group-bytes 1048576`. The filters work unchanged.
-On [2,048 traces](docs/ai-benchmarks.md#trace-count-and-trace-size), both
-queries kept peak RSS below **6 MiB**. The table shows median peak RSS
-over 3 runs on Linux x86-64 and the change in temporary bytes written.
+On [2,048 traces](docs/ai-benchmarks.md#trace-scaling), rjaq 0.14.0
+kept peak RSS below **6 MiB** for both queries with `-s --max-group-bytes 1048576`.
+Time and peak RSS are medians of [3 runs on Linux x86-64](docs/benchmarks/v0.14.0.jsonl).
+A separate `--group-stats` run measured writes to temporary files.
 
-| Query | 0.11.0 | 0.12.0 | Δ `spill_bytes` |
+| Query | ms | RSS (MiB) | `spill_bytes` |
 |---|---:|---:|---:|
-| Retry summaries | 58.75 MiB | 4.82 MiB | +14.5% |
-| Span links | 40.19 MiB | 5.82 MiB | +11.7% |
+| [Retry summaries](examples/ai/trace-latest.jq) | 1,328.27 | 4.82 | 113,651,401 |
+| [OpenTelemetry span links](examples/ai/otel.jq) | 505.71 | 5.82 | 43,475,106 |
 
-The 1 MiB allowance covers shared grouping buffers. A single large
-trace can still increase RSS because the evaluator needs the current
-group and its local arrays.
+The 1 MiB budget covers shared grouping buffers. rjaq processes retries
+one run at a time and span links one trace at a time. A large group and
+its local arrays can still raise RSS.
 
-In a [two-version comparison](docs/ai-benchmarks.md#two-binary-comparison)
-over 5 runs, nested distinct counts, nested arrays and three concurrent
-statistics took **27.7%, 30.9% and 21.2% less time**. Output objects,
-the pipeline fold and regrouping took 8.0%, 12.2% and 10.7% longer.
-
-The chart shows medians of 5 runs with jq and jaq at their defaults.
+The [grouping and output benchmarks](docs/ai-benchmarks.md#nested-groups-and-output)
+use the same budget for rjaq and default settings for jq and jaq.
+The chart shows medians of 5 runs.
 
 ![Time and peak RSS for groups, pipelines and large outputs](docs/budget-benchmarks.svg)
 
