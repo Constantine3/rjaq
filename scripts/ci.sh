@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local entry points shared with GitHub Actions.
+# GitHub Actions runs check. The local release helper runs verify and bench.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
@@ -20,7 +20,12 @@ case ${1:-} in
 esac
 
 mkdir -p "$reports"
-if [[ $1 == verify ]]; then : > "$reports/verified.sha256"; fi
+# Only a complete local run can certify both sets of reports.
+: > "$reports/verified.sha256"
+if [[ $1 == bench ]]; then
+    reports="$reports/performance"
+    mkdir -p "$reports"
+fi
 ./scripts/setup.sh
 cmp "$program" "$program.verdict"
 {
@@ -30,6 +35,7 @@ cmp "$program" "$program.verdict"
     git -C .rattle rev-parse HEAD
     "$program" --version
     sha256sum "$program"
+    sha256sum .rattle/rattle/build/rattle
 } | tee "$reports/build.txt"
 
 if [[ $1 == verify ]]; then
@@ -37,20 +43,20 @@ if [[ $1 == verify ]]; then
     source_args=()
     if [[ -n ${JAQ_SOURCE:-} ]]; then source_args=(--source "$JAQ_SOURCE"); fi
     # The upstream driver builds its reference from the pinned git archive.
-    # A prebuilt copy of that revision may be supplied by the runner.
+    # A prebuilt copy of that revision may be supplied locally.
     reference_args=()
     if [[ -n ${JAQ_REFERENCE:-} ]]; then reference_args=(--reference "$JAQ_REFERENCE"); fi
-    bazel test //:rjaq_test --test_output=errors
+    bazel test //:rjaq_test --test_output=errors --nocache_test_results
     cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
-    python3 tests/differential.py "$program" --output "$reports/differential"
+    cat bazel-testlogs/rjaq_test/test.log > "$reports/native.txt"
+    python3 tests/differential.py "$program" --output "$reports/differential" | tee "$reports/differential.txt"
     ./scripts/test-upstream.sh "$program" --manual --shell --units --report "$reports/upstream.jsonl" \
         "${source_args[@]}" "${reference_args[@]}"
     reference=${JAQ_REFERENCE:-$CARGO_TARGET_DIR/debug/jaq}
     "$reference" --version | tee -a "$reports/build.txt"
-    sha256sum "$reference" | tee -a "$reports/build.txt"
+    sha256sum < "$reference" | sed 's/  -$/  jaq/' | tee -a "$reports/build.txt"
     ./scripts/test.sh --reference "$reference"
-    # A partial or failed run must never qualify as a release verification.
-    sha256sum "$reports/build.txt" "$reports/upstream.jsonl" | cut -d' ' -f1 > "$reports/verified.sha256"
+    echo 'CLI tests passed' | tee -a "$reports/build.txt"
     exit 0
 fi
 
@@ -63,7 +69,7 @@ fi
 echo "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64  $baseline" | sha256sum --check
 if [[ -z ${RJAQ_BASELINE:-} ]]; then chmod +x "$baseline"; fi
 "$baseline" --version | tee -a "$reports/build.txt"
-sha256sum "$baseline" | tee -a "$reports/build.txt"
+sha256sum < "$baseline" | sed 's/  -$/  rjaq-0.10.0/' | tee -a "$reports/build.txt"
 python3 tests/stream_scale.py "$program" | tee "$reports/stream.txt"
 python3 tests/group_response.py "$program" | tee "$reports/response.txt"
 python3 tests/group_scale.py "$program" --groups 200000 1000000 --max-group-bytes 4194304 \

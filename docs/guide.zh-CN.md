@@ -560,7 +560,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 完成环境配置后，用 Python 3 运行本地测试套件。要与正式版对比，给
 `--stable` 传入 [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) 和
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) 官方发布的可执行文件。
-脚本会打印版本号并用这两个程序进行对照。`--reference` 选项运行 CI 使用的 jaq 开发版测试套件。
+脚本会打印版本号并用这两个程序进行对照。`--reference` 选项运行本地验证使用的 jaq 开发版测试套件。
 
 ```sh
 ./scripts/test.sh
@@ -592,59 +592,46 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 完整测试包含 716 项集成和 REPL 检查、579 个手册示例、100 条 shell 命令和
 133 项补充命令行检查。只有原始 Rust 测试套件会直接调用 Rust 内部 API。
 
-### 持续集成
+### 拉取请求检查
 
-在仓库根目录运行[工作流](../.github/workflows/ci.yml)的各项任务。
+每个拉取请求、推送到 `main` 的提交和手动触发的运行都会通过同一套
+[GitHub Actions 工作流](../.github/workflows/ci.yml)检查方言、双语文档、图表和发布元数据。
+工作流还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
+在仓库根目录即可用 Python 运行这些检查。
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
-./scripts/ci.sh verify
-./scripts/ci.sh bench
 ```
 
-每个 PR 都会用 Python 检查方言、翻译和图表。第二条命令在临时副本中验证，
-删除方言声明或让路线图的双语版本出现差异都会导致检查失败。
+### 本地验证与基准测试
 
-其余任务通过仓库变量 `RJAQ_PROOF_RUNNER` 和 `RJAQ_BENCH_RUNNER` 指定
-相互隔离的 Linux x86-64 运行器标签。机器需要支持 AVX2，具备[构建环境](#构建)、
-上述测试工具、GNU time 和 curl。性能测试使用专用机器。可在两台机器上通过
-`RATTLE_HOME` 复用指定版本的源码。未配置标签时相应任务停用，性能测试还要求验证任务通过。
-来自派生仓库的 PR 只运行 Python 检查。其余触发方式包括同仓库 PR、推送到
-`main` 和手动运行。
-
-#### 配置运行器
-
-GitHub [提醒公开仓库注意自托管运行器的风险](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)。
-准备好隔离环境前，先将两个标签变量留空。每次任务使用全新的虚拟机，移除个人凭据，
-禁止访问内网。将固定版本的编译器预装进镜像，任务结束后销毁虚拟机。
-单靠工作流中检查 PR 来源的条件无法隔离机器。
-
-1. 准备支持 AVX2 的 Linux x86-64 镜像，至少配备 32 GiB 内存。构建和临时文件
-   建议先预留 50 GiB 可用磁盘。在注册前分别在两种镜像上运行
-   `./scripts/ci.sh verify` 和 `./scripts/ci.sh bench`。性能测试期间保持宿主机空闲。
-2. 在 [Actions 运行器设置](https://github.com/Constantine3/rjaq/settings/actions/runners)
-   选择 **New self-hosted runner**、Linux 和 x64，按页面说明下载并校验。
-   在页面生成的配置命令后追加参数，第一台使用 `--ephemeral --labels rjaq-proof`，
-   第二台使用 `--ephemeral --labels rjaq-bench`，保留默认标签。
-   分别用 `./run.sh` 启动。[一次性运行器](https://docs.github.com/en/actions/reference/runners/self-hosted-runners-reference)
-   每次只执行一项任务，后续任务需要新的虚拟机。
-3. 确认两台运行器都在线后，设置与标签匹配的仓库变量，从可信的 `main` 检出目录
-   触发一次工作流，核对两份归档。
+发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。
+准备好[构建环境](#构建)、上述测试工具、GNU time 和 curl，在 `TMPDIR` 下为大文件和溢写
+预留空间。使用候选程序输出的版本号即可运行，无需提前打标签。
 
 ```sh
-gh variable set RJAQ_PROOF_RUNNER --body rjaq-proof
-gh variable set RJAQ_BENCH_RUNNER --body rjaq-bench
-gh workflow run ci.yml --ref main
+python3 scripts/release.py verify v0.14.0
 ```
 
-验证任务构建指定版本的 jaq 参考程序，运行原生与命令行测试并核对上游用例清单。
-可以用 `JAQ_SOURCE` 指定本地克隆，用 `JAQ_REFERENCE` 指定匹配的二进制文件。
-性能任务先核对 0.10.0 基线的 SHA-256，再运行大文件与规模对比测试。
-可用 `RJAQ_BASELINE` 复用已下载的程序。工作流即使失败也会归档 `out/ci/`，
-其中包括构建版本信息、上游报告、耗时与内存样本，以及[差分用例](../tests/differential.py)
-失败时的种子、参数、输入和双方输出。可用 `CI_REPORTS` 指定其他本地报告目录。
+[发布脚本](../scripts/release.py)依次执行以下步骤。排查失败原因时可以单独运行每一步。
+
+- `./scripts/ci.sh verify` 核对程序和测试运行器的 Rattle 验证产物，运行原生测试、
+  命令行测试和固定种子的[差分测试](../tests/differential.py)，并核对指定版本的 jaq 用例清单。
+  用 `JAQ_SOURCE` 复用本地克隆，或用 `JAQ_REFERENCE` 复用匹配的参考程序。
+- `./scripts/ci.sh bench` 校验 0.10.0 基线的 SHA-256，运行流式处理、长响应和分组规模测试，
+  再对比两个程序在内存预算、摘要和轨迹场景中的性能。用 `RJAQ_BASELINE` 复用已下载的程序。
+  测量期间暂停其他负载。
+
+两步都通过，且源码提交、编译器和可执行文件一致后，脚本会生成 `out/ci/verification.zip`。
+可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
+原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
+每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
+
+差分对比失败时，`differential/` 会在本地保留种子、参数、输入、标准输出、标准错误和退出码，
+供重放使用。单独运行任一步骤都会使本地 `verified.sha256` 清单失效，发布前需重新运行完整命令。
+解压报告后，在解压目录根部运行 `sha256sum -c verified.sha256` 即可校验文件。
 
 ## Linux 发布演练
 
@@ -660,11 +647,11 @@ python3 scripts/release.py formula "$tag"
 ```
 
 核对改动，完成方言与文档检查后提交。在该提交的干净工作区运行以下命令。
-如果已有同一提交的成功验证产物，可跳过第一条命令，通过 `--verification DIR`
+如果已有同一提交通过本地验证的报告压缩包，可跳过第一条命令，通过 `--verification DIR`
 指定解压后的报告目录。
 
 ```sh
-./scripts/ci.sh verify
+python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
 
@@ -678,7 +665,9 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 构建记录 `out/v0.14.0/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
-从暂存目录中仅发布 `rjaq-linux-x86_64` 和 `SHA256SUMS`，再按直接安装步骤验证线上下载。
+从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。
+在发布说明中写明 `verification_sha256` 记录的压缩包校验值。按直接安装步骤验证线上程序，
+并用发布说明中的校验值核对压缩包。
 
 ## 适用范围
 

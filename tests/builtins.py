@@ -266,7 +266,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", help="path to the rjaq binary")
     reference = parser.add_mutually_exclusive_group()
-    reference.add_argument("--reference", help="also check the development jaq used in CI")
+    reference.add_argument("--reference", help="also check the pinned development build of jaq")
     reference.add_argument("--jaq-release", help="also check the official jaq 3.2.0 binary")
     args = parser.parse_args()
     for program, release in [(args.program, False), (args.reference, False), (args.jaq_release, True)]:

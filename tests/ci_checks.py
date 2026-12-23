@@ -1,11 +1,41 @@
 """Exercise the PR job in an isolated tree with deliberately broken inputs."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_differential_failure(work):
+    program = work / "mismatch"
+    program.write_text("""#!/bin/sh
+case "$2" in
+    "def ordinary:"*) echo ordinary; exit 0 ;;
+    *) echo optimized; echo diagnostic >&2; exit 5 ;;
+esac
+""")
+    program.chmod(0o755)
+    output = work / "differential"
+    run = subprocess.run([sys.executable, ROOT / "tests/differential.py", program, "--output", output],
+                         capture_output=True, text=True)
+    if not run.returncode or "projection seed=617 differs" not in run.stderr:
+        raise AssertionError(f"expected a differential failure, got {run.returncode}\n{run.stderr}")
+    report = json.loads((output / "failure.json").read_text())
+    if (report["seed"], report["ordinary_status"], report["optimized_status"]) != (617, 0, 5):
+        raise AssertionError(report)
+    data = (output / "input.jsonl").read_bytes()
+    if not data:
+        raise AssertionError("missing differential input")
+    for mode in ("ordinary", "optimized"):
+        replay = subprocess.run([program, *report[mode]], input=data, capture_output=True)
+        if (replay.stdout != (output / f"{mode}.stdout").read_bytes()
+                or replay.stderr != (output / f"{mode}.stderr").read_bytes()
+                or replay.returncode != report[f"{mode}_status"]):
+            raise AssertionError(f"could not replay {mode}")
 
 
 def main():
@@ -31,7 +61,8 @@ def main():
         roadmap = work / "docs/roadmap.zh-CN.md"
         roadmap.write_text(roadmap.read_text() + "\n999999\n")
         check(1, "Mismatch in docs/roadmap")
-    print("The check job passed and rejected both broken fixtures")
+        check_differential_failure(work)
+    print("Rejected both broken fixtures and replayed a failed differential comparison")
 
 
 if __name__ == "__main__":

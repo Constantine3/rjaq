@@ -18,50 +18,7 @@ jobs:
           persist-credentials: false
       - name: Check Rattle dialect, translations, roadmap and charts
         run: ./scripts/ci.sh check
-      - name: Check failure propagation
+      - name: Check failure propagation and differential diagnostics
         run: python3 tests/ci_checks.py
-      - name: Check release metadata and reject mismatched assets
+      - name: Check release metadata, reports and assets
         run: python3 tests/release_checks.py
-
-  verify:
-    needs: checks
-    if: >-
-      vars.RJAQ_PROOF_RUNNER != '' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, linux, x64, "${{ vars.RJAQ_PROOF_RUNNER }}"]
-    timeout-minutes: 480
-    env:
-      RATTLE_HOME: ${{ vars.RATTLE_HOME }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build, prove and compare with pinned jaq
-        run: ./scripts/ci.sh verify
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: verification
-          path: out/ci/
-          if-no-files-found: error
-
-  benchmarks:
-    needs: verify
-    if: vars.RJAQ_BENCH_RUNNER != ''
-    runs-on: [self-hosted, linux, x64, "${{ vars.RJAQ_BENCH_RUNNER }}"]
-    timeout-minutes: 480
-    concurrency: rjaq-dedicated-benchmarks
-    env:
-      RATTLE_HOME: ${{ vars.RATTLE_HOME }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run scale checks and compare with 0.10.0
-        run: ./scripts/ci.sh bench
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: performance
-          path: out/ci/
-          if-no-files-found: error
