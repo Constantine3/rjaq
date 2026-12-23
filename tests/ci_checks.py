@@ -27,15 +27,42 @@ esac
     report = json.loads((output / "failure.json").read_text())
     if (report["seed"], report["ordinary_status"], report["optimized_status"]) != (617, 0, 5):
         raise AssertionError(report)
+    replay_failure(program, output, report)
+
+
+def replay_failure(program, output, report):
     data = (output / "input.jsonl").read_bytes()
     if not data:
-        raise AssertionError("missing differential input")
+        raise AssertionError("missing comparison input")
     for mode in ("ordinary", "optimized"):
         replay = subprocess.run([program, *report[mode]], input=data, capture_output=True)
         if (replay.stdout != (output / f"{mode}.stdout").read_bytes()
                 or replay.stderr != (output / f"{mode}.stderr").read_bytes()
                 or replay.returncode != report[f"{mode}_status"]):
             raise AssertionError(f"could not replay {mode}")
+
+
+def check_planner_failure(work):
+    # Both commands return the same wrong bytes with the correct exit status.
+    # Only the independent answer can catch this.
+    program = work / "wrong answer"
+    program.write_text("#!/bin/sh\necho 315\n")
+    program.chmod(0o755)
+    output = work / "planner"
+    run = subprocess.run([sys.executable, ROOT / "tests/planner.py", program, "--output", output],
+                         capture_output=True, text=True)
+    if not run.returncode or "path.direct.success.compact differs" not in run.stderr:
+        raise AssertionError(f"expected a planner failure, got {run.returncode}\n{run.stderr}")
+    report = json.loads((output / "failure.json").read_text())
+    if (report["case"] != "path.direct.success.compact" or report["fixture"] != "path.success"
+            or report["program"] != str(program) or report["expected_status"] != 0
+            or report["ordinary"] != ["-c", "def original: .; original | (.usage.total)"]
+            or report["optimized"] != ["-c", ".usage.total"]
+            or (output / "input.jsonl").read_bytes() != b'{"usage":{"total":314}}\n'
+            or (output / "expected.stdout").read_bytes() != b"314\n"
+            or (output / "expected.stderr").read_bytes() != b""):
+        raise AssertionError(report)
+    replay_failure(report["program"], output, report)
 
 
 def main():
@@ -62,7 +89,8 @@ def main():
         roadmap.write_text(roadmap.read_text() + "\n999999\n")
         check(1, "Mismatch in docs/roadmap")
         check_differential_failure(work)
-    print("Rejected both broken fixtures and replayed a failed differential comparison")
+        check_planner_failure(work)
+    print("Rejected both broken fixtures and replayed differential and planner failures")
 
 
 if __name__ == "__main__":

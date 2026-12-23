@@ -1,0 +1,148 @@
+"""Compare each planner spelling with its own whole-input CLI control."""
+
+import argparse
+from pathlib import Path
+
+from differential import compare
+
+
+# Use the query IDs from the offline benchmarks, without their large fixtures.
+# Spellings need not agree on e.g. non-arrays or the first error in a fold.
+QUERIES = {
+    "path": {
+        "direct": ".usage.total",
+        "pipe": ".usage | .total",
+        "parenthesized": "(.usage).total",
+        "quoted": '.usage["total"]',
+    },
+    "fold": {
+        "map": ".rows | map(.n) | add",
+        "parenthesized": "(.rows | map(.n)) | add",
+        "identity": ".rows | map(.n) | . | add",
+        "collect": "[.rows[].n] | add",
+    },
+    "group": {
+        "count": "group_by(.call_id) | length",
+        "identity": "group_by(.call_id) | . | length",
+        "tail": "(group_by(.call_id) | length) | .",
+        "quoted": 'group_by(.["call_id"]) | length',
+        "key-identity": "group_by(. | .call_id) | length",
+        "ordinary": "def ordinary: .; ordinary | (group_by(.call_id) | length)",
+    },
+    # Use a real input record for the independent no-result check.
+    "select": {"direct": "select(.ok) | .n"},
+}
+
+# Keep the wire bytes, including duplicate keys, invalid escapes and number syntax.
+SAMPLES = {
+    "path": [
+        b'{"usage":null}',
+        b'{"usage":{}}',
+        b'{"usage":{"total":false}}',
+        b'{"usage":{"total":null}}',
+        b'{"usage":{"total":[1,"two",{}]}}',
+        b'{"usage":{"total":1,"total":2}}',
+        br'{"usage":{"total":7},"\u0075sage":{}}',
+        b'{"usage":1,"usage":{"total":"last"}}',
+        b'{"usage":7}',
+        b'{"usage":[]}',
+        br'{"usage":{"total":1},"skip":"\q"}',
+    ],
+    "fold": [
+        b'{"rows":[]}',
+        b'{"rows":null}',
+        b'{"rows":42}',
+        b'{"rows":[{},{"n":3},{"n":null}]}',
+        b'{"rows":[{"n":1,"n":2}]}',
+        b'{"rows":[{"n":"a"},{"n":"b"}]}',
+        b'{"rows":[{"n":1},{"n":"x"},false]}',
+        b'{"rows":[false,{"n":2}]}',
+        b'{"rows":[false],"rows":[{"n":7}]}',
+        br'{"rows":[{"n":9}],"\u0072ows":[]}',
+        br'{"rows":[{"n":3,"skip":"\q"}]}',
+    ],
+    "group": [
+        b'{"call_id":null} {}',
+        b'{"call_id":false} {"call_id":true}',
+        b'{"call_id":1} {"call_id":1.0} {"call_id":"1"}',
+        b'{"call_id":0} {"call_id":-0.0} {"call_id":0e2}',
+        b'{"call_id":9007199254740993} {"call_id":9007199254740992.0}',
+        b'{"call_id":[1,2]} {"call_id":[1.0,2]}',
+        b'{"call_id":{"x":1,"y":2}} {"call_id":{"y":2,"x":1}}',
+        b'{"call_id":1,"call_id":"b"} {"call_id":"b"}',
+        br'{"call_id":1,"\u0063all_id":2} {"call_id":1}',
+        b'{"call_id":1} 7',
+        br'{"call_id":"a","skip":"\q"}',
+    ],
+}
+
+
+def fixtures(family):
+    # A valid prefix exposes output order. A broken suffix tests error precedence.
+    prefix = {
+        "path": b'{"usage":{"total":2}}\n{"usage":{"total":1}}\n',
+        "fold": b'{"rows":[{"n":2}]}\n{"rows":[{"n":1}]}\n',
+        "group": b'{"call_id":"b"}\n{"call_id":"a"}\n',
+    }[family]
+    for i, sample in enumerate([b"", b"null", b"false", b"{}", b"1"] + SAMPLES[family]):
+        data = sample + b"\n" if sample else b""
+        yield f"{i:02}.single", data
+        yield f"{i:02}.prefix", prefix + data
+        yield f"{i:02}.broken", data + b'{"broken":'
+
+
+def answers(json_errors):
+    """Pin both streams and the status independently of the shared evaluator."""
+    false_status = 1 if json_errors else 0
+    yield "path", "direct", "success", b'{"usage":{"total":314}}\n', (0, b"314\n", b"")
+    yield "path", "direct", "false", b'{"usage":{"total":false}}\n', (false_status, b"false\n", b"")
+    yield "path", "direct", "null", b'{}\n', (false_status, b"null\n", b"")
+    yield "select", "direct", "empty", b'{"ok":false,"n":3}\n', (4 if json_errors else 0, b"", b"")
+    yield "fold", "map", "ordered", b'{"rows":[{"n":1},{"n":2}]}\n{"rows":[]}\n', (
+        false_status, b"3\nnull\n", b"")
+    yield "group", "count", "mixed", b'{"call_id":1} {"call_id":1.0} {"call_id":"1"} {}\n', (
+        0, b"3\n", b"")
+
+    # The earlier evaluation error wins even with a truncated third record.
+    data = b'{"usage":{"total":2}}\n{"usage":7}\n{"bad":'
+    error = (b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+             b'"message":"cannot index 7 with \\"total\\"","status":5}\n'
+             if json_errors else b'Error: cannot index 7 with "total"\n')
+    yield "path", "direct", "evaluation", data, (5, b"2\n", error)
+    data = br'{"usage":{"total":1},"skip":"\q"}'
+    error = (b'{"kind":"diagnostic","line":1,"byte":30,"file":"<stdin>","category":"input",'
+             b'"message":"input starting at line 1: invalid string escape at byte 30","status":5}\n'
+             if json_errors else b'Error: input starting at line 1: invalid string escape at byte 30\n')
+    yield "path", "direct", "malformed", data, (5, b"", error)
+
+
+def cases(json_errors):
+    yield from answers(json_errors)
+    for family in SAMPLES:
+        for fixture, data in fixtures(family):
+            for variant in QUERIES[family]:
+                yield family, variant, fixture, data, None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program")
+    parser.add_argument("--output", type=Path, default=Path("out/planner"))
+    args = parser.parse_args()
+    count = exact = 0
+    for mode, flags in [("compact", ["-c"]), ("json", ["--json-errors", "-ce"])]:
+        statuses = (0, 1, 4, 5) if mode == "json" else (0, 5)
+        for family, variant, fixture, data, expected in cases(mode == "json"):
+            query = QUERIES[family][variant]
+            argv = flags + (["-s"] if family == "group" else [])
+            report = dict(case=f"{family}.{variant}.{fixture}.{mode}", fixture=f"{family}.{fixture}",
+                          ordinary=[*argv, f"def original: .; original | ({query})"],
+                          optimized=[*argv, query])
+            compare(args.program, args.output, report, data, statuses, expected)
+            count += 1
+            exact += expected is not None
+    print(f"{count} planner comparisons matched stdout, stderr and status, including {exact} exact answers")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,116 @@
+//! Compare the production plan with a whole-record reader on the same program.
+use crate::cli::Options;
+use crate::planner::{choose, Input, Plan};
+use crate::{cli_modules, output, validate, Diagnostic, InputFile, InputLog, Program, Value};
+use std::io::{BufReader, Cursor};
+
+fn route(plan: &Plan<'_>) -> &'static str {
+    match plan {
+        Plan::Direct { .. } => "direct",
+        Plan::Aggregate { .. } => "aggregate",
+        Plan::Summary(_) => "summary",
+        Plan::Regular { input: Input::Path(_), .. } => "path",
+        Plan::Regular { input: Input::Fields(..), .. } => "fields",
+        Plan::Regular { input: Input::Records, .. } => "records",
+        _ => panic!("unexpected event reader"),
+    }
+}
+
+#[unconfined]
+fn execute(
+    program: &Program, opts: &Options, plan: Plan<'_>, data: &[u8],
+) -> (i32, Vec<u8>, String) {
+    let reader = BufReader::with_capacity(3, Cursor::new(data.to_vec()));
+    let file = InputFile { path: "<stdin>", format: "json", opts, vars: program.vars.clone() };
+    let mut out = Vec::new();
+    let mut report = Diagnostic::new();
+    report.category = "evaluation";
+    report.file = Some(file.path.to_string());
+    report.input = InputLog::enabled();
+    match program.execute(reader, file, plan, &mut out, &mut report) {
+        Ok(status) => (status, out, String::new()),
+        Err((code, reason)) => (code, out, report.render(code, &reason)),
+    }
+}
+
+// Construct options here so the control can never bypass a requested group budget.
+#[unconfined]
+fn compile(query: &str, slurp: bool) -> (Options, Program) {
+    let mut opts = Options::default();
+    opts.compact = true;
+    opts.exit_status = true;
+    opts.json_errors = true;
+    opts.slurp = slurp;
+    opts.filter = Some(query.to_string());
+    let mut vars = opts.bindings().unwrap();
+    let expr = cli_modules::load(&opts, &mut vars).unwrap();
+    validate::check(&expr, &vars).unwrap();
+    vars.push(("#input_filename".to_string(), Value::Str("<stdin>".to_string())));
+    let program = Program { expr, vars, printer: output::Printer::new(&opts).unwrap() };
+    (opts, program)
+}
+
+#[unconfined]
+fn check(query: &str, slurp: bool, expected: &str, data: &[u8], status: i32) {
+    let (opts, program) = compile(query, slurp);
+    let planned = choose(&program.expr, &program.vars, "json", &opts).unwrap();
+    let ordinary = Plan::Regular { input: Input::Records, batch: false };
+    assert_eq!(route(&planned), expected);
+    assert_eq!(route(&ordinary), "records");
+    if expected != "records" {
+        assert_ne!(route(&planned), route(&ordinary));
+    }
+    let result = execute(&program, &opts, planned, data);
+    let control = execute(&program, &opts, ordinary, data);
+    assert_eq!(control.0, status);
+    assert_eq!(result, control);
+}
+
+#[test]
+#[unconfined]
+fn specialized_readers_match_whole_records() {
+    check(".usage.total", false, "path", br#"{"usage":{"total":1}} {"usage":{"total":false}}"#, 1);
+    check("select(.ok) | .n", false, "direct", br#"{"ok":false,"n":1} {}"#, 4);
+    check("select(.ok) | .n + 1", false, "fields", br#"{} {"ok":true,"n":5}"#, 0);
+    check(".rows | map(.n) | add", false, "aggregate", br#"{"rows":[{"n":1},{"n":2}]}"#, 0);
+    check("group_by(.call_id) | length", true, "aggregate",
+          br#"{"call_id":1} {"call_id":"1"} {"call_id":1.0} {}"#, 0);
+    check("{count: (.rows | length), id}", false, "summary", br#"{"id":7,"rows":[1,2]}"#, 0);
+}
+
+#[test]
+#[unconfined]
+fn specialized_readers_match_partial_output_and_errors() {
+    check(".usage.total", false, "path", br#"{} {"usage":7} {"unfinished":"#, 5);
+    check(".rows | map(.n) | add", false, "aggregate",
+          br#"{"rows":[]} {"rows":[{"n":2}],"skip":"\q"}"#, 5);
+    check("group_by(.call_id) | length", true, "aggregate", br#"1 {"unfinished":"#, 5);
+}
+
+#[test]
+#[unconfined]
+fn functions_computed_keys_and_inputs_keep_whole_records() {
+    check("def f: .; f | (.usage.total)", false, "records", br#"{"usage":{"total":3}}"#, 0);
+    check(".[.key]", false, "records", br#"{"key":"other","other":42}"#, 0);
+    check(".usage | inputs", false, "records", br#"{"usage":1} {"other":2} null"#, 1);
+}
+
+#[test]
+#[unconfined]
+fn cli_control_wrappers_still_read_whole_records() {
+    for name in ["ordinary", "original"] {
+        for (query, slurp) in [
+            (".usage.total", false),
+            ("select(.ok) | .n", false),
+            ("select(.ok) | .n + 1", false),
+            (".rows | map(.n) | add", false),
+            ("group_by(.call_id) | length", true),
+            ("{count: (.rows | length), id}", false),
+        ] {
+            let wrapped = format!("def {}: .; {} | ({})", name, name, query);
+            let (opts, program) = compile(&wrapped, slurp);
+            let plan = choose(&program.expr, &program.vars, "json", &opts).unwrap();
+            assert_eq!(route(&plan), "records");
+        }
+    }
+}
