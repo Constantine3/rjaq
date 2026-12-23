@@ -99,11 +99,24 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
+```
 
-printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+### 过滤器与隐藏文件
+
+如果通过 Homebrew 或直接下载的方式安装了 v0.14.0，请参阅
+[v0.14.0 指南](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/guide.zh-CN.md)。
+无论使用该发行版还是从当前源码构建的版本，`--version` 都会显示 `rjaq 0.14.0`。
+
+v0.14.0 发布后，[#20](https://github.com/Constantine3/rjaq/pull/20) 新增了
+`trimstr` 和 `totype`，并把文件名恰好为 `.csv` 时的默认格式从 CSV 改为 JSON。
+调用其中任一过滤器时，发行版都会提示过滤器未定义，并以状态码 3 退出。要试用这两个过滤器，
+请先[构建当前源码](#构建)，再从仓库根目录运行以下命令。
+
+```sh
+printf '%s\n' '"::agent::"' | ./bazel-bin/rjaq -r 'trimstr("::")'
 # agent
 
-printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+printf '%s\n' '[7,"8","false"]' | ./bazel-bin/rjaq -c 'map(totype(isnumber; null))'
 # [7,8,null]
 ```
 
@@ -114,9 +127,32 @@ printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
 逐个检查解码后的值，只对仍不满足条件的值执行 `e`。无效 JSON 会引发解析错误，
 可用 `try` 处理。
 
+对于上面两组输入，在 v0.14.0 中运行以下命令也能得到相同结果。
+第二条命令遇到无法转换为数字的字符串时，会返回 `null`。
+
+```sh
+printf '%s\n' '"::agent::"' | rjaq -r 'ltrimstr("::") | rtrimstr("::")'
+# agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
+# [7,8,null]
+```
+
+### 输出文件与退出码
+
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
-rjaq 先在同一目录写入短名称的临时文件，成功后再替换目标文件。文件名为
-`.csv` 时默认使用 JSON，`.data.csv` 则使用 CSV。可用 `--to` 显式指定输出格式。
+rjaq 先在同一目录写入临时文件，成功后再替换目标文件。当前源码构建的程序使用较短的临时文件名。
+
+两个版本都把 `.data.csv` 识别为 CSV 文件。把下面的数组写入名为 `.csv` 的文件时，
+v0.14.0 发行版默认写入 `1,2`，源码版默认写入 `[1,2]`。
+要让两个版本都写入 JSON，可加上 `--to json`。
+
+```sh
+d=$(mktemp -d) &&
+  rjaq -nco "$d/.csv" --to json '[1,2]' &&
+  cat "$d/.csv"
+# [1,2]
+```
 
 使用 `-i` 时，rjaq 会在成功处理每个输入文件后替换该文件。如果还用 `-o` 指定了
 单独的输出文件，命令成功后该文件为空。在 rjaq 0.14.0 发行版和 jaq 3.2.0 中，

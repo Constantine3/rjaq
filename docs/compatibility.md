@@ -114,22 +114,29 @@ matters across implementations, normalize nonstandard keys before grouping.
 
 ## Scripting options
 
-The [CLI cases](../tests/agent_cli.py) compare shared behavior with the
-[jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
+The [CLI cases](../tests/agent_cli.py) compare the [rjaq source build](guide.md#build)
+with the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) releases.
-Use the release binaries for this check. The [upstream suite](../tests/upstream/README.md)
-also tests a later jaq development snapshot.
+The [upstream suite](../tests/upstream/README.md) uses a later jaq development snapshot.
+
+The [rjaq v0.14.0 release](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0)
+and the source build both report `rjaq 0.14.0`. The release rejects
+`trimstr` and `totype` and writes CSV for `-o .csv`.
+[#20](https://github.com/Constantine3/rjaq/pull/20) added both filters and
+changed the default for that filename to JSON. The [guide](guide.md#filters-and-dotfiles)
+shows alternatives for the release and how to force JSON with `--to json` on either build.
 
 ```sh
 python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
 ```
 
 - jq's [`trimstr` cases](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/jq.test#L1528-L1542)
-  cover both ends and the empty pattern. rjaq also checks overlapping patterns,
-  multiple arguments from a generator and multibyte text.
+  cover both ends and the empty pattern. The rjaq source tests also check
+  overlapping patterns, multiple arguments from a generator and multibyte text.
 - jaq's [`-o` examples](https://github.com/01mf02/jaq/blob/v3.2.0/docs/cli.dj#L198-L220)
-  use the destination extension to select TOML or JSON. Both tools can write
-  a full-length filename and replace one of several inputs after all succeed.
+  use the destination extension to select TOML or JSON. Both jaq 3.2.0 and the
+  rjaq source build can write a full-length filename and replace one of several
+  inputs after all succeed.
   A leading dot alone does not introduce an extension on input or output.
 - With file inputs, `-i` rewrites each input and a separate `-o` destination
   ends up empty on success. If the destination names an input, jaq 3.2.0
@@ -153,8 +160,10 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
 
 ## jaq conversions
 
-The [jaq 3.2.0 definitions](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/defs.jq#L1-L4)
-include `totype(p; e)`. It can emit several results from one string. For
+`totype(p; e)` is available in
+[jaq 3.2.0](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/defs.jq#L1-L4)
+and [rjaq source builds that include #20](#scripting-options).
+It can emit several results from one string. For
 example, `"1 false 2" | totype(isnumber; null)` yields `1`, `null`, then
 `2`. A JSON parse error propagates to the caller.
 
@@ -163,7 +172,7 @@ With input `"1 2"`, `[try tonumber catch null]` gives `[null]` in both
 tools. jaq 3.2.0 returns `[1,2]`. The builtin tests check these results
 separately, including trailing whitespace and malformed text.
 
-Both the release and the development build used for local verification report `jaq 3.2.0`.
+The jaq release and the development build used for local verification both report `jaq 3.2.0`.
 Use `--jaq-release` with the official binary and its matching source tree.
 The [filter suite](../tests/filters.py) checks 260 signatures from the
 release, excluding the interactive `repl`. The development suite keeps
