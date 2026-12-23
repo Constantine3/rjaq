@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -14,10 +15,31 @@ ROOT = Path(__file__).resolve().parents[1]
 FORMULA = Path("Formula/rjaq.rb")
 ASSET = "rjaq-linux-x86_64"
 ARCHIVE = "verification.zip"
+
+# Pin the release schedule independently of the rows produced by ci.sh.
+GROUP_REPORT = "performance/groups.jsonl"
+GROUP_QUERIES = (
+    "group_by(.call_id) | length",
+    "group_by(.call_id) | map(max_by(.seq) | .tokens) | add",
+)
+COMPARISONS = {
+    "performance/budgets.jsonl": (5, [
+        "nested distinct", "output objects", "nested arrays", "pipeline fold",
+        "regroup", "response chunks", "shared budget",
+    ]),
+    "performance/summaries.jsonl": (3, [
+        f"{case} {scale}x" for scale in (1, 4, 16)
+        for case in ("provider usage", "MCP tools", "MCP counts")
+    ]),
+    "performance/traces.jsonl": (3, [
+        f"{case} {size}" for size in ("128x1", "512x1", "2048x1", "1x1", "1x16", "1x128")
+        for case in ("latest trace", "span edges")
+    ]),
+}
+MEASUREMENT_REPORTS = (GROUP_REPORT, *COMPARISONS)
 REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl",
            "performance/build.txt", "performance/stream.txt", "performance/response.txt",
-           "performance/groups.jsonl", "performance/budgets.jsonl",
-           "performance/summaries.jsonl", "performance/traces.jsonl")
+           *MEASUREMENT_REPORTS)
 TAP = "constantine3/rjaq/rjaq"
 DOWNLOAD = "https://github.com/Constantine3/rjaq/releases/download"
 
@@ -87,27 +109,62 @@ def check_assets(stage, tag):
     return digest
 
 
+def nonnegative(value):
+    # Exclude booleans (a subclass of int), NaN and infinities.
+    return type(value) in (int, float) and 0 <= value < math.inf
+
+
+def check_samples(row, repeats, label):
+    samples = row.get("samples")
+    rates = row.get("throughput_MiB_s")
+    require(isinstance(samples, list) and len(samples) == repeats, f"{label} expected {repeats} samples")
+    require(isinstance(rates, list) and len(rates) == repeats, f"{label} expected {repeats} throughput values")
+    for i, (pair, rate) in enumerate(zip(samples, rates), 1):
+        require(isinstance(pair, list) and len(pair) == 2 and all(map(nonnegative, pair)) and pair[0] > 0,
+                f"{label} invalid elapsed time or RSS in sample {i}")
+        require(nonnegative(rate), f"{label} invalid throughput in sample {i}")
+    if "ms" in row:
+        require(nonnegative(row["ms"]) and row["ms"] > 0, f"{label} invalid ms")
+    if "peak_MiB" in row:
+        require(nonnegative(row["peak_MiB"]), f"{label} invalid peak_MiB")
+    stats = row.get("group_stats")
+    for key in ("spill_bytes", "merge_passes"):
+        require(isinstance(stats, dict) and type(stats.get(key)) is int and stats[key] >= 0,
+                f"{label} missing or invalid {key}")
+
+
 def check_measurements(name, data, candidate):
-    rows = [json.loads(line) for line in data.splitlines()]
-    for row in rows:
-        samples = row.get("samples", [])
-        require(samples and all(len(pair) == 2 for pair in samples)
-                and len(samples) == len(row.get("throughput_MiB_s", []))
-                and {"spill_bytes", "merge_passes"} <= row.get("group_stats", {}).keys(),
-                f"incomplete measurements in {name}")
-    if name == "performance/groups.jsonl":
-        require({r.get("groups") for r in rows} == {200000, 1000000}, "missing group scale results")
+    if name == GROUP_REPORT:
+        fields = ("groups", "query", "max_group_bytes")
+        expected = {(n, query, 4_194_304) for n in (200_000, 1_000_000) for query in GROUP_QUERIES}
+        repeats = 3
     else:
+        require(name in COMPARISONS, f"unexpected benchmark report {name}")
+        fields = ("case", "program", "version")
+        repeats, cases = COMPARISONS[name]
         versions = {"rjaq": candidate, "before": "rjaq 0.10.0"}
-        pairs = {(r.get("case"), r.get("program"), r.get("version")) for r in rows}
-        cases = {r.get("case") for r in rows}
         expected = {(case, program, value) for case in cases for program, value in versions.items()}
-        require(cases and None not in cases and len(pairs) == len(rows) and pairs == expected,
-                f"missing comparison in {name}")
+
+    seen = set()
+    for number, line in enumerate(data.splitlines(), 1):
+        try:
+            row = json.loads(line)
+        except ValueError as error:
+            raise ValueError(f"{name} line {number} invalid JSON: {error}") from error
+        require(isinstance(row, dict), f"{name} line {number} expected a measurement object")
+        key = tuple(row.get(field) for field in fields)
+        require(all(type(v) in (str, int) for v in key) and key in expected,
+                f"{name} unexpected measurement {key}")
+        require(key not in seen, f"{name} duplicate measurement {key}")
+        seen.add(key)
+        check_samples(row, repeats, f"{name} {key}")
+    missing = expected - seen
+    require(not missing, f"{name} missing measurements {sorted(missing)}")
 
 
 def check_reports(files, revision, toolchain, compiler_digest, tag):
-    require(all(files.values()), "empty verification report")
+    for name in REPORTS:
+        require(files.get(name), f"empty or missing verification report {name}")
     lines = files["build.txt"].decode().splitlines()
     expected = [f"rjaq revision {revision}", f"Rattle revision {toolchain}", f"rjaq {version(tag)}"]
     require(lines[:3] == expected and len(lines) >= 5, "verification revision or version mismatch")
@@ -119,14 +176,20 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     cases = [json.loads(line) for line in files["upstream.jsonl"].splitlines()]
     require(cases and all(c.get("passed") and c.get("binary_sha256") == digest for c in cases),
             "upstream results do not match the verified binary")
-    for name, data in files.items():
-        if name.startswith("performance/") and name.endswith(".jsonl"):
-            check_measurements(name, data, lines[2])
+    for name in MEASUREMENT_REPORTS:
+        check_measurements(name, files[name], lines[2])
     return digest
+
+
+def invalidate_verification(reports, archive):
+    (reports / "verified.sha256").write_bytes(b"")
+    archive.unlink(missing_ok=True)
 
 
 def verification(reports, revision, toolchain, compiler_digest, tag, archive, *, fresh=False):
     # Package only the files checked here. Keep local logs and failure inputs private.
+    if fresh:
+        invalidate_verification(reports, archive)
     files = {name: (reports / name).read_bytes() for name in REPORTS}
     manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
                        for name, data in files.items()).encode()
@@ -223,9 +286,8 @@ def toolchain_info():
 
 def verify(reports, revision, tag):
     reports.mkdir(parents=True, exist_ok=True)
-    (reports / "verified.sha256").write_bytes(b"")
     archive = reports / ARCHIVE
-    archive.unlink(missing_ok=True)
+    invalidate_verification(reports, archive)
     env = dict(os.environ, CI_REPORTS=str(reports.resolve()))
     for job in ("verify", "bench"):
         subprocess.run(["./scripts/ci.sh", job], env=env, check=True)
