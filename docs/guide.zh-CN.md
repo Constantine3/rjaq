@@ -302,12 +302,12 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   可先对重复键计数再排序。索引计入共享预算，切换到磁盘排序时保留已有计数。
   如果 `if` 分支或 `//` 右侧需要单独归约，rjaq 可以回到通用求值器，跳过未选中的计算。
   参见[不同输入规模的实测结果](ai-benchmarks.md#streaming-summaries-and-repeated-grouping)。
-- 从当前源码构建时，[重试](../examples/ai/trace-latest.jq)和
+- 在 0.12.0 中，[重试](../examples/ai/trace-latest.jq)和
   [追踪区段](../examples/ai/otel.jq)查询会将选出的快照按运行或轨迹排序，
   逐组执行最后的映射。通用求值器仍需保留当前组、组内局部数组和结果对象。
   单条轨迹很大时，RSS 仍会增长。如果当前组发生溢写，rjaq 会在求值前将该组
   读回为数组。有副作用或包含不支持表达式的分组映射仍走普通求值路径。
-  参见[两种规模测试](ai-benchmarks.md#nested-groups-and-trace-joins)。
+  参见[两种规模测试](ai-benchmarks.md#trace-count-and-trace-size)。
 - 用 `--spill-dir DIR` 指定留有归并空间的本地磁盘目录。默认使用 `TMPDIR` 或 `/tmp`。
   临时文件以 `0600` 权限独占创建，使用前移除目录项，关闭时回收，数据未加密。
   用 `--no-spill` 替换 `--spill-dir DIR` 后，需要溢写时以状态码 5 退出。
@@ -327,7 +327,7 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   `merge_passes` 是文件内最长归并路径的轮数，包含最后一次多路归并。
   仅读取单路文件不增加轮数。`materialized` 表示是否为通用求值器重建过完整的
   中间数组，包括溢写后读回的单组数据或交给 `sort` 的全部输入。
-- 从当前源码构建时还会报告 `merge_write_bytes`（计入 `spill_bytes` 的中间归并写入量）、
+- 0.12.0 还会报告 `merge_write_bytes`（计入 `spill_bytes` 的中间归并写入量）、
   `encoded_rows`（以 XJON 编码的记录负载数）、`payload_buffers`（各轮读取
   XJON 记录负载时创建的临时缓冲区总数）和 `peak_group_rows`（交给含变量绑定的
   局部映射的最大分组行数）。组内数据能放入预算时，行数可以大于零且
@@ -415,7 +415,7 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-发布 0.11.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
+发布 0.12.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[当前源码统计](../scripts/check-dialect.py)
 显示，`src/` 中有 56 个 `#[total]` 标注和 202 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。

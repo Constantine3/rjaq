@@ -46,23 +46,25 @@ rjaq -cs -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 
 ## AI 日志性能
 
-使用 `-s --max-group-bytes 1048576` 时，rjaq 0.11.0 可以流式处理
-[用量](examples/ai/usage.jq)和 [MCP](examples/ai/mcp.jq) 汇总。
-在[放大到 16 倍的日志](docs/ai-benchmarks.md#streaming-summaries-and-repeated-grouping)上，
-两项查询的峰值常驻内存（RSS）均低于 **5 MiB**。下表取 Linux x86-64 上
+使用 `-s --max-group-bytes 1048576` 时，rjaq 0.12.0 可以按运行汇总
+[重试](examples/ai/trace-latest.jq)，逐条轨迹汇总
+[OpenTelemetry 追踪区段](examples/ai/otel.jq)，原有过滤器无需改动。
+在 [2,048 条轨迹](docs/ai-benchmarks.md#trace-count-and-trace-size)上，
+两项查询的峰值常驻内存（RSS）均低于 **6 MiB**。下表取 Linux x86-64 上
 3 次测量的峰值 RSS 中位数，并列出临时文件写入量的变化。
 
-| 查询 | 0.10.0 | 0.11.0 | Δ `spill_bytes` |
+| 查询 | 0.11.0 | 0.12.0 | Δ `spill_bytes` |
 |---|---:|---:|---:|
-| Token 用量 | 54.51 MiB | 4.61 MiB | +2.3% |
-| MCP 工具 | 33.82 MiB | 4.86 MiB | +8.5% |
+| 重试汇总 | 58.75 MiB | 4.82 MiB | +14.5% |
+| 追踪区段关联 | 40.19 MiB | 5.82 MiB | +11.7% |
 
-将 200,000 次调用按最新 token 数再次分组，5 次测量的耗时中位数从
-395.82 ms 降至 **304.18 ms**。先对 100 个不同的值计数再排序，
-临时文件写入量减少了 **16.5%**。峰值 RSS 为 3.86 MiB。
-各分组缓冲区共享 1 MiB 预算。
-[单独对比两个版本](docs/ai-benchmarks.md#separate-runs-of-the-two-rjaq-versions)时，
-二次分组耗时降低了 23.0%，两项完整汇总耗时分别增加了 0.6% 和 3.4%。
+各分组缓冲区共享 1 MiB 预算。求值器仍需保留当前组和组内数组，
+单条轨迹很大时，RSS 仍会增长。
+
+[单独对比两个版本](docs/ai-benchmarks.md#two-binary-comparison)时，
+5 次测量的结果显示，嵌套去重计数、嵌套数组和同组多项统计的耗时分别
+**降低了 27.7%、30.9% 和 21.2%**。输出对象、流水线归约和二次分组的耗时
+分别增加了 8.0%、12.2% 和 10.7%。
 
 下图取 5 次测量的中位数，jq 和 jaq 使用默认设置。
 

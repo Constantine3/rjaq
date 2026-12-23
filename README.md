@@ -46,24 +46,26 @@ Use `--stream` for path events or `--stream-errors` to recover at the next JSONL
 
 ## Performance on AI logs
 
-rjaq 0.11.0 can stream the [usage](examples/ai/usage.jq) and
-[MCP](examples/ai/mcp.jq) summaries with `-s --max-group-bytes 1048576`.
-On the [16× logs](docs/ai-benchmarks.md#streaming-summaries-and-repeated-grouping),
-both queries kept peak RSS below **5 MiB**. The table shows median
-peak RSS over 3 runs on Linux x86-64 and the change in temporary bytes written.
+rjaq 0.12.0 processes the [retry](examples/ai/trace-latest.jq) and
+[OpenTelemetry](examples/ai/otel.jq) summaries one run or trace at a time
+with `-s --max-group-bytes 1048576`. The filters work unchanged.
+On [2,048 traces](docs/ai-benchmarks.md#trace-count-and-trace-size), both
+queries kept peak RSS below **6 MiB**. The table shows median peak RSS
+over 3 runs on Linux x86-64 and the change in temporary bytes written.
 
-| Query | 0.10.0 | 0.11.0 | Δ `spill_bytes` |
+| Query | 0.11.0 | 0.12.0 | Δ `spill_bytes` |
 |---|---:|---:|---:|
-| Token usage | 54.51 MiB | 4.61 MiB | +2.3% |
-| MCP tools | 33.82 MiB | 4.86 MiB | +8.5% |
+| Retry summaries | 58.75 MiB | 4.82 MiB | +14.5% |
+| Span links | 40.19 MiB | 5.82 MiB | +11.7% |
 
-For 200,000 calls grouped again by latest token count, median time
-fell from 395.82 to **304.18 ms** over 5 runs. Counting the 100 distinct
-values before sorting cut temporary writes by **16.5%**. Peak RSS was
-3.86 MiB. The 1 MiB allowance covers shared grouping buffers.
-In a [separate comparison](docs/ai-benchmarks.md#separate-runs-of-the-two-rjaq-versions),
-regrouping took 23.0% less time while the two full summaries took 0.6%
-and 3.4% longer.
+The 1 MiB allowance covers shared grouping buffers. A single large
+trace can still increase RSS because the evaluator needs the current
+group and its local arrays.
+
+In a [two-version comparison](docs/ai-benchmarks.md#two-binary-comparison)
+over 5 runs, nested distinct counts, nested arrays and three concurrent
+statistics took **27.7%, 30.9% and 21.2% less time**. Output objects,
+the pipeline fold and regrouping took 8.0%, 12.2% and 10.7% longer.
 
 The chart shows medians of 5 runs with jq and jaq at their defaults.
 

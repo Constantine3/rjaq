@@ -2,25 +2,13 @@
 
 English | [简体中文](roadmap.zh-CN.md)
 
-Our next goal is to summarize long agent traces and model logs without
-retaining every intermediate result. The [AI benchmarks](ai-benchmarks.md)
+We are improving the CLI for agent tools and testing its behavior on
+long traces and model logs. The [AI benchmarks](ai-benchmarks.md)
 track elapsed time and peak resident memory (RSS).
 
 The planned versions are tentative. Scope and timing depend on
 correctness checks, measurements and Rattle support. Each release needs
 a user-visible improvement with evidence in the release notes.
-
-## 0.12.0 · Nested groups and complex traces (P1)
-
-- [Reduce merge costs in #8](https://github.com/Constantine3/rjaq/issues/8)
-  for nested arrays, distinct counts and concurrent statistics. The
-  [source build measurements](ai-benchmarks.md#nested-groups-and-trace-joins)
-  cover time, spill bytes and merge passes for all 7 budget workloads. Keep
-  median peak RSS below 16 MiB for each workload.
-- Extend the scale checks to [retries](../examples/ai/trace-latest.jq) and
-  [OpenTelemetry spans](../examples/ai/otel.jq). Vary trace count and
-  individual trace size separately. Process completed traces incrementally
-  and check final failures, pending calls, missing parents and edge order.
 
 ## Ongoing · CI and release automation (P1)
 
@@ -145,3 +133,15 @@ a user-visible improvement with evidence in the release notes.
   [scale measurements](ai-benchmarks.md#streaming-summaries-and-repeated-grouping).
   At 16× with a 1 MiB grouping budget, both full queries reported
   `materialized=false` and median peak RSS below 5 MiB.
+
+### 0.12.0 · Nested groups and complex traces
+
+- [#8](https://github.com/Constantine3/rjaq/issues/8) shares projected integers across
+  nested groups to reduce merge writes. Median peak RSS stayed below 16 MiB
+  in all 7 [budget workloads](ai-benchmarks.md#nested-groups-and-output).
+- Process [retries](../examples/ai/trace-latest.jq) by run and
+  [OpenTelemetry spans](../examples/ai/otel.jq) by trace. The
+  [scale tests](ai-benchmarks.md#trace-count-and-trace-size) vary trace
+  count and individual trace size. One trace still needs a complete group.
+- [#15](https://github.com/Constantine3/rjaq/issues/15) proves every month
+  length and the Gregorian leap-year rule.
