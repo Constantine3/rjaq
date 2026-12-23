@@ -281,6 +281,35 @@ as the closing event for the outer array. Wrap the whole filter in `first(...)`
 to stop after the first complete row. See the [stream limits](compatibility.md#stream-filters)
 for sparse arrays and incomplete input.
 
+### JSON text sequences
+
+Since 0.14.0, `--seq` reads JSON texts prefixed with the ASCII record
+separator (RS, `0x1e`). Each JSON result starts with RS and ends with a
+newline by default. The first command reports the damaged text on stderr
+and keeps both numbers on stdout. The second extracts one object ID at a
+time from a multiline array.
+
+```sh
+printf '\0361\n\036bad\n\0362\n' | rjaq --seq -c . | od -An -tx1
+# 1e 31 0a 1e 32 0a
+
+printf '\036[\n{"id":1},\n{"id":2}\n]\n' |
+  rjaq --seq -nc --stream 'fromstream(1 | truncate_stream(inputs)) | .id'
+```
+
+After a parse error, `--seq` discards everything up to the next RS.
+`--stream` keeps events already emitted. With `--stream-errors` the error
+appears as `[message,path]` on stdout. Otherwise, put `--json-errors` first
+to get a JSON diagnostic with `"recoverable":true` and `"status":0` on
+stderr. With `-e` the last result still determines the exit status.
+Without `--seq`, `--stream-errors` continues to recover at the next JSONL line.
+
+Ordinary mode holds the current value in memory and `-s` collects the entire
+file. Use `--stream` to select paths or measure very long strings. Keep the
+newline after a top-level number so the reader can tell it is complete.
+Raw string output has no RS prefix. Other codecs and group memory limits
+are unavailable in sequence mode. See the [compatibility notes](compatibility.md#json-text-sequences).
+
 ### Streaming aggregates
 
 For a JSON array or JSONL file, rjaq can count or sum values as it reads
@@ -616,8 +645,8 @@ every codec or any performance bound. We check compatibility with
 ## Tests
 
 Run the local suites with Python 3 after setup. For a release comparison,
-pass the official [jq](https://github.com/jqlang/jq/releases/latest) and
-[jaq](https://github.com/01mf02/jaq/releases/latest) executables to
+pass the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
+[jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) executables to
 `--stable`. The script prints their versions and uses the supplied binaries.
 The `--reference` option selects the separate jaq development suite used by CI.
 
@@ -627,8 +656,8 @@ The `--reference` option selects the separate jaq development suite used by CI.
 ./scripts/test.sh --reference /path/to/jaq-dev
 ```
 
-The release suite compares jq 1.8.2 stream filters and scripting options.
-It also checks 260 jaq 3.2.0 filter signatures on 2,190 inputs.
+The release suite compares stream filters, JSON text sequences and scripting
+options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
@@ -731,7 +760,7 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.13.0
+tag=v0.14.0
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -757,7 +786,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.13.0/release.json` identifies
+installed executable. The build record in `out/v0.14.0/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`

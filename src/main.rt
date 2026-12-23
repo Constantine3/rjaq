@@ -226,12 +226,16 @@ impl Program {
             .unwrap_or_else(|| cli_formats::infer(path));
         cli_formats::check(format).map_err(|e| (2, e))?;
         let mut json = json::Stream::new(reader);
+        if opts.seq && !matches!(format, "json" | "raw" | "raw0") {
+            report.category = "usage";
+            return Err((2, "--seq requires JSON or raw input".to_string()));
+        }
         if opts.json_errors {
             report.file = Some(path.to_string());
             report.input = InputLog::enabled();
             json.diagnostics = report.input.clone();
         }
-        if format == "json" && !opts.stream && !opts.null_input && !opts.slurp
+        if format == "json" && !opts.seq && !opts.stream && !opts.null_input && !opts.slurp
             && opts.max_groups.is_none() && opts.max_group_bytes.is_none()
             && let Some(fields) = selected_fields(&self.expr)
             && let Some(select) = aggregate::Selection::compile(&self.expr, &vars)
@@ -257,7 +261,7 @@ impl Program {
             }
             return Ok(status);
         }
-        if format == "json" && !opts.stream && !opts.null_input
+        if format == "json" && !opts.seq && !opts.stream && !opts.null_input
             && (opts.slurp || (opts.max_groups.is_none() && opts.max_group_bytes.is_none()))
             && let Some((keys, mut plan, tail)) = aggregate::pipeline(
                 &self.expr, &vars, opts.slurp, opts.max_groups,
@@ -311,7 +315,7 @@ impl Program {
             report.category = "usage";
             return Err((2, "--max-groups requires -s and a streamable JSON group or distinct count".to_string()));
         }
-        if format == "json" && !opts.stream && !opts.null_input
+        if format == "json" && !opts.seq && !opts.stream && !opts.null_input
             && let Some(mut root) = aggregate::Node::compile(&self.expr, &vars, opts.slurp)
         {
             use json::ArraySink;
@@ -337,7 +341,7 @@ impl Program {
         if format == "json" && opts.stream && !opts.slurp && !opts.null_input
             && let Some(plan) = json::EventPlan::compile(&self.expr, &vars)
         {
-            let mut events = json::Events::planned(opts.stream_errors, plan);
+            let mut events = json::Events::planned(opts.stream_errors, plan).framed(opts, path);
             let mut runtime = Runtime::new(vars, Vec::new());
             runtime.printer = Some(self.printer.clone());
             while let Some(value) = events.read(&mut json)? {
@@ -348,7 +352,9 @@ impl Program {
         }
         let mut predicate = None;
         let mode = match format {
-            "json" if opts.stream => JsonInput::Events(json::Events::new(opts.stream_errors)),
+            "json" if opts.seq || opts.stream => {
+                JsonInput::Events(json::Events::new(opts.stream_errors).framed(opts, path))
+            }
             "json" if !opts.slurp && !opts.null_input => {
                 match selected_fields(&self.expr) {
                     Some(fields) => {
@@ -521,6 +527,7 @@ struct Records<R: Read + Drop> {
 }
 
 impl<R: Read + Drop + 'static> Records<R> {
+    #[unconfined]
     fn runtime(mut self, vars: Bindings, slurp: bool) -> Result<Runtime, Failure> {
         if matches!(self.format.as_str(), "yaml" | "xml" | "toml") {
             // These formats require UTF-8 up front. Keep parse errors in
@@ -575,6 +582,7 @@ impl<R: Read + Drop + 'static> Records<R> {
         Ok(Runtime::reader(vars, Box::new(move || self.read())))
     }
 
+    #[unconfined]
     fn slurp(mut self) -> Result<Value, Failure> {
         if self.format.as_str() == "raw" {
             let mut bytes = Vec::new();
@@ -589,6 +597,7 @@ impl<R: Read + Drop + 'static> Records<R> {
         Ok(Value::array(values))
     }
 
+    #[unconfined]
     fn read(&mut self) -> Result<Option<Value>, Failure> {
         if !matches!(self.format.as_str(), "json" | "raw" | "raw0") {
             return cli_formats::next(&self.format, self.reader.inner_mut()).map_err(|e| (5, e));
@@ -628,7 +637,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 #[unconfined]
 fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.version {
-        println!("rjaq 0.13.0");
+        println!("rjaq 0.14.0");
         return Ok(0);
     }
     if opts.help {

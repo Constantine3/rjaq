@@ -655,6 +655,7 @@ impl<'a> Keep<'a> {
 #[derive(Clone, Copy, Drop)]
 enum Syntax {
     Input,
+    Sequence { records: bool },
     Filter,
     Embedded,
 }

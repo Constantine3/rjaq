@@ -51,6 +51,20 @@ def main():
         for flag, query, expected in cases:
             check(args.program, source, f"{args.mib} MiB string", [flag], query, expected)
 
+        # Frame one large text and a small successor. Scanning to the
+        # next RS before parsing or while recovering must not buffer it.
+        with source.open("wb") as out:
+            out.write(b'\x1e{"prompt":"')
+            for _ in range(args.mib):
+                out.write(block)
+            out.write(b'"}\n\x1e314\n')
+        check(args.program, source, f"{args.mib} MiB sequence", ["--seq", "--stream"],
+              'select(length == 2 and .[0] == ["prompt"]) | (.[1] | length)', f"\x1e{args.mib << 20}\n".encode())
+        with source.open("r+b") as out:
+            out.write(b"\x1ebad\n")
+        check(args.program, source, f"{args.mib} MiB recovery", ["--seq", "--stream-errors"],
+              'select(.[0] == []) | .[1]', b"\x1e314\n")
+
         # Reconstruct and round-trip one row at a time. Collecting all rows
         # or all events would exceed the RSS budget even for this one array.
         rows = 16384

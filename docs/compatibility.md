@@ -1,8 +1,8 @@
 # Compatibility with jq and jaq
 
 For stable releases see [scripting options](#scripting-options),
-[jaq conversions](#jaq-conversions) and
-[stream filters](#stream-filters). The format examples below were reproduced
+[jaq conversions](#jaq-conversions), [stream filters](#stream-filters)
+and [JSON text sequences](#json-text-sequences). The format examples below were reproduced
 with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 on x86-64 Linux. Those results describe that revision only. Run the examples
 again with `rjaq` in place of `jaq` to compare. The [native tests](../src/tests.rt)
@@ -197,3 +197,32 @@ python3 tests/stream_scale.py ./bazel-bin/rjaq
   nulls per event when filling gaps in arrays. This padding limit is specific
   to rjaq. Dense arrays do not consume it. Slice objects in paths and exact
   jq diagnostics for arbitrary malformed events are outside this scope.
+
+## JSON text sequences
+
+[Sequence cases](../tests/streaming.py) pin [jq 1.8.2](https://github.com/jqlang/jq/tree/jq-1.8.2)
+and include its [shell examples](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/shtest#L60-L97).
+Run the stream commands above to compare stdout and stderr byte for byte,
+including RS and LF, and to check exit status. Both jaq 3.2.0 and the
+pinned development revision reject `--seq` with status 2.
+
+- The reader skips the prefix before the first RS. With no RS at all, it
+  reports an abandoned text at EOF. Empty frames are allowed. Keep a newline
+  after each number. At EOF or an immediate RS, ordinary mode discards a
+  potentially truncated number. Event mode emits it. Incomplete containers
+  followed by whitespace and RS are silently discarded in ordinary mode.
+- Plain warnings retain jq's `jq: ignoring parse error: ` prefix. A warning
+  does not change the last result for `-e`. With `--json-errors`, status 0
+  on a recoverable diagnostic describes that record. Evaluation failures
+  still stop the command. `--stream-errors` sends recovery events to stdout.
+- rjaq always discards the damaged suffix up to the next RS. For instance,
+  after `\036bad\n99\n\0362\n`, jq 1.8.2 can emit both 99 and 2. rjaq emits
+  only 2 and reports the first error once. It applies the same recovery
+  to `input` and `inputs`, where jq may raise an evaluation error. Exact
+  diagnostics for arbitrary malformed tokens, nonstandard numbers and
+  incomplete string fragments can differ. Streaming events already emitted
+  cannot be retracted. Use whole records to keep partial data out of a filter.
+- The [Linux scale check](../tests/stream_scale.py) measures a 1 GiB string
+  and skips a damaged text of the same size under an 8 MiB peak RSS limit
+  with selected event paths. Materializing a whole value or slurping all
+  records requires memory proportional to the data retained.

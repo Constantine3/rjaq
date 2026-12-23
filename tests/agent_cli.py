@@ -62,6 +62,28 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(dest.read_bytes(), expected)
                         self.assertEqual(set(dest.parent.iterdir()), {dest, extra})
 
+    def test_sequence_file_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "x" * 250 + ".json")
+            dest = Path(tmp, ".csv")
+            data = b'\x1e"::7::"\n\x1e"::false::"\n'
+            source.write_bytes(data)
+            source.chmod(0o640)
+            query = 'trimstr("::") | totype(isnumber; error("unexpected value"))'
+            p = run(self.program, ["--seq", "-ci", query, source])
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(b"unexpected value", p.stderr)
+            self.assertEqual(source.read_bytes(), data)
+
+            query = 'trimstr("::") | totype(isnumber; null)'
+            for args, target in [(["-o", dest], dest), (["-i"], source)]:
+                with self.subTest(args=args):
+                    p = run(self.program, ["--seq", "-c", *args, query, source])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                    self.assertEqual(target.read_bytes(), b"\x1e7\n\x1enull\n")
+            self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(set(source.parent.iterdir()), {source, dest})
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
@@ -165,6 +187,36 @@ class AgentCLI(unittest.TestCase):
                     self.assertIsNone(p.poll())
                     self.assertEqual(p.communicate(b'["next"]\n', timeout=5), (b"next", b""))
                     self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
+    def test_sequence_open_pipe(self):
+        # Neither a completed root nor a stream error waits for the next RS.
+        for flags, query, chunk, output in [
+            ([], ".", b"\x1e1\n", b"\x1e1\n"),
+            (["--stream-errors"], ".[1]", b"\x1e[1,]", b"\x1e1\n\x1e[1]\n"),
+            (["-n", "--stream"], "first(fromstream(1|truncate_stream(inputs)))",
+             b'\x1e[{"n":1},', b'\x1e{"n":1}\n'),
+        ]:
+            with self.subTest(query=query), subprocess.Popen(
+                [self.program, "--seq", "-c", *flags, query], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            ) as p:
+                try:
+                    p.stdin.write(chunk)
+                    result = b""
+                    while len(result) < len(output):
+                        self.assertTrue(select.select([p.stdout], [], [], 5)[0])
+                        part = os.read(p.stdout.fileno(), 256)
+                        self.assertTrue(part)
+                        result += part
+                    self.assertEqual(result, output)
+                    if "-n" in flags:
+                        self.assertEqual(p.wait(timeout=5), 0)
+                    else:
+                        self.assertEqual(p.communicate(b"\x1e2\n", timeout=5), (b"\x1e2\n", b""))
+                        self.assertEqual(p.returncode, 0)
                 finally:
                     if p.poll() is None:
                         p.kill()
