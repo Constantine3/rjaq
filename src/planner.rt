@@ -80,9 +80,33 @@ pub(crate) fn choose<'e>(
     Ok(Plan::Regular { input, batch })
 }
 
-// Only a literal path may observe a projected record. A computed index
-// can consult siblings, and input/inputs must still see complete records.
+// Only a chain of mandatory object fields can narrow the read across a
+// pipe or a parenthesized base. Keep the original filter for evaluation.
+fn object_path(expr: &Expr) -> Option<Vec<Value>> {
+    fn append(expr: &Expr, keys: &mut Vec<Value>) -> Option<()> {
+        view::stages(expr, &mut |stage| {
+            let path = view::Path::new(stage)?;
+            // A bare identity or variable is not a lookup stage.
+            if path.steps.is_empty() { return None; }
+            if !matches!(path.base, Expr::Id) {
+                append(path.base, keys)?;
+            }
+            let segment = view::single_keys(path.steps)?;
+            if !segment.iter().all(|k| matches!(k, Value::Str(_))) { return None; }
+            keys.extend(segment);
+            Some(())
+        })
+    }
+
+    let mut keys = Vec::new();
+    append(expr, &mut keys)?;
+    Some(keys)
+}
+
 fn projection(expr: &Expr) -> Option<Vec<Value>> {
+    if let Some(keys) = object_path(expr) { return Some(keys); }
+    // Discard any partial match. The previous rule can still retain the
+    // first path (including optional steps and fixed array indexes).
     let mut first = None;
     view::stages(expr, &mut |stage| {
         if first.is_none() {

@@ -639,10 +639,89 @@ The test checks every answer and peak RSS. These numeric fixtures allow
 per key for counts and 96 for sums. The [0.6.0 report](https://github.com/Constantine3/rjaq/blob/v0.6.0/docs/ai-benchmarks.md#scale-with-the-number-of-groups)
 also covers ten million keys.
 
+## Fixed object paths
+
+The [#41 change](https://github.com/Constantine3/rjaq/issues/41) lets the
+reader skip a 32 MiB `usage.prompt` string while looking up `usage.total`
+through a pipe or parentheses. The previous build kept all of `usage` for
+the pipe and the whole record for the parenthesized filter. Both now read
+the same two keys as `.usage.total`. The reader still validates the entire
+record before the original filter runs. All four filters printed `314`
+followed by a newline with exit status 0 and empty stderr.
+
+This applies to ordinary JSON input with mandatory literal string keys.
+Quoted names can contain dots. Optional lookups, array indexes, computed
+keys and alternatives keep their previous plans.
+
+Both source builds report `rjaq 0.14.0`. The parent is
+[`de9f908`](https://github.com/Constantine3/rjaq/commit/de9f90830a6b47be2c4b3f239c83c7dfbfadd7a5).
+The [query samples](benchmarks/equivalent-path-de9f908.jsonl) and
+[general controls](benchmarks/general-path-de9f908.jsonl) identify each
+build by its executable SHA-256. Both programs ran on CPU 26 on a
+Linux x86-64 host (AMD EPYC 9K65) with Python 3.15.3 and GNU time 1.9.
+Each pair of build and filter had one warmup and five interleaved runs.
+Cells give independent medians of **wall time in ms / peak RSS in MiB**.
+The last column compares each new time with the new `.usage.total` time.
+
+| Filter | `de9f908` | With #41 | Time change | Relative to direct |
+|---|---:|---:|---:|---:|
+| `.usage.total` | 11.910 / 2.305 | 11.863 / 2.305 | -0.39% | 1.000× |
+| `.usage \| .total` | 21.780 / 34.555 | 11.780 / 2.305 | -45.91% | 0.993× |
+| `(.usage).total` | 21.631 / 34.555 | 12.011 / 2.305 | -44.47% | 1.013× |
+| `.usage["total"]` | 11.962 / 2.305 | 11.548 / 2.305 | -3.46% | 0.973× |
+
+The two improved filters each saved 32.250 MiB of peak RSS. Both ran
+within the time limit of 16.83 ms (1.25 times the direct median plus 2 ms).
+The [1 GiB streaming suite](../tests/stream_scale.py) also passed on both builds.
+
+<details>
+<summary>General controls, folds and grouped counts</summary>
+
+The first six rows are the general controls. None slowed by both more
+than 10% and more than 2 ms, or added more than 2 MiB of peak RSS.
+The largest slowdown across these two suites was 5.14% for
+`group_by(.call_id) | . | length`. These are local measurements.
+
+| Case | `de9f908` | With #41 | Time change |
+|---|---:|---:|---:|
+| `copy` | 180.473 / 2.305 | 177.177 / 2.305 | -1.83% |
+| `dynamic` | 220.447 / 2.305 | 221.334 / 2.305 | +0.40% |
+| `update` | 249.538 / 2.305 | 245.090 / 2.305 | -1.78% |
+| `sort` | 89.859 / 84.695 | 90.245 / 84.691 | +0.43% |
+| `input` | 97.468 / 2.305 | 89.371 / 2.305 | -8.31% |
+| `int` | 13.610 / 2.305 | 13.928 / 2.305 | +2.34% |
+| `fold.map` | 11.252 / 2.340 | 11.241 / 2.340 | -0.10% |
+| `fold.parenthesized` | 14.224 / 26.605 | 14.385 / 26.602 | +1.13% |
+| `fold.identity` | 14.285 / 26.609 | 14.449 / 26.605 | +1.15% |
+| `fold.collect` | 11.339 / 2.340 | 11.197 / 2.340 | -1.25% |
+| `group.count` | 40.807 / 6.090 | 41.166 / 6.090 | +0.88% |
+| `group.identity` | 103.406 / 93.664 | 108.726 / 93.660 | +5.14% |
+| `group.tail` | 109.002 / 93.664 | 111.060 / 93.660 | +1.89% |
+| `group.quoted` | 41.622 / 6.090 | 41.499 / 6.090 | -0.30% |
+| `group.key-identity` | 251.342 / 117.418 | 247.121 / 117.414 | -1.68% |
+| `group.ordinary` | 109.386 / 93.520 | 107.370 / 93.516 | -1.84% |
+
+</details>
+
+To repeat the comparison, save a copy of the parent executable at
+`$BEFORE` before building the updated source. Use the same available
+logical CPU for both builds. The [runner](../scripts/bench-queries.py)
+checks stdout, stderr and status on every run, including warmups.
+
+```sh
+BEFORE=./out/issue-41/rjaq-de9f908
+for suite in general equivalent; do
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 > "$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 --check-report "$suite.jsonl" || exit 1
+done
+```
+
 ## Single 1 GiB string
 
-Run the separate comparison on a machine with several GiB of free memory
-and disk space. It uses the same programs on CPU 20 and medians of five runs.
+Run this rjaq 0.12.0 comparison on a machine with several GiB of free memory
+and disk space. It uses CPU 20 and medians of five runs.
 The input contains a single 1 GiB ASCII string followed by a usage object.
 The fixed path and the streaming path return `314`. The streaming character
 count returns `1073741824`. All three jq 1.8.2 queries consistently exited

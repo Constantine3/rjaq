@@ -62,6 +62,28 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
+### 固定对象路径
+
+[包含 #41 的源码构建](docs/ai-benchmarks.md#fixed-object-paths)读取 `usage.total` 时，
+无需在内存中保留同一对象内的 32 MiB 提示词。使用管道或括号时，峰值常驻内存（RSS）
+从 **34.555 MiB 降至 2.305 MiB**。四种写法都返回 `314`。
+这一优化适用于普通 JSON 记录中仅含非可选字符串键的路径。
+
+两个构建的版本号均为 `0.14.0`。下表列出 Linux x86-64 上 5 次测量的中位数，
+每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 过滤器 | `de9f908` | [#41](https://github.com/Constantine3/rjaq/issues/41) |
+|---|---:|---:|
+| `.usage.total` | 11.910 / 2.305 | 11.863 / 2.305 |
+| `.usage \| .total` | 21.780 / 34.555 | 11.780 / 2.305 |
+| `(.usage).total` | 21.631 / 34.555 | 12.011 / 2.305 |
+| `.usage["total"]` | 11.962 / 2.305 | 11.548 / 2.305 |
+
+[其他测试](docs/ai-benchmarks.md#fixed-object-paths)中，耗时增幅最大的两项是
+整数加法和带恒等步骤的分组计数，分别增加了 2.34% 和 5.14%。
+
+### 0.12.0 的历史结果
+
 使用 `-s --max-group-bytes 1048576` 时，rjaq 0.12.0 可以按运行汇总
 [重试](examples/ai/trace-latest.jq)，逐条轨迹汇总
 [OpenTelemetry 追踪区段](examples/ai/otel.jq)，原有过滤器无需改动。

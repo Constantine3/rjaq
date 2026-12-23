@@ -115,6 +115,14 @@ def answers(json_errors):
              if json_errors else b'Error: input starting at line 1: invalid string escape at byte 30\n')
     yield "path", "direct", "malformed", data, (5, b"", error)
 
+    # The second target is valid, but a skipped sibling invalidates its record.
+    data = b'{"usage":{"total":314}}\n' + br'{"usage":{"total":1,"skip":"\q"}}'
+    error = (b'{"kind":"diagnostic","line":2,"byte":29,"file":"<stdin>","category":"input",'
+             b'"message":"input starting at line 2: invalid string escape at byte 29","status":5}\n'
+             if json_errors else b'Error: input starting at line 2: invalid string escape at byte 29\n')
+    for variant in ("pipe", "parenthesized"):
+        yield "path", variant, "malformed-second", data, (5, b"314\n", error)
+
 
 def cases(json_errors):
     yield from answers(json_errors)

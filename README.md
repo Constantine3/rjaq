@@ -63,6 +63,28 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
+### Fixed object paths
+
+The [source build with #41](docs/ai-benchmarks.md#fixed-object-paths) reads
+`usage.total` without storing a 32 MiB prompt beside it. With a pipe or
+parentheses, peak RSS fell from **34.555 MiB to 2.305 MiB**. All four filters
+returned `314`. This applies to ordinary JSON records and mandatory string keys.
+
+Both builds report `0.14.0`. Each cell shows median **ms / peak RSS in MiB**
+over 5 runs on Linux x86-64.
+
+| Filter | `de9f908` | [#41](https://github.com/Constantine3/rjaq/issues/41) |
+|---|---:|---:|
+| `.usage.total` | 11.910 / 2.305 | 11.863 / 2.305 |
+| `.usage \| .total` | 21.780 / 34.555 | 11.780 / 2.305 |
+| `(.usage).total` | 21.631 / 34.555 | 12.011 / 2.305 |
+| `.usage["total"]` | 11.962 / 2.305 | 11.548 / 2.305 |
+
+The largest slowdowns in the [other measurements](docs/ai-benchmarks.md#fixed-object-paths)
+were 2.34% for integer addition and 5.14% for a group count with an identity stage.
+
+### Earlier results for 0.12.0
+
 rjaq 0.12.0 processes the [retry](examples/ai/trace-latest.jq) and
 [OpenTelemetry](examples/ai/otel.jq) summaries one run or trace at a time
 with `-s --max-group-bytes 1048576`. The filters work unchanged.
