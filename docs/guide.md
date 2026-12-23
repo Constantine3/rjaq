@@ -172,9 +172,13 @@ Place `--json-errors` first so it is active if a later option fails. Each
 uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
 a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
 and numeric exit `status`. When available, `file` identifies the input or
-filter. When `-i` and `-o` conflict, the single `usage` diagnostic names
-the destination in `file`. Filter syntax errors use a zero-based `byte` in
-the source. For JSON records, `line` is the first line of the record,
+filter that failed. If rjaq cannot create, flush or rename the temporary
+file for `-o`, the current source build reports the destination in `file`
+exactly as supplied. The same applies to the single `usage` diagnostic
+when `-i` and `-o` conflict.
+
+Filter syntax errors use a zero-based `byte` in the source.
+For JSON records, `line` is the first line of the record,
 counted from 1, and the byte offset starts at the beginning of that line.
 Stream errors include the reader's line, `column` and `path`. A column can
 be 0 at a line break.
