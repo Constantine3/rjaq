@@ -619,8 +619,8 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 For 0.12.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-The [current source](../scripts/check-dialect.py) has 56 `#[total]` annotations
-and 202 `ensures` clauses across `src/`. Each operation can generate
+The [current source](../scripts/check-dialect.py) has 61 `#[total]` annotations
+and 216 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -631,6 +631,7 @@ additional proof obligations.
 | [Integer limbs](../src/bigint/limb.rt) | Decimal digits, base decomposition, arithmetic bounds, carries and borrows |
 | [Integer blocks](../src/bigint/block.rt) | Ghost bounds on two-limb blocks, exact add, subtract, decimal extension and multiply-add |
 | [Cursors](../src/cursor.rt) | Progress, saturating bounds, parser depth |
+| [Input modes](../src/planner/mode.rt) | Necessary and sufficient conditions for attempting each optimized reader, and which unmatched group limit to report |
 | [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
 | [Grouping byte budget](../src/aggregate/spill.rt) | Check whether a projected row fits without overflowing the byte count |
 | [Group reservations](../src/aggregate/budget.rt) | Compute remaining capacity across live buffers and verify shrinking or replacing a reservation |
@@ -644,6 +645,19 @@ additional proof obligations.
 
 [Property tests](../src/laws.rt) check assertions for arbitrary arguments
 under `#[total]` and exercise the compiled code on boundary inputs.
+
+After format validation the [planner](../src/planner.rt) uses the proved
+mode checks to decide which readers it may try. For example, JSON event
+projection requires `--stream` or `--stream-errors` and excludes `-n`, `-s`
+and both group limits. It permits `--seq` with either stream option. If
+aggregate recognition fails, `--max-group-bytes` takes precedence over
+`--max-groups` and either limit prevents fallback.
+
+The proof covers mode eligibility. The filter must still match a recognizer,
+and an aggregate can still reject a budget. [Native tests](../src/planner/tests.rt)
+check all 128 flag combinations against an independent table and exercise
+the dispatcher. [CLI tests](../tests/streaming.py) check output, diagnostics
+and recovery.
 
 ### Limits of the proofs
 

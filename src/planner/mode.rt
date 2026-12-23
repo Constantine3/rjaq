@@ -1,0 +1,112 @@
+//! Eligibility after format validation. A filter must still match the reader.
+use crate::cli::Options;
+
+#[derive(Clone, Copy, Drop)]
+pub(super) struct Mode {
+    json: bool,
+    seq: bool,
+    stream: bool,
+    null_input: bool,
+    slurp: bool,
+    groups: bool,
+    bytes: bool,
+}
+
+#[derive(Clone, Copy, Drop, PartialEq)]
+pub(super) enum Limit {
+    Groups,
+    Bytes,
+}
+
+impl Mode {
+    pub(super) fn new(format: &str, opts: &Options) -> Self {
+        Self {
+            json: format == "json",
+            seq: opts.seq,
+            stream: opts.stream,
+            null_input: opts.null_input,
+            slurp: opts.slurp,
+            groups: opts.max_groups.is_some(),
+            bytes: opts.max_group_bytes.is_some(),
+        }
+    }
+
+    #[total]
+    pub(super) fn projection(self) -> bool
+        ensures projection_requires {
+            result ≡ true → self.json ≡ true × self.seq ≡ false × self.stream ≡ false ×
+            self.null_input ≡ false × self.slurp ≡ false × self.groups ≡ false × self.bytes ≡ false
+        }
+        ensures projection_accepts {
+            self.json ≡ true → self.seq ≡ false → self.stream ≡ false → self.null_input ≡ false →
+            self.slurp ≡ false → self.groups ≡ false → self.bytes ≡ false → result ≡ true
+        }
+    {
+        self.json && !self.seq && !self.stream && !self.null_input && !self.slurp && !self.groups && !self.bytes
+    }
+
+    #[total]
+    pub(super) fn aggregate(self) -> bool
+        ensures aggregate_requires {
+            result ≡ true → self.json ≡ true × self.seq ≡ false × self.stream ≡ false × self.null_input ≡ false
+        }
+        ensures limits_require_slurp {
+            result ≡ true → self.slurp ≡ false → self.groups ≡ false × self.bytes ≡ false
+        }
+        ensures aggregate_slurped {
+            self.json ≡ true → self.seq ≡ false → self.stream ≡ false → self.null_input ≡ false →
+            self.slurp ≡ true → result ≡ true
+        }
+        ensures aggregate_unlimited {
+            self.json ≡ true → self.seq ≡ false → self.stream ≡ false → self.null_input ≡ false →
+            self.groups ≡ false → self.bytes ≡ false → result ≡ true
+        }
+    {
+        self.json && !self.seq && !self.stream && !self.null_input &&
+            (self.slurp || (!self.groups && !self.bytes))
+    }
+
+    #[total]
+    pub(super) fn summary(self) -> bool
+        ensures summary_requires {
+            result ≡ true → self.json ≡ true × self.seq ≡ false × self.stream ≡ false ×
+            self.null_input ≡ false × self.groups ≡ false × self.bytes ≡ false
+        }
+        ensures summary_accepts {
+            self.json ≡ true → self.seq ≡ false → self.stream ≡ false → self.null_input ≡ false →
+            self.groups ≡ false → self.bytes ≡ false → result ≡ true
+        }
+    {
+        self.json && !self.seq && !self.stream && !self.null_input && !self.groups && !self.bytes
+    }
+
+    // Framing is independent of event projection, including --stream-errors.
+    #[total]
+    pub(super) fn events(self) -> bool
+        ensures events_require {
+            result ≡ true → self.json ≡ true × self.stream ≡ true × self.null_input ≡ false ×
+            self.slurp ≡ false × self.groups ≡ false × self.bytes ≡ false
+        }
+        ensures events_accept {
+            self.json ≡ true → self.stream ≡ true → self.null_input ≡ false →
+            self.slurp ≡ false → self.groups ≡ false → self.bytes ≡ false → result ≡ true
+        }
+    {
+        self.json && self.stream && !self.null_input && !self.slurp && !self.groups && !self.bytes
+    }
+
+    // Only consulted after the aggregate recognizer declines.
+    #[total]
+    pub(super) fn unmatched_limit(self) -> Option<Limit>
+        ensures bytes_first { self.bytes ≡ true → result ≡ Some types.planner-mode-Limit.Bytes }
+        ensures groups_only {
+            self.bytes ≡ false → self.groups ≡ true → result ≡ Some types.planner-mode-Limit.Groups
+        }
+        ensures unlimited { self.bytes ≡ false → self.groups ≡ false → result ≡ None }
+        ensures fallback_requires { result ≡ None → self.bytes ≡ false × self.groups ≡ false }
+    {
+        if self.bytes { return Some(Limit::Bytes); }
+        if self.groups { return Some(Limit::Groups); }
+        None
+    }
+}
