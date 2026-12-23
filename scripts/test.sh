@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The jaq release and the later CI build have the same version string but
+# The jaq release and the pinned development build have the same version string but
 # different filters. Select the inventory explicitly and show both controls.
 jq_args=()
 filter_args=("$@")

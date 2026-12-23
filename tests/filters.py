@@ -211,7 +211,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", help="path to rjaq")
     reference = parser.add_mutually_exclusive_group(required=True)
-    reference.add_argument("--reference", help="path to the development jaq used in CI")
+    reference.add_argument("--reference", help="path to the pinned development build of jaq")
     reference.add_argument("--jaq-release", help="path to the official jaq 3.2.0 binary")
     parser.add_argument("--source", type=Path, help="check signatures against matching jaq source")
     args = parser.parse_args()

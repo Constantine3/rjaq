@@ -10,22 +10,33 @@ The planned versions are tentative. Scope and timing depend on
 correctness checks, measurements and Rattle support. Each release needs
 a user-visible improvement with evidence in the release notes.
 
-## Ongoing · CI workers (P1)
+## Pull requests and releases
 
-- [Continuous integration (#11)](https://github.com/Constantine3/rjaq/issues/11)
-  checks the dialect, bilingual documentation and charts on pull requests.
-  [Configure workers](guide.md) for seeded differential tests, Rattle proofs, native tests,
-  [upstream compatibility checks](../tests/upstream/README.md) and performance
-  comparisons. Track peak RSS and throughput over releases.
+The [workflow](../.github/workflows/ci.yml) checks the dialect, bilingual
+documentation, charts and release scripts on each pull request. Before
+publishing a release, [verify the candidate locally](guide.md) with Rattle
+proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
+and performance comparisons. Attach `verification.zip` to the release so
+readers can compare timing, peak RSS, throughput and spill costs.
 
 ## Long-term · Stability and support before 1.0
 
-- Define [CLI stability and maintenance policies (#13)](https://github.com/Constantine3/rjaq/issues/13),
-  including compatibility commitments. Document the license once the
-  project owner selects the terms.
+These goals can ship independently across 0.x releases. Open an issue
+when a specific change has a testable outcome.
+
+- Define stable flags, output formats, exit statuses, diagnostic fields and
+  memory limits. Link each guarantee to a test or example. Identify extensions
+  and [differences from pinned jaq and jq](compatibility.md).
+- Document compatibility changes, deprecations, maintenance releases, tested
+  platforms, toolchain revisions and regression reporting in both languages.
 - Extend Rattle contracts for parser state, field selection and aggregation.
-  Reduce bootstrap costs and revisit macOS and Linux ARM64 when a verified
-  toolchain is available.
+  Keep the [guide](guide.md) explicit about which properties have proofs
+  and which rely on tests.
+- Measure bootstrap costs and document how to reuse the compiler. Revisit
+  macOS and Linux ARM64 once a verified toolchain is available. Record
+  build, proof, test and installation results before adding platform support.
+- Once the project owner selects a license, add the approved text and
+  document the policy in both languages.
 - Further ideas include incremental parsing for other input formats and
   REPL editing and completion.
 

@@ -648,7 +648,7 @@ Run the local suites with Python 3 after setup. For a release comparison,
 pass the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) executables to
 `--stable`. The script prints their versions and uses the supplied binaries.
-The `--reference` option selects the separate jaq development suite used by CI.
+The `--reference` option selects the jaq development suite used for local verification.
 
 ```sh
 ./scripts/test.sh
@@ -686,68 +686,56 @@ The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
-### Continuous integration
+### Pull request checks
 
-Run the [workflow](../.github/workflows/ci.yml) jobs from the repository root.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs the same
+checks on every pull request, on pushes to `main` and on manual runs.
+It checks the dialect, bilingual documentation, charts and release metadata.
+It also rejects broken fixtures and replays a failed differential case.
+Run these checks from the repository root with Python alone.
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
-./scripts/ci.sh verify
-./scripts/ci.sh bench
 ```
 
-Every pull request runs the Python checks for the dialect, translations
-and charts. The second command confirms that a missing dialect and a
-roadmap mismatch each fail the job in a temporary copy.
+### Local verification and benchmarks
 
-For the other jobs, configure `RJAQ_PROOF_RUNNER` and `RJAQ_BENCH_RUNNER`
-as repository variables containing labels of isolated Linux x86-64 workers.
-Use AVX2, the [build prerequisites](#build), the test tools above, GNU time,
-curl and a dedicated benchmark host. Set `RATTLE_HOME` to reuse the pinned
-checkout on both workers. Each job needs its label. Benchmarks also
-require a passing verification job.
-Fork pull requests run the Python checks only. The other triggers are
-same-repository pull requests, pushes to `main` and manual runs.
-
-#### Setting up the workers
-
-GitHub [warns against persistent self-hosted workers on public repositories](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners).
-Leave both labels unset until isolated machines are available. Use fresh
-VMs with no personal credentials or access to private networks. Build the
-pinned compiler into the VM image and discard the VM after each job.
-The fork check in the workflow alone cannot isolate a machine.
-
-1. Prepare Linux x86-64 images with AVX2, at least 32 GiB RAM and room for
-   the build and temporary files. Allow 50 GiB of free disk as a starting
-   point. Run `./scripts/ci.sh verify` and `./scripts/ci.sh bench` on the
-   respective images before registration. Keep the benchmark host idle.
-2. In [Actions runners](https://github.com/Constantine3/rjaq/settings/actions/runners),
-   select **New self-hosted runner**, Linux and x64. Follow the download and
-   checksum steps. Add `--ephemeral --labels rjaq-proof` to the generated
-   configuration command on the first VM and `--ephemeral --labels rjaq-bench`
-   on the second. Keep the default labels. Start each runner with `./run.sh`.
-   [Ephemeral runners](https://docs.github.com/en/actions/reference/runners/self-hosted-runners-reference)
-   handle one job each. Provision a replacement VM for each subsequent job.
-3. Once both runners are online, set matching repository variables and
-   trigger a run from a trusted checkout of `main`. Check the two artifacts.
+Before a release, use a clean, trusted checkout on a quiet Linux x86-64
+machine with AVX2, the [build prerequisites](#build), the test tools above,
+GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
+files. Use the version printed by the candidate, even before tagging it.
 
 ```sh
-gh variable set RJAQ_PROOF_RUNNER --body rjaq-proof
-gh variable set RJAQ_BENCH_RUNNER --body rjaq-bench
-gh workflow run ci.yml --ref main
+python3 scripts/release.py verify v0.14.0
 ```
 
-The verification job builds the pinned jaq reference, runs the native and
-CLI suites and checks the upstream inventory. `JAQ_SOURCE` can point to a
-local clone and `JAQ_REFERENCE` to a matching binary. The performance job
-checks the SHA-256 of the 0.10.0 baseline before running the large fixtures
-and scale comparisons. Set `RJAQ_BASELINE` to reuse a downloaded binary.
-The workflow archives `out/ci/` even on failure. It includes build identities,
-the upstream report, timing and memory samples, and the seed, arguments,
-input and both outputs of a failing [differential case](../tests/differential.py).
-Use `CI_REPORTS` to select another local report directory.
+The [release helper](../scripts/release.py) runs the following steps in order.
+You can also run each step separately to diagnose a failure.
+
+- `./scripts/ci.sh verify` checks the Rattle verdicts for the executable and
+  test harness, runs native, CLI and seeded [differential tests](../tests/differential.py),
+  and checks the pinned jaq inventory. Set `JAQ_SOURCE` to reuse a local
+  clone or `JAQ_REFERENCE` to reuse a matching reference binary.
+- `./scripts/ci.sh bench` verifies the SHA-256 of the 0.10.0 baseline,
+  runs the stream, response and group scale tests, and compares the two
+  binaries on budget, summary and trace workloads. Set `RJAQ_BASELINE`
+  to reuse a downloaded binary. Keep other workloads idle while measuring.
+
+The helper writes `out/ci/verification.zip` after both steps pass on the
+same source revision, compiler and executable. Use `--verification DIR`
+or `CI_REPORTS` to choose another report directory. The archive includes
+build identities, native results, differential seeds and counts, the
+per-case upstream report and raw performance samples under `performance/`.
+Each sample pair gives elapsed milliseconds and peak RSS in MiB.
+The reports also record throughput, spill bytes and merge passes.
+
+A failed comparison leaves the seed, arguments, input, stdout, stderr
+and exit statuses under `differential/` for local replay. Running either
+step alone invalidates the local `verified.sha256` manifest. Rerun the full
+command before a release. To check an extracted archive, run
+`sha256sum -c verified.sha256` from its root.
 
 ## Linux release rehearsal
 
@@ -767,11 +755,11 @@ python3 scripts/release.py formula "$tag"
 
 Review and commit the changes after the dialect and documentation checks.
 Run the following commands on that clean revision. To reuse a successful
-verification artifact from that revision, skip the first command and pass
+local verification archive from that revision, skip the first command and pass
 `--verification DIR` pointing to the extracted reports.
 
 ```sh
-./scripts/ci.sh verify
+python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
 
@@ -790,8 +778,10 @@ installed executable. The build record in `out/v0.14.0/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
-on that commit. Publish only `rjaq-linux-x86_64` and `SHA256SUMS` from the staged
-directory. Verify the published downloads using the direct installation steps.
+on that commit. Publish `rjaq-linux-x86_64`, its `SHA256SUMS` file and
+`verification.zip` from the staged directory. Include the archive checksum
+from `verification_sha256` in the release notes. Verify the published binary
+using the direct installation steps and check the archive against that checksum.
 
 ## Scope
 

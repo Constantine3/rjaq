@@ -156,7 +156,7 @@ With input `"1 2"`, `[try tonumber catch null]` gives `[null]` in both
 tools. jaq 3.2.0 returns `[1,2]`. The builtin tests check these results
 separately, including trailing whitespace and malformed text.
 
-Both the release and the development build used by CI report `jaq 3.2.0`.
+Both the release and the development build used for local verification report `jaq 3.2.0`.
 Use `--jaq-release` with the official binary and its matching source tree.
 The [filter suite](../tests/filters.py) checks 260 signatures from the
 release, excluding the interactive `repl`. The development suite keeps
