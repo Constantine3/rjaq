@@ -379,8 +379,8 @@ ID 建立一次排序索引，供多个父节点查询复用。混合类型、�
 python3 scripts/check-dialect.py
 ```
 
-[检查脚本](../scripts/check-dialect.py)会扫描 `src/`，检查是否存在 Rust 文件或切换到
-Rust 方言的声明，并报告模块数、代码行数和合约数量。
+[检查脚本](../scripts/check-dialect.py)会核对根模块的方言声明，扫描 `src/` 中的
+Rust 文件和切换到 Rust 方言的声明，并报告模块数、代码行数和合约数量。
 
 ## Rattle 形式化验证
 
@@ -477,6 +477,59 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 
 完整测试包含 716 项集成和 REPL 检查、579 个手册示例、100 条 shell 命令和
 133 项补充命令行检查。只有原始 Rust 测试套件会直接调用 Rust 内部 API。
+
+### 持续集成
+
+在仓库根目录运行[工作流](../.github/workflows/ci.yml)的各项任务。
+
+```sh
+./scripts/ci.sh check
+python3 tests/ci_checks.py
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+```
+
+每个 PR 都会用 Python 检查方言、翻译和图表。第二条命令在临时副本中验证，
+删除方言声明或让路线图的双语版本出现差异都会导致检查失败。
+
+其余任务通过仓库变量 `RJAQ_PROOF_RUNNER` 和 `RJAQ_BENCH_RUNNER` 指定
+相互隔离的 Linux x86-64 运行器标签。机器需要支持 AVX2，具备[构建环境](#构建)、
+上述测试工具、GNU time 和 curl。性能测试使用专用机器。可在两台机器上通过
+`RATTLE_HOME` 复用指定版本的源码。未配置标签时相应任务停用，性能测试还要求验证任务通过。
+来自派生仓库的 PR 只运行 Python 检查。其余触发方式包括同仓库 PR、推送到
+`main` 和手动运行。
+
+#### 配置运行器
+
+GitHub [提醒公开仓库注意自托管运行器的风险](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)。
+准备好隔离环境前，先将两个标签变量留空。每次任务使用全新的虚拟机，移除个人凭据，
+禁止访问内网。将固定版本的编译器预装进镜像，任务结束后销毁虚拟机。
+单靠工作流中检查 PR 来源的条件无法隔离机器。
+
+1. 准备支持 AVX2 的 Linux x86-64 镜像，至少配备 32 GiB 内存。构建和临时文件
+   建议先预留 50 GiB 可用磁盘。在注册前分别在两种镜像上运行
+   `./scripts/ci.sh verify` 和 `./scripts/ci.sh bench`。性能测试期间保持宿主机空闲。
+2. 在 [Actions 运行器设置](https://github.com/Constantine3/rjaq/settings/actions/runners)
+   选择 **New self-hosted runner**、Linux 和 x64，按页面说明下载并校验。
+   在页面生成的配置命令后追加参数，第一台使用 `--ephemeral --labels rjaq-proof`，
+   第二台使用 `--ephemeral --labels rjaq-bench`，保留默认标签。
+   分别用 `./run.sh` 启动。[一次性运行器](https://docs.github.com/en/actions/reference/runners/self-hosted-runners-reference)
+   每次只执行一项任务，后续任务需要新的虚拟机。
+3. 确认两台运行器都在线后，设置与标签匹配的仓库变量，从可信的 `main` 检出目录
+   触发一次工作流，核对两份归档。
+
+```sh
+gh variable set RJAQ_PROOF_RUNNER --body rjaq-proof
+gh variable set RJAQ_BENCH_RUNNER --body rjaq-bench
+gh workflow run ci.yml --ref main
+```
+
+验证任务构建指定版本的 jaq 参考程序，运行原生与命令行测试并核对上游用例清单。
+可以用 `JAQ_SOURCE` 指定本地克隆，用 `JAQ_REFERENCE` 指定匹配的二进制文件。
+性能任务先核对 0.10.0 基线的 SHA-256，再运行大文件与规模对比测试。
+可用 `RJAQ_BASELINE` 复用已下载的程序。工作流即使失败也会归档 `out/ci/`，
+其中包括构建版本信息、上游报告、耗时与内存样本，以及[差分用例](../tests/differential.py)
+失败时的种子、参数、输入和双方输出。可用 `CI_REPORTS` 指定其他本地报告目录。
 
 ## 适用范围
 

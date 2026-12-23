@@ -438,8 +438,9 @@ failures before committing.
 python3 scripts/check-dialect.py
 ```
 
-The [checker](../scripts/check-dialect.py) scans `src/` for Rust files and
-Rust dialect overrides. It also reports module, line and contract counts.
+The [checker](../scripts/check-dialect.py) checks the root declaration and
+scans `src/` for Rust files and Rust dialect overrides. It also reports
+module, line and contract counts.
 
 ## Formal verification with Rattle
 
@@ -557,6 +558,68 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
+
+### Continuous integration
+
+Run the [workflow](../.github/workflows/ci.yml) jobs from the repository root.
+
+```sh
+./scripts/ci.sh check
+python3 tests/ci_checks.py
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+```
+
+Every pull request runs the Python checks for the dialect, translations
+and charts. The second command confirms that a missing dialect and a
+roadmap mismatch each fail the job in a temporary copy.
+
+For the other jobs, configure `RJAQ_PROOF_RUNNER` and `RJAQ_BENCH_RUNNER`
+as repository variables containing labels of isolated Linux x86-64 workers.
+Use AVX2, the [build prerequisites](#build), the test tools above, GNU time,
+curl and a dedicated benchmark host. Set `RATTLE_HOME` to reuse the pinned
+checkout on both workers. Each job needs its label. Benchmarks also
+require a passing verification job.
+Fork pull requests run the Python checks only. The other triggers are
+same-repository pull requests, pushes to `main` and manual runs.
+
+#### Setting up the workers
+
+GitHub [warns against persistent self-hosted workers on public repositories](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners).
+Leave both labels unset until isolated machines are available. Use fresh
+VMs with no personal credentials or access to private networks. Build the
+pinned compiler into the VM image and discard the VM after each job.
+The fork check in the workflow alone cannot isolate a machine.
+
+1. Prepare Linux x86-64 images with AVX2, at least 32 GiB RAM and room for
+   the build and temporary files. Allow 50 GiB of free disk as a starting
+   point. Run `./scripts/ci.sh verify` and `./scripts/ci.sh bench` on the
+   respective images before registration. Keep the benchmark host idle.
+2. In [Actions runners](https://github.com/Constantine3/rjaq/settings/actions/runners),
+   select **New self-hosted runner**, Linux and x64. Follow the download and
+   checksum steps. Add `--ephemeral --labels rjaq-proof` to the generated
+   configuration command on the first VM and `--ephemeral --labels rjaq-bench`
+   on the second. Keep the default labels. Start each runner with `./run.sh`.
+   [Ephemeral runners](https://docs.github.com/en/actions/reference/runners/self-hosted-runners-reference)
+   handle one job each. Provision a replacement VM for each subsequent job.
+3. Once both runners are online, set matching repository variables and
+   trigger a run from a trusted checkout of `main`. Check the two artifacts.
+
+```sh
+gh variable set RJAQ_PROOF_RUNNER --body rjaq-proof
+gh variable set RJAQ_BENCH_RUNNER --body rjaq-bench
+gh workflow run ci.yml --ref main
+```
+
+The verification job builds the pinned jaq reference, runs the native and
+CLI suites and checks the upstream inventory. `JAQ_SOURCE` can point to a
+local clone and `JAQ_REFERENCE` to a matching binary. The performance job
+checks the SHA-256 of the 0.10.0 baseline before running the large fixtures
+and scale comparisons. Set `RJAQ_BASELINE` to reuse a downloaded binary.
+The workflow archives `out/ci/` even on failure. It includes build identities,
+the upstream report, timing and memory samples, and the seed, arguments,
+input and both outputs of a failing [differential case](../tests/differential.py).
+Use `CI_REPORTS` to select another local report directory.
 
 ## Scope
 

@@ -19,9 +19,9 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 
 ## 持续改进 · CI 与发布自动化（P1）
 
-- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)将覆盖每个 PR。
-  检查方言、双语文档和图表。将固定种子的差分用例纳入仓库。
-  在专用机器上运行 Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
+- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)在每个 PR 上检查方言、双语文档和图表。
+  [配置运行器](guide.zh-CN.md)后，运行固定种子的差分测试、
+  Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
   和性能对比，跟踪各版本的峰值 RSS 和吞吐量。
 - [自动发布 Linux x86-64 版本（#12）](https://github.com/Constantine3/rjaq/issues/12)，
   生成可复现的二进制文件和校验文件，更新 [Homebrew 配方](../Formula/rjaq.rb)。

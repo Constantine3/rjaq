@@ -24,11 +24,11 @@ a user-visible improvement with evidence in the release notes.
 
 ## Ongoing · CI and release automation (P1)
 
-- Set up [continuous integration (#11)](https://github.com/Constantine3/rjaq/issues/11)
-  to check the dialect, bilingual documentation and charts on pull requests.
-  Check in seeded differential tests. Run Rattle proofs, native tests,
+- [Continuous integration (#11)](https://github.com/Constantine3/rjaq/issues/11)
+  checks the dialect, bilingual documentation and charts on pull requests.
+  [Configure workers](guide.md) for seeded differential tests, Rattle proofs, native tests,
   [upstream compatibility checks](../tests/upstream/README.md) and performance
-  comparisons on dedicated workers. Track peak RSS and throughput over releases.
+  comparisons. Track peak RSS and throughput over releases.
 - Automate [Linux x86-64 releases (#12)](https://github.com/Constantine3/rjaq/issues/12)
   with reproducible binaries, checksums and updates to the [Homebrew formula](../Formula/rjaq.rb).
   Match the tag to `--version` and verify both clean installs and upgrades.
