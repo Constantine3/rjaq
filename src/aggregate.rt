@@ -461,6 +461,31 @@ pub(crate) fn plan(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Pla
     Some((path, Plan::new(Spec { kind, field, test, eager_map })))
 }
 
+// Match one identity in an entire slurped count. Keep the original splits
+// so an existing group tail still belongs to the ordinary pipeline rule.
+pub(crate) fn identity_count(expr: &Expr) -> Option<Plan> {
+    let (left, Some(right)) = view::split(expr) else { return None; };
+    let (group, count, in_key) = match (view::split(left), view::split(right)) {
+        ((group, None), (Expr::Id, Some(count))) => (group, count, false),
+        ((group, Some(count)), (Expr::Id, None)) => (group, count, false),
+        ((group, None), (count, None)) => (group, count, true),
+        _ => return None,
+    };
+    let Expr::Call(name, args) = group else { return None; };
+    if name != "group_by" || !length(count) { return None; }
+    let [key] = args.as_slice() else { return None; };
+    let field = if in_key {
+        let (Expr::Id, Some(field)) = view::split(key) else { return None; };
+        field
+    } else {
+        key
+    };
+    let keys = path(field, None)?;
+    if !matches!(keys.as_slice(), [Value::Str(_)]) { return None; }
+    let grouping = groups::Grouping::count(vec![keys], None);
+    Some(Plan::new(Spec::new(Kind::Groups(grouping), Field::default())))
+}
+
 // Slurp consumes the entire file before any output. Once a pure grouping
 // has produced its summary, the rest of the filter can use the ordinary
 // evaluator with an exhausted input cursor, including additional groups.

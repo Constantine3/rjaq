@@ -62,6 +62,28 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
+### 统计不同分组的数量
+
+对普通 JSON 输入使用 `-s` 时，[包含 #43 的源码构建](docs/ai-benchmarks.md#counting-distinct-groups)
+可以只用键索引统计单个非可选字段的不同取值数。在 200,000 行输入上，五种写法均返回
+`100000`。其中三种带恒等步骤（`.`）的写法，峰值常驻内存（RSS）从
+**93.664–117.418 MiB 降至 6.094 MiB**，耗时缩短了 62.00%–82.99%。
+
+两个构建的版本号均为 `0.14.0`。下表列出 Linux x86-64 上 5 次测量的中位数，
+每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 过滤器 | `eb97104` | [#43](https://github.com/Constantine3/rjaq/issues/43) |
+|---|---:|---:|
+| `group_by(.call_id) \| length` | 41.021 / 6.090 | 40.906 / 6.094 |
+| `group_by(.call_id) \| . \| length` | 107.322 / 93.664 | 39.745 / 6.094 |
+| `(group_by(.call_id) \| length) \| .` | 105.921 / 93.664 | 40.252 / 6.094 |
+| `group_by(.["call_id"]) \| length` | 41.693 / 6.090 | 40.348 / 6.094 |
+| `group_by(. \| .call_id) \| length` | 236.649 / 117.418 | 40.251 / 6.094 |
+
+指定 `--max-groups` 或 `--max-group-bytes` 时，上述三种带 `.` 的写法仍以状态码 2 退出。
+需要[显式限制](docs/ai-benchmarks.md#explicit-group-limits)时，请用表中第一种或第四种写法。
+六项通用对照的耗时增加了 0.52%–7.16%，普通求值器执行同一计数的耗时增加了 4.47%。
+
 ### 固定对象路径
 
 [包含 #41 的源码构建](docs/ai-benchmarks.md#fixed-object-paths)读取 `usage.total` 时，

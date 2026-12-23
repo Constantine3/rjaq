@@ -168,7 +168,6 @@ pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grou
     let Expr::Call(name, args) = left else { return None; };
     let [key] = args.as_slice() else { return None; };
     let mut keys = Vec::new();
-    let mut stats = Vec::new();
     let distinct = name == "unique_by" && length(right);
     let mapped = name == "map" && matches!(right, Expr::Pipe(u, n)
         if matches!(u.as_ref(), Expr::Call(k, a) if k == "unique" && a.is_empty()) && length(n));
@@ -184,30 +183,34 @@ pub(super) fn compile(left: &Expr, right: &Expr, vars: &Bindings) -> Option<Grou
         Some(expr) if mapped => keys.push(path(expr, None)?),
         Some(expr) => key_paths(expr, &mut keys)?,
     }
-    let output = if length(right) || mapped {
-        Output::Count
-    } else {
-        let Expr::Call(map, args) = right else { return None; };
-        if map != "map" { return None; }
-        let [body] = args.as_slice() else { return None; };
-        if let Expr::Object(pairs) = body {
-            let mut names = Vec::new();
-            for (name, value) in pairs {
-                let Expr::Literal(Value::Str(k)) = name else { return None; };
-                names.push(k.clone());
-                stats.push(stat(value.as_ref()?, vars)?);
-            }
-            Output::Object(names)
-        } else {
-            stats.push(stat(body, vars)?);
-            Output::Scalar
+    if length(right) || mapped {
+        return Some(Grouping::count(keys, test));
+    }
+    let Expr::Call(map, args) = right else { return None; };
+    if map != "map" { return None; }
+    let [body] = args.as_slice() else { return None; };
+    let mut stats = Vec::new();
+    let output = if let Expr::Object(pairs) = body {
+        let mut names = Vec::new();
+        for (name, value) in pairs {
+            let Expr::Literal(Value::Str(k)) = name else { return None; };
+            names.push(k.clone());
+            stats.push(stat(value.as_ref()?, vars)?);
         }
+        Output::Object(names)
+    } else {
+        stats.push(stat(body, vars)?);
+        Output::Scalar
     };
     let packed = NestedFields::compile(&stats);
     Some(Grouping { keys, test, stats, output, limit: None, end: End::Array, packed })
 }
 
 impl Grouping {
+    pub(super) fn count(keys: Vec<Vec<Value>>, test: Option<condition::Test>) -> Self {
+        Self { keys, test, stats: Vec::new(), output: Output::Count, limit: None, end: End::Array, packed: None }
+    }
+
     // Only a mapped grouping produces an array. A distinct count already
     // returns a scalar, so its tail must run in the ordinary evaluator.
     pub(super) fn fold_tail(&mut self, expr: &Expr) -> bool {
@@ -435,6 +438,31 @@ pub(super) struct Sorted<'a, 'b, 'e> {
 }
 
 fn evaluation(error: String) -> Failure { (5, error) }
+
+#[test]
+fn distinct_counts_only_index_the_requested_field() {
+    use crate::json::ArraySink;
+    use crate::planner::{choose, Plan};
+    let mut opts = crate::cli::Options::default();
+    opts.slurp = true;
+    for (code, field) in [
+        ("group_by(.call_id) | length", "call_id"),
+        (r#"group_by(.["call_id"]) | length"#, "call_id"),
+        ("group_by(.call_id) | . | length", "call_id"),
+        ("(group_by(.call_id) | length) | .", "call_id"),
+        ("group_by(. | .call_id) | length", "call_id"),
+        (r#"group_by(. | .["a.b"]) | length"#, "a.b"),
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let Plan::Aggregate { keys, plan, tail: None } = choose(&expr, &Vec::new(), "json", &opts).unwrap()
+            else { panic!("expected a complete aggregate"); };
+        assert!(keys.is_empty());
+        assert!(matches!(plan.item_fields(), Some([name]) if name == field));
+        let Kind::Groups(g) = &plan.spec.kind else { panic!("expected groups"); };
+        assert!(matches!(g.output, Output::Count) && g.stats.is_empty());
+        assert!(matches!(g.start().results, Results::Count));
+    }
+}
 
 #[test]
 fn packed_columns_follow_child_order() {

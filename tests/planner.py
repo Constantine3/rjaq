@@ -1,7 +1,9 @@
 """Compare each planner spelling with its own whole-input CLI control."""
 
 import argparse
+import json
 from pathlib import Path
+import subprocess
 
 from differential import compare
 
@@ -28,6 +30,8 @@ QUERIES = {
         "quoted": 'group_by(.["call_id"]) | length',
         "key-identity": "group_by(. | .call_id) | length",
         "ordinary": "def ordinary: .; ordinary | (group_by(.call_id) | length)",
+        "shadow-length": "def length: 99; group_by(.call_id) | . | length",
+        "shadow-group": "def group_by(f): []; group_by(. | .call_id) | length",
     },
     # Use a real input record for the independent no-result check.
     "select": {"direct": "select(.ok) | .n"},
@@ -100,8 +104,18 @@ def answers(json_errors):
     yield "select", "direct", "empty", b'{"ok":false,"n":3}\n', (4 if json_errors else 0, b"", b"")
     yield "fold", "map", "ordered", b'{"rows":[{"n":1},{"n":2}]}\n{"rows":[]}\n', (
         false_status, b"3\nnull\n", b"")
-    yield "group", "count", "mixed", b'{"call_id":1} {"call_id":1.0} {"call_id":"1"} {}\n', (
-        0, b"3\n", b"")
+    mixed = (b'{"call_id":1} {"call_id":1.0} {"call_id":"1"} {"call_id":1}\n'
+             b'{"call_id":null} {} {"call_id":7,"call_id":"1"}\n')
+    yield "group", "shadow-length", "mixed", mixed, (0, b"99\n", b"")
+    yield "group", "shadow-group", "mixed", mixed, (0, b"0\n", b"")
+    # Slurp must report the malformed final record before a bad key on line 2.
+    broken = b'{"call_id":1}\n7\n{"call_id":'
+    error = (b'{"kind":"diagnostic","line":3,"byte":11,"file":"<stdin>","category":"input",'
+             b'"message":"input starting at line 3: expected JSON value at byte 11","status":5}\n'
+             if json_errors else b'Error: input starting at line 3: expected JSON value at byte 11\n')
+    for variant in ("count", "quoted", "identity", "tail", "key-identity"):
+        yield "group", variant, "mixed", mixed, (0, b"3\n", b"")
+        yield "group", variant, "malformed-final", broken, (5, b"", error)
 
     # The earlier evaluation error wins even with a truncated third record.
     data = b'{"usage":{"total":2}}\n{"usage":7}\n{"bad":'
@@ -132,6 +146,36 @@ def cases(json_errors):
                 yield family, variant, fixture, data, None
 
 
+def check_group_limits(program, flags):
+    # A whole-record wrapper cannot enforce either limit. Check the CLI directly.
+    def failure(status, category, message):
+        if "--json-errors" in flags:
+            diagnostic = dict(kind="diagnostic", file="<stdin>", category=category,
+                              message=message, status=status)
+            error = json.dumps(diagnostic, separators=(",", ":"))
+        else:
+            error = f"Error: {message}"
+        return status, b"", (error + "\n").encode()
+
+    data = b'{"call_id":0}\n{"call_id":1}\n'
+    exceeded = failure(5, "evaluation", "streaming group limit exceeded (--max-groups 1)")
+    for option, value, canonical in [("--max-group-bytes", "1048576", (0, b"2\n", b"")),
+                                     ("--max-groups", "1", exceeded)]:
+        usage = failure(2, "usage", f"{option} requires -s and a streamable JSON group or distinct count")
+        group = QUERIES["group"]
+        for query, expected in [
+            (group["count"], canonical), (group["quoted"], canonical),
+            # Without parentheses, the last identity is an existing group tail.
+            ("group_by(.call_id) | length | .", canonical),
+            (group["identity"], usage), (group["tail"], usage), (group["key-identity"], usage),
+        ]:
+            argv = [*flags, "-s", option, value, query]
+            p = subprocess.run([program, *argv], input=data, capture_output=True, timeout=30)
+            actual = (p.returncode, p.stdout, p.stderr)
+            if actual != expected:
+                raise AssertionError((argv, actual, expected))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program")
@@ -149,7 +193,9 @@ def main():
             compare(args.program, args.output, report, data, statuses, expected)
             count += 1
             exact += expected is not None
+        check_group_limits(args.program, flags)
     print(f"{count} planner comparisons matched stdout, stderr and status, including {exact} exact answers")
+    print("Group limit diagnostics matched in compact and JSON modes")
 
 
 if __name__ == "__main__":

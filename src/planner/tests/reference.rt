@@ -133,9 +133,23 @@ fn pipeline_grouping_and_identities_keep_their_routes() {
     let data = br#"{"usage":{"total":7},"rows":[{"n":2}]}"#;
     check("(.rows | map(.n)) | add", false, "records", data, 0);
     check(".rows | map(.n) | . | add", false, "records", data, 0);
-    check("group_by(.call_id) | . | length", true, "records", data, 0);
-    check("(group_by(.call_id) | length) | .", true, "records", data, 0);
-    check("group_by(. | .call_id) | length", true, "records", data, 0);
+    check("def length: 99; group_by(.call_id) | . | length", true, "records", data, 0);
+    check("def group_by(f): []; group_by(. | .call_id) | length", true, "records", data, 0);
+}
+
+#[test]
+#[unconfined]
+fn distinct_counts_with_one_identity_match_whole_records() {
+    for code in [
+        "group_by(.call_id) | . | length",
+        "(group_by(.call_id) | length) | .",
+        "group_by(. | .call_id) | length",
+    ] {
+        check(code, true, "aggregate",
+              br#"{} {"call_id":null} {"call_id":1} {"call_id":1.0} {"call_id":2,"call_id":"1"}"#, 0);
+        check(code, true, "aggregate", br#"{"call_id":1} 7"#, 5);
+        check(code, true, "aggregate", br#"{"call_id":1} 7 {"unfinished":"#, 5);
+    }
 }
 
 #[test]
