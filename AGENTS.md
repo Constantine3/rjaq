@@ -28,6 +28,21 @@ the user-visible change in the release notes and include evidence such as
 a regression test, a reproducible measurement or an installation check.
 Do not bump the version for a planned milestone or a version-only change.
 
+## Required before every release
+
+Commit the release changes and start from a clean working tree. Set
+`tag` to the candidate version in `vX.Y.Z` format. Run the full local
+verification from the repository root.
+
+```sh
+python3 scripts/release.py verify "$tag"
+```
+
+Publish only after verification passes. Follow the
+[release procedure](docs/guide.md#linux-release-rehearsal) and attach the
+staged `verification.zip` to the GitHub release. Copy the archive's SHA-256
+from the `verification_sha256` field of `release.json` into the release notes.
+
 ## Required before every commit
 
 Run the dialect check from the repository root and fix any failures
