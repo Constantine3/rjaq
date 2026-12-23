@@ -220,6 +220,27 @@ Unicode 标量分块计算，包括跨缓冲区的转义。只取路径的 `.[0]
 `--stream-errors` 自动开启流式解析，输出 `[message,path]`，从下一行继续读取，
 适合处理 JSONL。两种模式都要求对象键为字符串。原始文本输入选项仍按原有方式工作。
 
+### 从事件重建值
+
+`tostream` 把已有的值转换为事件。`fromstream(f)` 读取 `f` 产生的事件，
+每重建一个完整的值就输出一次。使用 `-n --stream` 时，过滤器可以通过
+`inputs` 从第一个事件开始读取。
+
+```sh
+printf '%s\n' '{"k":[1,{}]}' | rjaq -c 'fromstream(tostream)'
+# {"k":[1,{}]}
+
+printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
+  rjaq -nc --stream 'fromstream(1 | truncate_stream(inputs))'
+# {"id":1}
+# {"id":2}
+```
+
+第二条查询逐条重建记录，内存需要能容纳单条记录。`1 | truncate_stream(inputs)`
+只保留深度大于一的路径，再去掉第一个分量。因此它会跳过数组里的标量和空容器，
+也会跳过外层数组的结束事件。用 `first(...)` 包裹整个过滤器，可以在重建第一条
+完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.md#stream-filters)。
+
 ### 流式聚合
 
 对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。

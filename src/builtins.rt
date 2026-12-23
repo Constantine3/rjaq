@@ -243,7 +243,7 @@ fn json_text(v: &Value) -> Value {
     string(data)
 }
 
-fn type_name(v: &Value) -> &'static str {
+pub(crate) fn type_name(v: &Value) -> &'static str {
     match v {
         Null => "null",
         Bool(_) => "boolean",

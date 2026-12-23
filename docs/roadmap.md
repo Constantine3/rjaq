@@ -20,9 +20,10 @@ a user-visible improvement with evidence in the release notes.
 
 ## 0.14.0 · jq streaming compatibility (P2)
 
-- Check event order, round trips, malformed events and early cancellation for
-  [stream filters (#10)](https://github.com/Constantine3/rjaq/issues/10)
-  `fromstream`, `tostream` and `truncate_stream`.
+- The [stream filter tests (#10)](https://github.com/Constantine3/rjaq/issues/10)
+  compare `fromstream`, `tostream` and `truncate_stream` with jq 1.8.2.
+  They cover event order, round trips, malformed events and early cancellation.
+  See [stream filters](compatibility.md#stream-filters) for limits.
 - Track [JSON text sequences (#17)](https://github.com/Constantine3/rjaq/issues/17)
   separately. Test `--seq` framing and recovery at the next record separator.
   Document differences from jq and jaq in the [compatibility notes](compatibility.md).

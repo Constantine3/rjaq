@@ -63,6 +63,59 @@ fn halt_checks_the_signed_exit_code_before_truncating() {
 
 #[test]
 #[unconfined]
+fn stream_events_name_the_last_child_on_close() {
+    check(
+        "tostream",
+        r#"{"z":[1,{"a":[],"b":{}}],"x":null}"#,
+        &[
+            r#"[["z",0],1]"#, r#"[["z",1,"a"],[]]"#, r#"[["z",1,"b"],{}]"#,
+            r#"[["z",1,"b"]]"#, r#"[["z",1]]"#, r#"[["x"],null]"#, r#"[["x"]]"#,
+        ],
+    );
+    for input in ["null", "false", "0", "[]", "{}", r#"[0,[1,{"a":1},{"b":2}]]"#] {
+        check("fromstream(tostream)", input, &[input]);
+    }
+    check("def tostream: 42; tostream", "null", &["42"]);
+    assert!(run("tostream(.)", "null").is_err());
+    assert!(run("fromstream", "null").is_err());
+    assert!(run("truncate_stream(.;.)", "null").is_err());
+}
+
+#[test]
+#[unconfined]
+fn truncate_stream_keeps_only_deeper_paths() {
+    check(
+        r#"truncate_stream([[0],"a"],[[1,0],"b"],[[1,0]],[[1]])"#,
+        "1",
+        &[r#"[[0],"b"]"#, "[[0]]"],
+    );
+    check(
+        ". as $a | fromstream(1 | truncate_stream($a | tostream))",
+        r#"[0,[],{},[1],{"k":2},[false]]"#,
+        &["[1]", r#"{"k":2}"#, "[false]"],
+    );
+    check("truncate_stream([[0,1],.])", "1", &["[[1],null]"]);
+    check("truncate_stream([[0,1,2]])", "-1", &["[[2]]"]);
+}
+
+#[test]
+#[unconfined]
+fn fromstream_emits_only_complete_roots_and_stops_on_demand() {
+    check(
+        r#"fromstream([["a",2],1],[["a",2],2],[["a"]],[[],false],[[0]],[[0],9])"#,
+        "null",
+        &[r#"{"a":[null,null,2]}"#, "false", "null"],
+    );
+    check(r#"first(fromstream([[],1],error("late")))"#, "null", &["1"]);
+    check(r#"first(0 | truncate_stream([[1]],error("late")))"#, "null", &["[[1]]"]);
+    check(r#"try fromstream([[-1],1]) catch ."#, "null", &[r#""Out of bounds negative array index""#]);
+    check(r#"try fromstream([[999999999999],1]) catch ."#, "null", &[r#""Array index too large""#]);
+    check(r#"try fromstream([[1048577],1]) catch ."#, "null", &[r#""Array index too large""#]);
+    check(r#"try fromstream([[range(513)],1]) catch ."#, "null", &[r#""JSON nesting limit exceeded""#]);
+}
+
+#[test]
+#[unconfined]
 fn offsets_and_slice_in_a_pipeline() {
     check(
         "[.[-1], .[-99:2], .[1:-1]]",

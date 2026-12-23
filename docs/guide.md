@@ -238,6 +238,29 @@ events. `--stream-errors` enables streaming, emits `[message,path]` and
 resumes at the next line. This recovery works best with JSONL. Both
 options expect string object keys. Raw input flags keep their usual behavior.
 
+### Reconstruct values from events
+
+`tostream` emits events for an existing value. `fromstream(f)` reads events
+from `f` and emits each complete value. With `-n --stream`, use `inputs`
+to give the filter control over the first event as well as the rest.
+
+```sh
+printf '%s\n' '{"k":[1,{}]}' | rjaq -c 'fromstream(tostream)'
+# {"k":[1,{}]}
+
+printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
+  rjaq -nc --stream 'fromstream(1 | truncate_stream(inputs))'
+# {"id":1}
+# {"id":2}
+```
+
+The second query reconstructs one row at a time. Each row must fit in memory.
+`1 | truncate_stream(inputs)` keeps only paths deeper than one component
+and removes the first component. This skips scalar and empty rows as well
+as the closing event for the outer array. Wrap the whole filter in `first(...)`
+to stop after the first complete row. See the [stream limits](compatibility.md#stream-filters)
+for sparse arrays and incomplete input.
+
 ### Streaming aggregates
 
 For a JSON array or JSONL file, rjaq can count or sum values as it reads

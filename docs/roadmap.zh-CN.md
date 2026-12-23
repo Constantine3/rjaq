@@ -17,9 +17,10 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 
 ## 0.14.0 · jq 流式处理兼容性（P2）
 
-- 针对[流式过滤器（#10）](https://github.com/Constantine3/rjaq/issues/10)
-  `fromstream`、`tostream` 和 `truncate_stream` 测试事件顺序、往返转换、
-  格式错误的事件和提前取消。
+- [流式过滤器测试（#10）](https://github.com/Constantine3/rjaq/issues/10)
+  对照 jq 1.8.2 检查 `fromstream`、`tostream` 和 `truncate_stream`，
+  涵盖事件顺序、往返转换、格式错误的事件和提前取消。
+  支持范围见[流式过滤器](compatibility.md#stream-filters)。
 - 单独跟踪 [JSON 文本序列（#17）](https://github.com/Constantine3/rjaq/issues/17)，
   测试 `--seq` 的记录边界和在下一个分隔符处恢复的行为。
   在[兼容性说明](compatibility.md)中记录与 jq 和 jaq 的差异。
