@@ -639,6 +639,108 @@ The test checks every answer and peak RSS. These numeric fixtures allow
 per key for counts and 96 for sums. The [0.6.0 report](https://github.com/Constantine3/rjaq/blob/v0.6.0/docs/ai-benchmarks.md#scale-with-the-number-of-groups)
 also covers ten million keys.
 
+## Streaming map and add
+
+The [#42 change](https://github.com/Constantine3/rjaq/issues/42) lets
+`(.rows | map(.n)) | add` and `.rows | map(.n) | . | add` read one array
+item at a time. The first row below already used this path. The last row
+uses the existing array collection rule. Each of the 16,384 items contains
+`"n":1` and a 1 KiB `name` string. Every run printed `16384` followed by a
+newline, with exit status 0 and empty stderr.
+
+Both source builds report `rjaq 0.14.0`. The parent is
+[`547b82e`](https://github.com/Constantine3/rjaq/commit/547b82ef1420d5d6bb76c227e32c6746b2c93e75).
+The [equivalent queries](benchmarks/equivalent-map-add-547b82e.jsonl)
+and [general controls](benchmarks/general-map-add-547b82e.jsonl) identify
+the binaries by SHA-256. Both builds ran on CPU 26 on Linux x86-64
+(AMD EPYC 9K65) with Python 3.15.3 and GNU time 1.9. Each build and
+filter had one warmup and five interleaved runs with seed 617.
+
+Cells give independent medians of **wall time in ms / peak RSS in MiB**.
+The last column divides the new time by the new time for the first filter.
+
+| Filter | `547b82e` | With #42 | Time change | Relative to first row |
+|---|---:|---:|---:|---:|
+| `.rows \| map(.n) \| add` | 11.133 / 2.344 | 10.999 / 2.344 | -1.20% | 1.000× |
+| `(.rows \| map(.n)) \| add` | 13.969 / 26.609 | 11.149 / 2.344 | -20.19% | 1.014× |
+| `.rows \| map(.n) \| . \| add` | 14.099 / 26.613 | 11.109 / 2.344 | -21.21% | 1.010× |
+| `[.rows[].n] \| add` | 11.212 / 2.344 | 11.151 / 2.344 | -0.54% | 1.014× |
+
+Both new cases ran below the 15.75 ms limit (1.25 times the first row
+plus 2 ms). All four filters stayed below 8 MiB. As a separate check,
+increasing each `name` to 64 KiB (1 GiB in total) under a 320 MiB address
+space limit gave the same answer and 2.34 MiB peak RSS for each filter
+on the updated build.
+
+### Error order and fallback
+
+The two new forms require ordinary JSON records, a fixed array path,
+a single mandatory field path as the built-in `map` argument and the
+zero-argument built-in `add`. The planner keeps the original filter for
+missing or non-array targets. User definitions, multi-result mappers and
+mappers reading `input` keep their existing execution paths.
+
+On a valid record, a later field lookup can still take precedence over
+an earlier addition error. To replay this case and the empty array, run
+each command separately with `-e`.
+
+```sh
+printf '%s\n' '{"rows":[]}' | ./bazel-bin/rjaq -ce '(.rows | map(.n)) | add'
+printf '%s\n' '{"rows":[{"n":1},{"n":"s"},false]}' | ./bazel-bin/rjaq -ce '.rows | map(.n) | . | add'
+```
+
+For all four filters, the empty array prints `null` and exits 1. The second
+input gives `Error: cannot index false with "n"`, empty stdout and exit 5.
+The [CLI tests](../tests/planner.py) also check a zero-seeded
+`reduce .rows[].n as $n (0; . + $n)`. It prints `0` for the first input
+and reports `Error: cannot calculate 1 + "s"` for the second. Invalid JSON
+anywhere in the record takes precedence over either evaluation error.
+
+<details>
+<summary>General controls, object paths and distinct counts</summary>
+
+The first six rows are general controls. None slowed by both more than
+10% and more than 2 ms or added more than 2 MiB of peak RSS. The largest
+relative slowdown among these controls was 1.03% for `int`. Across both
+suites the largest was 4.03% for `group.count`. The ordinary group control
+still reads whole records. These are local measurements.
+
+| Case | `547b82e` | With #42 | Time change |
+|---|---:|---:|---:|
+| `copy` | 182.453 / 2.309 | 181.996 / 2.059 | -0.25% |
+| `dynamic` | 221.378 / 2.309 | 223.552 / 2.059 | +0.98% |
+| `update` | 246.825 / 2.309 | 249.184 / 2.059 | +0.96% |
+| `sort` | 93.522 / 84.699 | 92.185 / 84.695 | -1.43% |
+| `input` | 94.295 / 2.309 | 92.531 / 2.309 | -1.87% |
+| `int` | 13.540 / 2.309 | 13.679 / 2.309 | +1.03% |
+| `path.direct` | 11.688 / 2.309 | 11.507 / 2.059 | -1.55% |
+| `path.pipe` | 11.616 / 2.309 | 11.341 / 2.059 | -2.37% |
+| `path.parenthesized` | 11.639 / 2.309 | 11.403 / 2.059 | -2.03% |
+| `path.quoted` | 11.677 / 2.309 | 11.381 / 2.059 | -2.53% |
+| `group.count` | 39.971 / 6.094 | 41.582 / 6.094 | +4.03% |
+| `group.identity` | 39.895 / 6.094 | 40.483 / 6.094 | +1.47% |
+| `group.tail` | 39.413 / 6.094 | 39.914 / 6.094 | +1.27% |
+| `group.quoted` | 39.735 / 6.094 | 40.448 / 6.094 | +1.79% |
+| `group.key-identity` | 39.980 / 6.094 | 39.813 / 6.094 | -0.42% |
+| `group.ordinary` | 109.258 / 93.523 | 107.137 / 93.520 | -1.94% |
+
+</details>
+
+To repeat the comparison, save the parent executable at `$BEFORE` before
+building the updated source. Use the same available CPU for both programs.
+The [runner](../scripts/bench-queries.py) checks full stdout, stderr and
+status on every run, including warmups.
+
+```sh
+BEFORE=./out/issue-42/rjaq-547b82e
+for suite in general equivalent; do
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 > "$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before "$BEFORE" --repeat 5 --seed 617 --check-report "$suite.jsonl" || exit 1
+done
+```
+
 ## Counting distinct groups
 
 For ordinary JSON input with `-s`, the [#43 change](https://github.com/Constantine3/rjaq/issues/43)

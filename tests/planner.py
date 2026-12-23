@@ -22,6 +22,12 @@ QUERIES = {
         "parenthesized": "(.rows | map(.n)) | add",
         "identity": ".rows | map(.n) | . | add",
         "collect": "[.rows[].n] | add",
+        "ordinary": "def ordinary: .; ordinary | (.rows | map(.n) | add)",
+        "reduce": "reduce .rows[].n as $n (0; . + $n)",
+        "shadow-map": "def map(f): [42]; (.rows | map(.n)) | add",
+        "shadow-add": "def add: 42; .rows | map(.n) | . | add",
+        "multiple": ".rows | map(.n,.n) | . | add",
+        "input": "(.rows | map(input)) | add",
     },
     "group": {
         "count": "group_by(.call_id) | length",
@@ -95,6 +101,43 @@ def fixtures(family):
         yield f"{i:02}.broken", data + b'{"broken":'
 
 
+def failure(json_errors, status, category, message):
+    if json_errors:
+        diagnostic = dict(kind="diagnostic", file="<stdin>", category=category,
+                          message=message, status=status)
+        error = json.dumps(diagnostic, separators=(",", ":"))
+    else:
+        error = f"Error: {message}"
+    return status, b"", (error + "\n").encode()
+
+
+def fold_answers(json_errors):
+    empty = b'{"rows":[]}\n'
+    mixed = b'{"rows":[{"n":1},{"n":"s"},false]}\n'
+    map_error = failure(json_errors, 5, "evaluation", 'cannot index false with "n"')
+    add_error = failure(json_errors, 5, "evaluation", 'cannot calculate 1 + "s"')
+    # A bad sibling prevents this record from emitting even a mapper error.
+    broken = b'{"rows":[{"n":2}]}\n' + br'{"rows":[{"n":1},{"n":"s"},false],"extra":"\q"}'
+    error = (b'{"kind":"diagnostic","line":2,"byte":44,"file":"<stdin>","category":"input",'
+             b'"message":"input starting at line 2: invalid string escape at byte 44","status":5}\n'
+             if json_errors else b'Error: input starting at line 2: invalid string escape at byte 44\n')
+    values = (b'{"rows":[{},{"n":3},{"n":null}]}\n{"rows":[{"n":"a"},{"n":"b"}]}\n'
+              b'{"rows":[{"n":[1]},{"n":[2,3]}]}\n{"rows":[false],"rows":[{"n":7}]}\n'
+              b'{"rows":[false],"rows":{"k":{"n":3}}}\n')
+    for variant in ("map", "parenthesized", "identity", "collect", "ordinary"):
+        yield "fold", variant, "empty", empty, (1 if json_errors else 0, b"null\n", b"")
+        yield "fold", variant, "mixed", mixed, map_error
+        yield "fold", variant, "malformed-second", broken, (5, b"2\n", error)
+        yield "fold", variant, "values", values, (0, b'3\n"ab"\n[1,2,3]\n7\n3\n', b"")
+    yield "fold", "reduce", "empty", empty, (0, b"0\n", b"")
+    yield "fold", "reduce", "mixed", mixed, add_error
+    rows = b'{"rows":[{"n":1},{"n":3}]}\n'
+    for variant in ("shadow-map", "shadow-add"):
+        yield "fold", variant, "shadow", rows, (0, b"42\n", b"")
+    yield "fold", "multiple", "twice", rows, (0, b"8\n", b"")
+    yield "fold", "input", "consume", rows + b"4\n8\n", (0, b"12\n", b"")
+
+
 def answers(json_errors):
     """Pin both streams and the status independently of the shared evaluator."""
     false_status = 1 if json_errors else 0
@@ -104,6 +147,7 @@ def answers(json_errors):
     yield "select", "direct", "empty", b'{"ok":false,"n":3}\n', (4 if json_errors else 0, b"", b"")
     yield "fold", "map", "ordered", b'{"rows":[{"n":1},{"n":2}]}\n{"rows":[]}\n', (
         false_status, b"3\nnull\n", b"")
+    yield from fold_answers(json_errors)
     mixed = (b'{"call_id":1} {"call_id":1.0} {"call_id":"1"} {"call_id":1}\n'
              b'{"call_id":null} {} {"call_id":7,"call_id":"1"}\n')
     yield "group", "shadow-length", "mixed", mixed, (0, b"99\n", b"")
@@ -148,20 +192,12 @@ def cases(json_errors):
 
 def check_group_limits(program, flags):
     # A whole-record wrapper cannot enforce either limit. Check the CLI directly.
-    def failure(status, category, message):
-        if "--json-errors" in flags:
-            diagnostic = dict(kind="diagnostic", file="<stdin>", category=category,
-                              message=message, status=status)
-            error = json.dumps(diagnostic, separators=(",", ":"))
-        else:
-            error = f"Error: {message}"
-        return status, b"", (error + "\n").encode()
-
+    json_errors = "--json-errors" in flags
     data = b'{"call_id":0}\n{"call_id":1}\n'
-    exceeded = failure(5, "evaluation", "streaming group limit exceeded (--max-groups 1)")
+    exceeded = failure(json_errors, 5, "evaluation", "streaming group limit exceeded (--max-groups 1)")
     for option, value, canonical in [("--max-group-bytes", "1048576", (0, b"2\n", b"")),
                                      ("--max-groups", "1", exceeded)]:
-        usage = failure(2, "usage", f"{option} requires -s and a streamable JSON group or distinct count")
+        usage = failure(json_errors, 2, "usage", f"{option} requires -s and a streamable JSON group or distinct count")
         group = QUERIES["group"]
         for query, expected in [
             (group["count"], canonical), (group["quoted"], canonical),

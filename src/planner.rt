@@ -51,6 +51,9 @@ pub(crate) fn choose<'e>(
     {
         return Ok(Plan::Aggregate { keys, plan, tail });
     }
+    if project && let Some((keys, plan)) = aggregate::map_add(expr) {
+        return Ok(Plan::Aggregate { keys, plan, tail: None });
+    }
     // No other reader enforces group limits. Reject before a fallback can read.
     match mode.unmatched_limit() {
         Some(Limit::Bytes) => return Err(aggregate::BUDGET_USAGE.to_string()),

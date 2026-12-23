@@ -62,6 +62,29 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
+### 逐项读取数组并求和
+
+对普通 JSON 记录中数组元素的固定字段求和时，
+[包含 #42 的源码构建](docs/ai-benchmarks.md#streaming-map-and-add)可以逐项读取数组。
+前两个步骤用括号括起，或在 `add` 前插入一个 `.`，也能这样处理。
+在包含 16,384 项、每项名称长 1 KiB 的数组上，这两种写法的峰值常驻内存（RSS）
+从**约 26.61 MiB 降至 2.344 MiB**，耗时分别缩短了 20.19% 和 21.21%。
+四种写法均返回 `16384`。
+
+两个构建的版本号均为 `0.14.0`。下表列出 Linux x86-64 上 5 次测量的中位数，
+每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 过滤器 | `547b82e` | [#42](https://github.com/Constantine3/rjaq/issues/42) |
+|---|---:|---:|
+| `.rows \| map(.n) \| add` | 11.133 / 2.344 | 10.999 / 2.344 |
+| `(.rows \| map(.n)) \| add` | 13.969 / 26.609 | 11.149 / 2.344 |
+| `.rows \| map(.n) \| . \| add` | 14.099 / 26.613 | 11.109 / 2.344 |
+| `[.rows[].n] \| add` | 11.212 / 2.344 | 11.151 / 2.344 |
+
+空数组仍返回 `null`，[读取字段时的错误](docs/ai-benchmarks.md#error-order-and-fallback)
+仍优先于加法错误。在其他测试中，通用对照的耗时最大增幅为 1.03%，
+直接分组计数的耗时增加了 4.03%。
+
 ### 统计不同分组的数量
 
 对普通 JSON 输入使用 `-s` 时，[包含 #43 的源码构建](docs/ai-benchmarks.md#counting-distinct-groups)
