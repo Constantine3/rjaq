@@ -1,0 +1,191 @@
+//! jq path events. Yield each event or completed root directly to the
+//! consumer so a stop signal can unwind the producer before its next read.
+use super::*;
+use crate::builtins::{length, type_name};
+use crate::cursor::MAX_DEPTH;
+use core::num::casts::FloatCast;
+use std::rc::Rc;
+
+// Limit implicit nulls per event without limiting densely populated arrays.
+const MAX_PADDING: usize = 1_048_576;
+
+pub(super) fn to_stream(input: &Value, path: &mut Vec<Value>, emit: &mut Emit<'_>) -> Flow {
+    let mut last = None;
+    paths::entries(input, true, &mut |key, child| {
+        if path.len() >= MAX_DEPTH {
+            return Err("JSON nesting limit exceeded".to_string().into());
+        }
+        path.push(key.clone());
+        let result = to_stream(child, path, emit);
+        last = path.pop();
+        result
+    })?;
+    if let Some(key) = last {
+        path.push(key);
+        let result = emit(&json::event(path, None));
+        path.pop();
+        result
+    } else {
+        emit(&json::event(path, Some(input.clone())))
+    }
+}
+
+fn index_error(input: &Value, key: &Value) -> String {
+    format!("Cannot index {} with {} ({})", type_name(input), type_name(key), stringify(key))
+}
+
+fn event_parts(event: &Value) -> Result<&[Value], String> {
+    match event {
+        Value::Array(parts) => Ok(parts),
+        Value::Null => Ok(&[]),
+        _ => Err(index_error(event, &Value::Int(0))),
+    }
+}
+
+fn length_error(b: bool) -> String {
+    format!("boolean ({}) has no length", b)
+}
+
+fn path_length(path: &Value) -> Result<Value, String> {
+    match path {
+        Value::Bool(b) => Err(length_error(*b)),
+        _ => length(path),
+    }
+}
+
+// jq's setpath grows arrays and creates missing containers. jaq's update
+// rules differ, so keep this behavior local to stream reconstruction.
+fn store(root: &mut Value, keys: &[Value], value: &Value, padding: usize) -> Result<(), String> {
+    let Some((key, rest)) = keys.split_first() else {
+        *root = value.clone();
+        return Ok(());
+    };
+    match key {
+        Value::Str(_) | Value::Raw(_) => {
+            if matches!(root, Value::Null) {
+                *root = Value::object(Vec::new());
+            }
+            if !matches!(root, Value::Object(_) | Value::Map(_)) {
+                return Err(index_error(root, key));
+            }
+            if rest.is_empty() {
+                json::insert(root, key.clone(), value.clone());
+                return Ok(());
+            }
+            let slot = json::object_slot(root, key).ok_or("invalid stream key")?;
+            store(slot, rest, value, padding)
+        }
+        Value::Int(_) | Value::Big(_) | Value::Float(_) | Value::Decimal(_) => {
+            if matches!(root, Value::Null) {
+                *root = Value::array(Vec::new());
+            }
+            let Value::Array(items) = root else { return Err(index_error(root, key)); };
+            let i: i64 = match key {
+                Value::Int(n) => *n,
+                Value::Float(n) if n.is_nan() => {
+                    return Err("Cannot set array element at NaN index".to_string());
+                }
+                _ => ops::number(key)?.cast(),
+            };
+            let index = if i < 0 {
+                paths::offset(items.len(), i).ok_or("Out of bounds negative array index")?
+            } else {
+                i as usize
+            };
+            let items = Rc::make_mut(items);
+            let gap = index.saturating_sub(items.len());
+            let left = padding.checked_sub(gap).ok_or("Array index too large")?;
+            if index >= items.len() {
+                items.resize(index, Value::Null);
+                items.push(Value::Null);
+            }
+            let slot = items.get_mut(index).ok_or("invalid stream index")?;
+            store(slot, rest, value, left)
+        }
+        _ => Err(index_error(root, key)),
+    }
+}
+
+#[unconfined]
+pub(super) fn from_stream(source: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let mut root = Value::Null;
+    eval(source, input, env, &mut |event| {
+        // jq checks the event's length before indexing it.
+        if let Value::Bool(b) = event {
+            return Err(length_error(*b).into());
+        }
+        let parts = event_parts(event)?;
+        let Some(path) = parts.first() else { return Ok(()); };
+        let depth = path_length(path)?;
+        if let [_, value] = parts {
+            let keys = match path {
+                Value::Array(xs) => xs.as_slice(),
+                Value::Null => &[],
+                _ => {
+                    // jq prefixes the path with the name of its accumulator field.
+                    return Err(format!("array ([\"x\"]) and {} ({}) cannot be added",
+                                       type_name(path), stringify(path)).into());
+                }
+            };
+            if keys.len() > MAX_DEPTH {
+                return Err("JSON nesting limit exceeded".to_string().into());
+            }
+            if !keys.is_empty() {
+                store(&mut root, keys, value, MAX_PADDING)?;
+                return Ok(());
+            }
+            root = Value::Null;
+            return emit(value);
+        }
+        // A close at depth one completes the root. An incomplete root at
+        // the end of the producer has no output.
+        if ops::compare(&depth, &Value::Int(1)) == Ordering::Equal {
+            emit(&root)?;
+            root = Value::Null;
+        }
+        Ok(())
+    })
+}
+
+fn slice_start(len: usize, depth: &Value) -> Result<usize, String> {
+    let start: i64 = match depth {
+        Value::Null => 0,
+        Value::Int(i) => *i,
+        Value::Bool(_) => return Err("Array/string slice indices must be integers".to_string()),
+        _ => ops::number(depth)?.floor().cast(),
+    };
+    Ok(crate::index::clamp(len, start < 0, start.unsigned_abs() as usize))
+}
+
+#[unconfined]
+pub(super) fn truncate(source: &Expr, depth: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    // The input is the depth. The event generator runs on null and can
+    // still refer to bindings in the caller's scope.
+    eval(source, &Value::Null, env, &mut |event| {
+        let parts = event_parts(event)?;
+        let (path, tail) = parts.split_first().unwrap_or((&Value::Null, &[]));
+        let len = path_length(path)?;
+        if ops::compare(&len, depth) != Ordering::Greater {
+            return Ok(());
+        }
+        let shortened = match path {
+            Value::Array(keys) => {
+                let i = slice_start(keys.len(), depth)?;
+                let rest = keys.get(i..).ok_or_else(|| "invalid stream offset".to_string())?;
+                Value::array(rest.to_vec())
+            }
+            Value::Str(s) => {
+                let i = slice_start(s.chars().count(), depth)?;
+                Value::Str(s.chars().skip(i).collect())
+            }
+            Value::Null => Value::Null,
+            _ => return Err(index_error(path, &Value::object(vec![
+                ("start".to_string(), depth.clone()), ("end".to_string(), Value::Null),
+            ])).into()),
+        };
+        let mut result = Vec::with_capacity(parts.len());
+        result.push(shortened);
+        result.extend_from_slice(tail);
+        emit(&Value::array(result))
+    })
+}
