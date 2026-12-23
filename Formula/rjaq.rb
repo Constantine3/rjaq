@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.11.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.11.0"
-  sha256 "6fd38c77eeecda02d942006215b1e9bcafdeccdee385a1b1e014fd9d96d25fa0"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.12.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.12.0"
+  sha256 "1f1e93de05c47021962920fd8cf043570265237b34538d0fbf5d2325a9e043ba"
 
   depends_on arch: :x86_64
   depends_on :linux
@@ -46,5 +46,12 @@ class Rjaq < Formula
     pending = records + %({"id":3,"seq":1}\n)
     assert_equal '[{"pending":1,"total":9,"max":7}]', pipe_output(cmd, pending, 0).strip
     assert_match(/"materialized":false/, (testpath/"stats.json").read)
+    join = "group_by(.id) | map(max_by(.seq)) | group_by(.tool) | map(map(.id) as $ids | {ids:$ids})"
+    cmd = "#{bin}/rjaq -cs --max-group-bytes 1048576 --group-stats '#{join}' 2> stats.json"
+    assert_equal '[{"ids":[1,2]}]', pipe_output(cmd, records, 0).strip
+    assert_match(/"peak_group_rows":2,/, (testpath/"stats.json").read)
+    assert_match(/"materialized":false/, (testpath/"stats.json").read)
+    dates = "[1900,1,29,0,0,0]\n[2000,1,29,0,0,0]\n"
+    assert_equal "null\n\"02-29\"", pipe_output(%(#{bin}/rjaq -c 'try strftime("%m-%d") catch null'), dates, 0).strip
   end
 end

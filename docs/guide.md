@@ -344,6 +344,14 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
   right side of `//` would start a new reduction, rjaq can return to
   ordinary evaluation to skip unused work. See the
   [scale measurements](ai-benchmarks.md#streaming-summaries-and-repeated-grouping).
+- In 0.12.0, the [retry](../examples/ai/trace-latest.jq) and
+  [span](../examples/ai/otel.jq) queries sort the winning snapshots by run
+  or trace and apply the final map to one group at a time. The evaluator
+  still needs the current group, its local arrays and the resulting object.
+  One very large trace can therefore increase RSS. If the group spills,
+  rjaq reads it back as an array before evaluation. Group maps with side
+  effects or unsupported expressions keep the ordinary evaluation path.
+  See the [two scale tests](ai-benchmarks.md#trace-count-and-trace-size).
 - Use `--spill-dir DIR` on a local disk with room for intermediate runs.
   The default is `TMPDIR` or `/tmp`. Temporary files are created exclusively
   with mode `0600`, unlinked before use and reclaimed on close. Data is
@@ -366,8 +374,14 @@ leaves stdout and `-e` behavior unchanged.
 - `spill_bytes` counts bytes written to temporary files, including rewrites,
   replay data and staged output. `merge_passes` is the deepest merge path
   across the file, counting a final merge of multiple runs. Reading one run
-  adds no pass. `materialized` flags a complete array handed to an expression
-  that needs it, such as a general `sort`.
+  adds no pass. `materialized` flags a complete intermediate array replayed
+  for general evaluation, including a spilled group or the input to `sort`.
+- Version 0.12.0 also reports `merge_write_bytes` (intermediate merge writes
+  included in `spill_bytes`), `encoded_rows` (row payloads encoded as XJON),
+  `payload_buffers` (temporary XJON row buffers read across passes) and
+  `peak_group_rows` (largest group handed to a local map with bindings).
+  An in-budget group can have a nonzero row count with `materialized=false`.
+  The local map's own temporary arrays fall outside the grouping budget.
 
 **Process RSS can exceed the allowance.** Fixed control structures, the
 current input, comparison operands, per-item parsing and formatting scratch,
@@ -424,8 +438,9 @@ failures before committing.
 python3 scripts/check-dialect.py
 ```
 
-The [checker](../scripts/check-dialect.py) scans `src/` for Rust files and
-Rust dialect overrides. It also reports module, line and contract counts.
+The [checker](../scripts/check-dialect.py) checks the root declaration and
+scans `src/` for Rust files and Rust dialect overrides. It also reports
+module, line and contract counts.
 
 ## Formal verification with Rattle
 
@@ -471,11 +486,11 @@ cmp bazel-bin/rjaq.verdict bazel-bin/rjaq
 cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
-For 0.11.0 we also reran the `verdict` step for both targets with
+For 0.12.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-[Source counts](../scripts/check-dialect.py) include 56 `#[total]` annotations
-and 201 `ensures` clauses across `src/`. Each operation can generate
+The [current source](../scripts/check-dialect.py) has 56 `#[total]` annotations
+and 202 `ensures` clauses across `src/`. Each operation can generate
 additional proof obligations.
 
 ### Examples of checked contracts
@@ -495,7 +510,7 @@ additional proof obligations.
 | [Text formats](../src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
 | [Encoding](../src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
 | [Regex](../src/builtins/progress.rt) | Forward progress after empty matches and disjoint [word boundaries](../src/builtins/regex.rt) |
-| [Calendar](../src/builtins/calendar.rt) | Month lengths, day bounds and microsecond decomposition |
+| [Calendar](../src/builtins/calendar.rt) | All month lengths including the Gregorian leap-year rule, day bounds and microsecond decomposition |
 
 [Property tests](../src/laws.rt) check assertions for arbitrary arguments
 under `#[total]` and exercise the compiled code on boundary inputs.
@@ -543,6 +558,68 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
+
+### Continuous integration
+
+Run the [workflow](../.github/workflows/ci.yml) jobs from the repository root.
+
+```sh
+./scripts/ci.sh check
+python3 tests/ci_checks.py
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+```
+
+Every pull request runs the Python checks for the dialect, translations
+and charts. The second command confirms that a missing dialect and a
+roadmap mismatch each fail the job in a temporary copy.
+
+For the other jobs, configure `RJAQ_PROOF_RUNNER` and `RJAQ_BENCH_RUNNER`
+as repository variables containing labels of isolated Linux x86-64 workers.
+Use AVX2, the [build prerequisites](#build), the test tools above, GNU time,
+curl and a dedicated benchmark host. Set `RATTLE_HOME` to reuse the pinned
+checkout on both workers. Each job needs its label. Benchmarks also
+require a passing verification job.
+Fork pull requests run the Python checks only. The other triggers are
+same-repository pull requests, pushes to `main` and manual runs.
+
+#### Setting up the workers
+
+GitHub [warns against persistent self-hosted workers on public repositories](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners).
+Leave both labels unset until isolated machines are available. Use fresh
+VMs with no personal credentials or access to private networks. Build the
+pinned compiler into the VM image and discard the VM after each job.
+The fork check in the workflow alone cannot isolate a machine.
+
+1. Prepare Linux x86-64 images with AVX2, at least 32 GiB RAM and room for
+   the build and temporary files. Allow 50 GiB of free disk as a starting
+   point. Run `./scripts/ci.sh verify` and `./scripts/ci.sh bench` on the
+   respective images before registration. Keep the benchmark host idle.
+2. In [Actions runners](https://github.com/Constantine3/rjaq/settings/actions/runners),
+   select **New self-hosted runner**, Linux and x64. Follow the download and
+   checksum steps. Add `--ephemeral --labels rjaq-proof` to the generated
+   configuration command on the first VM and `--ephemeral --labels rjaq-bench`
+   on the second. Keep the default labels. Start each runner with `./run.sh`.
+   [Ephemeral runners](https://docs.github.com/en/actions/reference/runners/self-hosted-runners-reference)
+   handle one job each. Provision a replacement VM for each subsequent job.
+3. Once both runners are online, set matching repository variables and
+   trigger a run from a trusted checkout of `main`. Check the two artifacts.
+
+```sh
+gh variable set RJAQ_PROOF_RUNNER --body rjaq-proof
+gh variable set RJAQ_BENCH_RUNNER --body rjaq-bench
+gh workflow run ci.yml --ref main
+```
+
+The verification job builds the pinned jaq reference, runs the native and
+CLI suites and checks the upstream inventory. `JAQ_SOURCE` can point to a
+local clone and `JAQ_REFERENCE` to a matching binary. The performance job
+checks the SHA-256 of the 0.10.0 baseline before running the large fixtures
+and scale comparisons. Set `RJAQ_BASELINE` to reuse a downloaded binary.
+The workflow archives `out/ci/` even on failure. It includes build identities,
+the upstream report, timing and memory samples, and the seed, arguments,
+input and both outputs of a failing [differential case](../tests/differential.py).
+Use `CI_REPORTS` to select another local report directory.
 
 ## Scope
 

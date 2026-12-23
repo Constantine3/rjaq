@@ -2,25 +2,17 @@
 
 [English](roadmap.md) | 简体中文
 
-下一阶段优先改进智能体长轨迹和模型日志的汇总，减少需要保留的中间结果。
+下一阶段优先改进面向智能体工具的命令行接口，并在长轨迹和模型日志上验证其行为。
 [AI 基准测试](ai-benchmarks.md)跟踪耗时和峰值常驻内存（RSS）。
 
 以下版本号暂定，体现工作优先级。具体范围和时间取决于正确性检查、实测结果和
 Rattle 工具链的支持。每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
 
-## 0.12.0 · 嵌套分组与复杂轨迹（P1）
-
-- [降低归并开销（#8）](https://github.com/Constantine3/rjaq/issues/8)，重点关注嵌套数组、去重计数和同组多项统计。
-  复测全部 7 项预算基准，记录耗时、溢写字节数和归并轮数，每项峰值 RSS 中位数保持在 16 MiB 以下。
-- 将规模测试扩展到[重试轨迹](../examples/ai/trace-latest.jq)和
-  [OpenTelemetry 追踪区段](../examples/ai/otel.jq)。分别增加轨迹数量和单条轨迹的大小，
-  逐条处理已完成的轨迹，核对最终失败、待完成调用、缺失的父区段和父子关系输出顺序。
-
 ## 持续改进 · CI 与发布自动化（P1）
 
-- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)将覆盖每个 PR。
-  检查方言、双语文档和图表。将固定种子的差分用例纳入仓库。
-  在专用机器上运行 Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
+- [持续集成（#11）](https://github.com/Constantine3/rjaq/issues/11)在每个 PR 上检查方言、双语文档和图表。
+  [配置运行器](guide.zh-CN.md)后，运行固定种子的差分测试、
+  Rattle 证明、原生测试、[上游兼容性检查](../tests/upstream/README.md)
   和性能对比，跟踪各版本的峰值 RSS 和吞吐量。
 - [自动发布 Linux x86-64 版本（#12）](https://github.com/Constantine3/rjaq/issues/12)，
   生成可复现的二进制文件和校验文件，更新 [Homebrew 配方](../Formula/rjaq.rb)。
@@ -123,3 +115,13 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
   [规模测试](ai-benchmarks.md#streaming-summaries-and-repeated-grouping)。
   在 1 MiB 分组预算下，16× 的两个完整查询均报告 `materialized=false`，
   峰值 RSS 中位数均低于 5 MiB。
+
+### 0.12.0 · 嵌套分组与复杂轨迹
+
+- [#8](https://github.com/Constantine3/rjaq/issues/8) 让嵌套分组共享整数投影，减少归并写入。
+  全部 7 项[预算基准](ai-benchmarks.md#nested-groups-and-output)的峰值 RSS 中位数均低于 16 MiB。
+- 按运行处理[重试](../examples/ai/trace-latest.jq)，逐条轨迹处理
+  [OpenTelemetry 追踪区段](../examples/ai/otel.jq)。
+  [规模测试](ai-benchmarks.md#trace-count-and-trace-size)分别增加轨迹数量和单条轨迹大小。
+  单条轨迹仍需保留完整分组。
+- [#15](https://github.com/Constantine3/rjaq/issues/15) 为全部月份的天数和公历闰年规则补上合约证明。

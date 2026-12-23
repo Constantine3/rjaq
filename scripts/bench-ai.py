@@ -78,7 +78,7 @@ def budget_fixtures(root):
     ]
 
 
-def trace_fixtures(root, scale=None):
+def trace_fixtures(root, scale=None, *, traces=128, width=1, joins_only=False):
     """Out-of-order snapshots repeat the newest version. Compute answers independently."""
     examples = Path(__file__).resolve().parents[1] / "examples" / "ai"
     payload = "synthetic log ".ljust(1024, "x")
@@ -91,44 +91,62 @@ def trace_fixtures(root, scale=None):
     if scale is not None:
         return summaries(root, scale, job, phases, payload, control=True)
 
-    timeline = root / "timeline.jsonl"
+    calls, turns = 16 * width, 4 * width
+    timeline = root / f"timeline-{traces}-{width}.jsonl"
     with timeline.open("wb") as out:
         for seq in phases:
-            for call in range(16):
-                for run in range(128):
+            for call in range(calls):
+                for run in range(traces):
                     for attempt in (2, 1):
                         failed = attempt == 1 or call % 4 == 0
                         status = ("error" if failed else "ok") if seq == 3 else "started"
                         out.write(compact(dict(run_id=run, event="tool", call_id=call, seq=seq,
                                                attempt=attempt, status=status, result=payload)))
-                    if call < 4:
+                    if call < turns:
                         out.write(compact(dict(run_id=run, event="usage", span_id=call, seq=seq,
                                                input_tokens=100 + call, output_tokens=7 + call + seq,
                                                content=payload)))
-    expected = [dict(run_id=i, input_tokens=406, output_tokens=46, calls=16, attempts=32,
-                     retries=16, failed_attempts=20, failed_calls=4, pending=0) for i in range(128)]
+    expected = [dict(run_id=i, input_tokens=sum(100+j for j in range(turns)),
+                     output_tokens=sum(10+j for j in range(turns)), calls=calls, attempts=2*calls,
+                     retries=calls, failed_attempts=calls+calls//4, failed_calls=calls//4, pending=0)
+                for i in range(traces)]
     jobs = [job("latest trace", timeline, "trace-latest", expected)]
 
-    usage, mcp = summaries(root, 1, job, phases, payload)
-    jobs.append(usage)
-    spans = root / "spans.jsonl"
+    if not joins_only:
+        usage, mcp = summaries(root, 1, job, phases, payload)
+        jobs.append(usage)
+    spans = root / f"spans-{traces}-{width}.jsonl"
+    digits = len(str(calls - 1))
     expected = []
     with spans.open("wb") as out:
-        for trace in range(128):
+        for trace in range(traces):
             edges = []
-            for span in range(16):
-                parent = "" if span == 0 else ("lost" if span == 15 else f"{span - 1:02}")
+            for span in range(calls):
+                child = str(span).zfill(digits)
+                parent = "" if span == 0 else ("lost" if span == calls-1 else str(span-1).zfill(digits))
                 if span:
-                    edges.append(dict(parent=parent, child=f"{span:02}", name="model"))
+                    edges.append(dict(parent=parent, child=child, name="model"))
                 for seq in phases:
                     code = 2 if span < 2 and seq == 3 else 1
-                    out.write(compact(dict(traceId=trace, spanId=f"{span:02}", parentSpanId=parent,
+                    out.write(compact(dict(traceId=trace, spanId=child, parentSpanId=parent,
                                            name="model", status=dict(code=code), seq=seq, attributes=payload * 2)))
-            expected.append(dict(trace=trace, spans=16, roots=1, errors=2, missing_parents=1, edges=edges))
+            expected.append(dict(trace=trace, spans=calls, roots=1, errors=2, missing_parents=1, edges=edges))
     jobs.append(job("span edges", spans, "otel", expected))
 
-    jobs.append(mcp)
+    if not joins_only:
+        jobs.append(mcp)
     return jobs
+
+
+def trace_scale(root):
+    """Grow trace cardinality separately from the working set of one join."""
+    jobs, sizes = [], {}
+    for traces, width in [(128, 1), (512, 1), (2048, 1), (1, 1), (1, 16), (1, 128)]:
+        for name, path, flags, expected in trace_fixtures(root, traces=traces, width=width, joins_only=True):
+            case = f"{name} {traces}x{width}"
+            jobs.append((case, path, flags, expected))
+            sizes[case] = (traces, (36 if name == "latest trace" else 16) * width)
+    return jobs, sizes
 
 
 def summaries(root, scale, job, phases, payload, control=False):
@@ -345,7 +363,9 @@ def main():
     p.add_argument("--budget-suite", action="store_true",
                    help="Nested groups and large outputs with --max-group-bytes 1048576")
     p.add_argument("--budget-stats", action="store_true",
-                   help="Collect --group-stats for --rjaq in a separate untimed --budget-suite run")
+                   help="Collect both rjaq binaries' group statistics in separate untimed runs")
+    p.add_argument("--trace-scale", action="store_true",
+                   help="Scale retries and span links by trace count and by size of a single trace")
     p.add_argument("--summary-scale", action="store_true",
                    help="Measure usage and MCP at 1x, 4x and 16x with a 1 MiB budget and group statistics")
     p.add_argument("--check-regroup", action="store_true",
@@ -370,11 +390,11 @@ def main():
         if not args.budget_suite or not args.before or args.repeat < 3:
             p.error("--check-regroup needs --budget-suite, --before and at least 3 measured runs")
         args.budget_stats = True
-    budgeted = args.budget_suite or args.summary_scale
+    budgeted = args.budget_suite or args.summary_scale or args.trace_scale
     if args.budget_stats and not budgeted:
-        p.error("--budget-stats requires --budget-suite or --summary-scale")
+        p.error("--budget-stats requires a budget suite")
     if budgeted and (not args.rjaq or checking or args.public_dir or args.large_prompt
-                     or (args.budget_suite and args.summary_scale)):
+                     or sum([args.budget_suite, args.summary_scale, args.trace_scale]) > 1):
         p.error("choose one budget suite with --rjaq and no other workloads")
     if args.download and not args.public_dir:
         p.error("--download requires --public-dir")
@@ -394,7 +414,10 @@ def main():
     medians = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-ai-") as temp:
         root = Path(temp)
-        if args.budget_suite:
+        sizes = {}
+        if args.trace_scale:
+            workloads, sizes = trace_scale(root)
+        elif args.budget_suite:
             workloads = budget_fixtures(root)
         elif args.summary_scale:
             workloads = [job for scale in (1, 4, 16) for job in trace_fixtures(root, scale)]
@@ -404,6 +427,12 @@ def main():
         else:
             workloads = large_prompt(root) if args.large_prompt else fixtures(root)
         for case, source, flags, expected in workloads:
+            traces, rows = sizes.get(case, (0, 0))
+            if args.trace_scale:
+                # Bypass streaming recognition and compare with the evaluator
+                # as well as the independently generated answer.
+                ordinary = "def ordinary: .; ordinary | (\n" + flags[1] + "\n)"
+                measure(args.rjaq, source, ["-s", ordinary], expected, root / "rss")
             order = [k for k in versions if not (k == "jaq" and flags[0].startswith("--stream"))
                      and (case != "sum builtin" or k == "rjaq" or
                           (k == "before" and versions[k] != "rjaq 0.1.0"))]
@@ -432,16 +461,15 @@ def main():
                                           exit_status=5, samples=[])), flush=True)
                     continue
                 extra = {}
-                if ((args.summary_scale and name in ("rjaq", "before"))
-                        or (args.budget_stats and name == "rjaq")
-                        or (args.check_regroup and name == "before" and case == "regroup")):
+                if (args.summary_scale or args.trace_scale or args.budget_stats) and name in ("rjaq", "before"):
                     with source.open("rb") as data:
                         proc = subprocess.run([programs[name], "-c", "--group-stats", *commands[name]],
                                               stdin=data, capture_output=True, check=True, timeout=120)
                     stats = json.loads(proc.stderr)
                     if (proc.stdout != expected or stats["output_bytes"] != len(expected)
                             or stats["limit_bytes"] != 1048576 or stats["peak_bytes"] > stats["limit_bytes"]
-                            or (name == "rjaq" and stats["materialized"])
+                            or (name == "rjaq" and stats["materialized"] and traces != 1)
+                            or (name == "rjaq" and args.trace_scale and stats["peak_group_rows"] != rows)
                             or (args.budget_suite and (not stats["spill_bytes"] or not stats["merge_passes"]))):
                         raise RuntimeError((case, stats))
                     extra["group_stats"] = stats
@@ -449,12 +477,14 @@ def main():
                 medians[case, name] = {"ms": ms, "peak_MiB": mib}
                 if "group_stats" in extra:
                     medians[case, name]["spill_bytes"] = extra["group_stats"]["spill_bytes"]
-                print(json.dumps(dict(case=case, bytes=source.stat().st_size, program=name,
+                size = source.stat().st_size
+                print(json.dumps(dict(case=case, bytes=size, program=name,
+                                      throughput_MiB_s=[round(size * 1000 / (1 << 20) / t, 3) for t, _ in samples],
                                       version=versions[name], args=commands[name], ms=round(ms, 3), peak_MiB=round(mib, 3), samples=samples, **extra)),
                       flush=True)
     if budgeted:
         for case, _, _, _ in workloads:
-            if medians[case, "rjaq"]["peak_MiB"] >= 16:
+            if sizes.get(case, (0, 0))[0] != 1 and medians[case, "rjaq"]["peak_MiB"] >= 16:
                 raise SystemExit(f"{case} reached 16 MiB RSS with --max-group-bytes 1048576")
     if args.check_regroup:
         new, old = medians["regroup", "rjaq"], medians["regroup", "before"]

@@ -601,7 +601,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 fn cli() -> Result<i32, Failure> {
     let opts = Options::parse().map_err(|e| (2, e))?;
     if opts.version {
-        println!("rjaq 0.11.0");
+        println!("rjaq 0.12.0");
         return Ok(0);
     }
     if opts.help {
