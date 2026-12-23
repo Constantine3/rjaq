@@ -7,6 +7,7 @@ use crate::cli::{Bindings, Failure};
 use crate::json::{self, Value};
 use crate::output::{Printer, Stage};
 use crate::parser::{Expr, Pattern};
+use crate::planner::view;
 use crate::{eval, ops, Runtime};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -150,7 +151,7 @@ impl Replay {
 fn local(expr: &Expr) -> bool {
     match expr {
         Expr::Id | Expr::Literal(_) | Expr::Var(_) => true,
-        Expr::Path(base, steps) => local(base) && super::keys(steps).is_some(),
+        Expr::Path(base, steps) => local(base) && view::single_keys(steps).is_some(),
         Expr::Binary(_, a, b) | Expr::Logic(_, a, b) | Expr::Alt(a, b)
         | Expr::Pipe(a, b) | Expr::Bind(a, Pattern::Var(_), b) => local(a) && local(b),
         Expr::Object(fields) => fields.iter().all(|(k, v)|
@@ -187,12 +188,8 @@ struct Partition<'e> {
 
 impl<'e> Partition<'e> {
     fn compile(expr: &'e Expr, printer: &Printer) -> Option<Self> {
-        let Expr::Pipe(group, rest) = expr else { return None; };
-        let (map, tail) = match rest.as_ref() {
-            Expr::Pipe(head, tail) => (head.as_ref(), Some(tail.as_ref())),
-            head => (head, None),
-        };
-        let (Expr::Call(g, keys), Expr::Call(m, args)) = (group.as_ref(), map) else { return None; };
+        let (Expr::Call(g, keys), Some(rest)) = view::split(expr) else { return None; };
+        let (Expr::Call(m, args), tail) = view::split(rest) else { return None; };
         let ([key], [body]) = (keys.as_slice(), args.as_slice()) else { return None; };
         if g != "group_by" || m != "map" || !matches!(body, Expr::Bind(..)) || !local(body) {
             return None;
@@ -281,10 +278,7 @@ struct Mapper {
 
 impl Mapper {
     fn compile(expr: &Expr, vars: &Bindings, printer: &Printer) -> Option<Self> {
-        let (call, tail) = match expr {
-            Expr::Pipe(left, right) => (left.as_ref(), Some(right.as_ref())),
-            _ => (expr, None),
-        };
+        let (call, tail) = view::split(expr);
         let Expr::Call(name, args) = call else { return None; };
         if name != "map" { return None; }
         let [body] = args.as_slice() else { return None; };
@@ -314,7 +308,7 @@ impl Mapper {
 fn single(expr: &Expr) -> bool {
     match expr {
         Expr::Id | Expr::Literal(_) | Expr::Var(_) => true,
-        Expr::Path(base, steps) => single(base) && super::keys(steps).is_some(),
+        Expr::Path(base, steps) => single(base) && view::single_keys(steps).is_some(),
         Expr::Alt(a, b) | Expr::Bind(a, Pattern::Var(_), b) => single(a) && single(b),
         Expr::Object(fields) => fields.iter().all(|(k, v)|
             matches!(k, Expr::Literal(Value::Str(_))) && v.as_ref().is_none_or(single)),
@@ -329,8 +323,7 @@ fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
         return Some((None, plan, tail));
     }
     let (mut project, mut group) = (None, expr);
-    if let Expr::Pipe(map, rest) = expr
-        && let Expr::Call(name, args) = map.as_ref() && name == "map"
+    if let (Expr::Call(name, args), Some(rest)) = view::split(expr) && name == "map"
         && let [body] = args.as_slice() && single(body)
     {
         project = Some(body);
@@ -343,11 +336,8 @@ fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
             return Some((project, plan, tail));
         }
     }
-    let Expr::Pipe(left, right) = group else { return None; };
-    let (map, tail) = match right.as_ref() {
-        Expr::Pipe(map, rest) => (map.as_ref(), Some(rest.as_ref())),
-        map => (map, None),
-    };
+    let (left, Some(right)) = view::split(group) else { return None; };
+    let (map, tail) = view::split(right);
     let g = super::groups::calculated(left, map, vars)?;
     Some((project, Plan::new(Spec::new(Kind::Groups(g), Field::default())), tail))
 }

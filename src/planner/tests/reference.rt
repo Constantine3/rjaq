@@ -97,6 +97,34 @@ fn functions_computed_keys_and_inputs_keep_whole_records() {
 
 #[test]
 #[unconfined]
+fn literal_paths_keep_their_reader_and_error_behavior() {
+    check(".n?", false, "path", b"1", 4);
+    check(".n", false, "path", b"1", 5);
+    check(r#".usage["total"][0]"#, false, "path", br#"{"usage":{"total":[2]}}"#, 0);
+    check("select(.ok) | .n?", false, "fields", br#"{"ok":true,"n":3}"#, 0);
+    check("select(.ok) | {n,copy:.n}", false, "direct", br#"{"ok":true,"n":1,"n":2}"#, 0);
+    check("select(true) | 7", false, "direct", b"{\"a\":1}\n{\"a\":]\n", 5);
+    check(".[0:1]", false, "records", b"[1,2]", 0);
+    check(".[]", false, "records", b"[1,2]", 0);
+    check("map(.n?) | add", false, "records", br#"[1,{"n":2}]"#, 0);
+    check("map(.a) | length", true, "aggregate", b"{\"a\":1}\n0\n", 5);
+}
+
+#[test]
+#[unconfined]
+fn pipeline_grouping_and_identities_keep_their_routes() {
+    let data = br#"{"usage":{"total":7},"rows":[{"n":2}]}"#;
+    check(".usage | .total", false, "path", data, 0);
+    check("(.usage).total", false, "records", data, 0);
+    check("(.rows | map(.n)) | add", false, "records", data, 0);
+    check(".rows | map(.n) | . | add", false, "records", data, 0);
+    check("group_by(.call_id) | . | length", true, "records", data, 0);
+    check("(group_by(.call_id) | length) | .", true, "records", data, 0);
+    check("group_by(. | .call_id) | length", true, "records", data, 0);
+}
+
+#[test]
+#[unconfined]
 fn cli_control_wrappers_still_read_whole_records() {
     for name in ["ordinary", "original"] {
         for (query, slurp) in [

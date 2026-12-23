@@ -15,8 +15,8 @@ mod winner;
 pub(crate) use summary::Node;
 use condition::{Needs, Test};
 use crate::json::{ArraySink, Value};
-use crate::parser::{Assign, Expr, Lookup, Op, Pattern, Step};
-use crate::planner::fixed_keys;
+use crate::parser::{Assign, Expr, Lookup, Op, Pattern};
+use crate::planner::view;
 use crate::{builtins, cli, eval, ops};
 
 // Compile a pure, single-output predicate once for a stream of records.
@@ -335,27 +335,14 @@ fn nth(path: &[Value]) -> Option<(&[Value], Spec)> {
     Some((head, Spec::new(Kind::Nth(usize::try_from(*n).ok()?), f)))
 }
 
-fn keys(steps: &[Step]) -> Option<Vec<Value>> {
-    if steps.iter().any(|step| step.optional) {
-        return None;
-    }
-    fixed_keys(steps)
-}
-
-fn root(expr: &Expr, var: Option<&str>) -> bool {
-    match (expr, var) {
-        (Expr::Id, None) => true,
-        (Expr::Var(name), Some(v)) => name == v,
-        _ => false,
-    }
-}
-
 fn path(expr: &Expr, var: Option<&str>) -> Option<Vec<Value>> {
-    match expr {
-        Expr::Path(base, steps) if root(base, var) => keys(steps),
-        _ if root(expr, var) => Some(Vec::new()),
-        _ => None,
+    let path = view::Path::new(expr)?;
+    match (path.base, var) {
+        (Expr::Id, None) => (),
+        (Expr::Var(name), Some(v)) if name == v => (),
+        _ => return None,
     }
+    view::single_keys(path.steps)
 }
 
 fn length(expr: &Expr) -> bool {
@@ -383,7 +370,7 @@ fn field(expr: &Expr, var: Option<&str>) -> Option<Field> {
 
 // Split .messages[].usage.tokens at its only iterator.
 fn generator(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Option<Test>, Field)> {
-    if let Expr::Pipe(left, right) = expr {
+    if let (left, Some(right)) = view::split(expr) {
         let (array, test, f) = generator(left, vars)?;
         if test.is_some() || !f.identity() {
             return None;
@@ -391,19 +378,19 @@ fn generator(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Option<Te
         let (test, field) = condition::mapper(right, vars)?;
         return Some((array, test, field));
     }
-    let Expr::Path(base, steps) = expr else { return None; };
-    if !matches!(base.as_ref(), Expr::Id) {
+    let view::Path { base, steps } = view::Path::new(expr)?;
+    if !matches!(base, Expr::Id) {
         return None;
     }
     let i = steps.iter().position(|s| matches!(s.lookup, Lookup::Each))?;
     let (prefix, rest) = steps.split_at_checked(i)?;
     let (each, suffix) = rest.split_first()?;
-    if each.optional {
+    if each.optional || each.range {
         return None;
     }
     let mut f = Field::default();
-    f.path = keys(suffix)?;
-    Some((keys(prefix)?, None, f))
+    f.path = view::single_keys(suffix)?;
+    Some((view::single_keys(prefix)?, None, f))
 }
 
 fn terminal(expr: &Expr) -> Option<Kind> {
@@ -420,18 +407,18 @@ fn terminal(expr: &Expr) -> Option<Kind> {
 }
 
 fn recognize(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Kind, Option<Test>, Field, bool)> {
-    match expr {
-        Expr::Pipe(left, right) => {
+    match view::split(expr) {
+        (left, Some(right)) => {
             if let Some(groups) = groups::compile(left, right, vars) {
                 return Some((Vec::new(), Kind::Groups(groups), None, Field::default(), false));
             }
-            if let Expr::Call(name, args) = left.as_ref()
+            if let Expr::Call(name, args) = left
                 && name == "map" && let [mapper] = args.as_slice()
             {
                 let (test, field) = condition::mapper(mapper, vars)?;
                 return Some((Vec::new(), terminal(right)?, test, field, true));
             }
-            if let Expr::Collect(values) = left.as_ref() {
+            if let Expr::Collect(values) = left {
                 let (array, test, f) = generator(values, vars)?;
                 return Some((array, terminal(right)?, test, f, true));
             }
@@ -440,7 +427,7 @@ fn recognize(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Kind, Opt
             prefix.extend(rest);
             Some((prefix, kind, test, f, eager))
         }
-        Expr::Fold(false, source, Pattern::Var(name), args) => {
+        (Expr::Fold(false, source, Pattern::Var(name), args), None) => {
             let [Expr::Literal(seed), update] = args.as_slice() else { return None; };
             let (op, l, r) = match update {
                 Expr::Binary(op, l, r) | Expr::Update(Assign::Math(op), l, r) => (op, l, r),
@@ -460,7 +447,7 @@ fn recognize(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Kind, Opt
             };
             Some((array, Kind::Reduce(*op, seed.clone()), test, item, false))
         }
-        Expr::Call(name, args) if matches!(name.as_str(), "add" | "sum") && args.len() == 1 => {
+        (Expr::Call(name, args), None) if matches!(name.as_str(), "add" | "sum") && args.len() == 1 => {
             let (array, test, f) = generator(args.first()?, vars)?;
             let kind = if name == "sum" { Kind::Sum } else { Kind::Add };
             Some((array, kind, test, f, false))
@@ -480,12 +467,12 @@ pub(crate) fn plan(expr: &Expr, vars: &cli::Bindings) -> Option<(Vec<Value>, Pla
 pub(crate) fn pipeline<'a>(
     expr: &'a Expr, vars: &cli::Bindings, slurp: bool, limit: Option<usize>,
 ) -> Option<(Vec<Value>, Plan, Option<&'a Expr>)> {
-    if slurp && let Expr::Pipe(left, right) = expr
-        && let Expr::Pipe(map, tail) = right.as_ref()
+    if slurp && let (left, Some(right)) = view::split(expr)
+        && let (map, Some(tail)) = view::split(right)
         && let Some(mut grouping) = groups::compile(left, map, vars)
     {
         grouping.limit = limit;
-        let remaining = if grouping.fold_tail(tail) { None } else { Some(tail.as_ref()) };
+        let remaining = if grouping.fold_tail(tail) { None } else { Some(tail) };
         let spec = Spec::new(Kind::Groups(grouping), Field::default());
         return Some((Vec::new(), Plan::new(spec), remaining));
     }

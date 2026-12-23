@@ -4,6 +4,7 @@ use super::{field, Field, Kind};
 use crate::cli::Bindings;
 use crate::json::Value;
 use crate::parser::{Expr, Op};
+use crate::planner::view;
 use crate::{eval, ops};
 
 #[derive(Clone, Drop)]
@@ -114,10 +115,7 @@ impl Test {
 pub(super) fn selected<'a>(
     expr: &'a Expr, vars: &Bindings,
 ) -> Option<(Option<Test>, Option<&'a Expr>)> {
-    let (head, tail) = match expr {
-        Expr::Pipe(l, r) => (l.as_ref(), Some(r.as_ref())),
-        _ => (expr, None),
-    };
+    let (head, tail) = view::split(expr);
     if let Expr::Call(name, args) = head && name == "select" {
         let [predicate] = args.as_slice() else { return None; };
         return Some((Some(Test::parse(predicate, vars)?), tail));
