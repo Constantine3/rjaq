@@ -52,7 +52,8 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
 
 Supported formats include json, raw, raw0, cbor, yaml, toml, xml, logfmt, csv and tsv.
 Input and -o file extensions select the format unless --from or --to overrides it.
-With -i and input files, output goes to those files and any -o file is left empty.
+With -i and file inputs, a separate -o file is left empty on success.
+If -o names any -i input, rjaq exits 2 before changing any file.
 Example: rjaq -r '.users[] | .name' users.json";
 
 #[derive(Default, Drop)]

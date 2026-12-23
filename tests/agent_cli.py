@@ -9,8 +9,10 @@ import tempfile
 import unittest
 
 
-def run(program, args, data=b""):
-    return subprocess.run([program, *args], input=data, capture_output=True, timeout=10)
+def run(program, args, data=b"", *, cwd=None):
+    if cwd is not None and os.path.dirname(program):
+        program = os.path.abspath(program)
+    return subprocess.run([program, *args], cwd=cwd, input=data, capture_output=True, timeout=10)
 
 
 class AgentCLI(unittest.TestCase):
@@ -61,6 +63,88 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(bool(p.stderr), bool(status))
                         self.assertEqual(dest.read_bytes(), expected)
                         self.assertEqual(set(dest.parent.iterdir()), {dest, extra})
+                    p = run(program, ["-i", ".+1", extra])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                    self.assertEqual(extra.read_bytes(), b"4\n5\n")
+
+    def test_in_place_output_conflict(self):
+        # jaq 3.2.0 empties the conflicting input. Only run these cases on rjaq.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            (root / "alias").symlink_to(".")
+            a, b = root / "a.json", root / "b.json"
+            a.write_bytes(b"1\n")
+            b.write_bytes(b"2\n")
+            a.chmod(0o640)
+            b.chmod(0o604)
+            for dest, inputs in [
+                ("b.json", ["b.json"]),
+                ("./b.json", ["a.json", "b.json"]),
+                (str(b), ["a.json", "./b.json"]),
+                ("sub/../b.json", ["b.json"]),
+                ("alias/b.json", ["a.json", "b.json"]),
+                ("b.json", ["a.json", "alias//./b.json"]),
+            ]:
+                with self.subTest(dest=dest, inputs=inputs):
+                    plain = run(self.program, ["-ci", "-o", dest, ".+1", *inputs], cwd=tmp)
+                    self.assertEqual((plain.returncode, plain.stdout), (2, b""))
+                    p = run(self.program, ["--json-errors", "--in-place", "--output", dest,
+                                           "debug | .+1", *inputs], cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    self.assertEqual(len(p.stderr.splitlines()), 1)
+                    event = json.loads(p.stderr)
+                    self.assertEqual((event["kind"], event["category"], event["status"], event["file"]),
+                                     ("diagnostic", "usage", 2, dest))
+                    self.assertIn(dest, event["message"])
+                    self.assertIn("--output", event["message"])
+                    self.assertIn("--in-place", event["message"])
+                    self.assertEqual(plain.stderr, ("Error: " + event["message"] + "\n").encode())
+                    self.assertEqual((a.read_bytes(), b.read_bytes()), (b"1\n", b"2\n"))
+                    self.assertEqual((a.stat().st_mode & 0o777, b.stat().st_mode & 0o777), (0o640, 0o604))
+                    self.assertEqual(set(root.iterdir()), {a, b, root / "sub", root / "alias"})
+                    self.assertEqual(list((root / "sub").iterdir()), [])
+
+    def test_in_place_separate_output(self):
+        for program in filter(None, [self.program, self.reference]):
+            with tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp, "data.json")
+                dest = Path(tmp, "other", "data.json")
+                dest.parent.mkdir()
+                for kind in ["file", "hard link", "symlink"]:
+                    with self.subTest(program=program, kind=kind):
+                        source.write_bytes(b"1\n")
+                        source.chmod(0o640)
+                        if kind == "file":
+                            dest.write_bytes(b"old")
+                        elif kind == "hard link":
+                            os.link(source, dest)
+                        else:
+                            dest.symlink_to(source)
+                        p = run(program, ["-cio", dest, ".+1", source])
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                        self.assertEqual(source.read_bytes(), b"2\n")
+                        self.assertEqual(source.stat().st_mode & 0o777, 0o640)
+                        self.assertFalse(dest.is_symlink())
+                        self.assertEqual(dest.read_bytes(), b"")
+                        self.assertEqual(set(dest.parent.iterdir()), {dest})
+                        dest.unlink()
+
+    def test_in_place_lookup_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "a.json")
+            source.write_bytes(b"1\n")
+            missing = Path(tmp, "missing", "a.json")
+            absent = Path(tmp, "absent.json")
+            for dest, src, failed in [(missing, source, missing), (source, missing, missing),
+                                      (missing, missing, missing), (absent, absent, absent)]:
+                with self.subTest(dest=dest, src=src):
+                    p = run(self.program, ["--json-errors", "-io", dest, ".", src])
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    event = json.loads(p.stderr)
+                    self.assertEqual((event["category"], event["file"]), ("io", str(failed)))
+                    self.assertEqual(source.read_bytes(), b"1\n")
+                    self.assertEqual(set(source.parent.iterdir()), {source})
 
     def test_sequence_file_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
