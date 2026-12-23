@@ -2183,6 +2183,21 @@ fn ordered_group_folds_do_not_need_an_intermediate_array() {
     }
 }
 
+#[test]
+#[unconfined]
+fn replacement_compares_the_parent_directory_and_exact_name() {
+    use crate::directory_entry;
+    let local = directory_entry("data.json").unwrap();
+    assert!(local.is_some());
+    assert_eq!(local, directory_entry("./data.json").unwrap());
+    assert_ne!(local, directory_entry(".data.json").unwrap());
+    assert_eq!(directory_entry("/data.json").unwrap(), directory_entry("/.././data.json").unwrap());
+    assert_ne!(directory_entry("/data.json").unwrap(), directory_entry("/tmp/data.json").unwrap());
+    for path in ["", ".", "..", "/", "data.json/", "data.json/."] {
+        assert!(directory_entry(path).unwrap().is_none());
+    }
+}
+
 #[derive(Default, Drop)]
 struct FlushLog {
     bytes: Vec<u8>,

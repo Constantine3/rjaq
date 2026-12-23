@@ -131,6 +131,13 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
   use the destination extension to select TOML or JSON. Both tools can write
   a full-length filename and replace one of several inputs after all succeed.
   A leading dot alone does not introduce an extension on input or output.
+- With file inputs, `-i` rewrites each input and a separate `-o` destination
+  ends up empty on success. If the destination names an input, jaq 3.2.0
+  and the rjaq 0.14.0 release can erase that input and exit 0. To prevent
+  this, the current rjaq source build exits 2 before rewriting any file.
+  It compares the filename and the resolved parent directory. A symlink
+  to the parent still triggers the check. Distinct hard links and symlinks
+  in the final component remain separate entries.
 - All three support string positionals with `--args` and named JSON with
   `--argjson`. jq and rjaq allow `--jsonargs` and `--args` to switch modes
   mid-command. Both exit with status 2 for truncated or multiple positional

@@ -121,17 +121,23 @@ what remains. An empty string leaves the input unchanged.
 values that still fail the test go through `e`. Invalid JSON raises a
 parse error. Use `try` to handle it.
 
-Use `-o FILE` or `--output FILE` to collect results in a file, even one of
-the inputs. rjaq writes to a short temporary name in the same directory
-and replaces the destination only after success. A file named `.csv`
-defaults to JSON, while `.data.csv` selects CSV. Use `--to` to override
-the inferred format.
+Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
+the destination can be one of the inputs. rjaq writes to a temporary file
+with a short name in the same directory and replaces the destination only
+after success. A file named `.csv` defaults to JSON, while `.data.csv` selects
+CSV. Use `--to` to override the inferred format.
+
+With `-i`, rjaq replaces each input file after processing it successfully.
+If you also pass `-o`, a separate destination will be empty on success.
+**Naming an input as the destination can erase it** in the rjaq 0.14.0
+release and jaq 3.2.0. The current source build detects this conflict and
+exits with status 2 before changing any file. The check covers alternate
+spellings such as `data.json` and `./data.json`, including paths through
+a symlink to the parent directory.
 
 With `-e` the exit status is 1 for a final false or null, 4 for no output
 and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
-input or evaluation errors 5. The `-i` option replaces each input file on
-success. Combining `-i` and `-o` with file inputs also empties the output
-file, following jaq 3.2.0.
+input or evaluation errors 5.
 
 ### Scripting options
 
@@ -166,10 +172,12 @@ Place `--json-errors` first so it is active if a later option fails. Each
 uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
 a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
 and numeric exit `status`. When available, `file` identifies the input or
-filter. Filter syntax errors use a zero-based `byte` in the source. For JSON
-records, `line` is the first line of the record, counted from 1, and the byte
-offset starts at the beginning of that line. Stream errors include the
-reader's line, `column` and `path`. A column can be 0 at a line break.
+filter. When `-i` and `-o` conflict, the single `usage` diagnostic names
+the destination in `file`. Filter syntax errors use a zero-based `byte` in
+the source. For JSON records, `line` is the first line of the record,
+counted from 1, and the byte offset starts at the beginning of that line.
+Stream errors include the reader's line, `column` and `path`. A column can
+be 0 at a line break.
 
 In this mode `--group-stats` adds a kind of `group-stats` to its counters.
 `--stream-errors` still emits recoverable errors as data on stdout. Expected
