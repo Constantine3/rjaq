@@ -531,7 +531,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 
 发布 0.12.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
 `verdict` 校验。产物均与实际测试的二进制文件一致。[当前源码统计](../scripts/check-dialect.py)
-显示，`src/` 中有 56 个 `#[total]` 标注和 202 条 `ensures` 子句。
+显示，`src/` 中有 61 个 `#[total]` 标注和 216 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。
 
 ### 已验证的合约示例
@@ -542,6 +542,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 | [大整数数位](../src/bigint/limb.rt) | 十进制数字、按基数分解、算术运算范围、进位与借位 |
 | [大整数分块](../src/bigint/block.rt) | 用幽灵字段（ghost）约束双数位块的取值范围，验证加法、减法、十进制扩展和乘加运算的精确性 |
 | [游标](../src/cursor.rt) | 游标推进、边界饱和处理、解析深度 |
+| [输入模式](../src/planner/mode.rt) | 尝试各优化读取器的充要条件，以及聚合未匹配时应报告哪种分组限制 |
 | [分组上限](../src/aggregate/group_index.rt) | 新增一组后仍在上限以内，或当前组数已达到上限 |
 | [分组字节预算](../src/aggregate/spill.rt) | 检查投影记录是否放得下，并防止字节相加溢出 |
 | [分组空间预留](../src/aggregate/budget.rt) | 计算多个活动缓冲区的剩余额度，验证缩减或替换预留空间时的用量 |
@@ -555,6 +556,15 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 
 [性质测试](../src/laws.rt)在 `#[total]` 下检查断言对任意参数是否成立，
 并用边界输入运行编译后的代码。
+
+格式校验通过后，[规划器](../src/planner.rt)根据已证明的模式条件决定可以尝试哪些读取器。
+例如，JSON 事件投影要求启用 `--stream` 或 `--stream-errors`，且不能启用 `-n`、`-s`
+或任一分组限制。两种流式选项都可以配合 `--seq` 使用。聚合未匹配时，任一分组限制
+都会阻止回退。若同时设置 `--max-groups` 和 `--max-group-bytes`，则只报告字节限制错误。
+
+证明范围限于输入模式是否符合条件。过滤器仍须通过表达式识别，聚合执行器也可能拒绝
+指定的预算。[原生测试](../src/planner/tests.rt)用独立的真值表核对全部 128 种开关组合，
+并检查实际分派结果。[命令行测试](../tests/streaming.py)检查输出、诊断和错误恢复。
 
 ### 证明的适用范围
 

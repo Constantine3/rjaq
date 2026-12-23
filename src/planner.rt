@@ -1,4 +1,6 @@
 //! Choose the input reader and its per-file state before any records are read.
+mod mode;
+use mode::{Limit, Mode};
 use crate::cli::{Bindings, Options};
 use crate::json::{self, Value};
 use crate::parser::{self, Expr};
@@ -28,10 +30,10 @@ pub(crate) enum Input<'e> {
 pub(crate) fn choose<'e>(
     expr: &'e Expr, vars: &Bindings, format: &str, opts: &Options,
 ) -> Result<Plan<'e>, String> {
-    let records = format == "json" && !opts.seq && !opts.stream && !opts.null_input;
-    let limited = opts.max_groups.is_some() || opts.max_group_bytes.is_some();
+    let mode = Mode::new(format, opts);
+    let project = mode.projection();
     let mut projected = None;
-    if records && !opts.slurp && !limited && let Some(fields) = selected_fields(expr) {
+    if project && let Some(fields) = selected_fields(expr) {
         let predicate = if let Some((test, tail)) = aggregate::Predicate::compile(expr, vars) {
             match aggregate::Selection::compile(test, tail) {
                 Ok(select) => return Ok(Plan::Direct { fields, select }),
@@ -43,30 +45,29 @@ pub(crate) fn choose<'e>(
         projected = Some(Input::Fields(fields, predicate));
     }
 
-    if records && (opts.slurp || !limited)
+    if mode.aggregate()
         && let Some((keys, plan, tail)) = aggregate::pipeline(expr, vars, opts.slurp, opts.max_groups)
     {
         return Ok(Plan::Aggregate { keys, plan, tail });
     }
     // No other reader enforces group limits. Reject before a fallback can read.
-    if opts.max_group_bytes.is_some() {
-        return Err(aggregate::BUDGET_USAGE.to_string());
+    match mode.unmatched_limit() {
+        Some(Limit::Bytes) => return Err(aggregate::BUDGET_USAGE.to_string()),
+        Some(Limit::Groups) => {
+            return Err("--max-groups requires -s and a streamable JSON group or distinct count".to_string());
+        }
+        None => {}
     }
-    if opts.max_groups.is_some() {
-        return Err("--max-groups requires -s and a streamable JSON group or distinct count".to_string());
-    }
-    if records && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
+    if mode.summary() && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
         return Ok(Plan::Summary(root));
     }
-    if format == "json" && opts.stream && !opts.slurp && !opts.null_input
-        && let Some(plan) = json::EventPlan::compile(expr, vars)
-    {
+    if mode.events() && let Some(plan) = json::EventPlan::compile(expr, vars) {
         return Ok(Plan::PlannedEvents(plan));
     }
 
     let input = match format {
         "json" if opts.seq || opts.stream => Input::Events,
-        "json" if !opts.slurp && !opts.null_input => match projected {
+        _ if project => match projected {
             Some(fields) => fields,
             None => projection(expr).map_or(Input::Records, Input::Path),
         },

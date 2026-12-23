@@ -1,9 +1,99 @@
 //! Inspect the decision separately from the values emitted by its executor.
-use super::{choose, Input, Plan};
+use super::{choose, Input, Limit, Mode, Plan};
 use crate::cli::Options;
 use crate::parser::{parse, Expr};
 use crate::{aggregate, cli_formats, output, validate, Diagnostic, Program, Value};
-use std::io::{BufReader, Cursor};
+use std::cell::Cell;
+use std::io::{self, BufReader, Cursor, Read};
+use std::rc::Rc;
+
+// The seven bits, from high to low, are JSON, seq, stream, null, slurp,
+// max-groups and max-group-bytes. Include modes normally rejected by the CLI.
+fn options(bits: u8) -> Options {
+    let mut opts = Options::default();
+    opts.from = Some(if bits & 64 != 0 { "json" } else { "raw" }.to_string());
+    opts.seq = bits & 32 != 0;
+    opts.stream = bits & 16 != 0;
+    opts.null_input = bits & 8 != 0;
+    opts.slurp = bits & 4 != 0;
+    if bits & 2 != 0 { opts.max_groups = Some(8); }
+    if bits & 1 != 0 { opts.max_group_bytes = Some(2048); }
+    opts
+}
+
+#[test]
+fn all_input_modes_match_the_reader_table() {
+    let vars = Vec::new();
+    let select = parse("select(.ok) | .n").unwrap();
+    let path = parse(".usage.total").unwrap();
+    let count = parse("group_by(.k) | length").unwrap();
+    let summary = parse("{n:length}").unwrap();
+    let event = parse(".[0]").unwrap();
+    for bits in 0u8..128 {
+        let opts = options(bits);
+        let format = opts.from.as_deref().unwrap();
+        let mode = Mode::new(format, &opts);
+        // Enumerate the allowed rows independently of the production conditions.
+        let project = bits == 64;
+        let fold = matches!(bits, 64 | 68 | 69 | 70 | 71);
+        let summarize = matches!(bits, 64 | 68);
+        let events = matches!(bits, 80 | 112);
+        let limit = match bits & 3 {
+            0 => None,
+            2 => Some(Limit::Groups),
+            _ => Some(Limit::Bytes),
+        };
+        assert!(mode.projection() == project);
+        assert!(mode.aggregate() == fold);
+        assert!(mode.summary() == summarize);
+        assert!(mode.events() == events);
+        assert!(mode.unmatched_limit() == limit);
+
+        let route = |e| choose(e, &vars, format, &opts);
+        assert!(matches!(route(&select), Ok(Plan::Direct { .. })) == project);
+        assert!(matches!(route(&path), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
+        assert!(matches!(route(&count), Ok(Plan::Aggregate { .. })) == fold);
+        assert!(matches!(route(&summary), Ok(Plan::Summary(_))) == summarize);
+        assert!(matches!(route(&event), Ok(Plan::PlannedEvents(_))) == events);
+    }
+}
+
+#[derive(Drop)]
+struct ReadProbe(Rc<Cell<bool>>);
+
+impl Read for ReadProbe {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        self.0.set(true);
+        Ok(0)
+    }
+}
+
+#[test]
+#[unconfined]
+fn unmatched_limits_reject_before_the_first_read() {
+    for bits in 0u8..128 {
+        let message = match bits & 3 {
+            0 => continue,
+            2 => "--max-groups requires -s and a streamable JSON group or distinct count",
+            _ => aggregate::BUDGET_USAGE,
+        };
+        let opts = options(bits);
+        let program = Program {
+            expr: Expr::Id,
+            vars: Vec::new(),
+            printer: output::Printer::new(&opts).unwrap(),
+        };
+        let read = Rc::new(Cell::new(false));
+        let reader = BufReader::new(ReadProbe(read.clone()));
+        let mut out = Vec::new();
+        let mut report = Diagnostic::new();
+        report.category = "evaluation";
+        let error = program.process(reader, "test", &opts, &mut out, &mut report).unwrap_err();
+        assert_eq!(error, (2, message.to_string()));
+        assert_eq!(report.category, "usage");
+        assert!(!read.get() && out.is_empty());
+    }
+}
 
 fn plan<'e>(expr: &'e Expr, opts: &Options) -> Plan<'e> {
     let vars = Vec::new();

@@ -258,6 +258,8 @@ def filter_cases():
     yield [], "tostream", values, paths
     yield [], "fromstream(tostream)", values, values
     yield ["-n"], "fromstream(inputs)", paths, values
+    yield ["-n", "--stream"], ".[0]", b"[1,2]\n", b"null\n"
+    yield ["-s", "--stream"], ".[0]", b"[1,2]\n", b"[[0],1]\n"
     yield ["-n", "--stream"], "fromstream(inputs)", values, values
     yield ["-n", "--stream"], "fromstream(inputs)", b'{"k":1,"k":2}', b'{"k":2}\n'
     yield ["-n", "--stream"], "fromstream(inputs)", b'{"k":{"x":1},"k":{"y":2}}', b'{"k":{"x":1,"y":2}}\n'
@@ -322,6 +324,9 @@ def sequence_cases():
     records = [1, {"a": [[], "雪", "\x1e"]}, {}, "hello", False]
     data = b"prefix\n\x1e" + framed(*records).replace(b'{"a":', b'{\r\n  "a":')
     yield [], ".", data, (1, framed(*records), b"")
+    yield [], ".[0]", framed([1, 2]), (0, framed(1), b"")
+    yield ["--stream"], ".[0]", framed([1, 2]), (0, framed([0], [1], [1]), b"")
+    yield ["--stream-errors"], ".[1]", b"\x1e[1,]\n\x1e2\n", (0, framed(1, [1], 2), b"")
     yield ["-s"], ".", data, (0, framed(records), b"")
     yield ["-n"], "fromstream(inputs)", framed([[], 1], [[0], True], [[0]]), (0, framed(1, [True]), b"")
     yield ["-n", "--stream"], "fromstream(inputs)", data, (1, framed(*records), b"")
@@ -420,6 +425,25 @@ def check_sequences(program, jq):
     return count
 
 
+def check_limits(program):
+    groups = ["--max-groups", "8"]
+    budget = ["--max-group-bytes", "1000"]
+    requires = b" requires -s and a streamable JSON group or distinct count\n"
+    cases = [
+        (["--stream", *budget], ".[0]", b"[1,2]\n", (2, b"", b"Error: --max-group-bytes" + requires)),
+        (["--stream-errors", *groups], ".[0]", b"{", (2, b"", b"Error: --max-groups" + requires)),
+        (["--seq", "--stream", *groups, *budget], ".[0]", framed([1, 2]),
+         (2, b"", b"Error: --max-group-bytes" + requires)),
+        (["-s", *groups, *budget], "group_by(.k) | length", b'{"k":1}\n{"k":1}\n', (0, b"1\n", b"")),
+    ]
+    for flags, query, data, expected in cases:
+        p = subprocess.run([program, "-c", *flags, query], input=data, capture_output=True, timeout=10)
+        actual = p.returncode, p.stdout, p.stderr
+        if actual != expected:
+            raise AssertionError((flags, query, expected, actual))
+    return len(cases)
+
+
 def run(program, query, data, slurp):
     flags = ["-c", slurp] if isinstance(slurp, str) else ["-sc" if slurp else "-c"]
     proc = subprocess.run([program, *flags, "--argjson", "path", '["t"]', "--argjson", "min", "0",
@@ -439,6 +463,7 @@ def main():
     print(f"{sequences} JSON sequence cases passed" + (f" with {args.jq}" if args.jq else ""))
     checked = check_filters(args.program, args.jq)
     print(f"{checked} stream filter cases passed" + (f" with {args.jq}" if args.jq else ""))
+    print(f"{check_limits(args.program)} input limit cases passed")
     count = 0
     for query, data, slurp in chain(cases(), snapshot_cases(), trace_cases(), group_cases(),
                                     group_tail_cases(), event_cases()):
