@@ -218,6 +218,26 @@ pub(super) fn builtin(
                 Ok(())
             }
         }),
+        ("totype", 2) => {
+            let predicate = argument(args, 0)?;
+            let fallback = argument(args, 1)?;
+            eval(predicate, input, env, &mut |test| {
+                if truthy(test) {
+                    return emit(input);
+                }
+                // jaq 3.2.0 tests every value from the JSON text separately.
+                // Parsing errors propagate even if a fallback was supplied.
+                native("fromjson", &[], input, &mut |value| {
+                    eval(predicate, value, env, &mut |result| {
+                        if truthy(result) {
+                            emit(value)
+                        } else {
+                            eval(fallback, value, env, emit)
+                        }
+                    })
+                })
+            })
+        }
         ("map", 1) => map(argument(args, 0)?, input, env, emit),
         ("nth", 1) => eval(argument(args, 0)?, input, env, &mut |key| {
             paths::select(input, key, false, emit)
@@ -820,7 +840,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | ("..", 0)
                 | ("recurse", 0..=2)
                 | ("all" | "any", 1..=2)
-                | ("limit" | "skip" | "nth" | "while" | "until" | "setpath", 2)
+                | ("limit" | "skip" | "nth" | "while" | "until" | "setpath" | "totype", 2)
                 | ("sub" | "gsub", 2..=3)
         )
 }

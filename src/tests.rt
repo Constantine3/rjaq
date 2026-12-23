@@ -73,6 +73,20 @@ fn trimstr_strips_each_end_once_per_argument() {
 
 #[test]
 #[unconfined]
+fn totype_tests_the_input_then_each_decoded_value() {
+    check(r#"totype(isnumber; error("unused"))"#, "42", &["42"]);
+    check(r#"totype(isstring; error("unused"))"#, r#""bad JSON""#, &[r#""bad JSON""#]);
+    check(r#"totype(isnumber; {other:.})"#, r#""1 false 2""#, &["1", r#"{"other":false}"#, "2"]);
+    check(r#"totype((true,false); .)"#, r#""1""#, &[r#""1""#, "1", "1"]);
+    check("totype(empty; 0)", "null", &[]);
+    check(r#"first(totype(isnumber; error("late")))"#, r#""1 bad""#, &["1"]);
+    check("try totype(isnumber; 0) catch .", "false", &[r#""cannot use false as string""#]);
+    check("def totype(p; e): e; totype(true; 42)", "null", &["42"]);
+    assert!(run("totype(.)", "null").is_err());
+}
+
+#[test]
+#[unconfined]
 fn stream_events_name_the_last_child_on_close() {
     check(
         "tostream",

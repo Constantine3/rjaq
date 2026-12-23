@@ -1,6 +1,7 @@
 # Compatibility with jq and jaq
 
-For stable releases see [scripting options](#scripting-options) and
+For stable releases see [scripting options](#scripting-options),
+[jaq conversions](#jaq-conversions) and
 [stream filters](#stream-filters). The format examples below were reproduced
 with [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 on x86-64 Linux. Those results describe that revision only. Run the examples
@@ -142,6 +143,30 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
   [JSON error format](guide.md#scripting-options) is specific to rjaq.
   Neither reference accepts `--json-errors`. Default rjaq text errors and
   untagged grouping statistics remain available without this flag.
+
+## jaq conversions
+
+The [jaq 3.2.0 definitions](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/defs.jq#L1-L4)
+include `totype(p; e)`. It can emit several results from one string. For
+example, `"1 false 2" | totype(isnumber; null)` yields `1`, `null`, then
+`2`. A JSON parse error propagates to the caller.
+
+For `tonumber`, rjaq keeps the single-number behavior shared with jq 1.8.2.
+With input `"1 2"`, `[try tonumber catch null]` gives `[null]` in both
+tools. jaq 3.2.0 returns `[1,2]`. The builtin tests check these results
+separately, including trailing whitespace and malformed text.
+
+Both the release and the development build used by CI report `jaq 3.2.0`.
+Use `--jaq-release` with the official binary and its matching source tree.
+The [filter suite](../tests/filters.py) checks 260 signatures from the
+release, excluding the interactive `repl`. The development suite keeps
+its separate inventory with `fromlogfmt` and `tologfmt` in place of `totype`.
+
+```sh
+release=$(command -v jaq)
+python3 tests/builtins.py ./bazel-bin/rjaq --jaq-release "$release"
+python3 tests/filters.py ./bazel-bin/rjaq --jaq-release "$release" --source /path/to/jaq-3.2.0
+```
 
 ## Stream filters
 

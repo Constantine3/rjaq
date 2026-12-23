@@ -102,10 +102,17 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
 # agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
 ```
 
 `trimstr(s)` 先移除一次匹配的前缀，再从剩余字符串中移除一次匹配的后缀。
 参数为空字符串时，输入保持不变。
+
+`totype(p; e)` 在输入满足 `p` 时保留原值。否则，它用 `fromjson` 解码输入，
+逐个检查解码后的值，只对仍不满足条件的值执行 `e`。无效 JSON 会引发解析错误，
+可用 `try` 处理。
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件，目标也可以是输入文件之一。
 rjaq 先在同一目录写入短名称的临时文件，成功后再替换目标文件。文件名为

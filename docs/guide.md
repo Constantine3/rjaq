@@ -108,10 +108,18 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
 # agent
+
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
 ```
 
 `trimstr(s)` removes one matching prefix, then one matching suffix from
 what remains. An empty string leaves the input unchanged.
+
+`totype(p; e)` keeps the input if it satisfies `p`. Otherwise it uses
+`fromjson` to decode the input and tests each decoded value again. Only
+values that still fail the test go through `e`. Invalid JSON raises a
+parse error. Use `try` to handle it.
 
 Use `-o FILE` or `--output FILE` to collect results in a file, even one of
 the inputs. rjaq writes to a short temporary name in the same directory
