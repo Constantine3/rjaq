@@ -267,6 +267,53 @@ class AgentCLI(unittest.TestCase):
                     self.assertNotIn("line", event)
                     self.assertNotIn("path", event)
 
+    def test_module_syntax_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            broken = root / "broken.jq"
+            driver = root / "driver.jq"
+            include = 'include "broken"; answer'
+            driver.write_text(include + "\n")
+            body = b"def answer:             [1,;\n"
+            broken.write_bytes(body)
+            (root / "good.jq").write_text("def value: 42;")
+            (root / "middle.jq").write_text('include "broken"; def wrapper: answer;')
+
+            def check(args, message, **position):
+                with self.subTest(args=args, position=position):
+                    flags = ["-n", "-L", ".", *args]
+                    plain = run(self.program, flags, cwd=tmp)
+                    structured = run(self.program, ["--json-errors", *flags], cwd=tmp)
+                    for result in (plain, structured):
+                        self.assertEqual((result.returncode, result.stdout), (3, b""))
+                    self.assertEqual(plain.stderr, f"Error: {message}\n".encode())
+                    self.assertEqual(len(structured.stderr.splitlines()), 1)
+                    self.assertEqual(json.loads(structured.stderr), dict(
+                        kind="diagnostic", category="compile", status=3, message=message, **position))
+
+            error = "expected identifier at byte 27"
+            for args in [["-f", "./driver.jq"], [include], ['import "broken" as b; b::answer'],
+                         ['include "good"; include "broken"; answer']]:
+                check(args, f"{broken}: {error}", file=str(broken), byte=27)
+            check(["-f", "./broken.jq"], error, file="./broken.jq", byte=27)
+
+            # The message retains the parser's body offset. The structured byte includes the header.
+            header = "# 雪\nmodule {};\n".encode()
+            broken.write_bytes(header + body)
+            check(['import "middle" as m; m::wrapper'], f"{broken}: {error}", file=str(broken), byte=44)
+            check(["-f", "./broken.jq"], error, file="./broken.jq", byte=44)
+
+            # A missing terminator can take the parser past EOF into the appended newline and dot.
+            broken.write_bytes(header + b"def answer:")
+            check([include], f"{broken}: expected ';' at byte 13", file=str(broken), byte=28)
+
+            # A successful import must leave later errors in the caller's own context.
+            driver.write_text('include "good"; [1,;')
+            check(["-f", "./driver.jq"], "expected identifier at byte 3", file="./driver.jq", byte=19)
+            check(['include "good"; missing'], "undefined filter: missing/0")
+            success = run(self.program, ["--json-errors", "-n", "-L", ".", 'import "good" as g; g::value'], cwd=tmp)
+            self.assertEqual((success.returncode, success.stdout, success.stderr), (0, b"42\n", b""))
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, 'a')

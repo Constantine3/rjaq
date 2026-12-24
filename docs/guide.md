@@ -215,6 +215,12 @@ exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
 
 Filter syntax errors use a zero-based `byte` in the source.
+If a filter loaded with `import` or `include` has a syntax error in its body,
+the current source build reports the resolved module path in `file`.
+Use `byte` to locate the error in that file. It includes any leading comments
+and module declarations. An offset in `message` counts from the start of
+the parsed body.
+
 For JSON records, `line` is the first line of the record,
 counted from 1, and the byte offset starts at the beginning of that line.
 Stream errors include the reader's line, `column` and `path`. A column can

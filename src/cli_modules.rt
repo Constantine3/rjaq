@@ -12,13 +12,25 @@ type Parsed<T> = Result<T, String>;
 const VARIABLE: usize = usize::MAX;
 type Names = Vec<(String, usize, String)>;
 
+#[derive(Drop)]
+pub(crate) struct Location {
+    // None keeps the entry filter's original -f spelling or inline context.
+    pub module: Option<String>,
+    pub byte: usize,
+}
+
 #[unconfined]
 pub fn load(opts: &Options, vars: &mut Bindings) -> Result<Expr, Failure> {
     load_located(opts, vars, &mut None)
 }
 
 #[unconfined]
-pub fn load_located(opts: &Options, vars: &mut Bindings, byte: &mut Option<usize>) -> Result<Expr, Failure> {
+pub fn load_located(
+    opts: &Options,
+    vars: &mut Bindings,
+    location: &mut Option<Location>,
+) -> Result<Expr, Failure> {
+    *location = None;
     let mut path = "<inline>";
     let mut code = opts.filter.clone().unwrap_or_else(|| ".".to_string());
     if opts.from_file {
@@ -29,6 +41,7 @@ pub fn load_located(opts: &Options, vars: &mut Bindings, byte: &mut Option<usize
     }
     let mut loader = Loader {
         vars,
+        location,
         defs: Vec::new(),
         active: Vec::new(),
         loaded: Vec::new(),
@@ -45,7 +58,7 @@ pub fn load_located(opts: &Options, vars: &mut Bindings, byte: &mut Option<usize
     };
     let mut scope = loader.imports(&mut text, path).map_err(|e| (3, e))?;
     let mut expr = parser::parse_located(text.rest()).map_err(|(pos, e)| {
-        *byte = Some(text.pos.saturating_add(pos));
+        *loader.location = Some(text.location(None, pos));
         (3, e)
     })?;
     resolve(&mut expr, &mut scope);
@@ -79,6 +92,7 @@ fn expand(path: &str) -> PathBuf {
 #[derive(Drop)]
 struct Loader<'a> {
     vars: &'a mut Bindings,
+    location: &'a mut Option<Location>,
     defs: Vec<Definition>,
     paths: Vec<String>,
     active: Vec<String>,
@@ -184,7 +198,11 @@ impl Loader<'_> {
         };
         let mut scope = self.imports(&mut h, path)?;
         let text = format!("{}\n.", h.rest());
-        let defs = match parser::parse(&text).map_err(|e| format!("{}: {}", path, e))? {
+        let expr = parser::parse_located(&text).map_err(|(pos, e)| {
+            *self.location = Some(h.location(Some(path), pos));
+            format!("{}: {}", path, e)
+        })?;
+        let defs = match expr {
             Expr::Def(defs, rest) if matches!(*rest, Expr::Id) => defs,
             Expr::Id => Vec::new(),
             _ => return Err(format!("expected definitions in {}", path)),
@@ -216,6 +234,13 @@ struct Header<'a> {
 }
 
 impl Header<'_> {
+    fn location(&self, module: Option<&str>, pos: usize) -> Location {
+        // The parser starts after the header and can reach the synthetic "\n." in a module.
+        Location {
+            module: module.map(|path| path.to_string()),
+            byte: crate::cursor::advance(self.pos, pos, self.text.len()),
+        }
+    }
     fn advance(&mut self, width: usize) {
         self.pos = crate::cursor::advance(self.pos, width, self.text.len());
     }
@@ -295,6 +320,30 @@ impl Header<'_> {
         }
         Err("missing ';' after module declaration".to_string())
     }
+}
+
+#[test]
+fn filter_locations_use_original_source_bytes() {
+    let mut h = Header { text: "# 雪\nabc", pos: 0 };
+    h.space();
+    assert_eq!(h.location(None, 0).byte, 6);
+    assert_eq!(h.location(Some("lib.jq"), 2).byte, 8);
+    assert_eq!(h.location(None, 3).byte, 9);
+    assert_eq!(h.location(Some("lib.jq"), 5).byte, 9);
+    assert_eq!(h.location(None, usize::MAX).byte, 9);
+    let empty = Header { text: "", pos: 0 };
+    assert_eq!(empty.location(None, 0).byte, 0);
+    assert_eq!(empty.location(Some("lib.jq"), 2).byte, 0);
+}
+
+#[test]
+#[unconfined]
+fn a_header_error_does_not_reuse_a_module_location() {
+    let mut location = Some(Location { module: Some("previous.jq".to_string()), byte: 7 });
+    let mut opts = Options::default();
+    opts.filter = Some("include 0; .".to_string());
+    assert!(load_located(&opts, &mut Vec::new(), &mut location).is_err());
+    assert!(location.is_none());
 }
 
 fn search_paths(expr: &Expr, out: &mut Vec<String>) {
