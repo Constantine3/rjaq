@@ -20,7 +20,7 @@ def check(program, source, label, flags, query, expected):
     if p.returncode or p.stderr or p.stdout != expected:
         raise AssertionError((query, p.returncode, p.stdout[:100], p.stderr[:100]))
     peak = int(rss.read_text()) / 1024
-    print(f"{label}, {peak:.2f} MiB peak RSS, {' '.join(flags)} {query}")
+    print(f"{label}, {peak:.2f} MiB peak RSS, {' '.join([*flags, query])}")
     if peak >= 8:
         raise AssertionError("streaming filter reached 8 MiB RSS")
 
@@ -48,6 +48,8 @@ def main():
             for _ in range(args.mib):
                 out.write(block)
             out.write(b'","usage":{"total_tokens":314}}\n')
+        for suffix in ("", " // 0", " // empty"):
+            check(args.program, source, f"{args.mib} MiB string", [], ".usage.total_tokens" + suffix, b"314\n")
         for flag, query, expected in cases:
             check(args.program, source, f"{args.mib} MiB string", [flag], query, expected)
 

@@ -248,6 +248,13 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 重复键取最后一次出现的值。`.messages[0].content | length` 这类管道也可使用该优化。
 动态下标和常规更新表达式沿用通用解析。直接输出的子树仍需放进内存。
 
+给[固定字段设置默认值](ai-benchmarks.md#fixed-fields-with-defaults)时，
+如果字段缺失或值为 `null` 或 `false`，`.usage.total_tokens // 0` 返回零。
+用 `.usage.total_tokens // empty` 可以跳过这些结果。当 `//` 位于最外层、
+路径只含非可选对象键，且右侧是标量字面量或内置的 `empty` 时，
+当前源码构建的程序可以跳过无关数据。
+如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
+
 ```sh
 # 只取响应里的一个字段，跳过请求正文。
 rjaq -c '.response.usage.total_tokens' examples/ai/context.json

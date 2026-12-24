@@ -31,6 +31,7 @@ fn all_input_modes_match_the_reader_table() {
     let path = parse(".usage.total").unwrap();
     let pipe = parse(".usage | .total").unwrap();
     let nested = parse("(.usage).total").unwrap();
+    let fallback = parse(".usage.total // 0").unwrap();
     let sums = [
         parse("(.rows | map(.n)) | add").unwrap(),
         parse(".rows | map(.n) | . | add").unwrap(),
@@ -68,6 +69,7 @@ fn all_input_modes_match_the_reader_table() {
         assert!(matches!(route(&path), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&pipe), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         assert!(matches!(route(&nested), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
+        assert!(matches!(route(&fallback), Ok(Plan::Regular { input: Input::Path(_), .. })) == project);
         for expr in &sums {
             let result = route(expr);
             assert!(matches!(result, Ok(Plan::Aggregate { .. })) == project);
@@ -188,6 +190,33 @@ fn equivalent_object_paths_keep_the_complete_key_sequence() {
             else { panic!("expected three keys"); };
         assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b), Value::Str(c)]
             if a == "response" && b == "token.count" && c == "sum"));
+    }
+}
+
+#[test]
+fn field_defaults_require_a_complete_object_path_and_a_constant() {
+    let opts = Options::default();
+    for code in [
+        ".usage.total // 0", "(.usage | .total) // -1", r#"(.usage)["total"] // "none""#,
+        r#".["usage"].total // 0.5"#,
+    ] {
+        let expr = parse(code).unwrap();
+        let Plan::Regular { input: Input::Path(keys), .. } = plan(&expr, &opts)
+            else { panic!("expected a fixed path: {}", code); };
+        assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b)] if a == "usage" && b == "total"));
+    }
+    // Inspect syntax before name resolution. A call named empty is not yet known to be the builtin.
+    for code in [
+        ". // 0", ".usage?.total // 0", ".usage.total? // 0", ".usage[0] // 0",
+        ".usage[] // 0", ".usage[.key] // 0", "(.usage | input) // 0", "(.usage = 1) // 0",
+        ".usage // empty", ".usage // empty(1)", ".usage // .tail", ".usage // $fallback",
+        ".usage // input", ".usage // inputs", ".usage // length", ".usage // (1,2)",
+        ".usage // []", ".usage // {}", ".usage // (1 + 2)", r#".usage // "\(.tail)""#,
+        "(.usage // 0) | .total", ".usage // 0 // 1",
+    ] {
+        let expr = parse(code).unwrap();
+        let result = choose(&expr, &Vec::new(), "json", &opts).unwrap();
+        assert!(matches!(result, Plan::Regular { input: Input::Records, .. }), "{}", code);
     }
 }
 
