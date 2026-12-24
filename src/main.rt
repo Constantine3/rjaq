@@ -569,7 +569,12 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     })?;
     if opts.from_file { report.file = opts.filter.clone(); }
     report.category = "compile";
-    let expr = cli_modules::load_located(opts, &mut vars, &mut report.byte).map_err(|e| {
+    let mut location = None;
+    let expr = cli_modules::load_located(opts, &mut vars, &mut location).map_err(|e| {
+        if let Some(loc) = location {
+            if let Some(path) = loc.module { report.file = Some(path); }
+            report.byte = Some(loc.byte);
+        }
         if e.0 == 2 { report.category = "io"; }
         e
     })?;
