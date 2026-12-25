@@ -413,6 +413,54 @@ class AgentCLI(unittest.TestCase):
                     if message:
                         self.assertIn(message, p.stderr)
 
+    def run_unread(self, args, data, *, cwd=None):
+        """Keep the writer open through exit and check that no input was consumed."""
+        program = os.path.abspath(self.program) if os.path.dirname(self.program) else self.program
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source:
+            with os.fdopen(writer, "wb", buffering=0) as producer:
+                producer.write(data)
+                p = subprocess.run([program, *args], cwd=cwd, stdin=source, capture_output=True, timeout=5)
+            self.assertEqual(source.read(), data, args)
+        return p
+
+    def test_option_shaped_operands(self):
+        # Global scans for mode switches can misinterpret values and filenames.
+        for name in ("--version", "--capabilities"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, name)
+
+                def check(args, expected):
+                    p = self.run_unread(args, b'{"unfinished":', cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""), args)
+
+                check(["-nc", "--args", "$ARGS.positional", "--", name], f'["{name}"]\n'.encode())
+                check(["-nc", "--arg", "k", name, "$k"], f'"{name}"\n'.encode())
+
+                check(["-nc", "-o", name, "[1,2]"], b"")
+                self.assertTrue(path.is_file(), name)
+                self.assertEqual(path.read_bytes(), b"[1,2]\n")
+                check(["-c", "length", "--", name], b"2\n")
+                check(["-nc", "--rawfile", "k", name, "$k"], b'"[1,2]\\n"\n')
+                check(["-nc", "--slurpfile", "k", name, "$k"], b"[[1,2]]\n")
+
+                path.write_bytes(b". | length\n[1,2]\n2\n\n")
+                check(["--run-tests", name], b"Testing . | length\n1 out of 1 tests passed\n")
+
+                path.unlink()
+                path.mkdir()
+                (path / "probe.jq").write_text("def value: 42;")
+                check(["-nc", "--library-path", name, 'import "probe" as p; p::value'], b"42\n")
+
+    def test_version_precedes_help(self):
+        version = self.run_unread(["--version"], b"1\n")
+        self.assertRegex(version.stdout, rb"^rjaq \d+\.\d+\.\d+\n\Z")
+        self.assertEqual((version.returncode, version.stderr), (0, b""))
+        for args in (["--version", "--help"], ["--help", "--version"]):
+            with self.subTest(args=args):
+                p = self.run_unread(args, b"1\n")
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, version.stdout, b""))
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
@@ -785,14 +833,8 @@ class AgentCLI(unittest.TestCase):
             (["--run-tests"], 2, "usage"),
             (["[."], 3, "compile"),
         ]:
-            data = b'1\n{"unfinished":'
-            reader, writer = os.pipe()
-            with self.subTest(args=args), os.fdopen(reader, "rb") as source:
-                with os.fdopen(writer, "wb", buffering=0) as producer:
-                    producer.write(data)
-                    p = subprocess.run([self.program, "--json-errors", "--check", *args],
-                                       stdin=source, capture_output=True, timeout=5)
-                self.assertEqual(source.read(), data)
+            with self.subTest(args=args):
+                p = self.run_unread(["--json-errors", "--check", *args], b'1\n{"unfinished":')
                 self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
                 if category:
                     self.assertEqual(json.loads(p.stderr)["category"], category)
@@ -925,12 +967,7 @@ class AgentCLI(unittest.TestCase):
             args = ["--json-errors", "--explain", "-cse", "--max-groups", "9", "--group-stats",
                     "--max-group-bytes", "4194304", *policy,
                     "group_by(.id) | map(length)"]
-            reader, writer = os.pipe()
-            with os.fdopen(reader, "rb") as source:
-                with os.fdopen(writer, "wb", buffering=0) as producer:
-                    producer.write(b'{"unfinished":')
-                    p = subprocess.run([self.program, *args], stdin=source, capture_output=True, timeout=5)
-                self.assertEqual(source.read(), b'{"unfinished":')
+            p = self.run_unread(args, b'{"unfinished":')
             self.assertEqual((p.returncode, p.stderr), (0, b""))
             self.assertEqual(json.loads(p.stdout), dict(
                 file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
@@ -999,13 +1036,8 @@ class AgentCLI(unittest.TestCase):
              "--max-group-bytes", "usage"),
         ]:
             for data in (b"", b'1\n{"unfinished":'):
-                reader, writer = os.pipe()
-                with self.subTest(args=args, data=data), os.fdopen(reader, "rb") as source:
-                    with os.fdopen(writer, "wb", buffering=0) as producer:
-                        producer.write(data)
-                        p = subprocess.run([self.program, "--json-errors", *args], stdin=source,
-                                           capture_output=True, timeout=5)
-                    self.assertEqual(source.read(), data)
+                with self.subTest(args=args, data=data):
+                    p = self.run_unread(["--json-errors", *args], data)
                     self.assertEqual((p.returncode, p.stdout), (2, b""))
                     error = json.loads(p.stderr)
                     self.assertEqual((error["category"], error["file"]), (category, "<stdin>"))
