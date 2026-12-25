@@ -2,8 +2,7 @@
 //! this ledger. Only retained storage participates in the byte limit.
 use std::cell::Cell;
 use super::spill::heap;
-use super::{Progress, State};
-use crate::cli::Failure;
+use super::{Failure, Progress, State};
 use crate::json::{self, Value};
 
 impl Progress {
@@ -148,7 +147,13 @@ impl Budget<'_> {
 
     pub(crate) fn exceeded(self, what: &str) -> Failure {
         let policy = if self.no_spill { " (--no-spill)" } else { "" };
-        (5, format!("{} exceeds --max-group-bytes {}{}", what, self.limit, policy))
+        Failure::coded(5, "group_budget_exceeded",
+                       format!("{} exceeds --max-group-bytes {}{}", what, self.limit, policy))
+    }
+
+    pub(crate) fn spill_disabled(self, what: &str) -> Failure {
+        Failure::coded(5, "spill_disabled",
+                       format!("{} exceeds --max-group-bytes {} (--no-spill)", what, self.limit))
     }
 
     // Leave room for the other merge inputs and the consumer. With no

@@ -440,7 +440,7 @@ def check_sequences(program, jq):
     bad = b'\x1e{"a":[1,]}\n99\n' + b'x' * 32768 + b'\n\x1e2\n'
     message = "Expected another array element at line 1, column 10 (need RS to resync)"
     diagnostic = dict(kind="diagnostic", recoverable=True, line=1, column=10, path=["a", 1],
-                      file="<stdin>", category="input", message=message, status=0)
+                      file="<stdin>", category="input", message=message, status=0, code="invalid_input")
     check(program, ["--json-errors"], ".", bad, (0, framed(2), wire(diagnostic) + b"\n"))
     check(program, ["--json-errors", "--stream"], ".", bad,
           (0, framed([["a", 0], 1], [[], 2]), wire(diagnostic) + b"\n"))

@@ -343,7 +343,7 @@ printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 5
 printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 # [["a",0],1]
-# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5,"code":"invalid_input"}
 ```
 
 With `--unbuffered`, even a single input that yields multiple outputs flushes
@@ -360,6 +360,28 @@ filter that failed. If rjaq cannot create, flush or rename the temporary
 file for `-o`, rjaq 0.15.0 reports the destination in `file`
 exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
+
+Some diagnostics also include a stable string `code`. If it is missing or
+unknown, use `category` and `status`. Avoid parsing `message`.
+
+| `code` | Meaning |
+|---|---|
+| `unsupported_group_plan` | The query or input mode cannot enforce the requested group limit. |
+| `group_limit_exceeded` | A new key would exceed `--max-groups`. |
+| `group_budget_exceeded` | A row or other required state cannot fit in `--max-group-bytes`. |
+| `spill_disabled` | The next step needs a spill that `--no-spill` forbids. |
+| `spill_io_error` | A spill file operation failed. Check the directory and disk. |
+| `invalid_filter` | The filter or an imported module failed to compile. |
+| `invalid_input` | Parsing an input record failed, including a recovered `--seq` record. |
+
+The code identifies the operation that failed. An accumulator shares
+space with live buffers and can exhaust the remaining budget. Enabling
+spill may free enough space in that case, but cannot fit a single row
+larger than the entire budget. `group_budget_exceeded` alone does not
+predict whether retrying with spill will work.
+
+A recovered record keeps `recoverable` set to `true` and `status` set to `0`.
+User errors from `error(...)` and statistics never receive these codes.
 
 Filter syntax errors use a zero-based `byte` in the source.
 If a filter loaded with `import` or `include` has a syntax error in its body,

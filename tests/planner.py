@@ -120,10 +120,12 @@ def fixtures(family):
         yield f"{i:02}.broken", data + b'{"broken":'
 
 
-def failure(json_errors, status, category, message):
+def failure(json_errors, status, category, message, code=None):
     if json_errors:
         diagnostic = dict(kind="diagnostic", file="<stdin>", category=category,
                           message=message, status=status)
+        if code:
+            diagnostic["code"] = code
         error = json.dumps(diagnostic, separators=(",", ":"))
     else:
         error = f"Error: {message}"
@@ -138,7 +140,7 @@ def fold_answers(json_errors):
     # A bad sibling prevents this record from emitting even a mapper error.
     broken = b'{"rows":[{"n":2}]}\n' + br'{"rows":[{"n":1},{"n":"s"},false],"extra":"\q"}'
     error = (b'{"kind":"diagnostic","line":2,"byte":44,"file":"<stdin>","category":"input",'
-             b'"message":"input starting at line 2: invalid string escape at byte 44","status":5}\n'
+             b'"message":"input starting at line 2: invalid string escape at byte 44","status":5,"code":"invalid_input"}\n'
              if json_errors else b'Error: input starting at line 2: invalid string escape at byte 44\n')
     values = (b'{"rows":[{},{"n":3},{"n":null}]}\n{"rows":[{"n":"a"},{"n":"b"}]}\n'
               b'{"rows":[{"n":[1]},{"n":[2,3]}]}\n{"rows":[false],"rows":[{"n":7}]}\n'
@@ -174,7 +176,7 @@ def answers(json_errors):
     # Slurp must report the malformed final record before a bad key on line 2.
     broken = b'{"call_id":1}\n7\n{"call_id":'
     error = (b'{"kind":"diagnostic","line":3,"byte":11,"file":"<stdin>","category":"input",'
-             b'"message":"input starting at line 3: expected JSON value at byte 11","status":5}\n'
+             b'"message":"input starting at line 3: expected JSON value at byte 11","status":5,"code":"invalid_input"}\n'
              if json_errors else b'Error: input starting at line 3: expected JSON value at byte 11\n')
     for variant in ("count", "quoted", "identity", "tail", "key-identity"):
         yield "group", variant, "mixed", mixed, (0, b"3\n", b"")
@@ -188,14 +190,14 @@ def answers(json_errors):
     yield "path", "direct", "evaluation", data, (5, b"2\n", error)
     data = br'{"usage":{"total":1},"skip":"\q"}'
     error = (b'{"kind":"diagnostic","line":1,"byte":30,"file":"<stdin>","category":"input",'
-             b'"message":"input starting at line 1: invalid string escape at byte 30","status":5}\n'
+             b'"message":"input starting at line 1: invalid string escape at byte 30","status":5,"code":"invalid_input"}\n'
              if json_errors else b'Error: input starting at line 1: invalid string escape at byte 30\n')
     yield "path", "direct", "malformed", data, (5, b"", error)
 
     # The second target is valid, but a skipped sibling invalidates its record.
     data = b'{"usage":{"total":314}}\n' + br'{"usage":{"total":1,"skip":"\q"}}'
     error = (b'{"kind":"diagnostic","line":2,"byte":29,"file":"<stdin>","category":"input",'
-             b'"message":"input starting at line 2: invalid string escape at byte 29","status":5}\n'
+             b'"message":"input starting at line 2: invalid string escape at byte 29","status":5,"code":"invalid_input"}\n'
              if json_errors else b'Error: input starting at line 2: invalid string escape at byte 29\n')
     for variant in ("pipe", "parenthesized"):
         yield "path", variant, "malformed-second", data, (5, b"314\n", error)
@@ -213,10 +215,12 @@ def check_group_limits(program, flags):
     # A whole-record wrapper cannot enforce either limit. Check the CLI directly.
     json_errors = "--json-errors" in flags
     data = b'{"call_id":0}\n{"call_id":1}\n'
-    exceeded = failure(json_errors, 5, "evaluation", "streaming group limit exceeded (--max-groups 1)")
+    exceeded = failure(json_errors, 5, "evaluation", "streaming group limit exceeded (--max-groups 1)",
+                       "group_limit_exceeded")
     for option, value, canonical in [("--max-group-bytes", "1048576", (0, b"2\n", b"")),
                                      ("--max-groups", "1", exceeded)]:
-        usage = failure(json_errors, 2, "usage", f"{option} requires -s and a streamable JSON group or distinct count")
+        usage = failure(json_errors, 2, "usage", f"{option} requires -s and a streamable JSON group or distinct count",
+                        "unsupported_group_plan")
         group = QUERIES["group"]
         for query, expected in [
             (group["count"], canonical), (group["quoted"], canonical),

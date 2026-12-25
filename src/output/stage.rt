@@ -1,8 +1,7 @@
 //! Stage terminal JSON arrays until the last group succeeds. Only a single
 //! field or item is formatted at a time, even for nested group arrays.
 use super::Printer;
-use crate::aggregate::{disk, temporary, Budget};
-use crate::cli::Failure;
+use crate::aggregate::{disk, temporary, Budget, Failure};
 use crate::json::{self, Value};
 use crate::parser::{Expr, Lookup};
 use std::fs::File;
@@ -93,7 +92,7 @@ impl Stage {
     #[unconfined]
     fn start_file(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
         if budget.no_spill {
-            return Err((5, format!("group output exceeds --max-group-bytes {} (--no-spill)", budget.limit)));
+            return Err(budget.spill_disabled("group output"));
         }
         let mut file = temporary(budget.dir)?;
         file.write_all(&self.pending).map_err(disk)?;
@@ -200,7 +199,7 @@ impl Stage {
             (Parts::Text(raw, _), Value::Str(s)) => {
                 if *raw {
                     if self.printer.format == "raw0" && s.as_bytes().contains(&0) {
-                        return Err((2, "NUL in --raw-output0 string".to_string()));
+                        return Err((2, "NUL in --raw-output0 string".to_string()).into());
                     }
                     self.bytes.extend_from_bytes(s.as_bytes());
                 } else {

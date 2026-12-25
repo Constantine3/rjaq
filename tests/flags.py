@@ -127,6 +127,8 @@ class Flags(unittest.TestCase):
             ]:
                 report = dict(kind="diagnostic", **location, file="<stdin>",
                               category="input" if location else "evaluation", message=message, status=5)
+                if location:
+                    report["code"] = "invalid_input"
                 for flags, error in [
                     ([], "Error: " + message),
                     (["--json-errors"], json.dumps(report, separators=(",", ":"))),

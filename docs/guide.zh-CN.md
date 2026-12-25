@@ -310,7 +310,7 @@ printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 5
 printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 # [["a",0],1]
-# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5}
+# {"kind":"diagnostic","line":1,"column":9,"path":["a",1],"file":"<stdin>","category":"input","message":"Expected another array element at line 1, column 9","status":5,"code":"invalid_input"}
 ```
 
 启用 `--unbuffered` 后，即使同一条输入产生多个结果，也会逐个刷新。默认模式可以
@@ -324,6 +324,26 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 能确定文件时，`file` 标明出错的输入文件或过滤器文件。如果创建、刷新或重命名
 `-o` 的临时文件失败，rjaq 0.15.0 会在 `file` 中原样保留命令行指定的
 输出目标。`-i` 和 `-o` 冲突时只输出一条 `usage` 诊断，也会标明该目标。
+
+部分诊断还带有稳定的字符串字段 `code`。如果字段缺失或值未知，请使用
+`category` 和 `status` 判断，避免解析 `message` 文本。
+
+| `code` | 含义 |
+|---|---|
+| `unsupported_group_plan` | 当前查询或输入模式无法执行指定的分组限制。 |
+| `group_limit_exceeded` | 加入新键会超过 `--max-groups`。 |
+| `group_budget_exceeded` | 单行或其他必需状态无法放入 `--max-group-bytes` 指定的预算。 |
+| `spill_disabled` | 下一步需要溢写，但 `--no-spill` 禁止溢写。 |
+| `spill_io_error` | 溢写文件操作失败，请检查目录和磁盘。 |
+| `invalid_filter` | 过滤器或导入模块编译失败。 |
+| `invalid_input` | 输入记录解析失败，包括 `--seq` 模式下已恢复的记录。 |
+
+错误码标明失败的操作。累加器与仍在使用的缓冲区共享空间，可能耗尽剩余预算。
+这种情况下允许溢写可能腾出足够的空间，但如果单行已超过全部预算，允许溢写也
+无法容纳该行。仅凭 `group_budget_exceeded` 无法判断开启溢写后重试能否成功。
+
+已恢复的记录仍将 `recoverable` 设为 `true`，将 `status` 设为 `0`。
+用户通过 `error(...)` 产生的错误和统计记录都不会带有这些错误码。
 
 过滤器语法错误的 `byte` 是从源码起始处算起的字节偏移，从零开始。
 如果通过 `import` 或 `include` 引入的过滤器正文有语法错误，rjaq 0.15.0 会在

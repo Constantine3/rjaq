@@ -110,7 +110,7 @@ impl<'a, F: FnMut() + Drop + std::marker::Unconditional> Slots<'a, F> {
         // Delay finish until this column is reached. A prior field or fold
         // may fail, even when its output key is overwritten later.
         match self.slot(index).and_then(|slot| slot.take()) {
-            Some(plan) => plan.finish(),
+            Some(plan) => plan.finish().map_err(|e| (e.status, e.message)),
             None => Ok(None),
         }
     }
