@@ -319,7 +319,7 @@ fn single(expr: &Expr) -> bool {
 fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
     -> Option<(Option<&'e Expr>, Plan, Option<&'e Expr>)>
 {
-    if let Some((_, plan, tail)) = super::pipeline(expr, vars, true, None) {
+    if let Some((_, plan, tail)) = super::pipeline(expr, vars, true) {
         return Some((None, plan, tail));
     }
     let (mut project, mut group) = (None, expr);
@@ -330,7 +330,7 @@ fn downstream<'e>(expr: &'e Expr, vars: &Bindings)
         group = rest;
         // Only fuse the extra projection into another grouping. A general
         // fold may need a growing value that previously ran after replay.
-        if let Some((_, plan, tail)) = super::pipeline(group, vars, true, None)
+        if let Some((_, plan, tail)) = super::pipeline(group, vars, true)
             && matches!(plan.spec.kind, Kind::Groups(_))
         {
             return Some((project, plan, tail));

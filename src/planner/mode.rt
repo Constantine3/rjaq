@@ -13,7 +13,7 @@ pub(super) struct Mode {
 }
 
 #[derive(Clone, Copy, Drop, PartialEq)]
-pub(super) enum Limit {
+pub(crate) enum Limit {
     Groups,
     Bytes,
 }
@@ -95,16 +95,23 @@ impl Mode {
         self.json && self.stream && !self.null_input && !self.slurp && !self.groups && !self.bytes
     }
 
-    // Only consulted after the aggregate recognizer declines.
+    // A recognized fold such as length may lack a first grouping table.
     #[total]
-    pub(super) fn unmatched_limit(self) -> Option<Limit>
-        ensures bytes_first { self.bytes ≡ true → result ≡ Some types.planner-mode-Limit.Bytes }
+    pub(super) fn rejected_limit(self, supported: bool) -> Option<Limit>
+        ensures supported_plan { supported ≡ true → result ≡ None }
+        ensures bytes_first {
+            supported ≡ false → self.bytes ≡ true → result ≡ Some types.planner-mode-Limit.Bytes
+        }
         ensures groups_only {
-            self.bytes ≡ false → self.groups ≡ true → result ≡ Some types.planner-mode-Limit.Groups
+            supported ≡ false → self.bytes ≡ false → self.groups ≡ true →
+            result ≡ Some types.planner-mode-Limit.Groups
         }
         ensures unlimited { self.bytes ≡ false → self.groups ≡ false → result ≡ None }
-        ensures fallback_requires { result ≡ None → self.bytes ≡ false × self.groups ≡ false }
+        ensures fallback_requires {
+            supported ≡ false → result ≡ None → self.bytes ≡ false × self.groups ≡ false
+        }
     {
+        if supported { return None; }
         if self.bytes { return Some(Limit::Bytes); }
         if self.groups { return Some(Limit::Groups); }
         None

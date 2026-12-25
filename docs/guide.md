@@ -865,14 +865,19 @@ under `#[total]` and exercise the compiled code on boundary inputs.
 After format validation the [planner](../src/planner.rt) uses the proved
 mode checks to decide which readers it may try. For example, JSON event
 projection requires `--stream` or `--stream-errors` and excludes `-n`, `-s`
-and both group limits. It permits `--seq` with either stream option. If
-aggregate recognition fails, `--max-group-bytes` takes precedence over
-`--max-groups` and either limit prevents fallback.
+and both group limits. It permits `--seq` with either stream option.
 
-The proof covers mode eligibility. The filter must still match a recognizer,
-and an aggregate can still reject a budget. [Native tests](../src/planner/tests.rt)
-check all 128 flag combinations against an independent table and exercise
-the dispatcher. [CLI tests](../tests/streaming.py) check output, diagnostics
+For each file, the planner checks the selected strategy before reading any
+records. A fold such as `length` has no grouping table. If the strategy cannot
+enforce the requested limits, either limit prevents fallback and
+`--max-group-bytes` takes precedence over `--max-groups`.
+
+The proofs cover mode eligibility and the rejection rule given the strategy's
+grouping capability. [Native tests](../src/planner/tests.rt) check how the
+planner determines that capability and compare all 128 flag combinations
+with an independent table. [CLI tests](../tests/agent_cli.py) check that rejected
+queries leave stdin unread. An accepted query can still exceed its budget
+at runtime. [Streaming tests](../tests/streaming.py) cover output, diagnostics
 and recovery.
 
 ### Limits of the proofs

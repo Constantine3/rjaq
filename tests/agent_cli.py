@@ -620,6 +620,29 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(json.loads(p.stderr)["file"], str(missing))
                 self.assertEqual(json.loads(p.stderr)["category"], "io")
 
+    def test_group_limits_follow_each_input_format(self):
+        args = ["-cs", "--max-groups", "2", "--max-group-bytes", "1024", "group_by(.) | length"]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "first.json").write_bytes(b"1 2 1\n")
+            Path(tmp, "second.csv").write_bytes(b"3 3\n")
+            Path(tmp, "broken.json").write_bytes(b"1 [")
+            # Open and process each file before checking the next file's format.
+            for first, second, status, output, category, failed in [
+                ("first.json", "second.csv", 2, b"2\n", "usage", "second.csv"),
+                ("first.json", "missing.csv", 2, b"2\n", "io", "missing.csv"),
+                ("broken.json", "second.csv", 5, b"", "input", "broken.json"),
+            ]:
+                with self.subTest(first=first, second=second):
+                    plain = run(self.program, [*args, first, second], cwd=tmp)
+                    p = run(self.program, ["--json-errors", *args, first, second], cwd=tmp)
+                    self.assertEqual((plain.returncode, plain.stdout), (status, output))
+                    self.assertEqual((p.returncode, p.stdout), (status, output))
+                    error = json.loads(p.stderr)
+                    self.assertEqual((error["category"], error["file"]), (category, failed))
+                    self.assertEqual(plain.stderr, f"Error: {failed}: {error['message']}\n".encode())
+            p = run(self.program, ["--from", "json", *args, "first.json", "second.csv"], cwd=tmp)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"2\n1\n", b""))
+
     def test_expected_status_and_recovery(self):
         for args, data, code in [(["-ne", "false"], b"", 1), (["-ne", "empty"], b"", 4),
                                  (["-ce", "--stream-errors", "."], b'[1,]\n2', 0),
@@ -650,24 +673,27 @@ class AgentCLI(unittest.TestCase):
         for args, flag, category in [
             (["--max-groups", "2", "select(.ok) | .id"], "--max-groups", "usage"),
             (["--stream", "--max-groups", "2", ".[1]"], "--max-groups", "usage"),
+            (["-s", "--max-groups", "2", "length"], "--max-groups", "usage"),
             (["-s", "--max-group-bytes", "1024", "."], "--max-group-bytes", "usage"),
             (["-s", "--max-group-bytes", "1024", "length"], "--max-group-bytes", "io"),
+            (["-s", "--max-groups", "2", "--max-group-bytes", "1024", "length"],
+             "--max-group-bytes", "usage"),
             (["-s", "--max-groups", "2", "--max-group-bytes", "1024", "{n:length}"],
              "--max-group-bytes", "usage"),
         ]:
-            with self.subTest(args=args), subprocess.Popen(
-                [self.program, "--json-errors", *args], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            ) as p:
-                try:
-                    self.assertEqual(p.wait(timeout=5), 2)
-                    self.assertEqual(p.stdout.read(), b"")
-                    error = json.loads(p.stderr.read())
-                    self.assertEqual(error["category"], category)
-                    self.assertTrue(error["message"].startswith(flag + " requires"))
-                finally:
-                    if p.poll() is None:
-                        p.kill()
+            for data in (b"", b'1\n{"unfinished":'):
+                reader, writer = os.pipe()
+                with self.subTest(args=args, data=data), os.fdopen(reader, "rb") as source:
+                    with os.fdopen(writer, "wb", buffering=0) as producer:
+                        producer.write(data)
+                        p = subprocess.run([self.program, "--json-errors", *args], stdin=source,
+                                           capture_output=True, timeout=5)
+                    self.assertEqual(source.read(), data)
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    error = json.loads(p.stderr)
+                    self.assertEqual((error["category"], error["file"]), (category, "<stdin>"))
+                    self.assertEqual(error["message"],
+                                     f"{flag} requires -s and a streamable JSON group or distinct count")
 
     def test_sequence_open_pipe(self):
         # Neither a completed root nor a stream error waits for the next RS.

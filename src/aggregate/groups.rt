@@ -454,7 +454,7 @@ fn distinct_counts_only_index_the_requested_field() {
         (r#"group_by(. | .["a.b"]) | length"#, "a.b"),
     ] {
         let expr = crate::parser::parse(code).unwrap();
-        let Plan::Aggregate { keys, plan, tail: None } = choose(&expr, &Vec::new(), "json", &opts).unwrap()
+        let Plan::Aggregate { keys, plan, tail: None, .. } = choose(&expr, &Vec::new(), "json", &opts).unwrap()
             else { panic!("expected a complete aggregate"); };
         assert!(keys.is_empty());
         assert!(matches!(plan.item_fields(), Some([name]) if name == field));

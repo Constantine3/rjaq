@@ -2,10 +2,10 @@
 mod reference;
 mod view;
 
-use super::{choose, Input, Limit, Mode, Plan};
+use super::{choose, Input, Limit, Mode, Plan, Reason};
 use crate::cli::Options;
 use crate::parser::{parse, Expr};
-use crate::{aggregate, cli_formats, output, validate, Diagnostic, Program, Value};
+use crate::{aggregate, output, validate, Diagnostic, Program, Value};
 use std::cell::Cell;
 use std::io::{self, BufReader, Cursor, Read};
 use std::rc::Rc;
@@ -62,7 +62,8 @@ fn all_input_modes_match_the_reader_table() {
         assert!(mode.aggregate() == fold);
         assert!(mode.summary() == summarize);
         assert!(mode.events() == events);
-        assert!(mode.unmatched_limit() == limit);
+        assert!(mode.rejected_limit(false) == limit);
+        assert!(mode.rejected_limit(true).is_none());
 
         let route = |e| choose(e, &vars, format, &opts);
         assert!(matches!(route(&select), Ok(Plan::Direct { .. })) == project);
@@ -75,10 +76,12 @@ fn all_input_modes_match_the_reader_table() {
             assert!(matches!(result, Ok(Plan::Aggregate { .. })) == project);
             assert_eq!(result.is_err(), limit.is_some());
         }
-        assert!(matches!(route(&count), Ok(Plan::Aggregate { .. })) == fold);
+        let grouped = route(&count);
+        assert!(matches!(grouped, Ok(Plan::Aggregate { .. })) == fold);
+        assert!(matches!(grouped, Ok(Plan::Aggregate { group_limits: true, .. })) == (fold && opts.slurp));
         for expr in &identities {
             let result = route(expr);
-            assert!(matches!(result, Ok(Plan::Aggregate { .. })) == (bits == 68));
+            assert!(matches!(result, Ok(Plan::Aggregate { group_limits: false, .. })) == (bits == 68));
             assert_eq!(result.is_err(), limit.is_some());
         }
         assert!(matches!(route(&summary), Ok(Plan::Summary(_))) == summarize);
@@ -310,12 +313,30 @@ fn slurp_preserves_the_group_tail_and_rejects_unmatched_limits() {
     opts.max_groups = Some(5);
     assert!(matches!(plan(&count, &opts), Plan::Aggregate { .. }));
     let error = choose(&whole, &Vec::new(), "json", &opts).err().unwrap();
-    assert!(error.starts_with("--max-groups requires"));
+    assert!(matches!(error.reason, Reason::UnsupportedLimit(Limit::Groups)));
     opts.max_group_bytes = Some(1024);
     assert!(matches!(plan(&count, &opts), Plan::Aggregate { .. }));
     let summary = parse("{n: length}").unwrap();
     let error = choose(&summary, &Vec::new(), "json", &opts).err().unwrap();
-    assert_eq!(error.as_str(), aggregate::BUDGET_USAGE);
+    assert!(matches!(error.reason, Reason::UnsupportedLimit(Limit::Bytes)));
+    assert_eq!(error.message(), aggregate::BUDGET_USAGE);
+}
+
+#[test]
+fn preflight_rejects_unsupported_folds_with_the_same_reason_as_unmatched_queries() {
+    for query in [".", "length", "sum", "{n:length}"] {
+        let expr = parse(query).unwrap();
+        let vars = Vec::new();
+        validate::check(&expr, &vars).unwrap();
+        for bits in [69, 70, 71] {
+            let opts = options(bits);
+            let error = choose(&expr, &vars, "json", &opts).err().unwrap();
+            let expected = if bits == 70 { Limit::Groups } else { Limit::Bytes };
+            assert!(matches!(error.reason, Reason::UnsupportedLimit(limit) if limit == expected));
+            let legacy_io = bits == 69 && matches!(query, "length" | "sum");
+            assert_eq!(error.category, if legacy_io { "io" } else { "usage" });
+        }
+    }
 }
 
 #[test]
@@ -323,10 +344,10 @@ fn event_projection_respects_framing_slurp_and_null_input() {
     let mut opts = Options::default();
     let value = parse(".[1]").unwrap();
     opts.seq = true;
-    assert!(matches!(plan(&value, &opts), Plan::Regular { input: Input::Events, .. }));
+    assert_eq!(plan(&value, &opts).strategy(), "events");
     opts.stream = true;
     opts.stream_errors = true;
-    assert!(matches!(plan(&value, &opts), Plan::PlannedEvents(_)));
+    assert_eq!(plan(&value, &opts).strategy(), "projected-events");
     opts.seq = false;
     assert!(matches!(plan(&value, &opts), Plan::PlannedEvents(_)));
     opts.slurp = true;
@@ -358,12 +379,13 @@ fn each_file_gets_its_own_format_state_and_filename() {
     opts.slurp = true;
     opts.compact = true;
     let expr = parse("group_by(.call_id) | length | [input_filename, .]").unwrap();
-    let json = cli_formats::infer("a.json");
-    let yaml = cli_formats::infer("b.yml");
-    assert!(matches!(choose(&expr, &Vec::new(), json, &opts), Ok(Plan::Aggregate { .. })));
-    assert!(matches!(choose(&expr, &Vec::new(), yaml, &opts),
-                     Ok(Plan::Regular { input: Input::Records, .. })));
     let program = Program { expr, vars: Vec::new(), printer: output::Printer::new(&opts).unwrap() };
+    let json = program.plan_file("a.json", &opts).unwrap();
+    assert_eq!(json.format, "json");
+    assert!(matches!(json.plan, Plan::Aggregate { group_limits: true, .. }));
+    let yaml = program.plan_file("b.yml", &opts).unwrap();
+    assert_eq!(yaml.format, "yaml");
+    assert_eq!(yaml.plan.strategy(), "records");
     let mut out = Vec::new();
     let mut report = Diagnostic::new();
     for (file, data) in [
@@ -375,4 +397,13 @@ fn each_file_gets_its_own_format_state_and_filename() {
         program.process(reader, file, &opts, &mut out, &mut report).unwrap();
     }
     assert_eq!(out.as_slice(), b"[\"a.json\",2]\n[\"b.yml\",1]\n[\"c.json\",1]\n");
+
+    opts.max_groups = Some(0);
+    opts.max_group_bytes = Some(1024);
+    let error = program.plan_file("b.yml", &opts).err().unwrap();
+    assert!(matches!(error.reason, Reason::UnsupportedLimit(Limit::Bytes)));
+    opts.from = Some("json".to_string());
+    let file = program.plan_file("b.yml", &opts).unwrap();
+    assert_eq!(file.format, "json");
+    assert!(matches!(file.plan, Plan::Aggregate { group_limits: true, tail: Some(_), .. }));
 }

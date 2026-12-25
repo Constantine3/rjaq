@@ -1,33 +1,18 @@
 //! Compare the production plan with a whole-record reader on the same program.
 use crate::cli::Options;
-use crate::planner::{choose, Input, Plan};
-use crate::{cli_modules, output, validate, Diagnostic, InputFile, InputLog, Program, Value};
+use crate::planner::{Input, Plan};
+use crate::{cli_modules, output, validate, Diagnostic, InputFile, InputLog, Program};
 use std::io::{BufReader, Cursor};
 
-fn route(plan: &Plan<'_>) -> &'static str {
-    match plan {
-        Plan::Direct { .. } => "direct",
-        Plan::Aggregate { .. } => "aggregate",
-        Plan::Summary(_) => "summary",
-        Plan::Regular { input: Input::Path(_), .. } => "path",
-        Plan::Regular { input: Input::Fields(..), .. } => "fields",
-        Plan::Regular { input: Input::Records, .. } => "records",
-        _ => panic!("unexpected event reader"),
-    }
-}
-
 #[unconfined]
-fn execute(
-    program: &Program, opts: &Options, plan: Plan<'_>, data: &[u8],
-) -> (i32, Vec<u8>, String) {
+fn execute(program: &Program, file: InputFile<'_>, data: &[u8]) -> (i32, Vec<u8>, String) {
     let reader = BufReader::with_capacity(3, Cursor::new(data.to_vec()));
-    let file = InputFile { path: "<stdin>", format: "json", opts, vars: program.vars.clone() };
     let mut out = Vec::new();
     let mut report = Diagnostic::new();
     report.category = "evaluation";
     report.file = Some(file.path.to_string());
     report.input = InputLog::enabled();
-    match program.execute(reader, file, plan, &mut out, &mut report) {
+    match program.execute(reader, file, &mut out, &mut report) {
         Ok(status) => (status, out, String::new()),
         Err((code, reason)) => (code, out, report.render(code, &reason)),
     }
@@ -45,7 +30,6 @@ fn compile(query: &str, slurp: bool) -> (Options, Program) {
     let mut vars = opts.bindings().unwrap();
     let expr = cli_modules::load(&opts, &mut vars).unwrap();
     validate::check(&expr, &vars).unwrap();
-    vars.push(("#input_filename".to_string(), Value::Str("<stdin>".to_string())));
     let program = Program { expr, vars, printer: output::Printer::new(&opts).unwrap() };
     (opts, program)
 }
@@ -53,15 +37,15 @@ fn compile(query: &str, slurp: bool) -> (Options, Program) {
 #[unconfined]
 fn check(query: &str, slurp: bool, expected: &str, data: &[u8], status: i32) {
     let (opts, program) = compile(query, slurp);
-    let planned = choose(&program.expr, &program.vars, "json", &opts).unwrap();
-    let ordinary = Plan::Regular { input: Input::Records, batch: false };
-    assert_eq!(route(&planned), expected);
-    assert_eq!(route(&ordinary), "records");
-    if expected != "records" {
-        assert_ne!(route(&planned), route(&ordinary));
-    }
-    let result = execute(&program, &opts, planned, data);
-    let control = execute(&program, &opts, ordinary, data);
+    let planned = program.plan_file("<stdin>", &opts).unwrap();
+    assert_eq!(planned.plan.strategy(), expected);
+    let ordinary = InputFile {
+        path: planned.path, format: planned.format, opts: &opts, vars: planned.vars.clone(),
+        plan: Plan::Regular { input: Input::Records, batch: false },
+    };
+    assert_eq!(ordinary.plan.strategy(), "records");
+    let result = execute(&program, planned, data);
+    let control = execute(&program, ordinary, data);
     assert_eq!(control.0, status);
     assert_eq!(result, control);
 }
@@ -229,8 +213,8 @@ fn cli_control_wrappers_still_read_whole_records() {
         ] {
             let wrapped = format!("def {}: .; {} | ({})", name, name, query);
             let (opts, program) = compile(&wrapped, slurp);
-            let plan = choose(&program.expr, &program.vars, "json", &opts).unwrap();
-            assert_eq!(route(&plan), "records");
+            let file = program.plan_file("<stdin>", &opts).unwrap();
+            assert_eq!(file.plan.strategy(), "records");
         }
     }
 }
