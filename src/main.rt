@@ -618,6 +618,11 @@ impl<R: Read + Drop + 'static> Records<R> {
 
 #[unconfined]
 fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+    if opts.capabilities {
+        report.category = "io";
+        writeln!(io::stdout().lock(), "{}", Options::inventory()).map_err(output_error)?;
+        return Ok(0);
+    }
     if opts.version {
         println!("rjaq 0.17.0");
         return Ok(0);

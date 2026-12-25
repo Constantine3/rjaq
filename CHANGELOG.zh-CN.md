@@ -8,6 +8,9 @@
 
 ## 尚未发布
 
+- 开发版支持单独运行 `--capabilities`，用 JSON 列出长选项。与其他选项或过滤器混用时返回 2。
+  参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
+
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
 - 连接数据源之前，用 `--check` 检查查询，用 `--explain` 查看选定的输入计划。

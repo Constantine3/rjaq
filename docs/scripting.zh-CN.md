@@ -104,6 +104,30 @@ rjaq --json-errors --check -cs --max-group-bytes 4096 length
 旧程序可能没有 `code` 和逻辑计数。错误码缺失或无法识别时，依据退出状态和类别判断。
 忽略新增字段，区分计数缺失和数值为零。[命令行测试](../tests/agent_cli.py)还覆盖了输入管道持续打开的情况。
 
+## 在运行脚本前查询选项
+
+支持 `--capabilities` 的开发构建会返回带版本号的选项清单。只读取已知的 `schema` 和
+`options` 字段，忽略新增字段。以下示例查询 `--ascii-output`，清单中有该选项时输出
+`true`，缺少时输出 `false`。如果命令失败或不认识清单格式，就用一段模拟数据检查转义行为。
+
+```sh
+query='select(.schema == 1 and (.options | type == "array")) | .options | any(. == "--ascii-output")'
+if info=$(rjaq --capabilities </dev/null 2>/dev/null) &&
+   found=$(printf '%s\n' "$info" | rjaq -c "$query") &&
+   [ -n "$found" ]; then
+    printf '%s\n' "$found"
+elif escaped=$(rjaq --ascii-output -nc '"雪"' </dev/null 2>/dev/null) &&
+     [ "$escaped" = '"\u96ea"' ]; then
+    printf '%s\n' true
+else
+    printf '%s\n' unknown
+fi
+```
+
+0.16.0 和 0.17.0 发行版都不支持发现命令，但转义检查会输出 `true`。
+在 0.15.1 上示例输出 `unknown`。命令失败可能有多种原因，不能据此断言选项不存在。
+仍需用[升级测试](../tests/upgrade.py)检查实际行为。
+
 ## 记录升级决策
 
 - **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import select
 import subprocess
@@ -423,6 +424,90 @@ class AgentCLI(unittest.TestCase):
                 p = subprocess.run([program, *args], cwd=cwd, stdin=source, capture_output=True, timeout=5)
             self.assertEqual(source.read(), data, args)
         return p
+
+    def test_capabilities(self):
+        names = """
+            --arg --argjson --args --ascii-output --capabilities --check --color-output
+            --compact-output --exit-status --explain --from --from-file --group-stats
+            --help --in-place --indent --join-output --json-errors --jsonargs --library-path
+            --max-group-bytes --max-groups --monochrome-output --no-spill --null-input
+            --output --raw-input --raw-input0 --raw-output --raw-output0 --rawfile --run-tests
+            --seq --slurp --slurpfile --sort-keys --spill-dir --stream --stream-errors
+            --tab --to --unbuffered --version
+        """.split()
+        p = self.run_unread(["--capabilities"], b'{"private":')
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        expected = json.dumps({"schema": 1, "options": names}, separators=(",", ":"))
+        self.assertEqual(p.stdout, expected.encode() + b"\n")
+
+        # Check the entire help inventory, then exercise each spelling with
+        # operands. --version exits after parsing, before loading bindings.
+        help_text = run(self.program, ["--help"]).stdout.decode()
+        flags = re.findall(r"^  (?:(-\w), |    )(--[\w-]+)\s", help_text, re.M)
+        self.assertEqual(sorted(long for _, long in flags), names)
+        self.assertEqual(sorted(short for short, _ in flags if short),
+                         sorted("-n -R -s -a -c -r -j -S -C -M -o -i -f -L -e -h -V".split()))
+        values = {
+            "--arg": ["x", "text"], "--argjson": ["x", "1"], "--from": ["json"],
+            "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
+            "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
+            "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
+            "--to": ["json"],
+        }
+        version = run(self.program, ["--version"]).stdout
+        for short, long in flags:
+            if long in ("--capabilities", "--run-tests"):
+                continue  # Standalone discovery above, test-file operands in test_option_shaped_operands.
+            for flag in filter(None, [short, long]):
+                with self.subTest(flag=flag):
+                    args = [flag, *values.get(long, [])]
+                    if long in ("--group-stats", "--no-spill", "--spill-dir"):
+                        args.extend(["--max-group-bytes", "4096"])
+                    p = self.run_unread([*args, "--version"], b"1\n")
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, version, b""))
+
+    def test_capability_consumer(self):
+        # The scripting guide reads only fields it understands. No result
+        # means the caller should try the harmless compatibility probe.
+        query = ('select(.schema == 1 and (.options | type == "array")) '
+                 '| .options | any(. == "--ascii-output")')
+        records = (b'{"schema":1,"options":["--ascii-output"],"future":true}\n'
+                   b'{"schema":1,"options":["--other"]}\n'
+                   b'{"schema":2,"options":["--ascii-output"]}\n'
+                   b'{"schema":1}\n')
+        p = run(self.program, ["-c", query], records)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"true\nfalse\n", b""))
+
+    def test_capabilities_must_be_standalone(self):
+        flag = "--capabilities"
+        message = "--capabilities must be used alone"
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp, "pipe"))
+            dest = Path(tmp, "out.json")
+            dest.write_bytes(b"keep\n")
+            # Everything following --run-tests is a filename. Discovery
+            # followed by --run-tests is a mode conflict.
+            cases = [[flag, flag], [flag, "--"], [flag, "--run-tests", "pipe"],
+                     [flag, "--json-errors"], ["--json-errors", flag],
+                     ["--json-errors", flag, flag], ["--json-errors", flag, "--run-tests", "pipe"]]
+            for other in (["--version"], ["--help"], ["--check"], ["--explain"],
+                          ["."], ["-n", 'error("private")'], ["-f", "pipe"], ["-o", "out.json"],
+                          ["-i", ".", "out.json"], ["--arg", "x", "private"],
+                          ["--rawfile", "x", "pipe"], ["--slurpfile", "x", "pipe"]):
+                cases.extend([[flag, *other], [*other, flag], ["--json-errors", *other, flag],
+                              ["--json-errors", flag, *other]])
+            for args in cases:
+                with self.subTest(args=args):
+                    p = self.run_unread(args, b"1\n", cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    if args[0] == "--json-errors":
+                        self.assertEqual(json.loads(p.stderr), dict(
+                            kind="diagnostic", category="usage", message=message, status=2))
+                    else:
+                        self.assertEqual(p.stderr, f"Error: {message}\n".encode())
+                    self.assertEqual(dest.read_bytes(), b"keep\n")
+                    self.assertEqual(sorted(os.listdir(tmp)), ["out.json", "pipe"])
+
 
     def test_option_shaped_operands(self):
         # Global scans for mode switches can misinterpret values and filenames.
