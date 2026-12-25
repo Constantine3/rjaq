@@ -32,6 +32,25 @@ fn check(code: &str, input: &str, want: &[&str]) {
 
 #[test]
 #[unconfined]
+fn jq_builtin_discovery_is_independent_of_lexical_scope() {
+    // jq 1.8.2 tests/jq.test, lines 2157–2171. Check the negative
+    // arity without relying on uppercase stream membership.
+    check("builtins|length > 10", "null", &["true"]);
+    check(r#"any(builtins[] / "/"; .[1] == "-1")"#, "null", &["false"]);
+    check(r#"all(builtins[] / "/"; .[1]|tonumber >= 0)"#, "null", &["true"]);
+    check(r#"builtins|any(.[:1] == "_")"#, "null", &["false"]);
+    check(r#"builtins | any(. == "builtins/0")"#, "null", &["true"]);
+    check("def builtins: 7; builtins", "null", &["7"]);
+    check(
+        "builtins as $base | (def local(f): f; def length: 3; builtins == $base)",
+        "null",
+        &["true"],
+    );
+    assert!(run("builtins(.)", "null").is_err());
+}
+
+#[test]
+#[unconfined]
 fn comments_continue_across_filter_and_module_lines() {
     check("# explanation \\\n1,\n2", "null", &["2"]);
     check("1# comment\\\r\n+3\n+2", "null", &["3"]);

@@ -107,6 +107,27 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Check which filters are available
+
+Use `builtins` to query this executable before choosing a filter.
+The jq-compatible result is one sorted array of unique `name/arity`
+strings. Each overload has its own entry. The list includes public
+constants, named formatters such as `@html/0` and `builtins/0` itself.
+Operators such as `..`, lexical definitions, module aliases and variables
+are excluded. A local definition can shadow the call without changing
+the underlying list.
+
+```sh
+rjaq -nc 'builtins | any(. == "trimstr/1")'
+# true
+rjaq -nc 'builtins | map(select(startswith("sum/")))'
+# ["sum/0","sum/1"]
+```
+
+With `-n` the probe leaves standard input unread. Check the signature
+you need, since inventories can differ between builds with the same
+version string and between rjaq, jq and jaq.
+
 ### Filters and dotfiles
 
 If you installed v0.14.0 via Homebrew or direct download, see the

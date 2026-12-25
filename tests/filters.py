@@ -161,14 +161,27 @@ def run(program, code, rows):
     return lines[:-1]
 
 
+def outer_signature(code):
+    # Only the outer call uses argument separators in this corpus.
+    name, args, _ = code.partition("(")
+    return name, code.count(";") + 1 if args else 0
+
+
+def reference_signatures(jaq_release):
+    """Include the separately tested interactive filter in each offline inventory."""
+    signatures = {("repl", 0)}
+    signatures.update(outer_signature(code) for _, calls in groups(jaq_release) for code in calls)
+    signatures.update(outer_signature(code) for _, calls in floating_groups() for code in calls)
+    signatures.update(signature for signature, _, _ in process_cases())
+    return signatures
+
+
 def check(candidate, reference, source, jaq_release=False):
     signatures = set()
     count = 0
     for rows, calls in groups(jaq_release):
         for code in calls:
-            # Only the outer call uses argument separators in this corpus.
-            name, args, _ = code.partition("(")
-            signatures.add((name, code.count(";") + 1 if args else 0))
+            signatures.add(outer_signature(code))
             expected = run(reference, code, rows)
             actual = run(candidate, code, rows)
             for row, want, got in zip(rows, expected, actual):
@@ -177,7 +190,7 @@ def check(candidate, reference, source, jaq_release=False):
                 count += 1
     for rows, calls in floating_groups():
         for code in calls:
-            signatures.add((code.partition("(")[0], 2 if ";" in code else 0))
+            signatures.add(outer_signature(code))
             expected = run(reference, code, rows)
             actual = run(candidate, code, rows)
             for row, want, got in zip(rows, expected, actual):

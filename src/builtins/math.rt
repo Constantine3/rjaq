@@ -5,9 +5,8 @@ use super::special::{plain, Real};
 use super::*;
 use core::num::casts::FloatCast;
 
-pub(super) fn unary_name(name: &str) -> bool {
-    matches!(
-        name,
+declare_filters! { accepts, GROUPS, (
+    (
         "erf"
             | "erfc"
             | "gamma"
@@ -54,31 +53,31 @@ pub(super) fn unary_name(name: &str) -> bool {
             | "sqrt"
             | "tan"
             | "tanh"
-            | "trunc"
+            | "trunc",
+        0
     )
-}
-
-pub(super) fn binary_name(name: &str) -> bool {
-    matches!(
-        name,
-        "jn" | "yn"
-            | "atan2"
-            | "copysign"
-            | "drem"
-            | "fdim"
-            | "fmax"
-            | "fmin"
-            | "fmod"
-            | "hypot"
-            | "ldexp"
-            | "nextafter"
-            | "nexttoward"
-            | "pow"
-            | "remainder"
-            | "scalb"
-            | "scalbln"
-    )
-}
+        | (
+            "jn"
+                | "yn"
+                | "atan2"
+                | "copysign"
+                | "drem"
+                | "fdim"
+                | "fmax"
+                | "fmin"
+                | "fmod"
+                | "hypot"
+                | "ldexp"
+                | "nextafter"
+                | "nexttoward"
+                | "pow"
+                | "remainder"
+                | "scalb"
+                | "scalbln",
+            2
+        )
+        | ("fma", 3)
+)}
 
 fn rounded(x: f64) -> Value {
     if !x.is_finite() {
