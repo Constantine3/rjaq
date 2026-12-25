@@ -65,6 +65,35 @@ def general(root):
     }
 
 
+def winners(root, sizes=(10_000, 100_000, 400_000)):
+    """Integer winners, temporary or final exceptions, and a fully mixed table."""
+    cases = {}
+    query = "group_by(.k) | map(max_by(.seq) | .n) | add"
+    for groups in sizes:
+        def row(k, rank, value):
+            return b'{"k":%d,"seq":%d,"n":%s}\n' % (k, rank, value)
+
+        for name, value, last, answer in [
+            ("integer", b"0", b"1", groups),
+            ("lost", b'"pending"', b"1", groups),
+            ("final", b"1", b"1.5", groups + 0.5),
+            ("early", b'"pending"', b"1", groups),
+            ("dense", b"1.5", None, groups * 1.5),
+        ]:
+            path = root / f"{groups}-{name}.jsonl"
+            with path.open("wb") as data:
+                for k in range(groups):
+                    data.write(row(k, 1, value if name == "dense" else b"1"))
+                    if k == 0 and name == "early":
+                        data.write(row(0, 2, value))
+                if last is not None:
+                    if name != "early":
+                        data.write(row(0, 2, value))
+                    data.write(row(0, 3, last))
+            cases[f"groups{groups}.{name}"] = Case(path, ["-cs", query], compact(answer))
+    return cases
+
+
 def input_fold(root):
     """Isolate row retention from the cost of a single lookup or an explicit conditional."""
     cases = {}
@@ -264,7 +293,7 @@ def make_jobs(args, cases):
 
 
 SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults,
-          "input-fold": input_fold, "selection": selection}
+          "input-fold": input_fold, "selection": selection, "winners": winners}
 
 
 def run(args, root):

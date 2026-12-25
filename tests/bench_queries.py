@@ -18,6 +18,25 @@ sys.path.insert(0, str(ROOT / "scripts"))
 bench = importlib.import_module("bench-queries")
 
 
+class WinnerQueries(unittest.TestCase):
+    def test_sparse_and_dense_winners(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = bench.winners(Path(temp), sizes=(4,))
+            self.assertEqual(len(cases), 5)
+            for case in cases.values():
+                rows = list(map(json.loads, case.source.read_bytes().splitlines()))
+                self.assertEqual(case.args, ["-cs", "group_by(.k) | map(max_by(.seq) | .n) | add"])
+                result = sum(max((r for r in rows if r["k"] == i), key=lambda r: r["seq"])["n"]
+                             for i in range(4))
+                self.assertEqual(case.expected, bench.compact(result))
+            self.assertEqual(cases["groups4.dense"].expected, b"6.0\n")
+            self.assertEqual(cases["groups4.final"].expected, b"4.5\n")
+            for name, index in [("early", 1), ("lost", 4)]:
+                rows = cases[f"groups4.{name}"].source.read_bytes().splitlines()
+                self.assertEqual(len(rows), 6)
+                self.assertEqual(json.loads(rows[index])["n"], "pending")
+
+
 class GeneralQueries(unittest.TestCase):
     def test_reference_answers(self):
         with tempfile.TemporaryDirectory() as temp:

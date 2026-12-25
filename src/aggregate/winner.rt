@@ -157,63 +157,176 @@ impl Winner {
     }
 }
 
-// Most token summaries keep just a sequence number and a projected count.
-// A mixed projection or a deferred error promotes the table once. Keep
-// the original order so group positions stay valid across promotion.
+// Group positions stay stable as the key index grows. One exceptional
+// winner only changes the representation of its own block. Each block
+// owns exactly one vector and keeps the same offsets during promotion.
+const BLOCK: usize = 256;
+
+#[total]
+fn position(index: usize) -> (usize, usize)
+    ensures offset { result.1 < 256 }
+    ensures exact { result.0 * 256 + result.1 ≡ index }
+{
+    (index / BLOCK, index % BLOCK)
+}
+
+#[derive(Drop)]
+enum Block {
+    Integers(Vec<(i64, i64)>),
+    General(Vec<Result<Winner, String>>),
+}
+
 #[derive(Drop)]
 pub(super) struct Candidates {
     choice: Rc<Choice>,
-    integers: Vec<(i64, i64)>,
-    general: Vec<Result<Winner, String>>,
+    blocks: Vec<Block>,
 }
 
 impl Candidates {
     pub(super) fn new(choice: Rc<Choice>) -> Self {
-        Self { choice, integers: Vec::new(), general: Vec::new() }
+        Self { choice, blocks: Vec::new() }
     }
 
     pub(super) fn push(&mut self, i: usize, row: &Value) -> Result<(), String> {
-        if self.general.is_empty() {
+        let (block, offset) = position(i);
+        if block == self.blocks.len() && offset == 0 {
+            // Grow small tables on demand. Later blocks usually fill up.
+            let pairs = Vec::with_capacity(if block == 0 { 0 } else { BLOCK });
+            self.blocks.push(Block::Integers(pairs));
+        }
+        let entries = self.blocks.get_mut(block).ok_or("invalid candidate block")?;
+        if let Block::Integers(pairs) = entries {
             if let Projection::Field(f) = &self.choice.output
                 && let Ok(Value::Int(seq)) = eval::fixed_path(row, &self.choice.key)
             {
-                if let Some(&(old, _)) = self.integers.get(i)
-                    && (seq < old) == self.choice.maximum
+                if let Some(&(old, _)) = pairs.get(offset)
+                    && !ops::prefer(&Value::Int(seq), &Value::Int(old), self.choice.maximum)
                 {
                     return Ok(());
                 }
                 if let Ok(Value::Int(n)) = f.read(row) {
-                    if i == self.integers.len() {
-                        self.integers.push((seq, n));
+                    if offset == pairs.len() {
+                        pairs.push((seq, n));
                     } else {
-                        *self.integers.get_mut(i).ok_or("invalid integer candidate")? = (seq, n);
+                        *pairs.get_mut(offset).ok_or("invalid integer candidate")? = (seq, n);
                     }
                     return Ok(());
                 }
             }
-            self.general.reserve(self.integers.len());
-            for (seq, n) in std::mem::take(&mut self.integers) {
-                self.general.push(Ok(Winner {
+            let mut general = Vec::with_capacity(if block == 0 { pairs.len() } else { BLOCK });
+            for (seq, n) in std::mem::take(pairs) {
+                general.push(Ok(Winner {
                     choice: self.choice.clone(),
                     best: Some((Value::Int(seq), Ok(Value::Int(n)))),
                 }));
             }
+            *entries = Block::General(general);
         }
-        if i == self.general.len() { self.general.push(Ok(Winner::new(self.choice.clone()))); }
-        let slot = self.general.get_mut(i).ok_or("invalid group candidate")?;
+        let Block::General(general) = entries else { return Err("invalid candidate block".to_string()); };
+        if offset == general.len() { general.push(Ok(Winner::new(self.choice.clone()))); }
+        let slot = general.get_mut(offset).ok_or("invalid group candidate")?;
         // A ranking error stays with its group until groups finish in key order.
         if let Ok(w) = slot && let Err(e) = w.push(row) { *slot = Err(e); }
         Ok(())
     }
 
     pub(super) fn integer_total(&self) -> Option<i128> {
-        if !self.general.is_empty() { return None; }
-        self.integers.iter().try_fold(0i128, |a, (_, n)| a.checked_add(*n as i128))
+        // A general block can return to an exact sum when the last
+        // exceptional winner loses. An object projection still holds rows.
+        if !matches!(self.choice.output, Projection::Field(_)) { return None; }
+        let mut total = 0i128;
+        for entries in &self.blocks {
+            match entries {
+                Block::Integers(pairs) => {
+                    total = pairs.iter().try_fold(total, |a, (_, n)| a.checked_add(*n as i128))?;
+                }
+                Block::General(general) => {
+                    for slot in general {
+                        let Ok(winner) = slot else { return None; };
+                        let Some((Value::Int(_), Ok(Value::Int(n)))) = &winner.best else { return None; };
+                        total = total.checked_add(*n as i128)?;
+                    }
+                }
+            }
+        }
+        Some(total)
     }
 
     pub(super) fn take(&mut self, i: usize) -> Result<Value, String> {
-        if let Some(&(_, n)) = self.integers.get(i) { return Ok(Value::Int(n)); }
-        let slot = self.general.get_mut(i).ok_or("missing group candidate")?;
-        std::mem::replace(slot, Err(String::new()))?.finish()
+        let (block, offset) = position(i);
+        match self.blocks.get_mut(block).ok_or("missing candidate block")? {
+            Block::Integers(pairs) => {
+                let (_, n) = pairs.get(offset).ok_or("missing integer candidate")?;
+                Ok(Value::Int(*n))
+            }
+            Block::General(general) => {
+                let slot = general.get_mut(offset).ok_or("missing group candidate")?;
+                std::mem::replace(slot, Err(String::new()))?.finish()
+            }
+        }
     }
+}
+
+#[test]
+fn positions_span_whole_blocks() {
+    assert_eq!(position(0), (0, 0));
+    assert_eq!(position(255), (0, 255));
+    assert_eq!(position(256), (1, 0));
+    assert_eq!(position(usize::MAX), (usize::MAX / BLOCK, 255));
+}
+
+#[cfg(test)]
+fn candidates(code: &str) -> Candidates {
+    let expr = crate::parser::parse(code).unwrap();
+    Candidates::new(Choice::compile(&expr).unwrap())
+}
+
+#[test]
+#[unconfined]
+fn promotion_preserves_group_positions_and_exact_totals() {
+    let first = crate::cli::single(r#"{"seq":1,"n":2}"#).unwrap();
+    let mixed = crate::cli::single(r#"{"seq":2,"n":"pending"}"#).unwrap();
+    let late = crate::cli::single(r#"{"seq":2,"n":4}"#).unwrap();
+    for target in [0, 257, 514] {
+        let mut table = candidates("max_by(.seq) | .n");
+        for i in 0..515 { table.push(i, &first).unwrap(); }
+        assert_eq!(table.integer_total(), Some(1030));
+        table.push(target, &mixed).unwrap();
+        assert!(table.integer_total().is_none());
+        table.push(515, &first).unwrap();
+        assert_eq!(table.blocks.len(), 3);
+        for (i, block) in table.blocks.iter().enumerate() {
+            assert_eq!(matches!(block, Block::General(_)), i == target / BLOCK);
+        }
+        table.push(target, &late).unwrap();
+        table.push(target, &first).unwrap();
+        assert_eq!(table.integer_total(), Some(1034));
+        for i in 0..516 {
+            let want = if i == target { 4 } else { 2 };
+            assert!(matches!(table.take(i), Ok(Value::Int(n)) if n == want));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn candidates_keep_first_minimum_and_defer_only_winning_errors() {
+    let mut table = candidates("min_by(.seq.x) | .out.y");
+    let mut push = |i: usize, text: &str| table.push(i, &crate::cli::single(text).unwrap()).unwrap();
+    push(0, r#"{"seq":{"x":1},"out":{"y":-9223372036854775808}}"#);
+    push(0, r#"{"seq":{"x":1},"out":false}"#);
+    push(1, r#"{"seq":{"x":2},"out":false}"#);
+    push(1, r#"{"seq":{"x":1},"out":{"y":9223372036854775807}}"#);
+    push(2, r#"{"seq":{"x":1},"out":false}"#);
+    push(2, r#"{"seq":{"x":1},"out":{"y":42}}"#);
+    push(3, r#"{"seq":false}"#);
+    push(3, r#"{"seq":{"x":1},"out":{"y":42}}"#);
+    push(4, r#"{"seq":{"x":"late"},"out":{"y":"first"}}"#);
+    push(4, r#"{"seq":{"x":-1}}"#);
+    assert!(table.integer_total().is_none());
+    assert!(matches!(table.take(0), Ok(Value::Int(i64::MIN))));
+    assert!(matches!(table.take(1), Ok(Value::Int(i64::MAX))));
+    assert!(matches!(table.take(2), Err(e) if e.contains("\"y\"")));
+    assert!(matches!(table.take(3), Err(e) if e.contains("\"x\"")));
+    assert!(matches!(table.take(4), Ok(Value::Null)));
 }

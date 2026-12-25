@@ -286,6 +286,34 @@ def accounting(root):
     assert not list(root.iterdir())
 
 
+def winner_transitions(root):
+    # Exercise the same group positions in the evaluator, in memory and on disk.
+    flags = ["--max-group-bytes", "2048", "--spill-dir", str(root)]
+    base = [dict(k=k, seq={"x": 1}, out={"y": k}) for k in reversed(range(520))]
+    for op in ("min_by", "max_by"):
+        better = 0 if op == "min_by" else 2
+        worse = 2 - better
+        query = f"group_by(.k) | map({op}(.seq.x) | .out.y)"
+        for tail in [
+            [dict(k=519, seq={"x": 1}, out={"y": "tie"}), dict(k=260, seq={"x": 1}, out={"y": -1})],
+            [dict(k=0, seq={"x": better}, out={"y": 1.5}), dict(k=520, seq={"x": 2}, out={"y": 9})],
+            [dict(k=261, seq={"x": worse}, out=False), dict(k=519, seq={"x": better}, out={})],
+            [dict(k=0, seq={"x": better}, out=False), dict(k=0, seq={"x": 2*better-1}, out={"y": 9})],
+            [dict(k=511, seq=False), dict(k=1, seq={"x": better}, out=7)],
+            [dict(k=519, seq={"x": better}, out=7), dict(k=2, seq=False), dict(k=2, seq={"x": better})],
+            [dict(k=2, seq={"x": 1.5}, out={"y": "mixed"}), dict(k=2, out={"y": 3})],
+            [dict(k=257, seq={"x": better}, out={"y": 2**63-1}),
+             dict(k=2, seq={"x": better}, out={"y": -(2**63)})],
+        ]:
+            data = wire(base + tail)
+            for suffix in ("", " | add", " | length"):
+                code = query + suffix
+                expected = run(data, "def orig: .; orig | (" + code + ")")
+                for options in ([], flags):
+                    actual = run(data, code, *options)
+                    assert actual == expected, (code, tail, options, actual, expected)
+
+
 def ordering(root):
     flags = ["--max-group-bytes", "4096", "--spill-dir", str(root)]
     rng = random.Random(8037)
@@ -491,6 +519,7 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     nested_and_output(Path(temp))
     shared_budget(Path(temp))
     ordering(Path(temp))
+    winner_transitions(Path(temp))
     accounting(Path(temp))
     downstream_summaries(Path(temp))
     nested_fields(Path(temp))
