@@ -643,7 +643,9 @@ impl Plan {
         };
         let mut sorter = Sorter::default();
         let mut error = None;
+        let mut rows = 0usize;
         while let Some(mut row) = input.read_item(self)? {
+            rows = rows.saturating_add(1);
             if error.is_some() { continue; }
             row.discard_indexes();
             match sorter.push(g, budget, &row, None, &mut []) {
@@ -653,6 +655,7 @@ impl Plan {
             }
         }
         if let Some(e) = error { return Err(e); }
+        budget.stats.input_rows.set(rows);
         sorter.result(g, budget, tail, runtime, printer)
     }
 }

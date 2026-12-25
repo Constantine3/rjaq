@@ -59,6 +59,7 @@ impl Stage {
         if object { p.close(&mut self.bytes, depth, n, p.compact, 6, b"}"); }
         else { p.close(&mut self.bytes, depth, n, p.compact, 5, b"]"); }
         if depth == 0 {
+            budget.stats.emitted();
             self.status = 0;
             if p.format == "raw0" { self.bytes.push(0); }
             else if !p.join { self.bytes.push(b'\n'); }
@@ -70,6 +71,7 @@ impl Stage {
     pub(crate) fn value(&mut self, budget: Budget<'_>, depth: usize, value: &Value) -> Result<(), Failure> {
         if depth == 0 {
             // A terminal .[] uses ordinary record formatting and -e status.
+            budget.stats.emitted();
             self.status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
             let mut scratch = Vec::new();
             let (bytes, end) = self.printer.record(value, &mut scratch).map_err(|e| (2, e))?;
@@ -218,6 +220,7 @@ impl Stage {
                 if !raw { self.bytes.push(b'"'); }
                 if color { self.bytes.extend_from_bytes(b"\x1b[0m"); }
                 if depth == 0 {
+                    b.stats.emitted();
                     self.status = 0;
                     if self.printer.format == "raw0" { self.bytes.push(0); }
                     else if !self.printer.join { self.bytes.push(b'\n'); }

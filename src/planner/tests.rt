@@ -2,7 +2,7 @@
 mod reference;
 mod view;
 
-use super::{choose, Input, Limit, Mode, Plan, Reason};
+use super::{choose, FirstStage, Input, Limit, Mode, Plan, Reason};
 use crate::cli::Options;
 use crate::parser::{parse, Expr};
 use crate::{aggregate, output, validate, Diagnostic, Program, Value};
@@ -64,6 +64,12 @@ fn all_input_modes_match_the_reader_table() {
         assert!(mode.events() == events);
         assert!(mode.rejected_limit(false) == limit);
         assert!(mode.rejected_limit(true).is_none());
+        for stage in [FirstStage::NoPipeline, FirstStage::Fold, FirstStage::Groups] {
+            let eligible = matches!(bits, 68 | 69 | 70 | 71) && matches!(stage, FirstStage::Groups);
+            let (supported, rejected) = mode.group_decision(stage);
+            assert_eq!(supported, eligible);
+            assert!(rejected == if eligible { None } else { limit });
+        }
 
         let route = |e| choose(e, &vars, format, &opts);
         assert!(matches!(route(&select), Ok(Plan::Direct { .. })) == project);
@@ -86,6 +92,33 @@ fn all_input_modes_match_the_reader_table() {
         }
         assert!(matches!(route(&summary), Ok(Plan::Summary(_))) == summarize);
         assert!(matches!(route(&event), Ok(Plan::PlannedEvents(_))) == events);
+    }
+}
+
+#[test]
+fn explicit_limits_require_an_original_grouping_stage() {
+    let vars = Vec::new();
+    for (query, grouped) in [
+        ("group_by(.) | map(length)", true),
+        ("length", false),
+        ("group_by(.k) | . | length", false),
+    ] {
+        let expr = parse(query).unwrap();
+        for bits in [68, 69, 70, 71] {
+            let opts = options(bits);
+            for format in ["json", "csv"] {
+                let result = choose(&expr, &vars, format, &opts);
+                if format == "json" && (grouped || bits == 68) {
+                    assert!(matches!(result, Ok(Plan::Aggregate { group_limits, .. }) if group_limits == grouped));
+                } else if bits == 68 {
+                    assert!(matches!(result, Ok(Plan::Regular { .. })));
+                } else {
+                    let expected = if bits == 70 { Limit::Groups } else { Limit::Bytes };
+                    let error = result.err().unwrap();
+                    assert!(matches!(error.reason, Reason::UnsupportedLimit(k) if k == expected));
+                }
+            }
+        }
     }
 }
 

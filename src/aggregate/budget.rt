@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use super::spill::heap;
 use super::{Failure, Progress, State};
+use crate::json::{self, Value};
 
 impl Progress {
     pub(super) fn retained(&self) -> usize {
@@ -55,6 +56,9 @@ impl Meter {
 #[derive(Default, Drop)]
 pub(crate) struct Stats {
     total: Meter,
+    pub(super) input_rows: Cell<usize>,
+    pub(super) group_count: Cell<usize>,
+    pub(crate) output_rows: Cell<usize>,
     pub(crate) merge: Meter,
     pub(crate) accumulator: Meter,
     pub(crate) pipeline: Meter,
@@ -70,6 +74,10 @@ pub(crate) struct Stats {
 }
 
 impl Stats {
+    pub(crate) fn emitted(&self) {
+        self.output_rows.set(self.output_rows.get().saturating_add(1));
+    }
+
     pub(crate) fn spill(&self, bytes: usize) {
         self.spilled.set(self.spilled.get().saturating_add(bytes));
     }
@@ -83,13 +91,16 @@ impl Stats {
     }
 
     #[unconfined]
-    pub(crate) fn report(&self, limit: usize, tagged: bool) {
+    pub(crate) fn report(&self, limit: usize, tagged: bool, path: &str, plan: &str) {
         let tag = if tagged { "\"kind\":\"group-stats\"," } else { "" };
-        eprintln!(concat!("{{{}\"limit_bytes\":{},\"peak_bytes\":{},\"spill_bytes\":{},",
+        let file = json::stringify(&Value::Str(path.to_string()));
+        eprintln!(concat!("{{{}\"file\":{},\"plan\":\"{}\",\"input_rows\":{},\"group_count\":{},\"output_rows\":{},",
+                         "\"limit_bytes\":{},\"peak_bytes\":{},\"spill_bytes\":{},",
                          "\"merge_write_bytes\":{},\"encoded_rows\":{},\"payload_buffers\":{},\"peak_group_rows\":{},",
                          "\"merge_passes\":{},\"peak_merge_bytes\":{},\"peak_accumulator_bytes\":{},",
                          "\"peak_pipeline_bytes\":{},\"peak_output_bytes\":{},\"output_bytes\":{},\"materialized\":{}}}"),
-            tag, limit, self.total.peak.get(), self.spilled.get(),
+            tag, file, plan, self.input_rows.get(), self.group_count.get(), self.output_rows.get(),
+            limit, self.total.peak.get(), self.spilled.get(),
             self.rewritten.get(), self.encoded.get(), self.payload_buffers.get(), self.group_rows.get(),
             self.passes.get(),
             self.merge.peak.get(), self.accumulator.peak.get(), self.pipeline.peak.get(),

@@ -341,6 +341,12 @@ unknown, use `category` and `status`. Avoid parsing `message`.
 | `invalid_filter` | The filter or an imported module failed to compile. |
 | `invalid_input` | Parsing an input record failed, including a recovered `--seq` record. |
 
+The code identifies the operation that failed. An accumulator shares
+space with live buffers and can exhaust the remaining budget. Enabling
+spill may free enough space in that case, but cannot fit a single row
+larger than the entire budget. `group_budget_exceeded` alone does not
+predict whether retrying with spill will work.
+
 A recovered record keeps `recoverable` set to `true` and `status` set to `0`.
 User errors from `error(...)` and statistics never receive these codes.
 
@@ -750,6 +756,18 @@ With `--group-stats`, each successfully processed input file adds one JSON
 line to stderr in input order. This requires `--max-group-bytes` and
 leaves stdout and `-e` behavior unchanged.
 
+- `file` is the input name as supplied, or `<stdin>`. `plan` names the
+  selected strategy (`aggregate` for budgeted grouping). A failed file
+  adds no statistics. Earlier successful files keep their reports.
+- `input_rows` counts input values before filtering. `group_count` counts
+  distinct first-stage keys, even when a later stage groups the results
+  again. Spill runs and merges do not add to either count. `output_rows`
+  counts top-level values, regardless of line breaks or `-j`. For example,
+  `group_by(.) | map(length)` on `1 2 1` reads 3 values, finds 2 groups
+  and emits 1 array. Empty input produces 0 groups and 1 empty array.
+  Appending `.[]` emits 2 values in the first case and 0 in the second.
+  These counts describe the workload. The byte limit covers grouping
+  buffers and can be lower than process RSS.
 - `limit_bytes` and `peak_bytes` give the allowance and peak simultaneous
   charges. `peak_merge_bytes` includes run I/O and cached keys.
   `peak_accumulator_bytes` covers retained group keys and variable-size
@@ -910,18 +928,22 @@ mode checks to decide which readers it may try. For example, JSON event
 projection requires `--stream` or `--stream-errors` and excludes `-n`, `-s`
 and both group limits. It permits `--seq` with either stream option.
 
-For each file, the planner checks the selected strategy before reading any
-records. A fold such as `length` has no grouping table. If the strategy cannot
-enforce the requested limits, either limit prevents fallback and
-`--max-group-bytes` takes precedence over `--max-groups`.
+Before any fallback, the planner calls `Mode::group_decision` with the first
+stage reported by the [pipeline recognizer](../src/aggregate.rt). The contracts
+prove that group limits are supported exactly when the original pipeline
+starts with a grouping table and the input is JSON with `-s`, without `-n`,
+`--seq` or `--stream`. With no limits the check always passes. Otherwise
+either limit blocks an unsupported plan, with `--max-group-bytes` taking
+precedence over `--max-groups`.
 
-The proofs cover mode eligibility and the rejection rule given the strategy's
-grouping capability. [Native tests](../src/planner/tests.rt) check how the
-planner determines that capability and compare all 128 flag combinations
-with an independent table. [CLI tests](../tests/agent_cli.py) check that rejected
-queries leave stdin unread. An accepted query can still exceed its budget
-at runtime. [Streaming tests](../tests/streaming.py) cover output, diagnostics
-and recovery.
+The proof assumes the recognizer reports the right stage. For example,
+`length` has no grouping table, and `group_by(.k) | . | length` only becomes
+an aggregate in a later rewrite. Neither accepts a limit.
+[Native tests](../src/planner/tests.rt) exercise recognition and compare all
+128 flag combinations with an independent table. [CLI tests](../tests/agent_cli.py)
+check that rejected queries leave stdin unread. Static eligibility cannot
+predict peak RSS, available disk space or the result on arbitrary data.
+[Streaming tests](../tests/streaming.py) cover output, diagnostics and recovery.
 
 ### Limits of the proofs
 
