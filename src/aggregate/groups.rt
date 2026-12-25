@@ -5,10 +5,9 @@
 use super::group_index::Index;
 use super::winner::Candidates;
 use super::spill::{heap, Payload, Sorter};
-use super::Budget;
+use super::{Budget, Failure};
 use super::pipeline::Next;
 use super::State;
-use crate::cli::Failure;
 use crate::output::{Parts, Stage};
 use super::{condition, length, nth, path, plan, Kind, Needs, Progress, Spec};
 use crate::cli::Bindings;
@@ -299,7 +298,7 @@ impl Grouping {
         self.key(row).map(Some)
     }
 
-    pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), String> {
+    pub(super) fn push(&self, groups: &mut Groups, row: &Value) -> Result<(), Failure> {
         if let Some(test) = &self.test && !test.accepts(row)? { return Ok(()); }
         let i = if self.keys.len() > 1 && let Some(last) = groups.index.adjacent(&self.keys, row) {
             last
@@ -429,15 +428,13 @@ pub(super) struct Sorted<'a, 'b, 'e> {
     values: Vec<Progress>,
     nested: Vec<Option<Sorter>>,
     count: usize,
-    error: Option<String>,
+    error: Option<Failure>,
     collected: Collected,
     retained: usize,
     folded: usize,
     next: Option<&'b mut Next<'e>>,
     parts: Option<Parts>,
 }
-
-fn evaluation(error: String) -> Failure { (5, error) }
 
 #[test]
 fn distinct_counts_only_index_the_requested_field() {
@@ -569,7 +566,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
         let g = self.grouping;
         let depth = if self.each { 0 } else { self.depth.saturating_add(1) };
         if let Some(parts) = self.parts.take() && let Some(stage) = &mut self.stage {
-            for value in std::mem::take(&mut self.values) { value.finish().map_err(evaluation)?; }
+            for value in std::mem::take(&mut self.values) { value.finish_checked()?; }
             return stage.end_parts(self.budget, depth, parts);
         }
         if !self.each && let Some(s) = &mut self.stage {
@@ -590,7 +587,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             }
         }
         if self.nested.is_empty() {
-            let v = g.output.project(values).map_err(evaluation)?;
+            let v = g.output.project(values)?;
             if let Some(stage) = &mut self.stage { return stage.value(self.budget, depth, &v); }
             return self.collect(v);
         }
@@ -602,7 +599,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             let mut fields: Vec<_> = names.iter().enumerate().zip(values).collect();
             if stage.sorted() { fields.sort_unstable_by(|a, b| a.0.1.cmp(b.0.1)); }
             stage.open(true);
-            let mut error: Option<(usize, String)> = None;
+            let mut error: Option<(usize, Failure)> = None;
             for (pos, ((i, name), progress)) in fields.into_iter().enumerate() {
                 // -S changes emission order, but the first projection
                 // error in declaration order still wins.
@@ -610,12 +607,12 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
                 stage.field(depth, pos, name);
                 match statistic(g, i, progress, &mut self.nested, self.budget,
                                 Some(stage), depth.saturating_add(1)) {
-                    Err((5, e)) => error = Some((i, e)),
+                    Err(e) if e.status == 5 => error = Some((i, e)),
                     Err(e) => return Err(e),
                     Ok(_) => {}
                 }
             }
-            if let Some((_, e)) = error { return Err(evaluation(e)); }
+            if let Some((_, e)) = error { return Err(e); }
             return stage.close(self.budget, depth, names.len(), true);
         }
         if matches!(g.output, Output::Scalar) && let Some(stage) = &mut self.stage {
@@ -649,7 +646,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
         }
         match self.project() {
             Ok(()) => {}
-            Err((5, e)) => self.error = Some(e),
+            Err(e) if e.status == 5 => self.error = Some(e),
             Err(e) => return Err(e),
         }
         Ok(())
@@ -659,7 +656,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
     pub(super) fn push(&mut self, key: Value, row: Payload) -> Result<(), Failure> {
         let g = self.grouping;
         if self.last.as_ref().is_none_or(|k| !ops::compare(k, &key).is_eq()) {
-            super::group_index::check_room(self.count, g.limit).map_err(evaluation)?;
+            super::group_index::check_room(self.count, g.limit)?;
             self.close()?;
             self.count = self.count.saturating_add(1);
             self.last = Some(key);
@@ -683,13 +680,13 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             Payload::KeyOnly => return self.account(),
             Payload::Count(n) => {
                 let Some(Progress { state: State::Count(count), .. }) = self.values.first_mut() else {
-                    return Err((5, "missing group count".to_string()));
+                    return Err("missing group count".into());
                 };
                 *count = count.saturating_add(n);
                 return self.account();
             }
             Payload::Projected(n) => {
-                let Some(p) = self.values.first_mut() else { return Err((5, "missing projection".to_string())); };
+                let Some(p) = self.values.first_mut() else { return Err("missing projection".into()); };
                 if let State::Nth(left, slot) = &mut p.state {
                     if *left == 0 && slot.is_none() { *slot = Some(Value::Int(n)); }
                     *left = left.saturating_sub(1);
@@ -702,7 +699,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
                 {
                     *slot = self.last.clone();
                 }
-                let Some(p) = self.values.last_mut() else { return Err((5, "missing winner".to_string())); };
+                let Some(p) = self.values.last_mut() else { return Err("missing winner".into()); };
                 if let State::Best(w) = &mut p.state { w.push_integers(rank, n); }
                 return self.account();
             }
@@ -712,7 +709,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
             }
             Payload::Row(value) => value,
             Payload::Encoded(bytes) => {
-                let mut v = json::run_value(&bytes).map_err(evaluation)?;
+                let mut v = json::run_value(&bytes)?;
                 if !self.nested.is_empty() { v.discard_indexes(); }
                 v
             }
@@ -732,7 +729,7 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
                 if let Some(slot) = self.nested.get_mut(i) { *slot = Some(sorter); }
                 match result {
                     Ok(()) => {}
-                    Err((5, e)) => p.map_error = Some(e),
+                    Err(e) if e.status == 5 => p.map_error = Some(Box::new(e)),
                     Err(e) => return Err(e),
                 }
             } else {
@@ -745,14 +742,14 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
     #[unconfined]
     pub(super) fn finish(mut self) -> Result<Value, Failure> {
         self.close()?;
-        if let Some(error) = self.error { return Err(evaluation(error)); }
+        if let Some(error) = self.error { return Err(error); }
         if let Some(stage) = &mut self.stage {
             if !self.each { stage.close(self.budget, self.depth, self.count, false)?; }
             return Ok(Value::Null);
         }
         if matches!(self.grouping.output, Output::Count) { return Ok(builtins::size(self.count)); }
         self.budget.charge(&self.budget.stats.pipeline, self.folded, 0);
-        self.collected.finish(self.count).map_err(evaluation)
+        self.collected.finish(self.count).map_err(Failure::from)
     }
 }
 
@@ -762,13 +759,13 @@ fn statistic(
     budget: Budget<'_>, stage: Option<&mut Stage>, depth: usize,
 ) -> Result<Value, Failure> {
     let value = if let Some(Spec { kind: Kind::Groups(inner), .. }) = g.stats.get(i) {
-        if let Some(e) = progress.map_error { return Err(evaluation(e)); }
+        if let Some(e) = progress.map_error { return Err(*e); }
         let sorter = nested.get_mut(i).and_then(|n| n.take())
             .ok_or((5, "missing nested sorter".to_string()))?;
         if inner.array_result() { return sorter.finish(inner, budget, stage, depth); }
         sorter.finish(inner, budget, None, depth)?
     } else {
-        progress.finish().map_err(evaluation)?
+        progress.finish_checked()?
     };
     if let Some(s) = stage { s.value(budget, depth, &value)?; }
     Ok(value)

@@ -48,6 +48,7 @@ impl InputLog {
 #[derive(Drop)]
 pub(crate) struct Diagnostic {
     pub category: &'static str,
+    pub code: Option<&'static str>,
     pub file: Option<String>,
     pub input: InputLog,
     pub byte: Option<usize>,
@@ -55,7 +56,12 @@ pub(crate) struct Diagnostic {
 
 impl Diagnostic {
     pub fn new() -> Self {
-        Self { category: "usage", file: None, byte: None, input: InputLog::default() }
+        Self { category: "usage", code: None, file: None, byte: None, input: InputLog::default() }
+    }
+
+    pub fn group_failure(&mut self, error: crate::aggregate::Failure) -> Failure {
+        self.code = error.code;
+        (error.status, error.message)
     }
 
     // Keep the destination context for staging and commit. Only an error
@@ -107,6 +113,14 @@ impl Diagnostic {
         fields.push(("category".to_string(), Value::Str(category.to_string())));
         fields.push(("message".to_string(), Value::Str(message.to_string())));
         fields.push(("status".to_string(), Value::Int(i64::from(code))));
+        let cause = match category {
+            "input" => Some("invalid_input"),
+            "compile" => Some("invalid_filter"),
+            _ => self.code,
+        };
+        if let Some(cause) = cause {
+            fields.push(("code".to_string(), Value::Str(cause.to_string())));
+        }
         json::stringify(&Value::object(fields))
     }
 }

@@ -324,6 +324,8 @@ class AgentCLI(unittest.TestCase):
                 event = json.loads(structured.stderr)
                 message = event.pop("message")
                 self.assertTrue(message)
+                if category == "input":
+                    self.assertEqual(event.pop("code"), "invalid_input")
                 self.assertEqual(event, dict(kind="diagnostic", file=failed_input or dest,
                                              category=category, status=code, **position))
                 prefix = f"{failed_input}: " if failed_input and inputs else ""
@@ -503,6 +505,65 @@ class AgentCLI(unittest.TestCase):
                 if category == "evaluation":
                     self.assertNotIn("line", event)
                     self.assertNotIn("path", event)
+                    self.assertNotIn("code", event)
+                if category in ("input", "compile"):
+                    self.assertEqual(event["code"], "invalid_input" if category == "input" else "invalid_filter")
+
+    def test_group_error_codes(self):
+        query = "group_by(.) | map(length)"
+        budget = ["-cs", "--max-group-bytes", "1024"]
+        large = json.dumps("x" * 2048).encode()
+        small = b"1 2 1\n" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp, "missing")
+            for args, data, status, category, code in [
+                ([*budget, "."], b"", 2, "usage", "unsupported_group_plan"),
+                ([*budget, "length"], b"", 2, "io", "unsupported_group_plan"),
+                (["-cs", "--max-groups", "1", query], b"1 1 2", 5, "evaluation", "group_limit_exceeded"),
+                ([*budget, "--max-groups", "1", query], small, 5, "evaluation", "group_limit_exceeded"),
+                ([*budget, query], large, 5, "evaluation", "group_budget_exceeded"),
+                ([*budget, "--no-spill", query], large, 5, "evaluation", "group_budget_exceeded"),
+                ([*budget, "--no-spill", query], small, 5, "evaluation", "spill_disabled"),
+                ([*budget, "--spill-dir", missing, query], small, 2, "io", "spill_io_error"),
+                ([*budget, "--no-spill", query], small + b"[1,]", 5, "input", "invalid_input"),
+                (["-ne", "length(1)"], b"", 3, "compile", "invalid_filter"),
+                (["-ce", "."], b"1\n[1,]", 5, "input", "invalid_input"),
+            ]:
+                with self.subTest(args=args, code=code):
+                    plain = run(self.program, args, data)
+                    p = run(self.program, ["--json-errors", *args], data)
+                    self.assertEqual((p.returncode, p.stdout), (status, plain.stdout))
+                    self.assertEqual(plain.returncode, status)
+                    event = json.loads(p.stderr)
+                    self.assertEqual((event["status"], event["category"], event["code"]), (status, category, code))
+                    self.assertEqual(plain.stderr, f"Error: {event['message']}\n".encode())
+                    # Reuse the exact message in a user error and in a catch.
+                    source = f"error({json.dumps(event['message'])})"
+                    for expr in (source, "try input catch " + source):
+                        fake = run(self.program, ["--json-errors", "-n", expr], b"[1,]")
+                        self.assertEqual(fake.returncode, 5)
+                        err = json.loads(fake.stderr)
+                        self.assertEqual(err["category"], "evaluation")
+                        self.assertNotIn("code", err)
+        for flags, data, expected in [
+            (["-cs", "--max-groups", "1"], b"1 1", b"[2]\n"),
+            (budget, small, b"[128,64]\n"),
+        ]:
+            p = run(self.program, ["--json-errors", *flags, query], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
+    def test_single_row_byte_boundary(self):
+        query = "group_by(.) | length"
+        flags = ["--json-errors", "-cs", "--group-stats", "--max-group-bytes"]
+        sample = run(self.program, [*flags, "4096", query], b"1")
+        unit = json.loads(sample.stderr)["peak_bytes"]
+        for policy in ([], ["--no-spill"]):
+            fit = run(self.program, [*flags, str(unit), *policy, query], b"1")
+            self.assertEqual((fit.returncode, fit.stdout), (0, b"1\n"))
+            self.assertNotIn("code", json.loads(fit.stderr))
+            short = run(self.program, [*flags, str(unit - 1), *policy, query], b"1")
+            self.assertEqual((short.returncode, short.stdout), (5, b""))
+            self.assertEqual(json.loads(short.stderr)["code"], "group_budget_exceeded")
 
     def test_module_syntax_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -526,7 +587,8 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual(plain.stderr, f"Error: {message}\n".encode())
                     self.assertEqual(len(structured.stderr.splitlines()), 1)
                     self.assertEqual(json.loads(structured.stderr), dict(
-                        kind="diagnostic", category="compile", status=3, message=message, **position))
+                        kind="diagnostic", category="compile", status=3, message=message,
+                        code="invalid_filter", **position))
 
             error = "expected identifier at byte 27"
             for args in [["-f", "./driver.jq"], [include], ['import "broken" as b; b::answer'],
@@ -610,6 +672,8 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
             stats, error = map(json.loads, new.stderr.splitlines())
             self.assertEqual(stats.pop("kind"), "group-stats")
+            self.assertNotIn("code", stats)
+            self.assertEqual(error["code"], "invalid_input")
             self.assertEqual(stats, json.loads(old.stderr.splitlines()[0]))
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
                              ("diagnostic", "input", str(bad), 2))

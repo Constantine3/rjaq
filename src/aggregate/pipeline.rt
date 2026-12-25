@@ -2,8 +2,8 @@
 //! can use a length suffix on disk instead of a growing vector of offsets.
 use super::groups::Grouping;
 use super::spill::{heap, Payload, Sorter};
-use super::{disk, temporary, Budget, Field, Kind, Plan, Spec};
-use crate::cli::{Bindings, Failure};
+use super::{disk, temporary, Budget, Failure, Field, Kind, Plan, Spec};
+use crate::cli::Bindings;
 use crate::json::{self, Value};
 use crate::output::{Printer, Stage};
 use crate::parser::{Expr, Pattern};
@@ -46,7 +46,7 @@ impl Replay {
     #[unconfined]
     fn spill(&mut self, b: Budget<'_>) -> Result<(), Failure> {
         if self.file.is_some() { return Ok(()); }
-        if b.no_spill { return Err(b.exceeded("pipeline buffer")); }
+        if b.no_spill { return Err(b.spill_disabled("pipeline buffer")); }
         let n = b.io_capacity();
         self.file = Some(BufWriter::with_capacity(n, temporary(b.dir)?));
         b.charge(&b.stats.pipeline, 0, n);
@@ -95,7 +95,7 @@ impl Replay {
             if let Some(mut file) = file {
                 let mut end = file.stream_position().map_err(disk)?;
                 while end != 0 {
-                    let short = || (2, "truncated pipeline record".to_string());
+                    let short = || Failure::coded(2, "spill_io_error", "truncated pipeline record".to_string());
                     let mut length = [0u8; size_of::<usize>()];
                     end = end.checked_sub(length.len() as u64).ok_or_else(short)?;
                     file.seek(SeekFrom::Start(end)).map_err(disk)?;
@@ -105,7 +105,7 @@ impl Replay {
                     file.seek(SeekFrom::Start(end)).map_err(disk)?;
                     let mut data = vec![0u8; len];
                     file.read_exact(&mut data).map_err(disk)?;
-                    let value = json::run_value(&data).map_err(|e| (5, e))?;
+                    let value = json::run_value(&data)?;
                     stage.item(0, count);
                     stage.value(b, 1, &value)?;
                     count = count.saturating_add(1);
@@ -134,7 +134,7 @@ impl Replay {
             if n > b.allowance(0) { return Err(b.exceeded("pipeline reader")); }
             b.charge(&b.stats.pipeline, 0, n);
             let reader = json::Stream::new(BufReader::with_capacity(n, file));
-            let value = reader.read_array().map_err(|e| (2, e))?;
+            let value = reader.read_array().map_err(|e| Failure::coded(2, "spill_io_error", e))?;
             b.charge(&b.stats.pipeline, n, 0);
             value
         } else {
@@ -210,7 +210,7 @@ impl<'e> Partition<'e> {
             Value::array(rows.rows)
         } else {
             let ResultSet::Apply(v, _) = rows.finish(b, None, None)? else {
-                return Err((5, "missing group rows".to_string()));
+                return Err("missing group rows".into());
             };
             v
         };
@@ -231,7 +231,7 @@ impl<'e> Partition<'e> {
         });
         b.charge(&b.stats.pipeline, held, 0);
         if let Some(e) = failure { return Err(e); }
-        result.map_err(|e| (5, e))?;
+        result?;
         Ok(())
     }
 
@@ -254,8 +254,8 @@ impl<'e> Partition<'e> {
             }
             let value = match payload {
                 Payload::Row(v) => v,
-                Payload::Encoded(data) => json::run_value(&data).map_err(|e| (5, e))?,
-                _ => return Err((5, "missing group row".to_string())),
+                Payload::Encoded(data) => json::run_value(&data)?,
+                _ => return Err("missing group row".into()),
             };
             rows.push(b, value, Some(&mut self.stage))
         })?;
@@ -291,10 +291,10 @@ impl Mapper {
 
     #[unconfined]
     fn push(&mut self, b: Budget<'_>, value: &Value) -> Result<(), Failure> {
-        if let Some(test) = &self.test && !test.accepts(value).map_err(|e| (5, e))? {
+        if let Some(test) = &self.test && !test.accepts(value)? {
             return Ok(());
         }
-        let v = self.projection.read(value).map_err(|e| (5, e))?;
+        let v = self.projection.read(value)?;
         if !self.stage.each { self.stage.item(0, self.count); }
         self.stage.value(b, usize::from(!self.stage.each), &v)?;
         self.count = self.count.saturating_add(1);
@@ -377,7 +377,7 @@ impl Next<'_> {
                 mapped = v.clone();
                 Ok(())
             }) {
-                self.error = Some((5, e));
+                self.error = Some(e.into());
                 self.project = None;
                 return Ok(());
             }
@@ -392,7 +392,7 @@ impl Next<'_> {
             self.error = match eval::fixed_path(&value, &partition.path) {
                 Ok(key) => self.sorter.insert(b.downstream(), key, Payload::Row(value),
                                               usize::MAX, None, &mut []).err(),
-                Err(e) => Some((5, e)),
+                Err(e) => Some(e.into()),
             };
             return Ok(());
         }
@@ -427,7 +427,7 @@ impl Sorter {
         self.reduce(g, b, None, depth, Some(&mut next))?;
         match next.replay.finish(b, None, None)? {
             ResultSet::Apply(v, _) => Ok(v),
-            _ => Err((5, "missing nested array".to_string())),
+            _ => Err("missing nested array".into()),
         }
     }
 

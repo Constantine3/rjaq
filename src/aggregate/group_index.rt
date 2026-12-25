@@ -1,5 +1,6 @@
 //! Store each group key once. Slots hold positions, never copies of keys
 //! or accumulators. Ordered input needs neither slots nor a final sort.
+use super::Failure;
 use crate::json::Value;
 use crate::ops;
 use std::cmp::Ordering;
@@ -122,7 +123,7 @@ impl Index {
         t.keys.len().checked_sub(1)
     }
 
-    pub(super) fn position(&mut self, key: Value, limit: Option<usize>) -> Result<usize, String> {
+    pub(super) fn position(&mut self, key: Value, limit: Option<usize>) -> Result<usize, Failure> {
         if let Self::Integers(t) = self && t.keys.is_empty() && matches!(key, Value::Str(_)) {
             *self = Self::Strings(Table { keys: Vec::new(), slots: Vec::new() });
         }
@@ -138,7 +139,7 @@ impl Index {
             let keys = std::mem::take(&mut t.keys).into_iter().map(Value::Int).collect();
             *self = Self::Mixed(Table { keys, slots: std::mem::take(&mut t.slots) });
         }
-        let Self::Mixed(t) = self else { return Err("invalid group table".to_string()); };
+        let Self::Mixed(t) = self else { return Err("invalid group table".into()); };
         t.position(key, limit)
     }
 
@@ -252,7 +253,7 @@ impl<K: Key> Table<K> {
         Ok(())
     }
 
-    fn position(&mut self, key: K, limit: Option<usize>) -> Result<usize, String> {
+    fn position(&mut self, key: K, limit: Option<usize>) -> Result<usize, Failure> {
         let len = self.keys.len();
         if self.slots.is_empty() && let Some(last) = self.keys.last() {
             match key.compare(last) {
@@ -308,9 +309,10 @@ fn within_limit(count: usize, max: usize) -> bool
     count < max
 }
 
-pub(super) fn check_room(count: usize, limit: Option<usize>) -> Result<(), String> {
+pub(super) fn check_room(count: usize, limit: Option<usize>) -> Result<(), Failure> {
     if let Some(max) = limit && !within_limit(count, max) {
-        return Err(format!("streaming group limit exceeded (--max-groups {})", max));
+        return Err(Failure::coded(5, "group_limit_exceeded",
+                                  format!("streaming group limit exceeded (--max-groups {})", max)));
     }
     Ok(())
 }

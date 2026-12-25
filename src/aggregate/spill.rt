@@ -4,8 +4,7 @@
 use super::groups::{Grouping, Sorted};
 use super::pipeline::{Next, ResultSet};
 use crate::parser::Expr;
-use super::{Budget, Kind, Plan};
-use crate::cli::Failure;
+use super::{Budget, Failure, Kind, Plan};
 use crate::json::{self, Value};
 use crate::ops;
 use crate::output::Stage;
@@ -126,8 +125,9 @@ impl Buffer {
     }
 }
 
-pub(crate) fn disk(e: io::Error) -> Failure { (2, format!("group spill: {}", e)) }
-fn evaluation(e: String) -> Failure { (5, e) }
+pub(crate) fn disk(e: io::Error) -> Failure {
+    Failure::coded(2, "spill_io_error", format!("group spill: {}", e))
+}
 
 // Create exclusively and unlink before writing any data. Even a failed
 // write, interrupted merge or early exit only has file descriptors to drop.
@@ -144,7 +144,7 @@ pub(crate) fn temporary(dir: &str) -> Result<File, Failure> {
             Err(e) => return Err(disk(e)),
         }
     }
-    Err((2, "group spill: cannot create a private run".to_string()))
+    Err(Failure::coded(2, "spill_io_error", "group spill: cannot create a private run".to_string()))
 }
 
 #[derive(Drop)]
@@ -263,7 +263,7 @@ fn line(input: &mut BufReader<File>) -> Result<Vec<u8>, Failure> {
     } else {
         input.read_until(b'\n', &mut data).map_err(disk)?;
     }
-    if data.last() != Some(&b'\n') { return Err((2, "truncated spill record".to_string())); }
+    if data.last() != Some(&b'\n') { return Err(Failure::coded(2, "spill_io_error", "truncated spill record".to_string())); }
     Ok(data)
 }
 
@@ -275,7 +275,7 @@ fn header(input: &mut BufReader<File>) -> Result<Option<(Value, u8, usize)>, Fai
         return Ok(Some((Value::Int(integer(input)?), tag[0], 9)));
     }
     let bytes = line(input)?;
-    let key = json::run_value(&bytes).map_err(evaluation)?;
+    let key = json::run_value(&bytes)?;
     Ok(Some((key, tag[0], bytes.len().saturating_add(1))))
 }
 
@@ -294,7 +294,7 @@ fn payload(input: &mut BufReader<File>, tag: u8) -> Result<Payload, Failure> {
             input.read_exact(&mut count).map_err(disk)?;
             Payload::Count(usize::from_le_bytes(count))
         }
-        _ => return Err((2, "invalid spill record".to_string())),
+        _ => return Err(Failure::coded(2, "spill_io_error", "invalid spill record".to_string())),
     })
 }
 
@@ -523,7 +523,7 @@ impl Sorter {
         &mut self, g: &Grouping, budget: Budget<'_>, row: &Value,
         stage: Option<&mut Stage>, siblings: &mut [Option<Sorter>],
     ) -> Result<(), Failure> {
-        let Some(key) = g.selected_key(row).map_err(evaluation)? else { return Ok(()); };
+        let Some(key) = g.selected_key(row)? else { return Ok(()); };
         let mut slot = usize::MAX;
         let row = if budget.later && g.counts_rows() {
             let Some(i) = self.count_slot(budget, &key) else { return Ok(()); };
@@ -541,7 +541,8 @@ impl Sorter {
         let extra = extra_bytes(&key, &row);
         let limit = budget.limit;
         if !fits(size_of::<Record>(), extra, limit) {
-            return Err((5, format!("projected row exceeds --max-group-bytes {}", limit)));
+            return Err(Failure::coded(5, "group_budget_exceeded",
+                                      format!("projected row exceeds --max-group-bytes {}", limit)));
         }
         // Once external sorting is necessary, leave a small share for
         // buffered writes, otherwise a nearly full run forces one syscall per row.
@@ -552,7 +553,7 @@ impl Sorter {
                 continue;
             }
             if budget.no_spill {
-                return Err((5, format!("group buffer exceeds --max-group-bytes {} (--no-spill)", limit)));
+                return Err(budget.spill_disabled("group buffer"));
             }
             // A large earlier result must not starve later nested groups.
             if let Some(s) = stage.take() {
@@ -637,7 +638,9 @@ impl Plan {
         &self, input: &mut json::Stream<R>, budget: Budget<'_>,
         tail: Option<&'e Expr>, runtime: &crate::Runtime, printer: &crate::output::Printer,
     ) -> Result<ResultSet<'e>, Failure> {
-        let Kind::Groups(g) = &self.spec.kind else { return Err((2, BUDGET_USAGE.to_string())); };
+        let Kind::Groups(g) = &self.spec.kind else {
+            return Err(Failure::coded(2, "unsupported_group_plan", BUDGET_USAGE.to_string()));
+        };
         let mut sorter = Sorter::default();
         let mut error = None;
         while let Some(mut row) = input.read_item(self)? {
@@ -645,11 +648,11 @@ impl Plan {
             row.discard_indexes();
             match sorter.push(g, budget, &row, None, &mut []) {
                 Ok(()) => {}
-                Err((5, e)) => error = Some(e),
+                Err(e) if e.status == 5 => error = Some(e),
                 Err(e) => return Err(e),
             }
         }
-        if let Some(e) = error { return Err(evaluation(e)); }
+        if let Some(e) = error { return Err(e); }
         sorter.result(g, budget, tail, runtime, printer)
     }
 }

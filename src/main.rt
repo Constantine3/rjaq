@@ -115,6 +115,9 @@ impl Program {
     ) -> Result<InputFile<'a>, Failure> {
         self.plan_file(path, opts).map_err(|e| {
             report.category = e.category;
+            if matches!(e.reason, planner::Reason::UnsupportedLimit(_)) {
+                report.code = Some("unsupported_group_plan");
+            }
             // Format and sequence errors precede the stdin location in 0.16.0.
             if opts.json_errors && !matches!(e.reason, planner::Reason::Format(_) | planner::Reason::SequenceFormat) {
                 report.file = Some(path.to_string());
@@ -200,13 +203,16 @@ impl Program {
                         let temp = std::env::var("TMPDIR").unwrap_or_default();
                         let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
                         let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
-                        match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)? {
+                        match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)
+                            .map_err(|e| report.group_failure(e))? {
                             aggregate::ResultSet::Apply(value, tail) => {
                                 let mut sink = Counted { out, stats: &stats };
                                 self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
                                            &mut sink, &mut status, false)?;
                             }
-                            aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
+                            aggregate::ResultSet::Output(stage) => {
+                                status = stage.commit(budget, out).map_err(|e| report.group_failure(e))?;
+                            }
                         }
                         if opts.group_stats { stats.report(limit, opts.json_errors); }
                         return Ok(status);
@@ -216,14 +222,15 @@ impl Program {
                         while let Some(item) = json.read_item(&plan)? {
                             plan.push(&item);
                         }
-                        plan.finish()?.ok_or((5, "missing slurp result".to_string()))?
+                        plan.finish().map_err(|e| report.group_failure(e))?
+                            .ok_or((5, "missing slurp result".to_string()))?
                     };
                     self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, &mut status, false)?;
                 } else {
                     while let Some(row) = json.read_fold(&keys, &mut plan)? {
                         // A missing field, scalar or object still needs the
                         // ordinary filter, including its type diagnostics.
-                        match plan.finish()? {
+                        match plan.finish().map_err(|e| report.group_failure(e))? {
                             Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
                             None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
                         }

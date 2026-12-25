@@ -157,6 +157,15 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
   [JSON error format](guide.md#scripting-options) is specific to rjaq.
   Neither reference accepts `--json-errors`. Default rjaq text errors and
   untagged grouping statistics remain available without this flag.
+  The optional diagnostic `code` identifies unsupported limits
+  (`unsupported_group_plan`, including both the `usage` and `io` paths),
+  distinct-key overflow (`group_limit_exceeded`), a working set that cannot
+  fit (`group_budget_exceeded`), a prohibited spill (`spill_disabled`) or a
+  spill file failure (`spill_io_error`). Compilation and input parsing use
+  `invalid_filter` and `invalid_input` respectively. This includes recovered
+  sequence diagnostics with status 0. Fall back to `category` and `status`
+  for missing or unknown codes. Filter-defined errors, statistics and
+  `--stream-errors` data do not acquire a code.
 
 ## jaq conversions
 

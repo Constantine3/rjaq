@@ -4,6 +4,8 @@ mod budget;
 mod calculated;
 mod condition;
 mod group_index;
+mod failure;
+pub(crate) use failure::Failure;
 mod groups;
 mod pipeline;
 pub(crate) use pipeline::ResultSet;
@@ -133,13 +135,17 @@ struct Spec {
 #[derive(Drop)]
 struct Progress {
     state: State,
-    map_error: Option<String>,
+    map_error: Option<Box<Failure>>,
 }
 
 impl Progress {
     fn finish(self) -> Result<Value, String> {
+        self.finish_checked().map_err(|e| e.message)
+    }
+
+    fn finish_checked(self) -> Result<Value, Failure> {
         if let Some(e) = self.map_error {
-            return Err(e);
+            return Err(*e);
         }
         Ok(match self.state {
             State::Count(n) => builtins::size(n),
@@ -148,7 +154,7 @@ impl Progress {
             State::Nth(_, v) => v.unwrap_or(Value::Null),
             State::Groups(g) => g.finish()?,
             State::Best(winner) => winner.finish()?,
-            State::Failed(e) => return Err(e),
+            State::Failed(e) => return Err(e.into()),
         })
     }
 }
@@ -189,14 +195,14 @@ impl Spec {
             State::Failed(_) if !self.eager_map => return,
             State::Best(winner) => {
                 if let Err(e) = winner.push(item) {
-                    progress.map_error = Some(e);
+                    progress.map_error = Some(Box::new(e.into()));
                 }
                 return;
             }
             State::Groups(groups) => {
                 if let Kind::Groups(g) = &self.kind {
                     if let Err(e) = g.push(groups, item) {
-                        progress.map_error = Some(e);
+                        progress.map_error = Some(Box::new(e));
                     }
                 }
                 return;
@@ -212,7 +218,7 @@ impl Spec {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(e) => {
-                    progress.map_error = Some(e);
+                    progress.map_error = Some(Box::new(e.into()));
                     return;
                 }
             }
@@ -225,7 +231,7 @@ impl Spec {
         let value = match self.field.read(item) {
             Ok(v) => v,
             Err(e) => {
-                progress.map_error = Some(e);
+                progress.map_error = Some(Box::new(e.into()));
                 return;
             }
         };
@@ -279,9 +285,9 @@ impl Plan {
         Self { spec, fields, selection, progress: None }
     }
 
-    pub(crate) fn finish(&mut self) -> Result<Option<Value>, cli::Failure> {
+    pub(crate) fn finish(&mut self) -> Result<Option<Value>, Failure> {
         match self.progress.take() {
-            Some(progress) => progress.finish().map(Some).map_err(|e| (5, e)),
+            Some(progress) => progress.finish_checked().map(Some),
             None => Ok(None),
         }
     }

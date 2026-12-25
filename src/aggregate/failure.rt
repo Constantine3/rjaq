@@ -1,0 +1,30 @@
+//! Keep the cause attached while a group failure is deferred. A later input
+//! error can still take precedence, and a filter can emit any error text.
+use crate::cli;
+
+#[derive(Drop)]
+pub(crate) struct Failure {
+    pub status: i32,
+    pub message: String,
+    pub code: Option<&'static str>,
+}
+
+impl Failure {
+    pub(crate) fn coded(status: i32, code: &'static str, message: String) -> Self {
+        Self { status, message, code: Some(code) }
+    }
+}
+
+impl From<cli::Failure> for Failure {
+    fn from((status, message): cli::Failure) -> Self {
+        Self { status, message, code: None }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self { Self::from((5, message)) }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self { Self::from(message.to_string()) }
+}
