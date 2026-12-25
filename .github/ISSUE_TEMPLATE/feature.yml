@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose a new filter, CLI option or other improvement.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.md) for related work.
+        Use synthetic examples with no credentials, private prompts, identifiers or local paths.
+        Report suspected security issues privately through [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the current workflow and where it falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example and desired result
+      description: A small input, proposed command and expected output help us test the change.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Constraints or alternatives
+      description: Mention any jq or jaq behavior, input sizes, memory limits or workarounds that matter.

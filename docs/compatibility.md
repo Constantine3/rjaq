@@ -114,17 +114,17 @@ matters across implementations, normalize nonstandard keys before grouping.
 
 ## Scripting options
 
-The [CLI cases](../tests/agent_cli.py) compare the [rjaq source build](guide.md#build)
+The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)
 with the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) and
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) releases.
 The [upstream suite](../tests/upstream/README.md) uses a later jaq development snapshot.
 
 The [rjaq v0.14.0 release](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0)
-and the source build both report `rjaq 0.14.0`. The release rejects
-`trimstr` and `totype` and writes CSV for `-o .csv`.
-[#20](https://github.com/Constantine3/rjaq/pull/20) added both filters and
-changed the default for that filename to JSON. The [guide](guide.md#filters-and-dotfiles)
-shows alternatives for the release and how to force JSON with `--to json` on either build.
+rejects `trimstr` and `totype` and writes CSV for `-o .csv`.
+In 0.15.0, [#20](https://github.com/Constantine3/rjaq/pull/20) adds both
+filters and changes the default for that filename to JSON. The
+[guide](guide.md#filters-and-dotfiles) shows alternatives for 0.14.0
+and how to force JSON with `--to json` on either version.
 
 ```sh
 python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
@@ -134,14 +134,14 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
   cover both ends and the empty pattern. The rjaq source tests also check
   overlapping patterns, multiple arguments from a generator and multibyte text.
 - jaq's [`-o` examples](https://github.com/01mf02/jaq/blob/v3.2.0/docs/cli.dj#L198-L220)
-  use the destination extension to select TOML or JSON. Both jaq 3.2.0 and the
-  rjaq source build can write a full-length filename and replace one of several
+  use the destination extension to select TOML or JSON. Both jaq 3.2.0 and
+  rjaq 0.15.0 can write a full-length filename and replace one of several
   inputs after all succeed.
   A leading dot alone does not introduce an extension on input or output.
 - With file inputs, `-i` rewrites each input and a separate `-o` destination
   ends up empty on success. If the destination names an input, jaq 3.2.0
   and the rjaq 0.14.0 release can erase that input and exit 0. To prevent
-  this, the current rjaq source build exits 2 before rewriting any file.
+  this, rjaq 0.15.0 exits 2 before rewriting any file.
   It compares the filename and the resolved parent directory. A symlink
   to the parent still triggers the check. Distinct hard links and symlinks
   in the final component remain separate entries.
@@ -162,7 +162,7 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
 
 `totype(p; e)` is available in
 [jaq 3.2.0](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/defs.jq#L1-L4)
-and [rjaq source builds that include #20](#scripting-options).
+and [rjaq 0.15.0](#scripting-options).
 It can emit several results from one string. For
 example, `"1 false 2" | totype(isnumber; null)` yields `1`, `null`, then
 `2`. A JSON parse error propagates to the caller.
