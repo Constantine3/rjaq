@@ -425,6 +425,23 @@ key. The default can be any numeric literal and applies to missing fields,
 value. Multiple initial values or a fallback that produces several results
 can require keeping earlier records for other branches.
 
+### Index rows by key
+
+Uppercase `INDEX` adds jq 1.8.2 indexing to the jaq 3.2.0 filters.
+`INDEX(key)` visits the values of the input array or object.
+`INDEX(stream; key)` takes each row from `stream` instead. Each result
+of `key` on that row becomes a field name via `tostring`. A row with
+no keys is skipped. For repeated names, the last row wins and the
+first occurrence sets the position. One object is emitted on success.
+Memory use grows with the retained keys and rows.
+
+```sh
+printf '%s\n' '[{"id":"a"},{"id":"b"}]' | rjaq -c 'INDEX(.id)'
+# {"a":{"id":"a"},"b":{"id":"b"}}
+printf '%s\n' '{"id":7}' '{"id":"7","n":2}' | rjaq -nc 'INDEX(inputs; .id)'
+# {"7":{"id":"7","n":2}}
+```
+
 ### Multiple statistics in one pass
 
 ```sh

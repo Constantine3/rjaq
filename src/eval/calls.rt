@@ -293,6 +293,7 @@ pub(super) fn builtin(
             update::named(name, args, input, env, emit)
         }
         ("with_entries", 1) => with_entries(argument(args, 0)?, input, env, emit),
+        ("INDEX", 1..=2) => index_rows(args, input, env, emit),
         ("sub" | "gsub", 2..=3) => substitute::run(name, args, input, env, emit),
         _ if builtins::accepts(name, args.len()) => {
             arguments(args, input, env, &mut Vec::new(), &mut |xs| {
@@ -301,6 +302,27 @@ pub(super) fn builtin(
         }
         _ => Err(format!("undefined filter: {}/{}", name, args.len()).into()),
     }
+}
+
+// Iterate rows immediately. Keep one ordered accumulator and expose it
+// only after both the row stream and every key filter finish successfully.
+#[unconfined]
+fn index_rows(args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let key = args.last().ok_or_else(|| "missing INDEX key filter".to_string())?;
+    let mut index = Value::object(Vec::new());
+    let mut add_row = |row: &Value| {
+        eval(key, row, env, &mut |value| {
+            let name = builtins::format_value("tostring", value)?;
+            json::insert(&mut index, name, row.clone());
+            Ok(())
+        })
+    };
+    if args.len() == 1 {
+        paths::entries(input, false, &mut |_, row| add_row(row))?;
+    } else {
+        eval(argument(args, 0)?, input, env, &mut add_row)?;
+    }
+    emit(&index)
 }
 
 // with_entries maps the entire input before decoding the transformed
@@ -836,6 +858,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                         | "with_entries",
                     1
                 )
+                | ("INDEX", 1..=2)
                 | ("range", 1..=3)
                 | ("..", 0)
                 | ("recurse", 0..=2)
