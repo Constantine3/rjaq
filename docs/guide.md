@@ -894,18 +894,22 @@ mode checks to decide which readers it may try. For example, JSON event
 projection requires `--stream` or `--stream-errors` and excludes `-n`, `-s`
 and both group limits. It permits `--seq` with either stream option.
 
-For each file, the planner checks the selected strategy before reading any
-records. A fold such as `length` has no grouping table. If the strategy cannot
-enforce the requested limits, either limit prevents fallback and
-`--max-group-bytes` takes precedence over `--max-groups`.
+Before any fallback, the planner calls `Mode::group_decision` with the first
+stage reported by the [pipeline recognizer](../src/aggregate.rt). The contracts
+prove that group limits are supported exactly when the original pipeline
+starts with a grouping table and the input is JSON with `-s`, without `-n`,
+`--seq` or `--stream`. With no limits the check always passes. Otherwise
+either limit blocks an unsupported plan, with `--max-group-bytes` taking
+precedence over `--max-groups`.
 
-The proofs cover mode eligibility and the rejection rule given the strategy's
-grouping capability. [Native tests](../src/planner/tests.rt) check how the
-planner determines that capability and compare all 128 flag combinations
-with an independent table. [CLI tests](../tests/agent_cli.py) check that rejected
-queries leave stdin unread. An accepted query can still exceed its budget
-at runtime. [Streaming tests](../tests/streaming.py) cover output, diagnostics
-and recovery.
+The proof assumes the recognizer reports the right stage. For example,
+`length` has no grouping table, and `group_by(.k) | . | length` only becomes
+an aggregate in a later rewrite. Neither accepts a limit.
+[Native tests](../src/planner/tests.rt) exercise recognition and compare all
+128 flag combinations with an independent table. [CLI tests](../tests/agent_cli.py)
+check that rejected queries leave stdin unread. Static eligibility cannot
+predict peak RSS, available disk space or the result on arbitrary data.
+[Streaming tests](../tests/streaming.py) cover output, diagnostics and recovery.
 
 ### Limits of the proofs
 

@@ -2,7 +2,7 @@
 mod mode;
 pub(crate) mod view;
 pub(crate) use mode::Limit;
-use mode::Mode;
+use mode::{FirstStage, Mode};
 use crate::cli::{Bindings, Options};
 use crate::json::{self, Value};
 use crate::parser::{self, Expr};
@@ -108,11 +108,14 @@ pub(crate) fn choose<'e>(
     };
     // Only an original slurped grouping can enforce either limit. In particular,
     // the identity-count rewrite below must never expand the set of legal queries.
-    let group_limits = match &mut pipeline {
-        Some((_, plan, _)) if opts.slurp => plan.configure_groups(opts.max_groups),
-        _ => false,
+    let stage = match &mut pipeline {
+        Some((_, plan, _)) => {
+            if plan.configure_groups(opts.max_groups) { FirstStage::Groups } else { FirstStage::Fold }
+        }
+        None => FirstStage::NoPipeline,
     };
-    if let Some(limit) = mode.rejected_limit(group_limits) {
+    let (group_limits, rejected) = mode.group_decision(stage);
+    if let Some(limit) = rejected {
         // A recognized non-group fold with only a byte budget used to fail
         // inside the spill executor. Preserve its CLI category for existing callers.
         let category = if pipeline.is_some() && opts.max_groups.is_none() { "io" } else { "usage" };
