@@ -1,0 +1,85 @@
+# Contributing to rjaq
+
+English | [简体中文](CONTRIBUTING.zh-CN.md)
+
+You can help by reducing a failing query, testing a release, translating an
+example or changing the interpreter. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Submit only work you have permission to share under the [MIT license](LICENSE).
+
+## Reproduce a problem without building Rattle
+
+On Linux x86-64, [install the release binary](docs/guide.md) and try a
+small example with synthetic log records.
+
+```sh
+rjaq --version
+printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
+  rjaq -cs 'map(select(.status == "error")) | length'
+# 1
+```
+
+Check the [changelog](CHANGELOG.md) and [existing issues](https://github.com/Constantine3/rjaq/issues).
+If you [open an issue](https://github.com/Constantine3/rjaq/issues/new/choose),
+include the version, platform, command, minimal input, expected and actual
+output, stderr and exit status. For compatibility reports, include the exact
+jq or jaq version and check the [known differences](docs/compatibility.md).
+
+Use invented data in public reports and tests. Remove credentials, private
+prompts, identifiers and local paths. Report suspected security issues
+privately as described in [SECURITY.md](SECURITY.md).
+
+## Prepare a change
+
+Fork the repository and create a branch from `main`. Check the
+[roadmap](docs/roadmap.md) for planned work. For a new filter or a change
+to existing behavior, a small input and the desired output help reviewers
+discuss the design early.
+
+From the repository root, run these checks with Bash, Python 3, Git and
+GNU `sha256sum`. They work without the compiler.
+
+```sh
+./scripts/ci.sh check
+python3 tests/ci_checks.py
+python3 tests/release_checks.py
+```
+
+- Before every commit, run `python3 scripts/check-dialect.py` and fix any
+  failures. This check also runs in `./scripts/ci.sh check`.
+- Update English and Simplified Chinese documentation together. Run
+  `python3 scripts/check-readmes.py` and review the translated prose.
+- For optimizations, follow [AGENTS.md](AGENTS.md). Compare both builds,
+  record their revisions and SHA-256 digests, save raw samples under
+  `docs/benchmarks/` and report regressions alongside improvements.
+
+## Test interpreter changes
+
+Use `.rt` files under `src/` for the interpreter and native tests. Preserve
+`#![dialect(Rattle)]` in `src/main.rt` and its inheritance in child modules.
+Do not add `.rs` files or switch dialects. Add a regression test for a fix.
+External CLI tests live in [tests/](tests/).
+
+Read the [build prerequisites](docs/guide.md) first. To build rjaq and
+run native and CLI tests with the same prebuilt compiler as CI, run the
+following command. It checks the compiler download against a pinned SHA-256
+digest.
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+For the default setup, run `./scripts/ci.sh core`. It calls `./scripts/setup.sh`
+to build the pinned compiler if needed. To reuse a matching Rattle checkout,
+set `RATTLE_HOME` before the first setup.
+
+After edits, rebuild with `bazel build //:rjaq` before running CLI tests.
+For a focused check, run `python3 tests/agent_cli.py ./bazel-bin/rjaq`.
+Use `./scripts/test.sh` for broader coverage. The [guide](docs/guide.md)
+explains how to compare results with jq and jaq.
+
+## Request review
+
+Open a focused pull request against `main`. Link any related issues, explain
+what changes for users and list the commands you ran, results and untested
+cases. Highlight changes in output, errors or resource use. If you update
+the patch during review, rerun the affected checks and share the results.
