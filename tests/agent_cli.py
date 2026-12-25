@@ -770,6 +770,79 @@ class AgentCLI(unittest.TestCase):
         p = run(self.program, ["-nc", "--args", "$ARGS.positional", "--", "--check"])
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'["--check"]\n', b""))
 
+    def test_explain_readers(self):
+        # Keep these routes aligned with the native planner tests.
+        self.assertIn(b"--explain", run(self.program, ["--help"]).stdout)
+        for flags, query, plan, streaming, limits in [
+            ([], ".[.key]", "records", True, False),
+            ([], ".usage.total", "path", True, False),
+            ([], "select(.ok) | .n + 1", "fields", True, False),
+            ([], "select(.ok) | .n", "direct", True, False),
+            ([], "{count: (.rows | length), id}", "summary", True, False),
+            (["--seq"], ".[1]", "events", True, False),
+            (["--stream"], ".[1]", "projected-events", True, False),
+            (["-s"], "group_by(.k) | length", "aggregate", True, True),
+            (["-s"], "length", "aggregate", True, False),
+            (["-s"], "group_by(.k) | . | length", "aggregate", True, False),
+            (["-s"], ".", "records", False, False),
+            (["-n"], 'error("private filter")', "records", False, False),
+        ]:
+            with self.subTest(flags=flags, query=query):
+                p = run(self.program, ["--explain", *flags, query])
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                self.assertEqual(json.loads(p.stdout), dict(
+                    file="<stdin>", format="json", plan=plan, streaming=streaming, group_limits=limits,
+                    max_groups=None, max_group_bytes=None, spill_allowed=False))
+
+    def test_explain_limits_on_open_pipe(self):
+        for policy in (["--spill-dir", "private-dir"], ["--no-spill"]):
+            args = ["--json-errors", "--explain", "-cse", "--max-groups", "9", "--group-stats",
+                    "--max-group-bytes", "4194304", *policy,
+                    "group_by(.id) | map(length)"]
+            reader, writer = os.pipe()
+            with os.fdopen(reader, "rb") as source:
+                with os.fdopen(writer, "wb", buffering=0) as producer:
+                    producer.write(b'{"unfinished":')
+                    p = subprocess.run([self.program, *args], stdin=source, capture_output=True, timeout=5)
+                self.assertEqual(source.read(), b'{"unfinished":')
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(json.loads(p.stdout), dict(
+                file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
+                max_groups=9, max_group_bytes=4194304, spill_allowed="--no-spill" not in policy))
+
+    def test_explain_files_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os.mkfifo(root / "pipe.json")
+            (root / "keep.json").write_bytes(b"[1,]")
+            names = ["pipe.json", 'q"\\\n雪.csv', "missing.yaml", "keep.json"]
+            before = root.stat().st_mtime_ns
+            p = run(self.program, ["--explain", "--arg", "marker", "private-marker", "$marker", *names], cwd=tmp)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            rows = list(map(json.loads, p.stdout.splitlines()))
+            self.assertEqual([r["file"] for r in rows], names)
+            self.assertEqual([r["format"] for r in rows], ["json", "csv", "yaml", "json"])
+            self.assertEqual([r["streaming"] for r in rows], [True, True, False, True])
+            self.assertNotIn(b"private-marker", p.stdout)
+            self.assertNotIn(b"$marker", p.stdout)
+            limits = ["-s", "--max-group-bytes", "4096"]
+            group = "group_by(.id) | map(length)"
+            p = run(self.program, ["--explain", "--from", "json", *limits, group, *names], cwd=tmp)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual([json.loads(line)["plan"] for line in p.stdout.splitlines()], ["aggregate"] * 4)
+            for args in [[*limits, group, *names], [*limits, "length"], ["[."], ["-f", "absent.jq"]]:
+                for flags in ([], ["--json-errors"]):
+                    check = run(self.program, [*flags, "--check", *args], cwd=tmp)
+                    p = run(self.program, [*flags, "--explain", *args], cwd=tmp)
+                    self.assertNotEqual(check.returncode, 0)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (check.returncode, b"", check.stderr))
+            for args in [["--check"], ["--run-tests"], ["-o", "keep.json"], ["-i", ".", "keep.json"]]:
+                p = run(self.program, ["--json-errors", "--explain", *args], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout), (2, b""))
+                self.assertEqual(json.loads(p.stderr)["category"], "usage")
+            self.assertEqual(root.stat().st_mtime_ns, before)
+            self.assertEqual((root / "keep.json").read_bytes(), b"[1,]")
+
     def test_open_pipe(self):
         for program in filter(None, [self.program, self.jq]):
             with self.subTest(program=program), subprocess.Popen(
