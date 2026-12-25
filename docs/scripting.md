@@ -1,0 +1,100 @@
+# Upgrading scripts that use rjaq
+
+English | [简体中文](scripting.zh-CN.md)
+
+[Guide](guide.md) · [Compatibility](compatibility.md#scripting-options) · [Changelog](../CHANGELOG.md)
+
+## A successful command can write different bytes
+
+Run the following in an empty disposable directory with the release you
+want to check on your PATH. The examples overwrite their own test files.
+Check the version and the SHA-256 against the [formula](../Formula/rjaq.rb)
+at the corresponding tag.
+
+```sh
+rjaq --version
+printf '[1,2]\n' | rjaq -c -o .csv '.'
+od -An -tx1 .csv
+printf '[1,2]\n' | rjaq -c --to csv -o .csv '.'
+od -An -tx1 .csv
+printf '[1,2]\n' | rjaq -c --to json -o .csv '.'
+od -An -tx1 .csv
+```
+
+All three writes exit 0 and leave stdout and stderr empty. The first
+command that writes a file produces `31 2c 32 0a` (CSV) on 0.14.0 and
+`5b 31 2c 32 5d 0a` (JSON) on 0.15.0, 0.15.1 and 0.16.0.
+Since [the change to extension detection](https://github.com/Constantine3/rjaq/pull/20),
+the leading dot in `.csv` alone does not supply an extension.
+Pin `--to csv` to keep the earlier bytes or `--to json` to get JSON on
+all four releases. See `test_output_paths` in the [CLI tests](../tests/agent_cli.py).
+
+These examples were checked with direct Linux x86-64 release downloads.
+The [build script](../scripts/setup.sh) pins Rattle at `3237c14` and the
+0.16.0 source build uses Bazel 9.3.1. This describes the tested builds
+and makes no commitment about future platforms or maintenance periods.
+
+## What to assert
+
+The following probes use the same disposable directory. Check the status
+of each command separately. Some intentionally fail.
+
+```sh
+rjaq -nc --args '$ARGS.positional' -- -x
+printf '["a","b"]' | rjaq --raw-output0 '.[]' | od -An -tx1
+printf '\0361\n\0362\n' | rjaq --seq -c . | od -An -tx1
+printf 'true\nfalse\n' | rjaq -ce .
+printf '1\n' | rjaq -ce empty
+printf '1 2\n' > a.json
+printf '3\n' > b.json
+rjaq -cs . a.json b.json
+printf '9\n' > keep.json
+printf '1\n[1,]\n' | rjaq -c -o keep.json .
+cat keep.json
+printf '1\n[1,]\n' | rjaq --json-errors -c .
+```
+
+- **Arguments.** After `--`, `-x` is data. The first result is `["-x"]`
+  followed by LF. See `test_arguments` in the [CLI tests](../tests/agent_cli.py).
+- **Framing.** Raw strings end in NUL (`61 00 62 00`). Each compact
+  sequence value starts with RS and ends with LF (`1e 31 0a 1e 32 0a`).
+  See the [sequence tests](../tests/streaming.py) and [delimiter tests](../tests/flags.py).
+- **Status.** With `-e`, a final false or null gives 1, no result gives 4
+  and any other final value gives 0. Earlier results remain on stdout.
+  See `test_exit_status_across_files` in the [flag tests](../tests/flags.py).
+- **Files.** Slurp is per file. Expect `[1,2]` and `[3]` on separate lines
+  in argument order. The malformed second record exits 5 and leaves
+  `keep.json` at `9` plus LF. With `-i`, an earlier successful replacement
+  can survive a later failure. Keep `-o` separate from every `-i` input.
+  The same name can truncate an input on 0.14.0. From 0.15.0 it exits 2
+  before any replacement. See `test_output_failure_diagnostics` and
+  `test_in_place_output_conflict` in the [CLI tests](../tests/agent_cli.py).
+- **Events.** The final probe exits 5 after printing `1` plus LF. Read
+  stderr line by line. In a `--json-errors` diagnostic require the strings
+  `kind` (value `diagnostic`), `category` and `message`, and integer `status`.
+  Optional fields include string `file`, integer `line`, `column` and `byte`,
+  array `path` and boolean `recoverable`. A recovered sequence record has
+  status 0. Ignore unfamiliar fields and avoid parsing the wording.
+  With both flags, `--group-stats` uses `kind` equal to `group-stats`.
+  Treat byte counts and spill volume as measurements. See `test_diagnostics`
+  and `test_files_and_statistics` in the [CLI tests](../tests/agent_cli.py).
+
+The [reference comparisons](compatibility.md#scripting-options) use jq 1.8.2
+and jaq 3.2.0. Neither accepts rjaq's `--json-errors`. jq accepts
+`--jsonargs` and `--unbuffered`, while jaq rejects both. jaq also rejects
+`--seq`. See the [sequence differences](compatibility.md#json-text-sequences)
+before relying on recovery after a damaged record.
+
+## Record an upgrade decision
+
+- **Deliberate change.** Use the dotfile case above as a template. Record the
+  last working and first changed versions, both sets of bytes and statuses,
+  a linked regression test and the explicit output format that preserves the old result.
+- **Deprecation.** For a proposed retirement, name the affected spelling,
+  replacement, first warning version and checks for both forms. Mark an
+  undecided removal date as unknown. This example announces no deprecation.
+- **Regression.** In a [report](https://github.com/Constantine3/rjaq/issues/new/choose),
+  give the last working and failing versions, install method, platform and
+  binary hashes. Include a minimal synthetic command, input, expected and
+  actual streams, status and file bytes. State whether the explicit format
+  helps. Exclude real logs, local paths and credentials.

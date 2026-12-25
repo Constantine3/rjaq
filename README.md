@@ -6,7 +6,7 @@ rjaq is a JSON command-line tool written in Anthropic’s [Rattle](https://githu
 It runs familiar jq filters and targets the [jaq CLI](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
 We prioritize **AI workloads and agent tools** that need a small answer from a long trace or a full model context.
 
-[Guide](docs/guide.md) · [AI examples](examples/ai/) · [Compatibility](docs/compatibility.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Guide](docs/guide.md) · [Script upgrades](docs/scripting.md) · [AI examples](examples/ai/) · [Compatibility](docs/compatibility.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## Install
 

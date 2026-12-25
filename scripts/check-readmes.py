@@ -136,7 +136,7 @@ def check_release():
 
 
 def main():
-    checks = [compare(stem) for stem in ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap")]
+    checks = [compare(stem) for stem in ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting")]
     try:
         check_release()
     except (OSError, ValueError) as error:

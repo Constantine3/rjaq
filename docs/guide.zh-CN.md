@@ -2,7 +2,7 @@
 
 [English](guide.md) | 简体中文
 
-[项目首页](../README.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.md)
+[项目首页](../README.zh-CN.md) · [脚本升级](scripting.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.md)
 
 ## 安装
 
