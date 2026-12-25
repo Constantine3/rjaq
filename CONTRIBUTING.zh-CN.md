@@ -29,13 +29,18 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 先派生仓库，从 `main` 创建分支，在[路线图](docs/roadmap.zh-CN.md)中查看已计划的工作。
 如果打算新增过滤器或更改已有行为，可以先提供一个小型输入和预期输出，方便评审者尽早参与设计讨论。
 
-在仓库根目录用 Bash、Python 3、Git 和 GNU `sha256sum` 运行以下检查。这些检查无需编译器。
+在 Linux 上的仓库根目录用 Bash、Python 3、Git、GNU `sha256sum` 和位于
+`/usr/bin/time` 的 GNU time 运行以下检查。这些检查无需编译器。
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+这些命令可在本地复现必需的 `checks` 任务。第二条命令会运行升级检查用例，以及
+`tests/bench_ai.py`、`tests/bench_queries.py` 和 `tests/streaming_paths.py`
+中的离线测试，各运行一次。它们使用合成数据和本地替代程序。性能测量请在发布主机上单独运行。
 
 - 每次提交前运行 `python3 scripts/check-dialect.py` 并修复所有失败项。
   `./scripts/ci.sh check` 也会运行这项检查。

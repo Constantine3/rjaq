@@ -35,14 +35,21 @@ Fork the repository and create a branch from `main`. Check the
 to existing behavior, a small input and the desired output help reviewers
 discuss the design early.
 
-From the repository root, run these checks with Bash, Python 3, Git and
-GNU `sha256sum`. They work without the compiler.
+From the repository root on Linux, run these checks with Bash, Python 3,
+Git, GNU `sha256sum` and GNU time at `/usr/bin/time`. They work without
+the compiler.
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+These commands reproduce the required `checks` job. The second command
+runs the upgrade fixtures and the offline harness tests in `tests/bench_ai.py`,
+`tests/bench_queries.py` and `tests/streaming_paths.py` once each. They use
+synthetic data and local stand-ins. Run performance measurements separately
+on the release host.
 
 - Before every commit, run `python3 scripts/check-dialect.py` and fix any
   failures. This check also runs in `./scripts/ci.sh check`.
