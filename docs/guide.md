@@ -76,6 +76,21 @@ set `RATTLE_HOME` to the top-level directory containing `antt/`, `rattle/`
 and `x86-model/` before the first setup. For later edits run
 `bazel build //:rjaq`. This target uses the default Rattle proof checks.
 
+For the same setup as CI, start with a fresh checkout on Linux x86-64
+with AVX2, Git, GCC, Python 3 and Bazelisk installed as `bazel`. This path
+uses `curl`, GNU `tar`, `zstd` and `sha256sum` in place of a local compiler
+bootstrap. Allow 16 GiB of RAM for the build.
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+[Setup](../scripts/setup.sh) checks the SHA-256 of the
+[community archive](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496)
+before extracting the compiler. It checks the executable against our local
+bootstrap digest before use, including when reusing an existing compiler.
+On a mismatch it stops. Keep a separate checkout for source bootstraps.
+
 ## Usage
 
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
@@ -796,17 +811,23 @@ original Rust suite exercises internal Rust APIs directly.
 
 ### Pull request checks
 
-The [GitHub Actions workflow](../.github/workflows/ci.yml) runs the same
-checks on every pull request, on pushes to `main` and on manual runs.
-It checks the dialect, bilingual documentation, charts and release metadata.
-It also rejects broken fixtures and replays a failed differential case.
-Run these checks from the repository root with Python alone.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
+on every pull request, on pushes to `main` and on manual runs.
+The `checks` job covers the dialect, bilingual documentation, charts and
+release metadata. It also rejects broken fixtures and replays a failed
+differential case. Run it without a compiler from the repository root.
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+The `core` job uses the [prebuilt compiler](#build) to build the CLI and
+test harness, compares each with its Rattle verdict and runs native, CLI,
+streaming and differential tests. To use a local compiler instead, run
+`./scripts/ci.sh core`. Full upstream and performance checks remain part of
+local release verification.
 
 ### Offline general queries
 
@@ -916,6 +937,9 @@ build identities, native results, differential seeds and counts, the
 per-case upstream report and raw performance samples under `performance/`.
 Each sample pair gives elapsed milliseconds and peak RSS in MiB.
 The reports also record throughput, spill bytes and merge passes.
+For releases after 0.15.1, keep the archive's `licenses/` directory with
+the program when redistributing it. It contains the [MIT license](../LICENSE)
+and [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 A failed comparison leaves the seed, arguments, input, stdout, stderr
 and exit statuses under `differential/` for local replay. Running either

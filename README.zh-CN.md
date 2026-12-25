@@ -6,7 +6,7 @@ rjaq 是用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 编写�
 它支持常见的 jq 过滤器，以兼容 [jaq 命令行](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)为目标。
 项目优先支持 **AI 场景和智能体工具调用**，让智能体从超长轨迹或完整模型上下文中只取所需结果。
 
-[使用指南](docs/guide.zh-CN.md) · [AI 示例](examples/ai/) · [兼容性](docs/compatibility.md) · [路线图](docs/roadmap.zh-CN.md)
+[使用指南](docs/guide.zh-CN.md) · [AI 示例](examples/ai/) · [兼容性](docs/compatibility.md) · [路线图](docs/roadmap.zh-CN.md) · [变更记录](CHANGELOG.zh-CN.md) · [贡献指南](CONTRIBUTING.zh-CN.md)
 
 ## 安装
 
@@ -318,3 +318,14 @@ jaq 3.2.0 不支持该选项。
 默认构建会检查内存安全、边界、算术运算和函数合约的证明。
 例如，[JSON 游标](src/cursor.rt)每次前进都必须保持在缓冲区范围内。
 [使用指南](docs/guide.zh-CN.md)介绍了校验内容和局限。过滤器兼容性仍需通过测试验证。
+
+## 参与贡献与许可
+
+请先阅读[贡献指南](CONTRIBUTING.zh-CN.md)和[社区行为准则](CODE_OF_CONDUCT.md)。
+可以用简短的模拟数据[报告缺陷或兼容性差异](https://github.com/Constantine3/rjaq/issues/new/choose)。
+安全问题请[私下报告](SECURITY.md)。
+
+[每个拉取请求](.github/workflows/ci.yml)都会构建 rjaq、核对证明，并运行原生测试、命令行测试和差分测试。
+本地运行方法见[使用指南](docs/guide.zh-CN.md)。
+
+rjaq 采用 [MIT 许可证](LICENSE)。Rattle 标准库和上游测试材料保留[各自的许可条款](THIRD_PARTY_NOTICES.md)。

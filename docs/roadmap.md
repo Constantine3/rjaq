@@ -39,16 +39,24 @@ improvement with evidence in the release notes.
   them together with `IN` and ASCII output, including the difference from
   jq for embedded NULs in formatted text.
 
-## Pull requests and releases
+## Contributing, checks and releases
+
+The [contribution guide](../CONTRIBUTING.md) covers reporting issues, running tests
+and requesting review. Follow the [code of conduct](../CODE_OF_CONDUCT.md) and
+[report security issues privately](../SECURITY.md). rjaq uses the [MIT license](../LICENSE).
+See the [third-party notices](../THIRD_PARTY_NOTICES.md) for the library and test materials.
 
 The [workflow](../.github/workflows/ci.yml) checks the dialect, bilingual
-documentation, charts and release scripts on each pull request. Before
-publishing a release, [verify the candidate locally](guide.md) with Rattle
+documentation, charts and release scripts. On every pull request, a separate job
+builds rjaq with a checksum-pinned Rattle compiler, compares the program and test
+harness with their proof verdicts and runs native, CLI and differential tests.
+
+Before publishing a release, [verify the candidate locally](guide.md) with Rattle
 proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
 and performance comparisons. Attach `verification.zip` to the release so
 readers can compare timing, peak RSS, throughput and spill costs.
-See [GitHub Releases](https://github.com/Constantine3/rjaq/releases) for
-changes, downloads and checksums by version.
+The [changelog](../CHANGELOG.md) summarizes upgrade notes.
+[GitHub Releases](https://github.com/Constantine3/rjaq/releases) lists downloads and checksums.
 
 ## Long-term · Stability and support before 1.0
 
@@ -63,11 +71,9 @@ when a specific change has a testable outcome.
 - Extend Rattle contracts for parser state, field selection and aggregation.
   Keep the [guide](guide.md) explicit about which properties have proofs
   and which rely on tests.
-- Measure bootstrap costs and document how to reuse the compiler. Revisit
+- Measure bootstrap and proof times separately. Revisit
   macOS and Linux ARM64 once a verified toolchain is available. Record
   build, proof, test and installation results before adding platform support.
-- Once the project owner selects a license, add the approved text and
-  document the policy in both languages.
 - Further ideas include incremental parsing for other input formats and
   REPL editing and completion.
 

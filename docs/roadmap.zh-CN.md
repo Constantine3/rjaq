@@ -32,13 +32,21 @@
   （[#66](https://github.com/Constantine3/rjaq/issues/66)）时，逐一核对公开签名与实际可解析的过滤器。
   将这些过滤器与 `IN` 和 ASCII 输出组合测试，覆盖格式化文本含嵌入式 NUL 时与 jq 的差异。
 
-## 拉取请求与发布
+## 贡献、检查与发布
 
-[工作流](../.github/workflows/ci.yml)在每个拉取请求上检查方言、双语文档、图表和发布脚本。
+[贡献指南](../CONTRIBUTING.zh-CN.md)介绍如何报告问题、运行测试和请求评审。请遵守
+[社区行为准则](../CODE_OF_CONDUCT.md)，安全问题请[私下报告](../SECURITY.md)。
+rjaq 采用 [MIT 许可证](../LICENSE)，标准库和测试材料的许可见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+
+[工作流](../.github/workflows/ci.yml)检查方言、双语文档、图表和发布脚本。
+每个拉取请求还会运行独立任务，使用校验值固定的 Rattle 编译器构建 rjaq，
+核对程序和测试运行器的证明产物，并运行原生测试、命令行测试和差分测试。
+
 发布前[在本地验证候选程序](guide.zh-CN.md)，运行 Rattle 证明、原生测试、命令行测试、
 差分测试、[上游测试](../tests/upstream/README.md)和性能对比。
 随版本发布 `verification.zip`，方便读者比较耗时、峰值 RSS、吞吐量和溢写开销。
-各版本的变更记录、下载文件和校验值见 [GitHub Releases](https://github.com/Constantine3/rjaq/releases)。
+升级注意事项见[变更记录](../CHANGELOG.zh-CN.md)。
+各版本的下载文件和校验值见 [GitHub Releases](https://github.com/Constantine3/rjaq/releases)。
 
 ## 长期跟踪 · 1.0 之前的稳定性与支持范围
 
@@ -49,9 +57,8 @@
 - 用中英双语说明兼容性变更、弃用流程、维护版本、已测试平台、工具链版本和回归问题的报告方式。
 - 为解析器状态、字段选择和聚合补充 Rattle 合约。
   在[使用指南](guide.zh-CN.md)中区分已证明的性质和仅由测试覆盖的行为。
-- 测量自举成本，记录复用编译器的方法。在经验证的工具链可用后重新评估 macOS 和 Linux ARM64。
+- 分别测量自举和证明耗时。在经验证的工具链可用后重新评估 macOS 和 Linux ARM64。
   增加平台支持前，记录构建、证明、测试和安装结果。
-- 项目所有者确定许可证后，加入批准的许可文本，并用中英双语说明许可政策。
 - 其他探索方向包括更多输入格式的增量解析，以及 REPL 编辑与补全。
 
 ## 已发布的里程碑
