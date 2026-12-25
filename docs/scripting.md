@@ -115,6 +115,33 @@ the exit status and category for an unknown or missing code. Ignore extra
 keys and keep missing counts distinct from zero. The [CLI tests](../tests/agent_cli.py)
 also exercise an open input pipe.
 
+## Discover an option before running a script
+
+Development builds with `--capabilities` return a versioned inventory. Read
+only the known `schema` and `options` fields and ignore extra fields. This
+example prints `true` if the list includes `--ascii-output` and `false` if
+it does not. If discovery fails or the schema is unfamiliar, the fallback
+checks escaping with a synthetic value.
+
+```sh
+query='select(.schema == 1 and (.options | type == "array")) | .options | any(. == "--ascii-output")'
+if info=$(rjaq --capabilities </dev/null 2>/dev/null) &&
+   found=$(printf '%s\n' "$info" | rjaq -c "$query") &&
+   [ -n "$found" ]; then
+    printf '%s\n' "$found"
+elif escaped=$(rjaq --ascii-output -nc '"雪"' </dev/null 2>/dev/null) &&
+     [ "$escaped" = '"\u96ea"' ]; then
+    printf '%s\n' true
+else
+    printf '%s\n' unknown
+fi
+```
+
+The 0.16.0 and 0.17.0 releases lack discovery but the escape probe gives
+`true`. The example prints `unknown` on 0.15.1. A failed command alone
+cannot establish that an option is absent. Keep the [upgrade tests](../tests/upgrade.py)
+for actual behavior.
+
 ## Record an upgrade decision
 
 - **Deliberate change.** Use the dotfile case above as a template. Record the

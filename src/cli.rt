@@ -16,6 +16,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --group-stats         Report grouping memory and spill counters as JSON on stderr
       --json-errors         Write CLI errors as JSON on stderr (place before other options)
+      --capabilities        List supported long options as JSON (use alone)
       --check               Validate the query without reading input data or running FILTER
       --explain             Print one JSON plan per input without reading data or running FILTER
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
@@ -74,6 +75,7 @@ pub struct Options {
     pub no_spill: bool,
     pub group_stats: bool,
     pub json_errors: bool,
+    pub capabilities: bool,
     pub check: bool,
     pub explain: bool,
     pub unbuffered: bool,
@@ -142,24 +144,56 @@ pub fn text_file(path: &str) -> Result<String, Failure> {
     fs::read_to_string(path).map_err(|e| (2, format!("{}: {}", path, e)))
 }
 
+// Generate discovery from the parser arms. One-character spellings are
+// short aliases, and the option terminator belongs to the outer parser.
+macro_rules! declare_options {
+    ($this:ident, $flag:ident, $args:ident, $($($name:literal)|+ => $action:expr,)+) => {
+        fn option(&mut $this, $flag: &str, $args: &mut std::env::Args) -> Result<(), String> {
+            match $flag {
+                $($($name)|+ => $action,)+
+                _ => return Err(format!("unknown option: {}", $flag)),
+            }
+            Ok(())
+        }
+
+        pub fn inventory() -> String {
+            let mut names = Vec::new();
+            for name in [$($($name,)+)+] {
+                if name.len() > 1 {
+                    names.push(format!("--{}", name));
+                }
+            }
+            names.sort_unstable();
+            json::stringify(&Value::object(vec![
+                ("schema".to_string(), Value::Int(1)),
+                ("options".to_string(), Value::array(names.into_iter().map(Value::Str).collect())),
+            ]))
+        }
+    };
+}
+
 impl Options {
     // Keep options already consumed on failure, including --json-errors.
     pub fn parse(&mut self) -> Result<(), String> {
         let mut args = std::env::args();
         args.next();
+        let standalone = args.len() == 1;
         let mut flags = true;
         while let Some(arg) = args.next() {
             if flags && arg.as_str() == "--" {
                 flags = false;
-            } else if flags && arg.as_str() == "--run-tests" {
-                self.tests = true;
-                self.files = args.collect();
-                break;
             } else if flags && arg.starts_with("--") {
                 if arg.len() == 3 {
                     return Err(format!("unknown option: {}", arg));
                 }
                 self.option(&arg[2..], &mut args)?;
+                if self.capabilities && !standalone {
+                    return Err("--capabilities must be used alone".to_string());
+                }
+                if self.tests {
+                    self.files = args.collect();
+                    break;
+                }
             } else if flags && arg.starts_with('-')
                 && !(matches!(self.arguments, Some(Arguments::Json)) && self.filter.is_some()
                     && (arg == "-" || arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit())))
@@ -208,91 +242,90 @@ impl Options {
         Ok(())
     }
 
-    fn option(&mut self, flag: &str, args: &mut std::env::Args) -> Result<(), String> {
-        match flag {
-            "null-input" | "n" => self.null_input = true,
-            "max-groups" => {
-                self.max_groups = Some(argument(args, flag)?.parse::<usize>()
-                    .map_err(|_| "--max-groups expects a nonnegative integer".to_string())?);
+    declare_options! {
+        self, flag, args,
+        "null-input" | "n" => self.null_input = true,
+        "max-groups" => {
+            self.max_groups = Some(argument(args, flag)?.parse::<usize>()
+                .map_err(|_| "--max-groups expects a nonnegative integer".to_string())?);
+        },
+        "max-group-bytes" => {
+            let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
+            if n == 0 { return Err("--max-group-bytes expects a positive byte count".to_string()); }
+            self.max_group_bytes = Some(n);
+        },
+        "spill-dir" => {
+            let dir = argument(args, flag)?;
+            if dir.is_empty() { return Err("--spill-dir expects a directory".to_string()); }
+            self.spill_dir = Some(dir);
+        },
+        "group-stats" => self.group_stats = true,
+        "json-errors" => self.json_errors = true,
+        "capabilities" => self.capabilities = true,
+        "run-tests" => self.tests = true,
+        "check" => self.check = true,
+        "explain" => self.explain = true,
+        "unbuffered" => self.unbuffered = true,
+        "no-spill" => self.no_spill = true,
+        "seq" => self.seq = true,
+        "stream" => self.stream = true,
+        "stream-errors" => {
+            self.stream = true;
+            self.stream_errors = true;
+        },
+        "slurp" | "s" => self.slurp = true,
+        "raw-input" | "R" => self.from = Some("raw".to_string()),
+        "raw-input0" => self.from = Some("raw0".to_string()),
+        "from" | "to" => {
+            let format = argument(args, flag)?;
+            crate::cli_formats::check(&format)?;
+            if flag == "from" {
+                self.from = Some(format);
+            } else {
+                self.to = Some(format);
             }
-            "max-group-bytes" => {
-                let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
-                if n == 0 { return Err("--max-group-bytes expects a positive byte count".to_string()); }
-                self.max_group_bytes = Some(n);
+        },
+        "raw-output" | "r" => self.to = Some("raw".to_string()),
+        "raw-output0" => self.to = Some("raw0".to_string()),
+        "ascii-output" | "a" => self.ascii = true,
+        "compact-output" | "c" => self.compact = true,
+        "join-output" | "j" => {
+            self.join = true;
+            if self.to.is_none() {
+                self.to = Some("raw".to_string());
             }
-            "spill-dir" => {
-                let dir = argument(args, flag)?;
-                if dir.is_empty() { return Err("--spill-dir expects a directory".to_string()); }
-                self.spill_dir = Some(dir);
+        },
+        "color-output" | "C" => self.color = true,
+        "monochrome-output" | "M" => self.mono = true,
+        "sort-keys" | "S" => self.sort = true,
+        "in-place" | "i" => self.in_place = true,
+        "output" | "o" => self.output = Some(argument(args, flag)?),
+        "tab" => self.tab = true,
+        "indent" => {
+            let n = argument(args, flag)?
+                .parse::<usize>()
+                .map_err(|_| "--indent expects an integer".to_string())?;
+            self.indent = Some(n);
+        },
+        "from-file" | "f" => {
+            // A later -f cannot reinterpret an already supplied filter.
+            if self.filter.is_none() {
+                self.from_file = true;
             }
-            "group-stats" => self.group_stats = true,
-            "json-errors" => self.json_errors = true,
-            "check" => self.check = true,
-            "explain" => self.explain = true,
-            "unbuffered" => self.unbuffered = true,
-            "no-spill" => self.no_spill = true,
-            "seq" => self.seq = true,
-            "stream" => self.stream = true,
-            "stream-errors" => {
-                self.stream = true;
-                self.stream_errors = true;
-            }
-            "slurp" | "s" => self.slurp = true,
-            "raw-input" | "R" => self.from = Some("raw".to_string()),
-            "raw-input0" => self.from = Some("raw0".to_string()),
-            "from" | "to" => {
-                let format = argument(args, flag)?;
-                crate::cli_formats::check(&format)?;
-                if flag == "from" {
-                    self.from = Some(format);
-                } else {
-                    self.to = Some(format);
-                }
-            }
-            "raw-output" | "r" => self.to = Some("raw".to_string()),
-            "raw-output0" => self.to = Some("raw0".to_string()),
-            "ascii-output" | "a" => self.ascii = true,
-            "compact-output" | "c" => self.compact = true,
-            "join-output" | "j" => {
-                self.join = true;
-                if self.to.is_none() {
-                    self.to = Some("raw".to_string());
-                }
-            }
-            "color-output" | "C" => self.color = true,
-            "monochrome-output" | "M" => self.mono = true,
-            "sort-keys" | "S" => self.sort = true,
-            "in-place" | "i" => self.in_place = true,
-            "output" | "o" => self.output = Some(argument(args, flag)?),
-            "tab" => self.tab = true,
-            "indent" => {
-                let n = argument(args, flag)?
-                    .parse::<usize>()
-                    .map_err(|_| "--indent expects an integer".to_string())?;
-                self.indent = Some(n);
-            }
-            "from-file" | "f" => {
-                // A later -f cannot reinterpret an already supplied filter.
-                if self.filter.is_none() {
-                    self.from_file = true;
-                }
-            }
-            "library-path" | "L" => self.libraries.push(argument(args, flag)?),
-            "arg" | "argjson" | "slurpfile" | "rawfile" => {
-                self.named.push((
-                    flag.to_string(),
-                    argument(args, flag)?,
-                    argument(args, flag)?,
-                ));
-            }
-            "args" => self.arguments = Some(Arguments::Text),
-            "jsonargs" => self.arguments = Some(Arguments::Json),
-            "exit-status" | "e" => self.exit_status = true,
-            "version" | "V" => self.version = true,
-            "help" | "h" => self.help = true,
-            _ => return Err(format!("unknown option: {}", flag)),
-        }
-        Ok(())
+        },
+        "library-path" | "L" => self.libraries.push(argument(args, flag)?),
+        "arg" | "argjson" | "slurpfile" | "rawfile" => {
+            self.named.push((
+                flag.to_string(),
+                argument(args, flag)?,
+                argument(args, flag)?,
+            ));
+        },
+        "args" => self.arguments = Some(Arguments::Text),
+        "jsonargs" => self.arguments = Some(Arguments::Json),
+        "exit-status" | "e" => self.exit_status = true,
+        "version" | "V" => self.version = true,
+        "help" | "h" => self.help = true,
     }
 
     #[unconfined]

@@ -129,6 +129,29 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Discover options on an executable
+
+Run this command alone on a development build with discovery support.
+The 0.17.0 release lacks this option. Builds with identical version strings
+can differ. See the [scripting guide](scripting.md) for a fallback.
+
+```sh
+rjaq --capabilities
+```
+
+Success returns 0 with empty stderr and one JSON object on a single stdout line.
+`schema` is the integer 1. `options` lists unique canonical long names in ASCII
+order with the `--` prefix, including `--capabilities` itself. It omits short
+aliases, operand counts and the standalone `--` terminator. Discovery leaves
+stdin unread, skips bindings and filter execution and writes no files.
+Use `builtins` for filter signatures and `--check` for a specific query.
+
+In option position, repeating the flag or combining it with any other argument
+returns 2 with empty stdout. A preceding `--json-errors` selects a `usage`
+diagnostic. For example, `--capabilities --run-tests` fails, while
+`--run-tests --capabilities` treats the second argument as a test filename.
+The same spelling after `--` or as an option value remains data.
+
 ### Check a query before sending data
 
 The 0.17.0 release binary supports `--check`. After a direct download or

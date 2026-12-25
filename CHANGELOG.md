@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Run `--capabilities` alone on a development build to list long options as JSON.
+  Combining it with another option or a filter returns 2. See the
+  [script example and fallback for older builds](docs/scripting.md).
+
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
 - Use `--check` to validate a query and `--explain` to inspect the selected
