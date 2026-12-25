@@ -25,6 +25,25 @@ If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry ins
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 You can also [download the binary and checksums](https://github.com/Constantine3/rjaq/releases/latest).
 
+## File safety and filters in 0.15.0
+
+**On 0.14.0, avoid combining `-i` and `-o`**. Naming any input as
+the output can empty it even on success. In 0.15.0, rjaq [checks for
+conflicts](tests/agent_cli.py) before rewriting the first file and
+exits with status 2 on a conflict. Replacements are per file. If a later
+file fails, earlier changes remain.
+
+Check `rjaq --version` before using these filters. They require
+`rjaq 0.15.0` or later. See the [guide](docs/guide.md) for alternatives
+on 0.14.0.
+
+```sh
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+# agent
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
+```
+
 ## Query a trace or model context
 
 ```sh

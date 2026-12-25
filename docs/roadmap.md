@@ -19,6 +19,17 @@ proofs, native, CLI and differential tests, the [upstream suite](../tests/upstre
 and performance comparisons. Attach `verification.zip` to the release so
 readers can compare timing, peak RSS, throughput and spill costs.
 
+## 0.15.0 candidate · File safety and log queries
+
+- [Protect inputs](../tests/agent_cli.py) by rejecting conflicts between
+  `-i` and `-o` before the first replacement. Identify failed output paths
+  and report the module and byte offset for filter syntax errors.
+- Support `trimstr` and `totype`. The [compatibility notes](compatibility.md)
+  describe the changes to dotfiles and file replacement.
+- [Check streaming plans](../tests/planner.py) against ordinary evaluation.
+  Keep [source measurements](ai-benchmarks.md#input-planner-integration)
+  separate from the versioned [release comparison](ai-benchmarks.md#stable-releases).
+
 ## Long-term · Stability and support before 1.0
 
 These goals can ship independently across 0.x releases. Open an issue

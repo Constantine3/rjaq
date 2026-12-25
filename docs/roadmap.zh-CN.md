@@ -15,6 +15,15 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 差分测试、[上游测试](../tests/upstream/README.md)和性能对比。
 随版本发布 `verification.zip`，方便读者比较耗时、峰值 RSS、吞吐量和溢写开销。
 
+## 0.15.0 候选版 · 文件保护与日志查询
+
+- 在首次替换前拒绝 `-i` 和 `-o` 的路径冲突，[保护输入文件](../tests/agent_cli.py)。
+  输出失败时标明目标路径，过滤器语法错误时标明模块和字节偏移。
+- 支持 `trimstr` 和 `totype`。[兼容性说明](compatibility.md)介绍了隐藏文件和文件替换行为的变化。
+- 用通用求值器[核对流式执行计划](../tests/planner.py)。
+  [源码构建的测量结果](ai-benchmarks.md#input-planner-integration)和
+  [指定发行版的对比数据](ai-benchmarks.md#stable-releases)分别记录。
+
 ## 长期跟踪 · 1.0 之前的稳定性与支持范围
 
 以下目标可在不同的 0.x 版本中独立交付。具体改动有了可验证的验收标准后，再单独开 issue。

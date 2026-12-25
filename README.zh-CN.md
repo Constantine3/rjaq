@@ -25,6 +25,22 @@ rjaq --version
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 也可以[直接下载二进制文件和校验文件](https://github.com/Constantine3/rjaq/releases/latest)。
 
+## 0.15.0 的文件保护与新增过滤器
+
+**在 0.14.0 中，请避免同时使用 `-i` 和 `-o`**。把任一输入文件指定为输出目标，
+即使命令成功也可能清空该文件。0.15.0 在改写第一个文件前[检查路径冲突](tests/agent_cli.py)，
+发现冲突时以状态码 2 退出。文件逐个替换，后续文件处理失败时，已完成的更改仍然保留。
+
+使用下列过滤器前请先检查 `rjaq --version`，需要 `rjaq 0.15.0` 或更高版本。
+0.14.0 的替代写法见[使用指南](docs/guide.zh-CN.md)。
+
+```sh
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
+# agent
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
+# [7,8,null]
+```
+
 ## 查询智能体轨迹和模型上下文
 
 ```sh
