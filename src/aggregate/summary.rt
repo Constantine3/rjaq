@@ -22,13 +22,6 @@ impl Batch {
         p.spec.include(&mut self.fields);
         self.plans.push((index, p));
     }
-
-    pub(super) fn result(&mut self, index: usize) -> Result<Option<Value>, Failure> {
-        match self.plans.iter_mut().find(|(i, _)| *i == index) {
-            Some((_, p)) => p.finish(),
-            None => Ok(None),
-        }
-    }
 }
 
 impl ArraySink for Batch {
@@ -62,6 +55,65 @@ pub(crate) enum Node {
     Whole,
     Branch(Vec<(String, Node)>),
     Folds(Batch),
+}
+
+// Borrow plans for one record only. A batch can occur anywhere in the
+// input tree, but each plan belongs to exactly one expression position.
+// Small summaries need no allocation. Plain fields never grow the table.
+#[derive(Drop)]
+struct Slots<'a, F: Drop> {
+    small: [Option<&'a mut Plan>; 4],
+    wide: Vec<Option<&'a mut Plan>>,
+    visit: F,
+}
+
+impl<'a, F: FnMut() + Drop + std::marker::Unconditional> Slots<'a, F> {
+    fn new(visit: F) -> Self {
+        Self {
+            small: [None, None, None, None],
+            wide: Vec::new(),
+            visit,
+        }
+    }
+
+    fn slot(&mut self, index: usize) -> Option<&mut Option<&'a mut Plan>> {
+        (self.visit)();
+        if self.wide.is_empty() { self.small.get_mut(index) }
+        else { self.wide.get_mut(index) }
+    }
+
+    fn collect(&mut self, node: &'a mut Node, width: usize) -> Result<(), Failure> {
+        match node {
+            Node::Whole => {}
+            Node::Branch(nodes) => {
+                for (_, child) in nodes { self.collect(child, width)?; }
+            }
+            Node::Folds(batch) => {
+                if width > self.small.len() && self.wide.is_empty() {
+                    self.wide.resize_with(width, || None);
+                }
+                for (index, plan) in &mut batch.plans {
+                    let Some(slot) = self.slot(*index) else {
+                        return Err((5, "invalid summary position".to_string()));
+                    };
+                    if *index >= width || slot.is_some() {
+                        return Err((5, "invalid summary position".to_string()));
+                    }
+                    *slot = Some(plan);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn result(&mut self, index: usize) -> Result<Option<Value>, Failure> {
+        // Delay finish until this column is reached. A prior field or fold
+        // may fail, even when its output key is overwritten later.
+        match self.slot(index).and_then(|slot| slot.take()) {
+            Some(plan) => plan.finish(),
+            None => Ok(None),
+        }
+    }
 }
 
 impl Node {
@@ -116,19 +168,6 @@ impl Node {
         }
     }
 
-    fn result(&mut self, index: usize) -> Result<Option<Value>, Failure> {
-        match self {
-            Self::Whole => {}
-            Self::Folds(batch) => return batch.result(index),
-            Self::Branch(nodes) => {
-                for (_, n) in nodes {
-                    if let Some(v) = n.result(index)? { return Ok(Some(v)); }
-                }
-            }
-        }
-        Ok(None)
-    }
-
     pub(crate) fn compile(expr: &Expr, vars: &Bindings, slurp: bool) -> Option<Self> {
         let Expr::Object(pairs) = expr else { return None; };
         let mut root = Self::Branch(Vec::new());
@@ -161,10 +200,12 @@ impl Node {
         &mut self, expr: &Expr, row: &Value, runtime: &Runtime,
     ) -> Result<Value, Failure> {
         let Expr::Object(pairs) = expr else { return Err((5, "expected summary".to_string())); };
+        let mut slots = Slots::new(|| {});
+        slots.collect(self, pairs.len())?;
         let mut result = Value::object(Vec::new());
         for (i, (key, column)) in pairs.iter().enumerate() {
             let Expr::Literal(k) = key else { return Err((5, "expected fixed key".to_string())); };
-            let value = if let Some(v) = self.result(i)? {
+            let value = if let Some(v) = slots.result(i)? {
                 v
             } else if let Some(e) = column {
                 // A missing path or a non-array retains its original value
@@ -181,5 +222,39 @@ impl Node {
             json::insert(&mut result, k.clone(), value);
         }
         Ok(result)
+    }
+}
+
+#[test]
+#[unconfined]
+fn fold_positions_are_unique_and_visited_twice() {
+    let expr = crate::parser::parse("length").unwrap();
+    for (width, expected) in [(4, 8), (128, 256), (2048, 4096)] {
+        let mut batch = Batch::new();
+        for i in (0..width).rev() {
+            let (_, p) = plan(&expr, &Vec::new()).unwrap();
+            batch.add(i, p);
+        }
+        batch.set_count(7);
+        let mut node = Node::Folds(batch);
+        let mut visits = 0usize;
+        let mut slots = Slots::new(|| visits = visits.saturating_add(1));
+        slots.collect(&mut node, width).unwrap();
+        assert_eq!(slots.wide.is_empty(), width == 4);
+        for i in 0..width {
+            assert!(matches!(slots.result(i), Ok(Some(Value::Int(7)))));
+        }
+        drop(slots);
+        assert_eq!(visits, expected);
+    }
+
+    for (width, positions) in [(2, [1, 2]), (8, [2, 8]), (8, [1, 1])] {
+        let mut batch = Batch::new();
+        for i in positions {
+            let (_, p) = plan(&expr, &Vec::new()).unwrap();
+            batch.add(i, p);
+        }
+        let mut node = Node::Folds(batch);
+        assert!(Slots::new(|| {}).collect(&mut node, width).is_err());
     }
 }

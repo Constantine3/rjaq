@@ -1041,6 +1041,29 @@ fn summary_resets_all_folds_under_a_replaced_branch() {
 
 #[test]
 #[unconfined]
+fn summary_reuses_positions_after_empty_and_replaced_arrays() {
+    let query = r#"{x:(.a.rows|length),n:.n,y:(.b|add),z:(.a.rows|add),x:(.b|length)}"#;
+    let expr = crate::parser::parse(query).unwrap();
+    let mut tree = crate::aggregate::Node::compile(&expr, &Vec::new(), false).unwrap();
+    let runtime = eval::Runtime::new(Vec::new(), Vec::new());
+    let data = r#"{"a":{"rows":[1,2]},"n":1,"b":[7]}
+{"a":{"rows":[1,"bad"]},"a":{"rows":[]},"n":2,"b":[]}
+{"a":{"rows":[5]},"b":[10,20],"n":3}"#;
+    let mut input = json::Stream::new(BufReader::with_capacity(1, Cursor::new(data.as_bytes().to_vec())));
+    for want in [
+        r#"{"x":1,"n":1,"y":7,"z":3}"#,
+        r#"{"x":0,"n":2,"y":null,"z":null}"#,
+        r#"{"x":2,"n":3,"y":30,"z":5}"#,
+    ] {
+        let row = input.read_summary(&mut tree).unwrap().unwrap();
+        let result = tree.finish(&expr, &row, &runtime).unwrap();
+        assert_eq!(json::stringify(&result).as_str(), want);
+    }
+    assert!(input.read_summary(&mut tree).unwrap().is_none());
+}
+
+#[test]
+#[unconfined]
 fn streaming_groups_preserve_order_aliases_and_conditional_counts() {
     use crate::json::ArraySink;
     let query = r#"group_by(.run) | map({key:.[0].run,n:length,ms:(map(.ms)|add),calls:(map(select(.ok)|.id)|unique|length)})"#;

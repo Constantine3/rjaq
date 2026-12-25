@@ -85,6 +85,24 @@ def path_document():
     return {"usage": {"prompt": "x" * (1 << 25), "total": 314}, "tail": {"num": 42}}
 
 
+def summary(root, widths=(128, 256, 512, 1024, 2048)):
+    """Measure result lookup separately from the same output via plain fields."""
+    cases = {}
+    full, empty = root / "rows.jsonl", root / "empty.jsonl"
+    full.write_bytes(compact({"x": [1, 2], "n": 2}) * 256)
+    empty.write_bytes(compact({"x": [], "n": None}) * 256)
+    for width in widths:
+        for name, pat, path, value in [
+            ("repeated", "(.x|length)", full, 2),
+            ("plain", ".n", full, 2),
+            ("distinct", "(.x|map(.k{i})|add)", empty, None),
+        ]:
+            query = "{" + ",".join(f"f{i}:" + pat.format(i=i) for i in range(width)) + "}"
+            want = compact({f"f{i}": value for i in range(width)}) * 256
+            cases[f"columns{width}.{name}"] = Case(path, ["-c", query], want)
+    return cases
+
+
 def defaults(root):
     """Keep the same answer with an unrelated string at the root or beside the selected field."""
     cases = {}
@@ -263,7 +281,7 @@ def make_jobs(args, cases):
     return jobs
 
 
-SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults,
+SUITES = {"general": general, "equivalent": equivalent, "summary": summary, "defaults": defaults,
           "input-fold": input_fold, "selection": selection}
 
 
