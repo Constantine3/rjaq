@@ -22,3 +22,15 @@ jobs:
         run: python3 tests/ci_checks.py
       - name: Check release metadata, reports and assets
         run: python3 tests/release_checks.py
+
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build with Rattle proofs and run native, CLI and differential tests
+        env:
+          RJAQ_PREBUILT: '1'
+        run: ./scripts/ci.sh core

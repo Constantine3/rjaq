@@ -1,0 +1,71 @@
+# 参与 rjaq 开发
+
+[English](CONTRIBUTING.md) | 简体中文
+
+你可以精简出错的查询、测试发行版、翻译示例或改进解释器。请遵守[行为准则](CODE_OF_CONDUCT.md)，
+并确保你有权按 [MIT 许可证](LICENSE)分享所提交的内容。
+
+## 无需编译 Rattle 即可复现问题
+
+在 Linux x86-64 上[安装发行版二进制文件](docs/guide.zh-CN.md)，用两条模拟日志尝试下面的查询。
+
+```sh
+rjaq --version
+printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
+  rjaq -cs 'map(select(.status == "error")) | length'
+# 1
+```
+
+先查阅[变更记录](CHANGELOG.zh-CN.md)和[已有问题](https://github.com/Constantine3/rjaq/issues)。
+[提交问题](https://github.com/Constantine3/rjaq/issues/new/choose)时，请注明版本、运行平台、
+命令、最小输入、预期和实际输出、标准错误及退出码。报告兼容性问题时，请注明 jq 或 jaq
+的确切版本，并查阅[已知差异](docs/compatibility.md)。
+
+公开报告和测试请使用模拟数据，删除凭据、私密提示词、标识符和本地路径。
+如怀疑存在安全问题，请按 [SECURITY.md](SECURITY.md) 中的说明私下报告。
+
+## 准备改动
+
+先派生仓库，从 `main` 创建分支，在[路线图](docs/roadmap.zh-CN.md)中查看已计划的工作。
+如果打算新增过滤器或更改已有行为，可以先提供一个小型输入和预期输出，方便评审者尽早参与设计讨论。
+
+在仓库根目录用 Bash、Python 3、Git 和 GNU `sha256sum` 运行以下检查。这些检查无需编译器。
+
+```sh
+./scripts/ci.sh check
+python3 tests/ci_checks.py
+python3 tests/release_checks.py
+```
+
+- 每次提交前运行 `python3 scripts/check-dialect.py` 并修复所有失败项。
+  `./scripts/ci.sh check` 也会运行这项检查。
+- 同步更新英文和简体中文文档。运行 `python3 scripts/check-readmes.py` 并人工核对译文。
+- 优化时请遵循 [AGENTS.md](AGENTS.md)，对比改动前后的构建，记录各自的提交和 SHA-256
+  摘要，把原始样本保存在 `docs/benchmarks/` 中，同时报告性能提升和退化。
+
+## 测试解释器改动
+
+解释器和原生测试都写在 `src/` 下的 `.rt` 文件中。保留 `src/main.rt` 的
+`#![dialect(Rattle)]` 声明，让子模块继承方言。不要新增 `.rs` 文件或切换方言。
+修复问题时请添加回归测试。外部命令行测试放在 [tests/](tests/) 中。
+
+请先阅读[构建要求](docs/guide.zh-CN.md)。以下命令使用与 CI 相同的预构建版 Rattle 编译器，
+构建 rjaq 并运行原生和命令行测试。脚本会按预先指定的 SHA-256 摘要校验下载的编译器。
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+默认流程使用 `./scripts/ci.sh core`。该命令调用 `./scripts/setup.sh`，
+必要时从源码构建指定版本的编译器。若已有匹配的 Rattle 源码，可在首次运行脚本前
+设置 `RATTLE_HOME` 来复用。
+
+修改代码后，请先运行 `bazel build //:rjaq` 重新构建，再运行命令行测试。
+可单独运行 `python3 tests/agent_cli.py ./bazel-bin/rjaq`，也可用 `./scripts/test.sh`
+运行更完整的测试。与 jq 和 jaq 的对照方法见[指南](docs/guide.zh-CN.md)。
+
+## 请求评审
+
+向 `main` 提交范围明确的拉取请求。关联相关问题，说明对用户的影响，列出运行过的命令、
+结果和未测试的情况。请特别说明输出、错误或资源使用量的变化。评审期间如有修改，
+请重新运行受影响的检查并分享结果。

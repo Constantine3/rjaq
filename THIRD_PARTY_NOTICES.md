@@ -1,0 +1,37 @@
+# Third-party notices
+
+The [MIT license](LICENSE) covers original rjaq code and documentation.
+Third-party material retains its own terms. Keep these notices with copies
+of the corresponding material.
+
+## Linux executable
+
+rjaq links the standard library of [Rattle at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+
+> Rattle
+>
+> Copyright 2026 Anthropic PBC
+>
+> This product includes software developed at Anthropic PBC.
+
+See the [Apache License 2.0](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE),
+[project notice](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/NOTICE)
+and [Rattle notices](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/NOTICE).
+The latter identifies the separately licensed parts of the library,
+including Unicode data and code adapted from other projects. For releases
+after 0.15.1, the release helper includes these texts in `verification.zip` under
+`licenses/`. Keep the notices with the binary when redistributing it.
+
+## Test materials
+
+The upstream suite uses [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
+Cases in the verification report include fixtures and filter expressions
+from that project. See the [jaq MIT license](docs/licenses/jaq-MIT.txt).
+The jq and jaq executables used for comparison are separate test tools.
+
+## Development tools
+
+The optional prebuilt compiler comes from a [community build](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496).
+That release provides a separate archive of compiler notices. rjaq does
+not ship the compiler. See the [upstream instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/bootstrap/notices.sh)
+if you redistribute the compiler itself.

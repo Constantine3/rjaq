@@ -240,18 +240,57 @@ def invalidate_verification(reports, archive):
     archive.unlink(missing_ok=True)
 
 
+def license_files(revision, toolchain):
+    # Read regular blobs from the same Git trees as the verified build.
+    # Neither working tree edits nor symlinks are a source of release data.
+    files = {}
+    for repo, ref, prefix, required in (
+        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt")),
+        (ROOT / ".rattle", toolchain, "licenses/rattle/", ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE")),
+    ):
+        git = ["git", "--no-replace-objects", "-C", repo]
+        library = ["rattle/library"] if repo != ROOT else []
+        entries = subprocess.check_output([*git, "ls-tree", "-rz", ref, "--", *required, *library], text=True)
+        for entry in entries.split("\0")[:-1]:
+            metadata, name = entry.split("\t", 1)
+            if name not in required and not re.fullmatch(
+                r"rattle/library/(?:[\w-]+/)+(?:(?:UN)?LICENSE(?:[-._][\w.-]+)?|NOTICE|COPYING|COPYRIGHT|AUTHORS)",
+                name,
+            ):
+                continue
+            mode, kind, oid = metadata.split()
+            require(mode in ("100644", "100755") and kind == "blob", f"expected regular license file {name}")
+            data = subprocess.check_output([*git, "cat-file", "blob", oid])
+            require(data.strip(), f"empty license file {name}")
+            files[prefix + name] = data
+        for name in required:
+            require(prefix + name in files, f"missing license file {prefix}{name}")
+    require(any(name.startswith("licenses/rattle/rattle/library/") for name in files),
+            "missing Rattle library licenses")
+    return files
+
+
+def checksums(files):
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                   for name, data in files.items()).encode()
+
+
 def verification(reports, revision, toolchain, compiler_digest, tag, archive, *, fresh=False):
     # Package only the files checked here. Keep local logs and failure inputs private.
     if fresh:
         invalidate_verification(reports, archive)
     files = {name: (reports / name).read_bytes() for name in REPORTS}
-    manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
-                       for name, data in files.items()).encode()
+    manifest = checksums(files)
+    notices = license_files(revision, toolchain)
+    # Local reports contain just the measurements. An extracted release
+    # includes the license texts as well. Both manifests work with sha256sum.
+    full_manifest = manifest + checksums(notices)
     marker = reports / "verified.sha256"
     if not fresh:
-        require(marker.read_bytes() == manifest, "missing or incomplete verification results")
+        require(marker.read_bytes() in (manifest, full_manifest), "missing or incomplete verification results")
     digest = check_reports(files, revision, toolchain, compiler_digest, tag)
-    files[marker.name] = manifest
+    files.update(notices)
+    files[marker.name] = full_manifest
     with zipfile.ZipFile(archive, "w") as bundle:
         for name, data in files.items():
             # Use fixed timestamps so repacking the same reports gives the same bytes.

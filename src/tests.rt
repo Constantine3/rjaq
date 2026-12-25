@@ -1539,6 +1539,54 @@ fn extrema_keep_ties_and_evaluate_each_key() {
 
 #[test]
 #[unconfined]
+fn object_fields_keep_branching_and_optional_paths() {
+    check(
+        r#"{a:.["x","y"],b:.[.k]}"#,
+        r#"{"x":1,"y":2,"k":"y"}"#,
+        &[r#"{"a":1,"b":2}"#, r#"{"a":2,"b":2}"#],
+    );
+    check(r#"{a:(.x,.y)["z"]}"#, r#"{"x":{"z":1},"y":{"z":2}}"#, &[r#"{"a":1}"#, r#"{"a":2}"#]);
+    check(r#"{a:map(.x)[1]}"#, r#"[{"x":3},{"x":4}]"#, &[r#"{"a":4}"#]);
+    check(r#"def map(f): [3],[4]; {a:map(.)[0]}"#, "null", &[r#"{"a":3}"#, r#"{"a":4}"#]);
+    check(r#"{a:.["x"]?}"#, "0", &[]);
+    check("{a:.[1:3],b:.[]}", "[1,2]", &[r#"{"a":[2],"b":1}"#, r#"{"a":[2],"b":2}"#]);
+}
+
+#[test]
+#[unconfined]
+fn object_summary_fields_keep_effects_and_lexical_overrides() {
+    check(
+        "{x:(map(.,.) | add),y:(0,1),x:length}",
+        "[1,2]",
+        &[r#"{"x":2,"y":0}"#, r#"{"x":2,"y":1}"#],
+    );
+    check(
+        "def map(f): 1,2; {a:map(.),z:length}",
+        "[1,2]",
+        &[r#"{"a":1,"z":2}"#, r#"{"a":2,"z":2}"#],
+    );
+    check(
+        "def add: 5,6; {a:(map(.)|add)}",
+        "[1,2]",
+        &[r#"{"a":5}"#, r#"{"a":6}"#],
+    );
+    check("def f(add): {a:add}; f(5,6)", "null", &[r#"{"a":5}"#, r#"{"a":6}"#]);
+    check(
+        r#"try {x:map(error("first")),x:map(error("second")),y:0} catch ."#,
+        "[1]",
+        &[r#""first""#],
+    );
+    check(r#"try {x:map(error(1)),y:map(error(2)),z:empty} catch ."#, "[1]", &[]);
+    check("label $out | {a:map(break $out),b:0}", "[1]", &[]);
+    check(
+        "first({x:(map(.,.)|add),y:(0,error)})",
+        "[1,2]",
+        &[r#"{"x":6,"y":0}"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn object_prefix_survives_branching_and_overwritten_keys() {
     check(
         r#"{a,c:(1,2),b,a:(.b+.a),("q"): (.b,.a)}"#,
