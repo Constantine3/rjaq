@@ -1,37 +1,50 @@
-name: jq or jaq compatibility
-description: Show a difference between rjaq and a specific jq or jaq build.
+name: jq or jaq compatibility / jq 或 jaq 兼容性
+description: Show a difference between rjaq and a specific jq or jaq build. 说明 rjaq 与某个 jq 或 jaq 构建的差异。
 body:
   - type: markdown
     attributes:
       value: |
+        Answer once in English or Simplified Chinese.
         Check the [known differences](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.md).
         Use synthetic data with no credentials, private prompts, identifiers or local paths.
         Report suspected security issues privately through [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
+
+        中英文任选其一，只需填写一次。请先查阅[已知差异](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.md)。
+        请使用模拟数据，移除凭据、私有提示词、标识符和本地路径。
+        疑似安全问题请按 [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) 私下报告。
   - type: input
     id: versions
     attributes:
-      label: rjaq and reference versions
-      description: Include both version strings and the platform. Identify source builds by commit, even when they print the same version as a release.
+      label: rjaq and reference versions / rjaq 和对照工具的版本
+      description: |
+        Include both version strings and the platform. Identify source builds by commit, even when they print the same version as a release.
+        请给出双方的版本字符串和平台。源码构建请附提交号，即使版本号与发行版相同。
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: Commands and shared input
-      description: Use the same minimal input for both tools. Include the exact flags and filter.
+      label: Commands and shared input / 命令和共用输入
+      description: |
+        Use the same minimal input for both tools. Include the exact flags and filter.
+        请为两个工具使用相同的最小输入，列出完整参数和过滤器。
       render: shell
     validations:
       required: true
   - type: textarea
     id: results
     attributes:
-      label: Output and exit status of each tool
-      description: Compare stdout, stderr and status. Mention any significant whitespace or ordering.
+      label: Output and exit status of each tool / 各工具的输出和退出码
+      description: |
+        Compare stdout, stderr and status. Mention any significant whitespace or ordering.
+        请对比标准输出、标准错误和退出码，注明有影响的空白字符或顺序差异。
       render: text
     validations:
       required: true
   - type: textarea
     id: impact
     attributes:
-      label: Impact on your workflow
-      description: Which behavior does your script rely on?
+      label: Impact on your workflow / 对工作流程的影响
+      description: |
+        Which behavior does your script rely on?
+        你的脚本依赖哪种行为？

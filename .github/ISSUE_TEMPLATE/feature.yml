@@ -1,28 +1,39 @@
-name: Feature request
-description: Propose a new filter, CLI option or other improvement.
+name: Feature request / 功能建议
+description: Propose a new filter, CLI option or other improvement. 提议新增过滤器、命令行选项或其他改进。
 body:
   - type: markdown
     attributes:
       value: |
+        Answer once in English or Simplified Chinese.
         Check the [roadmap](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.md) for related work.
         Use synthetic examples with no credentials, private prompts, identifiers or local paths.
         Report suspected security issues privately through [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
+
+        中英文任选其一，只需填写一次。请先查看[路线图](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.zh-CN.md)中的相关工作。
+        请使用模拟数据，移除凭据、私有提示词、标识符和本地路径。
+        疑似安全问题请按 [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) 私下报告。
   - type: textarea
     id: problem
     attributes:
-      label: What are you trying to do?
-      description: Describe the current workflow and where it falls short.
+      label: What are you trying to do? / 希望解决的问题
+      description: |
+        Describe the current workflow and where it falls short.
+        请描述当前流程和遇到的困难。
     validations:
       required: true
   - type: textarea
     id: example
     attributes:
-      label: Example and desired result
-      description: A small input, proposed command and expected output help us test the change.
+      label: Example and desired result / 示例和期望结果
+      description: |
+        A small input, proposed command and expected output help us test the change.
+        请给出小段输入、建议的命令和预期输出，方便验证。
     validations:
       required: true
   - type: textarea
     id: context
     attributes:
-      label: Constraints or alternatives
-      description: Mention any jq or jaq behavior, input sizes, memory limits or workarounds that matter.
+      label: Constraints or alternatives / 限制或替代方案
+      description: |
+        Mention any jq or jaq behavior, input sizes, memory limits or workarounds that matter.
+        请说明相关的 jq 或 jaq 行为、输入大小、内存限制或变通办法。
