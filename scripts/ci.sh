@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GitHub Actions runs check. The local release helper runs verify and bench.
+# GitHub Actions runs check and core. Releases run verify and bench separately.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
@@ -15,19 +15,33 @@ case ${1:-} in
         python3 scripts/check-readmes.py
         exit 0
         ;;
-    verify|bench) ;;
-    *) echo "Usage: $0 check|verify|bench" >&2; exit 2 ;;
+    core|verify|bench) ;;
+    *) echo "Usage: $0 check|core|verify|bench" >&2; exit 2 ;;
 esac
 
-mkdir -p "$reports"
-# Only a complete local run can certify both sets of reports.
-: > "$reports/verified.sha256"
-if [[ $1 == bench ]]; then
-    reports="$reports/performance"
+if [[ $1 != core ]]; then
+    # Only a complete local run can certify both sets of release reports.
     mkdir -p "$reports"
+    : > "$reports/verified.sha256"
+    if [[ $1 == bench ]]; then
+        reports="$reports/performance"
+        mkdir -p "$reports"
+    fi
 fi
 ./scripts/setup.sh
 cmp "$program" "$program.verdict"
+if [[ $1 == core || $1 == verify ]]; then
+    bazel test //:rjaq_test --test_output=errors --nocache_test_results
+    cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
+fi
+if [[ $1 == core ]]; then
+    python3 tests/cli.py "$program"
+    python3 tests/flags.py "$program"
+    python3 tests/agent_cli.py "$program"
+    python3 tests/streaming.py "$program"
+    python3 tests/differential.py "$program" --output out/core/differential
+    exit 0
+fi
 {
     printf 'rjaq revision '
     git rev-parse HEAD
@@ -46,8 +60,6 @@ if [[ $1 == verify ]]; then
     # A prebuilt copy of that revision may be supplied locally.
     reference_args=()
     if [[ -n ${JAQ_REFERENCE:-} ]]; then reference_args=(--reference "$JAQ_REFERENCE"); fi
-    bazel test //:rjaq_test --test_output=errors --nocache_test_results
-    cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
     cat bazel-testlogs/rjaq_test/test.log > "$reports/native.txt"
     python3 tests/differential.py "$program" --output "$reports/differential" | tee "$reports/differential.txt"
     ./scripts/test-upstream.sh "$program" --manual --shell --units --report "$reports/upstream.jsonl" \
