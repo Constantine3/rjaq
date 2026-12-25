@@ -1,5 +1,6 @@
 """Check the scripting interface, including open pipes and mixed stderr records."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -861,6 +862,39 @@ class AgentCLI(unittest.TestCase):
             self.assertIn(b"1 out of 1 tests passed", p.stdout)
         p = run(self.program, ["-nc", "--args", "$ARGS.positional", "--", "--check"])
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'["--check"]\n', b""))
+
+    def test_trace_plan_and_observed_groups(self):
+        path = "examples/ai/trace.jsonl"
+        query = ["-f", "examples/ai/trace-latest.jq", path]
+        expected = "8c319d00b6e7b8a8cac13aa1e7f4b2ed53adc4db23887ea29fa1ea3e05cf5d4d"
+        for limit in (1048576, 4096):
+            flags = ["--json-errors", "-cs", "--max-group-bytes", str(limit)]
+            check = run(self.program, [*flags, "--check", *query])
+            self.assertEqual((check.returncode, check.stdout, check.stderr), (0, b"", b""))
+            explain = run(self.program, [*flags, "--explain", *query])
+            self.assertEqual((explain.returncode, explain.stderr), (0, b""))
+            plan = json.loads(explain.stdout)
+            self.assertEqual(plan, dict(file=path, format="json", plan="aggregate", streaming=True,
+                                        group_limits=True, max_groups=None, max_group_bytes=limit,
+                                        spill_allowed=True))
+            for extra in ([], ["--group-stats"]):
+                p = run(self.program, [*flags, *extra, *query])
+                self.assertEqual((p.returncode, len(p.stdout)), (0, 281))
+                self.assertEqual(hashlib.sha256(p.stdout).hexdigest(), expected)
+                if not extra:
+                    self.assertEqual(p.stderr, b"")
+                    continue
+                stats = json.loads(p.stderr)
+                self.assertEqual((stats["kind"], stats["file"], stats["plan"], stats["limit_bytes"]),
+                                 ("group-stats", path, plan["plan"], limit))
+                self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]), (10, 6, 1))
+                self.assertEqual(stats["spill_bytes"] > 0, limit == 4096)
+            for mode in ([], ["--check"], ["--explain"]):
+                p = run(self.program, [*flags, *mode, "length", path])
+                self.assertEqual((p.returncode, p.stdout), (2, b""))
+                event = json.loads(p.stderr)
+                self.assertEqual((event["file"], event["status"], event["category"], event["code"]),
+                                 (path, 2, "io", "unsupported_group_plan"))
 
     def test_explain_readers(self):
         # Keep these routes aligned with the native planner tests.
