@@ -1,0 +1,48 @@
+name: Performance regression / 性能回退
+description: Compare runtime or memory use across builds. 对比两个构建的耗时或内存用量。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Answer once in English or Simplified Chinese. For limited measurements, a bug report is fine.
+        Use synthetic data. Remove credentials, private prompts, identifiers and local paths.
+        Report suspected security issues privately through [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
+
+        中英文任选其一。测量数据有限时也可提交普通缺陷报告。
+        请使用模拟数据，移除凭据、私有提示词、标识符和本地路径。
+        疑似安全问题请按 [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) 私下报告。
+  - type: textarea
+    id: builds
+    attributes:
+      label: Last good and affected builds / 最后正常和出现回退的构建
+      description: |
+        Give both `rjaq --version` outputs, installation methods, OS and CPU architecture. Include commits or SHA-256 digests if available, especially for identical versions.
+        请提供两次 `rjaq --version` 的输出、安装方式、操作系统和 CPU 架构。尽量附上提交号或程序的 SHA-256，尤其是版本号相同时。
+    validations:
+      required: true
+  - type: textarea
+    id: workload
+    attributes:
+      label: Command and synthetic input / 命令和模拟输入
+      description: |
+        Give the exact command and filter, input size and a minimal example or generator. Include limits such as `--max-group-bytes` and whether spilling was enabled.
+        请给出完整命令、过滤器、输入大小和最小样例或生成命令。注明 `--max-group-bytes` 等限制及是否允许溢写到磁盘。
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Before and after / 回退前后的测量结果
+      description: |
+        Use the same input and settings. Give the measurement command, repeat count, elapsed time and peak RSS for both builds with units. Mark missing metrics as unknown.
+        使用相同的输入和配置。请给出测量命令、重复次数，以及两次构建各自的耗时和峰值常驻内存（RSS），标明单位。缺失的指标可填“未知”。
+    validations:
+      required: true
+  - type: textarea
+    id: samples
+    attributes:
+      label: Raw samples and spill statistics (optional) / 原始样本和溢写统计（选填）
+      description: |
+        Include individual runs or redacted `--group-stats` output if available.
+        可提供每次测量的结果或脱敏后的 `--group-stats` 输出。
