@@ -408,6 +408,12 @@ rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usa
   内存随组数、去重键数量和各累加器大小增长。
 - 返回完整组、读取额外输入、具有多个输出的谓词及动态路径仍可使用通用求值器。
 
+生成宽表报告时，请使用 0.15.1 或更高版本。在 0.15.0 中，把
+`.data | {total: (.a.r | map(.x) | add)}` 这样的过滤器扩展到上千个字段时，
+程序可能耗尽栈空间。对于键名固定且能判定为单结果的字段，通用求值器现在会逐个构造，
+无需递归。[命令行测试](../tests/agent_cli.py)覆盖了 1,024 和 2,048 个字段，
+包括带引号的路径和固定数组下标。动态计算的键和可能产生多个结果的字段仍使用递归。
+
 ### 乱序轨迹和分组上限
 
 在仓库根目录运行以下合成 JSONL 示例。示例使用带有稳定标识符和数字序号的记录。
@@ -765,7 +771,7 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 预留空间。使用候选程序输出的版本号即可运行，无需提前打标签。
 
 ```sh
-python3 scripts/release.py verify v0.15.0
+python3 scripts/release.py verify v0.15.1
 ```
 
 [发布脚本](../scripts/release.py)依次执行以下步骤。排查失败原因时可以单独运行每一步。
@@ -794,7 +800,7 @@ python3 scripts/release.py verify v0.15.0
 或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
 
 ```sh
-tag=v0.15.0
+tag=v0.15.1
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -815,7 +821,7 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
 的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
-构建记录 `out/v0.15.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+构建记录 `out/v0.15.1/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。

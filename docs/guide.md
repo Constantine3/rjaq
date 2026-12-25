@@ -456,6 +456,14 @@ filter above for the final status by `seq`.
 - Queries returning whole groups, reading more inputs or using multi-output
   predicates or dynamic paths can use the general evaluator.
 
+When generating a wide report, use 0.15.1 or later. In 0.15.0, a filter
+like `.data | {total: (.a.r | map(.x) | add)}` could exhaust the stack
+when expanded to thousands of fields. The general evaluator now builds
+objects iteratively for fixed keys with recognized single-result expressions.
+The [CLI tests](../tests/agent_cli.py) cover 1,024 and 2,048 fields,
+including quoted paths and fixed array indices. Computed keys and fields
+that can yield multiple results still use recursion.
+
 ### Out-of-order traces and group limits
 
 Try these synthetic JSONL examples from the repository root. They assume
@@ -886,7 +894,7 @@ GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
 files. Use the version printed by the candidate, even before tagging it.
 
 ```sh
-python3 scripts/release.py verify v0.15.0
+python3 scripts/release.py verify v0.15.1
 ```
 
 The [release helper](../scripts/release.py) runs the following steps in order.
@@ -926,7 +934,7 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.15.0
+tag=v0.15.1
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -952,7 +960,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.15.0/release.json` identifies
+installed executable. The build record in `out/v0.15.1/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`

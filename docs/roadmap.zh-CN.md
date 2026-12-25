@@ -5,8 +5,32 @@
 下一阶段优先改进面向智能体工具的命令行接口，并在长轨迹和模型日志上验证其行为。
 [AI 基准测试](ai-benchmarks.md)跟踪耗时和峰值常驻内存（RSS）。
 
-以下版本号暂定，体现工作优先级。具体范围和时间取决于正确性检查、实测结果和
-Rattle 工具链的支持。每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
+## 后续发布计划
+
+工作优先级按 [#44 的评审顺序](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)排列。
+版本号暂定，发布日期未定。以下检查和性能指标均为验收目标。
+每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
+
+- **0.15.2 · 分组内存。** 未设置分组预算时，避免 `min_by` 和 `max_by`
+  因少数值的类型变化而将所有分组转为通用存储
+  （[#56](https://github.com/Constantine3/rjaq/issues/56)）。在 400,000 组的两项稀疏混合类型测试中，
+  目标是将峰值 RSS 均降低至少 30%。纯整数和密集混合类型对照组的耗时及峰值 RSS
+  增幅分别不超过 10% 和 15%。
+- **0.15.3 · 宽表输出。** 按输出位置查找摘要归约结果
+  （[#57](https://github.com/Constantine3/rjaq/issues/57)），让已载入内存的数组在执行 `map` 时
+  对点号和方括号写法共用固定字段投影逻辑（[#54](https://github.com/Constantine3/rjaq/issues/54)）。
+  两项 2,048 列归约测试的耗时均应降低至少 30%。在包括 32 列和 33 列在内的四种宽度下，
+  方括号写法的耗时应不超过点号写法的 1.5 倍。同时核对完整输出、报错顺序和点号写法的性能。
+- **0.16.0 · jq 兼容性。** 逐字节对比 `-a` 和 `--ascii-output`
+  （[#30](https://github.com/Constantine3/rjaq/issues/30)）与 jq 1.8.2 的输出。
+  对照同一版本验证 `IN/1` 和 `IN/2` 如何判断值是否出现在流中
+  （[#31](https://github.com/Constantine3/rjaq/issues/31)），包括首次匹配时停止求值和报错顺序。
+- **0.16.x · 查询与组合过滤器。** 优先评审 `builtins/0`
+  （[#65](https://github.com/Constantine3/rjaq/issues/65)）。加入 `INDEX`
+  （[#32](https://github.com/Constantine3/rjaq/issues/32)）、`JOIN`
+  （[#33](https://github.com/Constantine3/rjaq/issues/33)）和 `format/1`
+  （[#66](https://github.com/Constantine3/rjaq/issues/66)）时，逐一核对公开签名与实际可解析的过滤器。
+  将这些过滤器与 `IN` 和 ASCII 输出组合测试，覆盖格式化文本含嵌入式 NUL 时与 jq 的差异。
 
 ## 拉取请求与发布
 
@@ -14,15 +38,7 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 发布前[在本地验证候选程序](guide.zh-CN.md)，运行 Rattle 证明、原生测试、命令行测试、
 差分测试、[上游测试](../tests/upstream/README.md)和性能对比。
 随版本发布 `verification.zip`，方便读者比较耗时、峰值 RSS、吞吐量和溢写开销。
-
-## 0.15.0 候选版 · 文件保护与日志查询
-
-- 在首次替换前拒绝 `-i` 和 `-o` 的路径冲突，[保护输入文件](../tests/agent_cli.py)。
-  输出失败时标明目标路径，过滤器语法错误时标明模块和字节偏移。
-- 支持 `trimstr` 和 `totype`。[兼容性说明](compatibility.md)介绍了隐藏文件和文件替换行为的变化。
-- 用通用求值器[核对流式执行计划](../tests/planner.py)。
-  [源码构建的测量结果](ai-benchmarks.md#input-planner-integration)和
-  [指定发行版的对比数据](ai-benchmarks.md#stable-releases)分别记录。
+各版本的变更记录、下载文件和校验值见 [GitHub Releases](https://github.com/Constantine3/rjaq/releases)。
 
 ## 长期跟踪 · 1.0 之前的稳定性与支持范围
 
@@ -141,3 +157,22 @@ Rattle 工具链的支持。每次发布都应带来用户可感知的改进，�
 - [JSON 文本序列（#17）](https://github.com/Constantine3/rjaq/issues/17)支持 `--seq`，
   遇到坏记录后从下一个记录分隔符恢复。[测试](../tests/streaming.py)对照 jq 1.8.2
   检查输出、诊断和退出码，差异见[兼容性说明](compatibility.md)。
+
+### 0.15.0 · 文件保护与日志查询
+
+- 在首次替换前拒绝 `-i` 和 `-o` 的路径冲突，[保护输入文件](../tests/agent_cli.py)。
+  输出失败时标明目标路径，过滤器语法错误时标明模块和字节偏移。
+- 支持 `trimstr` 和 `totype`。[兼容性说明](compatibility.md)介绍了隐藏文件和文件替换行为的变化。
+- 用通用求值器[核对流式执行计划](../tests/planner.py)。
+  [源码构建的测量结果](ai-benchmarks.md#input-planner-integration)和
+  [指定发行版的对比数据](ai-benchmarks.md#stable-releases)分别记录。
+
+### 0.15.1 · 通用求值器中的宽对象
+
+- [#98](https://github.com/Constantine3/rjaq/pull/98) 修复了
+  [#104](https://github.com/Constantine3/rjaq/issues/104) 中的栈溢出问题。
+  对于键为字面量且值表达式已知只产生一个结果的字段，求值器改用迭代方式构造对象。
+  动态计算的键和有分支的表达式仍使用递归，层数过多时可能耗尽栈空间。
+- [命令行测试](../tests/agent_cli.py)核对了管道或局部恒等过滤器之后构造的
+  1,024 列和 2,048 列对象的完整输出，覆盖点号路径、非可选的带引号键和固定数组下标。
+  [原生测试](../src/tests.rt)核对生成器结果、局部重定义和报错顺序。
