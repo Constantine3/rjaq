@@ -85,6 +85,11 @@ and jaq 3.2.0. Neither accepts rjaq's `--json-errors`. jq accepts
 `--seq`. See the [sequence differences](compatibility.md#json-text-sequences)
 before relying on recovery after a damaged record.
 
+Run the [structured upgrade checks](../tests/upgrade.py) to compare
+event order, field types, locations and framing. The [field rules](../tests/upgrade_events.py)
+and [failure examples](../tests/upgrade_checks.py) cover both tagged and
+untagged statistics, sequence recovery and terminal diagnostics.
+
 ## Record an upgrade decision
 
 - **Deliberate change.** Use the dotfile case above as a template. Record the

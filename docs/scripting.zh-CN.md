@@ -80,6 +80,10 @@ printf '1\n[1,]\n' | rjaq --json-errors -c .
 jaq 拒绝这两个选项，也拒绝 `--seq`。若脚本依赖坏记录后的恢复行为，
 请先阅读[序列处理差异](compatibility.md#json-text-sequences)。
 
+运行[结构化升级检查](../tests/upgrade.py)可对比事件顺序、字段类型、
+位置和帧格式。[字段规则](../tests/upgrade_events.py)及[失败示例](../tests/upgrade_checks.py)
+覆盖带标签和不带标签的统计、序列恢复和终止诊断。
+
 ## 记录升级决策
 
 - **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、
