@@ -11,6 +11,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- Compare option inventories across builds with the same version using
+  [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
+  counts as one addition. Losing an option fails the comparison.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

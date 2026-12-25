@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from upgrade import cases, differences, execute, Result
+import discovery
+from upgrade import cases, compare_discovery, differences, execute, probe_discovery, Result
 
 
 class UpgradeChecks(unittest.TestCase):
@@ -32,25 +33,106 @@ assert 'PRIVATE_MARKER' not in os.environ
         path.chmod(0o755)
         return path
 
-    def check(self, before, after, case, status, *, allow=False):
+    def check(self, before, after, case, status, *, allow=False, profile=None, delta=False):
         out = self.root / f"report {len(list(self.root.iterdir()))}"
         cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", before,
                "--after", after, "--case", case, "--output", out]
         if allow:
             cmd.append("--allow-known")
+        if profile:
+            cmd.extend(["--agent-cli", "both", "--discovery", profile])
         p = subprocess.run(cmd, capture_output=True, timeout=15, env=dict(os.environ, PRIVATE_MARKER="secret"))
         self.assertEqual(p.returncode, status, p.stderr)
         raw = (out / "report.json").read_text()
         self.assertNotIn(str(self.root), raw)
         self.assertNotIn("secret", raw)
         report = json.loads(raw)
+        self.assertEqual(report["schema"], 3 if profile else 2)
         for key, exe in [("before", before), ("after", after)]:
             self.assertEqual(report[key]["sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
+            if profile:
+                self.assertNotIn(b"secret", p.stdout + p.stderr)
+                self.assertIs(report[key]["discovery"], profile in (key, "both"))
+                self.assertIs(report[key]["agent_cli"], True)
+                self.assertEqual(report[key]["version"], "0.17.0")
         row, = report["cases"]
         self.assertEqual(row["id"], case)
         replay = out / (case + ".json")
-        self.assertEqual(replay.exists(), status == 1)
+        self.assertEqual(replay.exists(), status == 1 or delta)
         return row, json.loads(replay.read_text()) if replay.exists() else None
+
+    def discovery_program(self, name, body):
+        return self.program(name, """if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+assert sys.argv[1:] == ['--capabilities']
+assert not list(Path('.').iterdir())
+""" + body, "0.17.0")
+
+    def inventory(self, name, options):
+        obj = dict(schema=1, options=options, future="secret")
+        return self.discovery_program(name, f"print({json.dumps(obj)!r})")
+
+    def test_same_version_discovery(self):
+        old = self.discovery_program("old", "print('Error: unknown option: capabilities', file=sys.stderr)\nsys.exit(2)")
+        new = self.inventory("new", discovery.OPTIONS)
+        self.assertEqual(self.check(old, old, "discovery", 0, profile="neither")[0]["outcome"], "pass")
+        row, _ = self.check(old, new, "discovery", 0, profile="after")
+        self.assertEqual(row["outcome"], "addition")
+        self.assertEqual(row["inventories"], [None, discovery.evidence(discovery.OPTIONS)])
+        self.assertEqual(self.check(new, new, "discovery", 0, profile="both")[0]["outcome"], "pass")
+        self.check(new, old, "discovery", 1, profile="before")
+        self.check(new, old, "discovery", 1, profile="both")
+        self.check(new, new, "discovery", 1, profile="after")
+        self.check(self.discovery_program("other error", "sys.exit(2)"), new, "discovery", 1, profile="after")
+
+    def test_discovery_additions_removals_and_renames(self):
+        new = self.inventory("new", discovery.OPTIONS)
+        extra = self.inventory("extra", discovery.OPTIONS + ["--z-secret"])
+        row, replay = self.check(new, extra, "discovery", 0, profile="both", delta=True)
+        self.assertEqual(row["outcome"], "addition")
+        self.assertEqual(replay["added"], ["--z-secret"])
+        renamed = self.inventory("renamed", discovery.OPTIONS + ["--z-other"])
+        for after in (new, renamed):
+            row, replay = self.check(extra, after, "discovery", 1, profile="both")
+            self.assertIn("removed", row["after_errors"])
+            self.assertEqual(replay["removed"], ["--z-secret"])
+        for missing in ("--ascii-output", "--capabilities"):
+            bad = self.inventory("missing", [n for n in discovery.OPTIONS if n != missing])
+            row, _ = self.check(bad, bad, "discovery", 1, profile="both")
+            self.assertEqual(row["before_errors"], ["missing"])
+            self.assertEqual(row["after_errors"], ["missing"])
+
+    def test_discovery_schema_and_framing(self):
+        names = discovery.OPTIONS
+        obj = dict(schema=1, options=names)
+        data = json.dumps(obj).encode() + b"\n"
+        invalid = [b"", b"\xff\n", b"[]\n", b"{}\n", data.rstrip(), data * 2, data + b"\n",
+                   data.replace(b"{", b'{"schema":1,'), data.replace(b"{", b'{"future":NaN,')]
+        for key, values in [("schema", [True, 1.0, "1", 2, None]),
+                            ("options", [None, {}, "text", names[::-1], names + [names[-1]]])]:
+            invalid.extend(json.dumps({**obj, key: value}).encode() + b"\n" for value in values)
+        for name in (1, [], "-a", "--", "---bad", "--z-", "--z--bad", "--z_1", "--雪", "--z/private"):
+            invalid.append(json.dumps(dict(obj, options=names + [name])).encode() + b"\n")
+        for i, raw in enumerate(invalid):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                discovery.inventory(raw)
+
+    def test_discovery_isolation_and_local_replay(self):
+        good = self.inventory("good", discovery.OPTIONS)
+        body = f"print({json.dumps(dict(schema=1, options=discovery.OPTIONS))!r})\n"
+        for operation, error in [("sys.exit(5)", "status"), ("os.read(0, 1)", "stdin"),
+                                 ("Path('secret').touch()", "files"),
+                                 ("print('secret', file=sys.stderr)", "stderr")]:
+            bad = self.discovery_program("bad", body + operation)
+            self.assertIn(error, probe_discovery(bad, True, 2)[2])
+        bad = self.discovery_program("private", "sys.stdout.buffer.write(b'secret\\xff\\n')")
+        row, replay = self.check(good, bad, "discovery", 1, profile="both")
+        self.assertEqual(row["after_errors"], ["json"])
+        self.assertEqual(bytes.fromhex(replay["after"]["stdout_hex"]), b"secret\xff\n")
+        slow = self.discovery_program("slow", "sys.stdin.read()")
+        row = compare_discovery([slow, slow], [dict(discovery=True)] * 2, self.root, 0.1)
+        self.assertEqual(row["outcome"], "fail")
+        self.assertEqual(row["timed_out"], [True, True])
 
     def test_equal_wrong_outputs_and_different_builds(self):
         wrong = self.program("wrong build", "print('secret', os.getcwd())")

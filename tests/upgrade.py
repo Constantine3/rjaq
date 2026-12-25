@@ -4,13 +4,18 @@ import argparse
 from dataclasses import dataclass, field
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 from typing import Optional
 
+import discovery
 from upgrade_events import validate
+
+
+PROBE_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"}
 
 
 @dataclass
@@ -108,7 +113,7 @@ def event_cases():
 
 def invoke(program, args, data, cwd, timeout):
     # Do not forward the caller's configuration, secrets or startup files.
-    return subprocess.run([program, *args], cwd=cwd, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"},
+    return subprocess.run([program, *args], cwd=cwd, env=PROBE_ENV,
                           input=data, capture_output=True, timeout=timeout)
 
 
@@ -196,16 +201,77 @@ def compare(case, programs, builds, out, timeout, allow_known):
                 after_errors=mismatches[1], timed_out=[r.status is None for r in actual])
 
 
+def probe_discovery(program, required, timeout):
+    # Keep stdin open through exit. A reader that waits for EOF must time out.
+    with tempfile.TemporaryDirectory() as tmp:
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as producer:
+            producer.write(b"1\n")
+            try:
+                p = subprocess.run([program, "--capabilities"], cwd=tmp, env=PROBE_ENV, stdin=source,
+                                   capture_output=True, timeout=timeout)
+                result = Result(p.returncode, p.stdout, p.stderr)
+            except subprocess.TimeoutExpired as e:
+                result = Result(None, e.stdout or b"", e.stderr or b"")
+            os.set_blocking(reader, False)
+            errors = [] if source.read() == b"1\n" else ["stdin"]
+        if any(Path(tmp).iterdir()):
+            errors.append("files")
+    names = None
+    if required:
+        errors.extend(differences(result, Result(0, result.stdout)))
+        try:
+            names = discovery.inventory(result.stdout)
+        except ValueError as error:
+            errors.append(str(error))
+        else:
+            if not set(discovery.OPTIONS).issubset(names):
+                errors.append("missing")
+    else:
+        # A timeout, crash or arbitrary usage error cannot establish legacy behavior.
+        errors.extend(differences(result, Result(2, stderr=b"Error: unknown option: capabilities\n")))
+    return result, names, errors
+
+
+def compare_discovery(programs, builds, out, timeout):
+    required = [b["discovery"] for b in builds]
+    actual, names, errors = zip(*(probe_discovery(p, flag, timeout) for p, flag in zip(programs, required)))
+    before, after = names
+    added, removed = [], []
+    if before is not None and after is not None:
+        added = sorted(set(after) - set(before))
+        removed = sorted(set(before) - set(after))
+        if removed:
+            errors[1].append("removed")
+    elif required == [True, False]:
+        errors[1].append("lost-discovery")
+    outcome = "pass"
+    if any(errors):
+        outcome = "fail"
+    elif required == [False, True] or added:
+        outcome = "addition"
+    if outcome == "fail" or added:
+        write_json(out / "discovery.json", dict(args=["--capabilities"], stdin_hex=b"1\n".hex(),
+                   before=snapshot(actual[0]), after=snapshot(actual[1]), added=added, removed=removed))
+    return dict(id="discovery", outcome=outcome, changed=["inventory"] if before != after else [],
+                before_errors=errors[0], after_errors=errors[1], timed_out=[r.status is None for r in actual],
+                inventories=[discovery.evidence(n) for n in names])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
-    parser.add_argument("--case", choices=[c.name for c in cases()], help="replay one case")
+    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery"], help="replay one case")
+    parser.add_argument("--discovery", choices=["neither", "before", "after", "both"],
+                        help="check --capabilities, requiring an inventory on the specified sides")
     parser.add_argument("--agent-cli", choices=["before", "after", "both"],
                         help="require silent --check, diagnostic codes, logical counters and --explain on these builds")
     parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
     args = parser.parse_args()
+    if args.case == "discovery" and not args.discovery:
+        parser.error("--case discovery requires --discovery")
     programs = [args.before.resolve(), args.after.resolve()]
     try:
         builds = [identity(p, 5) for p in programs]
@@ -220,7 +286,12 @@ def main():
         args.output.mkdir(parents=True, exist_ok=False)
         results = [compare(c, programs, builds, args.output, 5, args.allow_known)
                    for c in cases() if not args.case or c.name == args.case]
-        report = dict(schema=2, before=builds[0], after=builds[1], cases=results)
+        check_discovery = args.discovery and args.case in (None, "discovery")
+        if check_discovery:
+            for side, build in zip(("before", "after"), builds):
+                build["discovery"] = args.discovery in (side, "both")
+            results.append(compare_discovery(programs, builds, args.output, 5))
+        report = dict(schema=3 if check_discovery else 2, before=builds[0], after=builds[1], cases=results)
         write_json(args.output / "report.json", report)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         parser.error(str(e))

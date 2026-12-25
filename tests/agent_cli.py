@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+from discovery import OPTIONS
+
 
 def run(program, args, data=b"", *, cwd=None):
     if cwd is not None and os.path.dirname(program):
@@ -426,15 +428,7 @@ class AgentCLI(unittest.TestCase):
         return p
 
     def test_capabilities(self):
-        names = """
-            --arg --argjson --args --ascii-output --capabilities --check --color-output
-            --compact-output --exit-status --explain --from --from-file --group-stats
-            --help --in-place --indent --join-output --json-errors --jsonargs --library-path
-            --max-group-bytes --max-groups --monochrome-output --no-spill --null-input
-            --output --raw-input --raw-input0 --raw-output --raw-output0 --rawfile --run-tests
-            --seq --slurp --slurpfile --sort-keys --spill-dir --stream --stream-errors
-            --tab --to --unbuffered --version
-        """.split()
+        names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
         self.assertEqual((p.returncode, p.stderr), (0, b""))
         expected = json.dumps({"schema": 1, "options": names}, separators=(",", ":"))
