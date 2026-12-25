@@ -255,8 +255,8 @@ def source_tree(revision):
     return output("git", "rev-parse", f"{revision}^{{tree}}")
 
 
-def compare_upgrade(reports, revision, tag, local):
-    previous, prior = previous_release(revision, tag)
+def compare_upgrade(reports, revision, tag, baseline, local):
+    previous, prior = baseline
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         old = previous_asset(work, prior, local)
@@ -468,10 +468,11 @@ def verify(reports, revision, tag, previous_binary=None):
     archive = reports / ARCHIVE
     invalidate_verification(reports, archive)
     (reports / "upgrade.json").unlink(missing_ok=True)
+    baseline = previous_release(revision, tag)
     env = dict(os.environ, CI_REPORTS=str(reports.resolve()))
     for job in ("verify", "bench"):
         subprocess.run(["./scripts/ci.sh", job], env=env, check=True)
-    compare_upgrade(reports, revision, tag, previous_binary)
+    compare_upgrade(reports, revision, tag, baseline, previous_binary)
     require(output("git", "rev-parse", "HEAD") == revision and not output("git", "status", "--porcelain"),
             "checkout changed during verification")
     _, toolchain, compiler_digest = toolchain_info()

@@ -164,7 +164,27 @@ class ReleaseChecks(unittest.TestCase):
                     release.previous_asset(root, prior, local)
                 run.assert_not_called()
 
-    def test_failed_rerun(self):
+    def test_invalid_predecessor_stops_before_ci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "verified.sha256"
+            archive = root / release.ARCHIVE
+            comparison = root / "upgrade.json"
+            for replies, reason in [(["v0.16.0"], "expected an upgrade"),
+                                    (["v0.15.1", "bad formula"], "expected one formula url")]:
+                with self.subTest(reason=reason):
+                    for path in (marker, archive, comparison):
+                        path.write_bytes(b"previous success")
+                    with patch.object(release, "output", side_effect=replies), patch("subprocess.run") as run:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            release.verify(root, "abc", "v0.16.0")
+                        run.assert_not_called()
+                    self.assertEqual(marker.read_bytes(), b"")
+                    self.assertFalse(archive.exists())
+                    self.assertFalse(comparison.exists())
+
+    @patch.object(release, "previous_release", return_value=("v1.2.2", {}))
+    def test_failed_rerun(self, previous):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             marker = root / "verified.sha256"
@@ -177,6 +197,7 @@ class ReleaseChecks(unittest.TestCase):
                 with patch("subprocess.run", side_effect=results) as run:
                     with self.assertRaises(subprocess.CalledProcessError):
                         release.verify(root, "abc", "v1.2.3")
+                previous.assert_called_with("abc", "v1.2.3")
                 self.assertEqual(run.call_args.args[0][-1], failed_step)
                 self.assertEqual(marker.read_bytes(), b"")
                 self.assertFalse(archive.exists())

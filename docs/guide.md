@@ -1194,10 +1194,28 @@ cannot identify the execution plan.
 Before a release, use a clean, trusted checkout on a quiet Linux x86-64
 machine with AVX2, the [build prerequisites](#build), the test tools above,
 GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
-files. Use the version printed by the candidate, even before tagging it.
+files. On a development checkout that still prints the last release
+version, run the checks independently. Set `BEFORE` to a verified release
+binary and use a fresh output directory. These checks do not seal an archive.
 
 ```sh
-python3 scripts/release.py verify v0.16.0
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --output out/dev-upgrade
+```
+
+Run release verification only on a clean, committed candidate with its own
+version and formula. The version must exceed the previous tag reachable
+from the candidate's parent. For example, at [the 0.16.0 release commit](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
+the preceding tag is `v0.15.1`. Later commits still printing 0.16.0 already
+have `v0.16.0` in their history and cannot repeat that upgrade. The helper
+clears old evidence and checks the previous tag and formula before either
+CI job. The candidate itself can be untagged.
+
+```sh
+./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
+python3 scripts/release.py verify "$tag"
 ```
 
 The [release helper](../scripts/release.py) runs the following steps in order.
@@ -1242,8 +1260,8 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.16.0
 ./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
@@ -1286,7 +1304,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.16.0/release.json` identifies
+installed executable. The build record in `out/$tag/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
