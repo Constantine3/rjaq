@@ -703,7 +703,7 @@ additional proof obligations.
 | [Input modes](../src/planner/mode.rt) | Necessary and sufficient conditions for attempting each optimized reader, and which unmatched group limit to report |
 | [Group limits](../src/aggregate/group_index.rt) | A new group fits within the cap, or the count has already reached the cap |
 | [Grouping byte budget](../src/aggregate/spill.rt) | Check whether a projected row fits without overflowing the byte count |
-| [Group reservations](../src/aggregate/budget.rt) | Compute remaining capacity across live buffers and verify shrinking or replacing a reservation |
+| [Group reservations](../src/aggregate/budget.rt) | Verify remaining capacity and exact totals after shrinking, replacing or growing a reservation. Growth preserves other charges up to `usize::MAX` and saturates above it. An old charge larger than the total yields the new charge |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
 | [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |

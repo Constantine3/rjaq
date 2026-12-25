@@ -608,7 +608,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 | [输入模式](../src/planner/mode.rt) | 尝试各优化读取器的充要条件，以及聚合未匹配时应报告哪种分组限制 |
 | [分组上限](../src/aggregate/group_index.rt) | 新增一组后仍在上限以内，或当前组数已达到上限 |
 | [分组字节预算](../src/aggregate/spill.rt) | 检查投影记录是否放得下，并防止字节相加溢出 |
-| [分组空间预留](../src/aggregate/budget.rt) | 计算多个活动缓冲区的剩余额度，验证缩减或替换预留空间时的用量 |
+| [分组空间预留](../src/aggregate/budget.rt) | 验证剩余额度以及缩减、替换或增加预留空间后的总用量。增加预留时保留其他用量，超过 `usize::MAX` 时饱和到上限。原预留量大于总用量时返回新预留量 |
 | [流配额](../src/quota.rt) | 限制和跳过输出、配额耗尽与处理进度 |
 | [Unicode](../src/unicode.rt) | 十六进制解码、UTF-16 代理项验证与标量值重建 |
 | [CBOR](../src/cli_formats/cbor/width.rt) | 数据头宽度的往返转换、保留标记和[大整数转换](../src/cli_formats/cbor/digits.rt) |

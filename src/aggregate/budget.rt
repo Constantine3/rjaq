@@ -25,10 +25,20 @@ pub(crate) struct Meter {
     peak: Cell<usize>,
 }
 
+// The proof uses natural numbers. On x86-64, usize::MAX is 2^64 - 1.
+// Compare sums before subtracting the old reservation, even at the limit.
 #[total]
 fn update(current: usize, old: usize, new: usize) -> usize
     ensures shrinking { old ≤ current → new ≤ old → result + old ≡ current + new }
     ensures replacement { old ≡ current → result ≡ new }
+    ensures growth {
+        old < current → old < new → current + new ≤ 18446744073709551615 + old →
+        result + old ≡ current + new
+    }
+    ensures saturation {
+        old < current → 18446744073709551615 + old < current + new → result ≡ 18446744073709551615
+    }
+    ensures invalid { current < old → result ≡ new }
 {
     if current <= old { return new; }
     if new <= old { return current - (old - new); }
@@ -135,6 +145,38 @@ impl Budget<'_> {
     pub(crate) fn io_capacity(self) -> usize {
         (self.limit / 64).min(8192).min(self.allowance(0) / 4)
     }
+}
+
+#[test]
+fn reservation_boundaries() {
+    assert_eq!(update(40, 10, 25), 55);
+    assert_eq!(update(40, 10, 10), 40);
+    assert_eq!(update(40, 10, 0), 30);
+    assert_eq!(update(40, 40, 25), 25);
+    assert_eq!(update(40, 41, 25), 25);
+    assert_eq!(update(usize::MAX - 1, 4, 4), usize::MAX - 1);
+    assert_eq!(update(usize::MAX - 1, 4, 5), usize::MAX);
+    assert_eq!(update(usize::MAX - 1, 4, 6), usize::MAX);
+}
+
+#[test]
+fn growing_one_reservation_keeps_the_other() {
+    let stats = Stats::default();
+    let b = Budget { limit: 64, dir: "", no_spill: false, stats: &stats, later: false };
+    b.charge(&stats.merge, 0, 30);
+    b.charge(&stats.accumulator, 0, 10);
+    assert_eq!(stats.total.current.get(), 40);
+    b.charge(&stats.accumulator, 10, 25);
+    assert_eq!(stats.total.current.get(), 55);
+    assert_eq!(b.allowance(0), 9);
+    assert_eq!(b.allowance(25), 34);
+    b.charge(&stats.accumulator, 25, 0);
+    assert_eq!(stats.total.current.get(), 30);
+    assert_eq!(b.allowance(0), 34);
+    assert_eq!(stats.total.peak.get(), 55);
+    assert_eq!(stats.merge.current.get(), 30);
+    assert_eq!(stats.accumulator.current.get(), 0);
+    assert_eq!(stats.accumulator.peak.get(), 25);
 }
 
 #[test]
