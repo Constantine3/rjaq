@@ -6,6 +6,17 @@ Check `rjaq --version` before upgrading. Each version links to its original
 notes on [GitHub Releases](https://github.com/Constantine3/rjaq/releases),
 where you can download the binaries and checksums. Dates are in UTC.
 
+## Unreleased
+
+The [Agent CLI comparison and raw samples](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
+cover development build `bd1c4a1` and the Linux x86-64 release. Both print
+`rjaq 0.16.0`. The measurements come from one host.
+
+- Across 6 general queries, the development build took 0.02% to 8.90% longer
+  at the median. Peak RSS increased by at most 0.113 MiB.
+- On that build, enabling `--group-stats` added 0.231 ms to the median
+  in-memory run and reduced the median by 0.506 ms when spilling to disk.
+
 ## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
 Upgrade directly from v0.15.1. This release combines the grouping and wide
@@ -35,6 +46,15 @@ output improvements with new jq filters and ASCII output.
   aggregates by output position. In a [materialized `map`](docs/ai-benchmarks.md#literal-fields-in-materialized-map),
   fixed paths such as `.x.y` and `.x["y"]` share the same optimized projection.
 
+The [44-query upgrade comparison](docs/ai-benchmarks.md#upgrade-measurements-for-group-and-projection-queries)
+found identical output from both Linux x86-64 releases. Compared with v0.15.1, median results over 7 runs showed these changes.
+
+- With 400,000 groups and one decimal winner, peak RSS fell from 45.602 to
+  18.164 MiB. With integers only, time rose 2.1% and peak RSS rose 0.3%.
+- Repeating a length calculation across 2,048 fields took 78.7% less time.
+  Reading 64 fields with bracket paths took 79.8% less time. At 16 and 32
+  fields, peak RSS rose by up to 0.3%. Dynamic lookup took 2.7% longer.
+
 ### Project and distribution
 
 - rjaq now ships under the [MIT license](LICENSE). `verification.zip`
@@ -62,17 +82,36 @@ output improvements with new jq filters and ASCII output.
   leaves earlier replacements in place.
 - Added `trimstr` and `totype`. An output file named exactly `.csv` now defaults
   to JSON. A name like `.data.csv` still selects CSV.
-- More log queries can stream fixed paths and sums. With `--json-errors`,
-  output failures identify the destination and filter syntax errors in
+- With `--json-errors`, output failures identify the destination and filter syntax errors in
   imported modules include the module path and byte offset.
+
+### Streaming log queries
+
+These changes shipped in v0.15.0. The [development builds](docs/ai-benchmarks.md#input-planner-integration)
+used for the measurements still printed `0.14.0`.
+
+- [Fixed paths](docs/ai-benchmarks.md#fixed-object-paths), [fields with defaults](docs/ai-benchmarks.md#fixed-fields-with-defaults)
+  and [nested fields in `select`](docs/ai-benchmarks.md#nested-fields-in-select) can skip large prompt values.
+  With a 32 MiB prompt, the nested selection used 2.066 MiB peak RSS, down from 34.312 MiB.
+  The `reduce inputs` control took 7.49% longer.
+- [Array sums](docs/ai-benchmarks.md#streaming-map-and-add) can stream through parentheses or an identity step.
+  [Summing optional counters](docs/ai-benchmarks.md#summing-optional-counters) across 65,536 JSONL records
+  used 4.602 MiB peak RSS, down from 93.844 MiB. Integer addition took 2.18% longer in the control.
+- [Counting distinct groups](docs/ai-benchmarks.md#counting-distinct-groups) with an identity step
+  used 6.094 MiB peak RSS for 200,000 rows. General controls took 0.52% to 7.16% longer.
+  [Explicit group limits](docs/ai-benchmarks.md#explicit-group-limits) still require a supported filter shape.
 
 ## Earlier releases
 
 ### 2026-12-23
 
 - [v0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0) added `tostream`, `fromstream`, `truncate_stream` and JSON text sequences with `--seq`.
+  The [release benchmarks](docs/ai-benchmarks.md#stable-releases) cover 45 queries against jq and jaq.
 - [v0.13.0](https://github.com/Constantine3/rjaq/releases/tag/v0.13.0) added `--jsonargs`, `--unbuffered` and `--json-errors` for scripts.
 - [v0.12.0](https://github.com/Constantine3/rjaq/releases/tag/v0.12.0) reduced nested group writes and processed retries by run and spans by trace.
+  On [2,048 traces](docs/ai-benchmarks.md#trace-count-and-trace-size), peak RSS fell below 6 MiB for both queries.
+  Temporary writes rose 14.5% for retries and 11.7% for span links.
+  [Nested counts sped up, while regrouping slowed down](docs/ai-benchmarks.md#two-binary-comparison).
 
 ### 2026-12-20
 

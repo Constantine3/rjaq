@@ -141,7 +141,8 @@ The tables round the medians of the original samples to two decimal places.
 
 ### Measurement log
 
-The [archived log](benchmarks/v0.14.0.jsonl) has SHA-256
+<!-- release-benchmark: historical -->
+The [rjaq 0.14.0](benchmarks/v0.14.0.jsonl) historical comparison log has SHA-256
 `5df7fc84d928942bd585f26525aba36b9154f7b624ca1e650a435b09a1732416`.
 It preserves the [original bytes](https://github.com/Constantine3/rjaq/blob/5eeb86c5cc68dd8dec1fc61529e10beef377a62a/docs/benchmarks/v0.14.0.jsonl).
 The 252 successful rows contain 1,676 timed samples. Three more rows
@@ -232,6 +233,12 @@ better. Each metric is a separate median following one warmup.
 The [chart generator](../scripts/benchmark_charts.py) reads 25 rows from
 this table. Run `python3 scripts/benchmark_charts.py` and
 `python3 scripts/check-readmes.py` after changing the measurements.
+
+- Public datasets · [English](public-benchmarks.svg) · [简体中文](public-benchmarks.zh-CN.svg)
+- Trace filters and span links · [English](trace-benchmarks.svg) · [简体中文](trace-benchmarks.zh-CN.svg)
+- Grouping call snapshots · [English](group-benchmarks.svg) · [简体中文](group-benchmarks.zh-CN.svg)
+- Model context and tool use · [English](ai-benchmarks.svg) · [简体中文](ai-benchmarks.zh-CN.svg)
+- Group budgets and output · [English](budget-benchmarks.svg) · [简体中文](budget-benchmarks.zh-CN.svg)
 
 | Workload | rjaq 0.14.0 | jq 1.8.2 | jaq 3.2.0 |
 |---|---:|---:|---:|

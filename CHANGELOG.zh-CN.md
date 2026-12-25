@@ -6,6 +6,15 @@
 [GitHub Releases](https://github.com/Constantine3/rjaq/releases) 上的原始发布说明，
 可在那里下载二进制文件和校验文件。日期按 UTC 记录。
 
+## 尚未发布
+
+[智能体命令行对比及原始样本](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)涵盖开发版
+`bd1c4a1` 和 Linux x86-64 发行版。两者均显示 `rjaq 0.16.0`。所有测量均在同一台主机上完成。
+
+- 在 6 项通用查询中，开发版耗时中位数增加 0.02% 至 8.90%，峰值常驻内存最多增加 0.113 MiB。
+- 在该开发版中开启 `--group-stats` 后，内存分组的耗时中位数增加 0.231 毫秒，
+  溢写到磁盘时的耗时中位数减少 0.506 毫秒。
+
 ## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
 可从 v0.15.1 直接升级。本版同时改进了分组和宽表输出，并新增 jq 过滤器和 ASCII 输出。
@@ -32,6 +41,14 @@
   对[已载入内存的数组执行 `map`](docs/ai-benchmarks.md#literal-fields-in-materialized-map) 时，
   `.x.y` 和 `.x["y"]` 这样的固定路径共用同一套优化后的字段投影逻辑。
 
+[升级对比的 44 项查询](docs/ai-benchmarks.md#upgrade-measurements-for-group-and-projection-queries)在两个 Linux x86-64 发行版上的输出完全一致。
+与 v0.15.1 相比，7 次运行的中位数有以下变化。
+
+- 400,000 个分组中只有一个分组的结果为小数时，峰值常驻内存从 45.602 降至 18.164 MiB。
+  全为整数时，耗时增加 2.1%，峰值常驻内存增加 0.3%。
+- 在 2,048 个字段中重复计算长度，耗时减少 78.7%。用方括号路径读取 64 个字段，
+  耗时减少 79.8%。读取 16 和 32 个字段时，峰值常驻内存最多增加 0.3%。动态查找耗时增加 2.7%。
+
 ### 项目与分发
 
 - rjaq 现采用 [MIT 许可证](LICENSE)。`verification.zip` 包含许可证和
@@ -56,16 +73,35 @@
   以状态码 2 退出。后续文件写入失败时，先前完成的替换仍然保留。
 - 新增 `trimstr` 和 `totype`。文件名恰好为 `.csv` 时，默认输出格式改为 JSON。
   使用 `.data.csv` 这类文件名时仍输出 CSV。
-- 更多日志查询支持流式读取固定路径和求和。使用 `--json-errors` 时，输出失败会标明
+- 使用 `--json-errors` 时，输出失败会标明
   目标路径，导入模块中的过滤器语法错误会标明模块路径和字节偏移。
+
+### 流式查询日志
+
+以下优化随 v0.15.0 发布。测量时使用的[开发版](docs/ai-benchmarks.md#input-planner-integration)仍显示 `0.14.0`。
+
+- [固定路径](docs/ai-benchmarks.md#fixed-object-paths)、[带默认值的字段](docs/ai-benchmarks.md#fixed-fields-with-defaults)
+  和 [`select` 中的嵌套字段](docs/ai-benchmarks.md#nested-fields-in-select)可以跳过大段提示词。
+  提示词为 32 MiB 时，嵌套字段筛选的峰值常驻内存从 34.312 降至 2.066 MiB。
+  对照查询 `reduce inputs` 的耗时增加 7.49%。
+- [数组求和](docs/ai-benchmarks.md#streaming-map-and-add)遇到括号或恒等过滤器时仍可流式处理。
+  对 65,536 条 JSONL 记录中的[可选计数器求和](docs/ai-benchmarks.md#summing-optional-counters)，
+  峰值常驻内存从 93.844 降至 4.602 MiB。整数加法对照查询耗时增加 2.18%。
+- 使用恒等过滤器[统计不同分组的数量](docs/ai-benchmarks.md#counting-distinct-groups)时，
+  处理 200,000 行的峰值常驻内存为 6.094 MiB。通用对照查询耗时增加 0.52% 至 7.16%。
+  [显式设置分组上限](docs/ai-benchmarks.md#explicit-group-limits)仍需使用受支持的过滤器写法。
 
 ## 早期版本
 
 ### 2026-12-23
 
 - [v0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0) 新增 `tostream`、`fromstream` 和 `truncate_stream`，并通过 `--seq` 支持 JSON 文本序列。
+  [发行版基准](docs/ai-benchmarks.md#stable-releases)对比了 rjaq、jq 和 jaq 的 45 项查询。
 - [v0.13.0](https://github.com/Constantine3/rjaq/releases/tag/v0.13.0) 为脚本调用新增 `--jsonargs`、`--unbuffered` 和 `--json-errors`。
 - [v0.12.0](https://github.com/Constantine3/rjaq/releases/tag/v0.12.0) 减少嵌套分组的写入量，按运行处理重试，按轨迹处理追踪区段。
+  处理 [2,048 条轨迹](docs/ai-benchmarks.md#trace-count-and-trace-size)时，两项查询的峰值常驻内存均降至 6 MiB 以下。
+  重试统计和追踪区段关联的临时写入量分别增加 14.5% 和 11.7%。
+  [嵌套计数加快，再次分组变慢](docs/ai-benchmarks.md#two-binary-comparison)。
 
 ### 2026-12-20
 

@@ -12,28 +12,47 @@ build scripts and external dependencies.
   Never fall back to the Rust dialect, including through
   `#![dialect(Rust)]` in a file or an inline module.
 
-## Keep both READMEs in sync
+## Write the READMEs for new users
 
-After every change to `README.md` or `README.zh-CN.md`, check the English
-and Simplified Chinese versions together. Update both in the same change.
-Compare the meaning of each section, installation and build commands,
-examples, links, supported platforms, limitations, versions and performance
+Keep `README.md` and `README.zh-CN.md` short and focused on what rjaq
+does for an agent. Lead with a runnable example. Make installation,
+platform support and a few useful workflows easy to find. Link to the
+guide for details and to the changelog for release history.
+
+Use the strongest representative measurement when it helps explain the
+benefit. Name the workload, measured version and conditions. Link the
+version to the [stable comparison](docs/ai-benchmarks.md#stable-releases)
+when quoting it and use the localized chart if including one. Identify
+historical results clearly. Individual changes and releases do not need
+a README edit unless they affect the introduction, examples or evidence.
+
+Update both languages in the same change. Compare the meaning of each
+section, commands, examples, links, platforms, limitations, versions and
 figures. Run `python3 scripts/check-readmes.py` from the repository root
 and review the translated prose before committing.
+
+## Record changes and measurements
+
+Summarize each user-visible improvement, fix and trade-off in
+[CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md).
+Group pending entries under `Unreleased` and `尚未发布`, then move them
+under the dated release heading when they ship.
 
 For each optimization, including one without a version bump, run the
 affected benchmarks on the previous and updated builds. Save the raw
 samples in `docs/benchmarks/`, identify both executables by revision and
-SHA-256, and report regressions alongside improvements. Publish the
-results in both READMEs and [the report](docs/ai-benchmarks.md) together.
-Run `python3 scripts/benchmark_charts.py` and include any changed charts
-in both languages. Run `python3 scripts/check-readmes.py` again.
+SHA-256, and report regressions alongside improvements. Put full results
+and reproduction steps in [the report](docs/ai-benchmarks.md). Link to
+that section from the changelog entries in both languages.
 
 Keep the stable comparison separate from source builds that print the
-same version. In each README, put `<!-- release-benchmark: historical -->`
-below the versioned heading, then link `[rjaq X.Y.Z](docs/benchmarks/vX.Y.Z.jsonl)`
-on the next line. Record the release asset digest in the report. Use
-`current` in place of `historical` only for the current CLI and formula asset.
+same version. In the report's `Measurement log`, keep a single
+`<!-- release-benchmark: historical -->` marker followed by
+`[rjaq X.Y.Z](benchmarks/vX.Y.Z.jsonl)` on the next line. Record the
+release asset digest there. Use `current` only for the current CLI and
+formula asset. After changing the stable table run
+`python3 scripts/benchmark_charts.py` and include changed charts in both
+languages. Run `python3 scripts/check-readmes.py` again.
 
 ## Version changes
 
@@ -41,9 +60,9 @@ Every version bump must ship a concrete, verifiable improvement. Describe
 the user-visible change in the release notes and include evidence such as
 a regression test, a reproducible measurement or an installation check.
 Do not bump the version for a planned milestone or a version-only change.
-Verify the examples, limits and user-visible changes in both READMEs.
-Refresh current benchmark claims or explicitly keep the previous results
-as historical with their measured version and digest.
+Verify the examples and limits in both READMEs against the release.
+Refresh current benchmark claims or mark the previous results as
+historical with their measured version and digest in the report.
 
 ## Required before every release
 
