@@ -746,6 +746,11 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
     pub(super) fn finish(mut self) -> Result<Value, Failure> {
         self.close()?;
         if let Some(error) = self.error { return Err(evaluation(error)); }
+        // The final ordered reduction sees each distinct key once. Nested
+        // reductions finish inside close(), before their parent records its count.
+        if !self.budget.later && self.depth == 0 {
+            self.budget.stats.group_count.set(self.count);
+        }
         if let Some(stage) = &mut self.stage {
             if !self.each { stage.close(self.budget, self.depth, self.count, false)?; }
             return Ok(Value::Null);

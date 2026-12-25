@@ -707,6 +707,18 @@ With `--group-stats`, each successfully processed input file adds one JSON
 line to stderr in input order. This requires `--max-group-bytes` and
 leaves stdout and `-e` behavior unchanged.
 
+- `file` is the input name as supplied, or `<stdin>`. `plan` names the
+  selected strategy (`aggregate` for budgeted grouping). A failed file
+  adds no statistics. Earlier successful files keep their reports.
+- `input_rows` counts input values before filtering. `group_count` counts
+  distinct first-stage keys, even when a later stage groups the results
+  again. Spill runs and merges do not add to either count. `output_rows`
+  counts top-level values, regardless of line breaks or `-j`. For example,
+  `group_by(.) | map(length)` on `1 2 1` reads 3 values, finds 2 groups
+  and emits 1 array. Empty input produces 0 groups and 1 empty array.
+  Appending `.[]` emits 2 values in the first case and 0 in the second.
+  These counts describe the workload. The byte limit covers grouping
+  buffers and can be lower than process RSS.
 - `limit_bytes` and `peak_bytes` give the allowance and peak simultaneous
   charges. `peak_merge_bytes` includes run I/O and cached keys.
   `peak_accumulator_bytes` covers retained group keys and variable-size
