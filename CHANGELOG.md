@@ -17,6 +17,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.
+- [Installation checks](docs/guide.md) verify the option inventory after a
+  direct install, a fresh Homebrew install and each step of an upgrade.
+  A failed replay clears the local rehearsal receipt.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
