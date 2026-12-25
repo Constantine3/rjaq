@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from typing import Optional
 
+from upgrade_events import validate
+
 
 @dataclass
 class Result:
@@ -17,6 +19,7 @@ class Result:
     stdout: bytes = b""
     stderr: bytes = b""
     files: dict = field(default_factory=dict)
+    events: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -29,7 +32,9 @@ class Case:
     # Only the two documented 0.14.0 behaviors in #119 and #20 differ.
     legacy: Optional[Result] = None
 
-    def answer(self, version):
+    def answer(self, version, agent):
+        if self.name == "explain" and not agent:
+            return Result(2, events={"stderr": [dict(kind="diagnostic", category="usage", status=2)]})
         return self.legacy if self.legacy and version == "0.14.0" else self.expected
 
 
@@ -54,6 +59,51 @@ def cases():
     yield Case("dotfile", ["-c", "-o", ".csv", "."], b"[1,2]\n", array, legacy=csv)
     for fmt, expect in [("csv", csv), ("json", array)]:
         yield Case("explicit-" + fmt, ["-c", "--to", fmt, "-o", ".csv", "."], b"[1,2]\n", expect)
+    yield from event_cases()
+
+
+def event_cases():
+    def diagnostic(category, status, code, **location):
+        return dict(kind="diagnostic", category=category, status=status, code=code, **location)
+
+    def stats(name, rows, groups, size):
+        return dict(file=name, plan="aggregate", input_rows=rows, group_count=groups,
+                    output_rows=1, limit_bytes=4096, output_bytes=size)
+
+    seq = b"\x1e[1,]\n\x1e2\n"
+    recovered = diagnostic("input", 0, "invalid_input", recoverable=True, file="<stdin>",
+                           line=1, column=5, path=[1])
+    yield Case("recovery", ["--json-errors", "--seq", "-c", "."], seq,
+               Result(0, b"\x1e2\n", events={"stderr": [recovered]}))
+    yield Case("stream-errors", ["--json-errors", "--seq", "--stream-errors", "-c", "."], seq,
+               Result(0, events={"stdout": [[[0], 1], [None, [1]], [[], 2]]}))
+    query = "group_by(.) | map(length)"
+    group = ["-cs", "--max-group-bytes", "4096", "--group-stats", query]
+    yield Case("untagged", group, b"1 2 1\n",
+               Result(0, b"[2,1]\n", events={"stderr": [stats("<stdin>", 3, 2, 6)]}))
+    files = {"a.json": b"1 2 1\n", "b.json": b"3 3\n", "bad.json": b"1\n[1,]\n"}
+    events = [dict(kind="group-stats", **stats("a.json", 3, 2, 6)),
+              dict(kind="group-stats", **stats("b.json", 2, 1, 4)),
+              diagnostic("input", 5, "invalid_input", file="bad.json", line=2, byte=3)]
+    yield Case("stats-then-error", ["--json-errors", *group, *files], b"",
+               Result(5, b"[2,1]\n[2]\n", files=files, events={"stderr": events}), files)
+
+    budget = ["-cs", "--max-group-bytes", "1024"]
+    small = b"1 2 1\n" * 64
+    for code, args, data, category, status in [
+        ("unsupported_group_plan", [*budget, "length"], b"", "io", 2),
+        ("group_limit_exceeded", ["-cs", "--max-groups", "1", query], b"1 2", "evaluation", 5),
+        ("group_budget_exceeded", [*budget, query], b'"' + b"x" * 2048 + b'"', "evaluation", 5),
+        ("spill_disabled", [*budget, "--no-spill", query], small, "evaluation", 5),
+        ("spill_io_error", [*budget, "--spill-dir", "missing", query], small, "io", 2),
+        ("invalid_filter", ["[."], b"", "compile", 3),
+    ]:
+        location = dict(byte=2) if category == "compile" else dict(file="<stdin>")
+        event = diagnostic(category, status, code, **location)
+        yield Case(code, ["--json-errors", *args], data, Result(status, events={"stderr": [event]}))
+    plan = dict(file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
+                max_groups=None, max_group_bytes=4096, spill_allowed=True)
+    yield Case("explain", ["--json-errors", "--explain", *group], b"", Result(0, events={"stdout": [plan]}))
 
 
 def invoke(program, args, data, cwd, timeout):
@@ -69,6 +119,15 @@ def identity(program, timeout):
     if p.returncode or p.stderr or not match:
         raise ValueError("expected rjaq --version to report a numeric release")
     return dict(version=match[1].decode(), sha256=hashlib.sha256(program.read_bytes()).hexdigest())
+
+
+def has_preflight(program, timeout):
+    # The published control and newer builds can print the same version.
+    # Use a separate, silent operation so a damaged --explain result cannot
+    # select a weaker schema for its own check.
+    with tempfile.TemporaryDirectory() as tmp:
+        p = invoke(program, ["--check", "-n", "true"], b"", tmp, timeout)
+    return (p.returncode, p.stdout, p.stderr) == (0, b"", b"")
 
 
 def execute(program, case, timeout):
@@ -87,11 +146,15 @@ def execute(program, case, timeout):
         return Result(p.returncode, p.stdout, p.stderr, files)
 
 
-def differences(actual, expected):
-    # Structured event streams can supply a separate comparator. These cases
-    # require byte equality, including all delimiters and the final newline.
-    return [key for key in ("status", "stdout", "stderr", "files")
-            if getattr(actual, key) != getattr(expected, key)]
+def differences(actual, expected, agent=False):
+    errors = []
+    for key in ("status", "stdout", "stderr", "files"):
+        value = getattr(actual, key)
+        if key in expected.events:
+            errors.extend(validate(key, value, expected.events[key], agent))
+        elif value != getattr(expected, key):
+            errors.append(key)
+    return errors
 
 
 def file_bytes(files):
@@ -100,7 +163,7 @@ def file_bytes(files):
 
 def snapshot(result):
     return dict(status=result.status, stdout_hex=result.stdout.hex(), stderr_hex=result.stderr.hex(),
-                files_hex=file_bytes(result.files))
+                files_hex=file_bytes(result.files), events=result.events)
 
 
 def write_json(path, data):
@@ -109,13 +172,16 @@ def write_json(path, data):
 
 def compare(case, programs, builds, out, timeout, allow_known):
     versions = [build["version"] for build in builds]
-    expected = [case.answer(v) for v in versions]
+    agents = [build["agent_cli"] for build in builds]
+    expected = [case.answer(v, agent) for v, agent in zip(versions, agents)]
     actual = [execute(p, case, timeout) for p in programs]
-    mismatches = [differences(a, e) for a, e in zip(actual, expected)]
-    changed = differences(*actual)
+    mismatches = [differences(a, e, agent) for a, e, agent in zip(actual, expected, agents)]
+    changed = [k for k in differences(*actual) if k not in expected[0].events or k not in expected[1].events]
     outcome = "pass"
     if any(mismatches):
         outcome = "fail"
+    elif case.name == "explain" and agents == [False, True]:
+        outcome = "addition"
     elif changed:
         known = allow_known and case.legacy is not None and versions == ["0.14.0", "0.15.0"]
         outcome = "transition" if known else "fail"
@@ -136,19 +202,28 @@ def main():
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
     parser.add_argument("--case", choices=[c.name for c in cases()], help="replay one case")
+    parser.add_argument("--agent-cli", choices=["before", "after", "both"],
+                        help="require diagnostic codes, logical counters and --explain on these builds")
     parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
     args = parser.parse_args()
     programs = [args.before.resolve(), args.after.resolve()]
     try:
         builds = [identity(p, 5) for p in programs]
+        for side, build, program in zip(("before", "after"), builds, programs):
+            build["agent_cli"] = (has_preflight(program, 5) if args.agent_cli is None
+                                  else args.agent_cli in (side, "both"))
         args.output.mkdir(parents=True, exist_ok=False)
         results = [compare(c, programs, builds, args.output, 5, args.allow_known)
                    for c in cases() if not args.case or c.name == args.case]
-        report = dict(schema=1, before=builds[0], after=builds[1], cases=results)
+        report = dict(schema=2, before=builds[0], after=builds[1], cases=results)
         write_json(args.output / "report.json", report)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         parser.error(str(e))
     failures = [row["id"] for row in results if row["outcome"] == "fail"]
+    for row in results:
+        for side in ("before", "after"):
+            for error in row[side + "_errors"]:
+                print(row["id"], side, error)
     print(f"{len(results)} cases, {len(failures)} failed", *failures)
     return int(bool(failures))
 

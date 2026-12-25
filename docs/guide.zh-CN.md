@@ -919,6 +919,27 @@ python3 tests/upgrade_checks.py
 `dotfile` 从 CSV 变为 JSON。`in-place-conflict` 从清空文件并成功退出，
 变为拒绝操作并保留原文件。显式指定 `--to csv` 和 `--to json` 时，两端结果仍须一致。
 
+#### 结构化事件
+
+左侧为不支持查询预检的发布版、右侧为包含智能体命令行改动的构建时，
+加上 `--agent-cli after`。两端都包含这些改动时，使用 `--agent-cli both`。
+默认会对每个程序单独执行 `--check -n true`，静默成功时要求该程序提供新字段。
+不同构建可能输出相同版本号。检查已知版本组合或预检功能本身时，请明确指定检查范围。
+
+```sh
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after --output out/events
+```
+
+[事件检查](../tests/upgrade_events.py)逐条核对记录顺序。两端都必须保留帧格式、
+必需字段的 JSON 类型和位置信息。允许增加字段，诊断文案和资源测量值也可不同。
+峰值必须在预算内。选中智能体接口的构建还必须给出约定的错误码、逻辑计数和一致的
+`aggregate` 计划。只有第二个构建使用新接口时，`--explain` 从用法错误
+变为成功才记为 `addition`。
+
+报告格式版本 2 记录两端的检查范围。例如，`recovery after stderr[1].status`
+表示第二个构建的第一条标准错误记录。JSON 假值不能代替数值 0。
+具体脚本行为见[升级指南](scripting.zh-CN.md)。
+
 ### 拉取请求检查
 
 [GitHub Actions 工作流](../.github/workflows/ci.yml)在每个拉取请求、推送到 `main` 的提交

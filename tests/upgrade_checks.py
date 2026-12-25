@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from upgrade import cases, execute
+from upgrade import cases, differences, execute, Result
 
 
 class UpgradeChecks(unittest.TestCase):
@@ -93,6 +93,85 @@ assert 'PRIVATE_MARKER' not in os.environ
         self.assertIn("leftover", replay["after"]["files_hex"])
         slow = self.program("slow", "time.sleep(10)")
         self.assertIsNone(execute(slow, next(cases()), 0.1).status)
+
+    def test_same_version_preflight_profiles(self):
+        old = self.program("old", """print('{"kind":"diagnostic","category":"usage","message":"unknown","status":2}', file=sys.stderr)
+sys.exit(2)""")
+        new = self.program("new", """if '--check' in sys.argv:
+    sys.exit()
+print('{"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"group_limits":true,"max_groups":null,"max_group_bytes":4096,"spill_allowed":true}')""")
+        self.assertEqual(self.check(old, new, "explain", 0)[0]["outcome"], "addition")
+        self.assertEqual(self.check(new, new, "explain", 0)[0]["outcome"], "pass")
+        self.check(new, old, "explain", 1)
+        bad = self.program("missing event", "sys.exit()")
+        self.assertIn("stdout[1].count", self.check(new, bad, "explain", 1)[0]["after_errors"])
+
+
+class EventChecks(unittest.TestCase):
+    def setUp(self):
+        self.cases = {case.name: case for case in cases()}
+
+    def errors(self, case, data, agent=True, stream="stderr"):
+        expected = self.cases[case].expected
+        actual = Result(expected.status, expected.stdout, expected.stderr, expected.files)
+        setattr(actual, stream, data)
+        return differences(actual, expected, agent)
+
+    @staticmethod
+    def lines(*events):
+        return b"".join(json.dumps(e).encode() + b"\n" for e in events)
+
+    def test_recovery_types_and_location(self):
+        event = dict(kind="diagnostic", category="input", file="<stdin>", message="different",
+                     recoverable=True, status=0, line=1, column=5, path=[1], future=True)
+        data = self.lines(event)
+        self.assertEqual(self.errors("recovery", data, agent=False), [])
+        self.assertEqual(self.errors("recovery", data), ["stderr[1].code"])
+        event["code"] = "invalid_input"
+        self.assertEqual(self.errors("recovery", self.lines(event)), [])
+        for key, value in [("status", False), ("status", "0"), ("line", 1.0), ("column", 4),
+                           ("recoverable", 1), ("path", [True]), ("category", "future"),
+                           ("code", "invalid_filter"), ("message", "")]:
+            with self.subTest(key=key, value=value):
+                self.assertEqual(self.errors("recovery", self.lines({**event, key: value})),
+                                 [f"stderr[1].{key}"])
+        del event["recoverable"]
+        self.assertEqual(self.errors("recovery", self.lines(event)), ["stderr[1].recoverable"])
+
+    def test_statistics_order_and_resource_ranges(self):
+        first, second, error = self.cases["stats-then-error"].expected.events["stderr"]
+        counters = dict(peak_bytes=300, spill_bytes=3, merge_write_bytes=0, encoded_rows=1,
+                        payload_buffers=1, peak_group_rows=1, merge_passes=0, peak_merge_bytes=0,
+                        peak_accumulator_bytes=0, peak_pipeline_bytes=0, peak_output_bytes=12,
+                        materialized=False)
+        a = dict(first, **counters)
+        b = dict(second, **counters)
+        b.update(peak_bytes=320, spill_bytes=8, future=True)
+        e = dict(error, message="parse failed")
+        check = lambda *events: self.errors("stats-then-error", self.lines(*events))
+        self.assertEqual(check(a, b, e), [])
+        self.assertIn("stderr[1].file", check(b, a, e))
+        self.assertIn("stderr[2].kind", check(a, e, b))
+        self.assertIn("stderr[3].count", check(a, b))
+        for key, value in [("peak_bytes", 4097), ("peak_output_bytes", 321), ("spill_bytes", -1),
+                           ("output_rows", True), ("materialized", 0), ("code", "invalid_input"),
+                           ("plan", "summary"), ("output_bytes", 6)]:
+            self.assertIn(f"stderr[2].{key}", check(a, {**b, key: value}, e))
+        del b["group_count"]
+        self.assertIn("stderr[2].group_count", check(a, b, e))
+
+    def test_sequence_framing_and_plan(self):
+        data = b'\x1e[[0],1]\n\x1e["any text",[1]]\n\x1e[[],2]\n'
+        check = lambda raw: self.errors("stream-errors", raw, stream="stdout")
+        self.assertEqual(check(data), [])
+        self.assertEqual(check(data[1:]), ["stdout[1].RS"])
+        self.assertEqual(check(data[:-1]), ["stdout[3].LF"])
+        self.assertEqual(check(data.replace(b"[1]", b"[0]")), ["stdout[2].path"])
+        self.assertEqual(check(data.replace(b"2]", b"NaN]")), ["stdout[3].json"])
+        plan, = self.cases["explain"].expected.events["stdout"]
+        for key, value in [("group_limits", 1), ("plan", "unknown"), ("max_groups", 0)]:
+            errors = self.errors("explain", self.lines({**plan, key: value}), stream="stdout")
+            self.assertEqual(errors, [f"stdout[1].{key}"])
 
 
 if __name__ == "__main__":

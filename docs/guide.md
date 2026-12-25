@@ -1062,6 +1062,32 @@ For `dotfile`, CSV becomes JSON. For `in-place-conflict`, truncation
 with success becomes rejection with the original file intact.
 Explicit `--to csv` and `--to json` must still agree.
 
+#### Structured events
+
+For a release without query preflight on the left and a build with the
+Agent CLI changes on the right, add `--agent-cli after`. Use
+`--agent-cli both` when both builds include them. By default the runner
+probes each program with `--check -n true` and expects the new fields
+on silent success. Two builds can print the same version. Pin the profiles
+when checking a known release pair or testing preflight itself.
+
+```sh
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after --output out/events
+```
+
+The [event checks](../tests/upgrade_events.py) validate records in order.
+Both builds must preserve framing, required JSON types and locations.
+Extra keys, diagnostic wording and resource measurements may differ.
+A peak must fit its budget. The selected profile also requires the
+documented error codes, logical counters and matching `aggregate` plan.
+A successful `--explain` replacing the older usage error is an
+`addition` only when the new profile applies to the second build alone.
+
+Report schema 2 records each profile. For example, `recovery after stderr[1].status`
+identifies the first stderr record in the second build. JSON false cannot
+replace numeric 0. The [upgrade guide](scripting.md) describes the underlying
+scripting behavior.
+
 ### Pull request checks
 
 The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
