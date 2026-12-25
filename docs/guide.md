@@ -1106,10 +1106,17 @@ python3 tests/release_checks.py
 ```
 
 The `core` job uses the [prebuilt compiler](#build) to build the CLI and
-test harness, compares each with its Rattle verdict and runs native, CLI,
-streaming and differential tests. To use a local compiler instead, run
-`./scripts/ci.sh core`. Full upstream and performance checks remain part of
-local release verification.
+test harness, checks both Rattle verdicts and runs the native tests.
+It then reuses the same executable for the standalone CLI suite, including
+streaming and spills, differential and planner comparisons and a self-upgrade
+with independent expected answers. It needs no baseline, jq or jaq.
+
+Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
+saves the case and both commands in `out/core/planner/failure.json` with
+the input in `out/core/planner/input.jsonl`. An upgrade failure prints the
+case, report directory and replay command. Supply the case name and a new
+directory. Release verification separately checks the previous release,
+upstream suite and performance.
 
 ### Offline general queries
 

@@ -21,9 +21,15 @@ if [[ ${1:-} == --stable ]]; then
     set -- --reference "$jaq_program"
 fi
 
-python3 scripts/check-dialect.py
-bazel build //:rjaq
-bazel test //:rjaq_test --test_output=errors
+if [[ ${1:-} == --no-build && $# == 1 ]]; then
+    # The core job already checked both verdicts. Run the standalone suite.
+    set --
+    filter_args=()
+else
+    python3 scripts/check-dialect.py
+    bazel build //:rjaq
+    bazel test //:rjaq_test --test_output=errors
+fi
 program=./bazel-bin/rjaq
 python3 tests/cli.py "$program" "$@"
 python3 tests/flags.py "$program"
