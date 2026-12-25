@@ -110,6 +110,31 @@ impl Program {
         Ok(InputFile { path, format, opts, vars, plan })
     }
 
+    fn checked_plan<'a>(
+        &'a self, path: &'a str, opts: &'a Options, report: &mut Diagnostic,
+    ) -> Result<InputFile<'a>, Failure> {
+        self.plan_file(path, opts).map_err(|e| {
+            report.category = e.category;
+            // Format and sequence errors precede the stdin location in 0.16.0.
+            if opts.json_errors && !matches!(e.reason, planner::Reason::Format(_) | planner::Reason::SequenceFormat) {
+                report.file = Some(path.to_string());
+            }
+            (2, e.message().to_string())
+        })
+    }
+
+    // No reader or output transaction is needed to plan an input.
+    fn preflight(&self, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+        if opts.files.is_empty() {
+            self.checked_plan("<stdin>", opts, report)?;
+        }
+        for path in &opts.files {
+            self.checked_plan(path, opts, report)
+                .map_err(|e| file_error(path, opts, report, e))?;
+        }
+        Ok(0)
+    }
+
     #[unconfined]
     fn process<R: Read + Drop + 'static>(
         &self,
@@ -119,14 +144,7 @@ impl Program {
         out: &mut dyn Write,
         report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
-        let file = self.plan_file(path, opts).map_err(|e| {
-            report.category = e.category;
-            // Format and sequence errors precede the stdin location in 0.16.0.
-            if opts.json_errors && !matches!(e.reason, planner::Reason::Format(_) | planner::Reason::SequenceFormat) {
-                report.file = Some(path.to_string());
-            }
-            (2, e.message().to_string())
-        })?;
+        let file = self.checked_plan(path, opts, report)?;
         if opts.json_errors {
             report.file = Some(path.to_string());
             report.input = InputLog::enabled();
@@ -302,14 +320,7 @@ impl Program {
             } else {
                 run(out)
             }
-            .map_err(|(code, e)| {
-                if opts.json_errors { report.file = Some(file.clone()); }
-                if e.is_empty() || opts.json_errors {
-                    (code, e)
-                } else {
-                    (code, format!("{}: {}", path, e))
-                }
-            })?;
+            .map_err(|e| file_error(path, opts, report, e))?;
             // An empty or fully filtered file leaves the last output unchanged.
             if file_status != 4 {
                 status = file_status;
@@ -335,6 +346,15 @@ impl Write for Counted<'_> {
 
     #[unconfined]
     fn flush(&mut self) -> io::Result<()> { self.out.flush() }
+}
+
+fn file_error(path: &str, opts: &Options, report: &mut Diagnostic, (code, e): Failure) -> Failure {
+    if opts.json_errors { report.file = Some(path.to_string()); }
+    if e.is_empty() || opts.json_errors {
+        (code, e)
+    } else {
+        (code, format!("{}: {}", path, e))
+    }
 }
 
 fn output_error(e: io::Error) -> Failure {
@@ -590,6 +610,9 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         vars,
         printer,
     };
+    if opts.check {
+        return program.preflight(opts, report);
+    }
     let result = if let Some(path) = &opts.output {
         report.category = "io";
         report.file = Some(path.clone());
