@@ -1,4 +1,4 @@
-"""Linux checks for a long JSON string and a large array. Use TMPDIR on a large disk."""
+"""Linux memory checks for JSON strings, input folds and arrays. Use TMPDIR on a large disk."""
 
 import argparse
 from pathlib import Path
@@ -23,6 +23,24 @@ def check(program, source, label, flags, query, expected):
     print(f"{label}, {peak:.2f} MiB peak RSS, {' '.join([*flags, query])}")
     if peak >= 8:
         raise AssertionError("streaming filter reached 8 MiB RSS")
+    return peak
+
+
+def write_counters(source, rows):
+    line = b'{"n":1,"body":"' + b'x' * 1024 + b'"}\n'
+    with source.open("wb") as out:
+        for _ in range(rows):
+            out.write(line)
+
+
+def check_input_sum(program, source):
+    peaks = []
+    for rows in (8192, 65536):
+        write_counters(source, rows)
+        peaks.append(check(program, source, f"{rows} rows", ["-n"],
+                           "reduce inputs as $r (0; . + ($r.n // 0))", f"{rows}\n".encode()))
+    if peaks[1] - peaks[0] > 2:
+        raise AssertionError("input sum grew by more than 2 MiB RSS")
 
 
 def main():
@@ -42,6 +60,7 @@ def main():
     ]
     with tempfile.TemporaryDirectory(prefix="rjaq-scale-") as tmp:
         source = Path(tmp) / "one.json"
+        check_input_sum(args.program, source)
         with source.open("wb") as out:
             out.write(b'{"prompt":"')
             block = b"0123456789abcdef" * 65536

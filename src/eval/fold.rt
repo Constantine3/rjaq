@@ -2,6 +2,9 @@
 //! and a cursor into the shared sequence of bindings, not projected output.
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Drop)]
 enum Update<'a> {
     Filter,
@@ -427,6 +430,52 @@ fn repeatable(pat: &Pattern) -> bool {
     }
 }
 
+// A mandatory lookup on the bound row yields one value or an error.
+// A numeric literal supplies exactly one value on false or null. With a
+// single numeric seed, addition therefore cannot leave a sibling to replay.
+fn adds_defaulted_field(pat: &Pattern, step: &Expr) -> bool {
+    let Pattern::Var(row) = pat else { return false; };
+    let Expr::Binary(Op::Add, acc, term) = step else { return false; };
+    let Expr::Alt(field, fallback) = term.as_ref() else { return false; };
+    let Expr::Path(base, keys) = field.as_ref() else { return false; };
+    matches!(acc.as_ref(), Expr::Id)
+        && matches!(base.as_ref(), Expr::Var(name) if name == row)
+        && numeric_literal(fallback)
+        && keys.len() == 1
+        && matches!(crate::planner::view::single_keys(keys).as_deref(), Some([Value::Str(_)]))
+}
+
+fn numeric_literal(expr: &Expr) -> bool {
+    matches!(expr, Expr::Literal(v) if crate::builtins::type_name(v) == "number")
+}
+
+#[total]
+fn stream_sum(null_input: bool, each: bool, inputs: bool, seed: bool, addend: bool) -> bool
+    ensures sum_requires {
+        result ≡ true → null_input ≡ true × each ≡ false × inputs ≡ true × seed ≡ true × addend ≡ true
+    }
+    ensures sum_accepts {
+        null_input ≡ true → each ≡ false → inputs ≡ true → seed ≡ true → addend ≡ true → result ≡ true
+    }
+{
+    null_input && !each && inputs && seed && addend
+}
+
+fn needs_replay(
+    each: bool, values: &Expr, pat: &Pattern, init: &Expr, step: &Expr, input: &Value, env: &Env,
+) -> bool {
+    let replay = repeatable(pat)
+        && (branching(step, env)
+            || matches!(values, Expr::Call(n, xs) if n == "input" && xs.is_empty())
+            || (!one_seed(init, env) && !matches!(init, Expr::Comma(_, _))))
+        && source::incremental(values, input, env);
+    if !replay { return false; }
+    // Keep the exception local to this fold. Other alternatives may consume
+    // input or yield several results, including inside a nested update.
+    let inputs = matches!(values, Expr::Call(n, xs) if n == "inputs" && xs.is_empty() && !env.shadows(n, 0));
+    !stream_sum(env.runtime.null_input, each, inputs, numeric_literal(init), adds_defaulted_field(pat, step))
+}
+
 #[unconfined]
 pub(super) fn run(
     each: bool,
@@ -449,12 +498,7 @@ pub(super) fn run(
         seeds: Vec::new(),
         input,
     };
-    if repeatable(pat)
-        && (branching(step, env)
-            || matches!(&*values, Expr::Call(n, xs) if n == "input" && xs.is_empty())
-            || (!one_seed(init, env) && !matches!(init, Expr::Comma(_, _))))
-        && source::incremental(values, input, env)
-    {
+    if needs_replay(each, values, pat, init, step, input, env) {
         let stream = source::Values::new(values, input, env);
         return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
     }

@@ -252,6 +252,7 @@ impl Program {
         };
         let stream = Records { reader: json, mode, format: format.to_string() };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
+        runtime.null_input = opts.null_input;
         if opts.json_errors && format != "json" {
             runtime.track_input(report.input.clone());
         }

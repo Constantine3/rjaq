@@ -145,6 +145,29 @@ esac
             self.check([dict(rows[0], ms=rows[0]["ms"] + 1), *rows[1:]])
 
 
+class InputFoldHarness(Harness):
+    suite = "input-fold"
+
+    def test_size_controls_and_numeric_default(self):
+        self.program.write_text("#!/bin/sh\n"
+                                "if [ \"$1\" = --version ]; then echo test; exit 0; fi\n"
+                                "wc -l\n")
+        self.program.chmod(0o755)
+        rows = self.invoke()
+        inputs = {8192: "d6b6712217b83ec935fa10e1ed5e41b5e37dc6e3bdc26f6b946f68b0c8f65825",
+                  65536: "9427ef75f86626445b5492441902c1b78d9480f2bf5e6bac9e44f1abbf21af58"}
+        terms = {"field": "$r.n", "default": "($r.n // 0)",
+                 "conditional": "(if $r.n then $r.n else 0 end)"}
+        expected = {f"rows{n}.{name}": (n, term) for n in inputs for name, term in terms.items()}
+        self.assertCountEqual([row["case"] for row in rows], expected)
+        for row in rows:
+            n, term = expected[row["case"]]
+            self.assertEqual(row["input_sha256"], inputs[n])
+            self.assertEqual(row["output_sha256"], hashlib.sha256(f"{n}\n".encode()).hexdigest())
+            self.assertEqual(row["argv"], [str(self.program), "-nc", f"reduce inputs as $r (0; . + {term})"])
+        self.check(rows)
+
+
 class DefaultsHarness(Harness):
     suite = "defaults"
 
@@ -184,7 +207,7 @@ class EquivalentHarness(Harness):
 
     def setUp(self):
         super().setUp()
-        fixtures = patch.object(bench, "equivalent", return_value=self.cases)
+        fixtures = patch.dict(bench.SUITES, equivalent=lambda root: self.cases)
         fixtures.start()
         self.addCleanup(fixtures.stop)
         self.program.write_text("#!/bin/sh\necho 0\n")

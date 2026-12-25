@@ -9,6 +9,8 @@ type Source =
 #[derive(Drop)]
 pub struct Runtime {
     pub vars: Bindings,
+    // A null value in a regular input stream does not imply -n.
+    pub null_input: bool,
     pub serial: Cell<usize>,
     pub repl_depth: Cell<usize>,
     pub repl_stop: Cell<usize>,
@@ -25,6 +27,7 @@ impl Runtime {
     pub fn reader(vars: Bindings, source: Source) -> Self {
         Self {
             vars,
+            null_input: false,
             serial: Cell::new(0),
             repl_depth: Cell::new(0),
             repl_stop: Cell::new(0),

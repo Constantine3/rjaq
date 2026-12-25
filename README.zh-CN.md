@@ -119,6 +119,24 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 需要[显式限制](docs/ai-benchmarks.md#explicit-group-limits)时，请用表中第一种或第四种写法。
 六项通用对照的耗时增加了 0.52%–7.16%，普通求值器执行同一计数的耗时增加了 4.47%。
 
+### 对可能缺失的计数求和
+
+[包含 #63 的源码构建](docs/ai-benchmarks.md#summing-optional-counters)
+对 JSONL 日志中的固定字段求和时，无需保留之前的记录。
+用 `rjaq -nc 'reduce inputs as $r (0; . + ($r.n // 0))'` 处理 65,536 行时，
+峰值常驻内存（RSS）从 **93.844 MiB 降至 4.602 MiB**，耗时缩短了 15.83%。
+当前记录和累加器仍需放进内存。
+
+两个构建的版本号均为 `0.14.0`。每行包含 1 KiB 的正文。下表列出 Linux x86-64 上
+5 次测量的中位数，每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 输入行数 | `b1e407b` | [#63](https://github.com/Constantine3/rjaq/issues/63) |
+|---:|---:|---:|
+| 8,192 | 10.175 / 16.078 | 8.805 / 4.602 |
+| 65,536 | 67.729 / 93.844 | 57.011 / 4.602 |
+
+六项通用对照中，排序耗时增加了 1.77%，整数加法耗时增加了 2.18%。
+
 ### 带默认值的固定字段
 
 对普通 JSON 记录，[包含 #25 的源码构建](docs/ai-benchmarks.md#fixed-fields-with-defaults)

@@ -407,6 +407,24 @@ general evaluator. Large selected values or growing accumulators still
 need memory. Syntax errors anywhere in a record prevent its aggregate
 from being emitted.
 
+For a JSONL log with missing counters, use `-n` so the built-in `inputs`
+reads every record, including the first one.
+
+```sh
+printf '%s\n' '{"tokens":2}' '{}' '{"tokens":false}' '{"tokens":3}' |
+  rjaq -nc 'reduce inputs as $row (0; . + ($row.tokens // 0))'
+# 5
+```
+
+The current source build [sums these counters in one pass](ai-benchmarks.md#summing-optional-counters).
+It keeps the current record and accumulator. This applies to `reduce` with
+one row variable, a numeric literal as the initial value and an update of
+the form `. + ($row.key // 0)`. The lookup must use a single mandatory string
+key. The default can be any numeric literal and applies to missing fields,
+`null` and `false`. Zero counts as a value. Empty input returns the initial
+value. Multiple initial values or a fallback that produces several results
+can require keeping earlier records for other branches.
+
 ### Multiple statistics in one pass
 
 ```sh
