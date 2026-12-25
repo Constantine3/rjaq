@@ -144,6 +144,31 @@ def trace_cases():
         yield query, payload, True
 
 
+def summary_cases():
+    # Interleave plans for a and b with fallback fields. The first branch
+    # discovered is not necessarily the one whose fold fails first.
+    query = ("{n:(.a.rows|length),meta:.meta.name,dup:(.b|map(.y)|add),"
+             "dup:(.a.rows|map(.x)|add),first:.b[0].y}")
+    good = b'{"a":{"rows":[{"x":2}]},"b":[{"y":3}],"meta":{"name":"ok"}}\n'
+    for row in [
+        b'{"a":{"rows":[]},"b":[]}',
+        b'{"a":{"rows":[1]},"a":{"rows":[]},"b":[false],"b":[]}',
+        b'{"a":{"rows":[1]},"a":{},"b":[]}',
+        b'{"a":{"rows":7},"b":[]}',
+        b'{"a":true,"b":[]}',
+        b'{"a":{"rows":[]},"b":null}',
+        b'{"a":{"rows":[]},"b":[false]}',
+        b'{"a":{"rows":[1]},"b":[false]}',
+        b'{"a":{"rows":[1]},"b":[false],"meta":0}',
+        b'{"a":{"rows":[]},"b":[],"b":1}',
+        b'{}',
+    ]:
+        for mode in [False, "--json-errors"]:
+            yield query, good + row + b"\n" + good, mode
+    yield "{n:(.a|length),v:(.b|length),n:(.a|add)}", b'{"a":[],"b":{}}\n{}\n', False
+    yield "{n:length,v:(map(.x)|add),n:length}", b'{"x":2}\n{"x":3}\n', True
+
+
 def group_cases():
     # Grow the index several times after a long ordered prefix. Keep the
     # winner for a tied maximum and the first minimum in encounter order.
@@ -466,7 +491,7 @@ def main():
     print(f"{checked} stream filter cases passed" + (f" with {args.jq}" if args.jq else ""))
     print(f"{check_limits(args.program)} input limit cases passed")
     count = 0
-    for query, data, slurp in chain(cases(), snapshot_cases(), trace_cases(), group_cases(),
+    for query, data, slurp in chain(cases(), snapshot_cases(), trace_cases(), summary_cases(), group_cases(),
                                     group_tail_cases(), event_cases()):
         # A local definition keeps the control off all selective input paths.
         plain = run(args.program, "def original: .; original | (" + query + ")", data, slurp)

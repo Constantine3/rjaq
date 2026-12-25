@@ -215,6 +215,24 @@ class DefaultsHarness(Harness):
         self.check(rows)
 
 
+class SummaryQueries(unittest.TestCase):
+    def test_all_columns_and_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = bench.summary(Path(tmp), widths=(2, 3))
+            self.assertEqual(len(cases), 6)
+            repeated = cases["columns3.repeated"]
+            plain = cases["columns3.plain"]
+            distinct = cases["columns3.distinct"]
+            self.assertEqual(repeated.expected, b'{"f0":2,"f1":2,"f2":2}\n' * 256)
+            self.assertEqual(plain.expected, repeated.expected)
+            self.assertEqual(plain.source, repeated.source)
+            self.assertEqual(plain.args, ["-c", "{f0:.n,f1:.n,f2:.n}"])
+            self.assertEqual(distinct.source.read_bytes(), b'{"x":[],"n":null}\n' * 256)
+            self.assertEqual(distinct.expected, b'{"f0":null,"f1":null,"f2":null}\n' * 256)
+            self.assertEqual(cases["columns2.distinct"].args,
+                             ["-c", "{f0:(.x|map(.k0)|add),f1:(.x|map(.k1)|add)}"])
+
+
 class SelectionQueries(unittest.TestCase):
     def test_sizes_and_results(self):
         with tempfile.TemporaryDirectory() as temp:

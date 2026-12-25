@@ -885,6 +885,89 @@ command with the corresponding JSONL path. The [checker](../scripts/bench-querie
 requires matching executable hashes and argument paths and recomputes
 medians and ratios. Compare those values with the limits above.
 
+## Wide summary objects
+
+For [#57](https://github.com/Constantine3/rjaq/issues/57), the [summary
+reader](../src/aggregate/summary.rt) visits the input tree once to put
+borrowed plans in their output positions. It finishes each plan only
+when its column is reached. An error in an earlier column still wins,
+including when a duplicate output name would replace that value. Missing
+arrays still use the ordinary expression. An empty array can yield a
+completed `null`. Up to four slots fit inline, and a plain projection
+allocates no fold index.
+
+The native test counts one registration and one lookup per fold for one
+batch, including reversed registration order. At 128 and 2,048 columns
+that is 256 and 4,096 visits respectively. Searching from the beginning
+each time previously required 2,098,176 comparisons at the larger width.
+
+Linux x86-64, AMD EPYC 9K65, logical CPU 26, GNU time 1.9 and Python 3.15.3.
+After one warmup per case and executable, we ran 7 shuffled rounds
+with seed 617. Cells show median **ms / peak RSS in MiB**. Time includes
+process startup. Each run checked complete stdout against a Python
+reference, empty stderr and exit status 0. Percentages use the displayed
+medians. Both source builds reported `rjaq 0.14.0`.
+
+| Source | Executable SHA-256 |
+|---|---|
+| [`24f93b4`](https://github.com/Constantine3/rjaq/commit/24f93b4b58fa9d948035144014f1506ae7ee7536) | `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0` |
+| [`357d112`](https://github.com/Constantine3/rjaq/commit/357d11259512148725e5f4fcb364d6168b95afc2) | `89be3039bf8c2e4ee86fadccc333247298343b8487499531a97db6e860781e12` |
+
+Each query builds a fixed object with keys `f0` through the final
+column. For 256 copies of `{"x":[1,2],"n":2}`, both `(.x|length)`
+and `.n` write 2 in each column. On 256 copies of `{"x":[],"n":null}`,
+column I of the distinct case uses `(.x|map(.kI)|add)` and writes `null`.
+All 15 complete outputs matched their independent JSON byte strings.
+
+| Width and case | `24f93b4` | `357d112` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| 128 · repeated | 7.709 / 2.602 | 5.955 / 2.602 | -22.75% | 0.00% |
+| 128 · plain | 7.531 / 2.066 | 7.423 / 2.066 | -1.43% | 0.00% |
+| 128 · distinct | 7.630 / 2.852 | 5.857 / 2.852 | -23.24% | 0.00% |
+| 256 · repeated | 18.349 / 3.102 | 10.679 / 3.102 | -41.80% | 0.00% |
+| 256 · plain | 13.548 / 2.316 | 13.433 / 2.316 | -0.85% | 0.00% |
+| 256 · distinct | 17.657 / 3.352 | 10.616 / 3.352 | -39.88% | 0.00% |
+| 512 · repeated | 37.796 / 3.602 | 20.067 / 3.602 | -46.91% | 0.00% |
+| 512 · plain | 25.082 / 2.566 | 25.253 / 2.566 | +0.68% | 0.00% |
+| 512 · distinct | 38.027 / 4.102 | 20.202 / 4.102 | -46.87% | 0.00% |
+| 1024 · repeated | 119.578 / 4.602 | 40.170 / 4.602 | -66.41% | 0.00% |
+| 1024 · plain | 49.012 / 3.066 | 49.416 / 3.066 | +0.82% | 0.00% |
+| 1024 · distinct | 116.182 / 5.602 | 40.144 / 5.602 | -65.45% | 0.00% |
+| 2048 · repeated | 381.896 / 6.602 | 85.598 / 6.602 | -77.59% | 0.00% |
+| 2048 · plain | 100.101 / 4.066 | 101.716 / 4.066 | +1.61% | 0.00% |
+| 2048 · distinct | 379.628 / 10.039 | 85.017 / 10.039 | -77.61% | 0.00% |
+
+At 2,048 columns, repeated and distinct folds took 22.41% and 22.39%
+of their earlier times. Doubling the width from 1,024 increased time
+by factors of 2.13 and 2.12. Median RSS was unchanged throughout the
+sweep. Plain-field time increased up to 1.61% at the widest setting.
+The largest general slowdown was 0.52% for sorting.
+
+| General control | `24f93b4` | `357d112` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `copy` | 180.169 / 2.066 | 180.563 / 2.066 | +0.22% | 0.00% |
+| `dynamic` | 221.137 / 2.066 | 217.501 / 2.066 | -1.64% | 0.00% |
+| `update` | 247.695 / 2.066 | 246.409 / 2.066 | -0.52% | 0.00% |
+| `sort` | 90.791 / 84.703 | 91.264 / 84.703 | +0.52% | 0.00% |
+| `input` | 95.520 / 2.316 | 93.696 / 2.316 | -1.91% | 0.00% |
+| `int` | 14.394 / 2.316 | 13.970 / 2.316 | -2.95% | 0.00% |
+
+Raw samples and output hashes — [summary](benchmarks/summary-slots-24f93b4.jsonl) · [general](benchmarks/general-slots-24f93b4.jsonl).
+
+Save the earlier executable as `./out/24f93b4`, build the second revision
+with `bazel build //:rjaq` and run from the repository root. To validate
+the committed reports directly, skip the timing command and pass
+`docs/benchmarks/$suite-slots-24f93b4.jsonl` to `--check-report`.
+
+```sh
+for suite in summary general
+do
+  set -- --suite "$suite" --rjaq ./bazel-bin/rjaq --before ./out/24f93b4 --repeat 7 --seed 617
+  taskset -c 26 python3 scripts/bench-queries.py "$@" > "out/$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py "$@" --check-report "out/$suite.jsonl" || exit 1
+done
+```
+
 ## Streaming map and add
 
 The [#42 change](https://github.com/Constantine3/rjaq/issues/42) lets
