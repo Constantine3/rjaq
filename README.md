@@ -77,6 +77,22 @@ Two group counts each exceeded their limit once and passed both
 slowdown among the 6 general controls was 3.18%. The sections below
 compare each optimization with its own parent build.
 
+### Wide summary objects
+
+For 256 records with 2,048 output fields, [looking up folds by output
+position](docs/ai-benchmarks.md#wide-summary-objects) cut time by 77.59%
+for repeated lengths and 77.61% for sums of different fields. The plain
+`.n` control took 1.61% longer. Median peak RSS stayed the same.
+
+Both source builds reported `0.14.0`. Each cell shows median **ms / peak
+RSS in MiB** over 7 runs on Linux x86-64.
+
+| Columns | `24f93b4` | `357d112` |
+|---|---:|---:|
+| Repeated length | 381.896 / 6.602 | 85.598 / 6.602 |
+| Distinct sums | 379.628 / 10.039 | 85.017 / 10.039 |
+| Plain field | 100.101 / 4.066 | 101.716 / 4.066 |
+
 ### Streaming map and add
 
 When summing a fixed field in an array, the [source build with #42](docs/ai-benchmarks.md#streaming-map-and-add)
