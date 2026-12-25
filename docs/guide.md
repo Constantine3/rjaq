@@ -26,8 +26,8 @@ To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
 
-Once [rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0)
-is published, download the static Linux x86-64 binary and SHA-256 checksum.
+[rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0)
+includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
 Run these commands in an empty directory. The executable runs without
 building Rattle. Source build instructions follow the examples.
 
@@ -131,9 +131,9 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 ### Check a query before sending data
 
-With a source build that lists `--check` in `--help`, run these commands
-from the repository root. Both exit 0 with empty stdout and stderr even
-if the producer keeps stdin open.
+The 0.17.0 release binary supports `--check`. After a direct download or
+Homebrew installation, run these commands from the repository root. Both
+exit 0 with empty stdout and stderr even if the producer keeps stdin open.
 
 ```sh
 rjaq --json-errors --check -s --max-group-bytes 1048576 -f examples/ai/trace-latest.jq

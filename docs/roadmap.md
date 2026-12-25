@@ -6,35 +6,10 @@ We are improving the CLI for agent tools and testing its behavior on
 long traces and model logs. The [AI benchmarks](ai-benchmarks.md)
 track elapsed time and peak resident memory (RSS).
 
-## Release candidate
+## Proposals
 
-### 0.17.0 · Agent CLI reliability and query preflight
-
-The [0.17.0 milestone](https://github.com/Constantine3/rjaq/milestone/7) lets agents check a query
-before sending a long log, use an error code to identify a failure and inspect resource
-use per file after a run. [Tracker #108](https://github.com/Constantine3/rjaq/issues/108)
-records progress and evidence for each task. The release date is open.
-
-| Work and priority | Direct prerequisites |
-|---|---|
-| [#109](https://github.com/Constantine3/rjaq/issues/109) · **P0** · Share static query and grouping limit checks across CLI modes | None |
-| [#110](https://github.com/Constantine3/rjaq/issues/110) · **P0** · Validate queries with `--check` before reading data | #109 |
-| [#111](https://github.com/Constantine3/rjaq/issues/111) · **P0** · Add stable error codes to `--json-errors` | #109 |
-| [#112](https://github.com/Constantine3/rjaq/issues/112) · **P1** · Report input and output counts, group counts and the plan per file in `--group-stats` | #109 |
-| [#113](https://github.com/Constantine3/rjaq/issues/113) · **P1** · Show the selected input plan as JSON with `--explain` | #110 |
-| [#114](https://github.com/Constantine3/rjaq/issues/114) · **P1** · Prove planner eligibility and grouping limit checks with Rattle contracts | #109 |
-| [#115](https://github.com/Constantine3/rjaq/issues/115) · **P1** · Check CLI compatibility and measure performance against 0.16.0 | #110, #111, #112, #113, #114 |
-| [#116](https://github.com/Constantine3/rjaq/issues/116) · **P0** · Update bilingual documentation and verify the release | #115 |
-
-Changes #109 through #114 have landed. The [integration tests and raw samples](ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
-for #115 describe changes from 0.16.0. Follow #116 for the candidate,
-installation rehearsal and checks after publication.
-
-`--check` and `--explain` skip filter execution and leave input data unread.
-Both may load filter files, modules and files
-bound to variables.
-A successful preflight cannot guarantee valid input or predict peak memory
-or spill volume. Use `--group-stats` for runtime measurements.
+[Issue #119](https://github.com/Constantine3/rjaq/issues/119) tracks CLI compatibility
+and upgrade proposals. No release date has been set for them.
 
 See the [open issues](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)
 for other proposals. Each release needs a user-visible improvement with
@@ -254,3 +229,20 @@ when a specific change has a testable outcome.
   Choose a formatter at runtime with `format/1`
   ([#66](https://github.com/Constantine3/rjaq/issues/66), [PR #102](https://github.com/Constantine3/rjaq/pull/102)).
   The [guide](guide.md) explains how embedded NULs in formatted text differ from jq.
+
+### 0.17.0 · Agent CLI reliability and query preflight
+
+[0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) lets agents check a query before sending a long log.
+The [milestone](https://github.com/Constantine3/rjaq/milestone/7) and [tracker #108](https://github.com/Constantine3/rjaq/issues/108)
+link the changes and their evidence.
+
+- `--check` and `--explain` share query and grouping limit checks. Both skip
+  filter execution and leave input data unread, but may read filter files,
+  modules and bindings. Preflight cannot predict input errors, peak memory or spill volume.
+- Scripts can read error codes from `--json-errors` and use `--group-stats` for
+  the plan, inputs, first-stage groups and output values per file.
+  The [guide](guide.md) explains the scope of the planner proofs.
+- The [integration tests and raw samples](ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
+  compare the 0.16.0 release with development build `bd1c4a1`.
+  [Release verification #116](https://github.com/Constantine3/rjaq/issues/116) tracks installation,
+  upgrades and public download checks.

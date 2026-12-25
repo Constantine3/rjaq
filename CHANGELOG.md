@@ -8,7 +8,7 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
-### 0.17.0 candidate
+## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
 - Use `--check` to validate a query and `--explain` to inspect the selected
   input plan before connecting a producer. Both may read filter files,

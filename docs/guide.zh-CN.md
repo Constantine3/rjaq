@@ -25,7 +25,7 @@ rjaq --version
 
 ### 直接下载
 
-[rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 发布后，可下载静态链接的
+[rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 提供静态链接的
 Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
 运行时无需编译 Rattle。源码构建步骤见下文。
 
@@ -122,7 +122,8 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 ### 发送数据前检查查询
 
-如果从源码构建的程序在 `--help` 中列出了 `--check`，可在仓库根目录运行以下命令。
+0.17.0 发布版的二进制文件支持 `--check`。直接下载或通过 Homebrew 安装后，
+在仓库根目录运行以下命令。
 即使上游程序一直保持标准输入打开，两条命令也都以状态码 0 退出，标准输出和标准错误均为空。
 
 ```sh

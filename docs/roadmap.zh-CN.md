@@ -2,34 +2,12 @@
 
 [English](roadmap.md) | 简体中文
 
-下一阶段优先改进面向智能体工具的命令行接口，并在长轨迹和模型日志上验证其行为。
+我们持续改进面向智能体工具的命令行接口，并在长轨迹和模型日志上验证其行为。
 [AI 基准测试](ai-benchmarks.md)跟踪耗时和峰值常驻内存（RSS）。
 
-## 候选版本
+## 提案
 
-### 0.17.0 · 智能体命令行可靠性与查询预检
-
-[0.17.0 里程碑](https://github.com/Constantine3/rjaq/milestone/7)让智能体在发送长日志前检查查询，
-在失败时依据错误码判断原因，并在执行后按文件查看资源用量。
-[总跟踪 #108](https://github.com/Constantine3/rjaq/issues/108)记录各项进展和验收依据。发布日期尚未确定。
-
-| 任务与优先级 | 直接依赖 |
-|---|---|
-| [#109](https://github.com/Constantine3/rjaq/issues/109) · **P0** · 让各命令行模式共用查询和分组限制的静态检查 | 无 |
-| [#110](https://github.com/Constantine3/rjaq/issues/110) · **P0** · 用 `--check` 在读取数据前预检查询 | #109 |
-| [#111](https://github.com/Constantine3/rjaq/issues/111) · **P0** · 为 `--json-errors` 增加稳定的错误码 | #109 |
-| [#112](https://github.com/Constantine3/rjaq/issues/112) · **P1** · 在 `--group-stats` 中按文件报告输入记录数、输出值数、分组数和执行计划 | #109 |
-| [#113](https://github.com/Constantine3/rjaq/issues/113) · **P1** · 用 `--explain` 以 JSON 展示选定的输入计划 | #110 |
-| [#114](https://github.com/Constantine3/rjaq/issues/114) · **P1** · 用 Rattle 合约验证输入计划的适用条件和分组限制检查 | #109 |
-| [#115](https://github.com/Constantine3/rjaq/issues/115) · **P1** · 以 0.16.0 为基线，验证命令行兼容性并对比性能 | #110、#111、#112、#113、#114 |
-| [#116](https://github.com/Constantine3/rjaq/issues/116) · **P0** · 更新双语文档并完成发布验证 | #115 |
-
-#109 至 #114 已合入。#115 的[集成测试和原始样本](ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
-记录了与 0.16.0 相比的变化。#116 跟踪候选版本、安装演练和发布后的核验。
-
-`--check` 和 `--explain` 都不执行过滤器，也不读取待处理的数据。
-它们仍可能读取过滤器文件、模块和绑定到变量的文件。预检成功无法保证输入数据有效，
-也无法预测实际峰值内存或溢写量。运行时统计见 `--group-stats`。
+[议题 #119](https://github.com/Constantine3/rjaq/issues/119) 跟踪命令行兼容性与升级检查的提案，尚未确定发布日期。
 
 其他提案见[开放的议题](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)。
 每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
@@ -216,3 +194,15 @@ rjaq 采用 [MIT 许可证](../LICENSE)，标准库和测试材料的许可见[�
   用 `format/1` 在运行时选择格式化器
   （[#66](https://github.com/Constantine3/rjaq/issues/66)、[PR #102](https://github.com/Constantine3/rjaq/pull/102)）。
   [使用指南](guide.zh-CN.md)说明了处理格式化文本中的嵌入式 NUL 时与 jq 的差异。
+
+### 0.17.0 · 智能体命令行可靠性与查询预检
+
+[0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 支持在发送长日志前检查查询。
+[里程碑](https://github.com/Constantine3/rjaq/milestone/7)和[总跟踪 #108](https://github.com/Constantine3/rjaq/issues/108)记录各项改动与验证依据。
+
+- `--check` 和 `--explain` 共用查询和分组限制检查。两者都不执行过滤器，也不读取待处理的数据，
+  但可能读取过滤器文件、模块和绑定文件。预检无法预测输入错误、内存峰值或溢写量。
+- 脚本可读取 `--json-errors` 中的错误码，通过 `--group-stats` 查看每个文件的执行计划、
+  输入值数、首阶段分组数和输出值数。[使用指南](guide.zh-CN.md)说明了计划器证明的范围。
+- [集成测试和原始样本](ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)对比了 0.16.0 发行版与开发构建 `bd1c4a1`。
+  [发布验证 #116](https://github.com/Constantine3/rjaq/issues/116)跟踪安装、升级和公开下载核验。
