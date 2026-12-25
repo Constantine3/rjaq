@@ -417,6 +417,24 @@ class AgentCLI(unittest.TestCase):
                     if p.poll() is None:
                         p.kill()
 
+    def test_wide_object_fields(self):
+        # Keep the CLI's normal stack. Both wrappers enter the ordinary
+        # evaluator even if a top-level summary can use a specialized plan.
+        row = {"a": {"r": [{"x": 1}, {"x": 3}]}}
+        for width in (1024, 2048):
+            fields = ",".join(f"f{i}:(.a.r | map(.x) | add)" for i in range(width))
+            query = "{" + fields + "}"
+            result = {f"f{i}": 4 for i in range(width)}
+            want = (json.dumps(result, separators=(",", ":")) + "\n").encode()
+            for prefix, data in [(".data | ", {"data": row}), ("def original: .; original | ", row)]:
+                with self.subTest(width=width, prefix=prefix):
+                    p = run(self.program, ["-c", prefix + query], json.dumps(data).encode())
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    self.assertEqual(p.stdout, want)
+        errors = ",".join(f"f{i}:map(error({i}))" for i in range(1024))
+        p = run(self.program, ["-c", "try {" + errors + "} catch ."], b"[1]")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"0\n", b""))
+
     def test_group_failure_emits_nothing(self):
         args = ["--unbuffered", "-cs", "--max-group-bytes", "1024",
                 "group_by(.k) | map(.[0].v.n) | .[]"]

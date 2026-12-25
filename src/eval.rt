@@ -310,6 +310,21 @@ fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> 
     Ok(out)
 }
 
+// Bound stack use by the nesting depth of the expression, not by the
+// number of literal fields in a summary. These builtins consume their
+// argument stream internally. A lexical override can yield many values.
+fn single_field(expr: &Expr, env: &Env) -> bool {
+    match expr {
+        Expr::Pipe(left, right) => single_field(left, env) && single_field(right, env),
+        Expr::Call(name, args) => {
+            matches!((name.as_str(), args.len()),
+                ("map", 1) | ("add" | "sum", 0..=1) | ("length", 0))
+                && !env.shadows(name, args.len())
+        }
+        _ => machine::single(expr, None),
+    }
+}
+
 #[unconfined]
 fn object(
     pairs: &[(Expr, Option<Expr>)],
@@ -323,6 +338,7 @@ fn object(
     // A generator keeps the original object for each of its branches.
     let mut obj = obj;
     let mut pairs = pairs;
+    let mut pending = None;
     while let Some(((Expr::Literal(key), value), more)) = pairs.split_first() {
         let mut field = None;
         let mut save = |v: &Value| {
@@ -330,16 +346,26 @@ fn object(
             Ok(())
         };
         let status = match value {
-            Some(expr) if machine::single(expr, None) => eval(expr, input, env, &mut save),
+            Some(expr) if single_field(expr, env) => eval(expr, input, env, &mut save),
             Some(_) => break,
             None => paths::select(input, key, false, &mut save),
         };
-        if let Err(signal) = status {
-            return pending_field(signal, more, input, env, emit);
+        // A failed field still needs a partner from every later field.
+        // Keep the first failure while consuming the rest of this prefix.
+        match status {
+            Err(Signal::Stop(_) | Signal::Output(_)) => return status,
+            Err(signal) => {
+                if pending.is_none() { pending = Some(signal); }
+            }
+            Ok(()) => {
+                let Some(v) = field else { return Ok(()); };
+                if pending.is_none() { json::insert(&mut obj, key.clone(), v); }
+            }
         }
-        let Some(v) = field else { return Ok(()); };
-        json::insert(&mut obj, key.clone(), v);
         pairs = more;
+    }
+    if let Some(signal) = pending {
+        return pending_field(signal, pairs, input, env, emit);
     }
     let Some(((key, value), more)) = pairs.split_first() else {
         return emit(Ok(&obj));
