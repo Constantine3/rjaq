@@ -16,6 +16,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --group-stats         Report grouping memory and spill counters as JSON on stderr
       --json-errors         Write CLI errors as JSON on stderr (place before other options)
+      --check               Validate the query without reading input data or running FILTER
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
       --seq                 Read and write RS-prefixed JSON texts, recover at the next RS
@@ -72,6 +73,7 @@ pub struct Options {
     pub no_spill: bool,
     pub group_stats: bool,
     pub json_errors: bool,
+    pub check: bool,
     pub unbuffered: bool,
     pub ascii: bool,
     pub compact: bool,
@@ -169,6 +171,9 @@ impl Options {
                 self.operand(arg)?;
             }
         }
+        if self.check && self.tests {
+            return Err("--check conflicts with --run-tests".to_string());
+        }
         if self.group_stats && self.max_group_bytes.is_none() {
             return Err("--group-stats requires --max-group-bytes".to_string());
         }
@@ -214,6 +219,7 @@ impl Options {
             }
             "group-stats" => self.group_stats = true,
             "json-errors" => self.json_errors = true,
+            "check" => self.check = true,
             "unbuffered" => self.unbuffered = true,
             "no-spill" => self.no_spill = true,
             "seq" => self.seq = true,

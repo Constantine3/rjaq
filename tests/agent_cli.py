@@ -652,6 +652,96 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (code, b""))
             self.assertEqual(p.stdout, run(self.program, args, data).stdout)
 
+    def test_check_leaves_open_stdin_unread(self):
+        self.assertIn(b"--check", run(self.program, ["--help"]).stdout)
+        budget = ["-s", "--max-group-bytes", "1048576"]
+        for args, status, category in [
+            (["-e", "false"], 0, None),
+            (["-n", "halt(7)"], 0, None),
+            (['error("must not run")'], 0, None),
+            ([*budget, "--group-stats", "-f", "examples/ai/trace-latest.jq"], 0, None),
+            ([*budget, "length"], 2, "io"),
+            (["--run-tests"], 2, "usage"),
+            (["[."], 3, "compile"),
+        ]:
+            data = b'1\n{"unfinished":'
+            reader, writer = os.pipe()
+            with self.subTest(args=args), os.fdopen(reader, "rb") as source:
+                with os.fdopen(writer, "wb", buffering=0) as producer:
+                    producer.write(data)
+                    p = subprocess.run([self.program, "--json-errors", "--check", *args],
+                                       stdin=source, capture_output=True, timeout=5)
+                self.assertEqual(source.read(), data)
+                self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
+                if category:
+                    self.assertEqual(json.loads(p.stderr)["category"], category)
+                else:
+                    self.assertEqual(p.stderr, b"")
+
+    def test_check_plans_names_without_file_io(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os.mkfifo(root / "pipe.json")  # Opening this for reading would block.
+            (root / "bad.json").write_bytes(b"[1,]")
+            (root / "keep.json").write_bytes(b"unchanged")
+            args = ["-s", "--max-group-bytes", "4096", "--group-stats", "--spill-dir", tmp,
+                    "group_by(.) | map(length)"]
+            names = ["missing.json", "second.csv"]
+            for flags, inputs, failed in [
+                (["-i", "-o", "keep.json"], ["pipe.json", "bad.json"], None),
+                (["-o", "new.json"], ["pipe.json", "second.csv"], "second.csv"),
+                (["-o", "absent/out.json"], names, "second.csv"),
+                (["--from", "json", "-o", "new.json"], names, None),
+            ]:
+                with self.subTest(flags=flags):
+                    before = root.stat().st_mtime_ns
+                    p = run(self.program, ["--json-errors", "--check", *flags, *args, *inputs], cwd=tmp)
+                    self.assertEqual(root.stat().st_mtime_ns, before)
+                    self.assertEqual(set(os.listdir(tmp)), {"pipe.json", "bad.json", "keep.json"})
+                    self.assertEqual((root / "bad.json").read_bytes(), b"[1,]")
+                    self.assertEqual((root / "keep.json").read_bytes(), b"unchanged")
+                    if failed:
+                        self.assertEqual((p.returncode, p.stdout), (2, b""))
+                        error = json.loads(p.stderr)
+                        self.assertEqual((error["category"], error["file"]), ("usage", failed))
+                        self.assertIn("--max-group-bytes", error["message"])
+                    else:
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+            p = run(self.program, ["--json-errors", *args, *names], cwd=tmp)
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(json.loads(p.stderr)["file"], "missing.json")
+
+    def test_check_matches_normal_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "broken.jq").write_text("def bad: [.;")
+            Path(tmp, "data.csv").write_bytes(b"")
+            for args, status in [
+                (["--argjson", "x", "[", "$x"], 5),
+                (["--rawfile", "x", "missing", "$x"], 2),
+                (["--slurpfile", "x", "missing", "$x"], 2),
+                (["-f", "missing.jq"], 2),
+                (["-L", ".", 'include "broken"; .'], 3),
+                (["length(1)"], 3),
+                (["$unbound"], 3),
+                (["--from", "unknown", "."], 2),
+                (["-a", "-o", "out.yaml", "."], 2),
+                (["--seq", ".", "data.csv"], 2),
+                (["-s", "--max-group-bytes", "1024", "length"], 2),
+                (["-s", "--max-groups", "1", "."], 2),
+            ]:
+                for flags in ([], ["--json-errors"]):
+                    with self.subTest(args=args, flags=flags):
+                        normal = run(self.program, [*flags, *args], cwd=tmp)
+                        p = run(self.program, [*flags, "--check", *args], cwd=tmp)
+                        self.assertEqual(normal.returncode, status, normal.stderr)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", normal.stderr))
+            Path(tmp, "--check").write_text(".\n1\n1\n")
+            p = run(self.program, ["--run-tests", "--check"], cwd=tmp)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertIn(b"1 out of 1 tests passed", p.stdout)
+        p = run(self.program, ["-nc", "--args", "$ARGS.positional", "--", "--check"])
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'["--check"]\n', b""))
+
     def test_open_pipe(self):
         for program in filter(None, [self.program, self.jq]):
             with self.subTest(program=program), subprocess.Popen(

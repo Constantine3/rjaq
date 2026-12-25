@@ -129,6 +129,33 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Check a query before sending data
+
+With a source build that lists `--check` in `--help`, run these commands
+from the repository root. Both exit 0 with empty stdout and stderr even
+if the producer keeps stdin open.
+
+```sh
+rjaq --json-errors --check -s --max-group-bytes 1048576 -f examples/ai/trace-latest.jq
+rjaq --check 'error("must not run")'
+```
+
+`--check` loads bindings and modules, compiles the filter once and checks
+the output format. It plans each input name in order, or stdin if there
+are no names. For example, a grouped query with a byte limit can pass for
+`a.json` and fail for `b.csv` even when neither exists. Use `--from json`
+to override both extensions. The first failure keeps the usual diagnostic
+and status. Place `--json-errors` first for structured diagnostics.
+
+The check may read auxiliary files through `-f`, imports, `--rawfile` and
+`--slurpfile`. It never opens positional data files, reads input records,
+evaluates the filter or creates spill files. `-e` has no result to test.
+`-i` and `-o` leave files untouched, including temporary files. Path conflicts,
+disk access, data validity and actual memory use are checked only at runtime.
+Putting `--check` before `--run-tests` is a usage error (status 2).
+After `--run-tests` the remaining arguments belong to the test runner.
+After `--` option parsing ends.
+
 ### Check which filters are available
 
 Use `builtins` to query this executable before choosing a filter.
