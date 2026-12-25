@@ -235,6 +235,43 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout), (2, b""))
                     self.assertIn(b"--jsonargs", p.stderr)
 
+    def test_object_join(self):
+        # jq JOIN binds each index once and collects only the two-argument form.
+        rows = b'[{"id":"a"},{"id":"b"}]'
+        for program in filter(None, [self.program, self.jq]):
+            for query, data, want in [
+                ('JOIN({"a":9};.id)', rows, b'[[{"id":"a"},9],[{"id":"b"},null]]\n'),
+                ('JOIN({"a":9};.[];.id)', rows, b'[{"id":"a"},9]\n[{"id":"b"},null]\n'),
+                ('JOIN({"a":9};.[];.id;.[1])', rows, b'9\nnull\n'),
+                ('JOIN({"a":9};empty;error("unused"))', rows, b''),
+                ('JOIN({};.)', b'[]', b'[]\n'),
+                ('JOIN({};.[];empty)', b'[1,2]', b'[1]\n[2]\n'),
+                ('JOIN({a:9};.,2; "a","b")', b'1', b'[1,9,null]\n[2,9,null]\n'),
+                ('JOIN({a:9};.[];.id;empty)', rows, b''),
+                ('JOIN({a:9};.[];.id;.[1],.[0].id)', rows, b'9\n"a"\nnull\n"b"\n'),
+                ('JOIN({a:9},{a:8};.[];.id;.[1])', rows, b'9\nnull\n8\nnull\n'),
+                ('JOIN(input; .[]; .id; .[1])', rows + b' {"a":4}', b'4\nnull\n'),
+                ('JOIN({"7":"yes"};.id|tostring)', b'[{"id":7}]', b'[[{"id":7},"yes"]]\n'),
+                ('first(JOIN({a:9}; .[0],error("late"); .id))', rows, b'[{"id":"a"},9]\n'),
+                ('def JOIN(i;k): 8; JOIN(error;error)', rows, b'8\n'),
+                ('join(",")', b'["a","b"]', b'"a,b"\n'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+            for query, data, status, output, message in [
+                ('JOIN({"7":"yes"};.id)', b'[{"id":7}]', 5, b'', b'number'),
+                ('JOIN({};.[];null)', rows, 5, b'', b'null'),
+                ('JOIN({a:9}; .[0],error("late"); .id)', rows, 5, b'[{"id":"a"},9]\n', b'late'),
+                ('JOIN({a:9}; .id,error("key"))', rows, 5, b'', b'key'),
+                ('JOIN({})', rows, 3, b'', b'JOIN/1'),
+                ('JOIN({};.;.;.;.)', rows, 3, b'', b'JOIN/5'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout), (status, output))
+                    self.assertIn(message, p.stderr)
+
     def test_diagnostics(self):
         for args, data, category, code, extra in [
             (["--bad"], b"", "usage", 2, {}),

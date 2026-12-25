@@ -218,6 +218,7 @@ pub(super) fn builtin(
                 Ok(())
             }
         }),
+        ("JOIN", 2..=4) => join_rows(args, input, env, emit),
         ("totype", 2) => {
             let predicate = argument(args, 0)?;
             let fallback = argument(args, 1)?;
@@ -367,6 +368,49 @@ fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         })
     })?;
     emit(&Value::array(out))
+}
+
+// Each key generator contributes to one array for this row. A keyless
+// row is still present, and object keys here must be strings even though
+// ordinary rjaq paths support other key types.
+#[unconfined]
+fn join_row(index: &json::Fields, key: &Expr, row: &Value, env: &Env) -> Result<Value, Signal> {
+    let mut joined = vec![row.clone()];
+    eval(key, row, env, &mut |k| {
+        let Value::Str(name) = k else {
+            return Err(format!("Cannot index object with {} ({})", builtins::type_name(k), stringify(k)).into());
+        };
+        joined.push(index.field(name).cloned().unwrap_or(Value::Null));
+        Ok(())
+    })?;
+    Ok(Value::array(joined))
+}
+
+#[unconfined]
+fn join_rows(args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    eval(argument(args, 0)?, input, env, &mut |idx| {
+        let Value::Object(index) = idx else {
+            return Err(builtins::type_error(idx, "object").into());
+        };
+        if let [_, key] = args {
+            let mut rows = Vec::new();
+            paths::entries(input, false, &mut |_, row| {
+                rows.push(join_row(index, key, row, env)?);
+                Ok(())
+            })?;
+            return emit(&Value::array(rows));
+        }
+        // Restart the explicit stream on the original input for each
+        // index value. Downstream cancellation stops both generators.
+        let key = argument(args, 2)?;
+        eval(argument(args, 1)?, input, env, &mut |row| {
+            let joined = join_row(index, key, row, env)?;
+            match args.get(3) {
+                Some(project) => eval(project, &joined, env, emit),
+                None => emit(&joined),
+            }
+        })
+    })
 }
 
 #[unconfined]
@@ -842,5 +886,6 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | ("all" | "any", 1..=2)
                 | ("limit" | "skip" | "nth" | "while" | "until" | "setpath" | "totype", 2)
                 | ("sub" | "gsub", 2..=3)
+                | ("JOIN", 2..=4)
         )
 }

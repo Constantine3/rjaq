@@ -407,6 +407,21 @@ rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usa
   内存随组数、去重键数量和各累加器大小增长。
 - 返回完整组、读取额外输入、具有多个输出的谓词及动态路径仍可使用通用求值器。
 
+### 用对象关联各行
+
+大写的 `JOIN` 在 jaq 3.2.0 的过滤器基础上增加了 jq 1.8.2 的对象查找功能。
+`JOIN(index; key)` 把输入中各个值的关联结果收集到一个数组中。
+`JOIN(index; rows; key)` 为每一行单独输出一个数组。数组以该行开头，
+随后按每个键追加一个查找结果。缺失的字段返回 `null`。键必须是字符串，
+数字 ID 需要用 `tostring` 转换。`JOIN(index; rows; key; project)` 对
+每个这样的数组运行 `project`，逐个输出其结果。
+
+```sh
+printf '%s\n' '[{"id":"a"},{"id":"b"}]' | rjaq -c 'JOIN({"a":9}; .[]; .id; .[1])'
+# 9
+# null
+```
+
 ### 乱序轨迹和分组上限
 
 在仓库根目录运行以下合成 JSONL 示例。示例使用带有稳定标识符和数字序号的记录。
