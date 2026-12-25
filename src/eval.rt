@@ -316,6 +316,12 @@ fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> 
 fn single_field(expr: &Expr, env: &Env) -> bool {
     match expr {
         Expr::Pipe(left, right) => single_field(left, env) && single_field(right, env),
+        Expr::Path(base, steps) => {
+            // Keep the allocation-free dot path. Quoted keys and fixed
+            // indices also give one lookup per step on a single base.
+            machine::single(expr, None) || (single_field(base, env)
+                && crate::planner::view::single_keys(steps).is_some())
+        }
         Expr::Call(name, args) => {
             matches!((name.as_str(), args.len()),
                 ("map", 1) | ("add" | "sum", 0..=1) | ("length", 0))
