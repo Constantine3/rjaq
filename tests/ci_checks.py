@@ -106,22 +106,24 @@ def check_benchmarks(work, check):
     digest = "a" * 64
     text = re.sub(r"^\| `rjaq` \| [^ |]+ \| `[0-9a-f]{64}` \|$",
                   f"| `rjaq` | {version} | `{digest}` |", text, flags=re.M)
-    report.write_text(text)
     source = work / "src/main.rt"
     original = source.read_text()
     formula = work / "Formula/rjaq.rb"
     log = work / f"docs/benchmarks/v{version}.jsonl"
-    docs = [work / name for name in ("README.md", "README.zh-CN.md")]
-    baseline = [doc.read_text() for doc in docs]
     label = f"rjaq {version}"
-    link = f"[{label}](docs/benchmarks/v{version}.jsonl)"
-    row = dict(program="rjaq", version=label, sha256=digest, samples=[[1, 2]])
+    link = f"[{label}](benchmarks/v{version}.jsonl)"
+    comparison = f"[{label}](docs/ai-benchmarks.md#stable-releases)"
+    docs = [work / name for name in ("README.md", "README.zh-CN.md")]
+    row = dict(program="rjaq", version=label, sha256=digest, bytes=7 * 2**20,
+               samples=[[5, 2], [1, 6], [3, 4]])
     controls = [dict(row, program=role, version="other", sha256="b" * 64)
                 for role in ("before", "jq", "jaq")]
 
     def fixture(kind="current", cli=version, package=version, asset=digest, rows=None):
-        for doc, content in zip(docs, baseline):
-            doc.write_text(re.sub(r"release-benchmark: (current|historical)", "release-benchmark: " + kind, content))
+        report.write_text(re.sub(r"release-benchmark: (current|historical)", "release-benchmark: " + kind, text))
+        for doc, suffix in zip(docs, ("", ".zh-CN")):
+            doc.write_text(f"# rjaq\n\n{comparison} 7.00 MiB, 3.00 ms, 4.00 MiB\n\n"
+                           f"![chart](docs/public-benchmarks{suffix}.svg)\n")
         source.write_text(re.sub(r'println!\("rjaq [0-9.]+"\)', f'println!("rjaq {cli}")', original))
         formula.write_text(f'  version "{package}"\n  sha256 "{asset}"\n')
         log.write_text("".join(json.dumps(r) + "\n" for r in controls + ([row] if rows is None else rows)))
@@ -132,6 +134,24 @@ def check_benchmarks(work, check):
     check(0, ok)
     fixture()
     check(0, ok)
+    # A text-only highlight is checked against the samples too.
+    for doc in docs:
+        doc.write_text(f"# rjaq\n\n{comparison} 3.00 ms\n")
+    check(0, ok)
+    for doc in docs:
+        doc.write_text(doc.read_text().replace("3.00 ms", "99.00 ms"))
+    check(1, "benchmark figures do not match a single")
+    # The complete comparison remains verifiable without any homepage charts.
+    for doc in docs:
+        doc.write_text("# rjaq\n")
+    check(0, ok)
+    chart = work / "docs/budget-benchmarks.zh-CN.svg"
+    original_chart = chart.read_text()
+    chart.write_text("out of date")
+    check(1, "Regenerate docs/budget-benchmarks.zh-CN.svg")
+    chart.write_text(original_chart)
+    report.write_text(text.replace("(budget-benchmarks.svg)", "(removed.svg)"))
+    check(1, "must link budget-benchmarks.svg")
     for package in (version, newer):
         fixture(cli=newer, package=package)
         check(1, f"Current table reports {label}, src/main.rt reports")
@@ -142,22 +162,27 @@ def check_benchmarks(work, check):
     for targets in ([docs[0]], [docs[1]], docs):
         fixture()
         for doc in targets:
-            doc.write_text(label + "\n" + doc.read_text().replace(link, link.replace(label, "rjaq 7.7.7")))
-        check(1, f"{targets[0].name} labels")
+            doc.write_text(doc.read_text().replace(comparison, comparison.replace(label, "rjaq 7.7.7")))
+        check(1, f"{targets[0].name} must link the benchmark to the {label} comparison")
     fixture()
+    docs[1].write_text(docs[1].read_text().replace(".zh-CN.svg", ".svg"))
+    check(1, "README.zh-CN.md has an invalid localized chart")
+    fixture(rows=[row, dict(row, samples=[[9, 1]])])
     for doc in docs:
-        # A matching source label even inside the marked section cannot rescue a stale label.
-        doc.write_text(doc.read_text().replace(link, link.replace(label, "rjaq 7.7.7") + f" {label} (source)"))
-    check(1, f"as rjaq 7.7.7, stable table reports {label}")
-    fixture()
-    for doc in docs:
-        doc.write_text(doc.read_text().replace(link, f"[{label}](docs/benchmarks/v7.7.7.jsonl)"))
-    check(1, "README.md links docs/benchmarks/v7.7.7.jsonl")
+        doc.write_text(doc.read_text().replace("3.00 ms", "9.00 ms"))
+    check(1, "benchmark figures do not match a single")
+    for bad in (link.replace(label, "rjaq 7.7.7"), link.replace(f"v{version}", "v7.7.7")):
+        fixture()
+        # A matching source label cannot rescue a stale release label or link.
+        report.write_text(text.replace(link, bad + f" {label} (source)"))
+        check(1, f"must link {link} in 'Measurement log'")
     fixture()
     log.unlink()
     check(1, f"Missing sample log docs/benchmarks/v{version}.jsonl")
     fixture(rows=[])
     check(1, f"no measurements for {label}")
+    fixture(rows=[dict(row, bytes="7")])
+    check(1, f"invalid input size for {label}")
     fixture(rows=[dict(row, samples=[])])
     check(1, f"missing samples for {label}")
     for invalid in (None, [1], [True, 2], [0, 2], [1, -1], [1, "2"]):
@@ -168,12 +193,10 @@ def check_benchmarks(work, check):
     for kind in ("current", "historical"):
         fixture(kind, rows=[row, dict(row, sha256="b" * 64)])
         check(1, f"SHA-256 differs from the {label} release asset")
-    fixture()
-    docs[1].write_text(docs[1].read_text().replace("release-benchmark: current", "release-benchmark: historical"))
-    check(1, "README.md and README.zh-CN.md disagree")
-    fixture()
-    docs[0].write_text(docs[0].read_text().replace("release-benchmark: current", "no marker"))
-    check(1, "README.md needs one marked release summary")
+    for replacement in ("", "<!-- release-benchmark: current -->\n" * 2):
+        fixture()
+        report.write_text(report.read_text().replace("<!-- release-benchmark: current -->\n", replacement))
+        check(1, "needs one marked release log")
     fixture("historical", newer, newer, "b" * 64)
     for doc in docs:
         doc.write_text(doc.read_text() + f"\n### Source\n\n{label} (source)\n")
@@ -208,7 +231,7 @@ def main():
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
         main.write_text(source)
-        for stem in ("docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
             translated = work / (stem + ".zh-CN.md")
             translated.write_text(translated.read_text() + "\n999999\n")
             check(1, f"Mismatch in {stem}")

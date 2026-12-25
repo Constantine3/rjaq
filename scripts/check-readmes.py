@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import re
+from statistics import median
 import sys
 
 from benchmark_charts import REPORT, charts, read_table
@@ -51,45 +52,26 @@ def compare(stem):
     return not differences
 
 
-def release_claim(path, measured):
-    # Only the marked summary names the stable table. Other builds may print
-    # the same version, including elsewhere in the same performance section.
-    text = path.read_text(encoding="utf-8")
-    marker = r"^### (.+)\n\n<!-- release-benchmark: (current|historical) -->\n(.+)"
-    blocks = re.findall(marker, text, re.M)
-    if len(blocks) != 1 or text.count("<!-- release-benchmark:") != 1:
-        raise ValueError(f"{path} needs one marked release summary for {measured}")
-    heading, kind, line = blocks[0]
-    links = re.findall(r"\[(rjaq [0-9]+\.[0-9]+\.[0-9]+)\]\(([^)]+)\)", line)
-    if len(links) != 1:
-        raise ValueError(f"{path} needs one linked {measured} sample log")
-    label, link = links[0]
-    version = measured.removeprefix("rjaq ")
-    if label != measured or re.findall(r"[0-9]+\.[0-9]+\.[0-9]+", heading) != [version]:
-        raise ValueError(f"{path} labels '{heading}' as {label}, stable table reports {measured}")
-    expected = f"docs/benchmarks/v{version}.jsonl"
-    if link != expected:
-        raise ValueError(f"{path} links {link} for {measured}, expected {expected}")
-    return kind, Path(link)
-
-
 def check_release():
     versions, _ = read_table()
     measured = versions[0]
     if not re.fullmatch(r"rjaq [0-9]+\.[0-9]+\.[0-9]+", measured):
         raise ValueError(f"{REPORT} has invalid release {measured}")
-    claims = [release_claim(Path(name), measured) for name in ("README.md", "README.zh-CN.md")]
-    (kind, log), (other, _) = claims
-    if kind != other:
-        raise ValueError(f"README.md and README.zh-CN.md disagree on current or historical {measured}")
 
-    # A historical comparison keeps the identity recorded in its report.
-    # A current one must also describe the CLI and the packaged executable.
-    version = measured.removeprefix("rjaq ")
-    # Source comparisons elsewhere may use the same table format and version.
+    # Source builds elsewhere in the report can print the same version.
     report = REPORT.read_text(encoding="utf-8")
     section = report.partition("\n### Measurement log\n")[2]
     section = re.split(r"^#{1,3} ", section, maxsplit=1, flags=re.M)[0]
+    marker = r"^<!-- release-benchmark: (current|historical) -->\n(.+)"
+    match = re.search(marker, section, re.M)
+    if not match or report.count("<!-- release-benchmark:") != 1:
+        raise ValueError(f"{REPORT} needs one marked release log in 'Measurement log'")
+    kind, line = match.groups()
+    version = measured.removeprefix("rjaq ")
+    link = f"benchmarks/v{version}.jsonl"
+    if re.findall(r"\[(rjaq [\d.]+)\]\(([^)]+)\)", line) != [(measured, link)]:
+        raise ValueError(f"{REPORT} must link [{measured}]({link}) in 'Measurement log'")
+    log = REPORT.parent / link
     identities = re.findall(r"^\| `rjaq` \| ([^ |]+) \| `([0-9a-f]{64})` \|$", section, re.M)
     if len(identities) != 1 or identities[0][0] != version:
         raise ValueError(f"{REPORT} needs one release asset digest for {measured} in 'Measurement log'")
@@ -107,7 +89,7 @@ def check_release():
 
     if not log.is_file():
         raise ValueError(f"Missing sample log {log} for {measured}")
-    found = False
+    measurements = []
     with log.open(encoding="utf-8") as rows:
         for number, line in enumerate(rows, 1):
             try:
@@ -122,6 +104,8 @@ def check_release():
                 raise ValueError(f"{log}:{number} reports {row.get('version')}, expected {measured}")
             if row.get("sha256") != digest:
                 raise ValueError(f"{log}:{number} SHA-256 differs from the {measured} release asset")
+            if "bytes" in row and (type(row["bytes"]) is not int or row["bytes"] < 0):
+                raise ValueError(f"{log}:{number} invalid input size for {measured}")
             if not isinstance(row.get("samples"), list) or not row["samples"]:
                 raise ValueError(f"{log}:{number} missing samples for {measured}")
             for i, pair in enumerate(row["samples"], 1):
@@ -130,27 +114,60 @@ def check_release():
                         or pair[0] == 0):
                     raise ValueError(f"{log}:{number} invalid sample {i} for {measured}, "
                                      "expected positive ms and nonnegative peak RSS")
-            found = True
-    if not found:
+            measurements.append(row)
+    if not measurements:
         raise ValueError(f"{log} has no measurements for {measured}")
+    return measured, measurements
+
+
+def sample_figures(row):
+    """Match the report's two-decimal presentation of raw time, RSS and input size."""
+    times, peaks = zip(*row["samples"])
+    figures = {f"{median(times):.2f} ms", f"{median(peaks):.2f} MiB"}
+    if "bytes" in row:
+        figures.add(f"{row['bytes'] / 2**20:.2f} MiB")
+    return figures
+
+
+def check_charts(measured, measurements):
+    # The report owns the full gallery, even when no chart appears on the homepage.
+    report = REPORT.read_text(encoding="utf-8")
+    gallery = set()
+    for path, expected in charts():
+        gallery.add(path.as_posix())
+        if f"]({path.name})" not in report:
+            raise ValueError(f"{REPORT} must link {path.name}")
+        if not path.is_file() or path.read_text(encoding="utf-8") != expected:
+            raise ValueError(f"Regenerate {path} with python3 scripts/benchmark_charts.py")
+
+    for suffix in ("", ".zh-CN"):
+        path = Path(f"README{suffix}.md")
+        prose = re.sub(r"```.*?```", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for section in re.split(r"^#+ .+$", prose, flags=re.M):
+            images = re.findall(r"!\[[^\]]*\]\((docs/[^)]+-benchmarks(?:\.zh-CN)?\.svg)\)", section)
+            labels = re.findall(r"\[(rjaq [\d.]+)\]\(docs/ai-benchmarks\.md#stable-releases\)", section)
+            if not images and not labels:
+                continue
+            for image in images:
+                if not image.endswith(f"-benchmarks{suffix}.svg") or image not in gallery:
+                    raise ValueError(f"{path} has an invalid localized chart {image}")
+            if labels != [measured]:
+                raise ValueError(f"{path} must link the benchmark to the {measured} comparison")
+            # A highlighted result should describe one query, even when both
+            # translations repeat the same typo or mix the best of two rows.
+            figures = set(re.findall(r"\d+(?:\.\d+)? (?:ms|MiB)\b", section))
+            if figures and not any(figures <= sample_figures(row) for row in measurements):
+                raise ValueError(f"{path} benchmark figures do not match a single {measured} sample row")
 
 
 def main():
     checks = [compare(stem) for stem in ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting")]
     try:
-        check_release()
+        measured, measurements = check_release()
+        check_charts(measured, measurements)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         checks.append(False)
-    for path, expected in charts():
-        readme = Path("README.zh-CN.md" if ".zh-CN." in path.name else "README.md")
-        images = re.findall(r"!\[[^\]]+\]\(([^)]+)\)", readme.read_text(encoding="utf-8"))
-        if path.as_posix() not in images:
-            print(f"{readme} must embed {path}", file=sys.stderr)
-            return 1
-        if not path.is_file() or path.read_text(encoding="utf-8") != expected:
-            print(f"Regenerate {path} with python3 scripts/benchmark_charts.py", file=sys.stderr)
-            return 1
     if not all(checks):
         return 1
     print("Bilingual documentation matches. Benchmark charts are up to date.")

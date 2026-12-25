@@ -1,4 +1,4 @@
-"""Render the README charts from the stable-release table in docs/ai-benchmarks.md."""
+"""Render bilingual charts from the stable-release table in docs/ai-benchmarks.md."""
 
 from html import escape
 from math import ceil, isfinite
