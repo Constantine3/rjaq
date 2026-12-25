@@ -57,6 +57,44 @@ def jsonl(rows):
 
 
 class ReleaseChecks(unittest.TestCase):
+    def test_license_files(self):
+        def git(repo, *args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        def tree(repo, names):
+            repo.mkdir(exist_ok=True)
+            git(repo, "init", "-q")
+            for name in names:
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+            git(repo, "add", "--", *names)
+            return git(repo, "write-tree")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)):
+            root = release.ROOT
+            upstream = root / ".rattle"
+            project = ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt")
+            library = "rattle/library/core/src/third_party/unicode/LICENSE"
+            other = "rattle/library/third_party/wide/LICENSE-APACHE.txt"
+            notices = ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE", library, other)
+            revision = tree(root, project)
+            toolchain = tree(upstream, (*notices, "rattle/library/code.rt", "bootstrap/LICENSE"))
+            (root / "LICENSE").write_bytes(b"edited")
+            (upstream / library).with_name("NOTICE").write_bytes(b"untracked")
+            (upstream / other).unlink()
+            (upstream / other).symlink_to(root / "LICENSE")
+            git(upstream, "add", "--", other)
+            self.assertEqual(release.license_files(revision, toolchain), {
+                **{"licenses/" + name: name.encode() for name in project},
+                **{"licenses/rattle/" + name: name.encode() for name in notices},
+            })
+            with self.assertRaisesRegex(ValueError, "regular license file"):
+                release.license_files(revision, git(upstream, "write-tree"))
+            git(root, "rm", "--cached", "--", "THIRD_PARTY_NOTICES.md")
+            with self.assertRaisesRegex(ValueError, "missing license file"):
+                release.license_files(git(root, "write-tree"), toolchain)
+
     def test_upstream_profiles(self):
         # Pin the published totals without copying the per-suite inventory.
         for options, totals in [
@@ -130,6 +168,10 @@ class ReleaseChecks(unittest.TestCase):
 
 class ReportChecks(unittest.TestCase):
     def setUp(self):
+        self.notices = {"licenses/LICENSE": b"test license\n"}
+        licenses = patch.object(release, "license_files", return_value=self.notices)
+        licenses.start()
+        self.addCleanup(licenses.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -166,7 +208,7 @@ class ReportChecks(unittest.TestCase):
         self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)
         self.assertEqual(self.verify(fresh=True), self.digest)
         with zipfile.ZipFile(self.archive) as bundle:
-            self.assertEqual(set(bundle.namelist()), {*release.REPORTS, "verified.sha256"})
+            self.assertEqual(set(bundle.namelist()), {*release.REPORTS, *self.notices, "verified.sha256"})
             self.assertIsNone(bundle.testzip())
         checksum = release.sha(self.archive)
         self.assertEqual(self.verify(), self.digest)
@@ -174,6 +216,23 @@ class ReportChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "revision"):
             self.verify("other")
         (self.root / "performance/traces.jsonl").write_bytes(jsonl(self.rows["traces"][1:]))
+        with self.assertRaisesRegex(ValueError, "incomplete verification results"):
+            self.verify()
+
+    def test_manifest_and_extracted_repack(self):
+        self.verify(fresh=True)
+        extracted = self.root / "extracted"
+        with zipfile.ZipFile(self.archive) as bundle:
+            bundle.extractall(extracted)
+        for folder in (self.root, extracted):
+            subprocess.run(["sha256sum", "-c", "--quiet", "verified.sha256"], cwd=folder, check=True)
+        self.assertIn("  licenses/LICENSE\n", (extracted / "verified.sha256").read_text())
+        self.assertEqual((extracted / "licenses/LICENSE").read_bytes(), self.notices["licenses/LICENSE"])
+        checksum = release.sha(self.archive)
+        self.root = extracted
+        self.verify()
+        self.assertEqual(release.sha(self.archive), checksum)
+        self.notices["licenses/LICENSE"] = b"changed\n"
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
             self.verify()
 
