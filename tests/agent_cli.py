@@ -458,6 +458,29 @@ class AgentCLI(unittest.TestCase):
                     if p.poll() is None:
                         p.kill()
 
+    def test_wide_object_fields(self):
+        # Keep the CLI's normal stack. Both wrappers enter the ordinary
+        # evaluator even if a top-level summary can use a specialized plan.
+        row = {"a": {"r": [{"x": 1}, {"x": 3}]}}
+        for width in (1024, 2048):
+            result = {f"f{i}": 4 for i in range(width)}
+            want = (json.dumps(result, separators=(",", ":")) + "\n").encode()
+            identity = "def original: .; original | "
+            for path in (".a.r", '.a["r"]', '.["a"].r', '.["a"]["r"]'):
+                fields = ",".join(f"f{i}:({path} | map(.x) | add)" for i in range(width))
+                for prefix, data in [(".data | ", {"data": row}), (identity, row)]:
+                    with self.subTest(width=width, prefix=prefix, path=path):
+                        p = run(self.program, ["-c", prefix + "{" + fields + "}"], json.dumps(data).encode())
+                        self.assertEqual((p.returncode, p.stderr), (0, b""))
+                        self.assertEqual(p.stdout, want)
+            fields = ",".join(f"f{i}:.[1].x" for i in range(width))
+            p = run(self.program, ["-cs", identity + "{" + fields + "}"], b'{"x":0}\n{"x":4}\n')
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(p.stdout, want)
+        errors = ",".join(f"f{i}:map(error({i}))" for i in range(1024))
+        p = run(self.program, ["-c", "try {" + errors + "} catch ."], b"[1]")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"0\n", b""))
+
     def test_group_failure_emits_nothing(self):
         args = ["--unbuffered", "-cs", "--max-group-bytes", "1024",
                 "group_by(.k) | map(.[0].v.n) | .[]"]
