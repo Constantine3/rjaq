@@ -7,11 +7,32 @@
 
 ## 后续发布计划
 
-0.15.1 之后直接发布 [0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0)。
-该版本包含原计划在 0.15.2 和 0.15.3 中发布的改进，以及
-[#44 评审计划](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)中的全部新增过滤器。
+### 0.17.0 · 智能体命令行可靠性与查询预检
 
-下一版的版本号和发布日期尚未确定。候选工作见[开放的议题](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)。
+[0.17.0 里程碑](https://github.com/Constantine3/rjaq/milestone/7)的目标是让智能体在发送长日志前检查查询，
+在失败时依据错误码判断原因，并在执行后按文件查看资源用量。
+[总跟踪 #108](https://github.com/Constantine3/rjaq/issues/108)记录各项进展和验收依据。发布日期尚未确定。
+
+| 计划任务与优先级 | 直接依赖 |
+|---|---|
+| [#109](https://github.com/Constantine3/rjaq/issues/109) · **P0** · 让各命令行模式共用查询和分组限制的静态检查 | 无 |
+| [#110](https://github.com/Constantine3/rjaq/issues/110) · **P0** · 用 `--check` 在读取数据前预检查询 | #109 |
+| [#111](https://github.com/Constantine3/rjaq/issues/111) · **P0** · 为 `--json-errors` 增加稳定的错误码 | #109 |
+| [#112](https://github.com/Constantine3/rjaq/issues/112) · **P1** · 在 `--group-stats` 中按文件报告输入记录数、输出值数、分组数和执行计划 | #109 |
+| [#113](https://github.com/Constantine3/rjaq/issues/113) · **P1** · 用 `--explain` 以 JSON 展示选定的输入计划 | #110 |
+| [#114](https://github.com/Constantine3/rjaq/issues/114) · **P1** · 用 Rattle 合约验证输入计划的适用条件和分组限制检查 | #109 |
+| [#115](https://github.com/Constantine3/rjaq/issues/115) · **P1** · 以 0.16.0 为基线，验证命令行兼容性并对比性能 | #110、#111、#112、#113、#114 |
+| [#116](https://github.com/Constantine3/rjaq/issues/116) · **P0** · 更新双语文档并完成发布验证 | #115 |
+
+先完成 #109，再并行推进 #110、#111、#112 和 #114。
+#113 复用 #110 的预检流程。#115 将这 5 项改动放在同一候选版本上验证，
+通过后再开展 #116。P0 是本版必须交付的工作，P1 也已纳入本版计划。
+
+计划新增的 `--check` 和 `--explain` 都不执行过滤器，也不读取待处理的数据。
+它们仍可能读取过滤器文件、模块和绑定到变量的文件。预检成功无法保证输入数据有效，
+也无法预测实际峰值内存或溢写量。运行时统计见 `--group-stats`。
+
+其他提案见[开放的议题](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)。
 每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
 
 ## 贡献、检查与发布
@@ -168,6 +189,10 @@ rjaq 采用 [MIT 许可证](../LICENSE)，标准库和测试材料的许可见[�
   [原生测试](../src/tests.rt)核对生成器结果、局部重定义和报错顺序。
 
 ### 0.16.0 · 分组内存、宽表输出和 jq 过滤器
+
+0.15.1 之后直接发布 [0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0)。
+该版本包含原计划在 0.15.2 和 0.15.3 中发布的改进，以及
+[#44 评审计划](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)中的全部新增过滤器。
 
 - 未设置分组预算时，`min_by` 或 `max_by` 的一个结果发生类型变化，
   现在最多影响 256 个分组的存储方式

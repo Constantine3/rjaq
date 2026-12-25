@@ -8,12 +8,37 @@ track elapsed time and peak resident memory (RSS).
 
 ## Planned releases
 
-[0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) follows
-0.15.1 directly. It includes the work tentatively assigned to 0.15.2 and
-0.15.3 and all the filter additions in the [review plan for #44](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790).
+### 0.17.0 · Agent CLI reliability and query preflight
 
-The next version and date are open. See the [open issues](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)
-for proposed work. Each release needs a user-visible improvement with
+The [0.17.0 milestone](https://github.com/Constantine3/rjaq/milestone/7) aims to let agents check a query
+before sending a long log, use an error code to identify a failure and inspect resource
+use per file after a run. [Tracker #108](https://github.com/Constantine3/rjaq/issues/108)
+records progress and evidence for each task. The release date is open.
+
+| Planned work and priority | Direct prerequisites |
+|---|---|
+| [#109](https://github.com/Constantine3/rjaq/issues/109) · **P0** · Share static query and grouping limit checks across CLI modes | None |
+| [#110](https://github.com/Constantine3/rjaq/issues/110) · **P0** · Validate queries with `--check` before reading data | #109 |
+| [#111](https://github.com/Constantine3/rjaq/issues/111) · **P0** · Add stable error codes to `--json-errors` | #109 |
+| [#112](https://github.com/Constantine3/rjaq/issues/112) · **P1** · Report input and output counts, group counts and the plan per file in `--group-stats` | #109 |
+| [#113](https://github.com/Constantine3/rjaq/issues/113) · **P1** · Show the selected input plan as JSON with `--explain` | #110 |
+| [#114](https://github.com/Constantine3/rjaq/issues/114) · **P1** · Prove planner eligibility and grouping limit checks with Rattle contracts | #109 |
+| [#115](https://github.com/Constantine3/rjaq/issues/115) · **P1** · Check CLI compatibility and measure performance against 0.16.0 | #110, #111, #112, #113, #114 |
+| [#116](https://github.com/Constantine3/rjaq/issues/116) · **P0** · Update bilingual documentation and verify the release | #115 |
+
+Start with #109. Then #110, #111, #112 and #114 can proceed in parallel.
+#113 reuses the preflight path from #110. Check all 5 changes together on one
+candidate in #115 before starting #116. P0 marks the essential release work.
+P1 tasks are also in scope.
+
+The proposed `--check` and `--explain` modes will skip filter execution and
+leave input data unread. Both may load filter files, modules and files
+bound to variables.
+A successful preflight cannot guarantee valid input or predict peak memory
+or spill volume. Use `--group-stats` for runtime measurements.
+
+See the [open issues](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)
+for other proposals. Each release needs a user-visible improvement with
 evidence in the release notes.
 
 ## Contributing, checks and releases
@@ -199,6 +224,10 @@ when a specific change has a testable outcome.
   check generator results, local overrides and error order.
 
 ### 0.16.0 · Group memory, wide outputs and jq filters
+
+[0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) follows
+0.15.1 directly. It includes the work tentatively assigned to 0.15.2 and
+0.15.3 and all the filter additions in the [review plan for #44](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790).
 
 - Without a group budget, a change of type in a `min_by` or `max_by` result
   now affects storage for at most 256 groups
