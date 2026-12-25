@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -65,10 +66,99 @@ def check_planner_failure(work):
     replay_failure(report["program"], output, report)
 
 
+def check_benchmarks(work, check):
+    """Start every mutation from a small, valid release comparison."""
+    report = work / "docs/ai-benchmarks.md"
+    text = report.read_text()
+    version = re.search(r"^\| Workload \| rjaq ([0-9.]+) \|", text, re.M)[1]
+    digest = "a" * 64
+    text = re.sub(r"^\| `rjaq` \| [^ |]+ \| `[0-9a-f]{64}` \|$",
+                  f"| `rjaq` | {version} | `{digest}` |", text, flags=re.M)
+    report.write_text(text)
+    source = work / "src/main.rt"
+    original = source.read_text()
+    formula = work / "Formula/rjaq.rb"
+    log = work / f"docs/benchmarks/v{version}.jsonl"
+    docs = [work / name for name in ("README.md", "README.zh-CN.md")]
+    baseline = [doc.read_text() for doc in docs]
+    label = f"rjaq {version}"
+    link = f"[{label}](docs/benchmarks/v{version}.jsonl)"
+    row = dict(program="rjaq", version=label, sha256=digest, samples=[[1, 2]])
+    controls = [dict(row, program=role, version="other", sha256="b" * 64)
+                for role in ("before", "jq", "jaq")]
+
+    def fixture(kind="current", cli=version, package=version, asset=digest, rows=None):
+        for doc, content in zip(docs, baseline):
+            doc.write_text(re.sub(r"release-benchmark: (current|historical)", "release-benchmark: " + kind, content))
+        source.write_text(re.sub(r'println!\("rjaq [0-9.]+"\)', f'println!("rjaq {cli}")', original))
+        formula.write_text(f'  version "{package}"\n  sha256 "{asset}"\n')
+        log.write_text("".join(json.dumps(r) + "\n" for r in controls + ([row] if rows is None else rows)))
+
+    ok = "Benchmark charts are up to date"
+    newer = "999.0.0"
+    fixture("historical", newer, newer, "b" * 64)
+    check(0, ok)
+    fixture()
+    check(0, ok)
+    for package in (version, newer):
+        fixture(cli=newer, package=package)
+        check(1, f"Current table reports {label}, src/main.rt reports")
+    fixture(package=newer)
+    check(1, "Formula/rjaq.rb version differs")
+    fixture(asset="b" * 64)
+    check(1, "Formula/rjaq.rb SHA-256 differs")
+    for targets in ([docs[0]], [docs[1]], docs):
+        fixture()
+        for doc in targets:
+            doc.write_text(label + "\n" + doc.read_text().replace(link, link.replace(label, "rjaq 7.7.7")))
+        check(1, f"{targets[0].name} labels")
+    fixture()
+    for doc in docs:
+        # A matching source label even inside the marked section cannot rescue a stale label.
+        doc.write_text(doc.read_text().replace(link, link.replace(label, "rjaq 7.7.7") + f" {label} (source)"))
+    check(1, f"as rjaq 7.7.7, stable table reports {label}")
+    fixture()
+    for doc in docs:
+        doc.write_text(doc.read_text().replace(link, f"[{label}](docs/benchmarks/v7.7.7.jsonl)"))
+    check(1, "README.md links docs/benchmarks/v7.7.7.jsonl")
+    fixture()
+    log.unlink()
+    check(1, f"Missing sample log docs/benchmarks/v{version}.jsonl")
+    fixture(rows=[])
+    check(1, f"no measurements for {label}")
+    fixture(rows=[dict(row, samples=[])])
+    check(1, f"missing samples for {label}")
+    for invalid in (None, [1], [True, 2], [0, 2], [1, -1], [1, "2"]):
+        fixture(rows=[dict(row, samples=[[1, 2], invalid])])
+        check(1, f"invalid sample 2 for {label}")
+    fixture(rows=[row, dict(row, version="rjaq 7.7.7")])
+    check(1, f"reports rjaq 7.7.7, expected {label}")
+    for kind in ("current", "historical"):
+        fixture(kind, rows=[row, dict(row, sha256="b" * 64)])
+        check(1, f"SHA-256 differs from the {label} release asset")
+    fixture()
+    docs[1].write_text(docs[1].read_text().replace("release-benchmark: current", "release-benchmark: historical"))
+    check(1, "README.md and README.zh-CN.md disagree")
+    fixture()
+    docs[0].write_text(docs[0].read_text().replace("release-benchmark: current", "no marker"))
+    check(1, "README.md needs one marked release summary")
+    fixture("historical", newer, newer, "b" * 64)
+    for doc in docs:
+        doc.write_text(doc.read_text() + f"\n### Source\n\n{label} (source)\n")
+    check(0, ok)
+    # A source build can share the release version and have its own binary.
+    source_table = ("\n## Source build\n\n| Role | Version | Executable SHA-256 |\n|---|---|---|\n"
+                    f"| `rjaq` | {version} | `{'b' * 64}` |\n")
+    report.write_text(text + source_table)
+    check(0, ok)
+    report.write_text(text.replace(digest, "missing") + source_table.replace("b" * 64, digest))
+    check(1, f"needs one release asset digest for {label}")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
-        for directory in ("src", "scripts", "docs"):
+        for directory in ("src", "scripts", "docs", "Formula"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("README.md", "README.zh-CN.md"):
             shutil.copy(ROOT / name, work)
@@ -88,9 +178,11 @@ def main():
         roadmap = work / "docs/roadmap.zh-CN.md"
         roadmap.write_text(roadmap.read_text() + "\n999999\n")
         check(1, "Mismatch in docs/roadmap")
+        shutil.copy(ROOT / "docs/roadmap.zh-CN.md", roadmap)
+        check_benchmarks(work, check)
         check_differential_failure(work)
         check_planner_failure(work)
-    print("Rejected both broken fixtures and replayed differential and planner failures")
+    print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
 
 
 if __name__ == "__main__":
