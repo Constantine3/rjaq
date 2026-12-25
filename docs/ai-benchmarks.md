@@ -2026,3 +2026,89 @@ rjaq reports an error for nonstandard numbers such as `.5` or `2.`.
 With `--stream-errors`, recovery skips the rest of the damaged line.
 Unescaped newlines inside strings can produce different positions or
 additional diagnostics. Use one complete JSON record per line for recovery.
+
+## Agent CLI integration on bd1c4a1
+
+Both programs print `rjaq 0.16.0`. This is a development comparison.
+The input planning and error changes were measured together.
+
+| Revision | Linux x86-64 executable SHA-256 |
+|---|---|
+| [0.16.0 release](https://github.com/Constantine3/rjaq/tree/v0.16.0) | `cdb674684c4193ae88f621d41967f317153eed5ed7c5515a1ea0e532fc56df46` |
+| [Source bd1c4a1](https://github.com/Constantine3/rjaq/tree/bd1c4a17cd60e60ca48d85142457a224850c740a) | `ef946e4d5653324ddb841bb9a0bc32248a122062c3078928520a351f6b4c8a1f` |
+
+On an AMD EPYC 7K62, each suite used CPU 7, one warm-up and five
+shuffled rounds with seed 617. Every run checked exact output bytes.
+The logs contain the input, answer and executable digests, sample order,
+elapsed milliseconds and peak RSS in MiB. Cells show median ms / median peak RSS in MiB.
+Percentages and on/off differences use the unrounded samples.
+The source uses the same interpreter as the linked revision. Apply the
+benchmark runner from this change to reproduce the added statistics suite.
+
+### Functional checks
+
+The [integration test](../tests/agent_cli.py) runs the synthetic trace through
+preflight, plan inspection and execution at 1,048,576 and 4,096 bytes.
+Both limits yielded 10 inputs, 6 first-stage keys and one array of two runs.
+Only the smaller budget spilled. The 281 output bytes including LF had SHA-256
+`8c319d00b6e7b8a8cac13aa1e7f4b2ed53adc4db23887ea29fa1ea3e05cf5d4d`
+on both builds. With either budget, `length` failed in all three source modes
+with status 2, category `io` and code `unsupported_group_plan`.
+
+The source passed both Rattle verdict comparisons and the
+[planner contracts](https://github.com/Constantine3/rjaq/pull/127),
+268 native tests, 67 differential cases, 2,830 planner comparisons,
+637 spill CLI runs plus formatting comparisons, 1,051 streaming comparisons
+with the release baseline and 1,528 cases from the pinned upstream profile.
+Run `python3 tests/ci_checks.py` to inject and replay planner and differential
+failures, including wrong answers returned by both sides of a comparison.
+
+### Timing and memory
+
+[General controls](benchmarks/agent-bd1c4a1-general.jsonl).
+No median increased by both more than 10% and more than 2 ms.
+Peak RSS growth stayed below 2 MiB. No second batch was required.
+
+| Query | 0.16.0 | Source | Time change |
+|---|---:|---:|---:|
+| copy | 648.123 / 2.137 | 648.245 / 2.250 | +0.02% |
+| dynamic | 692.167 / 2.262 | 702.335 / 2.250 | +1.47% |
+| update | 788.683 / 2.262 | 812.124 / 2.375 | +2.97% |
+| sort | 218.113 / 84.840 | 218.355 / 84.832 | +0.11% |
+| input | 218.114 / 2.387 | 219.544 / 2.375 | +0.66% |
+| int | 32.216 / 2.387 | 35.082 / 2.375 | +8.90% |
+
+[Equivalent spellings](benchmarks/agent-bd1c4a1-equivalent.jsonl).
+Across 14 queries the median time changes ranged from -2.11% to +3.78%.
+Each spelling is compared with itself on the other executable.
+
+[Reporting cost](benchmarks/agent-bd1c4a1-group-stats.jsonl).
+Each run grouped 65,536 input integers into 128 keys and produced one
+array of counts. The byte limits were 16,777,216 for memory and 65,536
+for spill. With statistics enabled the runner checked the spill route and
+output size, plus per-file logical counters on the source build.
+
+| Query | 0.16.0 | Source | Time change |
+|---|---:|---:|---:|
+| memory.off | 37.597 / 7.262 | 37.458 / 7.250 | -0.37% |
+| memory.on | 38.564 / 7.262 | 37.688 / 7.250 | -2.27% |
+| spill.off | 102.941 / 2.637 | 101.380 / 2.625 | -1.52% |
+| spill.on | 103.202 / 2.637 | 100.874 / 2.625 | -2.26% |
+
+Within the source build, the difference between the on and off medians was
++0.231 ms in memory and -0.506 ms with spills.
+For the release it was +0.967 ms and +0.261 ms,
+respectively. Small differences can reflect run-to-run variation.
+
+Use the verified release binary at `./out/rjaq-0.16.0` and the checked
+source executable at `./bazel-bin/rjaq`. Run from the repository root.
+Choose an available CPU on the measurement host.
+
+```sh
+for suite in general equivalent group-stats
+do
+  set -- --suite "$suite" --before ./out/rjaq-0.16.0 --rjaq ./bazel-bin/rjaq --repeat 5 --seed 617
+  taskset -c 7 python3 scripts/bench-queries.py "$@" > "out/$suite.jsonl"
+  python3 scripts/bench-queries.py "$@" --check-report "out/$suite.jsonl"
+done
+```

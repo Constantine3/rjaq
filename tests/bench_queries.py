@@ -38,6 +38,28 @@ class WinnerQueries(unittest.TestCase):
 
 
 class GeneralQueries(unittest.TestCase):
+    def test_group_statistics(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = bench.group_stats(Path(temp))
+            for route in ("memory", "spill"):
+                on, off = cases[route + ".on"], cases[route + ".off"]
+                self.assertEqual(on.source, off.source)
+                self.assertEqual(on.source.read_bytes().splitlines().count(b"0"), 512)
+                self.assertEqual(json.loads(on.expected), [512] * 128)
+                self.assertEqual(on.expected, off.expected)
+                self.assertEqual([a for a in on.args if a != "--group-stats"], off.args)
+                stats = dict(limit_bytes=int(on.args[2]), spill_bytes=int(route == "spill"),
+                             output_bytes=len(on.expected))
+                bench.check_stats(json.dumps(stats), on, True)
+                with self.assertRaisesRegex(ValueError, "counters"):
+                    bench.check_stats(json.dumps(stats), on, False)
+                stats.update(file="<stdin>", plan="aggregate", input_rows=65536, group_count=128, output_rows=1)
+                bench.check_stats(json.dumps(stats), on, False)
+                for change in [dict(output_rows=True), dict(group_count=1), dict(limit_bytes=0),
+                               dict(output_bytes=0), dict(spill_bytes=int(route != "spill"))]:
+                    with self.assertRaises(ValueError):
+                        bench.check_stats(json.dumps({**stats, **change}), on, False)
+
     def test_reference_answers(self):
         with tempfile.TemporaryDirectory() as temp:
             cases = bench.general(Path(temp))
@@ -76,6 +98,23 @@ class Harness(unittest.TestCase):
     def check(self, rows, *extra):
         self.report.write_text("".join(json.dumps(r) + "\n" for r in rows))
         self.assertEqual(self.invoke(*extra, "--check-report", str(self.report)), [])
+
+
+class GroupStatsHarness(Harness):
+    suite = "group-stats"
+
+    def test_boolean_labels(self):
+        self.program.write_text("#!/bin/sh\necho test\n")
+        self.program.chmod(0o755)
+        with patch.object(bench, "measure", return_value=[1, 2]):
+            rows = self.invoke()
+        self.check(rows)
+        for i, row in enumerate(rows):
+            for field in ("stats", "spill"):
+                with self.subTest(case=row["case"], field=field):
+                    altered = {**row, field: int(row[field])}
+                    with self.assertRaisesRegex(SystemExit, "incorrect " + field):
+                        self.check([*rows[:i], altered, *rows[i + 1:]])
 
 
 class GeneralHarness(Harness):
@@ -328,7 +367,7 @@ class EquivalentHarness(Harness):
         # The first pair is the warmup. Use different denominators for identical binaries.
         reference = iter([[99, 99], [1, 6], [3, 2], [2.0004, 4], [4, 1], [1, 7]])
 
-        def measure(argv, case, root):
+        def measure(argv, case, root, is_reference):
             if argv == [str(before), "-c", ".usage.total"]:
                 return next(reference)
             if argv[1:] == ["-c", ".usage | .total"]:

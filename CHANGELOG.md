@@ -6,6 +6,17 @@ Check `rjaq --version` before upgrading. Each version links to its original
 notes on [GitHub Releases](https://github.com/Constantine3/rjaq/releases),
 where you can download the binaries and checksums. Dates are in UTC.
 
+## Unreleased
+
+The [Agent CLI comparison and raw samples](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
+cover development build `bd1c4a1` and the Linux x86-64 release. Both print
+`rjaq 0.16.0`. The measurements come from one host.
+
+- Across 6 general queries, the development build took 0.02% to 8.90% longer
+  at the median. Peak RSS increased by at most 0.113 MiB.
+- On that build, enabling `--group-stats` added 0.231 ms to the median
+  in-memory run and reduced the median by 0.506 ms when spilling to disk.
+
 ## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
 Upgrade directly from v0.15.1. This release combines the grouping and wide

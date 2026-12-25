@@ -6,6 +6,15 @@
 [GitHub Releases](https://github.com/Constantine3/rjaq/releases) 上的原始发布说明，
 可在那里下载二进制文件和校验文件。日期按 UTC 记录。
 
+## 尚未发布
+
+[智能体命令行对比及原始样本](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)涵盖开发版
+`bd1c4a1` 和 Linux x86-64 发行版。两者均显示 `rjaq 0.16.0`。所有测量均在同一台主机上完成。
+
+- 在 6 项通用查询中，开发版耗时中位数增加 0.02% 至 8.90%，峰值常驻内存最多增加 0.113 MiB。
+- 在该开发版中开启 `--group-stats` 后，内存分组的耗时中位数增加 0.231 毫秒，
+  溢写到磁盘时的耗时中位数减少 0.506 毫秒。
+
 ## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
 可从 v0.15.1 直接升级。本版同时改进了分组和宽表输出，并新增 jq 过滤器和 ASCII 输出。

@@ -65,6 +65,36 @@ def general(root):
     }
 
 
+def group_stats(root):
+    """Measure the reporting cost on identical in-memory and spilling inputs."""
+    source = root / "groups.jsonl"
+    source.write_bytes(b"".join(f"{i}\n".encode() for i in range(128)) * 512)
+    expected = compact([512] * 128)
+    cases = {}
+    for route, limit in [("memory", 16777216), ("spill", 65536)]:
+        for state, options in [("off", []), ("on", ["--group-stats"])]:
+            args = ["-cs", "--max-group-bytes", str(limit), *options, "group_by(.) | map(length)"]
+            cases[f"{route}.{state}"] = Case(source, args, expected,
+                                             {"stats": bool(options), "spill": route == "spill"})
+    return cases
+
+
+def check_stats(data, case, reference):
+    event = json.loads(data)
+    if not isinstance(event, dict) or event.get("limit_bytes") != int(case.args[2]):
+        raise ValueError("wrong grouping limit")
+    spilled = event.get("spill_bytes")
+    if type(spilled) is not int or spilled < 0 or (spilled > 0) != case.labels["spill"]:
+        raise ValueError("wrong spill behavior")
+    if event.get("output_bytes") != len(case.expected):
+        raise ValueError("wrong output byte count")
+    # The 0.16.0 control lacks the per-file fields.
+    expected = dict(file="<stdin>", plan="aggregate", input_rows=65536, group_count=128, output_rows=1)
+    if not reference or event.keys() & expected.keys():
+        if any(type(event.get(k)) is not type(v) or event[k] != v for k, v in expected.items()):
+            raise ValueError("wrong per-file grouping counters")
+
+
 def winners(root, sizes=(10_000, 100_000, 400_000)):
     """Integer winners, temporary or final exceptions, and a fully mixed table."""
     cases = {}
@@ -205,7 +235,7 @@ def identify(program):
     return dict(version=proc.stdout.decode().strip(), binary_sha256=digest(Path(path).read_bytes()))
 
 
-def measure(argv, case, root):
+def measure(argv, case, root, reference=False):
     rss, output = root / "rss", root / "stdout"
     cmd = ["/usr/bin/time", "-o", rss, "-f", "%M", *argv]
     with case.source.open("rb") as data, output.open("wb") as out:
@@ -213,8 +243,10 @@ def measure(argv, case, root):
         start = time.perf_counter_ns()
         proc = subprocess.run(cmd, stdin=data, stdout=target, stderr=subprocess.PIPE)
         ms = (time.perf_counter_ns() - start) / 1e6
-    if proc.returncode or proc.stderr:
+    if proc.returncode or (proc.stderr and not (case.labels or {}).get("stats")):
         raise ValueError(f"exit {proc.returncode}, stderr={proc.stderr[:200]!r}")
+    if (case.labels or {}).get("stats"):
+        check_stats(proc.stderr, case, reference)
     actual = proc.stdout if proc.stdout is not None else output.read_bytes()
     if actual != case.expected:
         raise ValueError(f"stdout mismatch, SHA-256 {digest(actual)}, expected {digest(case.expected)}")
@@ -272,7 +304,7 @@ def check_report(path, jobs, repeat):
         if row.keys() != expected.keys():
             raise ValueError(f"{key[0]}/{key[1]} missing or unexpected report fields")
         for field, value in expected.items():
-            if row[field] != value or (field == "control" and row[field] is not value):
+            if row[field] != value or (isinstance(value, bool) and row[field] is not value):
                 raise ValueError(f"{key[0]}/{key[1]} incorrect {field}")
 
 
@@ -293,7 +325,7 @@ def make_jobs(args, cases):
     return jobs
 
 
-SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults,
+SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults, "group-stats": group_stats,
           "input-fold": input_fold, "selection": selection, "winners": winners}
 
 
@@ -333,7 +365,7 @@ def run(args, root):
                 continue
             name, role = key
             try:
-                pair = measure(job["argv"], cases[name], root)
+                pair = measure(job["argv"], cases[name], root, role == "before")
             except (ValueError, OSError) as error:
                 raise ValueError(f"{name}/{role} {shlex.join(job['argv'])}: {error}") from error
             if iteration:
