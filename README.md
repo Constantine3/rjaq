@@ -112,6 +112,27 @@ with [explicit limits](docs/ai-benchmarks.md#explicit-group-limits).
 The six general controls ran 0.52%–7.16% slower. The ordinary evaluator
 took 4.47% longer on the same count.
 
+### Fixed fields with defaults
+
+On ordinary JSON records, the [source build with #25](docs/ai-benchmarks.md#fixed-fields-with-defaults)
+can read a fixed field with `// 0` or `// empty` without keeping the prompt in
+memory. With a 64 MiB prompt, peak RSS for both filters fell from
+**66.312 MiB to 2.062 MiB**. They took 48.80% and 50.25% less time.
+All three filters returned `314` and stayed below 8 MiB even with a 1 GiB prompt.
+
+Both builds report `0.14.0`. Each cell shows median **ms / peak RSS in MiB**
+over 5 runs on Linux x86-64 with the 64 MiB prompt.
+
+| Filter | `8ceeb6c` | [#25](https://github.com/Constantine3/rjaq/issues/25) |
+|---|---:|---:|
+| `.usage.total_tokens` | 20.894 / 2.062 | 20.382 / 2.062 |
+| `.usage.total_tokens // 0` | 39.925 / 66.312 | 20.443 / 2.062 |
+| `.usage.total_tokens // empty` | 40.649 / 66.312 | 20.224 / 2.062 |
+
+The direct lookup with a 32 MiB nested prompt took 1.65% longer.
+The largest slowdown among the [other controls](docs/ai-benchmarks.md#fixed-fields-with-defaults)
+was 4.05% for a dynamic lookup.
+
 ### Fixed object paths
 
 The [source build with #41](docs/ai-benchmarks.md#fixed-object-paths) reads

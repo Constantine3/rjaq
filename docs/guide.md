@@ -272,6 +272,14 @@ key wins. A pipeline such as `.messages[0].content | length` can also
 use this optimization. Dynamic indexes and general updates use the ordinary
 reader. A subtree returned in full still has to fit in memory.
 
+With [fixed fields and defaults](ai-benchmarks.md#fixed-fields-with-defaults),
+`.usage.total_tokens // 0` returns zero for a missing field, `null` or `false`.
+Use `.usage.total_tokens // empty` to skip those results. For a top-level
+`//`, the current source build can skip unrelated data when the path uses only
+mandatory object keys and the fallback is a scalar literal or the built-in
+`empty`. A fallback such as `.tail.num` can read the original record, so the
+reader keeps it in full.
+
 ```sh
 # Read one field without retaining the request.
 rjaq -c '.response.usage.total_tokens' examples/ai/context.json

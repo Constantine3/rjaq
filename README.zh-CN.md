@@ -107,6 +107,26 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 需要[显式限制](docs/ai-benchmarks.md#explicit-group-limits)时，请用表中第一种或第四种写法。
 六项通用对照的耗时增加了 0.52%–7.16%，普通求值器执行同一计数的耗时增加了 4.47%。
 
+### 带默认值的固定字段
+
+对普通 JSON 记录，[包含 #25 的源码构建](docs/ai-benchmarks.md#fixed-fields-with-defaults)
+用 `// 0` 或 `// empty` 读取固定字段时，无需在内存中保留提示词。
+提示词为 64 MiB 时，两种写法的峰值常驻内存（RSS）均从
+**66.312 MiB 降至 2.062 MiB**，耗时分别缩短了 48.80% 和 50.25%。
+提示词增至 1 GiB 时，三种写法仍都返回 `314`，峰值 RSS 均低于 8 MiB。
+
+两个构建的版本号均为 `0.14.0`。下表列出 Linux x86-64 上使用 64 MiB 提示词
+测量 5 次的中位数，每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 过滤器 | `8ceeb6c` | [#25](https://github.com/Constantine3/rjaq/issues/25) |
+|---|---:|---:|
+| `.usage.total_tokens` | 20.894 / 2.062 | 20.382 / 2.062 |
+| `.usage.total_tokens // 0` | 39.925 / 66.312 | 20.443 / 2.062 |
+| `.usage.total_tokens // empty` | 40.649 / 66.312 | 20.224 / 2.062 |
+
+提示词嵌套在对象内且大小为 32 MiB 时，直接读取字段的耗时增加了 1.65%。
+[其他对照](docs/ai-benchmarks.md#fixed-fields-with-defaults)中，动态字段查询的耗时增幅最大，为 4.05%。
+
 ### 固定对象路径
 
 [包含 #41 的源码构建](docs/ai-benchmarks.md#fixed-object-paths)读取 `usage.total` 时，

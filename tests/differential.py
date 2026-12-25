@@ -34,12 +34,49 @@ def cases(seed):
         yield "parse-first", flags, base, data + b'1\n{"id":', 5
 
 
-def check(program, output, seed, name, flags, query, data, status):
+def field_defaults():
+    missing = b'{"usage":{},"tail":{"num":42}}\n'
+    for rhs, fallback in [("0", b"0\n"), ("empty", b"")]:
+        query = ".usage.total // " + rhs
+        for name, data, out in [
+            ("missing", missing, fallback),
+            ("false", b'{"usage":{"total":false}}', fallback),
+            ("null", b'{"usage":{"total":null}}', fallback),
+            ("zero", b'{"usage":{"total":0}}', b"0\n"),
+            ("string", b'{"usage":{"total":""}}', b'""\n'),
+            ("duplicate", br'{"usage":{"total":7},"\u0075sage":{}}', fallback),
+            ("replaced", br'{"usage":7,"usage":{"\u0074otal":314}}', b"314\n"),
+        ]:
+            yield f"default-{rhs}-{name}", ["-e"], query, data, 0 if out else 4, out, b""
+        for name, data, out, message in [
+            ("parent", b'{"usage":7}', b"", b'cannot index 7 with "total"'),
+            ("array", b'{"usage":[]}', b"", b'cannot index [] with "total"'),
+            ("escape", br'{"usage":{"total":314,"bad":"\q"}}', b"",
+             b"input starting at line 1: invalid string escape at byte 30"),
+            ("late", b'{"usage":{"total":0}}\n{"usage":{"total":314},"bad":', b"0\n",
+             b"input starting at line 2: expected JSON value at byte 29"),
+        ]:
+            yield f"default-{rhs}-{name}", [], query, data, 5, out, b"Error: " + message + b"\n"
+
+    # Moving // through a pipe changes which record the fallback sees.
+    for name, query, out in [
+        ("sibling", ".usage.total // .tail.num", b"42\n"),
+        ("piped-sibling", ".usage.total | (. // .tail.num)", b"null\n"),
+        ("shadowed", "def empty: 9; .usage.total // empty", b"9\n"),
+    ]:
+        yield "default-" + name, [], query, missing, 0, out, b""
+
+
+def check(program, output, seed, name, flags, query, data, status, stdout=None, stderr=None):
     # A function definition prevents the input planner from fusing the filter.
-    plain = ["-c", *(["-s"] if "-s" in flags else []), "def ordinary: .; ordinary | (" + query + ")"]
+    shared = [flag for flag in flags if flag in ("-s", "-e")]
+    plain = ["-c", *shared, "def ordinary: .; ordinary | (" + query + ")"]
     optimized = ["-c", *flags, query]
-    report = dict(seed=seed, case=name, ordinary=plain, optimized=optimized, expected_status=status)
-    compare(program, output, report, data, (status,))
+    report = dict(case=name, ordinary=plain, optimized=optimized, expected_status=status)
+    if seed is not None:
+        report["seed"] = seed
+    expected = None if stdout is None else (status, stdout, stderr)
+    compare(program, output, report, data, (status,), expected)
 
 
 def compare(program, output, report, data, statuses, expected=None):
@@ -86,7 +123,10 @@ def main():
         for case in cases(seed):
             check(args.program, args.output, seed, *case)
             count += 1
-    print(f"{count} differential cases matched stdout, stderr and status for seeds {SEEDS}")
+    for case in field_defaults():
+        check(args.program, args.output, None, *case)
+        count += 1
+    print(f"{count} differential cases matched stdout, stderr and status (seeds {SEEDS} and fixed cases)")
 
 
 if __name__ == "__main__":

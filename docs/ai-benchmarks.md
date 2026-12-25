@@ -837,6 +837,109 @@ for suite in general equivalent; do
 done
 ```
 
+## Fixed fields with defaults
+
+With [#25](https://github.com/Constantine3/rjaq/issues/25), adding `// 0`
+or `// empty` to a fixed field lookup no longer keeps an unrelated prompt
+in memory. With a 64 MiB prompt, both filters saved 64.250 MiB of peak RSS.
+With a 32 MiB prompt inside `usage`, they saved 32.250 MiB. Every filter in
+the first table printed exactly `314\n`, exited with status 0 and left stderr empty.
+
+The reader validates each ordinary JSON record before the evaluator runs
+the original filter. This rule requires a top-level `//` with mandatory
+object keys on the left and a scalar literal or the built-in `empty` on
+the right. The [differential tests](../tests/differential.py) check the
+scope of the fallback. On `{"usage":{},"tail":{"num":42}}`, the filter
+`.usage.total // .tail.num` returns `42`. Moving the fallback into a pipe,
+`.usage.total | (. // .tail.num)`, returns `null`. A user-defined
+`empty` still takes precedence over the built-in.
+
+Both builds report `rjaq 0.14.0`. The parent
+[`8ceeb6c`](https://github.com/Constantine3/rjaq/commit/8ceeb6c344df4b67bcb2703fea4f2bda4a48f302)
+has Git tree `2fc71b920818aa0708785f2723580b2d46cd4f9a` under `src/`.
+The build with #25 has `6b64ea76268acb1cd5f33adedcc492d934371f8a`.
+Both executables matched their verdicts from
+[Rattle `3237c14`](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The [field samples](benchmarks/defaults-8ceeb6c.jsonl),
+[general controls](benchmarks/general-defaults-8ceeb6c.jsonl) and
+[equivalent filters](benchmarks/equivalent-defaults-8ceeb6c.jsonl) record
+the executable SHA-256 for `before` (parent) and `rjaq` (with #25).
+
+Measurements used CPU 26 on Linux x86-64 (AMD EPYC 9K65), Python 3.15.3
+and GNU time 1.9. Each build and filter ran once to warm up and five times
+in shuffled rounds with seed 617. Cells show independent medians of
+**wall time in ms / peak RSS in MiB**. Time includes process launch.
+Percentages use unrounded medians.
+
+| Prompt | Filter | `8ceeb6c` | With #25 | Time change |
+|---|---|---:|---:|---:|
+| 8 MiB | `.usage.total_tokens` | 3.928 / 2.062 | 3.905 / 2.062 | -0.60% |
+| 8 MiB | `.usage.total_tokens // 0` | 6.365 / 10.312 | 4.077 / 2.062 | -35.94% |
+| 8 MiB | `.usage.total_tokens // empty` | 6.242 / 10.312 | 3.887 / 2.062 | -37.72% |
+| 64 MiB | `.usage.total_tokens` | 20.894 / 2.062 | 20.382 / 2.062 | -2.45% |
+| 64 MiB | `.usage.total_tokens // 0` | 39.925 / 66.312 | 20.443 / 2.062 | -48.80% |
+| 64 MiB | `.usage.total_tokens // empty` | 40.649 / 66.312 | 20.224 / 2.062 | -50.25% |
+| 32 MiB inside `usage` | `.usage.total` | 11.072 / 2.062 | 11.255 / 2.062 | +1.65% |
+| 32 MiB inside `usage` | `.usage.total // 0` | 20.433 / 34.312 | 11.181 / 2.062 | -45.28% |
+| 32 MiB inside `usage` | `.usage.total // empty` | 20.358 / 34.312 | 11.152 / 2.062 | -45.22% |
+| 32 MiB inside `usage` | `.usage.total \| (. // 0)` | 11.306 / 2.062 | 11.057 / 2.062 | -2.20% |
+
+All 50 measured runs with #25 in this table used 2,112 KiB of peak RSS.
+The [scale test](../tests/stream_scale.py) raises the prompt size to 1 GiB
+with a 320 MiB address-space limit. The direct lookup and both defaults
+each used 2.06 MiB of peak RSS, below the 8 MiB limit.
+
+<details>
+<summary>General controls and equivalent filters</summary>
+
+The largest slowdown in the six general controls was 4.05% for `dynamic`.
+Among the equivalent filters, `fold.identity` took 2.59% longer. No control
+added both more than 10% and more than 2 ms, or more than 2 MiB of peak
+RSS. These timings are specific to this host and run.
+
+| Case | `8ceeb6c` | With #25 | Time change |
+|---|---:|---:|---:|
+| `copy` | 182.389 / 2.062 | 187.100 / 2.062 | +2.58% |
+| `dynamic` | 217.356 / 2.062 | 226.158 / 2.062 | +4.05% |
+| `update` | 243.914 / 2.062 | 250.257 / 2.062 | +2.60% |
+| `sort` | 90.391 / 84.703 | 90.206 / 84.699 | -0.21% |
+| `input` | 89.210 / 2.312 | 90.545 / 2.312 | +1.50% |
+| `int` | 13.579 / 2.312 | 13.656 / 2.312 | +0.57% |
+| `path.direct` | 11.393 / 2.062 | 10.975 / 2.062 | -3.67% |
+| `path.pipe` | 11.317 / 2.062 | 10.821 / 2.062 | -4.38% |
+| `path.parenthesized` | 11.264 / 2.062 | 11.018 / 2.062 | -2.19% |
+| `path.quoted` | 11.449 / 2.062 | 11.037 / 2.062 | -3.60% |
+| `fold.map` | 10.364 / 2.348 | 10.533 / 2.348 | +1.63% |
+| `fold.parenthesized` | 10.390 / 2.348 | 10.556 / 2.348 | +1.59% |
+| `fold.identity` | 10.509 / 2.348 | 10.782 / 2.348 | +2.59% |
+| `fold.collect` | 10.419 / 2.348 | 10.456 / 2.348 | +0.35% |
+| `group.count` | 40.432 / 6.098 | 40.345 / 6.098 | -0.22% |
+| `group.identity` | 40.482 / 6.098 | 40.117 / 6.098 | -0.90% |
+| `group.tail` | 40.342 / 6.098 | 40.078 / 6.098 | -0.65% |
+| `group.quoted` | 40.257 / 6.098 | 39.898 / 6.098 | -0.89% |
+| `group.key-identity` | 39.798 / 6.098 | 39.872 / 6.098 | +0.19% |
+| `group.ordinary` | 104.959 / 93.531 | 102.390 / 93.523 | -2.45% |
+
+</details>
+
+To repeat the measurements, build `//:rjaq` at `8ceeb6c` and copy
+`bazel-bin/rjaq` to `./out/issue-25/rjaq-before`. From the updated source,
+run the following commands with an available logical CPU on your machine.
+
+```sh
+set -eu
+bazel build //:rjaq
+cmp bazel-bin/rjaq bazel-bin/rjaq.verdict
+for suite in defaults general equivalent
+do
+  set -- --suite "$suite" --rjaq ./bazel-bin/rjaq \
+    --before ./out/issue-25/rjaq-before --repeat 5 --seed 617
+  taskset -c 26 python3 scripts/bench-queries.py "$@" > "$suite.jsonl"
+  python3 scripts/bench-queries.py "$@" --check-report "$suite.jsonl"
+done
+python3 tests/stream_scale.py ./bazel-bin/rjaq
+```
+
 ## Fixed object paths
 
 The [#41 change](https://github.com/Constantine3/rjaq/issues/41) lets the
@@ -848,8 +951,8 @@ record before the original filter runs. All four filters printed `314`
 followed by a newline with exit status 0 and empty stderr.
 
 This applies to ordinary JSON input with mandatory literal string keys.
-Quoted names can contain dots. Optional lookups, array indexes, computed
-keys and alternatives keep their previous plans.
+Quoted names can contain dots. At that revision, optional lookups, array
+indexes, computed keys and alternatives kept their previous plans.
 
 Both source builds report `rjaq 0.14.0`. The parent is
 [`de9f908`](https://github.com/Constantine3/rjaq/commit/de9f90830a6b47be2c4b3f239c83c7dfbfadd7a5).

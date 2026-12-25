@@ -111,6 +111,16 @@ fn object_path(expr: &Expr) -> Option<Vec<Value>> {
 }
 
 fn projection(expr: &Expr) -> Option<Vec<Value>> {
+    // The right side of // sees the original record. Only a scalar literal
+    // or the resolved builtin empty can ignore every sibling on a miss.
+    if let Expr::Alt(left, right) = expr {
+        match right.as_ref() {
+            Expr::Empty => (),
+            Expr::Literal(v) if !matches!(v, Value::Array(_) | Value::Object(_) | Value::Map(_)) => (),
+            _ => return None,
+        }
+        return object_path(left);
+    }
     if let Some(keys) = object_path(expr) { return Some(keys); }
     // Discard any partial match. The previous rule can still retain the
     // first path (including optional steps and fixed array indexes).

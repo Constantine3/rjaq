@@ -145,6 +145,34 @@ esac
             self.check([dict(rows[0], ms=rows[0]["ms"] + 1), *rows[1:]])
 
 
+class DefaultsHarness(Harness):
+    suite = "defaults"
+
+    def test_field_defaults_and_nested_control(self):
+        self.program.write_text("#!/bin/sh\necho 314\n")
+        self.program.chmod(0o755)
+        rows = self.invoke()
+        digests = {
+            "prompt8": "80599397e8bab2dd829a7b207844d5134e5ba0a27a2ef381b67bacb7bc402647",
+            "prompt64": "d838469ca31123242bd4fabd32bc13015a21254efd3dc097e719f08288a726da",
+            "nested32": "e4207caff01422cc2f58f97d50c8ba98dde1e97cacf413e25ac0422e7bda3ca7",
+        }
+        expected = {}
+        for name in digests:
+            field = ".usage.total" if name == "nested32" else ".usage.total_tokens"
+            expected[name + ".direct"] = field
+            expected[name + ".zero"] = field + " // 0"
+            expected[name + ".empty"] = field + " // empty"
+        expected["nested32.piped"] = ".usage.total | (. // 0)"
+        self.assertCountEqual([r["case"] for r in rows], expected)
+        for row in rows:
+            case = row["case"]
+            self.assertEqual(row["argv"], [str(self.program), "-c", expected[case]])
+            self.assertEqual(row["input_sha256"], digests[case.split(".")[0]])
+            self.assertEqual(row["output_sha256"], hashlib.sha256(b"314\n").hexdigest())
+        self.check(rows)
+
+
 class EquivalentHarness(Harness):
     suite = "equivalent"
 

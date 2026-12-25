@@ -64,9 +64,32 @@ def general(root):
     }
 
 
+def path_document():
+    return {"usage": {"prompt": "x" * (1 << 25), "total": 314}, "tail": {"num": 42}}
+
+
+def defaults(root):
+    """Keep the same answer with an unrelated string at the root or beside the selected field."""
+    cases = {}
+
+    def add(name, document, field):
+        path = root / f"{name}.json"
+        path.write_bytes(compact(document))
+        for variant, suffix in [("direct", ""), ("zero", " // 0"), ("empty", " // empty")]:
+            cases[f"{name}.{variant}"] = Case(path, ["-c", field + suffix], compact(314))
+        return path
+
+    for mib in (8, 64):
+        add(f"prompt{mib}", {"prompt": "x" * (mib << 20), "usage": {"total_tokens": 314}},
+            ".usage.total_tokens")
+    nested = add("nested32", path_document(), ".usage.total")
+    cases["nested32.piped"] = Case(nested, ["-c", ".usage.total | (. // 0)"], compact(314))
+    return cases
+
+
 def equivalent(root):
     path, fold, trace = root / "path.json", root / "fold.json", root / "trace.jsonl"
-    document = {"usage": {"prompt": "x" * (1 << 25), "total": 314}, "tail": {"num": 42}}
+    document = path_document()
     rows = [{"name": "Y" * 1024, "n": 1}] * 16_384
     groups = 100_000
     path.write_bytes(compact(document))
@@ -207,7 +230,8 @@ def make_jobs(args, cases):
 
 
 def run(args, root):
-    cases = equivalent(root) if args.suite == "equivalent" else general(root)
+    suites = {"general": general, "equivalent": equivalent, "defaults": defaults}
+    cases = suites[args.suite](root)
     jobs = make_jobs(args, cases)
     rng = random.Random(args.seed)
     samples = {key: [] for key in jobs}
@@ -236,7 +260,7 @@ def run(args, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["general", "equivalent"], required=True)
+    parser.add_argument("--suite", choices=["general", "equivalent", "defaults"], required=True)
     parser.add_argument("--rjaq", default="./bazel-bin/rjaq")
     parser.add_argument("--before", help="Second local executable for a paired run")
     parser.add_argument("--repeat", type=int, default=5)
