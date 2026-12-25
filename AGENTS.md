@@ -21,12 +21,29 @@ examples, links, supported platforms, limitations, versions and performance
 figures. Run `python3 scripts/check-readmes.py` from the repository root
 and review the translated prose before committing.
 
+For each optimization, including one without a version bump, run the
+affected benchmarks on the previous and updated builds. Save the raw
+samples in `docs/benchmarks/`, identify both executables by revision and
+SHA-256, and report regressions alongside improvements. Publish the
+results in both READMEs and [the report](docs/ai-benchmarks.md) together.
+Run `python3 scripts/benchmark_charts.py` and include any changed charts
+in both languages. Run `python3 scripts/check-readmes.py` again.
+
+Keep the stable comparison separate from source builds that print the
+same version. In each README, put `<!-- release-benchmark: historical -->`
+below the versioned heading, then link `[rjaq X.Y.Z](docs/benchmarks/vX.Y.Z.jsonl)`
+on the next line. Record the release asset digest in the report. Use
+`current` in place of `historical` only for the current CLI and formula asset.
+
 ## Version changes
 
 Every version bump must ship a concrete, verifiable improvement. Describe
 the user-visible change in the release notes and include evidence such as
 a regression test, a reproducible measurement or an installation check.
 Do not bump the version for a planned milestone or a version-only change.
+Verify the examples, limits and user-visible changes in both READMEs.
+Refresh current benchmark claims or explicitly keep the previous results
+as historical with their measured version and digest.
 
 ## Required before every release
 
