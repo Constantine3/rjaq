@@ -48,8 +48,9 @@ python3 tests/release_checks.py
 These commands reproduce the required `checks` job. The second command
 runs the upgrade fixtures and the offline harness tests in `tests/bench_ai.py`,
 `tests/bench_queries.py` and `tests/streaming_paths.py` once each. They use
-synthetic data and local stand-ins. Run performance measurements separately
-on the release host.
+synthetic data and local stand-ins. The third checks the ordered upgrade
+results and inventory digests on sealing and repacking. Run performance
+measurements separately on the release host.
 
 - Before every commit, run `python3 scripts/check-dialect.py` and fix any
   failures. This check also runs in `./scripts/ci.sh check`.
@@ -69,7 +70,9 @@ External CLI tests live in [tests/](tests/).
 Read the [build prerequisites](docs/guide.md) first. To build rjaq and
 run native and CLI tests with the same prebuilt compiler as CI, run the
 following command. It checks the compiler download against a pinned SHA-256
-digest.
+digest. The offline upgrade comparison reuses that build for 22 behavioral
+cases and requires discovery on both sides, even when the version still
+matches the previous release.
 
 ```sh
 RJAQ_PREBUILT=1 ./scripts/ci.sh core

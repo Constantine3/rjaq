@@ -7,7 +7,9 @@ import re
 from upgrade_events import invalid_constant
 
 
-OPTIONS = """
+# Freeze the original minimum. Adding a spelling to the current CLI must not
+# retroactively require it in an older executable.
+BASE_OPTIONS = """
     --arg --argjson --args --ascii-output --capabilities --check --color-output
     --compact-output --exit-status --explain --from --from-file --group-stats
     --help --in-place --indent --join-output --json-errors --jsonargs --library-path
@@ -16,6 +18,7 @@ OPTIONS = """
     --seq --slurp --slurpfile --sort-keys --spill-dir --stream --stream-errors
     --tab --to --unbuffered --version
 """.split()
+OPTIONS = BASE_OPTIONS.copy()
 
 
 def unique(pairs):

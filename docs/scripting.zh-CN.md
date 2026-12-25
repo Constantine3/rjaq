@@ -141,6 +141,8 @@ python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --c
 “未知选项”响应。首次提供清单只记为一项 `addition`。两端都有清单时，新增选项记为新增，
 移除或改名会导致失败。省略该参数可保留原有的 22 项检查。只分享记录数量和摘要的
 `report.json`。失败详情或变动的选项名可在本地 `discovery.json` 中查看。
+只有两端都必须与当前源码清单完全一致时，才使用 `--discovery both --current-inventory`。
+上一发行版的选项可能更少。
 
 ## 记录升级决策
 

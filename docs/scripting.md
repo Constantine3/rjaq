@@ -158,6 +158,8 @@ response. The first inventory counts as one `addition`. With two inventories,
 extra names are additions and removals or renames fail. Omit the flag to keep
 the original 22 cases. Share only `report.json`, which gives counts and digests.
 Keep `discovery.json` local to inspect failures or changed names.
+Use `--discovery both --current-inventory` only when both sides must match
+the current source list exactly. A previous release can have fewer names.
 
 ## Record an upgrade decision
 

@@ -201,7 +201,7 @@ def compare(case, programs, builds, out, timeout, allow_known):
                 after_errors=mismatches[1], timed_out=[r.status is None for r in actual])
 
 
-def probe_discovery(program, required, timeout):
+def probe_discovery(program, required, timeout, *, current=False):
     # Keep stdin open through exit. A reader that waits for EOF must time out.
     with tempfile.TemporaryDirectory() as tmp:
         reader, writer = os.pipe()
@@ -225,17 +225,20 @@ def probe_discovery(program, required, timeout):
         except ValueError as error:
             errors.append(str(error))
         else:
-            if not set(discovery.OPTIONS).issubset(names):
+            if not set(discovery.BASE_OPTIONS).issubset(names):
                 errors.append("missing")
+            elif current and names != discovery.OPTIONS:
+                errors.append("current-inventory")
     else:
         # A timeout, crash or arbitrary usage error cannot establish legacy behavior.
         errors.extend(differences(result, Result(2, stderr=b"Error: unknown option: capabilities\n")))
     return result, names, errors
 
 
-def compare_discovery(programs, builds, out, timeout):
+def compare_discovery(programs, builds, out, timeout, *, current=False):
     required = [b["discovery"] for b in builds]
-    actual, names, errors = zip(*(probe_discovery(p, flag, timeout) for p, flag in zip(programs, required)))
+    probes = [probe_discovery(p, flag, timeout, current=current) for p, flag in zip(programs, required)]
+    actual, names, errors = zip(*probes)
     before, after = names
     added, removed = [], []
     if before is not None and after is not None:
@@ -266,12 +269,16 @@ def main():
     parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery"], help="replay one case")
     parser.add_argument("--discovery", choices=["neither", "before", "after", "both"],
                         help="check --capabilities, requiring an inventory on the specified sides")
+    parser.add_argument("--current-inventory", action="store_true",
+                        help="require the exact current source inventory on both sides of a self-comparison")
     parser.add_argument("--agent-cli", choices=["before", "after", "both"],
                         help="require silent --check, diagnostic codes, logical counters and --explain on these builds")
     parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
     args = parser.parse_args()
     if args.case == "discovery" and not args.discovery:
         parser.error("--case discovery requires --discovery")
+    if args.current_inventory and args.discovery != "both":
+        parser.error("--current-inventory requires --discovery both")
     programs = [args.before.resolve(), args.after.resolve()]
     try:
         builds = [identity(p, 5) for p in programs]
@@ -290,7 +297,7 @@ def main():
         if check_discovery:
             for side, build in zip(("before", "after"), builds):
                 build["discovery"] = args.discovery in (side, "both")
-            results.append(compare_discovery(programs, builds, args.output, 5))
+            results.append(compare_discovery(programs, builds, args.output, 5, current=args.current_inventory))
         report = dict(schema=3 if check_discovery else 2, before=builds[0], after=builds[1], cases=results)
         write_json(args.output / "report.json", report)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:

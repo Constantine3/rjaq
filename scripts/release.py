@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+import discovery
 import upgrade
 from upstream import inventory
 
@@ -252,6 +253,14 @@ def agent_cli(tag):
     return tuple(map(int, version(tag).split("."))) >= (0, 17, 0)
 
 
+def release_inventory(tag, *, candidate):
+    # Keep published inventories stable when the source CLI grows. Add a
+    # tag boundary here when a larger inventory ships.
+    if tuple(map(int, version(tag).split("."))) <= (0, 17, 0):
+        return None
+    return discovery.OPTIONS if candidate else discovery.BASE_OPTIONS
+
+
 def source_tree(revision):
     return output("git", "rev-parse", f"{revision}^{{tree}}")
 
@@ -265,6 +274,9 @@ def compare_upgrade(reports, revision, tag, baseline, local):
                 "--output", work / "results"]
         if agent_cli(tag):
             args.extend(["--agent-cli", "both" if agent_cli(previous) else "after"])
+        if release_inventory(tag, candidate=True) is not None:
+            previous_names = release_inventory(previous, candidate=False)
+            args.extend(["--discovery", "both" if previous_names is not None else "after"])
         if (previous, tag) == ("v0.14.0", "v0.15.0"):
             args.append("--allow-known")
         subprocess.run(args, check=True)
@@ -286,20 +298,33 @@ def check_upgrade(data, revision, tag, digest):
     identity = dict(schema=2, revision=revision, tree=source_tree(revision),
                     before=dict(version=version(previous), sha256=prior["sha256"], agent_cli=agent_cli(previous)),
                     after=dict(version=version(tag), sha256=digest, agent_cli=agent_cli(tag)))
+    cases = UPGRADE_CASES
+    old_inventory = release_inventory(previous, candidate=False)
+    new_inventory = release_inventory(tag, candidate=True)
+    if new_inventory is not None:
+        identity["schema"] = 3
+        identity["before"]["discovery"] = old_inventory is not None
+        identity["after"]["discovery"] = True
+        cases += ("discovery",)
     # Compare JSON types as well as values. Reject extra fields such as local paths.
     require(json.dumps(report, sort_keys=True) == json.dumps(identity, sort_keys=True),
             "upgrade.json build, tree or schema mismatch")
-    require(isinstance(rows, list) and len(rows) == len(UPGRADE_CASES), "upgrade.json wrong case count")
+    require(isinstance(rows, list) and len(rows) == len(cases), "upgrade.json wrong case count")
     changes = {}
     if (previous, tag) == ("v0.14.0", "v0.15.0"):
         changes["dotfile"] = ("transition", ["files"])
         changes["in-place-conflict"] = ("transition", ["status", "stderr", "files"])
     if agent_cli(tag) and not agent_cli(previous):
         changes["explain"] = ("addition", ["status", "stdout", "stderr"])
-    for name, row in zip(UPGRADE_CASES, rows):
+    if old_inventory != new_inventory:
+        require(set(old_inventory or ()).issubset(new_inventory or ()), "upgrade.json removed option")
+        changes["discovery"] = ("addition", ["inventory"])
+    for name, row in zip(cases, rows):
         outcome, changed = changes.get(name, ("pass", []))
         expected = dict(id=name, outcome=outcome, changed=changed, before_errors=[], after_errors=[],
                         timed_out=[False, False])
+        if name == "discovery":
+            expected["inventories"] = [discovery.evidence(old_inventory), discovery.evidence(new_inventory)]
         require(json.dumps(row, sort_keys=True) == json.dumps(expected, sort_keys=True),
                 f"upgrade.json expected {name} with outcome {outcome}")
 
@@ -575,6 +600,7 @@ def main():
     revision = output("git", "rev-parse", "HEAD")
     stage = ROOT / "out" / args.tag
     if args.action == "verify":
+        (stage / "release.json").unlink(missing_ok=True)
         verify(args.verification, revision, args.tag, args.previous_binary)
     elif args.action in ("dry-run", "installed"):
         require(args.brew_template and (args.brew_template / "bin/brew").is_file(), "set --brew-template")

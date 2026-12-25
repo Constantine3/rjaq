@@ -40,7 +40,8 @@ python3 tests/release_checks.py
 
 这些命令可在本地复现必需的 `checks` 任务。第二条命令会运行升级检查用例，以及
 `tests/bench_ai.py`、`tests/bench_queries.py` 和 `tests/streaming_paths.py`
-中的离线测试，各运行一次。它们使用合成数据和本地替代程序。性能测量请在发布主机上单独运行。
+中的离线测试，各运行一次。它们使用合成数据和本地替代程序。第三条命令检查封存和重新打包时
+的升级结果顺序和清单摘要。性能测量请在发布主机上单独运行。
 
 - 每次提交前运行 `python3 scripts/check-dialect.py` 并修复所有失败项。
   `./scripts/ci.sh check` 也会运行这项检查。
@@ -56,6 +57,7 @@ python3 tests/release_checks.py
 
 请先阅读[构建要求](docs/guide.zh-CN.md)。以下命令使用与 CI 相同的预构建版 Rattle 编译器，
 构建 rjaq 并运行原生和命令行测试。脚本会按预先指定的 SHA-256 摘要校验下载的编译器。
+离线升级对比复用该构建，检查 22 项行为。即使版本号与上一发行版相同，也要求两端都能列出选项。
 
 ```sh
 RJAQ_PREBUILT=1 ./scripts/ci.sh core

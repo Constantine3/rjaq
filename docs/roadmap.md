@@ -28,8 +28,8 @@ on the latest commit. A push cancels superseded runs on that PR only.
 and offline upgrade, benchmark and streaming harnesses.
 `core` builds rjaq with a checksum-pinned Rattle compiler, compares the program
 and test harness with their proof verdicts and runs native, CLI, streaming,
-spill, differential and planner tests. Its 22 upgrade cases check one build
-against independent expected results.
+spill, differential and planner tests. It reuses one build to check 22 upgrade
+behaviors and the option inventory against independent expectations.
 
 Before publishing a release, [verify the candidate locally](guide.md) with Rattle
 proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
