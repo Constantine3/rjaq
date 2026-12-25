@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+import upgrade
 from upstream import inventory
 
 FORMULA = Path("Formula/rjaq.rb")
@@ -405,6 +406,34 @@ def clean_build(root, revision, rattle, dest):
     print(f"{dest.name} {sha(dest)}", flush=True)
 
 
+def installed_probe(prefix, stage, tag, digest):
+    binary = prefix / "bin/rjaq"
+    try:
+        require(prefix.resolve() in binary.resolve(strict=True).parents, "executable outside install prefix")
+        require(sha(binary) == digest, "checksum mismatch")
+        identity = upgrade.identity(binary, 5)
+        require(identity == dict(version=version(tag), sha256=digest), "installed build mismatch")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"{stage} identity: {error}") from error
+    fixtures = {case.name: case for case in upgrade.cases()}
+    names = ["raw-nul", "invalid_filter", "recovery", "stage-failure"]
+    agent = agent_cli(tag)
+    if agent:
+        fixtures["preflight"] = upgrade.Case("preflight", ["--check", "-n", "true"], b"", upgrade.Result(0))
+        names.append("preflight")
+    for name in names:
+        case = fixtures[name]
+        try:
+            result = upgrade.execute(binary, case, 5)
+        except OSError as error:
+            raise ValueError(f"{stage} {name}: {error}") from error
+        require(result.status is not None, f"{stage} {name}: timed out")
+        errors = upgrade.differences(result, case.answer(version(tag), agent), agent)
+        require(not errors, f"{stage} {name}: {', '.join(errors)}")
+    print(f"{stage} {tag} {digest} passed {', '.join(names)}", flush=True)
+    return dict(stage=stage, tag=tag, sha256=digest, cases=names)
+
+
 def brew_check(root, template, revision, candidate, previous=None):
     """Run one path in a private copy of a Linux Homebrew installation."""
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -434,7 +463,7 @@ def brew_check(root, template, revision, candidate, previous=None):
         if (repo / "Library/Homebrew/cmd/trust.rb").exists():
             subprocess.run([brew, "trust", "--formula", TAP], env=env, check=True, cwd=work)
 
-        def install(action, ref, release):
+        def install(stage, action, ref, release):
             tag, binary = release
             subprocess.run(["git", "-C", tap, "checkout", "-q", "--detach", ref], check=True)
             digest = sha(binary)
@@ -446,12 +475,26 @@ def brew_check(root, template, revision, candidate, previous=None):
             cache.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(binary, cache)
             subprocess.run([brew, action, TAP], env=env, check=True, cwd=work)
-            executable(prefix / "bin/rjaq", tag, digest)
+            summary = installed_probe(prefix, stage, tag, digest)
             subprocess.run([brew, "test", TAP], env=env, check=True, cwd=work)
+            return summary
 
         if previous:
-            install("install", previous[0], previous)
-        install("upgrade" if previous else "install", revision, candidate)
+            return [install("upgrade-before", "install", previous[0], previous),
+                    install("upgrade-after", "upgrade", revision, candidate)]
+        return [install("fresh", "install", revision, candidate)]
+
+
+def installed_checks(work, template, revision, candidate, previous):
+    tag, asset = candidate
+    prefix = work / "direct"
+    installed = prefix / "bin/rjaq"
+    subprocess.run(["install", "-Dm755", asset, installed], check=True)
+    stages = [installed_probe(prefix, "direct", tag, sha(asset))]
+    subprocess.run([sys.executable, "tests/agent_cli.py", installed], check=True)
+    stages.extend(brew_check(work, template, revision, candidate))
+    stages.extend(brew_check(work, template, revision, candidate, previous))
+    return stages
 
 
 def toolchain_info():
@@ -481,13 +524,13 @@ def verify(reports, revision, tag, previous_binary=None):
 
 
 def dry_run(args, stage, revision):
+    receipt = stage / "release.json"
+    receipt.unlink(missing_ok=True)
     rattle, toolchain, compiler_digest = toolchain_info()
     subprocess.run(["./scripts/ci.sh", "check"], check=True)
     subprocess.run(["python3", "tests/release_checks.py"], check=True)
     previous, prior = previous_release(revision, args.tag)
     stage.mkdir(parents=True, exist_ok=True)
-    receipt = stage / "release.json"
-    receipt.unlink(missing_ok=True)
     archive = stage / ARCHIVE
     digest = verification(args.verification, revision, toolchain, compiler_digest, args.tag, archive)
     report_digest = sha(archive)
@@ -503,27 +546,21 @@ def dry_run(args, stage, revision):
         shutil.copy(builds[0], stage / ASSET)
         (stage / "SHA256SUMS").write_text(f"{digest}  {ASSET}\n")
         check_assets(stage, args.tag)
-        installed = work / "direct/bin/rjaq"
-        subprocess.run(["install", "-Dm755", stage / ASSET, installed], check=True)
-        executable(installed, args.tag, digest)
-        subprocess.run(["python3", "tests/agent_cli.py", installed], check=True)
-        candidate = (args.tag, stage / ASSET)
-        brew_check(work, args.brew_template, revision, candidate)
-        brew_check(work, args.brew_template, revision, candidate, (previous, old))
+        stages = installed_checks(work, args.brew_template, revision, (args.tag, stage / ASSET), (previous, old))
         require(output("git", "rev-parse", "HEAD") == revision, "HEAD changed during dry run")
         require(not output("git", "status", "--porcelain"), "worktree changed during dry run")
         require(sha(rattle / "rattle/build/rattle") == compiler_digest, "compiler changed during dry run")
         require(sha(archive) == report_digest, "verification archive changed during dry run")
         record = dict(tag=args.tag, source=revision, tree=output("git", "rev-parse", "HEAD^{tree}"),
                       rattle=toolchain, compiler_sha256=compiler_digest, sha256=digest,
-                      verification_sha256=report_digest, upgraded_from=previous)
+                      verification_sha256=report_digest, upgraded_from=previous, installed=stages)
         receipt.write_text(json.dumps(record, indent=2) + "\n")
     print(f"Dry run passed for {args.tag}. Artifacts and build record are in {stage}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["formula", "verify", "dry-run", "check"])
+    parser.add_argument("action", choices=["formula", "verify", "dry-run", "installed", "check"])
     parser.add_argument("tag")
     parser.add_argument("--verification", type=Path, default=Path(os.getenv("CI_REPORTS") or "out/ci"))
     parser.add_argument("--brew-template", type=Path, help="Linux Homebrew prefix with its dependencies")
@@ -539,9 +576,18 @@ def main():
     stage = ROOT / "out" / args.tag
     if args.action == "verify":
         verify(args.verification, revision, args.tag, args.previous_binary)
-    elif args.action == "dry-run":
+    elif args.action in ("dry-run", "installed"):
         require(args.brew_template and (args.brew_template / "bin/brew").is_file(), "set --brew-template")
-        dry_run(args, stage, revision)
+        if args.action == "dry-run":
+            dry_run(args, stage, revision)
+        else:
+            # Replay staged assets without writing a receipt or repacking evidence.
+            check_assets(stage, args.tag)
+            previous, prior = previous_release(revision, args.tag)
+            with tempfile.TemporaryDirectory(prefix="rj-") as tmp:
+                work = Path(tmp)
+                old = previous_asset(work, prior, args.previous_binary)
+                installed_checks(work, args.brew_template, revision, (args.tag, stage / ASSET), (previous, old))
     else:
         # A merge commit may have a different ID but must contain the exact tree tested.
         receipt = json.loads((stage / "release.json").read_text())

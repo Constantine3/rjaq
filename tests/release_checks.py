@@ -1,11 +1,13 @@
 """Exercise the release guards without a compiler, Homebrew or network."""
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import zipfile
 
@@ -201,6 +203,115 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0][-1], failed_step)
                 self.assertEqual(marker.read_bytes(), b"")
                 self.assertFalse(archive.exists())
+
+
+class InstalledChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="private install ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.prefix = self.root / "prefix"
+        self.program = self.prefix / "bin/rjaq"
+        self.program.parent.mkdir(parents=True)
+        self.tool = self.prefix / "Cellar/rjaq"
+        self.tool.parent.mkdir()
+        self.program.symlink_to(self.tool)
+
+    def build(self, version="0.17.0", replace=None):
+        source = r"""
+import sys
+from pathlib import Path
+if '--version' in sys.argv:
+    print('rjaq VERSION')
+elif '--check' in sys.argv:
+    assert sys.argv[1:] == ['--check', '-n', 'true']
+elif '--raw-output0' in sys.argv:
+    sys.stdout.buffer.write(b'a\0b\0')
+elif '--seq' in sys.argv:
+    sys.stdout.buffer.write(b'\x1e2\n')
+    print('{"kind":"diagnostic","file":"<stdin>","category":"input","message":"error","status":0,'
+          '"recoverable":true,"line":1,"column":5,"path":[1],"code":"invalid_input"}', file=sys.stderr)
+elif '--json-errors' in sys.argv:
+    print('{"kind":"diagnostic","category":"compile","message":"error","status":3,'
+          '"byte":2,"code":"invalid_filter"}', file=sys.stderr)
+    sys.exit(3)
+else:
+    assert Path('keep.json').read_bytes() == b'9\n'
+    print('Error: input starting at line 2: expected JSON value at byte 3', file=sys.stderr)
+    sys.exit(5)
+"""
+        if replace:
+            self.assertIn(replace[0], source)
+            source = source.replace(*replace)
+        self.tool.write_text(f"#!{sys.executable}\n" + source.replace("VERSION", version))
+        self.tool.chmod(0o755)
+        return release.sha(self.tool)
+
+    def test_private_prefix(self):
+        host = self.root / "rjaq"
+        host.write_text("#!/bin/sh\nexit 9\n")
+        host.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(self.root)):
+            for tag, stage in [("v0.16.0", "upgrade-before"), ("v0.17.0", "upgrade-after")]:
+                digest = self.build(tag[1:])
+                result = release.installed_probe(self.prefix, stage, tag, digest)
+                self.assertEqual(result["cases"][:4], ["raw-nul", "invalid_filter", "recovery", "stage-failure"])
+                self.assertEqual("preflight" in result["cases"], tag == "v0.17.0")
+                self.assertEqual(result["sha256"], digest)
+                self.assertNotIn(str(self.root), json.dumps(result))
+        with self.assertRaisesRegex(ValueError, "fresh identity.*checksum"):
+            release.installed_probe(self.prefix, "fresh", tag, "0" * 64)
+        self.program.unlink()
+        self.program.symlink_to(host)
+        with self.assertRaisesRegex(ValueError, "direct identity.*outside"):
+            release.installed_probe(self.prefix, "direct", tag, release.sha(host))
+
+    def test_probe_failures(self):
+        for old, new, message in [
+            (r"a\0b\0", r"a\nb\n", "raw-nul: stdout"),
+            ("invalid_filter", "unknown", r"invalid_filter: stderr\[1\].code"),
+            ('"recoverable":true', '"recoverable":1', r"recovery: stderr\[1\].recoverable"),
+            ("sys.exit(5)", "Path('keep.json').unlink()\n    sys.exit(5)", "stage-failure: files"),
+            ("assert sys.argv", "print('noise')\n    assert sys.argv", "preflight: stdout"),
+        ]:
+            with self.subTest(old=old):
+                digest = self.build(replace=(old, new))
+                with self.assertRaisesRegex(ValueError, "upgrade-after " + message):
+                    release.installed_probe(self.prefix, "upgrade-after", "v0.17.0", digest)
+
+    def test_failed_rehearsal_clears_receipt(self):
+        stage = self.root / "stage"
+        stage.mkdir()
+        receipt = stage / "release.json"
+        receipt.write_text("old receipt")
+        archive = stage / release.ARCHIVE
+        archive.write_bytes(b"sealed archive")
+        digest = self.build(replace=(r"a\0b\0", "wrong"))
+        args = SimpleNamespace(tag="v0.17.0", verification=stage, previous_binary=self.tool, brew_template=None)
+        compiler = (self.root, "def", "b" * 64)
+        prior = release.metadata("v0.16.0", digest)
+
+        def copy(work, revision, rattle, dest):
+            dest.write_bytes(self.tool.read_bytes())
+            dest.chmod(0o755)
+
+        # Keep the real direct installation and probes. No build or brew required.
+        run = subprocess.run
+
+        def commands(argv, **kwargs):
+            if argv[0] in ("./scripts/ci.sh", "python3"):
+                return
+            return run(argv, **kwargs)
+
+        with patch.object(release, "toolchain_info", return_value=compiler), \
+                patch.object(release, "previous_release", return_value=("v0.16.0", prior)), \
+                patch.object(release, "verification", return_value=digest), \
+                patch.object(release, "check_formula"), patch.object(release, "clean_build", side_effect=copy), \
+                patch("subprocess.run", side_effect=commands):
+            with self.assertRaisesRegex(ValueError, "direct raw-nul: stdout"):
+                release.dry_run(args, stage, "abc")
+        self.assertFalse(receipt.exists())
+        self.assertEqual(archive.read_bytes(), b"sealed archive")
 
 
 class ReportChecks(unittest.TestCase):

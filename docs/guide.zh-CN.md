@@ -1120,6 +1120,20 @@ unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
 构建记录 `out/$tag/release.json` 包含受测源码树、Rattle 提交和校验值。
 
+若只想重跑安装检查，使用同一份干净的源码、暂存的二进制文件和 `SHA256SUMS`。
+把 `BEFORE` 设为上一版发布文件。请使用较短的 `TMPDIR` 路径，以免超出 Homebrew
+使用的 Unix 套接字路径长度限制。
+
+```sh
+python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew --previous-binary "$BEFORE"
+```
+
+此命令无需编译器。它会输出 `direct`、`fresh`、`upgrade-before` 和 `upgrade-after`
+各阶段的标签、摘要和用例。每个阶段都核对独立目录中的程序、含 NUL 的原始字节、
+结构化编译错误、序列恢复和失败时目标文件是否保留。自 0.17.0 起还要求 `--check` 静默成功。
+失败时会指出阶段、用例和不一致的结果。只有成功的 `dry-run` 才会将 `installed` 摘要
+写入 `release.json`。单独重跑不会修改演练记录和 `verification.zip`。
+
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。
 在发布说明中写明 `verification_sha256` 记录的压缩包校验值。按直接安装步骤验证线上程序，

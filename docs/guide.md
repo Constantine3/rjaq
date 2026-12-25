@@ -1307,6 +1307,23 @@ previous tag's formula. Both paths run the formula tests and verify the
 installed executable. The build record in `out/$tag/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
+To rerun just the installation checks, use the same clean checkout, staged
+binary and `SHA256SUMS`. Set `BEFORE` to the previous release asset. Keep
+`TMPDIR` short enough for Homebrew's Unix sockets.
+
+```sh
+python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew --previous-binary "$BEFORE"
+```
+
+The command needs no compiler. It prints the stage, tag, digest and cases
+for `direct`, `fresh`, `upgrade-before` and `upgrade-after`. Each stage
+checks the private executable, raw NUL bytes, a structured compile error,
+sequence recovery and preservation of the destination on failure.
+Starting with 0.17.0 it also requires silent `--check` success.
+A failure names the stage, case and differing result. Only a successful
+`dry-run` writes the `installed` summary in `release.json`. This separate
+replay leaves the receipt and `verification.zip` untouched.
+
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
 on that commit. Publish `rjaq-linux-x86_64`, its `SHA256SUMS` file and
 `verification.zip` from the staged directory. Include the archive checksum
