@@ -373,6 +373,22 @@ newline after a top-level number so the reader can tell it is complete.
 Raw string output has no RS prefix. Other codecs and group memory limits
 are unavailable in sequence mode. See the [compatibility notes](compatibility.md#json-text-sequences).
 
+### Stream membership
+
+Uppercase `IN` is a jq 1.8.2 extension to the jaq 3.2.0 filters.
+`IN(s)` compares the input with each value from `s`. For each candidate
+from `s`, `IN(src; s)` runs `src` again on the original input. Both
+forms stop at the first match and return `true`, or return `false`
+when the search ends. Errors reached before a match propagate.
+
+```sh
+printf '%s\n' '{"kind":"timeout"}' '{"kind":"ok"}' |
+  rjaq -c 'select(.kind | IN("error","timeout"))'
+# {"kind":"timeout"}
+printf '%s\n' '[2,3]' | rjaq -c 'IN(.[]; 1,2)'
+# true
+```
+
 ### Streaming aggregates
 
 For a JSON array or JSONL file, rjaq can count or sum values as it reads

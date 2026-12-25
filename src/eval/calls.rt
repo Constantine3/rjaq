@@ -262,6 +262,7 @@ pub(super) fn builtin(
         ("..", 0) => generate("recurse", args, input, env, emit),
         ("recurse", 0..=2) | ("while" | "until", 2) => generate(name, args, input, env, emit),
         ("all" | "any", 1..=2) => quantifier(name == "all", args, input, env, emit),
+        ("IN", 1..=2) => in_stream(args, input, env, emit),
         ("sum", 1) => {
             let mut total = Value::Int(0);
             eval(argument(args, 0)?, input, env, &mut |x| {
@@ -502,6 +503,35 @@ fn generate(name: &str, args: &[Expr], input: &Value, env: &Env, emit: &mut Emit
             None => return Ok(()),
         }
     }
+}
+
+// jq's IN(src; s) evaluates s first and restarts src on the original
+// input for each candidate. Our usual binary product runs left to right.
+#[unconfined]
+fn in_stream(args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    let (source, candidates) = match args {
+        [s] => (None, s),
+        [src, s] => (Some(src), s),
+        _ => return Err("invalid IN arity".to_string().into()),
+    };
+    let id = env.id()?;
+    let mut found = false;
+    let result = eval(candidates, input, env, &mut |candidate| {
+        let mut test = |value: &Value| {
+            if ops::compare(value, candidate) == Ordering::Equal {
+                found = true;
+                Err(Signal::Stop(id))
+            } else {
+                Ok(())
+            }
+        };
+        match source {
+            Some(src) => eval(src, input, env, &mut test),
+            None => test(input),
+        }
+    });
+    stopped(result, id)?;
+    emit(&Value::Bool(found))
 }
 
 #[unconfined]
@@ -839,7 +869,7 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | ("range", 1..=3)
                 | ("..", 0)
                 | ("recurse", 0..=2)
-                | ("all" | "any", 1..=2)
+                | ("all" | "any" | "IN", 1..=2)
                 | ("limit" | "skip" | "nth" | "while" | "until" | "setpath" | "totype", 2)
                 | ("sub" | "gsub", 2..=3)
         )

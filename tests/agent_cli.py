@@ -31,6 +31,40 @@ class AgentCLI(unittest.TestCase):
                     p = run(program, ["-c", query], data)
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
 
+    def test_stream_membership(self):
+        # Uppercase IN is a jq extension to the jaq 3.2.0 surface.
+        for program in filter(None, [self.program, self.jq]):
+            for query, data, want in [
+                ('IN(1,2)', b'2', b'true\n'),
+                ('IN(2,3;1,2)', b'2', b'true\n'),
+                ('IN([{a:10,b:1}];[{b:1,a:10}])', b'2', b'true\n'),
+                ('IN("2",false,null,[2])', b'2', b'false\n'),
+                ('IN(empty)', b'null', b'false\n'),
+                ('IN(empty;1,2)', b'2', b'false\n'),
+                ('IN(error("first");empty)', b'2', b'false\n'),
+                ('IN(2,error("late"))', b'2', b'true\n'),
+                ('IN(1,error("late");1)', b'2', b'true\n'),
+                ('IN(.+1; .+1)', b'2', b'true\n'),
+                ('IN(input;0,3)', b'2 1 3', b'true\n'),
+                ('IN(range(1000000000))', b'2', b'true\n'),
+                ('def IN(f): 8; IN(9)', b'2', b'8\n'),
+                ('in({x:1})', b'"x"', b'true\n'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+            for query, status, message in [
+                ('IN(empty;error("late"))', 5, b'late'),
+                ('IN(error("source");error("candidate"))', 5, b'candidate'),
+                ('IN(1,error("second");2)', 5, b'second'),
+                ('IN', 3, b'IN/0'),
+                ('IN(1;2;3)', 3, b'IN/3'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], b'2')
+                    self.assertEqual((p.returncode, p.stdout), (status, b""))
+                    self.assertIn(message, p.stderr)
+
     def test_output_paths(self):
         # jaq 3.2.0 docs/cli.dj, including format inference and atomic replacement.
         for program in filter(None, [self.program, self.reference]):
