@@ -1,5 +1,102 @@
 # Measuring rjaq on AI logs
 
+## Upgrade measurements for group and projection queries
+
+These 44 paired queries compare the Linux x86-64 binaries for two adjacent
+releases. The [45-query comparison with jq and jaq](#stable-releases)
+uses rjaq 0.14.0. The individual optimization sections below identify
+their own development builds.
+
+| Git tag | Executable SHA-256 |
+|---|---|
+| [v0.15.1](https://github.com/Constantine3/rjaq/tree/v0.15.1) | `1a2cb860905781213df132747a0a9bbadbf21d0180ec5bddb405dab9f3b37001` |
+| [v0.16.0](https://github.com/Constantine3/rjaq/tree/v0.16.0) | `cdb674684c4193ae88f621d41967f317153eed5ed7c5515a1ea0e532fc56df46` |
+
+- [Grouped winners](benchmarks/v0.16.0-winners.jsonl). At 400,000 groups,
+  a temporary string or a single decimal winner used 54.1% to 60.2% less
+  peak RSS. The all-integer case took 2.1% longer and used 0.3% more memory.
+  When every group had a decimal winner, time fell 1.5% and peak RSS fell 8.3%.
+- [Summaries](benchmarks/v0.16.0-summary.jsonl). For 256 rows with 2,048
+  output fields each, repeated lengths took 78.7% less time and distinct
+  sums over empty arrays took 78.5% less time. Reading a plain field took
+  4.5% less time.
+- [Projections](benchmarks/v0.16.0-projections.jsonl). Across 20,000 rows,
+  bracket paths took 0.99 to 1.01 times as long as dot paths in 0.16.0.
+  At 64 fields, bracket paths took 79.8% less time than in 0.15.1. At
+  16 and 32 fields, peak RSS increased by up to 0.3%.
+- [General controls](benchmarks/v0.16.0-general.jsonl). Dynamic lookup
+  took 2.7% longer and integer reduction took 0.2% longer. The other
+  four controls ran faster in this sample.
+
+Each suite ran on CPU 26 of an AMD EPYC 9K65. Each binary ran each case
+once to warm up and seven more times in shuffled order. Every run matched
+the expected output byte for byte with exit status 0 and empty stderr.
+The files record the full arguments, input and output digests and samples.
+Small differences can reflect scheduling and process startup costs.
+
+To repeat the measurement, place the executables at the paths below,
+choose an available CPU and run from the repository root. Append
+`--check-report "docs/benchmarks/v0.16.0-$suite.jsonl"` to check the
+recorded samples instead of timing the binaries again.
+
+```sh
+for suite in winners summary projections general; do
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" \
+    --before ./out/v0.15.1/rjaq-linux-x86_64 --rjaq ./bazel-bin/rjaq \
+    --repeat 7 --seed 617
+done
+```
+
+Cells show median **ms / peak RSS in MiB**. Changes use the displayed
+medians, relative to 0.15.1.
+
+| Case | 0.15.1 | 0.16.0 | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `groups10000.integer` | 3.916 / 3.102 | 3.832 / 2.832 | -2.1% | -8.7% |
+| `groups10000.lost` | 4.461 / 3.852 | 3.873 / 2.832 | -13.2% | -26.5% |
+| `groups10000.final` | 4.432 / 3.852 | 4.240 / 2.832 | -4.3% | -26.5% |
+| `groups10000.early` | 4.425 / 3.602 | 3.774 / 2.832 | -14.7% | -21.4% |
+| `groups10000.dense` | 5.503 / 3.602 | 5.145 / 3.332 | -6.5% | -7.5% |
+| `groups100000.integer` | 23.589 / 6.602 | 24.059 / 6.332 | +2.0% | -4.1% |
+| `groups100000.lost` | 28.128 / 13.602 | 23.981 / 6.332 | -14.7% | -53.4% |
+| `groups100000.final` | 28.320 / 13.602 | 26.565 / 6.332 | -6.2% | -53.4% |
+| `groups100000.early` | 27.644 / 12.102 | 24.236 / 6.332 | -12.3% | -47.7% |
+| `groups100000.dense` | 37.502 / 12.102 | 36.654 / 11.082 | -2.3% | -8.4% |
+| `groups400000.integer` | 90.562 / 18.102 | 92.498 / 18.164 | +2.1% | +0.3% |
+| `groups400000.lost` | 110.383 / 45.602 | 94.982 / 18.164 | -14.0% | -60.2% |
+| `groups400000.final` | 111.684 / 45.602 | 102.532 / 18.164 | -8.2% | -60.2% |
+| `groups400000.early` | 107.878 / 39.602 | 93.232 / 18.184 | -13.6% | -54.1% |
+| `groups400000.dense` | 143.497 / 39.418 | 141.350 / 36.160 | -1.5% | -8.3% |
+| `columns128.repeated` | 7.291 / 2.602 | 5.972 / 2.582 | -18.1% | -0.8% |
+| `columns128.plain` | 8.053 / 2.352 | 7.544 / 2.332 | -6.3% | -0.9% |
+| `columns128.distinct` | 7.300 / 2.852 | 5.973 / 2.832 | -18.2% | -0.7% |
+| `columns256.repeated` | 16.681 / 3.102 | 10.655 / 3.082 | -36.1% | -0.6% |
+| `columns256.plain` | 14.860 / 2.602 | 13.784 / 2.582 | -7.2% | -0.8% |
+| `columns256.distinct` | 16.503 / 3.352 | 10.793 / 3.332 | -34.6% | -0.6% |
+| `columns512.repeated` | 41.200 / 3.602 | 20.410 / 3.582 | -50.5% | -0.6% |
+| `columns512.plain` | 27.373 / 2.852 | 25.577 / 2.832 | -6.6% | -0.7% |
+| `columns512.distinct` | 40.748 / 4.102 | 20.339 / 4.082 | -50.1% | -0.5% |
+| `columns1024.repeated` | 123.501 / 4.602 | 40.521 / 4.582 | -67.2% | -0.4% |
+| `columns1024.plain` | 53.282 / 3.352 | 49.824 / 3.332 | -6.5% | -0.6% |
+| `columns1024.distinct` | 121.834 / 5.602 | 40.557 / 5.582 | -66.7% | -0.4% |
+| `columns2048.repeated` | 401.772 / 6.602 | 85.721 / 6.582 | -78.7% | -0.3% |
+| `columns2048.plain` | 107.801 / 4.352 | 102.898 / 4.332 | -4.5% | -0.5% |
+| `columns2048.distinct` | 401.911 / 10.039 | 86.222 / 10.027 | -78.5% | -0.1% |
+| `columns16.dot` | 32.382 / 40.902 | 28.177 / 40.973 | -13.0% | +0.2% |
+| `columns16.bracket` | 84.262 / 40.859 | 28.495 / 40.973 | -66.2% | +0.3% |
+| `columns32.dot` | 62.145 / 67.699 | 45.268 / 67.773 | -27.2% | +0.1% |
+| `columns32.bracket` | 163.240 / 67.578 | 44.967 / 67.715 | -72.5% | +0.2% |
+| `columns33.dot` | 169.832 / 143.762 | 46.103 / 71.598 | -72.9% | -50.2% |
+| `columns33.bracket` | 212.753 / 143.711 | 46.283 / 71.602 | -78.2% | -50.2% |
+| `columns64.dot` | 293.200 / 213.211 | 75.075 / 116.934 | -74.4% | -45.2% |
+| `columns64.bracket` | 372.135 / 213.086 | 75.229 / 116.871 | -79.8% | -45.2% |
+| `copy` | 179.865 / 2.352 | 178.887 / 2.059 | -0.5% | -12.5% |
+| `dynamic` | 213.777 / 2.352 | 219.496 / 2.059 | +2.7% | -12.5% |
+| `update` | 248.496 / 2.352 | 243.715 / 2.332 | -1.9% | -0.9% |
+| `sort` | 90.216 / 84.707 | 89.799 / 84.703 | -0.5% | ≈0.0% |
+| `input` | 92.695 / 2.316 | 90.857 / 2.309 | -2.0% | -0.3% |
+| `int` | 13.703 / 2.316 | 13.726 / 2.309 | +0.2% | -0.3% |
+
 ## Reproduce the comparison
 
 Use the Linux x86-64 downloads from [rjaq 0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0),
@@ -1199,8 +1296,8 @@ A failed projection can be replaced. A failed rank persists to the
 ordered finish.
 
 The integration builds print `rjaq 0.15.0` because they include the
-version from #93. These are local test trees. The release candidate
-itself is unchanged.
+version from #93. These local test trees predate the first release
+with this optimization, 0.16.0.
 
 | Build | Git tree | Executable SHA-256 |
 |---|---|---|

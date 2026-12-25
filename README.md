@@ -25,9 +25,35 @@ If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry ins
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 You can also [download the binary and checksums](https://github.com/Constantine3/rjaq/releases/latest).
 
+## Join tool calls with metadata in 0.16.0
+
+Use `builtins` to check which filters are available. Here `JOIN/4` means
+that the filter takes four arguments.
+
+```sh
+rjaq -nc 'builtins | map(select(startswith("JOIN/")))'
+# ["JOIN/2","JOIN/3","JOIN/4"]
+
+printf '%s\n' '{"tools":[{"id":"s","name":"检索&QA"}],"calls":[{"tool":"s","status":"timeout"}]}' |
+  rjaq -ac 'INDEX(.tools[]; .id) as $tools |
+            JOIN($tools; .calls[] | select(.status | IN("error","timeout"));
+                 .tool; .[1].name | format("html"))'
+# "\u68c0\u7d22&amp;QA"
+```
+
+`INDEX` builds a lookup table by tool ID. `IN` selects failures and
+timeouts, then `JOIN` looks up the tool for each selected call. The
+projection uses `format` to escape the name for HTML. `-a` (`--ascii-output`)
+escapes non-ASCII characters in JSON. Use string keys for lookups.
+For the limits of raw output and embedded NULs, see the [guide](docs/guide.md).
+
+This release also reduces memory use for groups with a few non-integer
+winners and speeds up wide summaries and materialized `map` queries.
+The [changelog](CHANGELOG.md) covers the upgrade from 0.15.1.
+
 ## Wide objects in 0.15.1
 
-If you generate filters with thousands of output fields, upgrade to 0.15.1.
+If you generate filters with thousands of output fields, use 0.15.1 or later.
 In 0.15.0, building a wide object after a pipe could exhaust the stack and
 exit without output. The [regression tests](tests/agent_cli.py) cover 1,024
 and 2,048 fixed keys with single-result expressions. Computed keys and
@@ -89,6 +115,25 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 ```
 
 ## Performance on AI logs
+
+### From 0.15.1 to 0.16.0
+
+Both Linux x86-64 binaries produced identical output in all
+[44 cases](docs/ai-benchmarks.md#upgrade-measurements-for-group-and-projection-queries).
+Cells show median **ms / peak RSS in MiB** over 7 runs on CPU 26.
+
+| Query | 0.15.1 | 0.16.0 |
+|---|---:|---:|
+| 400,000 groups, one decimal winner | 111.684 / 45.602 | 102.532 / 18.164 |
+| 400,000 groups, integers only | 90.562 / 18.102 | 92.498 / 18.164 |
+| 2,048 repeated lengths | 401.772 / 6.602 | 85.721 / 6.582 |
+| 64 fields with `.x["y"]` | 372.135 / 213.086 | 75.229 / 116.871 |
+| Dynamic lookup | 213.777 / 2.352 | 219.496 / 2.059 |
+
+At 400,000 groups with one temporary or final non-integer result, the upgrade reduced
+peak RSS by 54.1% to 60.2%. With integers only, time grew
+by 2.1% and peak RSS by 0.3%. Dynamic lookup took 2.7% longer.
+Projections with 16 or 32 fields used up to 0.3% more memory.
 
 ### All three planner optimizations
 
@@ -179,8 +224,8 @@ every group, time increased 9.13% and peak RSS fell 8.89%.
 
 These [paired results](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs)
 compare the planned integration tree `8160a54` with `c1e8930` after
-applying `dcbc24b`. Both builds print `0.15.0`. The change is outside
-the release candidate. Cells show median **ms / peak RSS in MiB**
+applying `dcbc24b`. Both builds print `0.15.0`. The change first shipped
+in 0.16.0. Cells show median **ms / peak RSS in MiB**
 over 7 runs on Linux x86-64, CPU 26.
 
 | Values | `8160a54` | `c1e8930` |

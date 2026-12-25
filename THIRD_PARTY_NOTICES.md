@@ -18,8 +18,8 @@ See the [Apache License 2.0](https://github.com/anthropics/rattle/blob/3237c1496
 [project notice](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/NOTICE)
 and [Rattle notices](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/NOTICE).
 The latter identifies the separately licensed parts of the library,
-including Unicode data and code adapted from other projects. For releases
-after 0.15.1, the release helper includes these texts in `verification.zip` under
+including Unicode data and code adapted from other projects. Starting
+with 0.16.0, the release helper includes these texts in `verification.zip` under
 `licenses/`. Keep the notices with the binary when redistributing it.
 
 ## Test materials

@@ -6,14 +6,44 @@ Check `rjaq --version` before upgrading. Each version links to its original
 notes on [GitHub Releases](https://github.com/Constantine3/rjaq/releases),
 where you can download the binaries and checksums. Dates are in UTC.
 
-## Unreleased
+## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
-- Added the [MIT license](LICENSE) to the repository. Future releases will
-  include the license and [third-party notices](THIRD_PARTY_NOTICES.md) in `verification.zip`.
+Upgrade directly from v0.15.1. This release combines the grouping and wide
+output improvements with new jq filters and ASCII output.
+
+### Filters and output
+
+- Use `builtins` to list available `name/arity` signatures. `IN/1` and `IN/2`
+  stop at the first match and propagate errors reached before it.
+- `INDEX` converts keys to strings and keeps the last row for each key.
+  `JOIN` requires string keys, so use `tostring` for numeric IDs. `JOIN/2`
+  collects results in an array. `JOIN/3` and `JOIN/4` stream results.
+- `format(name)` selects a formatter at runtime. The `html`, `sh` and `csv`
+  formatters preserve embedded NULs. jq 1.8.2 replaces them with the two
+  characters `\0`.
+- `-a` or `--ascii-output` escapes non-ASCII characters in JSON keys and
+  strings. Strings stay quoted even with `-r` or `-j`. Only JSON, `raw`
+  and `raw0` output are supported with this flag. See the
+  [guide](docs/guide.md) and [CLI tests](tests/agent_cli.py).
+
+### Grouping and wide outputs
+
+- Without a group budget, a non-integer result in grouped `min_by` or
+  `max_by` now changes storage for [at most 256 groups](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs).
+  This saves memory when exceptions are rare. Dense decimal data can take longer.
+- [Wide summaries](docs/ai-benchmarks.md#wide-summary-objects) now look up
+  aggregates by output position. In a [materialized `map`](docs/ai-benchmarks.md#literal-fields-in-materialized-map),
+  fixed paths such as `.x.y` and `.x["y"]` share the same optimized projection.
+
+### Project and distribution
+
+- rjaq now ships under the [MIT license](LICENSE). `verification.zip`
+  includes the license and [third-party notices](THIRD_PARTY_NOTICES.md).
 - Added a [contribution guide](CONTRIBUTING.md), [issue forms](https://github.com/Constantine3/rjaq/issues/new/choose)
   and [private reporting instructions](SECURITY.md) for security concerns.
-- [Pull requests](.github/workflows/ci.yml) now build rjaq with Rattle proof
-  checks and run native, CLI and differential tests.
+- [Pull requests](.github/workflows/ci.yml) must pass `checks` and `core`
+  before merging into `main`. These jobs build rjaq with Rattle proof checks
+  and run native, CLI, streaming and differential tests.
 
 ## [v0.15.1](https://github.com/Constantine3/rjaq/releases/tag/v0.15.1) · 2026-12-25
 

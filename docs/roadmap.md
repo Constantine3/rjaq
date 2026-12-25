@@ -8,36 +8,13 @@ track elapsed time and peak resident memory (RSS).
 
 ## Planned releases
 
-The [review order in #44](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)
-sets priorities. Versions are tentative and dates are open. The checks and
-thresholds below are acceptance targets. Each release needs a user-visible
-improvement with evidence in the release notes.
+[0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) follows
+0.15.1 directly. It includes the work tentatively assigned to 0.15.2 and
+0.15.3 and all the filter additions in the [review plan for #44](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790).
 
-- **0.15.2 · Group memory.** For unbudgeted `min_by` and `max_by`, avoid
-  converting every group to general storage when a few values change type
-  ([#56](https://github.com/Constantine3/rjaq/issues/56)). At 400,000 groups,
-  target at least 30% lower peak RSS on both sparse cases. Limit time and RSS
-  regressions to 10% for the integer control and 15% for the dense control.
-- **0.15.3 · Wide outputs.** Look up summary folds by output position
-  ([#57](https://github.com/Constantine3/rjaq/issues/57)) and share fixed
-  projections for dot and bracket keys in materialized `map`
-  ([#54](https://github.com/Constantine3/rjaq/issues/54)). Target at least
-  30% less time for both 2,048-column folds. At all four widths, including
-  32 and 33 columns, bracket paths should take at most 1.5 times as long
-  as dot paths. Check complete output, error order and dot-path performance.
-- **0.16.0 · jq compatibility.** Compare `-a` and `--ascii-output`
-  ([#30](https://github.com/Constantine3/rjaq/issues/30)) byte for byte
-  with jq 1.8.2. Check stream membership with `IN/1` and `IN/2`
-  ([#31](https://github.com/Constantine3/rjaq/issues/31)) against the same
-  version, including cancellation on the first match and error order.
-- **0.16.x · Filter discovery and composition.** Review `builtins/0`
-  ([#65](https://github.com/Constantine3/rjaq/issues/65)) first. Check the
-  public signatures against the resolver as `INDEX`
-  ([#32](https://github.com/Constantine3/rjaq/issues/32)), `JOIN`
-  ([#33](https://github.com/Constantine3/rjaq/issues/33)) and `format/1`
-  ([#66](https://github.com/Constantine3/rjaq/issues/66)) are added. Test
-  them together with `IN` and ASCII output, including the difference from
-  jq for embedded NULs in formatted text.
+The next version and date are open. See the [open issues](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)
+for proposed work. Each release needs a user-visible improvement with
+evidence in the release notes.
 
 ## Contributing, checks and releases
 
@@ -46,10 +23,11 @@ and requesting review. Follow the [code of conduct](../CODE_OF_CONDUCT.md) and
 [report security issues privately](../SECURITY.md). rjaq uses the [MIT license](../LICENSE).
 See the [third-party notices](../THIRD_PARTY_NOTICES.md) for the library and test materials.
 
-The [workflow](../.github/workflows/ci.yml) checks the dialect, bilingual
-documentation, charts and release scripts. On every pull request, a separate job
-builds rjaq with a checksum-pinned Rattle compiler, compares the program and test
-harness with their proof verdicts and runs native, CLI and differential tests.
+Pull requests to `main` must pass both [workflow jobs](../.github/workflows/ci.yml).
+`checks` covers the dialect, bilingual documentation, charts and release scripts.
+`core` builds rjaq with a checksum-pinned Rattle compiler, compares the program
+and test harness with their proof verdicts and runs native, CLI, streaming
+and differential tests.
 
 Before publishing a release, [verify the candidate locally](guide.md) with Rattle
 proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
@@ -219,3 +197,27 @@ when a specific change has a testable outcome.
   2,048 columns after a pipe or a local identity filter, covering dot paths,
   mandatory quoted keys and fixed array indices. [Native tests](../src/tests.rt)
   check generator results, local overrides and error order.
+
+### 0.16.0 · Group memory, wide outputs and jq filters
+
+- Without a group budget, a change of type in a `min_by` or `max_by` result
+  now affects storage for at most 256 groups
+  ([#56](https://github.com/Constantine3/rjaq/issues/56), [PR #94](https://github.com/Constantine3/rjaq/pull/94)).
+  The [group benchmarks](ai-benchmarks.md#mixed-winners-in-grouped-logs)
+  compare sparse and dense type changes with an integer control.
+- [Wide summaries](ai-benchmarks.md#wide-summary-objects) look up folds by
+  output position ([#57](https://github.com/Constantine3/rjaq/issues/57), [PR #95](https://github.com/Constantine3/rjaq/pull/95)).
+  Materialized `map` rows share a [fixed layout](ai-benchmarks.md#literal-fields-in-materialized-map)
+  for dot and bracket paths ([#54](https://github.com/Constantine3/rjaq/issues/54), [PR #96](https://github.com/Constantine3/rjaq/pull/96)).
+- Use `-a` or `--ascii-output` to escape non-ASCII characters in JSON
+  ([#30](https://github.com/Constantine3/rjaq/issues/30), [PR #99](https://github.com/Constantine3/rjaq/pull/99)).
+  `IN/1` and `IN/2` stop at the first match
+  ([#31](https://github.com/Constantine3/rjaq/issues/31), [PR #97](https://github.com/Constantine3/rjaq/pull/97)).
+  [CLI tests](../tests/agent_cli.py) compare output bytes and error order with jq 1.8.2.
+- `builtins/0` lists [public signatures](../src/eval/calls.rt)
+  ([#65](https://github.com/Constantine3/rjaq/issues/65), [PR #103](https://github.com/Constantine3/rjaq/pull/103)).
+  Build a lookup object with `INDEX` ([#32](https://github.com/Constantine3/rjaq/issues/32), [PR #100](https://github.com/Constantine3/rjaq/pull/100))
+  and match rows with `JOIN` ([#33](https://github.com/Constantine3/rjaq/issues/33), [PR #101](https://github.com/Constantine3/rjaq/pull/101)).
+  Choose a formatter at runtime with `format/1`
+  ([#66](https://github.com/Constantine3/rjaq/issues/66), [PR #102](https://github.com/Constantine3/rjaq/pull/102)).
+  The [guide](guide.md) explains how embedded NULs in formatted text differ from jq.

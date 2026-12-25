@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.15.1/rjaq-linux-x86_64", using: :nounzip
-  version "0.15.1"
-  sha256 "1a2cb860905781213df132747a0a9bbadbf21d0180ec5bddb405dab9f3b37001"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.16.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.16.0"
+  sha256 "cdb674684c4193ae88f621d41967f317153eed5ed7c5515a1ea0e532fc56df46"
   license "MIT"
 
   depends_on arch: :x86_64
@@ -15,6 +15,12 @@ class Rjaq < Formula
 
   test do
     assert_equal "rjaq #{version}", shell_output("#{bin}/rjaq --version").strip
+    probe = 'builtins | map(select(startswith("JOIN/")))'
+    assert_equal '["JOIN/2","JOIN/3","JOIN/4"]', shell_output("#{bin}/rjaq -nc '#{probe}'").strip
+    tools = '{"tools":[{"id":"s","name":"检索&QA"}],"calls":[{"tool":"s","status":"timeout"}]}'
+    lookup = 'INDEX(.tools[]; .id) as $tools | JOIN($tools; .calls[] | select(.status | IN("error","timeout")); ' \
+             '.tool; .[1].name | format("html"))'
+    assert_equal '"\u68c0\u7d22&amp;QA"', pipe_output("#{bin}/rjaq -ac '#{lookup}'", tools, 0).strip
     args = "#{bin}/rjaq -nc --unbuffered --args '$ARGS.positional' worker --jsonargs 3 false"
     assert_equal '["worker",3,false]', shell_output(args).strip
     assert_empty pipe_output("#{bin}/rjaq --json-errors .name 2> error.json", "1", 5)

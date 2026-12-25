@@ -25,18 +25,19 @@ rjaq --version
 
 ### 直接下载
 
-[最新稳定版](https://github.com/Constantine3/rjaq/releases/latest)提供静态链接的
+[rjaq 0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) 提供静态链接的
 Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
 运行时无需编译 Rattle。源码构建步骤见下文。
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/latest/download
-curl -fLO "$url/rjaq-linux-x86_64"
-curl -fLO "$url/SHA256SUMS"
-sha256sum -c SHA256SUMS &&
-  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq"
-export PATH="$HOME/.local/bin:$PATH"
-rjaq --version
+url=https://github.com/Constantine3/rjaq/releases/download/v0.16.0
+curl -fLO "$url/rjaq-linux-x86_64" &&
+  curl -fLO "$url/SHA256SUMS" &&
+  sha256sum -c SHA256SUMS &&
+  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  rjaq --version
+# rjaq 0.16.0
 ```
 
 ## 快速开始
@@ -55,6 +56,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 ## 构建
 
+检出 `v0.16.0` 后，在仓库根目录运行以下命令。
 请使用支持 AVX2 的 x86-64 Linux 系统。安装 Git、GCC、
 [rustup](https://rustup.rs/) 和 [Bazelisk](https://github.com/bazelbuild/bazelisk)，
 并确保可以通过 `bazel` 命令调用 Bazelisk。
@@ -66,6 +68,8 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 ```sh
 ./scripts/setup.sh
 export PATH="$PWD/bazel-bin:$PATH"
+rjaq --version
+# rjaq 0.16.0
 rjaq --help
 ```
 
@@ -88,6 +92,9 @@ RJAQ_PREBUILT=1 ./scripts/ci.sh core
 复用已有编译器时也会检查。校验不符时脚本会停止。需要从源码自举时请另用一份仓库。
 
 ## 用法
+
+涉及 `-a`（`--ascii-output`）、`builtins`、`IN`、`INDEX`、`JOIN` 和 `format` 的示例
+需要 rjaq 0.16.0 或更高版本。
 
 运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
 未指定文件时，rjaq 从标准输入读取数据。默认输出带缩进的 JSON。
@@ -889,7 +896,7 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 预留空间。使用候选程序输出的版本号即可运行，无需提前打标签。
 
 ```sh
-python3 scripts/release.py verify v0.15.1
+python3 scripts/release.py verify v0.16.0
 ```
 
 [发布脚本](../scripts/release.py)依次执行以下步骤。排查失败原因时可以单独运行每一步。
@@ -905,8 +912,8 @@ python3 scripts/release.py verify v0.15.1
 可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
 原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
 每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
-再分发 0.15.1 之后的版本时，请随程序保留验证包中的 `licenses/` 目录。
-其中包含 [MIT 许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)。
+从 0.16.0 起，验证包的 `licenses/` 目录包含 [MIT 许可证](../LICENSE)和
+[第三方声明](../THIRD_PARTY_NOTICES.md)。再分发二进制文件时，请随附此目录。
 
 差分对比失败时，`differential/` 会在本地保留种子、参数、输入、标准输出、标准错误和退出码，
 供重放使用。单独运行任一步骤都会使本地 `verified.sha256` 清单失效，发布前需重新运行完整命令。
@@ -920,7 +927,7 @@ python3 scripts/release.py verify v0.15.1
 或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
 
 ```sh
-tag=v0.15.1
+tag=v0.16.0
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -941,7 +948,7 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
 的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
-构建记录 `out/v0.15.1/release.json` 包含受测源码树、Rattle 提交和校验值。
+构建记录 `out/v0.16.0/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。
