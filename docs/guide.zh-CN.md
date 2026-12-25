@@ -369,6 +369,21 @@ printf '\036[\n{"id":1},\n{"id":2}\n]\n' |
 原始字符串输出不加 RS。其他输入输出格式及分组内存限制不支持序列模式。
 详见[兼容性说明](compatibility.md#json-text-sequences)。
 
+### 流中查找相等值
+
+大写的 `IN` 在 jaq 3.2.0 的过滤器基础上扩展了 jq 1.8.2 的用法。
+`IN(s)` 将输入与 `s` 产生的值逐个比较。每当 `s` 产生一个候选值，
+`IN(src; s)` 都会对原始输入重新运行 `src`。两种形式一旦匹配就停止并返回
+`true`，查找结束仍未匹配则返回 `false`。匹配前遇到的错误会向上传递。
+
+```sh
+printf '%s\n' '{"kind":"timeout"}' '{"kind":"ok"}' |
+  rjaq -c 'select(.kind | IN("error","timeout"))'
+# {"kind":"timeout"}
+printf '%s\n' '[2,3]' | rjaq -c 'IN(.[]; 1,2)'
+# true
+```
+
 ### 流式聚合
 
 对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。

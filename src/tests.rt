@@ -319,6 +319,31 @@ fn invalid_subexpressions_are_not_forced() {
 }
 #[test]
 #[unconfined]
+fn jq_stream_membership() {
+    // jq 1.8.2 tests/jq.test, lines 2097–2127.
+    check("range(5;10)|IN(range(10))", "null", &["true", "true", "true", "true", "true"]);
+    check(
+        "range(5;13)|IN(range(0;10;3))",
+        "null",
+        &["false", "true", "false", "false", "true", "false", "false", "false"],
+    );
+    check("range(10;12)|IN(range(10))", "null", &["false", "false"]);
+    check("IN(range(10;20); range(10))", "null", &["false"]);
+    check("IN(range(5;20); range(10))", "null", &["true"]);
+}
+
+#[test]
+#[unconfined]
+fn stream_membership_cancels_only_its_own_search() {
+    check("first(IN(2, error), error)", "2", &["true"]);
+    check("IN(IN(2, error), error; true, error)", "2", &["true"]);
+    check("label $out | IN(break $out)", "2", &[]);
+    check("try IN(empty; error(42)) catch .", "2", &["42"]);
+    check("def IN(a;b): a+b; IN(2;3)", "2", &["5"]);
+}
+
+#[test]
+#[unconfined]
 fn generator_cancellation_crosses_nested_filters() {
     check("[limit(3; recurse(., error))]", "1", &["[1,1,1]"]);
     check("label $outer | repeat(1,break $outer)", "0", &["1"]);
