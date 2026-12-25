@@ -6,14 +6,40 @@
 [GitHub Releases](https://github.com/Constantine3/rjaq/releases) 上的原始发布说明，
 可在那里下载二进制文件和校验文件。日期按 UTC 记录。
 
-## 未发布
+## [v0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) · 2026-12-25
 
-- 在仓库中加入 [MIT 许可证](LICENSE)。后续版本的 `verification.zip` 将包含
-  许可证和[第三方声明](THIRD_PARTY_NOTICES.md)。
+可从 v0.15.1 直接升级。本版同时改进了分组和宽表输出，并新增 jq 过滤器和 ASCII 输出。
+
+### 过滤器与输出
+
+- 用 `builtins` 列出可用的 `name/arity` 签名。`IN/1` 和 `IN/2` 在首次匹配时停止，
+  匹配前遇到的错误会向上传递。
+- `INDEX` 将键转为字符串，每个键保留最后一行。`JOIN` 要求键为字符串，
+  数字 ID 请先用 `tostring` 转换。`JOIN/2` 将结果收集到一个数组中，
+  `JOIN/3` 和 `JOIN/4` 则流式输出。
+- `format(name)` 可在运行时选择格式化器。`html`、`sh` 和 `csv` 保留嵌入的 NUL，
+  jq 1.8.2 会将其替换为 `\0` 这两个字符。
+- `-a` 或 `--ascii-output` 转义 JSON 键和字符串中的非 ASCII 字符。
+  即使配合 `-r` 或 `-j` 使用，字符串也会加上引号。该选项仅支持 JSON、`raw`
+  和 `raw0` 输出。详见[使用指南](docs/guide.zh-CN.md)和[命令行测试](tests/agent_cli.py)。
+
+### 分组与宽表输出
+
+- 未设置分组预算时，分组计算 `min_by` 或 `max_by` 产生的单个非整数结果
+  只会改变[最多 256 个分组](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs)的存储方式。
+  非整数结果较少时可节省内存，小数密集时耗时可能增加。
+- [宽表汇总](docs/ai-benchmarks.md#wide-summary-objects)现在按输出位置查找聚合结果。
+  对[已载入内存的数组执行 `map`](docs/ai-benchmarks.md#literal-fields-in-materialized-map) 时，
+  `.x.y` 和 `.x["y"]` 这样的固定路径共用同一套优化后的字段投影逻辑。
+
+### 项目与分发
+
+- rjaq 现采用 [MIT 许可证](LICENSE)。`verification.zip` 包含许可证和
+  [第三方声明](THIRD_PARTY_NOTICES.md)。
 - 新增[贡献指南](CONTRIBUTING.zh-CN.md)、[问题反馈表单](https://github.com/Constantine3/rjaq/issues/new/choose)
   和[私下报告安全问题的说明](SECURITY.md)。
-- [拉取请求检查](.github/workflows/ci.yml)现会构建 rjaq、核对 Rattle 证明，并运行原生测试、
-  命令行测试和差分测试。
+- [拉取请求](.github/workflows/ci.yml)合入 `main` 前必须通过 `checks` 和 `core`。
+  这两项任务会构建 rjaq、核对 Rattle 证明，并运行原生、命令行、流式和差分测试。
 
 ## [v0.15.1](https://github.com/Constantine3/rjaq/releases/tag/v0.15.1) · 2026-12-25
 

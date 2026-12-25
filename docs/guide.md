@@ -26,19 +26,20 @@ To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
 
-The [latest stable release](https://github.com/Constantine3/rjaq/releases/latest)
+[rjaq 0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0)
 includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
 Run these commands in an empty directory. The executable runs without
 building Rattle. Source build instructions follow the examples.
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/latest/download
-curl -fLO "$url/rjaq-linux-x86_64"
-curl -fLO "$url/SHA256SUMS"
-sha256sum -c SHA256SUMS &&
-  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq"
-export PATH="$HOME/.local/bin:$PATH"
-rjaq --version
+url=https://github.com/Constantine3/rjaq/releases/download/v0.16.0
+curl -fLO "$url/rjaq-linux-x86_64" &&
+  curl -fLO "$url/SHA256SUMS" &&
+  sha256sum -c SHA256SUMS &&
+  install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  rjaq --version
+# rjaq 0.16.0
 ```
 
 ## Quick start
@@ -57,6 +58,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 ## Build
 
+Run the commands below from the root of a `v0.16.0` checkout.
 Use x86-64 Linux with AVX2. Install Git, GCC, [rustup](https://rustup.rs/)
 and [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`. The
 [upstream bootstrap](https://github.com/anthropics/rattle/blob/main/rattle/README.md)
@@ -67,6 +69,8 @@ machine. Rattle is a research preview and is unsuitable for production deploymen
 ```sh
 ./scripts/setup.sh
 export PATH="$PWD/bazel-bin:$PATH"
+rjaq --version
+# rjaq 0.16.0
 rjaq --help
 ```
 
@@ -92,6 +96,9 @@ bootstrap digest before use, including when reusing an existing compiler.
 On a mismatch it stops. Keep a separate checkout for source bootstraps.
 
 ## Usage
+
+The examples using `-a` (`--ascii-output`), `builtins`, `IN`, `INDEX`, `JOIN`
+and `format` require rjaq 0.16.0 or later.
 
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
 `.`. Standard input supplies the values when no file is given. JSON is
@@ -1027,7 +1034,7 @@ GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
 files. Use the version printed by the candidate, even before tagging it.
 
 ```sh
-python3 scripts/release.py verify v0.15.1
+python3 scripts/release.py verify v0.16.0
 ```
 
 The [release helper](../scripts/release.py) runs the following steps in order.
@@ -1049,9 +1056,9 @@ build identities, native results, differential seeds and counts, the
 per-case upstream report and raw performance samples under `performance/`.
 Each sample pair gives elapsed milliseconds and peak RSS in MiB.
 The reports also record throughput, spill bytes and merge passes.
-For releases after 0.15.1, keep the archive's `licenses/` directory with
-the program when redistributing it. It contains the [MIT license](../LICENSE)
-and [third-party notices](../THIRD_PARTY_NOTICES.md).
+Starting with 0.16.0, the archive includes the [MIT license](../LICENSE)
+and [third-party notices](../THIRD_PARTY_NOTICES.md) in `licenses/`. Keep
+this directory with the binary when redistributing it.
 
 A failed comparison leaves the seed, arguments, input, stdout, stderr
 and exit statuses under `differential/` for local replay. Running either
@@ -1070,7 +1077,7 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.15.1
+tag=v0.16.0
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -1096,7 +1103,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.15.1/release.json` identifies
+installed executable. The build record in `out/v0.16.0/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`

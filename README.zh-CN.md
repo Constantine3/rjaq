@@ -25,9 +25,31 @@ rjaq --version
 升级时依次运行 `brew update` 和 `brew upgrade constantine3/rjaq/rjaq`。
 也可以[直接下载二进制文件和校验文件](https://github.com/Constantine3/rjaq/releases/latest)。
 
+## 在 0.16.0 中关联工具调用与元数据
+
+用 `builtins` 查看可用的过滤器。这里的 `JOIN/4` 表示该过滤器接受四个参数。
+
+```sh
+rjaq -nc 'builtins | map(select(startswith("JOIN/")))'
+# ["JOIN/2","JOIN/3","JOIN/4"]
+
+printf '%s\n' '{"tools":[{"id":"s","name":"检索&QA"}],"calls":[{"tool":"s","status":"timeout"}]}' |
+  rjaq -ac 'INDEX(.tools[]; .id) as $tools |
+            JOIN($tools; .calls[] | select(.status | IN("error","timeout"));
+                 .tool; .[1].name | format("html"))'
+# "\u68c0\u7d22&amp;QA"
+```
+
+`INDEX` 按工具 ID 建立索引。`IN` 筛选失败或超时的调用，`JOIN` 再逐条查找对应的工具。
+最后用 `format` 对工具名做 HTML 转义。`-a`（`--ascii-output`）将 JSON 中的非 ASCII 字符
+转义。查找时请使用字符串键。原始输出和嵌入式 NUL 的限制见[使用指南](docs/guide.zh-CN.md)。
+
+此版本还降低了少量分组的极值结果为非整数时的内存占用，加快了宽表汇总和
+物化数组的 `map` 查询。从 0.15.1 升级的注意事项见[变更记录](CHANGELOG.zh-CN.md)。
+
 ## 0.15.1 修复宽对象构造问题
 
-如果你生成的过滤器有上千个输出字段，建议升级到 0.15.1。
+如果你生成的过滤器有上千个输出字段，请使用 0.15.1 或更高版本。
 在 0.15.0 中，管道后构造宽对象可能耗尽栈空间，导致程序退出且没有输出。
 [回归测试](tests/agent_cli.py)覆盖了 1,024 和 2,048 个固定键、每个字段只产生一个结果的情况。
 动态计算的键和产生多个结果的表达式仍可能耗尽栈空间。
@@ -84,6 +106,23 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 ```
 
 ## AI 日志性能
+
+### 从 0.15.1 升级到 0.16.0
+
+两个 Linux x86-64 发行版在[全部 44 个用例](docs/ai-benchmarks.md#upgrade-measurements-for-group-and-projection-queries)中的输出完全一致。
+下表列出在 CPU 26 上运行 7 次的中位数，格式为**耗时（毫秒）/ 峰值常驻内存（MiB）**。
+
+| 查询 | 0.15.1 | 0.16.0 |
+|---|---:|---:|
+| 400,000 组，一个小数结果 | 111.684 / 45.602 | 102.532 / 18.164 |
+| 400,000 组，全为整数 | 90.562 / 18.102 | 92.498 / 18.164 |
+| 2,048 列，重复计算长度 | 401.772 / 6.602 | 85.721 / 6.582 |
+| 64 列，使用 `.x["y"]` | 372.135 / 213.086 | 75.229 / 116.871 |
+| 动态查找 | 213.777 / 2.352 | 219.496 / 2.059 |
+
+在 400,000 个分组中，若只有一个分组的中间或最终结果为非整数，升级后峰值内存降低
+54.1% 至 60.2%。全为整数时，耗时增加 2.1%，峰值内存增加 0.3%。
+动态查找耗时增加 2.7%。提取 16 或 32 列时，峰值内存最多增加 0.3%。
 
 ### 三项输入规划优化的综合结果
 
@@ -168,7 +207,7 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 这组[配对测量](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs)
 对比了计划集成时的基线源码树 `8160a54` 和应用 `dcbc24b` 后的源码树
-`c1e8930`。两个构建的版本号均为 `0.15.0`，候选发布版本不含此改动。
+`c1e8930`。两个构建的版本号均为 `0.15.0`，这项改动首次随 0.16.0 发布。
 下表列出 Linux x86-64 上固定在 CPU 26 运行 7 次的中位数，
 每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
 

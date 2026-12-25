@@ -7,30 +7,12 @@
 
 ## 后续发布计划
 
-工作优先级按 [#44 的评审顺序](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)排列。
-版本号暂定，发布日期未定。以下检查和性能指标均为验收目标。
-每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
+0.15.1 之后直接发布 [0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0)。
+该版本包含原计划在 0.15.2 和 0.15.3 中发布的改进，以及
+[#44 评审计划](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)中的全部新增过滤器。
 
-- **0.15.2 · 分组内存。** 未设置分组预算时，避免 `min_by` 和 `max_by`
-  因少数值的类型变化而将所有分组转为通用存储
-  （[#56](https://github.com/Constantine3/rjaq/issues/56)）。在 400,000 组的两项稀疏混合类型测试中，
-  目标是将峰值 RSS 均降低至少 30%。纯整数和密集混合类型对照组的耗时及峰值 RSS
-  增幅分别不超过 10% 和 15%。
-- **0.15.3 · 宽表输出。** 按输出位置查找摘要归约结果
-  （[#57](https://github.com/Constantine3/rjaq/issues/57)），让已载入内存的数组在执行 `map` 时
-  对点号和方括号写法共用固定字段投影逻辑（[#54](https://github.com/Constantine3/rjaq/issues/54)）。
-  两项 2,048 列归约测试的耗时均应降低至少 30%。在包括 32 列和 33 列在内的四种宽度下，
-  方括号写法的耗时应不超过点号写法的 1.5 倍。同时核对完整输出、报错顺序和点号写法的性能。
-- **0.16.0 · jq 兼容性。** 逐字节对比 `-a` 和 `--ascii-output`
-  （[#30](https://github.com/Constantine3/rjaq/issues/30)）与 jq 1.8.2 的输出。
-  对照同一版本验证 `IN/1` 和 `IN/2` 如何判断值是否出现在流中
-  （[#31](https://github.com/Constantine3/rjaq/issues/31)），包括首次匹配时停止求值和报错顺序。
-- **0.16.x · 查询与组合过滤器。** 优先评审 `builtins/0`
-  （[#65](https://github.com/Constantine3/rjaq/issues/65)）。加入 `INDEX`
-  （[#32](https://github.com/Constantine3/rjaq/issues/32)）、`JOIN`
-  （[#33](https://github.com/Constantine3/rjaq/issues/33)）和 `format/1`
-  （[#66](https://github.com/Constantine3/rjaq/issues/66)）时，逐一核对公开签名与实际可解析的过滤器。
-  将这些过滤器与 `IN` 和 ASCII 输出组合测试，覆盖格式化文本含嵌入式 NUL 时与 jq 的差异。
+下一版的版本号和发布日期尚未确定。候选工作见[开放的议题](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)。
+每次发布都应带来用户可感知的改进，并在发布说明中给出验证依据。
 
 ## 贡献、检查与发布
 
@@ -38,9 +20,10 @@
 [社区行为准则](../CODE_OF_CONDUCT.md)，安全问题请[私下报告](../SECURITY.md)。
 rjaq 采用 [MIT 许可证](../LICENSE)，标准库和测试材料的许可见[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
-[工作流](../.github/workflows/ci.yml)检查方言、双语文档、图表和发布脚本。
-每个拉取请求还会运行独立任务，使用校验值固定的 Rattle 编译器构建 rjaq，
-核对程序和测试运行器的证明产物，并运行原生测试、命令行测试和差分测试。
+合入 `main` 的拉取请求必须通过[工作流](../.github/workflows/ci.yml)的两项检查。
+`checks` 检查方言、双语文档、图表和发布脚本。
+`core` 使用校验值固定的 Rattle 编译器构建 rjaq，核对程序和测试运行器的证明产物，
+并运行原生测试、命令行测试、流式测试和差分测试。
 
 发布前[在本地验证候选程序](guide.zh-CN.md)，运行 Rattle 证明、原生测试、命令行测试、
 差分测试、[上游测试](../tests/upstream/README.md)和性能对比。
@@ -183,3 +166,27 @@ rjaq 采用 [MIT 许可证](../LICENSE)，标准库和测试材料的许可见[�
 - [命令行测试](../tests/agent_cli.py)核对了管道或局部恒等过滤器之后构造的
   1,024 列和 2,048 列对象的完整输出，覆盖点号路径、非可选的带引号键和固定数组下标。
   [原生测试](../src/tests.rt)核对生成器结果、局部重定义和报错顺序。
+
+### 0.16.0 · 分组内存、宽表输出和 jq 过滤器
+
+- 未设置分组预算时，`min_by` 或 `max_by` 的一个结果发生类型变化，
+  现在最多影响 256 个分组的存储方式
+  （[#56](https://github.com/Constantine3/rjaq/issues/56)、[PR #94](https://github.com/Constantine3/rjaq/pull/94)）。
+  [分组基准](ai-benchmarks.md#mixed-winners-in-grouped-logs)对比了稀疏、密集两种类型变化场景和纯整数对照组。
+- [宽表汇总](ai-benchmarks.md#wide-summary-objects)按输出位置查找归约结果
+  （[#57](https://github.com/Constantine3/rjaq/issues/57)、[PR #95](https://github.com/Constantine3/rjaq/pull/95)）。
+  对已载入内存的数组执行 `map` 时，点号和方括号路径可跨行复用
+  [固定字段布局](ai-benchmarks.md#literal-fields-in-materialized-map)
+  （[#54](https://github.com/Constantine3/rjaq/issues/54)、[PR #96](https://github.com/Constantine3/rjaq/pull/96)）。
+- 使用 `-a` 或 `--ascii-output` 转义 JSON 中的非 ASCII 字符
+  （[#30](https://github.com/Constantine3/rjaq/issues/30)、[PR #99](https://github.com/Constantine3/rjaq/pull/99)）。
+  `IN/1` 和 `IN/2` 在首次匹配时停止求值
+  （[#31](https://github.com/Constantine3/rjaq/issues/31)、[PR #97](https://github.com/Constantine3/rjaq/pull/97)）。
+  [命令行测试](../tests/agent_cli.py)对照 jq 1.8.2 检查输出字节和报错顺序。
+- `builtins/0` 列出[公开签名](../src/eval/calls.rt)
+  （[#65](https://github.com/Constantine3/rjaq/issues/65)、[PR #103](https://github.com/Constantine3/rjaq/pull/103)）。
+  用 `INDEX` 构建索引对象（[#32](https://github.com/Constantine3/rjaq/issues/32)、[PR #100](https://github.com/Constantine3/rjaq/pull/100)），
+  用 `JOIN` 关联各行（[#33](https://github.com/Constantine3/rjaq/issues/33)、[PR #101](https://github.com/Constantine3/rjaq/pull/101)）。
+  用 `format/1` 在运行时选择格式化器
+  （[#66](https://github.com/Constantine3/rjaq/issues/66)、[PR #102](https://github.com/Constantine3/rjaq/pull/102)）。
+  [使用指南](guide.zh-CN.md)说明了处理格式化文本中的嵌入式 NUL 时与 jq 的差异。
