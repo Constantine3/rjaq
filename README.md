@@ -63,6 +63,20 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
+### All three planner optimizations
+
+The [combined check](docs/ai-benchmarks.md#input-planner-integration)
+compared source builds `9c8e41a` and `9c9ff4b` on Linux x86-64. Both
+report `0.14.0`. In all 5 batches, median peak RSS on `9c9ff4b` was
+**2.059 MiB** for 4 object paths, **2.344 MiB** for 4 array folds and
+**6.094 MiB** for 5 indexed group counts.
+
+All 13 filters met their time limits together in batches 2, 4 and 5.
+Two group counts each exceeded their limit once and passed both
+[rechecks](docs/ai-benchmarks.md#rechecks-and-raw-samples). The largest
+slowdown among the 6 general controls was 3.18%. The sections below
+compare each optimization with its own parent build.
+
 ### Streaming map and add
 
 When summing a fixed field in an array, the [source build with #42](docs/ai-benchmarks.md#streaming-map-and-add)
