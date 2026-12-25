@@ -1031,10 +1031,25 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 
 发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。
 准备好[构建环境](#构建)、上述测试工具、GNU time 和 curl，在 `TMPDIR` 下为大文件和溢写
-预留空间。使用候选程序输出的版本号即可运行，无需提前打标签。
+预留空间。如果开发分支仍输出上一发布版的版本号，请分别运行以下检查。
+把 `BEFORE` 设为已经核验的发布版程序，并使用全新的输出目录。这些检查不会封存验证包。
 
 ```sh
-python3 scripts/release.py verify v0.16.0
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --output out/dev-upgrade
+```
+
+仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
+父提交回溯找到的上一版标签。例如，[0.16.0 发布提交](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
+对应的上一版为 `v0.15.1`。之后仍输出 0.16.0 的提交，其历史中已包含 `v0.16.0`，
+无法重复这次升级。脚本在启动任一 CI 任务前清除旧的成功标记和验证包，核对上一版标签及配方。
+候选提交本身无需提前打标签。
+
+```sh
+./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
+python3 scripts/release.py verify "$tag"
 ```
 
 [发布脚本](../scripts/release.py)依次执行以下步骤。排查失败原因时可以单独运行每一步。
@@ -1045,8 +1060,10 @@ python3 scripts/release.py verify v0.16.0
 - `./scripts/ci.sh bench` 校验 0.10.0 基线的 SHA-256，运行流式处理、长响应和分组规模测试，
   再对比两个程序在内存预算、摘要和轨迹场景中的性能。用 `RJAQ_BASELINE` 复用已下载的程序。
   测量期间暂停其他负载。
+- `tests/upgrade.py` 比较候选版本和上一发布版。发布脚本核对 `upgrade.json` 中的
+  两端程序信息和每条用例结果。
 
-两步都通过，且源码提交、编译器和可执行文件一致后，脚本会生成 `out/ci/verification.zip`。
+所有步骤都通过，且源码提交、编译器和可执行文件一致后，脚本会生成 `out/ci/verification.zip`。
 可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
 原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
 每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
@@ -1065,8 +1082,8 @@ python3 scripts/release.py verify v0.16.0
 或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
 
 ```sh
-tag=v0.16.0
 ./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
@@ -1079,6 +1096,21 @@ python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
 
+封存压缩包之前，`verify` 会运行与上一版标签的[升级比较](../tests/upgrade.py)。
+执行上一版程序前会用对应标签的配方核对校验值。把 `BEFORE` 设为本地副本可跳过这次下载。
+性能对比仍使用 0.10.0。
+
+```sh
+python3 scripts/release.py verify "$tag" --previous-binary "$BEFORE"
+python3 -m json.tool out/ci/upgrade.json
+unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
+```
+
+查看 `upgrade.json` 中的提交、源码树、两端版本、可执行文件摘要和按顺序列出的 22 个用例。
+各用例均须通过，不能有错误或超时。只有已记录的 0.14.0 到 0.15.0 文件行为变化和首次支持
+`--explain` 时的功能新增会单独标明。校验清单包含该报告。重新打包时会再次核对相同的
+构建信息和用例结果。旧压缩包中缺少此报告时，需要重新验证。
+
 演练不会对外发布。脚本会拒绝不一致的元数据，运行[反例测试](../tests/release_checks.py)，
 从同一提交分别导出两份源码，使用独立的 Bazel 输出目录构建，逐字节比较两次构建
 和已验证的二进制文件。若 `build-1` 与 `build-2` 有差异，先调查原因再判断能否复现。
@@ -1086,7 +1118,7 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
 的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
-构建记录 `out/v0.16.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+构建记录 `out/$tag/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。

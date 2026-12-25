@@ -1194,10 +1194,28 @@ cannot identify the execution plan.
 Before a release, use a clean, trusted checkout on a quiet Linux x86-64
 machine with AVX2, the [build prerequisites](#build), the test tools above,
 GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
-files. Use the version printed by the candidate, even before tagging it.
+files. On a development checkout that still prints the last release
+version, run the checks independently. Set `BEFORE` to a verified release
+binary and use a fresh output directory. These checks do not seal an archive.
 
 ```sh
-python3 scripts/release.py verify v0.16.0
+./scripts/ci.sh verify
+./scripts/ci.sh bench
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --output out/dev-upgrade
+```
+
+Run release verification only on a clean, committed candidate with its own
+version and formula. The version must exceed the previous tag reachable
+from the candidate's parent. For example, at [the 0.16.0 release commit](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
+the preceding tag is `v0.15.1`. Later commits still printing 0.16.0 already
+have `v0.16.0` in their history and cannot repeat that upgrade. The helper
+clears old evidence and checks the previous tag and formula before either
+CI job. The candidate itself can be untagged.
+
+```sh
+./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
+python3 scripts/release.py verify "$tag"
 ```
 
 The [release helper](../scripts/release.py) runs the following steps in order.
@@ -1211,8 +1229,10 @@ You can also run each step separately to diagnose a failure.
   runs the stream, response and group scale tests, and compares the two
   binaries on budget, summary and trace workloads. Set `RJAQ_BASELINE`
   to reuse a downloaded binary. Keep other workloads idle while measuring.
+- `tests/upgrade.py` compares the candidate with the previous release.
+  The helper checks both program identities and every case in `upgrade.json`.
 
-The helper writes `out/ci/verification.zip` after both steps pass on the
+The helper writes `out/ci/verification.zip` after all steps pass on the
 same source revision, compiler and executable. Use `--verification DIR`
 or `CI_REPORTS` to choose another report directory. The archive includes
 build identities, native results, differential seeds and counts, the
@@ -1240,8 +1260,8 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.16.0
 ./scripts/setup.sh
+tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
@@ -1255,6 +1275,24 @@ python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
 
+Before sealing the archive, `verify` runs the [upgrade comparison](../tests/upgrade.py)
+against the previous tag. It checks the old binary against that tag's formula
+before running it. Set `BEFORE` to a local copy to skip that download.
+The performance comparison still uses 0.10.0.
+
+```sh
+python3 scripts/release.py verify "$tag" --previous-binary "$BEFORE"
+python3 -m json.tool out/ci/upgrade.json
+unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
+```
+
+Inspect `upgrade.json` for the commit, source tree, both versions, executable
+digests and the 22 ordered cases. Each must pass without errors or timeouts.
+Only the documented 0.14.0 to 0.15.0 file transitions and the first supported
+`--explain` addition have separate outcomes. The manifest covers the report.
+Repacking checks the same identities and outcomes again. Older archives
+without this report require fresh verification.
+
 The dry run never publishes. It rejects inconsistent metadata and exercises
 the [negative tests](../tests/release_checks.py). It compares two new source
 exports with independent Bazel output directories, then checks the result
@@ -1266,7 +1304,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.16.0/release.json` identifies
+installed executable. The build record in `out/$tag/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`

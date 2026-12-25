@@ -12,6 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+import upgrade
 from upstream import inventory
 
 
@@ -148,7 +149,42 @@ class ReleaseChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
                 release.check_assets(stage, tag)
 
-    def test_failed_rerun(self):
+    def test_previous_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local = root / "local"
+            local.write_bytes(b"release")
+            prior = release.metadata("v1.2.2", release.sha(local))
+            with patch("subprocess.run") as run:
+                saved = release.previous_asset(root, prior, local)
+                self.assertEqual(saved.read_bytes(), local.read_bytes())
+                self.assertFalse(local.stat().st_mode & 0o111)
+                local.write_bytes(b"same version, different executable")
+                with self.assertRaisesRegex(ValueError, "previous release checksum"):
+                    release.previous_asset(root, prior, local)
+                run.assert_not_called()
+
+    def test_invalid_predecessor_stops_before_ci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "verified.sha256"
+            archive = root / release.ARCHIVE
+            comparison = root / "upgrade.json"
+            for replies, reason in [(["v0.16.0"], "expected an upgrade"),
+                                    (["v0.15.1", "bad formula"], "expected one formula url")]:
+                with self.subTest(reason=reason):
+                    for path in (marker, archive, comparison):
+                        path.write_bytes(b"previous success")
+                    with patch.object(release, "output", side_effect=replies), patch("subprocess.run") as run:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            release.verify(root, "abc", "v0.16.0")
+                        run.assert_not_called()
+                    self.assertEqual(marker.read_bytes(), b"")
+                    self.assertFalse(archive.exists())
+                    self.assertFalse(comparison.exists())
+
+    @patch.object(release, "previous_release", return_value=("v1.2.2", {}))
+    def test_failed_rerun(self, previous):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             marker = root / "verified.sha256"
@@ -161,6 +197,7 @@ class ReleaseChecks(unittest.TestCase):
                 with patch("subprocess.run", side_effect=results) as run:
                     with self.assertRaises(subprocess.CalledProcessError):
                         release.verify(root, "abc", "v1.2.3")
+                previous.assert_called_with("abc", "v1.2.3")
                 self.assertEqual(run.call_args.args[0][-1], failed_step)
                 self.assertEqual(marker.read_bytes(), b"")
                 self.assertFalse(archive.exists())
@@ -183,6 +220,19 @@ class ReportChecks(unittest.TestCase):
         (self.root / "performance").mkdir()
         (self.root / "build.txt").write_text(build + "CLI tests passed\n")
         (self.root / "performance/build.txt").write_text(build + "rjaq 0.10.0\n")
+        self.prior = release.metadata("v1.2.2", "c" * 64)
+        for key, result in [("previous_release", ("v1.2.2", self.prior)), ("source_tree", "tree")]:
+            mock = patch.object(release, key, return_value=result)
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.upgrade = self.root / "upgrade.json"
+        self.comparison = dict(
+            schema=2, revision="abc", tree="tree",
+            before=dict(version="1.2.2", sha256=self.prior["sha256"], agent_cli=True),
+            after=dict(version="1.2.3", sha256=self.digest, agent_cli=True),
+            cases=[dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
+                        timed_out=[False, False]) for c in upgrade.cases()])
+        self.upgrade.write_text(json.dumps(self.comparison))
         self.upstream = upstream_rows(self.digest)
         self.report = self.root / "upstream.jsonl"
         self.report.write_bytes(jsonl(random.Random(55).sample(self.upstream, len(self.upstream))))
@@ -235,6 +285,77 @@ class ReportChecks(unittest.TestCase):
         self.notices["licenses/LICENSE"] = b"changed\n"
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
             self.verify()
+
+    def test_upgrade_inventory_and_results(self):
+        self.verify(fresh=True)
+        report = self.comparison
+        first, *rest = report["cases"]
+        for changes in [
+            dict(cases=rest), dict(cases=[rest[0], *rest]), dict(cases=[*rest, first]),
+            dict(revision="stale"), dict(tree="different"), dict(schema=1), dict(path="/private"),
+            dict(before=dict(report["before"], sha256=self.digest)),
+            dict(after=dict(report["after"], sha256=self.prior["sha256"])),
+            dict(after=dict(report["after"], version="1.2.2")),
+            dict(before=dict(report["before"], agent_cli=1)),
+            *(dict(cases=[dict(first, **change), *rest]) for change in [
+                dict(outcome="fail"), dict(outcome="transition"), dict(outcome="addition"),
+                dict(changed=["files"]), dict(timed_out=[0, False]), dict(timed_out=[False, True]),
+                dict(before_errors=["stderr"]), dict(after_errors=["status"]),
+            ]),
+        ]:
+            with self.subTest(fields=list(changes)):
+                self.upgrade.write_text(json.dumps(dict(report, **changes)))
+                with self.assertRaisesRegex(ValueError, "upgrade.json"):
+                    self.verify(fresh=True)
+                self.assertFalse(self.archive.exists())
+                self.assertEqual(self.marker.read_bytes(), b"")
+        self.upgrade.write_text('{"tree":"/private",' + json.dumps(report)[1:])
+        with self.assertRaisesRegex(ValueError, "upgrade.json duplicate field"):
+            self.verify(fresh=True)
+        self.upgrade.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "upgrade.json"):
+            self.verify(fresh=True)
+
+    def test_upgrade_addition_and_transitions(self):
+        for old, new, changes in [
+            ("0.16.0", "0.17.0", {"explain": ("addition", ["status", "stdout", "stderr"])}),
+            ("0.14.0", "0.15.0", {"dotfile": ("transition", ["files"]),
+                                  "in-place-conflict": ("transition", ["status", "stderr", "files"])}),
+        ]:
+            with self.subTest(old=old):
+                release.previous_release.return_value = ("v" + old, release.metadata("v" + old, self.prior["sha256"]))
+                report = json.loads(self.upgrade.read_bytes())
+                report["before"].update(version=old, agent_cli=False)
+                report["after"].update(version=new, agent_cli=new == "0.17.0")
+                def check():
+                    release.check_upgrade(json.dumps(report), "abc", "v" + new, self.digest)
+                with self.assertRaisesRegex(ValueError, "upgrade.json"):
+                    check()
+                for row in report["cases"]:
+                    if row["id"] in changes:
+                        row["outcome"], row["changed"] = changes[row["id"]]
+                check()
+                next(r for r in report["cases"] if r["id"] in changes)["changed"] = []
+                with self.assertRaisesRegex(ValueError, "upgrade.json"):
+                    check()
+
+    def test_upgrade_repack_and_failed_rerun(self):
+        self.verify(fresh=True)
+        digest = release.sha(self.upgrade)
+        self.upgrade.write_text(json.dumps(dict(self.comparison, tree="stale")))
+        with self.assertRaisesRegex(ValueError, "incomplete verification"):
+            self.verify()
+        self.marker.write_text(self.marker.read_text().replace(digest, release.sha(self.upgrade)))
+        with self.assertRaisesRegex(ValueError, "upgrade.json"):
+            self.verify()
+        self.upgrade.write_text(json.dumps(self.comparison))
+        self.verify(fresh=True)
+        with patch("subprocess.run"), patch.object(release, "compare_upgrade", side_effect=ValueError("failed replay")):
+            with self.assertRaisesRegex(ValueError, "failed replay"):
+                release.verify(self.root, "abc", "v1.2.3")
+        self.assertFalse(self.upgrade.exists())
+        self.assertEqual(self.marker.read_bytes(), b"")
+        self.assertFalse(self.archive.exists())
 
     def test_mismatched_reports(self):
         bench = self.root / "performance/build.txt"
