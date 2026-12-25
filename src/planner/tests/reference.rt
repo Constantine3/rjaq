@@ -112,6 +112,33 @@ fn literal_paths_keep_their_reader_and_error_behavior() {
 
 #[test]
 #[unconfined]
+fn direct_selection_matches_whole_records_on_nested_paths() {
+    let query = "select(.ok) | .usage.total";
+    check(query, false, "direct", br#"{"ok":false,"usage":7}"#, 4);
+    for data in [
+        r#"{"ok":true}"#, r#"{"ok":true,"usage":null}"#,
+        r#"{"ok":true,"usage":{"total":false}}"#,
+        r#"{"ok":true,"usage":{"total":1},"\u0075sage":{}}"#,
+    ] {
+        check(query, false, "direct", data.as_bytes(), 1);
+    }
+    for data in [
+        r#"{"ok":true,"usage":7}"#, r#"{"ok":true,"usage":[1]}"#,
+        r#"{"ok":false,"usage":{"ignored":"\q"}}"#,
+    ] {
+        check(query, false, "direct", data.as_bytes(), 5);
+    }
+    check(query, false, "direct", br#"{"ok":true,"usage":7,"usage":{"total":5,"\u0074otal":6}}"#, 0);
+    check("select(.usage.ok and .usage.total > 2) | {usage,n:.usage.total}", false, "direct",
+          br#"{"usage":{"ok":true,"total":4,"extra":0}}
+{"usage":{"ok":false,"total":5}}
+{"usage":{"ok":true,"total":3}}"#, 0);
+    check("select(.usage.total) | .ok", false, "direct", br#"{"usage":[1]}"#, 5);
+    check("select(.ok) | .usage.total?", false, "fields", br#"{"ok":true,"usage":3}"#, 4);
+}
+
+#[test]
+#[unconfined]
 fn complete_object_paths_match_whole_records() {
     for code in [".usage | .total", "(.usage).total", r#".["usage"] | .["total"]"#] {
         check(code, false, "path", br#"{} {"usage":{}}"#, 1);

@@ -474,6 +474,10 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::Fields(fields))
     }
 
+    pub(crate) fn read_projected(&mut self, fields: &[(String, Node)]) -> Result<Option<Value>, (i32, String)> {
+        self.read_selected(Keep::Project(fields))
+    }
+
     pub(crate) fn read_summary(&mut self, root: &mut Node) -> Result<Option<Value>, (i32, String)> {
         self.read_selected(Keep::node(root))
     }

@@ -523,7 +523,9 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
 
 对 `select(.status == "error") | .call_id`，rjaq 只编译一次筛选条件和固定投影，
 正常记录跳过通用求值器，发生类型错误时重放当前记录以保留准确的诊断。
-跳过的字段仍会接受语法检查。
+跳过的字段仍会接受语法检查。[源码构建](ai-benchmarks.md#nested-fields-in-select)
+执行 `select(.ok) | .usage.total` 时，可以跳过 `usage` 中与目标字段同级的大字段。
+直接请求 `.usage` 仍会保留整个对象。
 
 在 [OpenTelemetry 示例](../examples/ai/otel.jq)中，相邻快照可以复用上一个复合键。
 第二次分组时，rjaq 为每条轨迹的字符串

@@ -104,6 +104,23 @@ def defaults(root):
     return cases
 
 
+def selection(root):
+    cases = {}
+    for mib in (1, 8, 32):
+        path = root / f"usage{mib}.json"
+        path.write_bytes(compact({"ok": True, "usage": {"blob": "x" * (mib << 20), "total": 314}}))
+        for name, query, expected in [
+            ("match", "select(.ok) | .usage.total", b"314\n"),
+            ("reject", "select(.ok == false) | .usage.total", b""),
+            ("predicate", "select(.usage.total == 314) | .ok", b"true\n"),
+            ("path", ".usage.total", b"314\n"),
+            ("object", "{total:.usage.total,ok:.ok}", b'{"total":314,"ok":true}\n'),
+            ("ordinary", "def orig: .; orig | (select(.ok) | .usage.total)", b"314\n"),
+        ]:
+            cases[f"usage{mib}.{name}"] = Case(path, ["-c", query], expected)
+    return cases
+
+
 def equivalent(root):
     path, fold, trace = root / "path.json", root / "fold.json", root / "trace.jsonl"
     document = path_document()
@@ -246,7 +263,8 @@ def make_jobs(args, cases):
     return jobs
 
 
-SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults, "input-fold": input_fold}
+SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults,
+          "input-fold": input_fold, "selection": selection}
 
 
 def run(args, root):

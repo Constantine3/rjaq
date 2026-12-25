@@ -1285,6 +1285,62 @@ done
 python3 tests/stream_scale.py ./bazel-bin/rjaq
 ```
 
+## Nested fields in select
+
+The [#50 source build](https://github.com/Constantine3/rjaq/issues/50)
+shares the grouping reader's nested projection tree between the fixed
+predicate and the output. Each ordinary JSON record has `ok: true`,
+`usage.total: 314` and an unused string in `usage.blob`. Both matching and
+rejected records still go through JSON validation. Requesting `.usage`
+itself retains all its children. An indexed lookup keeps its top-level
+member. Optional steps continue through the ordinary evaluator.
+
+Here are the median **ms / peak RSS in MiB** with a 32 MiB string.
+The three selectors below output `314` followed by LF, no bytes and
+`true` followed by LF respectively. All six commands exit 0 with empty stderr.
+
+| Filter passed with `-c` | `d4bc18e` | #50 | Time change |
+|---|---:|---:|---:|
+| `select(.ok) \| .usage.total` | 19.920 / 34.312 | 11.100 / 2.066 | -44.28% |
+| `select(.ok == false) \| .usage.total` | 20.148 / 34.312 | 10.926 / 2.066 | -45.77% |
+| `select(.usage.total == 314) \| .ok` | 19.888 / 34.312 | 10.962 / 2.066 | -44.88% |
+| `.usage.total` | 11.239 / 2.062 | 10.846 / 2.066 | -3.49% |
+| `{total:.usage.total,ok:.ok}` | 11.161 / 2.062 | 11.163 / 2.066 | +0.01% |
+| `def orig: .; orig \| (select(.ok) \| .usage.total)` | 20.230 / 34.562 | 20.248 / 34.566 | +0.09% |
+
+The [selection samples](benchmarks/selection-d4bc18e.jsonl) also include
+1 and 8 MiB strings. All three selectors used 2.066 MiB at every size,
+down from 3.312, 10.312 and 34.312 MiB. The largest elapsed increases
+were 7.49% for `input` in the [general suite](benchmarks/general-select-d4bc18e.jsonl)
+and 3.24% for `fold.parenthesized` in the
+[equivalent suite](benchmarks/equivalent-select-d4bc18e.jsonl).
+Ratios use unrounded medians. The controls' peak RSS rose by 4 KiB.
+
+The run used Linux x86-64, AMD EPYC 9K65, CPU 26, Python 3.15.3 and
+GNU time 1.9. CPU affinity does not isolate the host. Each pair ran once
+to warm up and five times in shuffled rounds with seed 617. The driver
+checks output bytes against independent answers on every run.
+Both binaries report `rjaq 0.14.0`. Their SHA-256 digests are
+
+- [d4bc18e](https://github.com/Constantine3/rjaq/commit/d4bc18ec8fecad626154b8558c12b422f9c85246) · `1fe0c5acc280fa9c8d7bb90a48ee928f581be09b20d29e4f73be2567fb45c5d2`
+- #50 · `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0`
+
+Build the earlier commit in a separate checkout and copy its executable
+to `./out/d4bc18e`. These commands check the archived data. To repeat the
+measurements, omit `--check-report "$log"` and save stdout separately.
+
+```sh
+bazel build //:rjaq
+for suite in selection general equivalent; do
+  log=docs/benchmarks/$suite-select-d4bc18e.jsonl
+  if [ "$suite" = selection ]; then log=docs/benchmarks/selection-d4bc18e.jsonl; fi
+  taskset -c 26 python3 scripts/bench-queries.py --suite "$suite" \
+    --rjaq ./bazel-bin/rjaq --before ./out/d4bc18e --repeat 5 --seed 617 --check-report "$log"
+done
+python3 tests/stream_scale.py ./bazel-bin/rjaq --mib 32
+python3 tests/planner.py ./bazel-bin/rjaq
+```
+
 ## Fixed object paths
 
 The [#41 change](https://github.com/Constantine3/rjaq/issues/41) lets the

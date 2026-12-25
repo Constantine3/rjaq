@@ -150,7 +150,7 @@ impl Program {
         let (input, batch) = match plan {
             Plan::Direct { fields, select } => {
                 let mut buffer = Vec::new();
-                while let Some(row) = json.read_fields(&fields)? {
+                while let Some(row) = json.read_projected(&fields)? {
                     let value = match select.read(&row) {
                         Ok(None) => continue,
                         Ok(Some(v)) => v,

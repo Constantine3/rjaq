@@ -598,7 +598,9 @@ under a 320 MiB address space limit with a 1 MiB grouping budget.
 For `select(.status == "error") | .call_id`, rjaq compiles the predicate
 and fixed projection once, skips the general evaluator on successful
 records and replays type errors for accurate diagnostics. Skipped fields
-still undergo syntax checks.
+still undergo syntax checks. In the [source build](ai-benchmarks.md#nested-fields-in-select),
+`select(.ok) | .usage.total` can skip a large sibling inside `usage`.
+Requesting `.usage` itself still keeps the entire object.
 
 In the [OpenTelemetry example](../examples/ai/otel.jq), adjacent snapshots
 can reuse the previous compound key. During the second grouping rjaq
