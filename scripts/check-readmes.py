@@ -27,6 +27,9 @@ def sections(path):
     text = text.replace(".zh-CN.md)", ".md)").replace(".zh-CN.svg)", ".svg)")
     facts = {"commands and examples": blocks,
              "heading levels": [level for level, _ in headings]}
+    if Path(path).name.startswith("CHANGELOG."):
+        facts["release headings"] = [name for _, name in headings
+                                     if re.search(r"\d{4}-\d{2}-\d{2}|/releases/tag/", name)]
     for i, body in enumerate(re.split(r"^#+ .+$", text, flags=re.M)[1:]):
         facts[f"section {i} links"] = Counter(re.findall(r"\]\(([^)]+)\)", body))
         facts[f"section {i} inline code"] = Counter(re.findall(r"`([^`\n]+)`", body))
@@ -133,7 +136,7 @@ def check_release():
 
 
 def main():
-    checks = [compare(stem) for stem in ("README", "docs/guide", "docs/roadmap")]
+    checks = [compare(stem) for stem in ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap")]
     try:
         check_release()
     except (OSError, ValueError) as error:
@@ -150,7 +153,7 @@ def main():
             return 1
     if not all(checks):
         return 1
-    print("README, guide and roadmap facts match. Benchmark charts are up to date.")
+    print("Bilingual documentation matches. Benchmark charts are up to date.")
     return 0
 
 

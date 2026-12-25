@@ -75,6 +75,18 @@ rjaq --help
 `RATTLE_HOME` 设为包含 `antt/`、`rattle/` 和 `x86-model/` 的顶层目录，以便复用。
 之后修改代码时，运行 `bazel build //:rjaq` 即可。该目标使用 Rattle 默认的证明检查。
 
+如需使用与 CI 相同的环境，请在支持 AVX2 的 Linux x86-64 上准备一份新检出的仓库，
+安装 Git、GCC、Python 3 和可通过 `bazel` 调用的 Bazelisk。此方式使用 `curl`、
+GNU `tar`、`zstd` 和 `sha256sum` 获取并校验编译器，可省去本地自举。构建请预留 16 GiB 内存。
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+[安装脚本](../scripts/setup.sh)先校验[社区构建压缩包](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496)
+的 SHA-256，再提取编译器。使用前，脚本会将可执行文件的摘要与本项目本地自举的结果比对，
+复用已有编译器时也会检查。校验不符时脚本会停止。需要从源码自举时请另用一份仓库。
+
 ## 用法
 
 运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
@@ -685,16 +697,20 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 
 ### 拉取请求检查
 
-每个拉取请求、推送到 `main` 的提交和手动触发的运行都会通过同一套
-[GitHub Actions 工作流](../.github/workflows/ci.yml)检查方言、双语文档、图表和发布元数据。
-工作流还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
-在仓库根目录即可用 Python 运行这些检查。
+[GitHub Actions 工作流](../.github/workflows/ci.yml)在每个拉取请求、推送到 `main` 的提交
+和手动触发时运行两项任务。`checks` 检查方言、双语文档、图表和发布元数据，
+还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
+在仓库根目录运行以下命令即可，无需编译器。
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+`core` 使用[预构建编译器](#构建)构建命令行程序和测试运行器，分别核对 Rattle 证明产物，
+然后运行原生测试、命令行测试、流式测试和差分测试。如使用本地编译器，运行
+`./scripts/ci.sh core`。完整上游测试和性能检查仍由本地发布验证执行。
 
 ### 离线通用查询基准
 
@@ -787,6 +803,8 @@ python3 scripts/release.py verify v0.15.1
 可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
 原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
 每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
+再分发 0.15.1 之后的版本时，请随程序保留验证包中的 `licenses/` 目录。
+其中包含 [MIT 许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
 差分对比失败时，`differential/` 会在本地保留种子、参数、输入、标准输出、标准错误和退出码，
 供重放使用。单独运行任一步骤都会使本地 `verified.sha256` 清单失效，发布前需重新运行完整命令。

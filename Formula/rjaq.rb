@@ -4,6 +4,7 @@ class Rjaq < Formula
   url "https://github.com/Constantine3/rjaq/releases/download/v0.15.1/rjaq-linux-x86_64", using: :nounzip
   version "0.15.1"
   sha256 "1a2cb860905781213df132747a0a9bbadbf21d0180ec5bddb405dab9f3b37001"
+  license "MIT"
 
   depends_on arch: :x86_64
   depends_on :linux

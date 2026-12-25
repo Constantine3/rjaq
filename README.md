@@ -6,7 +6,7 @@ rjaq is a JSON command-line tool written in Anthropic’s [Rattle](https://githu
 It runs familiar jq filters and targets the [jaq CLI](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc).
 We prioritize **AI workloads and agent tools** that need a small answer from a long trace or a full model context.
 
-[Guide](docs/guide.md) · [AI examples](examples/ai/) · [Compatibility](docs/compatibility.md) · [Roadmap](docs/roadmap.md)
+[Guide](docs/guide.md) · [AI examples](examples/ai/) · [Compatibility](docs/compatibility.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## Install
 
@@ -340,3 +340,15 @@ It excludes [external tests and adapters](tests/), build scripts and dependencie
 The default build checks proofs for memory safety, bounds, arithmetic and function contracts.
 For example, the [JSON cursor](src/cursor.rt) must stay inside its buffer for every advance.
 [The guide](docs/guide.md) explains the checks and their limits. Filter compatibility still requires tests.
+
+## Contributing and license
+
+Start with the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+You can [report a bug or a compatibility difference](https://github.com/Constantine3/rjaq/issues/new/choose)
+with a small synthetic example. [Report security concerns privately](SECURITY.md).
+
+[Every pull request](.github/workflows/ci.yml) builds rjaq with proof checks and runs
+native, CLI and differential tests. See the [guide](docs/guide.md) to run them locally.
+
+rjaq is licensed under [MIT](LICENSE). The Rattle standard library and upstream
+test materials retain their [own licenses](THIRD_PARTY_NOTICES.md).
