@@ -34,7 +34,7 @@ impl Predicate {
 }
 
 // A selection with one fixed result needs no general evaluation stack.
-// The caller checks which top-level fields must still be parsed.
+// The planner supplies the paths needed by the predicate and output.
 #[derive(Drop)]
 pub(crate) struct Selection(Predicate, winner::Projection);
 

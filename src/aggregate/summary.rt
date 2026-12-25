@@ -65,6 +65,11 @@ pub(crate) enum Node {
 }
 
 impl Node {
+    // Read-only projections share the same ancestor and duplicate-key rules.
+    pub(crate) fn retain(&mut self, path: &[Value]) -> Option<()> {
+        self.add(path, 0, None)
+    }
+
     // Whole values and reductions over the same subtree cannot be
     // projected independently. Leave those queries to the evaluator.
     pub(super) fn add(&mut self, path: &[Value], index: usize, fold: Option<Plan>) -> Option<()> {

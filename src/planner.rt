@@ -12,7 +12,7 @@ mod tests;
 
 #[derive(Drop)]
 pub(crate) enum Plan<'e> {
-    Direct { fields: Vec<String>, select: aggregate::Selection },
+    Direct { fields: Vec<(String, aggregate::Node)>, select: aggregate::Selection },
     Aggregate { keys: Vec<Value>, plan: aggregate::Plan, tail: Option<&'e Expr> },
     Summary(aggregate::Node),
     PlannedEvents(json::EventPlan),
@@ -43,7 +43,9 @@ pub(crate) fn choose<'e>(
         } else {
             None
         };
-        projected = Some(Input::Fields(fields, predicate));
+        // Only the fixed, single-result executor uses nested projections.
+        let names = fields.into_iter().map(|(name, _)| name).collect();
+        projected = Some(Input::Fields(names, predicate));
     }
 
     if mode.aggregate()
@@ -139,29 +141,35 @@ fn projection(expr: &Expr) -> Option<Vec<Value>> {
 }
 
 // A select followed by a projection can only observe the fields used by
-// its predicate and its output. Keep whole subtrees for those fields and
-// leave evaluation (including errors and optional paths) to the interpreter.
-pub(crate) fn selected_fields(expr: &Expr) -> Option<Vec<String>> {
+// its predicate and its output. A requested ancestor covers all descendants,
+// even when a more specific path was inserted first.
+pub(crate) fn selected_fields(expr: &Expr) -> Option<Vec<(String, aggregate::Node)>> {
     let (Expr::Call(name, args), Some(right)) = view::split(expr) else { return None };
     let [condition] = args.as_slice() else { return None };
     if name != "select" {
         return None;
     }
-    let mut fields = Vec::new();
-    collect_fields(condition, &mut fields)?;
-    collect_fields(right, &mut fields)?;
+    let mut root = aggregate::Node::Branch(Vec::new());
+    collect_fields(condition, &mut root)?;
+    collect_fields(right, &mut root)?;
+    let aggregate::Node::Branch(fields) = root else { return None };
     Some(fields)
 }
 
 // Reject anything that might inspect the whole record, read another
 // input, or invoke a user-defined filter.
-fn collect_fields(expr: &Expr, fields: &mut Vec<String>) -> Option<()> {
+fn collect_fields(expr: &Expr, fields: &mut aggregate::Node) -> Option<()> {
     match expr {
         Expr::Literal(_) | Expr::Var(_) => (),
         Expr::Path(..) => {
             let path = view::Path::new(expr)?.retained()?;
-            let Value::Str(key) = path.first()? else { return None };
-            fields.push(key.clone());
+            let Value::Str(_) = path.first()? else { return None };
+            // Indexed lookups still need the complete top-level member.
+            if path.iter().all(|k| matches!(k, Value::Str(_))) {
+                fields.retain(&path)?;
+            } else {
+                fields.retain(&path[..1])?;
+            }
         }
         Expr::Binary(_, left, right) | Expr::Logic(_, left, right) | Expr::Alt(left, right) => {
             collect_fields(left, fields)?;
@@ -172,7 +180,7 @@ fn collect_fields(expr: &Expr, fields: &mut Vec<String>) -> Option<()> {
                 let Expr::Literal(Value::Str(name)) = key else { return None };
                 match value {
                     Some(v) => collect_fields(v, fields)?,
-                    None => fields.push(name.clone()),
+                    None => fields.retain(&[Value::Str(name.clone())])?,
                 }
             }
         }

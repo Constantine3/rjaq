@@ -166,6 +166,24 @@ The direct lookup with a 32 MiB nested prompt took 1.65% longer.
 The largest slowdown among the [other controls](docs/ai-benchmarks.md#fixed-fields-with-defaults)
 was 4.05% for a dynamic lookup.
 
+### Nested fields in select
+
+The [source build with #50](docs/ai-benchmarks.md#nested-fields-in-select)
+can skip a 32 MiB string beside `.usage.total` even when a filter tests
+another field first. With `.ok` set to `true`, the first query returned
+`314` and the second emitted nothing. Both still validate the entire record.
+
+Both builds report `0.14.0`. Cells show median **ms / peak RSS in MiB**
+over 5 runs on Linux x86-64.
+
+| Filter | `d4bc18e` | [#50](https://github.com/Constantine3/rjaq/issues/50) |
+|---|---:|---:|
+| `select(.ok) \| .usage.total` | 19.920 / 34.312 | 11.100 / 2.066 |
+| `select(.ok == false) \| .usage.total` | 20.148 / 34.312 | 10.926 / 2.066 |
+
+The largest slowdown among the general controls was 7.49% for
+`reduce inputs`. The parenthesized sum took 3.24% longer.
+
 ### Fixed object paths
 
 The [source build with #41](docs/ai-benchmarks.md#fixed-object-paths) reads

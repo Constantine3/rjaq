@@ -148,11 +148,33 @@ fn selection_distinguishes_constants_fields_and_whole_rows() {
     let opts = Options::default();
     let expr = parse("select(.ok) | {n,copy:.n}").unwrap();
     let Plan::Direct { fields, .. } = plan(&expr, &opts) else { panic!("expected selection"); };
-    assert!(fields.iter().any(|k| k == "ok") && fields.iter().any(|k| k == "n"));
+    assert_eq!(fields.len(), 2);
+    assert!(fields.iter().any(|(k, _)| k == "ok") && fields.iter().any(|(k, _)| k == "n"));
     let expr = parse("select(1) | 7").unwrap();
     assert!(matches!(plan(&expr, &opts), Plan::Direct { fields, .. } if fields.is_empty()));
     let expr = parse("select(.ok) | .").unwrap();
     assert!(matches!(plan(&expr, &opts), Plan::Regular { input: Input::Records, .. }));
+}
+
+#[test]
+#[unconfined]
+fn selection_retains_the_union_of_paths() {
+    let opts = Options::default();
+    let data = br#"{"usage":{"total":314,"other":1,"ok":true},"skip":9}"#;
+    for (code, want) in [
+        ("select(.usage.ok) | {n:.usage.total,again:.usage.total}",
+         r#"{"usage":{"total":314,"ok":true}}"#),
+        ("select(.usage) | .usage.total", r#"{"usage":{"total":314,"other":1,"ok":true}}"#),
+        ("select(.usage.ok) | .usage", r#"{"usage":{"total":314,"other":1,"ok":true}}"#),
+        ("select(.usage.ok) | .usage.total[0]", r#"{"usage":{"total":314,"other":1,"ok":true}}"#),
+    ] {
+        let expr = parse(code).unwrap();
+        let Plan::Direct { fields, .. } = plan(&expr, &opts) else { panic!("expected selection"); };
+        assert_eq!(fields.len(), 1);
+        let mut stream = crate::json::Stream::new(BufReader::new(Cursor::new(data.to_vec())));
+        let row = stream.read_projected(&fields).unwrap().unwrap();
+        assert_eq!(crate::json::stringify(&row).as_str(), want);
+    }
 }
 
 #[test]

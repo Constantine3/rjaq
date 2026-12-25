@@ -157,6 +157,23 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 提示词嵌套在对象内且大小为 32 MiB 时，直接读取字段的耗时增加了 1.65%。
 [其他对照](docs/ai-benchmarks.md#fixed-fields-with-defaults)中，动态字段查询的耗时增幅最大，为 4.05%。
 
+### 在 select 中读取嵌套字段
+
+[包含 #50 的源码构建](docs/ai-benchmarks.md#nested-fields-in-select)先检查其他字段时，
+也能跳过与 `.usage.total` 同级的 32 MiB 字符串。当 `.ok` 为 `true` 时，
+第一项查询返回 `314`，第二项没有输出。两者仍会校验整条记录。
+
+两个构建的版本号均为 `0.14.0`。下表列出 Linux x86-64 上 5 次测量的中位数，
+每格依次为**耗时（ms）/ 峰值 RSS（MiB）**。
+
+| 过滤器 | `d4bc18e` | [#50](https://github.com/Constantine3/rjaq/issues/50) |
+|---|---:|---:|
+| `select(.ok) \| .usage.total` | 19.920 / 34.312 | 11.100 / 2.066 |
+| `select(.ok == false) \| .usage.total` | 20.148 / 34.312 | 10.926 / 2.066 |
+
+通用对照中，`reduce inputs` 的耗时增幅最大，为 7.49%。
+带括号的求和查询耗时增加了 3.24%。
+
 ### 固定对象路径
 
 [包含 #41 的源码构建](docs/ai-benchmarks.md#fixed-object-paths)读取 `usage.total` 时，

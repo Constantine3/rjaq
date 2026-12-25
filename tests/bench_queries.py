@@ -196,6 +196,23 @@ class DefaultsHarness(Harness):
         self.check(rows)
 
 
+class SelectionQueries(unittest.TestCase):
+    def test_sizes_and_results(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = bench.selection(Path(temp))
+            self.assertEqual(len(cases), 18)
+            for mib in (1, 8, 32):
+                prefix = f"usage{mib}."
+                row = json.loads(cases[prefix + "match"].source.read_bytes())
+                self.assertEqual(len(row["usage"].pop("blob")), mib << 20)
+                self.assertEqual(row, {"ok": True, "usage": {"total": 314}})
+                self.assertEqual(cases[prefix + "reject"].expected, b"")
+                self.assertEqual(cases[prefix + "predicate"].expected, b"true\n")
+                self.assertEqual(cases[prefix + "object"].expected, b'{"total":314,"ok":true}\n')
+                for name in ["match", "ordinary", "path"]:
+                    self.assertEqual(cases[prefix + name].expected, b"314\n")
+
+
 class EquivalentHarness(Harness):
     suite = "equivalent"
 

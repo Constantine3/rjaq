@@ -90,7 +90,7 @@ impl Choice {
         }
         if !paths.iter().any(|p| p.len() > 1) { return None; }
         let mut root = Node::Branch(Vec::new());
-        for path in paths { root.add(path, 0, None)?; }
+        for path in paths { root.retain(path)?; }
         Some(root)
     }
 

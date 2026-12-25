@@ -907,14 +907,14 @@ fn projected_records_discard_siblings_but_validate_their_tokens() {
 fn trace_selection_keeps_predicate_and_result_fields_only() {
     let query = r#"select(.status == "error" and .meta.attempt > 1) | {call_id, tool: .meta.tool}"#;
     let fields = crate::planner::selected_fields(&crate::parser::parse(query).unwrap()).unwrap();
-    let data = r#"{"call_id":1,"ignored":["\u96ea",2],"meta":{"tool":"read","attempt":2},"status":"ok","\u0073tatus":"error","call_id":5}"#;
+    let data = r#"{"call_id":1,"ignored":["\u96ea",2],"meta":{"tool":"read","unused":"large","attempt":2},"status":"ok","\u0073tatus":"error","call_id":5}"#;
     let want = r#"{"call_id":5,"meta":{"tool":"read","attempt":2},"status":"error"}"#;
     for size in 1..=32 {
         let source = Cursor::new(data.as_bytes().to_vec());
         let mut stream = json::Stream::new(BufReader::with_capacity(size, source));
-        let row = stream.read_fields(&fields).unwrap().unwrap();
+        let row = stream.read_projected(&fields).unwrap().unwrap();
         assert_eq!(json::stringify(&row).as_str(), want);
-        assert!(stream.read_fields(&fields).unwrap().is_none());
+        assert!(stream.read_projected(&fields).unwrap().is_none());
     }
     for query in [
         "select(.status)", "select(.status) | .", "select(.) | .id",

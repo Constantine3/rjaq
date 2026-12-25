@@ -72,6 +72,18 @@ def main():
         for flag, query, expected in cases:
             check(args.program, source, f"{args.mib} MiB string", [flag], query, expected)
 
+        with source.open("wb") as out:
+            out.write(b'{"ok":true,"usage":{"blob":"')
+            for _ in range(args.mib):
+                out.write(block)
+            out.write(b'","total":314}}\n')
+        for query, expected in [
+            ("select(.ok) | .usage.total", b"314\n"),
+            ("select(.ok == false) | .usage.total", b""),
+            ("select(.usage.total == 314) | .ok", b"true\n"),
+        ]:
+            check(args.program, source, f"{args.mib} MiB sibling", [], query, expected)
+
         # Frame one large text and a small successor. Scanning to the
         # next RS before parsing or while recovering must not buffer it.
         with source.open("wb") as out:

@@ -39,12 +39,30 @@ QUERIES = {
         "shadow-length": "def length: 99; group_by(.call_id) | . | length",
         "shadow-group": "def group_by(f): []; group_by(. | .call_id) | length",
     },
-    # Use a real input record for the independent no-result check.
-    "select": {"direct": "select(.ok) | .n"},
+    "select": {
+        "direct": "select(.ok) | .n",
+        "nested": "select(.ok) | .usage.total",
+        "predicate": "select(.usage.total == 314) | .ok",
+        "shared": 'select(.usage.total > 0 and .ok) | {n:.usage["total"],copy:.usage.total}',
+        "ancestor": "select(.usage) | .usage.total",
+        "descendant": "select(.usage.total) | .usage",
+        "optional": "select(.ok) | .usage.total?",
+        "index": "select(.ok) | .usage[0].total",
+    },
 }
 
 # Keep the wire bytes, including duplicate keys, invalid escapes and number syntax.
 SAMPLES = {
+    "select": [
+        b'{"ok":true,"usage":null}',
+        b'{"ok":true,"usage":{"total":false}}',
+        b'{"ok":false,"usage":1}',
+        b'{"ok":true,"usage":[{"total":314}]}',
+        br'{"ok":true,"usage":7,"\u0075sage":{"total":1,"\u0074otal":314,"extra":4}}',
+        br'{"ok":true,"usage":{"total":1},"usage":{}}',
+        br'{"ok":false,"usage":{"extra":"\q"}}',
+        br'{"ok":true,"usage":{"total":314,"extra":[1,]}}',
+    ],
     "path": [
         b'{"usage":null}',
         b'{"usage":{}}',
@@ -90,6 +108,7 @@ SAMPLES = {
 def fixtures(family):
     # A valid prefix exposes output order. A broken suffix tests error precedence.
     prefix = {
+        "select": b'{"ok":true,"usage":{"total":314,"extra":3}}\n{"ok":false,"usage":{}}\n',
         "path": b'{"usage":{"total":2}}\n{"usage":{"total":1}}\n',
         "fold": b'{"rows":[{"n":2}]}\n{"rows":[{"n":1}]}\n',
         "group": b'{"call_id":"b"}\n{"call_id":"a"}\n',
