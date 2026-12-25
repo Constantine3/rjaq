@@ -6,18 +6,57 @@ We are improving the CLI for agent tools and testing its behavior on
 long traces and model logs. The [AI benchmarks](ai-benchmarks.md)
 track elapsed time and peak resident memory (RSS).
 
-The planned versions are tentative. Scope and timing depend on
-correctness checks, measurements and Rattle support. Each release needs
-a user-visible improvement with evidence in the release notes.
+## Planned releases
 
-## Pull requests and releases
+The [review order in #44](https://github.com/Constantine3/rjaq/issues/44#issuecomment-7990625790)
+sets priorities. Versions are tentative and dates are open. The checks and
+thresholds below are acceptance targets. Each release needs a user-visible
+improvement with evidence in the release notes.
+
+- **0.15.2 · Group memory.** For unbudgeted `min_by` and `max_by`, avoid
+  converting every group to general storage when a few values change type
+  ([#56](https://github.com/Constantine3/rjaq/issues/56)). At 400,000 groups,
+  target at least 30% lower peak RSS on both sparse cases. Limit time and RSS
+  regressions to 10% for the integer control and 15% for the dense control.
+- **0.15.3 · Wide outputs.** Look up summary folds by output position
+  ([#57](https://github.com/Constantine3/rjaq/issues/57)) and share fixed
+  projections for dot and bracket keys in materialized `map`
+  ([#54](https://github.com/Constantine3/rjaq/issues/54)). Target at least
+  30% less time for both 2,048-column folds. At all four widths, including
+  32 and 33 columns, bracket paths should take at most 1.5 times as long
+  as dot paths. Check complete output, error order and dot-path performance.
+- **0.16.0 · jq compatibility.** Compare `-a` and `--ascii-output`
+  ([#30](https://github.com/Constantine3/rjaq/issues/30)) byte for byte
+  with jq 1.8.2. Check stream membership with `IN/1` and `IN/2`
+  ([#31](https://github.com/Constantine3/rjaq/issues/31)) against the same
+  version, including cancellation on the first match and error order.
+- **0.16.x · Filter discovery and composition.** Review `builtins/0`
+  ([#65](https://github.com/Constantine3/rjaq/issues/65)) first. Check the
+  public signatures against the resolver as `INDEX`
+  ([#32](https://github.com/Constantine3/rjaq/issues/32)), `JOIN`
+  ([#33](https://github.com/Constantine3/rjaq/issues/33)) and `format/1`
+  ([#66](https://github.com/Constantine3/rjaq/issues/66)) are added. Test
+  them together with `IN` and ASCII output, including the difference from
+  jq for embedded NULs in formatted text.
+
+## Contributing, checks and releases
+
+The [contribution guide](../CONTRIBUTING.md) covers reporting issues, running tests
+and requesting review. Follow the [code of conduct](../CODE_OF_CONDUCT.md) and
+[report security issues privately](../SECURITY.md). rjaq uses the [MIT license](../LICENSE).
+See the [third-party notices](../THIRD_PARTY_NOTICES.md) for the library and test materials.
 
 The [workflow](../.github/workflows/ci.yml) checks the dialect, bilingual
-documentation, charts and release scripts on each pull request. Before
-publishing a release, [verify the candidate locally](guide.md) with Rattle
+documentation, charts and release scripts. On every pull request, a separate job
+builds rjaq with a checksum-pinned Rattle compiler, compares the program and test
+harness with their proof verdicts and runs native, CLI and differential tests.
+
+Before publishing a release, [verify the candidate locally](guide.md) with Rattle
 proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
 and performance comparisons. Attach `verification.zip` to the release so
 readers can compare timing, peak RSS, throughput and spill costs.
+The [changelog](../CHANGELOG.md) summarizes upgrade notes.
+[GitHub Releases](https://github.com/Constantine3/rjaq/releases) lists downloads and checksums.
 
 ## Long-term · Stability and support before 1.0
 
@@ -32,11 +71,9 @@ when a specific change has a testable outcome.
 - Extend Rattle contracts for parser state, field selection and aggregation.
   Keep the [guide](guide.md) explicit about which properties have proofs
   and which rely on tests.
-- Measure bootstrap costs and document how to reuse the compiler. Revisit
+- Measure bootstrap and proof times separately. Revisit
   macOS and Linux ARM64 once a verified toolchain is available. Record
   build, proof, test and installation results before adding platform support.
-- Once the project owner selects a license, add the approved text and
-  document the policy in both languages.
 - Further ideas include incremental parsing for other input formats and
   REPL editing and completion.
 
@@ -159,3 +196,26 @@ when a specific change has a testable outcome.
   add `--seq` to recover at the next record separator after a damaged text.
   [Tests](../tests/streaming.py) compare output, diagnostics and exit status
   with jq 1.8.2. See [compatibility notes](compatibility.md) for differences.
+
+### 0.15.0 · File safety and log queries
+
+- [Protect inputs](../tests/agent_cli.py) by rejecting conflicts between
+  `-i` and `-o` before the first replacement. Identify failed output paths
+  and report the module and byte offset for filter syntax errors.
+- Support `trimstr` and `totype`. The [compatibility notes](compatibility.md)
+  describe the changes to dotfiles and file replacement.
+- [Check streaming plans](../tests/planner.py) against ordinary evaluation.
+  Keep [source measurements](ai-benchmarks.md#input-planner-integration)
+  separate from the versioned [release comparison](ai-benchmarks.md#stable-releases).
+
+### 0.15.1 · Wide objects in ordinary evaluation
+
+- [#98](https://github.com/Constantine3/rjaq/pull/98) fixes the stack overflow
+  in [#104](https://github.com/Constantine3/rjaq/issues/104). The evaluator
+  iterates over literal keys whose field expressions are known to produce
+  one result. Computed keys and branching expressions still use recursion
+  and can exhaust the stack.
+- [CLI tests](../tests/agent_cli.py) compare complete output at 1,024 and
+  2,048 columns after a pipe or a local identity filter, covering dot paths,
+  mandatory quoted keys and fixed array indices. [Native tests](../src/tests.rt)
+  check generator results, local overrides and error order.
