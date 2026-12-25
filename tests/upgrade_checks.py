@@ -94,6 +94,23 @@ assert 'PRIVATE_MARKER' not in os.environ
         slow = self.program("slow", "time.sleep(10)")
         self.assertIsNone(execute(slow, next(cases()), 0.1).status)
 
+    def test_pinned_preflight_must_succeed_silently(self):
+        old = self.program("old", "sys.exit(2 if '--check' in sys.argv else 4)")
+        for behavior in ("sys.exit(2)", "print('noise')", "print('noise', file=sys.stderr)", "pass"):
+            with self.subTest(behavior=behavior):
+                new = self.program("new", f"if '--check' in sys.argv:\n    {behavior}\nelse:\n    sys.exit(4)")
+                out = self.root / f"result {len(list(self.root.iterdir()))}"
+                cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", old,
+                       "--after", new, "--agent-cli", "after", "--case", "exit-empty", "--output", out]
+                p = subprocess.run(cmd, capture_output=True, timeout=15)
+                if behavior == "pass":
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                else:
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(b"after", p.stderr)
+                    self.assertIn(b"--check", p.stderr)
+                    self.assertFalse((out / "report.json").exists())
+
     def test_same_version_preflight_profiles(self):
         old = self.program("old", """print('{"kind":"diagnostic","category":"usage","message":"unknown","status":2}', file=sys.stderr)
 sys.exit(2)""")

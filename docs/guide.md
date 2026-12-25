@@ -1069,7 +1069,10 @@ Agent CLI changes on the right, add `--agent-cli after`. Use
 `--agent-cli both` when both builds include them. By default the runner
 probes each program with `--check -n true` and expects the new fields
 on silent success. Two builds can print the same version. Pin the profiles
-when checking a known release pair or testing preflight itself.
+when checking a known release pair or testing preflight itself. A pinned
+run also probes both builds. If a selected build exits nonzero or writes
+to either stream, or an unselected build succeeds silently, the runner
+names the side and stops before writing a report.
 
 ```sh
 python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after --output out/events

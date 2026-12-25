@@ -925,6 +925,8 @@ python3 tests/upgrade_checks.py
 加上 `--agent-cli after`。两端都包含这些改动时，使用 `--agent-cli both`。
 默认会对每个程序单独执行 `--check -n true`，静默成功时要求该程序提供新字段。
 不同构建可能输出相同版本号。检查已知版本组合或预检功能本身时，请明确指定检查范围。
+指定范围后仍会探测两端。如果选中的程序返回非零状态或向任一输出流写入内容，
+或未选中的程序静默成功，工具会指出哪一端与预期不符，并在生成报告前停止。
 
 ```sh
 python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after --output out/events

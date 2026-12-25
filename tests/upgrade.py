@@ -203,15 +203,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
     parser.add_argument("--case", choices=[c.name for c in cases()], help="replay one case")
     parser.add_argument("--agent-cli", choices=["before", "after", "both"],
-                        help="require diagnostic codes, logical counters and --explain on these builds")
+                        help="require silent --check, diagnostic codes, logical counters and --explain on these builds")
     parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
     args = parser.parse_args()
     programs = [args.before.resolve(), args.after.resolve()]
     try:
         builds = [identity(p, 5) for p in programs]
         for side, build, program in zip(("before", "after"), builds, programs):
-            build["agent_cli"] = (has_preflight(program, 5) if args.agent_cli is None
-                                  else args.agent_cli in (side, "both"))
+            observed = has_preflight(program, 5)
+            if args.agent_cli is not None:
+                expected = args.agent_cli in (side, "both")
+                if observed != expected:
+                    requirement = "expected" if expected else "unexpected"
+                    raise ValueError(f"{side}: {requirement} silent success from --check -n true")
+            build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
         results = [compare(c, programs, builds, args.output, 5, args.allow_known)
                    for c in cases() if not args.case or c.name == args.case]
