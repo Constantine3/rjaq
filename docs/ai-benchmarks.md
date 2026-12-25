@@ -1323,7 +1323,7 @@ checks output bytes against independent answers on every run.
 Both binaries report `rjaq 0.14.0`. Their SHA-256 digests are
 
 - [d4bc18e](https://github.com/Constantine3/rjaq/commit/d4bc18ec8fecad626154b8558c12b422f9c85246) · `1fe0c5acc280fa9c8d7bb90a48ee928f581be09b20d29e4f73be2567fb45c5d2`
-- #50 · `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0`
+- [6409c00](https://github.com/Constantine3/rjaq/commit/6409c00ba684d081869a8450648b1663f3942038) (#50) · `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0`
 
 Build the earlier commit in a separate checkout and copy its executable
 to `./out/d4bc18e`. These commands check the archived data. To repeat the
