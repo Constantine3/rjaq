@@ -199,7 +199,31 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 **降低了 27.7%、30.9% 和 21.2%**。输出对象、流水线归约和二次分组的耗时
 分别增加了 8.0%、12.2% 和 10.7%。
 
-下图取 5 次测量的中位数，jq 和 jaq 使用默认设置。
+### 0.14.0 发布版基准
+
+<!-- release-benchmark: historical -->
+以下数据来自 [rjaq 0.14.0](docs/benchmarks/v0.14.0.jsonl) 的 Linux x86-64 发布包。
+上面的源码构建即使显示相同版本号，也使用了不同的可执行文件。
+[发布版对比表](docs/ai-benchmarks.md#stable-releases)涵盖 45 项查询。
+[原始日志说明](docs/ai-benchmarks.md#measurement-log)列出各组样本、程序摘要和 CPU 分配。
+
+在 [2,048 条轨迹](docs/ai-benchmarks.md#trace-scaling)上，rjaq
+使用 `-s --max-group-bytes 1048576` 执行以下两项查询，峰值常驻内存（RSS）均低于 **6 MiB**。
+耗时和峰值 RSS 取 Linux x86-64 上 3 次测量的中位数。
+另加 `--group-stats` 单独测量临时文件写入量。
+
+| 查询 | ms | RSS (MiB) | `spill_bytes` |
+|---|---:|---:|---:|
+| [重试汇总](examples/ai/trace-latest.jq) | 1,328.27 | 4.82 | 113,651,401 |
+| [OpenTelemetry 追踪区段关联](examples/ai/otel.jq) | 505.71 | 5.82 | 43,475,106 |
+
+各分组缓冲区共享 1 MiB 预算。rjaq 每次只处理一组数据，重试按运行分组，区段关联按轨迹分组。
+单个分组及其组内数组较大时，RSS 仍会增长。
+
+[分组与输出测试](docs/ai-benchmarks.md#nested-groups-and-output)中，rjaq 沿用相同的预算，
+jq 和 jaq 使用默认设置。下图取 5 次测量的中位数。
+与 0.13.0 相比，嵌套去重计数在四个程序的对比中变慢，在只测两个版本时变快。
+另见[磁盘溢写](docs/ai-benchmarks.md#disk-spill)和 [1 GiB 字符串测试](docs/ai-benchmarks.md#single-1-gib-string)。
 
 ![分组、流水线和大结果输出的耗时与峰值常驻内存](docs/budget-benchmarks.zh-CN.svg)
 
