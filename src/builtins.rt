@@ -172,6 +172,7 @@ declare_filters! { value_filter, VALUES, (
                 | "ltrimstr"
                 | "rtrimstr"
                 | "trimstr"
+                | "format"
                 | "split"
                 | "strptime"
                 | "strftime"
@@ -344,6 +345,28 @@ fn type_value(item: &Value) -> Value {
     Str(type_name(item).to_string())
 }
 
+// Dynamic selection is limited to jq's public text formats. In particular
+// this never parses a filter or looks up a local @name definition.
+fn dynamic_format(name: &Value, input: &Value) -> ResultValue {
+    let Str(s) = name else {
+        return Err(format!("{} ({}) is not a valid format", type_name(name), diagnostic(name)));
+    };
+    let formatter = match s.as_str() {
+        "text" => "@text",
+        "json" => "@json",
+        "csv" => "@csv",
+        "tsv" => "@tsv",
+        "html" => "@html",
+        "uri" => "@uri",
+        "urid" => "@urid",
+        "sh" => "@sh",
+        "base64" => "@base64",
+        "base64d" => "@base64d",
+        _ => return Err(format!("{} is not a valid format", s)),
+    };
+    format_value(formatter, input)
+}
+
 pub(crate) fn format_value(name: &str, input: &Value) -> ResultValue {
     format::apply(name, &[], input)
 }
@@ -377,6 +400,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         return if keep { emit(input) } else { Ok(()) };
     }
     let value = match name {
+        "format" => dynamic_format(arg(args, 0)?, input)?,
         "type" => type_value(input),
         "not" => Bool(matches!(input, Null | Bool(false))),
         "isboolean" => Bool(matches!(input, Bool(_))),
