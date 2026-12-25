@@ -1370,9 +1370,17 @@ for `direct`, `fresh`, `upgrade-before` and `upgrade-after`. Each stage
 checks the private executable, raw NUL bytes, a structured compile error,
 sequence recovery and preservation of the destination on failure.
 Starting with 0.17.0 it also requires silent `--check` success.
+Each stage runs `--capabilities` on the executable inside that prefix.
+Releases through 0.17.0 must reject the flag with the expected usage error.
+Later releases must list exactly the expected long names on every installation path.
+An upgrade checks the previous and candidate tags separately, so an option
+introduced by the candidate is required only after the upgrade.
+
 A failure names the stage, case and differing result. Only a successful
-`dry-run` writes the `installed` summary in `release.json`. This separate
-replay leaves the receipt and `verification.zip` untouched.
+`dry-run` writes the `installed` summary in `release.json`. Each stage includes
+the inventory count and digest, or `null` for a verified legacy response.
+An installation replay preserves the receipt on success and clears it on
+failure. Installation checks leave `verification.zip` untouched.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
 on that commit. Publish `rjaq-linux-x86_64`, its `SHA256SUMS` file and

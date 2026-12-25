@@ -14,6 +14,8 @@
   首次提供清单只记为一项新增。移除选项会导致对比失败。
 - [发布验证](docs/guide.zh-CN.md)在封存和重新打包后续候选版时，会核对 `upgrade.json`
   中的选项数量和摘要。0.17.0 验证包仍按原有 22 项用例检查。
+- [安装检查](docs/guide.zh-CN.md)在直接安装、Homebrew 全新安装和升级前后分别核对选项清单。
+  重跑失败时会清除本地演练记录。
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

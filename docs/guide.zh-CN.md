@@ -1172,8 +1172,13 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 此命令无需编译器。它会输出 `direct`、`fresh`、`upgrade-before` 和 `upgrade-after`
 各阶段的标签、摘要和用例。每个阶段都核对独立目录中的程序、含 NUL 的原始字节、
 结构化编译错误、序列恢复和失败时目标文件是否保留。自 0.17.0 起还要求 `--check` 静默成功。
+每个阶段都在该安装目录内的程序上运行 `--capabilities`。截至 0.17.0 的发行版必须返回已知的
+“未知选项”错误。后续发行版在每条安装路径上都必须列出与预期完全一致的长选项。
+升级时分别按上一版和候选版标签检查，候选版新增的选项仅在升级后才要求提供。
+
 失败时会指出阶段、用例和不一致的结果。只有成功的 `dry-run` 才会将 `installed` 摘要
-写入 `release.json`。单独重跑不会修改演练记录和 `verification.zip`。
+写入 `release.json`。每个阶段都记录清单中的选项数量和摘要，已核实的旧版响应记为 `null`。
+单独重跑安装检查成功时保留演练记录，失败时清除。安装检查不会修改 `verification.zip`。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。

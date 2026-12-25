@@ -261,12 +261,18 @@ class InstalledChecks(unittest.TestCase):
         self.tool.parent.mkdir()
         self.program.symlink_to(self.tool)
 
-    def build(self, version="0.17.0", replace=None):
+    def build(self, version="0.17.0", replace=None, listing=None):
         source = r"""
 import sys
 from pathlib import Path
 if '--version' in sys.argv:
     print('rjaq VERSION')
+elif sys.argv[1:] == ['--capabilities']:
+    listing = LISTING
+    if listing is None:
+        print('Error: unknown option: capabilities', file=sys.stderr)
+        sys.exit(2)
+    sys.stdout.buffer.write(listing)
 elif '--check' in sys.argv:
     assert sys.argv[1:] == ['--check', '-n', 'true']
 elif '--raw-output0' in sys.argv:
@@ -287,7 +293,8 @@ else:
         if replace:
             self.assertIn(replace[0], source)
             source = source.replace(*replace)
-        self.tool.write_text(f"#!{sys.executable}\n" + source.replace("VERSION", version))
+        source = source.replace("VERSION", version).replace("LISTING", repr(listing))
+        self.tool.write_text(f"#!{sys.executable}\n" + source)
         self.tool.chmod(0o755)
         return release.sha(self.tool)
 
@@ -302,6 +309,8 @@ else:
                 self.assertEqual(result["cases"][:4], ["raw-nul", "invalid_filter", "recovery", "stage-failure"])
                 self.assertEqual("preflight" in result["cases"], tag == "v0.17.0")
                 self.assertEqual(result["sha256"], digest)
+                self.assertIsNone(result["inventory"])
+                self.assertEqual(result["cases"][-1], "discovery")
                 self.assertNotIn(str(self.root), json.dumps(result))
         with self.assertRaisesRegex(ValueError, "fresh identity.*checksum"):
             release.installed_probe(self.prefix, "fresh", tag, "0" * 64)
@@ -309,6 +318,52 @@ else:
         self.program.symlink_to(host)
         with self.assertRaisesRegex(ValueError, "direct identity.*outside"):
             release.installed_probe(self.prefix, "direct", tag, release.sha(host))
+
+    @patch.object(discovery, "OPTIONS", discovery.BASE_OPTIONS.copy())
+    def test_installed_discovery(self):
+        data = jsonl([dict(schema=1, options=discovery.OPTIONS, future="private")])
+        for stage, version in [("direct", "1.2.3"), ("fresh", "1.2.3"),
+                               ("upgrade-before", "1.2.2"), ("upgrade-after", "1.2.3")]:
+            with self.subTest(stage=stage):
+                digest = self.build(version, listing=data)
+                result = release.installed_probe(self.prefix, stage, "v" + version, digest)
+                self.assertEqual(result, dict(stage=stage, tag="v" + version, sha256=digest, inventory=OPTIONS,
+                                             cases=["raw-nul", "invalid_filter", "recovery", "stage-failure",
+                                                    "preflight", "discovery"]))
+                # Same version, matching digest, different discovery behavior.
+                bad = self.build(version, listing=data.replace(b'"--ascii-output", ', b""))
+                with self.assertRaisesRegex(ValueError, stage + " discovery: missing"):
+                    release.installed_probe(self.prefix, stage, "v" + version, bad)
+        for listing, reason in [(None, "status"), (b"private\xff\n", "json"),
+                                (data.replace(b'"schema": 1', b'"schema": true'), "schema"),
+                                (data.replace(b'"--version"', b'"--version", "--z-private"'), "unexpected inventory")]:
+            digest = self.build("1.2.3", listing=listing)
+            with self.assertRaisesRegex(ValueError, "fresh discovery: " + reason) as caught:
+                release.installed_probe(self.prefix, "fresh", "v1.2.3", digest)
+            self.assertNotIn("private", str(caught.exception))
+        digest = self.build("0.17.0", listing=data)
+        with self.assertRaisesRegex(ValueError, "upgrade-before discovery: status"):
+            release.installed_probe(self.prefix, "upgrade-before", "v0.17.0", digest)
+        self.tool.unlink()
+        with self.assertRaisesRegex(ValueError, "^direct identity: cannot inspect executable$"):
+            release.installed_probe(self.prefix, "direct", "v1.2.3", digest)
+
+    def test_installed_additive_upgrade(self):
+        expanded = discovery.BASE_OPTIONS + ["--z-next"]
+        with patch.object(discovery, "OPTIONS", expanded):
+            for stage in ("upgrade-before", "upgrade-after", "fresh", "direct"):
+                prior = stage == "upgrade-before"
+                version = "1.2.2" if prior else "1.2.3"
+                expected = discovery.BASE_OPTIONS if prior else expanded
+                for names in (discovery.BASE_OPTIONS, expanded):
+                    with self.subTest(stage=stage, count=len(names)):
+                        digest = self.build(version, listing=jsonl([dict(schema=1, options=names)]))
+                        if names != expected:
+                            with self.assertRaisesRegex(ValueError, stage + " discovery: unexpected inventory"):
+                                release.installed_probe(self.prefix, stage, "v" + version, digest)
+                        else:
+                            record = release.installed_probe(self.prefix, stage, "v" + version, digest)
+                            self.assertEqual(record["inventory"]["count"], 43 if prior else 44)
 
     def test_probe_failures(self):
         for old, new, message in [
@@ -322,6 +377,32 @@ else:
                 digest = self.build(replace=(old, new))
                 with self.assertRaisesRegex(ValueError, "upgrade-after " + message):
                     release.installed_probe(self.prefix, "upgrade-after", "v0.17.0", digest)
+
+    def test_installation_replay_receipt_and_archive(self):
+        stage = self.root / "out/v1.2.3"
+        stage.mkdir(parents=True)
+        receipt, archive = stage / "release.json", stage / release.ARCHIVE
+        receipt.write_bytes(b"existing receipt")
+        archive.write_bytes(b"sealed archive")
+        brew = self.prefix / "bin/brew"
+        brew.touch()
+        argv = ["release.py", "installed", "v1.2.3", "--brew-template", str(self.prefix)]
+
+        def replay(args, path, revision):
+            release.installed_probe(self.prefix, "upgrade-after", args.tag, release.sha(self.tool))
+
+        with patch.object(release, "ROOT", self.root), patch("os.chdir"), \
+                patch.object(release, "output", return_value=""), patch.object(sys, "argv", argv), \
+                patch.object(release, "replay_installed", side_effect=replay):
+            self.build("1.2.3", listing=jsonl([dict(schema=1, options=discovery.OPTIONS)]))
+            release.main()
+            self.assertEqual(receipt.read_bytes(), b"existing receipt")
+            self.assertEqual(archive.read_bytes(), b"sealed archive")
+            self.build("1.2.3", listing=b"private payload\n")
+            with self.assertRaisesRegex(ValueError, "^upgrade-after discovery: json$"):
+                release.main()
+            self.assertFalse(receipt.exists())
+            self.assertEqual(archive.read_bytes(), b"sealed archive")
 
     def test_failed_rehearsal_clears_receipt(self):
         stage = self.root / "stage"

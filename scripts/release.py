@@ -432,13 +432,15 @@ def clean_build(root, revision, rattle, dest):
 
 
 def installed_probe(prefix, stage, tag, digest):
-    binary = prefix / "bin/rjaq"
     try:
-        require(prefix.resolve() in binary.resolve(strict=True).parents, "executable outside install prefix")
+        binary = (prefix / "bin/rjaq").resolve(strict=True)
+        require(prefix.resolve() in binary.parents, "executable outside install prefix")
         require(sha(binary) == digest, "checksum mismatch")
         identity = upgrade.identity(binary, 5)
         require(identity == dict(version=version(tag), sha256=digest), "installed build mismatch")
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        raise ValueError(f"{stage} identity: cannot inspect executable") from None
+    except ValueError as error:
         raise ValueError(f"{stage} identity: {error}") from error
     fixtures = {case.name: case for case in upgrade.cases()}
     names = ["raw-nul", "invalid_filter", "recovery", "stage-failure"]
@@ -450,13 +452,22 @@ def installed_probe(prefix, stage, tag, digest):
         case = fixtures[name]
         try:
             result = upgrade.execute(binary, case, 5)
-        except OSError as error:
-            raise ValueError(f"{stage} {name}: {error}") from error
+        except OSError:
+            raise ValueError(f"{stage} {name}: invocation failed") from None
         require(result.status is not None, f"{stage} {name}: timed out")
         errors = upgrade.differences(result, case.answer(version(tag), agent), agent)
         require(not errors, f"{stage} {name}: {', '.join(errors)}")
+    expected = release_inventory(tag, candidate=stage != "upgrade-before")
+    try:
+        result, options, errors = upgrade.probe_discovery(binary, expected is not None, 5)
+    except OSError:
+        raise ValueError(f"{stage} discovery: invocation failed") from None
+    require(result.status is not None, f"{stage} discovery: timed out")
+    require(not errors, f"{stage} discovery: {', '.join(errors)}")
+    require(options == expected, f"{stage} discovery: unexpected inventory")
+    names.append("discovery")
     print(f"{stage} {tag} {digest} passed {', '.join(names)}", flush=True)
-    return dict(stage=stage, tag=tag, sha256=digest, cases=names)
+    return dict(stage=stage, tag=tag, sha256=digest, cases=names, inventory=discovery.evidence(options))
 
 
 def brew_check(root, template, revision, candidate, previous=None):
@@ -583,6 +594,16 @@ def dry_run(args, stage, revision):
     print(f"Dry run passed for {args.tag}. Artifacts and build record are in {stage}")
 
 
+def replay_installed(args, stage, revision):
+    # A successful replay cannot certify a dry run or replace its sealed archive.
+    check_assets(stage, args.tag)
+    previous, prior = previous_release(revision, args.tag)
+    with tempfile.TemporaryDirectory(prefix="rj-") as tmp:
+        work = Path(tmp)
+        old = previous_asset(work, prior, args.previous_binary)
+        installed_checks(work, args.brew_template, revision, (args.tag, stage / ASSET), (previous, old))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["formula", "verify", "dry-run", "installed", "check"])
@@ -603,17 +624,15 @@ def main():
         (stage / "release.json").unlink(missing_ok=True)
         verify(args.verification, revision, args.tag, args.previous_binary)
     elif args.action in ("dry-run", "installed"):
-        require(args.brew_template and (args.brew_template / "bin/brew").is_file(), "set --brew-template")
-        if args.action == "dry-run":
-            dry_run(args, stage, revision)
-        else:
-            # Replay staged assets without writing a receipt or repacking evidence.
-            check_assets(stage, args.tag)
-            previous, prior = previous_release(revision, args.tag)
-            with tempfile.TemporaryDirectory(prefix="rj-") as tmp:
-                work = Path(tmp)
-                old = previous_asset(work, prior, args.previous_binary)
-                installed_checks(work, args.brew_template, revision, (args.tag, stage / ASSET), (previous, old))
+        try:
+            require(args.brew_template and (args.brew_template / "bin/brew").is_file(), "set --brew-template")
+            if args.action == "dry-run":
+                dry_run(args, stage, revision)
+            else:
+                replay_installed(args, stage, revision)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            (stage / "release.json").unlink(missing_ok=True)
+            raise
     else:
         # A merge commit may have a different ID but must contain the exact tree tested.
         receipt = json.loads((stage / "release.json").read_text())
