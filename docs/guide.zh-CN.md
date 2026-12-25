@@ -1045,8 +1045,10 @@ python3 scripts/release.py verify v0.16.0
 - `./scripts/ci.sh bench` 校验 0.10.0 基线的 SHA-256，运行流式处理、长响应和分组规模测试，
   再对比两个程序在内存预算、摘要和轨迹场景中的性能。用 `RJAQ_BASELINE` 复用已下载的程序。
   测量期间暂停其他负载。
+- `tests/upgrade.py` 比较候选版本和上一发布版。发布脚本核对 `upgrade.json` 中的
+  两端程序信息和每条用例结果。
 
-两步都通过，且源码提交、编译器和可执行文件一致后，脚本会生成 `out/ci/verification.zip`。
+所有步骤都通过，且源码提交、编译器和可执行文件一致后，脚本会生成 `out/ci/verification.zip`。
 可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
 原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
 每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
@@ -1078,6 +1080,21 @@ python3 scripts/release.py formula "$tag"
 python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
+
+封存压缩包之前，`verify` 会运行与上一版标签的[升级比较](../tests/upgrade.py)。
+执行上一版程序前会用对应标签的配方核对校验值。把 `BEFORE` 设为本地副本可跳过这次下载。
+性能对比仍使用 0.10.0。
+
+```sh
+python3 scripts/release.py verify "$tag" --previous-binary "$BEFORE"
+python3 -m json.tool out/ci/upgrade.json
+unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
+```
+
+查看 `upgrade.json` 中的提交、源码树、两端版本、可执行文件摘要和按顺序列出的 22 个用例。
+各用例均须通过，不能有错误或超时。只有已记录的 0.14.0 到 0.15.0 文件行为变化和首次支持
+`--explain` 时的功能新增会单独标明。校验清单包含该报告。重新打包时会再次核对相同的
+构建信息和用例结果。旧压缩包中缺少此报告时，需要重新验证。
 
 演练不会对外发布。脚本会拒绝不一致的元数据，运行[反例测试](../tests/release_checks.py)，
 从同一提交分别导出两份源码，使用独立的 Bazel 输出目录构建，逐字节比较两次构建

@@ -42,7 +42,13 @@ COMPARISONS = {
     ]),
 }
 MEASUREMENT_REPORTS = (GROUP_REPORT, *COMPARISONS)
-REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl",
+UPGRADE_CASES = (
+    "exit-false", "exit-empty", "raw-nul", "sequence", "option-end", "per-file", "stage-failure",
+    "in-place-conflict", "dotfile", "explicit-csv", "explicit-json", "recovery", "stream-errors",
+    "untagged", "stats-then-error", "unsupported_group_plan", "group_limit_exceeded",
+    "group_budget_exceeded", "spill_disabled", "spill_io_error", "invalid_filter", "explain",
+)
+REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl", "upgrade.json",
            "performance/build.txt", "performance/stream.txt", "performance/response.txt",
            *MEASUREMENT_REPORTS)
 TAP = "constantine3/rjaq/rjaq"
@@ -218,6 +224,85 @@ def check_measurements(name, data, candidate):
     require(not missing, f"{name} missing measurements {sorted(missing)}")
 
 
+def previous_release(revision, tag):
+    previous = output("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", f"{revision}^")
+    require(tuple(map(int, version(previous).split("."))) < tuple(map(int, version(tag).split("."))),
+            "expected an upgrade from the previous release")
+    formula = output("git", "show", f"{previous}:{FORMULA}")
+    prior = formula_fields(formula)
+    require(re.fullmatch(r"[0-9a-f]{64}", prior["sha256"]), "invalid previous formula checksum")
+    check_formula(formula, previous, prior["sha256"])
+    return previous, prior
+
+
+def previous_asset(work, prior, local):
+    binary = work / "previous"
+    if local is None:
+        subprocess.run(["curl", "-fL", "--retry", "3", "-o", binary, prior["url"]], check=True)
+    else:
+        shutil.copyfile(local, binary)
+    require(sha(binary) == prior["sha256"], "previous release checksum mismatch")
+    binary.chmod(0o755)
+    return binary
+
+
+def agent_cli(tag):
+    # Release profiles are pinned independently of the program under test.
+    return tuple(map(int, version(tag).split("."))) >= (0, 17, 0)
+
+
+def source_tree(revision):
+    return output("git", "rev-parse", f"{revision}^{{tree}}")
+
+
+def compare_upgrade(reports, revision, tag, local):
+    previous, prior = previous_release(revision, tag)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        old = previous_asset(work, prior, local)
+        args = [sys.executable, "tests/upgrade.py", "--before", old, "--after", ROOT / "bazel-bin/rjaq",
+                "--output", work / "results"]
+        if agent_cli(tag):
+            args.extend(["--agent-cli", "both" if agent_cli(previous) else "after"])
+        if (previous, tag) == ("v0.14.0", "v0.15.0"):
+            args.append("--allow-known")
+        subprocess.run(args, check=True)
+        report = json.loads((work / "results/report.json").read_bytes())
+        report.update(revision=revision, tree=source_tree(revision))
+        (reports / "upgrade.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
+
+
+def check_upgrade(data, revision, tag, digest):
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), "upgrade.json duplicate field")
+        return obj
+
+    previous, prior = previous_release(revision, tag)
+    report = json.loads(data, object_pairs_hook=unique)
+    require(isinstance(report, dict), "upgrade.json expected an object")
+    rows = report.pop("cases", None)
+    identity = dict(schema=2, revision=revision, tree=source_tree(revision),
+                    before=dict(version=version(previous), sha256=prior["sha256"], agent_cli=agent_cli(previous)),
+                    after=dict(version=version(tag), sha256=digest, agent_cli=agent_cli(tag)))
+    # Compare JSON types as well as values. Reject extra fields such as local paths.
+    require(json.dumps(report, sort_keys=True) == json.dumps(identity, sort_keys=True),
+            "upgrade.json build, tree or schema mismatch")
+    require(isinstance(rows, list) and len(rows) == len(UPGRADE_CASES), "upgrade.json wrong case count")
+    changes = {}
+    if (previous, tag) == ("v0.14.0", "v0.15.0"):
+        changes["dotfile"] = ("transition", ["files"])
+        changes["in-place-conflict"] = ("transition", ["status", "stderr", "files"])
+    if agent_cli(tag) and not agent_cli(previous):
+        changes["explain"] = ("addition", ["status", "stdout", "stderr"])
+    for name, row in zip(UPGRADE_CASES, rows):
+        outcome, changed = changes.get(name, ("pass", []))
+        expected = dict(id=name, outcome=outcome, changed=changed, before_errors=[], after_errors=[],
+                        timed_out=[False, False])
+        require(json.dumps(row, sort_keys=True) == json.dumps(expected, sort_keys=True),
+                f"upgrade.json expected {name} with outcome {outcome}")
+
+
 def check_reports(files, revision, toolchain, compiler_digest, tag):
     for name in REPORTS:
         require(files.get(name), f"empty or missing verification report {name}")
@@ -229,6 +314,7 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     require(files["performance/build.txt"].decode().splitlines()[:5] == lines[:5],
             "benchmarks used a different build")
     digest = lines[3].split()[0]
+    check_upgrade(files["upgrade.json"], revision, tag, digest)
     check_upstream(files["upstream.jsonl"], digest)
     for name in MEASUREMENT_REPORTS:
         check_measurements(name, files[name], lines[2])
@@ -377,13 +463,15 @@ def toolchain_info():
     return rattle, toolchain, sha(rattle / "rattle/build/rattle")
 
 
-def verify(reports, revision, tag):
+def verify(reports, revision, tag, previous_binary=None):
     reports.mkdir(parents=True, exist_ok=True)
     archive = reports / ARCHIVE
     invalidate_verification(reports, archive)
+    (reports / "upgrade.json").unlink(missing_ok=True)
     env = dict(os.environ, CI_REPORTS=str(reports.resolve()))
     for job in ("verify", "bench"):
         subprocess.run(["./scripts/ci.sh", job], env=env, check=True)
+    compare_upgrade(reports, revision, tag, previous_binary)
     require(output("git", "rev-parse", "HEAD") == revision and not output("git", "status", "--porcelain"),
             "checkout changed during verification")
     _, toolchain, compiler_digest = toolchain_info()
@@ -395,12 +483,7 @@ def dry_run(args, stage, revision):
     rattle, toolchain, compiler_digest = toolchain_info()
     subprocess.run(["./scripts/ci.sh", "check"], check=True)
     subprocess.run(["python3", "tests/release_checks.py"], check=True)
-    previous = output("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD^")
-    require(tuple(map(int, version(previous).split("."))) < tuple(map(int, version(args.tag).split("."))),
-            "expected an upgrade from the previous release")
-    previous_formula = output("git", "show", f"{previous}:{FORMULA}")
-    prior = formula_fields(previous_formula)
-    check_formula(previous_formula, previous, prior["sha256"])
+    previous, prior = previous_release(revision, args.tag)
     stage.mkdir(parents=True, exist_ok=True)
     receipt = stage / "release.json"
     receipt.unlink(missing_ok=True)
@@ -410,11 +493,7 @@ def dry_run(args, stage, revision):
     check_formula(FORMULA.read_text(), args.tag, digest)
     with tempfile.TemporaryDirectory(prefix="rjaq-release-") as tmp:
         work = Path(tmp)
-        old = args.previous_binary
-        if old is None:
-            old = work / "previous"
-            subprocess.run(["curl", "-fL", "--retry", "3", "-o", old, prior["url"]], check=True)
-        require(sha(old) == prior["sha256"], "previous release checksum mismatch")
+        old = previous_asset(work, prior, args.previous_binary)
         builds = [stage / "build-1", stage / "build-2"]
         for binary in builds:
             clean_build(work, revision, rattle, binary)
@@ -458,7 +537,7 @@ def main():
     revision = output("git", "rev-parse", "HEAD")
     stage = ROOT / "out" / args.tag
     if args.action == "verify":
-        verify(args.verification, revision, args.tag)
+        verify(args.verification, revision, args.tag, args.previous_binary)
     elif args.action == "dry-run":
         require(args.brew_template and (args.brew_template / "bin/brew").is_file(), "set --brew-template")
         dry_run(args, stage, revision)

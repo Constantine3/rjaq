@@ -1211,8 +1211,10 @@ You can also run each step separately to diagnose a failure.
   runs the stream, response and group scale tests, and compares the two
   binaries on budget, summary and trace workloads. Set `RJAQ_BASELINE`
   to reuse a downloaded binary. Keep other workloads idle while measuring.
+- `tests/upgrade.py` compares the candidate with the previous release.
+  The helper checks both program identities and every case in `upgrade.json`.
 
-The helper writes `out/ci/verification.zip` after both steps pass on the
+The helper writes `out/ci/verification.zip` after all steps pass on the
 same source revision, compiler and executable. Use `--verification DIR`
 or `CI_REPORTS` to choose another report directory. The archive includes
 build identities, native results, differential seeds and counts, the
@@ -1254,6 +1256,24 @@ local verification archive from that revision, skip the first command and pass
 python3 scripts/release.py verify "$tag"
 python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 ```
+
+Before sealing the archive, `verify` runs the [upgrade comparison](../tests/upgrade.py)
+against the previous tag. It checks the old binary against that tag's formula
+before running it. Set `BEFORE` to a local copy to skip that download.
+The performance comparison still uses 0.10.0.
+
+```sh
+python3 scripts/release.py verify "$tag" --previous-binary "$BEFORE"
+python3 -m json.tool out/ci/upgrade.json
+unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
+```
+
+Inspect `upgrade.json` for the commit, source tree, both versions, executable
+digests and the 22 ordered cases. Each must pass without errors or timeouts.
+Only the documented 0.14.0 to 0.15.0 file transitions and the first supported
+`--explain` addition have separate outcomes. The manifest covers the report.
+Repacking checks the same identities and outcomes again. Older archives
+without this report require fresh verification.
 
 The dry run never publishes. It rejects inconsistent metadata and exercises
 the [negative tests](../tests/release_checks.py). It compares two new source
