@@ -313,6 +313,18 @@ def winner_transitions(root):
                     actual = run(data, code, *options)
                     assert actual == expected, (code, tail, options, actual, expected)
 
+    # Begin every block with a non-integer winner. Exercise both a full
+    # decimal block and later integer ties without retaining the old row.
+    for dense in (False, True):
+        rows = [dict(k=k, seq=1, n=1.5 if dense or k % 256 == 0 else 1) for k in range(513)]
+        data = wire(rows + [dict(k=k, seq=1, n=4) for k in (0, 256, 512)])
+        for op in ("min_by", "max_by"):
+            for suffix in ("", " | add"):
+                query = f"group_by(.k) | map({op}(.seq) | .n)" + suffix
+                expected = run(data, "def orig: .; orig | (" + query + ")")
+                assert expected[0] == 0
+                assert run(data, query) == run(data, query, *flags) == expected
+
 
 def ordering(root):
     flags = ["--max-group-bytes", "4096", "--spill-dir", str(root)]

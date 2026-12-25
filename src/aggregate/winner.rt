@@ -47,6 +47,23 @@ impl Projection {
         })
     }
 
+    // Keep a selected scalar or its deferred error. Only project objects
+    // once the final winner is known.
+    #[inline]
+    fn retain(&self, row: &Value) -> Result<Value, String> {
+        match self {
+            Self::Field(f) => f.read(row),
+            Self::Object(_) => Ok(row.clone()),
+        }
+    }
+
+    fn finish(&self, retained: Result<Value, String>) -> Result<Value, String> {
+        match self {
+            Self::Field(_) => retained,
+            Self::Object(_) => self.read(&retained?),
+        }
+    }
+
     pub(super) fn read(&self, row: &Value) -> Result<Value, String> {
         match self {
             Self::Field(f) => f.read(row),
@@ -130,13 +147,7 @@ impl Winner {
     pub(super) fn push(&mut self, row: &Value) -> Result<(), String> {
         let key = eval::fixed_path(row, &self.choice.key)?;
         if self.best.as_ref().is_none_or(|(prior, _)| ops::prefer(&key, prior, self.choice.maximum)) {
-            // Keep a scalar projection instead of the whole row for each
-            // distinct key. Build multi-field objects just once at finish.
-            let retained = match &self.choice.output {
-                Projection::Field(f) => f.read(row),
-                Projection::Object(_) => Ok(row.clone()),
-            };
-            self.best = Some((key, retained));
+            self.best = Some((key, self.choice.output.retain(row)));
         }
         Ok(())
     }
@@ -150,10 +161,7 @@ impl Winner {
 
     pub(super) fn finish(self) -> Result<Value, String> {
         let Some((_, retained)) = self.best else { return Ok(Value::Null); };
-        match &self.choice.output {
-            Projection::Field(_) => retained,
-            Projection::Object(_) => self.choice.output.read(&retained?),
-        }
+        self.choice.output.finish(retained)
     }
 }
 
@@ -170,10 +178,15 @@ fn position(index: usize) -> (usize, usize)
     (index / BLOCK, index % BLOCK)
 }
 
+// The table owns the shared Choice. Store no per-group reference or
+// empty winner. Ranking errors persist. A later winner can replace a
+// projection error.
+type Slot = Result<(Value, Result<Value, String>), String>;
+
 #[derive(Drop)]
 enum Block {
     Integers(Vec<(i64, i64)>),
-    General(Vec<Result<Winner, String>>),
+    General(Vec<Slot>),
 }
 
 #[derive(Drop)]
@@ -190,43 +203,56 @@ impl Candidates {
     pub(super) fn push(&mut self, i: usize, row: &Value) -> Result<(), String> {
         let (block, offset) = position(i);
         if block == self.blocks.len() && offset == 0 {
-            // Grow small tables on demand. Later blocks usually fill up.
-            let pairs = Vec::with_capacity(if block == 0 { 0 } else { BLOCK });
-            self.blocks.push(Block::Integers(pairs));
+            // Do not allocate integer storage until an integer pair arrives.
+            self.blocks.push(Block::Integers(Vec::new()));
         }
         let entries = self.blocks.get_mut(block).ok_or("invalid candidate block")?;
-        if let Block::Integers(pairs) = entries {
-            if let Projection::Field(f) = &self.choice.output
-                && let Ok(Value::Int(seq)) = eval::fixed_path(row, &self.choice.key)
-            {
-                if let Some(&(old, _)) = pairs.get(offset)
-                    && !ops::prefer(&Value::Int(seq), &Value::Int(old), self.choice.maximum)
+        let rank = eval::fixed_path(row, &self.choice.key);
+        match &*entries {
+            Block::Integers(pairs) => {
+                if let Some(&(old, _)) = pairs.get(offset) && let Ok(key) = &rank
+                    && !ops::prefer(key, &Value::Int(old), self.choice.maximum)
                 {
                     return Ok(());
                 }
-                if let Ok(Value::Int(n)) = f.read(row) {
-                    if offset == pairs.len() {
-                        pairs.push((seq, n));
-                    } else {
-                        *pairs.get_mut(offset).ok_or("invalid integer candidate")? = (seq, n);
+            }
+            Block::General(slots) => {
+                if let Some(slot) = slots.get(offset) {
+                    let Ok((old, _)) = slot else { return Ok(()); };
+                    if let Ok(key) = &rank && !ops::prefer(key, old, self.choice.maximum) {
+                        return Ok(());
                     }
-                    return Ok(());
                 }
             }
-            let mut general = Vec::with_capacity(if block == 0 { pairs.len() } else { BLOCK });
-            for (seq, n) in std::mem::take(pairs) {
-                general.push(Ok(Winner {
-                    choice: self.choice.clone(),
-                    best: Some((Value::Int(seq), Ok(Value::Int(n)))),
-                }));
-            }
-            *entries = Block::General(general);
         }
-        let Block::General(general) = entries else { return Err("invalid candidate block".to_string()); };
-        if offset == general.len() { general.push(Ok(Winner::new(self.choice.clone()))); }
-        let slot = general.get_mut(offset).ok_or("invalid group candidate")?;
-        // A ranking error stays with its group until groups finish in key order.
-        if let Ok(w) = slot && let Err(e) = w.push(row) { *slot = Err(e); }
+
+        // Read the projection only for a winning rank. Keep both results
+        // across promotion, including a deferred diagnostic.
+        let next = rank.map(|key| (key, self.choice.output.retain(row)));
+        if let Block::Integers(pairs) = entries {
+            if let Ok((Value::Int(seq), Ok(Value::Int(n)))) = &next
+                && matches!(self.choice.output, Projection::Field(_))
+            {
+                if offset == pairs.len() {
+                    if offset == 0 && block != 0 { pairs.reserve(BLOCK); }
+                    pairs.push((*seq, *n));
+                } else {
+                    *pairs.get_mut(offset).ok_or("invalid integer candidate")? = (*seq, *n);
+                }
+                return Ok(());
+            }
+            let mut slots = Vec::with_capacity(if block == 0 { pairs.len() } else { BLOCK });
+            for (seq, n) in std::mem::take(pairs) {
+                slots.push(Ok((Value::Int(seq), Ok(Value::Int(n)))));
+            }
+            *entries = Block::General(slots);
+        }
+        let Block::General(slots) = entries else { return Err("invalid candidate block".to_string()); };
+        if offset == slots.len() {
+            slots.push(next);
+        } else {
+            *slots.get_mut(offset).ok_or("invalid group candidate")? = next;
+        }
         Ok(())
     }
 
@@ -242,8 +268,7 @@ impl Candidates {
                 }
                 Block::General(general) => {
                     for slot in general {
-                        let Ok(winner) = slot else { return None; };
-                        let Some((Value::Int(_), Ok(Value::Int(n)))) = &winner.best else { return None; };
+                        let Ok((Value::Int(_), Ok(Value::Int(n)))) = slot else { return None; };
                         total = total.checked_add(*n as i128)?;
                     }
                 }
@@ -261,7 +286,8 @@ impl Candidates {
             }
             Block::General(general) => {
                 let slot = general.get_mut(offset).ok_or("missing group candidate")?;
-                std::mem::replace(slot, Err(String::new()))?.finish()
+                let (_, value) = std::mem::replace(slot, Err(String::new()))?;
+                self.choice.output.finish(value)
             }
         }
     }
@@ -329,4 +355,40 @@ fn candidates_keep_first_minimum_and_defer_only_winning_errors() {
     assert!(matches!(table.take(2), Err(e) if e.contains("\"y\"")));
     assert!(matches!(table.take(3), Err(e) if e.contains("\"x\"")));
     assert!(matches!(table.take(4), Ok(Value::Null)));
+}
+
+#[test]
+#[unconfined]
+fn block_starts_accept_mixed_values_and_recover_integer_totals() {
+    let mut table = candidates("max_by(.seq) | .n");
+    let decimal = crate::cli::single(r#"{"seq":1,"n":1.5}"#).unwrap();
+    let integer = crate::cli::single(r#"{"seq":1,"n":4}"#).unwrap();
+    for i in 0..513 {
+        let row = if i == 0 || i == 256 { &decimal } else { &integer };
+        table.push(i, row).unwrap();
+    }
+    assert!(matches!(table.blocks.as_slice(),
+        [Block::General(_), Block::General(_), Block::Integers(_)]));
+    table.push(256, &integer).unwrap();
+    assert!(table.integer_total().is_none());
+    table.push(0, &integer).unwrap();
+    assert_eq!(table.integer_total(), Some(2052));
+    for i in 0..513 {
+        assert!(matches!(table.take(i), Ok(Value::Int(4))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_general_block_defers_object_projection_until_finish() {
+    let mut table = candidates("min_by(.seq) | {n:.out.y}");
+    let invalid = crate::cli::single(r#"{"seq":1,"out":false}"#).unwrap();
+    let lower = crate::cli::single(r#"{"seq":0,"out":{"y":7}}"#).unwrap();
+    table.push(0, &invalid).unwrap();
+    table.push(1, &invalid).unwrap();
+    table.push(0, &lower).unwrap();
+    assert!(table.integer_total().is_none());
+    let Value::Object(obj) = table.take(0).unwrap() else { panic!("expected projected object"); };
+    assert!(matches!(obj.field(&"n".to_string()), Some(Value::Int(7))));
+    assert!(matches!(table.take(1), Err(e) if e.contains("\"y\"")));
 }
