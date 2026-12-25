@@ -107,6 +107,14 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## AI 日志性能
 
+### 智能体命令行开发版测量
+
+[源码构建与原始样本](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)对比了
+`bd1c4a1` 与 0.16.0 的 Linux x86-64 发布版。在 6 项通用查询中，
+耗时中位数变化为 +0.02% 至 +8.90%，RSS 峰值最多增长 0.113 MiB。
+该源码构建开启 `--group-stats` 后，内存场景耗时中位数变化为 +0.231 毫秒，
+溢写场景为 -0.506 毫秒。这些结果来自同一台主机。
+
 ### 从 0.15.1 升级到 0.16.0
 
 两个 Linux x86-64 发行版在[全部 44 个用例](docs/ai-benchmarks.md#upgrade-measurements-for-group-and-projection-queries)中的输出完全一致。

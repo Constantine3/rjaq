@@ -116,6 +116,15 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Performance on AI logs
 
+### Agent CLI development measurements
+
+The [source build and raw samples](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
+compare `bd1c4a1` with the 0.16.0 Linux x86-64 release. Across 6 general
+controls, median time changed by +0.02% to +8.90% and peak RSS grew
+by at most 0.113 MiB. On that source build, enabling `--group-stats`
+changed the in-memory median by +0.231 ms and the spill median by
+-0.506 ms. These are measurements from one host.
+
 ### From 0.15.1 to 0.16.0
 
 Both Linux x86-64 binaries produced identical output in all
