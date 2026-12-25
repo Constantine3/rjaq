@@ -64,6 +64,14 @@ rjaq -cs --max-group-bytes 1048576 \
 
 这里的 1 MiB 预算只限制分组缓冲区，进程实际占用的内存可能更高。
 
+也可以先用 0.17.0 的 `--check` 预检，成功时返回 0，不输出内容。它会加载过滤器，
+但不会读取轨迹数据。`--explain` 可查看计划，`--group-stats` 则在执行时报告实际用量。
+
+```sh
+rjaq --check -cs --max-group-bytes 1048576 \
+  -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
+```
+
 ### 模型用了多少 token？
 
 只提取模型名、消息数和 token 用量，结果中不含对话正文。

@@ -25,19 +25,19 @@ rjaq --version
 
 ### 直接下载
 
-[rjaq 0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0) 提供静态链接的
+[rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 提供静态链接的
 Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
 运行时无需编译 Rattle。源码构建步骤见下文。
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/download/v0.16.0
+url=https://github.com/Constantine3/rjaq/releases/download/v0.17.0
 curl -fLO "$url/rjaq-linux-x86_64" &&
   curl -fLO "$url/SHA256SUMS" &&
   sha256sum -c SHA256SUMS &&
   install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
   export PATH="$HOME/.local/bin:$PATH" &&
   rjaq --version
-# rjaq 0.16.0
+# rjaq 0.17.0
 ```
 
 ## 快速开始
@@ -56,7 +56,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 ## 构建
 
-检出 `v0.16.0` 后，在仓库根目录运行以下命令。
+检出 `v0.17.0` 后，在仓库根目录运行以下命令。
 请使用支持 AVX2 的 x86-64 Linux 系统。安装 Git、GCC、
 [rustup](https://rustup.rs/) 和 [Bazelisk](https://github.com/bazelbuild/bazelisk)，
 并确保可以通过 `bazel` 命令调用 Bazelisk。
@@ -69,7 +69,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 ./scripts/setup.sh
 export PATH="$PWD/bazel-bin:$PATH"
 rjaq --version
-# rjaq 0.16.0
+# rjaq 0.17.0
 rjaq --help
 ```
 
@@ -122,7 +122,8 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 ### 发送数据前检查查询
 
-如果从源码构建的程序在 `--help` 中列出了 `--check`，可在仓库根目录运行以下命令。
+0.17.0 发布版的二进制文件支持 `--check`。直接下载或通过 Homebrew 安装后，
+在仓库根目录运行以下命令。
 即使上游程序一直保持标准输入打开，两条命令也都以状态码 0 退出，标准输出和标准错误均为空。
 
 ```sh
@@ -945,8 +946,10 @@ python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after -
 ### 拉取请求检查
 
 [GitHub Actions 工作流](../.github/workflows/ci.yml)在每个拉取请求、推送到 `main` 的提交
-和手动触发时运行两项任务。`checks` 检查方言、双语文档、图表和发布元数据，
-还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
+和手动触发时运行两项任务。合并前请确认最新提交的两项任务都通过。
+新推送只会取消同一拉取请求上被取代的旧任务。
+`checks` 检查方言、双语文档、图表和发布元数据，还会确认有意构造的错误样例能触发失败，
+重放一个失败的差分用例，并离线测试升级、基准和流式测试工具。
 在仓库根目录运行以下命令即可，无需编译器。
 
 ```sh
@@ -957,13 +960,14 @@ python3 tests/release_checks.py
 
 `core` 任务使用[预构建编译器](#构建)构建命令行程序和测试运行器，
 核对两份 Rattle 验证产物并运行原生测试。随后复用同一个程序，运行独立命令行套件
-（包括流式处理和溢写）、差分和计划器对比，并将程序与自身比较，逐项核对独立的预期结果。
+（包括流式处理和溢写）、差分和计划器对比，并将程序与自身比较，核对 22 个用例的独立预期结果。
 无需下载基线、jq 或 jaq。
 
 用本地编译器时运行 `./scripts/ci.sh core`。计划器不一致时，`out/core/planner/failure.json`
 会保存用例和两条命令，输入保存在 `out/core/planner/input.jsonl`。
 升级检查失败时会输出用例、报告目录和重放命令。请填入用例名并指定新目录。
-发布验证另行检查上一发布版、上游测试套件和性能。
+发布验证会对比上一发布版和候选版的两个可执行文件，生成新的 `upgrade.json`，
+并检查上游测试套件和性能。
 
 ### 离线通用查询基准
 

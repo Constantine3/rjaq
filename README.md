@@ -64,6 +64,15 @@ rjaq -cs --max-group-bytes 1048576 \
 
 The 1 MiB budget covers grouping buffers. The process can use more memory.
 
+With 0.17.0, try `--check` before sending the log. It loads the filter and
+leaves the trace unread. Success is silent with status 0. Use `--explain`
+to inspect the plan and `--group-stats` for measurements during execution.
+
+```sh
+rjaq --check -cs --max-group-bytes 1048576 \
+  -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
+```
+
 ### How many tokens did the model use?
 
 Extract the model, message count and token usage while keeping the conversation text out of the result.
