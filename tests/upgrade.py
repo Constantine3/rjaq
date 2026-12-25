@@ -1,0 +1,157 @@
+"""Compare synthetic scripting workflows across two local rjaq builds, offline."""
+
+import argparse
+from dataclasses import dataclass, field
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from typing import Optional
+
+
+@dataclass
+class Result:
+    status: Optional[int]
+    stdout: bytes = b""
+    stderr: bytes = b""
+    files: dict = field(default_factory=dict)
+
+
+@dataclass
+class Case:
+    name: str
+    args: list
+    data: bytes
+    expected: Result
+    initial: dict = field(default_factory=dict)
+    # Only the two documented 0.14.0 behaviors in #119 and #20 differ.
+    legacy: Optional[Result] = None
+
+    def answer(self, version):
+        return self.legacy if self.legacy and version == "0.14.0" else self.expected
+
+
+def cases():
+    yield Case("exit-false", ["-ce", "."], b"true\nfalse\n", Result(1, b"true\nfalse\n"))
+    yield Case("exit-empty", ["-ce", "empty"], b"1\n", Result(4))
+    yield Case("raw-nul", ["--raw-output0", ".[]"], b'["a","b"]', Result(0, b"a\0b\0"))
+    seq = b"\x1e1\n\x1e2\n"
+    yield Case("sequence", ["--seq", "-c", "."], seq, Result(0, seq))
+    yield Case("option-end", ["-nc", "--args", "$ARGS.positional", "--", "-x"], b"", Result(0, b'["-x"]\n'))
+    inputs = {"a.json": b"1 2\n", "b.json": b"3\n"}
+    yield Case("per-file", ["-cs", ".", *inputs], b"", Result(0, b"[1,2]\n[3]\n", files=inputs), inputs)
+    original = {"keep.json": b"9\n"}
+    yield Case("stage-failure", ["-c", "-o", "keep.json", "."], b"1\n[1,]\n",
+               Result(5, stderr=b"Error: input starting at line 2: expected JSON value at byte 3\n",
+                      files=original), original)
+    yield Case("in-place-conflict", ["-c", "-i", "-o", "keep.json", ".", "keep.json"], b"",
+               Result(2, stderr=b"Error: --output keep.json conflicts with --in-place input keep.json\n",
+                      files=original), original, legacy=Result(0, files={"keep.json": b""}))
+    csv = Result(0, files={".csv": b"1,2\n"})
+    array = Result(0, files={".csv": b"[1,2]\n"})
+    yield Case("dotfile", ["-c", "-o", ".csv", "."], b"[1,2]\n", array, legacy=csv)
+    for fmt, expect in [("csv", csv), ("json", array)]:
+        yield Case("explicit-" + fmt, ["-c", "--to", fmt, "-o", ".csv", "."], b"[1,2]\n", expect)
+
+
+def invoke(program, args, data, cwd, timeout):
+    # Do not forward the caller's configuration, secrets or startup files.
+    return subprocess.run([program, *args], cwd=cwd, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"},
+                          input=data, capture_output=True, timeout=timeout)
+
+
+def identity(program, timeout):
+    with tempfile.TemporaryDirectory() as tmp:
+        p = invoke(program, ["--version"], b"", tmp, timeout)
+    match = re.fullmatch(rb"rjaq ([0-9]+\.[0-9]+\.[0-9]+)\n?", p.stdout)
+    if p.returncode or p.stderr or not match:
+        raise ValueError("expected rjaq --version to report a numeric release")
+    return dict(version=match[1].decode(), sha256=hashlib.sha256(program.read_bytes()).hexdigest())
+
+
+def execute(program, case, timeout):
+    with tempfile.TemporaryDirectory() as tmp:
+        cwd = Path(tmp)
+        for name, data in case.initial.items():
+            (cwd / name).write_bytes(data)
+        try:
+            p = invoke(program, case.args, case.data, cwd, timeout)
+        except subprocess.TimeoutExpired as e:
+            p = subprocess.CompletedProcess(case.args, None, e.stdout or b"", e.stderr or b"")
+        files = {}
+        for path in cwd.iterdir():
+            # Never follow an unexpected link into the host filesystem.
+            files[path.name] = path.read_bytes() if not path.is_symlink() and path.is_file() else None
+        return Result(p.returncode, p.stdout, p.stderr, files)
+
+
+def differences(actual, expected):
+    # Structured event streams can supply a separate comparator. These cases
+    # require byte equality, including all delimiters and the final newline.
+    return [key for key in ("status", "stdout", "stderr", "files")
+            if getattr(actual, key) != getattr(expected, key)]
+
+
+def file_bytes(files):
+    return {name: data.hex() if data is not None else None for name, data in files.items()}
+
+
+def snapshot(result):
+    return dict(status=result.status, stdout_hex=result.stdout.hex(), stderr_hex=result.stderr.hex(),
+                files_hex=file_bytes(result.files))
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+
+def compare(case, programs, builds, out, timeout, allow_known):
+    versions = [build["version"] for build in builds]
+    expected = [case.answer(v) for v in versions]
+    actual = [execute(p, case, timeout) for p in programs]
+    mismatches = [differences(a, e) for a, e in zip(actual, expected)]
+    changed = differences(*actual)
+    outcome = "pass"
+    if any(mismatches):
+        outcome = "fail"
+    elif changed:
+        known = allow_known and case.legacy is not None and versions == ["0.14.0", "0.15.0"]
+        outcome = "transition" if known else "fail"
+    if outcome == "fail":
+        # Raw bytes belong in a local replay only. The shareable report has
+        # fixed identifiers and field names, even for unexpected CLI output.
+        replay = dict(args=case.args, stdin_hex=case.data.hex(), initial_hex=file_bytes(case.initial),
+                      before=snapshot(actual[0]), after=snapshot(actual[1]),
+                      expected_before=snapshot(expected[0]), expected_after=snapshot(expected[1]))
+        write_json(out / (case.name + ".json"), replay)
+    return dict(id=case.name, outcome=outcome, changed=changed, before_errors=mismatches[0],
+                after_errors=mismatches[1], timed_out=[r.status is None for r in actual])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", type=Path, required=True)
+    parser.add_argument("--after", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
+    parser.add_argument("--case", choices=[c.name for c in cases()], help="replay one case")
+    parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
+    args = parser.parse_args()
+    programs = [args.before.resolve(), args.after.resolve()]
+    try:
+        builds = [identity(p, 5) for p in programs]
+        args.output.mkdir(parents=True, exist_ok=False)
+        results = [compare(c, programs, builds, args.output, 5, args.allow_known)
+                   for c in cases() if not args.case or c.name == args.case]
+        report = dict(schema=1, before=builds[0], after=builds[1], cases=results)
+        write_json(args.output / "report.json", report)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        parser.error(str(e))
+    failures = [row["id"] for row in results if row["outcome"] == "fail"]
+    print(f"{len(results)} cases, {len(failures)} failed", *failures)
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
