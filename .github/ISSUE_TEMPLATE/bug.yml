@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a failure, unexpected output or performance regression in rjaq.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic data. Remove credentials, private prompts, identifiers and local paths.
+        For suspected security issues, follow [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) privately.
+  - type: input
+    id: environment
+    attributes:
+      label: rjaq version and platform
+      description: Include the output of `rjaq --version`, OS, CPU architecture and installation method. For a source build, include the commit.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal command and input
+      description: Include the filter, flags and smallest input that reproduces the problem.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: If this used to work, include the last working version.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include stdout, stderr and exit status. For a slowdown, include input size and timings.
+    validations:
+      required: true

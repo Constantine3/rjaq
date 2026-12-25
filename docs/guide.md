@@ -76,6 +76,21 @@ set `RATTLE_HOME` to the top-level directory containing `antt/`, `rattle/`
 and `x86-model/` before the first setup. For later edits run
 `bazel build //:rjaq`. This target uses the default Rattle proof checks.
 
+For the same setup as CI, start with a fresh checkout on Linux x86-64
+with AVX2, Git, GCC, Python 3 and Bazelisk installed as `bazel`. This path
+uses `curl`, GNU `tar`, `zstd` and `sha256sum` in place of a local compiler
+bootstrap. Allow 16 GiB of RAM for the build.
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+[Setup](../scripts/setup.sh) checks the SHA-256 of the
+[community archive](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496)
+before extracting the compiler. It checks the executable against our local
+bootstrap digest before use, including when reusing an existing compiler.
+On a mismatch it stops. Keep a separate checkout for source bootstraps.
+
 ## Usage
 
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
@@ -111,19 +126,19 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 If you installed v0.14.0 via Homebrew or direct download, see the
 [v0.14.0 guide](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/guide.md).
-The release and the current source build both print `rjaq 0.14.0` for `--version`.
+Check `rjaq --version` before running the examples below. They require
+`rjaq 0.15.0` or later. For a local [build](#build), use `./bazel-bin/rjaq`.
 
-After v0.14.0, [#20](https://github.com/Constantine3/rjaq/pull/20) added
-`trimstr` and `totype` and changed the default format for a file named exactly
-`.csv` from CSV to JSON. The release reports either filter as undefined and
-exits with status 3. To try them, [build the current source](#build) and
-run these commands from the repository root.
+Version 0.15.0 includes [#20](https://github.com/Constantine3/rjaq/pull/20),
+which adds `trimstr` and `totype` and changes the default format for a file
+named exactly `.csv` from CSV to JSON. The v0.14.0 release reports either
+filter as undefined and exits with status 3.
 
 ```sh
-printf '%s\n' '"::agent::"' | ./bazel-bin/rjaq -r 'trimstr("::")'
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
 # agent
 
-printf '%s\n' '[7,"8","false"]' | ./bazel-bin/rjaq -c 'map(totype(isnumber; null))'
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
 # [7,8,null]
 ```
 
@@ -150,11 +165,11 @@ printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
 
 Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
 the destination can be one of the inputs. rjaq writes to a temporary file in
-the same directory and replaces the destination only after success. The
-current source build uses a short temporary filename.
+the same directory and replaces the destination only after success. Version
+0.15.0 uses a short temporary filename.
 
 Both builds infer CSV for `.data.csv`. If the filename is just `.csv`,
-v0.14.0 writes the array below as `1,2` by default and the source build
+v0.14.0 writes the array below as `1,2` by default and v0.15.0
 writes `[1,2]`. Use `--to json` to write JSON on either build.
 
 ```sh
@@ -167,10 +182,12 @@ d=$(mktemp -d) &&
 With `-i`, rjaq replaces each input file after processing it successfully.
 If you also pass `-o`, a separate destination will be empty on success.
 **Naming an input as the destination can erase it** in the rjaq 0.14.0
-release and jaq 3.2.0. The current source build detects this conflict and
+release and jaq 3.2.0. Version 0.15.0 detects this conflict and
 exits with status 2 before changing any file. The check covers alternate
 spellings such as `data.json` and `./data.json`, including paths through
-a symlink to the parent directory.
+a symlink to the parent directory. A distinct hard link or a symlink in
+the final path component is a separate directory entry. If a later file
+fails during processing, earlier replacements remain in place.
 
 With `-e` the exit status is 1 for a final false or null, 4 for no output
 and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
@@ -210,13 +227,13 @@ uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
 a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
 and numeric exit `status`. When available, `file` identifies the input or
 filter that failed. If rjaq cannot create, flush or rename the temporary
-file for `-o`, the current source build reports the destination in `file`
+file for `-o`, rjaq 0.15.0 reports the destination in `file`
 exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
 
 Filter syntax errors use a zero-based `byte` in the source.
 If a filter loaded with `import` or `include` has a syntax error in its body,
-the current source build reports the resolved module path in `file`.
+rjaq 0.15.0 reports the resolved module path in `file`.
 Use `byte` to locate the error in that file. It includes any leading comments
 and module declarations. An offset in `message` counts from the start of
 the parsed body.
@@ -275,7 +292,7 @@ reader. A subtree returned in full still has to fit in memory.
 With [fixed fields and defaults](ai-benchmarks.md#fixed-fields-with-defaults),
 `.usage.total_tokens // 0` returns zero for a missing field, `null` or `false`.
 Use `.usage.total_tokens // empty` to skip those results. For a top-level
-`//`, the current source build can skip unrelated data when the path uses only
+`//`, rjaq 0.15.0 can skip unrelated data when the path uses only
 mandatory object keys and the fallback is a scalar literal or the built-in
 `empty`. A fallback such as `.tail.num` can read the original record, so the
 reader keeps it in full.
@@ -432,7 +449,7 @@ printf '%s\n' '{"tokens":2}' '{}' '{"tokens":false}' '{"tokens":3}' |
 # 5
 ```
 
-The current source build [sums these counters in one pass](ai-benchmarks.md#summing-optional-counters).
+Version 0.15.0 [sums these counters in one pass](ai-benchmarks.md#summing-optional-counters).
 It keeps the current record and accumulator. This applies to `reduce` with
 one row variable, a numeric literal as the initial value and an update of
 the form `. + ($row.key // 0)`. The lookup must use a single mandatory string
@@ -469,6 +486,14 @@ filter above for the final status by `seq`.
   Memory grows with groups, distinct keys and the size of each accumulator.
 - Queries returning whole groups, reading more inputs or using multi-output
   predicates or dynamic paths can use the general evaluator.
+
+When generating a wide report, use 0.15.1 or later. In 0.15.0, a filter
+like `.data | {total: (.a.r | map(.x) | add)}` could exhaust the stack
+when expanded to thousands of fields. The general evaluator now builds
+objects iteratively for fixed keys with recognized single-result expressions.
+The [CLI tests](../tests/agent_cli.py) cover 1,024 and 2,048 fields,
+including quoted paths and fixed array indices. Computed keys and fields
+that can yield multiple results still use recursion.
 
 ### Out-of-order traces and group limits
 
@@ -614,7 +639,7 @@ under a 320 MiB address space limit with a 1 MiB grouping budget.
 For `select(.status == "error") | .call_id`, rjaq compiles the predicate
 and fixed projection once, skips the general evaluator on successful
 records and replays type errors for accurate diagnostics. Skipped fields
-still undergo syntax checks. In the [source build](ai-benchmarks.md#nested-fields-in-select),
+still undergo syntax checks. In [0.15.0](ai-benchmarks.md#nested-fields-in-select),
 `select(.ok) | .usage.total` can skip a large sibling inside `usage`.
 Requesting `.usage` itself still keeps the entire object.
 
@@ -706,9 +731,10 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 For 0.12.0 we also reran the `verdict` step for both targets with
 `--no-fallback` to disable optimizer retries. The outputs matched the
 binaries we tested.
-The [current source](../scripts/check-dialect.py) has 61 `#[total]` annotations
-and 216 `ensures` clauses across `src/`. Each operation can generate
-additional proof obligations.
+At [9684458](https://github.com/Constantine3/rjaq/commit/9684458d1b9a8b1daf2d03374a6f8ff5ad839dd6),
+[the dialect check](../scripts/check-dialect.py) counted 62 `#[total]`
+annotations and 218 `ensures` clauses across `src/`. Each operation can
+generate additional proof obligations.
 
 ### Examples of checked contracts
 
@@ -801,17 +827,23 @@ original Rust suite exercises internal Rust APIs directly.
 
 ### Pull request checks
 
-The [GitHub Actions workflow](../.github/workflows/ci.yml) runs the same
-checks on every pull request, on pushes to `main` and on manual runs.
-It checks the dialect, bilingual documentation, charts and release metadata.
-It also rejects broken fixtures and replays a failed differential case.
-Run these checks from the repository root with Python alone.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
+on every pull request, on pushes to `main` and on manual runs.
+The `checks` job covers the dialect, bilingual documentation, charts and
+release metadata. It also rejects broken fixtures and replays a failed
+differential case. Run it without a compiler from the repository root.
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+The `core` job uses the [prebuilt compiler](#build) to build the CLI and
+test harness, compares each with its Rattle verdict and runs native, CLI,
+streaming and differential tests. To use a local compiler instead, run
+`./scripts/ci.sh core`. Full upstream and performance checks remain part of
+local release verification.
 
 ### Offline general queries
 
@@ -899,7 +931,7 @@ GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
 files. Use the version printed by the candidate, even before tagging it.
 
 ```sh
-python3 scripts/release.py verify v0.14.0
+python3 scripts/release.py verify v0.15.1
 ```
 
 The [release helper](../scripts/release.py) runs the following steps in order.
@@ -921,6 +953,9 @@ build identities, native results, differential seeds and counts, the
 per-case upstream report and raw performance samples under `performance/`.
 Each sample pair gives elapsed milliseconds and peak RSS in MiB.
 The reports also record throughput, spill bytes and merge passes.
+For releases after 0.15.1, keep the archive's `licenses/` directory with
+the program when redistributing it. It contains the [MIT license](../LICENSE)
+and [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 A failed comparison leaves the seed, arguments, input, stdout, stderr
 and exit statuses under `differential/` for local replay. Running either
@@ -939,7 +974,7 @@ installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
 
 ```sh
-tag=v0.14.0
+tag=v0.15.1
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -965,7 +1000,7 @@ upgrade. It uses separate copies of the supplied prefix with private caches
 and configuration. It seeds the original formula URLs with the staged
 downloads. Pass `--previous-binary FILE` to reuse a local asset matching the
 previous tag's formula. Both paths run the formula tests and verify the
-installed executable. The build record in `out/v0.14.0/release.json` identifies
+installed executable. The build record in `out/v0.15.1/release.json` identifies
 the tested tree, Rattle revision and checksums.
 
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`

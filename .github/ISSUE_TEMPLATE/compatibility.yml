@@ -1,0 +1,37 @@
+name: jq or jaq compatibility
+description: Show a difference between rjaq and a specific jq or jaq build.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [known differences](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.md).
+        Use synthetic data with no credentials, private prompts, identifiers or local paths.
+        Report suspected security issues privately through [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
+  - type: input
+    id: versions
+    attributes:
+      label: rjaq and reference versions
+      description: Include both version strings and the platform. Identify source builds by commit, even when they print the same version as a release.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Commands and shared input
+      description: Use the same minimal input for both tools. Include the exact flags and filter.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Output and exit status of each tool
+      description: Compare stdout, stderr and status. Mention any significant whitespace or ordering.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact on your workflow
+      description: Which behavior does your script rely on?
