@@ -493,6 +493,21 @@ rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usa
 无需递归。[命令行测试](../tests/agent_cli.py)覆盖了 1,024 和 2,048 个字段，
 包括带引号的路径和固定数组下标。动态计算的键和可能产生多个结果的字段仍使用递归。
 
+### 用对象关联各行
+
+大写的 `JOIN` 在 jaq 3.2.0 的过滤器基础上增加了 jq 1.8.2 的对象查找功能。
+`JOIN(index; key)` 把输入中各个值的关联结果收集到一个数组中。
+`JOIN(index; rows; key)` 为每一行单独输出一个数组。数组以该行开头，
+随后按每个键追加一个查找结果。缺失的字段返回 `null`。键必须是字符串，
+数字 ID 需要用 `tostring` 转换。`JOIN(index; rows; key; project)` 对
+每个这样的数组运行 `project`，逐个输出其结果。
+
+```sh
+printf '%s\n' '[{"id":"a"},{"id":"b"}]' | rjaq -c 'JOIN({"a":9}; .[]; .id; .[1])'
+# 9
+# null
+```
+
 ### 乱序轨迹和分组上限
 
 在仓库根目录运行以下合成 JSONL 示例。示例使用带有稳定标识符和数字序号的记录。

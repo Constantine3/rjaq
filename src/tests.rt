@@ -1309,6 +1309,27 @@ fn pattern_keys_use_outer_scope() {
 
 #[test]
 #[unconfined]
+fn jq_join_uses_one_array_per_row_and_stops_on_demand() {
+    // jq 1.8.2 tests/jq.test, lines 2093–2095.
+    check(
+        r#"JOIN({"0":[0,"abc"],"1":[1,"bcd"],"2":[2,"def"],"3":[3,"efg"],"4":[4,"fgh"]}; .[0]|tostring)"#,
+        r#"[[5,"foo"],[3,"bar"],[1,"foobar"]]"#,
+        &[r#"[[[5,"foo"],null],[[3,"bar"],[3,"efg"]],[[1,"foobar"],[1,"bcd"]]]"#],
+    );
+    check(
+        r#"first(JOIN({a:9},error; .[0],error; .id; .[1],error))"#,
+        r#"[{"id":"a"}]"#,
+        &["9"],
+    );
+    check(r#"def JOIN(i;k): k; JOIN(error;7)"#, "null", &["7"]);
+    check(r#"def JOIN(i;s;k): s; JOIN(error;8;error)"#, "null", &["8"]);
+    check(r#"def JOIN(i;s;k;p): p; JOIN(error;error;error;9)"#, "null", &["9"]);
+    check(r#"{"7":"yes"}[7]"#, "null", &["null"]);
+    check(r#"try JOIN({}; 1; "a",error(42)) catch ."#, "null", &["42"]);
+}
+
+#[test]
+#[unconfined]
 fn join_separator_only_applies_between_items() {
     check(
         r#"["a","b"] | [join(null), (try join("z"|tobytes) catch .)]"#,

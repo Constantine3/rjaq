@@ -553,6 +553,22 @@ The [CLI tests](../tests/agent_cli.py) cover 1,024 and 2,048 fields,
 including quoted paths and fixed array indices. Computed keys and fields
 that can yield multiple results still use recursion.
 
+### Join rows with an object
+
+Uppercase `JOIN` extends the jaq 3.2.0 filters with jq 1.8.2 object
+lookups. `JOIN(index; key)` collects one array of results for the
+input's values. `JOIN(index; rows; key)` emits a separate array for
+each row. It starts with that row and appends one lookup result per
+key. Missing fields yield `null`. Keys must be strings, so use
+`tostring` for numeric IDs. `JOIN(index; rows; key; project)` runs
+`project` on each such array and emits its results as they arrive.
+
+```sh
+printf '%s\n' '[{"id":"a"},{"id":"b"}]' | rjaq -c 'JOIN({"a":9}; .[]; .id; .[1])'
+# 9
+# null
+```
+
 ### Out-of-order traces and group limits
 
 Try these synthetic JSONL examples from the repository root. They assume
