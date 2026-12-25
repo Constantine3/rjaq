@@ -35,11 +35,19 @@ if [[ $1 == core || $1 == verify ]]; then
     cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 fi
 if [[ $1 == core ]]; then
-    python3 tests/cli.py "$program"
-    python3 tests/flags.py "$program"
-    python3 tests/agent_cli.py "$program"
-    python3 tests/streaming.py "$program"
+    ./scripts/test.sh --no-build
     python3 tests/differential.py "$program" --output out/core/differential
+    python3 tests/planner.py "$program" --output out/core/planner
+
+    # Each replay requires a new report directory, including on a local rerun.
+    mkdir -p out/core
+    upgrade_dir=$(mktemp -d out/core/upgrade.XXXXXXXX)
+    if ! python3 tests/upgrade.py --before "$program" --after "$program" --agent-cli both \
+            --output "$upgrade_dir/report"; then
+        echo "See $upgrade_dir/report. Replay locally with a fresh output directory:" >&2
+        echo "python3 tests/upgrade.py --before $program --after $program --agent-cli both --case CASE --output NEW_DIR" >&2
+        exit 1
+    fi
     exit 0
 fi
 {
