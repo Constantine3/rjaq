@@ -1,0 +1,91 @@
+# 升级使用 rjaq 的脚本
+
+[English](scripting.md) | 简体中文
+
+[使用指南](guide.zh-CN.md) · [兼容性](compatibility.md#scripting-options) · [变更记录](../CHANGELOG.zh-CN.md)
+
+## 命令成功也可能写入不同的字节
+
+请在空的临时目录中执行以下命令，确保 PATH 中选中的是待检查的版本。
+示例会覆盖同名测试文件。根据对应标签中的[安装配方](../Formula/rjaq.rb)
+核对版本和 SHA-256。
+
+```sh
+rjaq --version
+printf '[1,2]\n' | rjaq -c -o .csv '.'
+od -An -tx1 .csv
+printf '[1,2]\n' | rjaq -c --to csv -o .csv '.'
+od -An -tx1 .csv
+printf '[1,2]\n' | rjaq -c --to json -o .csv '.'
+od -An -tx1 .csv
+```
+
+三次写入均以 0 退出，标准输出和标准错误均为空。第一次写文件时，
+0.14.0 生成 `31 2c 32 0a`（CSV），0.15.0、0.15.1 和 0.16.0
+生成 `5b 31 2c 32 5d 0a`（JSON）。
+[扩展名判断逻辑调整](https://github.com/Constantine3/rjaq/pull/20)后，
+仅凭 `.csv` 开头的点不会识别出扩展名。
+四个版本均可用 `--to csv` 保留原有字节，或用 `--to json` 明确输出 JSON。
+参见[命令行测试](../tests/agent_cli.py)中的 `test_output_paths`。
+
+这些示例使用直接下载的 Linux x86-64 发布程序验证。
+[构建脚本](../scripts/setup.sh)将 Rattle 固定在 `3237c14`，
+0.16.0 源码构建使用 Bazel 9.3.1。上述信息描述已测试的构建，
+不承诺未来的平台支持或维护期限。
+
+## 脚本应检查哪些结果
+
+在同一个临时目录中逐条运行以下命令并分别检查状态。有些命令会按预期失败。
+
+```sh
+rjaq -nc --args '$ARGS.positional' -- -x
+printf '["a","b"]' | rjaq --raw-output0 '.[]' | od -An -tx1
+printf '\0361\n\0362\n' | rjaq --seq -c . | od -An -tx1
+printf 'true\nfalse\n' | rjaq -ce .
+printf '1\n' | rjaq -ce empty
+printf '1 2\n' > a.json
+printf '3\n' > b.json
+rjaq -cs . a.json b.json
+printf '9\n' > keep.json
+printf '1\n[1,]\n' | rjaq -c -o keep.json .
+cat keep.json
+printf '1\n[1,]\n' | rjaq --json-errors -c .
+```
+
+- **参数。** 遇到 `--` 后，程序把 `-x` 当作数据。
+  第一个结果是 `["-x"]` 后接 LF。参见[命令行测试](../tests/agent_cli.py)中的 `test_arguments`。
+- **分隔符。** 原始字符串以 NUL 结束（`61 00 62 00`）。
+  紧凑序列中的每个值以 RS 开头，以 LF 结尾（`1e 31 0a 1e 32 0a`）。
+  参见[序列测试](../tests/streaming.py)和[分隔符测试](../tests/flags.py)。
+- **退出状态。** 使用 `-e` 时，最后一个结果为假或空值时返回 1，没有结果返回 4，
+  其他结果返回 0。先前的结果仍保留在标准输出中。
+  参见[选项测试](../tests/flags.py)中的 `test_exit_status_across_files`。
+- **文件。** 整批读取按文件分别进行。预期按参数顺序分两行输出 `[1,2]` 和 `[3]`。
+  第二条记录格式错误时退出码为 5，`keep.json` 仍为 `9` 后接 LF。
+  使用 `-i` 时，后续文件失败可能保留先前已完成的替换。
+  请让 `-o` 目标与所有 `-i` 输入分开。同名时，0.14.0 可能清空输入文件，
+  从 0.15.0 起会在替换任何文件前以 2 退出。
+  参见[命令行测试](../tests/agent_cli.py)中的 `test_output_failure_diagnostics`
+  和 `test_in_place_output_conflict`。
+- **事件。** 最后一条命令输出 `1` 和 LF 后以 5 退出。逐行读取标准错误。
+  `--json-errors` 诊断必含字符串 `kind`（值为 `diagnostic`）、`category`、`message`
+  和整数 `status`。可选字段包括字符串 `file`、整数 `line`、`column`、`byte`、
+  数组 `path` 和布尔值 `recoverable`。已恢复的序列记录状态为 0。
+  忽略未知字段，避免依赖诊断文案。两个选项同用时，`--group-stats` 的
+  `kind` 为 `group-stats`。字节计数和溢写量均为实测值。
+  参见[命令行测试](../tests/agent_cli.py)中的 `test_diagnostics` 和 `test_files_and_statistics`。
+
+[参考实现对比](compatibility.md#scripting-options)使用 jq 1.8.2 和 jaq 3.2.0。
+两者均不接受 rjaq 的 `--json-errors`。jq 接受 `--jsonargs` 和 `--unbuffered`，
+jaq 拒绝这两个选项，也拒绝 `--seq`。若脚本依赖坏记录后的恢复行为，
+请先阅读[序列处理差异](compatibility.md#json-text-sequences)。
+
+## 记录升级决策
+
+- **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、
+  两端的字节与退出状态、回归测试链接，以及保留原结果所需的显式输出格式。
+- **弃用。** 提议停用某个写法时，列出原写法、替代写法、首次告警版本和两种写法的验证方式。
+  移除日期尚未确定时应注明待定。这里没有宣布弃用任何功能。
+- **回归。** 在[问题报告](https://github.com/Constantine3/rjaq/issues/new/choose)中列出最后正常版本、
+  失败版本、安装方式、平台和程序摘要。提供最小合成命令及输入、预期与实际输出流、
+  状态和文件字节，说明显式指定格式能否解决问题。不要附带真实日志、本机路径或凭据。

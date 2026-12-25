@@ -2,7 +2,7 @@
 
 English | [简体中文](guide.zh-CN.md)
 
-[Project home](../README.md) · [Roadmap](roadmap.md) · [AI benchmarks](ai-benchmarks.md)
+[Project home](../README.md) · [Script upgrades](scripting.md) · [Roadmap](roadmap.md) · [AI benchmarks](ai-benchmarks.md)
 
 ## Installation
 
