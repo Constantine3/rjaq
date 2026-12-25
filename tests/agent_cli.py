@@ -67,6 +67,74 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
                     self.assertEqual(extra.read_bytes(), b"4\n5\n")
 
+    def test_ascii_output(self):
+        obj = {"é": "🚀", "a": [{"𐀀": "雪\0\x1f\x7f\x80\U0010ffff"}]}
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        pretty = json.dumps(obj, indent=2).encode() + b"\n"
+        sorted_obj = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+        snow = '"雪"'.encode()
+        mixed = b"\x1e" + snow + b"\n\x1e" + data + b"\n"
+        for flags, query, source, expected in [
+            (["-ac"], ".", '{"é":"🚀"}'.encode(), b'{"\\u00e9":"\\ud83d\\ude80"}\n'),
+            (["--ascii-output"], ".", data, pretty),
+            (["-aSc"], ".", data, sorted_obj + b"\n"),
+            (["--ascii-output", "-r"], ".", snow, b'"\\u96ea"\n'),
+            (["-aj"], ".", snow + b' "abc"', b'"\\u96ea""abc"'),
+            (["-a", "--raw-output0"], ".", br'"x\u0000y"', b'"x\\u0000y"\0'),
+            (["--seq", "-arcS"], ".", mixed, b'"\\u96ea"\n\x1e' + sorted_obj + b"\n"),
+            (["--seq", "-acS"], ".", mixed, b'\x1e"\\u96ea"\n\x1e' + sorted_obj + b"\n"),
+            (["-ac"], "tojson", snow, b'"\\"\\u96ea\\""\n'),
+            (["-rc"], ".", snow, "雪\n".encode()),
+            (["-c"], ".", snow, snow + b"\n"),
+        ]:
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(program=program, flags=flags, query=query):
+                    p = run(program, [*flags, query], source)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+                    if source == data:
+                        self.assertEqual(json.loads(p.stdout), obj)
+
+    def test_ascii_output_formats(self):
+        self.assertIn(b"-a, --ascii-output", run(self.program, ["--help"]).stdout)
+        for fmt in ("yaml", "cbor", "toml", "xml", "logfmt", "csv", "tsv"):
+            with self.subTest(fmt=fmt):
+                p = run(self.program, ["-a", "--to", fmt, "."], b"null")
+                self.assertEqual((p.returncode, p.stdout), (2, b""))
+                self.assertIn(b"--ascii-output", p.stderr)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "keep.yaml"
+            path.write_bytes(b"unchanged")
+            p = run(self.program, ["-a", "-o", str(path), "."], b"null")
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+            self.assertEqual(path.read_bytes(), b"unchanged")
+
+    def test_ascii_group_output(self):
+        rows = [{"k": i % 3, "v": "雪🚀\0\n" * 4, "d": {"✨": ["💡"]}} for i in range(100)]
+        data = b"".join(json.dumps(r, ensure_ascii=False).encode() + b"\n" for r in rows)
+        sums = ["".join(r["v"] for r in rows if r["k"] == k) for k in range(3)]
+        objects = [{"🚀": s, "雪": rows[0]["d"]} for s in sums]
+        for query, flags, values, end in [
+            ('group_by(.k) | map({"🚀":(map(.v)|add),"雪":.[0].d})', ["-acS"], [objects], b"\n"),
+            ("group_by(.k) | map(map(.v)|add) | .[]", ["-aj"], sums, b""),
+            ("group_by(.k) | map(map(.v)|add) | .[]", ["-a", "--raw-output0"], sums, b"\0"),
+        ]:
+            want = b"".join(json.dumps(x, sort_keys=True, separators=(",", ":")).encode() + end
+                            for x in values)
+            args = ["-s", *flags, query]
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(program=program, flags=flags):
+                    p = run(program, args, data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+            p = run(self.program, ["--max-group-bytes", "4096", "--group-stats", *args], data)
+            self.assertEqual((p.returncode, p.stdout), (0, want))
+            self.assertTrue(p.stdout.isascii())
+            if values == [objects]:
+                self.assertEqual(json.loads(p.stdout), objects)
+            stats = json.loads(p.stderr)
+            self.assertFalse(stats["materialized"])
+            self.assertGreater(stats["spill_bytes"], 0)
+            self.assertEqual(stats["output_bytes"], len(want))
+
     def test_in_place_output_conflict(self):
         # jaq 3.2.0 empties the conflicting input. Only run these cases on rjaq.
         with tempfile.TemporaryDirectory() as tmp:

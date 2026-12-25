@@ -193,6 +193,26 @@ With `-e` the exit status is 1 for a final false or null, 4 for no output
 and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
 input or evaluation errors 5.
 
+### ASCII output
+
+Use `-a` or `--ascii-output` for jq-compatible ASCII escapes in JSON
+strings and object keys. This also quotes strings with `-r` or `-j`.
+The latter omits the newline. With `--raw-output0`, an embedded NUL
+becomes `\u0000` and a single NUL terminates each result. With `--seq`,
+raw strings still omit the record separator.
+
+```sh
+printf '%s\n' '{"é":"🚀"}' | rjaq -ac .
+# {"\u00e9":"\ud83d\ude80"}
+printf '%s\n' '"雪"' | rjaq --ascii-output -r .
+# "\u96ea"
+```
+
+The option applies to JSON, `raw` and `raw0` output. Other writers,
+including those selected by the file extension, fail with status 2.
+Use `--to json` to override the extension. Input decoding, `tojson` and
+the default UTF-8 output are unchanged.
+
 ### Scripting options
 
 In 0.13.0, `--args` and `--jsonargs` select how subsequent operands after the

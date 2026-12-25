@@ -1428,8 +1428,33 @@ pub fn stringify(v: &Value) -> String {
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-pub fn append_key(out: &mut Vec<u8>, key: &str) {
-    quote(out, key.as_bytes(), false);
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+// This policy belongs to record output. Internal serialization (including
+// tojson and spill files) keeps the normal UTF-8 representation.
+pub(crate) fn append_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
+    out.push(b'"');
+    string_body(out, text, ascii);
+    out.push(b'"');
+}
+
+pub(crate) fn string_body(out: &mut Vec<u8>, text: &str, ascii: bool) {
+    if !ascii || text.is_ascii() {
+        quote_body(out, text.as_bytes(), false);
+        return;
+    }
+    // Supplementary scalars produce two consecutive UTF-16 escapes.
+    for unit in text.encode_utf16() {
+        if unit < 128 {
+            quote_body(out, &[unit as u8], false);
+        } else {
+            out.extend_from_bytes(b"\\u");
+            out.push(HEX[(unit >> 12) as usize]);
+            out.push(HEX[((unit >> 8) & 15) as usize]);
+            out.push(HEX[((unit >> 4) & 15) as usize]);
+            out.push(HEX[(unit & 15) as usize]);
+        }
+    }
 }
 
 fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
@@ -1438,7 +1463,7 @@ fn quote(out: &mut Vec<u8>, data: &[u8], binary: bool) {
     out.push(b'"');
 }
 
-pub(crate) fn quote_body(out: &mut Vec<u8>, data: &[u8], binary: bool) {
+fn quote_body(out: &mut Vec<u8>, data: &[u8], binary: bool) {
     let mut rest = data;
     while !rest.is_empty() {
         if !binary && rest.len() >= 32 {
@@ -1461,7 +1486,6 @@ pub(crate) fn quote_body(out: &mut Vec<u8>, data: &[u8], binary: bool) {
             b'\r' => out.extend_from_bytes(b"\\r"),
             32..=126 => out.push(b),
             _ if binary || b < 32 || b == 127 => {
-                const HEX: &[u8; 16] = b"0123456789abcdef";
                 if binary {
                     out.extend_from_bytes(b"\\x");
                 } else {
@@ -1605,6 +1629,32 @@ pub fn unpadded_decimal(s: &str) -> String {
         "0"
     };
     format!("{}{}{}", sign, zero, digits)
+}
+
+#[test]
+#[unconfined]
+fn ascii_json_quotes_unicode_keys_and_values() {
+    let mut buf = Vec::new();
+    append_string(
+        &mut buf,
+        "a\"\\/\0\u{8}\u{c}\t\n\r\u{1f}\u{7f}\u{80}é雪\u{ffff}\u{10000}\u{10ffff}",
+        true,
+    );
+    assert_eq!(
+        buf.as_slice(),
+        br#""a\"\\/\u0000\b\f\t\n\r\u001f\u007f\u0080\u00e9\u96ea\uffff\ud800\udc00\udbff\udfff""#,
+    );
+    let v = crate::cli::single(r#"{"🚀":[{"\u00e9":"雪\ud800\udc00"}]}"#).unwrap();
+    let mut opts = crate::cli::Options::default();
+    opts.ascii = true;
+    opts.compact = true;
+    opts.mono = true;
+    let printer = crate::output::Printer::new(&opts).unwrap();
+    let (bytes, end) = printer.record(&v, &mut buf).unwrap();
+    assert_eq!(bytes, br#"{"\ud83d\ude80":[{"\u00e9":"\u96ea\ud800\udc00"}]}
+"#);
+    assert!(end.is_empty());
+    assert_eq!(stringify(&v).as_str(), r#"{"🚀":[{"é":"雪𐀀"}]}"#);
 }
 
 #[test]
