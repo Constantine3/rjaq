@@ -128,22 +128,31 @@ took 4.47% longer on the same count.
 
 ### Mixed winners in grouped logs
 
-For `group_by(.k) | map(max_by(.seq) | .n) | add` without a group budget,
-one exceptional result changes storage for at most 256 groups. In the
-[400,000-group comparison](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs),
-peak RSS with a temporary string or a final decimal fell from 45.602 to
-17.891 MiB, matching the integer control. With a decimal in every group,
-time increased 5.84% and peak RSS increased 6.87%.
+For `group_by(.k) | map(max_by(.seq) | .n) | add` without a group
+budget, a non-integer winner changes storage for at most 256 groups.
+With 400,000 groups and one temporary string or one final decimal,
+peak RSS fell **60.76%**, from 45.602 to 17.895 MiB. With decimals in
+every group, time increased 9.13% and peak RSS fell 8.89%.
 
-Source builds `24f93b4` and `e9d825b` both reported `0.14.0`. Each cell
-shows median **ms / peak RSS in MiB** over 7 runs on Linux x86-64.
+These [paired results](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs)
+compare the planned integration tree `8160a54` with `c1e8930` after
+applying `dcbc24b`. Both builds print `0.15.0`. The change is outside
+the release candidate. Cells show median **ms / peak RSS in MiB**
+over 7 runs on Linux x86-64, CPU 26.
 
-| Values | `24f93b4` | `e9d825b` |
+| Values | `8160a54` | `c1e8930` |
 |---|---:|---:|
-| Integers | 99.120 / 18.102 | 99.060 / 17.891 |
-| Temporary string | 115.608 / 45.602 | 95.644 / 17.891 |
-| One final decimal | 117.016 / 45.602 | 105.780 / 17.891 |
-| All decimals | 163.494 / 39.395 | 173.042 / 42.102 |
+| Integers | 96.718 / 18.102 | 98.065 / 17.895 |
+| Temporary string | 117.145 / 45.602 | 98.293 / 17.895 |
+| One final decimal | 117.545 / 45.602 | 108.382 / 17.895 |
+| Early string | 113.602 / 39.602 | 98.197 / 17.914 |
+| All decimals | 149.846 / 39.395 | 163.527 / 35.891 |
+
+The earlier change `aca8370` passed on `24f93b4` but exceeded both
+time limits on `8160a54`. Across the revised low-load runs on CPUs
+18, 24 and 26, the largest time increases were 2.38% for integers and
+12.02% for dense decimals. The report retains the initial noisy run
+and all six general controls.
 
 ### Summing optional counters
 

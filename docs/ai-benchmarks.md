@@ -1094,6 +1094,157 @@ uses the same first-minimum and last-maximum rule in both representations.
 [Spill comparisons](../tests/spill.py) exercise both extrema and deferred
 errors. Explicit group budgets use their existing separate implementation.
 
+### Planned integration after #93 and #98
+
+The [review of #94](https://github.com/Constantine3/rjaq/pull/94#pullrequestreview-6504642556)
+found that the integration parent was faster than the original standalone
+baseline. At 400,000 groups the review measured 10.2–12.2% more time
+for integers and 23.5–26.7% more for dense decimals on CPUs 18, 24
+and 26. Our CPU 26 replay of those two executable hashes also exceeded
+both [limits](https://github.com/Constantine3/rjaq/issues/56#issuecomment-8057300352)
+at 100,000 and 400,000 groups. The original standalone results are
+retained below.
+
+[Revision `dcbc24b`](https://github.com/Constantine3/rjaq/commit/dcbc24b98a0f1824af84243c570387cc375e921d)
+keeps the plan once on the table. A general slot holds either a rank
+error or the winning rank and projected result. The first row in a block
+now selects storage before allocating a buffer. With 400,000 decimal
+winners this avoids 1,562 initial integer buffers (the first block
+already grew on demand). It also removes the second rank and projection
+read on each of the 1,563 transitions. Losing rows still skip projection.
+A failed projection can be replaced. A failed rank persists to the
+ordered finish.
+
+The integration builds print `rjaq 0.15.0` because they include the
+version from #93. These are local test trees. The release candidate
+itself is unchanged.
+
+| Build | Git tree | Executable SHA-256 |
+|---|---|---|
+| Parent, #93 + #98 | `8160a54a28e3507f757686ac847ebd064a5cfaf5` | `f2011e484dc035762f755ba49996e88225369c2a8e93c53c4efa1fa9381c721b` |
+| Parent + `aca8370` | `44b74ec6c8b30d7791fe4e982320fd00f64ce4a0` | `97a4b9e5e675c5d17a3659c149367aafed2e40b34c9186e86657f853c9c2a6f3` |
+| Parent + `dcbc24b` | `c1e89306df2385622f7e892e5fa35c40613ad38a` | `91da76c207493781f5f24b387d52bbb0b074d4237a5ca791e8c88cf4f520f62c` |
+| Standalone `24f93b4` | `37eac204817fb6d61e33627a5a0a1acf32f537c8` | `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0` |
+| Standalone `dcbc24b` | `6ce9884fdaf5cc1ebbd28573599930c3f1b1410b` | `a44482b80a6c0d8be3ff9a77ced531c8c7bbb3d6097d44034fc0a4a36524bd53` |
+
+The standalone builds both print `rjaq 0.14.0`. All comparisons used
+the same inputs and query as the original run below. Linux x86-64,
+AMD EPYC 9K65, GNU time 1.9, Python 3.15.3, one warmup per case and
+executable, seven shuffled rounds with seed 617. Each pair uses one
+logical CPU. The runner checked every byte including LF, empty stderr
+and exit 0. Percentages use the displayed medians.
+
+#### Results on the planned parent
+
+CPU 26, median **ms / peak RSS in MiB**. A late string that loses
+(`lost`) and one decimal that wins (`final`) each used 17.895 MiB at
+400,000 groups, matching the integer control and saving 60.76% relative
+to the parent. Dense decimals cost 9.13% more time and 8.89% less RSS.
+
+| Fixture | Output | Parent | Revised | Time change | RSS change |
+|---|---:|---:|---:|---:|---:|
+| 10000 · integer | `10000` | 4.199 / 3.102 | 3.998 / 2.855 | -4.79% | -7.96% |
+| 10000 · lost | `10000` | 4.700 / 3.852 | 4.043 / 2.855 | -13.98% | -25.88% |
+| 10000 · final | `10000.5` | 4.708 / 3.852 | 4.324 / 2.855 | -8.16% | -25.88% |
+| 10000 · early | `10000` | 4.603 / 3.602 | 4.202 / 2.855 | -8.71% | -20.74% |
+| 10000 · dense | `15000.0` | 5.723 / 3.602 | 5.869 / 3.355 | +2.55% | -6.86% |
+| 100000 · integer | `100000` | 24.178 / 6.602 | 24.477 / 6.355 | +1.24% | -3.74% |
+| 100000 · lost | `100000` | 28.398 / 13.602 | 24.434 / 6.355 | -13.96% | -53.28% |
+| 100000 · final | `100000.5` | 28.949 / 13.602 | 26.992 / 6.355 | -6.76% | -53.28% |
+| 100000 · early | `100000` | 28.269 / 12.102 | 24.727 / 6.355 | -12.53% | -47.49% |
+| 100000 · dense | `150000.0` | 38.562 / 12.102 | 42.124 / 10.820 | +9.24% | -10.59% |
+| 400000 · integer | `400000` | 96.718 / 18.102 | 98.065 / 17.895 | +1.39% | -1.14% |
+| 400000 · lost | `400000` | 117.145 / 45.602 | 98.293 / 17.895 | -16.09% | -60.76% |
+| 400000 · final | `400000.5` | 117.545 / 45.602 | 108.382 / 17.895 | -7.80% | -60.76% |
+| 400000 · early | `400000` | 113.602 / 39.602 | 98.197 / 17.914 | -13.56% | -54.76% |
+| 400000 · dense | `600000.0` | 149.846 / 39.395 | 163.527 / 35.891 | +9.13% | -8.89% |
+
+| General control | Parent | Revised | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `copy` | 182.950 / 2.352 | 181.067 / 2.355 | -1.03% | +0.13% |
+| `dynamic` | 217.629 / 2.352 | 220.983 / 2.355 | +1.54% | +0.13% |
+| `update` | 247.167 / 2.352 | 248.690 / 2.355 | +0.62% | +0.13% |
+| `sort` | 90.466 / 84.703 | 91.514 / 84.707 | +1.16% | +0.00% |
+| `input` | 91.302 / 2.316 | 91.312 / 2.320 | +0.01% | +0.17% |
+| `int` | 14.074 / 2.316 | 13.902 / 2.320 | -1.22% | +0.17% |
+
+#### Repeats and controls
+
+Time changes versus each batch's own parent follow. The limits for both
+elapsed time and RSS were +10% for integers and +15% for dense decimals.
+Across the three low-load revised integration batches the largest time
+increases were 2.38% and 12.02%. Every integer and dense RSS median in
+those batches fell. The standalone control on the last line uses
+`24f93b4`.
+
+| Change | CPU | 10k int | 10k dense | 100k int | 100k dense | 400k int | 400k dense |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Initial | 26 | +6.30% | +12.89% | +11.86% | +25.64% | +15.68% | +25.66% |
+| Revised, busy | 18 | -0.36% | +0.38% | +11.03% | +7.03% | +1.06% | +8.58% |
+| Revised | 18 | -5.43% | +2.23% | +2.32% | +6.52% | +2.38% | +8.67% |
+| Revised | 24 | -5.81% | -0.78% | +0.30% | +7.94% | -2.57% | +12.02% |
+| Revised | 26 | -4.79% | +2.55% | +1.24% | +9.24% | +1.39% | +9.13% |
+| Standalone revision | 26 | -5.48% | -5.14% | -2.74% | -0.73% | -2.10% | -1.55% |
+
+The first revised CPU 18 run exceeded the integer limit at 100,000
+groups. Mean activity on the sibling CPU was 21.3% and reached 81%.
+On the repeat it averaged 0.8%. The earlier busy CPU 26 replay of
+`aca8370` had a 39.08% dense slowdown at 400,000 groups. The first
+standalone CPU 26 run had 82.9% sibling activity. We kept these
+batches separate and repeated them. For the standalone repeat,
+`copy`, `dynamic` and `update` each added 0.286 MiB. General elapsed
+changes ranged from −4.81% to +1.49%. On the revised integration tree
+they ranged from −1.22% to +1.54%.
+
+[CPU samples](benchmarks/winner-cpu-8160a54.json) cover all batches in this table
+except the first busy replay. Each sample records elapsed seconds and
+the busy percentage of each listed logical CPU from changes in
+`/proc/stat` once per second, including the last partial interval.
+Busy time excludes idle and I/O wait.
+
+| Before | After | CPU | Winner samples | General samples |
+|---|---|---:|---|---|
+| `./out/parent` | `./out/failing` | 26 (busy) | [winners](benchmarks/winners-8160a54-aca8370-26-busy.jsonl) | [general](benchmarks/general-8160a54-aca8370-26-busy.jsonl) |
+| `./out/parent` | `./out/failing` | 26 | [winners](benchmarks/winners-8160a54-aca8370-26.jsonl) | [general](benchmarks/general-8160a54-aca8370-26.jsonl) |
+| `./out/parent` | `./out/variant-a` | 18 (busy) | [winners](benchmarks/winners-8160a54-dcbc24b-18-busy.jsonl) | — |
+| `./out/parent` | `./out/variant-a` | 18 | [winners](benchmarks/winners-8160a54-dcbc24b-18.jsonl) | — |
+| `./out/parent` | `./out/variant-a` | 24 | [winners](benchmarks/winners-8160a54-dcbc24b-24.jsonl) | — |
+| `./out/parent` | `./out/variant-a` | 26 | [winners](benchmarks/winners-8160a54-dcbc24b-26.jsonl) | [general](benchmarks/general-8160a54-dcbc24b-26.jsonl) |
+| `./out/base-main` | `./out/standalone-a` | 26 (busy) | [winners](benchmarks/winners-24f93b4-dcbc24b-26-busy.jsonl) | — |
+| `./out/base-main` | `./out/standalone-a` | 26 | [winners](benchmarks/winners-24f93b4-dcbc24b-26.jsonl) | [general](benchmarks/general-24f93b4-dcbc24b-26.jsonl) |
+
+#### Reproduce the integration comparison
+
+With the three PR heads available locally, compute the same Git trees
+without updating any branch (Git 2.56.1). For each tree, extract
+`git archive "$tree"` into a separate empty directory, supply the
+same pinned Rattle checkout at `.rattle`, and run `bazel build //:rjaq`.
+Check `cmp bazel-bin/rjaq.verdict bazel-bin/rjaq` before saving the
+three binaries in the revised directory as `out/parent`, `out/failing`
+and `out/variant-a`, in that order.
+
+```sh
+parent=$(git merge-tree --write-tree --merge-base=24f93b4 8bd4648 76f166e)
+initial=$(git merge-tree --write-tree --merge-base=24f93b4 "$parent" aca8370)
+revised=$(git merge-tree --write-tree --merge-base=24f93b4 "$parent" dcbc24b)
+printf '%s\n' "$parent" "$initial" "$revised"
+```
+
+Run from the revised directory. Use the CPU and exact binary paths in
+the table to replay other rows. Use the linked JSONL in place of the
+new output for `--check-report` when checking the recorded samples.
+
+```sh
+for suite in winners general
+do
+  set -- --suite "$suite" --before ./out/parent --rjaq ./out/variant-a --repeat 7 --seed 617
+  taskset -c 26 python3 scripts/bench-queries.py "$@" > "out/$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py "$@" --check-report "out/$suite.jsonl" || exit 1
+done
+```
+
+### Original standalone comparison on `24f93b4`
+
 Linux x86-64, AMD EPYC 9K65, logical CPU 26, GNU time 1.9 and Python 3.15.3.
 After one warmup per case and executable, we ran 7 shuffled rounds
 with seed 617. Cells show median **ms / peak RSS in MiB**. Time includes
