@@ -46,7 +46,7 @@ impl Stage {
         self.item(depth, i);
         let p = &self.printer;
         let colored = p.start_style(&mut self.bytes, 7) || p.start_style(&mut self.bytes, 4);
-        json::append_key(&mut self.bytes, name);
+        json::append_string(&mut self.bytes, name, p.ascii);
         if colored { self.bytes.extend_from_bytes(b"\x1b[0m"); }
         p.token(&mut self.bytes, 6, b":");
         if !p.compact { self.bytes.push(b' '); }
@@ -177,8 +177,9 @@ impl Stage {
         }
         let raw = depth == 0 && matches!(self.printer.format.as_str(), "raw" | "raw0");
         let color = !raw && self.printer.start_style(&mut self.bytes, 4);
-        if !raw { self.bytes.push(b'"'); }
-        Parts::Text(raw, color)
+        let verbatim = raw && !self.printer.ascii;
+        if !verbatim { self.bytes.push(b'"'); }
+        Parts::Text(verbatim, color)
     }
 
     #[unconfined]
@@ -201,7 +202,7 @@ impl Stage {
                     }
                     self.bytes.extend_from_bytes(s.as_bytes());
                 } else {
-                    json::quote_body(&mut self.bytes, s.as_bytes(), false);
+                    json::string_body(&mut self.bytes, s, self.printer.ascii);
                 }
                 self.stage(b)?;
             }

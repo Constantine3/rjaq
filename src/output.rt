@@ -12,6 +12,7 @@ pub struct Printer {
     format: String,
     indent: String,
     compact: bool,
+    ascii: bool,
     seq: bool,
     join: bool,
     sort: bool,
@@ -117,6 +118,9 @@ impl Printer {
             cli_formats::infer(path).to_string()
         });
         cli_formats::check(&format)?;
+        if opts.ascii && !matches!(format.as_str(), "json" | "raw" | "raw0") {
+            return Err("--ascii-output requires JSON or raw output".to_string());
+        }
         if opts.seq && !matches!(format.as_str(), "json" | "raw" | "raw0") {
             return Err("--seq requires JSON or raw output".to_string());
         }
@@ -133,6 +137,7 @@ impl Printer {
             format,
             indent,
             compact: opts.compact,
+            ascii: opts.ascii,
             seq: opts.seq,
             join: opts.join,
             sort: opts.sort,
@@ -177,7 +182,11 @@ impl Printer {
         if self.seq && verbatim.is_none() {
             result.push(0x1e);
         }
-        if let Some(bytes) = verbatim {
+        // Raw strings retain their framing (no RS or color), even when
+        // -a quotes the payload. XJON byte strings stay verbatim.
+        if self.ascii && verbatim.is_some() && let Value::Str(s) = v {
+            json::append_string(result, s, true);
+        } else if let Some(bytes) = verbatim {
             if format == "raw0" && bytes.contains(&0) {
                 return Err("NUL in --raw-output0 string".to_string());
             }
@@ -185,7 +194,7 @@ impl Printer {
                 return Ok((bytes, terminator));
             }
             result.extend_from_slice(bytes);
-        } else if format != "yaml" && self.compact && !self.sort && self.colors.is_empty() {
+        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && self.colors.is_empty() {
             json::append_json(result, v);
         } else {
             self.value(v, result, 0, self.compact);
@@ -249,7 +258,7 @@ impl Printer {
                     if yaml && yaml_plain(key) {
                         out.extend_from_slice(key.as_bytes());
                     } else {
-                        json::append_key(out, key);
+                        json::append_string(out, key, self.ascii);
                     }
                     if colored {
                         out.extend_from_slice(b"\x1b[0m");
@@ -295,6 +304,11 @@ impl Printer {
                     }
                 }
                 self.close(out, depth, items.len(), compact, 6, b"}");
+            }
+            Value::Str(s) if self.ascii => {
+                let colored = self.start_style(out, 4);
+                json::append_string(out, s, true);
+                if colored { out.extend_from_slice(b"\x1b[0m"); }
             }
             Value::Str(s) if yaml && yaml_plain(s) => self.token(out, 4, s.as_bytes()),
             Value::Decimal(s) if yaml => self.token(out, 3, json::unpadded_decimal(s).as_bytes()),
@@ -405,6 +419,7 @@ pub fn yaml(value: &Value) -> Vec<u8> {
         format: "yaml".to_string(),
         indent: String::new(),
         compact: true,
+        ascii: false,
         seq: false,
         join: true,
         sort: false,

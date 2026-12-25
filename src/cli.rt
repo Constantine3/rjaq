@@ -23,6 +23,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --stream-errors       Stream JSON and emit [message, path] on parse errors
   -s, --slurp               Collect each file into an array, or one string with -R
       --from FORMAT         Set the input format
+  -a, --ascii-output        Escape Unicode in JSON keys and strings, including raw strings
   -c, --compact-output      Emit compact JSON
   -r, --raw-output          Write strings without quotes
       --raw-output0         Terminate each output with NUL
@@ -72,6 +73,7 @@ pub struct Options {
     pub group_stats: bool,
     pub json_errors: bool,
     pub unbuffered: bool,
+    pub ascii: bool,
     pub compact: bool,
     pub join: bool,
     pub sort: bool,
@@ -234,6 +236,7 @@ impl Options {
             }
             "raw-output" | "r" => self.to = Some("raw".to_string()),
             "raw-output0" => self.to = Some("raw0".to_string()),
+            "ascii-output" | "a" => self.ascii = true,
             "compact-output" | "c" => self.compact = true,
             "join-output" | "j" => {
                 self.join = true;
