@@ -48,6 +48,7 @@ struct InputFile<'a> {
     format: &'a str,
     opts: &'a Options,
     vars: Bindings,
+    plan: planner::Plan<'a>,
 }
 
 impl Program {
@@ -99,6 +100,16 @@ impl Program {
         Ok(())
     }
 
+    // Plan one file from the compiled filter and its bindings. Ordinary
+    // execution still opens each file in argument order before calling this.
+    fn plan_file<'a>(&'a self, path: &'a str, opts: &'a Options) -> Result<InputFile<'a>, planner::Rejection> {
+        let mut vars = self.vars.clone();
+        vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
+        let format = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(path));
+        let plan = planner::choose(&self.expr, &vars, format, opts)?;
+        Ok(InputFile { path, format, opts, vars, plan })
+    }
+
     #[unconfined]
     fn process<R: Read + Drop + 'static>(
         &self,
@@ -108,27 +119,19 @@ impl Program {
         out: &mut dyn Write,
         report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
-        let mut vars = self.vars.clone();
-        vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
-        let format = opts
-            .from
-            .as_deref()
-            .unwrap_or_else(|| cli_formats::infer(path));
-        cli_formats::check(format).map_err(|e| (2, e))?;
-        if opts.seq && !matches!(format, "json" | "raw" | "raw0") {
-            report.category = "usage";
-            return Err((2, "--seq requires JSON or raw input".to_string()));
-        }
+        let file = self.plan_file(path, opts).map_err(|e| {
+            report.category = e.category;
+            // Format and sequence errors precede the stdin location in 0.16.0.
+            if opts.json_errors && !matches!(e.reason, planner::Reason::Format(_) | planner::Reason::SequenceFormat) {
+                report.file = Some(path.to_string());
+            }
+            (2, e.message().to_string())
+        })?;
         if opts.json_errors {
             report.file = Some(path.to_string());
             report.input = InputLog::enabled();
         }
-        let plan = planner::choose(&self.expr, &vars, format, opts).map_err(|message| {
-            report.category = "usage";
-            (2, message)
-        })?;
-        let file = InputFile { path, format, opts, vars };
-        self.execute(reader, file, plan, out, report)
+        self.execute(reader, file, out, report)
     }
 
     #[unconfined]
@@ -136,12 +139,11 @@ impl Program {
         &self,
         reader: BufReader<R>,
         file: InputFile<'_>,
-        plan: planner::Plan<'_>,
         out: &mut dyn Write,
         report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
         use planner::{Input, Plan};
-        let InputFile { path, format, opts, vars } = file;
+        let InputFile { path, format, opts, vars, plan } = file;
         let mut status = 4;
         let mut json = json::Stream::new(reader);
         if opts.json_errors {
@@ -170,7 +172,7 @@ impl Program {
                 }
                 return Ok(status);
             }
-            Plan::Aggregate { keys, mut plan, tail } => {
+            Plan::Aggregate { keys, mut plan, tail, .. } => {
                 use json::ArraySink;
                 let mut runtime = Runtime::new(vars, Vec::new());
                 runtime.printer = Some(self.printer.clone());

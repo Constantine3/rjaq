@@ -1,11 +1,12 @@
 //! Choose the input reader and its per-file state before any records are read.
 mod mode;
 pub(crate) mod view;
-use mode::{Limit, Mode};
+pub(crate) use mode::Limit;
+use mode::Mode;
 use crate::cli::{Bindings, Options};
 use crate::json::{self, Value};
 use crate::parser::{self, Expr};
-use crate::{aggregate, builtins};
+use crate::{aggregate, builtins, cli_formats};
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +14,12 @@ mod tests;
 #[derive(Drop)]
 pub(crate) enum Plan<'e> {
     Direct { fields: Vec<(String, aggregate::Node)>, select: aggregate::Selection },
-    Aggregate { keys: Vec<Value>, plan: aggregate::Plan, tail: Option<&'e Expr> },
+    Aggregate {
+        keys: Vec<Value>,
+        plan: aggregate::Plan,
+        tail: Option<&'e Expr>,
+        group_limits: bool,
+    },
     Summary(aggregate::Node),
     PlannedEvents(json::EventPlan),
     Regular { input: Input<'e>, batch: bool },
@@ -28,9 +34,56 @@ pub(crate) enum Input<'e> {
     Events,
 }
 
+impl Plan<'_> {
+    // Describe the chosen reader without exposing the expression or its bindings.
+    pub(crate) fn strategy(&self) -> &'static str {
+        match self {
+            Self::Direct { .. } => "direct",
+            Self::Aggregate { .. } => "aggregate",
+            Self::Summary(_) => "summary",
+            Self::PlannedEvents(_) => "projected-events",
+            Self::Regular { input: Input::Path(_), .. } => "path",
+            Self::Regular { input: Input::Fields(..), .. } => "fields",
+            Self::Regular { input: Input::Records, .. } => "records",
+            Self::Regular { input: Input::Events, .. } => "events",
+        }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) enum Reason {
+    Format(String),
+    SequenceFormat,
+    StreamFormat,
+    UnsupportedLimit(Limit),
+}
+
+#[derive(Drop)]
+pub(crate) struct Rejection {
+    pub reason: Reason,
+    pub category: &'static str,
+}
+
+impl Rejection {
+    pub(crate) fn message(&self) -> &str {
+        match &self.reason {
+            Reason::Format(message) => message,
+            Reason::SequenceFormat => "--seq requires JSON or raw input",
+            Reason::StreamFormat => "--stream requires JSON input",
+            Reason::UnsupportedLimit(Limit::Bytes) => aggregate::BUDGET_USAGE,
+            Reason::UnsupportedLimit(Limit::Groups) =>
+                "--max-groups requires -s and a streamable JSON group or distinct count",
+        }
+    }
+}
+
 pub(crate) fn choose<'e>(
     expr: &'e Expr, vars: &Bindings, format: &str, opts: &Options,
-) -> Result<Plan<'e>, String> {
+) -> Result<Plan<'e>, Rejection> {
+    cli_formats::check(format).map_err(|e| Rejection { reason: Reason::Format(e), category: "io" })?;
+    if opts.seq && !matches!(format, "json" | "raw" | "raw0") {
+        return Err(Rejection { reason: Reason::SequenceFormat, category: "usage" });
+    }
     let mode = Mode::new(format, opts);
     let project = mode.projection();
     let mut projected = None;
@@ -48,25 +101,31 @@ pub(crate) fn choose<'e>(
         projected = Some(Input::Fields(names, predicate));
     }
 
-    if mode.aggregate()
-        && let Some((keys, plan, tail)) = aggregate::pipeline(expr, vars, opts.slurp, opts.max_groups)
-    {
-        return Ok(Plan::Aggregate { keys, plan, tail });
+    let mut pipeline = if mode.aggregate() {
+        aggregate::pipeline(expr, vars, opts.slurp)
+    } else {
+        None
+    };
+    // Only an original slurped grouping can enforce either limit. In particular,
+    // the identity-count rewrite below must never expand the set of legal queries.
+    let group_limits = match &mut pipeline {
+        Some((_, plan, _)) if opts.slurp => plan.configure_groups(opts.max_groups),
+        _ => false,
+    };
+    if let Some(limit) = mode.rejected_limit(group_limits) {
+        // A recognized non-group fold with only a byte budget used to fail
+        // inside the spill executor. Preserve its CLI category for existing callers.
+        let category = if pipeline.is_some() && opts.max_groups.is_none() { "io" } else { "usage" };
+        return Err(Rejection { reason: Reason::UnsupportedLimit(limit), category });
+    }
+    if let Some((keys, plan, tail)) = pipeline {
+        return Ok(Plan::Aggregate { keys, plan, tail, group_limits });
     }
     if project && let Some((keys, plan)) = aggregate::map_add(expr) {
-        return Ok(Plan::Aggregate { keys, plan, tail: None });
+        return Ok(Plan::Aggregate { keys, plan, tail: None, group_limits: false });
     }
-    // No other reader enforces group limits. Reject before a fallback can read.
-    match mode.unmatched_limit() {
-        Some(Limit::Bytes) => return Err(aggregate::BUDGET_USAGE.to_string()),
-        Some(Limit::Groups) => {
-            return Err("--max-groups requires -s and a streamable JSON group or distinct count".to_string());
-        }
-        None => {}
-    }
-    // Keep explicit limits on the original set of streamable filters.
     if opts.slurp && mode.aggregate() && let Some(plan) = aggregate::identity_count(expr) {
-        return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail: None });
+        return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail: None, group_limits: false });
     }
     if mode.summary() && let Some(root) = aggregate::Node::compile(expr, vars, opts.slurp) {
         return Ok(Plan::Summary(root));
@@ -82,7 +141,7 @@ pub(crate) fn choose<'e>(
             None => projection(expr).map_or(Input::Records, Input::Path),
         },
         "raw" | "raw0" => Input::Records,
-        _ if opts.stream => return Err("--stream requires JSON input".to_string()),
+        _ if opts.stream => return Err(Rejection { reason: Reason::StreamFormat, category: "usage" }),
         _ => Input::Records,
     };
     let batch = !opts.unbuffered && batch_output(expr) == Some(true);

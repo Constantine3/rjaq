@@ -2310,7 +2310,8 @@ fn latest_snapshot_projects_nested_envelopes_and_keeps_last_tie() {
     use crate::json::ArraySink;
     let query = "group_by(.k) | map(max_by(.seq) | {k, n:.response.usage.n}) | .[1]";
     let expr = crate::parser::parse(query).unwrap();
-    let (_, mut plan, tail) = crate::aggregate::pipeline(&expr, &Vec::new(), true, Some(2)).unwrap();
+    let (_, mut plan, tail) = crate::aggregate::pipeline(&expr, &Vec::new(), true).unwrap();
+    assert!(plan.configure_groups(Some(2)));
     assert!(tail.is_some());
     assert!(plan.selection().is_some());
     let data = r#"{"k":1,"seq":1,"response":5}
@@ -2350,7 +2351,8 @@ fn ordered_group_folds_do_not_need_an_intermediate_array() {
     for (tail, number, empty) in [("add", "9", "null"), ("sum", "9", "0"), ("length", "2", "0")] {
         let query = format!("group_by(.id) | map(max_by(.seq) | .n) | {}", tail);
         let expr = crate::parser::parse(&query).unwrap();
-        let (_, mut plan, rest) = crate::aggregate::pipeline(&expr, &Vec::new(), true, Some(2)).unwrap();
+        let (_, mut plan, rest) = crate::aggregate::pipeline(&expr, &Vec::new(), true).unwrap();
+        assert!(plan.configure_groups(Some(2)));
         assert!(rest.is_none());
         plan.begin();
         assert_eq!(json::stringify(&plan.finish().unwrap().unwrap()).as_str(), empty);

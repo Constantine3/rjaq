@@ -9,7 +9,7 @@ mod pipeline;
 pub(crate) use pipeline::ResultSet;
 mod spill;
 pub(crate) use budget::{Budget, Stats};
-pub(crate) use spill::{ BUDGET_USAGE, disk, temporary};
+pub(crate) use spill::{BUDGET_USAGE, disk, temporary};
 mod summary;
 mod winner;
 pub(crate) use summary::Node;
@@ -285,6 +285,14 @@ impl Plan {
             None => Ok(None),
         }
     }
+
+    // Only the first table of a recognized slurp pipeline takes the CLI limit.
+    // Return its eligibility even when the caller requested no limit.
+    pub(crate) fn configure_groups(&mut self, limit: Option<usize>) -> bool {
+        let Kind::Groups(g) = &mut self.spec.kind else { return false; };
+        g.limit = limit;
+        true
+    }
 }
 
 impl ArraySink for Plan {
@@ -496,7 +504,7 @@ fn map_add_variants_use_the_eager_array_fold() {
     ] {
         let expr = crate::parser::parse(code).unwrap();
         let result = crate::planner::choose(&expr, &Vec::new(), "json", &cli::Options::default()).unwrap();
-        let crate::planner::Plan::Aggregate { keys, plan, tail: None } = result
+        let crate::planner::Plan::Aggregate { keys, plan, tail: None, .. } = result
             else { panic!("expected an array fold"); };
         assert!(matches!(keys.as_slice(), [Value::Str(k)] if k == "rows"));
         assert!(matches!(plan.item_path(), Some([Value::Str(k)]) if k == "n"));
@@ -533,22 +541,17 @@ pub(crate) fn identity_count(expr: &Expr) -> Option<Plan> {
 // has produced its summary, the rest of the filter can use the ordinary
 // evaluator with an exhausted input cursor, including additional groups.
 pub(crate) fn pipeline<'a>(
-    expr: &'a Expr, vars: &cli::Bindings, slurp: bool, limit: Option<usize>,
+    expr: &'a Expr, vars: &cli::Bindings, slurp: bool,
 ) -> Option<(Vec<Value>, Plan, Option<&'a Expr>)> {
     if slurp && let (left, Some(right)) = view::split(expr)
         && let (map, Some(tail)) = view::split(right)
         && let Some(mut grouping) = groups::compile(left, map, vars)
     {
-        grouping.limit = limit;
         let remaining = if grouping.fold_tail(tail) { None } else { Some(tail) };
         let spec = Spec::new(Kind::Groups(grouping), Field::default());
         return Some((Vec::new(), Plan::new(spec), remaining));
     }
-    let (keys, mut p) = plan(expr, vars)?;
+    let (keys, p) = plan(expr, vars)?;
     if slurp && !keys.is_empty() { return None; }
-    if limit.is_some() {
-        let Kind::Groups(g) = &mut p.spec.kind else { return None; };
-        g.limit = limit;
-    }
     Some((keys, p, None))
 }
