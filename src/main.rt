@@ -61,8 +61,9 @@ impl Program {
         out: &mut dyn Write,
         status: &mut i32,
         batch: bool,
-    ) -> Result<(), Failure> {
+    ) -> Result<usize, Failure> {
         let mut code = 5;
+        let mut emitted = 0usize;
         let mut buffer = Vec::new();
         let halted = eval::run(expr, input, runtime, &mut |value| {
             let (bytes, end) = self.printer.record(value, &mut buffer).map_err(|e| {
@@ -80,6 +81,7 @@ impl Program {
             if buffer.capacity() > 262144 {
                 buffer = Vec::new();
             }
+            emitted = emitted.saturating_add(1);
             *status = if matches!(value, Value::Null | Value::Bool(false)) {
                 1
             } else {
@@ -97,7 +99,7 @@ impl Program {
         if let Some(exit) = halted {
             return Err((exit, String::new()));
         }
-        Ok(())
+        Ok(emitted)
     }
 
     // Plan one file from the compiled filter and its bindings. Ordinary
@@ -162,6 +164,7 @@ impl Program {
     ) -> Result<i32, Failure> {
         use planner::{Input, Plan};
         let InputFile { path, format, opts, vars, plan } = file;
+        let strategy = plan.strategy();
         let mut status = 4;
         let mut json = json::Stream::new(reader);
         if opts.json_errors {
@@ -203,12 +206,13 @@ impl Program {
                         match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)? {
                             aggregate::ResultSet::Apply(value, tail) => {
                                 let mut sink = Counted { out, stats: &stats };
-                                self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
-                                           &mut sink, &mut status, false)?;
+                                let rows = self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
+                                                      &mut sink, &mut status, false)?;
+                                stats.output_rows.set(rows);
                             }
                             aggregate::ResultSet::Output(stage) => status = stage.commit(budget, out)?,
                         }
-                        if opts.group_stats { stats.report(limit, opts.json_errors); }
+                        if opts.group_stats { stats.report(limit, opts.json_errors, path, strategy); }
                         return Ok(status);
                     }
                     let value = {
@@ -226,7 +230,7 @@ impl Program {
                         match plan.finish()? {
                             Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, &mut status, false)?,
                             None => self.apply(&self.expr, &runtime, &row, out, &mut status, false)?,
-                        }
+                        };
                     }
                 }
                 return Ok(status);

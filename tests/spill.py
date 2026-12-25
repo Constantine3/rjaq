@@ -211,6 +211,14 @@ def accounting(root):
     stats = measured(b"1 2 1", "group_by(.) | map(length)", 4096, "--no-spill")
     assert stats["spill_bytes"] == stats["merge_passes"] == stats["peak_merge_bytes"] == 0
     assert stats["peak_output_bytes"] >= len(b"[2,1]\n") and not stats["materialized"]
+    # Count the input and the final merge, never the intermediate runs.
+    rows = b"1 2 1\n" * 64
+    for limit in (1024, 65536):
+        for tail, emitted in [("", 1), (" | .[]", 2), (" | group_by(.) | map(length)", 1)]:
+            stats = measured(rows, "group_by(.) | map(length)" + tail, limit, root=root)
+            assert (stats["spill_bytes"] > 0) == (limit == 1024), stats
+            assert (stats["file"], stats["plan"]) == ("<stdin>", "aggregate")
+            assert (stats["input_rows"], stats["group_count"], stats["output_rows"]) == (192, 2, emitted)
     # The current target stores a projected row in 72 bytes. Two runs
     # of distinct integers write a tag and eight bytes per key exactly once.
     unit = measured(b"1", "group_by(.) | length", 4096)["peak_bytes"]

@@ -596,21 +596,49 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (0, b"[true,true,false]\n", b""))
 
+    def test_logical_group_counts(self):
+        group = "group_by(.) | map(length)"
+        for data, tail, extra, output, counts, status in [
+            (b"", "", [], b"[]\n", (0, 0, 1), 0),
+            (b"", " | .[]", ["-e"], b"", (0, 0, 0), 4),
+            (b"1 2 1", "", [], b"[2,1]\n", (3, 2, 1), 0),
+            (b"1 2 1", " | .[]", ["-j"], b"21", (3, 2, 2), 0),
+            (b"1 2 3 1", " | " + group, [], b"[2,1]\n", (4, 3, 1), 0),
+            (b"1 2 1", " | reverse | .[], false", ["-e"], b"1\n2\nfalse\n", (3, 2, 3), 1),
+        ]:
+            with self.subTest(data=data, tail=tail):
+                args = ["-cs", "--max-group-bytes", "4096", *extra, group + tail]
+                quiet = run(self.program, args, data)
+                self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (status, output, b""))
+                p = run(self.program, ["--json-errors", "--group-stats", *args], data)
+                self.assertEqual((p.returncode, p.stdout), (status, output))
+                stats = json.loads(p.stderr)
+                self.assertEqual((stats["kind"], stats["file"], stats["plan"]),
+                                 ("group-stats", "<stdin>", "aggregate"))
+                self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]), counts)
+                self.assertEqual(stats["output_bytes"], len(output))
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
-            good = Path(tmp, 'a')
+            good = Path(tmp, 'a"\n.json')
+            other = Path(tmp, 'other.json')
             bad = Path(tmp, 'b"\n.json')
             good.write_bytes(b'1 2 1')
+            other.write_bytes(b'1 1')
             bad.write_bytes(b'1\n[1,]')
             args = ["-cs", "--max-group-bytes", "1024", "--group-stats",
-                    "group_by(.) | map(length)", good, bad]
+                    "group_by(.) | map(length)", good, other, bad]
             old = run(self.program, args)
             new = run(self.program, ["--json-errors", *args])
-            self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n"))
+            self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n[2]\n"))
             self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
-            stats, error = map(json.loads, new.stderr.splitlines())
-            self.assertEqual(stats.pop("kind"), "group-stats")
-            self.assertEqual(stats, json.loads(old.stderr.splitlines()[0]))
+            first, second, error = map(json.loads, new.stderr.splitlines())
+            for i, (stats, path, rows, groups) in enumerate([(first, good, 3, 2), (second, other, 2, 1)]):
+                self.assertEqual(stats.pop("kind"), "group-stats")
+                self.assertEqual(stats, json.loads(old.stderr.splitlines()[i]))
+                self.assertEqual((stats["file"], stats["plan"]), (str(path), "aggregate"))
+                self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]),
+                                 (rows, groups, 1))
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
                              ("diagnostic", "input", str(bad), 2))
             missing = Path(tmp, "missing")
