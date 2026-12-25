@@ -26,20 +26,20 @@ To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
 
-[rjaq 0.16.0](https://github.com/Constantine3/rjaq/releases/tag/v0.16.0)
-includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
+Once [rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0)
+is published, download the static Linux x86-64 binary and SHA-256 checksum.
 Run these commands in an empty directory. The executable runs without
 building Rattle. Source build instructions follow the examples.
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/download/v0.16.0
+url=https://github.com/Constantine3/rjaq/releases/download/v0.17.0
 curl -fLO "$url/rjaq-linux-x86_64" &&
   curl -fLO "$url/SHA256SUMS" &&
   sha256sum -c SHA256SUMS &&
   install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
   export PATH="$HOME/.local/bin:$PATH" &&
   rjaq --version
-# rjaq 0.16.0
+# rjaq 0.17.0
 ```
 
 ## Quick start
@@ -58,7 +58,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 ## Build
 
-Run the commands below from the root of a `v0.16.0` checkout.
+Run the commands below from the root of a `v0.17.0` checkout.
 Use x86-64 Linux with AVX2. Install Git, GCC, [rustup](https://rustup.rs/)
 and [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`. The
 [upstream bootstrap](https://github.com/anthropics/rattle/blob/main/rattle/README.md)
@@ -70,7 +70,7 @@ machine. Rattle is a research preview and is unsuitable for production deploymen
 ./scripts/setup.sh
 export PATH="$PWD/bazel-bin:$PATH"
 rjaq --version
-# rjaq 0.16.0
+# rjaq 0.17.0
 rjaq --help
 ```
 
@@ -1094,10 +1094,13 @@ scripting behavior.
 ### Pull request checks
 
 The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
-on every pull request, on pushes to `main` and on manual runs.
+on every pull request, on pushes to `main` and on manual runs. Confirm both
+jobs pass on the latest commit. A new push cancels superseded runs only
+on the same pull request.
 The `checks` job covers the dialect, bilingual documentation, charts and
 release metadata. It also rejects broken fixtures and replays a failed
-differential case. Run it without a compiler from the repository root.
+differential case. It tests the upgrade, benchmark and streaming harnesses
+offline. Run it without a compiler from the repository root.
 
 ```sh
 ./scripts/ci.sh check
@@ -1109,14 +1112,15 @@ The `core` job uses the [prebuilt compiler](#build) to build the CLI and
 test harness, checks both Rattle verdicts and runs the native tests.
 It then reuses the same executable for the standalone CLI suite, including
 streaming and spills, differential and planner comparisons and a self-upgrade
-with independent expected answers. It needs no baseline, jq or jaq.
+with independent expected answers for 22 cases. It needs no baseline, jq or jaq.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
 saves the case and both commands in `out/core/planner/failure.json` with
 the input in `out/core/planner/input.jsonl`. An upgrade failure prints the
 case, report directory and replay command. Supply the case name and a new
-directory. Release verification separately checks the previous release,
-upstream suite and performance.
+directory. Release verification compares two distinct executables, the
+previous release and the candidate, to produce a fresh `upgrade.json`.
+It also checks the upstream suite and performance.
 
 ### Offline general queries
 

@@ -90,6 +90,31 @@ event order, field types, locations and framing. The [field rules](../tests/upgr
 and [failure examples](../tests/upgrade_checks.py) cover both tagged and
 untagged statistics, sequence recovery and terminal diagnostics.
 
+## Preflight and diagnostics from 0.17.0
+
+Run the last command separately if your shell exits on failure.
+
+```sh
+query='group_by(.) | map(length)'
+rjaq --check -cs --max-group-bytes 4096 "$query"
+printf '1 2 1\n' | rjaq --json-errors -cs --max-group-bytes 4096 --group-stats "$query"
+rjaq --json-errors --check -cs --max-group-bytes 4096 length
+```
+
+The first command returns 0 with empty stdout and stderr. The second
+returns 0, prints `[2,1]` followed by LF and writes one `group-stats` event
+to stderr. Expect `plan` equal to `aggregate`, `input_rows` equal to 3,
+`group_count` equal to 2 and `output_rows` equal to 1. The last command
+returns 2 with empty stdout and a single `diagnostic` on stderr. Its
+`category` is `io` and its `code` is `unsupported_group_plan`.
+
+On the 0.16.0 release the preflight flag is unavailable. Use the ordinary
+execution path with a disposable input to test a script there. Accept
+absent `code` and logical counters from older programs. Fall back to
+the exit status and category for an unknown or missing code. Ignore extra
+keys and keep missing counts distinct from zero. The [CLI tests](../tests/agent_cli.py)
+also exercise an open input pipe.
+
 ## Record an upgrade decision
 
 - **Deliberate change.** Use the dotfile case above as a template. Record the

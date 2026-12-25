@@ -84,6 +84,26 @@ jaq 拒绝这两个选项，也拒绝 `--seq`。若脚本依赖坏记录后的�
 位置和帧格式。[字段规则](../tests/upgrade_events.py)及[失败示例](../tests/upgrade_checks.py)
 覆盖带标签和不带标签的统计、序列恢复和终止诊断。
 
+## 0.17.0 起的预检和诊断
+
+如果所用的 shell 遇到失败就退出，请单独运行最后一条命令。
+
+```sh
+query='group_by(.) | map(length)'
+rjaq --check -cs --max-group-bytes 4096 "$query"
+printf '1 2 1\n' | rjaq --json-errors -cs --max-group-bytes 4096 --group-stats "$query"
+rjaq --json-errors --check -cs --max-group-bytes 4096 length
+```
+
+第一条命令返回 0，标准输出和标准错误均为空。第二条命令返回 0，输出 `[2,1]` 和 LF，
+并向标准错误写入一条 `group-stats` 事件。此时 `plan` 为 `aggregate`，`input_rows` 为 3，
+`group_count` 为 2，`output_rows` 为 1。最后一条命令返回 2，标准输出为空，
+标准错误中只有一条 `diagnostic`，其中 `category` 为 `io`，`code` 为 `unsupported_group_plan`。
+
+0.16.0 发布版不支持预检选项。可用临时输入通过普通执行路径测试脚本。
+旧程序可能没有 `code` 和逻辑计数。错误码缺失或无法识别时，依据退出状态和类别判断。
+忽略新增字段，区分计数缺失和数值为零。[命令行测试](../tests/agent_cli.py)还覆盖了输入管道持续打开的情况。
+
 ## 记录升级决策
 
 - **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、

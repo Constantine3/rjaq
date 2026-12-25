@@ -6,16 +6,16 @@ We are improving the CLI for agent tools and testing its behavior on
 long traces and model logs. The [AI benchmarks](ai-benchmarks.md)
 track elapsed time and peak resident memory (RSS).
 
-## Planned releases
+## Release candidate
 
 ### 0.17.0 · Agent CLI reliability and query preflight
 
-The [0.17.0 milestone](https://github.com/Constantine3/rjaq/milestone/7) aims to let agents check a query
+The [0.17.0 milestone](https://github.com/Constantine3/rjaq/milestone/7) lets agents check a query
 before sending a long log, use an error code to identify a failure and inspect resource
 use per file after a run. [Tracker #108](https://github.com/Constantine3/rjaq/issues/108)
 records progress and evidence for each task. The release date is open.
 
-| Planned work and priority | Direct prerequisites |
+| Work and priority | Direct prerequisites |
 |---|---|
 | [#109](https://github.com/Constantine3/rjaq/issues/109) · **P0** · Share static query and grouping limit checks across CLI modes | None |
 | [#110](https://github.com/Constantine3/rjaq/issues/110) · **P0** · Validate queries with `--check` before reading data | #109 |
@@ -26,13 +26,12 @@ records progress and evidence for each task. The release date is open.
 | [#115](https://github.com/Constantine3/rjaq/issues/115) · **P1** · Check CLI compatibility and measure performance against 0.16.0 | #110, #111, #112, #113, #114 |
 | [#116](https://github.com/Constantine3/rjaq/issues/116) · **P0** · Update bilingual documentation and verify the release | #115 |
 
-Start with #109. Then #110, #111, #112 and #114 can proceed in parallel.
-#113 reuses the preflight path from #110. Check all 5 changes together on one
-candidate in #115 before starting #116. P0 marks the essential release work.
-P1 tasks are also in scope.
+Changes #109 through #114 have landed. The [integration tests and raw samples](ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
+for #115 describe changes from 0.16.0. Follow #116 for the candidate,
+installation rehearsal and checks after publication.
 
-The proposed `--check` and `--explain` modes will skip filter execution and
-leave input data unread. Both may load filter files, modules and files
+`--check` and `--explain` skip filter execution and leave input data unread.
+Both may load filter files, modules and files
 bound to variables.
 A successful preflight cannot guarantee valid input or predict peak memory
 or spill volume. Use `--group-stats` for runtime measurements.
@@ -48,15 +47,20 @@ and requesting review. Follow the [code of conduct](../CODE_OF_CONDUCT.md) and
 [report security issues privately](../SECURITY.md). rjaq uses the [MIT license](../LICENSE).
 See the [third-party notices](../THIRD_PARTY_NOTICES.md) for the library and test materials.
 
-Pull requests to `main` must pass both [workflow jobs](../.github/workflows/ci.yml).
-`checks` covers the dialect, bilingual documentation, charts and release scripts.
+Pull requests to `main` must pass both [workflow jobs](../.github/workflows/ci.yml)
+on the latest commit. A push cancels superseded runs on that PR only.
+`checks` covers the dialect, bilingual documentation, charts, release scripts
+and offline upgrade, benchmark and streaming harnesses.
 `core` builds rjaq with a checksum-pinned Rattle compiler, compares the program
-and test harness with their proof verdicts and runs native, CLI, streaming
-and differential tests.
+and test harness with their proof verdicts and runs native, CLI, streaming,
+spill, differential and planner tests. Its 22 upgrade cases check one build
+against independent expected results.
 
 Before publishing a release, [verify the candidate locally](guide.md) with Rattle
 proofs, native, CLI and differential tests, the [upstream suite](../tests/upstream/README.md)
-and performance comparisons. Attach `verification.zip` to the release so
+and performance comparisons. Compare the previous release and candidate
+executables separately and inspect the fresh `upgrade.json` report.
+Attach `verification.zip` to the release so
 readers can compare timing, peak RSS, throughput and spill costs.
 The [changelog](../CHANGELOG.md) summarizes upgrade notes.
 [GitHub Releases](https://github.com/Constantine3/rjaq/releases) lists downloads and checksums.

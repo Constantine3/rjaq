@@ -1,9 +1,9 @@
 class Rjaq < Formula
   desc "Filter JSON logs and agent traces with a native Rattle interpreter"
   homepage "https://github.com/Constantine3/rjaq"
-  url "https://github.com/Constantine3/rjaq/releases/download/v0.16.0/rjaq-linux-x86_64", using: :nounzip
-  version "0.16.0"
-  sha256 "cdb674684c4193ae88f621d41967f317153eed5ed7c5515a1ea0e532fc56df46"
+  url "https://github.com/Constantine3/rjaq/releases/download/v0.17.0/rjaq-linux-x86_64", using: :nounzip
+  version "0.17.0"
+  sha256 "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"
   license "MIT"
 
   depends_on arch: :x86_64
@@ -15,6 +15,13 @@ class Rjaq < Formula
 
   test do
     assert_equal "rjaq #{version}", shell_output("#{bin}/rjaq --version").strip
+    assert_empty pipe_output("#{bin}/rjaq --check -n true 2>&1", "", 0)
+    invalid = "#{bin}/rjaq --json-errors --check -cs --max-group-bytes 4096 length 2> plan.json"
+    assert_empty pipe_output(invalid, "", 2)
+    event = JSON.parse((testpath/"plan.json").read)
+    assert_equal "unsupported_group_plan", event.fetch("code")
+    assert_equal "io", event.fetch("category")
+    assert_equal 2, event.fetch("status")
     probe = 'builtins | map(select(startswith("JOIN/")))'
     assert_equal '["JOIN/2","JOIN/3","JOIN/4"]', shell_output("#{bin}/rjaq -nc '#{probe}'").strip
     tools = '{"tools":[{"id":"s","name":"检索&QA"}],"calls":[{"tool":"s","status":"timeout"}]}'

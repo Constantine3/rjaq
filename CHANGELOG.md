@@ -8,6 +8,19 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+### 0.17.0 candidate
+
+- Use `--check` to validate a query and `--explain` to inspect the selected
+  input plan before connecting a producer. Both may read filter files,
+  modules and bindings. They cannot predict data errors or peak memory.
+- `--json-errors` adds 7 [diagnostic codes](docs/guide.md). Per-file
+  `--group-stats` now reports the plan, inputs, first-stage groups and
+  output values. Keep accepting missing fields from 0.16.0. See the
+  [upgrade examples](docs/scripting.md) and [CLI tests](tests/agent_cli.py).
+- [Planner contracts](src/planner.rt) check eligibility and rejection of
+  unsupported limits given the recognized first stage. Pipeline recognition,
+  actual disk usage and results on arbitrary data remain outside that proof.
+
 The [Agent CLI comparison and raw samples](docs/ai-benchmarks.md#agent-cli-integration-on-bd1c4a1)
 cover development build `bd1c4a1` and the Linux x86-64 release. Both print
 `rjaq 0.16.0`. The measurements come from one host.
