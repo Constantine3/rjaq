@@ -304,7 +304,7 @@ def check_report(path, jobs, repeat):
         if row.keys() != expected.keys():
             raise ValueError(f"{key[0]}/{key[1]} missing or unexpected report fields")
         for field, value in expected.items():
-            if row[field] != value or (field == "control" and row[field] is not value):
+            if row[field] != value or (isinstance(value, bool) and row[field] is not value):
                 raise ValueError(f"{key[0]}/{key[1]} incorrect {field}")
 
 

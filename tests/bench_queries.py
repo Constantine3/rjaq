@@ -100,6 +100,23 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.invoke(*extra, "--check-report", str(self.report)), [])
 
 
+class GroupStatsHarness(Harness):
+    suite = "group-stats"
+
+    def test_boolean_labels(self):
+        self.program.write_text("#!/bin/sh\necho test\n")
+        self.program.chmod(0o755)
+        with patch.object(bench, "measure", return_value=[1, 2]):
+            rows = self.invoke()
+        self.check(rows)
+        for i, row in enumerate(rows):
+            for field in ("stats", "spill"):
+                with self.subTest(case=row["case"], field=field):
+                    altered = {**row, field: int(row[field])}
+                    with self.assertRaisesRegex(SystemExit, "incorrect " + field):
+                        self.check([*rows[:i], altered, *rows[i + 1:]])
+
+
 class GeneralHarness(Harness):
     suite = "general"
 
