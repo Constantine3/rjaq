@@ -128,6 +128,20 @@ fi
 在 0.15.1 上示例输出 `unknown`。命令失败可能有多种原因，不能据此断言选项不存在。
 仍需用[升级测试](../tests/upgrade.py)检查实际行为。
 
+在仓库根目录对比校验过的 0.17.0 发行版（`stable`）和版本号相同的开发构建（`dev`）。
+每次使用新目录。第二条命令只重跑清单检查。
+
+```sh
+python3 tests/upgrade.py --before "$stable" --after "$dev" --agent-cli both --discovery after --output forward
+python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --case discovery --output replay
+```
+
+`--discovery` 与 `--agent-cli` 分别指定。两端均为旧版用 `neither`，只有新版提供清单用
+`after`，两端都有清单用 `both`，检查升级后失去查询功能用 `before`。旧版必须返回已知的
+“未知选项”响应。首次提供清单只记为一项 `addition`。两端都有清单时，新增选项记为新增，
+移除或改名会导致失败。省略该参数可保留原有的 22 项检查。只分享记录数量和摘要的
+`report.json`。失败详情或变动的选项名可在本地 `discovery.json` 中查看。
+
 ## 记录升级决策
 
 - **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、

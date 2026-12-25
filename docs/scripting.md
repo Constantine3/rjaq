@@ -142,6 +142,23 @@ The 0.16.0 and 0.17.0 releases lack discovery but the escape probe gives
 cannot establish that an option is absent. Keep the [upgrade tests](../tests/upgrade.py)
 for actual behavior.
 
+From the repository root, compare the verified 0.17.0 download (`stable`)
+with a development build (`dev`) that prints the same version. Use fresh
+directories. The second command replays just the inventory check.
+
+```sh
+python3 tests/upgrade.py --before "$stable" --after "$dev" --agent-cli both --discovery after --output forward
+python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --case discovery --output replay
+```
+
+Pin `--discovery` independently of `--agent-cli`. Use `neither` for
+two legacy builds, `after` for the first inventory, `both` for two inventories
+and `before` to check for loss. A legacy build must give the known unknown-option
+response. The first inventory counts as one `addition`. With two inventories,
+extra names are additions and removals or renames fail. Omit the flag to keep
+the original 22 cases. Share only `report.json`, which gives counts and digests.
+Keep `discovery.json` local to inspect failures or changed names.
+
 ## Record an upgrade decision
 
 - **Deliberate change.** Use the dotfile case above as a template. Record the
