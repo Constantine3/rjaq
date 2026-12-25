@@ -1083,6 +1083,87 @@ for suite in general equivalent; do
 done
 ```
 
+## Mixed winners in grouped logs
+
+For [#56](https://github.com/Constantine3/rjaq/issues/56), each block of
+256 group positions owns either integer pairs or general winners. A mixed
+rank, value or deferred error promotes only its block. If a later winner
+restores all integer pairs, the exact sum can skip sorting again. Mixed
+final values still finish in key order. The [implementation](../src/aggregate/winner.rt)
+uses the same first-minimum and last-maximum rule in both representations.
+[Spill comparisons](../tests/spill.py) exercise both extrema and deferred
+errors. Explicit group budgets use their existing separate implementation.
+
+Linux x86-64, AMD EPYC 9K65, logical CPU 26, GNU time 1.9 and Python 3.15.3.
+After one warmup per case and executable, we ran 7 shuffled rounds
+with seed 617. Cells show median **ms / peak RSS in MiB**. Time includes
+process startup. Each run checked complete stdout against a Python
+reference, empty stderr and exit status 0. Percentages use the displayed
+medians. Both source builds reported `rjaq 0.14.0`.
+
+| Source | Executable SHA-256 |
+|---|---|
+| [`24f93b4`](https://github.com/Constantine3/rjaq/commit/24f93b4b58fa9d948035144014f1506ae7ee7536) | `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0` |
+| [`e9d825b`](https://github.com/Constantine3/rjaq/commit/e9d825bc0cc3ee2b4f96559f9854b91b40326028) | `8c2545bd54b7090558927f8a6ca5d2ae9d0c6e992bae1e9a42da00039d3b3fb2` |
+
+The command was `rjaq -cs 'group_by(.k) | map(max_by(.seq) | .n) | add'`.
+Each integer key starts at rank 1 with value 1. The integer control
+replaces key 0 at ranks 2 and 3 with 0 and 1. In `lost` it sees
+`"pending"` then 1 after all keys arrive. In `early` the string comes
+immediately after the first row. All three return the group count.
+In `final` the replacements are 1 and 1.5, so the result is the count
+plus 0.5. In `dense` every key has a single 1.5 and the sum is 1.5 times
+the group count. Each answer ends with LF.
+
+| Groups and case | `24f93b4` | `e9d825b` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| 10000 · integer | 4.017 / 3.102 | 3.736 / 2.852 | -7.00% | -8.06% |
+| 10000 · lost | 4.495 / 3.852 | 3.894 / 2.852 | -13.37% | -25.96% |
+| 10000 · final | 4.520 / 3.852 | 4.151 / 2.852 | -8.16% | -25.96% |
+| 10000 · early | 4.253 / 3.602 | 3.775 / 2.852 | -11.24% | -20.82% |
+| 10000 · dense | 5.878 / 3.602 | 5.818 / 3.602 | -1.02% | 0.00% |
+| 100000 · integer | 25.466 / 6.602 | 24.544 / 6.352 | -3.62% | -3.79% |
+| 100000 · lost | 29.782 / 13.602 | 24.629 / 6.352 | -17.30% | -53.30% |
+| 100000 · final | 30.025 / 13.602 | 26.892 / 6.352 | -10.43% | -53.30% |
+| 100000 · early | 28.595 / 12.102 | 24.534 / 6.352 | -14.20% | -47.51% |
+| 100000 · dense | 42.419 / 12.102 | 44.393 / 12.316 | +4.65% | +1.77% |
+| 400000 · integer | 99.120 / 18.102 | 99.060 / 17.891 | -0.06% | -1.17% |
+| 400000 · lost | 115.608 / 45.602 | 95.644 / 17.891 | -17.27% | -60.77% |
+| 400000 · final | 117.016 / 45.602 | 105.780 / 17.891 | -9.60% | -60.77% |
+| 400000 · early | 111.685 / 39.602 | 95.659 / 17.758 | -14.35% | -55.16% |
+| 400000 · dense | 163.494 / 39.395 | 173.042 / 42.102 | +5.84% | +6.87% |
+
+At 400,000 groups both late exceptions used 1.00 times the integer
+control's peak RSS and 60.77% less than before. The trade-off is clearest
+for dense data at this size, with 5.84% more time and 6.87% more peak
+RSS. Across the six general controls, `copy`, `dynamic` and `update`
+each gained 0.286 MiB of peak RSS. Times varied by less than 3%.
+
+| General control | `24f93b4` | `e9d825b` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `copy` | 182.152 / 2.066 | 181.214 / 2.352 | -0.51% | +13.84% |
+| `dynamic` | 221.322 / 2.066 | 220.603 / 2.352 | -0.32% | +13.84% |
+| `update` | 251.457 / 2.066 | 244.250 / 2.352 | -2.87% | +13.84% |
+| `sort` | 90.964 / 84.703 | 89.315 / 84.703 | -1.81% | 0.00% |
+| `input` | 94.662 / 2.316 | 93.741 / 2.316 | -0.97% | 0.00% |
+| `int` | 13.765 / 2.316 | 13.757 / 2.316 | -0.06% | 0.00% |
+
+Raw samples and output hashes — [winners](benchmarks/winners-blocks-24f93b4.jsonl) · [general](benchmarks/general-blocks-24f93b4.jsonl).
+
+Save the earlier executable as `./out/24f93b4`, build the second revision
+with `bazel build //:rjaq` and run from the repository root. To validate
+the committed reports directly, skip the timing command and pass
+`docs/benchmarks/$suite-blocks-24f93b4.jsonl` to `--check-report`.
+
+```sh
+for suite in winners general
+do
+  set -- --suite "$suite" --rjaq ./bazel-bin/rjaq --before ./out/24f93b4 --repeat 7 --seed 617
+  taskset -c 26 python3 scripts/bench-queries.py "$@" > "out/$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py "$@" --check-report "out/$suite.jsonl" || exit 1
+done
+```
+
 ## Summing optional counters
 
 [Issue #63](https://github.com/Constantine3/rjaq/issues/63) concerns the

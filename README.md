@@ -126,6 +126,25 @@ with [explicit limits](docs/ai-benchmarks.md#explicit-group-limits).
 The six general controls ran 0.52%–7.16% slower. The ordinary evaluator
 took 4.47% longer on the same count.
 
+### Mixed winners in grouped logs
+
+For `group_by(.k) | map(max_by(.seq) | .n) | add` without a group budget,
+one exceptional result changes storage for at most 256 groups. In the
+[400,000-group comparison](docs/ai-benchmarks.md#mixed-winners-in-grouped-logs),
+peak RSS with a temporary string or a final decimal fell from 45.602 to
+17.891 MiB, matching the integer control. With a decimal in every group,
+time increased 5.84% and peak RSS increased 6.87%.
+
+Source builds `24f93b4` and `e9d825b` both reported `0.14.0`. Each cell
+shows median **ms / peak RSS in MiB** over 7 runs on Linux x86-64.
+
+| Values | `24f93b4` | `e9d825b` |
+|---|---:|---:|
+| Integers | 99.120 / 18.102 | 99.060 / 17.891 |
+| Temporary string | 115.608 / 45.602 | 95.644 / 17.891 |
+| One final decimal | 117.016 / 45.602 | 105.780 / 17.891 |
+| All decimals | 163.494 / 39.395 | 173.042 / 42.102 |
+
 ### Summing optional counters
 
 The [source build with #63](docs/ai-benchmarks.md#summing-optional-counters)
