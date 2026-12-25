@@ -143,6 +143,35 @@ rjaq --check 'error("must not run")'
 在 `--run-tests` 前指定 `--check` 会报用法错误（状态码 2）。
 `--run-tests` 后面的参数仍交给测试程序处理。`--` 之后停止解析选项。
 
+### 查看输入计划
+
+`--explain` 与 `--check` 执行相同的检查，读取相同的辅助文件。所有文件名都通过
+规划后，才按参数顺序向标准输出写入计划，每个输入占一行紧凑 JSON。规划失败时
+标准输出为空。该模式不会打开位置参数指定的文件，也不会读取输入记录。
+
+```sh
+rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
+# {"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"group_limits":true,"max_groups":null,"max_group_bytes":4194304,"spill_allowed":true}
+```
+
+- `file` 是传入的文件名，未指定时为 `<stdin>`。
+  `format` 是推断出的输入格式，或由 `--from` 指定的格式。
+- `plan` 表示读取策略，取值包括 `records`、`path`、`fields`、
+  `direct`、`summary`、`events`、`projected-events` 和 `aggregate`。
+- 读取器可增量处理输入时，`streaming` 为真。普通整批读取、空输入模式和需要
+  读取完整文本的 YAML、XML、TOML 均为假。增量折叠也可能等到输入结束才输出。
+- 首层分组表支持限制时，`group_limits` 为真，即使当前没有设置限制。
+  使用 `-s` 时，`length` 和 `group_by(.k) | length` 都使用 `aggregate`，
+  只有后者支持限制。
+- `max_groups` 和 `max_group_bytes` 是配置的整数上限，未设置时为 `null`。
+  只有设置字节预算且未指定 `--no-spill` 时，`spill_allowed` 才为真。
+  实际计数请在执行时用 `--group-stats` 查看。运行时是否回退、是否物化中间结果、
+  RSS 峰值和溢写量取决于数据。
+
+`--explain` 与 `--check`、`-i`、`-o` 或后续的 `--run-tests` 同用会报用法错误
+（状态码 2）。其他输出选项仍会经过校验，但不影响计划的 JSON 格式。
+计划包含文件名，不包含过滤器源码或变量绑定值。
+
 ### 查询可用的过滤器
 
 选择过滤器前，可用 `builtins` 查询当前可执行文件的能力。它按 jq 兼容的

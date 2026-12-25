@@ -51,6 +51,30 @@ struct InputFile<'a> {
     plan: planner::Plan<'a>,
 }
 
+impl InputFile<'_> {
+    // Only expose the selected reader and public options. In particular,
+    // never serialize the compiled plan, bindings or spill directory.
+    fn describe(&self) -> String {
+        let opts = self.opts;
+        let streaming = match &self.plan {
+            planner::Plan::Regular { .. } => !opts.null_input && !opts.slurp &&
+                !cli_formats::whole_text(self.format),
+            _ => true,
+        };
+        let limits = matches!(&self.plan, planner::Plan::Aggregate { group_limits: true, .. });
+        json::stringify(&Value::object(vec![
+            ("file".to_string(), Value::Str(self.path.to_string())),
+            ("format".to_string(), Value::Str(self.format.to_string())),
+            ("plan".to_string(), Value::Str(self.plan.strategy().to_string())),
+            ("streaming".to_string(), Value::Bool(streaming)),
+            ("group_limits".to_string(), Value::Bool(limits)),
+            ("max_groups".to_string(), opts.max_groups.map_or(Value::Null, builtins::size)),
+            ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
+            ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
+        ]))
+    }
+}
+
 impl Program {
     #[unconfined]
     fn apply(
@@ -124,13 +148,22 @@ impl Program {
     }
 
     // No reader or output transaction is needed to plan an input.
+    #[unconfined]
     fn preflight(&self, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+        let mut lines = String::new();
         if opts.files.is_empty() {
-            self.checked_plan("<stdin>", opts, report)?;
+            let file = self.checked_plan("<stdin>", opts, report)?;
+            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
         }
         for path in &opts.files {
-            self.checked_plan(path, opts, report)
+            let file = self.checked_plan(path, opts, report)
                 .map_err(|e| file_error(path, opts, report, e))?;
+            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
+        }
+        // A rejected later filename must not leave a partial list on stdout.
+        if opts.explain {
+            report.category = "io";
+            io::stdout().lock().write_all(lines.as_bytes()).map_err(output_error)?;
         }
         Ok(0)
     }
@@ -467,7 +500,7 @@ struct Records<R: Read + Drop> {
 impl<R: Read + Drop + 'static> Records<R> {
     #[unconfined]
     fn runtime(mut self, vars: Bindings, slurp: bool) -> Result<Runtime, Failure> {
-        if matches!(self.format.as_str(), "yaml" | "xml" | "toml") {
+        if cli_formats::whole_text(&self.format) {
             // These formats require UTF-8 up front. Keep parse errors in
             // stream order, including after any complete documents.
             let mut text = String::new();
@@ -610,7 +643,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         vars,
         printer,
     };
-    if opts.check {
+    if opts.check || opts.explain {
         return program.preflight(opts, report);
     }
     let result = if let Some(path) = &opts.output {

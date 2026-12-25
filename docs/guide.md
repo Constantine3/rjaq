@@ -156,6 +156,39 @@ Putting `--check` before `--run-tests` is a usage error (status 2).
 After `--run-tests` the remaining arguments belong to the test runner.
 After `--` option parsing ends.
 
+### Inspect the input plan
+
+`--explain` uses the same validation and auxiliary files as `--check`. It
+writes one compact JSON line per input to stdout, in argument order, only
+after every name passes planning. A planning failure leaves stdout empty.
+No positional files or input records are opened or read.
+
+```sh
+rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
+# {"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"group_limits":true,"max_groups":null,"max_group_bytes":4194304,"spill_allowed":true}
+```
+
+- `file` is the supplied name or `<stdin>` when no names were given.
+  `format` is the inferred input format or the `--from` override.
+- `plan` names the reader. Possible values are `records`, `path`, `fields`,
+  `direct`, `summary`, `events`, `projected-events` and `aggregate`.
+- `streaming` is true when the reader can process input incrementally.
+  Regular slurp, null input and whole-text YAML, XML and TOML reads report
+  false. An incremental fold may still wait for EOF before emitting output.
+- `group_limits` is true if the first grouping table supports limits, even
+  when none are set. With `-s`, `length` and `group_by(.k) | length` both
+  use `aggregate`. Only the latter supports limits.
+- `max_groups` and `max_group_bytes` are the configured integer limits or
+  `null` when absent. `spill_allowed` is true only with a byte budget and
+  without `--no-spill`. Use `--group-stats` during execution for observed
+  counters. Runtime fallback, materialization, peak RSS and spill volume
+  depend on the data.
+
+Combining `--explain` with `--check`, `-i`, `-o` or a following
+`--run-tests` is a usage error (status 2). Other output settings are
+validated but do not format the JSON plans. Neither filter source nor
+bound values appear in them. Filenames are visible.
+
 ### Check which filters are available
 
 Use `builtins` to query this executable before choosing a filter.
