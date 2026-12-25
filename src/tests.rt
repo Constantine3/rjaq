@@ -1893,6 +1893,27 @@ fn bsearch_keeps_integer_precision() {
 
 #[test]
 #[unconfined]
+fn jq_index_keeps_the_last_row_at_the_first_position() {
+    // jq 1.8.2 tests/jq.test, lines 2089–2091.
+    check(
+        r#"INDEX(range(5)|[., "foo\(.)"]; .[0])"#,
+        "null",
+        &[r#"{"0":[0,"foo0"],"1":[1,"foo1"],"2":[2,"foo2"],"3":[3,"foo3"],"4":[4,"foo4"]}"#],
+    );
+    check(
+        r#"INDEX(range(34),100; .%100) | [length,.["0"],keys_unsorted[0],keys_unsorted[33]]"#,
+        "null",
+        &[r#"[34,100,"0","33"]"#],
+    );
+    check(r#"def tostring: "x"; INDEX(.)"#, "[1,2]", &[r#"{"1":1,"2":2}"#]);
+    check("def INDEX(f): f,f; INDEX(7)", "null", &["7", "7"]);
+    check("def INDEX(s;k): k; INDEX(error;8)", "null", &["8"]);
+    check("try INDEX(.[]; .,error(42)) catch .", "[1,2]", &["42"]);
+    check("label $out | INDEX(1,break $out;.)", "null", &[]);
+}
+
+#[test]
+#[unconfined]
 fn from_entries_keeps_the_first_key_and_last_value_across_batches() {
     check(
         r#"[range(600) | {key:(.%70),value:.}] +

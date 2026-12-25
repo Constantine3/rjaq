@@ -312,6 +312,47 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(source.stat().st_mode & 0o777, 0o640)
             self.assertEqual(set(source.parent.iterdir()), {source, dest})
 
+    def test_stream_index(self):
+        # Fixed expectations also run without the jq 1.8.2 oracle.
+        rows = b'[{"id":"a"},{"id":"b"}]'
+        index = b'{"a":{"id":"a"},"b":{"id":"b"}}\n'
+        wide = {str(i): i for i in range(34)}
+        wide["0"] = 100
+        for program in filter(None, [self.program, self.jq]):
+            for query, data, want in [
+                ('INDEX(.id)', rows, index),
+                ('INDEX(.[]; .id)', rows, index),
+                ('INDEX(.id)', b'{"one":{"id":"a"},"two":{"id":"b"}}', index),
+                ('INDEX(empty)', rows, b'{}\n'),
+                ('INDEX(empty; .)', b'null', b'{}\n'),
+                ('INDEX(.id)', b'[{"id":7},{"id":"7","n":2}]', b'{"7":{"id":"7","n":2}}\n'),
+                ('INDEX(.[]; .id, "all")', rows,
+                 b'{"a":{"id":"a"},"all":{"id":"b"},"b":{"id":"b"}}\n'),
+                ('INDEX(. ; null,true,false,2,[1],{a:0})', b'2',
+                 b'{"null":2,"true":2,"false":2,"2":2,"[1]":2,"{\\"a\\":0}":2}\n'),
+                ('INDEX(range(34),100; .%100)', b'null',
+                 (json.dumps(wide, separators=(",", ":")) + "\n").encode()),
+                ('INDEX(inputs; .id)', b'null {"id":"a"} {"id":"b"}', index),
+                ('def INDEX(f): 8; INDEX(error)', rows, b'8\n'),
+                ('index("b")', b'"abc"', b'1\n'),
+            ]:
+                with self.subTest(program=program, query=query, data=data):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+            for query, status, message in [
+                ('INDEX(.)', 5, None),
+                ('INDEX(1,error("late");.)', 5, b'late'),
+                ('INDEX(1,2; .,error("key"))', 5, b'key'),
+                ('INDEX', 3, b'INDEX/0'),
+                ('INDEX(1;2;3)', 3, b'INDEX/3'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], b'null')
+                    self.assertEqual((p.returncode, p.stdout), (status, b""))
+                    self.assertTrue(p.stderr)
+                    if message:
+                        self.assertIn(message, p.stderr)
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
