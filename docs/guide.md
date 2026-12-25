@@ -1309,7 +1309,10 @@ the tested tree, Rattle revision and checksums.
 
 To rerun just the installation checks, use the same clean checkout, staged
 binary and `SHA256SUMS`. Set `BEFORE` to the previous release asset. Keep
-`TMPDIR` short enough for Homebrew's Unix sockets.
+`TMPDIR` short enough for Homebrew's Unix sockets. If Homebrew reports
+`Inherited sandbox permits writes to` for the private copy, set `TMPDIR` to a
+short, writable scratch directory outside `/tmp` and retry with Homebrew's
+sandbox enabled.
 
 ```sh
 python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew --previous-binary "$BEFORE"

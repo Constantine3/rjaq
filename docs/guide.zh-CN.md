@@ -1122,7 +1122,9 @@ unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
 
 若只想重跑安装检查，使用同一份干净的源码、暂存的二进制文件和 `SHA256SUMS`。
 把 `BEFORE` 设为上一版发布文件。请使用较短的 `TMPDIR` 路径，以免超出 Homebrew
-使用的 Unix 套接字路径长度限制。
+使用的 Unix 套接字路径长度限制。如果 Homebrew 对独立副本报错
+`Inherited sandbox permits writes to`，请把 `TMPDIR` 设为 `/tmp` 之外路径较短、
+可写的临时目录，保持 Homebrew 沙箱开启并重试。
 
 ```sh
 python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew --previous-binary "$BEFORE"
