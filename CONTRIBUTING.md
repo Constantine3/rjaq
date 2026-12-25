@@ -79,6 +79,10 @@ explains how to compare results with jq and jaq.
 
 ## Request review
 
+Pushing a new commit cancels superseded checks on that pull request.
+Look for both `checks` and `core` on the latest revision. Runs on other
+pull requests, pushes to `main` and manual runs proceed independently.
+
 Open a focused pull request against `main`. Link any related issues, explain
 what changes for users and list the commands you ran, results and untested
 cases. Highlight changes in output, errors or resource use. If you update
