@@ -180,12 +180,13 @@ def measure(argv, case, root):
     rss, output = root / "rss", root / "stdout"
     cmd = ["/usr/bin/time", "-o", rss, "-f", "%M", *argv]
     with case.source.open("rb") as data, output.open("wb") as out:
+        target = subprocess.PIPE if (case.labels or {}).get("capture") == "pipe" else out
         start = time.perf_counter_ns()
-        proc = subprocess.run(cmd, stdin=data, stdout=out, stderr=subprocess.PIPE)
+        proc = subprocess.run(cmd, stdin=data, stdout=target, stderr=subprocess.PIPE)
         ms = (time.perf_counter_ns() - start) / 1e6
     if proc.returncode or proc.stderr:
         raise ValueError(f"exit {proc.returncode}, stderr={proc.stderr[:200]!r}")
-    actual = output.read_bytes()
+    actual = proc.stdout if proc.stdout is not None else output.read_bytes()
     if actual != case.expected:
         raise ValueError(f"stdout mismatch, SHA-256 {digest(actual)}, expected {digest(case.expected)}")
     return [ms, int(rss.read_text()) / 1024]
@@ -293,6 +294,23 @@ def run(args, root):
         return
     for row in summarize(jobs, samples, args.repeat).values():
         print(json.dumps(row))
+
+
+def projections(root, widths=(16, 32, 33, 64), count=20_000):
+    """Check the complete materialized output, including the captured pipe."""
+    source = root / "objects.json"
+    rows = [{"x": {"y": i % 97}} for i in range(count)]
+    source.write_text(json.dumps(rows) + "\n")
+    cases = {}
+    for width in widths:
+        want = compact([{f"f{j}": row["x"]["y"] for j in range(width)} for row in rows])
+        for name, path in [("dot", ".x.y"), ("bracket", '.x["y"]')]:
+            query = "map({" + ",".join(f"f{j}:{path}" for j in range(width)) + "})"
+            cases[f"columns{width}.{name}"] = Case(source, ["-c", query], want, {"capture": "pipe"})
+    return cases
+
+
+SUITES["projections"] = projections
 
 
 def main():

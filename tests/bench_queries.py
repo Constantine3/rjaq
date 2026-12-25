@@ -213,6 +213,26 @@ class SelectionQueries(unittest.TestCase):
                     self.assertEqual(cases[prefix + name].expected, b"314\n")
 
 
+class MapProjectionQueries(unittest.TestCase):
+    def test_spelling_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = bench.projections(Path(tmp), count=98)
+            self.assertEqual(len(cases), 8)
+            for width in (16, 32, 33, 64):
+                dot = cases[f"columns{width}.dot"]
+                bracket = cases[f"columns{width}.bracket"]
+                self.assertEqual(dot.source, bracket.source)
+                self.assertEqual(dot.expected, bracket.expected)
+                self.assertEqual(dot.args[1].count(".x.y"), width)
+                self.assertEqual(bracket.args[1].count('.x["y"]'), width)
+                self.assertEqual(dot.labels, {"capture": "pipe"})
+                rows = json.loads(dot.expected)
+                self.assertEqual(len(rows), 98)
+                self.assertEqual(list(rows[0]), [f"f{i}" for i in range(width)])
+                self.assertEqual(rows[96][f"f{width - 1}"], 96)
+                self.assertEqual(rows[97]["f0"], 0)
+
+
 class EquivalentHarness(Harness):
     suite = "equivalent"
 
