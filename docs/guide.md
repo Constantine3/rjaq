@@ -146,6 +146,26 @@ printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
 # [7,8,null]
 ```
 
+### Select a text formatter at runtime
+
+The jq 1.8.2 extension `format(name)` runs each selected formatter on
+the original input in order. Use `text`, `json`, `csv`, `tsv`, `html`,
+`uri`, `urid`, `sh`, `base64` or `base64d`. Unknown names and non-string
+arguments raise catchable errors. An empty name stream produces no output.
+
+```sh
+rjaq -nc '"a b&" | format("uri","html")'
+# "a%20b%26"
+# "a b&amp;"
+printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
+# "%E9%9B%AA"
+```
+
+The names select the built-in formatters directly, even if a local filter
+shadows a static formatter. The same XJON and byte-string rules apply as
+with the static forms. For example, `base64d` can preserve non-UTF-8 bytes.
+Use Unicode JSON for portable results across rjaq and jq.
+
 ### Output files and exit status
 
 Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,

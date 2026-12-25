@@ -138,6 +138,25 @@ printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
 # [7,8,null]
 ```
 
+### 在运行时选择文本格式化器
+
+jq 1.8.2 扩展 `format(name)` 会按顺序对原始输入运行每个选中的格式化器。
+可用名称有 `text`、`json`、`csv`、`tsv`、`html`、`uri`、`urid`、
+`sh`、`base64` 和 `base64d`。未知名称和非字符串参数会引发可捕获的错误。
+名称流为空时不输出结果。
+
+```sh
+rjaq -nc '"a b&" | format("uri","html")'
+# "a%20b%26"
+# "a b&amp;"
+printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
+# "%E9%9B%AA"
+```
+
+即使局部过滤器覆盖了静态格式化器，这些名称仍直接选择内置实现。
+XJON 和字节字符串沿用静态形式的规则。例如，`base64d` 可保留非 UTF-8 字节。
+如需在 rjaq 和 jq 间移植，请使用 Unicode JSON。
+
 ### 输出文件与退出码
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。

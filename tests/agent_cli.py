@@ -130,6 +130,51 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_dynamic_formatter(self):
+        for name, data, want in [
+            ("text", b'"hello"', b'"hello"\n'),
+            ("json", b'{"x":1}', b'"{\\"x\\":1}"\n'),
+            ("csv", b'["a",2]', b'"\\"a\\",2"\n'),
+            ("tsv", b'["a",2]', b'"a\\t2"\n'),
+            ("html", b'"a b&"', b'"a b&amp;"\n'),
+            ("uri", b'"a b&"', b'"a%20b%26"\n'),
+            ("urid", b'"a%20b"', b'"a b"\n'),
+            ("sh", b'"foo"', b'"\'foo\'"\n'),
+            ("base64", b'"f"', b'"Zg=="\n'),
+            ("base64d", b'"Zg=="', b'"f"\n'),
+            ("uri", '"雪"'.encode(), b'"%E9%9B%AA"\n'),
+        ]:
+            for program in filter(None, [self.program, self.jq]):
+                for args in (["@" + name], ["--arg", "fmt", name, "format($fmt)"]):
+                    with self.subTest(program=program, name=name, args=args):
+                        p = run(program, ["-c", *args], data)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+
+        for program in filter(None, [self.program, self.jq]):
+            for query, want in [
+                ('format("uri","html")', b'"a%20b%26"\n"a b&amp;"\n'),
+                ('format("uri","uri")', b'"a%20b%26"\n"a%20b%26"\n'),
+                ('format(empty)', b''),
+                ('first(format("text",error("late")))', b'"a b&"\n'),
+                ('def format(f): 4; format(error)', b'4\n'),
+                ('try format("htmld") catch .', b'"htmld is not a valid format"\n'),
+                ('try format(false) catch .', b'"boolean (false) is not a valid format"\n'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], b'"a b&"')
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+            for query, code, output, message in [
+                ('format("uri","unknown")', 5, b'"a%20b%26"\n', b'unknown is not a valid format'),
+                ('format("@uri")', 5, b'', b'not a valid format'),
+                ('format(1)', 5, b'', b'not a valid format'),
+                ('format', 3, b'', b'format/0'),
+                ('format("text";0)', 3, b'', b'format/2'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-c", query], b'"a b&"')
+                    self.assertEqual((p.returncode, p.stdout), (code, output))
+                    self.assertIn(message, p.stderr)
+
     def test_in_place_lookup_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "a.json")

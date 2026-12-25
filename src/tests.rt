@@ -1303,6 +1303,29 @@ fn formatter_errors_use_the_adjacent_literal_token() {
 
 #[test]
 #[unconfined]
+fn dynamic_format_uses_only_builtin_text_formatters() {
+    for (name, input) in [
+        ("text", r#""hello""#), ("json", r#"{"x":1}"#),
+        ("csv", r#"["a",2]"#), ("tsv", r#"["a",2]"#),
+        ("html", r#""a b&""#), ("uri", r#""a b&""#),
+        ("urid", r#""a%20b""#), ("sh", r#""foo""#),
+        ("base64", r#""f""#), ("base64d", r#""Zg==""#),
+    ] {
+        let expected = run(&format!("@{}", name), input).unwrap();
+        let actual = run(&format!(r#"format("{}")"#, name), input).unwrap();
+        assert_eq!(actual, expected);
+    }
+    check(r#"format(empty)"#, "1", &[]);
+    check(r#"try format("htmld") catch false"#, "1", &["false"]);
+    check(r#"try format(3) catch false"#, "1", &["false"]);
+    check(r#"first(format("text",error))"#, r#""雪""#, &[r#""雪""#]);
+    check(r#"def format(f): 7; format(error)"#, "1", &["7"]);
+    check(r#"def @html: 7; format("html")"#, r#""&""#, &[r#""&amp;""#]);
+    check(r#"def @mine: 7; try format("mine") catch false"#, "1", &["false"]);
+}
+
+#[test]
+#[unconfined]
 fn builtin_formatters_in_maps_and_products() {
     check("map(@html)", r#"[1,true,"<&",null]"#, &[r#"["1","true","&lt;&amp;","null"]"#]);
     check("def @html: ., .+1; map(@html)", "[2,4]", &["[2,3,4,5]"]);
