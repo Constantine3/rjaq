@@ -128,6 +128,9 @@ def check_benchmarks(work, check):
     check(1, f"no measurements for {label}")
     fixture(rows=[dict(row, samples=[])])
     check(1, f"missing samples for {label}")
+    for invalid in (None, [1], [True, 2], [0, 2], [1, -1], [1, "2"]):
+        fixture(rows=[dict(row, samples=[[1, 2], invalid])])
+        check(1, f"invalid sample 2 for {label}")
     fixture(rows=[row, dict(row, version="rjaq 7.7.7")])
     check(1, f"reports rjaq 7.7.7, expected {label}")
     for kind in ("current", "historical"):
@@ -143,6 +146,13 @@ def check_benchmarks(work, check):
     for doc in docs:
         doc.write_text(doc.read_text() + f"\n### Source\n\n{label} (source)\n")
     check(0, ok)
+    # A source build can share the release version and have its own binary.
+    source_table = ("\n## Source build\n\n| Role | Version | Executable SHA-256 |\n|---|---|---|\n"
+                    f"| `rjaq` | {version} | `{'b' * 64}` |\n")
+    report.write_text(text + source_table)
+    check(0, ok)
+    report.write_text(text.replace(digest, "missing") + source_table.replace("b" * 64, digest))
+    check(1, f"needs one release asset digest for {label}")
 
 
 def main():

@@ -2,6 +2,7 @@
 
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -82,10 +83,13 @@ def check_release():
     # A historical comparison keeps the identity recorded in its report.
     # A current one must also describe the CLI and the packaged executable.
     version = measured.removeprefix("rjaq ")
-    identities = re.findall(r"^\| `rjaq` \| ([^ |]+) \| `([0-9a-f]{64})` \|$",
-                             REPORT.read_text(encoding="utf-8"), re.M)
+    # Source comparisons elsewhere may use the same table format and version.
+    report = REPORT.read_text(encoding="utf-8")
+    section = report.partition("\n### Measurement log\n")[2]
+    section = re.split(r"^#{1,3} ", section, maxsplit=1, flags=re.M)[0]
+    identities = re.findall(r"^\| `rjaq` \| ([^ |]+) \| `([0-9a-f]{64})` \|$", section, re.M)
     if len(identities) != 1 or identities[0][0] != version:
-        raise ValueError(f"{REPORT} needs one release asset digest for {measured}")
+        raise ValueError(f"{REPORT} needs one release asset digest for {measured} in 'Measurement log'")
     digest = identities[0][1]
     if kind == "current":
         source = Path("src/main.rt").read_text(encoding="utf-8")
@@ -117,6 +121,12 @@ def check_release():
                 raise ValueError(f"{log}:{number} SHA-256 differs from the {measured} release asset")
             if not isinstance(row.get("samples"), list) or not row["samples"]:
                 raise ValueError(f"{log}:{number} missing samples for {measured}")
+            for i, pair in enumerate(row["samples"], 1):
+                if (not isinstance(pair, list) or len(pair) != 2
+                        or not all(type(v) in (int, float) and 0 <= v < math.inf for v in pair)
+                        or pair[0] == 0):
+                    raise ValueError(f"{log}:{number} invalid sample {i} for {measured}, "
+                                     "expected positive ms and nonnegative peak RSS")
             found = True
     if not found:
         raise ValueError(f"{log} has no measurements for {measured}")
