@@ -892,6 +892,33 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 完整测试包含 716 项集成和 REPL 检查、579 个手册示例、100 条 shell 命令和
 133 项补充命令行检查。只有原始 Rust 测试套件会直接调用 Rust 内部 API。
 
+### 对比两个本地构建
+
+将 `BEFORE` 和 `AFTER` 设为可信的本地可执行文件，在仓库根目录运行
+[离线对比工具](../tests/upgrade.py)。每次运行都要指定新目录。
+复现失败时，将用例标识传给 `--case`。
+
+```sh
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --output out/upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --output out/one --case dotfile
+python3 tests/upgrade_checks.py
+```
+
+工具在 `report.json` 中记录两端的版本和 SHA-256。每个程序的每条用例都使用独立的
+空工作目录，超时时间为 5 秒。退出码 0 表示所选用例全部通过或符合允许的变更，
+退出码 1 表示有差异或结果错误，退出码 2 表示准备或调用出错。
+工具逐字节检查标准输出、默认标准错误和文件，同时核对状态，能识别两个程序返回
+相同错误结果的情况。
+
+本地失败文件（如 `dotfile.json`）包含参数、十六进制编码的标准输入和初始文件，
+以及实际和预期输出流与文件。状态为空表示超时。请在本地检查复现文件。
+分享时只使用 `report.json`，其中不含路径、输入数据或程序输出。
+
+默认情况下，从 0.14.0 到 0.15.0 的对比会标出两项[已有记录的变更](compatibility.md#scripting-options)。
+指定 `--allow-known` 后，只有该方向且结果完全符合预期时才会标为 `transition`。
+`dotfile` 从 CSV 变为 JSON。`in-place-conflict` 从清空文件并成功退出，
+变为拒绝操作并保留原文件。显式指定 `--to csv` 和 `--to json` 时，两端结果仍须一致。
+
 ### 拉取请求检查
 
 [GitHub Actions 工作流](../.github/workflows/ci.yml)在每个拉取请求、推送到 `main` 的提交

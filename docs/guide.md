@@ -1031,6 +1031,37 @@ The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
+### Compare two local builds
+
+Set `BEFORE` and `AFTER` to trusted local executables. Run the [offline
+comparison](../tests/upgrade.py) from the repository root. Give each run a
+fresh directory. To repeat a failure, pass its identifier to `--case`.
+
+```sh
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --output out/upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --output out/one --case dotfile
+python3 tests/upgrade_checks.py
+```
+
+The runner records each version and SHA-256 in `report.json`. Each case
+uses a clean working directory per executable and a 5-second timeout.
+Exit 0 means all selected cases passed or matched an allowed transition.
+Exit 1 means a difference or an incorrect answer. Exit 2 signals a setup
+or invocation error. The checks include exact stdout, default stderr,
+status and files, even when both executables produce the same wrong bytes.
+
+A local failure file such as `dotfile.json` includes arguments, hex-encoded
+stdin and starting files, plus observed and expected streams and files.
+A null status indicates a timeout. Inspect replays locally. Share only
+`report.json`, which omits paths, input data and program output.
+
+By default the 0.14.0 to 0.15.0 comparison flags both [documented
+changes](compatibility.md#scripting-options). With `--allow-known` it
+reports `transition` only for exact results in that direction.
+For `dotfile`, CSV becomes JSON. For `in-place-conflict`, truncation
+with success becomes rejection with the original file intact.
+Explicit `--to csv` and `--to json` must still agree.
+
 ### Pull request checks
 
 The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs

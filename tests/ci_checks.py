@@ -222,6 +222,7 @@ def main():
         check_compiler_mismatch(work)
         check_differential_failure(work)
         check_planner_failure(work)
+        subprocess.run([sys.executable, ROOT / "tests/upgrade_checks.py"], check=True)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
 
 
