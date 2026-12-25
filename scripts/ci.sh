@@ -42,10 +42,10 @@ if [[ $1 == core ]]; then
     # Each replay requires a new report directory, including on a local rerun.
     mkdir -p out/core
     upgrade_dir=$(mktemp -d out/core/upgrade.XXXXXXXX)
-    if ! python3 tests/upgrade.py --before "$program" --after "$program" --agent-cli both \
-            --output "$upgrade_dir/report"; then
+    profiles=(--agent-cli both --discovery both --current-inventory)
+    if ! python3 tests/upgrade.py --before "$program" --after "$program" "${profiles[@]}" --output "$upgrade_dir/report"; then
         echo "See $upgrade_dir/report. Replay locally with a fresh output directory:" >&2
-        echo "python3 tests/upgrade.py --before $program --after $program --agent-cli both --case CASE --output NEW_DIR" >&2
+        echo "python3 tests/upgrade.py --before $program --after $program ${profiles[*]} --case CASE --output NEW_DIR" >&2
         exit 1
     fi
     exit 0

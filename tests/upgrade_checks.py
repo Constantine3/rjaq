@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import discovery
 from upgrade import cases, compare_discovery, differences, execute, probe_discovery, Result
@@ -101,6 +102,22 @@ assert not list(Path('.').iterdir())
             row, _ = self.check(bad, bad, "discovery", 1, profile="both")
             self.assertEqual(row["before_errors"], ["missing"])
             self.assertEqual(row["after_errors"], ["missing"])
+
+    def test_source_inventory_can_grow_without_changing_older_profiles(self):
+        prior = self.inventory("prior", discovery.BASE_OPTIONS)
+        expanded = discovery.BASE_OPTIONS + ["--z-next"]
+        candidate = self.inventory("candidate", expanded)
+        builds = [dict(discovery=True)] * 2
+        with patch.object(discovery, "OPTIONS", expanded):
+            row = compare_discovery([prior, candidate], builds, self.root, 2)
+            self.assertEqual(row["outcome"], "addition")
+            self.assertEqual([s["count"] for s in row["inventories"]], [43, 44])
+            self.assertEqual(compare_discovery([candidate, prior], builds, self.root, 2)["outcome"], "fail")
+            row = compare_discovery([prior, prior], builds, self.root, 2, current=True)
+            self.assertEqual(row["before_errors"], ["current-inventory"])
+            self.assertEqual(row["after_errors"], row["before_errors"])
+            row = compare_discovery([candidate, candidate], builds, self.root, 2, current=True)
+            self.assertEqual(row["outcome"], "pass")
 
     def test_discovery_schema_and_framing(self):
         names = discovery.OPTIONS

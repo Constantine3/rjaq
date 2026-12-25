@@ -12,6 +12,8 @@
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
+- [发布验证](docs/guide.zh-CN.md)在封存和重新打包后续候选版时，会核对 `upgrade.json`
+  中的选项数量和摘要。0.17.0 验证包仍按原有 22 项用例检查。
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

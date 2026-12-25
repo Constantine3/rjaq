@@ -14,6 +14,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- [Release verification](docs/guide.md) now checks the option counts and
+  digests in `upgrade.json` when sealing and repacking later candidates.
+  The 0.17.0 archive keeps its original 22 cases.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

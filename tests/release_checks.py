@@ -14,8 +14,13 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+import discovery
 import upgrade
 from upstream import inventory
+
+
+# Independent fixture for the sorted long names, joined by LF without a trailing LF.
+OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
 
 
 def upstream_rows(digest):
@@ -165,6 +170,45 @@ class ReleaseChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "previous release checksum"):
                     release.previous_asset(root, prior, local)
                 run.assert_not_called()
+
+    def test_upgrade_profiles(self):
+        for previous, candidate, agent, discovery in [
+            ("v0.16.0", "v0.17.0", "after", None),
+            ("v0.17.0", "v1.2.3", "both", "after"),
+            ("v1.2.2", "v1.2.3", "both", "both"),
+        ]:
+            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                old = root / "baseline"
+                old.write_bytes(b"verified baseline")
+                baseline = (previous, release.metadata(previous, release.sha(old)))
+
+                def run(argv, *, check):
+                    self.assertTrue(check)
+                    self.assertEqual(argv[argv.index("--agent-cli") + 1], agent)
+                    if discovery is None:
+                        self.assertNotIn("--discovery", argv)
+                    else:
+                        self.assertEqual(argv[argv.index("--discovery") + 1], discovery)
+                    raise subprocess.CalledProcessError(1, argv)
+
+                with patch("subprocess.run", side_effect=run), self.assertRaises(subprocess.CalledProcessError):
+                    release.compare_upgrade(root, "abc", candidate, baseline, old)
+                self.assertFalse((root / "upgrade.json").exists())
+
+    def test_failed_verification_clears_prior_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = root / "out/v1.2.3/release.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text("previous success")
+            with patch.object(release, "ROOT", root), patch("os.chdir"), \
+                    patch.object(release, "output", side_effect=["", "abc"]), \
+                    patch.object(release, "verify", side_effect=ValueError("failed discovery")), \
+                    patch.object(sys, "argv", ["release.py", "verify", "v1.2.3"]):
+                with self.assertRaisesRegex(ValueError, "failed discovery"):
+                    release.main()
+            self.assertFalse(receipt.exists())
 
     def test_invalid_predecessor_stops_before_ci(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -316,6 +360,10 @@ else:
 
 class ReportChecks(unittest.TestCase):
     def setUp(self):
+        # The ordinary fixtures model two equal inventories even if the CLI grows.
+        current = patch.object(discovery, "OPTIONS", discovery.BASE_OPTIONS.copy())
+        current.start()
+        self.addCleanup(current.stop)
         self.notices = {"licenses/LICENSE": b"test license\n"}
         licenses = patch.object(release, "license_files", return_value=self.notices)
         licenses.start()
@@ -338,11 +386,13 @@ class ReportChecks(unittest.TestCase):
             self.addCleanup(mock.stop)
         self.upgrade = self.root / "upgrade.json"
         self.comparison = dict(
-            schema=2, revision="abc", tree="tree",
-            before=dict(version="1.2.2", sha256=self.prior["sha256"], agent_cli=True),
-            after=dict(version="1.2.3", sha256=self.digest, agent_cli=True),
+            schema=3, revision="abc", tree="tree",
+            before=dict(version="1.2.2", sha256=self.prior["sha256"], agent_cli=True, discovery=True),
+            after=dict(version="1.2.3", sha256=self.digest, agent_cli=True, discovery=True),
             cases=[dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
                         timed_out=[False, False]) for c in upgrade.cases()])
+        self.comparison["cases"].append(dict(id="discovery", outcome="pass", changed=[], before_errors=[],
+                                             after_errors=[], timed_out=[False, False], inventories=[OPTIONS, OPTIONS]))
         self.upgrade.write_text(json.dumps(self.comparison))
         self.upstream = upstream_rows(self.digest)
         self.report = self.root / "upstream.jsonl"
@@ -436,6 +486,9 @@ class ReportChecks(unittest.TestCase):
             with self.subTest(old=old):
                 release.previous_release.return_value = ("v" + old, release.metadata("v" + old, self.prior["sha256"]))
                 report = json.loads(self.upgrade.read_bytes())
+                report["schema"] = 2
+                report["cases"].pop()
+                del report["before"]["discovery"], report["after"]["discovery"]
                 report["before"].update(version=old, agent_cli=False)
                 report["after"].update(version=new, agent_cli=new == "0.17.0")
                 def check():
@@ -449,6 +502,70 @@ class ReportChecks(unittest.TestCase):
                 next(r for r in report["cases"] if r["id"] in changes)["changed"] = []
                 with self.assertRaisesRegex(ValueError, "upgrade.json"):
                     check()
+
+    def test_first_discovery_inventory(self):
+        release.previous_release.return_value = ("v0.17.0", release.metadata("v0.17.0", self.prior["sha256"]))
+        report = self.comparison
+        report["before"].update(version="0.17.0", discovery=False)
+        row = report["cases"][-1]
+        row.update(outcome="addition", changed=["inventory"], inventories=[None, OPTIONS])
+        self.upgrade.write_text(json.dumps(report))
+        self.assertEqual(self.verify(fresh=True), self.digest)
+        self.assertEqual(self.verify(), self.digest)
+        for change in [dict(outcome="pass"), dict(changed=[]), dict(inventories=[OPTIONS, OPTIONS]),
+                       dict(inventories=[None, None])]:
+            self.upgrade.write_text(json.dumps(dict(report, cases=[*report["cases"][:-1], dict(row, **change)])))
+            with self.assertRaisesRegex(ValueError, "upgrade.json expected discovery"):
+                self.verify(fresh=True)
+
+    def test_additive_discovery_inventory(self):
+        expanded = discovery.BASE_OPTIONS + ["--z-next"]
+        candidate = dict(count=44, sha256="5aa325a0a98e3ba53d89d4ea5b22accbcfe443583f7ec035b1ea864354fae415")
+        row = self.comparison["cases"][-1]
+        with patch.object(discovery, "OPTIONS", expanded):
+            # Stale equal inventories cannot pass for a larger candidate.
+            with self.assertRaisesRegex(ValueError, "upgrade.json expected discovery"):
+                self.verify(fresh=True)
+            row.update(outcome="addition", changed=["inventory"], inventories=[OPTIONS, candidate])
+            self.upgrade.write_text(json.dumps(self.comparison))
+            self.verify(fresh=True)
+            self.verify()
+            for inventories in ([candidate, candidate], [candidate, OPTIONS], [OPTIONS, OPTIONS]):
+                row.update(inventories=inventories)
+                self.upgrade.write_text(json.dumps(self.comparison))
+                with self.assertRaisesRegex(ValueError, "upgrade.json expected discovery"):
+                    self.verify(fresh=True)
+        with patch.object(discovery, "OPTIONS", discovery.BASE_OPTIONS[:-1]):
+            with self.assertRaisesRegex(ValueError, "removed option"):
+                self.verify(fresh=True)
+
+    def test_discovery_evidence_on_seal_and_repack(self):
+        report = self.comparison
+        *others, row = report["cases"]
+        renamed = dict(OPTIONS, sha256="d" * 64)
+        for mutation in [
+            dict(cases=others), dict(cases=[*others, row, row]), dict(cases=[*others[:-1], row, row]),
+            dict(cases=[row, *others]), dict(schema=2),
+            dict(before=dict(report["before"], discovery=1)), dict(after=dict(report["after"], discovery=False)),
+            dict(revision="stale"), dict(tree="old"), dict(after=dict(report["after"], sha256=self.prior["sha256"])),
+            *(dict(cases=[*others, dict(row, **change)]) for change in [
+                dict(id="capabilities"), dict(outcome="addition"), dict(path="/private"),
+                dict(timed_out=[0, False]), dict(after_errors=["missing"]), dict(inventories=[OPTIONS]),
+                dict(inventories=[None, OPTIONS]), dict(inventories=[OPTIONS, dict(OPTIONS, count=43.0)]),
+                dict(inventories=[renamed, renamed]), dict(inventories=[OPTIONS, dict(OPTIONS, names=[])]),
+            ]),
+        ]:
+            with self.subTest(mutation=mutation):
+                self.upgrade.write_text(json.dumps(dict(report, **mutation)))
+                with self.assertRaisesRegex(ValueError, "upgrade.json"):
+                    self.verify(fresh=True)
+                self.assertEqual(self.marker.read_bytes(), b"")
+                self.assertFalse(self.archive.exists())
+                # Even a manifest recomputed for the altered report must fail.
+                self.marker.write_bytes(release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS}))
+                with self.assertRaisesRegex(ValueError, "upgrade.json"):
+                    self.verify()
+                self.assertFalse(self.archive.exists())
 
     def test_upgrade_repack_and_failed_rerun(self):
         self.verify(fresh=True)

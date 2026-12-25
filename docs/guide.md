@@ -1109,10 +1109,11 @@ documented error codes, logical counters and matching `aggregate` plan.
 A successful `--explain` replacing the older usage error is an
 `addition` only when the new profile applies to the second build alone.
 
-Report schema 2 records each profile. For example, `recovery after stderr[1].status`
+Report schema 2 records each preflight profile. For example, `recovery after stderr[1].status`
 identifies the first stderr record in the second build. JSON false cannot
 replace numeric 0. The [upgrade guide](scripting.md) describes the underlying
-scripting behavior.
+scripting behavior. Add `--discovery` to select report schema 3 and pin
+which builds must list their options. This is independent of preflight.
 
 ### Pull request checks
 
@@ -1123,7 +1124,8 @@ on the same pull request.
 The `checks` job covers the dialect, bilingual documentation, charts and
 release metadata. It also rejects broken fixtures and replays a failed
 differential case. It tests the upgrade, benchmark and streaming harnesses
-offline. Run it without a compiler from the repository root.
+offline and rejects altered inventory evidence on sealing and repacking.
+Run it without a compiler from the repository root.
 
 ```sh
 ./scripts/ci.sh check
@@ -1135,7 +1137,9 @@ The `core` job uses the [prebuilt compiler](#build) to build the CLI and
 test harness, checks both Rattle verdicts and runs the native tests.
 It then reuses the same executable for the standalone CLI suite, including
 streaming and spills, differential and planner comparisons and a self-upgrade
-with independent expected answers for 22 cases. It needs no baseline, jq or jaq.
+with 22 behavioral cases plus discovery. `--discovery both --current-inventory`
+checks each side against the exact source inventory, so identical omissions fail. This offline
+comparison needs no baseline, jq or jaq.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
 saves the case and both commands in `out/core/planner/failure.json` with
@@ -1229,13 +1233,14 @@ Before a release, use a clean, trusted checkout on a quiet Linux x86-64
 machine with AVX2, the [build prerequisites](#build), the test tools above,
 GNU time and curl. Allow space under `TMPDIR` for large inputs and spill
 files. On a development checkout that still prints the last release
-version, run the checks independently. Set `BEFORE` to a verified release
-binary and use a fresh output directory. These checks do not seal an archive.
+version, run the checks independently. Set `BEFORE` to the verified 0.17.0
+release and use a fresh output directory. Both programs support preflight.
+Only the development build lists options. These checks do not seal an archive.
 
 ```sh
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
-python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --output out/dev-upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
 
 Run release verification only on a clean, committed candidate with its own
@@ -1321,11 +1326,19 @@ unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
 ```
 
 Inspect `upgrade.json` for the commit, source tree, both versions, executable
-digests and the 22 ordered cases. Each must pass without errors or timeouts.
-Only the documented 0.14.0 to 0.15.0 file transitions and the first supported
-`--explain` addition have separate outcomes. The manifest covers the report.
-Repacking checks the same identities and outcomes again. Older archives
-without this report require fresh verification.
+digests and ordered results. Reports through 0.17.0 keep schema 2 and 22
+cases, including the documented 0.14.0 to 0.15.0 file transitions and the
+first `--explain` addition where applicable. Later candidates require schema 3
+and a final `discovery` row. The helper pins each side by tag. It expects
+an `addition` from 0.17.0 or when new names appear, and a `pass` for
+unchanged inventories. Keep the published set fixed when extending the
+source list. For example, an upgrade from 43 to 44 names requires only
+43 on the older side. Removing a name fails. For each supported side
+the helper checks the count and SHA-256 of the sorted names
+joined by LF without a trailing LF. No errors or timeouts are allowed.
+The manifest covers the report. Repacking checks the same identities and
+outcomes again. Archives without this report require fresh verification.
+Starting a new `verify` run invalidates the prior `release.json` for that tag.
 
 The dry run never publishes. It rejects inconsistent metadata and exercises
 the [negative tests](../tests/release_checks.py). It compares two new source

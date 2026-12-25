@@ -957,9 +957,10 @@ python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after -
 `aggregate` 计划。只有第二个构建使用新接口时，`--explain` 从用法错误
 变为成功才记为 `addition`。
 
-报告格式版本 2 记录两端的检查范围。例如，`recovery after stderr[1].status`
+报告格式版本 2 记录两端的预检要求。例如，`recovery after stderr[1].status`
 表示第二个构建的第一条标准错误记录。JSON 假值不能代替数值 0。
-具体脚本行为见[升级指南](scripting.zh-CN.md)。
+具体脚本行为见[升级指南](scripting.zh-CN.md)。加上 `--discovery` 使用报告格式版本 3，
+单独指定哪些构建必须列出选项，与预检要求相互独立。
 
 ### 拉取请求检查
 
@@ -967,7 +968,8 @@ python3 tests/upgrade.py --before "$BEFORE" --after "$AFTER" --agent-cli after -
 和手动触发时运行两项任务。合并前请确认最新提交的两项任务都通过。
 新推送只会取消同一拉取请求上被取代的旧任务。
 `checks` 检查方言、双语文档、图表和发布元数据，还会确认有意构造的错误样例能触发失败，
-重放一个失败的差分用例，并离线测试升级、基准和流式测试工具。
+重放一个失败的差分用例，并离线测试升级、基准和流式测试工具，
+确认封存和重新打包时均会拒绝被篡改的选项清单证据。
 在仓库根目录运行以下命令即可，无需编译器。
 
 ```sh
@@ -978,8 +980,9 @@ python3 tests/release_checks.py
 
 `core` 任务使用[预构建编译器](#构建)构建命令行程序和测试运行器，
 核对两份 Rattle 验证产物并运行原生测试。随后复用同一个程序，运行独立命令行套件
-（包括流式处理和溢写）、差分和计划器对比，并将程序与自身比较，核对 22 个用例的独立预期结果。
-无需下载基线、jq 或 jaq。
+（包括流式处理和溢写）、差分和计划器对比，并将程序与自身比较，检查 22 项行为和选项清单。
+`--discovery both --current-inventory` 分别按源码预期清单逐项核对两端，双方缺少同一项时也会失败。
+这项离线对比无需下载基线、jq 或 jaq。
 
 用本地编译器时运行 `./scripts/ci.sh core`。计划器不一致时，`out/core/planner/failure.json`
 会保存用例和两条命令，输入保存在 `out/core/planner/input.jsonl`。
@@ -1060,12 +1063,13 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。
 准备好[构建环境](#构建)、上述测试工具、GNU time 和 curl，在 `TMPDIR` 下为大文件和溢写
 预留空间。如果开发分支仍输出上一发布版的版本号，请分别运行以下检查。
-把 `BEFORE` 设为已经核验的发布版程序，并使用全新的输出目录。这些检查不会封存验证包。
+把 `BEFORE` 设为已经核验的 0.17.0 发行版，并使用全新的输出目录。两端都支持预检，
+只有开发构建能列出选项。这些检查不会封存验证包。
 
 ```sh
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
-python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --output out/dev-upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
 
 仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
@@ -1134,10 +1138,17 @@ python3 -m json.tool out/ci/upgrade.json
 unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
 ```
 
-查看 `upgrade.json` 中的提交、源码树、两端版本、可执行文件摘要和按顺序列出的 22 个用例。
-各用例均须通过，不能有错误或超时。只有已记录的 0.14.0 到 0.15.0 文件行为变化和首次支持
-`--explain` 时的功能新增会单独标明。校验清单包含该报告。重新打包时会再次核对相同的
-构建信息和用例结果。旧压缩包中缺少此报告时，需要重新验证。
+查看 `upgrade.json` 中的提交、源码树、两端版本、可执行文件摘要和有序结果。
+截至 0.17.0 的报告沿用格式版本 2 和 22 个用例，在相应升级中单独标明已记录的
+0.14.0 到 0.15.0 文件行为变化及首次支持 `--explain` 时的功能新增。
+后续候选版要求使用格式版本 3，最后一项为 `discovery`。脚本按标签分别确定两端的预期，
+从 0.17.0 升级或新增选项时应为 `addition`，清单不变时应为 `pass`。
+扩展源码清单时保留已发布的选项集。例如，从 43 个名称增加到 44 个时，旧版仍只要求
+43 个。移除选项会导致失败。
+对每个支持查询的程序，核对选项数量和排序后用 LF 连接、末尾不加 LF 的名称列表的 SHA-256。
+不允许出现错误或超时。校验清单包含该报告。重新打包时会再次核对相同的构建信息和用例结果。
+旧压缩包中缺少此报告时，需要重新验证。重新运行 `verify` 会清除该标签原有的
+`release.json` 演练记录。
 
 演练不会对外发布。脚本会拒绝不一致的元数据，运行[反例测试](../tests/release_checks.py)，
 从同一提交分别导出两份源码，使用独立的 Bazel 输出目录构建，逐字节比较两次构建
