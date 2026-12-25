@@ -154,6 +154,7 @@ pub(super) fn builtin(
     emit: &mut Emit<'_>,
 ) -> Flow {
     match (name, args.len()) {
+        ("builtins", 0) => emit(&registry::inventory()),
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
@@ -878,11 +879,23 @@ fn diagnostic(debug: bool, value: &Value) -> Flow {
 }
 
 pub fn accepts(name: &str, arity: usize) -> bool {
-    builtins::accepts(name, arity)
-        || matches!(
-            (name, arity),
+    builtins::accepts(name, arity) || registry::accepts(name, arity)
+}
+
+mod registry {
+    use super::*;
+
+    // The resolver lowers the four public constants when there is no
+    // lexical override. They also have ordinary zero-argument dispatch.
+    builtins::declare_filters! {
+        accepts, FILTERS, (
             (
-                "input"
+                "builtins"
+                    | "empty"
+                    | "null"
+                    | "true"
+                    | "false"
+                    | "input"
                     | "inputs"
                     | "input_filename"
                     | "tostream"
@@ -929,4 +942,63 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | ("limit" | "skip" | "nth" | "while" | "until" | "setpath" | "totype", 2)
                 | ("sub" | "gsub", 2..=3)
         )
+    }
+
+    pub(super) fn inventory() -> Value {
+        let mut entries = Vec::new();
+        for groups in builtins::GROUPS.iter().copied().chain(std::iter::once(FILTERS)) {
+            for &(names, first, last) in groups {
+                for &name in names {
+                    // .. is syntax. Local aliases and bindings are never
+                    // registered in these native declarations.
+                    if name == ".." { continue; }
+                    for arity in first..=last {
+                        entries.push(format!("{}/{}", name, arity));
+                    }
+                }
+            }
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        Value::array(entries.into_iter().map(Value::Str).collect())
+    }
+
+    #[test]
+    #[unconfined]
+    fn public_signatures_match_both_directions_of_resolution() {
+        let Value::Array(entries) = inventory() else { panic!("expected a signature array") };
+        let mut listed = Vec::new();
+        let mut previous = "";
+        for entry in entries.iter() {
+            let Value::Str(s) = entry else { panic!("expected a signature string") };
+            assert!(previous < s.as_str());
+            previous = s;
+            let (name, n) = s.split_once('/').unwrap();
+            assert!(!name.starts_with('_') && name != ".." && !name.contains("::"));
+            assert!(super::accepts(name, n.parse::<usize>().unwrap()));
+            listed.push(s.as_str());
+        }
+        let groups = builtins::GROUPS.iter().copied().chain(std::iter::once(FILTERS));
+        let mut max = 0usize;
+        let mut names = Vec::new();
+        for group in groups {
+            for &(set, first, last) in group {
+                assert!(first <= last);
+                max = max.max(last);
+                for &name in set {
+                    names.push(name);
+                    for arity in first..=last {
+                        assert!(super::accepts(name, arity));
+                    }
+                }
+            }
+        }
+        for name in names {
+            for arity in 0..=max.saturating_add(1) {
+                let signature = format!("{}/{}", name, arity);
+                assert_eq!(listed.contains(&signature.as_str()),
+                           name != ".." && super::accepts(name, arity), "{signature}");
+            }
+        }
+    }
 }

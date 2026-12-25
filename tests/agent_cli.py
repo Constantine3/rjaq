@@ -416,6 +416,51 @@ class AgentCLI(unittest.TestCase):
             success = run(self.program, ["--json-errors", "-n", "-L", ".", 'import "good" as g; g::value'], cwd=tmp)
             self.assertEqual((success.returncode, success.stdout, success.stderr), (0, b"42\n", b""))
 
+    def test_builtin_inventory(self):
+        from filters import reference_signatures
+        from upstream.registry import probe
+
+        p = run(self.program, ["-nc", "builtins"])
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        entries = json.loads(p.stdout)
+        self.assertEqual(entries, sorted(set(entries)))
+        found = set()
+        for entry in entries:
+            self.assertRegex(entry, r"^@?[A-Za-z][A-Za-z0-9_]*/(0|[1-9][0-9]*)$")
+            name, arity = entry.split("/")
+            found.add((name, int(arity)))
+            # Resolve every reported signature without running input, halt, repl, etc.
+            probe(self.program, name, int(arity), True)
+        for stable in (True, False):
+            self.assertFalse(reference_signatures(stable) - found)
+        self.assertTrue({"builtins/0", "trimstr/1", "sum/0", "sum/1", "fromstream/1",
+                         "tostream/0", "truncate_stream/1", "@html/0", "recurse/2",
+                         "true/0", "false/0", "null/0", "empty/0"} <= set(entries))
+        for name, arity in [("builtins", 1), ("length", 1), ("range", 4), ("rjaq_missing", 0)]:
+            probe(self.program, name, arity, False)
+
+        for query in ["builtins", "def extra(f): f; def length: 3; builtins",
+                      "def wrapper(f): f; wrapper(builtins)", "1 as $private | builtins"]:
+            result = run(self.program, ["-nc", query])
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, p.stdout, b""))
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "demo.jq").write_text("def helper: 42; def catalog: builtins;")
+            result = run(self.program, ["-nc", "-L", root, 'import "demo" as d; d::catalog'])
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, p.stdout, b""))
+        with tempfile.TemporaryFile() as source:
+            source.write(b'{"unread":true}\n')
+            source.seek(0)
+            result = subprocess.run([self.program, "-nc", "builtins"], stdin=source,
+                                    capture_output=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, p.stdout, b""))
+            self.assertEqual(source.tell(), 0)
+
+        for program in filter(None, [self.program, self.jq]):
+            query = 'builtins | [length > 10, any(.=="builtins/0"), any(.[:1]=="_")]'
+            result = run(program, ["-nc", query])
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (0, b"[true,true,false]\n", b""))
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, 'a')

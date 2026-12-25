@@ -2,6 +2,27 @@
 //! generators, so each call here sees one tuple from the Cartesian product.
 
 #![dialect(Rattle)]
+// Keep the compiled match on the hot path. The same declarations also
+// expose static groups for builtins/0 without building a runtime table.
+pub(crate) type SignatureGroup = (&'static [&'static str], usize, usize);
+
+macro_rules! declare_filters {
+    (@last $first:literal) => { $first };
+    (@last $first:literal, $last:literal) => { $last };
+    ($check:ident, $groups:ident, (
+        $(($($name:literal)|+, $first:literal $(..= $last:literal)?))|+
+    )) => {
+        pub(crate) fn $check(name: &str, arity: usize) -> bool {
+            matches!((name, arity), $(($($name)|+, $first $(..= $last)?))|+)
+        }
+
+        pub(crate) const $groups: &[$crate::builtins::SignatureGroup] = &[
+            $((&[$($name),+], $first, $crate::builtins::declare_filters!(@last $first $(, $last)?))),+
+        ];
+    };
+}
+pub(crate) use declare_filters;
+
 mod calendar;
 mod encoding;
 mod format;
@@ -25,9 +46,8 @@ use crate::ops;
 type ResultValue = Result<Value, String>;
 type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional + 'a;
 
-fn external_format(name: &str) -> bool {
-    matches!(
-        name,
+declare_filters! { external_format, EXTERNAL, (
+    (
         "fromcbor"
             | "fromcsv"
             | "fromtsv"
@@ -39,106 +59,102 @@ fn external_format(name: &str) -> bool {
             | "tologfmt"
             | "toyaml"
             | "totoml"
-            | "toxml"
+            | "toxml",
+        0
     )
-}
+)}
 
-pub fn accepts(name: &str, arity: usize) -> bool {
-    match arity {
-        0 => {
-            matches!(
-                name,
-                "type"
-                    | "isboolean"
-                    | "isnumber"
-                    | "isstring"
-                    | "isarray"
-                    | "isobject"
-                    | "isnan"
-                    | "isinfinite"
-                    | "isfinite"
-                    | "isnormal"
-                    | "values"
-                    | "nulls"
-                    | "booleans"
-                    | "numbers"
-                    | "finites"
-                    | "normals"
-                    | "strings"
-                    | "arrays"
-                    | "objects"
-                    | "iterables"
-                    | "scalars"
-                    | "not"
-                    | "length"
-                    | "keys"
-                    | "keys_unsorted"
-                    | "key_values"
-                    | "to_entries"
-                    | "from_entries"
-                    | "transpose"
-                    | "reverse"
-                    | "sort"
-                    | "unique"
-                    | "min"
-                    | "max"
-                    | "flatten"
-                    | "first"
-                    | "last"
-                    | "add"
-                    | "sum"
-                    | "all"
-                    | "any"
-                    | "combinations"
-                    | "capture_of_match"
-                    | "tostring"
-                    | "tojson"
-                    | "fromjson"
-                    | "toboolean"
-                    | "tonumber"
-                    | "tobytes"
-                    | "explode"
-                    | "implode"
-                    | "utf8bytelength"
-                    | "trim"
-                    | "ltrim"
-                    | "rtrim"
-                    | "ascii_upcase"
-                    | "ascii_downcase"
-                    | "escape_sh"
-                    | "escape_html"
-                    | "unescape_html"
-                    | "encode_uri"
-                    | "decode_uri"
-                    | "encode_base64"
-                    | "decode_base64"
-                    | "@json"
-                    | "@text"
-                    | "@sh"
-                    | "@html"
-                    | "@htmld"
-                    | "@uri"
-                    | "@urid"
-                    | "@base64"
-                    | "@base64d"
-                    | "@csv"
-                    | "@tsv"
-                    | "tocsv"
-                    | "totsv"
-                    | "env"
-                    | "now"
-                    | "fromdate"
-                    | "fromdateiso8601"
-                    | "todate"
-                    | "todateiso8601"
-                    | "gmtime"
-                    | "localtime"
-                    | "mktime"
-            ) || math::unary_name(name)
-                || external_format(name)
-        }
-        1 => matches!(
-            name,
+declare_filters! { value_filter, VALUES, (
+    (
+        "type"
+            | "isboolean"
+            | "isnumber"
+            | "isstring"
+            | "isarray"
+            | "isobject"
+            | "isnan"
+            | "isinfinite"
+            | "isfinite"
+            | "isnormal"
+            | "values"
+            | "nulls"
+            | "booleans"
+            | "numbers"
+            | "finites"
+            | "normals"
+            | "strings"
+            | "arrays"
+            | "objects"
+            | "iterables"
+            | "scalars"
+            | "not"
+            | "length"
+            | "keys"
+            | "keys_unsorted"
+            | "key_values"
+            | "to_entries"
+            | "from_entries"
+            | "transpose"
+            | "reverse"
+            | "sort"
+            | "unique"
+            | "min"
+            | "max"
+            | "flatten"
+            | "first"
+            | "last"
+            | "add"
+            | "sum"
+            | "all"
+            | "any"
+            | "combinations"
+            | "capture_of_match"
+            | "tostring"
+            | "tojson"
+            | "fromjson"
+            | "toboolean"
+            | "tonumber"
+            | "tobytes"
+            | "explode"
+            | "implode"
+            | "utf8bytelength"
+            | "trim"
+            | "ltrim"
+            | "rtrim"
+            | "ascii_upcase"
+            | "ascii_downcase"
+            | "escape_sh"
+            | "escape_html"
+            | "unescape_html"
+            | "encode_uri"
+            | "decode_uri"
+            | "encode_base64"
+            | "decode_base64"
+            | "@json"
+            | "@text"
+            | "@sh"
+            | "@html"
+            | "@htmld"
+            | "@uri"
+            | "@urid"
+            | "@base64"
+            | "@base64d"
+            | "@csv"
+            | "@tsv"
+            | "tocsv"
+            | "totsv"
+            | "env"
+            | "now"
+            | "fromdate"
+            | "fromdateiso8601"
+            | "todate"
+            | "todateiso8601"
+            | "gmtime"
+            | "localtime"
+            | "mktime",
+        0
+    )
+        | (
             "has"
                 | "in"
                 | "contains"
@@ -164,27 +180,29 @@ pub fn accepts(name: &str, arity: usize) -> bool {
                 | "match"
                 | "capture"
                 | "splits"
+                | "scan",
+            1
+        )
+        | (
+            "test"
+                | "match"
+                | "capture"
+                | "splits"
                 | "scan"
-        ),
-        2 => {
-            matches!(
-                name,
-                "test"
-                    | "match"
-                    | "capture"
-                    | "splits"
-                    | "scan"
-                    | "scan_"
-                    | "split"
-                    | "matches"
-                    | "split_matches"
-                    | "split_"
-            ) || math::binary_name(name)
-        }
-        3 => name == "fma",
-        _ => false,
-    }
+                | "scan_"
+                | "split"
+                | "matches"
+                | "split_matches"
+                | "split_",
+            2
+        )
+)}
+
+pub fn accepts(name: &str, arity: usize) -> bool {
+    value_filter(name, arity) || math::accepts(name, arity) || external_format(name, arity)
 }
+
+pub(crate) const GROUPS: &[&[SignatureGroup]] = &[VALUES, math::GROUPS, EXTERNAL];
 
 fn diagnostic(v: &Value) -> String {
     match v {
@@ -373,7 +391,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         "env" => Value::object(std::env::vars().map(|(k, v)| (k, Str(v))).collect()),
         "combinations" => return values::combinations(input, args, emit),
         "fromjson" => return format::from_json(input, emit),
-        _ if external_format(name) => return crate::cli_formats::filter(name, input, emit),
+        _ if external_format(name, args.len()) => return crate::cli_formats::filter(name, input, emit),
         "fromdate" | "fromdateiso8601" | "todate" | "todateiso8601" | "gmtime" | "localtime"
         | "mktime" | "strptime" | "strftime" | "strflocaltime" | "now" => {
             time::apply(name, args, input)?
@@ -387,7 +405,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         | "contains" | "inside" | "indices" | "index" | "rindex" | "bsearch" => {
             values::apply(name, args, input)?
         }
-        _ if math::unary_name(name) || math::binary_name(name) || name == "fma" => {
+        _ if math::accepts(name, args.len()) => {
             math::apply(name, args, input)?
         }
         _ => format::apply(name, args, input)?,
