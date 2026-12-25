@@ -18,6 +18,14 @@ pub(crate) enum Limit {
     Bytes,
 }
 
+// Facts supplied by the original pipeline recognizer, before any rewrites.
+#[derive(Clone, Copy, Drop)]
+pub(super) enum FirstStage {
+    NoPipeline,
+    Fold,
+    Groups,
+}
+
 impl Mode {
     pub(super) fn new(format: &str, opts: &Options) -> Self {
         Self {
@@ -93,6 +101,33 @@ impl Mode {
         }
     {
         self.json && self.stream && !self.null_input && !self.slurp && !self.groups && !self.bytes
+    }
+
+    // Compute both the advertised capability and the decision on explicit
+    // limits from the same facts, even when no limits were requested.
+    #[total]
+    pub(super) fn group_decision(self, stage: FirstStage) -> (bool, Option<Limit>)
+        ensures requires_group {
+            result.0 ≡ true → self.json ≡ true × self.seq ≡ false × self.stream ≡ false ×
+            self.null_input ≡ false × self.slurp ≡ true × stage ≡ types.planner-mode-FirstStage.Groups
+        }
+        ensures accepts_group {
+            self.json ≡ true → self.seq ≡ false → self.stream ≡ false → self.null_input ≡ false →
+            self.slurp ≡ true → stage ≡ types.planner-mode-FirstStage.Groups → result.0 ≡ true × result.1 ≡ None
+        }
+        ensures accepts_bytes { self.bytes ≡ true → result.1 ≡ None → result.0 ≡ true }
+        ensures accepts_keys { self.groups ≡ true → result.1 ≡ None → result.0 ≡ true }
+        ensures bytes_first {
+            result.0 ≡ false → self.bytes ≡ true → result.1 ≡ Some types.planner-mode-Limit.Bytes
+        }
+        ensures keys_only {
+            result.0 ≡ false → self.bytes ≡ false → self.groups ≡ true →
+            result.1 ≡ Some types.planner-mode-Limit.Groups
+        }
+        ensures unlimited { self.bytes ≡ false → self.groups ≡ false → result.1 ≡ None }
+    {
+        let supported = self.aggregate() && self.slurp && matches!(stage, FirstStage::Groups);
+        (supported, self.rejected_limit(supported))
     }
 
     // A recognized fold such as length may lack a first grouping table.
