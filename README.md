@@ -25,6 +25,14 @@ If you trust it, run `brew trust --formula constantine3/rjaq/rjaq` and retry ins
 To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 You can also [download the binary and checksums](https://github.com/Constantine3/rjaq/releases/latest).
 
+## Wide objects in 0.15.1
+
+If you generate filters with thousands of output fields, upgrade to 0.15.1.
+In 0.15.0, building a wide object after a pipe could exhaust the stack and
+exit without output. The [regression tests](tests/agent_cli.py) cover 1,024
+and 2,048 fixed keys with single-result expressions. Computed keys and
+expressions that yield multiple values can still exhaust the stack.
+
 ## File safety and filters in 0.15.0
 
 **On 0.14.0, avoid combining `-i` and `-o`**. Naming any input as

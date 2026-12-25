@@ -553,7 +553,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 #[unconfined]
 fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.version {
-        println!("rjaq 0.15.0");
+        println!("rjaq 0.15.1");
         return Ok(0);
     }
     if opts.help {
