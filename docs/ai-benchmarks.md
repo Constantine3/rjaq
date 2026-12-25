@@ -1420,6 +1420,130 @@ for suite in general equivalent; do
 done
 ```
 
+## Literal fields in materialized map
+
+[Issue #54](https://github.com/Constantine3/rjaq/issues/54) compares
+`map({f0:.x.y,...})` with `map({f0:.x["y"],...})` on a materialized
+array of 20,000 objects. Each row has a nested integer equal to the row
+number modulo 97. The projection suite captures the entire compact result
+through a pipe and compares it byte for byte with Python's JSON output.
+A single ordered field layout now covers both spellings at all widths.
+Only mandatory literal string steps on the input qualify. Optional steps,
+computed keys and non-object lookups that could fail use ordinary evaluation.
+
+Linux x86-64, AMD EPYC 9K65, logical CPU 26 then 16, GNU time 1.9 and Python 3.15.3.
+After one warmup per case and executable, we ran 7 shuffled rounds
+with seed 617. Cells show median **ms / peak RSS in MiB**. Time includes
+process startup. Each run checked complete stdout against a Python
+reference, empty stderr and exit status 0. Percentages use the displayed
+medians. Both source builds reported `rjaq 0.14.0`.
+
+| Source | Executable SHA-256 |
+|---|---|
+| [`24f93b4`](https://github.com/Constantine3/rjaq/commit/24f93b4b58fa9d948035144014f1506ae7ee7536) | `b192741b313355e903a17e306549b3a70f115d2cefe19d9c08da5ccf336ef9f0` |
+| [`7725dbc`](https://github.com/Constantine3/rjaq/commit/7725dbc09fb24832a67ddd478cb83ccdd4fd4f23) | `a44e91d8bac84a81e389f4590fb5184c50d97d632d25c6338f5718664cfe2450` |
+
+The first batch crossed the 1.5× time limit at 16 columns. Dot samples
+jumped from 27–30 ms to 47–49 ms after round 4. Bracket samples jumped
+a round earlier. Both logical CPUs on that core were busy when checked.
+We repeated both suites twice on CPU 16 with the same binaries and seed.
+All batches are recorded below, including the initial miss.
+
+| Batch | CPU | 16 columns | 32 columns | 33 columns | 64 columns |
+|---|---:|---:|---:|---:|---:|
+| 1 | 26 | 1.582 / 1.000 | 1.029 / 0.999 | 0.989 / 0.998 | 0.996 / 0.999 |
+| 2 | 16 | 1.003 / 1.000 | 0.986 / 0.999 | 1.014 / 1.000 | 0.997 / 0.999 |
+| 3 | 16 | 0.984 / 1.000 | 1.003 / 0.999 | 0.998 / 1.000 | 0.997 / 1.001 |
+
+These are updated bracket / dot ratios for **time / peak RSS**. In the
+two repeats the highest ratios were 1.014 and 1.001 respectively (rounded).
+All dot times fell and dot peak RSS grew by at most 0.16%. Across the three
+general controls for copy, dynamic lookup and update the peak increased by
+0.289 MiB (13.99%) in every batch. The largest slowdown in the general
+suite was 4.73% for integer addition in batch 2.
+
+### Projection batch 1
+
+| Case | `24f93b4` | `7725dbc` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `columns16.dot` | 53.800 / 40.898 | 29.429 / 40.961 | -45.30% | +0.15% |
+| `columns16.bracket` | 215.293 / 58.273 | 46.545 / 40.961 | -78.38% | -29.71% |
+| `columns32.dot` | 104.292 / 67.699 | 45.178 / 67.762 | -56.68% | +0.09% |
+| `columns32.bracket` | 483.055 / 100.930 | 46.499 / 67.699 | -90.37% | -32.92% |
+| `columns33.dot` | 172.080 / 143.766 | 76.652 / 71.734 | -55.46% | -50.10% |
+| `columns33.bracket` | 537.245 / 143.184 | 75.836 / 71.586 | -85.88% | -50.00% |
+| `columns64.dot` | 291.326 / 213.207 | 126.521 / 116.918 | -56.57% | -45.16% |
+| `columns64.bracket` | 1849.038 / 283.309 | 125.996 / 116.855 | -93.19% | -58.75% |
+| `copy` | 298.896 / 2.066 | 294.555 / 2.355 | -1.45% | +13.99% |
+| `dynamic` | 332.202 / 2.066 | 327.989 / 2.355 | -1.27% | +13.99% |
+| `update` | 389.679 / 2.066 | 387.906 / 2.355 | -0.45% | +13.99% |
+| `sort` | 172.554 / 84.703 | 172.142 / 84.707 | -0.24% | +0.00% |
+| `input` | 194.137 / 2.316 | 185.687 / 2.320 | -4.35% | +0.17% |
+| `int` | 24.622 / 2.316 | 24.298 / 2.320 | -1.32% | +0.17% |
+
+Raw samples and output hashes — [projections](benchmarks/projections-columns-24f93b4.jsonl) · [general](benchmarks/general-columns-24f93b4.jsonl).
+
+### Projection batch 2
+
+| Case | `24f93b4` | `7725dbc` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `columns16.dot` | 34.586 / 40.895 | 29.835 / 40.957 | -13.74% | +0.15% |
+| `columns16.bracket` | 223.538 / 58.273 | 29.938 / 40.957 | -86.61% | -29.72% |
+| `columns32.dot` | 61.448 / 67.695 | 45.512 / 67.758 | -25.93% | +0.09% |
+| `columns32.bracket` | 535.050 / 100.930 | 44.875 / 67.699 | -91.61% | -32.92% |
+| `columns33.dot` | 182.176 / 143.766 | 46.142 / 71.582 | -74.67% | -50.21% |
+| `columns33.bracket` | 569.131 / 143.184 | 46.808 / 71.582 | -91.78% | -50.01% |
+| `columns64.dot` | 291.346 / 213.207 | 75.372 / 116.918 | -74.13% | -45.16% |
+| `columns64.bracket` | 1597.454 / 282.598 | 75.141 / 116.855 | -95.30% | -58.65% |
+| `copy` | 185.753 / 2.066 | 182.661 / 2.355 | -1.66% | +13.99% |
+| `dynamic` | 224.537 / 2.066 | 219.884 / 2.355 | -2.07% | +13.99% |
+| `update` | 254.417 / 2.066 | 251.510 / 2.355 | -1.14% | +13.99% |
+| `sort` | 90.897 / 84.703 | 90.956 / 84.707 | +0.06% | +0.00% |
+| `input` | 97.347 / 2.316 | 88.165 / 2.320 | -9.43% | +0.17% |
+| `int` | 13.877 / 2.316 | 14.534 / 2.320 | +4.73% | +0.17% |
+
+Raw samples and output hashes — [projections](benchmarks/projections-columns-2-24f93b4.jsonl) · [general](benchmarks/general-columns-2-24f93b4.jsonl).
+
+### Projection batch 3
+
+| Case | `24f93b4` | `7725dbc` | Time change | RSS change |
+|---|---:|---:|---:|---:|
+| `columns16.dot` | 33.092 / 40.895 | 29.626 / 40.961 | -10.47% | +0.16% |
+| `columns16.bracket` | 218.584 / 58.273 | 29.145 / 40.961 | -86.67% | -29.71% |
+| `columns32.dot` | 62.395 / 67.695 | 45.147 / 67.758 | -27.64% | +0.09% |
+| `columns32.bracket` | 493.660 / 101.879 | 45.268 / 67.703 | -90.83% | -33.55% |
+| `columns33.dot` | 172.299 / 143.762 | 46.838 / 71.582 | -72.82% | -50.21% |
+| `columns33.bracket` | 546.472 / 143.184 | 46.760 / 71.582 | -91.44% | -50.01% |
+| `columns64.dot` | 293.364 / 213.242 | 74.299 / 116.922 | -74.67% | -45.17% |
+| `columns64.bracket` | 1522.095 / 282.602 | 74.110 / 117.008 | -95.13% | -58.60% |
+| `copy` | 184.599 / 2.066 | 182.693 / 2.355 | -1.03% | +13.99% |
+| `dynamic` | 224.350 / 2.066 | 218.995 / 2.355 | -2.39% | +13.99% |
+| `update` | 255.475 / 2.066 | 250.570 / 2.355 | -1.92% | +13.99% |
+| `sort` | 91.545 / 84.703 | 91.551 / 84.707 | +0.01% | +0.00% |
+| `input` | 95.958 / 2.316 | 88.302 / 2.320 | -7.98% | +0.17% |
+| `int` | 14.174 / 2.316 | 14.113 / 2.320 | -0.43% | +0.17% |
+
+Raw samples and output hashes — [projections](benchmarks/projections-columns-3-24f93b4.jsonl) · [general](benchmarks/general-columns-3-24f93b4.jsonl).
+
+### Reproduce the column measurements
+
+Save the earlier executable as `./out/24f93b4`, build the second revision
+with `bazel build //:rjaq` and run from the repository root. To validate
+the committed reports directly, skip the timing command and pass
+`docs/benchmarks/$suite-columns-3-24f93b4.jsonl` to `--check-report`.
+
+```sh
+for suite in projections general
+do
+  set -- --suite "$suite" --rjaq ./bazel-bin/rjaq --before ./out/24f93b4 --repeat 7 --seed 617
+  taskset -c 16 python3 scripts/bench-queries.py "$@" > "out/$suite.jsonl" || exit 1
+  python3 scripts/bench-queries.py "$@" --check-report "out/$suite.jsonl" || exit 1
+done
+```
+
+Use the corresponding filename for each earlier batch and CPU 26 for
+batch 1. The existing general and spelling suites keep their inventories.
+
 ## Single 1 GiB string
 
 Run this rjaq 0.14.0 comparison on a machine with several GiB of free memory

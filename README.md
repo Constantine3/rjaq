@@ -204,6 +204,29 @@ over 5 runs on Linux x86-64.
 The largest slowdowns in the [other measurements](docs/ai-benchmarks.md#fixed-object-paths)
 were 2.34% for integer addition and 5.14% for a group count with an identity stage.
 
+### Literal fields in materialized map
+
+With 20,000 input rows, `.x.y` and `.x["y"]` now share one output
+layout across rows. In [two reruns](docs/ai-benchmarks.md#literal-fields-in-materialized-map)
+the bracket spelling took at most 1.015 times as long as the dot spelling.
+The first run reached 1.582 times at 16 columns during a load change.
+In all three runs, peak RSS for copy, dynamic lookup and update rose
+from 2.066 to 2.355 MiB.
+
+Both builds reported `0.14.0`. The table shows median **ms / peak RSS in
+MiB** over 7 rounds in the last run on Linux x86-64.
+
+| Columns and lookup | `24f93b4` | `7725dbc` |
+|---|---:|---:|
+| 16 `.x.y` | 33.092 / 40.895 | 29.626 / 40.961 |
+| 16 `.x["y"]` | 218.584 / 58.273 | 29.145 / 40.961 |
+| 32 `.x.y` | 62.395 / 67.695 | 45.147 / 67.758 |
+| 32 `.x["y"]` | 493.660 / 101.879 | 45.268 / 67.703 |
+| 33 `.x.y` | 172.299 / 143.762 | 46.838 / 71.582 |
+| 33 `.x["y"]` | 546.472 / 143.184 | 46.760 / 71.582 |
+| 64 `.x.y` | 293.364 / 213.242 | 74.299 / 116.922 |
+| 64 `.x["y"]` | 1522.095 / 282.602 | 74.110 / 117.008 |
+
 ### Earlier results for 0.12.0
 
 rjaq 0.12.0 processes the [retry](examples/ai/trace-latest.jq) and
