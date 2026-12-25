@@ -190,7 +190,35 @@ over 5 runs, nested distinct counts, nested arrays and three concurrent
 statistics took **27.7%, 30.9% and 21.2% less time**. Output objects,
 the pipeline fold and regrouping took 8.0%, 12.2% and 10.7% longer.
 
-The chart shows medians of 5 runs with jq and jaq at their defaults.
+### Release benchmarks for 0.14.0
+
+<!-- release-benchmark: historical -->
+The [rjaq 0.14.0](docs/benchmarks/v0.14.0.jsonl) results below use the Linux
+x86-64 release binary. The source builds above use different executables
+even when they print the same version. The [release table](docs/ai-benchmarks.md#stable-releases)
+covers 45 queries. The [log notes](docs/ai-benchmarks.md#measurement-log)
+list sample counts, executable digests and CPU assignments.
+
+On [2,048 traces](docs/ai-benchmarks.md#trace-scaling), rjaq
+kept peak RSS below **6 MiB** for both queries with `-s --max-group-bytes 1048576`.
+Time and peak RSS are medians of 3 runs on Linux x86-64.
+A separate `--group-stats` run measured writes to temporary files.
+
+| Query | ms | RSS (MiB) | `spill_bytes` |
+|---|---:|---:|---:|
+| [Retry summaries](examples/ai/trace-latest.jq) | 1,328.27 | 4.82 | 113,651,401 |
+| [OpenTelemetry span links](examples/ai/otel.jq) | 505.71 | 5.82 | 43,475,106 |
+
+The 1 MiB budget covers shared grouping buffers. rjaq processes retries
+one run at a time and span links one trace at a time. A large group and
+its local arrays can still raise RSS.
+
+The [grouping and output benchmarks](docs/ai-benchmarks.md#nested-groups-and-output)
+use the same budget for rjaq and default settings for jq and jaq.
+The chart shows medians of 5 runs. Compared with 0.13.0, nested distinct
+counts ran slower in the four-program comparison and faster in the
+two-version control. See also [disk spill](docs/ai-benchmarks.md#disk-spill)
+and the [1 GiB string tests](docs/ai-benchmarks.md#single-1-gib-string).
 
 ![Time and peak RSS for groups, pipelines and large outputs](docs/budget-benchmarks.svg)
 
