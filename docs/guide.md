@@ -164,7 +164,9 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 The names select the built-in formatters directly, even if a local filter
 shadows a static formatter. The same XJON and byte-string rules apply as
 with the static forms. For example, `base64d` can preserve non-UTF-8 bytes.
-Use Unicode JSON for portable results across rjaq and jq.
+Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
+in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
+digit 0 (`\0`).
 
 ### Output files and exit status
 

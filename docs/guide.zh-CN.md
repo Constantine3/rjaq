@@ -155,7 +155,8 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 
 即使局部过滤器覆盖了静态格式化器，这些名称仍直接选择内置实现。
 XJON 和字节字符串沿用静态形式的规则。例如，`base64d` 可保留非 UTF-8 字节。
-如需在 rjaq 和 jq 间移植，请使用 Unicode JSON。
+即使输入是 Unicode JSON，rjaq 的 `html`、`sh` 和 `csv` 也会保留嵌入的 NUL 字符。
+jq 1.8.2 会把每个 NUL 替换为反斜杠和数字 0（`\0`）。
 
 ### 输出文件与退出码
 

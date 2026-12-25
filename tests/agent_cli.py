@@ -150,6 +150,18 @@ class AgentCLI(unittest.TestCase):
                         p = run(program, ["-c", *args], data)
                         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
 
+        # The static rjaq formatters preserve NUL where jq 1.8.2 emits a literal \0.
+        for name, data, expected in [
+            ("html", br'"a\u0000z"', "a\0z"),
+            ("sh", br'"a\u0000z"', "'a\0z'"),
+            ("csv", br'["a\u0000z"]', '"a\0z"'),
+        ]:
+            want = json.dumps(expected).encode() + b"\n"
+            for query in ("@" + name, f'format("{name}")'):
+                with self.subTest(query=query, data=data):
+                    p = run(self.program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+
         for program in filter(None, [self.program, self.jq]):
             for query, want in [
                 ('format("uri","html")', b'"a%20b%26"\n"a b&amp;"\n'),
