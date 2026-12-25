@@ -498,6 +498,44 @@ def trace_joins(root):
     assert not list(root.iterdir())
 
 
+def map_columns():
+    rows = [{"x": {"y": 1, 'a"雪': 2}, "v": 7}, {"x": {}}, {"x": None}, {}, None]
+
+    def compare(items, columns, *, prefix=""):
+        data = wire(items)
+        query = prefix + "map({" + ",".join(columns) + "})"
+        # Every value expression starts with an opaque identity in the control.
+        plain = []
+        for column in columns:
+            name, sep, body = column.partition(":")
+            lookup = body if sep else "." + name
+            plain.append(name + ":(orig | (" + lookup + "))")
+        control = "def orig: .; " + prefix + "map({" + ",".join(plain) + "})"
+        for flags in [[], ["--json-errors"]]:
+            expected = run(data, control, *flags)
+            actual = run(data, query, *flags)
+            assert expected[0] in (0, 5) and actual == expected, (query, flags, actual, expected)
+        return actual
+
+    for width in [16, 32, 33, 64]:
+        columns = [f"f{i}:" + ('.x["y"]' if i % 2 else '.["x"].y') for i in range(width)]
+        want = [{f"f{i}": value for i in range(width)} for value in (1, None, None, None, None)]
+        assert compare(rows, columns) == (0, wire([want]), b"")
+        # Late replacement keeps the first insertion position at both widths.
+        want[0]["f0"] = 7
+        assert compare(rows, columns + ["f0:.v"]) == (0, wire([want]), b"")
+        assert compare(rows + [{"x": True}], columns)[0] == 5
+
+    compare(rows, ['v', r'a:.x["a\"雪"]', 'b:.x.y', 'v:.x["y"]'])
+    assert compare(rows + [{"x": False}], ['a:.x["y"]', "a:.v"])[0] == 5
+    compare(rows, ['a:.x["y","missing"]', 'b:.v'])
+    compare(rows + [{"x": True}], ['a:.x["y"]?', 'b:.v'])
+    compare(rows, ['a:.x[$key]', 'b:.v'], prefix='"y" as $key | ')
+    compare(rows, ['a:read', 'b:.v'], prefix='def read: .x["y"]; ')
+    compare(rows, ['a:(debug | .v)', 'b:.x["y"]'])
+    assert run(wire(rows), 'def map(f): ["local"]; map({a:.x["y"]})') == (0, b'["local"]\n', b"")
+
+
 def maps():
     data = wire([{"a": "left", "n": 1}, {"a": "right", "n": 2}, {}, None])
     for query, expected in [
@@ -537,4 +575,5 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     nested_fields(Path(temp))
     trace_joins(Path(temp))
 maps()
+map_columns()
 print(f"Spill and map regressions passed ({count} checked CLI runs plus formatting comparisons)")

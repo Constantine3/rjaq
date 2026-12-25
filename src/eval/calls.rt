@@ -592,31 +592,87 @@ fn project_rows(filter: &Expr, items: &[Value]) -> Option<Value> {
         return Some(Value::array(out));
     }
     let Expr::Object(pairs) = filter else { return None; };
-    // Wide objects benefit from the indexed builder in the evaluator.
-    if pairs.len() > 32 { return None; }
-    let mut paths = Vec::with_capacity(pairs.len());
+    // Build the key layout once. Keep every path in expression order:
+    // an overwritten field can still fail before its replacement is read.
+    let mut layout = json::Fields::new(Vec::with_capacity(pairs.len()));
+    let mut columns = Vec::with_capacity(pairs.len());
     for (name, value) in pairs {
         let Expr::Literal(Value::Str(key)) = name else { return None; };
-        paths.push((key, match value {
-            Some(expr) => Some(field_path(expr)?),
-            None => None,
-        }));
+        let keys = match value {
+            Some(expr) => column_keys(expr)?,
+            None => vec![key.clone()],
+        };
+        let position = layout.position(key).unwrap_or_else(|| {
+            let next = layout.len();
+            layout.insert(key.clone(), Value::Null);
+            next
+        });
+        columns.push((position, keys));
     }
+
+    // Every position is written at least once on each row. Only the last
+    // value survives, but the first occurrence fixes the output order.
+    let mut values = vec![&null; layout.len()];
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let mut obj = Vec::with_capacity(paths.len());
-        for (name, path) in &paths {
-            let value = match (path, item) {
-                (Some(p), _) => field_at(p, item, &null)?,
-                (None, Value::Object(fields)) => fields.field(name).unwrap_or(&null),
-                (None, Value::Null) => &null,
-                _ => return None,
-            };
-            json::put(&mut obj, (*name).clone(), value.clone());
+        for (position, keys) in &columns {
+            let mut value = item;
+            for key in keys {
+                match value {
+                    Value::Null => break,
+                    Value::Object(fields) => value = fields.field(key).unwrap_or(&null),
+                    _ => return None,
+                }
+            }
+            *values.get_mut(*position)? = value;
         }
-        out.push(Value::object(obj));
+        let mut cells = values.iter();
+        out.push(layout.map_values::<()>(&mut |_| {
+            let value = *cells.next().ok_or(())?;
+            Ok(Some(value.clone()))
+        }).ok()?);
     }
     Some(Value::array(out))
+}
+
+// Only the object mapper accepts these paths. A mandatory literal string
+// step has one result and runs no user filter. Reject indices, optional
+// steps, ranges, iteration, computed names and non-identity roots.
+fn column_keys(expr: &Expr) -> Option<Vec<String>> {
+    let path = crate::planner::view::Path::new(expr)?;
+    if !matches!(path.base, Expr::Id) { return None; }
+    let mut names = Vec::with_capacity(path.steps.len());
+    for key in crate::planner::view::single_keys(path.steps)? {
+        let Value::Str(name) = key else { return None; };
+        names.push(name);
+    }
+    Some(names)
+}
+
+#[test]
+#[unconfined]
+fn map_columns_require_literal_string_steps() {
+    for code in [
+        r#"{a:.x.y,b:.x["y"],c:.["x"].y,d}"#,
+        r#"{a:.["雪\u0022"],a:.,b:.foo}"#,
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        assert!(project_rows(&expr, &[]).is_some(), "{code}");
+    }
+    for code in [
+        "{a:.x?}", r#"{a:.["x"]?}"#, "{a:.x[]}", "{a:.x[1:3]}", "{a:.x[0]}",
+        "{a:.x[-1]}", "{a:.x[.key]}", r#"{a:.["x","y"]}"#, "{a:$other.x}",
+        "{a:(.x | .y)}", "{(.key):.x}", "{a:debug}", "{a:empty}",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        assert!(project_rows(&expr, &[]).is_none(), "{code}");
+    }
+    let expr = crate::parser::parse(r#"{a:.x["y"],b:.x.y,a:.z}"#).unwrap();
+    let row = crate::cli::single(r#"{"x":{"y":2},"z":3}"#).unwrap();
+    let result = project_rows(&expr, &[row, Value::Null]).unwrap();
+    assert_eq!(json::stringify(&result).as_str(), r#"[{"a":3,"b":2},{"a":null,"b":null}]"#);
+    let bad = crate::cli::single(r#"{"x":true,"z":3}"#).unwrap();
+    assert!(project_rows(&expr, &[bad]).is_none());
 }
 
 fn keyed_rows<'a, K: Drop>(
