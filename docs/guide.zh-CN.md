@@ -75,6 +75,18 @@ rjaq --help
 `RATTLE_HOME` 设为包含 `antt/`、`rattle/` 和 `x86-model/` 的顶层目录，以便复用。
 之后修改代码时，运行 `bazel build //:rjaq` 即可。该目标使用 Rattle 默认的证明检查。
 
+如需使用与 CI 相同的环境，请在支持 AVX2 的 Linux x86-64 上准备一份新检出的仓库，
+安装 Git、GCC、Python 3 和可通过 `bazel` 调用的 Bazelisk。此方式使用 `curl`、
+GNU `tar`、`zstd` 和 `sha256sum` 获取并校验编译器，可省去本地自举。构建请预留 16 GiB 内存。
+
+```sh
+RJAQ_PREBUILT=1 ./scripts/ci.sh core
+```
+
+[安装脚本](../scripts/setup.sh)先校验[社区构建压缩包](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496)
+的 SHA-256，再提取编译器。使用前，脚本会将可执行文件的摘要与本项目本地自举的结果比对，
+复用已有编译器时也会检查。校验不符时脚本会停止。需要从源码自举时请另用一份仓库。
+
 ## 用法
 
 运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
@@ -105,18 +117,18 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 
 如果通过 Homebrew 或直接下载的方式安装了 v0.14.0，请参阅
 [v0.14.0 指南](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/guide.zh-CN.md)。
-无论使用该发行版还是从当前源码构建的版本，`--version` 都会显示 `rjaq 0.14.0`。
+运行下列示例前请检查 `rjaq --version`，需要 `rjaq 0.15.0` 或更高版本。
+在本地[构建](#构建)后，请使用 `./bazel-bin/rjaq`。
 
-v0.14.0 发布后，[#20](https://github.com/Constantine3/rjaq/pull/20) 新增了
+0.15.0 包含 [#20](https://github.com/Constantine3/rjaq/pull/20)，新增了
 `trimstr` 和 `totype`，并把文件名恰好为 `.csv` 时的默认格式从 CSV 改为 JSON。
-调用其中任一过滤器时，发行版都会提示过滤器未定义，并以状态码 3 退出。要试用这两个过滤器，
-请先[构建当前源码](#构建)，再从仓库根目录运行以下命令。
+在 v0.14.0 发行版中调用其中任一过滤器都会提示过滤器未定义，并以状态码 3 退出。
 
 ```sh
-printf '%s\n' '"::agent::"' | ./bazel-bin/rjaq -r 'trimstr("::")'
+printf '%s\n' '"::agent::"' | rjaq -r 'trimstr("::")'
 # agent
 
-printf '%s\n' '[7,"8","false"]' | ./bazel-bin/rjaq -c 'map(totype(isnumber; null))'
+printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(totype(isnumber; null))'
 # [7,8,null]
 ```
 
@@ -141,10 +153,10 @@ printf '%s\n' '[7,"8","false"]' | rjaq -c 'map(try tonumber catch null)'
 ### 输出文件与退出码
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
-rjaq 先在同一目录写入临时文件，成功后再替换目标文件。当前源码构建的程序使用较短的临时文件名。
+rjaq 先在同一目录写入临时文件，成功后再替换目标文件。0.15.0 使用较短的临时文件名。
 
 两个版本都把 `.data.csv` 识别为 CSV 文件。把下面的数组写入名为 `.csv` 的文件时，
-v0.14.0 发行版默认写入 `1,2`，源码版默认写入 `[1,2]`。
+v0.14.0 发行版默认写入 `1,2`，v0.15.0 默认写入 `[1,2]`。
 要让两个版本都写入 JSON，可加上 `--to json`。
 
 ```sh
@@ -156,9 +168,10 @@ d=$(mktemp -d) &&
 
 使用 `-i` 时，rjaq 会在成功处理每个输入文件后替换该文件。如果还用 `-o` 指定了
 单独的输出文件，命令成功后该文件为空。在 rjaq 0.14.0 发行版和 jaq 3.2.0 中，
-**把输入文件指定为输出目标可能会清空该文件**。从当前源码构建的 rjaq 会检测这种冲突，
+**把输入文件指定为输出目标可能会清空该文件**。0.15.0 会检测这种冲突，
 在改动任何文件前以状态码 2 退出。检查覆盖 `data.json` 和 `./data.json` 等不同写法，
-也能识别通过父目录符号链接访问同一文件的情况。
+也能识别通过父目录符号链接访问同一文件的情况。名称不同的硬链接和路径末尾的符号链接
+视为独立目录项。后续文件处理失败时，之前已完成的替换仍然保留。
 
 使用 `-e` 时，若最后一个输出为 false 或 null，退出码为 1。没有输出时为 4，
 其余情况为 0。用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
@@ -212,11 +225,11 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 `kind` 为 `diagnostic`，`category` 取值为 `usage`、`compile`、`io`、`input`
 或 `evaluation`，另有错误消息 `message` 和数值退出码 `status`。
 能确定文件时，`file` 标明出错的输入文件或过滤器文件。如果创建、刷新或重命名
-`-o` 的临时文件失败，从当前源码构建的 rjaq 会在 `file` 中原样保留命令行指定的
+`-o` 的临时文件失败，rjaq 0.15.0 会在 `file` 中原样保留命令行指定的
 输出目标。`-i` 和 `-o` 冲突时只输出一条 `usage` 诊断，也会标明该目标。
 
 过滤器语法错误的 `byte` 是从源码起始处算起的字节偏移，从零开始。
-如果通过 `import` 或 `include` 引入的过滤器正文有语法错误，当前源码版会在
+如果通过 `import` 或 `include` 引入的过滤器正文有语法错误，rjaq 0.15.0 会在
 `file` 中给出解析后的模块路径。请用 `byte` 在该文件中定位错误，文件开头的注释
 和模块声明也计入偏移量。`message` 中若有偏移量，则从正文开头算起。
 
@@ -270,7 +283,7 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 如果字段缺失或值为 `null` 或 `false`，`.usage.total_tokens // 0` 返回零。
 用 `.usage.total_tokens // empty` 可以跳过这些结果。当 `//` 位于最外层、
 路径只含非可选对象键，且右侧是标量字面量或内置的 `empty` 时，
-当前源码构建的程序可以跳过无关数据。
+rjaq 0.15.0 可以跳过无关数据。
 如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
 
 ```sh
@@ -396,7 +409,7 @@ printf '%s\n' '{"tokens":2}' '{}' '{"tokens":false}' '{"tokens":3}' |
 # 5
 ```
 
-当前源码构建的程序可以[一次扫描完成求和](ai-benchmarks.md#summing-optional-counters)，
+0.15.0 可以[一次扫描完成求和](ai-benchmarks.md#summing-optional-counters)，
 只需保留当前记录和累加器。该优化适用于只绑定一个行变量、以数字字面量为初值的
 `reduce`，更新表达式形如 `. + ($row.key // 0)`。路径必须只含一个非可选字符串键。
 默认值可以是任意数字字面量，字段缺失或值为 `null`、`false` 时使用。
@@ -424,6 +437,12 @@ rjaq -c '{model:.request.model,n:(.request.messages|length),tokens:.response.usa
   `unique_by` 后接 `length` 可统计不同键的数量。组按键排序，组内按输入顺序累加。
   内存随组数、去重键数量和各累加器大小增长。
 - 返回完整组、读取额外输入、具有多个输出的谓词及动态路径仍可使用通用求值器。
+
+生成宽表报告时，请使用 0.15.1 或更高版本。在 0.15.0 中，把
+`.data | {total: (.a.r | map(.x) | add)}` 这样的过滤器扩展到上千个字段时，
+程序可能耗尽栈空间。对于键名固定且能判定为单结果的字段，通用求值器现在会逐个构造，
+无需递归。[命令行测试](../tests/agent_cli.py)覆盖了 1,024 和 2,048 个字段，
+包括带引号的路径和固定数组下标。动态计算的键和可能产生多个结果的字段仍使用递归。
 
 ### 乱序轨迹和分组上限
 
@@ -541,7 +560,7 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
 
 对 `select(.status == "error") | .call_id`，rjaq 只编译一次筛选条件和固定投影，
 正常记录跳过通用求值器，发生类型错误时重放当前记录以保留准确的诊断。
-跳过的字段仍会接受语法检查。[源码构建](ai-benchmarks.md#nested-fields-in-select)
+跳过的字段仍会接受语法检查。[0.15.0](ai-benchmarks.md#nested-fields-in-select)
 执行 `select(.ok) | .usage.total` 时，可以跳过 `usage` 中与目标字段同级的大字段。
 直接请求 `.usage` 仍会保留整个对象。
 
@@ -613,8 +632,9 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 ```
 
 发布 0.12.0 时，我们还用 `--no-fallback` 禁用优化器重试，分别对程序和测试运行器重新执行
-`verdict` 校验。产物均与实际测试的二进制文件一致。[当前源码统计](../scripts/check-dialect.py)
-显示，`src/` 中有 61 个 `#[total]` 标注和 216 条 `ensures` 子句。
+`verdict` 校验。产物均与实际测试的二进制文件一致。在提交
+[9684458](https://github.com/Constantine3/rjaq/commit/9684458d1b9a8b1daf2d03374a6f8ff5ad839dd6) 中，
+[方言检查](../scripts/check-dialect.py)统计出 `src/` 下有 62 个 `#[total]` 标注和 218 条 `ensures` 子句。
 具体操作还会产生额外的证明义务。
 
 ### 已验证的合约示例
@@ -695,16 +715,20 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 
 ### 拉取请求检查
 
-每个拉取请求、推送到 `main` 的提交和手动触发的运行都会通过同一套
-[GitHub Actions 工作流](../.github/workflows/ci.yml)检查方言、双语文档、图表和发布元数据。
-工作流还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
-在仓库根目录即可用 Python 运行这些检查。
+[GitHub Actions 工作流](../.github/workflows/ci.yml)在每个拉取请求、推送到 `main` 的提交
+和手动触发时运行两项任务。`checks` 检查方言、双语文档、图表和发布元数据，
+还会确认有意构造的错误样例能触发失败，并重放一个失败的差分用例。
+在仓库根目录运行以下命令即可，无需编译器。
 
 ```sh
 ./scripts/ci.sh check
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+`core` 使用[预构建编译器](#构建)构建命令行程序和测试运行器，分别核对 Rattle 证明产物，
+然后运行原生测试、命令行测试、流式测试和差分测试。如使用本地编译器，运行
+`./scripts/ci.sh core`。完整上游测试和性能检查仍由本地发布验证执行。
 
 ### 离线通用查询基准
 
@@ -781,7 +805,7 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 预留空间。使用候选程序输出的版本号即可运行，无需提前打标签。
 
 ```sh
-python3 scripts/release.py verify v0.14.0
+python3 scripts/release.py verify v0.15.1
 ```
 
 [发布脚本](../scripts/release.py)依次执行以下步骤。排查失败原因时可以单独运行每一步。
@@ -797,6 +821,8 @@ python3 scripts/release.py verify v0.14.0
 可用 `--verification DIR` 或 `CI_REPORTS` 指定其他报告目录。压缩包包含构建信息、
 原生测试结果、差分测试种子与用例数、逐例上游报告，以及 `performance/` 下的原始性能样本。
 每对采样值依次为耗时（毫秒）和峰值 RSS（MiB）。报告还记录吞吐量、溢写字节数和归并轮数。
+再分发 0.15.1 之后的版本时，请随程序保留验证包中的 `licenses/` 目录。
+其中包含 [MIT 许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)。
 
 差分对比失败时，`differential/` 会在本地保留种子、参数、输入、标准输出、标准错误和退出码，
 供重放使用。单独运行任一步骤都会使本地 `verified.sha256` 清单失效，发布前需重新运行完整命令。
@@ -810,7 +836,7 @@ python3 scripts/release.py verify v0.14.0
 或安装检查的链接。[发布脚本](../scripts/release.py)可根据通过证明检查的程序更新配方。
 
 ```sh
-tag=v0.14.0
+tag=v0.15.1
 ./scripts/setup.sh
 python3 scripts/release.py formula "$tag"
 ```
@@ -831,7 +857,7 @@ python3 scripts/release.py dry-run "$tag" --brew-template /path/to/linuxbrew
 脚本验证直接安装、Homebrew 全新安装和升级。它分别复制指定的 Homebrew 目录，使用独立
 的缓存和配置，并按配方中的原始 URL 将待发布文件放入缓存。可用 `--previous-binary FILE`
 提供与上一版标签配方匹配的本地文件。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
-构建记录 `out/v0.14.0/release.json` 包含受测源码树、Rattle 提交和校验值。
+构建记录 `out/v0.15.1/release.json` 包含受测源码树、Rattle 提交和校验值。
 
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
 从暂存目录发布 `rjaq-linux-x86_64`、它的校验文件 `SHA256SUMS` 和 `verification.zip`。

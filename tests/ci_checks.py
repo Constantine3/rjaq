@@ -1,6 +1,7 @@
 """Exercise the PR job in an isolated tree with deliberately broken inputs."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,37 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_compiler_mismatch(work):
+    """Reject corrupt inputs offline, before building or touching release evidence."""
+    tools = work / "bin"
+    tools.mkdir()
+    for name, command in {
+        "uname": "echo Linux x86_64",
+        "grep": "exit 0",  # Simulate an AVX2 runner on any host.
+        "git": "sed -n 's/^revision=//p' scripts/setup.sh",
+        "curl": 'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"',
+        "bazel": "exit 99",
+    }.items():
+        tool = tools / name
+        tool.write_text("#!/bin/sh\n" + command + "\n")
+        tool.chmod(0o755)
+    compiler = work / ".rattle/rattle/build/rattle"
+    compiler.parent.mkdir(parents=True)
+    marker = work / "verified.sha256"
+    marker.write_text("unchanged")
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", HOME=str(work), CI_REPORTS=str(work),
+               RJAQ_PREBUILT="1")
+    for target in ("compiler.tar.zst", ".rattle/rattle/build/rattle"):
+        run = subprocess.run(["./scripts/ci.sh", "core"], cwd=work, env=env, text=True, capture_output=True)
+        if run.returncode != 1 or f"{target}: FAILED" not in run.stdout or marker.read_text() != "unchanged":
+            raise AssertionError(run)
+        if target == "compiler.tar.zst":
+            if compiler.exists():
+                raise AssertionError("installed an unverified compiler")
+            compiler.write_bytes(b"corrupt")
+            compiler.chmod(0o755)
 
 
 def check_differential_failure(work):
@@ -160,8 +192,9 @@ def main():
         work = Path(tmp)
         for directory in ("src", "scripts", "docs", "Formula"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("README.md", "README.zh-CN.md"):
-            shutil.copy(ROOT / name, work)
+        for stem in ("README", "CONTRIBUTING", "CHANGELOG"):
+            for suffix in (".md", ".zh-CN.md"):
+                shutil.copy(ROOT / (stem + suffix), work)
 
         def check(code, diagnostic):
             run = subprocess.run(["./scripts/ci.sh", "check"], cwd=work, text=True, capture_output=True)
@@ -175,11 +208,18 @@ def main():
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
         main.write_text(source)
-        roadmap = work / "docs/roadmap.zh-CN.md"
-        roadmap.write_text(roadmap.read_text() + "\n999999\n")
-        check(1, "Mismatch in docs/roadmap")
-        shutil.copy(ROOT / "docs/roadmap.zh-CN.md", roadmap)
+        for stem in ("docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
+            translated = work / (stem + ".zh-CN.md")
+            translated.write_text(translated.read_text() + "\n999999\n")
+            check(1, f"Mismatch in {stem}")
+            shutil.copy(ROOT / translated.relative_to(work), translated)
+        changelog = work / "CHANGELOG.zh-CN.md"
+        original = changelog.read_text()
+        changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))
+        check(1, "Mismatch in CHANGELOG release headings")
+        changelog.write_text(original)
         check_benchmarks(work, check)
+        check_compiler_mismatch(work)
         check_differential_failure(work)
         check_planner_failure(work)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")

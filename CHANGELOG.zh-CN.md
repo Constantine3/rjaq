@@ -1,0 +1,56 @@
+# rjaq 变更记录
+
+[English](CHANGELOG.md) | 简体中文
+
+升级前请用 `rjaq --version` 确认当前版本。各版本号均链接到
+[GitHub Releases](https://github.com/Constantine3/rjaq/releases) 上的原始发布说明，
+可在那里下载二进制文件和校验文件。日期按 UTC 记录。
+
+## 未发布
+
+- 在仓库中加入 [MIT 许可证](LICENSE)。后续版本的 `verification.zip` 将包含
+  许可证和[第三方声明](THIRD_PARTY_NOTICES.md)。
+- 新增[贡献指南](CONTRIBUTING.zh-CN.md)、[问题反馈表单](https://github.com/Constantine3/rjaq/issues/new/choose)
+  和[私下报告安全问题的说明](SECURITY.md)。
+- [拉取请求检查](.github/workflows/ci.yml)现会构建 rjaq、核对 Rattle 证明，并运行原生测试、
+  命令行测试和差分测试。
+
+## [v0.15.1](https://github.com/Constantine3/rjaq/releases/tag/v0.15.1) · 2026-12-25
+
+- **如果需要生成宽对象，建议从 v0.15.0 升级。** 在管道或局部恒等过滤器之后构造上千个字段，
+  可能耗尽栈空间，导致程序退出且没有输出。[#98](https://github.com/Constantine3/rjaq/pull/98)
+  修复了这一问题，适用于键名固定且求值器能判定只产生一个结果的字段。
+- [回归测试](tests/agent_cli.py)覆盖 1,024 和 2,048 个字段。
+  动态计算的键和产生多个结果的表达式仍使用递归。
+
+## [v0.15.0](https://github.com/Constantine3/rjaq/releases/tag/v0.15.0) · 2026-12-25
+
+- **在 v0.14.0 中，原地改写文件时请单独使用 `-i`。** 同时使用 `-o` 并把输入文件
+  指定为输出目标时，可能清空该文件。v0.15.0 发现路径冲突时会在改写任何文件前
+  以状态码 2 退出。后续文件写入失败时，先前完成的替换仍然保留。
+- 新增 `trimstr` 和 `totype`。文件名恰好为 `.csv` 时，默认输出格式改为 JSON。
+  使用 `.data.csv` 这类文件名时仍输出 CSV。
+- 更多日志查询支持流式读取固定路径和求和。使用 `--json-errors` 时，输出失败会标明
+  目标路径，导入模块中的过滤器语法错误会标明模块路径和字节偏移。
+
+## 早期版本
+
+### 2026-12-23
+
+- [v0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0) 新增 `tostream`、`fromstream` 和 `truncate_stream`，并通过 `--seq` 支持 JSON 文本序列。
+- [v0.13.0](https://github.com/Constantine3/rjaq/releases/tag/v0.13.0) 为脚本调用新增 `--jsonargs`、`--unbuffered` 和 `--json-errors`。
+- [v0.12.0](https://github.com/Constantine3/rjaq/releases/tag/v0.12.0) 减少嵌套分组的写入量，按运行处理重试，按轨迹处理追踪区段。
+
+### 2026-12-20
+
+- [v0.11.0](https://github.com/Constantine3/rjaq/releases/tag/v0.11.0) 支持在分组预算下流式汇总 token 用量和 MCP 调用。
+- [v0.10.0](https://github.com/Constantine3/rjaq/releases/tag/v0.10.0) 将预算扩展到后续分组阶段，并新增 `--group-stats`。
+- [v0.9.0](https://github.com/Constantine3/rjaq/releases/tag/v0.9.0) 让嵌套排序和暂存的 JSON 输出共享预算。
+- [v0.8.0](https://github.com/Constantine3/rjaq/releases/tag/v0.8.0) 加快磁盘归并，分别限制嵌套分组和输出的缓冲区大小。
+- [v0.7.0](https://github.com/Constantine3/rjaq/releases/tag/v0.7.0) 新增 `--max-group-bytes`、`--spill-dir` 和 `--no-spill`。
+- [v0.6.0](https://github.com/Constantine3/rjaq/releases/tag/v0.6.0) 用更紧凑的索引为乱序快照分组。
+- [v0.5.0](https://github.com/Constantine3/rjaq/releases/tag/v0.5.0) 支持流式处理长字符串，以及使用 `max_by` 和 `min_by` 的分组查询。
+- [v0.4.0](https://github.com/Constantine3/rjaq/releases/tag/v0.4.0) 支持一次扫描计算数组的多项统计值。
+- [v0.3.0](https://github.com/Constantine3/rjaq/releases/tag/v0.3.0) 支持在 `select` 后提取固定字段时仅读取筛选和输出所需的字段。
+- [v0.2.0](https://github.com/Constantine3/rjaq/releases/tag/v0.2.0) 新增 `sum`，支持对数组和 JSONL 进行增量聚合。
+- [v0.1.0](https://github.com/Constantine3/rjaq/releases/tag/v0.1.0) 首次发布预编译的 Linux x86-64 可执行文件。
