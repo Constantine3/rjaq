@@ -1,6 +1,7 @@
 """Byte-level CLI tests for formatting, shared input, files and modules."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import select
@@ -111,6 +112,53 @@ class Flags(unittest.TestCase):
              b"[7,[4]]\n"),
         ]:
             self.check(["-nc", query], data, expected)
+
+    def test_input_sum_defaults_and_error_order(self):
+        data = b'{}\n{"n":null}\n{"n":false}\n{"n":0}\n{"n":2}\n'
+        for term in ["$r.n // 0", "if $r.n then $r.n else 0 end"]:
+            query = f"reduce inputs as $r (0; . + ({term}))"
+            self.check(["-nc", query], b"", b"0\n")
+            self.check(["-nc", query], data, b"2\n")
+            for records, message, location in [
+                (b'{"n":2}\n{"n":"bad"}\n{"n":', 'cannot calculate 2 + "bad"', {}),
+                (b'{"n":2}\n7\n{"n":', 'cannot index 7 with "n"', {}),
+                (b'{"n":2}\n{"n":', 'input starting at line 2: expected JSON value at byte 5',
+                 {"line": 2, "byte": 5}),
+            ]:
+                report = dict(kind="diagnostic", **location, file="<stdin>",
+                              category="input" if location else "evaluation", message=message, status=5)
+                for flags, error in [
+                    ([], "Error: " + message),
+                    (["--json-errors"], json.dumps(report, separators=(",", ":"))),
+                ]:
+                    with self.subTest(query=query, records=records, flags=flags):
+                        p = subprocess.run([self.program, *flags, "-nc", query], input=records,
+                                           capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", (error + "\n").encode()))
+        self.check(["-nc", "reduce inputs as $r (0; . + ($r.n // 7))"], data, b"23\n")
+        self.check(["-nc", "reduce inputs as $row (-1; . + ($row.tokens // 1.5))"],
+                   b'{} {"tokens":2}', b"2.5\n")
+
+    def test_input_sum_replay_and_cancellation(self):
+        for query, records, expected in [
+            ('def inputs: {"n":7}, {}; reduce inputs as $r (0; . + ($r.n // 0))',
+             b'unread', b'7\n'),
+            ('[reduce inputs as $r (0; . + ($r.n // empty)), [inputs]]',
+             b'{} {"n":1} {"n":4}', b'[[{"n":1},{"n":4}]]\n'),
+            ('[reduce inputs as $r (0; . + ($r.n // (1,10)))]',
+             b'{} {"n":3} {} {"n":4}', b'[9,18,18,27]\n'),
+            ('[reduce inputs as $r ((0,10); . + ($r.n // 0))]',
+             b'{"n":2} {} {"n":1}', b'[3,13]\n'),
+            ('reduce inputs as $r (0; . + ($r.n // input))',
+             b'{} 7 {"n":3}', b'10\n'),
+            ('[first(foreach inputs as $r (0; . + ($r.n // 0))), [inputs]]',
+             b'{} {"n":1} {"n":4}', b'[0,[{"n":1},{"n":4}]]\n'),
+            ('[first(reduce inputs as $r (0; . + ($r.n // (1,input)))), [inputs]]',
+             b'{} {"n":2}', b'[3,[]]\n'),
+            ('try (reduce inputs as $r (0; . + ($r.n // 0))) catch [.,input]',
+             b'{"n":2}\n{"n":"bad"}\n{"n":5}', b'["cannot calculate 2 + \\"bad\\"",{"n":5}]\n'),
+        ]:
+            self.check(["-nc", query], records, expected)
 
     def test_branch_after_a_long_fold_prefix(self):
         for n in (2, 33, 256):

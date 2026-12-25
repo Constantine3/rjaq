@@ -17,6 +17,7 @@ from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from group_scale import write_trace
+from stream_scale import write_counters
 
 
 class Case(NamedTuple):
@@ -62,6 +63,22 @@ def general(root):
         "int": Case(empty, ["-nc", "reduce range(0;200000) as $i (0; . + $i)"],
                     compact(sum(range(200_000)))),
     }
+
+
+def input_fold(root):
+    """Isolate row retention from the cost of a single lookup or an explicit conditional."""
+    cases = {}
+    for rows in (8192, 65536):
+        path = root / f"{rows}.jsonl"
+        write_counters(path, rows)
+        for name, term in [
+            ("field", "$r.n"),
+            ("default", "($r.n // 0)"),
+            ("conditional", "(if $r.n then $r.n else 0 end)"),
+        ]:
+            query = f"reduce inputs as $r (0; . + {term})"
+            cases[f"rows{rows}.{name}"] = Case(path, ["-nc", query], compact(rows))
+    return cases
 
 
 def path_document():
@@ -229,9 +246,11 @@ def make_jobs(args, cases):
     return jobs
 
 
+SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults, "input-fold": input_fold}
+
+
 def run(args, root):
-    suites = {"general": general, "equivalent": equivalent, "defaults": defaults}
-    cases = suites[args.suite](root)
+    cases = SUITES[args.suite](root)
     jobs = make_jobs(args, cases)
     rng = random.Random(args.seed)
     samples = {key: [] for key in jobs}
@@ -260,7 +279,7 @@ def run(args, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["general", "equivalent", "defaults"], required=True)
+    parser.add_argument("--suite", choices=SUITES, required=True)
     parser.add_argument("--rjaq", default="./bazel-bin/rjaq")
     parser.add_argument("--before", help="Second local executable for a paired run")
     parser.add_argument("--repeat", type=int, default=5)

@@ -1,0 +1,60 @@
+//! Inspect the cursor decision before running the fold. Use null for both
+//! driver modes so a regular JSON null cannot masquerade as -n.
+use super::*;
+
+fn uses_cursor(code: &str, null_input: bool) -> bool {
+    let mut runtime = Runtime::new(Vec::new(), Vec::new());
+    runtime.null_input = null_input;
+    let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let expr = crate::parser::parse(code).unwrap();
+    let check = |expr: &Expr, env: &Env| {
+        let Expr::Fold(each, values, pat, args) = expr else { panic!("expected fold"); };
+        let [init, step, ..] = args.as_slice() else { panic!("expected seed and update"); };
+        needs_replay(*each, values, pat, init, step, &Value::Null, env)
+    };
+    match &expr {
+        Expr::Def(defs, body) => check(body, &root.push(Binding::Functions(defs))),
+        _ => check(&expr, &root),
+    }
+}
+
+#[test]
+fn numeric_field_defaults_stream_only_with_null_input() {
+    for code in [
+        "reduce inputs as $r (0; . + ($r.n // 0))",
+        "reduce inputs as $row (-1; . + ($row.tokens // 1.5))",
+        r#"reduce inputs as $x (2; . + ($x["a.b"] // -2))"#,
+    ] {
+        assert!(!uses_cursor(code, true), "{}", code);
+        assert!(uses_cursor(code, false), "{}", code);
+    }
+}
+
+#[test]
+fn other_branching_updates_keep_the_cursor() {
+    for code in [
+        "foreach inputs as $r (0; . + ($r.n // 0))",
+        "def inputs: 1; reduce inputs as $r (0; . + ($r.n // 0))",
+        "reduce input as $r (0; . + ($r.n // 0))",
+        "reduce limit(2; inputs) as $r (0; . + ($r.n // 0))",
+        "reduce inputs as [$r] (0; . + ($r.n // 0))",
+        "reduce inputs as $r ((0,1); . + ($r.n // 0))",
+        "reduce inputs as $r (input; . + ($r.n // 0))",
+        r#"reduce inputs as $r (""; . + ($r.n // 0))"#,
+        "reduce inputs as $r (0; . + ($other.n // 0))",
+        "reduce inputs as $r (0; . + ($r.n? // 0))",
+        "reduce inputs as $r (0; . + ($r.a.n // 0))",
+        "reduce inputs as $r (0; . + ($r[0] // 0))",
+        "reduce inputs as $r (0; . + ($r[] // 0))",
+        "reduce inputs as $r (0; . + ($r[input] // 0))",
+        "reduce inputs as $r (0; . + ($r.n // empty))",
+        "reduce inputs as $r (0; . + ($r.n // (1,2)))",
+        "reduce inputs as $r (0; . + ($r.n // input))",
+        "reduce inputs as $r (0; . + ($r.n // (1 + 2)))",
+        r#"reduce inputs as $r (0; . + ($r.n // "0"))"#,
+        "reduce inputs as $r (0; . - ($r.n // 0))",
+        "reduce inputs as $r (0; input + ($r.n // 0))",
+    ] {
+        assert!(uses_cursor(code, true), "{}", code);
+    }
+}

@@ -837,6 +837,105 @@ for suite in general equivalent; do
 done
 ```
 
+## Summing optional counters
+
+[Issue #63](https://github.com/Constantine3/rjaq/issues/63) concerns the
+memory needed to sum a counter across many records. With `-nc`, each query
+uses `reduce inputs as $r (0; . + TERM)` with the term shown below.
+Each JSONL row has `n` set to 1 and a `body` string of 1,024 ASCII bytes.
+All three filters printed the row count followed by LF, with status 0
+and empty stderr. The explicit conditional also agrees with the default
+on missing, false and null counters.
+
+Cells give independent medians of **wall time in ms / peak RSS in MiB**
+over five measured runs. Percentages use unrounded medians.
+
+| Rows | Term | `b1e407b` | With #63 | Time change |
+|---:|---|---:|---:|---:|
+| 8,192 | `$r.n` | 8.524 / 4.598 | 8.245 / 4.602 | -3.28% |
+| 8,192 | `($r.n // 0)` | 10.175 / 16.078 | 8.805 / 4.602 | -13.47% |
+| 8,192 | `(if $r.n then $r.n else 0 end)` | 9.279 / 4.598 | 8.805 / 4.598 | -5.11% |
+| 65,536 | `$r.n` | 53.906 / 4.598 | 50.862 / 4.598 | -5.65% |
+| 65,536 | `($r.n // 0)` | 67.729 / 93.844 | 57.011 / 4.602 | -15.83% |
+| 65,536 | `(if $r.n then $r.n else 0 end)` | 60.279 / 4.598 | 56.658 / 4.598 | -6.01% |
+
+The median peak RSS for `// 0` stayed at 4.602 MiB as the input grew
+eightfold. The limits allow less than 8 MiB at each size and at most
+2 MiB of growth. At 65,536 rows the median time of 57.011 ms was below the
+75.656 ms limit (1.30 times the conditional median plus 2 ms).
+The [Linux scale test](../tests/stream_scale.py) checks memory at both
+sizes under a 320 MiB address-space limit.
+
+### When a fold can release each row
+
+A [fold](../src/eval/fold.rt) can have several active accumulators. A
+later branch can revisit the same input, so the shared cursor keeps
+earlier rows. The new rule selects the existing one-pass loop for
+`-n`, the built-in `inputs`, one row variable, a numeric literal seed
+and addition of a single mandatory field with a numeric literal default.
+The lookup and addition yield one result or an error. The evaluator
+still runs the original expression and keeps the current row in memory.
+
+The Rattle contracts check the eligibility decision given those facts.
+[Native tests](../src/eval/fold/tests.rt) check the actual cursor choice,
+including a redefined `inputs`, optional keys, multiple seeds and a fallback
+that reads input. The [CLI tests](../tests/flags.py) exercise branch replay,
+early cancellation and error order. After a counter of 2, a string counter
+causes an addition error even if the next record is truncated. Truncation
+immediately after the valid counter produces an input error. Both cases
+exit with status 5 and empty stdout in plain and JSON diagnostic modes.
+
+### Input fold measurements and controls
+
+Both programs report `rjaq 0.14.0` and matched their verdicts from
+[Rattle `3237c14`](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The [fold samples](benchmarks/input-fold-b1e407b.jsonl) and
+[general controls](benchmarks/general-input-fold-b1e407b.jsonl) include
+the command, executable SHA-256 and all measured samples for each build.
+
+| Report label | Build | Git tree under `src/` |
+|---|---|---|
+| `before` | [`b1e407b`](https://github.com/Constantine3/rjaq/commit/b1e407b82e9fecd287f69b3f44722d66d7a00fa0) | `6b64ea76268acb1cd5f33adedcc492d934371f8a` |
+| `rjaq` | With #63 | `4cee3d5cf2ed970c72ac804b98b9881d69781bdf` |
+
+The runner used CPU 26 on a Linux x86-64 host (AMD EPYC 9K65), Python
+3.15.3 and GNU time 1.9. Each build and filter ran once to warm up and
+five times in shuffled rounds with seed 617. Wall time includes process
+launch. The controls use the same units as the first table.
+
+| General control | `b1e407b` | With #63 | Time change |
+|---|---:|---:|---:|
+| `copy` | 189.969 / 2.062 | 185.156 / 2.062 | -2.53% |
+| `dynamic` | 225.410 / 2.062 | 219.494 / 2.062 | -2.62% |
+| `update` | 253.386 / 2.062 | 246.163 / 2.062 | -2.85% |
+| `sort` | 89.738 / 84.703 | 91.325 / 84.699 | +1.77% |
+| `input` | 94.411 / 2.312 | 88.598 / 2.312 | -6.16% |
+| `int` | 13.611 / 2.312 | 13.908 / 2.312 | +2.18% |
+
+Sorting took 1.77% longer and integer addition took 2.18% longer.
+No control slowed by both more than 10% and more than 2 ms or added
+more than 2 MiB of peak RSS on this host.
+
+To reproduce, build `//:rjaq` at `b1e407b` and save the executable at
+`./out/issue-63/rjaq-before`. Then run the following from the updated
+checkout, choosing an available logical CPU.
+
+```sh
+set -eu
+bazel build //:rjaq
+cmp bazel-bin/rjaq bazel-bin/rjaq.verdict
+BEFORE=./out/issue-63/rjaq-before
+for suite in input-fold general
+do
+  set -- --suite "$suite" --rjaq ./bazel-bin/rjaq --before "$BEFORE" --repeat 5 --seed 617
+  taskset -c 26 python3 scripts/bench-queries.py "$@" > "$suite.jsonl"
+  python3 scripts/bench-queries.py "$@" --check-report "$suite.jsonl"
+done
+python3 tests/flags.py "$BEFORE"
+python3 tests/flags.py ./bazel-bin/rjaq
+python3 tests/stream_scale.py ./bazel-bin/rjaq
+```
+
 ## Fixed fields with defaults
 
 With [#25](https://github.com/Constantine3/rjaq/issues/25), adding `// 0`

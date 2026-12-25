@@ -112,6 +112,25 @@ with [explicit limits](docs/ai-benchmarks.md#explicit-group-limits).
 The six general controls ran 0.52%–7.16% slower. The ordinary evaluator
 took 4.47% longer on the same count.
 
+### Summing optional counters
+
+The [source build with #63](docs/ai-benchmarks.md#summing-optional-counters)
+can sum a fixed field across a JSONL log without retaining previous rows.
+For `rjaq -nc 'reduce inputs as $r (0; . + ($r.n // 0))'` on 65,536 rows,
+peak RSS fell from **93.844 MiB to 4.602 MiB** and wall time fell by 15.83%.
+The current record and accumulator still need to fit in memory.
+
+Both builds report `0.14.0`. Each row has a 1 KiB payload. Cells show
+median **ms / peak RSS in MiB** over 5 runs on Linux x86-64.
+
+| Input rows | `b1e407b` | [#63](https://github.com/Constantine3/rjaq/issues/63) |
+|---:|---:|---:|
+| 8,192 | 10.175 / 16.078 | 8.805 / 4.602 |
+| 65,536 | 67.729 / 93.844 | 57.011 / 4.602 |
+
+Among the six general controls, sorting took 1.77% longer and integer
+addition took 2.18% longer.
+
 ### Fixed fields with defaults
 
 On ordinary JSON records, the [source build with #25](docs/ai-benchmarks.md#fixed-fields-with-defaults)
