@@ -1160,10 +1160,18 @@ class Flags(unittest.TestCase):
             src.chmod(0o640)
             dst.write_bytes(b'old')
             dst.chmod(0o644)
+
+            def check_source():
+                self.assertEqual(src.read_bytes(), b'1\n')
+                self.assertEqual(src.stat().st_mode & 0o7777, 0o640)
+                self.assertEqual(set(src.parent.iterdir()), {src, dst})
+
             self.check(["--output", dst, '.,error("stop")', src], status=5)
+            check_source()
             self.assertEqual(dst.read_bytes(), b'old')
             self.assertEqual(dst.stat().st_mode & 0o777, 0o644)
             self.check(["-o", dst, ".+1", src])
+            check_source()
             self.assertEqual(dst.read_bytes(), b'2\n')
             self.assertEqual(dst.stat().st_mode & 0o777, 0o600)
             self.check(["-io", dst, ".+2", src])
