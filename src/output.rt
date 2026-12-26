@@ -133,10 +133,12 @@ impl Printer {
             }
             " ".repeat(n)
         };
+        // YAML block collections need indentation to distinguish child nodes.
+        let compact = opts.compact || (format == "yaml" && indent.is_empty());
         Ok(Self {
             format,
             indent,
-            compact: opts.compact,
+            compact,
             ascii: opts.ascii,
             seq: opts.seq,
             join: opts.join,

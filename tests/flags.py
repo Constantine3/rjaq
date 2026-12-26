@@ -1104,6 +1104,27 @@ class Flags(unittest.TestCase):
             with self.subTest(encoded=encoded):
                 self.check(args, bytes.fromhex(encoded), status=5)
 
+    def test_yaml_zero_indent(self):
+        data = b'{"outer":{"x":1},"x":2}\n[{"box":[1,{"x":3}]}]\n'
+        flow = b'---\n{outer: {x: 1}, x: 2}\n...\n---\n[{box: [1, {x: 3}]}]\n...\n'
+        opts = ["--to", "yaml", "--indent", "0"]
+        self.check([*opts, "."], data, flow)
+        self.check(["-c", *opts, "."], data, flow)
+        self.check(["--from", "yaml", "-c", "."], flow, data)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "records.yaml"
+            self.check(["--indent", "0", "-o", str(path), "."], data)
+            self.check(["--from", "yaml", "-c", "."], path.read_bytes(), data)
+
+        first = data.splitlines()[0]
+        self.check(["--to", "yaml", "--indent", "1", "."], first,
+                   b"---\nouter:\n x: 1\nx: 2\n...\n")
+        self.check(["--indent", "0", "."], first, b'{\n"outer": {\n"x": 1\n},\n"x": 2\n}\n')
+        self.check(["--check", *opts, "."], data)
+        self.check(["--explain", *opts, "."], data,
+                   b'{"file":"<stdin>","format":"json","plan":"records","streaming":true,'
+                   b'"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}\n')
+
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],
                    b'---\npeople:\n  - name: ann\n    id: 1\n  - name: lou\n    id: 2\n...\n',
