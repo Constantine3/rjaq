@@ -1,6 +1,8 @@
 //! RFC 4648 Base64 block transformation.
 #![dialect(Rattle)]
 
+use crate::unicode;
+
 #[total]
 pub fn sextets(a: u8, b: u8, c: u8) -> (u8, u8, u8, u8)
     ensures bounds { result.0 < 64 × result.1 < 64 × result.2 < 64 × result.3 < 64 }
@@ -72,12 +74,12 @@ pub fn letter(n: u8) -> u8
 /// the caller, which consumes just the leading percent sign.
 #[total]
 pub fn hex_pair(a: u8, b: u8) -> Option<u8>
-    ensures digits { (high : ℕ) → (low : ℕ) → crate::unicode::hex_digit(a) ≡ Some high → crate::unicode::hex_digit(b) ≡ Some low → result ≡ Some (high * 16 + low) }
-    ensures invalid_high { crate::unicode::hex_digit(a) ≡ None → result ≡ None }
-    ensures invalid_low { crate::unicode::hex_digit(b) ≡ None → result ≡ None }
+    ensures digits { (high : ℕ) → (low : ℕ) → unicode::hex_digit(a) ≡ Some high → unicode::hex_digit(b) ≡ Some low → result ≡ Some (high * 16 + low) }
+    ensures invalid_high { unicode::hex_digit(a) ≡ None → result ≡ None }
+    ensures invalid_low { unicode::hex_digit(b) ≡ None → result ≡ None }
 {
-    let Some(high) = crate::unicode::hex_digit(a) else { return None; };
-    let Some(low) = crate::unicode::hex_digit(b) else { return None; };
+    let Some(high) = unicode::hex_digit(a) else { return None; };
+    let Some(low) = unicode::hex_digit(b) else { return None; };
     Some((high * 16 + low) as u8)
 }
 
