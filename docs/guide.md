@@ -313,6 +313,30 @@ Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
 in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
 digit 0 (`\0`).
 
+### Compare raw lines from LF and CRLF files
+
+On Linux, `-R` in rjaq and jaq 3.2.0 drops one CR immediately before LF.
+jq 1.8.2 keeps it, which can change a script's exit status.
+
+```sh
+for tool in rjaq jq; do
+  status=0
+  printf 'ready\r\n' | "$tool" -Rce '. == "ready"' || status=$?
+  printf '%s exit %s\n' "$tool" "$status"
+done
+# true
+# rjaq exit 0
+# false
+# jq exit 1
+printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
+# true
+```
+
+If records end in LF or CRLF and a trailing CR cannot be data, the
+last comparison returns `true` with status 0 on all three tools.
+A final CR without LF is data in all three. Applying `rtrimstr("\r")`
+would remove it too. Use `-Rs` to read the whole input with line endings intact.
+
 ### Output files and exit status
 
 Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
@@ -364,30 +388,6 @@ The option applies to JSON, `raw` and `raw0` output. Other writers,
 including those selected by the file extension, fail with status 2.
 Use `--to json` to override the extension. Input decoding, `tojson` and
 the default UTF-8 output are unchanged.
-
-### Compare raw lines from LF and CRLF files
-
-On Linux, `-R` in rjaq and jaq 3.2.0 drops one CR immediately before LF.
-jq 1.8.2 keeps it, which can change a script's exit status.
-
-```sh
-for tool in rjaq jq; do
-  status=0
-  printf 'ready\r\n' | "$tool" -Rce '. == "ready"' || status=$?
-  printf '%s exit %s\n' "$tool" "$status"
-done
-# true
-# rjaq exit 0
-# false
-# jq exit 1
-printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
-# true
-```
-
-If records end in LF or CRLF and a trailing CR cannot be data, the
-last comparison returns `true` with status 0 on all three tools.
-A final CR without LF is data in all three. Applying `rtrimstr("\r")`
-would remove it too. Use `-Rs` to read the whole input with line endings intact.
 
 ### Scripting options
 
