@@ -1330,6 +1330,51 @@ class Flags(unittest.TestCase):
         for data in (b"\xb8\x93" + pairs, b"\xbf" + pairs + b"\xff"):
             self.check(["--from", "cbor", "-c", query], data, b'[145,9,167,2,32,"t"]\n')
 
+    def test_cbor_preserves_raw_map_keys(self):
+        source = b'{"%FF":1,"%FE":2}'
+        raw_keys = "with_entries(.key |= @urid)"
+        byte_keys = "with_entries(.key |= (@urid | tobytes))"
+        encoded = bytes.fromhex("a241ff0141fe02")
+        readback = ("[length,(keys_unsorted|map(tobytes)),"
+                    ".[([255]|tobytes)],.[([254]|tobytes)]]")
+
+        self.check(["--to", "cbor", raw_keys], source, encoded)
+        self.check(["--to", "cbor", byte_keys], source, encoded)
+        self.check(["--from", "cbor", "-c", readback], encoded,
+                   b'[2,[b"\\xff",b"\\xfe"],1,2]\n')
+
+        compound = '{([("%FF"|@urid)]):1,([("%FE"|@urid)]):2}'
+        self.check(["-nc", "--to", "cbor", compound],
+                   expected=bytes.fromhex("a28141ff018141fe02"))
+        nested = '{outer:{("%FF"|@urid):1,"�":2}}'
+        self.check(["-nc", "--to", "cbor", nested],
+                   expected=bytes.fromhex("a1656f75746572a241ff0163efbfbd02"))
+
+        # Raw values outside map keys keep their existing lossy text encoding.
+        self.check(["-nc", "--to", "cbor", '"%FF"|@urid'],
+                   expected=bytes.fromhex("63efbfbd"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "data.json"
+            output = Path(directory) / "output.cbor"
+
+            path.write_bytes(source)
+            self.check(["-i", "--from", "json", "--to", "cbor", raw_keys, path])
+            self.assertEqual(path.read_bytes(), encoded)
+            self.check(["--from", "cbor", "-c", readback], path.read_bytes(),
+                       b'[2,[b"\\xff",b"\\xfe"],1,2]\n')
+
+            for existing in (False, True):
+                path.write_bytes(source)
+                if existing:
+                    output.write_bytes(b"old\n")
+                elif output.exists():
+                    output.unlink()
+                self.check(["-o", output, "--from", "json", "--to", "cbor",
+                            byte_keys, path])
+                self.assertEqual(path.read_bytes(), source)
+                self.assertEqual(output.read_bytes(), encoded)
+
     def test_cbor_simple_values(self):
         args = ["--from", "cbor", "-c"]
         self.check(args, bytes.fromhex("83f4f5f6"), b"[false,true,null]\n")
