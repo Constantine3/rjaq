@@ -19,6 +19,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
+- When a write to `-o` fails during evaluation, `--json-errors` now names
+  the output path exactly as supplied. Plain error messages are unchanged.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.

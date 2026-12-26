@@ -4,6 +4,7 @@ use crate::builtins::size;
 use crate::cli::Failure;
 use crate::json::{self, Value};
 use std::cell::RefCell;
+use std::io::{self, Write};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Drop)]
@@ -55,6 +56,35 @@ impl InputLog {
     }
 }
 
+// Reads and writes can both fail with status 2 during evaluation. Track the
+// staged destination itself, across all readers, plans and buffering modes.
+#[derive(Drop)]
+struct Destination<'a> {
+    out: &'a mut dyn Write,
+    failed: bool,
+}
+
+impl Write for Destination<'_> {
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let result = self.out.write(bytes);
+        // write_all retries interruptions and positive short writes.
+        match &result {
+            Ok(0) if !bytes.is_empty() => self.failed = true,
+            Err(e) if e.kind() != io::ErrorKind::Interrupted => self.failed = true,
+            _ => {}
+        }
+        result
+    }
+
+    #[unconfined]
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.out.flush();
+        if result.is_err() { self.failed = true; }
+        result
+    }
+}
+
 #[derive(Drop)]
 pub(crate) struct Diagnostic {
     pub category: &'static str,
@@ -74,17 +104,21 @@ impl Diagnostic {
         (error.status, error.message)
     }
 
-    // Keep the destination context for staging and commit. Only an error
-    // escaping the filter should carry the input file and its coordinates.
+    // Keep the destination context for staging, writing and commit. Only
+    // input and filter errors should inherit the input's coordinates.
     #[unconfined]
     pub fn with_inputs(
         &mut self,
-        run: &mut (dyn FnMut(&mut Diagnostic) -> Result<i32, Failure> + Drop + std::marker::Unconditional),
+        out: &mut dyn Write,
+        run: &mut (dyn FnMut(&mut dyn Write, &mut Diagnostic) -> Result<i32, Failure>
+                  + Drop
+                  + std::marker::Unconditional),
     ) -> Result<i32, Failure> {
+        let mut dest = Destination { out, failed: false };
         let mut input = Self::new();
         input.category = "evaluation";
-        let result = run(&mut input);
-        if result.is_err() {
+        let result = run(&mut dest, &mut input);
+        if result.is_err() && !dest.failed {
             *self = input;
         }
         result
@@ -142,7 +176,7 @@ fn successful_inputs_leave_no_locations_on_output_errors() {
     report.category = "io";
     report.file = Some("./out".to_string());
     // A caught input error can have the same message as a later I/O error.
-    let status = report.with_inputs(&mut |input| {
+    let status = report.with_inputs(&mut io::sink(), &mut |_, input| {
         input.file = Some("last.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("failed", Some(Position::Event(2, 4)), Some(&[Value::Int(0)]));
@@ -159,7 +193,7 @@ fn failed_inputs_keep_their_own_diagnostic() {
     let mut report = Diagnostic::new();
     report.category = "io";
     report.file = Some("out".to_string());
-    let result = report.with_inputs(&mut |input| {
+    let result = report.with_inputs(&mut io::sink(), &mut |_, input| {
         input.file = Some("bad.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("invalid", Some(Position::Record(3, 7)), None);
@@ -170,6 +204,56 @@ fn failed_inputs_keep_their_own_diagnostic() {
     assert!(text.contains(r#""category":"input""#));
     assert!(text.contains(r#""file":"bad.json""#));
     assert!(text.contains(r#""line":3,"byte":7"#));
+}
+
+#[cfg(test)]
+#[derive(Drop)]
+struct ShortWriter { left: usize, interrupt: bool }
+
+#[cfg(test)]
+impl Write for ShortWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.interrupt {
+            self.interrupt = false;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "retry"));
+        }
+        let n = bytes.len().min(1).min(self.left);
+        self.left -= n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Err(io::Error::other("failed")) }
+}
+
+#[test]
+#[unconfined]
+fn failed_writes_keep_the_destination_diagnostic() {
+    // A zero write, a failed flush, then a successful retry followed by an
+    // unrelated read failure. All three escape with the same status and text.
+    for left in [1, 2, 3] {
+        let mut report = Diagnostic::new();
+        report.category = "io";
+        report.file = Some("./out".to_string());
+        let mut out = ShortWriter { left, interrupt: true };
+        let result = report.with_inputs(&mut out, &mut |sink, input| {
+            input.file = Some("last.json".to_string());
+            input.input = InputLog::enabled();
+            input.input.record("failed", Some(Position::Record(3, 7)), None);
+            let wrote = sink.write_all(b"ab");
+            assert_eq!(wrote.is_err(), left == 1);
+            if left == 2 { assert!(sink.flush().is_err()); }
+            Err((2, "failed".to_string()))
+        });
+        let (status, message) = result.unwrap_err();
+        let text = report.render(status, &message);
+        if left == 3 {
+            assert!(text.contains(r#""file":"last.json""#));
+            assert!(text.contains(r#""line":3,"byte":7"#));
+        } else {
+            assert_eq!(text.as_str(),
+                       r#"{"kind":"diagnostic","file":"./out","category":"io","message":"failed","status":2}"#);
+        }
+    }
 }
 
 #[test]
