@@ -1070,6 +1070,32 @@ class Flags(unittest.TestCase):
             b.write_bytes(b'1')
             self.check(args, status=4)
 
+    def test_exit_status_with_file_replacement(self):
+        def check(args, status, expected):
+            p = subprocess.run([self.program, *args], input=b"", capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", b""))
+            self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, expected)
+
+        for order in [("a.json", "b.json"), ("b.json", "a.json"), ("b.json",)]:
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                paths = [root / name for name in order]
+                for path in paths:
+                    path.write_bytes(b"2" if path.name == "a.json" else b"1")
+                expected = {"b.json": b""}
+                if "a.json" in order:
+                    expected["a.json"] = b"2\n"
+                check(["-cei", "select(.>1)", *paths], 0 if len(paths) == 2 else 4, expected)
+
+        for query, status, result in [("true,false", 1, b"true\nfalse\n"),
+                                      ("null", 1, b"null\n"), ("empty", 4, b"")]:
+            with self.subTest(query=query), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                src, dst = root / "in.json", root / "out.json"
+                src.write_bytes(b"1\n")
+                dst.write_bytes(b"old\n")
+                check(["-ceo", dst, query, src], status, {src.name: b"1\n", dst.name: result})
+
     def test_bindings(self):
         self.check(["-nc", "--args", "--arg", "x", "a", "$ARGS", "1", "--", "--arg"],
                    expected=b'{"positional":["1","--arg"],"named":{"x":"a"}}\n')

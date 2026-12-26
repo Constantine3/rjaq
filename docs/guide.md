@@ -341,9 +341,37 @@ a symlink to the parent directory. A distinct hard link or a symlink in
 the final path component is a separate directory entry. If a later file
 fails during processing, earlier replacements remain in place.
 
-With `-e` the exit status is 1 for a final false or null, 4 for no output
-and 0 otherwise. Usage and file errors return 2, compilation errors 3 and
-input or evaluation errors 5.
+With `-e`, the last value emitted **across all inputs** determines the
+status. A final `false` or `null` gives 1, any other value gives 0, and
+no output at all gives 4. A fully filtered last file leaves the previous
+result in effect. Here both runs empty `b.json`, but only the first run
+emits a value (`2` into `a.json`).
+
+```sh
+(
+  set -e
+  d=$(mktemp -d)
+  trap 'rm -f "$d/a.json" "$d/b.json" && rmdir "$d"' EXIT
+  printf '2\n' > "$d/a.json"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/a.json" "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+)
+# exit 0, b.json bytes 0
+# exit 4, b.json bytes 0
+```
+
+**Statuses 1 and 4 can both follow a successful replacement.** With
+`-o FILE`, a final `false` or `null` is written to the destination, and
+no output replaces it with an empty file. A `halt` or evaluation error
+discards the pending replacement, even for `halt` with status 0.
+Usage and file errors return 2, compilation errors 3 and input or
+evaluation errors 5.
 
 ### ASCII output
 
