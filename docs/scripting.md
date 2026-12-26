@@ -161,6 +161,56 @@ Keep `discovery.json` local to inspect failures or changed names.
 Use `--discovery both --current-inventory` only when both sides must match
 the current source list exactly. A previous release can have fewer names.
 
+## Inspect the published upgrade report offline
+
+Start with `rjaq-linux-x86_64` and `verification.zip` from
+[0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) in the
+current directory. The release's `SHA256SUMS` covers the executable.
+This Python 3 example checks the archive against the separate SHA-256 in
+the release notes, reads `upgrade.json` in memory and matches the executable
+to the candidate recorded in the report. It runs neither binary.
+
+```sh
+python3 - <<'PY'
+import hashlib, io, json, zipfile
+from collections import Counter
+from pathlib import Path
+
+archive = Path("verification.zip").read_bytes()
+digest = "42658b0451cc32e03cbc07c8f08d03789ee04de4c40075e38bc734507f4d892e"
+if hashlib.sha256(archive).hexdigest() != digest:
+    raise SystemExit("archive digest mismatch")
+with zipfile.ZipFile(io.BytesIO(archive)) as evidence:
+    report = json.loads(evidence.read("upgrade.json"))
+if report.get("schema") != 2:
+    raise SystemExit("unexpected upgrade schema")
+binary = Path("rjaq-linux-x86_64").read_bytes()
+if hashlib.sha256(binary).hexdigest() != report["after"]["sha256"]:
+    raise SystemExit("candidate digest mismatch")
+
+rows = report["cases"]
+print(report["before"]["version"], "->", report["after"]["version"])
+for outcome, count in sorted(Counter(row["outcome"] for row in rows).items()):
+    print(outcome, count)
+for row in rows:
+    if row["outcome"] != "pass":
+        print(row["id"], row["outcome"])
+PY
+```
+
+```text
+0.16.0 -> 0.17.0
+addition 1
+pass 21
+explain addition
+```
+
+The one addition was `explain`. This schema 2 report has no `discovery`
+row. A source comparison that requests option discovery can produce
+schema 3 even with the same version string. On a mismatch or unfamiliar
+schema, stop and check the release files and the matching report format
+before relying on any results.
+
 ## Record an upgrade decision
 
 - **Deliberate change.** Use the dotfile case above as a template. Record the
