@@ -19,6 +19,34 @@ fn uses_cursor(code: &str, null_input: bool) -> bool {
 }
 
 #[test]
+#[unconfined]
+fn failed_prefetch_survives_an_empty_initializer() {
+    for code in [
+        "reduce input as $r (input; [.,$r])",
+        "reduce input as $r (inputs; [.,$r])",
+        "foreach input as $r (input; [.,$r])",
+        "foreach input as $r (inputs; [.,$r])",
+        "reduce input as $r (empty; .)",
+        "path(reduce input as $r (empty; .))",
+        "(foreach input as $r (empty; .)) |= .",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        for status in [2, 5] {
+            let runtime = Runtime::reader(Vec::new(), Box::new(move || {
+                Err((status, "first read failed".to_string()))
+            }));
+            let mut emitted = false;
+            let result = crate::eval::run_cli(&expr, &Value::Null, &runtime, &mut |_| {
+                emitted = true;
+                Ok(())
+            });
+            assert_eq!(result.unwrap_err(), (status, "first read failed".to_string()));
+            assert!(!emitted);
+        }
+    }
+}
+
+#[test]
 fn numeric_field_defaults_stream_only_with_null_input() {
     for code in [
         "reduce inputs as $r (0; . + ($r.n // 0))",
