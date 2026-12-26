@@ -360,11 +360,15 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
-Among file names, or after `--args`, rjaq skips a lone `-`. With no input
-files it still reads stdin. If a file is named too, the piped records are
-skipped without a message and the exit status is 0. After `--`, a `-` counts
-as a file named `-`, or as a string for `--args`. Run these examples in an
-empty directory.
+Among file names, or after `--args`, rjaq skips a lone `-` without a message.
+With no input files it still reads stdin. If a file is named too, the piped
+records are not read. The usual exit status rules for files, filters and `-e`
+still apply.
+
+Once the filter is given, a `-` after `--` counts as a file named `-`, or as a
+string for `--args`. For example, `rjaq -c . -- -` reads the file named `-`.
+In `rjaq -c -- -` the dash is the filter, so compilation fails with status 3.
+Run these examples in an empty directory.
 
 ```sh
 echo 23 > a.json
@@ -381,7 +385,8 @@ rjaq -nc --args '$ARGS.positional' -- -
 ```
 
 jq 1.8.2 treats `-` differently, so check scripts that you port from it.
-With `7` on stdin and the two files above, the outputs are:
+With `7` on stdin and the two files above, each command exits with status 0
+and prints:
 
 | Arguments | rjaq | jq |
 | --- | --- | --- |
