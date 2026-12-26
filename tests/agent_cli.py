@@ -453,8 +453,15 @@ class AgentCLI(unittest.TestCase):
         help_text = run(self.program, ["--help"]).stdout.decode()
         flags = re.findall(r"^  (?:(-\w), |    )(--[\w-]+)\s", help_text, re.M)
         self.assertEqual(sorted(long for _, long in flags), names)
-        self.assertEqual(sorted(short for short, _ in flags if short),
-                         sorted("-n -R -s -a -c -r -j -S -C -M -o -i -f -L -e -h -V".split()))
+        aliases = {
+            "-n": "--null-input", "-R": "--raw-input", "-s": "--slurp",
+            "-a": "--ascii-output", "-c": "--compact-output", "-r": "--raw-output",
+            "-j": "--join-output", "-S": "--sort-keys", "-C": "--color-output",
+            "-M": "--monochrome-output", "-o": "--output", "-i": "--in-place",
+            "-f": "--from-file", "-L": "--library-path", "-e": "--exit-status",
+            "-h": "--help", "-V": "--version",
+        }
+        self.assertCountEqual([(short, long) for short, long in flags if short], aliases.items())
         values = {
             "--arg": ["x", "text"], "--argjson": ["x", "1"], "--from": ["json"],
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
