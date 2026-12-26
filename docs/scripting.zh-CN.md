@@ -162,6 +162,31 @@ CBOR 数据被截断仍返回 5，类别为 `input`，错误码为 `invalid_inpu
 python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
 ```
 
+## 原地编辑时保留 CBOR 输出格式
+
+请在临时副本上操作。用 `--to cbor` 指定输出格式，再读回文件，核对值和数据项数量。
+以下示例写入一个整数，读回时只输出 `1` 和 LF。
+
+```sh
+printf '\001' > n.cbor &&
+rjaq -ic --to cbor . n.cbor &&
+rjaq -c . n.cbor
+```
+
+`--from cbor` 只指定读取格式。每次调用只用一种输出格式，若各文件需要不同的输出格式，
+请分别执行命令。`--check` 无法验证输入字节、实际写入或写入后的数据项。
+这个例子保留了原始字节 `01`，不能据此推断任意 CBOR 数据都能逐字节保留。
+
+**兼容性检查。** 在 0.17.0 中，单用 `-i` 默认写出 JSON。
+如果省略显式输出格式，即使用了 `--from cbor`，上述示例也会写入 `31 0a`。
+按 CBOR 读回仍会成功，却会得到两个整数 `-18` 和 `10`。
+使用 `-o` 时，目标文件的扩展名决定输出格式，显式指定的 `--to` 优先。
+用以下命令对比两个本地构建，报告目录应为新目录。
+
+```sh
+python3 tests/upgrade.py --before "$stable" --after "$dev" --agent-cli both --case cbor-edit --output cbor-edit
+```
+
 ## 用 `//` 选择路径时保护文件
 
 在 0.17.0 中，`path(.[input] // .x)` 在选择左侧分支时可能消耗掉一次读取错误。
