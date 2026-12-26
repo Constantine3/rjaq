@@ -553,6 +553,18 @@ class ReportChecks(unittest.TestCase):
                 self.assertFalse(self.archive.exists())
         path.write_bytes(original)
 
+    def test_text_report_framing(self):
+        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+            path = self.root / name
+            text = path.read_text()
+            # Match the damaged bytes on both repack paths as well as a fresh seal.
+            self.reject_text(name, [text.replace("\n", sep) for sep in
+                                    ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")])
+            path.write_bytes(text.replace("\n", "\r\n").encode())
+        self.assertEqual(release.check_stream((self.root / "performance/stream.txt").read_bytes()), len(self.stream))
+        self.verify(fresh=True)
+        self.verify()
+
     def test_native_and_differential_reports(self):
         native = (self.root / "native.txt").read_text()
         self.reject_text("native.txt", [
@@ -586,12 +598,21 @@ class ReportChecks(unittest.TestCase):
                 dict(output_bytes=402653184), dict(limit_bytes=2097152), dict(input_rows=1),
                 dict(output_rows=True), dict(peak_bytes=1048577), dict(peak_accumulator_bytes=0),
                 dict(materialized=0), dict(merge_passes=1), dict(spill_bytes=0), dict(group_count=2),
+                dict(merge_write_bytes=0), dict(peak_merge_bytes=0),
+                dict(peak_merge_bytes=0, peak_bytes=self.response["limit_bytes"] - 4),
                 dict(merge_write_bytes=self.response["spill_bytes"] + 1),
                 dict(peak_group_rows=self.response["input_rows"] + 1),
                 *[{key: self.response["peak_bytes"] + 1} for key in (
                     "peak_merge_bytes", "peak_accumulator_bytes", "peak_pipeline_bytes", "peak_output_bytes")],
             ]],
         ])
+
+    def test_direct_merge_io_near_limit(self):
+        for spare in (0, 3):
+            stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)
+            (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+            self.verify(fresh=True)
+            self.verify()
 
     def test_larger_native_inventory_and_independent_peaks(self):
         rows = [f"ok      rjaq::test_{i}\n" for i in range(269)]
@@ -1016,7 +1037,8 @@ else:
             streams = [line.replace("1024 MiB", "1 MiB") for line in streams]
         if fail == "query":
             streams[0] = streams[0].replace("$r.n", "$r.wrong")
-        (self.root / "stream").write_text("".join(streams))
+        separators = {"fs": "\x1c", "vt": "\v", "unicode": "\u2028", "crlf": "\r\n"}
+        (self.root / "stream").write_text("".join(streams).replace("\n", separators.get(fail, "\n")))
         (self.root / "response").write_text(prefix + ("{" if fail == "truncated" else repr(stats)) + "\n")
         rows = performance_rows()
         if fail == "sample":
@@ -1047,7 +1069,18 @@ else:
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(calls, ["control", "stream_scale", "group_response", "group_scale",
                                  "budgets", "summaries", "traces"])
-        self.assertIn("60 records and 208 samples", p.stdout)
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+
+    def test_scale_stream_framing(self):
+        p, _ = self.run_core(fail="crlf")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+        for separator in ("fs", "vt", "unicode"):
+            with self.subTest(separator=separator):
+                p, _ = self.run_core(fail=separator)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("stream.txt invalid line separator", p.stderr)
+                self.assertNotIn("Verified ", p.stdout)
 
     def test_scale_failures(self):
         p, calls = self.run_core(fail="driver")

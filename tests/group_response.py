@@ -34,7 +34,11 @@ def valid_stats(stats):
             # Subpeaks may occur at different times. Bound each one independently.
             and all(stats[k] <= stats["peak_bytes"] for k in
                     ("peak_merge_bytes", "peak_pipeline_bytes", "peak_output_bytes"))
-            and stats["merge_write_bytes"] <= stats["spill_bytes"]
+            # More than one merge level requires a nonempty intermediate run.
+            and 0 < stats["merge_write_bytes"] <= stats["spill_bytes"]
+            # io_capacity reserves a quarter of the available budget, rounded
+            # down. Direct I/O is possible only with fewer than four bytes free.
+            and (stats["peak_merge_bytes"] > 0 or LIMIT_BYTES - stats["peak_bytes"] < 4)
             and stats["peak_group_rows"] <= stats["input_rows"]
             and stats["merge_passes"] > 1 and stats["spill_bytes"] >= OUTPUT_BYTES
             and stats["materialized"] is False)

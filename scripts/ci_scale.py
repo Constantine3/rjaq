@@ -10,8 +10,7 @@ import release
 
 
 def check_results(work, version):
-    streams = (work / "stream.txt").read_bytes()
-    release.check_stream(streams)
+    scenarios = release.check_stream((work / "stream.txt").read_bytes())
     release.check_response((work / "response.txt").read_bytes())
     records = samples = 0
     for name in release.MEASUREMENT_REPORTS:
@@ -20,7 +19,7 @@ def check_results(work, version):
         for _, row in release.report_rows(name, data):
             records += 1
             samples += len(row["samples"])
-    print(f"Verified {len(streams.splitlines())} stream scenarios, one response, {records} records and {samples} samples")
+    print(f"Verified {scenarios} stream scenarios, one response, {records} records and {samples} samples")
 
 
 def main():
