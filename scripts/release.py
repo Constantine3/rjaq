@@ -131,8 +131,19 @@ def nonnegative(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
+def text_lines(name, data):
+    # The four producers write LF records. Accept CRLF explicitly, without
+    # interpreting other controls or Unicode separators as record boundaries.
+    try:
+        text = data.replace(b"\r\n", b"\n").removesuffix(b"\n").decode()
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{name} invalid UTF-8") from error
+    require(not re.search(r"[\r\v\f\x1c-\x1e\x85\u2028\u2029]", text), f"{name} invalid line separator")
+    return text.split("\n")
+
+
 def check_native(data):
-    lines = data.decode().splitlines()
+    lines = text_lines("native.txt", data)
     # Bazel prepends these lines to the harness log. A direct run has no header.
     header = ('exec ${PAGER:-/usr/bin/less} "$0" || exit 1', "Executing tests from //:rjaq_test")
     while lines and (lines[0] in header or re.fullmatch("-+", lines[0])):
@@ -151,7 +162,7 @@ def check_stream(data):
     expected = {(label, " ".join([*flags, query])) for label, cases in groups.items()
                 for flags, query, _ in cases}
     peaks = {}
-    for line in data.decode().splitlines():
+    for line in text_lines("stream.txt", data):
         match = re.fullmatch(r"([^,]+), ([0-9]+\.[0-9]{2}) MiB peak RSS, (.+)", line)
         require(match, "stream.txt invalid measurement")
         key = (match[1], match[3])
@@ -164,10 +175,11 @@ def check_stream(data):
     small, large = [peaks[(f"{rows} rows", " ".join([*flags, query]))] for rows in stream_scale.INPUT_ROWS
                     for flags, query, _ in groups[f"{rows} rows"]]
     require(large - small <= stream_scale.MAX_GROWTH * 100, "stream.txt input fold RSS grew too much")
+    return len(peaks)
 
 
 def check_response(data):
-    lines = data.decode().splitlines()
+    lines = text_lines("response.txt", data)
     prefix = group_response.SUMMARY + " "
     require(len(lines) == 1 and lines[0].startswith(prefix), "response.txt missing or wrong workload")
     # The driver prints the Python dictionary. Require its exact representation
@@ -397,7 +409,7 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     count = sum(1 for seed in differential.SEEDS for _ in differential.cases(seed))
     count += sum(1 for _ in differential.field_defaults())
     summary = f"{count} differential cases matched stdout, stderr and status (seeds {differential.SEEDS} and fixed cases)"
-    require(files["differential.txt"].decode().splitlines() == [summary], "differential.txt incorrect inventory")
+    require(text_lines("differential.txt", files["differential.txt"]) == [summary], "differential.txt incorrect inventory")
     check_stream(files["performance/stream.txt"])
     check_response(files["performance/response.txt"])
     check_upgrade(files["upgrade.json"], revision, tag, digest)
