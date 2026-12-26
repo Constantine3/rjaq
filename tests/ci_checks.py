@@ -234,8 +234,8 @@ def check_benchmarks(work, check):
 
 
 def main():
-    check_floating_answers()
     subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
+    check_floating_answers()
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
         for directory in ("src", "scripts", "docs", "Formula"):

@@ -49,14 +49,13 @@ class PlannerChecks(unittest.TestCase):
         self.expected = dict(expected_invocations(self.program))
         self.calls = []
 
-    def exercise(self, wrong=None):
+    def exercise(self):
         def invoke(argv, *, input, **kwargs):
             key = tuple(argv)
             self.assertIn(key, self.expected)
             self.assertEqual(input, b'{"call_id":0}\n{"call_id":1}\n')
             self.calls.append(key)
-            status, out, err = self.expected[key]
-            return subprocess.CompletedProcess(argv, status, out, b"wrong\n" if key == wrong else err)
+            return subprocess.CompletedProcess(argv, *self.expected[key])
 
         with patch.object(sys, "argv", self.argv), patch.object(planner, "cases", return_value=()), \
                 patch.object(subprocess, "run", side_effect=invoke), contextlib.redirect_stdout(io.StringIO()):
@@ -67,12 +66,18 @@ class PlannerChecks(unittest.TestCase):
         self.assertEqual(len(self.expected), 24)
         self.assertCountEqual(self.calls, self.expected)
 
-    def test_wrong_direct_diagnostic_fails(self):
-        wrong = (self.program, "--json-errors", "-ce", "-s", "--max-groups", "1",
-                 "group_by(.call_id) | length")
-        with self.assertRaises(AssertionError):
-            self.exercise(wrong)
-        self.assertIn(wrong, self.calls)
+    def test_each_direct_result_field_is_checked(self):
+        for argv, (status, out, err) in list(self.expected.items()):
+            for field, wrong in [
+                ("status", (status + 1, out, err)),
+                ("stdout", (status, out + b"wrong\n", err)),
+                ("stderr", (status, out, err + b"wrong\n")),
+            ]:
+                with self.subTest(argv=argv, field=field), patch.dict(self.expected, {argv: wrong}):
+                    self.calls.clear()
+                    with self.assertRaises(AssertionError):
+                        self.exercise()
+                    self.assertEqual(self.calls[-1:], [argv])
 
 
 if __name__ == "__main__":
