@@ -55,12 +55,13 @@ fn nested(v: &Value) -> bool {
 }
 
 fn yaml_escape(ch: char) -> bool {
-    matches!(ch, '\u{80}'..='\u{84}' | '\u{86}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}')
+    // In addition to non-printable scalars, escape NEL, LS and PS. Some
+    // readers treat them as line breaks even though YAML 1.2 permits them.
+    matches!(ch, '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}')
 }
 
 fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
-    // YAML excludes these scalars even inside quotes. Escape just those
-    // characters so ordinary multilingual text keeps its original spelling.
+    // Leave ordinary multilingual text readable alongside escapes.
     if !text.is_ascii() && text.chars().any(yaml_escape) {
         out.push(b'"');
         let mut buf = [0; 4];
@@ -73,6 +74,21 @@ fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
     } else {
         json::append_string(out, text, ascii);
     }
+}
+
+fn yaml_explicit_key(key: &[u8], compact: bool) -> bool {
+    // Count the serialized key, including quotes and escapes. Block readers
+    // using UTF-16 offsets count a supplementary scalar twice. Flow keys
+    // retain the Unicode character limit.
+    if key.len() <= 1024 { return false; }
+    let mut width = 0usize;
+    for &byte in key {
+        if byte & 0xc0 == 0x80 { continue; }
+        let units = if !compact && (0xf0..=0xf4).contains(&byte) { 2 } else { 1 };
+        width = width.saturating_add(units);
+        if width > 1024 { return true; }
+    }
+    false
 }
 
 fn yaml_plain(text: &str) -> bool {
@@ -382,12 +398,7 @@ impl Printer {
 
     fn field_value(&self, value: &Value, out: &mut Vec<u8>, depth: usize, compact: bool, start: usize) {
         let yaml = self.format.as_str() == "yaml";
-        // The YAML implicit-key limit counts Unicode characters in the
-        // serialized key, including its quotes and escape sequences.
-        if yaml && out.len().saturating_sub(start) > 1024
-            && let Some(key) = out.get(start..)
-            && key.iter().filter(|b| **b & 0xc0 != 0x80).nth(1024).is_some()
-        {
+        if yaml && out.get(start..).is_some_and(|key| yaml_explicit_key(key, compact)) {
             out.insert(start, b' ');
             out.insert(start, b'?');
             if !compact {
