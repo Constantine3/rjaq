@@ -128,6 +128,19 @@ fn allowance(limit: usize, used: usize, held: usize) -> usize
     limit - (used - held)
 }
 
+// Size one I/O buffer using the allowance at the time of the request.
+#[total]
+fn buffer_capacity(limit: usize, available: usize) -> usize
+    ensures configured { limit / 64 ≤ 8192 → limit / 64 ≤ available / 4 → result ≡ limit / 64 }
+    ensures ceiling { 8192 ≤ limit / 64 → 8192 ≤ available / 4 → result ≡ 8192 }
+    ensures remaining { available / 4 ≤ limit / 64 → available / 4 ≤ 8192 → result ≡ available / 4 }
+{
+    let share = limit / 64;
+    let capped = if share < 8192 { share } else { 8192 };
+    let spare = available / 4;
+    if spare < capped { spare } else { capped }
+}
+
 impl Budget<'_> {
     pub(crate) fn allowance(self, held: usize) -> usize {
         allowance(self.limit, self.stats.total.current.get(), held)
@@ -159,8 +172,40 @@ impl Budget<'_> {
     // Leave room for the other merge inputs and the consumer. With no
     // spare capacity, use direct file I/O instead of an implicit 8 KiB.
     pub(crate) fn io_capacity(self) -> usize {
-        (self.limit / 64).min(8192).min(self.allowance(0) / 4)
+        buffer_capacity(self.limit, self.allowance(0))
     }
+}
+
+#[test]
+fn buffer_capacity_boundaries() {
+    assert_eq!(buffer_capacity(0, 0), 0);
+    assert_eq!(buffer_capacity(1, 1), 0);
+    assert_eq!(buffer_capacity(63, 63), 0);
+    assert_eq!(buffer_capacity(64, 64), 1);
+    assert_eq!(buffer_capacity(65, 65), 1);
+    assert_eq!(buffer_capacity(524287, usize::MAX), 8191);
+    assert_eq!(buffer_capacity(524288, 32768), 8192);
+    assert_eq!(buffer_capacity(524289, usize::MAX), 8192);
+    assert_eq!(buffer_capacity(usize::MAX, usize::MAX), 8192);
+    assert_eq!(buffer_capacity(128, 8), 2);
+    assert_eq!(buffer_capacity(128, 0), 0);
+    assert_eq!(buffer_capacity(128, 1), 0);
+    assert_eq!(buffer_capacity(128, 2), 0);
+    assert_eq!(buffer_capacity(128, 3), 0);
+    assert_eq!(buffer_capacity(128, 4), 1);
+}
+
+#[test]
+fn io_capacity_tracks_reservations() {
+    let stats = Stats::default();
+    let b = Budget { limit: 128, dir: "", no_spill: false, stats: &stats, later: false };
+    assert_eq!(b.io_capacity(), 2);
+    b.charge(&stats.merge, 0, 124);
+    assert_eq!(b.io_capacity(), 1);
+    b.charge(&stats.merge, 124, 128);
+    assert_eq!(b.io_capacity(), 0);
+    b.charge(&stats.merge, 128, 0);
+    assert_eq!(b.io_capacity(), 2);
 }
 
 #[test]
