@@ -478,7 +478,8 @@ class AgentCLI(unittest.TestCase):
         # The scripting guide reads only fields it understands. No result
         # means the caller should try the harmless compatibility probe.
         query = ('select(length == 1) | .[0] '
-                 '| select(type == "object" and .schema == 1 and (.options | type == "array")) '
+                 '| select(type == "object" and (.schema | tojson == "1") '
+                 'and (.options | type == "array")) '
                  '| .options '
                  '| select(all(.[]; type == "string" and test("^--[a-z][a-z0-9]*(-[a-z0-9]+)*$"))) '
                  '| any(. == "--ascii-output")')
@@ -487,6 +488,9 @@ class AgentCLI(unittest.TestCase):
         for data, expected in [
             (present, b"true\n"), (absent, b"false\n"), (b'{"schema":1,"options":[]}', b"false\n"),
             (present + absent, b""), (b"", b""), (b'{"schema":2,"options":[]}', b""),
+            (b'{"schema":1.00000000000000001,"options":["--help"]}', b""),
+            (b'{"schema":1.0,"options":[]}', b""), (b'{"schema":1e0,"options":[]}', b""),
+            (b'{"schema":"1","options":[]}', b""),
             (b'{"schema":1}', b""), (b'{"schema":1,"options":[null]}', b""),
             (b'{"schema":1,"options":["--ascii-output","bad"]}', b""),
         ]:
