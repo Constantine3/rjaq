@@ -236,6 +236,20 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_uri_escape_boundaries(self):
+        cases = [
+            ("%2f", b"/"), ("%2F", b"/"), ("%aB%00%FF", b"\xab\x00\xff"),
+            ("%%2f", b"%/"), ("%2%41", b"%2A"),
+            ("%", b"%"), ("%2", b"%2"), ("%g0", b"%g0"), ("%0g", b"%0g"),
+            ("%E9%9B%AA%E5%B1%B1", "雪山".encode()),
+        ]
+        data = b"".join(json.dumps(text).encode() + b"\n" for text, _ in cases)
+        expected = b"".join(decoded + b"\n" for _, decoded in cases)
+        for query in ("@urid", 'format("urid")', "decode_uri"):
+            with self.subTest(query=query):
+                p = run(self.program, ["-r", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_dynamic_formatter(self):
         for name, data, want in [
             ("text", b'"hello"', b'"hello"\n'),
