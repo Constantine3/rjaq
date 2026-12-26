@@ -14,6 +14,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- XML output writes a literal `<` in attribute values as `&lt;` and keeps
+  existing entity references intact. Reading the attribute preserves `&lt;`.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.

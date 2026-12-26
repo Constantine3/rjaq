@@ -12,6 +12,8 @@
   `+1#x` 和 `+1#y` 仍是两个不同的键。`12 # note` 中的空格仍能将数字和注释分开。
 - 开发版支持单独运行 `--capabilities`，用 JSON 列出长选项。与其他选项或过滤器混用时返回 2。
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
+- 输出 XML 时，属性值中的 `<` 会写成 `&lt;`，已有的实体引用保持不变。
+  读回属性时会保留 `&lt;` 的写法。
 - 使用 `--json-errors` 时，捕获输入错误会同时丢弃它的位置和 `invalid_input`
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。

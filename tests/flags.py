@@ -463,6 +463,34 @@ class Flags(unittest.TestCase):
         source = br"""{"t":"p","a":{"title":"it's \"A &amp; B\""}}"""
         self.check(["--to", "xml"], source, b"""<p title="it's &quot;A &amp; B&quot;"/>\n""")
 
+    def test_xml_attribute_less_than(self):
+        for value, encoded, quote in [
+            ("a < b", "a &lt; b", '"'),
+            ("it's < b", "it's &lt; b", '"'),
+            ('say "a < b"', 'say "a &lt; b"', "'"),
+            ('it\'s "a << b"', "it's &quot;a &lt;&lt; b&quot;", '"'),
+            ("&lt; < &amp; <", "&lt; &lt; &amp; &lt;", '"'),
+            ("a &lt; b", "a &lt; b", '"'),
+        ]:
+            with self.subTest(value=value):
+                source = json.dumps({"t": "p", "a": {"title": value}}).encode()
+                document = f"<p title={quote}{encoded}{quote}/>\n".encode()
+                self.check(["--to", "xml", "."], source, document)
+                self.check(["-r", "toxml | fromxml | .a.title"], source, (encoded + "\n").encode())
+                self.check(["--from", "xml", "--to", "xml", "."], document, document)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "title.xml")
+            path.write_bytes(b'<p title="a"/>\n')
+            self.check(["-i", "--to", "xml", '.a.title = "a < b"', path])
+            self.assertEqual(path.read_bytes(), b'<p title="a &lt; b"/>\n')
+            self.check(["-r", ".a.title", path], expected=b"a &lt; b\n")
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        p = subprocess.run([self.program, "--from", "xml", "."], input=b'<p title="a < b"/>',
+                           capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: invalid XML attribute\n"))
+
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
         self.check(["--tab"], b'{"a":[1]}', b'{\n\t"a": [\n\t\t1\n\t]\n}\n')
