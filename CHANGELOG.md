@@ -10,6 +10,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Grouped `add` now reports an incompatible operand as an evaluation
+  error even after staging an array or string prefix. In that case the
+  message uses type names and no longer reports `group_budget_exceeded`.
 - CLI exports with `--to toml` now reject integers outside the signed
   64-bit range and decimals that overflow binary64, preserving existing
   files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
