@@ -23,9 +23,14 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
 # Pairs of backslashes render literally. A final unpaired one escapes the bracket.
 LINK = re.compile(r'(?<!\\)(?:\\\\)*(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*'
-                  r'(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\s*\)')
+                  rf'(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+{TITLE})?\s*\)')
+# A reference link and a reference image both get their target here. Check
+# definitions even if unused, without counting their hidden text as prose.
+DEFINITION = re.compile(r"^ {0,3}\[(?:\\.|[^\[\]\\\n])+\]:[ \t]*(?:\n[ \t]*)?"
+                        rf"(<[^<>\n]*>|[^\s<>]+)(?:(?:[ \t]+|\n[ \t]*){TITLE})?[ \t]*$", re.M)
 HTML_LINK = re.compile(r'<(a|img)\b[^>]*?\b(?:href|src)=["\']([^"\']+)["\']', re.I)
 ANCHOR = re.compile(r'<a\b[^>]*?\b(?:name|id)=["\']([^"\']+)["\']', re.I)
 NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d+)*%?")
@@ -260,6 +265,7 @@ def link_targets(visible):
     matches = [(m.start(), *m.groups()) for m in LINK.finditer(visible)]
     for offset, _, label, _ in matches.copy():
         matches.extend((offset + 1 + m.start(), *m.groups()) for m in LINK.finditer(label))
+    matches.extend((m.start(), "reference", "", m[1]) for m in DEFINITION.finditer(visible))
     matches.extend((m.start(), m[1], "", m[2]) for m in HTML_LINK.finditer(visible))
     for _, kind, label, target in sorted(matches):
         yield kind, label, target.strip("<>")
@@ -271,7 +277,7 @@ def facts(section, source, pairs, destinations):
         visible = visible_text(text)
         links = [(kind, resolve(source, target, label, pairs, destinations))
                  for kind, label, target in link_targets(visible)]
-        prose = LINK.sub(r"\2", LINK.sub(r"\2", visible))
+        prose = LINK.sub(r"\2", LINK.sub(r"\2", DEFINITION.sub("", visible)))
         return {"links": links, "inline code": Counter(value for _, value in code),
                 "numbers": Counter(NUMBER.findall(prose))}
 
@@ -292,7 +298,8 @@ def paired_sections(*, report_pending=False):
     for path, items in pages.items():
         # A heading, language selector and hidden comments alone are a placeholder.
         body = "\n".join(s.prose.partition("\n")[2] if s.level else s.prose for s in items)
-        body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", COMMENT.sub("", body)))
+        body = DEFINITION.sub("", COMMENT.sub("", body))
+        body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", body))
         if not re.search(r"[^\W\d_]", re.sub(r"English|简体中文", "", body)):
             raise ValueError(f"{path} is an empty documentation placeholder")
         checked[path] = [facts(section, path, pairs, destinations) for section in items]

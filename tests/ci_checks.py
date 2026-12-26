@@ -82,8 +82,9 @@ def check_inventory(work, check):
         check(0, "Benchmark charts are up to date")
 
         translation = zh.read_text()
-        zh.write_text(f"# 标题\n[English]({en.name}) | 简体中文\n<!-- 说明 -->\n")
-        check(1, f"{zh.relative_to(work)} is an empty documentation placeholder")
+        for hidden in ("<!-- 说明 -->", "[info]: https://example.org", "[info]:\n  <https://example.org>\n  '说明'"):
+            zh.write_text(f"# 标题\n[English]({en.name}) | 简体中文\n\n{hidden}\n")
+            check(1, f"{zh.relative_to(work)} is an empty documentation placeholder")
         zh.write_text(translation)
 
         # Remove inbound navigation as well as the surviving page's switch.
@@ -119,6 +120,7 @@ def check_pages(work, check):
 
     echo example \\
       continued
+    [code]: missing.md
 
 # {title}
 
@@ -159,6 +161,7 @@ def check_pages(work, check):
 printf true
 # true
 [example](missing.md)
+[ref]: missing.md
 ```
 """
     en.write_text(example.format(title="Development", heading="Build it!", slug="build-it", locale="", runs="runs",
@@ -183,6 +186,20 @@ printf true
 
     main = "https://github.com/Constantine3/rjaq/blob/main/"
     saved = [home.read_text() for home in homes]
+    for example, target in [
+        ("[Guide][ref]\n\n[ref]: lost.md", "lost.md"),
+        ("![Logo][ref]\n\n  [ref]:\n  <lost.png> (logo)", "lost.png"),
+        ("[Guide](lost.md 'guide')", "lost.md"),
+        ("[Guide](lost.md (guide))", "lost.md"),
+    ]:
+        for home, original in zip(homes, saved):
+            home.write_text(original + f"\n\n{example}\n")
+        check(1, f"README.md -> {target}")
+    for home, original, suffix in zip(homes, saved, ("", ".zh-CN")):
+        home.write_text(original + f"\n\n[Guide][ref] [Guide](docs/guide{suffix}.md 'guide')\n\n"
+                        f"[ref]: docs/guide{suffix}.md (guide)\n\n"
+                        "See `[ref]: missing.md` for an example.\n")
+    check(0, "Benchmark charts are up to date")
     for target in ("SECURITY.md#absent", "docs/absent.md", "SECURITY.md#security-policy"):
         if "SECURITY.md" not in inventory["pending"] and target.startswith("SECURITY.md"):
             continue
