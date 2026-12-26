@@ -1011,6 +1011,31 @@ class AgentCLI(unittest.TestCase):
             broken.write_bytes(header + b"def answer:")
             check([include], f"{broken}: expected ';' at byte 13", file=str(broken), byte=28)
 
+            # Keep the parser's message, but locate the failure in the original module.
+            for declaration, message, byte in [
+                ('module {broken: };\ndef answer: 2;\n', "expected identifier at byte 9", 22),
+                ('include "good" {error: };', "expected identifier at byte 8", 29),
+                ('import "good" as ;', "expected a module alias", 23),
+                ('import "good";', "expected 'as' after import", 19),
+                ('include "good"', "missing ';' after module declaration", 20),
+                ('include "bad;', "unterminated string at byte 19", 19),
+                (r'include "\uD800";', "unpaired surrogate at byte 17", 17),
+                (r'module {title:"\uD800"};', "unpaired surrogate at byte 23", 23),
+                ('include -In;', "expected digit at byte 15", 15),
+                ('include 0;', "expected a module path string", 14),
+            ]:
+                broken.write_text("# 雪\n" + declaration, encoding="utf-8")
+                for args in [["--check", "-f", "./driver.jq"], ["--explain", include],
+                             ['import "middle" as m; m::wrapper'],
+                             ['include "good"; import "broken" as b; b::answer']]:
+                    check(args, message, file=str(broken), byte=byte)
+
+            # Lookup and cycle errors have no syntax position in a dependency.
+            broken.write_text('include "absent";')
+            check([include], f"module 'absent' not found (from {broken})")
+            broken.write_text('include "broken";')
+            check(["-f", "./driver.jq"], f"cyclic module import: {broken}", file="./driver.jq")
+
             # A successful import must leave later errors in the caller's own context.
             driver.write_text('include "good"; [1,;')
             check(["-f", "./driver.jq"], "expected identifier at byte 3", file="./driver.jq", byte=19)

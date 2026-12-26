@@ -427,12 +427,13 @@ predict whether retrying with spill will work.
 A recovered record keeps `recoverable` set to `true` and `status` set to `0`.
 User errors from `error(...)` and statistics never receive these codes.
 
-Filter syntax errors use a zero-based `byte` in the source.
-If a filter loaded with `import` or `include` has a syntax error in its body,
-rjaq 0.15.0 reports the resolved module path in `file`.
-Use `byte` to locate the error in that file. It includes any leading comments
-and module declarations. An offset in `message` counts from the start of
-the parsed body.
+For filter syntax errors, use `file` and the zero-based UTF-8 `byte` to
+locate the error in the full source, including comments and declarations.
+Since 0.15.0, a syntax error in the body of a module loaded with `import`
+or `include` identifies the resolved module path. Development builds also
+locate errors in that module's header, including metadata and import aliases.
+For nested modules the location points to the file with the syntax error.
+An offset in `message` can be relative to the parsed body or metadata.
 
 For JSON records, `line` is the first line of the record,
 counted from 1, and the byte offset starts at the beginning of that line.
