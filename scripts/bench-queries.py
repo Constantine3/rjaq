@@ -35,6 +35,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+verify_gnu_time()
+
+
+
 def verify_gnu_time():
     """Ensure GNU time is available and supports the required options."""
     time_cmd = shutil.which("time") or "/usr/bin/time"
