@@ -1348,6 +1348,13 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((event["file"], event["status"], event["category"], event["code"]),
                                  (path, 2, "io", "unsupported_group_plan"))
 
+    def check_explain_plan(self, output, expected):
+        actual = json.loads(output)
+        self.assertEqual(actual, expected)
+        # Dictionary equality alone accepts 0 and 1 in place of JSON booleans.
+        for field in ("streaming", "group_limits", "spill_allowed"):
+            self.assertIs(type(actual[field]), bool, field)
+
     def test_explain_readers(self):
         # Keep these routes aligned with the native planner tests.
         self.assertIn(b"--explain", run(self.program, ["--help"]).stdout)
@@ -1368,7 +1375,7 @@ class AgentCLI(unittest.TestCase):
             with self.subTest(flags=flags, query=query):
                 p = run(self.program, ["--explain", *flags, query])
                 self.assertEqual((p.returncode, p.stderr), (0, b""))
-                self.assertEqual(json.loads(p.stdout), dict(
+                self.check_explain_plan(p.stdout, dict(
                     file="<stdin>", format="json", plan=plan, streaming=streaming, group_limits=limits,
                     max_groups=None, max_group_bytes=None, spill_allowed=False))
 
@@ -1379,7 +1386,7 @@ class AgentCLI(unittest.TestCase):
                     "group_by(.id) | map(length)"]
             p = self.run_unread(args, b'{"unfinished":')
             self.assertEqual((p.returncode, p.stderr), (0, b""))
-            self.assertEqual(json.loads(p.stdout), dict(
+            self.check_explain_plan(p.stdout, dict(
                 file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
                 max_groups=9, max_group_bytes=4194304, spill_allowed="--no-spill" not in policy))
 
