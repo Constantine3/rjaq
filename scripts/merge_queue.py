@@ -13,6 +13,8 @@ import sys
 import tarfile
 import tempfile
 
+from ci_jobs import verify_jobs
+
 REPO = "Constantine3/rjaq"
 REMOTE = f"https://github.com/{REPO}.git"
 OWNER = REPO.split("/")[0]
@@ -112,10 +114,10 @@ def validate(pr, head, workflow, branch=None):
     return runs.pop(), sorted(issues)
 
 
-def check_workflow(pr, run_id):
+def check_workflow(pr, run_id, workflow, base):
     run = api(f"actions/runs/{run_id}")
     number = pr["number"]
-    require(run["id"] == run_id and run["path"] == ".github/workflows/ci.yml"
+    require(run["id"] == run_id and run["workflow_id"] == workflow and run["path"] == ".github/workflows/ci.yml"
             and run["event"] == "pull_request" and run["head_sha"] == pr["headRefOid"]
             and run["head_branch"] == pr["headRefName"]
             and run["head_repository"]["full_name"] == pr["headRepository"]["nameWithOwner"]
@@ -124,19 +126,15 @@ def check_workflow(pr, run_id):
     # GitHub omits pull_requests for fork runs. Match the fork and branch above too.
     if run["pull_requests"] or pr["headRepository"]["nameWithOwner"] == REPO:
         require(any(p["number"] == number and p["head"]["sha"] == pr["headRefOid"]
-                    and p["base"]["ref"] == "main" for p in run["pull_requests"]),
+                    and p["base"]["ref"] == "main" and (not base or p["base"]["sha"] == base)
+                    for p in run["pull_requests"]),
                 f"#{number} unexpected workflow target")
     jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
-    required = [j for j in jobs["jobs"] if j["name"] in CHECKS]
-    require(jobs["total_count"] == len(jobs["jobs"]) and len(required) == len(CHECKS)
-            and {j["name"] for j in required} == CHECKS, f"#{number} incomplete job list")
-    for job in required:
-        require(job["head_sha"] == pr["headRefOid"] and job["conclusion"] == "success"
-                and job["steps"] and all(s["conclusion"] == "success" for s in job["steps"]),
-                f"#{number} failed or skipped step")
+    ids = verify_jobs(jobs, pr["headRefOid"], run_id, run["run_attempt"], behind=pr["mergeStateStatus"] == "BEHIND")
+    return run["run_attempt"], ids
 
 
-def state(base, selection, batch=None, *, inspect=False):
+def state(base, selection, batch=None):
     workflow = api("actions/workflows/ci.yml")
     require(workflow["state"] == "active", "ci.yml is not active")
     expected = dict(selection)
@@ -157,11 +155,12 @@ def state(base, selection, batch=None, *, inspect=False):
     if batch:
         closing = {i for n in selection for i in observed[n][1]}
         require(set(observed[number][1]) == closing, "integration PR closing issues changed")
-    if inspect:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            audits = [pool.submit(check_workflow, data[f"pr{n}"], observed[n][0]) for n in expected]
-            for audit in audits:
-                audit.result()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        audits = {n: pool.submit(check_workflow, data[f"pr{n}"], observed[n][0], workflow["id"],
+                                None if n in selection else base)
+                  for n in expected}
+        for n, audit in audits.items():
+            observed[n] += (audit.result(),)
     return observed
 
 
@@ -237,9 +236,9 @@ def description(base, selection, trees, results):
              "", "## Evidence", "", "| PR | Reviewed head | Combined tree so far | Checks |",
              "|---|---|---|---|"]
     for n, head in selection.items():
-        run, _ = results[n]
+        run = results[n][0]
         lines.append(f"| #{n} | {head} | {trees[n]} | [CI](https://github.com/{REPO}/actions/runs/{run}) |")
-    issues = sorted({i for _, ids in results.values() for i in ids})
+    issues = sorted({i for result in results.values() for i in result[1]})
     lines.extend(["", *[f"Closes #{i}" for i in issues], "", "## Checks", "",
                   "- [x] Verified each member's approval, discussion status and required jobs.",
                   "- [x] Ran the native dialect check on every combined source tree.",
@@ -296,8 +295,8 @@ def run(args):
     if args.command == "land":
         require(args.pr > 0, "invalid batch PR")
         batch = (args.pr, sha(args.head), branch)
-        strict_main(api("rules/branches/main"))
-    ready = state(base, selection, batch, inspect=True)
+    strict_main(api("rules/branches/main"))
+    ready = state(base, selection, batch)
     with tempfile.TemporaryDirectory(prefix="rjaq-queue-") as tmp:
         fetch(tmp, base, selection, batch)
         head, trees = compose(tmp, base, selection, batch[1] if batch else None)
@@ -311,18 +310,24 @@ def run(args):
         if not args.apply:
             print("Preview only. No branch, PR or merge was written.")
             return
-        if batch:
+
+        def confirm():
+            strict_main(api("rules/branches/main"))
             require(state(base, selection, batch) == ready, "reviews, checks or closing issues changed")
+            other_heads(tmp, base, selection, head, batch)
+
+        if batch:
+            confirm()
             land(base, batch, final_tree)
             return
         ref = "refs/heads/" + branch
         # An empty expected value is a create-only lease. Never replace an existing batch.
-        require(state(base, selection) == ready, "members changed while composing")
+        confirm()
         status = git(tmp, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
                      "push", "--porcelain", f"--force-with-lease={ref}:", REMOTE, f"{head}:{ref}")
         require(any(line.startswith("*\t") for line in status.splitlines()), "batch ref already exists")
         print(f"Created {branch} at {head}", flush=True)
-        require(state(base, selection) == ready, "members changed after staging, stop before opening a PR")
+        confirm()
         title = "Merge reviewed PRs " + ", ".join(f"#{n}" for n in selection)
         pr = api("pulls", base="main", head=branch, title=title, body=description(base, selection, trees, ready))
         require(pr["head"]["sha"] == head and pr["base"]["sha"] == base, "unexpected batch refs")

@@ -155,7 +155,8 @@ python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N
    commits stay in the history.
 2. Inspect the combined diff, linked issues and full CI logs. Set `PR` and
    `HEAD` from that integration PR. Require up-to-date GitHub Actions results
-   on the protected branch. Use `land` with the same ordered inputs. It
+   on the protected branch. Rerun the whole workflow together if needed.
+   Use `land` with the same ordered inputs. It
    verifies the test merge and uses a merge commit. Squashing or rebasing
    loses the ancestry that lets GitHub mark the original PRs merged.
 3. Verify the resulting tree, member PRs, issues and the new push run.

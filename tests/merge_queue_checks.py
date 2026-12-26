@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import ci_jobs
 import merge_queue as queue
 
 
@@ -90,7 +91,10 @@ class Queue(unittest.TestCase):
             workflow = dict(databaseId=run, event="pull_request", workflow=dict(databaseId=71))
             suite = dict(app=dict(databaseId=15368), workflowRun=workflow)
             contexts.append(dict(name=name, status="COMPLETED", conclusion="SUCCESS", checkSuite=suite))
-            jobs.append(dict(name=name, head_sha=head, conclusion="success", steps=[dict(conclusion="success")]))
+            steps = [dict(name=step, status="completed", conclusion="success")
+                     for step in ci_jobs.step_names(ci_jobs.STEPS[name])]
+            jobs.append(dict(id=run*10 + len(jobs), name=name, head_sha=head, status="completed",
+                             run_id=run, run_attempt=1, conclusion="success", steps=steps))
         approval = dict(state="APPROVED", author=dict(login=queue.OWNER), commit=dict(oid=head))
         rollup = dict(state="SUCCESS", contexts=connection(*contexts))
         self.data[f"pr{number}"] = dict(
@@ -101,9 +105,9 @@ class Queue(unittest.TestCase):
             latestOpinionatedReviews=connection() if batch else connection(approval),
             reviewThreads=connection(dict(isResolved=True)), closingIssuesReferences=linked,
             commits=connection(dict(commit=dict(oid=head, statusCheckRollup=rollup))))
-        target = dict(number=number, head=dict(sha=head), base=dict(ref="main"))
+        target = dict(number=number, head=dict(sha=head), base=dict(ref="main", sha=self.base))
         self.responses[f"actions/runs/{run}"] = dict(
-            id=run, path=".github/workflows/ci.yml", event="pull_request", head_sha=head,
+            id=run, workflow_id=71, run_attempt=1, path=".github/workflows/ci.yml", event="pull_request", head_sha=head,
             head_branch=branch, head_repository=dict(full_name=source), status="completed",
             conclusion="success", pull_requests=[target] if batch else [])
         self.responses[f"actions/runs/{run}/jobs?filter=latest&per_page=100"] = dict(total_count=2, jobs=jobs)
@@ -251,8 +255,64 @@ class Queue(unittest.TestCase):
         self.reject(run, "pull_requests", [dict(number=22)])
         jobs = self.responses["actions/runs/1011/jobs?filter=latest&per_page=100"]
         self.reject(jobs, "total_count", 3)
-        self.reject(jobs["jobs"][0], "steps", [], [dict(conclusion="skipped")])
+        self.reject(jobs["jobs"][0], "steps", [], [dict(status="completed", conclusion="skipped")])
         self.reject(jobs["jobs"][1], "conclusion", "failure")
+
+    def test_every_step_required_in_order_on_latest_complete_attempt(self):
+        jobs = self.responses["actions/runs/1011/jobs?filter=latest&per_page=100"]
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for job in jobs["jobs"]:
+            commands = ci_jobs.STEPS[job["name"]]
+            for name in commands:
+                self.assertIn("      - name: " + name + "\n", workflow)
+            self.assertIn("      - uses: " + ci_jobs.CHECKOUT.removeprefix("Run "), workflow)
+            for field in ("id", "run_id", "run_attempt"):
+                with patch.dict(job, {field: 0}), self.assertRaises(ValueError):
+                    ci_jobs.verify_jobs(jobs, self.a, 1011, 1)
+            steps = job["steps"]
+            for i in range(len(steps)):
+                for bad in (steps[:i] + steps[i+1:], steps[:i] + [steps[i]] + steps[i:],
+                            steps[:i] + [dict(steps[i], conclusion="skipped")] + steps[i+1:]):
+                    with patch.dict(job, steps=bad), self.assertRaises(ValueError):
+                        ci_jobs.verify_jobs(jobs, self.a, 1011, 1)
+            with patch.dict(job, steps=steps[::-1]), self.assertRaises(ValueError):
+                ci_jobs.verify_jobs(jobs, self.a, 1011, 1)
+        for commands in [(ci_jobs.EARLIER,), (ci_jobs.EARLIER, ci_jobs.STABLE)]:
+            steps = [dict(name=n, status="completed", conclusion="success") for n in ci_jobs.step_names(commands)]
+            with patch.dict(jobs["jobs"][1], steps=steps):
+                ci_jobs.verify_jobs(jobs, self.a, 1011, 1, behind=True)
+                with self.assertRaises(ValueError):
+                    ci_jobs.verify_jobs(jobs, self.a, 1011, 1)
+
+    def test_recheck_attempt_rules_and_other_heads_before_writing(self):
+        self.execute(apply=True)
+        run = self.responses["actions/runs/1090"]
+        self.reject(run["pull_requests"][0]["base"], "sha", self.b, command="land")
+        jobs = self.responses["actions/runs/1090/jobs?filter=latest&per_page=100"]["jobs"]
+        inspect = queue.other_heads
+        rules = self.responses["rules/branches/main"][1]["parameters"]
+        change = None
+
+        def race(*args):
+            inspect(*args)
+            if change == "attempt":
+                run["run_attempt"] = 2
+                for job in jobs:
+                    job["run_attempt"] = 2
+            elif change == "step":
+                jobs[1]["steps"][3]["conclusion"] = "skipped"
+            elif change == "rules":
+                rules["strict_required_status_checks_policy"] = False
+            else:
+                self.git("update-ref", "refs/pull/33/head", self.ancestor)
+                self.responses["pulls/33"] = dict(state="open")
+
+        for change in ("attempt", "step", "rules", "head"):
+            with self.subTest(change=change), patch.dict(run), patch.dict(jobs[0]), patch.dict(jobs[1]), \
+                    patch.dict(jobs[1]["steps"][3]), patch.dict(rules), patch.object(queue, "other_heads", race):
+                with self.assertRaises(ValueError):
+                    self.execute("land", apply=True)
+                self.assertEqual(len(self.writes), 1)
 
     def test_conflicting_members_and_workflows_stop_before_staging(self):
         for path, reason in [("first", "conflict"), (".github/workflows/ci.yml", "workflow")]:
