@@ -22,6 +22,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
+- With `--json-errors`, a failed `--rawfile` or `--slurpfile` binding
+  now reports its original path in `file`, including for invalid JSON.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).

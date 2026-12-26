@@ -360,7 +360,9 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 最前面，就能捕获后续选项的解析错误。每个未捕获的命令行错误占一行 JSON。
 `kind` 为 `diagnostic`，`category` 取值为 `usage`、`compile`、`io`、`input`
 或 `evaluation`，另有错误消息 `message` 和数值退出码 `status`。
-能确定文件时，`file` 标明出错的输入文件或过滤器文件。如果创建、刷新或重命名
+能确定文件时，`file` 标明出错的输入文件或过滤器文件。开发版中，若 `--rawfile`
+或 `--slurpfile` 绑定失败，`io` 诊断的 `file` 会原样保留指定路径。
+这也适用于后者读取的 JSON 无效的情况。如果创建、刷新或重命名
 `-o` 的临时文件失败，rjaq 0.15.0 会在 `file` 中原样保留命令行指定的
 输出目标。`-i` 和 `-o` 冲突时只输出一条 `usage` 诊断，也会标明该目标。
 
