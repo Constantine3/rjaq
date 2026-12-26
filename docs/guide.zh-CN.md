@@ -396,7 +396,7 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 在此模式下，`--group-stats` 的统计记录会增加值为 `group-stats` 的类型字段。
 `--stream-errors` 仍把可恢复的错误作为数据写入标准输出。`-e` 的正常返回码、
 过滤器主动写入标准错误的内容、交互模式和测试文件运行器都保持原有行为。
-详见[兼容性说明](compatibility.md#scripting-options)。
+详见[兼容性说明](compatibility.zh-CN.md#脚本调用选项)。
 
 ## 智能体执行轨迹与模型上下文日志
 
@@ -498,7 +498,7 @@ printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
 第二条查询逐条重建记录，内存需要能容纳单条记录。`1 | truncate_stream(inputs)`
 只保留深度大于一的路径，再去掉第一个分量。因此它会跳过数组里的标量和空容器，
 也会跳过外层数组的结束事件。用 `first(...)` 包裹整个过滤器，可以在重建第一条
-完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.md#stream-filters)。
+完整记录后停止。稀疏数组和不完整输入的处理方式见[流式过滤器的限制](compatibility.zh-CN.md#流式过滤器)。
 
 ### JSON 文本序列
 
@@ -523,7 +523,7 @@ printf '\036[\n{"id":1},\n{"id":2}\n]\n' |
 普通模式需要在内存中容纳当前值，`-s` 会收集整个文件。处理超长字符串时，
 用 `--stream` 选择路径或计算长度。顶层数字后请保留换行符，避免数字被当作截断值丢弃。
 原始字符串输出不加 RS。其他输入输出格式及分组内存限制不支持序列模式。
-详见[兼容性说明](compatibility.md#json-text-sequences)。
+详见[兼容性说明](compatibility.zh-CN.md#json-文本序列)。
 
 ### 流中查找相等值
 
@@ -909,7 +909,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 
 正式版测试对照 jq 检查流式过滤器、JSON 文本序列和脚本调用选项，
 还用 2,190 个输入检查 jaq 的 260 个过滤器签名。
-正式版与开发版的差异见[兼容性说明](compatibility.md#jaq-conversions)。
+正式版与开发版的差异见[兼容性说明](compatibility.zh-CN.md#jaq-类型转换)。
 
 在 GitHub Actions 中，`core` 任务还会在独立检查完成后运行 `./scripts/test-stable.sh`。
 在 Linux x86-64 上复现时，先运行 `./scripts/ci.sh core`，再在同一工作区运行
@@ -970,7 +970,7 @@ python3 tests/upgrade_checks.py
 以及实际和预期输出流与文件。状态为空表示超时。请在本地检查复现文件。
 分享时只使用 `report.json`，其中不含路径、输入数据或程序输出。
 
-默认情况下，从 0.14.0 到 0.15.0 的对比会标出两项[已有记录的变更](compatibility.md#scripting-options)。
+默认情况下，从 0.14.0 到 0.15.0 的对比会标出两项[已有记录的变更](compatibility.zh-CN.md#脚本调用选项)。
 指定 `--allow-known` 后，只有该方向且结果完全符合预期时才会标为 `transition`。
 `dotfile` 从 CSV 变为 JSON。`in-place-conflict` 从清空文件并成功退出，
 变为拒绝操作并保留原文件。显式指定 `--to csv` 和 `--to json` 时，两端结果仍须一致。
@@ -1242,7 +1242,7 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 
 ## 适用范围
 
-[格式兼容性](compatibility.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
+[格式兼容性](compatibility.zh-CN.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
 改变或无法读回的 XJON、YAML、TOML 和 XML 数据。YAML 部分还介绍了末尾换行、
 长键和多文档中锚点的作用域。
 

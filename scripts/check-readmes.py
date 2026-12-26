@@ -11,6 +11,20 @@ import sys
 from benchmark_charts import REPORT, charts, read_table
 
 
+def section_link(path, match):
+    """Compare cross-page links by section position, as for same-page links."""
+    target, fragment = match.groups()
+    if target.endswith(".zh-CN.md") != path.endswith(".zh-CN.md"):
+        raise ValueError(f"{path} links to the wrong language: {target}")
+    page = Path(path).with_name(target)
+    body = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.S)
+    anchors = [name.lower().replace(" ", "-") for name in re.findall(r"^#+ (.+)$", body, re.M)]
+    if fragment not in anchors:
+        raise ValueError(f"{path} has a broken section link {target}#{fragment}")
+    target = target.replace(".zh-CN.md", ".md")
+    return f"]({target}#section-{anchors.index(fragment)})"
+
+
 def sections(path):
     text = Path(path).read_text(encoding="utf-8")
     blocks = []
@@ -25,6 +39,13 @@ def sections(path):
         if target not in anchors:
             raise ValueError(f"{path} has a broken section link {target}")
         text = text.replace(f"]({target})", f"](section-{anchors.index(target)})")
+    text = re.sub(r"\]\(((?:compatibility|guide)(?:\.zh-CN)?\.md)#([^)]+)\)",
+                  lambda match: section_link(path, match), text)
+    # The compatibility page itself links to the other language in the switch.
+    if not Path(path).name.startswith("compatibility."):
+        for target in re.findall(r"\]\(((?:docs/)?compatibility(?:\.zh-CN)?\.md)\)", text):
+            if target.endswith(".zh-CN.md") != path.endswith(".zh-CN.md"):
+                raise ValueError(f"{path} links to the wrong language: {target}")
     text = text.replace(".zh-CN.md)", ".md)").replace(".zh-CN.svg)", ".svg)")
     facts = {"commands and examples": blocks,
              "heading levels": [level for level, _ in headings]}
@@ -160,10 +181,24 @@ def check_charts(measured, measurements):
                 raise ValueError(f"{path} benchmark figures do not match a single {measured} sample row")
 
 
+def check_compatibility_form():
+    form = Path(".github/ISSUE_TEMPLATE/compatibility.yml")
+    base = "https://github.com/Constantine3/rjaq/blob/main/docs/compatibility"
+    intro = form.read_text(encoding="utf-8").partition("  - type: input")[0]
+    intro = re.sub(r"<!--.*?(?:-->|$)", "", intro, flags=re.S)
+    links = re.findall(r"\[([^]]+)\]\(" + re.escape(base) + r"(\.zh-CN)?\.md\)", intro)
+    if (len(links) != 2 or {suffix for _, suffix in links} != {"", ".zh-CN"}
+            or any(bool(re.search(r"[\u4e00-\u9fff]", label)) != bool(suffix) for label, suffix in links)):
+        raise ValueError(f"{form} must link each language to its compatibility guide")
+
+
 def main():
-    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
-    checks = [compare(stem) for stem in pairs]
+    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap",
+             "docs/scripting", "docs/release-ci", "docs/compatibility")
+    checks = []
     try:
+        checks.extend(compare(stem) for stem in pairs)
+        check_compatibility_form()
         measured, measurements = check_release()
         check_charts(measured, measurements)
     except (OSError, ValueError) as error:

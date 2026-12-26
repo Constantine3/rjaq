@@ -212,6 +212,26 @@ def check_limit_replays(work):
         raise AssertionError(report)
 
 
+def check_compatibility(work, check):
+    for name in ("docs/compatibility.md", "docs/compatibility.zh-CN.md"):
+        (work / name).unlink()
+        check(1, name)
+        shutil.copy(ROOT / name, work / name)
+
+    form = ".github/ISSUE_TEMPLATE/compatibility.yml"
+    for name, old, new, message in (
+        (form, "compatibility.zh-CN.md", "compatibility.md", form),
+        ("docs/guide.zh-CN.md", "compatibility.zh-CN.md#流式过滤器",
+         "compatibility.zh-CN.md#脚本调用选项", "Mismatch in docs/guide"),
+        ("README.zh-CN.md", "docs/compatibility.zh-CN.md", "docs/compatibility.md", "wrong language"),
+    ):
+        original = (work / name).read_text()
+        assert old in original
+        (work / name).write_text(original.replace(old, new, 1))
+        check(1, message)
+        (work / name).write_text(original)
+
+
 def check_benchmarks(work, check):
     """Start every mutation from a small, valid release comparison."""
     report = work / "docs/ai-benchmarks.md"
@@ -330,7 +350,7 @@ def main():
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
-        for directory in ("src", "scripts", "docs", "Formula"):
+        for directory in ("src", "scripts", "docs", "Formula", ".github/ISSUE_TEMPLATE"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for stem in ("README", "CONTRIBUTING", "CHANGELOG"):
             for suffix in (".md", ".zh-CN.md"):
@@ -358,6 +378,7 @@ def main():
         changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))
         check(1, "Mismatch in CHANGELOG release headings")
         changelog.write_text(original)
+        check_compatibility(work, check)
         check_benchmarks(work, check)
         check_standalone_suites(work)
         check_compiler_mismatch(work)
