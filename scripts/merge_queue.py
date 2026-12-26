@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Stage or land a reviewed batch as one ordinary, fully tested pull request."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+REPO = "Constantine3/rjaq"
+REMOTE = f"https://github.com/{REPO}.git"
+OWNER = REPO.split("/")[0]
+ACTIONS = 15368
+CHECKS = {"checks", "core"}
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = """
+number state baseRefName headRefOid headRefName isDraft author {login} headRepository {nameWithOwner}
+mergeable mergeStateStatus reviewDecision
+latestOpinionatedReviews(first:100) {pageInfo {hasNextPage} nodes {state author {login} commit {oid}}}
+reviewThreads(first:100) {pageInfo {hasNextPage} nodes {isResolved}}
+closingIssuesReferences(first:50) {pageInfo {hasNextPage} nodes {number repository {nameWithOwner}}}
+commits(last:1) {nodes {commit {oid statusCheckRollup {state contexts(first:100) {
+  pageInfo {hasNextPage} nodes { ... on CheckRun { name status conclusion checkSuite {
+    app {databaseId} workflowRun {databaseId event workflow {databaseId}}
+  }}}
+}}}}}
+"""
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def api(path, **data):
+    url = "graphql" if path == "graphql" else f"repos/{REPO}/{path}"
+    args = ["gh", "api", "--hostname", "github.com", url]
+    if data:
+        args.extend(["--method", data.pop("method", "POST"), "--input", "-"])
+    raw = subprocess.check_output(args, text=True, input=json.dumps(data) if data else None)
+    reply = json.loads(raw)
+    if path == "graphql":
+        require(not reply.get("errors"), "incomplete GraphQL result")
+        require(reply["data"]["viewer"]["login"] == OWNER, "run the queue as the repository owner")
+        return reply["data"]["repository"]
+    return reply
+
+
+def sha(value):
+    require(re.fullmatch("[0-9a-f]{40}", value), "use full lowercase commit IDs")
+    return value
+
+
+def members(values):
+    result = {}
+    for value in values:
+        number, _, head = value.partition("@")
+        require(re.fullmatch("[1-9][0-9]*", number), "use NUMBER@HEAD for each PR")
+        require(int(number) not in result and head not in result.values(), "duplicate PR or head")
+        result[int(number)] = sha(head)
+    require(1 <= len(result) <= 8, "select one to eight distinct PRs")
+    return result
+
+
+def nodes(connection):
+    require(connection["pageInfo"]["hasNextPage"] is False, "truncated review or check list")
+    return connection["nodes"]
+
+
+def validate(pr, head, workflow, branch=None):
+    label = f"#{pr['number']}"
+    require(pr["state"] == "OPEN" and pr["isDraft"] is False and pr["baseRefName"] == "main"
+            and pr["headRefOid"] == head, f"{label} changed or closed")
+    require(pr["mergeable"] == "MERGEABLE" and pr["reviewDecision"] in (None, "APPROVED"),
+            f"{label} has a conflict, pending merge calculation or outstanding review")
+    require(all(t["isResolved"] is True for t in nodes(pr["reviewThreads"])), f"{label} has open threads")
+    opinions = nodes(pr["latestOpinionatedReviews"])
+    require(all(r["state"] != "CHANGES_REQUESTED" for r in opinions), f"{label} needs changes")
+    if branch:
+        require(pr["headRepository"]["nameWithOwner"] == REPO and pr["headRefName"] == branch
+                and pr["author"]["login"] == OWNER and pr["mergeStateStatus"] == "CLEAN",
+                f"{label} is not the expected up-to-date integration PR")
+    else:
+        require(pr["mergeStateStatus"] in ("CLEAN", "BEHIND")
+                and any(r["author"]["login"] == OWNER and r["state"] == "APPROVED"
+                        and r["commit"]["oid"] == head for r in opinions),
+                f"{label} needs a current maintainer approval and passing checks")
+    commit, = pr["commits"]["nodes"]
+    rollup = commit["commit"]["statusCheckRollup"]
+    require(commit["commit"]["oid"] == head and rollup and rollup["state"] == "SUCCESS",
+            f"{label} needs a successful check rollup on the specified head")
+    jobs = [job for job in nodes(rollup["contexts"]) if job.get("name") in CHECKS]
+    require(len(jobs) == len(CHECKS) and {job["name"] for job in jobs} == CHECKS,
+            f"{label} needs one checks and one core result")
+    runs = set()
+    for job in jobs:
+        suite = job["checkSuite"]
+        run = suite["workflowRun"]
+        require(job["status"] == "COMPLETED" and job["conclusion"] == "SUCCESS"
+                and suite["app"]["databaseId"] == ACTIONS and run["event"] == "pull_request"
+                and run["workflow"]["databaseId"] == workflow, f"{label} invalid CI result")
+        runs.add(run["databaseId"])
+    require(len(runs) == 1, f"{label} mixed workflow results")
+    issues = [i["number"] for i in nodes(pr["closingIssuesReferences"])
+              if i["repository"]["nameWithOwner"] == REPO]
+    return runs.pop(), sorted(issues)
+
+
+def check_workflow(pr, run_id):
+    run = api(f"actions/runs/{run_id}")
+    number = pr["number"]
+    require(run["id"] == run_id and run["path"] == ".github/workflows/ci.yml"
+            and run["event"] == "pull_request" and run["head_sha"] == pr["headRefOid"]
+            and run["head_branch"] == pr["headRefName"]
+            and run["head_repository"]["full_name"] == pr["headRepository"]["nameWithOwner"]
+            and run["status"] == "completed" and run["conclusion"] == "success",
+            f"#{number} workflow is stale or unrelated")
+    # GitHub omits pull_requests for fork runs. Match the fork and branch above too.
+    if run["pull_requests"] or pr["headRepository"]["nameWithOwner"] == REPO:
+        require(any(p["number"] == number and p["head"]["sha"] == pr["headRefOid"]
+                    and p["base"]["ref"] == "main" for p in run["pull_requests"]),
+                f"#{number} unexpected workflow target")
+    jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    required = [j for j in jobs["jobs"] if j["name"] in CHECKS]
+    require(jobs["total_count"] == len(jobs["jobs"]) and len(required) == len(CHECKS)
+            and {j["name"] for j in required} == CHECKS, f"#{number} incomplete job list")
+    for job in required:
+        require(job["head_sha"] == pr["headRefOid"] and job["conclusion"] == "success"
+                and job["steps"] and all(s["conclusion"] == "success" for s in job["steps"]),
+                f"#{number} failed or skipped step")
+
+
+def state(base, selection, batch=None, *, inspect=False):
+    workflow = api("actions/workflows/ci.yml")
+    require(workflow["state"] == "active", "ci.yml is not active")
+    expected = dict(selection)
+    if batch:
+        number, head, branch = batch
+        require(number not in selection, "batch cannot contain itself")
+        expected[number] = sha(head)
+    query = 'query { viewer {login} repository(owner:"Constantine3", name:"rjaq") { defaultBranchRef { name target {oid} } '
+    query += " ".join(f"pr{n}:pullRequest(number:{n}) {{ {FIELDS} }}" for n in expected)
+    data = api("graphql", query=query + " } }")
+    ref = data["defaultBranchRef"]
+    require(ref["name"] == "main" and ref["target"]["oid"] == base, "main moved, stage a new batch")
+    observed = {}
+    for n, head in expected.items():
+        pr = data[f"pr{n}"]
+        require(pr and pr["number"] == n, f"missing PR #{n}")
+        observed[n] = validate(pr, head, workflow["id"], None if n in selection else branch)
+    if batch:
+        closing = {i for n in selection for i in observed[n][1]}
+        require(set(observed[number][1]) == closing, "integration PR closing issues changed")
+    if inspect:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            audits = [pool.submit(check_workflow, data[f"pr{n}"], observed[n][0]) for n in expected]
+            for audit in audits:
+                audit.result()
+    return observed
+
+
+def strict_main(rules):
+    require(all(r["type"] != "required_linear_history" for r in rules), "linear history forbids batches")
+    for rule in rules:
+        if rule["type"] == "pull_request":
+            require("merge" in rule["parameters"].get("allowed_merge_methods", ["merge"]),
+                    "merge commits must be enabled")
+    checks = {c["context"] for rule in rules if rule["type"] == "required_status_checks"
+              and rule["parameters"]["strict_required_status_checks_policy"] is True
+              for c in rule["parameters"]["required_status_checks"] if c.get("integration_id") == ACTIONS}
+    require(CHECKS <= checks and any(r["type"] == "pull_request" for r in rules),
+            "main must require a PR and up-to-date checks and core from GitHub Actions")
+
+
+def git(folder, *args):
+    return subprocess.check_output(["git", *args], cwd=folder, text=True).strip()
+
+
+def check_source(repo, tree):
+    # Check the exact merged sources with the trusted checkout's dialect guard.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        archive = root / "source.tar"
+        git(repo, "archive", "-o", archive, tree, "--", "src")
+        with tarfile.open(archive) as tar:
+            require(all(f.isfile() or f.isdir() for f in tar), "unexpected source link")
+            tar.extractall(root, filter="data")
+        (root / "scripts").mkdir()
+        shutil.copyfile(ROOT / "scripts/check-dialect.py", root / "scripts/check-dialect.py")
+        subprocess.run([sys.executable, "-I", "scripts/check-dialect.py"], cwd=root, check=True)
+
+
+def compose(repo, base, selection, staged=None):
+    current = base
+    merges = []
+    if staged:
+        merges = git(repo, "rev-list", "--first-parent", "--reverse", f"{base}..{staged}").split()
+        require(len(merges) == len(selection), "unexpected integration history")
+    results = {}
+    for index, (number, head) in enumerate(selection.items()):
+        try:
+            tree = sha(git(repo, "merge-tree", "--write-tree", current, head))
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"conflict at #{number}\n{exc.output}") from exc
+        require(tree != git(repo, "rev-parse", f"{current}^{{tree}}"), f"#{number} made no change")
+        require(not git(repo, "diff", "--name-only", current, tree, "--", ".github/workflows"),
+                "review and land workflow changes separately")
+        git(repo, "diff", "--check", current, tree)
+        check_source(repo, tree)
+        if staged:
+            commit = merges[index]
+            require(git(repo, "show", "-s", "--format=%P %T", commit) == f"{current} {head} {tree}",
+                    f"#{number} integration parents or tree differ")
+        else:
+            commit = git(repo, "commit-tree", tree, "-p", current, "-p", head,
+                         "-m", f"Merge #{number} into the reviewed batch")
+        results[number] = tree
+        current = commit
+    return current, results
+
+
+def branch_name(base, selection):
+    manifest = [base, *selection.items()]
+    key = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()[:20]
+    return f"queue/{key}"
+
+
+def description(base, selection, trees, results):
+    lines = ["## Summary", "", "Test these approved PRs together against " + base + ".",
+             "Use a merge commit to retain the reviewed heads. If a head or main moves, rebuild the batch.",
+             "", "## Evidence", "", "| PR | Reviewed head | Combined tree so far | Checks |",
+             "|---|---|---|---|"]
+    for n, head in selection.items():
+        run, _ = results[n]
+        lines.append(f"| #{n} | {head} | {trees[n]} | [CI](https://github.com/{REPO}/actions/runs/{run}) |")
+    issues = sorted({i for _, ids in results.values() for i in ids})
+    lines.extend(["", *[f"Closes #{i}" for i in issues], "", "## Checks", "",
+                  "- [x] Verified each member's approval, discussion status and required jobs.",
+                  "- [x] Ran the native dialect check on every combined source tree.",
+                  "- [ ] Confirm the combined checks and core results before merging.",
+                  "", "The individual PRs document their language reviews, tests and changelog decisions.",
+                  "This batch introduces no additional code changes."])
+    return "\n".join(lines)
+
+
+def fetch(repo, base, selection, batch):
+    git(repo, "init", "-q", "--bare")
+    for field in ("user.name", "user.email"):
+        git(repo, "config", field, git(ROOT, "config", "--get", field))
+    refs = {**{f"pull/{n}/head": h for n, h in selection.items()}, "heads/main": base}
+    if batch:
+        refs[f"pull/{batch[0]}/head"] = batch[1]
+    refspecs = [f"refs/{k}:refs/queue/{k}" for k in refs]
+    if batch:
+        refspecs.append(f"refs/pull/{batch[0]}/merge:refs/queue/test-merge")
+    git(repo, "fetch", "--no-tags", "--quiet", REMOTE, *refspecs)
+    for key, expected in refs.items():
+        require(git(repo, "rev-parse", f"refs/queue/{key}") == expected, f"{key} changed during fetch")
+
+
+def other_heads(repo, base, selection, staged, batch):
+    # A merge can indirectly close another open PR if its entire head is reachable.
+    heads = git(repo, "ls-remote", REMOTE, "refs/pull/*/head")
+    new = set(git(repo, "rev-list", f"{base}..{staged}").split())
+    for line in heads.splitlines():
+        oid, ref = line.split()
+        number = int(ref.split("/")[2])
+        if oid in new and number not in selection and (not batch or number != batch[0]):
+            # refs/pull also includes closed PRs.
+            require(api(f"pulls/{number}")["state"] == "closed",
+                    f"batch would also merge unselected PR #{number}")
+
+
+def land(base, batch, tree):
+    number, head, _ = batch
+    reply = api(f"pulls/{number}/merge", method="PUT", sha=head, merge_method="merge")
+    require(reply.get("merged") is True, "GitHub did not merge the batch")
+    commit = sha(reply["sha"])
+    print(f"Merged #{number} as {commit}", flush=True)
+    record = api(f"git/commits/{commit}")
+    require([p["sha"] for p in record["parents"]] == [base, head] and record["tree"]["sha"] == tree,
+            f"stop and inspect merged commit {commit}, unexpected parents or tree")
+
+
+def run(args):
+    base = sha(args.base)
+    selection = members(args.members)
+    branch = branch_name(base, selection)
+    batch = None
+    if args.command == "land":
+        require(args.pr > 0, "invalid batch PR")
+        batch = (args.pr, sha(args.head), branch)
+        strict_main(api("rules/branches/main"))
+    ready = state(base, selection, batch, inspect=True)
+    with tempfile.TemporaryDirectory(prefix="rjaq-queue-") as tmp:
+        fetch(tmp, base, selection, batch)
+        head, trees = compose(tmp, base, selection, batch[1] if batch else None)
+        for n, tree in trees.items():
+            print(f"#{n} {selection[n]} -> {tree}")
+        final_tree = trees[next(reversed(trees))]
+        if batch:
+            require(git(tmp, "show", "-s", "--format=%P %T", "refs/queue/test-merge")
+                    == f"{base} {head} {final_tree}", "GitHub test merge differs from the reviewed batch")
+        other_heads(tmp, base, selection, head, batch)
+        if not args.apply:
+            print("Preview only. No branch, PR or merge was written.")
+            return
+        if batch:
+            require(state(base, selection, batch) == ready, "reviews, checks or closing issues changed")
+            land(base, batch, final_tree)
+            return
+        ref = "refs/heads/" + branch
+        # An empty expected value is a create-only lease. Never replace an existing batch.
+        require(state(base, selection) == ready, "members changed while composing")
+        status = git(tmp, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                     "push", "--porcelain", f"--force-with-lease={ref}:", REMOTE, f"{head}:{ref}")
+        require(any(line.startswith("*\t") for line in status.splitlines()), "batch ref already exists")
+        print(f"Created {branch} at {head}", flush=True)
+        require(state(base, selection) == ready, "members changed after staging, stop before opening a PR")
+        title = "Merge reviewed PRs " + ", ".join(f"#{n}" for n in selection)
+        pr = api("pulls", base="main", head=branch, title=title, body=description(base, selection, trees, ready))
+        require(pr["head"]["sha"] == head and pr["base"]["sha"] == base, "unexpected batch refs")
+        print(pr["html_url"])
+        print(f"After reviewing the combined PR, preview with\npython3 scripts/merge_queue.py land "
+              f"--pr {pr['number']} --head {head} --base {base} " + " ".join(args.members))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for mode in ("stage", "land"):
+        cmd = commands.add_parser(mode, allow_abbrev=False)
+        cmd.add_argument("--base", required=True, help="exact current main SHA")
+        cmd.add_argument("members", nargs="+", metavar="NUMBER@HEAD", help="ordered, approved PR heads")
+        cmd.add_argument("--apply", action="store_true", help="perform the reviewed operation")
+        if mode == "land":
+            cmd.add_argument("--pr", type=int, required=True, help="integration PR number")
+            cmd.add_argument("--head", required=True, help="integration PR SHA")
+    try:
+        run(parser.parse_args())
+    except (ValueError, TypeError, KeyError, OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"Queue stopped: {exc}") from exc
+
+
+if __name__ == "__main__":
+    main()

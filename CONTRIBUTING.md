@@ -130,3 +130,36 @@ Open a focused pull request against `main`. Link any related issues, explain
 what changes for users and list the commands you ran, results and untested
 cases. Highlight changes in output, errors or resource use. If you update
 the patch during review, rerun the affected checks and share the results.
+
+## Maintainer merge queue
+
+The repository owner can test 1 to 8 reviewed PRs together. Use a trusted
+checkout of `main`, Git with `merge-tree --write-tree`, current Python 3
+and `gh` signed in to GitHub. Set the local Git author identity. Keep
+workflow changes in separate PRs. Run `python3 tests/merge_queue_checks.py`
+for an offline rehearsal.
+
+Choose an order. Set `BASE` to the exact current main commit, `N` and `M`
+to PR numbers and `A` and `B` to their approved head commits. Use full
+commit IDs. Each command previews by default. Review its output and repeat
+with `--apply` to write.
+
+```sh
+python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
+python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
+```
+
+1. Run `stage` first. Each member needs a current owner approval, resolved
+   threads and successful `checks` and `core`. The queue checks the dialect
+   at each merge and opens one PR from a new `queue/*` branch. Original
+   commits stay in the history.
+2. Inspect the combined diff, linked issues and full CI logs. Set `PR` and
+   `HEAD` from that integration PR. Require up-to-date GitHub Actions results
+   on the protected branch. Use `land` with the same ordered inputs. It
+   verifies the test merge and uses a merge commit. Squashing or rebasing
+   loses the ancestry that lets GitHub mark the original PRs merged.
+3. Verify the resulting tree, member PRs, issues and the new push run.
+   Stop if anything differs. A moved branch or new review can invalidate a
+   batch. Close a superseded integration PR, retain its evidence and rebuild
+   from the current inputs. For a failing combination, split it into smaller
+   groups. Never force an existing branch or bypass a failed check.
