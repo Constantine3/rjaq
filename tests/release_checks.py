@@ -31,25 +31,32 @@ def check_download_example(path, heading, tag):
 
     # A shell output comment such as "# rjaq 1.2.3" is not a Markdown heading.
     sections = []
-    active = fenced = commented = False
+    depth, fence, commented = 0, "", False
     # Only LF and CRLF end command lines. Python's splitlines and unrestricted
     # strip would also accept separators that the shell reads as data.
     text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
     for line in text.split("\n"):
-        if not fenced and (commented or "<!--" in line):
-            require(not active, "instructions must be visible outside HTML comments")
+        if not fence and (commented or "<!--" in line):
+            require(not depth, "instructions must be visible outside HTML comments")
             if "-->" in line or "<!--" in line:
                 commented = line.rfind("<!--") > line.rfind("-->")
             continue
-        if line.startswith("```"):
-            fenced = not fenced
-        if not fenced and (title := re.fullmatch(r" {0,3}(#{1,3})(?:[ \t]+(.*))?", line)):
+        if marker := re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line):
+            run, suffix = marker.groups()
+            if fence:
+                if run.startswith(fence) and not suffix.strip(" \t"):
+                    fence = ""
+            elif run[0] == "~" or "`" not in suffix:
+                fence = run
+        if not fence and (title := re.fullmatch(r" {0,3}(#{1,6})(?:[ \t]+(.*))?", line)):
             # A separated run of closing hashes is decoration in an ATX heading.
             name = re.sub(r"[ \t]+#+[ \t]*$", "", title[2] or "").rstrip(" \t")
-            active = title[1] == "###" and name == heading
-            if active:
+            if name == heading:
+                depth = len(title[1])
                 sections.append([])
-        elif active:
+            elif len(title[1]) <= depth:
+                depth = 0
+        elif depth:
             sections[-1].append(line)
     require(len(sections) == 1, "needs one section")
     section = sections[0]
@@ -259,6 +266,32 @@ class ReleaseChecks(unittest.TestCase):
                 (root / path).write_text(visible.replace(f"[rjaq {later}]", f"   [rjaq {later}]", 1))
                 self.check_repository_versions(root)
                 (root / path).write_text(text)
+
+    def test_download_section_visibility(self):
+        tag = "v" + release.formula_fields((ROOT / release.FORMULA).read_text())["version"]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, title in [("guide.md", "Direct download"), ("guide.zh-CN.md", "直接下载")]:
+                path = Path(tmp) / name
+                text = (ROOT / "docs" / name).read_text()
+                heading = f"### {title}"
+                start = text.index(heading)
+                end = text.index("\n##", start)
+                for opening, body, closing in [("~~~", "", "~~~"), ("   ~~~~md", "```\n", "  ~~~~~\t"),
+                                               (" ````md", "```\n", "   ````")]:
+                    with self.subTest(guide=name, opening=opening):
+                        path.write_text(text[:start] + opening + "\n" + text[start:])
+                        with self.assertRaisesRegex(ValueError, "needs one section"):
+                            check_download_example(path, title, tag)
+                    with self.subTest(guide=name, sample=opening):
+                        sample = f"{opening}\n{body}{heading}\n{closing}\n"
+                        path.write_text(text[:start] + sample + text[start:])
+                        check_download_example(path, title, tag)
+                for depth in (1, 2, 4, 5, 6):
+                    with self.subTest(guide=name, depth=depth):
+                        copy = text[start:end].replace(heading, "#" * depth + " " + title, 1)
+                        path.write_text(text[:end] + "\n" + copy.replace(tag, "v0.0.0") + text[end:])
+                        with self.assertRaisesRegex(ValueError, "needs one section"):
+                            check_download_example(path, title, tag)
 
     def test_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
