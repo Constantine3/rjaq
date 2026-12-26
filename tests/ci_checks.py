@@ -235,6 +235,7 @@ def check_benchmarks(work, check):
 
 def main():
     check_floating_answers()
+    subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
         for directory in ("src", "scripts", "docs", "Formula"):
@@ -269,7 +270,7 @@ def main():
         check_compiler_mismatch(work)
         check_differential_failure(work)
         check_planner_failure(work)
-    for suite in ("stable_checks", "upgrade_checks", "bench_ai", "bench_queries", "streaming_paths"):
+    for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths"):
         print(f"Running tests/{suite}.py", flush=True)
         subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
