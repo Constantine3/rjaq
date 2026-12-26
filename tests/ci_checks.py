@@ -267,6 +267,7 @@ def main():
         changelog.write_text(original)
         check_benchmarks(work, check)
         check_compiler_mismatch(work)
+        subprocess.run([sys.executable, ROOT / "tests/native_checks.py"], check=True)
         check_differential_failure(work)
         check_planner_failure(work)
     for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths"):

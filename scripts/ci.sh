@@ -33,6 +33,7 @@ cmp "$program" "$program.verdict"
 if [[ $1 == core || $1 == verify ]]; then
     bazel test //:rjaq_test --test_output=errors --nocache_test_results
     cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
+    ./scripts/test.sh --check-native
 fi
 if [[ $1 == core ]]; then
     ./scripts/test.sh --no-build
