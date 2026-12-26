@@ -473,14 +473,37 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         return Err("collection nesting limit exceeded".to_string());
     }
     let mut text = if toml { s.trim() } else { s.trim_matches(flow_space) };
-    // Preserve the standard string tag before discarding local tag names.
-    // Use the same scalar and quoting rules as its shorthand spelling.
+    // Inspect properties before treating the rest as string content. The
+    // same check applies to block entries, flow members and root scalars.
     let normalized;
-    if !toml && let Some(rest) = text.strip_prefix("!<tag:yaml.org,2002:str>")
-        && (rest.is_empty() || rest.starts_with(flow_space))
-    {
-        normalized = format!("!!str {}", rest.trim_start_matches(flow_space));
-        text = &normalized;
+    if !toml && text.starts_with('!') {
+        let (tag, rest) = text.split_once(flow_space).unwrap_or((text, ""));
+        let body = rest.trim_start_matches(flow_space);
+        let string = matches!(tag, "!!str" | "!<tag:yaml.org,2002:str>");
+        if let Some(after) = body.strip_prefix('&') {
+            // Reuse the anchor-first path, including validation of the
+            // tagged value. Do not silently consume a second anchor.
+            if depth != 0 || !string {
+                return Err("invalid YAML node properties".to_string());
+            }
+            let (name, value) = anchor(after)?;
+            normalized = format!("&{} !!str {}", name, value);
+            text = &normalized;
+        } else {
+            if body.starts_with('!') || body.starts_with('*') {
+                return Err("invalid YAML node properties".to_string());
+            }
+            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%' | b'|' | b'>')) {
+                return Err("invalid YAML plain scalar".to_string());
+            }
+            if string && matches!(body.as_bytes().first(), Some(b'[' | b'{')) {
+                return Err("expected YAML string scalar".to_string());
+            }
+            if string && !text.starts_with("!!str ") {
+                normalized = format!("!!str {}", body);
+                text = &normalized;
+            }
+        }
     }
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
