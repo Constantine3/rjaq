@@ -149,6 +149,52 @@ fn flow(
     }
 }
 
+// The document splitter has already isolated the root. Within a plain
+// scalar even a leading quote or bracket is data on a continuation line.
+// Scan for separated comments and mapping colons before any flow parsing.
+fn plain_root(lines: &[&str]) -> Result<String, String> {
+    let mut out = String::new();
+    let mut blank = 0usize;
+    let mut comment = false;
+    for raw in lines {
+        if super::marker(raw.as_bytes(), b"...") { break; }
+        let line = raw.trim_matches(horizontal);
+        if line.is_empty() {
+            blank = blank.saturating_add(1);
+            continue;
+        }
+        if line.starts_with('#') {
+            comment = true;
+            continue;
+        }
+        if comment {
+            return Err("unexpected YAML content after comment".to_string());
+        }
+        if super::marker(line.as_bytes(), b"---") || super::marker(line.as_bytes(), b"...") {
+            return Err("invalid YAML plain scalar".to_string());
+        }
+        let mut end = line.len();
+        let mut space = false;
+        for (i, b) in line.bytes().enumerate() {
+            if b == b'#' && space {
+                comment = true;
+                end = i;
+                break;
+            }
+            if b == b':' && matches!(line.as_bytes().get(i.saturating_add(1)), None | Some(b' ' | b'\t')) {
+                return Err("unexpected YAML mapping".to_string());
+            }
+            space = matches!(b, b' ' | b'\t');
+        }
+        if !out.is_empty() {
+            super::fold_break(&mut out, blank);
+        }
+        blank = 0;
+        out.push_str(line.get(..end).ok_or("invalid YAML comment")?.trim_end_matches(horizontal));
+    }
+    Ok(out)
+}
+
 pub(super) fn prepare(
     input: &str,
     emit: &mut (impl FnMut(usize, &str) -> Result<(), String> + Drop + std::marker::Unconditional),
@@ -167,8 +213,6 @@ pub(super) fn prepare(
     let mut i = 0;
     let mut at_root = true;
     let mut anchored = false;
-    let mut plain_root = false;
-    let mut comment = false;
     while i < lines.len() {
         let raw = lines[i];
         let line = uncomment(raw);
@@ -176,22 +220,10 @@ pub(super) fn prepare(
         if line.is_empty() {
             if raw.trim_matches(horizontal).is_empty() {
                 blank = blank.saturating_add(1);
-            } else {
-                comment = true;
             }
             continue;
         }
-        if plain_root && comment && !super::marker(line.as_bytes(), b"...") {
-            return Err("unexpected YAML content after comment".to_string());
-        }
-        comment = raw.trim_end_matches(horizontal).len() != line.len();
         let gap = std::mem::take(&mut blank);
-        // Once a plain scalar has begun, a continuation starting with a
-        // block or flow indicator is still text.
-        if plain_root {
-            emit(gap, line)?;
-            continue;
-        }
         let gap = if at_root && anchored { 0 } else { gap };
         let mut value = line.trim_start_matches(horizontal);
         let mut parent = line.len().saturating_sub(value.len());
@@ -214,7 +246,8 @@ pub(super) fn prepare(
                 && colon(value).is_none()
                 && !matches!(node.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
             {
-                plain_root = true;
+                let rest = lines.get(i.saturating_sub(1)..).ok_or("invalid YAML scalar")?;
+                return emit(gap, &plain_root(rest)?);
             }
         }
         while item(value) && value.len() > 1 {

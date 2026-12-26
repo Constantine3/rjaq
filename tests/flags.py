@@ -1285,6 +1285,8 @@ class Flags(unittest.TestCase):
             (b"&r\n[---, ...]\n", b'["---","..."]\n'),
             (b" &r\nabc\n  |2-\n    test\n", b'"abc |2- test"\n'),
             (b" &r\nabc\n  [line\n", b'"abc [line"\n'),
+            (b" &r\nabc\n  ?   text\n%literal\n", b'"abc ?   text %literal"\n'),
+            (b" &r\nabc\n  -   - text\n", b'"abc -   - text"\n'),
             (b" &r\n>\n  \n  x\n", b'"\\nx\\n"\n'),
             (b" &r\n>2-\n   \n  x\n", b'" \\nx"\n'),
             (b" &r\nalpha#part\nsecond # end\n", b'"alpha#part second"\n'),
@@ -1301,6 +1303,7 @@ class Flags(unittest.TestCase):
         invalid = [
             (b" &r\n[1]\n[2]\n", b"unexpected YAML indentation"),
             (b" &r\nabc\nx: 1\n", b"unexpected YAML mapping"),
+            (b" &r\nabc\n  ...\n", b"invalid YAML plain scalar"),
             (b" &r\n[1] [2]\n", b"unexpected content after YAML collection"),
             (b" &r\n{x: 1} {y: 2}\n", b"unexpected content after YAML collection"),
             (b" &r\nabc # end\nsecond\n", b"unexpected YAML content after comment"),
@@ -1323,6 +1326,19 @@ class Flags(unittest.TestCase):
             (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
             (b"key: &r\n[1]\n", b"expected YAML mapping"),
         ]
+        # A quote or flow opener on a continuation cannot hide a separator.
+        for start in ("[", "{", '"', "'", "|", "x"):
+            prefix = b" &r\nabc\n  " + start.encode()
+            for tail, kept in [(b"line # end: note", "line"), (b"line\t# end", "line"),
+                               (b"line#part", "line#part"), (b"a:b", "a:b")]:
+                source = prefix + tail + b"\n"
+                expected = json.dumps("abc " + start + kept).encode() + b"\n"
+                with self.subTest(source=source):
+                    self.check(read, source, expected)
+                    self.check(convert, source, expected)
+            for tail in (b"line: v", b"line:", b"line:\tv"):
+                invalid.append((prefix + tail + b"\n", b"unexpected YAML mapping"))
+            invalid.append((prefix + b"line # end\nsecond\n", b"unexpected YAML content after comment"))
         for source, error in invalid:
             for args in (read, convert):
                 with self.subTest(source=source, args=args):
@@ -1338,7 +1354,8 @@ class Flags(unittest.TestCase):
             output = Path(tmp, "keep.yaml")
             output.write_bytes(b"keep\n")
             for malformed, _ in invalid:
-                for args in (edit, ["-o", output, "--to", "yaml", ".", path]):
+                for args in (edit, ["-o", output, "--to", "yaml", ".", path],
+                             ["-o", Path(tmp, "new.yaml"), "--to", "yaml", ".", path]):
                     with self.subTest(malformed=malformed, args=args):
                         path.write_bytes(malformed)
                         self.check(args, status=5)
