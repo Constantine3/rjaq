@@ -20,6 +20,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
+  The `doctype.external` string now includes the quotes. Supply them in
+  [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.

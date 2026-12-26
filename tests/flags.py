@@ -447,6 +447,49 @@ class Flags(unittest.TestCase):
                      b'{"doctype":{"name":"n","target":"a"}}'):
             self.check(["--to", "xml"], node, status=2)
 
+    def test_xml_doctype_identifiers(self):
+        read = ["--from", "xml", "-c", "."]
+        write = ["--from", "xml", "--to", "xml"]
+        for external, internal in [
+            ("", ""),
+            ('SYSTEM "example.dtd"', ""),
+            ("""SYSTEM 'a "quoted" file.dtd'""", ""),
+            ('PUBLIC "One two" "three.dtd"', ""),
+            ('PUBLIC "One" "two three.dtd"', ""),
+            ("PUBLIC 'One two' \"three.dtd\"", '<!ENTITY msg "hello">'),
+        ]:
+            with self.subTest(external=external):
+                declaration = {"name": "x"}
+                if external:
+                    declaration["external"] = external
+                if internal:
+                    declaration["internal"] = internal
+                subset = f" [{internal}]" if internal else ""
+                header = f"<!DOCTYPE x{(' ' + external) if external else ''}{subset}>\n"
+                content = "&msg;" if internal else "text"
+                data = (header + f"<!--ok-->\n<x>{content}</x>\n").encode()
+                nodes = [{"doctype": declaration}, {"comment": "ok"}, {"t": "x", "c": [content]}]
+                expected = b"".join(json.dumps(node, separators=(",", ":")).encode() + b"\n"
+                                    for node in nodes)
+                self.check(read, data, expected)
+                self.check(["--to", "xml", "."], expected, data)
+                p = subprocess.run([self.program, *write, "."], input=data, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, data, b""))
+                self.check(read, p.stdout, expected)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "document.xml"
+                    path.write_bytes(data)
+                    self.check([*write, "-i", ".", str(path)])
+                    self.check(read, path.read_bytes(), expected)
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        for bad in ("SYSTEM bare.dtd", "PUBLIC One two three.dtd", 'PUBLIC "missing"',
+                    'SYSTEM "unclosed', 'SYSTEM "x" junk', 'PUBLIC "a""b"'):
+            with self.subTest(bad=bad):
+                self.check(read, f"<!DOCTYPE x {bad}><x/>".encode(), status=5)
+                node = {"doctype": {"name": "x", "external": bad}}
+                self.check(["--to", "xml", "."], json.dumps(node).encode(), status=2)
+
     def test_xml_attribute_quotes(self):
         for document in [
             b"""<p title='say "hi"'/>\n""",

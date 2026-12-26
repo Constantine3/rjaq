@@ -16,6 +16,9 @@
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
+- XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。
+  `doctype.external` 字符串现在包含引号。[自行构造该字段](docs/guide.zh-CN.md)时也要加引号，
+  否则输出会失败。
 - [发布验证](docs/guide.zh-CN.md)在封存和重新打包后续候选版时，会核对 `upgrade.json`
   中的选项数量和摘要。0.17.0 验证包仍按原有 22 项用例检查。
 - [安装检查](docs/guide.zh-CN.md)在直接安装、Homebrew 全新安装和升级前后分别核对选项清单。

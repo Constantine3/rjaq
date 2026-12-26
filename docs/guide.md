@@ -129,6 +129,25 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Construct an XML doctype
+
+In development builds, `doctype.external` keeps the quotes around each
+identifier, as in `SYSTEM "example.dtd"`. Use single or double quotes.
+The reader never opens a DTD or expands entity references.
+
+If your script constructs `PUBLIC One two three.dtd`, recover the two
+identifiers from the original XML or producer. The old string could mean
+`PUBLIC "One two" "three.dtd"` or `PUBLIC "One" "two three.dtd"`.
+The writer rejects unquoted identifiers. For the first interpretation,
+pass this JSON to the writer.
+
+```sh
+printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd\""}}' '{"t":"x"}' |
+  rjaq --to xml .
+# <!DOCTYPE x PUBLIC "One two" "three.dtd">
+# <x/>
+```
+
 ### Discover options on an executable
 
 Run this command alone on a development build with discovery support.
