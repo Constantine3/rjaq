@@ -253,19 +253,37 @@ def measure(argv, case, root, reference=False):
     return [ms, int(rss.read_text()) / 1024]
 
 
-def medians(job, samples, repeat):
-    name = f"{job['case']}/{job['program']}"
+def report_error(job, message, number=None):
+    location = f" (JSONL row {number})" if number is not None else ""
+    return ValueError(f"{job['case']}/{job['program']} {message}{location}")
+
+
+def valid_measurement(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:  # An integer may be too large for math.isfinite.
+        return False
+
+
+def medians(job, samples, repeat, number=None):
     if not isinstance(samples, list) or len(samples) != repeat:
-        raise ValueError(f"{name} expected {repeat} samples")
-    for pair in samples:
-        if (not isinstance(pair, list) or len(pair) != 2 or
-                not all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in pair)):
-            raise ValueError(f"{name} invalid sample {pair!r}")
-    return tuple(map(statistics.median, zip(*samples)))
+        raise report_error(job, f"expected {repeat} samples", number)
+    for index, pair in enumerate(samples, 1):
+        if not isinstance(pair, list) or len(pair) != 2 or not all(map(valid_measurement, pair)):
+            raise report_error(job, f"invalid sample {index}", number)
+    # The sum of two finite middle samples can overflow before division.
+    try:
+        values = tuple(map(statistics.median, zip(*samples)))
+    except OverflowError as error:
+        raise report_error(job, "median overflow", number) from error
+    if not all(map(valid_measurement, values)):
+        raise report_error(job, "non-finite median", number)
+    return values
 
 
-def summarize(jobs, samples, repeat):
-    values = {key: medians(job, samples.get(key), repeat) for key, job in jobs.items()}
+def summarize(jobs, samples, repeat, *, numbers=None):
+    numbers = numbers or {}
+    values = {key: medians(job, samples.get(key), repeat, numbers.get(key)) for key, job in jobs.items()}
     rows = {}
     for key, job in jobs.items():
         ms, mib = values[key]
@@ -273,9 +291,16 @@ def summarize(jobs, samples, repeat):
         if job["suite"] == "equivalent":
             ref = job["canonical_id"], job["program"]
             if ref not in values or min(values[ref]) <= 0:
-                raise ValueError(f"{ref[0]}/{ref[1]} missing or nonpositive canonical median")
-            base_ms, base_mib = values[ref]
-            row.update(time_ratio=round(ms / base_ms, 6), rss_ratio=round(mib / base_mib, 6))
+                raise report_error(job, f"missing or nonpositive canonical median for {ref[0]}/{ref[1]}",
+                                   numbers.get(key))
+            for field, value, base in zip(("time_ratio", "rss_ratio"), values[key], values[ref]):
+                try:
+                    ratio = value / base
+                except OverflowError as error:
+                    raise report_error(job, f"{field} overflow", numbers.get(key)) from error
+                if not valid_measurement(ratio):
+                    raise report_error(job, f"non-finite {field}", numbers.get(key))
+                row[field] = round(ratio, 6)
         rows[key] = row
     return rows
 
@@ -304,29 +329,34 @@ def same_value(actual, expected):
 def check_report(path, jobs, repeat):
     pending = jobs.copy()
     saved = {}
+    numbers = {}
+    # Split on physical LF before strict decoding so a later bad byte stays on its row.
     with path.open("rb") as report:
         for number, line in enumerate(report, 1):
             try:
-                row = json.loads(line, object_pairs_hook=unique_fields)
+                row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields)
                 key = row["case"], row["program"]
                 job = pending.pop(key, None)
             except (KeyError, TypeError, ValueError) as error:
                 case, role = next(iter(pending), ("extra", "row"))
                 raise ValueError(f"{case}/{role} invalid JSONL row {number}: {error}") from error
             if job is None:
-                raise ValueError(f"{key[0]}/{key[1]} duplicate or unexpected row")
+                raise report_error(row, "duplicate or unexpected row", number)
             saved[key] = row
+            numbers[key] = number
     if pending:
         case, role = next(iter(pending))
         raise ValueError(f"{case}/{role} missing row")
     samples = {key: row.get("samples") for key, row in saved.items()}
-    for key, expected in summarize(jobs, samples, repeat).items():
+    for key, expected in summarize(jobs, samples, repeat, numbers=numbers).items():
         row = saved[key]
         if row.keys() != expected.keys():
-            raise ValueError(f"{key[0]}/{key[1]} missing or unexpected report fields")
+            raise report_error(row, "missing or unexpected report fields", numbers[key])
         for field, value in expected.items():
+            if field in ("ms", "peak_MiB", "time_ratio", "rss_ratio") and not valid_measurement(row[field]):
+                raise report_error(row, f"incorrect {field}: expected a finite nonnegative number", numbers[key])
             if not same_value(row[field], value):
-                raise ValueError(f"{key[0]}/{key[1]} incorrect {field}")
+                raise report_error(row, f"incorrect {field}", numbers[key])
 
 
 def make_jobs(args, cases):
@@ -387,7 +417,7 @@ def run(args, root):
             name, role = key
             try:
                 pair = measure(job["argv"], cases[name], root, role == "before")
-            except (ValueError, OSError) as error:
+            except (ValueError, OSError, OverflowError) as error:
                 raise ValueError(f"{name}/{role} {shlex.join(job['argv'])}: {error}") from error
             if iteration:
                 samples[key].append(pair)
@@ -395,8 +425,16 @@ def run(args, root):
     if args.check_report:
         check_report(args.check_report, jobs, args.repeat)
         return
-    for row in summarize(jobs, samples, args.repeat).values():
-        print(json.dumps(row))
+    rows = summarize(jobs, samples, args.repeat)
+    # Finish serialization before writing any part of a successful report.
+    lines = []
+    for row in rows.values():
+        try:
+            lines.append(json.dumps(row, allow_nan=False))
+        except ValueError as error:
+            raise report_error(row, str(error)) from error
+    for line in lines:
+        print(line)
 
 
 def projections(root, widths=(16, 32, 33, 64), count=20_000):

@@ -101,6 +101,103 @@ class Harness(unittest.TestCase):
 
 
 class ReportHarness(Harness):
+    suite = "equivalent"
+
+    def setUp(self):
+        super().setUp()
+        self.program.write_text("#!/bin/sh\necho 0\n")
+        self.program.chmod(0o755)
+        cases = {name: bench.Case(self.program, [name], b"", {"canonical_id": "base"})
+                 for name in ("base", "variant")}
+        fixtures = patch.dict(bench.SUITES, equivalent=lambda root: cases)
+        fixtures.start()
+        self.addCleanup(fixtures.stop)
+
+    def test_physical_lines_and_utf8(self):
+        with patch.object(bench, "measure", return_value=[1.0, 2.0]):
+            rows = self.invoke()
+        first, second = [json.dumps(row).encode() for row in rows]
+        check = ("--check-report", str(self.report))
+        for raw in (first + b"\r\n" + second, second + b"\n" + first + b"\n"):
+            self.report.write_bytes(raw)
+            self.assertEqual(self.invoke(*check), [])
+        # Keep the unterminated encoded rows intact. Appending one LF byte
+        # would corrupt a UTF-16 or UTF-32 input even with auto-detection.
+        for bad in (b"\n", b" \n", b"\xff\n", b"\xef\xbb\xbf" + second,
+                    second.decode().encode("utf-16-le"), second.decode().encode("utf-32-be")):
+            self.report.write_bytes(first + b"\r\n" + bad)
+            with self.subTest(prefix=bad[:8]), self.assertRaisesRegex(
+                    SystemExit, "variant/rjaq invalid JSONL row 2"):
+                self.invoke(*check)
+        for raw in (b"\xef\xbb\xbf" + first, first.decode().encode("utf-16"), first + b"\r" + second):
+            self.report.write_bytes(raw)
+            with self.assertRaisesRegex(SystemExit, "base/rjaq invalid JSONL row 1"):
+                self.invoke(*check)
+
+    def test_finite_samples_and_medians(self):
+        args = ("--repeat", "2")
+        with patch.object(bench, "measure", return_value=[1, 1]):
+            base, variant = self.invoke(*args)
+        self.check([base, variant], *args)
+        for samples, message in (
+            ([[10**309, 1]] * 2, "invalid sample"),
+            ([[1, float("inf")]] * 2, "invalid sample"),
+            ([[1e308, 1]] * 2, "median"),
+            ([[1, 1e308]] * 2, "median"),
+        ):
+            with self.subTest(message=message, samples=samples):
+                with patch.object(bench, "measure", side_effect=lambda argv, *rest:
+                                  samples[0] if argv[-1] == "variant" else [1, 1]):
+                    with self.assertRaisesRegex(SystemExit, "variant/rjaq .*" + message):
+                        self.invoke(*args)
+                changed = dict(variant, samples=samples, ms=float("inf"))
+                with self.assertRaisesRegex(SystemExit, "variant/rjaq .*" + message + ".*JSONL row 2"):
+                    self.check([base, changed], *args)
+
+    def test_nonfinite_saved_summaries(self):
+        with patch.object(bench, "measure", return_value=[1, 1]):
+            base, variant = self.invoke()
+        for field in ("ms", "peak_MiB", "time_ratio", "rss_ratio"):
+            for token in ("Infinity", "-Infinity", "NaN", "1e999"):
+                raw = json.dumps(dict(variant, **{field: "bad"})).replace('"bad"', token)
+                self.report.write_text(raw + "\n" + json.dumps(base))
+                with self.subTest(field=field, token=token), self.assertRaisesRegex(
+                        SystemExit, f"variant/rjaq .*{field}.*JSONL row 1"):
+                    self.invoke("--check-report", str(self.report))
+
+    def test_serialization_failure_keeps_stdout_empty(self):
+        jobs = bench.make_jobs
+
+        def with_bad_metadata(*args):
+            result = jobs(*args)
+            result["variant", "rjaq"]["label"] = float("nan")
+            return result
+
+        with patch.object(bench, "make_jobs", side_effect=with_bad_metadata), \
+                patch.object(bench, "measure", return_value=[1, 1]):
+            with self.assertRaisesRegex(SystemExit, "variant/rjaq"):
+                self.invoke()
+
+    def test_ratio_overflow_in_a_later_job(self):
+        for column, field in enumerate(("time_ratio", "rss_ratio")):
+            def measure(argv, *rest):
+                pair = [1, 1]
+                if argv[-1] == "base":
+                    pair[column] = 1e-320
+                return pair
+
+            with self.subTest(field=field), patch.object(bench, "measure", side_effect=measure):
+                with self.assertRaisesRegex(SystemExit, f"variant/rjaq .*{field}"):
+                    self.invoke()
+            with patch.object(bench, "measure", return_value=[1, 1]):
+                base, variant = self.invoke()
+            for pair in base["samples"]:
+                pair[column] = 1e-320
+            base[("ms", "peak_MiB")[column]] = 0
+            variant[field] = float("inf")
+            with self.assertRaisesRegex(SystemExit, f"variant/rjaq .*{field}.*JSONL row 1"):
+                self.check([variant, base])
+
     def test_decoded_keys_and_numeric_types(self):
         jobs = {(name, "rjaq"): dict(case=name, program="rjaq", suite="equivalent",
                                     canonical_id="base", seed=0, positions=[0, 0], control=name == "base")
