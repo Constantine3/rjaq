@@ -363,13 +363,21 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                 };
                 match tag.as_str() {
                     "comment" => {
+                        let content = text(val)?;
+                        if content.contains("--") || content.ends_with('-') {
+                            return Err("invalid XML comment content".to_string());
+                        }
                         out.push_str("<!--");
-                        out.push_str(text(val)?);
+                        out.push_str(content);
                         out.push_str("-->");
                     }
                     "cdata" => {
+                        let content = text(val)?;
+                        if content.contains("]]>") {
+                            return Err("invalid XML CDATA content".to_string());
+                        }
                         out.push_str("<![CDATA[");
-                        out.push_str(text(val)?);
+                        out.push_str(content);
                         out.push_str("]]>");
                     }
                     "xmldecl" => {
@@ -396,7 +404,9 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                         out.push_str(text(name)?);
                         if let Some(extra) = get(keys, if pi { "content" } else { "external" }) {
                             let extra = text(extra)?;
-                            if !pi {
+                            if pi && extra.contains("?>") {
+                                return Err("invalid XML processing instruction content".to_string());
+                            } else if !pi {
                                 let mut parser = Parser { text: extra.trim_matches(space) };
                                 if parser.external()?.is_none() || !parser.text.is_empty() {
                                     return Err("invalid XML external identifier".to_string());

@@ -540,6 +540,85 @@ class Flags(unittest.TestCase):
                      b'{"doctype":{"name":"n","target":"a"}}'):
             self.check(["--to", "xml"], node, status=2)
 
+    def test_xml_special_node_boundaries(self):
+        import xml.parsers.expat
+
+        invalid = [
+            ({"comment": "bad--dash"}, "invalid XML comment content"),
+            ({"comment": "bad-"}, "invalid XML comment content"),
+            ({"cdata": "bad]]>text"}, "invalid XML CDATA content"),
+            ({"pi": {"target": "ping", "content": "bad?>text"}},
+             "invalid XML processing instruction content"),
+        ]
+        for node, message in invalid:
+            source = json.dumps(node, ensure_ascii=False).encode()
+            with self.subTest(node=node):
+                plain = subprocess.run([self.program, "--to", "xml"], input=source,
+                                       capture_output=True, timeout=10)
+                structured = subprocess.run([self.program, "--json-errors", "--to", "xml"],
+                                            input=source, capture_output=True, timeout=10)
+                self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
+                                 (2, b"", f"Error: {message}\n".encode()))
+                self.assertEqual((structured.returncode, structured.stdout), (2, b""))
+                event = json.loads(structured.stderr)
+                self.assertEqual(event, {"kind": "diagnostic", "file": "<stdin>",
+                                         "category": "io", "message": message, "status": 2})
+                self.check(["-nc", f"try ({source.decode()} | toxml) catch ."],
+                           expected=json.dumps(message).encode() + b"\n")
+
+        node = {"t": "r", "a": {"k": "v"}, "c": [
+            {"comment": "a-b 雪 &amp;"},
+            {"cdata": "a]] text ]> 雪"},
+            {"pi": {"target": "ping", "content": "a? > b 雪 &amp;"}},
+        ]}
+        source = json.dumps(node, ensure_ascii=False, separators=(",", ":")).encode()
+        document = (b'<r k="v"><!--a-b \xe9\x9b\xaa &amp;--><![CDATA[a]] text ]> '
+                    b'\xe9\x9b\xaa]]><?ping a? > b \xe9\x9b\xaa &amp;?></r>\n')
+        self.check(["--to", "xml"], source, document)
+        parser = xml.parsers.expat.ParserCreate()
+        parser.Parse(document, True)
+        self.check(["--from", "xml", "-c"], document, source + b"\n")
+
+        original = b"<r><!--ok--><![CDATA[ok]]><?ping ok?></r>\n"
+        edits = [
+            ('.c[0].comment="a-->visible<!--b"', "invalid XML comment content"),
+            ('.c[1].cdata="a]]>text<![CDATA[b"', "invalid XML CDATA content"),
+            ('.c[2].pi.content="a?>text<?ping b"',
+             "invalid XML processing instruction content"),
+            ('.c=[{"comment":"valid"},{"comment":"bad--dash"}]',
+             "invalid XML comment content"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "source.xml"
+            output = root / "output.xml"
+            for query, message in edits:
+                with self.subTest(query=query):
+                    path.write_bytes(original)
+                    self.check(["--from", "xml", "--to", "xml", "-i", query, path], status=2)
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(set(root.iterdir()), {path})
+
+                    output.write_bytes(b"old\n")
+                    result = subprocess.run(
+                        [self.program, "--json-errors", "--from", "xml", "--to", "xml",
+                         "-o", output, query, path], capture_output=True, timeout=10,
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (2, b""))
+                    self.assertEqual(json.loads(result.stderr), {
+                        "kind": "diagnostic", "file": str(path), "category": "io",
+                        "message": message, "status": 2,
+                    })
+                    self.assertEqual((path.read_bytes(), output.read_bytes()), (original, b"old\n"))
+                    self.assertEqual(set(root.iterdir()), {path, output})
+
+                    output.unlink()
+                    self.check(["--from", "xml", "--to", "xml", "-o", output,
+                                query, path], status=2)
+                    self.assertFalse(output.exists())
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(set(root.iterdir()), {path})
+
     def test_xml_doctype_internal_subset(self):
         read = ["--from", "xml", "-c", "."]
         first = ["--from", "xml", "-nc", "input"]
