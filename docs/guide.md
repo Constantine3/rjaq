@@ -1214,8 +1214,13 @@ the versions match, only the candidate must list the current options.
 Each run checks a fresh report for 22 passes and one discovery addition.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
-saves the case and both commands in `out/core/planner/failure.json` with
-the input in `out/core/planner/input.jsonl`. An upgrade failure prints the
+saves the case in `out/core/planner/failure.json` and the input in
+`out/core/planner/input.jsonl`. Normally, replay both `ordinary` and
+`optimized`. For a group-limit check, run only `direct` because the
+whole-input wrapper cannot enforce the limit. Pass the saved arguments
+to `program` and feed it the saved input. Compare the exit status in the
+report and the adjacent stdout and stderr files with the expected results.
+An upgrade failure prints the
 case, report directory and replay command. Supply the case name and a new
 directory. Release verification compares two distinct executables, the
 previous release and the candidate, to produce a fresh `upgrade.json`.
@@ -1314,6 +1319,15 @@ Only the development build lists options. These checks do not seal an archive.
 ./scripts/ci.sh bench
 python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
+
+GitHub Actions enables `RJAQ_CI_SCALE=1` in the required `core` job.
+To replay only the scale stage, run `python3 scripts/ci_scale.py` from the
+repository root after `./scripts/ci.sh core`. It uses the verified CLI and
+the same workloads as `bench`, checks the pinned 0.10.0 control before use,
+then removes the temporary reports. Allow room in `TMPDIR` for large inputs
+and spills. The log reports elapsed time and samples free space on the
+whole scratch filesystem once a second. Other processes affect this reading.
+CI produces no release receipt or published performance measurements.
 
 Run release verification only on a clean, committed candidate with its own
 version and formula. The version must exceed the previous tag reachable
