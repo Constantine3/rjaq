@@ -176,6 +176,25 @@ def reference_signatures(jaq_release):
     return signatures
 
 
+def check_floating(code, row, want, got):
+    def number(answer):
+        values = json.loads(answer)
+        # bool is an int subclass and math.isclose(False, 0) succeeds.
+        if not isinstance(values, list) or len(values) != 1 or type(values[0]) not in (int, float):
+            raise ValueError("expected a single number in an array")
+        if not math.isfinite(values[0]):
+            raise ValueError("expected a finite number")
+        return values[0]
+
+    mismatch = f"{code!r} on {row!r} expected {want!r}, got {got!r}"
+    try:
+        x, y = number(want), number(got)
+        if not math.isclose(x, y, rel_tol=1e-12, abs_tol=1e-14):
+            raise AssertionError(mismatch)
+    except (ValueError, OverflowError) as error:
+        raise AssertionError(mismatch) from error
+
+
 def check(candidate, reference, source, jaq_release=False):
     signatures = set()
     count = 0
@@ -194,10 +213,7 @@ def check(candidate, reference, source, jaq_release=False):
             expected = run(reference, code, rows)
             actual = run(candidate, code, rows)
             for row, want, got in zip(rows, expected, actual):
-                x, = json.loads(want)
-                y, = json.loads(got)
-                if not math.isclose(x, y, rel_tol=1e-12, abs_tol=1e-14):
-                    raise AssertionError(f"{code!r} on {row!r} expected {x}, got {y}")
+                check_floating(code, row, want, got)
                 count += 1
     for signature, code, data in process_cases():
         signatures.add(signature)
