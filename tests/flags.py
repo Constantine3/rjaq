@@ -8,7 +8,6 @@ import select
 import subprocess
 import tempfile
 import unittest
-import xml.parsers.expat
 
 
 class Flags(unittest.TestCase):
@@ -542,6 +541,8 @@ class Flags(unittest.TestCase):
             self.check(["--to", "xml"], node, status=2)
 
     def test_xml_special_node_boundaries(self):
+        import xml.parsers.expat
+
         invalid = [
             ({"comment": "bad--dash"}, "invalid XML comment content"),
             ({"comment": "bad-"}, "invalid XML comment content"),
