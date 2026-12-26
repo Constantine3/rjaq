@@ -1345,6 +1345,61 @@ class Flags(unittest.TestCase):
             self.check(["-nc", "-L", directory, 'import "data" as $x; $x'],
                        expected=b'["\xff",2]\n')
 
+    def test_halt_error_exit_codes(self):
+        # Pin the observed status independently of the implementation's conversion.
+        cases = [
+            ("0", 0, None), ("7", 7, None), ("255", 255, None),
+            ("256", 0, None), ("-256", 0, None), ("257", 1, None),
+            ("512", 0, None), ("-512", 0, None),
+            ("2147483648", 5, '"number too large to fit in target type"'),
+            ("0.5", 5, "cannot use 0.5 as integer"),
+        ]
+
+        def check(code, status, error, flags, prefix, edit):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src = root / "input.json"
+                files = {"input.json": b"1\n", "keep.json": b"42\n"}
+                for name, data in files.items():
+                    (root / name).write_bytes(data)
+                output = []
+                if edit == "-i":
+                    output = ["-i"]
+                elif edit:
+                    output = ["-o", root / edit]
+                halt = f'"bad" | halt_error({code})'
+                query = f"0, ({halt})" if prefix else halt
+                args = [self.program, *flags, *output, query]
+                if edit:
+                    args.append(src)
+                p = subprocess.run(args, input=b"", capture_output=True, timeout=10)
+                self.assertEqual(p.returncode, status)
+                self.assertEqual(p.stdout, b"0\n" if prefix and not edit else b"")
+                self.assertEqual({path.name: path.read_bytes() for path in root.iterdir()}, files)
+                # halt_error writes its argument before converting the code.
+                # Only a conversion error adds a diagnostic after the raw bytes.
+                if error is None:
+                    self.assertEqual(p.stderr, b"bad")
+                elif "--json-errors" in flags:
+                    self.assertEqual(p.stderr[:4], b"bad{")
+                    self.assertTrue(p.stderr.endswith(b"\n"))
+                    self.assertEqual(p.stderr.count(b"\n"), 1)
+                    event = json.loads(p.stderr[3:])
+                    self.assertIs(type(event["status"]), int)
+                    self.assertEqual(event, dict(kind="diagnostic", file=str(src) if edit else "<stdin>",
+                                                 category="evaluation", message=error, status=5))
+                else:
+                    location = f"{src}: " if edit else ""
+                    self.assertEqual(p.stderr, f"badError: {location}{error}\n".encode())
+
+        for code, status, error in cases:
+            for prefix, edit in [(False, None), (True, None), (True, "-i"),
+                                 (True, "keep.json"), (True, "new.json")]:
+                for mode in (("-c", "-ce") if edit else ("-nc", "-nce")):
+                    for flags in ([mode], ["--json-errors", mode]):
+                        with self.subTest(code=code, flags=flags, prefix=prefix, edit=edit):
+                            check(code, status, error, flags, prefix, edit)
+
     def test_halt_error_evaluates_and_prints_before_converting(self):
         for expr, status, out, err in [
             ('halt_error(empty)', 0, b'', b''),
