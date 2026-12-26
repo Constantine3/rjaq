@@ -37,6 +37,14 @@ def documents():
 
 
 def check(program):
+    def unique_object(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise AssertionError(f"record {i} has duplicate key {key!r}")
+            obj[key] = value
+        return obj
+
     values = list(documents())
     data = "\n".join(
         json.dumps(v, ensure_ascii=bool(i % 2), indent=2 if i % 11 == 0 else None)
@@ -49,7 +57,8 @@ def check(program):
         raise AssertionError("expected one newline-terminated record per input")
     for i, (original, line) in enumerate(zip(values, lines)):
         # Re-encoding catches changes in types, key order and the sign of zero.
-        if json.dumps(json.loads(line)) != json.dumps(original):
+        decoded = json.loads(line, object_pairs_hook=unique_object)
+        if json.dumps(decoded) != json.dumps(original):
             raise AssertionError(f"record {i} changed: {original!r} -> {line!r}")
     print(f"Passed {len(values)} JSON round trips")
 

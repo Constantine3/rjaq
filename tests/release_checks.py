@@ -66,6 +66,18 @@ def jsonl(rows):
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
 
 
+def scale_text_fixtures():
+    stream = [f"{label}, 2.50 MiB peak RSS, {' '.join([*flags, query])}\n"
+              for label, cases in stream_scale.scenarios().items() for flags, query, _ in cases]
+    response = dict(file="<stdin>", plan="aggregate", input_rows=49152, group_count=1, output_rows=1,
+                    limit_bytes=1048576, peak_bytes=1000000, spill_bytes=1600000000,
+                    merge_write_bytes=960000000, encoded_rows=49152, payload_buffers=150000,
+                    peak_group_rows=0, merge_passes=4, peak_merge_bytes=73500, peak_accumulator_bytes=524288,
+                    peak_pipeline_bytes=0, peak_output_bytes=32768, output_bytes=402653185, materialized=False)
+    prefix = "384 MiB response matched under a 320 MiB address space limit "
+    return stream, prefix, response
+
+
 class ReleaseChecks(unittest.TestCase):
     def test_license_files(self):
         def git(repo, *args):
@@ -329,8 +341,9 @@ class ForwardChecks(unittest.TestCase):
         (scripts / "ci_forward.py").write_text(
             "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
         env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
-        env.pop("RJAQ_CI_FORWARD", None)
-        env.pop("RJAQ_CI_UPSTREAM", None)
+        # Exercise this dispatcher in isolation, even during a complete release run.
+        for key in ("RJAQ_CI_UPSTREAM", "RJAQ_CI_FORWARD", "RJAQ_CI_SCALE"):
+            env.pop(key, None)
         for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
                                           (True, 19, ["forward"])]:
             with self.subTest(enabled=enabled, status=status):
@@ -665,7 +678,9 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
             (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
         (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
         env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
-        env.pop("RJAQ_CI_UPSTREAM", None)
+        # Exercise this dispatcher in isolation, even during a complete release run.
+        for key in ("RJAQ_CI_UPSTREAM", "RJAQ_CI_FORWARD", "RJAQ_CI_SCALE"):
+            env.pop(key, None)
         for enabled in (False, True):
             if enabled:
                 env["RJAQ_CI_UPSTREAM"] = "1"
@@ -720,16 +735,9 @@ class ReportChecks(unittest.TestCase):
             "ok      rjaq::one\nok      rjaq::two\n2 passed, 0 failed\n")
         (self.root / "differential.txt").write_text(
             "67 differential cases matched stdout, stderr and status (seeds (617, 701, 20261220) and fixed cases)\n")
-        self.stream = [f"{label}, 2.50 MiB peak RSS, {' '.join([*flags, query])}\n"
-                       for label, cases in stream_scale.scenarios().items() for flags, query, _ in cases]
+        self.stream, self.prefix, self.response = scale_text_fixtures()
         self.assertEqual(len(self.stream), 16)
         (self.root / "performance/stream.txt").write_text("".join(reversed(self.stream)))
-        self.response = dict(file="<stdin>", plan="aggregate", input_rows=49152, group_count=1, output_rows=1,
-                             limit_bytes=1048576, peak_bytes=1000000, spill_bytes=1600000000,
-                             merge_write_bytes=960000000, encoded_rows=49152, payload_buffers=150000,
-                             peak_group_rows=0, merge_passes=4, peak_merge_bytes=73500, peak_accumulator_bytes=524288,
-                             peak_pipeline_bytes=0, peak_output_bytes=32768, output_bytes=402653185, materialized=False)
-        self.prefix = "384 MiB response matched under a 320 MiB address space limit "
         (self.root / "performance/response.txt").write_text(self.prefix + repr(self.response) + "\n")
         (self.root / "private.log").write_text("local log")
         self.rows = performance_rows()
@@ -838,6 +846,48 @@ class ReportChecks(unittest.TestCase):
             ]],
         ])
 
+    def test_response_payload_reads_and_merge_depth(self):
+        name = "performance/response.txt"
+        rows = self.response["encoded_rows"]
+        # Keep the unmodified scale sample alongside the synthetic reports.
+        measured = dict(peak_bytes=1045327, spill_bytes=1786958437, merge_write_bytes=980177508,
+                        payload_buffers=168366, peak_merge_bytes=73744)
+
+        def report(**change):
+            return self.prefix + repr(dict(self.response, **change)) + "\n"
+
+        # Runs of 96, 12 and 4 rows give 512, 4096 and 12288 runs with
+        # uniform path lengths. With one row per run, 8**5 rows travel
+        # six levels and the remaining 4 * 8**4 travel five. Give each
+        # synthetic row some framing space in both spill counters.
+        controls = []
+        for depth in (3, 4, 5, 6):
+            reads = depth * rows if depth < 6 else 5 * rows + 8**5
+            controls.append(dict(merge_passes=depth, payload_buffers=reads,
+                                 merge_write_bytes=(reads - rows) * 8224,
+                                 spill_bytes=reads * 8224 + self.response["output_bytes"]))
+
+        self.reject_text(name, [
+            report(payload_buffers=0), report(payload_buffers=rows),
+            report(payload_buffers=138566), report(payload_buffers=3 * rows - 63 * 127 - 1),
+            report(payload_buffers=4 * rows), report(merge_passes=6),
+            report(**dict(measured, merge_passes=6)),
+            report(**dict(measured, payload_buffers=168803)),
+            report(**dict(measured, merge_write_bytes=(measured["payload_buffers"] - rows) * 8192 - 1)),
+            report(**dict(measured, spill_bytes=measured["merge_write_bytes"] + rows * 8192 - 1)),
+            report(merge_passes=2), report(merge_passes=7), report(merge_passes=rows + 1),
+            # Three passes cannot account for the original 150,000 reads.
+            report(merge_passes=3), report(**dict(controls[0], payload_buffers=3 * rows + 1)),
+        ])
+        for text in (report(), report(**measured), *(report(**control) for control in controls)):
+            with self.subTest(text=text):
+                (self.root / name).write_text(text)
+                self.assertEqual(self.verify(fresh=True), self.digest)
+                self.assertEqual(self.verify(), self.digest)
+                with zipfile.ZipFile(self.archive) as bundle:
+                    self.marker.write_bytes(bundle.read("verified.sha256"))
+                self.assertEqual(self.verify(), self.digest)
+
     def test_direct_merge_io_near_limit(self):
         for spare in (0, 3):
             stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)
@@ -850,7 +900,7 @@ class ReportChecks(unittest.TestCase):
         (self.root / "native.txt").write_text("".join(rows) + "269 passed, 0 failed\n")
         # Valid even though the sum of the separate peaks exceeds the budget.
         stats = dict(self.response, peak_output_bytes=self.response["peak_bytes"],
-                     merge_write_bytes=self.response["spill_bytes"], peak_group_rows=self.response["input_rows"])
+                     peak_group_rows=self.response["input_rows"])
         (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
         self.verify(fresh=True)
         original = self.archive.read_bytes()
@@ -1245,6 +1295,129 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(change=change):
                 self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
+
+
+class ScaleJobChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="scale job ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("scripts", "tests", "bazel-bin", "scratch"):
+            (self.root / name).mkdir()
+        for name in ("ci.sh", "ci_scale.py", "run-scale.sh"):
+            path = Path("scripts") / name
+            (self.root / path).write_bytes((ROOT / path).read_bytes())
+        for name in ("scripts/setup.sh", "scripts/test.sh", "bazel"):
+            self.tool(name, "exit 0")
+        self.tool("bazel-bin/rjaq", "echo rjaq 1.2.3")
+        for name in ("rjaq", "rjaq_test_harness"):
+            path = self.root / "bazel-bin" / name
+            if not path.exists():
+                path.touch()
+            path.with_suffix(".verdict").write_bytes(path.read_bytes())
+        for name in ("differential", "planner", "upgrade"):
+            (self.root / f"tests/{name}.py").write_text(f"print('{name}')\n")
+        self.tool("control", "echo control >> calls\necho rjaq 0.10.0")
+        # Only replace the pinned digest in this isolated copy. Use real sha256sum.
+        script = self.root / "scripts/run-scale.sh"
+        pin = "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
+        self.assertEqual(script.read_text().count(pin), 1)
+        script.write_text(script.read_text().replace(pin, release.sha(self.root / "control")))
+        for name in ("tests/stream_scale.py", "tests/group_response.py", "tests/group_scale.py", "scripts/bench-ai.py"):
+            (self.root / name).write_text(r"""
+import os, sys
+from pathlib import Path
+stage = Path(sys.argv[0]).stem
+if stage == "bench-ai":
+    stage = next(name for flag, name in [("--budget-suite", "budgets"), ("--summary-scale", "summaries"),
+                                         ("--trace-scale", "traces")] if flag in sys.argv)
+    assert sys.argv[-2:] == ["--repeat", "5" if stage == "budgets" else "3"]
+    assert sys.argv[1:5] == ["--rjaq", "bazel-bin/rjaq", "--before", str(Path("control").resolve())]
+else:
+    assert sys.argv[1] == "bazel-bin/rjaq"
+with open("calls", "a") as out:
+    print(stage, file=out)
+if stage == "stream_scale":
+    print(Path("stream").read_text(), end="")
+elif stage == "group_response":
+    if os.environ["FAIL"] == "driver":
+        sys.exit(19)
+    print(Path("response").read_text(), end="")
+else:
+    if stage == "traces" and os.environ["FAIL"] == "missing":
+        (Path(os.environ["TMPDIR"]) / "budgets.jsonl").unlink()
+    print(Path("groups" if stage == "group_scale" else stage).read_text(), end="")
+""")
+
+    def tool(self, name, code):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + code + "\n")
+        path.chmod(0o755)
+
+    def run_core(self, enabled=True, fail=""):
+        streams, prefix, stats = scale_text_fixtures()
+        if fail == "small":
+            streams = [line.replace("1024 MiB", "1 MiB") for line in streams]
+        if fail == "query":
+            streams[0] = streams[0].replace("$r.n", "$r.wrong")
+        separators = {"fs": "\x1c", "vt": "\v", "unicode": "\u2028", "crlf": "\r\n"}
+        (self.root / "stream").write_text("".join(streams).replace("\n", separators.get(fail, "\n")))
+        (self.root / "response").write_text(prefix + ("{" if fail == "truncated" else repr(stats)) + "\n")
+        rows = performance_rows()
+        if fail == "sample":
+            rows["traces"][0]["samples"].pop()
+        for name, data in rows.items():
+            (self.root / name).write_bytes(jsonl(data))
+        scratch = self.root / "scratch"
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}",
+                   TMPDIR=str(scratch), PYTHONPATH=str(ROOT / "scripts"), FAIL=fail,
+                   RJAQ_BASELINE=str(self.root / "control"))
+        for key in ("RJAQ_CI_SCALE", "RJAQ_CI_FORWARD", "RJAQ_CI_UPSTREAM"):
+            env.pop(key, None)
+        if enabled:
+            env["RJAQ_CI_SCALE"] = "1"
+        calls = self.root / "calls"
+        calls.write_text("")
+        p = subprocess.run(["bash", "scripts/ci.sh", "core"], cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=15)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertFalse(list(self.root.rglob("verified.sha256")))
+        self.assertFalse(list(self.root.rglob("verification.zip")))
+        return p, calls.read_text().splitlines()
+
+    def test_scale_dispatch(self):
+        p, calls = self.run_core(enabled=False)
+        self.assertEqual((p.returncode, calls), (0, []), p.stderr)
+        p, calls = self.run_core()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(calls, ["control", "stream_scale", "group_response", "group_scale",
+                                 "budgets", "summaries", "traces"])
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+
+    def test_scale_stream_framing(self):
+        p, _ = self.run_core(fail="crlf")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+        for separator in ("fs", "vt", "unicode"):
+            with self.subTest(separator=separator):
+                p, _ = self.run_core(fail=separator)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("stream.txt invalid line separator", p.stderr)
+                self.assertNotIn("Verified ", p.stdout)
+
+    def test_scale_failures(self):
+        p, calls = self.run_core(fail="driver")
+        self.assertEqual((p.returncode, calls), (19, ["control", "stream_scale", "group_response"]))
+        self.assertNotIn("differential", p.stdout)
+        for fail, reason in (("missing", "budgets.jsonl"), ("sample", "expected 3 samples"),
+                             ("small", "stream.txt"), ("query", "stream.txt"), ("truncated", "response.txt")):
+            p, _ = self.run_core(fail=fail)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(reason, p.stderr)
+        self.tool("control", "echo damaged >> calls")
+        p, calls = self.run_core()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

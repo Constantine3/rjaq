@@ -464,6 +464,37 @@ class Flags(unittest.TestCase):
                     self.check(read, path.read_bytes(), b"[" + mapping + b"]\n")
                     self.assertEqual(list(Path(tmp).iterdir()), [path])
 
+    def test_yaml_nonprintable_scalars(self):
+        codes = [*range(0x80, 0x85), *range(0x86, 0xa0), 0xfffe, 0xffff]
+        excluded = "".join(map(chr, codes))
+        plain = "茶" + excluded + "x"
+        quoted = '# "quoted" \\ ' + excluded + "\n"
+        value = {plain: [{quoted: plain}, quoted], "control": ["a\u0085b", "中文🙂", "\ufeffx"]}
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+        def check_document(doc):
+            for code in codes:
+                self.assertNotIn(chr(code).encode(), doc)
+                self.assertEqual(doc.count(f"\\u{code:04x}".encode()), 4)
+            for text in ("a\u0085b", "中文🙂", "茶"):
+                self.assertIn(text.encode(), doc)
+            self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
+
+        self.check(["-c", "."], data, data + b"\n")
+        self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+        for args in (["--to", "yaml", "."], ["-c", "--to", "yaml", "."], ["-j", "toyaml"]):
+            with self.subTest(args=args):
+                p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                check_document(p.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "values.yaml"
+            escaped = "".join(f"\\u{code:04x}" for code in codes).encode()
+            path.write_bytes(data.replace(excluded.encode(), escaped) + b"\n")
+            self.check(["-i", "--from", "yaml", "--to", "yaml", ".", path])
+            check_document(path.read_bytes())
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):
             for space in (b" ", br"\t"):
@@ -509,6 +540,46 @@ class Flags(unittest.TestCase):
                      b'{"doctype":{"name":"n","target":"a"}}'):
             self.check(["--to", "xml"], node, status=2)
 
+    def test_xml_doctype_internal_subset(self):
+        read = ["--from", "xml", "-c", "."]
+        first = ["--from", "xml", "-nc", "input"]
+        edit = ["-i", "--from", "xml", "--to", "xml"]
+        declarations = [f"<!{kind} {quote}]{quote}>" for kind in ("ATTLIST r k CDATA", "ENTITY x")
+                        for quote in ("'", '"')]
+        for body in ("<!ELEMENT r EMPTY>", "<!-- ] -->", "<!-- ]> -->", "<?note ]> ?>",
+                     *declarations,
+                     """<!ENTITY x 'a ]> " b'>""", """<!ENTITY y "a ] ' b">""",
+                     "\n<!-- ]> -->\n<?note ] ?>\n<!ENTITY x 'a ]> b'>\n"):
+            with self.subTest(body=body):
+                data = f"<!DOCTYPE r [{body}]>\n<r/>\n".encode()
+                node = {"doctype": {"name": "r", "internal": body}}
+                head = json.dumps(node, separators=(",", ":")).encode() + b"\n"
+                expected = head + b'{"t":"r"}\n'
+                self.check(first, data, head)
+                self.check(read, data, expected)
+                self.check(["-c", "fromxml"], json.dumps(data.decode()).encode(), expected)
+                self.check(["--to", "xml", "."], expected, data)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "subset.xml"
+                    path.write_bytes(b"<!DOCTYPE r []>\n<r/>\n")
+                    self.check([*edit, "--arg", "body", body,
+                                "if .doctype then .doctype.internal = $body else . end", path])
+                    self.assertEqual(path.read_bytes(), data)
+                    self.check(read, path.read_bytes(), expected)
+
+        missing_end = [(body[:-1] + "]><r/>").encode() for body in declarations]
+        for tail in (*missing_end, b"<!-- ]><r/>", b"<?note ]><r/>", b"<!ENTITY x 'a ]><r/>",
+                     b'<!ENTITY x "a ]><r/>', b"<!-- ]> -->", b"<!ELEMENT r EMPTY>]", b"] junk>"):
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as tmp:
+                data = b"<!DOCTYPE r [" + tail
+                self.check(first, data, status=5)
+                self.check(read, data, status=5)
+                path = Path(tmp) / "bad.xml"
+                path.write_bytes(data)
+                self.check([*edit, ".", path], status=5)
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_xml_doctype_identifiers(self):
         read = ["--from", "xml", "-c", "."]
         write = ["--from", "xml", "--to", "xml"]
@@ -552,6 +623,59 @@ class Flags(unittest.TestCase):
                 node = {"doctype": {"name": "x", "external": bad}}
                 self.check(["--to", "xml", "."], json.dumps(node).encode(), status=2)
 
+    def test_xml_attribute_names_are_unique_per_element(self):
+        valid = [
+            (b'<r id="a" ID="b"><s id="c"/><s id="d"/></r>\n',
+             {"t": "r", "a": {"id": "a", "ID": "b"},
+              "c": [{"t": "s", "a": {"id": "c"}}, {"t": "s", "a": {"id": "d"}}]}),
+        ]
+        invalid = [
+            b'<r id="one" id="two"/>\n',
+            b"""<r id="one" id='one'></r>\n""",
+            b"""<r><s id='one' id="two"/></r>\n""",
+        ]
+        for count in (31, 32, 33, 256):
+            attrs = {f"k{i}": str(i) for i in range(count)}
+            fields = "".join(f' {k}="{v}"' for k, v in attrs.items())
+            valid.append((f"<r{fields}/>\n".encode(), {"t": "r", "a": attrs}))
+            invalid.append(f"<r{fields} k0='again'/>\n".encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, old, new = (Path(tmp, name + ".xml") for name in ("in", "out", "new"))
+
+            def read(data, expected=b"", status=0):
+                source.write_bytes(data)
+                self.check(["-c", ".", source], expected=expected, status=status)
+                self.check(["-c", "--from", "xml", "."], data, expected, status)
+                self.check(["-Rsc", "fromxml"], data, expected, status)
+
+            for data, node in valid:
+                with self.subTest(size=len(data)):
+                    expected = (json.dumps(node, separators=(",", ":")) + "\n").encode()
+                    read(data, expected)
+                    self.check(["-i", "--to", "xml", ".", source])
+                    self.assertEqual(source.read_bytes(), data)
+                    self.check(["-c", ".", source], expected=expected)
+            for data in invalid:
+                with self.subTest(size=len(data)):
+                    read(data, status=5)
+                    old.write_bytes(b"keep\n")
+                    for flags in (["-i"], ["-o", old], ["-o", new]):
+                        self.check([*flags, "--to", "xml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(old.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, old})
+
+        for args, category in [(["--from", "xml", "."], "input"),
+                               (["-n", json.dumps(invalid[0].decode()) + " | fromxml"], "evaluation")]:
+            p = subprocess.run([self.program, "--json-errors", *args], input=invalid[0],
+                               capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            error = json.loads(p.stderr)
+            self.assertEqual((error["category"], error["message"]), (category, "duplicate XML attribute: id"))
+            self.assertEqual(error.get("code"), "invalid_input" if category == "input" else None)
+        self.check(["-c", "."], b'{"id":1,"id":2}', b'{"id":2}\n')
+
     def test_xml_attribute_quotes(self):
         for document in [
             b"""<p title='say "hi"'/>\n""",
@@ -567,6 +691,34 @@ class Flags(unittest.TestCase):
         self.check(["--from", "xml", "-c"], document, source + b"\n")
         source = br"""{"t":"p","a":{"title":"it's \"A &amp; B\""}}"""
         self.check(["--to", "xml"], source, b"""<p title="it's &quot;A &amp; B&quot;"/>\n""")
+
+    def test_xml_attribute_less_than(self):
+        for value, encoded, quote in [
+            ("a < b", "a &lt; b", '"'),
+            ("it's < b", "it's &lt; b", '"'),
+            ('say "a < b"', 'say "a &lt; b"', "'"),
+            ('it\'s "a << b"', "it's &quot;a &lt;&lt; b&quot;", '"'),
+            ("&lt; < &amp; <", "&lt; &lt; &amp; &lt;", '"'),
+            ("a &lt; b", "a &lt; b", '"'),
+        ]:
+            with self.subTest(value=value):
+                source = json.dumps({"t": "p", "a": {"title": value}}).encode()
+                document = f"<p title={quote}{encoded}{quote}/>\n".encode()
+                self.check(["--to", "xml", "."], source, document)
+                self.check(["-r", "toxml | fromxml | .a.title"], source, (encoded + "\n").encode())
+                self.check(["--from", "xml", "--to", "xml", "."], document, document)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "title.xml")
+            path.write_bytes(b'<p title="a"/>\n')
+            self.check(["-i", "--to", "xml", '.a.title = "a < b"', path])
+            self.assertEqual(path.read_bytes(), b'<p title="a &lt; b"/>\n')
+            self.check(["-r", ".a.title", path], expected=b"a &lt; b\n")
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        p = subprocess.run([self.program, "--from", "xml", "."], input=b'<p title="a < b"/>',
+                           capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: invalid XML attribute\n"))
 
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
@@ -606,6 +758,55 @@ class Flags(unittest.TestCase):
             self.check(["-r", "@csv"], data, b'"' + pad + b'\0\\0\r\n""\tend",\n')
             self.check(["--from", "csv", "-c"], b'"' + pad + b'""\r\nend",1',
                        b'["' + pad + b'\\"\\r\\nend",1]\n')
+
+    def test_tsv_final_backslash(self):
+        read = ["-c", "--from", "tsv", "."]
+        cases = [
+            (b"\\", ["\\"]),
+            (b"false\\", ["false\\"]),
+            (b"\t\\\t", [None, "\\", None]),
+            (b"x\\n\tx\\q", ["x\n", "x\\q"]),
+        ]
+        for count in range(1, 5):
+            cases.append((b"x" + b"\\" * count, ["x" + "\\" * ((count + 1) // 2)]))
+        for width in (8191, 8192, 8193):
+            cases.append((b"p" * width + b"\\", ["p" * width + "\\"]))
+
+        for data, value in cases:
+            expected = json.dumps(value, separators=(",", ":")).encode() + b"\n"
+            for ending in (b"", b"\n", b"\r\n"):
+                source = data + ending
+                with self.subTest(source=source):
+                    self.check(read, source, expected)
+                    self.check(["-sc", "--from", "tsv", "."], source,
+                               b"[" + expected.rstrip() + b"]\n")
+                    self.check(["-Rsc", "fromtsv"], source, expected)
+
+        # CSV has no backslash escape state and remains unchanged.
+        self.check(["-c", "--from", "csv", "."], b"id,\\", b'["id","\\\\"]\n')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "source.tsv")
+            output = Path(tmp, "output.tsv")
+            original = b"id\tfalse\\"
+            encoded = b"id\tfalse\\\\\n"
+            expected = b'["id","false\\\\"]\n'
+
+            source.write_bytes(original)
+            self.check(["-i", "--from", "tsv", "--to", "tsv", ".", source])
+            self.assertEqual(source.read_bytes(), encoded)
+            self.check(read, source.read_bytes(), expected)
+
+            for existing in (False, True):
+                source.write_bytes(original)
+                if existing:
+                    output.write_bytes(b"old\n")
+                elif output.exists():
+                    output.unlink()
+                self.check(["-o", output, "--from", "tsv", "--to", "tsv", ".", source])
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(output.read_bytes(), encoded)
+                self.check(read, output.read_bytes(), expected)
 
     def test_key_color_preserves_format_sorting_and_bytes(self):
         colors = ":::::::35"

@@ -54,6 +54,27 @@ fn nested(v: &Value) -> bool {
     }
 }
 
+fn yaml_escape(ch: char) -> bool {
+    matches!(ch, '\u{80}'..='\u{84}' | '\u{86}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}')
+}
+
+fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
+    // YAML excludes these scalars even inside quotes. Escape just those
+    // characters so ordinary multilingual text keeps its original spelling.
+    if !text.is_ascii() && text.chars().any(yaml_escape) {
+        out.push(b'"');
+        let mut buf = [0; 4];
+        for ch in text.chars() {
+            json::string_body(out, ch.encode_utf8(&mut buf), ascii || yaml_escape(ch));
+        }
+        out.push(b'"');
+    } else if yaml_plain(text) {
+        out.extend_from_slice(text.as_bytes());
+    } else {
+        json::append_string(out, text, ascii);
+    }
+}
+
 fn yaml_plain(text: &str) -> bool {
     let marker = (text.starts_with("---") || text.starts_with("..."))
         && matches!(text.as_bytes().get(3), None | Some(b' ' | b'\t'));
@@ -258,8 +279,8 @@ impl Printer {
                     self.start_item(out, depth, compact, i);
                     let start = out.len();
                     let colored = self.start_style(out, 7) || self.start_style(out, 4);
-                    if yaml && yaml_plain(key) {
-                        out.extend_from_slice(key.as_bytes());
+                    if yaml {
+                        yaml_string(out, key, self.ascii);
                     } else {
                         json::append_string(out, key, self.ascii);
                     }
@@ -313,7 +334,11 @@ impl Printer {
                 json::append_string(out, s, true);
                 if colored { out.extend_from_slice(b"\x1b[0m"); }
             }
-            Value::Str(s) if yaml && yaml_plain(s) => self.token(out, 4, s.as_bytes()),
+            Value::Str(s) if yaml => {
+                let colored = self.start_style(out, 4);
+                yaml_string(out, s, self.ascii);
+                if colored { out.extend_from_slice(b"\x1b[0m"); }
+            }
             Value::Decimal(s) if yaml => self.token(out, 3, json::unpadded_decimal(s).as_bytes()),
             Value::Float(n) if yaml && !n.is_finite() => {
                 let text = if n.is_nan() {

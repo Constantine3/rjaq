@@ -759,6 +759,67 @@ class AgentCLI(unittest.TestCase):
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
 
+    def test_fold_prefetch_failure(self):
+        data = b"[1,]"
+        message = "input starting at line 1: expected JSON value at byte 3"
+        files = {"bad.json": data, "keep.json": b"KEEP\n"}
+
+        def check(query, source, edit=()):
+            for flags in ([], ["--json-errors"]):
+                case = self.subTest(query=query, source=source, edit=edit, flags=flags)
+                with case, tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    for name, content in files.items():
+                        (root / name).write_bytes(content)
+                    args = [*flags, *edit, "-nc", query]
+                    if source != "<stdin>":
+                        args.append(source)
+                    p = run(self.program, args, data if source == "<stdin>" else b"", cwd=tmp)
+                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, files)
+                    io = source == "."
+                    status = 2 if io else 5
+                    self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
+                    if flags:
+                        event = json.loads(p.stderr)
+                        expected = dict(kind="diagnostic", status=status, file=source)
+                        if io:
+                            self.assertTrue(event.pop("message"))
+                            expected.update(category="io")
+                        else:
+                            expected.update(category="input", code="invalid_input",
+                                            line=1, byte=3, message=message)
+                        self.assertEqual(event, expected)
+                    elif io:
+                        self.assertTrue(p.stderr.startswith(b"Error: .: "), p.stderr)
+                    else:
+                        prefix = "" if source == "<stdin>" else source + ": "
+                        self.assertEqual(p.stderr, f"Error: {prefix}{message}\n".encode())
+
+        for op in ("reduce", "foreach"):
+            for init in ("input", "inputs", "empty", "0"):
+                query = f"{op} input as $r ({init}; [.,$r])"
+                check(query, "<stdin>")
+                check(query, ".")
+                for edit in ([], ["-i"], ["-o", "keep.json"], ["-o", "new.json"]):
+                    check(query, "bad.json", edit)
+
+    def test_fold_prefetch_order_and_laziness(self):
+        for op in ("reduce", "foreach"):
+            query = f"{op} input as $r (input; [.,$r])"
+            for code, data, expected in [
+                (query, b"", b""),
+                (query, b"1\n2\n", b"[2,1]\n"),
+                (f"{op} input as $r (inputs; [.,$r])", b"1 2 3", b"[2,1]\n[3,1]\n"),
+                (f'try ({query}) catch "caught"', b"[1,]", b'"caught"\n'),
+                (f"def input: 7; {query}", b"[1,]", b"[7,7]\n"),
+                (f"{op} inputs as $r (empty; .)", b"[1,]", b""),
+                (f"{op} (input | .) as $r (empty; .)", b"[1,]", b""),
+            ]:
+                for flags in ([], ["--json-errors"]):
+                    with self.subTest(code=code, data=data, flags=flags):
+                        p = run(self.program, [*flags, "-nc", code], data)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_path_alternative_input_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -832,24 +893,24 @@ class AgentCLI(unittest.TestCase):
         small = b"1 2 1\n" * 64
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp, "missing")
-            for args, data, status, category, code in [
-                ([*budget, "."], b"", 2, "usage", "unsupported_group_plan"),
-                ([*budget, "length"], b"", 2, "io", "unsupported_group_plan"),
-                (["-cs", "--max-groups", "1", query], b"1 1 2", 5, "evaluation", "group_limit_exceeded"),
-                ([*budget, "--max-groups", "1", query], small, 5, "evaluation", "group_limit_exceeded"),
-                ([*budget, query], large, 5, "evaluation", "group_budget_exceeded"),
-                ([*budget, "--no-spill", query], large, 5, "evaluation", "group_budget_exceeded"),
-                ([*budget, "--no-spill", query], small, 5, "evaluation", "spill_disabled"),
-                ([*budget, "--spill-dir", missing, query], small, 2, "io", "spill_io_error"),
-                ([*budget, "--no-spill", query], small + b"[1,]", 5, "input", "invalid_input"),
-                (["-ne", "length(1)"], b"", 3, "compile", "invalid_filter"),
-                (["-ce", "."], b"1\n[1,]", 5, "input", "invalid_input"),
+            for args, data, status, category, code, expected_stdout in [
+                ([*budget, "."], b"", 2, "usage", "unsupported_group_plan", b""),
+                ([*budget, "length"], b"", 2, "io", "unsupported_group_plan", b""),
+                (["-cs", "--max-groups", "1", query], b"1 1 2", 5, "evaluation", "group_limit_exceeded", b""),
+                ([*budget, "--max-groups", "1", query], small, 5, "evaluation", "group_limit_exceeded", b""),
+                ([*budget, query], large, 5, "evaluation", "group_budget_exceeded", b""),
+                ([*budget, "--no-spill", query], large, 5, "evaluation", "group_budget_exceeded", b""),
+                ([*budget, "--no-spill", query], small, 5, "evaluation", "spill_disabled", b""),
+                ([*budget, "--spill-dir", missing, query], small, 2, "io", "spill_io_error", b""),
+                ([*budget, "--no-spill", query], small + b"[1,]", 5, "input", "invalid_input", b""),
+                (["-ne", "length(1)"], b"", 3, "compile", "invalid_filter", b""),
+                (["-ce", "."], b"1\n[1,]", 5, "input", "invalid_input", b"1\n"),
             ]:
                 with self.subTest(args=args, code=code):
                     plain = run(self.program, args, data)
                     p = run(self.program, ["--json-errors", *args], data)
-                    self.assertEqual((p.returncode, p.stdout), (status, plain.stdout))
-                    self.assertEqual(plain.returncode, status)
+                    self.assertEqual((plain.returncode, plain.stdout), (status, expected_stdout))
+                    self.assertEqual((p.returncode, p.stdout), (status, expected_stdout))
                     event = json.loads(p.stderr)
                     self.assertEqual((event["status"], event["category"], event["code"]), (status, category, code))
                     self.assertEqual(plain.stderr, f"Error: {event['message']}\n".encode())

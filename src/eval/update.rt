@@ -21,7 +21,7 @@ pub(super) fn assign(
             && !machine::single(paths, None)
             && (source::incremental(paths, input, env) || edits::local_paths(paths))
         {
-            let values = source::Values::new(paths, input, env);
+            let values = source::Values::new(paths, input, env)?;
             return edits::path_values(&values, 0, 0, input, rhs, env, emit);
         }
         return apply(
@@ -320,7 +320,7 @@ fn updates(
         return eval(expr, input, env, &mut |v| step(v, input, emit));
     }
     if source::incremental(expr, input, env) {
-        return update_values(&source::Values::new(expr, input, env), 0, input, step, emit);
+        return update_values(&source::Values::new(expr, input, env)?, 0, input, step, emit);
     }
     let mut states = States::new(input);
     let id = env.id()?;
@@ -456,7 +456,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             }
         }
         Expr::Fold(each, values, pat, args) => {
-            let inputs = source::Values::new(values, input, env);
+            let inputs = source::Values::new(values, input, env)?;
             apply(
                 argument(args, 0)?,
                 input,

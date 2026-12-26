@@ -8,8 +8,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from filters import check_floating
+from planner import check_group_limit, group_limit_cases
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -127,11 +129,11 @@ esac
     replay_failure(program, output, report)
 
 
-def replay_failure(program, output, report):
+def replay_failure(program, output, report, modes=("ordinary", "optimized")):
     data = (output / "input.jsonl").read_bytes()
     if not data:
         raise AssertionError("missing comparison input")
-    for mode in ("ordinary", "optimized"):
+    for mode in modes:
         replay = subprocess.run([program, *report[mode]], input=data, capture_output=True)
         if (replay.stdout != (output / f"{mode}.stdout").read_bytes()
                 or replay.stderr != (output / f"{mode}.stderr").read_bytes()
@@ -160,6 +162,54 @@ def check_planner_failure(work):
             or (output / "expected.stderr").read_bytes() != b""):
         raise AssertionError(report)
     replay_failure(report["program"], output, report)
+
+
+def check_limit_replays(work):
+    program = work / "group count"
+    program.write_text("#!/bin/sh\nprintf '2\\n'\n")
+    program.chmod(0o755)
+    compact = list(group_limit_cases("compact", ["-c"]))
+    structured = list(group_limit_cases("json", ["--json-errors", "-ce"]))
+    if len(compact) != 12 or len(structured) != 12:
+        raise AssertionError("missing direct group-limit checks")
+    check_group_limit(program, work / "success", *compact[0])
+    if (work / "success").exists():
+        raise AssertionError("successful checks should not create a report")
+
+    program.write_text("#!/bin/sh\nprintf '99\\n'\nprintf 'unexpected\\n' >&2\nexit 9\n")
+    for cases in (compact, structured):
+        for option in ("--max-group-bytes", "--max-groups"):
+            case, data, expected = next(row for row in cases if option in row[0]["direct"])
+            output = work / "limit replays" / case["case"]
+            try:
+                check_group_limit(program, output, case, data, expected)
+            except AssertionError as error:
+                if str(output) not in str(error):
+                    raise
+            else:
+                raise AssertionError("missed a group-limit mismatch")
+            report = json.loads((output / "failure.json").read_text())
+            if ("ordinary" in report or "optimized" in report or report["direct"] != case["direct"]
+                    or report["program"] != str(program) or (output / "input.jsonl").read_bytes() != data
+                    or (report["expected_status"], (output / "expected.stdout").read_bytes(),
+                        (output / "expected.stderr").read_bytes()) != expected):
+                raise AssertionError(report)
+            replay_failure(report["program"], output, report, ("direct",))
+
+    output = work / "timed out"
+    timeout = subprocess.TimeoutExpired("group count", 30, output=b"partial", stderr=b"waiting")
+    with patch("subprocess.run", side_effect=timeout):
+        try:
+            check_group_limit(program, output, *compact[1])
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("missed a group-limit timeout")
+    report = json.loads((output / "failure.json").read_text())
+    if (report["direct_status"] is not None or report["direct_error"] != str(timeout)
+            or (output / "direct.stdout").read_bytes() != b"partial"
+            or (output / "direct.stderr").read_bytes() != b"waiting"):
+        raise AssertionError(report)
 
 
 def check_benchmarks(work, check):
@@ -275,6 +325,7 @@ def check_benchmarks(work, check):
 
 
 def main():
+    subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
     check_floating_answers()
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
@@ -297,7 +348,7 @@ def main():
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
         main.write_text(source)
-        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG", "docs/release-ci"):
             translated = work / (stem + ".zh-CN.md")
             translated.write_text(translated.read_text() + "\n999999\n")
             check(1, f"Mismatch in {stem}")
@@ -311,12 +362,15 @@ def main():
         check_standalone_suites(work)
         check_compiler_mismatch(work)
         check_differential_failure(work)
+        check_limit_replays(work)
         check_planner_failure(work)
-    for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
+    for suite in ("release_branch_checks", "release_ci_checks", "release_bench_checks",
+                  "upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
         print(f"Running tests/{suite}.py", flush=True)
         subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
 
 
 if __name__ == "__main__":
+    subprocess.run([sys.executable, ROOT / "tests/merge_queue_checks.py"], check=True)
     main()

@@ -12,7 +12,7 @@ def same(value, expected):
     return value == expected
 
 
-def nonblank(value):
+def has_message(value):
     return isinstance(value, str) and bool(value.strip())
 
 
@@ -23,7 +23,7 @@ def fields(event, expected, agent):
     kind = required.get("kind")
     errors = []
     if kind == "diagnostic":
-        if not nonblank(event.get("message")):
+        if not has_message(event.get("message")):
             errors.append("message")
         for key in ("recoverable", "line", "byte", "column", "path", "file"):
             if key in event and key not in required:
@@ -61,7 +61,7 @@ def stream_errors(value, expected):
     if not isinstance(value, list) or len(value) != 2:
         return ["pair"]
     if expected[0] is None:  # The diagnostic prose can change, the path cannot.
-        errors = [] if nonblank(value[0]) else ["message"]
+        errors = [] if has_message(value[0]) else ["message"]
     else:
         errors = [] if same(value[0], expected[0]) else ["path"]
     if not same(value[1], expected[1]):

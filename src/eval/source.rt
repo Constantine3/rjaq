@@ -114,24 +114,23 @@ pub(super) fn incremental(expr: &Expr, input: &Value, env: &Env) -> bool {
 
 impl<'a> Values<'a> {
     #[unconfined]
-    pub(super) fn new(expr: &'a Expr, input: &'a Value, env: &'a Env<'a>) -> Self {
+    pub(super) fn new(expr: &'a Expr, input: &'a Value, env: &'a Env<'a>) -> Result<Self, Signal> {
         let mut source = Source { todo: Vec::new(), seen: Vec::new(), error: None };
         let mut first = expr;
         while let Expr::Comma(l, r) = first {
             source.todo.push(Part::Filter(r));
             first = l;
         }
-        // Creating a direct input filter reads its first value before
-        // the initializer runs. Its error still belongs to that position.
+        // Direct input reads before the initializer. A failed read exhausts
+        // the cursor, so the initializer might never yield a seed for get().
         if matches!(first, Expr::Call(n, xs) if n == "input" && xs.is_empty() && !env.shadows(n, 0)) {
-            source.error = eval(first, input, env, &mut |v| {
-                source.seen.push(v.clone());
-                Ok(())
-            }).err();
+            if let Some(value) = env.next_input()? {
+                source.seen.push(value);
+            }
         } else {
             source.todo.push(Part::Filter(first));
         }
-        Self { input: Input::Borrowed(input), env, source: RefCell::new(source), items: array(expr, input, env) }
+        Ok(Self { input: Input::Borrowed(input), env, source: RefCell::new(source), items: array(expr, input, env) })
     }
 
     // A suspended replacement must keep its own capture object alive.
