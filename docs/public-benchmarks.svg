@@ -1,101 +1,115 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 367" width="960" height="367" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 420" width="936" height="420" role="img">
 <title>Public agent data</title>
-<desc>rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0 · Wall time (ms) · Peak RSS (MiB) · Shorter is better</desc>
+<desc>Wall time (ms) · Peak RSS (MiB) · rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0 · Lower is better. Each metric scales to the maximum per task.</desc>
 <style>
-text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
-.bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
-.label { font-weight: 700 } .note { fill: #536377; font-size: 15px }
-.rjaq { fill: #008367 } .jq { fill: #4775bc } .jaq { fill: #c4751d }
+text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
+.paper { fill: #faf9f5; stroke: #ded9d1 }
+.band { fill: #f2efe9 } .rule { stroke: #e2ded6 }
+.heading { font-size: 17px; font-weight: 600 }
+.tool { font-family: ui-monospace, "Liberation Mono", monospace }
+.name, .focus { font-weight: 700 }
+.detail, .unit, .foot { fill: #615c55; font-size: 16px }
+.foot { font-size: 15px }
+.focus { fill: #8f472f }
+.track, .bar { stroke-linecap: round; stroke-width: 9 }
+.track { stroke: #f1ede7 } .bar { stroke: #86817a } .accent { stroke: #b8745d }
+.icon { fill: none; stroke: #8f472f; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+@media (max-width: 600px) {
+  text { font-family: Arial, "Liberation Sans", "Noto Sans CJK SC", sans-serif; font-size: 23px }
+  .heading, .name, .unit, .detail { font-size: 20px }
+  .foot { font-size: 18px }
+}
 @media (prefers-color-scheme: dark) {
-  text { fill: #e6edf3 } .bg { fill: #0d1117 } .note { fill: #aebdce }
-  .rule { stroke: #2a3645 } .axis { stroke: #526174 }
-  .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
+  text { fill: #f6f3ed } .paper { fill: #1e1c1a; stroke: #48433f }
+  .band { fill: #2b2724 } .rule { stroke: #403b36 }
+  .detail, .unit, .foot { fill: #bfb8af } .icon { stroke: #d9957e }
+  .focus { fill: #efb8a4 }
+  .track { stroke: #37322d } .bar { stroke: #9e978f } .accent { stroke: #d9957e }
 }
 </style>
-<rect class="bg" width="960" height="367"/>
-<rect class="rjaq" x="16" y="18" width="24" height="12" rx="2"/>
-<text x="49" y="30" class="label" text-anchor="start">rjaq 0.14.0</text>
-<rect class="jq" x="173" y="18" width="24" height="12" rx="2"/>
-<text x="206" y="30" class="label" text-anchor="start">jq 1.8.2</text>
-<rect class="jaq" x="330" y="18" width="24" height="12" rx="2"/>
-<text x="363" y="30" class="label" text-anchor="start">jaq 3.2.0</text>
-<text x="500" y="30" class="note" text-anchor="start">Each row scales to its maximum</text>
-<text x="944" y="30" class="note" text-anchor="end">Shorter is better</text>
-<text x="16" y="78" class="label" text-anchor="start">Workload</text>
-<path class="rule" d="M16 116H944"/>
-<text x="16" y="152" class="label" text-anchor="start">SWE-smith</text>
-<text x="16" y="175" class="note" text-anchor="start">Count messages</text>
-<text x="225" y="140" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="162" class="note" text-anchor="end">jq</text>
-<text x="225" y="184" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 197H944"/>
-<text x="16" y="233" class="label" text-anchor="start">SWE-smith</text>
-<text x="16" y="256" class="note" text-anchor="start">Group outcomes</text>
-<text x="225" y="221" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="243" class="note" text-anchor="end">jq</text>
-<text x="225" y="265" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 278H944"/>
-<text x="16" y="314" class="label" text-anchor="start">BFCL</text>
-<text x="16" y="337" class="note" text-anchor="start">Count turns</text>
-<text x="225" y="302" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="324" class="note" text-anchor="end">jq</text>
-<text x="225" y="346" class="note" text-anchor="end">jaq</text>
-<text x="240" y="78" class="label" text-anchor="start">Wall time (ms)</text>
-<text x="240" y="105" class="note" text-anchor="middle">0%</text>
-<path class="axis" d="M240 116V359"/>
-<text x="306" y="105" class="note" text-anchor="middle">25%</text>
-<path class="rule" d="M306 116V359"/>
-<text x="372" y="105" class="note" text-anchor="middle">50%</text>
-<path class="rule" d="M372 116V359"/>
-<text x="438" y="105" class="note" text-anchor="middle">75%</text>
-<path class="rule" d="M438 116V359"/>
-<text x="504" y="105" class="note" text-anchor="middle">100%</text>
-<path class="rule" d="M504 116V359"/>
-<rect class="rjaq" x="240" y="128" width="66.03" height="12" rx="1"/>
-<text x="579" y="140" class="label" text-anchor="end">579.06</text>
-<rect class="jq" x="240" y="150" width="264.00" height="12" rx="1"/>
-<text x="579" y="162" class="" text-anchor="end">2315.29</text>
-<rect class="jaq" x="240" y="172" width="121.44" height="12" rx="1"/>
-<text x="579" y="184" class="" text-anchor="end">1065.04</text>
-<rect class="rjaq" x="240" y="209" width="40.49" height="12" rx="1"/>
-<text x="579" y="221" class="label" text-anchor="end">356.54</text>
-<rect class="jq" x="240" y="231" width="264.00" height="12" rx="1"/>
-<text x="579" y="243" class="" text-anchor="end">2324.62</text>
-<rect class="jaq" x="240" y="253" width="124.77" height="12" rx="1"/>
-<text x="579" y="265" class="" text-anchor="end">1098.67</text>
-<rect class="rjaq" x="240" y="290" width="108.54" height="12" rx="1"/>
-<text x="579" y="302" class="label" text-anchor="end">2.73</text>
-<rect class="jq" x="240" y="312" width="264.00" height="12" rx="1"/>
-<text x="579" y="324" class="" text-anchor="end">6.64</text>
-<rect class="jaq" x="240" y="334" width="232.59" height="12" rx="1"/>
-<text x="579" y="346" class="" text-anchor="end">5.85</text>
-<text x="605" y="78" class="label" text-anchor="start">Peak RSS (MiB)</text>
-<text x="605" y="105" class="note" text-anchor="middle">0%</text>
-<path class="axis" d="M605 116V359"/>
-<text x="671" y="105" class="note" text-anchor="middle">25%</text>
-<path class="rule" d="M671 116V359"/>
-<text x="737" y="105" class="note" text-anchor="middle">50%</text>
-<path class="rule" d="M737 116V359"/>
-<text x="803" y="105" class="note" text-anchor="middle">75%</text>
-<path class="rule" d="M803 116V359"/>
-<text x="869" y="105" class="note" text-anchor="middle">100%</text>
-<path class="rule" d="M869 116V359"/>
-<rect class="rjaq" x="605" y="128" width="3.31" height="12" rx="1"/>
-<text x="944" y="140" class="label" text-anchor="end">10.23</text>
-<rect class="jq" x="605" y="150" width="191.76" height="12" rx="1"/>
-<text x="944" y="162" class="" text-anchor="end">593.00</text>
-<rect class="jaq" x="605" y="172" width="264.00" height="12" rx="1"/>
-<text x="944" y="184" class="" text-anchor="end">816.41</text>
-<rect class="rjaq" x="605" y="209" width="0.75" height="12" rx="1"/>
-<text x="944" y="221" class="label" text-anchor="end">2.32</text>
-<rect class="jq" x="605" y="231" width="191.72" height="12" rx="1"/>
-<text x="944" y="243" class="" text-anchor="end">593.25</text>
-<rect class="jaq" x="605" y="253" width="264.00" height="12" rx="1"/>
-<text x="944" y="265" class="" text-anchor="end">816.89</text>
-<rect class="rjaq" x="605" y="290" width="48.92" height="12" rx="1"/>
-<text x="944" y="302" class="label" text-anchor="end">2.32</text>
-<rect class="jq" x="605" y="312" width="94.89" height="12" rx="1"/>
-<text x="944" y="324" class="" text-anchor="end">4.50</text>
-<rect class="jaq" x="605" y="334" width="264.00" height="12" rx="1"/>
-<text x="944" y="346" class="" text-anchor="end">12.52</text>
+<rect class="paper" x=".5" y=".5" width="935" height="419" rx="13"/>
+<path class="band" d="M1 50V13Q1 1 13 1H923Q935 1 935 13V50Z"/>
+<circle class="icon" cx="321" cy="25" r="9"/><path class="icon" d="M321 20V25L325 27"/>
+<path class="icon" d="M638 18H658V30H638ZM642 22V26M647 22V26M652 22V26M642 30V33M648 30V33M654 30V33"/>
+<text x="24" y="31" class="heading" text-anchor="start">Workload</text>
+<text x="240" y="31" class="heading" text-anchor="start">Tool</text>
+<text x="340" y="31" class="heading" text-anchor="start">Wall time</text>
+<text x="668" y="31" class="heading" text-anchor="start">Peak RSS</text>
+<text x="606" y="31" class="unit" text-anchor="end">ms</text>
+<text x="912" y="31" class="unit" text-anchor="end">MiB</text>
+<path class="rule" d="M1 50H935"/>
+<text x="24" y="96" class="name" text-anchor="start">SWE-smith</text>
+<text x="24" y="126" class="detail" text-anchor="start">Count messages</text>
+<text x="240" y="80" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="110" class="tool" text-anchor="start">jq</text>
+<text x="240" y="140" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 74h180"/>
+<path class="bar accent" d="M316 74h45.02"/>
+<text x="606" y="80" class="focus" text-anchor="end">579.06</text>
+<path class="track" d="M316 104h180"/>
+<path class="bar" d="M316 104h180.00"/>
+<text x="606" y="110" class="" text-anchor="end">2315.29</text>
+<path class="track" d="M316 134h180"/>
+<path class="bar" d="M316 134h82.80"/>
+<text x="606" y="140" class="" text-anchor="end">1065.04</text>
+<path class="track" d="M642 74h180"/>
+<path class="bar accent" d="M642 74h2.26"/>
+<text x="912" y="80" class="focus" text-anchor="end">10.23</text>
+<path class="track" d="M642 104h180"/>
+<path class="bar" d="M642 104h130.74"/>
+<text x="912" y="110" class="" text-anchor="end">593.00</text>
+<path class="track" d="M642 134h180"/>
+<path class="bar" d="M642 134h180.00"/>
+<text x="912" y="140" class="" text-anchor="end">816.41</text>
+<path class="rule" d="M1 158H935"/>
+<text x="24" y="204" class="name" text-anchor="start">SWE-smith</text>
+<text x="24" y="234" class="detail" text-anchor="start">Group by model</text>
+<text x="240" y="188" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="218" class="tool" text-anchor="start">jq</text>
+<text x="240" y="248" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 182h180"/>
+<path class="bar accent" d="M316 182h27.61"/>
+<text x="606" y="188" class="focus" text-anchor="end">356.54</text>
+<path class="track" d="M316 212h180"/>
+<path class="bar" d="M316 212h180.00"/>
+<text x="606" y="218" class="" text-anchor="end">2324.62</text>
+<path class="track" d="M316 242h180"/>
+<path class="bar" d="M316 242h85.07"/>
+<text x="606" y="248" class="" text-anchor="end">1098.67</text>
+<path class="track" d="M642 182h180"/>
+<path class="bar accent" d="M642 182h0.51"/>
+<text x="912" y="188" class="focus" text-anchor="end">2.32</text>
+<path class="track" d="M642 212h180"/>
+<path class="bar" d="M642 212h130.72"/>
+<text x="912" y="218" class="" text-anchor="end">593.25</text>
+<path class="track" d="M642 242h180"/>
+<path class="bar" d="M642 242h180.00"/>
+<text x="912" y="248" class="" text-anchor="end">816.89</text>
+<path class="rule" d="M1 266H935"/>
+<text x="24" y="312" class="name" text-anchor="start">BFCL</text>
+<text x="24" y="342" class="detail" text-anchor="start">Count turns</text>
+<text x="240" y="296" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="326" class="tool" text-anchor="start">jq</text>
+<text x="240" y="356" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 290h180"/>
+<path class="bar accent" d="M316 290h74.01"/>
+<text x="606" y="296" class="focus" text-anchor="end">2.73</text>
+<path class="track" d="M316 320h180"/>
+<path class="bar" d="M316 320h180.00"/>
+<text x="606" y="326" class="" text-anchor="end">6.64</text>
+<path class="track" d="M316 350h180"/>
+<path class="bar" d="M316 350h158.58"/>
+<text x="606" y="356" class="" text-anchor="end">5.85</text>
+<path class="track" d="M642 290h180"/>
+<path class="bar accent" d="M642 290h33.35"/>
+<text x="912" y="296" class="focus" text-anchor="end">2.32</text>
+<path class="track" d="M642 320h180"/>
+<path class="bar" d="M642 320h64.70"/>
+<text x="912" y="326" class="" text-anchor="end">4.50</text>
+<path class="track" d="M642 350h180"/>
+<path class="bar" d="M642 350h180.00"/>
+<text x="912" y="356" class="" text-anchor="end">12.52</text>
+<path class="rule" d="M1 374H935"/>
+<text x="24" y="402" class="foot" text-anchor="start">Lower is better. Each metric scales to the maximum per task.</text>
+<text x="912" y="402" class="foot" text-anchor="end">rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0</text>
 </svg>

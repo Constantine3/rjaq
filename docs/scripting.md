@@ -1,5 +1,7 @@
 # Upgrading scripts that use rjaq
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
 English | [简体中文](scripting.zh-CN.md)
 
 [Guide](guide.md) · [Compatibility](compatibility.md#scripting-options) · [Changelog](../CHANGELOG.md)
@@ -160,6 +162,38 @@ the original 22 cases. Share only `report.json`, which gives counts and digests.
 Keep `discovery.json` local to inspect failures or changed names.
 Use `--discovery both --current-inventory` only when both sides must match
 the current source list exactly. A previous release can have fewer names.
+
+## Distinguish a failed read from malformed data
+
+Development builds return 2 for a record read failure, including CSV, TSV,
+logfmt, CBOR and reads through `input` or `inputs`. With `--json-errors`,
+expect category `io`, the failing file and no `invalid_input` code. Earlier
+results can already be on stdout. Malformed JSON and truncated CBOR still
+return 5 with category `input` and code `invalid_input`.
+
+The 0.17.0 release can report 5 with category `input` or `evaluation` for
+the same read failure. On Linux, run this separate upgrade check with two
+builds that should have the fix. It reads one CSV row and then a directory.
+Using the published 0.17.0 as either side should fail that side's check.
+The default release cases stay unchanged.
+
+```sh
+python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
+```
+
+## Protect edits that select a path with `//`
+
+On 0.17.0, `path(.[input] // .x)` can consume a read error while choosing
+the left branch. A retry sees end of input. With `-n`, the command can
+exit 0 and replace an existing `-i` or `-o` file with zero bytes.
+Use disposable copies to check an older binary.
+
+Development builds propagate uncaught reads from `input` and `inputs`
+through `path`, `=` and `|=`. Malformed data returns 5 and a failed read
+returns 2. The affected input or output file keeps its original bytes,
+and a new destination stays absent. Earlier stdout can still be visible.
+An explicit `try … catch` can handle the error. A false or null value
+still selects the fallback.
 
 ## Inspect the published upgrade report offline
 

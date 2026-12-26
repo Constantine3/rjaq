@@ -44,6 +44,12 @@ if [[ $1 == core ]]; then
     python3 tests/differential.py "$program" --output out/core/differential
     python3 tests/planner.py "$program" --output out/core/planner
 
+    if [[ ${RJAQ_CI_FORWARD:-0} == 1 ]]; then
+        echo "::group::Check the forward upgrade from the pinned rjaq release"
+        python3 scripts/ci_forward.py
+        echo "::endgroup::"
+    fi
+
     # Each replay requires a new report directory, including on a local rerun.
     mkdir -p out/core
     upgrade_dir=$(mktemp -d out/core/upgrade.XXXXXXXX)
@@ -52,6 +58,12 @@ if [[ $1 == core ]]; then
         echo "See $upgrade_dir/report. Replay locally with a fresh output directory:" >&2
         echo "python3 tests/upgrade.py --before $program --after $program ${profiles[*]} --case CASE --output NEW_DIR" >&2
         exit 1
+    fi
+    # The hosted job installs the pinned upstream tools. Local core stays offline.
+    if [[ ${RJAQ_CI_UPSTREAM:-0} == 1 ]]; then
+        echo "::group::Check the pinned upstream inventory and replay the manual"
+        python3 scripts/ci-upstream.py
+        echo "::endgroup::"
     fi
     exit 0
 fi

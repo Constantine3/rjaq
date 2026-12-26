@@ -1,5 +1,7 @@
 # Using and developing rjaq
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
 English | [简体中文](guide.zh-CN.md)
 
 [Project home](../README.md) · [Script upgrades](scripting.md) · [Roadmap](roadmap.md) · [AI benchmarks](ai-benchmarks.md)
@@ -1048,6 +1050,14 @@ options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
+In GitHub Actions, the `core` job also runs `./scripts/test-stable.sh` after
+the standalone checks. To reproduce it on Linux x86-64, first run
+`./scripts/ci.sh core`, then run `./scripts/test-stable.sh` from the same
+checkout. It checks the CLI against its verdict again, prints its SHA-256
+and uses a temporary directory for the two downloads. Both must match the
+[pinned digests](../scripts/stable.sha256) before either runs. This step
+needs network access and reuses the existing build.
+
 For a quick native run use `bazel test //:rjaq_test --test_output=all`.
 The local suites cover all Unicode scalars, malformed encodings, signed
 index limits, large integers, streaming order, lazy cancellation, format
@@ -1072,6 +1082,20 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
+
+The documentation build and the individual shell examples use Bash as
+`sh` on a temporary PATH to preserve backslashes in the logfmt input.
+GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
+After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
+same proof-checked executable. The script uses a fresh report and example
+directory, checks all 1,528 cases and 1,078 distinct tests against the
+pinned inventory and CLI SHA-256, then replays the generated manual with
+`--run-tests`. The Cargo control results are separate. A failure at any
+stage fails the job.
+
+To repeat just that stage locally, install the tools above and run
+`python3 scripts/ci-upstream.py` from the repository root after
+`./scripts/ci.sh core`. The latter alone skips the upstream downloads.
 
 ### Compare two local builds
 
@@ -1159,6 +1183,14 @@ streaming and spills, differential and planner comparisons and a self-upgrade
 with 22 behavioral cases plus discovery. `--discovery both --current-inventory`
 checks each side against the exact source inventory, so identical omissions fail. This offline
 comparison needs no baseline, jq or jaq.
+
+In GitHub Actions, `RJAQ_CI_FORWARD=1` also checks the upgrade from the
+pinned Linux x86-64 release. To replay it locally, run `python3 scripts/ci_forward.py`
+from the repository root after `./scripts/ci.sh core`. It downloads 0.17.0
+with curl, verifies its SHA-256 before execution and compares it with the
+same proof-checked CLI using `--agent-cli both --discovery after`. Even if
+the versions match, only the candidate must list the current options.
+Each run checks a fresh report for 22 passes and one discovery addition.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
 saves the case and both commands in `out/core/planner/failure.json` with

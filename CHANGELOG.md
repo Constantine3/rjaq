@@ -1,5 +1,7 @@
 # rjaq changelog
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
+
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 Check `rjaq --version` before upgrading. Each version links to its original
@@ -8,6 +10,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- CLI exports with `--to toml` now reject integers outside the signed
+  64-bit range and decimals that overflow binary64, preserving existing
+  files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
+  work. Scripts using `totoml` can still catch range errors at `fromtoml`.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
@@ -20,6 +26,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
+  CBOR and reads through `input` or `inputs`. Malformed records still return 5.
+  See the [upgrade check](docs/scripting.md).
+- A failed `input` or `inputs` while choosing a path with `//` now stops
+  the edit. This prevents an empty replacement after an uncaught read
+  error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
@@ -33,6 +45,10 @@ where you can download the binaries and checksums. Dates are in UTC.
   cannot be mistaken for a byte order mark or expose a document marker.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
+- YAML reads a mapping or sequence following a standalone root anchor as
+  a collection. An identity edit now preserves its structure.
+- The documentation now uses the rjaq logo. All [benchmark charts](docs/ai-benchmarks.md#stable-releases)
+  highlight rjaq in terracotta and label each tool's measurements in light and dark modes.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

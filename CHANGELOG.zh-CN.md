@@ -1,5 +1,7 @@
 # rjaq 变更记录
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](README.zh-CN.md)
+
 [English](CHANGELOG.md) | 简体中文
 
 升级前请用 `rjaq --version` 确认当前版本。各版本号均链接到
@@ -8,6 +10,9 @@
 
 ## 尚未发布
 
+- 命令行使用 `--to toml` 导出时，现在会拒绝超出 64 位有符号整数范围的整数和
+  会让 binary64 溢出的十进制数。`-o` 或 `-i` 写入失败时会保留原文件。显式 TOML
+  `inf` 和 `nan` 仍受支持。使用 `totoml` 的脚本仍可在 `fromtoml` 处捕获范围错误。
 - YAML 会保留紧跟在数字后的 `#` 及其后面的文字。读取或原地编辑时，
   `+1#x` 和 `+1#y` 仍是两个不同的键。`12 # note` 中的空格仍能将数字和注释分开。
 - 开发版支持单独运行 `--capabilities`，用 JSON 列出长选项。与其他选项或过滤器混用时返回 2。
@@ -16,6 +21,10 @@
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
+- 读取 CSV、TSV、logfmt、CBOR 记录或通过 `input`、`inputs` 读取时，读取失败现返回 2，
+  类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
+- 使用 `//` 选择路径时，`input` 或 `inputs` 未被捕获的读取错误现会中止编辑，
+  避免 `path`、`=` 或 `|=` 将文件替换为空文件。参见[升级说明](docs/scripting.zh-CN.md)。
 - XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。
   `doctype.external` 字符串现在包含引号。[自行构造该字段](docs/guide.zh-CN.md)时也要加引号，
   否则输出会失败。
@@ -27,6 +36,10 @@
   或把它后面的文字误读为文档标记。
 - 输出 YAML 时，`--indent 0` 会使用流式写法来保留映射和序列的嵌套关系。
   通过输出文件名自动选择 YAML 时也适用。
+- 读取 YAML 时，单独一行的根锚点之后的映射或序列会保留其集合类型。
+  使用恒等过滤器原地编辑时也能保留原有结构。
+- 文档启用 rjaq 标志。所有[基准图表](docs/ai-benchmarks.md#stable-releases)均用陶土橙突出
+  rjaq，在浅色和深色模式下都直接标注各工具的测量值。
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

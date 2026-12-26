@@ -14,6 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+import ci_forward
 import discovery
 import stream_scale
 import upgrade
@@ -262,6 +263,113 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertFalse(archive.exists())
 
 
+class ForwardChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.candidate = self.root / "bazel-bin/rjaq"
+        self.candidate.parent.mkdir()
+        self.candidate.write_bytes(b"source")
+        self.candidate.with_suffix(".verdict").write_bytes(b"source")
+        self.control = self.root / "control"
+        self.control.write_bytes(b"release")
+        self.before = release.metadata("v0.17.0", release.sha(self.control))
+        self.after = dict(version="0.17.0", sha256=release.sha(self.candidate))
+        rows = [dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
+                     timed_out=[False, False]) for c in upgrade.cases()]
+        rows.append(dict(rows[0], id="discovery", outcome="addition", changed=["inventory"],
+                         inventories=[None, OPTIONS]))
+        self.report = dict(schema=3, cases=rows, after=dict(self.after, agent_cli=True, discovery=True),
+                           before=dict(version="0.17.0", sha256=self.before["sha256"], agent_cli=True, discovery=False))
+        self.outputs = set()
+
+    def run_stage(self, download=b"release", *, fail=False):
+        def run(args, *, check):
+            self.assertTrue(check)
+            if args[0] == "curl":
+                self.assertEqual(args[-1], "https://github.com/Constantine3/rjaq/releases/download/v0.17.0/rjaq-linux-x86_64")
+                if download is not None:
+                    args[args.index("-o") + 1].write_bytes(download)
+                return
+            self.assertEqual(download, b"release", "executed an unverified control")
+            out = args[-1]
+            self.assertFalse(out.exists())
+            self.assertNotIn(out, self.outputs)
+            self.outputs.add(out)
+            self.assertEqual(args, [sys.executable, self.root / "tests/upgrade.py",
+                                   "--before", out.parent / "previous", "--after", self.candidate,
+                                   "--agent-cli", "both", "--discovery", "after", "--output", out])
+            out.mkdir()
+            if self.report is not None:
+                (out / "report.json").write_text(json.dumps(self.report))
+            if fail:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(release, "ROOT", self.root), patch.object(ci_forward, "BASELINE", self.before), \
+                patch.object(upgrade, "identity", return_value=self.after), patch("subprocess.run", side_effect=run), \
+                patch("builtins.print"):
+            ci_forward.main()
+
+    def test_forward(self):
+        self.assertEqual(ci_forward.BASELINE, release.metadata("v0.17.0",
+                         "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"))
+        self.run_stage()
+        self.run_stage()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_stage(fail=True)
+        for bad in (None, b"damaged"):
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage(bad)
+        self.candidate.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            self.run_stage()
+
+    def test_core_forward_dispatch(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for tool in (scripts / "setup.sh", scripts / "test.sh", self.root / "bazel"):
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.candidate.parent / name).write_bytes(b"harness")
+        tests = self.root / "tests"
+        tests.mkdir()
+        for stage in ("differential", "planner", "upgrade"):
+            (tests / f"{stage}.py").write_text(f"print('{stage}')\n")
+        (scripts / "ci_forward.py").write_text(
+            "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_FORWARD", None)
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
+                                          (True, 19, ["forward"])]:
+            with self.subTest(enabled=enabled, status=status):
+                if enabled:
+                    env["RJAQ_CI_FORWARD"] = "1"
+                p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.root,
+                                   env=dict(env, FORWARD_STATUS=str(status)), capture_output=True, text=True, timeout=10)
+                self.assertEqual(p.returncode, status, p.stderr)
+                stages = [line for line in p.stdout.splitlines() if not line.startswith("::")]
+                self.assertEqual(stages, ["differential", "planner", *expected])
+
+    def test_incomplete_evidence(self):
+        good = self.report
+        rows = good["cases"]
+        for report in [
+            None, dict(good, schema=2), dict(good, before=good["after"]),
+            dict(good, after=dict(good["after"], sha256="0" * 64)),
+            dict(good, cases=rows[:-1]), dict(good, cases=[rows[1], *rows[1:]]),
+            dict(good, cases=[dict(rows[0], outcome="fail"), *rows[1:]]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[OPTIONS, OPTIONS])]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[None, dict(OPTIONS, count=42)])]),
+        ]:
+            self.report = report
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage()
+
+
 class InstalledChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="private install ")
@@ -310,6 +418,17 @@ else:
         self.tool.write_text(f"#!{sys.executable}\n" + source)
         self.tool.chmod(0o755)
         return release.sha(self.tool)
+
+    def test_forward_pairings(self):
+        self.build()
+        old = self.tool.rename(self.root / "old")
+        self.build(listing=jsonl([dict(schema=1, options=discovery.OPTIONS)]))
+        new = self.program
+        for i, (before, after) in enumerate([(old, new), (new, old), (old, old), (new, new)]):
+            result = subprocess.run([sys.executable, ROOT / "tests/upgrade.py", "--before", before,
+                                     "--after", after, *ci_forward.PROFILE, "--case", "discovery",
+                                     "--output", self.root / str(i)], capture_output=True)
+            self.assertEqual(result.returncode, 0 if i == 0 else 1, result)
 
     def test_private_prefix(self):
         host = self.root / "rjaq"
@@ -450,6 +569,123 @@ else:
                 release.dry_run(args, stage, "abc")
         self.assertFalse(receipt.exists())
         self.assertEqual(archive.read_bytes(), b"sealed archive")
+
+
+class UpstreamJobChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="upstream job ")
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        (self.work / "bazel-bin").mkdir()
+        (self.work / "scripts").mkdir()
+        program = self.work / "bazel-bin/rjaq"
+        program.write_text("""#!/bin/sh
+set -eu
+test "$1" = --run-tests
+test "$(cat "$2")" = current
+echo manual
+printf '%s' "$SUMMARY"
+if [ "$FAIL" = manual ]; then exit 23; fi
+""")
+        program.chmod(0o755)
+        program.with_suffix(".verdict").write_bytes(program.read_bytes())
+        self.rows = upstream_rows(release.sha(program))
+        driver = self.work / "scripts/test-upstream.sh"
+        driver.write_text("""#!/bin/sh
+set -eu
+test "$1" = bazel-bin/rjaq
+shift
+test "$1 $2 $3 $4 $5" = "--docs --manual --shell --units --cargo-tests"
+test "$6" = --report
+test "$8" = --examples-dir
+if [ "$FAIL" = driver ]; then exit 19; fi
+if [ "$FAIL" != report ]; then cp rows "$7"; fi
+if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
+""")
+        driver.chmod(0o755)
+
+    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n"):
+        (self.work / "rows").write_bytes(jsonl(rows))
+        return subprocess.run([sys.executable, ROOT / "scripts/ci-upstream.py"],
+                              cwd=self.work, env=dict(os.environ, FAIL=fail, SUMMARY=summary),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_fresh_report_and_manual(self):
+        p = self.run_job(self.rows)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("manual\n", p.stdout)
+        self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
+        stale = self.work / "out/upstream"
+        stale.mkdir(parents=True)
+        (stale / "results.jsonl").write_bytes(jsonl(self.rows))
+        (stale / "manual.tests").write_text("current\n")
+        for fail in ("driver", "report", "examples", "manual"):
+            with self.subTest(fail=fail):
+                p = self.run_job(self.rows, fail)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertEqual("manual\n" in p.stdout, fail == "manual")
+
+    def test_example_shell_preserves_logfmt_escapes(self):
+        with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
+            from upstream.run import example_shell
+        # Emulate a host whose sh expands escape sequences in echo.
+        host = self.work / "sh"
+        host.write_text('#!/bin/bash\nexec /bin/bash -O xpg_echo "$@"\n')
+        host.chmod(0o755)
+        private = self.work / "scripts"
+        command = ["sh", "-c", r"""echo 'foo="line\nbreak"'"""]
+        env = dict(os.environ, PATH=f"{private}:{self.work}:{os.environ['PATH']}")
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\nbreak"\n')
+        example_shell(private)
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\\nbreak"\n')
+
+    def test_manual_replay_counts(self):
+        good = "579 out of 579 tests passed\n"
+        short = "1 out of 1 tests passed\n"
+        for summary in ("", "0 out of 0 tests passed\n", short, "578 out of 579 tests passed\n",
+                        "579 out of 580 tests passed\n", short + good, good + good, good + "more\n"):
+            with self.subTest(summary=summary):
+                p = self.run_job(self.rows, summary=summary)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("manual replay summary", p.stderr)
+                self.assertTrue(p.stdout.endswith("manual\n" + summary))
+
+    def test_bad_evidence(self):
+        for rows, reason in [(self.rows[:-1], "missing case"),
+                             (upstream_rows("0" * 64), "binary_sha256 mismatch")]:
+            with self.subTest(reason=reason):
+                p = self.run_job(rows)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(reason, p.stderr)
+                self.assertNotIn("manual\n", p.stdout)
+        (self.work / "bazel-bin/rjaq.verdict").write_bytes(b"wrong build")
+        p = self.run_job(self.rows)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("differs from its verdict", p.stderr)
+
+    def test_core_propagates_upstream_failure_only_when_enabled(self):
+        # Stand in for the build and earlier suites. Run the real core dispatcher.
+        scripts = self.work / "scripts"
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for path in (scripts / "setup.sh", scripts / "test.sh", self.work / "bazel"):
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.work / "bazel-bin" / name).write_bytes(b"harness")
+        (self.work / "tests").mkdir()
+        for suite in ("differential", "planner", "upgrade"):
+            (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
+        (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
+        env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled in (False, True):
+            if enabled:
+                env["RJAQ_CI_UPSTREAM"] = "1"
+            p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.work, env=env,
+                               capture_output=True, text=True, timeout=10)
+            self.assertEqual(p.returncode, 19 if enabled else 0, p.stderr)
+            self.assertIn("differential\nplanner\nupgrade\n", p.stdout)
+            self.assertEqual(p.stdout.endswith("upstream\n"), enabled)
 
 
 class ReportChecks(unittest.TestCase):
@@ -795,6 +1031,48 @@ class ReportChecks(unittest.TestCase):
         self.assertIn("upstream.jsonl", str(caught.exception))
         self.assertEqual(self.marker.read_bytes(), b"")
         self.assertFalse(self.archive.exists())
+
+    def test_duplicate_report_fields(self):
+        control = b'{"a":"same","nested":{"a":"same","b":"same"}}\n'
+        self.assertEqual(list(release.report_rows("test.jsonl", control)),
+                         [("test.jsonl line 1", json.loads(control))])
+        reports = [(self.report, "passed", True, False)]
+        for suite, rows in self.rows.items():
+            path = self.root / f"performance/{suite}.jsonl"
+            reports.extend([(path, "ms", rows[1]["ms"], -3), (path, "spill_bytes", 0, -1)])
+        for path, field, valid, invalid in reports:
+            original = path.read_bytes()
+            lines = original.splitlines(keepends=True)
+            key = json.dumps(field) + ": "
+            good, bad = [(key + json.dumps(value)).encode() for value in (valid, invalid)]
+            self.assertIn(good, lines[1])
+            for pair in ((bad, good), (good, bad), (good, good)):
+                with self.subTest(report=path.name, field=field, pair=pair):
+                    row = lines[1].replace(good, b", ".join(pair), 1)
+                    path.write_bytes(b"".join([lines[0], row, *lines[2:]]))
+                    with self.assertRaisesRegex(ValueError, "line 2.*duplicate field") as caught:
+                        self.verify(fresh=True)
+                    self.assertIn(str(path.relative_to(self.root)), str(caught.exception))
+                    self.assertNotIn(row.decode().strip(), str(caught.exception))
+                    self.assertEqual(self.marker.read_bytes(), b"")
+                    self.assertFalse(self.archive.exists())
+            path.write_bytes(original)
+
+    def test_duplicate_report_fields_on_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        for path, field in [(self.report, b'"passed": true'),
+                            (self.root / "performance/groups.jsonl", b'"spill_bytes": 0')]:
+            with self.subTest(report=path.name):
+                original, manifest = path.read_bytes(), self.marker.read_text()
+                digest = release.sha(path)
+                path.write_bytes(original.replace(field, field + b", " + field, 1))
+                self.marker.write_text(manifest.replace(digest, release.sha(path)))
+                with self.assertRaisesRegex(ValueError, "line 1.*duplicate field"):
+                    self.verify()
+                self.assertFalse(self.archive.exists())
+                path.write_bytes(original)
+                self.marker.write_text(manifest)
 
     def test_upstream_inventory(self):
         self.verify(fresh=True)

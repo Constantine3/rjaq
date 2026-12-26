@@ -1,136 +1,159 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 529" width="960" height="529" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 636" width="936" height="636" role="img">
 <title>AI 日志性能对比</title>
-<desc>rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0 · 耗时 (ms) · 峰值常驻内存 (MiB) · 越短越好</desc>
+<desc>耗时 (ms) · 峰值常驻内存 (MiB) · rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0 · 数值越小越好。每列共用同一刻度。</desc>
 <style>
-text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
-.bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
-.label { font-weight: 700 } .note { fill: #536377; font-size: 15px }
-.rjaq { fill: #008367 } .jq { fill: #4775bc } .jaq { fill: #c4751d }
+text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
+.paper { fill: #faf9f5; stroke: #ded9d1 }
+.band { fill: #f2efe9 } .rule { stroke: #e2ded6 }
+.heading { font-size: 17px; font-weight: 600 }
+.tool { font-family: ui-monospace, "Liberation Mono", monospace }
+.name, .focus { font-weight: 700 }
+.detail, .unit, .foot { fill: #615c55; font-size: 16px }
+.foot { font-size: 15px }
+.focus { fill: #8f472f }
+.track, .bar { stroke-linecap: round; stroke-width: 9 }
+.track { stroke: #f1ede7 } .bar { stroke: #86817a } .accent { stroke: #b8745d }
+.icon { fill: none; stroke: #8f472f; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+@media (max-width: 600px) {
+  text { font-family: Arial, "Liberation Sans", "Noto Sans CJK SC", sans-serif; font-size: 23px }
+  .heading, .name, .unit, .detail { font-size: 20px }
+  .foot { font-size: 18px }
+}
 @media (prefers-color-scheme: dark) {
-  text { fill: #e6edf3 } .bg { fill: #0d1117 } .note { fill: #aebdce }
-  .rule { stroke: #2a3645 } .axis { stroke: #526174 }
-  .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
+  text { fill: #f6f3ed } .paper { fill: #1e1c1a; stroke: #48433f }
+  .band { fill: #2b2724 } .rule { stroke: #403b36 }
+  .detail, .unit, .foot { fill: #bfb8af } .icon { stroke: #d9957e }
+  .focus { fill: #efb8a4 }
+  .track { stroke: #37322d } .bar { stroke: #9e978f } .accent { stroke: #d9957e }
 }
 </style>
-<rect class="bg" width="960" height="529"/>
-<rect class="rjaq" x="16" y="18" width="24" height="12" rx="2"/>
-<text x="49" y="30" class="label" text-anchor="start">rjaq 0.14.0</text>
-<rect class="jq" x="173" y="18" width="24" height="12" rx="2"/>
-<text x="206" y="30" class="label" text-anchor="start">jq 1.8.2</text>
-<rect class="jaq" x="330" y="18" width="24" height="12" rx="2"/>
-<text x="363" y="30" class="label" text-anchor="start">jaq 3.2.0</text>
-<text x="944" y="30" class="note" text-anchor="end">越短越好</text>
-<text x="16" y="78" class="label" text-anchor="start">场景</text>
-<path class="rule" d="M16 116H944"/>
-<text x="16" y="152" class="label" text-anchor="start">读取 token 数</text>
-<text x="16" y="175" class="note" text-anchor="start">64 MiB · --stream</text>
-<text x="225" y="140" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="162" class="note" text-anchor="end">jq</text>
-<text x="225" y="184" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 197H944"/>
-<text x="16" y="233" class="label" text-anchor="start">模型上下文</text>
-<text x="16" y="256" class="note" text-anchor="start">提取 4 项信息</text>
-<text x="225" y="221" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="243" class="note" text-anchor="end">jq</text>
-<text x="225" y="265" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 278H944"/>
-<text x="16" y="314" class="label" text-anchor="start">取最新快照</text>
-<text x="16" y="337" class="note" text-anchor="start">18,432 条乱序记录</text>
-<text x="225" y="302" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="324" class="note" text-anchor="end">jq</text>
-<text x="225" y="346" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 359H944"/>
-<text x="16" y="395" class="label" text-anchor="start">汇总 token 用量</text>
-<text x="16" y="418" class="note" text-anchor="start">1,536 轮对话</text>
-<text x="225" y="383" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="405" class="note" text-anchor="end">jq</text>
-<text x="225" y="427" class="note" text-anchor="end">jaq</text>
-<path class="rule" d="M16 440H944"/>
-<text x="16" y="476" class="label" text-anchor="start">MCP 工具</text>
-<text x="16" y="499" class="note" text-anchor="start">4,096 次调用尝试</text>
-<text x="225" y="464" class="note" text-anchor="end">rjaq</text>
-<text x="225" y="486" class="note" text-anchor="end">jq</text>
-<text x="225" y="508" class="note" text-anchor="end">jaq</text>
-<text x="240" y="78" class="label" text-anchor="start">耗时 (ms)</text>
-<text x="240" y="105" class="note" text-anchor="middle">0</text>
-<path class="axis" d="M240 116V521"/>
-<text x="306" y="105" class="note" text-anchor="middle">90</text>
-<path class="rule" d="M306 116V521"/>
-<text x="372" y="105" class="note" text-anchor="middle">180</text>
-<path class="rule" d="M372 116V521"/>
-<text x="438" y="105" class="note" text-anchor="middle">270</text>
-<path class="rule" d="M438 116V521"/>
-<text x="504" y="105" class="note" text-anchor="middle">360</text>
-<path class="rule" d="M504 116V521"/>
-<rect class="rjaq" x="240" y="128" width="19.66" height="12" rx="1"/>
-<text x="579" y="140" class="label" text-anchor="end">26.81</text>
-<rect class="jq" x="240" y="150" width="247.19" height="12" rx="1"/>
-<text x="579" y="162" class="" text-anchor="end">337.08</text>
-<rect class="bg" x="241" y="168" width="264" height="20"/>
-<text x="248" y="184" class="note" text-anchor="start">不支持</text>
-<rect class="rjaq" x="240" y="209" width="17.19" height="12" rx="1"/>
-<text x="579" y="221" class="label" text-anchor="end">23.44</text>
-<rect class="jq" x="240" y="231" width="249.78" height="12" rx="1"/>
-<text x="579" y="243" class="" text-anchor="end">340.61</text>
-<rect class="jaq" x="240" y="253" width="75.89" height="12" rx="1"/>
-<text x="579" y="265" class="" text-anchor="end">103.48</text>
-<rect class="rjaq" x="240" y="290" width="21.28" height="12" rx="1"/>
-<text x="579" y="302" class="label" text-anchor="end">29.02</text>
-<rect class="jq" x="240" y="312" width="189.65" height="12" rx="1"/>
-<text x="579" y="324" class="" text-anchor="end">258.61</text>
-<rect class="jaq" x="240" y="334" width="133.76" height="12" rx="1"/>
-<text x="579" y="346" class="" text-anchor="end">182.40</text>
-<rect class="rjaq" x="240" y="371" width="12.86" height="12" rx="1"/>
-<text x="579" y="383" class="label" text-anchor="end">17.53</text>
-<rect class="jq" x="240" y="393" width="90.20" height="12" rx="1"/>
-<text x="579" y="405" class="" text-anchor="end">123.00</text>
-<rect class="jaq" x="240" y="415" width="63.40" height="12" rx="1"/>
-<text x="579" y="427" class="" text-anchor="end">86.45</text>
-<rect class="rjaq" x="240" y="452" width="19.18" height="12" rx="1"/>
-<text x="579" y="464" class="label" text-anchor="end">26.15</text>
-<rect class="jq" x="240" y="474" width="165.34" height="12" rx="1"/>
-<text x="579" y="486" class="" text-anchor="end">225.46</text>
-<rect class="jaq" x="240" y="496" width="109.06" height="12" rx="1"/>
-<text x="579" y="508" class="" text-anchor="end">148.72</text>
-<text x="605" y="78" class="label" text-anchor="start">峰值常驻内存 (MiB)</text>
-<text x="605" y="105" class="note" text-anchor="middle">0</text>
-<path class="axis" d="M605 116V521"/>
-<text x="671" y="105" class="note" text-anchor="middle">40</text>
-<path class="rule" d="M671 116V521"/>
-<text x="737" y="105" class="note" text-anchor="middle">80</text>
-<path class="rule" d="M737 116V521"/>
-<text x="803" y="105" class="note" text-anchor="middle">120</text>
-<path class="rule" d="M803 116V521"/>
-<text x="869" y="105" class="note" text-anchor="middle">160</text>
-<path class="rule" d="M869 116V521"/>
-<rect class="rjaq" x="605" y="128" width="3.76" height="12" rx="1"/>
-<text x="944" y="140" class="label" text-anchor="end">2.28</text>
-<rect class="jq" x="605" y="150" width="214.91" height="12" rx="1"/>
-<text x="944" y="162" class="" text-anchor="end">130.25</text>
-<rect class="bg" x="606" y="168" width="264" height="20"/>
-<text x="613" y="184" class="note" text-anchor="start">不支持</text>
-<rect class="rjaq" x="605" y="209" width="3.83" height="12" rx="1"/>
-<text x="944" y="221" class="label" text-anchor="end">2.32</text>
-<rect class="jq" x="605" y="231" width="117.15" height="12" rx="1"/>
-<text x="944" y="243" class="" text-anchor="end">71.00</text>
-<rect class="jaq" x="605" y="253" width="136.17" height="12" rx="1"/>
-<text x="944" y="265" class="" text-anchor="end">82.53</text>
-<rect class="rjaq" x="605" y="290" width="12.82" height="12" rx="1"/>
-<text x="944" y="302" class="label" text-anchor="end">7.77</text>
-<rect class="jq" x="605" y="312" width="69.37" height="12" rx="1"/>
-<text x="944" y="324" class="" text-anchor="end">42.04</text>
-<rect class="jaq" x="605" y="334" width="100.37" height="12" rx="1"/>
-<text x="944" y="346" class="" text-anchor="end">60.83</text>
-<rect class="rjaq" x="605" y="371" width="11.70" height="12" rx="1"/>
-<text x="944" y="383" class="label" text-anchor="end">7.09</text>
-<rect class="jq" x="605" y="393" width="47.02" height="12" rx="1"/>
-<text x="944" y="405" class="" text-anchor="end">28.50</text>
-<rect class="jaq" x="605" y="415" width="73.64" height="12" rx="1"/>
-<text x="944" y="427" class="" text-anchor="end">44.63</text>
-<rect class="rjaq" x="605" y="452" width="16.00" height="12" rx="1"/>
-<text x="944" y="464" class="label" text-anchor="end">9.70</text>
-<rect class="jq" x="605" y="474" width="79.98" height="12" rx="1"/>
-<text x="944" y="486" class="" text-anchor="end">48.47</text>
-<rect class="jaq" x="605" y="496" width="106.94" height="12" rx="1"/>
-<text x="944" y="508" class="" text-anchor="end">64.81</text>
+<rect class="paper" x=".5" y=".5" width="935" height="635" rx="13"/>
+<path class="band" d="M1 50V13Q1 1 13 1H923Q935 1 935 13V50Z"/>
+<circle class="icon" cx="321" cy="25" r="9"/><path class="icon" d="M321 20V25L325 27"/>
+<path class="icon" d="M638 18H658V30H638ZM642 22V26M647 22V26M652 22V26M642 30V33M648 30V33M654 30V33"/>
+<text x="24" y="31" class="heading" text-anchor="start">场景</text>
+<text x="240" y="31" class="heading" text-anchor="start">工具</text>
+<text x="340" y="31" class="heading" text-anchor="start">耗时</text>
+<text x="668" y="31" class="heading" text-anchor="start">峰值常驻内存</text>
+<text x="606" y="31" class="unit" text-anchor="end">0–360 ms</text>
+<text x="912" y="31" class="unit" text-anchor="end">0–160 MiB</text>
+<path class="rule" d="M1 50H935"/>
+<text x="24" y="96" class="name" text-anchor="start">读取 token 数</text>
+<text x="24" y="126" class="detail" text-anchor="start">64 MiB · --stream</text>
+<text x="240" y="80" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="110" class="tool" text-anchor="start">jq</text>
+<text x="240" y="140" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 74h180"/>
+<path class="bar accent" d="M316 74h13.41"/>
+<text x="606" y="80" class="focus" text-anchor="end">26.81</text>
+<path class="track" d="M316 104h180"/>
+<path class="bar" d="M316 104h168.54"/>
+<text x="606" y="110" class="" text-anchor="end">337.08</text>
+<text x="606" y="140" class="detail" text-anchor="end">不支持</text>
+<path class="track" d="M642 74h180"/>
+<path class="bar accent" d="M642 74h2.56"/>
+<text x="912" y="80" class="focus" text-anchor="end">2.28</text>
+<path class="track" d="M642 104h180"/>
+<path class="bar" d="M642 104h146.53"/>
+<text x="912" y="110" class="" text-anchor="end">130.25</text>
+<text x="912" y="140" class="detail" text-anchor="end">不支持</text>
+<path class="rule" d="M1 158H935"/>
+<text x="24" y="204" class="name" text-anchor="start">模型上下文</text>
+<text x="24" y="234" class="detail" text-anchor="start">提取 4 项信息</text>
+<text x="240" y="188" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="218" class="tool" text-anchor="start">jq</text>
+<text x="240" y="248" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 182h180"/>
+<path class="bar accent" d="M316 182h11.72"/>
+<text x="606" y="188" class="focus" text-anchor="end">23.44</text>
+<path class="track" d="M316 212h180"/>
+<path class="bar" d="M316 212h170.31"/>
+<text x="606" y="218" class="" text-anchor="end">340.61</text>
+<path class="track" d="M316 242h180"/>
+<path class="bar" d="M316 242h51.74"/>
+<text x="606" y="248" class="" text-anchor="end">103.48</text>
+<path class="track" d="M642 182h180"/>
+<path class="bar accent" d="M642 182h2.61"/>
+<text x="912" y="188" class="focus" text-anchor="end">2.32</text>
+<path class="track" d="M642 212h180"/>
+<path class="bar" d="M642 212h79.88"/>
+<text x="912" y="218" class="" text-anchor="end">71.00</text>
+<path class="track" d="M642 242h180"/>
+<path class="bar" d="M642 242h92.85"/>
+<text x="912" y="248" class="" text-anchor="end">82.53</text>
+<path class="rule" d="M1 266H935"/>
+<text x="24" y="312" class="name" text-anchor="start">取最新快照</text>
+<text x="24" y="342" class="detail" text-anchor="start">18,432 条乱序记录</text>
+<text x="240" y="296" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="326" class="tool" text-anchor="start">jq</text>
+<text x="240" y="356" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 290h180"/>
+<path class="bar accent" d="M316 290h14.51"/>
+<text x="606" y="296" class="focus" text-anchor="end">29.02</text>
+<path class="track" d="M316 320h180"/>
+<path class="bar" d="M316 320h129.31"/>
+<text x="606" y="326" class="" text-anchor="end">258.61</text>
+<path class="track" d="M316 350h180"/>
+<path class="bar" d="M316 350h91.20"/>
+<text x="606" y="356" class="" text-anchor="end">182.40</text>
+<path class="track" d="M642 290h180"/>
+<path class="bar accent" d="M642 290h8.74"/>
+<text x="912" y="296" class="focus" text-anchor="end">7.77</text>
+<path class="track" d="M642 320h180"/>
+<path class="bar" d="M642 320h47.30"/>
+<text x="912" y="326" class="" text-anchor="end">42.04</text>
+<path class="track" d="M642 350h180"/>
+<path class="bar" d="M642 350h68.43"/>
+<text x="912" y="356" class="" text-anchor="end">60.83</text>
+<path class="rule" d="M1 374H935"/>
+<text x="24" y="420" class="name" text-anchor="start">汇总 token 用量</text>
+<text x="24" y="450" class="detail" text-anchor="start">1,536 轮对话</text>
+<text x="240" y="404" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="434" class="tool" text-anchor="start">jq</text>
+<text x="240" y="464" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 398h180"/>
+<path class="bar accent" d="M316 398h8.77"/>
+<text x="606" y="404" class="focus" text-anchor="end">17.53</text>
+<path class="track" d="M316 428h180"/>
+<path class="bar" d="M316 428h61.50"/>
+<text x="606" y="434" class="" text-anchor="end">123.00</text>
+<path class="track" d="M316 458h180"/>
+<path class="bar" d="M316 458h43.23"/>
+<text x="606" y="464" class="" text-anchor="end">86.45</text>
+<path class="track" d="M642 398h180"/>
+<path class="bar accent" d="M642 398h7.98"/>
+<text x="912" y="404" class="focus" text-anchor="end">7.09</text>
+<path class="track" d="M642 428h180"/>
+<path class="bar" d="M642 428h32.06"/>
+<text x="912" y="434" class="" text-anchor="end">28.50</text>
+<path class="track" d="M642 458h180"/>
+<path class="bar" d="M642 458h50.21"/>
+<text x="912" y="464" class="" text-anchor="end">44.63</text>
+<path class="rule" d="M1 482H935"/>
+<text x="24" y="528" class="name" text-anchor="start">MCP 工具</text>
+<text x="24" y="558" class="detail" text-anchor="start">4,096 次调用尝试</text>
+<text x="240" y="512" class="tool focus" text-anchor="start">rjaq</text>
+<text x="240" y="542" class="tool" text-anchor="start">jq</text>
+<text x="240" y="572" class="tool" text-anchor="start">jaq</text>
+<path class="track" d="M316 506h180"/>
+<path class="bar accent" d="M316 506h13.07"/>
+<text x="606" y="512" class="focus" text-anchor="end">26.15</text>
+<path class="track" d="M316 536h180"/>
+<path class="bar" d="M316 536h112.73"/>
+<text x="606" y="542" class="" text-anchor="end">225.46</text>
+<path class="track" d="M316 566h180"/>
+<path class="bar" d="M316 566h74.36"/>
+<text x="606" y="572" class="" text-anchor="end">148.72</text>
+<path class="track" d="M642 506h180"/>
+<path class="bar accent" d="M642 506h10.91"/>
+<text x="912" y="512" class="focus" text-anchor="end">9.70</text>
+<path class="track" d="M642 536h180"/>
+<path class="bar" d="M642 536h54.53"/>
+<text x="912" y="542" class="" text-anchor="end">48.47</text>
+<path class="track" d="M642 566h180"/>
+<path class="bar" d="M642 566h72.91"/>
+<text x="912" y="572" class="" text-anchor="end">64.81</text>
+<path class="rule" d="M1 590H935"/>
+<text x="24" y="618" class="foot" text-anchor="start">数值越小越好。每列共用同一刻度。</text>
+<text x="912" y="618" class="foot" text-anchor="end">rjaq 0.14.0 · jq 1.8.2 · jaq 3.2.0</text>
 </svg>

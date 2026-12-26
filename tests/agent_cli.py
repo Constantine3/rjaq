@@ -658,6 +658,70 @@ class AgentCLI(unittest.TestCase):
                 if category in ("input", "compile"):
                     self.assertEqual(event["code"], "invalid_input" if category == "input" else "invalid_filter")
 
+    def test_record_read_failures(self):
+        # On Linux opening a directory succeeds and the first read fails.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "dir").mkdir()
+            (root / "dir" / "keep").write_bytes(b"original")
+            (root / "first.csv").write_bytes(b"1\n")
+            (root / "keep.json").write_bytes(b"original\n")
+
+            def failure(args, stdout=b"", status=2, category="io"):
+                plain = run(self.program, args, cwd=tmp)
+                structured = run(self.program, ["--json-errors", *args], cwd=tmp)
+                for p in (plain, structured):
+                    self.assertEqual((p.returncode, p.stdout), (status, stdout), p.stderr)
+                self.assertEqual(len(structured.stderr.splitlines()), 1)
+                event = json.loads(structured.stderr)
+                message = event.pop("message")
+                self.assertTrue(message)
+                self.assertEqual(event, dict(kind="diagnostic", file="dir", category=category, status=status))
+                self.assertEqual(plain.stderr, f"Error: dir: {message}\n".encode())
+                return message
+
+            for codec in ("json", "raw", "raw0", "csv", "tsv", "logfmt", "cbor"):
+                flags = ["--from", codec]
+                for mode, query in [("-c", "."), ("-cs", "."), ("-ncs", "input"), ("-nc", "inputs"),
+                                    ("-nc", "reduce inputs as $x (0; . + 1)")]:
+                    with self.subTest(codec=codec, mode=mode, query=query):
+                        failure([*flags, mode, query, "dir"])
+                with self.subTest(codec=codec):
+                    lazy = run(self.program, [*flags, "-nc", "1", "dir"], cwd=tmp)
+                    self.assertEqual((lazy.returncode, lazy.stdout, lazy.stderr), (0, b"1\n", b""))
+                    message = failure([*flags, "-nc", "input", "dir"])
+                    later = failure([*flags, "-nc", "try input catch error(.)", "dir"],
+                                    status=5, category="evaluation")
+                    self.assertEqual(json.loads(later), message)
+
+            args = ["--from", "csv", "-nc", "inputs", "first.csv", "dir"]
+            failure(args, b"[1]\n")
+            failure(["-o", "keep.json", *args])
+            failure(["-i", "--from", "csv", "-c", ".", "dir"])
+            self.assertEqual({p.name for p in root.iterdir()}, {"dir", "first.csv", "keep.json"})
+            self.assertEqual(list((root / "dir").iterdir()), [root / "dir" / "keep"])
+            self.assertEqual((root / "dir" / "keep").read_bytes(), b"original")
+            self.assertEqual((root / "first.csv").read_bytes(), b"1\n")
+            self.assertEqual((root / "keep.json").read_bytes(), b"original\n")
+
+    def test_truncated_records_are_input_errors(self):
+        for codec, data in [("json", b"["), ("cbor", b"\x18"), ("cbor", b"\x62x")]:
+            with self.subTest(codec=codec, data=data), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "bad")
+                path.write_bytes(data)
+                for mode, query in [("-ci", "."), ("-nc", "inputs")]:
+                    args = ["--from", codec, mode, query, "bad"]
+                    p = run(self.program, ["--json-errors", *args], cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (5, b""))
+                    event = json.loads(p.stderr)
+                    self.assertEqual((event["kind"], event["file"], event["status"], event["category"],
+                                      event["code"]), ("diagnostic", "bad", 5, "input", "invalid_input"))
+                    plain = run(self.program, args, cwd=tmp)
+                    self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
+                                     (5, b"", f"Error: bad: {event['message']}\n".encode()))
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+                    self.assertEqual(path.read_bytes(), data)
+
     def test_caught_input_does_not_label_later_errors(self):
         def failure(codec, data, query):
             args = ["--from", codec, "-nc", query]
@@ -694,6 +758,72 @@ class AgentCLI(unittest.TestCase):
         self.assertEqual(later, failure("json", b"[", 'error("other")'))
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
+
+    def test_path_alternative_input_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {"bad.json": b"[1,]", "bad.cbor": b"\x18", "prefix.json": b'"a"\n[1,]',
+                     "keep.json": b"KEEP\n"}
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+
+            def check(name, query, *, edit=(), stdout=b""):
+                flags = ["--from", "csv"] if name == "." else []
+                args = [*flags, *edit, "-nc", query, name]
+                status = 2 if name == "." else 5
+
+                def failed(command):
+                    p = run(self.program, command, cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (status, stdout), p.stderr)
+                    self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, files)
+                    return p.stderr
+
+                plain = failed(args)
+                event = json.loads(failed(["--json-errors", *args]))
+                message = event.pop("message")
+                self.assertTrue(message)
+                expected = dict(kind="diagnostic", status=status, file=name, category="io")
+                if status == 5:
+                    expected.update(category="input", code="invalid_input")
+                    if name.endswith(".json"):
+                        expected.update(line=2 if name == "prefix.json" else 1, byte=3)
+                self.assertEqual(event, expected)
+                self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
+                return message
+
+            for name in ("bad.json", "bad.cbor", "."):
+                direct = check(name, "path(.[input])")
+                for read in ("input", "inputs"):
+                    left = f".[{read}] // .x"
+                    for query in (f"path({left})", f"({left}) = 1", f"({left}) |= ."):
+                        with self.subTest(file=name, query=query):
+                            self.assertEqual(check(name, query), direct)
+                            for target in ("keep.json", "new.json"):
+                                self.assertEqual(check(name, query, edit=("-o", target)), direct)
+                            if name != ".":
+                                self.assertEqual(check(name, query, edit=("-i",)), direct)
+
+            # A successful output may precede the failing probe. The keys
+            # inspected by the probe itself must not leak onto stdout.
+            check("prefix.json", "input, path(.[input] // .x)", stdout=b'"a"\n')
+            check("prefix.json", "path(.[inputs] // .x)")
+            check("prefix.json", "input, path(.[input] // .x)", edit=("-o", "keep.json"))
+            check("prefix.json", "(.[inputs] // .x) |= .", edit=("-i",))
+
+    def test_path_alternative_catches_and_selection(self):
+        for query, data, output in [
+            ('try path(.[input] // .x) catch "caught"', b"[1,]", b'"caught"\n'),
+            ('try ((.[inputs] // .x) = 1) catch "caught"', b"[1,]", b'"caught"\n'),
+            ('try ((.[input] // .x) |= .) catch "caught"', b"[1,]", b'"caught"\n'),
+            ('path(.[try input catch "b"] // .x)', b"[1,]", b'["x"]\n'),
+            ('{"a":false,"x":7} | (.a // .x) |= .+1', b"", b'{"a":false,"x":8}\n'),
+            ('{"a":null,"x":7} | (.a // .x) = 1', b"", b'{"a":null,"x":1}\n'),
+            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["b"]\n"c"\n'),
+        ]:
+            for flags in ([], ["--json-errors"]):
+                with self.subTest(query=query, flags=flags):
+                    p = run(self.program, [*flags, "-nc", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, output, b""))
 
     def test_group_error_codes(self):
         query = "group_by(.) | map(length)"
