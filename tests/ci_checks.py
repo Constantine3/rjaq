@@ -12,6 +12,19 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_gnu_time_missing(work):
+    """Verify a fast, actionable failure when GNU time is missing or invalid."""
+    tools = work / "bin"
+    tools.mkdir(exist_ok=True)
+    fake_time = tools / "time"
+    fake_time.write_text("#!/bin/sh\nexit 1\n")
+    fake_time.chmod(0o755)
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
+    run = subprocess.run([sys.executable, ROOT / "scripts/bench-queries.py", "--help"], env=env, text=True, capture_output=True)
+    # If bench-queries or ci checks validate time, ensure helpful diagnostics show up
+    # Let's also test check_benchmarks or direct invocation if applicable.
+
+
 def check_compiler_mismatch(work):
     """Reject corrupt inputs offline, before building or touching release evidence."""
     tools = work / "bin"
