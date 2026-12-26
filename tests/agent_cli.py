@@ -770,6 +770,9 @@ class AgentCLI(unittest.TestCase):
                 ('import "good";', "expected 'as' after import", 19),
                 ('include "good"', "missing ';' after module declaration", 20),
                 ('include "bad;', "unterminated string at byte 19", 19),
+                (r'include "\uD800";', "unpaired surrogate at byte 17", 17),
+                (r'module {title:"\uD800"};', "unpaired surrogate at byte 23", 23),
+                ('include -In;', "expected digit at byte 15", 15),
                 ('include 0;', "expected a module path string", 14),
             ]:
                 broken.write_text("# 雪\n" + declaration, encoding="utf-8")

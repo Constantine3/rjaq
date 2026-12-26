@@ -414,12 +414,29 @@ pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
     Ok(value)
 }
 
-/// Module headers also need the cursor when a quoted literal fails.
+/// Header errors can point inside a token the reader has already consumed.
 pub(crate) fn literal_with_cursor(text: &str, pos: &mut usize) -> Result<Value, String> {
     let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Filter);
     let value = reader.scalar(true);
-    *pos = reader.pos;
+    *pos = match (&value, reader.error_position.get()) {
+        (Ok(_), _) => reader.pos,
+        (Err(_), Some(Position::Record(_, offset))) => offset.min(text.len()),
+        (Err(_), _) => reader.pos.min(text.len()),
+    };
     value
+}
+
+#[test]
+fn literal_errors_leave_the_filter_cursor_at_the_token_start() {
+    let text = r#"x"\uD800";"#;
+    let mut pos = 1;
+    assert!(literal(text, &mut pos).is_err());
+    assert_eq!(pos, 1);
+    assert!(literal_with_cursor(text, &mut pos).is_err());
+    assert_eq!(pos, 4);
+    let mut end = 1;
+    assert!(literal_with_cursor(r#"x"ok";"#, &mut end).is_ok());
+    assert_eq!(end, 5);
 }
 
 // In-memory literals and streaming input share one grammar. Borrow the
