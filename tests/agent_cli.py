@@ -1329,6 +1329,8 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(plan, dict(file=path, format="json", plan="aggregate", streaming=True,
                                         group_limits=True, max_groups=None, max_group_bytes=limit,
                                         spill_allowed=True))
+            for field in ("streaming", "group_limits", "spill_allowed"):
+                self.assertIs(plan[field], True, field)
             for extra in ([], ["--group-stats"]):
                 p = run(self.program, [*flags, *extra, *query])
                 self.assertEqual((p.returncode, len(p.stdout)), (0, 281))
@@ -1402,7 +1404,8 @@ class AgentCLI(unittest.TestCase):
             rows = list(map(json.loads, p.stdout.splitlines()))
             self.assertEqual([r["file"] for r in rows], names)
             self.assertEqual([r["format"] for r in rows], ["json", "csv", "yaml", "json"])
-            self.assertEqual([r["streaming"] for r in rows], [True, True, False, True])
+            for row, expected in zip(rows, (True, True, False, True)):
+                self.assertIs(row["streaming"], expected, row["file"])
             self.assertNotIn(b"private-marker", p.stdout)
             self.assertNotIn(b"$marker", p.stdout)
             limits = ["-s", "--max-group-bytes", "4096"]
