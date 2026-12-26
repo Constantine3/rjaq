@@ -170,7 +170,11 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
         if comment {
             return Err("unexpected YAML content after comment".to_string());
         }
-        if super::marker(line.as_bytes(), b"---") || super::marker(line.as_bytes(), b"...") {
+        // Only the first node needs this syntax check. Document boundaries
+        // use the raw line above and in next_yaml. Indented markers fold as text.
+        if out.is_empty()
+            && (super::marker(line.as_bytes(), b"---") || super::marker(line.as_bytes(), b"..."))
+        {
             return Err("invalid YAML plain scalar".to_string());
         }
         let mut end = line.len();

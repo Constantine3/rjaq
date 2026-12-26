@@ -1300,10 +1300,18 @@ class Flags(unittest.TestCase):
                 self.check(read, source, expected)
                 self.check(convert, source, expected)
 
+        for args in (read, convert):
+            for prefix in (b"&r\nabc\n  ", b" &r\nabc\n  ", b" &r\n  abc\n  ", b" &r\n  abc\n   "):
+                for marker in (b"---", b"..."):
+                    with self.subTest(args=args, prefix=prefix, marker=marker):
+                        self.check(args, prefix + marker + b"\n", b'"abc ' + marker + b'"\n')
+                        self.check(args, prefix + marker + b" more # end\n", b'"abc ' + marker + b' more"\n')
+            self.check(args, b"&r\nabc\n...\n", b'"abc"\n')
+            self.check(args, b"&r\nabc\n---\nnext\n", b'"abc"\n"next"\n')
+
         invalid = [
             (b" &r\n[1]\n[2]\n", b"unexpected YAML indentation"),
             (b" &r\nabc\nx: 1\n", b"unexpected YAML mapping"),
-            (b" &r\nabc\n  ...\n", b"invalid YAML plain scalar"),
             (b" &r\n[1] [2]\n", b"unexpected content after YAML collection"),
             (b" &r\n{x: 1} {y: 2}\n", b"unexpected content after YAML collection"),
             (b" &r\nabc # end\nsecond\n", b"unexpected YAML content after comment"),
