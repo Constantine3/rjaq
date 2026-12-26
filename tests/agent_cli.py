@@ -875,6 +875,7 @@ class AgentCLI(unittest.TestCase):
 
     def assert_group_counts(self, stats, counts, size):
         for key, expected in zip(("input_rows", "group_count", "output_rows", "output_bytes"), (*counts, size)):
+            self.assertIn(key, stats)
             self.assertTrue(same(stats[key], expected), f"{key}: expected {expected!r}, got {stats[key]!r}")
 
     def test_group_count_types(self):
@@ -924,13 +925,18 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n[2]\n"))
             self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
             first, second, error = map(json.loads, new.stderr.splitlines())
-            for i, (stats, path, rows, groups) in enumerate([(first, good, 3, 2), (second, other, 2, 1)]):
+            # Each file's byte count includes its own terminating LF.
+            for i, (stats, path, counts, size) in enumerate([
+                (first, good, (3, 2, 1), 6),
+                (second, other, (2, 1, 1), 4),
+            ]):
                 self.assertEqual(stats.pop("kind"), "group-stats")
                 self.assertNotIn("code", stats)
-                self.assertEqual(stats, json.loads(old.stderr.splitlines()[i]))
+                plain = json.loads(old.stderr.splitlines()[i])
+                self.assertEqual(stats, plain)
                 self.assertEqual((stats["file"], stats["plan"]), (str(path), "aggregate"))
-                self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]),
-                                 (rows, groups, 1))
+                self.assert_group_counts(plain, counts, size)
+                self.assert_group_counts(stats, counts, size)
             self.assertEqual(error["code"], "invalid_input")
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
                              ("diagnostic", "input", str(bad), 2))
