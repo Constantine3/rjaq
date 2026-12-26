@@ -1,0 +1,118 @@
+{
+  "observed": "2026-12-26",
+  "platform": "Linux x86-64",
+  "cpu": "AMD EPYC 7K62",
+  "logical_cpu": 6,
+  "python": "3.11.6",
+  "gnu_time": "time (GNU Time) 1.9",
+  "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "builds": [
+    {
+      "label": "rjaq before",
+      "kind": "development",
+      "revision": "cc42e3dea27ae35602274f82e65f16b143e51144",
+      "version_output": "rjaq 0.17.0",
+      "executable_sha256": "bf45b3c88267e0d2e9e4b217c6bd5572b972f28f2cd27b12f030915cdfbd8bb2",
+      "build_id": "4d4a206544eb0d27"
+    },
+    {
+      "label": "rjaq candidate",
+      "kind": "development",
+      "revision": "484adb04a73c5ca58102283c3b7163843a8ccac1",
+      "version_output": "rjaq 0.17.0",
+      "executable_sha256": "e96d5e455db6efc96b4f99502a3b0aacba7c4a2eb43be5c9190325d53c932813",
+      "build_id": "8216a09b8fe67919"
+    },
+    {
+      "tool": "jq",
+      "tag": "jq-1.8.2",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "release_asset": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "artifact_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "executable_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "version_output": "jq-1.8.2",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "build": "published"
+    },
+    {
+      "tool": "jaq",
+      "tag": "v3.2.0",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "release_asset": "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-gnu",
+      "artifact_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "executable_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "version_output": "jaq 3.2.0",
+      "build_id": "da96222803acbecdde01dfef1ad952d2ef1c5e8e",
+      "build": "published"
+    },
+    {
+      "tool": "gojq",
+      "tag": "v0.12.21",
+      "revision": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "release_asset": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "artifact_sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+      "executable_sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "version_output": "gojq 0.12.21 (rev: d12562d/go1.27.4)",
+      "build_id": "51c8137f7c123616424c61c83d847ed5f30cc059",
+      "build": "published"
+    },
+    {
+      "tool": "qj",
+      "tag": "v0.3.0",
+      "revision": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "release_asset": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "artifact_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "executable_sha256": "5a8fbc36b561f516e5294d3fbeea2b51a65736eed9451064a435d443e2ee776d",
+      "version_output": "qj 0.3.0",
+      "build_id": "5f83e88116b45a5e2673df8297c1abedd398b61e",
+      "build": "tagged source",
+      "reason": "The published binary requires GLIBC_2.39. The host has glibc 2.38.",
+      "command": "cargo +nightly-2026-08-15 build --locked --offline --release -j 3 --bin qj"
+    },
+    {
+      "tool": "sjq",
+      "tag": "v0.4.1",
+      "revision": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "release_asset": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "artifact_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "executable_sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "version_output": "sjq 0.4.1 (simdjson 5.3.0)",
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25",
+      "build": "published"
+    },
+    {
+      "tool": "zq",
+      "tag": "v0.2.3",
+      "revision": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "release_asset": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "artifact_sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+      "executable_sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "version_output": "zq 0.2.3",
+      "build_id": null,
+      "build": "published"
+    },
+    {
+      "tool": "yq",
+      "tag": "v4.55.1",
+      "revision": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "release_asset": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64",
+      "artifact_sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "executable_sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "version_output": "yq (https://github.com/mikefarah/yq/) version v4.55.1",
+      "build_id": "bd02392f2a6150fe022080f7bb4d48c79bc5f10d",
+      "build": "published"
+    },
+    {
+      "tool": "jj",
+      "tag": "v1.9.2",
+      "revision": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "release_asset": "https://github.com/tidwall/jj/releases/download/v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
+      "artifact_sha256": "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
+      "executable_sha256": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+      "version_output": "jj - JSON Stream Editor 1.9.2",
+      "build_id": null,
+      "build": "published",
+      "digest_source": "Computed locally from the release archive. The release API supplied no digest."
+    }
+  ]
+}

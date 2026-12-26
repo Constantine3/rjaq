@@ -1609,14 +1609,13 @@ string of 8 or 64 MiB. With the larger string, the median peak RSS for both
 indexed defaults fell from 66.641 to 2.469 MiB. Every run printed exactly
 `314\n`, exited 0 and left stderr empty.
 
-The two development builds both print `rjaq 0.17.0`. Each executable matched
-its [Rattle verdict](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-The [stable comparison](#stable-releases) uses published binaries separately.
-
-| Role | Source revision | Executable SHA-256 |
-|---|---|---|
-| before | [cc42e3d](https://github.com/Constantine3/rjaq/commit/cc42e3dea27ae35602274f82e65f16b143e51144) | `bf45b3c88267e0d2e9e4b217c6bd5572b972f28f2cd27b12f030915cdfbd8bb2` |
-| rjaq | [484adb0](https://github.com/Constantine3/rjaq/commit/484adb04a73c5ca58102283c3b7163843a8ccac1) | `e96d5e455db6efc96b4f99502a3b0aacba7c4a2eb43be5c9190325d53c932813` |
+On 2026-12-26 we measured two development builds,
+[rjaq before](https://github.com/Constantine3/rjaq/commit/cc42e3dea27ae35602274f82e65f16b143e51144)
+and [rjaq candidate](https://github.com/Constantine3/rjaq/commit/484adb04a73c5ca58102283c3b7163843a8ccac1).
+Both matched their [Rattle verdicts](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The [build record](benchmarks/indexed-builds-cc42e3d-484adb0.json) identifies
+the executables and measurement environment. The [stable comparison](#stable-releases)
+uses published binaries separately.
 
 The [indexed samples](benchmarks/indexed-defaults-cc42e3d-484adb0.jsonl)
 use `.messages[0].usage.total_tokens` as the direct path. The zero and empty
@@ -1630,7 +1629,7 @@ can change meaning if moved through a pipe.
 Cells show independent medians of wall time in ms and peak RSS in MiB.
 Time includes process launch. Percentages use unrounded medians.
 
-| Content | Query | Before (ms / MiB) | With #268 (ms / MiB) | Time change |
+| Content | Query | rjaq before (ms / MiB) | rjaq candidate (ms / MiB) | Time change |
 |---|---|---:|---:|---:|
 | 8 MiB | Direct | 6.822 / 2.391 | 7.084 / 2.469 | +3.85% |
 | 8 MiB | Zero | 13.120 / 10.641 | 7.115 / 2.469 | -45.77% |
@@ -1654,7 +1653,7 @@ entire input record, including skipped siblings.
 <details>
 <summary>Object-field controls with the same before and after binaries</summary>
 
-| Case | Before (ms / MiB) | With #268 (ms / MiB) | Time change |
+| Case | rjaq before (ms / MiB) | rjaq candidate (ms / MiB) | Time change |
 |---|---:|---:|---:|
 | `prompt8.direct` | 6.830 / 2.391 | 7.036 / 2.344 | +3.02% |
 | `prompt8.zero` | 6.963 / 2.391 | 7.197 / 2.469 | +3.36% |
@@ -1672,7 +1671,7 @@ entire input record, including skipped siblings.
 ### Reproduce the indexed path measurements
 
 The measurements used Linux x86-64 on logical CPU 6 of an AMD EPYC 7K62,
-Python 3.11.6 and GNU time 1.9. Each suite ran one warm-up round and seven
+Python and GNU time. Each suite ran one warm-up round and seven
 measured rounds in shuffled order with seed 617. Build each revision above
 with `./scripts/setup.sh` and compare `bazel-bin/rjaq` with
 `bazel-bin/rjaq.verdict`. Copy the two verified binaries into
@@ -1713,26 +1712,26 @@ Cells show median ms / peak MiB for the 64 MiB string. The same
 
 | Linux x86-64 build | Direct | Zero | Empty |
 |---|---:|---:|---:|
-| rjaq cc42e3d | 33.368 / 2.391 | 82.315 / 66.641 | 83.662 / 66.641 |
-| rjaq 484adb0 | 35.460 / 2.469 | 35.590 / 2.469 | 35.582 / 2.469 |
-| [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | 673.497 / 130.285 | 682.953 / 130.285 | 694.862 / 130.285 |
-| [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) | 314.491 / 152.359 | 316.612 / 152.398 | 317.038 / 152.398 |
-| [gojq 0.12.21](https://github.com/itchyny/gojq/releases/tag/v0.12.21) | 346.542 / 263.406 | 344.848 / 263.406 | 348.340 / 263.406 |
-| [6/qj 0.3.0](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2) | 82.073 / 203.531 | 80.921 / 203.527 | 82.442 / 203.594 |
-| [simdjson/sjq 0.4.1](https://github.com/simdjson/sjq/releases/tag/v0.4.1) | excluded | 74.205 / 129.785 | 72.585 / 129.785 |
-| [Enriquefft/zq 0.2.3](https://github.com/Enriquefft/zq/releases/tag/v0.2.3) | 181.509 / 193.207 | 179.558 / 193.203 | 177.630 / 193.207 |
+| rjaq before | 33.368 / 2.391 | 82.315 / 66.641 | 83.662 / 66.641 |
+| rjaq candidate | 35.460 / 2.469 | 35.590 / 2.469 | 35.582 / 2.469 |
+| [jq](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | 673.497 / 130.285 | 682.953 / 130.285 | 694.862 / 130.285 |
+| [jaq](https://github.com/01mf02/jaq/releases/tag/v3.2.0) | 314.491 / 152.359 | 316.612 / 152.398 | 317.038 / 152.398 |
+| [gojq](https://github.com/itchyny/gojq/releases/tag/v0.12.21) | 346.542 / 263.406 | 344.848 / 263.406 | 348.340 / 263.406 |
+| [6/qj](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2) | 82.073 / 203.531 | 80.921 / 203.527 | 82.442 / 203.594 |
+| [simdjson/sjq](https://github.com/simdjson/sjq/releases/tag/v0.4.1) | excluded | 74.205 / 129.785 | 72.585 / 129.785 |
+| [Enriquefft/zq](https://github.com/Enriquefft/zq/releases/tag/v0.2.3) | 181.509 / 193.207 | 179.558 / 193.203 | 177.630 / 193.207 |
 
 The direct sjq query returned `314` and status 0 for the malformed tail.
 Both alternatives rejected it. Keep validating skipped data in rjaq even
 when the result is already known. The plain rjaq path again took longer
 and used more memory than the previous build at both sizes.
 
-**Native commands.** [Mike Farah yq 4.55.1](https://github.com/mikefarah/yq/releases/tag/v4.55.1)
+**Native commands.** [Mike Farah yq](https://github.com/mikefarah/yq/releases/tag/v4.55.1)
 used `-p json -o json -I=0`. For the empty case we replaced `// empty`
 with `| select(. != false and . != null)` because the literal command gave
 a lexer error. The three 64 MiB results were 846.803 / 785.957,
 843.434 / 786.082 and 852.652 / 786.082 respectively.
-[tidwall/jj 1.9.2](https://github.com/tidwall/jj/releases/tag/v1.9.2)
+[tidwall/jj](https://github.com/tidwall/jj/releases/tag/v1.9.2)
 with `-n messages.0.usage.total_tokens` printed nothing for missing,
 null and out-of-range values and accepted the invalid tail. Its key path
 does not implement the fallback operators. Appending either suffix
@@ -1749,8 +1748,8 @@ yq 的原生写法单列，jj 三项均未纳入计时。上表为 64 MiB 正文
 <summary>Repeat the peer checks and timings</summary>
 
 Use the release builds above and the two verified rjaq executables. The
-qj release required GLIBC_2.39 on this glibc 2.38 host, so we built its
-linked commit with `cargo +nightly-2026-08-15 build --locked --release --bin qj`.
+qj release required a newer C library, so we built its tagged source with
+the locked dependencies and command in the build record.
 Check the local binaries against the hashes in the sample file. Use the
 recorded arguments on each fixture from `checks` with regular-file stdin.
 For example, this invalid tail must be rejected even when a fallback is used.
