@@ -236,9 +236,14 @@ def limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
 
 
+def load_case_log(log):
+    with log.open(encoding="utf-8", newline="\n") as fh:
+        return [json.loads(line) for line in fh]
+
+
 def run_suite(work, candidate, timeout, name, executable):
     log = work / "cases.jsonl"
-    log.write_text("")
+    log.write_text("", encoding="utf-8")
     env = dict(os.environ, RJAQ_BINARY=str(candidate), RJAQ_TIMEOUT=str(timeout), RJAQ_LOG=str(log))
     cwd = work / name.parts[0]
     listed = subprocess.check_output([executable, "--list"], cwd=cwd, text=True)
@@ -248,7 +253,7 @@ def run_suite(work, candidate, timeout, name, executable):
     if cp.returncode:
         print(cp.stdout)
         cp.check_returncode()
-    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    rows = load_case_log(log)
     if not tests or tests != {r["test"] for r in rows}:
         raise RuntimeError(f"{name}: collected cases differ from libtest inventory")
     return rows
