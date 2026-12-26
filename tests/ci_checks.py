@@ -318,8 +318,8 @@ def main():
         check_benchmarks(work, check)
         check_compiler_mismatch(work)
         check_differential_failure(work)
-        check_planner_failure(work)
         check_limit_replays(work)
+        check_planner_failure(work)
     for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths"):
         print(f"Running tests/{suite}.py", flush=True)
         subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
