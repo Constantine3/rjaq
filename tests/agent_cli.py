@@ -484,14 +484,26 @@ class AgentCLI(unittest.TestCase):
     def test_capability_consumer(self):
         # The scripting guide reads only fields it understands. No result
         # means the caller should try the harmless compatibility probe.
-        query = ('select(.schema == 1 and (.options | type == "array")) '
-                 '| .options | any(. == "--ascii-output")')
-        records = (b'{"schema":1,"options":["--ascii-output"],"future":true}\n'
-                   b'{"schema":1,"options":["--other"]}\n'
-                   b'{"schema":2,"options":["--ascii-output"]}\n'
-                   b'{"schema":1}\n')
-        p = run(self.program, ["-c", query], records)
-        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"true\nfalse\n", b""))
+        query = ('select(length == 1) | .[0] '
+                 '| select(type == "object" and (.schema | tojson == "1") '
+                 'and (.options | type == "array")) '
+                 '| .options '
+                 '| select(all(.[]; type == "string" and test("^--[a-z][a-z0-9]*(-[a-z0-9]+)*$"))) '
+                 '| any(. == "--ascii-output")')
+        present = b'{"schema":1,"options":["--ascii-output"],"future":true}\n'
+        absent = b'{"schema":1,"options":["--other"]}\n'
+        for data, expected in [
+            (present, b"true\n"), (absent, b"false\n"), (b'{"schema":1,"options":[]}', b"false\n"),
+            (present + absent, b""), (b"", b""), (b'{"schema":2,"options":[]}', b""),
+            (b'{"schema":1.00000000000000001,"options":["--help"]}', b""),
+            (b'{"schema":1.0,"options":[]}', b""), (b'{"schema":1e0,"options":[]}', b""),
+            (b'{"schema":"1","options":[]}', b""),
+            (b'{"schema":1}', b""), (b'{"schema":1,"options":[null]}', b""),
+            (b'{"schema":1,"options":["--ascii-output","bad"]}', b""),
+        ]:
+            with self.subTest(data=data):
+                p = run(self.program, ["-sc", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
     def test_capabilities_must_be_standalone(self):
         flag = "--capabilities"
