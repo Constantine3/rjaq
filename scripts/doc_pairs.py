@@ -49,12 +49,13 @@ def sections(path):
             if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
                 fence = ""
             else:
-                examples[-1].append(line.rstrip())
+                # A space or tab after a shell backslash changes its meaning.
+                examples[-1].append(line.removesuffix("\n"))
         elif comment or line.lstrip().startswith("<!--"):
             comment = "-->" not in line
         elif match := FENCE.match(line):
             fence = match[1]
-            examples.append([line[match.end():].rstrip()])
+            examples.append([line[match.end():].removesuffix("\n")])
         elif match := HEADING.match(line):
             yield Section(level, heading, "".join(body), "".join(prose), examples)
             level, heading = len(match[1]), match[2]
@@ -67,7 +68,7 @@ def sections(path):
             expanded = line.expandtabs(4)
             indent = len(expanded) - len(expanded.lstrip(" "))
             if line.strip() and indent >= list_indent + 4:
-                examples.append([line.rstrip()])
+                examples.append([line.removesuffix("\n")])
             else:
                 if item := ITEM.match(line):
                     list_indent = item.end()
@@ -122,8 +123,14 @@ def resolve(source, target, label, pairs, destinations):
     url = urlsplit(target)
     if url.scheme or url.netloc:
         # Archived rjaq guides also have localized siblings. Never fetch them.
-        if target.startswith("https://github.com/Constantine3/rjaq/blob/"):
-            return target.replace(".zh-CN.md", ".md")
+        if source in pairs and target.startswith("https://github.com/Constantine3/rjaq/blob/"):
+            # Match /owner/repo/blob/revision/path against known pairs.
+            parts = url.path.split("/", 5)
+            if len(parts) == 6 and (name := unquote(parts[5])) in pairs:
+                if source.endswith(".zh-CN.md") != name.endswith(".zh-CN.md"):
+                    raise ValueError(f"{source} -> {target} must link to {pairs[name]}")
+                parts[5] = pairs[name] if name.endswith(".zh-CN.md") else name
+                return url._replace(path="/".join(parts)).geturl()
         return target
     path = unquote(url.path)
     name = posixpath.normpath(posixpath.join(posixpath.dirname(source), path)) if path else source

@@ -44,6 +44,9 @@ def check_pages(work, check):
     homes = [work / "README.md", work / "README.zh-CN.md"]
     example = """`preamble`
 
+    echo example \\
+      continued
+
 # {title}
 
 {switch}
@@ -52,6 +55,7 @@ def check_pages(work, check):
 ![Image](../rjaq-logo.png)
 ![Benchmark](../public-benchmarks{locale}.svg)
 [![Logo]( ../rjaq-logo.png )]( ../guide{locale}.md )
+[Archive](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/roadmap{locale}.md)
 
 ## {heading}
 
@@ -99,6 +103,11 @@ printf true
         check(1, diagnostic)
         path.write_text(original)
 
+    for command, path in (("rjaq -cs --max-group-bytes 1048576 \\", homes[1]), ("    echo example \\", zh)):
+        for trailing in (" ", "\t"):
+            reject(path, command + "\n", command + trailing + "\n", "commands and examples")
+    reject(zh, "/docs/roadmap.zh-CN.md", "/docs/roadmap.md", "must link to docs/roadmap.zh-CN.md")
+    reject(en, "/docs/roadmap.md", "/docs/roadmap.zh-CN.md", "must link to docs/roadmap.md")
     reject(homes[1], "%E6%9E%84%E5%BB%BA-1", "构建", "Mismatch in README section")
     reject(homes[1], "[安装](#安装) · [性能对比](#性能对比)", "[安装](#性能对比) · [性能对比](#安装)",
            "Mismatch in README section")
