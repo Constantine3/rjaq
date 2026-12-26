@@ -306,15 +306,15 @@ def main():
         builds = [identity(p, 5) for p in programs]
         for side, build, program in zip(("before", "after"), builds, programs):
             result, errors = probe_preflight(program, 5)
+            labels = ["timeout", *errors] if result.status is None else errors
+            if result.status is None or "stdin" in errors or "files" in errors:
+                raise ValueError(f"{side}: --check -n true failed isolation ({', '.join(labels)})")
             observed = not errors
             if args.agent_cli is not None:
                 expected = args.agent_cli in (side, "both")
                 if observed != expected:
                     requirement = "expected" if expected else "unexpected"
-                    detail = ""
-                    if errors:
-                        labels = ["timeout", *errors] if result.status is None else errors
-                        detail = f" ({', '.join(labels)})"
+                    detail = f" ({', '.join(labels)})" if labels else ""
                     raise ValueError(f"{side}: {requirement} silent success from --check -n true{detail}")
             build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
