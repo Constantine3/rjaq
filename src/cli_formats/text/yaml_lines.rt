@@ -158,7 +158,13 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
     let mut comment = false;
     for raw in lines {
         if super::marker(raw.as_bytes(), b"...") { break; }
-        let line = raw.trim_matches(horizontal);
+        // The document reader still needs the first node's physical column
+        // to distinguish an indented marker from a document boundary.
+        let line = if out.is_empty() {
+            raw.trim_end_matches(horizontal)
+        } else {
+            raw.trim_matches(horizontal)
+        };
         if line.is_empty() {
             blank = blank.saturating_add(1);
             continue;
@@ -169,13 +175,6 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
         }
         if comment {
             return Err("unexpected YAML content after comment".to_string());
-        }
-        // Only the first node needs this syntax check. Document boundaries
-        // use the raw line above and in next_yaml. Indented markers fold as text.
-        if out.is_empty()
-            && (super::marker(line.as_bytes(), b"---") || super::marker(line.as_bytes(), b"..."))
-        {
-            return Err("invalid YAML plain scalar".to_string());
         }
         let mut end = line.len();
         let mut space = false;
@@ -231,7 +230,7 @@ pub(super) fn prepare(
         let gap = if at_root && anchored { 0 } else { gap };
         let mut value = line.trim_start_matches(horizontal);
         let mut parent = line.len().saturating_sub(value.len());
-        if let Some(rest) = value.strip_prefix("--- ").or_else(|| value.strip_prefix("---\t")) {
+        if let Some(rest) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("---\t")) {
             value = rest.trim_start_matches(horizontal);
         }
         // An explicit root scalar indent is relative to the document, not
@@ -240,7 +239,7 @@ pub(super) fn prepare(
         if at_root {
             let anchor = super::standalone_anchor(value)?;
             anchored = anchored || anchor;
-            at_root = value == "---" || value.starts_with('%') || anchor
+            at_root = line == "---" || line.starts_with('%') || anchor
                 || (value.starts_with('!') && super::yaml_property(value).is_none());
             let node = super::after_yaml_tag(value);
             if node.starts_with('|') || node.starts_with('>') {

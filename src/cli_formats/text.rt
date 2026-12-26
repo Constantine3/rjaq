@@ -507,7 +507,6 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         if anchored_root {
             let body = after_yaml_tag(text);
             if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}'))
-                || (depth == 0 && (marker(body.as_bytes(), b"---") || marker(body.as_bytes(), b"...")))
                 || colon(body).is_some()
             {
                 return Err("invalid YAML plain scalar".to_string());
