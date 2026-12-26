@@ -25,6 +25,8 @@
   类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
 - 使用 `//` 选择路径时，`input` 或 `inputs` 未被捕获的读取错误现会中止编辑，
   避免 `path`、`=` 或 `|=` 将文件替换为空文件。参见[升级说明](docs/scripting.zh-CN.md)。
+- `reduce` 和 `foreach` 首次读取 `input` 失败时，即使初始表达式没有产生值，
+  也会报告错误，避免 `-i` 或 `-o` 将文件清空。
 - XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。
   `doctype.external` 字符串现在包含引号。[自行构造该字段](docs/guide.zh-CN.md)时也要加引号，
   否则输出会失败。

@@ -432,7 +432,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }),
         Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
         Expr::Fold(each, values, pat, args) => {
-            let xs = source::Values::new(values, input, env);
+            let xs = source::Values::new(values, input, env)?;
             trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 trace_fold(&xs, 0, *each, pat, args, x, env, path, emit)
             })
