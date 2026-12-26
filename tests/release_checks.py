@@ -43,8 +43,10 @@ def check_download_example(path, heading, tag):
             continue
         if line.startswith("```"):
             fenced = not fenced
-        if not fenced and re.match(r"^#{1,3}[ \t]", line):
-            active = line.rstrip(" \t") == f"### {heading}"
+        if not fenced and (title := re.fullmatch(r" {0,3}(#{1,3})(?:[ \t]+(.*))?", line)):
+            # A separated run of closing hashes is decoration in an ATX heading.
+            name = re.sub(r"[ \t]+#+[ \t]*$", "", title[2] or "").rstrip(" \t")
+            active = title[1] == "###" and name == heading
             if active:
                 sections.append([])
         elif active:
@@ -57,7 +59,9 @@ def check_download_example(path, heading, tag):
     version = release.version(tag)
     link = f"[rjaq {version}]({release.DOWNLOAD.removesuffix('/download')}/tag/{tag})"
     prose = "\n".join(section[:start] + section[end + 1:])
-    require(prose.lstrip(" \t\n").startswith(link) and prose.count("/releases/") == 1,
+    # Four spaces or a tab at the start of a paragraph make an indented code block.
+    first = next((line for line in section[:start] if line.strip(" \t")), "")
+    require(re.match(r" {0,3}" + re.escape(link), first) and prose.count("/releases/") == 1,
             f"release link must be {link}")
 
     # Check the complete chain in order, including the status guards. A correct
@@ -207,6 +211,8 @@ class ReleaseChecks(unittest.TestCase):
             for targets in (guides[:1], guides[1:], guides):
                 for original, wrong, fact in [
                     (f"[rjaq {later}]", f"[rjaq {current}]", "release link"),
+                    (f"[rjaq {later}]", f"    [rjaq {later}]", "release link"),
+                    (f"[rjaq {later}]", f"\t[rjaq {later}]", "release link"),
                     (f"/tag/v{later}", f"/tag/v{current}", "release link"),
                     (f"/download/v{later}", f"/download/v{current}", "URL"),
                     (f"$url/{release.ASSET}", "$url/other", "binary download"),
@@ -233,15 +239,25 @@ class ReleaseChecks(unittest.TestCase):
                             self.check_repository_versions(root)
 
             for path, text in originals.items():
+                (root / path).write_text(text)
+            for path, text in originals.items():
                 hidden = text.replace("```sh\nurl=", "<!--\n```sh\nurl=", 1)
                 end = f"# rjaq {later}\n```"
                 (root / path).write_text(hidden.replace(end, end + "\n-->", 1))
                 with self.assertRaisesRegex(ValueError, rf"{path}: direct download .*visible"):
                     self.check_repository_versions(root)
-                for ambiguous in ("", text + "\n" + text):
+                heading = "### Direct download" if path == guides[0] else "### 直接下载"
+                start = text.index(heading)
+                stop = text.index("\n##", start)
+                copy = text[start:stop].replace(later, current)
+                duplicate = text[:stop] + "\n" + copy.replace(heading, heading + " ###", 1) + text[stop:]
+                for ambiguous in ("", text + "\n" + text, duplicate):
                     (root / path).write_text(ambiguous)
                     with self.assertRaisesRegex(ValueError, rf"{path}: direct download needs one section"):
                         self.check_repository_versions(root)
+                visible = text.replace(heading, "   " + heading + "\t## ", 1)
+                (root / path).write_text(visible.replace(f"[rjaq {later}]", f"   [rjaq {later}]", 1))
+                self.check_repository_versions(root)
                 (root / path).write_text(text)
 
     def test_assets(self):
