@@ -3,6 +3,39 @@ use super::{block, calculate, limb};
 use crate::json::Value;
 use crate::parser::Op;
 
+fn ratio_bits(a: &Value, b: &Value) -> u64 {
+    let Value::Float(result) = crate::ops::binary(Op::Div, a, b).unwrap() else {
+        panic!("expected a binary64 quotient");
+    };
+    result.to_bits()
+}
+
+#[test]
+fn wide_integer_ratios_round_once() {
+    let wide = |n: i64| Value::Big(format!("{}{}", n, "0".repeat(400)));
+    assert!(ratio_bits(&wide(5), &wide(4)) == 1.25f64.to_bits());
+    assert!(ratio_bits(&wide(-5), &wide(2)) == (-2.5f64).to_bits());
+    assert!(ratio_bits(&Value::Int(0), &wide(-1)) == (-0.0f64).to_bits());
+    assert!(ratio_bits(&wide(1), &Value::Int(1)) == f64::INFINITY.to_bits());
+    let scale = 1i64 << 53;
+    assert!(ratio_bits(&wide(scale + 1), &wide(scale)) == 1.0f64.to_bits());
+    assert!(ratio_bits(&wide(scale + 3), &wide(scale)) == 0x3ff0_0000_0000_0002);
+}
+
+#[test]
+fn subnormal_integer_ratios_round_at_the_final_precision() {
+    let mut denominator = Value::Int(1i64 << 55);
+    for _ in 0..17 {
+        denominator = calculate(Op::Mul, &denominator, &Value::Int(1i64 << 60)).unwrap();
+    }
+    // The denominator is 2^1075. Half a unit rounds to zero, one and
+    // a half to two, and the last midpoint carries into the normal range.
+    assert!(ratio_bits(&Value::Int(1), &denominator) == 0);
+    assert!(ratio_bits(&Value::Int(2), &denominator) == 1);
+    assert!(ratio_bits(&Value::Int(3), &denominator) == 2);
+    assert!(ratio_bits(&Value::Int((1i64 << 53) - 1), &denominator) == 1u64 << 52);
+}
+
 #[test]
 fn all_digit_bytes() {
     for byte in 0u8..=255 {

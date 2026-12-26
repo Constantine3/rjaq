@@ -1,0 +1,72 @@
+//! Round an integer ratio once, even if either operand would become infinity.
+use super::{block, less, magnitude, subtract, text, Block};
+use crate::json::Value;
+
+fn double(x: &mut Vec<Block>) {
+    let mut carry = false;
+    for part in x.iter_mut() {
+        let (next, high) = block::add(*part, *part, carry);
+        *part = next;
+        carry = high;
+    }
+    if carry {
+        x.push(Block { low: 1, high: 0 });
+    }
+}
+
+fn quotient(mut x: Vec<Block>, mut y: Vec<Block>) -> Result<u64, String> {
+    if y.is_empty() {
+        return Err("expected a nonzero divisor".to_string());
+    }
+    if x.is_empty() {
+        return Ok(0);
+    }
+
+    // Scale to 1 <= x/y < 2. Stop at the minimum normal exponent even
+    // when the leading bit is zero, so subnormals use the same rounding.
+    let mut exponent = 1023u64;
+    while !less(&x, &y) {
+        if exponent >= 2047 {
+            return Ok(f64::INFINITY.to_bits());
+        }
+        double(&mut y);
+        exponent += 1;
+    }
+    while exponent > 1 && less(&x, &y) {
+        double(&mut x);
+        exponent -= 1;
+    }
+    if less(&x, &y) {
+        exponent = 0;
+    } else {
+        subtract(&mut x, &y)?;
+    }
+
+    // x is the exact remainder, always below y. Emit the 52 stored bits
+    // and compare twice the remaining fraction with one for ties to even.
+    let mut bits = exponent;
+    for _ in 0..52 {
+        double(&mut x);
+        bits <<= 1;
+        if !less(&x, &y) {
+            subtract(&mut x, &y)?;
+            bits |= 1;
+        }
+    }
+    double(&mut x);
+    if !less(&x, &y) && (less(&y, &x) || bits & 1 != 0) {
+        // Carrying into the exponent handles both normal boundaries and overflow.
+        bits = bits.checked_add(1).ok_or_else(|| "integer size overflow".to_string())?;
+    }
+    Ok(bits)
+}
+
+pub fn divide(a: &Value, b: &Value) -> Result<Value, String> {
+    let left = text(a)?;
+    let right = text(b)?;
+    let negative = left.starts_with('-') != right.starts_with('-');
+    let x = magnitude(left.trim_start_matches('-'))?;
+    let y = magnitude(right.trim_start_matches('-'))?;
+    let sign = if negative { 1u64 << 63 } else { 0 };
+    Ok(Value::Float(f64::from_bits(sign | quotient(x, y)?)))
+}
