@@ -25,6 +25,8 @@ class Result:
     stderr: bytes = b""
     files: dict = field(default_factory=dict)
     events: dict = field(default_factory=dict)
+    modes: dict = field(default_factory=dict)
+    readback: Optional["Result"] = None
 
 
 @dataclass
@@ -36,6 +38,8 @@ class Case:
     initial: dict = field(default_factory=dict)
     # Only the two documented 0.14.0 behaviors in #119 and #20 differ.
     legacy: Optional[Result] = None
+    initial_modes: dict = field(default_factory=dict)
+    readback: list = field(default_factory=list)
 
     def answer(self, version, agent):
         if self.name == "explain" and not agent:
@@ -74,6 +78,47 @@ def record_io_case():
     args = ["--json-errors", "--from", "csv", "-nc", "inputs", "first.csv", "."]
     error = dict(kind="diagnostic", file=".", category="io", status=2)
     return Case("record-io", args, b"", Result(2, b"[1]\n", files=files, events={"stderr": [error]}), files)
+
+
+def cbor_edit_cases():
+    # Pin both the writer bytes and the complete LF-delimited item sequence.
+    # JSON 1 + LF is also two valid CBOR integers, -18 and 10.
+    source = "n.cbor"
+    original = {source: b"\x01"}
+    modes = {source: 0o640}
+    for name, flag in (("short", "-i"), ("long", "--in-place")):
+        for writer, options, data, items in [
+            ("default", [], b"1\n", b"-18\n10\n"),
+            ("from", ["--from", "cbor"], b"1\n", b"-18\n10\n"),
+            ("to", ["--to", "cbor"], b"\x01", b"1\n"),
+        ]:
+            args = ["-c", flag, *options, ".", source]
+            files = {source: data}
+            read = Result(0, items, files=files, modes=modes)
+            yield Case(f"cbor-edit-{name}-{writer}", args, b"",
+                       Result(0, files=files, modes=modes, readback=read),
+                       original, initial_modes=modes, readback=["-c", ".", source])
+
+            # The first item can already have reached the staging file.
+            broken = {source: b"\x01\x18"}
+            event = dict(kind="diagnostic", category="input", file=source, status=5, code="invalid_input")
+            yield Case(f"cbor-edit-{name}-{writer}-truncated", ["--json-errors", *args], b"",
+                       Result(5, files=broken, modes=modes, events={"stderr": [event]}),
+                       broken, initial_modes=modes)
+
+    for dest, writer, data, reader in [
+        ("sink.cbor", None, b"\x01", []),
+        ("sink.json", None, b"1\n", []),
+        ("sink.json", "cbor", b"\x01", ["--from", "cbor"]),
+        ("sink.cbor", "json", b"1\n", ["--from", "json"]),
+    ]:
+        options = ["--to", writer] if writer else []
+        files = {**original, dest: data}
+        permissions = {**modes, dest: 0o600}
+        read = Result(0, b"1\n", files=files, modes=permissions)
+        yield Case(f"cbor-edit-{dest}-{writer or 'auto'}", ["-c", "-o", dest, *options, ".", source], b"",
+                   Result(0, files=files, modes=permissions, readback=read),
+                   original, initial_modes=modes, readback=["-c", *reader, ".", dest])
 
 
 def event_cases():
@@ -145,29 +190,44 @@ def has_preflight(program, timeout):
 
 
 def execute(program, case, timeout):
+    def capture(args, data):
+        try:
+            p = invoke(program, args, data, cwd, timeout)
+        except subprocess.TimeoutExpired as e:
+            p = subprocess.CompletedProcess(args, None, e.stdout or b"", e.stderr or b"")
+        result = Result(p.returncode, p.stdout, p.stderr)
+        for path in cwd.iterdir():
+            # Never follow an unexpected link into the host filesystem.
+            regular = not path.is_symlink() and path.is_file()
+            result.files[path.name] = path.read_bytes() if regular else None
+            if case.initial_modes and regular:
+                result.modes[path.name] = path.stat().st_mode & 0o7777
+        return result
+
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
         for name, data in case.initial.items():
             (cwd / name).write_bytes(data)
-        try:
-            p = invoke(program, case.args, case.data, cwd, timeout)
-        except subprocess.TimeoutExpired as e:
-            p = subprocess.CompletedProcess(case.args, None, e.stdout or b"", e.stderr or b"")
-        files = {}
-        for path in cwd.iterdir():
-            # Never follow an unexpected link into the host filesystem.
-            files[path.name] = path.read_bytes() if not path.is_symlink() and path.is_file() else None
-        return Result(p.returncode, p.stdout, p.stderr, files)
+        for name, mode in case.initial_modes.items():
+            (cwd / name).chmod(mode)
+        result = capture(case.args, case.data)
+        if case.readback and result.status == 0 and result.files.get(case.readback[-1]) is not None:
+            result.readback = capture(case.readback, b"")
+        return result
 
 
 def differences(actual, expected, agent=False):
     errors = []
-    for key in ("status", "stdout", "stderr", "files"):
+    for key in ("status", "stdout", "stderr", "files", "modes"):
         value = getattr(actual, key)
         if key in expected.events:
             errors.extend(validate(key, value, expected.events[key], agent))
         elif value != getattr(expected, key):
             errors.append(key)
+    if actual.readback is not None and expected.readback is not None:
+        errors.extend("readback." + key for key in differences(actual.readback, expected.readback, agent))
+    elif actual.readback is not expected.readback:
+        errors.append("readback")
     return errors
 
 
@@ -176,8 +236,13 @@ def file_bytes(files):
 
 
 def snapshot(result):
-    return dict(status=result.status, stdout_hex=result.stdout.hex(), stderr_hex=result.stderr.hex(),
+    data = dict(status=result.status, stdout_hex=result.stdout.hex(), stderr_hex=result.stderr.hex(),
                 files_hex=file_bytes(result.files), events=result.events)
+    if result.modes:
+        data["modes"] = result.modes
+    if result.readback is not None:
+        data["readback"] = snapshot(result.readback)
+    return data
 
 
 def write_json(path, data):
@@ -205,9 +270,12 @@ def compare(case, programs, builds, out, timeout, allow_known):
         replay = dict(args=case.args, stdin_hex=case.data.hex(), initial_hex=file_bytes(case.initial),
                       before=snapshot(actual[0]), after=snapshot(actual[1]),
                       expected_before=snapshot(expected[0]), expected_after=snapshot(expected[1]))
+        if case.initial_modes:
+            replay.update(initial_modes=case.initial_modes, readback_args=case.readback)
         write_json(out / (case.name + ".json"), replay)
     return dict(id=case.name, outcome=outcome, changed=changed, before_errors=mismatches[0],
-                after_errors=mismatches[1], timed_out=[r.status is None for r in actual])
+                after_errors=mismatches[1], timed_out=[
+                    r.status is None or (r.readback is not None and r.readback.status is None) for r in actual])
 
 
 def probe_discovery(program, required, timeout, *, current=False):
@@ -276,8 +344,8 @@ def main():
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
     record_io = record_io_case()
-    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery", record_io.name],
-                        help="replay one case (record-io runs only when selected)")
+    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery", record_io.name, "cbor-edit"],
+                        help="replay one case or the opt-in cbor-edit group (record-io is also opt-in)")
     parser.add_argument("--discovery", choices=["neither", "before", "after", "both"],
                         help="check --capabilities, requiring an inventory on the specified sides")
     parser.add_argument("--current-inventory", action="store_true",
@@ -302,9 +370,13 @@ def main():
                     raise ValueError(f"{side}: {requirement} silent success from --check -n true")
             build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
-        selected = [record_io] if args.case == record_io.name else cases()
-        results = [compare(c, programs, builds, args.output, 5, args.allow_known)
-                   for c in selected if not args.case or c.name == args.case]
+        if args.case == "cbor-edit":
+            selected = cbor_edit_cases()
+        elif args.case == record_io.name:
+            selected = [record_io]
+        else:
+            selected = (c for c in cases() if not args.case or c.name == args.case)
+        results = [compare(c, programs, builds, args.output, 5, args.allow_known) for c in selected]
         check_discovery = args.discovery and args.case in (None, "discovery")
         if check_discovery:
             for side, build in zip(("before", "after"), builds):

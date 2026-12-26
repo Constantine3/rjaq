@@ -181,6 +181,34 @@ The default release cases stay unchanged.
 python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
 ```
 
+## Keep CBOR output when editing a file
+
+Work on a disposable copy. Select the writer with `--to cbor` and read
+the edited file back to check both values and item count. This example
+writes one integer and prints just `1` followed by LF.
+
+```sh
+printf '\001' > n.cbor
+rjaq -ic --to cbor . n.cbor
+rjaq -c . n.cbor
+```
+
+`--from cbor` selects only the reader. One invocation uses one writer, so
+run separate commands for files that need different output formats.
+`--check` cannot verify the input bytes, the write or the resulting items.
+Preserving `01` here does not guarantee byte-for-byte preservation of
+arbitrary CBOR.
+
+**Compatibility check.** On 0.17.0, `-i` alone defaults to JSON. Even with
+`--from cbor`, the example without an explicit writer stores `31 0a`.
+Reading those bytes as CBOR succeeds and yields two integers, `-18` and
+`10`. With `-o`, the destination extension selects the writer unless
+`--to` overrides it. Compare two local builds in a fresh report directory.
+
+```sh
+python3 tests/upgrade.py --before "$stable" --after "$dev" --agent-cli both --case cbor-edit --output cbor-edit
+```
+
 ## Protect edits that select a path with `//`
 
 On 0.17.0, `path(.[input] // .x)` can consume a read error while choosing
