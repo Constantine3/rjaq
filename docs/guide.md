@@ -1,5 +1,7 @@
 # Using and developing rjaq
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
 English | [简体中文](guide.zh-CN.md)
 
 [Project home](../README.md) · [Script upgrades](scripting.md) · [Roadmap](roadmap.md) · [AI benchmarks](ai-benchmarks.md)

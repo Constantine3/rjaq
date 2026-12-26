@@ -1,4 +1,4 @@
-# rjaq
+# <img src="docs/rjaq-logo.png" width="300" alt="rjaq">
 
 [English](README.md) | 简体中文
 

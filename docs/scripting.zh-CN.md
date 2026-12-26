@@ -1,5 +1,7 @@
 # 升级使用 rjaq 的脚本
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
 [English](scripting.md) | 简体中文
 
 [使用指南](guide.zh-CN.md) · [兼容性](compatibility.md#scripting-options) · [变更记录](../CHANGELOG.zh-CN.md)

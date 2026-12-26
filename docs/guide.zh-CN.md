@@ -1,5 +1,7 @@
 # rjaq 使用与开发指南
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
 [English](guide.md) | 简体中文
 
 [项目首页](../README.zh-CN.md) · [脚本升级](scripting.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.md)

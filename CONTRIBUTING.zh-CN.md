@@ -1,5 +1,7 @@
 # 参与 rjaq 开发
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](README.zh-CN.md)
+
 [English](CONTRIBUTING.md) | 简体中文
 
 你可以精简出错的查询、测试发行版、翻译示例或改进解释器。请遵守[行为准则](CODE_OF_CONDUCT.md)，
@@ -46,6 +48,11 @@ python3 tests/release_checks.py
 - 每次提交前运行 `python3 scripts/check-dialect.py` 并修复所有失败项。
   `./scripts/ci.sh check` 也会运行这项检查。
 - 同步更新英文和简体中文文档。运行 `python3 scripts/check-readmes.py` 并人工核对译文。
+- 两种语言共用同一张 [rjaq 标志](docs/rjaq-logo.png)。
+  [图表生成脚本](scripts/benchmark_charts.py)用陶土橙突出 rjaq，浅色模式用
+  `#B8745D`，深色模式用 `#D9957E`。
+  修改图表样式或[稳定版对比表](docs/ai-benchmarks.md#stable-releases)后，运行
+  `python3 scripts/benchmark_charts.py`，再检查中英文文档。
 - 优化时请遵循 [AGENTS.md](AGENTS.md)，对比改动前后的构建，记录各自的提交和 SHA-256
   摘要，把原始样本保存在 `docs/benchmarks/` 中，同时报告性能提升和退化。
 

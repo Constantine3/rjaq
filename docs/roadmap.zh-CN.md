@@ -1,5 +1,7 @@
 # rjaq 路线图
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
 [English](roadmap.md) | 简体中文
 
 我们持续改进面向智能体工具的命令行接口，并在长轨迹和模型日志上验证其行为。
