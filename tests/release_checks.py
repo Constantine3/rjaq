@@ -452,6 +452,7 @@ set -eu
 test "$1" = --run-tests
 test "$(cat "$2")" = current
 echo manual
+printf '%s' "$SUMMARY"
 if [ "$FAIL" = manual ]; then exit 23; fi
 """)
         program.chmod(0o755)
@@ -471,16 +472,17 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
 """)
         driver.chmod(0o755)
 
-    def run_job(self, rows, fail=""):
+    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n"):
         (self.work / "rows").write_bytes(jsonl(rows))
         return subprocess.run([sys.executable, ROOT / "scripts/ci-upstream.py"],
-                              cwd=self.work, env=dict(os.environ, FAIL=fail),
+                              cwd=self.work, env=dict(os.environ, FAIL=fail, SUMMARY=summary),
                               capture_output=True, text=True, timeout=10)
 
     def test_fresh_report_and_manual(self):
         p = self.run_job(self.rows)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("manual\n", p.stdout)
+        self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
         stale = self.work / "out/upstream"
         stale.mkdir(parents=True)
         (stale / "results.jsonl").write_bytes(jsonl(self.rows))
@@ -490,6 +492,17 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
                 p = self.run_job(self.rows, fail)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertEqual("manual\n" in p.stdout, fail == "manual")
+
+    def test_manual_replay_counts(self):
+        good = "579 out of 579 tests passed\n"
+        short = "1 out of 1 tests passed\n"
+        for summary in ("", "0 out of 0 tests passed\n", short, "578 out of 579 tests passed\n",
+                        "579 out of 580 tests passed\n", short + good, good + good, good + "more\n"):
+            with self.subTest(summary=summary):
+                p = self.run_job(self.rows, summary=summary)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("manual replay summary", p.stderr)
+                self.assertTrue(p.stdout.endswith("manual\n" + summary))
 
     def test_bad_evidence(self):
         for rows, reason in [(self.rows[:-1], "missing case"),
