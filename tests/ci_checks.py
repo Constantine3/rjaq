@@ -371,4 +371,5 @@ def main():
 
 
 if __name__ == "__main__":
+    subprocess.run([sys.executable, ROOT / "tests/merge_queue_checks.py"], check=True)
     main()
