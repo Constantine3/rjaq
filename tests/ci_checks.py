@@ -162,6 +162,108 @@ def check_planner_failure(work):
     replay_failure(report["program"], output, report)
 
 
+def check_pages(work, check):
+    """Exercise the same offline entry point with a moved, nested guide pair."""
+    docs = work / "docs"
+    moved = docs / "moved"
+    moved.mkdir()
+    en, zh = moved / "build notes.md", moved / "build notes.zh-CN.md"
+    homes = [work / "README.md", work / "README.zh-CN.md"]
+    example = """`preamble`
+
+# {title}
+
+{switch}
+
+[Earlier](#previous) [Local](#{slug}-1)
+![Image](../rjaq-logo.png)
+![Benchmark](../public-benchmarks{locale}.svg)
+
+## {heading}
+
+<a id="previous"></a>
+`[example](missing.md)`
+
+4. First
+5. Second
+
+- One
+- Two
+
+## {heading}
+
+| ID | {title} |
+| --- | --- |
+| alpha | {heading} |
+| beta | {title} |
+
+```sh
+printf true
+# true
+[example](missing.md)
+```
+"""
+    en.write_text(example.format(title="Development", heading="Build it!", slug="build-it", locale="",
+                                 switch="English | [简体中文](build%20notes.zh-CN.md)"))
+    zh.write_text(example.format(title="开发", heading="构建！", slug="构建", locale=".zh-CN",
+                                 switch="[English](build%20notes.md) | 简体中文"))
+    for home, target in zip(homes, ("build%20notes.md#build-it-1", "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1")):
+        home.write_text(home.read_text() + f"\n[Build](docs/moved/{target})\n")
+    check(0, "Benchmark charts are up to date")
+
+    def reject(path, old, new, diagnostic):
+        original = path.read_text()
+        assert old in original, old
+        path.write_text(original.replace(old, new, 1))
+        check(1, diagnostic)
+        path.write_text(original)
+
+    reject(homes[1], "%E6%9E%84%E5%BB%BA-1", "构建", "Mismatch in README section")
+    reject(homes[0], "build-it-1", "build-it-2", "README.md -> docs/moved/build%20notes.md#build-it-2")
+    reject(homes[1], "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1", "build%20notes.md#build-it-1",
+           "README.zh-CN.md -> docs/moved/build%20notes.md#build-it-1")
+    reject(zh, "[English](build%20notes.md)", "", "must switch to docs/moved/build notes.md")
+    reject(en, "build%20notes.zh-CN.md", "../guide.zh-CN.md", "must switch to docs/moved/build notes.zh-CN.md")
+    reject(zh, 'id="previous"', 'id="other"', "build notes.zh-CN.md -> #previous")
+    reject(zh, "../rjaq-logo.png", "lost.png", "build notes.zh-CN.md -> lost.png")
+    reject(zh, "public-benchmarks.zh-CN.svg", "public-benchmarks.svg",
+           "build notes.zh-CN.md -> ../public-benchmarks.svg has the wrong image language")
+    reject(work / "AGENTS.md", "docs/ai-benchmarks.md#stable-releases", "docs/lost.md", "AGENTS.md -> docs/lost.md")
+    reject(work / "CHANGELOG.md", "ai-benchmarks.md#stable-releases", "ai-benchmarks.md#lost",
+           "CHANGELOG.md -> docs/ai-benchmarks.md#lost")
+    for old, new, diagnostic in [
+        ("`preamble`", "`different`", "section 0 inline code"),
+        ("## 构建", "### 构建", "heading levels"),
+        ("4. First", "6. First", "lists"),
+        ("- One", "1. One", "lists"),
+        ("- Two", "", "lists"),
+        ("| beta | 开发 |", "| beta |", "table"),
+        ("| alpha | 构建！ |\n| beta | 开发 |", "| beta | 开发 |\n| alpha | 构建！ |", "table"),
+        ("printf true", "printf false", "commands and examples"),
+        ("# true", "# false", "commands and examples"),
+    ]:
+        reject(zh, old, new, diagnostic)
+
+    for doc in (en, zh):
+        doc.write_text(doc.read_text() + "\n[Moved](../missing.md)\n")
+    check(1, "build notes.md -> ../missing.md")
+    zh.unlink()
+    check(1, "build notes.md and docs/moved/build notes.zh-CN.md")
+    en.unlink()
+    moved.rmdir()
+    for home in homes:
+        shutil.copy(ROOT / home.name, home)
+    unknown = docs / "unclassified.md"
+    unknown.write_text("# New page")
+    check(1, "docs/unclassified.md and docs/unclassified.zh-CN.md")
+    unknown.unlink()
+    for name in ("guide.md", "guide.zh-CN.md"):
+        (docs / name).unlink()
+    check(1, "docs/guide.md and docs/guide.zh-CN.md")
+    for name in ("guide.md", "guide.zh-CN.md"):
+        shutil.copy(ROOT / "docs" / name, docs)
+
+
 def check_benchmarks(work, check):
     """Start every mutation from a small, valid release comparison."""
     report = work / "docs/ai-benchmarks.md"
@@ -183,10 +285,14 @@ def check_benchmarks(work, check):
     controls = [dict(row, program=role, version="other", sha256="b" * 64)
                 for role in ("before", "jq", "jaq")]
 
+    def home(doc):
+        switch = "[English](README.md) | 简体中文" if doc == docs[1] else "English | [简体中文](README.zh-CN.md)"
+        return f"# rjaq\n\n{switch}\n\n"
+
     def fixture(kind="current", cli=version, package=version, asset=digest, rows=None):
         report.write_text(re.sub(r"release-benchmark: (current|historical)", "release-benchmark: " + kind, text))
         for doc, suffix in zip(docs, ("", ".zh-CN")):
-            doc.write_text(f"# rjaq\n\n{comparison} 7.00 MiB, 3.00 ms, 4.00 MiB\n\n"
+            doc.write_text(home(doc) + f"{comparison} 7.00 MiB, 3.00 ms, 4.00 MiB\n\n"
                            f"![chart](docs/public-benchmarks{suffix}.svg)\n")
         source.write_text(re.sub(r'println!\("rjaq [0-9.]+"\)', f'println!("rjaq {cli}")', original))
         formula.write_text(f'  version "{package}"\n  sha256 "{asset}"\n')
@@ -200,14 +306,14 @@ def check_benchmarks(work, check):
     check(0, ok)
     # A text-only highlight is checked against the samples too.
     for doc in docs:
-        doc.write_text(f"# rjaq\n\n{comparison} 3.00 ms\n")
+        doc.write_text(home(doc) + f"{comparison} 3.00 ms\n")
     check(0, ok)
     for doc in docs:
         doc.write_text(doc.read_text().replace("3.00 ms", "99.00 ms"))
     check(1, "benchmark figures do not match a single")
     # The complete comparison remains verifiable without any homepage charts.
     for doc in docs:
-        doc.write_text("# rjaq\n")
+        doc.write_text(home(doc))
     check(0, ok)
     chart = work / "docs/budget-benchmarks.zh-CN.svg"
     original_chart = chart.read_text()
@@ -279,11 +385,10 @@ def main():
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
-        for directory in ("src", "scripts", "docs", "Formula"):
+        for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
-        for stem in ("README", "CONTRIBUTING", "CHANGELOG"):
-            for suffix in (".md", ".zh-CN.md"):
-                shutil.copy(ROOT / (stem + suffix), work)
+        for path in [*ROOT.glob("*.md"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
+            shutil.copy(path, work)
 
         def check(code, diagnostic):
             run = subprocess.run(["./scripts/ci.sh", "check"], cwd=work, text=True, capture_output=True)
@@ -307,6 +412,7 @@ def main():
         changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))
         check(1, "Mismatch in CHANGELOG release headings")
         changelog.write_text(original)
+        check_pages(work, check)
         check_benchmarks(work, check)
         check_standalone_suites(work)
         check_compiler_mismatch(work)

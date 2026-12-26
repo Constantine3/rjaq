@@ -449,15 +449,22 @@ runner keep their own behavior. See the [compatibility notes](compatibility.md#s
 Try the synthetic [agent trace](../examples/ai/trace.jsonl) and
 [model request and response](../examples/ai/context.json) from the repository root.
 
+Give the agent only the matching failures, without the prompt or arguments.
+
 ```sh
-# Give the agent only the matching failures, without the prompt or arguments.
 rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
   {call_id, tool, attempt}' examples/ai/trace.jsonl
+```
 
-# Summarize token use, tool retries and failures per run.
+Summarize token use, tool retries and failures per run.
+
+```sh
 rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+```
 
-# Check which tools returned results and measure the request's message text.
+Check which tools returned results and measure the request's message text.
+
+```sh
 rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
@@ -493,17 +500,24 @@ mandatory object keys and the fallback is a scalar literal or the built-in
 `empty`. A fallback such as `.tail.num` can read the original record, so the
 reader keeps it in full.
 
+Read one field without retaining the request.
+
 ```sh
-# Read one field without retaining the request.
 rjaq -c '.response.usage.total_tokens' examples/ai/context.json
 # 314
+```
 
-# Stop after the first matching event, even if the input is still open.
+Stop after the first matching event, even if the input is still open.
+
+```sh
 rjaq -nc --stream \
   'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
 # "demo-planner"
+```
 
-# Report malformed records with their JSON paths.
+Report malformed records with their JSON paths.
+
+```sh
 printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
   rjaq -c --stream-errors 'select(.[0] | type == "string")'
 # ["Invalid numeric literal at line 1, column 14",["tokens"]]
@@ -607,16 +621,23 @@ printf '%s\n' '[2,3]' | rjaq -c 'IN(.[]; 1,2)'
 For a JSON array or JSONL file, rjaq can count or sum values as it reads
 them. Use the normal filters. `--stream` would change the input to events.
 
+Count messages in one model request.
+
 ```sh
-# Count messages in one model request.
 rjaq '.request.messages | length' examples/ai/context.json
 # 7
+```
 
-# Count JSONL records without retaining them all.
+Count JSONL records without retaining them all.
+
+```sh
 rjaq -s length examples/ai/trace.jsonl
 # 10
+```
 
-# Three ways to total per-message token counts.
+Three ways to total per-message token counts.
+
+```sh
 data='{"messages":[{"tokens":120},{"tokens":8}]}'
 printf '%s\n' "$data" | rjaq '.messages | map(.tokens) | add'
 printf '%s\n' "$data" | rjaq 'sum(.messages[].tokens)'
