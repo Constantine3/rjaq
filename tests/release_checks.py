@@ -14,6 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+import ci_forward
 import discovery
 import upgrade
 from upstream import inventory
@@ -249,6 +250,84 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertFalse(archive.exists())
 
 
+class ForwardChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.candidate = self.root / "bazel-bin/rjaq"
+        self.candidate.parent.mkdir()
+        self.candidate.write_bytes(b"source")
+        self.candidate.with_suffix(".verdict").write_bytes(b"source")
+        self.control = self.root / "control"
+        self.control.write_bytes(b"release")
+        self.before = release.metadata("v0.17.0", release.sha(self.control))
+        self.after = dict(version="0.17.0", sha256=release.sha(self.candidate))
+        rows = [dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
+                     timed_out=[False, False]) for c in upgrade.cases()]
+        rows.append(dict(rows[0], id="discovery", outcome="addition", changed=["inventory"],
+                         inventories=[None, OPTIONS]))
+        self.report = dict(schema=3, cases=rows, after=dict(self.after, agent_cli=True, discovery=True),
+                           before=dict(version="0.17.0", sha256=self.before["sha256"], agent_cli=True, discovery=False))
+        self.outputs = set()
+
+    def run_stage(self, download=b"release", *, fail=False):
+        def run(args, *, check):
+            self.assertTrue(check)
+            if args[0] == "curl":
+                self.assertEqual(args[-1], "https://github.com/Constantine3/rjaq/releases/download/v0.17.0/rjaq-linux-x86_64")
+                if download is not None:
+                    args[args.index("-o") + 1].write_bytes(download)
+                return
+            self.assertEqual(download, b"release", "executed an unverified control")
+            out = args[-1]
+            self.assertFalse(out.exists())
+            self.assertNotIn(out, self.outputs)
+            self.outputs.add(out)
+            self.assertEqual(args, [sys.executable, self.root / "tests/upgrade.py",
+                                   "--before", out.parent / "previous", "--after", self.candidate,
+                                   "--agent-cli", "both", "--discovery", "after", "--output", out])
+            out.mkdir()
+            if self.report is not None:
+                (out / "report.json").write_text(json.dumps(self.report))
+            if fail:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(release, "ROOT", self.root), patch.object(ci_forward, "BASELINE", self.before), \
+                patch.object(upgrade, "identity", return_value=self.after), patch("subprocess.run", side_effect=run), \
+                patch("builtins.print"):
+            ci_forward.main()
+
+    def test_forward(self):
+        self.assertEqual(ci_forward.BASELINE, release.metadata("v0.17.0",
+                         "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"))
+        self.run_stage()
+        self.run_stage()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_stage(fail=True)
+        for bad in (None, b"damaged"):
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage(bad)
+        self.candidate.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            self.run_stage()
+
+    def test_incomplete_evidence(self):
+        good = self.report
+        rows = good["cases"]
+        for report in [
+            None, dict(good, schema=2), dict(good, before=good["after"]),
+            dict(good, after=dict(good["after"], sha256="0" * 64)),
+            dict(good, cases=rows[:-1]), dict(good, cases=[rows[1], *rows[1:]]),
+            dict(good, cases=[dict(rows[0], outcome="fail"), *rows[1:]]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[OPTIONS, OPTIONS])]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[None, dict(OPTIONS, count=42)])]),
+        ]:
+            self.report = report
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage()
+
+
 class InstalledChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="private install ")
@@ -297,6 +376,17 @@ else:
         self.tool.write_text(f"#!{sys.executable}\n" + source)
         self.tool.chmod(0o755)
         return release.sha(self.tool)
+
+    def test_forward_pairings(self):
+        self.build()
+        old = self.tool.rename(self.root / "old")
+        self.build(listing=jsonl([dict(schema=1, options=discovery.OPTIONS)]))
+        new = self.program
+        for i, (before, after) in enumerate([(old, new), (new, old), (old, old), (new, new)]):
+            result = subprocess.run([sys.executable, ROOT / "tests/upgrade.py", "--before", before,
+                                     "--after", after, *ci_forward.PROFILE, "--case", "discovery",
+                                     "--output", self.root / str(i)], capture_output=True)
+            self.assertEqual(result.returncode, 0 if i == 0 else 1, result)
 
     def test_private_prefix(self):
         host = self.root / "rjaq"

@@ -1002,6 +1002,12 @@ python3 tests/release_checks.py
 `--discovery both --current-inventory` 分别按源码预期清单逐项核对两端，双方缺少同一项时也会失败。
 这项离线对比无需下载基线、jq 或 jaq。
 
+GitHub Actions 通过 `RJAQ_CI_FORWARD=1` 额外检查从固定 Linux x86-64 发行版升级的行为。
+要在本地重放，请在仓库根目录运行 `./scripts/ci.sh core` 后执行 `python3 scripts/ci_forward.py`。
+脚本用 curl 下载 0.17.0，在执行前核验其 SHA-256，然后使用 `--agent-cli both --discovery after`
+将该发行版与刚通过证明检查的同一份命令行程序进行对比。即使两端版本号相同，也仅应由候选版
+列出当前选项。每次运行都检查新生成的报告，要求 22 项通过，另有一项新增的选项发现能力。
+
 用本地编译器时运行 `./scripts/ci.sh core`。计划器不一致时，`out/core/planner/failure.json`
 会保存用例和两条命令，输入保存在 `out/core/planner/input.jsonl`。
 升级检查失败时会输出用例、报告目录和重放命令。请填入用例名并指定新目录。

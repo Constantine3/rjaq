@@ -1160,6 +1160,14 @@ with 22 behavioral cases plus discovery. `--discovery both --current-inventory`
 checks each side against the exact source inventory, so identical omissions fail. This offline
 comparison needs no baseline, jq or jaq.
 
+In GitHub Actions, `RJAQ_CI_FORWARD=1` also checks the upgrade from the
+pinned Linux x86-64 release. To replay it locally, run `python3 scripts/ci_forward.py`
+from the repository root after `./scripts/ci.sh core`. It downloads 0.17.0
+with curl, verifies its SHA-256 before execution and compares it with the
+same proof-checked CLI using `--agent-cli both --discovery after`. Even if
+the versions match, only the candidate must list the current options.
+Each run checks a fresh report for 22 passes and one discovery addition.
+
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
 saves the case and both commands in `out/core/planner/failure.json` with
 the input in `out/core/planner/input.jsonl`. An upgrade failure prints the
