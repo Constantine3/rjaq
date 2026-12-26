@@ -86,6 +86,14 @@ rjaq -c '{
 # {"model":"demo-planner","messages":7,"tokens":314}
 ```
 
+To read the first message's role and supply a default when it is missing,
+use a [fixed index](docs/guide.md).
+
+```sh
+rjaq -r '.request.messages[0].role // "unknown"' examples/ai/context.json
+# system
+```
+
 ## Built with Rattle
 
 The [interpreter and native tests](src/) are 100% [Rattle](https://github.com/anthropics/rattle).

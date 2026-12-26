@@ -38,6 +38,22 @@ class WinnerQueries(unittest.TestCase):
 
 
 class GeneralQueries(unittest.TestCase):
+    def test_indexed_defaults(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = bench.SUITES["indexed-defaults"](Path(temp))
+            self.assertEqual(len(cases), 10)
+            field = ".messages[0].usage.total_tokens"
+            for mib, digest in [(8, "bd85b074b4f3a74250d5ed0fc85d7743dde3415f33e13845dc21773221900589"),
+                                (64, "d1ad59189cde5c9ec5e578b88342d7f3c073c957a48fae38e6e1977c233b61b8")]:
+                source = cases[f"messages{mib}.direct"].source
+                self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+                for name, query in [
+                    ("direct", field), ("zero", field + " // 0"), ("empty", field + " // empty"),
+                    ("piped", field + " | . // 0"), ("records", f"def original: .; original | ({field} // 0)"),
+                ]:
+                    case = cases[f"messages{mib}.{name}"]
+                    self.assertEqual((case.source, case.args, case.expected), (source, ["-c", query], b"314\n"))
+
     def test_group_statistics(self):
         with tempfile.TemporaryDirectory() as temp:
             cases = bench.group_stats(Path(temp))

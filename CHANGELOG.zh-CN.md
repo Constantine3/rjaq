@@ -27,6 +27,10 @@
   类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
 - 使用 `//` 选择路径时，`input` 或 `inputs` 未被捕获的读取错误现会中止编辑，
   避免 `path`、`=` 或 `|=` 将文件替换为空文件。参见[升级说明](docs/scripting.zh-CN.md)。
+- `.messages[0].usage.total_tokens // 0` 这类[带默认值的下标路径](docs/ai-benchmarks.md#indexed-paths-with-defaults)
+  现在会跳过无关数据，仍会校验整条记录。右侧也可以用内置的 `empty`。
+  消息正文为 64 MiB 时，峰值内存中位数从 66.641 MiB 降至 2.469 MiB。
+  在同一台机器上，不带默认值的路径对照查询耗时增加了 6.07%。
 - `reduce` 和 `foreach` 首次读取 `input` 失败时，即使初始表达式没有产生值，
   也会报告错误，避免 `-i` 或 `-o` 将文件清空。
 - XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。

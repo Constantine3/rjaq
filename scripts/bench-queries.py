@@ -163,6 +163,21 @@ def defaults(root):
     return cases
 
 
+def indexed_defaults(root):
+    """Measure the same selected value with and without the indexed path reader."""
+    field = ".messages[0].usage.total_tokens"
+    cases = {}
+    for mib in (8, 64):
+        path = root / f"messages{mib}.json"
+        path.write_bytes(compact({"messages": [{"usage": {"total_tokens": 314}, "content": "x" * (mib << 20)}]}))
+        for name, query in [
+            ("direct", field), ("zero", field + " // 0"), ("empty", field + " // empty"),
+            ("piped", field + " | . // 0"), ("records", f"def original: .; original | ({field} // 0)"),
+        ]:
+            cases[f"messages{mib}.{name}"] = Case(path, ["-c", query], compact(314))
+    return cases
+
+
 def selection(root):
     cases = {}
     for mib in (1, 8, 32):
@@ -326,7 +341,8 @@ def make_jobs(args, cases):
 
 
 SUITES = {"general": general, "equivalent": equivalent, "defaults": defaults, "group-stats": group_stats,
-          "input-fold": input_fold, "selection": selection, "winners": winners}
+          "input-fold": input_fold, "selection": selection, "winners": winners,
+          "indexed-defaults": indexed_defaults}
 
 
 def summary(root, widths=(128, 256, 512, 1024, 2048)):

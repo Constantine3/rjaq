@@ -34,6 +34,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 - A failed `input` or `inputs` while choosing a path with `//` now stops
   the edit. This prevents an empty replacement after an uncaught read
   error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
+- [Indexed paths with defaults](docs/ai-benchmarks.md#indexed-paths-with-defaults)
+  such as `.messages[0].usage.total_tokens // 0` now skip unrelated data
+  while validating the full record. The built-in `empty` also works as a fallback.
+  With 64 MiB of message content, median peak RSS fell from 66.641 to
+  2.469 MiB. The plain path control took 6.07% longer on the same host.
 - If the first `input` in `reduce` or `foreach` fails, an empty initializer
   no longer hides the error. This protects files edited with `-i` or `-o`.
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.

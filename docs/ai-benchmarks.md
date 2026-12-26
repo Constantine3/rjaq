@@ -1706,6 +1706,177 @@ python3 tests/flags.py ./bazel-bin/rjaq
 python3 tests/stream_scale.py ./bazel-bin/rjaq
 ```
 
+## Indexed paths with defaults
+
+For [#268](https://github.com/Constantine3/rjaq/issues/268), each record has
+one message with `usage.total_tokens` set to 314 and an unrelated `content`
+string of 8 or 64 MiB. With the larger string, the median peak RSS for both
+indexed defaults fell from 66.641 to 2.469 MiB. Every run printed exactly
+`314\n`, exited 0 and left stderr empty.
+
+On 2026-12-26 we measured two development builds,
+[rjaq before](https://github.com/Constantine3/rjaq/commit/cc42e3dea27ae35602274f82e65f16b143e51144)
+and [rjaq candidate](https://github.com/Constantine3/rjaq/commit/484adb04a73c5ca58102283c3b7163843a8ccac1).
+Both matched their [Rattle verdicts](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The [build record](benchmarks/indexed-builds-cc42e3d-484adb0.json) identifies
+the executables and measurement environment. The [stable comparison](#stable-releases)
+uses published binaries separately.
+
+The [indexed samples](benchmarks/indexed-defaults-cc42e3d-484adb0.jsonl)
+use `.messages[0].usage.total_tokens` as the direct path. The zero and empty
+queries append ` // 0` and ` // empty`. Only those two changed from `records`
+to `path` in `--explain`. The piped control appends ` | . // 0` and uses
+`path` on both builds. The full-record control wraps the zero query in
+`def original: .; original | (...)` to keep `records` on both builds.
+The controls agree on this input. A fallback that reads the original record
+can change meaning if moved through a pipe.
+
+Cells show independent medians of wall time in ms and peak RSS in MiB.
+Time includes process launch. Percentages use unrounded medians.
+
+| Content | Query | rjaq before (ms / MiB) | rjaq candidate (ms / MiB) | Time change |
+|---|---|---:|---:|---:|
+| 8 MiB | Direct | 6.822 / 2.391 | 7.084 / 2.469 | +3.85% |
+| 8 MiB | Zero | 13.120 / 10.641 | 7.115 / 2.469 | -45.77% |
+| 8 MiB | Empty | 13.218 / 10.641 | 7.113 / 2.469 | -46.19% |
+| 8 MiB | Piped | 6.904 / 2.391 | 7.102 / 2.469 | +2.88% |
+| 8 MiB | Full record | 13.057 / 10.641 | 13.274 / 10.719 | +1.67% |
+| 64 MiB | Direct | 32.814 / 2.391 | 34.806 / 2.469 | +6.07% |
+| 64 MiB | Zero | 81.705 / 66.641 | 34.571 / 2.469 | -57.69% |
+| 64 MiB | Empty | 81.773 / 66.641 | 34.734 / 2.469 | -57.52% |
+| 64 MiB | Piped | 33.094 / 2.391 | 34.497 / 2.469 | +4.24% |
+| 64 MiB | Full record | 81.172 / 66.641 | 82.717 / 66.719 | +1.90% |
+
+All three controls slowed down at both sizes, by 1.67% to 6.07%, and their
+median peak RSS increased by 0.078 MiB. The ten existing
+[object-field controls](benchmarks/defaults-cc42e3d-484adb0.jsonl) also
+took 2.80% to 5.76% longer, with RSS changes from -0.047 to +0.078 MiB.
+These are observations on one host. The selected value and values needed
+for type errors still have to fit in memory. The reader validates the
+entire input record, including skipped siblings.
+
+<details>
+<summary>Object-field controls with the same before and after binaries</summary>
+
+| Case | rjaq before (ms / MiB) | rjaq candidate (ms / MiB) | Time change |
+|---|---:|---:|---:|
+| `prompt8.direct` | 6.830 / 2.391 | 7.036 / 2.344 | +3.02% |
+| `prompt8.zero` | 6.963 / 2.391 | 7.197 / 2.469 | +3.36% |
+| `prompt8.empty` | 6.940 / 2.391 | 7.134 / 2.344 | +2.80% |
+| `prompt64.direct` | 33.127 / 2.391 | 34.679 / 2.344 | +4.68% |
+| `prompt64.zero` | 32.937 / 2.391 | 34.836 / 2.469 | +5.76% |
+| `prompt64.empty` | 33.055 / 2.391 | 34.918 / 2.344 | +5.63% |
+| `nested32.direct` | 18.144 / 2.391 | 19.081 / 2.344 | +5.16% |
+| `nested32.zero` | 18.459 / 2.391 | 19.275 / 2.469 | +4.42% |
+| `nested32.empty` | 18.278 / 2.391 | 18.983 / 2.344 | +3.85% |
+| `nested32.piped` | 18.275 / 2.391 | 19.062 / 2.469 | +4.31% |
+
+</details>
+
+### Reproduce the indexed path measurements
+
+The measurements used Linux x86-64 on logical CPU 6 of an AMD EPYC 7K62,
+Python and GNU time. Each suite ran one warm-up round and seven
+measured rounds in shuffled order with seed 617. Build each revision above
+with `./scripts/setup.sh` and compare `bazel-bin/rjaq` with
+`bazel-bin/rjaq.verdict`. Copy the two verified binaries into
+`out/issue-268/` as `rjaq-before` and `rjaq-after` in the checkout containing
+the new benchmark. Choose an available logical CPU on your machine.
+
+```sh
+set -eu
+for suite in indexed-defaults defaults
+do
+  set -- --suite "$suite" --rjaq ./out/issue-268/rjaq-after \
+    --before ./out/issue-268/rjaq-before --repeat 7 --seed 617
+  taskset -c 6 python3 scripts/bench-queries.py "$@" > "$suite.jsonl"
+  python3 scripts/bench-queries.py "$@" --check-report "$suite.jsonl"
+done
+```
+
+### Other readers on indexed paths
+
+On 2026-12-26 we checked the six JSON query tools in
+[#267](https://github.com/Constantine3/rjaq/issues/267) and two more readers
+with native path syntax. This task calls for a single noninteractive JSON
+query on stdin, with no aggregation, schema inference or table conversion.
+The [observations and samples](benchmarks/indexed-peers-cc42e3d-484adb0.jsonl)
+give each executable digest, project URL, revision, command, input, expected
+output and actual result. This is a separate run from the two-build baseline.
+
+We checked each query on 314, a missing leaf, false, null, zero and an empty
+`messages` array (index 0 out of range). Each valid input had to produce
+the exact expected bytes, exit 0 and leave stderr empty. The seventh input
+put `"tail":[1,]` after the selected value. It had to fail with a diagnostic
+and no stdout. The error text and positive exit code may vary. A null
+`expected` field denotes this rejection. Only queries passing all seven
+checks were timed. Across 210 probes, 26 of 30 tool/query pairs qualified.
+
+Cells show median ms / peak MiB for the 64 MiB string. The same
+`-c` and filters ran on all of these tools.
+
+| Linux x86-64 build | Direct | Zero | Empty |
+|---|---:|---:|---:|
+| rjaq before | 33.368 / 2.391 | 82.315 / 66.641 | 83.662 / 66.641 |
+| rjaq candidate | 35.460 / 2.469 | 35.590 / 2.469 | 35.582 / 2.469 |
+| [jq](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | 673.497 / 130.285 | 682.953 / 130.285 | 694.862 / 130.285 |
+| [jaq](https://github.com/01mf02/jaq/releases/tag/v3.2.0) | 314.491 / 152.359 | 316.612 / 152.398 | 317.038 / 152.398 |
+| [gojq](https://github.com/itchyny/gojq/releases/tag/v0.12.21) | 346.542 / 263.406 | 344.848 / 263.406 | 348.340 / 263.406 |
+| [6/qj](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2) | 82.073 / 203.531 | 80.921 / 203.527 | 82.442 / 203.594 |
+| [simdjson/sjq](https://github.com/simdjson/sjq/releases/tag/v0.4.1) | excluded | 74.205 / 129.785 | 72.585 / 129.785 |
+| [Enriquefft/zq](https://github.com/Enriquefft/zq/releases/tag/v0.2.3) | 181.509 / 193.207 | 179.558 / 193.203 | 177.630 / 193.207 |
+
+The direct sjq query returned `314` and status 0 for the malformed tail.
+Both alternatives rejected it. Keep validating skipped data in rjaq even
+when the result is already known. The plain rjaq path again took longer
+and used more memory than the previous build at both sizes.
+
+**Native commands.** [Mike Farah yq](https://github.com/mikefarah/yq/releases/tag/v4.55.1)
+used `-p json -o json -I=0`. For the empty case we replaced `// empty`
+with `| select(. != false and . != null)` because the literal command gave
+a lexer error. The three 64 MiB results were 846.803 / 785.957,
+843.434 / 786.082 and 852.652 / 786.082 respectively.
+[tidwall/jj](https://github.com/tidwall/jj/releases/tag/v1.9.2)
+with `-n messages.0.usage.total_tokens` printed nothing for missing,
+null and out-of-range values and accepted the invalid tail. Its key path
+does not implement the fallback operators. Appending either suffix
+produced no output even for 314. All three are excluded.
+
+**复核结果。** 本轮单独比较同一条索引路径和两种默认值写法。每种写法都先检查
+正常值、字段缺失、假值、空值、零、数组越界和跳过字段中的语法错误。
+直接查询时，sjq 接受了错误输入，故只计入通过检查的两种默认值写法。
+yq 的原生写法单列，jj 三项均未纳入计时。上表为 64 MiB 正文下的耗时和峰值常驻内存中位数，
+单位为毫秒和 MiB。两个输入规模下，rjaq 的两种默认值写法都减少了耗时和内存用量，
+但直接查询都变慢了，峰值内存也略有增加。两种规模的逐次结果和排除依据都在原始记录中。
+
+<details>
+<summary>Repeat the peer checks and timings</summary>
+
+Use the release builds above and the two verified rjaq executables. The
+qj release required a newer C library, so we built its tagged source with
+the locked dependencies and command in the build record.
+Check the local binaries against the hashes in the sample file. Use the
+recorded arguments on each fixture from `checks` with regular-file stdin.
+For example, this invalid tail must be rejected even when a fallback is used.
+
+```sh
+printf '%s\n' '{"messages":[{"usage":{"total_tokens":314},"tail":[1,]}]}' > invalid.json
+rjaq -c '.messages[0].usage.total_tokens // 0' < invalid.json
+```
+
+Use the same CPU, host, seed and round counts as the two-build run above.
+The `indexed_defaults` generator in [bench-queries.py](../scripts/bench-queries.py)
+writes the same 8 and 64 MiB fixtures. For every matching row, pair its
+`argv` with those two cases in that order. Run one process at a time on
+CPU 6. The zero-based `positions` arrays record the order within each
+round, starting with the warmup. The script's `measure` function times GNU
+time and process startup with stdin and stdout redirected to regular files.
+It checks status 0, empty stderr and exactly `314\n` on every run.
+The 364 measured pairs use ms and MiB. No spill or temporary query data
+was involved. These observations apply only to this single-record workload.
+
+</details>
+
 ## Fixed fields with defaults
 
 With [#25](https://github.com/Constantine3/rjaq/issues/25), adding `// 0`

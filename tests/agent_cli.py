@@ -1272,6 +1272,10 @@ class AgentCLI(unittest.TestCase):
         for flags, query, plan, streaming, limits in [
             ([], ".[.key]", "records", True, False),
             ([], ".usage.total", "path", True, False),
+            ([], ".messages[0].usage.total_tokens // 0", "path", True, False),
+            ([], ".messages[0].usage.total_tokens // empty", "path", True, False),
+            ([], "def empty: 9; .messages[0] // empty", "records", True, False),
+            ([], ".messages[0] // .tail", "records", True, False),
             ([], "select(.ok) | .n + 1", "fields", True, False),
             ([], "select(.ok) | .n", "direct", True, False),
             ([], "{count: (.rows | length), id}", "summary", True, False),
