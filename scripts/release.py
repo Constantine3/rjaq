@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import discovery
 import upgrade
 from upstream import inventory
+from upgrade_events import invalid_constant
 
 FORMULA = Path("Formula/rjaq.rb")
 ASSET = "rjaq-linux-x86_64"
@@ -164,7 +165,7 @@ def report_rows(name, data):
     for number, line in enumerate(data.splitlines(), 1):
         label = f"{name} line {number}"
         try:
-            row = json.loads(line)
+            row = json.loads(line, parse_constant=invalid_constant)
         except ValueError as error:
             raise ValueError(f"{label} invalid JSON: {error}") from error
         require(isinstance(row, dict), f"{label} expected a JSON object")
