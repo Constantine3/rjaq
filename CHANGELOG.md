@@ -53,6 +53,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
+- New `verification.zip` archives include both languages of the third-party
+  notices. Repacking an extracted archive now rejects missing or altered
+  license files and notices.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
 - YAML output now escapes U+0080–U+0084, U+0086–U+009F, U+FFFE and U+FFFF

@@ -96,13 +96,15 @@ class ReleaseChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)):
             root = release.ROOT
             upstream = root / ".rattle"
-            project = ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt")
+            project = ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md",
+                       "docs/licenses/jaq-MIT.txt")
             library = "rattle/library/core/src/third_party/unicode/LICENSE"
             other = "rattle/library/third_party/wide/LICENSE-APACHE.txt"
             notices = ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE", library, other)
             revision = tree(root, project)
             toolchain = tree(upstream, (*notices, "rattle/library/code.rt", "bootstrap/LICENSE"))
             (root / "LICENSE").write_bytes(b"edited")
+            (root / "THIRD_PARTY_NOTICES.zh-CN.md").write_bytes(b"working copy")
             (upstream / library).with_name("NOTICE").write_bytes(b"untracked")
             (upstream / other).unlink()
             (upstream / other).symlink_to(root / "LICENSE")
@@ -113,9 +115,11 @@ class ReleaseChecks(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "regular license file"):
                 release.license_files(revision, git(upstream, "write-tree"))
-            git(root, "rm", "--cached", "--", "THIRD_PARTY_NOTICES.md")
-            with self.assertRaisesRegex(ValueError, "missing license file"):
-                release.license_files(git(root, "write-tree"), toolchain)
+            for name in ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md"):
+                git(root, "update-index", "--force-remove", "--", name)
+                with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "missing license file"):
+                    release.license_files(git(root, "write-tree"), toolchain)
+                git(root, "read-tree", revision)
 
     def test_upstream_profiles(self):
         # Pin the published totals without copying the per-suite inventory.
@@ -697,7 +701,9 @@ class ReportChecks(unittest.TestCase):
         current = patch.object(discovery, "OPTIONS", discovery.BASE_OPTIONS.copy())
         current.start()
         self.addCleanup(current.stop)
-        self.notices = {"licenses/LICENSE": b"test license\n"}
+        self.notices = {"licenses/" + name: (ROOT / name).read_bytes() for name in (
+            "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md", "docs/licenses/jaq-MIT.txt")}
+        self.notices["licenses/rattle/NOTICE"] = b"test notice\n"
         licenses = patch.object(release, "license_files", return_value=self.notices)
         licenses.start()
         self.addCleanup(licenses.stop)
@@ -746,8 +752,8 @@ class ReportChecks(unittest.TestCase):
             rng.shuffle(rows)
             (self.root / f"performance/{suite}.jsonl").write_bytes(jsonl(rows))
 
-    def verify(self, revision="abc", *, fresh=False):
-        return release.verification(self.root, revision, "def", self.compiler, "v1.2.3",
+    def verify(self, revision="abc", *, fresh=False, reports=None):
+        return release.verification(reports or self.root, revision, "def", self.compiler, "v1.2.3",
                                     self.archive, fresh=fresh)
 
     def test_verification(self):
@@ -884,9 +890,10 @@ class ReportChecks(unittest.TestCase):
                 (self.root / name).write_text(text)
                 self.assertEqual(self.verify(fresh=True), self.digest)
                 self.assertEqual(self.verify(), self.digest)
+                extracted = self.root / "extracted"
                 with zipfile.ZipFile(self.archive) as bundle:
-                    self.marker.write_bytes(bundle.read("verified.sha256"))
-                self.assertEqual(self.verify(), self.digest)
+                    bundle.extractall(extracted)
+                self.assertEqual(self.verify(reports=extracted), self.digest)
 
     def test_direct_merge_io_near_limit(self):
         for spare in (0, 3):
@@ -914,15 +921,64 @@ class ReportChecks(unittest.TestCase):
             bundle.extractall(extracted)
         for folder in (self.root, extracted):
             subprocess.run(["sha256sum", "-c", "--quiet", "verified.sha256"], cwd=folder, check=True)
-        self.assertIn("  licenses/LICENSE\n", (extracted / "verified.sha256").read_text())
-        self.assertEqual((extracted / "licenses/LICENSE").read_bytes(), self.notices["licenses/LICENSE"])
+        manifest = (extracted / "verified.sha256").read_text()
+        for name, data in self.notices.items():
+            self.assertIn(f"  {name}\n", manifest)
+            self.assertEqual((extracted / name).read_bytes(), data)
+        for name, other in (("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md"),
+                            ("THIRD_PARTY_NOTICES.zh-CN.md", "THIRD_PARTY_NOTICES.md")):
+            page = extracted / "licenses" / name
+            self.assertIn(f"]({other})", page.read_text())
+            self.assertTrue((page.parent / other).is_file())
         checksum = release.sha(self.archive)
-        self.root = extracted
-        self.verify()
+        self.verify(reports=extracted)
         self.assertEqual(release.sha(self.archive), checksum)
         self.notices["licenses/LICENSE"] = b"changed\n"
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
-            self.verify()
+            self.verify(reports=extracted)
+
+    def test_damaged_extracted_licenses(self):
+        self.verify(fresh=True)
+        local = self.marker.read_bytes()
+        extracted = self.root / "extracted"
+        with zipfile.ZipFile(self.archive) as bundle:
+            bundle.extractall(extracted)
+        self.archive = extracted / "repacked.zip"
+        marker = extracted / "verified.sha256"
+        full = marker.read_bytes()
+        for name, data in self.notices.items():
+            path = extracted / name
+            for damage in ("missing", "altered", "symlink"):
+                with self.subTest(name=name, damage=damage):
+                    path.unlink(missing_ok=True)
+                    self.archive.unlink(missing_ok=True)
+                    if damage == "altered":
+                        path.write_bytes(data + b"changed")
+                    if damage == "symlink":
+                        copy = extracted / "same-bytes"
+                        copy.write_bytes(data)
+                        path.symlink_to(copy)
+                    with self.assertRaisesRegex(ValueError, name):
+                        self.verify(reports=extracted)
+                    self.assertFalse(self.archive.exists())
+            path.unlink(missing_ok=True)
+            path.write_bytes(data)
+        directory = extracted / "licenses"
+        directory.rename(extracted / "saved")
+        with self.assertRaisesRegex(ValueError, "license file"):
+            self.verify(reports=extracted)
+        directory.symlink_to(extracted / "saved", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.verify(reports=extracted)
+        directory.unlink()
+        (extracted / "saved").rename(directory)
+        page = directory / "THIRD_PARTY_NOTICES.zh-CN.md"
+        page.write_bytes(b"changed")
+        for seal in (local, full.replace(release.sha(ROOT / page.name).encode(), release.sha(page).encode())):
+            marker.write_bytes(seal)
+            with self.assertRaises(ValueError):
+                self.verify(reports=extracted)
+            self.assertFalse(self.archive.exists())
 
     def test_upgrade_inventory_and_results(self):
         self.verify(fresh=True)

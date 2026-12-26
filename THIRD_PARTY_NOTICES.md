@@ -1,5 +1,7 @@
 # Third-party notices
 
+English | [简体中文](THIRD_PARTY_NOTICES.zh-CN.md)
+
 The [MIT license](LICENSE) covers original rjaq code and documentation.
 Third-party material retains its own terms. Keep these notices with copies
 of the corresponding material.

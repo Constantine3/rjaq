@@ -93,4 +93,4 @@ rjaq -c '{
 
 [路线图](docs/roadmap.zh-CN.md) · [变更记录](CHANGELOG.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md) · [反馈问题](https://github.com/Constantine3/rjaq/issues/new/choose) · [安全报告](SECURITY.md)
 
-[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.zh-CN.md)

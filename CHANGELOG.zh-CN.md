@@ -42,6 +42,8 @@
   中的选项数量和摘要。0.17.0 验证包仍按原有 22 项用例检查。
 - [安装检查](docs/guide.zh-CN.md)在直接安装、Homebrew 全新安装和升级前后分别核对选项清单。
   重跑失败时会清除本地演练记录。
+- 新生成的 `verification.zip` 同时包含英文和简体中文第三方声明。
+  重新打包解压后的验证包时，许可证或声明文件缺失或被改动都会导致检查失败。
 - 输出 YAML 时，含 U+FEFF 的键和字符串会加引号，避免把数据中的字符误读为字节顺序标记，
   或把它后面的文字误读为文档标记。
 - 输出 YAML 时，键和字符串中的 U+0080–U+0084、U+0086–U+009F、U+FFFE 和 U+FFFF
@@ -108,7 +110,7 @@
 ### 项目与分发
 
 - rjaq 现采用 [MIT 许可证](LICENSE)。`verification.zip` 包含许可证和
-  [第三方声明](THIRD_PARTY_NOTICES.md)。
+  [第三方声明](THIRD_PARTY_NOTICES.zh-CN.md)。
 - 新增[贡献指南](CONTRIBUTING.zh-CN.md)、[问题反馈表单](https://github.com/Constantine3/rjaq/issues/new/choose)
   和[私下报告安全问题的说明](SECURITY.md)。
 - [拉取请求](.github/workflows/ci.yml)合入 `main` 前必须通过 `checks` 和 `core`。

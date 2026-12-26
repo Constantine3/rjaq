@@ -1345,7 +1345,10 @@ Each sample pair gives elapsed milliseconds and peak RSS in MiB.
 The reports also record throughput, spill bytes and merge passes.
 Starting with 0.16.0, the archive includes the [MIT license](../LICENSE)
 and [third-party notices](../THIRD_PARTY_NOTICES.md) in `licenses/`. Keep
-this directory with the binary when redistributing it.
+this directory with the binary when redistributing it. New archives
+include both the English and Simplified Chinese notices. When repacking
+an extracted archive, keep the complete directory and its original files.
+Use the instructions from the corresponding tag for older releases.
 
 A failed comparison leaves the seed, arguments, input, stdout, stderr
 and exit statuses under `differential/` for local replay. Running either
