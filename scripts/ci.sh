@@ -39,6 +39,12 @@ if [[ $1 == core ]]; then
     python3 tests/differential.py "$program" --output out/core/differential
     python3 tests/planner.py "$program" --output out/core/planner
 
+    if [[ ${RJAQ_CI_FORWARD:-0} == 1 ]]; then
+        echo "::group::Check the forward upgrade from the pinned rjaq release"
+        python3 scripts/ci_forward.py
+        echo "::endgroup::"
+    fi
+
     # Each replay requires a new report directory, including on a local rerun.
     mkdir -p out/core
     upgrade_dir=$(mktemp -d out/core/upgrade.XXXXXXXX)
