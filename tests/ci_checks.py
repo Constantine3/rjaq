@@ -9,7 +9,30 @@ import subprocess
 import sys
 import tempfile
 
+from filters import check_floating
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_floating_answers():
+    check_floating("acosh", 1, b"[0.0]", b"[0]")
+    check_floating("cos", 0, b"[1]", b"[1.0000000000005]")
+    check_floating("acosh", 1, b"[0]", b"[1e-15]")
+    for valid, invalid in [
+        (b"[0]", b"[false]"), (b"[1]", b"[true]"), (b"[0]", b"[null]"),
+        (b"[0]", b'["0"]'), (b"[0]", b"0"), (b"[0]", b"[]"),
+        (b"[0]", b"[0,0]"), (b"[0]", b"[[0]]"), (b"[0]", b'{"0":0}'),
+        (b"[0]", b"["), (b"[0]", b"[NaN]"), (b"[0]", b"[Infinity]"),
+        (b"[0]", b"[1e-13]"), (b"[1]", b"[1.000000000002]"),
+    ]:
+        for want, got in ((valid, invalid), (invalid, valid)):
+            try:
+                check_floating("acosh", 1, want, got)
+            except AssertionError as error:
+                if str(error) != f"'acosh' on 1 expected {want!r}, got {got!r}":
+                    raise
+            else:
+                raise AssertionError(f"accepted {want!r} vs {got!r}")
 
 
 def check_compiler_mismatch(work):
@@ -211,6 +234,7 @@ def check_benchmarks(work, check):
 
 
 def main():
+    check_floating_answers()
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
         for directory in ("src", "scripts", "docs", "Formula"):
