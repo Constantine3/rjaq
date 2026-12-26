@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 AI = Path(__file__).resolve().parents[1] / "examples" / "ai"
@@ -30,7 +31,35 @@ class CLI(unittest.TestCase):
                 else:
                     lines = proc.stdout.split("\n")
                     self.assertEqual(lines.pop(), "", "missing final newline")
-                    self.assertEqual([json.loads(line) for line in lines], expected)
+                    actual = [
+                        json.loads(line, object_pairs_hook=_reject_duplicate_keys)
+                        for line in lines
+                    ]
+                    self._assert_json_equal(actual, expected)
+
+    def _assert_json_equal(self, actual, expected):
+        if isinstance(actual, bool) or isinstance(expected, bool):
+            self.assertIs(type(actual), type(expected), f"{actual!r} != {expected!r}")
+            self.assertEqual(actual, expected)
+        elif isinstance(actual, dict) and isinstance(expected, dict):
+            self.assertEqual(actual.keys(), expected.keys())
+            for key in expected:
+                self._assert_json_equal(actual[key], expected[key])
+        elif isinstance(actual, list) and isinstance(expected, list):
+            self.assertEqual(len(actual), len(expected), f"{actual!r} != {expected!r}")
+            for actual_item, expected_item in zip(actual, expected):
+                self._assert_json_equal(actual_item, expected_item)
+        else:
+            self.assertEqual(actual, expected)
+
+
+def _reject_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise AssertionError(f"duplicate JSON object key: {key!r}")
+        obj[key] = value
+    return obj
 
 
 class Compatibility(CLI):
@@ -331,6 +360,68 @@ class RjaqOnly(CLI):
     def test_eval_errors(self):
         for expr in ("0 % 0", '1 + "2"', ".[]"):
             self.check(["-nc", expr], "", [], 5)
+
+
+class SyntheticOutputChecks(unittest.TestCase):
+    def _run_check(self, stdout, expected, args=None, stdin="", status=0, stderr=""):
+        cli = CLI("check")
+        cli.programs = ["synthetic-rjaq"]
+        completed = subprocess.CompletedProcess(
+            ["synthetic-rjaq", *(args or ["-c", "."])],
+            status,
+            stdout=stdout,
+            stderr=stderr,
+        )
+        with patch.object(subprocess, "run", return_value=completed):
+            cli.check(args or ["-c", "."], stdin, expected, status=status)
+
+    def test_positive_equivalences(self):
+        self._run_check(
+            'null\nfalse\n-2\n1.25e2\n[]\n{"b":2,"a":1,"nested":{"a":false}}\n',
+            [None, False, -2, 125, [], {"a": 1, "b": 2, "nested": {"a": False}}],
+        )
+        self._run_check("1e400\n-0.00\n", "1e400\n-0.00\n")
+
+    def test_rejects_boolean_number_confusion(self):
+        cases = [
+            ("0\n", [False]),
+            ("0.0\n", [False]),
+            ("false\n", [0]),
+            ("false\n", [0.0]),
+            ('{"k":1}\n', [{"k": True}]),
+            ('{"k":1.0}\n', [{"k": True}]),
+            ('{"k":true}\n', [{"k": 1}]),
+            ('{"k":true}\n', [{"k": 1.0}]),
+            ("true\nnull\nnull\n3\n", [1, None, None, 3]),
+            ("1\nnull\nnull\n3\n", [True, None, None, 3]),
+            ('{"outer":[1,{"inner":0}]}\n', [{"outer": [1, {"inner": False}]}]),
+            ('{"outer":[1,{"inner":false}]}\n', [{"outer": [1, {"inner": 0}]}]),
+        ]
+        for stdout, expected in cases:
+            with self.subTest(stdout=stdout, expected=expected):
+                with self.assertRaises(AssertionError):
+                    self._run_check(stdout, expected)
+
+    def test_rejects_duplicate_output_keys(self):
+        cases = [
+            ('{"k":false,"k":true}\n', [{"k": True}]),
+            ('{"k":false,"\\u006b":true}\n', [{"k": True}]),
+            ('{"outer":[{"k":1,"\\u006b":2}]}\n', [{"outer": [{"k": 2}]}]),
+        ]
+        for stdout, expected in cases:
+            with self.subTest(stdout=stdout, expected=expected):
+                with self.assertRaises(AssertionError):
+                    self._run_check(stdout, expected)
+
+    def test_preserves_order_and_newline_checks(self):
+        for stdout, expected in [
+            ("1\n2\n", [2, 1]),
+            ("[1,2]\n", [[2, 1]]),
+            ("1", [1]),
+        ]:
+            with self.subTest(stdout=stdout, expected=expected):
+                with self.assertRaises(AssertionError):
+                    self._run_check(stdout, expected)
 
 
 if __name__ == "__main__":
