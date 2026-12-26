@@ -110,7 +110,7 @@
 - rjaq 现采用 [MIT 许可证](LICENSE)。`verification.zip` 包含许可证和
   [第三方声明](THIRD_PARTY_NOTICES.md)。
 - 新增[贡献指南](CONTRIBUTING.zh-CN.md)、[问题反馈表单](https://github.com/Constantine3/rjaq/issues/new/choose)
-  和[私下报告安全问题的说明](SECURITY.md)。
+  和[私下报告安全问题的说明](SECURITY.zh-CN.md)。
 - [拉取请求](.github/workflows/ci.yml)合入 `main` 前必须通过 `checks` 和 `core`。
   这两项任务会构建 rjaq、核对 Rattle 证明，并运行原生、命令行、流式和差分测试。
 

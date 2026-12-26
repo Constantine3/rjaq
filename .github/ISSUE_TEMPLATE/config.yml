@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Report a security issue privately
+  - name: Report a security issue privately / 私下报告安全问题
     url: https://github.com/Constantine3/rjaq/security/advisories/new
-    about: Keep sensitive details out of public issues and pull requests.
+    about: Keep sensitive details out of public issues and pull requests. 请勿在公开的 Issue 和拉取请求中披露敏感信息。

@@ -212,6 +212,30 @@ def check_limit_replays(work):
         raise AssertionError(report)
 
 
+def check_community(work, check):
+    for stem in ("CODE_OF_CONDUCT", "SECURITY", ".github/PULL_REQUEST_TEMPLATE"):
+        for suffix in (".md", ".zh-CN.md"):
+            name = stem + suffix
+            (work / name).unlink()
+            check(1, name)
+            shutil.copy(ROOT / name, work / name)
+
+    for name, old, new in (
+        ("CODE_OF_CONDUCT.zh-CN.md", "[English](CODE_OF_CONDUCT.md)", "<!-- [English](CODE_OF_CONDUCT.md) -->"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "/blob/main/.github/", "/pull/"),
+        (".github/PULL_REQUEST_TEMPLATE.zh-CN.md", "SECURITY.zh-CN.md", "SECURITY.md"),
+        ("SECURITY.md", "/security/advisories/new", "/issues/new"),
+        ("SECURITY.zh-CN.md", "/security/advisories/new", "/issues/new"),
+        (".github/ISSUE_TEMPLATE/config.yml", "/security/advisories/new", "/issues/new"),
+        (".github/ISSUE_TEMPLATE/bug.yml", "SECURITY.zh-CN.md", "SECURITY.md"),
+    ):
+        page = work / name
+        original = page.read_text()
+        page.write_text(original.replace(old, new))
+        check(1, name)
+        page.write_text(original)
+
+
 def check_benchmarks(work, check):
     """Start every mutation from a small, valid release comparison."""
     report = work / "docs/ai-benchmarks.md"
@@ -330,9 +354,9 @@ def main():
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         work = Path(tmp)
-        for directory in ("src", "scripts", "docs", "Formula"):
+        for directory in ("src", "scripts", "docs", "Formula", ".github"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
-        for stem in ("README", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "CONTRIBUTING", "CHANGELOG", "CODE_OF_CONDUCT", "SECURITY"):
             for suffix in (".md", ".zh-CN.md"):
                 shutil.copy(ROOT / (stem + suffix), work)
 
@@ -358,6 +382,7 @@ def main():
         changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))
         check(1, "Mismatch in CHANGELOG release headings")
         changelog.write_text(original)
+        check_community(work, check)
         check_benchmarks(work, check)
         check_standalone_suites(work)
         check_compiler_mismatch(work)

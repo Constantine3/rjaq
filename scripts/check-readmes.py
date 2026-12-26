@@ -52,6 +52,36 @@ def compare(stem):
     return not differences
 
 
+def check_community():
+    """Check GitHub's default files as well as the links used in the PR editor."""
+    repo = "https://github.com/Constantine3/rjaq"
+    blob = repo + "/blob/main/"
+    private = repo + "/security/advisories/new"
+    for stem in ("CODE_OF_CONDUCT", "SECURITY", ".github/PULL_REQUEST_TEMPLATE"):
+        template = stem.startswith(".github/")
+        for suffix, label, other in ((".md", "简体中文", ".zh-CN.md"), (".zh-CN.md", "English", ".md")):
+            path = Path(stem + suffix)
+            text = re.sub(r"<!--.*?(?:-->|\Z)", "", path.read_text(encoding="utf-8"), flags=re.S)
+            switch = f"[{label}]({blob if template else ''}{stem}{other})"
+            if switch not in text:
+                raise ValueError(f"{path} must include {switch}")
+            if stem == "SECURITY" and f"]({private})" not in text:
+                raise ValueError(f"{path} must link to {private}")
+            if template and f"]({blob}SECURITY{suffix})" not in text:
+                raise ValueError(f"{path} must link to {blob}SECURITY{suffix}")
+
+    forms = Path(".github/ISSUE_TEMPLATE")
+    config = forms / "config.yml"
+    if not re.search(rf"^\s*url: {re.escape(private)}$", config.read_text(encoding="utf-8"), re.M):
+        raise ValueError(f"{config} must link to {private}")
+    for name in ("bug", "compatibility", "feature", "performance"):
+        path = forms / f"{name}.yml"
+        text = path.read_text(encoding="utf-8")
+        for suffix in (".md", ".zh-CN.md"):
+            if f"]({blob}SECURITY{suffix})" not in text:
+                raise ValueError(f"{path} must link to {blob}SECURITY{suffix}")
+
+
 def check_release():
     versions, _ = read_table()
     measured = versions[0]
@@ -164,6 +194,7 @@ def main():
     pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
     checks = [compare(stem) for stem in pairs]
     try:
+        check_community()
         measured, measurements = check_release()
         check_charts(measured, measurements)
     except (OSError, ValueError) as error:
