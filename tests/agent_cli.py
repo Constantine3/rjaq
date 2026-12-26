@@ -35,6 +35,29 @@ class AgentCLI(unittest.TestCase):
                     p = run(program, ["-c", query], data)
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
 
+    def test_raw_line_endings_and_status(self):
+        for data, line, jq_line, trimmed in [
+            (b"ready\r\n", "ready", "ready\r", True),
+            (b"ready\n", "ready", "ready", True),
+            (b"ready\r", "ready\r", "ready\r", True),
+            (b"a\r\r\n", "a\r", "a\r\r", False),
+        ]:
+            for program, text in [(self.program, line), (self.reference, line), (self.jq, jq_line)]:
+                if not program:
+                    continue
+                ready = text == "ready"
+                for flags, query, status, want in [
+                    ("-Rce", ".", 0, text),
+                    ("-Rce", '. == "ready"', 0 if ready else 1, ready),
+                    ("-Rce", 'select(. == "ready")', 0 if ready else 4, "ready" if ready else None),
+                    ("-Rce", r'rtrimstr("\r") == "ready"', 0 if trimmed else 1, trimmed),
+                    ("-Rsce", ".", 0, data.decode()),
+                ]:
+                    with self.subTest(program=program, data=data, flags=flags, query=query):
+                        p = run(program, [flags, query], data)
+                        output = b"" if want is None else json.dumps(want).encode() + b"\n"
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (status, output, b""))
+
     def test_stream_membership(self):
         # Uppercase IN is a jq extension to the jaq 3.2.0 surface.
         for program in filter(None, [self.program, self.jq]):

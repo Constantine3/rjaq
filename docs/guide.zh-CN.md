@@ -328,6 +328,30 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 推断的格式）会导致命令以状态码 2 退出。用 `--to json` 可以覆盖扩展名推断结果。
 输入解码、`tojson` 和默认的 UTF-8 输出保持不变。
 
+### 比较以 LF 或 CRLF 结尾的原始文本行
+
+在 Linux 上，rjaq 和 jaq 3.2.0 的 `-R` 会去掉紧挨 LF 之前的一个 CR。
+jq 1.8.2 会保留这个 CR，因此脚本的退出码可能不同。
+
+```sh
+for tool in rjaq jq; do
+  status=0
+  printf 'ready\r\n' | "$tool" -Rce '. == "ready"' || status=$?
+  printf '%s exit %s\n' "$tool" "$status"
+done
+# true
+# rjaq exit 0
+# false
+# jq exit 1
+printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
+# true
+```
+
+如果每条记录都以 LF 或 CRLF 结尾，且行尾的 CR 不可能是数据，
+最后一个比较在三种工具上都输出 `true`，退出码为 0。
+文件末尾单独出现的 CR 在三种工具中都是数据，使用 `rtrimstr("\r")` 会把它也删掉。
+要保留所有换行符，可用 `-Rs` 一次读入完整输入。
+
 ### 脚本调用选项
 
 从 0.13.0 起，`--args` 和 `--jsonargs` 决定如何把过滤器之后的后续参数放入
