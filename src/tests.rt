@@ -327,6 +327,12 @@ fn xml_name_ranges_and_processing_instruction_text() {
     for invalid in [r#""<·a/>""#, r#""<\u0301e/>""#, r#""<x\u00a0a='v'/>""#] {
         assert!(run("fromxml", invalid).is_err());
     }
+    for invalid in [
+        r#"{"t":""}"#, r#"{"t":"7day"}"#, r#"{"t":"r","a":{"order id":"42"}}"#,
+        r#"{"t":"r","c":[{"t":"ok"},{"t":"a/"}]}"#, r#"{"t":"r","a":{"x\u037e":"v"}}"#,
+    ] {
+        check("try toxml catch false", invalid, &["false"]);
+    }
 }
 
 #[test]
