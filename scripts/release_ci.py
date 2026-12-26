@@ -265,13 +265,48 @@ def measure(release, tag, old, prior):
     return check_matrix(release, MEASUREMENTS, candidate, prior["sha256"], driver)
 
 
+def historical_verify(command):
+    # The oldest published driver hardcodes /usr/bin:/bin for its shell
+    # examples. Dash's echo rewrites the logfmt input before the CLI sees it.
+    if Path("/usr/bin/sh").samefile("/usr/bin/bash"):
+        run(*command)
+        return
+    require(os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and os.environ.get("GITHUB_REF") == "refs/heads/main"
+            and Path("/usr/bin/sh").samefile("/usr/bin/dash") and os.getuid() != 0,
+            "the historical shell examples require Bash as sh")
+
+    # Limit the bind mount to this verification process tree. Drop privileges
+    # before running any code from the tag and pass only the build environment.
+    setup = """
+        /usr/bin/mount --bind /usr/bin/bash /usr/bin/dash
+        test /usr/bin/sh -ef /usr/bin/bash
+        uid=$1 gid=$2
+        shift 2
+        exec /usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs -- "$@"
+    """
+    keys = ("HOME", "USER", "PATH", "LANG", "TMPDIR", "LD_LIBRARY_PATH",
+            "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "CARGO_TARGET_DIR",
+            "RJAQ_PREBUILT", "PYTHONDONTWRITEBYTECODE")
+    env = [f"{key}={os.environ[key]}" for key in keys if key in os.environ]
+    print("Historical verification using Bash as sh in a private mount namespace", flush=True)
+    subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/unshare", "--mount", "--propagation", "private",
+                    "/usr/bin/dash", "-ec", setup, "release-shell", str(os.getuid()), str(os.getgid()),
+                    "/usr/bin/env", "-i", *env, *command], check=True)
+
+
 def rehearse(release, template, tag, historical, previous, prior):
     with tempfile.TemporaryDirectory() as tmp:
         old = release.previous_asset(Path(tmp), prior, None)
         release.executable(old, previous, prior["sha256"])
-        for action in ("verify", "dry-run"):
-            extra = ["--brew-template", template] if action == "dry-run" else []
-            run(sys.executable, "scripts/release.py", action, tag, "--previous-binary", old, *extra)
+        verify = (sys.executable, "scripts/release.py", "verify", tag, "--previous-binary", old)
+        if historical and tag == "v0.17.0":
+            historical_verify(verify)
+        else:
+            run(*verify)
+        run(sys.executable, "scripts/release.py", "dry-run", tag, "--previous-binary", old,
+            "--brew-template", template)
         if historical:
             run(sys.executable, "scripts/release.py", "check", tag)
         return measure(release, tag, old, prior)

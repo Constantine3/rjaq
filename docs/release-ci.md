@@ -58,6 +58,12 @@ It checks the upgrade from the previous asset, compares 2 clean builds with the
 formula digest, tests the binary directly and exercises a private Homebrew install,
 upgrade and formula test. The controller loads from protected history.
 
+For the historical `v0.17.0` replay, the Ubuntu runner uses Bash as `sh`
+during `verify` in a private mount namespace. This keeps `echo` from changing
+the logfmt example before it reaches the CLI. The runner drops privileges
+before starting verification. The tag, all 100 examples and the host shell
+stay unchanged. A setup failure stops the rehearsal.
+
 ## Comparison coverage
 
 The 2026-12-26 [tool survey](ai-benchmarks.md#choosing-comparison-tools) informed
