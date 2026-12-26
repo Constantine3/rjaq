@@ -1029,6 +1029,14 @@ options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
+In GitHub Actions, the `core` job also runs `./scripts/test-stable.sh` after
+the standalone checks. To reproduce it on Linux x86-64, first run
+`./scripts/ci.sh core`, then run `./scripts/test-stable.sh` from the same
+checkout. It checks the CLI against its verdict again, prints its SHA-256
+and uses a temporary directory for the two downloads. Both must match the
+[pinned digests](../scripts/stable.sha256) before either runs. This step
+needs network access and reuses the existing build.
+
 For a quick native run use `bazel test //:rjaq_test --test_output=all`.
 The local suites cover all Unicode scalars, malformed encodings, signed
 index limits, large integers, streaming order, lazy cancellation, format
