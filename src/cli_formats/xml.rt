@@ -141,6 +141,40 @@ impl<'a> Parser<'a> {
         Ok(Some(literal))
     }
 
+    // Keep the original subset verbatim. Skip delimiters inside comments,
+    // processing instructions and literals without interpreting declarations.
+    fn internal_subset(&mut self) -> Result<&'a str, String> {
+        let start = self.text;
+        let mut declaration = false;
+        loop {
+            let pos = self.text.find(|ch: char| matches!(ch, '<' | '>' | ']' | '"' | '\''))
+                .ok_or("unexpected end of XML")?;
+            self.text = self.text.get(pos..).ok_or("invalid XML subset")?;
+            // The '>' in ']>' cannot also close an unfinished declaration.
+            if declaration && (self.text.starts_with(']') || self.text.starts_with('<')) {
+                return Err("unterminated XML declaration in subset".to_string());
+            }
+            if self.text.starts_with(']') {
+                let body = start.len().checked_sub(self.text.len())
+                    .and_then(|len| start.get(..len))
+                    .ok_or("invalid XML subset")?;
+                self.require("]")?;
+                return Ok(body);
+            }
+            if self.take("<!--") {
+                self.before("-->")?;
+            } else if self.take("<?") {
+                self.before("?>")?;
+            } else if self.take("<!") {
+                declaration = true;
+            } else if self.take(">") {
+                declaration = false;
+            } else if !self.take("<") {
+                self.quoted()?;
+            }
+        }
+    }
+
     fn doctype(&mut self) -> Result<Value, String> {
         self.text = self.text.trim_start_matches(space);
         let mut fields = vec![("name".to_string(), string(self.name()?))];
@@ -150,7 +184,7 @@ impl<'a> Parser<'a> {
             self.text = self.text.trim_start_matches(space);
         }
         if self.take("[") {
-            let body = self.before("]")?;
+            let body = self.internal_subset()?;
             fields.push(("internal".to_string(), string(body)));
             self.text = self.text.trim_start_matches(space);
         }
@@ -262,9 +296,16 @@ fn get<'a>(fields: &'a Object, key: &str) -> Option<&'a Value> {
 
 fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
     for (key, value) in object(attrs)? {
-        // Attribute text retains its original entity references. Change
-        // delimiters where possible so we leave those references intact.
-        let value = text(value)?;
+        // Keep existing entity references verbatim. A literal '<' is
+        // forbidden in attributes with either choice of delimiter.
+        let raw = text(value)?;
+        let escaped;
+        let value = if raw.contains('<') {
+            escaped = raw.replace('<', "&lt;");
+            escaped.as_str()
+        } else {
+            raw
+        };
         out.push(' ');
         out.push_str(key);
         out.push('=');

@@ -1,5 +1,6 @@
 """Prepare and verify Linux releases locally. No command publishes or changes tags."""
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -15,7 +16,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+import differential
 import discovery
+import group_response
+import stream_scale
 import upgrade
 from upstream import inventory
 
@@ -125,6 +129,67 @@ def check_assets(stage, tag):
 def nonnegative(value):
     # Exclude booleans (a subclass of int), NaN and infinities.
     return type(value) in (int, float) and 0 <= value < math.inf
+
+
+def text_lines(name, data):
+    # The four producers write LF records. Accept CRLF explicitly, without
+    # interpreting other controls or Unicode separators as record boundaries.
+    try:
+        text = data.replace(b"\r\n", b"\n").removesuffix(b"\n").decode()
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{name} invalid UTF-8") from error
+    require(not re.search(r"[\r\v\f\x1c-\x1e\x85\u2028\u2029]", text), f"{name} invalid line separator")
+    return text.split("\n")
+
+
+def check_native(data):
+    lines = text_lines("native.txt", data)
+    # Bazel prepends these lines to the harness log. A direct run has no header.
+    header = ('exec ${PAGER:-/usr/bin/less} "$0" || exit 1', "Executing tests from //:rjaq_test")
+    while lines and (lines[0] in header or re.fullmatch("-+", lines[0])):
+        lines.pop(0)
+    names = set()
+    for line in lines[:-1]:
+        match = re.fullmatch(r"ok[ \t]+(\S+)", line)
+        require(match and match[1].isprintable() and match[1] not in names,
+                "native.txt failed, invalid or duplicate test")
+        names.add(match[1])
+    require(names and lines[-1] == f"{len(names)} passed, 0 failed", "native.txt incomplete or failed summary")
+
+
+def check_stream(data):
+    groups = stream_scale.scenarios()
+    expected = {(label, " ".join([*flags, query])) for label, cases in groups.items()
+                for flags, query, _ in cases}
+    peaks = {}
+    for line in text_lines("stream.txt", data):
+        match = re.fullmatch(r"([^,]+), ([0-9]+\.[0-9]{2}) MiB peak RSS, (.+)", line)
+        require(match, "stream.txt invalid measurement")
+        key = (match[1], match[3])
+        require(key in expected and key not in peaks, "stream.txt unexpected or duplicate scenario")
+        # The producer prints hundredths of a MiB. Compare the growth bound exactly.
+        peak = int(match[2].replace(".", ""))
+        require(0 < peak < stream_scale.MAX_RSS * 100, "stream.txt invalid peak RSS")
+        peaks[key] = peak
+    require(peaks.keys() == expected, "stream.txt missing scenario")
+    small, large = [peaks[(f"{rows} rows", " ".join([*flags, query]))] for rows in stream_scale.INPUT_ROWS
+                    for flags, query, _ in groups[f"{rows} rows"]]
+    require(large - small <= stream_scale.MAX_GROWTH * 100, "stream.txt input fold RSS grew too much")
+    return len(peaks)
+
+
+def check_response(data):
+    lines = text_lines("response.txt", data)
+    prefix = group_response.SUMMARY + " "
+    require(len(lines) == 1 and lines[0].startswith(prefix), "response.txt missing or wrong workload")
+    # The driver prints the Python dictionary. Require its exact representation
+    # so a repeated key or trailing comment cannot hide conflicting evidence.
+    raw = lines[0][len(prefix):]
+    try:
+        stats = ast.literal_eval(raw)
+    except (ValueError, SyntaxError, RecursionError):
+        raise ValueError("response.txt malformed statistics") from None
+    require(repr(stats) == raw and group_response.valid_stats(stats), "response.txt invalid statistics")
 
 
 def check_samples(row, repeats, median_digits, label):
@@ -347,6 +412,13 @@ def check_reports(files, revision, toolchain, compiler_digest, tag):
     require(files["performance/build.txt"].decode().splitlines()[:5] == lines[:5],
             "benchmarks used a different build")
     digest = lines[3].split()[0]
+    check_native(files["native.txt"])
+    count = sum(1 for seed in differential.SEEDS for _ in differential.cases(seed))
+    count += sum(1 for _ in differential.field_defaults())
+    summary = f"{count} differential cases matched stdout, stderr and status (seeds {differential.SEEDS} and fixed cases)"
+    require(text_lines("differential.txt", files["differential.txt"]) == [summary], "differential.txt incorrect inventory")
+    check_stream(files["performance/stream.txt"])
+    check_response(files["performance/response.txt"])
     check_upgrade(files["upgrade.json"], revision, tag, digest)
     check_upstream(files["upstream.jsonl"], digest)
     for name in MEASUREMENT_REPORTS:

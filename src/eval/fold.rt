@@ -499,7 +499,7 @@ pub(super) fn run(
         input,
     };
     if needs_replay(each, values, pat, init, step, input, env) {
-        let stream = source::Values::new(values, input, env);
+        let stream = source::Values::new(values, input, env)?;
         return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
     }
     let mut names = Vec::new();
