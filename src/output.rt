@@ -57,7 +57,8 @@ fn nested(v: &Value) -> bool {
 fn yaml_plain(text: &str) -> bool {
     let marker = (text.starts_with("---") || text.starts_with("..."))
         && matches!(text.as_bytes().get(3), None | Some(b' ' | b'\t'));
-    if text.is_empty() || text.trim() != text || text == "~" || marker {
+    // An unquoted U+FEFF at a line boundary can be read as a document BOM.
+    if text.is_empty() || text.trim() != text || text == "~" || marker || text.contains('\u{feff}') {
         return false;
     }
     if matches!(
