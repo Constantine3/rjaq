@@ -769,14 +769,21 @@ fn document(text: &str) -> Result<Option<Value>, String> {
         return Ok(Some(Value::Null));
     }
     let mut pos = 0;
-    // A standalone anchor decorates the root collection. It does not add
-    // a nesting level, and no later node can refer to the completed root.
-    if let [(_, first, _), (_, next, _), ..] = lines.as_slice()
+    // A standalone root anchor adds no nesting level. Start at the node
+    // for block collections and when the anchor would hide a dedented node.
+    if let [(level, first, _), (indent, next, _), ..] = lines.as_slice()
         && let Some(after) = first.strip_prefix('&')
         && colon(first).is_none()
         && anchor(after)?.1.is_empty()
-        && (item(next) || next == "?" || colon(next).is_some())
+        && (indent < level || item(next) || next == "?" || colon(next).is_some())
     {
+        // prepare() already gathered the whole quoted scalar or flow node.
+        // Do not fold a second root into it as a plain continuation.
+        if lines.len() > 2 && matches!(next.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
+            && colon(next).is_none()
+        {
+            return Err("unexpected YAML indentation".to_string());
+        }
         pos = 1;
     }
     let value = block(&lines, &mut pos, 0, &mut Vec::new())?;

@@ -35,6 +35,8 @@ where you can download the binaries and checksums. Dates are in UTC.
   and sequences intact, including when the output filename selects YAML.
 - YAML reads a mapping or sequence following a standalone root anchor as
   a collection. An identity edit now preserves its structure.
+- A YAML scalar or flow collection can start farther left than its
+  standalone root anchor, including after a comment or blank line.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

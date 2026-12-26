@@ -1251,6 +1251,47 @@ class Flags(unittest.TestCase):
             self.check(["-c", "--from", "yaml", "length"], prefix + b"- " * 127 + b"1\n", b"1\n")
             self.check(read, prefix + b"- " * 128 + b"1\n", status=5)
 
+    def test_yaml_root_anchor_indentation(self):
+        read = ["-c", "--from", "yaml", "."]
+        convert = ["-Rsc", "fromyaml"]
+        for prefix, indent in [(b" &r\n", b""), (b"---\n   &r # root\n\n", b" "),
+                               (b" &r\n", b" "), (b" &r\n", b"  ")]:
+            for lines, expected in [
+                ([b"abc"], b'"abc"\n'),
+                ([b"'true'"], b'"true"\n'),
+                ([b"|", b"  one", b"  two"], b'"one\\ntwo\\n"\n'),
+                ([b"first", b"  second"], b'"first second"\n'),
+                ([b"{x: 1}"], b'{"x":1}\n'),
+                ([b"[1]"], b'[1]\n'),
+                ([b"[&p 1, *p]"], b'[1,1]\n'),
+                ([b"x: 1"], b'{"x":1}\n'),
+                ([b"- 1"], b'[1]\n'),
+            ]:
+                source = prefix + b"".join(indent + line + b"\n" for line in lines)
+                with self.subTest(source=source):
+                    self.check(read, source, expected)
+                    self.check(convert, source, expected)
+
+        for source, error in [(b" &r\n[1]\n[2]\n", b"unexpected YAML indentation"),
+                              (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
+                              (b"key: &r\n[1]\n", b"expected YAML mapping")]:
+            for args in (read, convert):
+                with self.subTest(source=source, args=args):
+                    p = subprocess.run([self.program, *args], input=source, capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: " + error + b"\n"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "root.yaml")
+            edit = ["-i", "--to", "yaml", ".", path]
+            path.write_bytes(b" &r\n[&p 1, *p]\n")
+            self.check(edit)
+            self.check(read, path.read_bytes(), b"[1,1]\n")
+            malformed = b" &r\n[1]\n[2]\n"
+            path.write_bytes(malformed)
+            self.check(edit, status=5)
+            self.assertEqual(path.read_bytes(), malformed)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],
                    b'---\npeople:\n  - name: ann\n    id: 1\n  - name: lou\n    id: 2\n...\n',
