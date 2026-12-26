@@ -367,6 +367,21 @@ class Flags(unittest.TestCase):
             b"[!!str\t@x]\n",
             b"{a: !!str\t@x}\n",
         ]
+        for tag in (b"!!str", b"!<tag:yaml.org,2002:str>"):
+            valid.extend([
+                (b" &r\n" + tag + b" x: 1\n", b'{"x":1}\n'),
+                (b"a:\n " + tag + b"\nb: z\n", b'{"a":"","b":"z"}\n'),
+                (b"a:\n -\n  " + tag + b"\n  x\n - z\n", b'{"a":["x","z"]}\n'),
+                (b"a:\n -\n  # note\n  " + tag + b"\t&r\n  x\n  y\n - *r\n", b'{"a":["x y","x y"]}\n'),
+                (b"a:\n  b:\n   &r\t" + tag + b"\n   x\n  c: *r\n", b'{"a":{"b":"x","c":"x"}}\n'),
+            ])
+            invalid.extend([
+                b"a:\n " + tag + b"\nx\n",
+                b"a: " + tag + b" &r\n\tx\nb: *r\n",
+                b"a:\n -\n  " + tag + b"\n \tx\n - z\n",
+                b"a: &r\t" + tag + b"\n x\n\ty\nb: *r\n",
+            ])
+        invalid.extend([b"a: ! &r x # end\n y\nb: *r\n", b"a: &r\t! x # end\n y\nb: *r\n"])
         for props in (b"!!str &r", b"&r !!str", b"!<tag:yaml.org,2002:str>\t&r",
                       b"&r\t!<tag:yaml.org,2002:str>", b"!!str\n &r", b"&r\n !!str"):
             valid.extend([
