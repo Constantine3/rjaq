@@ -268,12 +268,11 @@ class Flags(unittest.TestCase):
             message = f"TOML {kind} out of range".encode()
             for data in (obj, b'{"nested":' + obj + b'}', b'{"tables":[' + obj + b']}',
                          b'{"array":[[1,' + number + b']]}', b'{"inline":[0,' + obj + b']}'):
-                for args, status in [(["--to", "toml", "."], 2), (["totoml"], 5)]:
-                    with self.subTest(data=data, args=args):
-                        p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
-                        self.assertEqual((p.returncode, p.stdout, p.stderr),
-                                         (status, b"", b"Error: " + message + b"\n"))
-            self.check(["-r", "try totoml catch ."], obj, message + b"\n")
+                with self.subTest(data=data):
+                    p = subprocess.run([self.program, "--to", "toml", "."], input=data, capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (2, b"", b"Error: " + message + b"\n"))
+                    self.check(["-c", "totoml | try fromtoml catch -1"], data, b"-1\n")
+            self.check(["-j", "totoml"], obj, b"n = " + number + b"\n")
             self.check(["-c", "."], obj, obj + b"\n")
             self.check(["-c", "toyaml | fromyaml"], obj, obj + b"\n")
             with self.subTest(number=number), tempfile.TemporaryDirectory() as tmp:
@@ -282,6 +281,15 @@ class Flags(unittest.TestCase):
                 self.check(["--to", "toml", "-o", str(path), "."], valid + b"\n" + obj, status=2)
                 self.assertEqual(path.read_bytes(), b"original\n")
                 self.assertEqual(list(Path(tmp).iterdir()), [path])
+                original = valid + b"\n" + obj
+                path.write_bytes(original)
+                self.check(["-i", "--from", "json", "--to", "toml", ".", str(path)], status=2)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_totoml_preserves_read_errors(self):
+        for number in ("nth(1024; 1 | recurse(.*2))", "9223372036854775808"):
+            self.check(["-nc", "{a: " + number + "} | totoml | try fromtoml catch -1"], b"", b"-1\n")
 
     def test_toml_padded_decimals(self):
         data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2],"y":-000.00}'

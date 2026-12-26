@@ -968,26 +968,27 @@ fn key(s: &str) -> String {
     }
 }
 
-fn literal(v: &Value) -> Result<String, String> {
+fn literal(v: &Value, check_range: bool) -> Result<String, String> {
     match v {
         Value::Object(items) => {
             let mut fields = Vec::new();
             for (k, v) in items.iter() {
-                fields.push(format!("{} = {}", key(k), literal(v)?));
+                fields.push(format!("{} = {}", key(k), literal(v, check_range)?));
             }
             Ok(format!("{{{}}}", fields.join(", ")))
         }
         Value::Array(items) => {
             let mut fields = Vec::new();
             for v in items.iter() {
-                fields.push(literal(v)?);
+                fields.push(literal(v, check_range)?);
             }
             Ok(format!("[{}]", fields.join(", ")))
         }
-        Value::Big(_) => Err("TOML integer out of range".to_string()),
+        // Scripts can catch range errors at fromtoml after a successful totoml.
+        Value::Big(_) if check_range => Err("TOML integer out of range".to_string()),
         Value::Decimal(s) => {
             // Match the reader's range without rounding the emitted spelling.
-            if !crate::ops::number(v)?.is_finite() {
+            if check_range && !crate::ops::number(v)?.is_finite() {
                 return Err("TOML float out of range".to_string());
             }
             Ok(json::unpadded_decimal(s))
@@ -1002,7 +1003,7 @@ fn literal(v: &Value) -> Result<String, String> {
     }
 }
 
-fn table(out: &mut String, path: &str, value: &Value) -> Result<(), String> {
+fn table(out: &mut String, path: &str, value: &Value, check_range: bool) -> Result<(), String> {
     let Value::Object(fields) = value else {
         return Err("TOML root must be a table".to_string());
     };
@@ -1016,7 +1017,7 @@ fn table(out: &mut String, path: &str, value: &Value) -> Result<(), String> {
                     children.push((k.clone(), item, true));
                 }
             }
-            _ => out.push_str(&format!("{} = {}\n", k, literal(v)?)),
+            _ => out.push_str(&format!("{} = {}\n", k, literal(v, check_range)?)),
         }
     }
     for (k, v, array) in children {
@@ -1033,13 +1034,13 @@ fn table(out: &mut String, path: &str, value: &Value) -> Result<(), String> {
         } else {
             out.push_str(&format!("[{}]\n", name));
         }
-        table(out, &name, v)?;
+        table(out, &name, v, check_range)?;
     }
     Ok(())
 }
 
-pub(super) fn encode_toml(value: &Value) -> Result<Vec<u8>, String> {
+pub(super) fn encode_toml(value: &Value, check_range: bool) -> Result<Vec<u8>, String> {
     let mut out = String::new();
-    table(&mut out, "", value)?;
+    table(&mut out, "", value, check_range)?;
     Ok(out.into_bytes())
 }

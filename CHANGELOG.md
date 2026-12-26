@@ -8,9 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
-- `--to toml` and `totoml` now reject integers outside the signed 64-bit
-  range and decimals that overflow binary64. Earlier builds could write
-  values they could not read back. Explicit TOML `inf` and `nan` still work.
+- CLI exports with `--to toml` now reject integers outside the signed
+  64-bit range and decimals that overflow binary64, preserving existing
+  files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
+  work. Scripts using `totoml` can still catch range errors at `fromtoml`.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.

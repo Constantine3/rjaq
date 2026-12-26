@@ -48,7 +48,7 @@ pub fn filter(name: &str, input: &Value, emit: &mut Emit<'_>) -> Result<(), Stri
         parse(format, bytes, emit)
     } else {
         let format = name.strip_prefix("to").ok_or("expected format function")?;
-        let bytes = encode(format, input)?;
+        let bytes = encode(format, input, false)?;
         if format == "cbor" {
             emit(&Value::Bytes(bytes))
         } else {
@@ -59,10 +59,10 @@ pub fn filter(name: &str, input: &Value, emit: &mut Emit<'_>) -> Result<(), Stri
 
 pub use crate::builtins::formatted_bytes as builtin;
 
-pub fn encode(format: &str, input: &Value) -> Result<Vec<u8>, String> {
+pub fn encode(format: &str, input: &Value, cli_export: bool) -> Result<Vec<u8>, String> {
     match format {
         "yaml" => Ok(output::yaml(input)),
-        "toml" => text::encode_toml(input),
+        "toml" => text::encode_toml(input, cli_export),
         "xml" => xml::encode(input),
         "cbor" => {
             let mut bytes = Vec::new();
