@@ -35,6 +35,47 @@ def check_floating_answers():
                 raise AssertionError(f"accepted {want!r} vs {got!r}")
 
 
+def check_standalone_suites(work):
+    """Record the actual --no-build invocations without a compiler or reference programs."""
+    expected = [f"tests/{name}.py" for name in (
+        "cli", "flags", "agent_cli", "streaming", "spill", "repl", "codecs",
+        "roundtrip", "integers", "builtins", "semantics", "unicode",
+    )]
+    tools = work / "standalone tools"
+    tools.mkdir()
+    for name in ("bash", "dirname"):
+        (tools / name).symlink_to(shutil.which(name))
+    python = tools / "python3"
+    python.write_text(r"""#!/bin/sh
+if [ "$#" -ne 2 ] || [ "$2" != ./bazel-bin/rjaq ]; then
+    printf 'unexpected python3 arguments: %s\n' "$*" >&2
+    exit 2
+fi
+printf '%s\n' "$1" >> "$CALLS"
+if [ "$1" = "$FAIL_SUITE" ]; then
+    exit 19
+fi
+""")
+    python.chmod(0o755)
+    calls = tools / "calls"
+
+    def record(fail="", status=0):
+        calls.write_text("")
+        env = dict(os.environ, PATH=str(tools), CALLS=str(calls), FAIL_SUITE=fail)
+        run = subprocess.run(["./scripts/test.sh", "--no-build"], cwd=work, env=env,
+                             text=True, capture_output=True, timeout=10)
+        if run.returncode != status:
+            raise AssertionError(f"expected status {status}, got {run.returncode}\n{run.stderr}")
+        return calls.read_text().splitlines()
+
+    actual = record()
+    if sorted(actual) != sorted(expected):
+        raise AssertionError(f"unexpected standalone suites: {actual}")
+    middle = len(actual) // 2
+    if record(actual[middle], 19) != actual[:middle + 1]:
+        raise AssertionError("standalone stage did not stop at the failing suite")
+
+
 def check_compiler_mismatch(work):
     """Reject corrupt inputs offline, before building or touching release evidence."""
     tools = work / "bin"
@@ -266,6 +307,7 @@ def main():
         check(1, "Mismatch in CHANGELOG release headings")
         changelog.write_text(original)
         check_benchmarks(work, check)
+        check_standalone_suites(work)
         check_compiler_mismatch(work)
         check_differential_failure(work)
         check_planner_failure(work)
