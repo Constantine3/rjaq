@@ -1899,6 +1899,8 @@ fn delimited_input_infers_only_complete_numeric_tokens() {
           &[r#"[-42,"-042","1#x",-07.0,"1 2"]"#]);
     check("fromtsv", r#""+042\t1.0e2\t1\\t\tfalse\t""#,
           &[r#"[42,1.0e2,"1\t",false,null]"#]);
+    check("fromtsv", r#""\\\tfalse\\\t\\\\\t\\\\\\\t\\n\t\\q""#,
+          &[r#"["\\","false\\","\\","\\\\","\n","\\q"]"#]);
 }
 
 #[test]

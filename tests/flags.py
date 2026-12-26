@@ -607,6 +607,55 @@ class Flags(unittest.TestCase):
             self.check(["--from", "csv", "-c"], b'"' + pad + b'""\r\nend",1',
                        b'["' + pad + b'\\"\\r\\nend",1]\n')
 
+    def test_tsv_final_backslash(self):
+        read = ["-c", "--from", "tsv", "."]
+        cases = [
+            (b"\\", ["\\"]),
+            (b"false\\", ["false\\"]),
+            (b"\t\\\t", [None, "\\", None]),
+            (b"x\\n\tx\\q", ["x\n", "x\\q"]),
+        ]
+        for count in range(1, 5):
+            cases.append((b"x" + b"\\" * count, ["x" + "\\" * ((count + 1) // 2)]))
+        for width in (8191, 8192, 8193):
+            cases.append((b"p" * width + b"\\", ["p" * width + "\\"]))
+
+        for data, value in cases:
+            expected = json.dumps(value, separators=(",", ":")).encode() + b"\n"
+            for ending in (b"", b"\n", b"\r\n"):
+                source = data + ending
+                with self.subTest(source=source):
+                    self.check(read, source, expected)
+                    self.check(["-sc", "--from", "tsv", "."], source,
+                               b"[" + expected.rstrip() + b"]\n")
+                    self.check(["-Rsc", "fromtsv"], source, expected)
+
+        # CSV has no backslash escape state and remains unchanged.
+        self.check(["-c", "--from", "csv", "."], b"id,\\", b'["id","\\\\"]\n')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "source.tsv")
+            output = Path(tmp, "output.tsv")
+            original = b"id\tfalse\\"
+            encoded = b"id\tfalse\\\\\n"
+            expected = b'["id","false\\\\"]\n'
+
+            source.write_bytes(original)
+            self.check(["-i", "--from", "tsv", "--to", "tsv", ".", source])
+            self.assertEqual(source.read_bytes(), encoded)
+            self.check(read, source.read_bytes(), expected)
+
+            for existing in (False, True):
+                source.write_bytes(original)
+                if existing:
+                    output.write_bytes(b"old\n")
+                elif output.exists():
+                    output.unlink()
+                self.check(["-o", output, "--from", "tsv", "--to", "tsv", ".", source])
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(output.read_bytes(), encoded)
+                self.check(read, output.read_bytes(), expected)
+
     def test_key_color_preserves_format_sorting_and_bytes(self):
         colors = ":::::::35"
         self.check(["-nCS", "{({z:1,a:2}):1}"],
