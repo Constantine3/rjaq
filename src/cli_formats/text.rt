@@ -23,6 +23,7 @@ fn horizontal(c: char) -> bool {
 enum Position {
     Start,
     Property,
+    VerbatimTag,
     Plain,
     Closed,
 }
@@ -61,6 +62,14 @@ impl Scan {
                 }
                 continue;
             }
+            // A verbatim tag URI can contain flow punctuation, including
+            // the comma in !<tag:yaml.org,2002:str>.
+            if position == Position::VerbatimTag {
+                if b == b'>' {
+                    position = Position::Property;
+                }
+                continue;
+            }
             // In a:b: 1 only the second colon separates the mapping.
             // A quoted key also permits the compact JSON form {"key":1}.
             // Keep accepting a collection immediately after the colon.
@@ -84,6 +93,9 @@ impl Scan {
                 b']' | b'}' => {
                     self.depth = self.depth.saturating_sub(1);
                     position = Position::Closed;
+                }
+                b'!' if !toml && position == Position::Start && next == Some(&b'<') => {
+                    position = Position::VerbatimTag;
                 }
                 b'&' | b'!' if position == Position::Start => position = Position::Property,
                 b'?' | b'-' if position == Position::Start && separated => {}
@@ -460,6 +472,9 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     let normalized;
     if !toml && text.starts_with('!') {
         let (tag, rest) = text.split_once(flow_space).unwrap_or((text, ""));
+        if tag.starts_with("!<") && (tag.len() == 3 || !tag.ends_with('>')) {
+            return Err("invalid YAML verbatim tag".to_string());
+        }
         let body = rest.trim_start_matches(flow_space);
         let string = matches!(tag, "!!str" | "!<tag:yaml.org,2002:str>");
         if let Some(after) = body.strip_prefix('&') {

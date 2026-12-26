@@ -332,6 +332,8 @@ class Flags(unittest.TestCase):
         readers = (["-c", "--from", "yaml", "."], ["-Rsc", "fromyaml"])
         valid = [
             (b'!<tag:yaml.org,2002:str> "!!int false"\n', b'"!!int false"\n'),
+            (b'[!<tag:yaml.org,2002:str> "!!int false", 2]\n', b'["!!int false",2]\n'),
+            (b'{a: !<tag:yaml.org,2002:str>\tfalse}\n', b'{"a":"false"}\n'),
             (b'!!str\t&r false\n', b'"false"\n'),
             (b'&r !!str\tfalse\n', b'"false"\n'),
             (b'a: !!str\t"@x"\n', b'{"a":"@x"}\n'),
@@ -340,6 +342,9 @@ class Flags(unittest.TestCase):
         ]
         invalid = [
             b"!<tag:yaml.org,2002:str> !!int false\n",
+            b"[!<tag:yaml.org,2002:str> !!int false]\n",
+            b"{a: !<tag:yaml.org,2002:str>\t@x}\n",
+            b"[!<tag:yaml.org,2002:str false]\n",
             b"!!str\t!<tag:yaml.org,2002:str> false\n",
             b"!!str\t&r !!int false\n",
             b"!!str\t&r @x\n",
