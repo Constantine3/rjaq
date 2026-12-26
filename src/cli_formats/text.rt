@@ -583,6 +583,15 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
     let array = item(text);
     if !array && text != "?" && colon(text).is_none() {
         *pos += 1;
+        // The scanner has already gathered a complete quoted node. Blank
+        // lines between a root tag and its value are separation, not data.
+        if depth == 0 && text.starts_with('!') && text.split_once(horizontal).is_none()
+            && let Some((_, node, _)) = lines.get(*pos)
+            && matches!(node.as_bytes().first(), Some(b'"' | b'\''))
+        {
+            *pos += 1;
+            return inline(&format!("{} {}", text, node), false, depth, anchors);
+        }
         let mut content = text.clone();
         while *pos < lines.len() && lines[*pos].0 >= *indent {
             continuation(&mut content, &lines[*pos]);
