@@ -935,6 +935,17 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 完整测试包含 716 项集成和 REPL 检查、579 个手册示例、100 条 shell 命令和
 133 项补充命令行检查。只有原始 Rust 测试套件会直接调用 Rust 内部 API。
 
+文档构建和逐条重放 shell 示例时，驱动程序在临时 PATH 中用 Bash 作为 `sh`，
+以保留 logfmt 输入中的反斜杠。
+GitHub Actions 为必需的 `core` 任务设置 `RJAQ_CI_UPSTREAM=1`。自升级检查完成后，
+任务用同一份已通过证明检查的程序运行 `python3 scripts/ci-upstream.py`。
+脚本使用新报告和独立的示例目录，按照固定清单及命令行程序的 SHA-256 核验
+1,528 项用例和 1,078 个不同的测试，再用 `--run-tests` 重放生成的手册示例。
+Cargo 对照结果单独统计。任何阶段失败都会让任务失败。
+
+如需在本地单独复现这一步，请先安装上面列出的工具，运行 `./scripts/ci.sh core`，
+再从仓库根目录运行 `python3 scripts/ci-upstream.py`。单独运行前一条命令不会下载上游测试依赖。
+
 ### 对比两个本地构建
 
 将 `BEFORE` 和 `AFTER` 设为可信的本地可执行文件，在仓库根目录运行
