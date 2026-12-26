@@ -23,6 +23,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
+- YAML output with `--indent 0` uses flow style to keep nested mappings
+  and sequences intact, including when the output filename selects YAML.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
