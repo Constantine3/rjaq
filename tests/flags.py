@@ -253,6 +253,36 @@ class Flags(unittest.TestCase):
                 self.check(["-c", "totoml | fromtoml"], source, source + b"\n")
         self.check(["--from", "toml"], b" = 1\n", status=5)
 
+    def test_toml_numeric_range(self):
+        valid = b'{"min":-9223372036854775808,"max":9223372036854775807,"f":1e308}'
+        text = b'min = -9223372036854775808\nmax = 9223372036854775807\nf = 1e308\n'
+        self.check(["--to", "toml", "."], valid, text)
+        self.check(["-c", "totoml | fromtoml"], valid, valid + b"\n")
+        special = b'x = inf\ny = -inf\nz = nan\n'
+        self.check(["--from", "toml", "--to", "toml", "."], special, special)
+        self.check(["--from", "toml", "-j", "totoml"], special, special)
+
+        for number, kind in [(b"9223372036854775808", "integer"),
+                             (b"-9223372036854775809", "integer"), (b"1e999", "float")]:
+            obj = b'{"n":' + number + b'}'
+            message = f"TOML {kind} out of range".encode()
+            for data in (obj, b'{"nested":' + obj + b'}', b'{"tables":[' + obj + b']}',
+                         b'{"array":[[1,' + number + b']]}', b'{"inline":[0,' + obj + b']}'):
+                for args, status in [(["--to", "toml", "."], 2), (["totoml"], 5)]:
+                    with self.subTest(data=data, args=args):
+                        p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                         (status, b"", b"Error: " + message + b"\n"))
+            self.check(["-r", "try totoml catch ."], obj, message + b"\n")
+            self.check(["-c", "."], obj, obj + b"\n")
+            self.check(["-c", "toyaml | fromyaml"], obj, obj + b"\n")
+            with self.subTest(number=number), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "data.toml"
+                path.write_bytes(b"original\n")
+                self.check(["--to", "toml", "-o", str(path), "."], valid + b"\n" + obj, status=2)
+                self.assertEqual(path.read_bytes(), b"original\n")
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_toml_padded_decimals(self):
         data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2],"y":-000.00}'
         toml = b'x = [0.5, +1.30, -0.2, 1e-01, 0e2]\ny = -0.00\n'

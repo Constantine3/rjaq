@@ -984,7 +984,14 @@ fn literal(v: &Value) -> Result<String, String> {
             }
             Ok(format!("[{}]", fields.join(", ")))
         }
-        Value::Decimal(s) => Ok(json::unpadded_decimal(s)),
+        Value::Big(_) => Err("TOML integer out of range".to_string()),
+        Value::Decimal(s) => {
+            // Match the reader's range without rounding the emitted spelling.
+            if !crate::ops::number(v)?.is_finite() {
+                return Err("TOML float out of range".to_string());
+            }
+            Ok(json::unpadded_decimal(s))
+        }
         Value::Float(n) if n.is_nan() => Ok("nan".to_string()),
         Value::Float(n) if !n.is_finite() => Ok(if *n < 0.0 { "-inf" } else { "inf" }.to_string()),
         Value::Raw(bytes) => Ok(json::stringify(&Value::Str(
