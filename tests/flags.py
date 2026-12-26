@@ -464,6 +464,37 @@ class Flags(unittest.TestCase):
                     self.check(read, path.read_bytes(), b"[" + mapping + b"]\n")
                     self.assertEqual(list(Path(tmp).iterdir()), [path])
 
+    def test_yaml_nonprintable_scalars(self):
+        codes = [*range(0x80, 0x85), *range(0x86, 0xa0), 0xfffe, 0xffff]
+        excluded = "".join(map(chr, codes))
+        plain = "茶" + excluded + "x"
+        quoted = '# "quoted" \\ ' + excluded + "\n"
+        value = {plain: [{quoted: plain}, quoted], "control": ["a\u0085b", "中文🙂", "\ufeffx"]}
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+        def check_document(doc):
+            for code in codes:
+                self.assertNotIn(chr(code).encode(), doc)
+                self.assertEqual(doc.count(f"\\u{code:04x}".encode()), 4)
+            for text in ("a\u0085b", "中文🙂", "茶"):
+                self.assertIn(text.encode(), doc)
+            self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
+
+        self.check(["-c", "."], data, data + b"\n")
+        self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+        for args in (["--to", "yaml", "."], ["-c", "--to", "yaml", "."], ["-j", "toyaml"]):
+            with self.subTest(args=args):
+                p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                check_document(p.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "values.yaml"
+            escaped = "".join(f"\\u{code:04x}" for code in codes).encode()
+            path.write_bytes(data.replace(excluded.encode(), escaped) + b"\n")
+            self.check(["-i", "--from", "yaml", "--to", "yaml", ".", path])
+            check_document(path.read_bytes())
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):
             for space in (b" ", br"\t"):
