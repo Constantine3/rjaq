@@ -100,6 +100,29 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.invoke(*extra, "--check-report", str(self.report)), [])
 
 
+class ReportHarness(Harness):
+    def test_decoded_keys_and_numeric_types(self):
+        jobs = {(name, "rjaq"): dict(case=name, program="rjaq", suite="equivalent",
+                                    canonical_id="base", seed=0, positions=[0, 0], control=name == "base")
+                for name in ("base", "x")}
+        rows = bench.summarize(jobs, {key: [[1.0, 1.0]] for key in jobs}, 1)
+        first, second = rows.values()
+
+        def check(raw):
+            self.report.write_text(json.dumps(first) + "\n" + raw + "\n")
+            bench.check_report(self.report, jobs, 1)
+
+        check(json.dumps(second))
+        check(json.dumps(dict(second, ms=1, peak_MiB=1, time_ratio=1, positions=[0.0, 0.0])))
+        for prefix in ('"case":"wrong"', '"case":"x"', r'"\u0063ase":"x"'):
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(ValueError, "JSONL row 2.*duplicate.*case"):
+                check("{" + prefix + "," + json.dumps(second)[1:])
+        for field, value in (("ms", True), ("peak_MiB", True), ("time_ratio", True), ("rss_ratio", True),
+                             ("positions", [False, 0]), ("positions", [0, False]), ("seed", False), ("control", 0)):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "incorrect " + field):
+                check(json.dumps({**second, field: value}))
+
+
 class GroupStatsHarness(Harness):
     suite = "group-stats"
 
