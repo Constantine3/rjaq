@@ -481,6 +481,10 @@ class Flags(unittest.TestCase):
             (b"!!str\n-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
             (b"!!str\n:x\n  `x\n", b'":x `x"\n'),
             (b"!!str\nx@,]}`%\n", b'"x@,]}`%"\n'),
+            (b'%YAML 1.2\n---\n"@x"\n', b'"@x"\n'),
+            (b"?x\n  @x\n  %x\n", b'"?x @x %x"\n'),
+            (b"-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
+            (b":x\n  `x\n", b'":x `x"\n'),
             (b"---\n# lead\na\n  >\n", b'"a >"\n'),
         ]
         invalid = [
@@ -499,7 +503,12 @@ class Flags(unittest.TestCase):
             (b"--- !!str # tag\r\n# before\r\n%YAML 1.2\r\nx", b"invalid YAML plain scalar start"),
             (b"!!str @x\n  y\n", b"invalid YAML plain scalar start"),
             (b"!!str @x", b"invalid YAML plain scalar start"),
+            (b"---\n%x\na", b"invalid YAML plain scalar start"),
+            (b"%YAML 1.2\na\nb", b"expected YAML document marker after directive"),
         ]
+        for start in (b"@", b"`", b",", b"]", b"}", b"%"):
+            for prefix, end in [(b"  ", b"\n"), (b"# lead\r\n  ", b"\r\n"), (b"--- ", b"\n")]:
+                invalid.append((prefix + start + b"x" + end + b"a", b"invalid YAML plain scalar start"))
         for tag in (b"!!str", b"!", b"!<tag:yaml.org,2002:str>"):
             for start in (b"@", b"`", b",", b"]", b"}", b"  %"):
                 invalid.append((tag + b"\n\n" + start + b"x\n", b"invalid YAML plain scalar start"))

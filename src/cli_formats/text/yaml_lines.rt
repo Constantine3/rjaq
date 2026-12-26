@@ -90,22 +90,32 @@ fn content(lines: &[&str], i: &mut usize, parent: usize, header: &str, final_bre
 // comments and blank lines never become part of a plain scalar.
 fn plain_input(mut input: &str) -> Result<Option<(Option<&str>, &str)>, String> {
     let mut tag = None;
-    if super::marker(input.as_bytes(), b"---") {
+    let explicit = super::marker(input.as_bytes(), b"---");
+    let mut directives = false;
+    if explicit {
         input = input.strip_prefix("---").ok_or("invalid YAML marker")?;
     }
     while !input.is_empty() {
         let (first, rest) = input.split_once('\n').unwrap_or((input, ""));
         let single = rest.is_empty() && tag.is_none();
-        if single && !first.trim_start_matches(horizontal).starts_with('!') { break; }
         // Match lines() below even when a marker leaves only CRLF.
         let first = first.strip_suffix('\r').unwrap_or(first);
         let line = uncomment(first).trim_start_matches(horizontal);
-        if line.is_empty() || (tag.is_none() && first.starts_with('%')) {
+        if line.is_empty() {
             input = rest;
             continue;
         }
-        let inline_tag = line.starts_with('!');
-        let node = if inline_tag {
+        // The document splitter starts a new slice at ---. A directive
+        // preamble can contain only directives, comments and blank lines.
+        if !explicit && tag.is_none() && first.starts_with('%') {
+            directives = true;
+            input = rest;
+            continue;
+        }
+        if directives {
+            return Err("expected YAML document marker after directive".to_string());
+        }
+        let node = if line.starts_with('!') {
             if tag.is_some() { return Ok(None); }
             let Some((_, body)) = line.split_once(horizontal) else {
                 tag = Some(line);
@@ -116,11 +126,9 @@ fn plain_input(mut input: &str) -> Result<Option<(Option<&str>, &str)>, String> 
         } else {
             line
         };
-        // Once a tag has appeared, a directive cannot intervene. Check only
-        // the node start. These bytes are ordinary text on continuation lines.
-        if (tag.is_some() || inline_tag)
-            && matches!(node.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%'))
-        {
+        // Check the node start before folding, with or without a tag.
+        // These bytes are ordinary text on continuation lines.
+        if matches!(node.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%')) {
             return Err("invalid YAML plain scalar start".to_string());
         }
         if single { break; }
