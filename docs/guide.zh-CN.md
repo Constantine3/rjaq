@@ -120,37 +120,6 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
-### 逐个处理文件或合并求值
-
-使用 `-n` 时，每个文件都会重新开始求值。在 rjaq 0.17.0 中，下面第一条求和命令会分别
-输出每个文件的总和。对于这些以换行符结尾的记录，jq 1.8.2 只输出一个 `33`。
-要用 rjaq 计算总和，可以先将每个 JSON 值单独输出为一行，再对整个输入流求和。
-这样即使文件末尾没有换行符，相邻记录也能正确分开。
-
-请在临时目录中运行。
-
-```sh
-printf '11\n' > first.json
-printf '22\n' > second.json
-rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
-# 11
-# 22
-rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
-# 33
-```
-
-`-s` 按文件收集输入值。单个 YAML 文档会被放入数组。无论通过 `.toml` 文件名推断格式，
-还是用 `--from toml` 指定格式，TOML 文档都保留为对象。用 `[.]` 可将它放入单元素数组。
-
-```sh
-printf 'a: 1\n' | rjaq -cs --from yaml .
-# [{"a":1}]
-printf 'a = 1\n' | rjaq -cs --from toml .
-# {"a":1}
-printf 'a = 1\n' | rjaq -cs --from toml '[.]'
-# [{"a":1}]
-```
-
 ### 查询可执行文件支持的选项
 
 在支持此功能的开发构建上单独运行以下命令。0.17.0 发行版尚不支持该选项。
@@ -296,6 +265,37 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 XJON 和字节字符串沿用静态形式的规则。例如，`base64d` 可保留非 UTF-8 字节。
 即使输入是 Unicode JSON，rjaq 的 `html`、`sh` 和 `csv` 也会保留嵌入的 NUL 字符。
 jq 1.8.2 会把每个 NUL 替换为反斜杠和数字 0（`\0`）。
+
+### 逐个处理文件或合并求值
+
+使用 `-n` 时，每个文件都会重新开始求值。在 rjaq 0.17.0 中，下面第一条求和命令会分别
+输出每个文件的总和。对于这些以换行符结尾的记录，jq 1.8.2 只输出一个 `33`。
+要用 rjaq 计算总和，可以先将每个 JSON 值单独输出为一行，再对整个输入流求和。
+这样即使文件末尾没有换行符，相邻记录也能正确分开。
+
+请在临时目录中运行。
+
+```sh
+printf '11\n' > first.json
+printf '22\n' > second.json
+rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 11
+# 22
+rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
+# 33
+```
+
+`-s` 按文件收集输入值。单个 YAML 文档会被放入数组。无论通过 `.toml` 文件名推断格式，
+还是用 `--from toml` 指定格式，TOML 文档都保留为对象。用 `[.]` 可将它放入单元素数组。
+
+```sh
+printf 'a: 1\n' | rjaq -cs --from yaml .
+# [{"a":1}]
+printf 'a = 1\n' | rjaq -cs --from toml .
+# {"a":1}
+printf 'a = 1\n' | rjaq -cs --from toml '[.]'
+# [{"a":1}]
+```
 
 ### 输出文件与退出码
 

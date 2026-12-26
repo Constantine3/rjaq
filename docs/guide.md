@@ -130,39 +130,6 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
-### Evaluate files separately or together
-
-With `-n`, each file starts a new evaluation. In rjaq 0.17.0 the first
-reduction below prints one sum per file. With these newline-terminated
-records jq 1.8.2 prints a single `33`. For one total in rjaq, emit each
-JSON value on its own line and feed that stream to one reduction. This
-also separates records when a file lacks a final newline.
-
-Run in a temporary directory.
-
-```sh
-printf '11\n' > first.json
-printf '22\n' > second.json
-rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
-# 11
-# 22
-rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
-# 33
-```
-
-`-s` collects values per file. A single YAML document becomes an array,
-but a TOML document stays an object whether selected by a `.toml` filename
-or by `--from toml`. Use `[.]` to wrap it in a one-element array.
-
-```sh
-printf 'a: 1\n' | rjaq -cs --from yaml .
-# [{"a":1}]
-printf 'a = 1\n' | rjaq -cs --from toml .
-# {"a":1}
-printf 'a = 1\n' | rjaq -cs --from toml '[.]'
-# [{"a":1}]
-```
-
 ### Discover options on an executable
 
 Run this command alone on a development build with discovery support.
@@ -327,6 +294,39 @@ with the static forms. For example, `base64d` can preserve non-UTF-8 bytes.
 Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
 in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
 digit 0 (`\0`).
+
+### Evaluate files separately or together
+
+With `-n`, each file starts a new evaluation. In rjaq 0.17.0 the first
+reduction below prints one sum per file. With these newline-terminated
+records jq 1.8.2 prints a single `33`. For one total in rjaq, emit each
+JSON value on its own line and feed that stream to one reduction. This
+also separates records when a file lacks a final newline.
+
+Run in a temporary directory.
+
+```sh
+printf '11\n' > first.json
+printf '22\n' > second.json
+rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 11
+# 22
+rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
+# 33
+```
+
+`-s` collects values per file. A single YAML document becomes an array,
+but a TOML document stays an object whether selected by a `.toml` filename
+or by `--from toml`. Use `[.]` to wrap it in a one-element array.
+
+```sh
+printf 'a: 1\n' | rjaq -cs --from yaml .
+# [{"a":1}]
+printf 'a = 1\n' | rjaq -cs --from toml .
+# {"a":1}
+printf 'a = 1\n' | rjaq -cs --from toml '[.]'
+# [{"a":1}]
+```
 
 ### Output files and exit status
 
