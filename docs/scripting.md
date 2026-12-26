@@ -120,13 +120,18 @@ also exercise an open input pipe.
 Development builds with `--capabilities` return a versioned inventory. Read
 only the known `schema` and `options` fields and ignore extra fields. This
 example prints `true` if the list includes `--ascii-output` and `false` if
-it does not. If discovery fails or the schema is unfamiliar, the fallback
-checks escaping with a synthetic value.
+it does not. Use `-s` to check that the reply contains exactly one inventory.
+If discovery fails, the schema is unfamiliar or any entry is not a long
+option name, the fallback checks escaping with a synthetic value.
 
 ```sh
-query='select(.schema == 1 and (.options | type == "array")) | .options | any(. == "--ascii-output")'
+query='select(length == 1) | .[0]
+  | select(type == "object" and .schema == 1 and (.options | type == "array"))
+  | .options
+  | select(all(.[]; type == "string" and test("^--[a-z][a-z0-9]*(-[a-z0-9]+)*$")))
+  | any(. == "--ascii-output")'
 if info=$(rjaq --capabilities </dev/null 2>/dev/null) &&
-   found=$(printf '%s\n' "$info" | rjaq -c "$query") &&
+   found=$(printf '%s\n' "$info" | rjaq -sc "$query" 2>/dev/null) &&
    [ -n "$found" ]; then
     printf '%s\n' "$found"
 elif escaped=$(rjaq --ascii-output -nc '"雪"' </dev/null 2>/dev/null) &&
