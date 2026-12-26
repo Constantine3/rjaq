@@ -1090,6 +1090,13 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
 
+GitHub Actions 在必需的 `core` 任务中启用 `RJAQ_CI_SCALE=1`。如需单独重放规模检查，
+请在仓库根目录运行 `./scripts/ci.sh core` 后执行 `python3 scripts/ci_scale.py`。
+它复用通过验证的命令行程序和 `bench` 的全部负载，在使用前核验固定的 0.10.0 对照程序，
+结束后删除临时报告。请在 `TMPDIR` 下为大文件和溢写预留空间。日志记录耗时，
+每秒采样一次临时目录所在文件系统的整体可用空间，读数也会受其他进程影响。
+CI 不生成发布验证凭据，也不发布性能测量结果。
+
 仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
 父提交回溯找到的上一版标签。例如，[0.16.0 发布提交](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
 对应的上一版为 `v0.15.1`。之后仍输出 0.16.0 的提交，其历史中已包含 `v0.16.0`，

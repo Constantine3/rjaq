@@ -1262,6 +1262,15 @@ Only the development build lists options. These checks do not seal an archive.
 python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
 
+GitHub Actions enables `RJAQ_CI_SCALE=1` in the required `core` job.
+To replay only the scale stage, run `python3 scripts/ci_scale.py` from the
+repository root after `./scripts/ci.sh core`. It uses the verified CLI and
+the same workloads as `bench`, checks the pinned 0.10.0 control before use,
+then removes the temporary reports. Allow room in `TMPDIR` for large inputs
+and spills. The log reports elapsed time and samples free space on the
+whole scratch filesystem once a second. Other processes affect this reading.
+CI produces no release receipt or published performance measurements.
+
 Run release verification only on a clean, committed candidate with its own
 version and formula. The version must exceed the previous tag reachable
 from the candidate's parent. For example, at [the 0.16.0 release commit](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)

@@ -859,5 +859,109 @@ class ReportChecks(unittest.TestCase):
                 self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
 
 
+class ScaleJobChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="scale job ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("scripts", "tests", "bazel-bin", "scratch"):
+            (self.root / name).mkdir()
+        for name in ("ci.sh", "ci_scale.py", "run-scale.sh"):
+            path = Path("scripts") / name
+            (self.root / path).write_bytes((ROOT / path).read_bytes())
+        for name in ("scripts/setup.sh", "scripts/test.sh", "bazel"):
+            self.tool(name, "exit 0")
+        self.tool("bazel-bin/rjaq", "echo rjaq 1.2.3")
+        for name in ("rjaq", "rjaq_test_harness"):
+            path = self.root / "bazel-bin" / name
+            if not path.exists():
+                path.touch()
+            path.with_suffix(".verdict").write_bytes(path.read_bytes())
+        for name in ("differential", "planner", "upgrade"):
+            (self.root / f"tests/{name}.py").write_text(f"print('{name}')\n")
+        self.tool("control", "echo control >> calls\necho rjaq 0.10.0")
+        # Only replace the pinned digest in this isolated copy. Use real sha256sum.
+        script = self.root / "scripts/run-scale.sh"
+        pin = "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
+        self.assertEqual(script.read_text().count(pin), 1)
+        script.write_text(script.read_text().replace(pin, release.sha(self.root / "control")))
+        for name in ("tests/stream_scale.py", "tests/group_response.py", "tests/group_scale.py", "scripts/bench-ai.py"):
+            (self.root / name).write_text(r"""
+import os, sys
+from pathlib import Path
+stage = Path(sys.argv[0]).stem
+if stage == "bench-ai":
+    stage = next(name for flag, name in [("--budget-suite", "budgets"), ("--summary-scale", "summaries"),
+                                         ("--trace-scale", "traces")] if flag in sys.argv)
+    assert sys.argv[-2:] == ["--repeat", "5" if stage == "budgets" else "3"]
+    assert sys.argv[1:5] == ["--rjaq", "bazel-bin/rjaq", "--before", str(Path("control").resolve())]
+else:
+    assert sys.argv[1] == "bazel-bin/rjaq"
+with open("calls", "a") as out:
+    print(stage, file=out)
+if stage == "stream_scale":
+    for i in range(16):
+        print(f"1024 MiB string, 2.00 MiB peak RSS, query {i}")
+elif stage == "group_response":
+    if os.environ["FAIL"] == "driver":
+        sys.exit(19)
+    print("384 MiB response matched under a 320 MiB address space limit {}")
+else:
+    if stage == "traces" and os.environ["FAIL"] == "missing":
+        (Path(os.environ["TMPDIR"]) / "budgets.jsonl").unlink()
+    print(Path("groups" if stage == "group_scale" else stage).read_text(), end="")
+""")
+
+    def tool(self, name, code):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + code + "\n")
+        path.chmod(0o755)
+
+    def run_core(self, enabled=True, fail=""):
+        rows = performance_rows()
+        if fail == "sample":
+            rows["traces"][0]["samples"].pop()
+        for name, data in rows.items():
+            (self.root / name).write_bytes(jsonl(data))
+        scratch = self.root / "scratch"
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}",
+                   TMPDIR=str(scratch), PYTHONPATH=str(ROOT / "scripts"), FAIL=fail,
+                   RJAQ_BASELINE=str(self.root / "control"))
+        for key in ("RJAQ_CI_SCALE", "RJAQ_CI_FORWARD", "RJAQ_CI_UPSTREAM"):
+            env.pop(key, None)
+        if enabled:
+            env["RJAQ_CI_SCALE"] = "1"
+        calls = self.root / "calls"
+        calls.write_text("")
+        p = subprocess.run(["bash", "scripts/ci.sh", "core"], cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=15)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertFalse(list(self.root.rglob("verified.sha256")))
+        self.assertFalse(list(self.root.rglob("verification.zip")))
+        return p, calls.read_text().splitlines()
+
+    def test_scale_dispatch(self):
+        p, calls = self.run_core(enabled=False)
+        self.assertEqual((p.returncode, calls), (0, []), p.stderr)
+        p, calls = self.run_core()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(calls, ["control", "stream_scale", "group_response", "group_scale",
+                                 "budgets", "summaries", "traces"])
+        self.assertIn("60 records and 208 samples", p.stdout)
+
+    def test_scale_failures(self):
+        p, calls = self.run_core(fail="driver")
+        self.assertEqual((p.returncode, calls), (19, ["control", "stream_scale", "group_response"]))
+        self.assertNotIn("differential", p.stdout)
+        for fail, reason in (("missing", "budgets.jsonl"), ("sample", "expected 3 samples")):
+            p, _ = self.run_core(fail=fail)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(reason, p.stderr)
+        self.tool("control", "echo damaged >> calls")
+        p, calls = self.run_core()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
