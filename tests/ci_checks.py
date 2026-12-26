@@ -66,6 +66,16 @@ def check_inventory(work, check):
             base = "https://github.com/Constantine3/rjaq/blob/main/.github/" if name.startswith(".github/") else ""
             en.write_text(f"# Instructions\nEnglish | [简体中文]({base}{zh.name})\n\nRun the checks.\n")
             zh.write_text(f"# 说明\n[English]({base}{en.name}) | 简体中文\n\n运行检查。\n")
+            if name == ".github/PULL_REQUEST_TEMPLATE.md":
+                other = "docs/new-handbook.md"
+                (work / other).write_text("# Handbook\n\nBuild and test locally.\n")
+                check(1, "Unclassified pair: docs/new-handbook.md")
+                inventory["pending"][other] = 382
+                register.write_text(json.dumps(inventory))
+                check(1, "Unknown pending translation: docs/new-handbook.md (#382)")
+                del inventory["pending"][other]
+                register.write_text(json.dumps(inventory))
+                (work / other).unlink()
             if name == "tests/upstream/README.md":
                 check(1, f"must link to {zh.relative_to(work)}")
                 guide.write_text(guide.read_text().replace(name, str(zh.relative_to(work))))
@@ -171,6 +181,24 @@ printf true
         check(1, diagnostic)
         path.write_text(original)
 
+    main = "https://github.com/Constantine3/rjaq/blob/main/"
+    saved = [home.read_text() for home in homes]
+    for target in ("SECURITY.md#absent", "docs/absent.md", "SECURITY.md#security-policy"):
+        if "SECURITY.md" not in inventory["pending"] and target.startswith("SECURITY.md"):
+            continue
+        for home, original in zip(homes, saved):
+            home.write_text(original + f"\n[Report]({main}{target})\n")
+        if target.endswith("#security-policy"):
+            check(0, "Benchmark charts are up to date")
+        else:
+            check(1, f"README.md -> {main}{target}")
+    for home, original in zip(homes, saved):
+        home.write_text(original)
+
+    guide = docs / "guide.md"
+    switch = "[简体中文](guide.zh-CN.md)"
+    reject(guide, switch, "[简体中文]<!-- note -->(guide.zh-CN.md)", "must switch to docs/guide.zh-CN.md")
+    reject(guide, switch, "[简体中文](guide.zh-CN.<!--note-->md)", "docs/guide.md -> guide.zh-CN.")
     for home, switch in zip(homes, ("[简体中文](README.zh-CN.md)", "[English](README.md)")):
         for hidden in (f"<!-- {switch} -->", f"<!--\n{switch}\n-->", "\\" + switch):
             reject(home, switch, hidden, f"{home.name} must switch to")

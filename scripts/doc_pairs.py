@@ -12,6 +12,13 @@ from urllib.parse import unquote, urlsplit
 
 
 INVENTORY = Path(__file__).with_name("doc-pages.json")
+# #334 permits only these original migrations. Finishing one frees no slot.
+MIGRATIONS = {
+    ".github/PULL_REQUEST_TEMPLATE.md": 382, "AGENTS.md": 381,
+    "CODE_OF_CONDUCT.md": 382, "SECURITY.md": 382, "THIRD_PARTY_NOTICES.md": 383,
+    "docs/ai-benchmarks.md": 342, "docs/compatibility.md": 379, "tests/upstream/README.md": 380,
+}
+REPOSITORY_BLOB = "https://github.com/Constantine3/rjaq/blob/"
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
@@ -92,7 +99,7 @@ def anchors(items):
                 suffix += 1
                 slug = f"{base}-{suffix}"
             result[slug] = index
-        for name in ANCHOR.findall(COMMENT.sub("", CODE.sub("", section.prose))):
+        for name in ANCHOR.findall(visible_text(section.prose)):
             result[name] = index
     return result
 
@@ -102,7 +109,7 @@ def discover(report_pending):
     # A completed pair stays required even if both files and all links vanish.
     inventory = json.loads(INVENTORY.read_text(encoding="utf-8"))
     required, pending = inventory["required"], inventory["pending"]
-    if len(pending) > 8 or len(set(required)) != len(required) or set(required) & pending.keys():
+    if len(set(required)) != len(required) or set(required) & pending.keys():
         raise ValueError(f"Invalid or overlapping documentation entries in {INVENTORY.name}")
     if report_pending:
         print(f"Pending translations: {len(pending)}")
@@ -120,8 +127,8 @@ def discover(report_pending):
             raise ValueError(f"Expected an English Markdown path in {INVENTORY.name}: {en}")
         zh = en.removesuffix(".md") + ".zh-CN.md"
         if en in pending:
-            if type(pending[en]) is not int or pending[en] <= 0:
-                raise ValueError(f"{en} needs a translation issue in {INVENTORY.name}")
+            if type(pending[en]) is not int or MIGRATIONS.get(en) != pending[en]:
+                raise ValueError(f"Unknown pending translation: {en} (#{pending[en]})")
             if en not in paths:
                 raise ValueError(f"Missing pending original {en} (#{pending[en]})")
             if zh in paths:
@@ -141,25 +148,24 @@ def discover(report_pending):
 def resolve(source, target, label, pairs, destinations):
     """Validate a real target before normalizing its locale or fragment."""
     url = urlsplit(target)
-    if url.scheme or url.netloc:
+    if target.startswith(REPOSITORY_BLOB + "main/"):
+        # PR templates use absolute links. Validate every main target against
+        # this checkout, including pages still awaiting their translation.
+        name = posixpath.normpath(unquote(url.path.split("/", 5)[5]))
+    elif url.scheme or url.netloc:
         # Archived rjaq guides also have localized siblings. Never fetch them.
-        if source in pairs and target.startswith("https://github.com/Constantine3/rjaq/blob/"):
+        if source in pairs and target.startswith(REPOSITORY_BLOB):
             # Match /owner/repo/blob/revision/path against known pairs.
             parts = url.path.split("/", 5)
             if len(parts) == 6 and (name := unquote(parts[5])) in pairs:
-                # A PR template needs absolute links that also work in the editor.
-                # Resolve main against this checkout, including localized fragments.
-                if parts[4] == "main":
-                    path = posixpath.relpath(parts[5], posixpath.dirname(source) or ".")
-                    local = url._replace(scheme="", netloc="", path=path).geturl()
-                    return resolve(source, local, label, pairs, destinations)
                 if source.endswith(".zh-CN.md") != name.endswith(".zh-CN.md"):
                     raise ValueError(f"{source} -> {target} must link to {pairs[name]}")
                 parts[5] = pairs[name] if name.endswith(".zh-CN.md") else name
                 return url._replace(path="/".join(parts)).geturl()
         return target
-    path = unquote(url.path)
-    name = posixpath.normpath(posixpath.join(posixpath.dirname(source), path)) if path else source
+    else:
+        path = unquote(url.path)
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(source), path)) if path else source
     error = f"{source} -> {target}"
     if not Path(name).resolve().is_relative_to(Path.cwd()) or not Path(name).exists():
         raise ValueError(f"{error} is missing or outside the checkout")
@@ -244,6 +250,11 @@ def table_order(tables, translation):
               for cell, facts, units in row] for row in table] for table in tables]
 
 
+def visible_text(text):
+    # Never concatenate the pieces on either side into a new link or href.
+    return COMMENT.sub("\ufffc", CODE.sub("\ufffc", text))
+
+
 def link_targets(visible):
     # The outer link and the image have independent destinations.
     matches = [(m.start(), *m.groups()) for m in LINK.finditer(visible)]
@@ -257,7 +268,7 @@ def link_targets(visible):
 def facts(section, source, pairs, destinations):
     def inline(text):
         code = CODE.findall(text)
-        visible = COMMENT.sub("", CODE.sub("", text))
+        visible = visible_text(text)
         links = [(kind, resolve(source, target, label, pairs, destinations))
                  for kind, label, target in link_targets(visible)]
         prose = LINK.sub(r"\2", LINK.sub(r"\2", visible))
