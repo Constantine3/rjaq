@@ -408,10 +408,18 @@ impl<'a> Embedded<'a> {
 
 /// The filter lexer consumes one scalar and handles its own delimiters.
 pub fn literal(text: &str, pos: &mut usize) -> Result<Value, String> {
-    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Filter);
-    let value = reader.scalar(true)?;
-    *pos = reader.pos;
+    let mut end = *pos;
+    let value = literal_with_cursor(text, &mut end)?;
+    *pos = end;
     Ok(value)
+}
+
+/// Module headers also need the cursor when a quoted literal fails.
+pub(crate) fn literal_with_cursor(text: &str, pos: &mut usize) -> Result<Value, String> {
+    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Filter);
+    let value = reader.scalar(true);
+    *pos = reader.pos;
+    value
 }
 
 // In-memory literals and streaming input share one grammar. Borrow the
