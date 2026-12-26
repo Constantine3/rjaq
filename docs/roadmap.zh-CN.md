@@ -23,6 +23,7 @@
 从[开放的议题](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)中选择任务，
 按[贡献指南](../CONTRIBUTING.zh-CN.md)提交改动。
 最新提交必须通过 [`checks` 和 `core`](../.github/workflows/ci.yml)。
+参见[上游测试的覆盖范围和重放方法](../tests/upstream/README.zh-CN.md)。
 请遵守[社区行为准则](../CODE_OF_CONDUCT.md)，安全问题请[私下报告](../SECURITY.md)。
 许可信息见 [MIT 许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)。
 

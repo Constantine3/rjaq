@@ -1,9 +1,12 @@
 # Run jaq integration tests through rjaq
 
+English | [简体中文](README.zh-CN.md)
+
 The driver exports [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 into a temporary directory and compiles the adapters there. Rust is a test
 dependency. Each case runs a copy of the selected executable. The driver
 returns a nonzero exit code for any failure or change to the test inventory.
+See the [driver](run.py) and [jaq license](../../docs/licenses/jaq-MIT.txt).
 
 Use Linux with Python 3.9+, Git, tar, GNU timeout, Expect and rustup. From
 the repository root, after building rjaq, run
@@ -88,6 +91,9 @@ Every case in a group must pass for the group to pass.
 The JSON Lines report at `out/upstream/results.jsonl` records one case
 per row, with the upstream revision, candidate SHA-256, suite, test,
 case number, result and diagnostic details. Override it with `--report PATH`.
+The [CI verifier](../../scripts/ci-upstream.py) uses a fresh report and
+checks the [pinned inventory](inventory.py) and candidate digest before
+replaying the generated manual with `--run-tests`.
 
 - The original filter test bodies, macros and expected values from
   `jaq-core`, `jaq-std`, `jaq-json` and `jaq-fmts` run with an adapted
@@ -143,7 +149,7 @@ are independent of the 1,528 cases in the full upstream report.
 | `jaq-core/src/load/prec_climb.rs` | 1 | 1 | Respect precedence in a mixed arithmetic expression. |
 | `jaq-core/src/rc_list.rs` | 1 | 9 | Iterate, skip and index the three-element list. |
 | `jaq-core/src/rc_lazy_list.rs` | 1 | 1 | Sum 100,000 values and exit cleanly. |
-| `jaq-json/src/num.rs` | 2 | 12 | Read wrapped indices and deduplicate numeric pairs. |
+| `jaq-json/src/num.rs` | 2 | 12 | Check negative and out-of-range indices and deduplicate numeric pairs. |
 | `jaq-std/src/lib.rs` | 1 | 52 | Check four rounding operations over 13 floating-point inputs. |
 | `jaq-fmts/src/read/logfmt.rs` | 9 | 9 | Decode the original rows, including quoted and malformed keys. |
 | `jaq-fmts/src/write/logfmt.rs` | 2 | 9 | Encode the original strings as field values. |

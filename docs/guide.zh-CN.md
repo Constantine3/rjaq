@@ -921,7 +921,7 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 本地测试覆盖所有 Unicode 标量值、格式错误的编码、有符号索引的极限值、大整数、
 流式输出顺序、惰性求值的取消、格式转换、文件替换、正则表达式和时区。
 
-[上游测试驱动程序](../tests/upstream/README.md)运行原始 Rust 工作区作为对照，
+[上游测试驱动程序](../tests/upstream/README.zh-CN.md)运行原始 Rust 工作区作为对照，
 并通过适配后的集成测试、REPL 和手册示例检验 Rattle 可执行文件。它还会检查
 235 个过滤器名称对应的全部 262 个签名，验证名称和参数个数的解析。
 [运行时对比测试](../tests/filters.py)使用 2,183 个输入，针对其中的 261 个签名与指定版本的参考程序进行对比。

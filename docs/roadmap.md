@@ -26,6 +26,7 @@ These three proposals are open. Scope and release dates are undecided.
 Pick a task from the [open issues](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue+is%3Aopen)
 and follow the [contribution guide](../CONTRIBUTING.md). The latest commit
 must pass [`checks` and `core`](../.github/workflows/ci.yml).
+See [upstream test coverage and replay instructions](../tests/upstream/README.md).
 Follow the [code of conduct](../CODE_OF_CONDUCT.md) and
 [report security issues privately](../SECURITY.md).
 See the [MIT license](../LICENSE) and [third-party notices](../THIRD_PARTY_NOTICES.md).
