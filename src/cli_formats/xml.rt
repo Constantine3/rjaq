@@ -145,10 +145,15 @@ impl<'a> Parser<'a> {
     // processing instructions and literals without interpreting declarations.
     fn internal_subset(&mut self) -> Result<&'a str, String> {
         let start = self.text;
+        let mut declaration = false;
         loop {
-            let pos = self.text.find(|ch: char| matches!(ch, '<' | ']' | '"' | '\''))
+            let pos = self.text.find(|ch: char| matches!(ch, '<' | '>' | ']' | '"' | '\''))
                 .ok_or("unexpected end of XML")?;
             self.text = self.text.get(pos..).ok_or("invalid XML subset")?;
+            // The '>' in ']>' cannot also close an unfinished declaration.
+            if declaration && (self.text.starts_with(']') || self.text.starts_with('<')) {
+                return Err("unterminated XML declaration in subset".to_string());
+            }
             if self.text.starts_with(']') {
                 let body = start.len().checked_sub(self.text.len())
                     .and_then(|len| start.get(..len))
@@ -160,6 +165,10 @@ impl<'a> Parser<'a> {
                 self.before("-->")?;
             } else if self.take("<?") {
                 self.before("?>")?;
+            } else if self.take("<!") {
+                declaration = true;
+            } else if self.take(">") {
+                declaration = false;
             } else if !self.take("<") {
                 self.quoted()?;
             }

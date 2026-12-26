@@ -475,7 +475,10 @@ class Flags(unittest.TestCase):
         read = ["--from", "xml", "-c", "."]
         first = ["--from", "xml", "-nc", "input"]
         edit = ["-i", "--from", "xml", "--to", "xml"]
+        declarations = [f"<!{kind} {quote}]{quote}>" for kind in ("ATTLIST r k CDATA", "ENTITY x")
+                        for quote in ("'", '"')]
         for body in ("<!ELEMENT r EMPTY>", "<!-- ] -->", "<!-- ]> -->", "<?note ]> ?>",
+                     *declarations,
                      """<!ENTITY x 'a ]> " b'>""", """<!ENTITY y "a ] ' b">""",
                      "\n<!-- ]> -->\n<?note ] ?>\n<!ENTITY x 'a ]> b'>\n"):
             with self.subTest(body=body):
@@ -495,7 +498,8 @@ class Flags(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), data)
                     self.check(read, path.read_bytes(), expected)
 
-        for tail in (b"<!-- ]><r/>", b"<?note ]><r/>", b"<!ENTITY x 'a ]><r/>",
+        missing_end = [(body[:-1] + "]><r/>").encode() for body in declarations]
+        for tail in (*missing_end, b"<!-- ]><r/>", b"<?note ]><r/>", b"<!ENTITY x 'a ]><r/>",
                      b'<!ENTITY x "a ]><r/>', b"<!-- ]> -->", b"<!ELEMENT r EMPTY>]", b"] junk>"):
             with self.subTest(tail=tail), tempfile.TemporaryDirectory() as tmp:
                 data = b"<!DOCTYPE r [" + tail
