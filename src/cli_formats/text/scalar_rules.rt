@@ -10,7 +10,8 @@ pub fn indent(parent: usize, indicator: u8) -> Option<usize>
     ensures deeper { (n : ℕ) → result ≡ Some n → parent < n }
     ensures bounded { (n : ℕ) → result ≡ Some n → n ≤ parent + 9 }
     ensures exact { (n : ℕ) → result ≡ Some n → n + 48 ≡ parent + indicator }
-    ensures valid { 49 ≤ indicator → indicator ≤ 57 → parent + 9 < 18446744073709551616 → result ≡ Some (parent + (indicator - 48)) }
+    ensures valid { 49 ≤ indicator → indicator ≤ 57 → parent + (indicator - 48) < 18446744073709551616 → result ≡ Some (parent + (indicator - 48)) }
+    ensures overflow { 49 ≤ indicator → indicator ≤ 57 → 18446744073709551616 ≤ parent + (indicator - 48) → result ≡ None }
 {
     if indicator < b'1' || indicator > b'9' { return None; }
     parent.checked_add((indicator - b'0') as usize)
@@ -38,7 +39,16 @@ fn indentation_limits() {
     assert!(indent(2, b'1') == Some(3));
     assert!(indent(3, b'9') == Some(12));
     assert!(indent(0, b':') == None);
-    assert!(indent(usize::MAX, b'1') == None);
+    // Cross each digit's last fitting parent and first overflow. With one
+    // through eight columns left, 36 combinations still have room.
+    for remaining in 0..=9 {
+        let parent = usize::MAX - remaining;
+        for indicator in b'1'..=b'9' {
+            let step = indicator.saturating_sub(b'0') as usize;
+            let expected = if step <= remaining { Some(parent + step) } else { None };
+            assert!(indent(parent, indicator) == expected);
+        }
+    }
 }
 
 #[test]
