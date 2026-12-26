@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
-from discovery import OPTIONS
+from discovery import OPTIONS, unique
+from upgrade_events import invalid_constant
 
 
 def run(program, args, data=b"", *, cwd=None):
@@ -1169,7 +1170,11 @@ class AgentCLI(unittest.TestCase):
                                 self.assertTrue(result.stderr.strip())
                                 if flags:
                                     self.assertEqual(len(result.stderr.splitlines()), 1)
-                                    event = json.loads(result.stderr)
+                                    try:
+                                        event = json.loads(result.stderr.decode("utf-8"),
+                                                           object_pairs_hook=unique, parse_constant=invalid_constant)
+                                    except ValueError as error:
+                                        self.fail(f"Invalid diagnostic JSON: {error}")
                                     self.assertIsInstance(event, dict)
                                     self.assertEqual(event.get("kind"), "diagnostic")
                                     self.assertIsInstance(event.get("message"), str)
