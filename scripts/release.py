@@ -160,11 +160,17 @@ def check_samples(row, repeats, median_digits, label):
                 f"{label} missing or invalid {key}")
 
 
+def unique_fields(pairs, message="duplicate field"):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), message)
+    return obj
+
+
 def report_rows(name, data):
     for number, line in enumerate(data.splitlines(), 1):
         label = f"{name} line {number}"
         try:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=unique_fields)
         except ValueError as error:
             raise ValueError(f"{label} invalid JSON: {error}") from error
         require(isinstance(row, dict), f"{label} expected a JSON object")
@@ -299,9 +305,7 @@ def compare_upgrade(reports, revision, tag, baseline, local):
 
 def check_upgrade(data, revision, tag, digest):
     def unique(pairs):
-        obj = dict(pairs)
-        require(len(obj) == len(pairs), "upgrade.json duplicate field")
-        return obj
+        return unique_fields(pairs, "upgrade.json duplicate field")
 
     previous, prior = previous_release(revision, tag)
     report = json.loads(data, object_pairs_hook=unique)
