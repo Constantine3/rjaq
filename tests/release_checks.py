@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,52 @@ from upstream import inventory
 
 # Independent fixture for the sorted long names, joined by LF without a trailing LF.
 OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
+
+
+def check_download_example(path, heading, tag):
+    """Check the published recipe as text. Never run commands from a guide."""
+    def require(ok, fact):
+        release.require(ok, f"{path}: direct download {fact}")
+
+    # A shell output comment such as "# rjaq 1.2.3" is not a Markdown heading.
+    sections = []
+    active = fenced = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        if not fenced and re.match(r"^#{1,3}\s", line):
+            active = line.rstrip() == f"### {heading}"
+            if active:
+                sections.append([])
+        elif active:
+            sections[-1].append(line)
+    require(len(sections) == 1, "needs one section")
+    section = sections[0]
+    fences = [i for i, line in enumerate(section) if line.lstrip().startswith(("```", "~~~"))]
+    require([section[i] for i in fences] == ["```sh", "```"], "needs one shell example")
+    start, end = fences
+    version = release.version(tag)
+    link = f"[rjaq {version}]({release.DOWNLOAD.removesuffix('/download')}/tag/{tag})"
+    prose = "\n".join(section[:start] + section[end + 1:])
+    require(prose.lstrip().startswith(link) and prose.count("/releases/tag/") == 1,
+            f"release link must be {link}")
+
+    # Check the complete chain in order, including the status guards. A correct
+    # filename in a comment or an unused assignment cannot validate a command.
+    recipe = [
+        ("URL", f"url={release.DOWNLOAD}/{tag}"),
+        ("binary download", f'curl -fLO "$url/{release.ASSET}" &&'),
+        ("checksum download", 'curl -fLO "$url/SHA256SUMS" &&'),
+        ("checksum verification", "sha256sum -c SHA256SUMS &&"),
+        ("installed binary", f'install -Dm755 {release.ASSET} "$HOME/.local/bin/rjaq" &&'),
+        ("PATH", 'export PATH="$HOME/.local/bin:$PATH" &&'),
+        ("version command", "rjaq --version"),
+        ("version output", f"# rjaq {version}"),
+    ]
+    lines = [line.strip() for line in section[start + 1:end] if line.strip()]
+    for i, (fact, expected) in enumerate(recipe):
+        require(i < len(lines) and lines[i] == expected, f"{fact} must be {expected}")
+    require(len(lines) == len(recipe), "has extra commands or output")
 
 
 def upstream_rows(digest):
@@ -117,12 +164,62 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertEqual((len(suites), sum(tests), sum(cases)), totals)
 
     def test_repository_versions(self):
-        formula = (ROOT / release.FORMULA).read_text()
+        self.check_repository_versions(ROOT)
+
+    def check_repository_versions(self, root):
+        formula = (root / release.FORMULA).read_text()
         fields = release.formula_fields(formula)
         tag = "v" + fields["version"]
         release.check_formula(formula, tag, fields["sha256"])
         self.assertRegex(fields["sha256"], r"^[a-f0-9]{64}$")
-        self.assertIn(f'println!("rjaq {tag[1:]}")', (ROOT / "src/main.rt").read_text())
+        source = (root / "src/main.rt").read_text()
+        self.assertEqual(re.findall(r'^\s*println!\("rjaq ([0-9.]+)"\);', source, re.M),
+                         [fields["version"]], "src/main.rt must match the formula version")
+        for name, heading in [("guide.md", "Direct download"), ("guide.zh-CN.md", "直接下载")]:
+            check_download_example(root / "docs" / name, heading, tag)
+
+    def test_download_guide_drift(self):
+        current = release.formula_fields((ROOT / release.FORMULA).read_text())["version"]
+        later = "999.1.2"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            guides = [Path("docs/guide.md"), Path("docs/guide.zh-CN.md")]
+            for path in [release.FORMULA, Path("src/main.rt"), *guides]:
+                (root / path).parent.mkdir(exist_ok=True)
+                (root / path).write_text((ROOT / path).read_text().replace(current, later))
+            self.check_repository_versions(root)
+            originals = {path: (root / path).read_text() for path in guides}
+
+            for targets in (guides[:1], guides[1:], guides):
+                for original, wrong, fact in [
+                    (f"[rjaq {later}]", f"[rjaq {current}]", "release link"),
+                    (f"/tag/v{later}", f"/tag/v{current}", "release link"),
+                    (f"/download/v{later}", f"/download/v{current}", "URL"),
+                    (f"$url/{release.ASSET}", "$url/other", "binary download"),
+                    ("$url/SHA256SUMS", "$url/SHA256SUM", "checksum download"),
+                    ("sha256sum -c SHA256SUMS", "sha256sum -c other", "checksum verification"),
+                    ("SHA256SUMS &&", "SHA256SUMS ||", "checksum verification"),
+                    (f"install -Dm755 {release.ASSET}", "install -Dm755 other", "installed binary"),
+                    (f"# rjaq {later}", f"# rjaq {current}", "version output"),
+                    (f"# rjaq {later}", "", "version output"),
+                    ("url=https:", "url=https:\nurl=https:", "URL"),
+                    ("```sh\nurl=", "```text\nurl=", "one shell example"),
+                    ("```sh\nurl=", "```sh\n```\n```sh\nurl=", "one shell example"),
+                ]:
+                    with self.subTest(targets=targets, fact=fact, original=original):
+                        for path, text in originals.items():
+                            if path in targets:
+                                text = text.replace(original, wrong, 1)
+                            (root / path).write_text(text)
+                        with self.assertRaisesRegex(ValueError, rf"{targets[0]}: direct download .*{fact}"):
+                            self.check_repository_versions(root)
+
+            for path, text in originals.items():
+                for ambiguous in ("", text + "\n" + text):
+                    (root / path).write_text(ambiguous)
+                    with self.assertRaisesRegex(ValueError, rf"{path}: direct download needs one section"):
+                        self.check_repository_versions(root)
+                (root / path).write_text(text)
 
     def test_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
