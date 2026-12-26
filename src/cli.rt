@@ -330,6 +330,12 @@ impl Options {
 
     #[unconfined]
     pub fn bindings(&self) -> Result<Bindings, Failure> {
+        self.bindings_located(&mut None)
+    }
+
+    #[unconfined]
+    pub fn bindings_located(&self, file: &mut Option<String>) -> Result<Bindings, Failure> {
+        *file = None;
         let mut vars = Vec::new();
         for kind in ["arg", "rawfile", "slurpfile", "argjson"] {
             for (option, name, text) in &self.named {
@@ -341,10 +347,17 @@ impl Options {
                     "argjson" => {
                         single(text).map_err(|e| (5, format!("--argjson {}: {}", name, e)))?
                     }
-                    "rawfile" => {
-                        raw(fs::read(text.as_str()).map_err(|e| (2, format!("{}: {}", text, e)))?)
+                    _ => {
+                        let result = if kind == "rawfile" {
+                            fs::read(text.as_str()).map(raw).map_err(|e| (2, format!("{}: {}", text, e)))
+                        } else {
+                            json_file(text)
+                        };
+                        result.map_err(|e| {
+                            *file = Some(text.clone());
+                            e
+                        })?
                     }
-                    _ => json_file(text)?,
                 };
                 json::put(&mut vars, name.clone(), value);
             }

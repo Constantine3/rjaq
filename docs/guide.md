@@ -379,8 +379,10 @@ Place `--json-errors` first so it is active if a later option fails. Each
 uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
 a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
 and numeric exit `status`. When available, `file` identifies the input or
-filter that failed. If rjaq cannot create, flush or rename the temporary
-file for `-o`, rjaq 0.15.0 reports the destination in `file`
+filter that failed. In development builds an `io` diagnostic for a failed
+`--rawfile` or `--slurpfile` binding includes the supplied path in `file`,
+even for invalid JSON in a slurp file. If rjaq cannot create, flush or rename
+the temporary file for `-o`, rjaq 0.15.0 reports the destination in `file`
 exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
 

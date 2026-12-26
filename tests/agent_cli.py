@@ -967,6 +967,51 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(p.returncode, 2)
             self.assertEqual(json.loads(p.stderr)["file"], "missing.json")
 
+    def test_binding_error_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = "./missing: 雪.txt"
+            bad = "./bad: 雪.json"
+            directory = "./dir: 雪"
+            (root / bad).write_bytes(b"1\n[1,]\n")
+            (root / directory).mkdir()
+            (root / "ok").write_bytes(b"1\n")
+            out = root / "out"
+            out.write_bytes(b"original")
+            original = set(root.iterdir())
+            for args, path, category, status in [
+                (["--rawfile", "x", missing, "$x"], missing, "io", 2),
+                (["--slurpfile", "x", missing, "$x"], missing, "io", 2),
+                (["--rawfile", "x", directory, "$x"], directory, "io", 2),
+                (["--slurpfile", "x", directory, "$x"], directory, "io", 2),
+                (["--slurpfile", "x", bad, "$x"], bad, "io", 2),
+                (["--rawfile", "a", "ok", "--slurpfile", "x", bad, "$x"], bad, "io", 2),
+                # Raw bindings are loaded before slurp bindings, even in reverse argument order.
+                (["--slurpfile", "a", bad, "--rawfile", "x", missing, "$x"], missing, "io", 2),
+                (["--rawfile", "a", "ok", "--argjson", "x", "[", "."], None, "usage", 5),
+                (["--slurpfile", "a", "ok", "missing"], None, "compile", 3),
+                (["--rawfile", "a", "ok", "-f", "missing.jq"], "missing.jq", "io", 2),
+            ]:
+                for mode in (["-o", "out"], ["--check", "-o", "out"], ["--explain"]):
+                    with self.subTest(args=args, mode=mode):
+                        flags = [*mode, *args]
+                        plain = run(self.program, flags, cwd=tmp)
+                        p = run(self.program, ["--json-errors", *flags], cwd=tmp)
+                        for result in (plain, p):
+                            self.assertEqual((result.returncode, result.stdout), (status, b""))
+                        self.assertEqual(len(p.stderr.splitlines()), 1)
+                        event = json.loads(p.stderr)
+                        self.assertEqual((event["kind"], event["category"], event["status"]),
+                                         ("diagnostic", category, status))
+                        self.assertEqual(plain.stderr, ("Error: " + event["message"] + "\n").encode())
+                        if path is None:
+                            self.assertNotIn("file", event)
+                        else:
+                            self.assertEqual(event["file"], path)
+                            self.assertTrue(event["message"].startswith(path + ": "))
+                        self.assertEqual(out.read_bytes(), b"original")
+                        self.assertEqual(set(root.iterdir()), original)
+
     def test_check_matches_normal_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "broken.jq").write_text("def bad: [.;")
