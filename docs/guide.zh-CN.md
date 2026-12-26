@@ -1141,6 +1141,8 @@ python3 scripts/release.py verify "$tag"
 
 - `./scripts/ci.sh verify` 核对程序和测试运行器的 Rattle 验证产物，运行原生测试、
   命令行测试和固定种子的[差分测试](../tests/differential.py)，并核对指定版本的 jaq 用例清单。
+  上游测试驱动会对照固定版本的源码核对签名，并对覆盖 234 个名称、261 个签名的
+  2,183 个输入执行一轮比较。单独运行 `./scripts/test.sh --reference` 仍会执行过滤器比较。
   用 `JAQ_SOURCE` 复用本地克隆，或用 `JAQ_REFERENCE` 复用匹配的参考程序。
 - `./scripts/ci.sh bench` 校验 0.10.0 基线的 SHA-256，运行流式处理、长响应和分组规模测试，
   再对比两个程序在内存预算、摘要和轨迹场景中的性能。用 `RJAQ_BASELINE` 复用已下载的程序。

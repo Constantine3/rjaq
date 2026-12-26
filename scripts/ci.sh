@@ -92,7 +92,10 @@ if [[ $1 == verify ]]; then
     reference=${JAQ_REFERENCE:-$CARGO_TARGET_DIR/debug/jaq}
     "$reference" --version | tee -a "$reports/build.txt"
     sha256sum < "$reference" | sed 's/  -$/  jaq/' | tee -a "$reports/build.txt"
-    ./scripts/test.sh --reference "$reference"
+    # Run the remaining suites on the same verdict-checked executable.
+    python3 scripts/check-dialect.py
+    source scripts/cli-suites.sh
+    run_cli_suites after-upstream "$program" --reference "$reference"
     echo 'CLI tests passed' | tee -a "$reports/build.txt"
     exit 0
 fi
