@@ -295,9 +295,8 @@ d=$(mktemp -d) &&
 ### ASCII 输出
 
 使用 `-a` 或 `--ascii-output`，将 JSON 字符串和对象键转义为与 jq 兼容的
-ASCII 文本。即使使用 `-r` 或 `-j`，字符串也会加上引号。后者省略换行符。
-使用 `--raw-output0` 时，字符串中的 NUL 转义为 `\u0000`，每个结果以一个
-NUL 结尾。使用 `--seq` 时，原始字符串仍不加记录分隔符。
+ASCII 文本。配合 `-r`、`-j` 或 `--raw-output0` 时，字符串也会加上引号。
+`-j` 省略换行符。使用 `--seq` 时，原始字符串仍不加记录分隔符。
 
 ```sh
 printf '%s\n' '{"é":"🚀"}' | rjaq -ac .
@@ -309,6 +308,41 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 该选项适用于 JSON、`raw` 和 `raw0` 输出。其他输出格式（包括根据文件扩展名
 推断的格式）会导致命令以状态码 2 退出。用 `--to json` 可以覆盖扩展名推断结果。
 输入解码、`tojson` 和默认的 UTF-8 输出保持不变。
+
+不加 `-a` 时，`--raw-output0` 输出不带引号的字符串并以 `0x00` 分隔字节结尾，
+遇到解码后含有 NUL 的字符串会报错。由于 shell 变量无法保存 NUL 字节，请将二进制输出
+写入文件，并在读取字节前先检查 `rjaq` 的退出码。请在临时目录中逐条运行以下命令。
+
+```sh
+d=$(mktemp -d)
+printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json"
+rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin"
+echo "$?"
+# 2
+od -An -tx1 "$d/raw.bin"
+# 6f 6b 00
+printf 'keep\n' > "$d/out.bin"
+rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json"
+echo "$?"
+# 2
+od -An -tx1 "$d/out.bin"
+# 6b 65 65 70 0a
+rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
+echo "$?"
+# 0
+od -An -tx1 "$d/quoted.bin"
+# 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
+# 22 74 61 69 6c 22 00
+rm -rf "$d"
+```
+
+在 `input.json` 中，`\u0000` 是合法的 JSON 转义序列，解码后成为第二个字符串中的
+NUL 字符。不加 `-a` 并重定向标准输出时，先前产生的结果（`6f 6b 00`）已经刷出，
+随后程序向标准错误写入诊断、跳过 `tail` 并以状态码 2 退出。改用
+[`-o`](#输出文件与退出码) 暂存输出时同样以状态码 2 退出，原有的 `out.bin` 保持不变
+（`6b 65 65 70 0a`）。加上 `-a` 后命令以状态码 0 退出，输出三个带引号的字符串，
+其中嵌入的 NUL 编码为 ASCII 转义 `\u0000`（`5c 75 30 30 30 30`），只有每项末尾的
+`00` 字节表示记录边界。
 
 ### 脚本调用选项
 

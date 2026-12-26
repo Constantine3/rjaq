@@ -329,10 +329,9 @@ input or evaluation errors 5.
 ### ASCII output
 
 Use `-a` or `--ascii-output` for jq-compatible ASCII escapes in JSON
-strings and object keys. This also quotes strings with `-r` or `-j`.
-The latter omits the newline. With `--raw-output0`, an embedded NUL
-becomes `\u0000` and a single NUL terminates each result. With `--seq`,
-raw strings still omit the record separator.
+strings and object keys. This also quotes strings with `-r`, `-j` or
+`--raw-output0`. `-j` omits the newline. With `--seq`, raw strings still
+omit the record separator.
 
 ```sh
 printf '%s\n' '{"é":"🚀"}' | rjaq -ac .
@@ -345,6 +344,45 @@ The option applies to JSON, `raw` and `raw0` output. Other writers,
 including those selected by the file extension, fail with status 2.
 Use `--to json` to override the extension. Input decoding, `tojson` and
 the default UTF-8 output are unchanged.
+
+Without `-a`, `--raw-output0` writes unquoted strings terminated by a
+`0x00` framing byte and rejects any string containing a decoded NUL.
+Check the exit status of `rjaq` before reading captured bytes, and keep
+binary output in files because shell variables cannot hold NUL bytes.
+Run each command below separately in a disposable directory.
+
+```sh
+d=$(mktemp -d)
+printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json"
+rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin"
+echo "$?"
+# 2
+od -An -tx1 "$d/raw.bin"
+# 6f 6b 00
+printf 'keep\n' > "$d/out.bin"
+rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json"
+echo "$?"
+# 2
+od -An -tx1 "$d/out.bin"
+# 6b 65 65 70 0a
+rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
+echo "$?"
+# 0
+od -An -tx1 "$d/quoted.bin"
+# 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
+# 22 74 61 69 6c 22 00
+rm -rf "$d"
+```
+
+In `input.json`, `\u0000` is a valid JSON escape that decodes to a NUL
+character inside the second string. Redirecting stdout without `-a`
+flushes the earlier result (`6f 6b 00`), writes a diagnostic to stderr,
+omits `tail` and exits with status 2. Staging output with
+[`-o`](#output-files-and-exit-status) also exits with status 2, while
+leaving an existing `out.bin` intact (`6b 65 65 70 0a`). Adding `-a`
+exits with status 0 and emits three quoted strings, encoding the
+embedded NUL as the ASCII escape `\u0000` (`5c 75 30 30 30 30`) so only
+each trailing `00` byte marks a record boundary.
 
 ### Scripting options
 
