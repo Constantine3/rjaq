@@ -894,23 +894,22 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]), counts)
                 self.assertEqual(stats["output_bytes"], len(output))
 
-    def plain_statistics(self, stderr, path, message):
+    def assert_plain_statistics_error(self, stderr, path, message):
         # The filename in the final diagnostic contains a literal newline.
-        first, second, tail = stderr.split(b"\n", 2)
+        _, _, tail = stderr.split(b"\n", 2)
         self.assertIsInstance(message, str)
         self.assertTrue(message)
         self.assertEqual(tail, f"Error: {path}: {message}\n".encode())
-        return json.loads(first), json.loads(second)
 
     def test_plain_statistics_error_tail(self):
         prefix = b'{"n":1}\n{"n":2}\n'
         path = 'b"\n.json'
         tail = b'Error: b"\n.json: bad input\n'
-        self.assertEqual(self.plain_statistics(prefix + tail, path, "bad input"), ({"n": 1}, {"n": 2}))
+        self.assert_plain_statistics_error(prefix + tail, path, "bad input")
         for wrong in (b"", tail * 2, b"Error: other.json: bad input\n", tail[:-1],
                       tail.replace(b"bad input", b""), tail.replace(b"bad input", b"unrelated")):
             with self.subTest(tail=wrong), self.assertRaises(AssertionError):
-                self.plain_statistics(prefix + wrong, path, "bad input")
+                self.assert_plain_statistics_error(prefix + wrong, path, "bad input")
 
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -927,17 +926,17 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n[2]\n"))
             self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
             first, second, error = map(json.loads, new.stderr.splitlines())
-            plain = self.plain_statistics(old.stderr, bad, error["message"])
             for i, (stats, path, rows, groups) in enumerate([(first, good, 3, 2), (second, other, 2, 1)]):
                 self.assertEqual(stats.pop("kind"), "group-stats")
                 self.assertNotIn("code", stats)
-                self.assertEqual(stats, plain[i])
+                self.assertEqual(stats, json.loads(old.stderr.splitlines()[i]))
                 self.assertEqual((stats["file"], stats["plan"]), (str(path), "aggregate"))
                 self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]),
                                  (rows, groups, 1))
             self.assertEqual(error["code"], "invalid_input")
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
                              ("diagnostic", "input", str(bad), 2))
+            self.assert_plain_statistics_error(old.stderr, bad, error["message"])
             missing = Path(tmp, "missing")
             for arg in [[".", missing], ["-f", missing]]:
                 p = run(self.program, ["--json-errors", *arg])
