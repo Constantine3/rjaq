@@ -168,8 +168,8 @@ python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io -
 以下示例写入一个整数，读回时只输出 `1` 和 LF。
 
 ```sh
-printf '\001' > n.cbor
-rjaq -ic --to cbor . n.cbor
+printf '\001' > n.cbor &&
+rjaq -ic --to cbor . n.cbor &&
 rjaq -c . n.cbor
 ```
 

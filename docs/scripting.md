@@ -188,8 +188,8 @@ the edited file back to check both values and item count. This example
 writes one integer and prints just `1` followed by LF.
 
 ```sh
-printf '\001' > n.cbor
-rjaq -ic --to cbor . n.cbor
+printf '\001' > n.cbor &&
+rjaq -ic --to cbor . n.cbor &&
 rjaq -c . n.cbor
 ```
 
