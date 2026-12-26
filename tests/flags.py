@@ -328,6 +328,35 @@ class Flags(unittest.TestCase):
         self.check(["-c", "map(tobytes) | toyaml | fromyaml"], b'[[],[0]]', b'[b"",b"\\x00"]\n')
         self.check(["--from", "yaml"], b"!!int", status=5)
 
+    def test_yaml_numeric_prefixes_with_attached_hash(self):
+        plain = b'+1#x: a\n+1#y: b\n'
+        quoted = b'"+1#x": a\n"+1#y": b\n'
+        expected = b'{"+1#x":"a","+1#y":"b"}\n'
+        read = ["--from", "yaml", "-c", "."]
+        for source in (plain, quoted, b'{+1#x: a, +1#y: b}'):
+            with self.subTest(source=source):
+                self.check(read, source, expected)
+        self.check(["-c", "toyaml | fromyaml"], expected, expected)
+        self.check(["-Rsc", "fromyaml"], plain, expected)
+        for flags in ([], ["-c"]):
+            with self.subTest(flags=flags):
+                p = subprocess.run([self.program, "--from", "yaml", "--to", "yaml", *flags, "."],
+                                   input=quoted, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                self.check(read, p.stdout, expected)
+        self.check(read, b'v: 12#ref\nw: 12 # note\n', b'{"v":"12#ref","w":12}\n')
+        self.check(read, b'[12#ref, +1#x, -2.5#part, 3e2#ref, 1.e2#tag, "+1", +1, -2, 3e2]',
+                   b'["12#ref","+1#x","-2.5#part","3e2#ref","1.e2#tag","+1",1,-2,3e2]\n')
+        self.check(["-c", "."], b'12#ref', b'12\n')
+        self.check(["--from", "toml", "-c", "."], b'n = 12#ref', b'{"n":12}\n')
+        for source in (plain, quoted):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "keys.yaml"
+                path.write_bytes(source)
+                self.check(["--from", "yaml", "--to", "yaml", "-i", ".", str(path)])
+                self.check(read, path.read_bytes(), expected)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_yaml_exponent_after_point(self):
         self.check(["--from", "yaml", "-c", "map(. + 0)"], b"[1.e2, -2.E+3, !!float +3.e-1]",
                    b"[100.0,-2000.0,0.3]\n")
