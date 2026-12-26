@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import re
+import resource
 from pathlib import Path
 import select
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -360,12 +362,65 @@ class AgentCLI(unittest.TestCase):
             check("./out", ["bad.json"], query="try input catch empty")
             check("missing/out", ["a.json"])
             check("keep.json", ["a.json", "missing.json"], failed_input="missing.json")
+            check("keep.json", ["a.json", "out"], failed_input="out")
             check("keep.json", ["a.json", "bad.json"], failed_input="bad.json",
                   category="input", code=5, line=2, byte=3)
             check("keep.json", [], data=files["bad.json"], failed_input="<stdin>",
                   category="input", code=5, line=2, byte=3)
             check("keep.json", ["a.json", "b.json"], query='if . == 2 then error("stop") else . end',
                   failed_input="b.json", category="evaluation", code=5)
+
+    def test_output_write_diagnostics(self):
+        program = os.path.abspath(self.program) if os.path.dirname(self.program) else self.program
+        dest = "./out.json"
+        expected = b"1\n123456\n"
+
+        def check(query, records, stdin, exists, limit):
+            def limited():
+                # Only the child writing the staged file gets the byte limit.
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+            files = {} if stdin else dict(zip(("a.json", "b.json"), records))
+            args = ["-c", "-o", dest, query, *files]
+            if exists:
+                files["out.json"] = b"KEEP\n"
+            if limit == len(expected):
+                after = {**files, "out.json": expected}
+            else:
+                after = files
+            for flags in ([], ["--json-errors"]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    for name, data in files.items():
+                        (root / name).write_bytes(data)
+                    p = subprocess.run([program, *flags, *args], cwd=tmp, preexec_fn=limited,
+                                       input=b"".join(records) if stdin else b"",
+                                       capture_output=True, timeout=10)
+                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, after)
+                    self.assertEqual(p.stdout, b"")
+                    if limit == len(expected):
+                        self.assertEqual((p.returncode, p.stderr), (0, b""))
+                        continue
+                    self.assertEqual(p.returncode, 2)
+                    self.assertEqual(len(p.stderr.splitlines()), 1)
+                    if not flags:
+                        plain = p.stderr
+                        continue
+                    event = json.loads(p.stderr)
+                    message = event.pop("message")
+                    self.assertTrue(message)
+                    self.assertIs(type(event["status"]), int)
+                    self.assertEqual(event, dict(kind="diagnostic", category="io", status=2, file=dest))
+                    prefix = "" if stdin else ("a.json: " if limit == 0 else "b.json: ")
+                    self.assertEqual(plain, f"Error: {prefix}{message}\n".encode())
+
+        for query, records in [(".a", (b'{"a":1}\n', b'{"a":123456}\n')), (".", (b"1\n", b"123456\n"))]:
+            for stdin in (False, True):
+                for exists in (False, True):
+                    for limit in (0, 7, len(expected)):
+                        with self.subTest(query=query, stdin=stdin, exists=exists, limit=limit):
+                            check(query, records, stdin, exists, limit)
 
     def test_sequence_file_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:

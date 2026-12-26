@@ -31,6 +31,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
   CBOR and reads through `input` or `inputs`. Malformed records still return 5.
   See the [upgrade check](docs/scripting.md).
+- When a write to `-o` fails during evaluation, `--json-errors` now names
+  the output path exactly as supplied. Plain error messages are unchanged.
 - A failed `input` or `inputs` while choosing a path with `//` now stops
   the edit. This prevents an empty replacement after an uncaught read
   error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).

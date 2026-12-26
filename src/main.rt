@@ -662,7 +662,11 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
             check_in_place_output(path, opts, report)?;
         }
         replace_file(path, false, &mut |sink| {
-            report.with_inputs(&mut |input| program.files(opts, sink, input))
+            if opts.json_errors {
+                report.with_inputs(sink, &mut |out, input| program.files(opts, out, input))
+            } else {
+                program.files(opts, sink, report)
+            }
         })
     } else {
         report.category = "evaluation";

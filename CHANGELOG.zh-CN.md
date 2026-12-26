@@ -25,6 +25,8 @@
   首次提供清单只记为一项新增。移除选项会导致对比失败。
 - 读取 CSV、TSV、logfmt、CBOR 记录或通过 `input`、`inputs` 读取时，读取失败现返回 2，
   类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
+- 求值过程中写入 `-o` 指定的文件失败时，`--json-errors` 现会原样报告传入的输出路径。
+  普通文本错误消息保持不变。
 - 使用 `//` 选择路径时，`input` 或 `inputs` 未被捕获的读取错误现会中止编辑，
   避免 `path`、`=` 或 `|=` 将文件替换为空文件。参见[升级说明](docs/scripting.zh-CN.md)。
 - `reduce` 和 `foreach` 首次读取 `input` 失败时，即使初始表达式没有产生值，
