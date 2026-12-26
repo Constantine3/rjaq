@@ -38,9 +38,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML reads a mapping or sequence following a standalone root anchor as
   a collection. An identity edit now preserves its structure.
 - Multiline plain YAML roots keep continuation text such as `|` or `[x`.
-  An invalid first character, a mapping separator on a continuation or
-  more content after a comment now fails before an edit can replace or
-  create a file.
+  Both `!!str` and `!<tag:yaml.org,2002:str>` preserve string values.
+  An invalid first character, a mapping separator on a continuation,
+  extra content after a comment or non-comment text after a document
+  end marker now fails before an edit can replace or create a file.
 - The documentation now uses the rjaq logo. All [benchmark charts](docs/ai-benchmarks.md#stable-releases)
   highlight rjaq in terracotta and label each tool's measurements in light and dark modes.
 

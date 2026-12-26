@@ -486,6 +486,13 @@ class Flags(unittest.TestCase):
             (b"-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
             (b":x\n  `x\n", b'":x `x"\n'),
             (b"---\n# lead\na\n  >\n", b'"a >"\n'),
+            (b" a\nb\n...\n", b'"a b"\n'),
+            (b"a\n  [x\n... # x\n", b'"a [x"\n'),
+            (b"a\n...x\n", b'"a ...x"\n'),
+            (b"  !<tag:yaml.org,2002:str>\nfalse\n", b'"false"\n'),
+            (b"  !!str\nfalse\n", b'"false"\n'),
+            (b'  !<tag:yaml.org,2002:str>\n"false"\n', b'"false"\n'),
+            (b"!<tag:yaml.org,2002:str> 42\n", b'"42"\n'),
         ]
         invalid = [
             (b"a\n  b: c\n", b"unexpected YAML mapping"),
@@ -505,6 +512,10 @@ class Flags(unittest.TestCase):
             (b"!!str @x", b"invalid YAML plain scalar start"),
             (b"---\n%x\na", b"invalid YAML plain scalar start"),
             (b"%YAML 1.2\na\nb", b"expected YAML document marker after directive"),
+            (b" a\nb\n... x\n", b"unexpected content after YAML document end"),
+            (b"a\n  [x\n... x\n", b"unexpected content after YAML document end"),
+            (b"one\r\n...\t bad # comment\r\n", b"unexpected content after YAML document end"),
+            (b"[1]\n...  x", b"unexpected content after YAML document end"),
         ]
         for start in (b"@", b"`", b",", b"]", b"}", b"%"):
             for prefix, end in [(b"  ", b"\n"), (b"# lead\r\n  ", b"\r\n"), (b"--- ", b"\n")]:
