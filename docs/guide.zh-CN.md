@@ -909,6 +909,12 @@ cmp bazel-bin/rjaq_test_harness.verdict bazel-bin/rjaq_test_harness
 还用 2,190 个输入检查 jaq 的 260 个过滤器签名。
 正式版与开发版的差异见[兼容性说明](compatibility.md#jaq-conversions)。
 
+在 GitHub Actions 中，`core` 任务还会在独立检查完成后运行 `./scripts/test-stable.sh`。
+在 Linux x86-64 上复现时，先运行 `./scripts/ci.sh core`，再在同一工作区运行
+`./scripts/test-stable.sh`。脚本再次将命令行程序与验证产物比对，打印程序的 SHA-256，
+并把两个发行版下载到临时目录。两者都符合[固定摘要](../scripts/stable.sha256)后才会执行。
+这一步需要联网，复用已有构建。
+
 要快速运行原生测试，可使用 `bazel test //:rjaq_test --test_output=all`。
 本地测试覆盖所有 Unicode 标量值、格式错误的编码、有符号索引的极限值、大整数、
 流式输出顺序、惰性求值的取消、格式转换、文件替换、正则表达式和时区。

@@ -3,6 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The core job already compared the CLI and test harness with their verdicts.
+build=true
+if [[ ${1:-} == --no-build ]]; then
+    build=false
+    shift
+    if (( $# )) && [[ $1 != --stable ]]; then
+        echo "Usage: $0 --no-build [--stable /path/to/jq /path/to/jaq]" >&2
+        exit 2
+    fi
+fi
+
 # The jaq release and the pinned development build have the same version string but
 # different filters. Select the inventory explicitly and show both controls.
 jq_args=()
@@ -21,11 +32,7 @@ if [[ ${1:-} == --stable ]]; then
     set -- --reference "$jaq_program"
 fi
 
-if [[ ${1:-} == --no-build && $# == 1 ]]; then
-    # The core job already checked both verdicts. Run the standalone suite.
-    set --
-    filter_args=()
-else
+if [[ $build == true ]]; then
     python3 scripts/check-dialect.py
     bazel build //:rjaq
     bazel test //:rjaq_test --test_output=errors
