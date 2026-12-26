@@ -501,6 +501,59 @@ class Flags(unittest.TestCase):
             with self.subTest(data=data):
                 self.check(["--from", "yaml", "-c"], data, expected + b"\n")
 
+    def test_xml_output_names(self):
+        for name in ("_key1", "p:x", "雪\u0301·7", "a-._9", "\u00c0\u00d6", "\u037d\u037f",
+                     "\u200c\u200d", "\u3001\ud7ff", "\U00010000\U000effff"):
+            with self.subTest(name=name):
+                node = {"t": name, "a": {name: "v"}}
+                data = json.dumps(node).encode()
+                expected = f'<{name} {name}="v"/>\n'.encode()
+                self.check(["--to", "xml", "."], data, expected)
+                self.check(["-r", "toxml"], data, expected)
+                self.check(["-c", "--from", "xml", "."], expected,
+                           (json.dumps(node, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+
+        for name in ("", "7day", ".a", "-a", "\u0301x", "order id", "a\tb", "x\n", "x>", "x/", "x=",
+                     "x<", 'a"', "a\u00d7", "a\u037e", "a\u200b", "a\ufdd0", "a\ufffe", "a\U000f0000"):
+            for kind, node in [("element", {"t": name}), ("attribute", {"t": "r", "a": {name: "v"}})]:
+                with self.subTest(name=name, kind=kind):
+                    data = json.dumps(node).encode()
+                    message = f"invalid XML {kind} name"
+                    self.check(["-r", "try toxml catch ."], data, (message + "\n").encode())
+                    for args, status, category in [(["--to", "xml", "."], 2, "io"), (["toxml"], 5, "evaluation")]:
+                        self.check(args, data, status=status)
+                        p = subprocess.run([self.program, "--json-errors", *args], input=data,
+                                           capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stdout), (status, b""))
+                        event = json.loads(p.stderr)
+                        self.assertEqual((event["status"], event["category"], event["message"]),
+                                         (status, category, message))
+
+    def test_nested_xml_name_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, old, new = (Path(tmp, name + ".xml") for name in ("in", "out", "new"))
+            original = b"<r><s/></r>\n"
+            for query in ('.c[0].t = "7day"', '.c[0].a = {"order id":"42"}'):
+                for flags in (["-i"], ["-o", old], ["-o", new]):
+                    with self.subTest(query=query, flags=flags):
+                        source.write_bytes(original)
+                        old.write_bytes(b"keep\n")
+                        new.unlink(missing_ok=True)
+                        self.check([*flags, "--to", "xml", query, source], status=2)
+                        self.assertEqual(source.read_bytes(), original)
+                        self.assertEqual(old.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, old})
+
+            query = '.c[0].t = "_d7" | .c[0].a = {"p:k1":"42"}'
+            source.write_bytes(original)
+            new.unlink(missing_ok=True)
+            for flags, target in [(["-o", new], new), (["-o", old], old), (["-i"], source)]:
+                self.check([*flags, "--to", "xml", query, source])
+                if target != source:
+                    self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(target.read_bytes(), b'<r><_d7 p:k1="42"/></r>\n')
+                self.check(["-c", ".c[0]", target], expected=b'{"t":"_d7","a":{"p:k1":"42"}}\n')
+
     def test_xml_declaration_and_special_nodes(self):
         for separator in (b" ", b"\t", b"\r", b"\n", b"\r\n"):
             self.check(["--from", "xml", "-c"], b"<?xml" + separator + b'version="1.0"?><r/>',
@@ -567,59 +620,6 @@ class Flags(unittest.TestCase):
         self.check(["--from", "xml", "-c"], document, source + b"\n")
         source = br"""{"t":"p","a":{"title":"it's \"A &amp; B\""}}"""
         self.check(["--to", "xml"], source, b"""<p title="it's &quot;A &amp; B&quot;"/>\n""")
-
-    def test_xml_output_names(self):
-        for name in ("_key1", "p:x", "雪\u0301·7", "a-._9", "\u00c0\u00d6", "\u037d\u037f",
-                     "\u200c\u200d", "\u3001\ud7ff", "\U00010000\U000effff"):
-            with self.subTest(name=name):
-                node = {"t": name, "a": {name: "v"}}
-                data = json.dumps(node).encode()
-                expected = f'<{name} {name}="v"/>\n'.encode()
-                self.check(["--to", "xml", "."], data, expected)
-                self.check(["-r", "toxml"], data, expected)
-                self.check(["-c", "--from", "xml", "."], expected,
-                           (json.dumps(node, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
-
-        for name in ("", "7day", ".a", "-a", "\u0301x", "order id", "a\tb", "x\n", "x>", "x/", "x=",
-                     "x<", 'a"', "a\u00d7", "a\u037e", "a\u200b", "a\ufdd0", "a\ufffe", "a\U000f0000"):
-            for kind, node in [("element", {"t": name}), ("attribute", {"t": "r", "a": {name: "v"}})]:
-                with self.subTest(name=name, kind=kind):
-                    data = json.dumps(node).encode()
-                    message = f"invalid XML {kind} name"
-                    self.check(["-r", "try toxml catch ."], data, (message + "\n").encode())
-                    for args, status, category in [(["--to", "xml", "."], 2, "io"), (["toxml"], 5, "evaluation")]:
-                        self.check(args, data, status=status)
-                        p = subprocess.run([self.program, "--json-errors", *args], input=data,
-                                           capture_output=True, timeout=10)
-                        self.assertEqual((p.returncode, p.stdout), (status, b""))
-                        event = json.loads(p.stderr)
-                        self.assertEqual((event["status"], event["category"], event["message"]),
-                                         (status, category, message))
-
-    def test_nested_xml_name_edits(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            source, old, new = (Path(tmp, name + ".xml") for name in ("in", "out", "new"))
-            original = b"<r><s/></r>\n"
-            for query in ('.c[0].t = "7day"', '.c[0].a = {"order id":"42"}'):
-                for flags in (["-i"], ["-o", old], ["-o", new]):
-                    with self.subTest(query=query, flags=flags):
-                        source.write_bytes(original)
-                        old.write_bytes(b"keep\n")
-                        new.unlink(missing_ok=True)
-                        self.check([*flags, "--to", "xml", query, source], status=2)
-                        self.assertEqual(source.read_bytes(), original)
-                        self.assertEqual(old.read_bytes(), b"keep\n")
-                        self.assertEqual(set(Path(tmp).iterdir()), {source, old})
-
-            query = '.c[0].t = "_d7" | .c[0].a = {"p:k1":"42"}'
-            source.write_bytes(original)
-            new.unlink(missing_ok=True)
-            for flags, target in [(["-o", new], new), (["-o", old], old), (["-i"], source)]:
-                self.check([*flags, "--to", "xml", query, source])
-                if target != source:
-                    self.assertEqual(source.read_bytes(), original)
-                self.assertEqual(target.read_bytes(), b'<r><_d7 p:k1="42"/></r>\n')
-                self.check(["-c", ".c[0]", target], expected=b'{"t":"_d7","a":{"p:k1":"42"}}\n')
 
     def test_layout(self):
         self.check([], b'[1,{"a":true}]', b'[\n  1,\n  {\n    "a": true\n  }\n]\n')
