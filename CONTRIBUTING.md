@@ -18,6 +18,27 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 # 1
 ```
 
+For a small regression, put a filter, one input and each expected output
+on separate lines. End each case with a blank line. Here `.[]` yields two
+values and `empty` yields none.
+
+```sh
+(
+  d=$(mktemp -d) || exit 1
+  trap 'rm -f "$d/quick.tests" "$d/log" && rmdir "$d"' EXIT
+  printf '%s\n' '.[]' '[1,2]' '1' '2' '' 'empty' 'null' '' > "$d/quick.tests" || exit 1
+  rjaq --run-tests "$d/quick.tests" > "$d/log" || exit $?
+  summary=$(tail -n 1 "$d/log") || exit 1
+  printf '%s\n' "$summary"
+  test "$summary" = '2 out of 2 tests passed'
+)
+```
+
+Check the command status before reading the last line. Changing the
+expected `2` to `3` makes `--run-tests` exit 1. An empty file exits 0
+with `0 out of 0 tests passed`, so the count check catches it.
+See the Tests section of the [guide](docs/guide.md) for the full suite.
+
 Check the [changelog](CHANGELOG.md) and [existing issues](https://github.com/Constantine3/rjaq/issues).
 If you [open an issue](https://github.com/Constantine3/rjaq/issues/new/choose),
 include the version, platform, command, minimal input, expected and actual
