@@ -335,6 +335,8 @@ class Flags(unittest.TestCase):
             (b'[!<tag:yaml.org,2002:str> "!!int false", 2]\n', b'["!!int false",2]\n'),
             (b'{a: !<tag:yaml.org,2002:str>\tfalse}\n', b'{"a":"false"}\n'),
             (b'!!str\t&r false\n', b'"false"\n'),
+            (b'!\t&r text\n', b'"text"\n'),
+            (b'!<tag:yaml.org,2002:int>\t&r 7\n', b'7\n'),
             (b'&r !!str\tfalse\n', b'"false"\n'),
             (b'!!str\n\na\n  |\n', b'"a |"\n'),
             (b'!<tag:yaml.org,2002:str>\t|-\n  s\n', b'"s"\n'),
@@ -365,6 +367,16 @@ class Flags(unittest.TestCase):
             b"[!!str\t@x]\n",
             b"{a: !!str\t@x}\n",
         ]
+        for props in (b"!!str &r", b"&r !!str", b"!<tag:yaml.org,2002:str>\t&r",
+                      b"&r\t!<tag:yaml.org,2002:str>", b"!!str\n &r", b"&r\n !!str"):
+            valid.extend([
+                (props + b"\n\n  |-\n  foo\n", b'"foo"\n'),
+                (b"a: " + props + b"\n a\n |\nb: *r\n", b'{"a":"a |","b":"a |"}\n'),
+                (b"- " + props + b"\n\n  a\n  b:c\n- *r\n", b'["a b:c","a b:c"]\n'),
+            ])
+            invalid.extend([b"a: " + props + b"\n a # end\n c\nb: *r\n",
+                            b"a: " + props + b"\n - item\nb: *r\n",
+                            b"- " + props + b"\n  a\n  # end\n  c\n- *r\n"])
         for props in (b"!!str\t&r", b"&r\t!!str", b"!!str\n\n&r", b"&r\n!!str"):
             valid.extend([(props + b" a\n  |\n", b'"a |"\n'),
                           (props + b" a\n  b:c\n", b'"a b:c"\n')])

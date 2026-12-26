@@ -480,14 +480,12 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         if let Some(after) = body.strip_prefix('&') {
             // Reuse the anchor-first path, including validation of the
             // tagged value. Do not silently consume a second anchor.
-            if !string {
-                return Err("invalid YAML node properties".to_string());
-            }
             let (name, value) = anchor(after)?;
             if value.starts_with('&') || value.starts_with('!') {
                 return Err("invalid YAML node properties".to_string());
             }
-            normalized = format!("&{} !!str {}", name, value);
+            let tag = if string { "!!str" } else { tag };
+            normalized = format!("&{} {} {}", name, tag, value);
             text = &normalized;
         } else {
             if body.starts_with('!') || body.starts_with('*') {
