@@ -86,22 +86,14 @@ impl Program {
         status: &mut i32,
         batch: bool,
     ) -> Result<usize, Failure> {
-        let mut code = 5;
         let mut emitted = 0usize;
         let mut buffer = Vec::new();
-        let halted = eval::run(expr, input, runtime, &mut |value| {
-            let (bytes, end) = self.printer.record(value, &mut buffer).map_err(|e| {
-                code = 2;
-                e
-            })?;
+        let halted = eval::run_cli(expr, input, runtime, &mut |value| {
+            let (bytes, end) = self.printer.record(value, &mut buffer).map_err(|e| (2, e))?;
             out.write_all(bytes)
                 .and_then(|_| out.write_all(end))
                 .and_then(|_| if batch { Ok(()) } else { out.flush() })
-                .map_err(|e| {
-                    let (status, message) = output_error(e);
-                    code = status;
-                    message
-                })?;
+                .map_err(output_error)?;
             if buffer.capacity() > 262144 {
                 buffer = Vec::new();
             }
@@ -118,7 +110,7 @@ impl Program {
         if batch {
             out.flush().map_err(output_error)?;
         }
-        let halted = halted.map_err(|e| (code, e))?;
+        let halted = halted?;
         // A halt must unwind the output transaction, including halt(0).
         if let Some(exit) = halted {
             return Err((exit, String::new()));
@@ -583,7 +575,7 @@ impl<R: Read + Drop + 'static> Records<R> {
     #[unconfined]
     fn read(&mut self) -> Result<Option<Value>, Failure> {
         if !matches!(self.format.as_str(), "json" | "raw" | "raw0") {
-            return cli_formats::next(&self.format, self.reader.inner_mut()).map_err(|e| (5, e));
+            return cli_formats::next(&self.format, self.reader.inner_mut());
         }
         if self.format.as_str() != "json" {
             let delimiter = if self.format.as_str() == "raw0" {

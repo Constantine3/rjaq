@@ -18,6 +18,8 @@
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
+- 读取 CSV、TSV、logfmt、CBOR 记录或通过 `input`、`inputs` 读取时，读取失败现返回 2，
+  类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
 - XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。
   `doctype.external` 字符串现在包含引号。[自行构造该字段](docs/guide.zh-CN.md)时也要加引号，
   否则输出会失败。

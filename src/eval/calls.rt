@@ -939,7 +939,7 @@ fn diagnostic(debug: bool, value: &Value) -> Flow {
             Value::Raw(b) => std::io::stderr().write_all(String::from_utf8_lossy(b).as_bytes()),
             _ => std::io::stderr().write_all(stringify(value).as_bytes()),
         };
-        result.map_err(|e| Signal::Output(e.to_string()))?;
+        result.map_err(|e| Signal::Output((5, e.to_string())))?;
     }
     Ok(())
 }

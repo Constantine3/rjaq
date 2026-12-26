@@ -168,6 +168,26 @@ assert not list(Path('.').iterdir())
         self.assertEqual(row["after_errors"], row["before_errors"])
         self.assertEqual(self.check(right, right, "exit-empty", 0)[0]["outcome"], "pass")
 
+    def test_record_io_requires_a_read_failure_on_both_sides(self):
+        def build(name, status, category, **extra):
+            event = dict(kind="diagnostic", message="read failed", file=".", category=category, status=status,
+                         **extra)
+            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+assert sys.argv[1:] == ['--json-errors', '--from', 'csv', '-nc', 'inputs', 'first.csv', '.']
+assert Path('first.csv').read_bytes() == b'1\\n'
+print('[1]')
+print({json.dumps(event)!r}, file=sys.stderr)
+sys.exit({status})""", "0.17.0")
+
+        good = build("fixed", 2, "io")
+        self.assertEqual(self.check(good, good, "record-io", 0)[0]["outcome"], "pass")
+        for bad in (build("published", 5, "input", code="invalid_input"), build("lost", 5, "evaluation"),
+                    build("stale", 2, "io", code="invalid_input")):
+            row, _ = self.check(good, bad, "record-io", 1)
+            self.assertEqual(row["before_errors"], [])
+            self.assertTrue(row["after_errors"])
+
     def test_transitions_only_match_exact_files_case_and_versions(self):
         def build(version, data):
             return self.program("tool " + version,
