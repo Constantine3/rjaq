@@ -476,7 +476,8 @@ class Flags(unittest.TestCase):
             for code in codes:
                 self.assertNotIn(chr(code).encode(), doc)
                 self.assertEqual(doc.count(f"\\u{code:04x}".encode()), 4)
-            for text in ("a\u0085b", "中文🙂", "茶"):
+            self.assertIn(br'"a\u0085b"', doc)
+            for text in ("中文🙂", "茶"):
                 self.assertIn(text.encode(), doc)
             self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
 
@@ -494,6 +495,47 @@ class Flags(unittest.TestCase):
             self.check(["-i", "--from", "yaml", "--to", "yaml", ".", path])
             check_document(path.read_bytes())
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_yaml_reader_breaks(self):
+        for ch in "\u0085\u2028\u2029":
+            text = "a" + ch + "b"
+            quoted = '# "' + ch + "\\"
+            scalar, key = json.dumps(text), json.dumps(quoted)
+            value = {"meta": {text: 1, "a b": 2, quoted: text}}
+            fields = [scalar + ": 1", "a b: 2", key + ": " + scalar]
+            block = "meta:\n  " + "\n  ".join(fields)
+            flow = "{meta: {" + ", ".join(fields) + "}}"
+            for item, expanded, compact in ((text, scalar, scalar), (value, block, flow)):
+                data = json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()
+                self.check(["-c", "."], data, data + b"\n")
+                self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+                self.check(["-j", "toyaml"], data, compact.encode())
+                for flags, body in (([], expanded), (["-c"], compact)):
+                    with self.subTest(code=ord(ch), flags=flags, scalar=item == text):
+                        doc = ("---\n" + body + "\n...\n").encode()
+                        self.check([*flags, "--to", "yaml", "."], data, doc)
+                        self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
+                        with tempfile.TemporaryDirectory() as tmp:
+                            path = Path(tmp, "breaks.yaml")
+                            path.write_text(json.dumps(item) + "\n")
+                            self.check([*flags, "-i", "--to", "yaml", ".", path])
+                            self.assertEqual(path.read_bytes(), doc)
+                            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_yaml_escaped_key_length(self):
+        # Two quotes and a six-character escape count toward the 1024 limit.
+        for size, explicit in ((1016, False), (1017, True)):
+            prefix = "中" * size
+            key = prefix + "\u2028"
+            encoded = '"' + prefix + r'\u2028"'
+            data = json.dumps({key: 7}, ensure_ascii=False, separators=(",", ":")).encode()
+            for flags in ([], ["-c"]):
+                field = ("? " if explicit else "") + encoded
+                field += "\n: 7" if explicit and not flags else ": 7"
+                body = "{" + field + "}" if flags else field
+                doc = ("---\n" + body + "\n...\n").encode()
+                self.check([*flags, "--to", "yaml", "."], data, doc)
+                self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
 
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):

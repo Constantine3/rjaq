@@ -55,12 +55,13 @@ fn nested(v: &Value) -> bool {
 }
 
 fn yaml_escape(ch: char) -> bool {
-    matches!(ch, '\u{80}'..='\u{84}' | '\u{86}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}')
+    // In addition to non-printable scalars, escape NEL, LS and PS. Some
+    // readers treat them as line breaks even though YAML 1.2 permits them.
+    matches!(ch, '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}')
 }
 
 fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
-    // YAML excludes these scalars even inside quotes. Escape just those
-    // characters so ordinary multilingual text keeps its original spelling.
+    // Leave ordinary multilingual text readable alongside escapes.
     if !text.is_ascii() && text.chars().any(yaml_escape) {
         out.push(b'"');
         let mut buf = [0; 4];
