@@ -1,4 +1,5 @@
 """Exercise the release guards without a compiler, Homebrew or network."""
+import io
 import json
 import os
 from pathlib import Path
@@ -638,6 +639,66 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
         self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\nbreak"\n')
         example_shell(private)
         self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\\nbreak"\n')
+
+    def test_raw_case_log_rejects_lossy_rows_before_aggregation(self):
+        with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
+            from upstream.run import run_suite
+
+        suite = Path("jaq/tests/raw.rs")
+        (self.work / suite.parts[0]).mkdir(exist_ok=True)
+        producer = self.work / "raw producer"
+        producer.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import sys
+if sys.argv[1:] == ["--list"]:
+    print("same: test")
+    raise SystemExit(0)
+Path(os.environ["RJAQ_LOG"]).write_bytes(Path(os.environ["CASE_LOG"]).read_bytes())
+print(os.environ.get("CASE_OUTPUT", ""), end="")
+raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
+""")
+        producer.chmod(0o755)
+        source = self.work / "raw cases.jsonl"
+        candidate = self.work / "candidate"
+        candidate.write_text("stand-in")
+
+        def run(data, **env):
+            source.write_bytes(data)
+            with patch.dict(os.environ, {"CASE_LOG": str(source), **env}, clear=False):
+                return run_suite(self.work, candidate, 1, suite, producer)
+
+        detail = {"message": "quoted \\\"text\\\" and Unicode 雪", "nested": {"ok": True}}
+        rows = run((json.dumps({"test": "same", "passed": False, "detail": detail},
+                               ensure_ascii=False) + "\n" +
+                    json.dumps({"test": "same", "passed": True}) + "\n").encode())
+        self.assertEqual([row["passed"] for row in rows], [False, True])
+        self.assertEqual(rows[0]["detail"], detail)
+
+        prefix = b'{"test":"same","passed":true}\n'
+        invalid = [
+            (b'{"test":"same","passed":false,"passed":true}\n', "duplicate field"),
+            (b'{"test":"same","passed":true,"passed":false}\n', "duplicate field"),
+            (b'{"test":"same","passed":true,"detail":{"x":1,"\\u0078":2}}\n',
+             "duplicate field"),
+            *[(f'{{"test":"same","passed":{value}}}\n'.encode(), "JSON boolean")
+              for value in (0, 1, 2)],
+            *[(f'{{"test":"same","passed":true,"detail":{value}}}\n'.encode(),
+               "invalid numeric constant") for value in ("NaN", "Infinity", "-Infinity")],
+        ]
+        for row, reason in invalid:
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(ValueError, rf"jaq/tests/raw.rs line 2.*{reason}"):
+                    run(prefix + row)
+
+        output = io.StringIO()
+        with self.assertRaises(subprocess.CalledProcessError), \
+                patch.dict(os.environ, {"CASE_LOG": str(source), "CASE_STATUS": "23",
+                                        "CASE_OUTPUT": "producer diagnostic\n"}, clear=False), \
+                patch("sys.stdout", output):
+            source.write_bytes(prefix)
+            run_suite(self.work, candidate, 1, suite, producer)
+        self.assertEqual(output.getvalue(), "producer diagnostic\n\n")
 
     def test_manual_replay_counts(self):
         good = "579 out of 579 tests passed\n"

@@ -76,7 +76,7 @@ class UpstreamCaseLogTests(unittest.TestCase):
 
     def test_rejects_malformed_json_row(self):
         payload = '{"test": "ok", "passed": true}\nnot-valid-json\n'
-        with self.assertRaises(json.JSONDecodeError):
+        with self.assertRaisesRegex(ValueError, r"^jaq-core/tests/smoke\.rs line 2: invalid case JSON:"):
             self._run_with_standin(["ok"], payload)
 
     def test_rejects_missing_or_unexpected_test_names(self):
