@@ -244,6 +244,32 @@ def limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
 
 
+def parse_case_rows(lines, suite):
+    def unique_fields(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise ValueError("duplicate field")
+        return row
+
+    def invalid_constant(value):
+        raise ValueError(f"invalid numeric constant {value}")
+
+    rows = []
+    for number, line in enumerate(lines, 1):
+        label = f"{suite} line {number}"
+        try:
+            row = json.loads(line, object_pairs_hook=unique_fields,
+                             parse_constant=invalid_constant)
+        except (ValueError, RecursionError) as error:
+            raise ValueError(f"{label}: invalid case JSON: {error}") from error
+        if not isinstance(row, dict):
+            raise ValueError(f"{label}: expected a JSON object")
+        if type(row.get("passed")) is not bool:
+            raise ValueError(f"{label}: passed must be a JSON boolean")
+        rows.append(row)
+    return rows
+
+
 def run_suite(work, candidate, timeout, name, executable):
     log = work / "cases.jsonl"
     log.write_text("")
@@ -256,7 +282,8 @@ def run_suite(work, candidate, timeout, name, executable):
     if cp.returncode:
         print(cp.stdout)
         cp.check_returncode()
-    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    # #201 separately changes which physical lines are passed to this parser.
+    rows = parse_case_rows(log.read_text().splitlines(), name)
     if not tests or tests != {r["test"] for r in rows}:
         raise RuntimeError(f"{name}: collected cases differ from libtest inventory")
     return rows

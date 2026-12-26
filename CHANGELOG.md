@@ -10,6 +10,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- The pinned upstream runner now rejects duplicate JSON fields, non-standard
+  numeric constants and non-boolean pass flags in its raw per-case log before
+  aggregating results, so a failed case cannot be overwritten as successful.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
