@@ -151,9 +151,9 @@ pub(crate) fn choose<'e>(
     Ok(Plan::Regular { input, batch })
 }
 
-// Only a chain of mandatory object fields can narrow the read across a
-// pipe or a parenthesized base. Keep the original filter for evaluation.
-fn object_path(expr: &Expr) -> Option<Vec<Value>> {
+// Keep the original filter for evaluation. Each stage must be a mandatory
+// lookup, including any pipe or parenthesized base inside a path.
+fn mandatory_path(expr: &Expr) -> Option<Vec<Value>> {
     fn append(expr: &Expr, keys: &mut Vec<Value>) -> Option<()> {
         view::stages(expr, &mut |stage| {
             let path = view::Path::new(stage)?;
@@ -162,9 +162,7 @@ fn object_path(expr: &Expr) -> Option<Vec<Value>> {
             if !matches!(path.base, Expr::Id) {
                 append(path.base, keys)?;
             }
-            let segment = view::single_keys(path.steps)?;
-            if !segment.iter().all(|k| matches!(k, Value::Str(_))) { return None; }
-            keys.extend(segment);
+            keys.extend(view::single_keys(path.steps)?);
             Some(())
         })
     }
@@ -172,6 +170,11 @@ fn object_path(expr: &Expr) -> Option<Vec<Value>> {
     let mut keys = Vec::new();
     append(expr, &mut keys)?;
     Some(keys)
+}
+
+// Keep the existing object-only rule for narrowing an ordinary pipeline.
+fn object_path(expr: &Expr) -> Option<Vec<Value>> {
+    mandatory_path(expr).filter(|keys| keys.iter().all(|k| matches!(k, Value::Str(_))))
 }
 
 fn projection(expr: &Expr) -> Option<Vec<Value>> {
@@ -183,7 +186,9 @@ fn projection(expr: &Expr) -> Option<Vec<Value>> {
             Expr::Literal(v) if !matches!(v, Value::Array(_) | Value::Object(_) | Value::Map(_)) => (),
             _ => return None,
         }
-        return object_path(left);
+        // The path reader retains a selected array item in a one-entry map.
+        // No other lookup can observe that representation on either branch.
+        return mandatory_path(left);
     }
     if let Some(keys) = object_path(expr) { return Some(keys); }
     // Discard any partial match. The previous rule can still retain the

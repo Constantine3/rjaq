@@ -252,7 +252,7 @@ fn equivalent_object_paths_keep_the_complete_key_sequence() {
 }
 
 #[test]
-fn field_defaults_require_a_complete_object_path_and_a_constant() {
+fn field_defaults_require_a_mandatory_fixed_path_and_a_constant() {
     let opts = Options::default();
     for code in [
         ".usage.total // 0", "(.usage | .total) // -1", r#"(.usage)["total"] // "none""#,
@@ -263,9 +263,24 @@ fn field_defaults_require_a_complete_object_path_and_a_constant() {
             else { panic!("expected a fixed path: {}", code); };
         assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Str(b)] if a == "usage" && b == "total"));
     }
+    for code in [
+        ".usage[0].total // 0", "(.usage | .[0] | .total) // -1",
+        r#"(.["usage"][0])["total"] // "none""#,
+    ] {
+        let expr = parse(code).unwrap();
+        let Plan::Regular { input: Input::Path(keys), .. } = plan(&expr, &opts)
+            else { panic!("expected an indexed path: {}", code); };
+        assert!(matches!(keys.as_slice(), [Value::Str(a), Value::Int(0), Value::Str(b)]
+            if a == "usage" && b == "total"));
+    }
+    let huge = parse(".[9223372036854775807] // 0").unwrap();
+    let Plan::Regular { input: Input::Path(keys), .. } = plan(&huge, &opts)
+        else { panic!("expected one index"); };
+    assert!(matches!(keys.as_slice(), [Value::Int(i64::MAX)]));
     // Inspect syntax before name resolution. A call named empty is not yet known to be the builtin.
     for code in [
-        ". // 0", ".usage?.total // 0", ".usage.total? // 0", ".usage[0] // 0",
+        ". // 0", ".usage?.total // 0", ".usage.total? // 0", ".usage[0]? // 0",
+        ".usage[-1] // 0", ".usage[0:1] // 0", ".usage[0] // .tail", ".usage[0] // empty",
         ".usage[] // 0", ".usage[.key] // 0", "(.usage | input) // 0", "(.usage = 1) // 0",
         ".usage // empty", ".usage // empty(1)", ".usage // .tail", ".usage // $fallback",
         ".usage // input", ".usage // inputs", ".usage // length", ".usage // (1,2)",

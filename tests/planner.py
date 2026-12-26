@@ -17,6 +17,12 @@ QUERIES = {
         "parenthesized": "(.usage).total",
         "quoted": '.usage["total"]',
     },
+    "indexed": {
+        "zero": ".m[0].n // 0",
+        "empty": ".m[0].n // empty",
+        "pipe": '(.m | .[0] | .["n"]) // -1',
+        "huge": ".m[9223372036854775807] // empty",
+    },
     "fold": {
         "map": ".rows | map(.n) | add",
         "parenthesized": "(.rows | map(.n)) | add",
@@ -76,6 +82,23 @@ SAMPLES = {
         b'{"usage":[]}',
         br'{"usage":{"total":1},"skip":"\q"}',
     ],
+    "indexed": [
+        b'{"m":[]}',
+        b'{"m":[{}]}',
+        b'{"m":[{"n":null}]}',
+        b'{"m":[{"n":false}]}',
+        b'{"m":[{"n":0}]}',
+        b'{"m":[{"n":[1,2]}]}',
+        b'{"m":7}',
+        b'{"m":[7]}',
+        b'{"m":[[1,2]]}',
+        b'{"m":{0:{"n":17},"0":{"n":3}}}',
+        b'{"m":{9223372036854775807:4}}',
+        br'{"m":[{"n":7}],"\u006d":[]}',
+        br'{"m":7,"m":[{"n":1,"\u006e":314}]}',
+        br'{"m":[{"n":314},{"skip":"\q"}]}',
+        br'{"m":[{"n":314}],"skip":[1,]}',
+    ],
     "fold": [
         b'{"rows":[]}',
         b'{"rows":null}',
@@ -110,6 +133,7 @@ def fixtures(family):
     prefix = {
         "select": b'{"ok":true,"usage":{"total":314,"extra":3}}\n{"ok":false,"usage":{}}\n',
         "path": b'{"usage":{"total":2}}\n{"usage":{"total":1}}\n',
+        "indexed": b'{"m":[{"n":314}]}\n',
         "fold": b'{"rows":[{"n":2}]}\n{"rows":[{"n":1}]}\n',
         "group": b'{"call_id":"b"}\n{"call_id":"a"}\n',
     }[family]
@@ -165,6 +189,14 @@ def answers(json_errors):
     yield "path", "direct", "success", b'{"usage":{"total":314}}\n', (0, b"314\n", b"")
     yield "path", "direct", "false", b'{"usage":{"total":false}}\n', (false_status, b"false\n", b"")
     yield "path", "direct", "null", b'{}\n', (false_status, b"null\n", b"")
+    for variant in ("zero", "empty"):
+        yield "indexed", variant, "numeric-key", b'{"m":{0:{"n":17},"0":{"n":3}}}', (0, b"17\n", b"")
+        yield "indexed", variant, "wrong-type", b'{"m":[7]}', failure(
+            json_errors, 5, "evaluation", 'cannot index 7 with "n"')
+    yield "indexed", "zero", "replaced", br'{"m":[{"n":7}],"\u006d":[]}', (0, b"0\n", b"")
+    yield "indexed", "empty", "false", b'{"m":[{"n":false}]}', (4 if json_errors else 0, b"", b"")
+    yield "indexed", "huge", "miss", b'{"m":[1]}', (4 if json_errors else 0, b"", b"")
+    yield "indexed", "huge", "numeric-key", b'{"m":{9223372036854775807:4}}', (0, b"4\n", b"")
     yield "select", "direct", "empty", b'{"ok":false,"n":3}\n', (4 if json_errors else 0, b"", b"")
     yield "fold", "map", "ordered", b'{"rows":[{"n":1},{"n":2}]}\n{"rows":[]}\n', (
         false_status, b"3\nnull\n", b"")
