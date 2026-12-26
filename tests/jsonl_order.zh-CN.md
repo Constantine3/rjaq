@@ -33,8 +33,9 @@ python3 tests/jsonl_order.py ./bazel-bin/rjaq --candidate "$adapter" \
 首个错误本身以及 `-e` 所依据的最后一个实际输出值。
 
 [实测记录](jsonl_order.json)保存输入摘要、构建信息、发布链接与精确结果。
-每行的键为 `用例/来源/模式`，顺序见 `columns`。数字从零开始索引
-`[退出码, 标准输出, 标准错误]` 结果。负退出码表示信号。空值表示该组合
+每行的键为 `case/source/mode`，分别表示用例、来源和模式。列顺序见 `columns`。
+数字从零开始索引 `[returncode, stdout, stderr]`，三个字段依次为退出码、
+标准输出和标准错误。负退出码表示信号。空值表示该组合
 超出下文原生接口的对照范围。可用对应的固定程序回放单列。
 
 ```sh

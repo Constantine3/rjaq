@@ -403,15 +403,22 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 可以在仓库根目录试用两组模拟数据，分别是[智能体执行轨迹](../examples/ai/trace.jsonl)
 和[模型请求与响应](../examples/ai/context.json)。
 
+只把匹配的失败记录交给智能体，省略提示词和工具参数。
+
 ```sh
-# 只把匹配的失败记录交给智能体，省略提示词和工具参数。
 rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
   {call_id, tool, attempt}' examples/ai/trace.jsonl
+```
 
-# 按运行汇总 token 用量、工具重试和失败。
+按运行汇总 token 用量、工具重试和失败。
+
+```sh
 rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+```
 
-# 检查工具是否返回结果，统计请求中的文本量。
+检查工具是否返回结果，统计请求中的文本量。
+
+```sh
 rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
@@ -442,17 +449,24 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 rjaq 0.15.0 可以跳过无关数据。
 如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
 
+只取响应里的一个字段，跳过请求正文。
+
 ```sh
-# 只取响应里的一个字段，跳过请求正文。
 rjaq -c '.response.usage.total_tokens' examples/ai/context.json
 # 314
+```
 
-# 匹配到第一个事件就返回，无需等待输入结束。
+匹配到第一个事件就返回，无需等待输入结束。
+
+```sh
 rjaq -nc --stream \
   'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
 # "demo-planner"
+```
 
-# 只输出坏记录的错误信息和 JSON 路径。
+只输出坏记录的错误信息和 JSON 路径。
+
+```sh
 printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
   rjaq -c --stream-errors 'select(.[0] | type == "string")'
 # ["Invalid numeric literal at line 1, column 14",["tokens"]]
@@ -545,16 +559,23 @@ printf '%s\n' '[2,3]' | rjaq -c 'IN(.[]; 1,2)'
 对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。
 `--stream` 会把过滤器接收的输入改为事件。
 
+统计一次模型请求中的消息数。
+
 ```sh
-# 统计一次模型请求中的消息数。
 rjaq '.request.messages | length' examples/ai/context.json
 # 7
+```
 
-# 统计 JSONL 记录数，无需保留所有记录。
+统计 JSONL 记录数，无需保留所有记录。
+
+```sh
 rjaq -s length examples/ai/trace.jsonl
 # 10
+```
 
-# 对每条消息的 token 数求和，以下三种写法等价。
+对每条消息的 token 数求和，以下三种写法等价。
+
+```sh
 data='{"messages":[{"tokens":120},{"tokens":8}]}'
 printf '%s\n' "$data" | rjaq '.messages | map(.tokens) | add'
 printf '%s\n' "$data" | rjaq 'sum(.messages[].tokens)'
