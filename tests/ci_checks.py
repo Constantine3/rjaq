@@ -129,11 +129,11 @@ esac
     replay_failure(program, output, report)
 
 
-def replay_failure(program, output, report, modes=("ordinary", "optimized")):
+def replay_failure(program, output, report):
     data = (output / "input.jsonl").read_bytes()
     if not data:
         raise AssertionError("missing comparison input")
-    for mode in modes:
+    for mode in ("ordinary", "optimized"):
         replay = subprocess.run([program, *report[mode]], input=data, capture_output=True)
         if (replay.stdout != (output / f"{mode}.stdout").read_bytes()
                 or replay.stderr != (output / f"{mode}.stderr").read_bytes()
@@ -168,39 +168,17 @@ def check_limit_replays(work):
     program = work / "group count"
     program.write_text("#!/bin/sh\nprintf '2\\n'\n")
     program.chmod(0o755)
-    compact = list(group_limit_cases("compact", ["-c"]))
-    structured = list(group_limit_cases("json", ["--json-errors", "-ce"]))
-    if len(compact) != 12 or len(structured) != 12:
-        raise AssertionError("missing direct group-limit checks")
-    check_group_limit(program, work / "success", *compact[0])
+    # planner_checks.py exercises each mismatching command through planner.main.
+    success = next(row for row in group_limit_cases("compact", ["-c"]) if row[2][0] == 0)
+    check_group_limit(program, work / "success", *success)
     if (work / "success").exists():
         raise AssertionError("successful checks should not create a report")
-
-    program.write_text("#!/bin/sh\nprintf '99\\n'\nprintf 'unexpected\\n' >&2\nexit 9\n")
-    for cases in (compact, structured):
-        for option in ("--max-group-bytes", "--max-groups"):
-            case, data, expected = next(row for row in cases if option in row[0]["direct"])
-            output = work / "limit replays" / case["case"]
-            try:
-                check_group_limit(program, output, case, data, expected)
-            except AssertionError as error:
-                if str(output) not in str(error):
-                    raise
-            else:
-                raise AssertionError("missed a group-limit mismatch")
-            report = json.loads((output / "failure.json").read_text())
-            if ("ordinary" in report or "optimized" in report or report["direct"] != case["direct"]
-                    or report["program"] != str(program) or (output / "input.jsonl").read_bytes() != data
-                    or (report["expected_status"], (output / "expected.stdout").read_bytes(),
-                        (output / "expected.stderr").read_bytes()) != expected):
-                raise AssertionError(report)
-            replay_failure(report["program"], output, report, ("direct",))
 
     output = work / "timed out"
     timeout = subprocess.TimeoutExpired("group count", 30, output=b"partial", stderr=b"waiting")
     with patch("subprocess.run", side_effect=timeout):
         try:
-            check_group_limit(program, output, *compact[1])
+            check_group_limit(program, output, *success)
         except AssertionError:
             pass
         else:
