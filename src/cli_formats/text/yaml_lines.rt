@@ -363,9 +363,12 @@ pub(super) fn prepare(
         }
         // A tag and anchor may occur in either order before a quoted
         // scalar, a flow node or a block header.
+        let properties = value;
+        let mut string_tag = false;
         for _ in 0..2 {
             if !value.starts_with('&') && !value.starts_with('!') { break; }
-            let Some((_, rest)) = value.split_once(horizontal) else { break; };
+            let Some((property, rest)) = value.split_once(horizontal) else { break; };
+            string_tag = string_tag || matches!(property, "!!str" | "!<tag:yaml.org,2002:str>");
             value = rest.trim_start_matches(horizontal);
         }
         if value.starts_with('|') || value.starts_with('>') {
@@ -386,6 +389,21 @@ pub(super) fn prepare(
             let mut normalized = prefix.to_string();
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
             emit(gap, &normalized)?;
+        } else if string_tag && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*')) {
+            // In a block entry, keep the binding and fold only through
+            // its indented continuation, leaving the next sibling alone.
+            let prefix = line.strip_suffix(properties).ok_or("invalid YAML scalar")?;
+            let first = raw.strip_prefix(prefix).ok_or("invalid YAML scalar")?;
+            let mut plain = vec![first];
+            while let Some(next) = lines.get(i) {
+                let body = next.trim_start_matches(horizontal);
+                if !body.is_empty() && !body.starts_with('#') && next.len().saturating_sub(body.len()) <= parent {
+                    break;
+                }
+                plain.push(*next);
+                i += 1;
+            }
+            emit(gap, &format!("{}{}", prefix, plain_root(&plain)?))?;
         } else {
             emit(gap, line)?;
         }
