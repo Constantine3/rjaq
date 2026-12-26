@@ -150,6 +150,14 @@ python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
   mid-command. Both exit with status 2 for truncated or multiple positional
   values. rjaq accepts the same XJON extensions as its named JSON reader,
   including `+3`. The existing invalid `--argjson` status remains 5.
+- When `--arg`, `--rawfile`, `--slurpfile` and `--argjson` bind the same
+  name, rjaq 0.17.0 and jaq 3.2.0 apply them in that fixed order, so
+  `--argjson` wins even when it appears first, and repeating one option
+  keeps its last value. jq 1.8.2 differed in 10 of the 16 ordered pairs
+  checked for this note, keeping the earlier `--arg` value in cases such
+  as `--arg x alpha --argjson x 2`. Use distinct names and choose in the
+  filter for portable scripts. See the [guide](guide.md#scripting-options)
+  for examples covering `$x` and `$ARGS.named.x`.
 - jq and rjaq support `--unbuffered` and emit results while stdin stays open.
   rjaq also flushes at record boundaries by default. Its budgeted grouping
   plans retain the existing all-or-nothing output rule.
