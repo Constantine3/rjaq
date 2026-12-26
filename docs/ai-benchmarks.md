@@ -101,6 +101,92 @@ medians, relative to 0.15.1.
 | `input` | 92.695 / 2.316 | 90.857 / 2.309 | -2.0% | -0.3% |
 | `int` | 13.703 / 2.316 | 13.726 / 2.309 | +0.2% | -0.3% |
 
+## Choosing comparison tools
+
+Start each benchmark or design review with the user operation, input format
+and observable contract. Search for that operation in current project
+manuals, release notes and repositories. Follow links to alternatives and
+try the relevant ones, including new projects. Recheck commands and the
+latest applicable releases on each task. Historical measurements cover
+only the builds, tools and cases named there.
+
+| Workload | Starting points for discovery |
+|---|---|
+| JSON queries | [jq](https://github.com/jqlang/jq), [jaq](https://github.com/01mf02/jaq), [gojq](https://github.com/itchyny/gojq), [6/qj](https://github.com/6/qj), [simdjson/sjq](https://github.com/simdjson/sjq), [Enriquefft/zq](https://github.com/Enriquefft/zq) |
+| Record analytics | [Miller](https://github.com/johnkerl/miller), [qsv](https://github.com/dathere/qsv), [DuckDB](https://github.com/duckdb/duckdb), [Polars](https://github.com/pola-rs/polars) |
+| YAML | [Mike Farah yq](https://github.com/mikefarah/yq), [PyYAML](https://github.com/yaml/pyyaml) |
+| Inspection | [fx](https://github.com/antonmedv/fx), [jqp](https://github.com/noahgorstein/jqp), [jless](https://github.com/PaulJuliusMartinez/jless), [gron](https://github.com/tomnomnom/gron) |
+
+For each project record the date, URL, exact version or revision, build
+source, command, observation, limitations and a decision for rjaq. Keep one
+result per tool and case. A tool can match one filter and fail another.
+Run all applicable peers. Separate identical commands from native equivalents.
+Use independent expected bytes and order, status, diagnostics and any file
+effects. Check edge cases and malformed input before timing. Record mismatches,
+unsupported features, different semantics, unavailable builds and execution
+failures with the actual probe or build evidence. Never rank those results.
+
+For timings, keep both rjaq revisions and executable SHA-256 digests. Record
+the generator, seed, input size and digest, output checks, host, CPU limits,
+concurrency, file or pipe, warmups and interleaved repetitions. Save raw
+wall time, peak RSS and relevant temporary I/O under [benchmarks](benchmarks/).
+Report slowdowns and memory increases alongside gains in both languages.
+Keep the full [correctness and upgrade checks](../CONTRIBUTING.md#test-interpreter-changes)
+and pinned references. Use local fixtures in required CI. Survey tools
+require no downloads there.
+
+### Completed comparison of raw line status
+
+On 2026-12-26 we checked a Linux script that accepts `ready` with LF or
+CRLF but treats a final CR without LF as data. This is an exit-status
+comparison, with each tool reading the same three pipes. Run each named
+version on `PATH` with its usual executable name.
+
+```sh
+for tool in rjaq jq jaq gojq qj sjq zq yq jj
+do
+  for ending in '\n' '\r\n' '\r'
+  do
+    status=0
+    printf "ready$ending" | "$tool" -Rce '. == "ready"' || status=$?
+    printf '%s %s exit %s\n' "$tool" "$ending" "$status"
+  done
+done
+```
+
+Each T is `true\n` with exit 0 and each F is `false\n` with exit 1.
+Both have empty stderr. U means exit 1, empty stdout and an unknown
+`-R` option on stderr. The links above identify the projects. We also
+checked [tidwall/jj](https://github.com/tidwall/jj), a JSON stream editor.
+
+| Linux x86-64 build | LF | CRLF | Final CR | Decision |
+|---|---|---|---|---|
+| [rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0), jaq 3.2.0 | T | T | F | Keep the single CRLF conversion. |
+| jq 1.8.2, gojq 0.12.21, [qj 0.3.0 from source](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2), sjq 0.4.1 | T | F | F | Warn users about a changed branch on CRLF. |
+| zq 0.2.3 | T | T | T | Preserve a final data CR in rjaq. |
+| yq 4.55.1, jj 1.9.2 | U | U | U | Exclude these commands from raw-line comparisons. |
+
+### Design example without timing
+
+Should a YAML reader fold an indented `...` into a plain scalar after
+a root anchor? On 2026-12-26 we sent the same input to two readers with
+identical flags, then checked native YAML interfaces separately.
+
+```sh
+printf '&r\nabc\n  ...\n' | rjaq -c --from yaml .
+printf '&r\nabc\n  ...\n' | jaq -c --from yaml .
+printf '&r\nabc\n  ...\n' | gojq -c --yaml-input .
+printf '&r\nabc\n  ...\n' | yq -p yaml -o json -I=0 .
+printf '&r\nabc\n  ...\n' | python3 -c 'import sys, yaml; print(repr(yaml.safe_load(sys.stdin)))'
+```
+
+With the versions above, rjaq, gojq and yq printed `"abc ..."` and
+exited 0. PyYAML 6.0.1 returned the same string. jaq exited 5 with an
+unexpected end of plain scalar and no stdout. Keep the indented text and
+test column-zero boundaries separately, following
+[YAML 1.2.2 production 206](https://yaml.org/spec/1.2.2/#912-document-markers).
+This one document says nothing about parser throughput or general YAML support.
+
 ## Reproduce the comparison
 
 Use the Linux x86-64 downloads from [rjaq 0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0),

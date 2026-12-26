@@ -46,3 +46,10 @@ body:
       description: |
         Include individual runs or redacted `--group-stats` output if available.
         可提供每次测量的结果或脱敏后的 `--group-stats` 输出。
+  - type: textarea
+    id: comparisons
+    attributes:
+      label: Workload comparisons (optional for reports) / 同类工具对比（报告问题时选填）
+      description: |
+        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) for this task. Give versions, commands, results or reasons for exclusion for each tool and case. Separate native equivalents and rank only checked matches.
+        基准测试或设计评审请附上本次任务的[调研记录与日期](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools)。按工具和用例列出版本、命令、结果或排除依据。原生等价写法单列，只对核验一致的结果排名。

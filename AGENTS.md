@@ -38,6 +38,15 @@ Summarize each user-visible improvement, fix and trade-off in
 Group pending entries under `Unreleased` and `尚未发布`, then move them
 under the dated release heading when they ship.
 
+For every benchmark and design review, refresh the
+[workload-specific tool survey](docs/ai-benchmarks.md#choosing-comparison-tools).
+Check current project docs and releases, add relevant alternatives and give
+a dated, reproducible observation and a decision for each. Run every
+applicable tool on every case. Keep failures and exclusions with evidence.
+Separate identical commands from native equivalents. Only compare speeds
+for verified matches. Keep the pinned correctness and upgrade checks intact.
+Required CI must work without fetching any survey tools.
+
 For each optimization, including one without a version bump, run the
 affected benchmarks on the previous and updated builds. Save the raw
 samples in `docs/benchmarks/`, identify both executables by revision and
