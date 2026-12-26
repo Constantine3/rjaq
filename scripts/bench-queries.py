@@ -280,18 +280,39 @@ def summarize(jobs, samples, repeat):
     return rows
 
 
+def unique_fields(pairs):
+    row = {}
+    for name, value in pairs:
+        if name in row:
+            raise ValueError(f"duplicate field {name!r}")
+        row[name] = value
+    return row
+
+
+def same_value(actual, expected):
+    # JSON numbers can compare across int and float, but True and False
+    # must not stand in for 1 and 0, including inside positions.
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(same_value(a, b) for a, b in zip(actual, expected)))
+    if isinstance(expected, dict):
+        return (isinstance(actual, dict) and actual.keys() == expected.keys()
+                and all(same_value(actual[k], v) for k, v in expected.items()))
+    return isinstance(actual, bool) == isinstance(expected, bool) and actual == expected
+
+
 def check_report(path, jobs, repeat):
     pending = jobs.copy()
     saved = {}
     with path.open("rb") as report:
         for number, line in enumerate(report, 1):
             try:
-                row = json.loads(line)
+                row = json.loads(line, object_pairs_hook=unique_fields)
                 key = row["case"], row["program"]
                 job = pending.pop(key, None)
             except (KeyError, TypeError, ValueError) as error:
                 case, role = next(iter(pending), ("extra", "row"))
-                raise ValueError(f"{case}/{role} invalid JSONL row {number}") from error
+                raise ValueError(f"{case}/{role} invalid JSONL row {number}: {error}") from error
             if job is None:
                 raise ValueError(f"{key[0]}/{key[1]} duplicate or unexpected row")
             saved[key] = row
@@ -304,7 +325,7 @@ def check_report(path, jobs, repeat):
         if row.keys() != expected.keys():
             raise ValueError(f"{key[0]}/{key[1]} missing or unexpected report fields")
         for field, value in expected.items():
-            if row[field] != value or (isinstance(value, bool) and row[field] is not value):
+            if not same_value(row[field], value):
                 raise ValueError(f"{key[0]}/{key[1]} incorrect {field}")
 
 

@@ -846,6 +846,48 @@ class ReportChecks(unittest.TestCase):
             ]],
         ])
 
+    def test_response_payload_reads_and_merge_depth(self):
+        name = "performance/response.txt"
+        rows = self.response["encoded_rows"]
+        # Keep the unmodified scale sample alongside the synthetic reports.
+        measured = dict(peak_bytes=1045327, spill_bytes=1786958437, merge_write_bytes=980177508,
+                        payload_buffers=168366, peak_merge_bytes=73744)
+
+        def report(**change):
+            return self.prefix + repr(dict(self.response, **change)) + "\n"
+
+        # Runs of 96, 12 and 4 rows give 512, 4096 and 12288 runs with
+        # uniform path lengths. With one row per run, 8**5 rows travel
+        # six levels and the remaining 4 * 8**4 travel five. Give each
+        # synthetic row some framing space in both spill counters.
+        controls = []
+        for depth in (3, 4, 5, 6):
+            reads = depth * rows if depth < 6 else 5 * rows + 8**5
+            controls.append(dict(merge_passes=depth, payload_buffers=reads,
+                                 merge_write_bytes=(reads - rows) * 8224,
+                                 spill_bytes=reads * 8224 + self.response["output_bytes"]))
+
+        self.reject_text(name, [
+            report(payload_buffers=0), report(payload_buffers=rows),
+            report(payload_buffers=138566), report(payload_buffers=3 * rows - 63 * 127 - 1),
+            report(payload_buffers=4 * rows), report(merge_passes=6),
+            report(**dict(measured, merge_passes=6)),
+            report(**dict(measured, payload_buffers=168803)),
+            report(**dict(measured, merge_write_bytes=(measured["payload_buffers"] - rows) * 8192 - 1)),
+            report(**dict(measured, spill_bytes=measured["merge_write_bytes"] + rows * 8192 - 1)),
+            report(merge_passes=2), report(merge_passes=7), report(merge_passes=rows + 1),
+            # Three passes cannot account for the original 150,000 reads.
+            report(merge_passes=3), report(**dict(controls[0], payload_buffers=3 * rows + 1)),
+        ])
+        for text in (report(), report(**measured), *(report(**control) for control in controls)):
+            with self.subTest(text=text):
+                (self.root / name).write_text(text)
+                self.assertEqual(self.verify(fresh=True), self.digest)
+                self.assertEqual(self.verify(), self.digest)
+                with zipfile.ZipFile(self.archive) as bundle:
+                    self.marker.write_bytes(bundle.read("verified.sha256"))
+                self.assertEqual(self.verify(), self.digest)
+
     def test_direct_merge_io_near_limit(self):
         for spare in (0, 3):
             stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)
@@ -858,7 +900,7 @@ class ReportChecks(unittest.TestCase):
         (self.root / "native.txt").write_text("".join(rows) + "269 passed, 0 failed\n")
         # Valid even though the sum of the separate peaks exceeds the budget.
         stats = dict(self.response, peak_output_bytes=self.response["peak_bytes"],
-                     merge_write_bytes=self.response["spill_bytes"], peak_group_rows=self.response["input_rows"])
+                     peak_group_rows=self.response["input_rows"])
         (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
         self.verify(fresh=True)
         original = self.archive.read_bytes()

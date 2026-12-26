@@ -10,10 +10,15 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- XML input and `fromxml` reject duplicate attribute names on one element.
+  This prevents an edit from silently keeping only the last value, as jaq
+  currently does. Different elements can still reuse an attribute name.
 - CLI exports with `--to toml` now reject integers outside the signed
   64-bit range and decimals that overflow binary64, preserving existing
   files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
   work. Scripts using `totoml` can still catch range errors at `fromtoml`.
+- TSV input preserves a final unpaired backslash when the last record has no
+  newline, keeping the field's bytes and string type during file edits.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.

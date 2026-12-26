@@ -274,6 +274,21 @@ class EventChecks(unittest.TestCase):
         del event["recoverable"]
         self.assertEqual(self.errors("recovery", self.lines(event)), ["stderr[1].recoverable"])
 
+    def test_diagnostic_messages_require_non_whitespace(self):
+        diagnostic, = self.cases["recovery"].expected.events["stderr"]
+        for message, meaningful in (("", False), (" \t", False), ("\u3000", False),
+                                    (42, False), ("different wording", True),
+                                    ("  入力エラー  ", True)):
+            stderr = self.lines({**diagnostic, "message": message})
+            with self.subTest(message=message, stream="stderr"):
+                self.assertEqual(self.errors("recovery", stderr),
+                                 [] if meaningful else ["stderr[1].message"])
+            pair = json.dumps([message, [1]]).encode()
+            stdout = b"\x1e[[0],1]\n\x1e" + pair + b"\n\x1e[[],2]\n"
+            with self.subTest(message=message, stream="stdout"):
+                self.assertEqual(self.errors("stream-errors", stdout, stream="stdout"),
+                                 [] if meaningful else ["stdout[2].message"])
+
     def test_statistics_order_and_resource_ranges(self):
         first, second, error = self.cases["stats-then-error"].expected.events["stderr"]
         counters = dict(peak_bytes=300, spill_bytes=3, merge_write_bytes=0, encoded_rows=1,
