@@ -471,6 +471,42 @@ class Flags(unittest.TestCase):
                      b'{"doctype":{"name":"n","target":"a"}}'):
             self.check(["--to", "xml"], node, status=2)
 
+    def test_xml_doctype_internal_subset(self):
+        read = ["--from", "xml", "-c", "."]
+        first = ["--from", "xml", "-nc", "input"]
+        edit = ["-i", "--from", "xml", "--to", "xml"]
+        for body in ("<!ELEMENT r EMPTY>", "<!-- ] -->", "<!-- ]> -->", "<?note ]> ?>",
+                     """<!ENTITY x 'a ]> " b'>""", """<!ENTITY y "a ] ' b">""",
+                     "\n<!-- ]> -->\n<?note ] ?>\n<!ENTITY x 'a ]> b'>\n"):
+            with self.subTest(body=body):
+                data = f"<!DOCTYPE r [{body}]>\n<r/>\n".encode()
+                node = {"doctype": {"name": "r", "internal": body}}
+                head = json.dumps(node, separators=(",", ":")).encode() + b"\n"
+                expected = head + b'{"t":"r"}\n'
+                self.check(first, data, head)
+                self.check(read, data, expected)
+                self.check(["-c", "fromxml"], json.dumps(data.decode()).encode(), expected)
+                self.check(["--to", "xml", "."], expected, data)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "subset.xml"
+                    path.write_bytes(b"<!DOCTYPE r []>\n<r/>\n")
+                    self.check([*edit, "--arg", "body", body,
+                                "if .doctype then .doctype.internal = $body else . end", path])
+                    self.assertEqual(path.read_bytes(), data)
+                    self.check(read, path.read_bytes(), expected)
+
+        for tail in (b"<!-- ]><r/>", b"<?note ]><r/>", b"<!ENTITY x 'a ]><r/>",
+                     b'<!ENTITY x "a ]><r/>', b"<!-- ]> -->", b"<!ELEMENT r EMPTY>]", b"] junk>"):
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as tmp:
+                data = b"<!DOCTYPE r [" + tail
+                self.check(first, data, status=5)
+                self.check(read, data, status=5)
+                path = Path(tmp) / "bad.xml"
+                path.write_bytes(data)
+                self.check([*edit, ".", path], status=5)
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_xml_doctype_identifiers(self):
         read = ["--from", "xml", "-c", "."]
         write = ["--from", "xml", "--to", "xml"]

@@ -141,6 +141,31 @@ impl<'a> Parser<'a> {
         Ok(Some(literal))
     }
 
+    // Keep the original subset verbatim. Skip delimiters inside comments,
+    // processing instructions and literals without interpreting declarations.
+    fn internal_subset(&mut self) -> Result<&'a str, String> {
+        let start = self.text;
+        loop {
+            let pos = self.text.find(|ch: char| matches!(ch, '<' | ']' | '"' | '\''))
+                .ok_or("unexpected end of XML")?;
+            self.text = self.text.get(pos..).ok_or("invalid XML subset")?;
+            if self.text.starts_with(']') {
+                let body = start.len().checked_sub(self.text.len())
+                    .and_then(|len| start.get(..len))
+                    .ok_or("invalid XML subset")?;
+                self.require("]")?;
+                return Ok(body);
+            }
+            if self.take("<!--") {
+                self.before("-->")?;
+            } else if self.take("<?") {
+                self.before("?>")?;
+            } else if !self.take("<") {
+                self.quoted()?;
+            }
+        }
+    }
+
     fn doctype(&mut self) -> Result<Value, String> {
         self.text = self.text.trim_start_matches(space);
         let mut fields = vec![("name".to_string(), string(self.name()?))];
@@ -150,7 +175,7 @@ impl<'a> Parser<'a> {
             self.text = self.text.trim_start_matches(space);
         }
         if self.take("[") {
-            let body = self.before("]")?;
+            let body = self.internal_subset()?;
             fields.push(("internal".to_string(), string(body)));
             self.text = self.text.trim_start_matches(space);
         }
