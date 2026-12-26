@@ -37,7 +37,7 @@ PUBLIC = [
     ("Count messages in 3,013 SWE-smith trajectories",
      ("SWE-smith", "Count messages"), ("SWE-smith", "统计消息数")),
     ("Group SWE-smith outcomes by model",
-     ("SWE-smith", "Group outcomes"), ("SWE-smith", "按模型统计结果")),
+     ("SWE-smith", "Group by model"), ("SWE-smith", "按模型统计结果")),
     ("Count turns in 200 BFCL tasks",
      ("BFCL", "Count turns"), ("BFCL", "统计对话轮次")),
 ]
@@ -95,77 +95,110 @@ def read_table():
     return header[1:], rows
 
 
+def column_limit(rows, metric):
+    """Retain the original upper bound of four equal intervals per metric."""
+    maximum = max((float(pair[metric]) for row in rows for pair in row if pair), default=0)
+    unit = 100 if maximum >= 1000 else 10
+    return max(1, ceil(maximum / (4 * unit))) * 4 * unit
+
+
+# The logo's terracotta marks rjaq in every chart. Darker text keeps small values legible.
+STYLE = """<style>
+text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
+.paper { fill: #faf9f5; stroke: #ded9d1 }
+.band { fill: #f2efe9 } .rule { stroke: #e2ded6 }
+.heading { font-size: 17px; font-weight: 600 }
+.tool { font-family: ui-monospace, "Liberation Mono", monospace }
+.name, .focus { font-weight: 700 }
+.detail, .unit, .foot { fill: #615c55; font-size: 16px }
+.foot { font-size: 15px }
+.focus { fill: #8f472f }
+.track, .bar { stroke-linecap: round; stroke-width: 9 }
+.track { stroke: #f1ede7 } .bar { stroke: #86817a } .accent { stroke: #b8745d }
+.icon { fill: none; stroke: #8f472f; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+@media (max-width: 600px) {
+  text { font-family: Arial, "Liberation Sans", "Noto Sans CJK SC", sans-serif; font-size: 23px }
+  .heading, .name, .unit, .detail { font-size: 20px }
+  .foot { font-size: 18px }
+}
+@media (prefers-color-scheme: dark) {
+  text { fill: #f6f3ed } .paper { fill: #1e1c1a; stroke: #48433f }
+  .band { fill: #2b2724 } .rule { stroke: #403b36 }
+  .detail, .unit, .foot { fill: #bfb8af } .icon { stroke: #d9957e }
+  .focus { fill: #efb8a4 }
+  .track { stroke: #37322d } .bar { stroke: #9e978f } .accent { stroke: #d9957e }
+}
+</style>"""
+
+
 def render(versions, table, workloads, title, zh):
     rows = [table[name] for name, _, _ in workloads]
-    titles = ("耗时 (ms)", "峰值常驻内存 (MiB)") if zh else ("Wall time (ms)", "Peak RSS (MiB)")
-    lower = "越短越好" if zh else "Shorter is better"
-    missing = "不支持" if zh else "Unsupported"
-    bottom = 116 + 81 * len(rows)
-    relative = workloads is PUBLIC
-    note = ("每行按该项最大值缩放" if zh else "Each row scales to its maximum") if relative else ""
+    headers = (("场景", "工具", "耗时", "峰值常驻内存") if zh else
+               ("Workload", "Tool", "Wall time", "Peak RSS"))
+    units = ("ms", "MiB")
+    if workloads is PUBLIC:
+        # Different input sizes make a single scale unreadable on the small BFCL control.
+        limits = (None, None)
+        note = ("数值越小越好。各场景的耗时和内存分别按最大值缩放。" if zh else
+                "Lower is better. Each metric scales to the maximum per task.")
+    else:
+        limits = tuple(column_limit(rows, metric) for metric in range(2))
+        note = ("数值越小越好。每列共用同一刻度。" if zh else
+                "Lower is better. Each column uses one scale.")
+    if workloads is BUDGETS:
+        note += " rjaq 的共享预算为 1 MiB。" if zh else " rjaq uses a shared 1 MiB budget."
+
+    row_height, bar_width = 108, 180
+    bottom = 50 + row_height * len(rows)
+    height = bottom + 46
     chart = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 {bottom + 8}" width="960" height="{bottom + 8}" role="img">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 936 {height}" width="936" height="{height}" role="img">',
         f'<title>{escape(title)}</title>',
-        '<desc>' + escape(" · ".join(versions + [*titles, lower])) + '</desc>',
-        '''<style>
-text { font-family: system-ui, "Noto Sans SC", sans-serif; fill: #182739; font-size: 17px; font-variant-numeric: tabular-nums }
-.bg { fill: #ffffff } .rule { stroke: #dce3ea } .axis { stroke: #aab6c3 }
-.label { font-weight: 700 } .note { fill: #536377; font-size: 15px }
-.rjaq { fill: #008367 } .jq { fill: #4775bc } .jaq { fill: #c4751d }
-@media (prefers-color-scheme: dark) {
-  text { fill: #e6edf3 } .bg { fill: #0d1117 } .note { fill: #aebdce }
-  .rule { stroke: #2a3645 } .axis { stroke: #526174 }
-  .rjaq { fill: #49d5ae } .jq { fill: #81adff } .jaq { fill: #f5b35d }
-}
-</style>''',
-        f'<rect class="bg" width="960" height="{bottom + 8}"/>',
+        f'<desc>{headers[2]} (ms) · {headers[3]} (MiB) · {escape(" · ".join(versions))} · {note}</desc>',
+        STYLE,
+        f'<rect class="paper" x=".5" y=".5" width="935" height="{height - 1}" rx="13"/>',
+        '<path class="band" d="M1 50V13Q1 1 13 1H923Q935 1 935 13V50Z"/>',
+        '<circle class="icon" cx="321" cy="25" r="9"/><path class="icon" d="M321 20V25L325 27"/>',
+        '<path class="icon" d="M638 18H658V30H638ZM642 22V26M647 22V26M652 22V26M642 30V33M648 30V33M654 30V33"/>',
     ]
 
     def text(x, y, value, style="", align="start"):
         chart.append(f'<text x="{x}" y="{y}" class="{style}" text-anchor="{align}">{escape(value)}</text>')
 
-    for i, (tool, version) in enumerate(zip(TOOLS, versions)):
-        x = 16 + i * 157
-        chart.append(f'<rect class="{tool}" x="{x}" y="18" width="24" height="12" rx="2"/>')
-        text(x + 33, 30, version, "label")
-    if relative:
-        text(500, 30, note, "note")
-    elif workloads is BUDGETS:
-        text(500, 30, "rjaq 共享 1 MiB" if zh else "rjaq · 1 MiB shared", "note")
-    text(944, 30, lower, "note", "end")
-    text(16, 78, "场景" if zh else "Workload", "label")
-    for i, (_, en, cn) in enumerate(workloads):
-        y = 116 + i * 81
-        title, detail = cn if zh else en
-        chart.append(f'<path class="rule" d="M16 {y}H944"/>')
-        text(16, y + 36, title, "label")
-        text(16, y + 59, detail, "note")
-        for j, tool in enumerate(TOOLS):
-            text(225, y + 24 + j * 22, tool, "note", "end")
+    for x, heading in zip((24, 240, 340, 668), headers):
+        text(x, 31, heading, "heading")
+    # Left endpoint of each track and right edge of its numeric label.
+    columns = ((316, 606), (642, 912))
+    for (_, end), unit, limit in zip(columns, units, limits):
+        text(end, 31, f"0–{limit} {unit}" if limit else unit, "unit", "end")
 
-    for metric, x in enumerate((240, 605)):
-        values = [float(pair[metric]) for row in rows for pair in row if pair]
-        unit = 100 if max(values) >= 1000 else 10
-        step = max(1, ceil(max(values) / (4 * unit))) * unit
-        text(x, 78, titles[metric], "label")
-        for tick in range(5):
-            pos = x + tick * 66
-            text(pos, 105, f"{tick * 25}%" if relative else str(tick * step), "note", "middle")
-            style = "rule" if tick else "axis"
-            chart.append(f'<path class="{style}" d="M{pos} 116V{bottom}"/>')
-        for i, row in enumerate(rows):
-            if relative:
-                step = max(float(pair[metric]) for pair in row if pair) / 4
-            for j, (tool, pair) in enumerate(zip(TOOLS, row)):
-                y = 134 + i * 81 + j * 22
+    for i, ((_, en, cn), row) in enumerate(zip(workloads, rows)):
+        label, detail = cn if zh else en
+        top = 50 + i * row_height
+        chart.append(f'<path class="rule" d="M1 {top}H935"/>')
+        text(24, top + 46, label, "name")
+        text(24, top + 76, detail, "detail")
+        for j, tool in enumerate(TOOLS):
+            text(240, top + 30 + 30 * j, tool, "tool focus" if j == 0 else "tool")
+        for metric, (x, end) in enumerate(columns):
+            maximum = limits[metric]
+            if maximum is None:
+                maximum = max((float(pair[metric]) for pair in row if pair), default=0)
+            for j, pair in enumerate(row):
+                y = top + 24 + 30 * j
                 if pair is None:
-                    chart.append(f'<rect class="bg" x="{x + 1}" y="{y - 10}" width="264" height="20"/>')
-                    text(x + 8, y + 6, missing, "note")
+                    text(end, y + 6, "不支持" if zh else "Unsupported", "detail", "end")
                     continue
                 value = pair[metric]
-                width = 66 * float(value) / step
-                chart.append(f'<rect class="{tool}" x="{x}" y="{y - 6}" width="{width:.2f}" height="12" rx="1"/>')
-                text(x + 339, y + 6, value, "label" if j == 0 else "", "end")
+                width = bar_width * float(value) / maximum if maximum else 0
+                # Round caps leave a visible point even for subpixel measurements.
+                chart.append(f'<path class="track" d="M{x} {y}h{bar_width}"/>')
+                style = "bar accent" if j == 0 else "bar"
+                chart.append(f'<path class="{style}" d="M{x} {y}h{width:.2f}"/>')
+                text(end, y + 6, value, "focus" if j == 0 else "", "end")
+    chart.append(f'<path class="rule" d="M1 {bottom}H935"/>')
+    text(24, bottom + 28, note, "foot")
+    text(912, bottom + 28, " · ".join(versions), "foot", "end")
     return "\n".join(chart + ["</svg>", ""])
 
 

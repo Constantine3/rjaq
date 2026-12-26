@@ -1,5 +1,7 @@
 # Upgrading scripts that use rjaq
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
 English | [简体中文](scripting.zh-CN.md)
 
 [Guide](guide.md) · [Compatibility](compatibility.md#scripting-options) · [Changelog](../CHANGELOG.md)

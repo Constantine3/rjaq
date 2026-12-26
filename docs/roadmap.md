@@ -1,5 +1,7 @@
 # rjaq roadmap
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
 English | [简体中文](roadmap.zh-CN.md)
 
 We are improving the CLI for agent tools and testing its behavior on

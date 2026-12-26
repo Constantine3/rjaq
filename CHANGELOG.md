@@ -1,5 +1,7 @@
 # rjaq changelog
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
+
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 Check `rjaq --version` before upgrading. Each version links to its original
@@ -35,6 +37,8 @@ where you can download the binaries and checksums. Dates are in UTC.
   and sequences intact, including when the output filename selects YAML.
 - YAML reads a mapping or sequence following a standalone root anchor as
   a collection. An identity edit now preserves its structure.
+- The documentation now uses the rjaq logo. All [benchmark charts](docs/ai-benchmarks.md#stable-releases)
+  highlight rjaq in terracotta and label each tool's measurements in light and dark modes.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
