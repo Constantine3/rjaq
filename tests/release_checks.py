@@ -312,6 +312,35 @@ class ForwardChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verdict"):
             self.run_stage()
 
+    def test_core_forward_dispatch(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for tool in (scripts / "setup.sh", scripts / "test.sh", self.root / "bazel"):
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.candidate.parent / name).write_bytes(b"harness")
+        tests = self.root / "tests"
+        tests.mkdir()
+        for stage in ("differential", "planner", "upgrade"):
+            (tests / f"{stage}.py").write_text(f"print('{stage}')\n")
+        (scripts / "ci_forward.py").write_text(
+            "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_FORWARD", None)
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
+                                          (True, 19, ["forward"])]:
+            with self.subTest(enabled=enabled, status=status):
+                if enabled:
+                    env["RJAQ_CI_FORWARD"] = "1"
+                p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.root,
+                                   env=dict(env, FORWARD_STATUS=str(status)), capture_output=True, text=True, timeout=10)
+                self.assertEqual(p.returncode, status, p.stderr)
+                stages = [line for line in p.stdout.splitlines() if not line.startswith("::")]
+                self.assertEqual(stages, ["differential", "planner", *expected])
+
     def test_incomplete_evidence(self):
         good = self.report
         rows = good["cases"]
