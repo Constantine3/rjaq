@@ -436,7 +436,8 @@ def license_files(revision, toolchain):
     # Neither working tree edits nor symlinks are a source of release data.
     files = {}
     for repo, ref, prefix, required in (
-        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt")),
+        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md",
+                                      "docs/licenses/jaq-MIT.txt")),
         (ROOT / ".rattle", toolchain, "licenses/rattle/", ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE")),
     ):
         git = ["git", "--no-replace-objects", "-C", repo]
@@ -466,6 +467,17 @@ def checksums(files):
                    for name, data in files.items()).encode()
 
 
+def check_license_copies(reports, notices):
+    # An extracted archive must stand on its own. Do not silently restore
+    # damaged files from Git, or follow links outside the extracted tree.
+    for name, expected in notices.items():
+        path = reports
+        for part in Path(name).parts:
+            path = path / part
+            require(not path.is_symlink(), f"symlink in license path {name}")
+        require(path.is_file() and path.read_bytes() == expected, f"missing or altered license file {name}")
+
+
 def verification(reports, revision, toolchain, compiler_digest, tag, archive, *, fresh=False):
     # Package only the files checked here. Keep local logs and failure inputs private.
     if fresh:
@@ -477,9 +489,15 @@ def verification(reports, revision, toolchain, compiler_digest, tag, archive, *,
     # includes the license texts as well. Both manifests work with sha256sum.
     full_manifest = manifest + checksums(notices)
     marker = reports / "verified.sha256"
+    extracted = False
     if not fresh:
-        require(marker.read_bytes() in (manifest, full_manifest), "missing or incomplete verification results")
+        recorded = marker.read_bytes()
+        require(recorded in (manifest, full_manifest), "missing or incomplete verification results")
+        directory = reports / "licenses"
+        extracted = recorded == full_manifest or directory.is_symlink() or directory.exists()
     digest = check_reports(files, revision, toolchain, compiler_digest, tag)
+    if extracted:
+        check_license_copies(reports, notices)
     files.update(notices)
     files[marker.name] = full_manifest
     with zipfile.ZipFile(archive, "w") as bundle:

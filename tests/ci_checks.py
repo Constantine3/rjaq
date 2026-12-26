@@ -332,7 +332,7 @@ def main():
         work = Path(tmp)
         for directory in ("src", "scripts", "docs", "Formula"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
-        for stem in ("README", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "CONTRIBUTING", "CHANGELOG", "THIRD_PARTY_NOTICES"):
             for suffix in (".md", ".zh-CN.md"):
                 shutil.copy(ROOT / (stem + suffix), work)
 
@@ -353,6 +353,22 @@ def main():
             translated.write_text(translated.read_text() + "\n999999\n")
             check(1, f"Mismatch in {stem}")
             shutil.copy(ROOT / translated.relative_to(work), translated)
+        for name in ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md"):
+            (work / name).unlink()
+            check(1, name)
+            shutil.copy(ROOT / name, work / name)
+        notices = work / "THIRD_PARTY_NOTICES.zh-CN.md"
+        original = notices.read_text()
+        notices.write_text(original.replace("Anthropic PBC", "Example", 1))
+        check(1, "Rattle attribution")
+        notices.write_text(original.replace("(THIRD_PARTY_NOTICES.md)", "(THIRD_PARTY_NOTICES.zh-CN.md)"))
+        check(1, "must link to THIRD_PARTY_NOTICES.md")
+        notices.write_text(original)
+        home = work / "README.zh-CN.md"
+        original = home.read_text()
+        home.write_text(original.replace("THIRD_PARTY_NOTICES.zh-CN.md", "THIRD_PARTY_NOTICES.md"))
+        check(1, "wrong language")
+        home.write_text(original)
         changelog = work / "CHANGELOG.zh-CN.md"
         original = changelog.read_text()
         changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))

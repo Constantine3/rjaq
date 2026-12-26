@@ -25,6 +25,10 @@ def sections(path):
         if target not in anchors:
             raise ValueError(f"{path} has a broken section link {target}")
         text = text.replace(f"]({target})", f"](section-{anchors.index(target)})")
+    if not Path(path).name.startswith("THIRD_PARTY_NOTICES."):
+        for target in re.findall(r"\]\(((?:\.\./)?THIRD_PARTY_NOTICES(?:\.zh-CN)?\.md)\)", text):
+            if target.endswith(".zh-CN.md") != path.endswith(".zh-CN.md"):
+                raise ValueError(f"{path} links to the wrong language: {target}")
     text = text.replace(".zh-CN.md)", ".md)").replace(".zh-CN.svg)", ".svg)")
     facts = {"commands and examples": blocks,
              "heading levels": [level for level, _ in headings]}
@@ -160,10 +164,26 @@ def check_charts(measured, measurements):
                 raise ValueError(f"{path} benchmark figures do not match a single {measured} sample row")
 
 
+def check_notices():
+    en = Path("THIRD_PARTY_NOTICES.md")
+    zh = en.with_suffix(".zh-CN.md")
+    quotes = []
+    for page, other in ((en, zh), (zh, en)):
+        text = re.sub(r"<!--.*?(?:-->|$)", "", page.read_text(encoding="utf-8"), flags=re.S)
+        if f"]({other.name})" not in text:
+            raise ValueError(f"{page} must link to {other}")
+        quotes.append([line for line in text.splitlines() if line.startswith(">")])
+    if not quotes[0] or quotes[0] != quotes[1]:
+        raise ValueError("Keep the Rattle attribution identical in both third-party notices")
+
+
 def main():
-    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
-    checks = [compare(stem) for stem in pairs]
+    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "THIRD_PARTY_NOTICES",
+             "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
+    checks = []
     try:
+        check_notices()
+        checks.extend(compare(stem) for stem in pairs)
         measured, measurements = check_release()
         check_charts(measured, measurements)
     except (OSError, ValueError) as error:
