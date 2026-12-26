@@ -323,6 +323,33 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
+如果 `--arg`、`--rawfile`、`--slurpfile` 和 `--argjson` 绑定同一个名称，
+rjaq 0.17.0 会按这个固定顺序应用它们，与命令行中的出现顺序无关。
+该顺序中最后一个绑定生效，所以 `--argjson` 优先于其他三个，`--arg`
+则排在最后。同一个选项重复出现时保留最后一个值。`$x` 和
+`$ARGS.named.x` 都显示最终生效的值：
+
+```sh
+rjaq -nc --arg x alpha --arg x beta '[$x,$ARGS.named.x]'
+# ["beta","beta"]
+rjaq -nc --arg x alpha --argjson x 2 '[$x,$ARGS.named.x]'
+# [2,2]
+rjaq -nc --argjson x 1 --arg x beta '[$x,$ARGS.named.x]'
+# [1,1]
+```
+
+jq 1.8.2 的行为不同：第一个绑定生效，所以前两条命令输出
+`["alpha","alpha"]`，第三条输出 `[1,1]`。jaq 3.2.0 在这一点上与
+rjaq 一致。每个绑定仍会被读取和检查，即使它最终会被替换，所以文件
+无法读取或 `--argjson` 的值无效时仍会报错。为了让脚本可移植，请使用
+不同的名称，并在过滤器中明确选择：
+
+```sh
+rjaq -nc --arg x_text alpha --argjson x_json 2 \
+  '[$x_text,$x_json,($x_json // $x_text)]'
+# ["alpha",2,2]
+```
+
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 3

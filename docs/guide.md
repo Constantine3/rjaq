@@ -360,6 +360,33 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
+If `--arg`, `--rawfile`, `--slurpfile` and `--argjson` bind the same name,
+rjaq 0.17.0 applies them in that fixed order, whatever order they appear in
+on the command line. The last binding in that order wins, so `--argjson`
+beats the other three and `--arg` loses to all of them. Repeating one flag
+keeps its last value. Both `$x` and `$ARGS.named.x` show the winning value:
+
+```sh
+rjaq -nc --arg x alpha --arg x beta '[$x,$ARGS.named.x]'
+# ["beta","beta"]
+rjaq -nc --arg x alpha --argjson x 2 '[$x,$ARGS.named.x]'
+# [2,2]
+rjaq -nc --argjson x 1 --arg x beta '[$x,$ARGS.named.x]'
+# [1,1]
+```
+
+jq 1.8.2 differs: the first binding wins, so it prints `["alpha","alpha"]`
+for the first two commands and `[1,1]` for the third. jaq 3.2.0 matches
+rjaq here. Every binding is still read and checked, even one that will be
+replaced, so an unreadable file or invalid `--argjson` value still fails.
+To keep a script portable, bind distinct names and choose in the filter:
+
+```sh
+rjaq -nc --arg x_text alpha --argjson x_json 2 \
+  '[$x_text,$x_json,($x_json // $x_text)]'
+# ["alpha",2,2]
+```
+
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 3
