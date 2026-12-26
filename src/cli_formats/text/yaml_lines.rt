@@ -153,6 +153,7 @@ fn flow(
 // for a block header or flow node. A completed root scalar has no later
 // alias, so only its string tag is needed by the scalar reader.
 fn tagged_plain(mut input: &str) -> Result<Option<String>, String> {
+    input = input.strip_prefix('\u{feff}').unwrap_or(input);
     if super::marker(input.as_bytes(), b"---") {
         input = input.strip_prefix("---").ok_or("invalid YAML marker")?;
     }
@@ -266,10 +267,10 @@ pub(super) fn prepare(
     } else {
         input
     };
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     if let Some(plain) = tagged_plain(input)? {
         return emit(0, &plain);
     }
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let final_break = input.ends_with('\n');
     let lines: Vec<&str> = input.lines().collect();
     let mut blank = 0usize;

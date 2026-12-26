@@ -525,13 +525,13 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
     }
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
+            if anchored_root && depth == 0 {
+                return Err("duplicate YAML anchor".to_string());
+            }
             let (name, rest) = anchor(after)?;
             if rest.starts_with('&') || (rest.starts_with('!') && rest.split_once(flow_space)
                 .is_some_and(|(_, s)| s.trim_start_matches(flow_space).starts_with('&')))
             {
-                return Err("duplicate YAML anchor".to_string());
-            }
-            if anchored_root && (depth == 0 || rest.starts_with('&')) {
                 return Err("duplicate YAML anchor".to_string());
             }
             // Bind only completed values. This rejects cyclic references.
