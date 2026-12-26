@@ -262,9 +262,16 @@ fn get<'a>(fields: &'a Object, key: &str) -> Option<&'a Value> {
 
 fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
     for (key, value) in object(attrs)? {
-        // Attribute text retains its original entity references. Change
-        // delimiters where possible so we leave those references intact.
-        let value = text(value)?;
+        // Keep existing entity references verbatim. A literal '<' is
+        // forbidden in attributes with either choice of delimiter.
+        let raw = text(value)?;
+        let escaped;
+        let value = if raw.contains('<') {
+            escaped = raw.replace('<', "&lt;");
+            escaped.as_str()
+        } else {
+            raw
+        };
         out.push(' ');
         out.push_str(key);
         out.push('=');
