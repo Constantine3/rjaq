@@ -256,12 +256,20 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
+// Tabs can separate properties, but cannot supply missing indentation.
+fn inside_entry(raw: &str, parent: usize) -> Result<bool, String> {
+    let content = raw.trim_start_matches(' ');
+    if raw.len().saturating_sub(content.len()) > parent { return Ok(true); }
+    if content.starts_with('\t') { return Err("invalid YAML indentation".to_string()); }
+    Ok(false)
+}
+
 // A property-only line belongs to the node that follows it. Keep the
 // first content line intact so plain folding sees its original comment
 // and a block header uses the entry's indentation, not its own column.
 fn continued_string(
     value: &str, lines: &[&str], i: &mut usize, parent: Option<usize>,
-) -> Option<String> {
+) -> Result<Option<String>, String> {
     let mut next = *i;
     let mut node = value;
     let mut properties = String::new();
@@ -277,21 +285,24 @@ fn continued_string(
         properties.push(' ');
         node = rest.trim_start_matches(horizontal);
         while node.is_empty() || node.starts_with('#') {
-            let raw = *lines.get(next)?;
+            let Some(&raw) = lines.get(next) else { return Ok(None); };
             next += 1;
             node = raw.trim_start_matches(horizontal);
-            if !node.is_empty() && !node.starts_with('#')
-                && (parent.is_some_and(|level| raw.len().saturating_sub(node.len()) <= level)
-                    || super::marker(raw.as_bytes(), b"..."))
-            {
-                return None;
+            if node.is_empty() || node.starts_with('#') { continue; }
+            if let Some(level) = parent && !inside_entry(raw, level)? {
+                return Ok(None);
+            }
+            // After an anchor alone, a tag on a mapping key belongs to
+            // the key. Keep the collection separate from its anchor.
+            if super::marker(raw.as_bytes(), b"...") || (!string && colon(uncomment(node)).is_some()) {
+                return Ok(None);
             }
         }
     }
-    if !string || next == *i { return None; }
+    if !string || next == *i { return Ok(None); }
     *i = next;
     properties.push_str(node);
-    Some(properties)
+    Ok(Some(properties))
 }
 
 pub(super) fn prepare(
@@ -312,6 +323,7 @@ pub(super) fn prepare(
     let final_break = input.ends_with('\n');
     let lines: Vec<&str> = input.lines().collect();
     let mut blank = 0usize;
+    let mut pending_parent = None;
     let mut i = 0;
     let mut at_root = true;
     let mut anchored = false;
@@ -371,14 +383,27 @@ pub(super) fn prepare(
         if let Some((_, tail)) = colon(value) {
             value = tail.trim_start_matches(horizontal);
         }
+        // A property on its own line can still be inside the preceding
+        // mapping or list entry. Blank lines and comments leave it pending.
+        let enclosing = pending_parent.take();
+        if matches!(value, "" | "-" | "?") {
+            pending_parent = Some(parent);
+        }
         let joined;
         let mut line = line;
         let mut raw = raw;
         if value.starts_with('!') || value.starts_with('&') {
             let prefix = line.strip_suffix(value).ok_or("invalid YAML scalar")?;
-            let root = matches!(prefix.trim_matches(horizontal), "" | "---");
-            if let Some(node) = continued_string(value, &lines, &mut i, if root { None } else { Some(parent) }) {
-                if root { parent = 0; }
+            let level = match prefix.trim_matches(horizontal) {
+                "" => enclosing,
+                "---" => None,
+                _ => Some(parent),
+            };
+            if let Some(level) = level && prefix.trim_matches(horizontal).is_empty() {
+                inside_entry(raw, level)?;
+            }
+            parent = level.unwrap_or(0);
+            if let Some(node) = continued_string(value, &lines, &mut i, level)? {
                 joined = format!("{}{}", prefix, node);
                 raw = &joined;
                 line = uncomment(raw);
@@ -388,11 +413,11 @@ pub(super) fn prepare(
         // A tag and anchor may occur in either order before a quoted
         // scalar, a flow node or a block header.
         let properties = value;
-        let mut string_tag = false;
+        let mut tagged = false;
         for _ in 0..2 {
             if !value.starts_with('&') && !value.starts_with('!') { break; }
             let Some((property, rest)) = value.split_once(horizontal) else { break; };
-            string_tag = string_tag || matches!(property, "!!str" | "!<tag:yaml.org,2002:str>");
+            tagged = tagged || property.starts_with('!');
             value = rest.trim_start_matches(horizontal);
         }
         if value.starts_with('|') || value.starts_with('>') {
@@ -413,7 +438,7 @@ pub(super) fn prepare(
             let mut normalized = prefix.to_string();
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
             emit(gap, &normalized)?;
-        } else if string_tag && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*')) {
+        } else if tagged && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*')) {
             if item(value) || explicit_key(value).is_some() {
                 return Err("invalid YAML plain scalar".to_string());
             }
@@ -424,7 +449,7 @@ pub(super) fn prepare(
             let mut plain = vec![first];
             while let Some(next) = lines.get(i) {
                 let body = next.trim_start_matches(horizontal);
-                if !body.is_empty() && !body.starts_with('#') && next.len().saturating_sub(body.len()) <= parent {
+                if !body.is_empty() && !body.starts_with('#') && !inside_entry(next, parent)? {
                     break;
                 }
                 plain.push(*next);

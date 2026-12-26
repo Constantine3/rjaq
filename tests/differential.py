@@ -79,24 +79,30 @@ def check(program, output, seed, name, flags, query, data, status, stdout=None, 
     compare(program, output, report, data, (status,), expected)
 
 
+def run_case(program, report, mode, data):
+    try:
+        p = subprocess.run([program, *report[mode]], input=data, capture_output=True, timeout=30)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as error:
+        report[mode + "_error"] = str(error)
+        return None, error.stdout or b"", error.stderr or b""
+    except OSError as error:
+        report[mode + "_error"] = str(error)
+        return None, b"", b""
+
+
 def compare(program, output, report, data, statuses, expected=None):
     """Run both argv lists on identical bytes and preserve a failing pair for replay."""
-    results = {}
-    for mode in ("ordinary", "optimized"):
-        try:
-            p = subprocess.run([program, *report[mode]], input=data, capture_output=True, timeout=30)
-            results[mode] = (p.returncode, p.stdout, p.stderr)
-        except subprocess.TimeoutExpired as error:
-            report[mode + "_error"] = str(error)
-            results[mode] = (None, error.stdout or b"", error.stderr or b"")
-        except OSError as error:
-            report[mode + "_error"] = str(error)
-            results[mode] = (None, b"", b"")
+    results = {mode: run_case(program, report, mode, data) for mode in ("ordinary", "optimized")}
     ordinary = results["ordinary"]
     if (ordinary[0] in statuses and ordinary == results["optimized"]
             and (expected is None or ordinary == expected)):
         return
 
+    save_failure(program, output, report, data, results, expected)
+
+
+def save_failure(program, output, report, data, results, expected):
     output.mkdir(parents=True, exist_ok=True)
     report["program"] = str(program)
     (output / "input.jsonl").write_bytes(data)

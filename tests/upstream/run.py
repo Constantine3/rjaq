@@ -96,12 +96,19 @@ def check_corpus(data, digest, name):
     return data
 
 
+def example_shell(directory):
+    # shelltest invokes sh by name. Some sh implementations expand backslash
+    # escapes in echo, changing the reviewed logfmt input before it reaches jaq.
+    (directory / "sh").symlink_to(Path(shutil.which("bash")).resolve())
+
+
 def make_docs(work, candidate, args):
     # Run before modifying any upstream files. Simple command names avoid
     # interpolating user-supplied paths into Makefile recipes and sed scripts.
     docs = work / "docs"
     tools = work / "doc-tools"
     tools.mkdir()
+    example_shell(tools)
     (tools / "jotdown").symlink_to(Path(shutil.which(args.jotdown)).resolve())
     (tools / "rjaq").symlink_to(candidate)
     env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
@@ -148,12 +155,12 @@ def generate_examples(work, args):
                                        cwd=docs, timeout=60)
     (docs / "snippets.json").write_bytes(snippets)
     if args.manual:
-        args.manual_tests = OUT / "manual.tests"
+        args.manual_tests = args.examples_dir / "manual.tests"
         args.manual_tests.write_bytes(subprocess.check_output(
             [reference.resolve(), "--to", "raw", "-f", "jq-tests.jq", "snippets.json"],
             cwd=docs, timeout=60))
     if args.shell:
-        args.shell_tests = OUT / "shell.tests"
+        args.shell_tests = args.examples_dir / "shell.tests"
         args.shell_tests.write_bytes(subprocess.check_output(
             [reference.resolve(), "--raw-output0", ".shell // empty", "snippets.json"],
             cwd=docs, timeout=60))
@@ -185,6 +192,7 @@ def shell_cases(work, candidate, args):
     groups = subprocess.check_output([parser, "--highlight"], input=data).splitlines()
     bindir = work / "bin"
     bindir.mkdir()
+    example_shell(bindir)
     (bindir / "jaq").symlink_to(candidate)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(work), "LC_ALL": "C"}
     rows = []
@@ -236,9 +244,14 @@ def limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
 
 
+def load_case_log(log):
+    with log.open(encoding="utf-8", newline="\n") as fh:
+        return [json.loads(line) for line in fh]
+
+
 def run_suite(work, candidate, timeout, name, executable):
     log = work / "cases.jsonl"
-    log.write_text("")
+    log.write_text("", encoding="utf-8")
     env = dict(os.environ, RJAQ_BINARY=str(candidate), RJAQ_TIMEOUT=str(timeout), RJAQ_LOG=str(log))
     cwd = work / name.parts[0]
     listed = subprocess.check_output([executable, "--list"], cwd=cwd, text=True)
@@ -248,7 +261,7 @@ def run_suite(work, candidate, timeout, name, executable):
     if cp.returncode:
         print(cp.stdout)
         cp.check_returncode()
-    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    rows = load_case_log(log)
     if not tests or tests != {r["test"] for r in rows}:
         raise RuntimeError(f"{name}: collected cases differ from libtest inventory")
     return rows
@@ -272,6 +285,7 @@ def main():
     parser.add_argument("program", type=Path, nargs="?", default=ROOT / "bazel-bin/rjaq")
     parser.add_argument("--source", type=Path, help="local jaq git repo containing " + REV)
     parser.add_argument("--report", type=Path, default=OUT / "results.jsonl")
+    parser.add_argument("--examples-dir", type=Path, default=OUT, help="directory for generated manual and shell cases")
     parser.add_argument("--timeout", type=int, default=10, help="seconds per invocation")
     parser.add_argument("--units", action="store_true", help="check the filter registry and probe unit and doctest behavior")
     parser.add_argument("--docs", action="store_true", help="run the original docs/Makefile using the candidate")
@@ -298,6 +312,8 @@ def main():
     os.environ["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", OUT / "target")).resolve())
     OUT.mkdir(parents=True, exist_ok=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
+    if args.manual or args.shell:
+        args.examples_dir.mkdir(parents=True, exist_ok=True)
     passed = total = tests = tests_ok = 0
     inventory = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-upstream-") as tmp:

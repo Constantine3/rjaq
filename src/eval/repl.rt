@@ -220,7 +220,7 @@ pub(super) fn run(input: &Value, env: &Env) -> Flow {
         });
         runtime.repl_depth.set(depth);
         match result {
-            Err(Signal::Diagnostic(s, _)) => eprintln!("Error: {}", s),
+            Err(Signal::Diagnostic((_, s), _)) => eprintln!("Error: {}", s),
             Err(Signal::Error(v)) => eprintln!("Error: {}", stringify(&v)),
             Err(Signal::Halt(_)) | Ok(()) => {}
             Err(other) => return Err(other),

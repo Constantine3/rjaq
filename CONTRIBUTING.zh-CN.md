@@ -1,5 +1,7 @@
 # 参与 rjaq 开发
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](README.zh-CN.md)
+
 [English](CONTRIBUTING.md) | 简体中文
 
 你可以精简出错的查询、测试发行版、翻译示例或改进解释器。请遵守[行为准则](CODE_OF_CONDUCT.md)，
@@ -46,8 +48,32 @@ python3 tests/release_checks.py
 - 每次提交前运行 `python3 scripts/check-dialect.py` 并修复所有失败项。
   `./scripts/ci.sh check` 也会运行这项检查。
 - 同步更新英文和简体中文文档。运行 `python3 scripts/check-readmes.py` 并人工核对译文。
+- 两种语言共用同一张 [rjaq 标志](docs/rjaq-logo.png)。
+  [图表生成脚本](scripts/benchmark_charts.py)用陶土橙突出 rjaq，浅色模式用
+  `#B8745D`，深色模式用 `#D9957E`。
+  修改图表样式或[稳定版对比表](docs/ai-benchmarks.md#stable-releases)后，运行
+  `python3 scripts/benchmark_charts.py`，再检查中英文文档。
 - 优化时请遵循 [AGENTS.md](AGENTS.md)，对比改动前后的构建，记录各自的提交和 SHA-256
   摘要，把原始样本保存在 `docs/benchmarks/` 中，同时报告性能提升和退化。
+
+## 选择对比工具
+
+每次做基准测试或设计评审时，都要按本次任务[重新调研对比工具](docs/ai-benchmarks.md#choosing-comparison-tools)。
+查阅上游最新文档和发布记录，补充新发现的相关项目。记录日期、项目网址、确切版本或提交、
+命令、实测行为和局限，说明 rjaq 应借鉴或避免哪些做法。
+
+对外发布对比结果时，默认使用最新正式发布的稳定版产物。对照发布记录和配方核验 rjaq。
+将标签、提交、构建标识和摘要保存在机器可读的证据中。新增的 README 亮点、基准报告正文、
+表格和图表只写工具名和观察日期，省去版本号。两种语言的 README 都可以精选经验证的优势，
+注明工作负载和条件，直接链接到包含较慢结果、排除项和原始数据的完整对比。
+源码构建和历史测量要分别标注。[#310](https://github.com/Constantine3/rjaq/issues/310)
+迁移要求版本号的校验前，请保留原有历史链接。
+
+在相同条件下运行每个适用的工具。每个工具在每项用例上都要给出经核验的结果或排除依据。
+各工具的原生等价写法与完全相同的命令分组列出，只对核验一致的结果排名。
+记录输入与输出校验、硬件、并发度、文件或管道、预热次数、原始样本、耗时、
+峰值常驻内存和相关的临时文件读写量。报告性能退化，同步更新中英文文档。
+保留正确性和升级检查，必需的 CI 任务无需下载对比工具。普通缺陷报告无需调研对比工具。
 
 ## 测试解释器改动
 
@@ -79,3 +105,31 @@ RJAQ_PREBUILT=1 ./scripts/ci.sh core
 向 `main` 提交范围明确的拉取请求。关联相关问题，说明对用户的影响，列出运行过的命令、
 结果和未测试的情况。请特别说明输出、错误或资源使用量的变化。评审期间如有修改，
 请重新运行受影响的检查并分享结果。
+
+## 维护者合并队列
+
+仓库所有者每批可一起验证 1 至 8 个已评审的 PR。请在可信的 `main` 检出目录中操作，
+使用支持 `merge-tree --write-tree` 的 Git、当前的 Python 3 和已登录 GitHub 的 `gh`。
+配置本地 Git 作者身份。工作流变更单独提 PR。可运行
+`python3 tests/merge_queue_checks.py` 离线演练。
+
+先确定合并顺序。将 `BASE` 设为主分支当前提交，`N` 和 `M` 设为 PR 编号，
+`A` 和 `B` 设为各自评审通过的最新提交，提交 ID 均写全。两条命令默认只预览。
+核对各自的输出后再加 `--apply` 重新运行，执行写入。
+
+```sh
+python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
+python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
+```
+
+1. 先运行 `stage`。每个 PR 的最新提交都须经仓库所有者批准，解决全部讨论，
+   且 `checks` 和 `core` 通过。队列在每一步试合并后检查方言，
+   从新的 `queue/*` 分支发起一个组合 PR，保留原始提交历史。
+2. 查看合并后的差异、关联问题和完整 CI 日志。用组合 PR 的编号和最新提交设置
+   `PR` 和 `HEAD`。受保护分支必须要求 GitHub Actions 在最新基线上通过。
+   如果需要重跑，请重跑整个工作流。沿用原有参数和顺序运行 `land`。它核验测试合并结果并创建合并提交。
+   压缩提交或变基会丢失 GitHub 据以标记原 PR 已合并的祖先关系。
+3. 核对合入后的文件树、各个 PR、关联问题和主分支推送触发的检查。
+   发现差异立即停下。分支变动或新增评审意见可能使原批次失效。
+   关闭过期的组合 PR，保留证据并按最新状态重建。若组合测试失败，
+   拆成更小的批次定位问题。禁止强推已有分支或绕过失败的检查。

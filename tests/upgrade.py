@@ -67,6 +67,15 @@ def cases():
     yield from event_cases()
 
 
+def record_io_case():
+    # Both sides must preserve read failures. Keep this opt-in because the
+    # released 0.17.0 and a corrected build can share the same version.
+    files = {"first.csv": b"1\n"}
+    args = ["--json-errors", "--from", "csv", "-nc", "inputs", "first.csv", "."]
+    error = dict(kind="diagnostic", file=".", category="io", status=2)
+    return Case("record-io", args, b"", Result(2, b"[1]\n", files=files, events={"stderr": [error]}), files)
+
+
 def event_cases():
     def diagnostic(category, status, code, **location):
         return dict(kind="diagnostic", category=category, status=status, code=code, **location)
@@ -266,7 +275,9 @@ def main():
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
-    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery"], help="replay one case")
+    record_io = record_io_case()
+    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery", record_io.name],
+                        help="replay one case (record-io runs only when selected)")
     parser.add_argument("--discovery", choices=["neither", "before", "after", "both"],
                         help="check --capabilities, requiring an inventory on the specified sides")
     parser.add_argument("--current-inventory", action="store_true",
@@ -291,8 +302,9 @@ def main():
                     raise ValueError(f"{side}: {requirement} silent success from --check -n true")
             build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
+        selected = [record_io] if args.case == record_io.name else cases()
         results = [compare(c, programs, builds, args.output, 5, args.allow_known)
-                   for c in cases() if not args.case or c.name == args.case]
+                   for c in selected if not args.case or c.name == args.case]
         check_discovery = args.discovery and args.case in (None, "discovery")
         if check_discovery:
             for side, build in zip(("before", "after"), builds):

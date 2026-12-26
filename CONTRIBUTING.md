@@ -1,5 +1,7 @@
 # Contributing to rjaq
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
+
 English | [简体中文](CONTRIBUTING.zh-CN.md)
 
 You can help by reducing a failing query, testing a release, translating an
@@ -56,9 +58,40 @@ measurements separately on the release host.
   failures. This check also runs in `./scripts/ci.sh check`.
 - Update English and Simplified Chinese documentation together. Run
   `python3 scripts/check-readmes.py` and review the translated prose.
+- Reuse the [rjaq logo](docs/rjaq-logo.png) in both languages. The
+  [chart generator](scripts/benchmark_charts.py) highlights rjaq in terracotta
+  (`#B8745D` in light mode and `#D9957E` in dark mode). After changing the chart style or
+  [stable comparison](docs/ai-benchmarks.md#stable-releases), run
+  `python3 scripts/benchmark_charts.py` and check both languages again.
 - For optimizations, follow [AGENTS.md](AGENTS.md). Compare both builds,
   record their revisions and SHA-256 digests, save raw samples under
   `docs/benchmarks/` and report regressions alongside improvements.
+
+## Choose tools for a comparison
+
+For every benchmark or design review, [refresh the survey](docs/ai-benchmarks.md#choosing-comparison-tools)
+for the task. Search current upstream documentation and releases. Include
+additional relevant projects. Record the date, URL, exact version or commit,
+command, observation, limits and what rjaq should adopt or avoid.
+
+Default to the latest published stable artifacts. Verify rjaq against the
+release and formula. Save tags, revisions, build IDs and digests in
+machine-readable evidence. Use tool names and an observation date without
+version numbers in new README highlights, benchmark prose, tables and charts.
+Both READMEs may feature selected verified strengths with the workload,
+conditions and a link to the full comparison, including slower results,
+exclusions and raw data. Label source builds and historical runs separately.
+Keep the existing historical link intact until [#310](https://github.com/Constantine3/rjaq/issues/310)
+migrates the check that requires its version number.
+
+Run each applicable tool under the same conditions. Show a checked result or
+the evidence for exclusion for every tool and case. Keep native equivalents
+separate from identical commands. Rank only verified matches. Record input
+and output checks, hardware, concurrency, file or pipe, warmups, raw samples,
+elapsed time, peak RSS and relevant temporary I/O. Report regressions and
+update both languages. Keep correctness and upgrade tests in place. Required
+CI must work without downloading comparison tools. Ordinary bug reports
+do not need a survey.
 
 ## Test interpreter changes
 
@@ -97,3 +130,37 @@ Open a focused pull request against `main`. Link any related issues, explain
 what changes for users and list the commands you ran, results and untested
 cases. Highlight changes in output, errors or resource use. If you update
 the patch during review, rerun the affected checks and share the results.
+
+## Maintainer merge queue
+
+The repository owner can test 1 to 8 reviewed PRs together. Use a trusted
+checkout of `main`, Git with `merge-tree --write-tree`, current Python 3
+and `gh` signed in to GitHub. Set the local Git author identity. Keep
+workflow changes in separate PRs. Run `python3 tests/merge_queue_checks.py`
+for an offline rehearsal.
+
+Choose an order. Set `BASE` to the exact current main commit, `N` and `M`
+to PR numbers and `A` and `B` to their approved head commits. Use full
+commit IDs. Each command previews by default. Review its output and repeat
+with `--apply` to write.
+
+```sh
+python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
+python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
+```
+
+1. Run `stage` first. Each member needs a current owner approval, resolved
+   threads and successful `checks` and `core`. The queue checks the dialect
+   at each merge and opens one PR from a new `queue/*` branch. Original
+   commits stay in the history.
+2. Inspect the combined diff, linked issues and full CI logs. Set `PR` and
+   `HEAD` from that integration PR. Require up-to-date GitHub Actions results
+   on the protected branch. Rerun the whole workflow together if needed.
+   Use `land` with the same ordered inputs. It
+   verifies the test merge and uses a merge commit. Squashing or rebasing
+   loses the ancestry that lets GitHub mark the original PRs merged.
+3. Verify the resulting tree, member PRs, issues and the new push run.
+   Stop if anything differs. A moved branch or new review can invalidate a
+   batch. Close a superseded integration PR, retain its evidence and rebuild
+   from the current inputs. For a failing combination, split it into smaller
+   groups. Never force an existing branch or bypass a failed check.

@@ -1,5 +1,7 @@
 # rjaq changelog
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
+
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 Check `rjaq --version` before upgrading. Each version links to its original
@@ -8,21 +10,38 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- CLI exports with `--to toml` now reject integers outside the signed
+  64-bit range and decimals that overflow binary64, preserving existing
+  files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
+  work. Scripts using `totoml` can still catch range errors at `fromtoml`.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- XML output writes a literal `<` in attribute values as `&lt;` and keeps
+  existing entity references intact. Reading the attribute preserves `&lt;`.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
+  CBOR and reads through `input` or `inputs`. Malformed records still return 5.
+  See the [upgrade check](docs/scripting.md).
+- A failed `input` or `inputs` while choosing a path with `//` now stops
+  the edit. This prevents an empty replacement after an uncaught read
+  error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
+- If the first `input` in `reduce` or `foreach` fails, an empty initializer
+  no longer hides the error. This protects files edited with `-i` or `-o`.
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
+- XML reads keep the full `DOCTYPE` internal subset when a comment, processing
+  instruction or quoted declaration contains `]` or `]>`. Earlier builds
+  could return a truncated first node and fail to read the following root.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.
@@ -31,16 +50,21 @@ where you can download the binaries and checksums. Dates are in UTC.
   A failed replay clears the local rehearsal receipt.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
+- YAML output now escapes U+0080–U+0084, U+0086–U+009F, U+FFFE and U+FFFF
+  in keys and strings, including text that already needs quotes. Other YAML
+  readers can now read these values after an export or in-place edit.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
+- YAML reads a mapping or sequence following a standalone root anchor as
+  a collection. An identity edit now preserves its structure.
+- The documentation now uses the rjaq logo. All [benchmark charts](docs/ai-benchmarks.md#stable-releases)
+  highlight rjaq in terracotta and label each tool's measurements in light and dark modes.
 - A YAML scalar or flow collection can start farther left than its
   standalone root anchor, including after a comment or blank line.
   Explicit string tags preserve the type in either order with a root
   anchor. Duplicate tags, invalid tagged scalars, misplaced directives, invalid
   flow members and trailing text after the document end marker stop an
   edit before it can replace or create a file.
-- YAML reads a mapping or sequence following a standalone root anchor as
-  a collection. An identity edit now preserves its structure.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

@@ -1,5 +1,7 @@
 # 升级使用 rjaq 的脚本
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
 [English](scripting.md) | 简体中文
 
 [使用指南](guide.zh-CN.md) · [兼容性](compatibility.md#scripting-options) · [变更记录](../CHANGELOG.zh-CN.md)
@@ -143,6 +145,33 @@ python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --c
 `report.json`。失败详情或变动的选项名可在本地 `discovery.json` 中查看。
 只有两端都必须与当前源码清单完全一致时，才使用 `--discovery both --current-inventory`。
 上一发行版的选项可能更少。
+
+## 区分读取失败和数据格式错误
+
+开发版在读取记录失败时返回 2，覆盖 CSV、TSV、logfmt、CBOR 以及通过 `input` 或
+`inputs` 读取的情况。使用 `--json-errors` 时，诊断类别为 `io`，包含读取失败的文件名，
+不带 `invalid_input` 错误码。此时标准输出中可能已有先前的结果。JSON 格式错误或
+CBOR 数据被截断仍返回 5，类别为 `input`，错误码为 `invalid_input`。
+
+同样的读取失败在 0.17.0 发行版上可能返回 5，类别为 `input` 或 `evaluation`。
+在 Linux 上，可用两个应当已修复的构建单独运行以下升级检查。它先读取一行 CSV，
+再尝试读取目录。如果任一端使用 0.17.0 发行版，该端的检查应当失败。
+默认的发布检查用例保持不变。
+
+```sh
+python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
+```
+
+## 用 `//` 选择路径时保护文件
+
+在 0.17.0 中，`path(.[input] // .x)` 在选择左侧分支时可能消耗掉一次读取错误。
+重试时只看到输入结束。使用 `-n` 时，命令可能返回 0，并将已有的 `-i` 或 `-o`
+文件替换成空文件。测试旧版时请使用临时副本。
+
+在开发版中，`path`、`=` 和 `|=` 都会传递 `input` 和 `inputs` 未被捕获的错误。
+数据格式错误返回 5，读取失败返回 2。受影响的输入或输出文件保留原有字节，
+原本不存在的目标文件不会被创建。先前的结果可能已写入标准输出。
+仍然可以用 `try … catch` 显式处理错误。值为假或空值时仍会选择右侧分支。
 
 ## 离线查看已发布的升级报告
 

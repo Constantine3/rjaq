@@ -14,7 +14,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
+import ci_forward
 import discovery
+import stream_scale
 import upgrade
 from upstream import inventory
 
@@ -62,6 +64,18 @@ def performance_rows():
 
 def jsonl(rows):
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+
+def scale_text_fixtures():
+    stream = [f"{label}, 2.50 MiB peak RSS, {' '.join([*flags, query])}\n"
+              for label, cases in stream_scale.scenarios().items() for flags, query, _ in cases]
+    response = dict(file="<stdin>", plan="aggregate", input_rows=49152, group_count=1, output_rows=1,
+                    limit_bytes=1048576, peak_bytes=1000000, spill_bytes=1600000000,
+                    merge_write_bytes=960000000, encoded_rows=49152, payload_buffers=150000,
+                    peak_group_rows=0, merge_passes=4, peak_merge_bytes=73500, peak_accumulator_bytes=524288,
+                    peak_pipeline_bytes=0, peak_output_bytes=32768, output_bytes=402653185, materialized=False)
+    prefix = "384 MiB response matched under a 320 MiB address space limit "
+    return stream, prefix, response
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -249,6 +263,113 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertFalse(archive.exists())
 
 
+class ForwardChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.candidate = self.root / "bazel-bin/rjaq"
+        self.candidate.parent.mkdir()
+        self.candidate.write_bytes(b"source")
+        self.candidate.with_suffix(".verdict").write_bytes(b"source")
+        self.control = self.root / "control"
+        self.control.write_bytes(b"release")
+        self.before = release.metadata("v0.17.0", release.sha(self.control))
+        self.after = dict(version="0.17.0", sha256=release.sha(self.candidate))
+        rows = [dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
+                     timed_out=[False, False]) for c in upgrade.cases()]
+        rows.append(dict(rows[0], id="discovery", outcome="addition", changed=["inventory"],
+                         inventories=[None, OPTIONS]))
+        self.report = dict(schema=3, cases=rows, after=dict(self.after, agent_cli=True, discovery=True),
+                           before=dict(version="0.17.0", sha256=self.before["sha256"], agent_cli=True, discovery=False))
+        self.outputs = set()
+
+    def run_stage(self, download=b"release", *, fail=False):
+        def run(args, *, check):
+            self.assertTrue(check)
+            if args[0] == "curl":
+                self.assertEqual(args[-1], "https://github.com/Constantine3/rjaq/releases/download/v0.17.0/rjaq-linux-x86_64")
+                if download is not None:
+                    args[args.index("-o") + 1].write_bytes(download)
+                return
+            self.assertEqual(download, b"release", "executed an unverified control")
+            out = args[-1]
+            self.assertFalse(out.exists())
+            self.assertNotIn(out, self.outputs)
+            self.outputs.add(out)
+            self.assertEqual(args, [sys.executable, self.root / "tests/upgrade.py",
+                                   "--before", out.parent / "previous", "--after", self.candidate,
+                                   "--agent-cli", "both", "--discovery", "after", "--output", out])
+            out.mkdir()
+            if self.report is not None:
+                (out / "report.json").write_text(json.dumps(self.report))
+            if fail:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(release, "ROOT", self.root), patch.object(ci_forward, "BASELINE", self.before), \
+                patch.object(upgrade, "identity", return_value=self.after), patch("subprocess.run", side_effect=run), \
+                patch("builtins.print"):
+            ci_forward.main()
+
+    def test_forward(self):
+        self.assertEqual(ci_forward.BASELINE, release.metadata("v0.17.0",
+                         "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"))
+        self.run_stage()
+        self.run_stage()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_stage(fail=True)
+        for bad in (None, b"damaged"):
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage(bad)
+        self.candidate.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            self.run_stage()
+
+    def test_core_forward_dispatch(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for tool in (scripts / "setup.sh", scripts / "test.sh", self.root / "bazel"):
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.candidate.parent / name).write_bytes(b"harness")
+        tests = self.root / "tests"
+        tests.mkdir()
+        for stage in ("differential", "planner", "upgrade"):
+            (tests / f"{stage}.py").write_text(f"print('{stage}')\n")
+        (scripts / "ci_forward.py").write_text(
+            "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_FORWARD", None)
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
+                                          (True, 19, ["forward"])]:
+            with self.subTest(enabled=enabled, status=status):
+                if enabled:
+                    env["RJAQ_CI_FORWARD"] = "1"
+                p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.root,
+                                   env=dict(env, FORWARD_STATUS=str(status)), capture_output=True, text=True, timeout=10)
+                self.assertEqual(p.returncode, status, p.stderr)
+                stages = [line for line in p.stdout.splitlines() if not line.startswith("::")]
+                self.assertEqual(stages, ["differential", "planner", *expected])
+
+    def test_incomplete_evidence(self):
+        good = self.report
+        rows = good["cases"]
+        for report in [
+            None, dict(good, schema=2), dict(good, before=good["after"]),
+            dict(good, after=dict(good["after"], sha256="0" * 64)),
+            dict(good, cases=rows[:-1]), dict(good, cases=[rows[1], *rows[1:]]),
+            dict(good, cases=[dict(rows[0], outcome="fail"), *rows[1:]]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[OPTIONS, OPTIONS])]),
+            dict(good, cases=[*rows[:-1], dict(rows[-1], inventories=[None, dict(OPTIONS, count=42)])]),
+        ]:
+            self.report = report
+            with self.assertRaises((OSError, ValueError)):
+                self.run_stage()
+
+
 class InstalledChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="private install ")
@@ -297,6 +418,17 @@ else:
         self.tool.write_text(f"#!{sys.executable}\n" + source)
         self.tool.chmod(0o755)
         return release.sha(self.tool)
+
+    def test_forward_pairings(self):
+        self.build()
+        old = self.tool.rename(self.root / "old")
+        self.build(listing=jsonl([dict(schema=1, options=discovery.OPTIONS)]))
+        new = self.program
+        for i, (before, after) in enumerate([(old, new), (new, old), (old, old), (new, new)]):
+            result = subprocess.run([sys.executable, ROOT / "tests/upgrade.py", "--before", before,
+                                     "--after", after, *ci_forward.PROFILE, "--case", "discovery",
+                                     "--output", self.root / str(i)], capture_output=True)
+            self.assertEqual(result.returncode, 0 if i == 0 else 1, result)
 
     def test_private_prefix(self):
         host = self.root / "rjaq"
@@ -439,6 +571,123 @@ else:
         self.assertEqual(archive.read_bytes(), b"sealed archive")
 
 
+class UpstreamJobChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="upstream job ")
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        (self.work / "bazel-bin").mkdir()
+        (self.work / "scripts").mkdir()
+        program = self.work / "bazel-bin/rjaq"
+        program.write_text("""#!/bin/sh
+set -eu
+test "$1" = --run-tests
+test "$(cat "$2")" = current
+echo manual
+printf '%s' "$SUMMARY"
+if [ "$FAIL" = manual ]; then exit 23; fi
+""")
+        program.chmod(0o755)
+        program.with_suffix(".verdict").write_bytes(program.read_bytes())
+        self.rows = upstream_rows(release.sha(program))
+        driver = self.work / "scripts/test-upstream.sh"
+        driver.write_text("""#!/bin/sh
+set -eu
+test "$1" = bazel-bin/rjaq
+shift
+test "$1 $2 $3 $4 $5" = "--docs --manual --shell --units --cargo-tests"
+test "$6" = --report
+test "$8" = --examples-dir
+if [ "$FAIL" = driver ]; then exit 19; fi
+if [ "$FAIL" != report ]; then cp rows "$7"; fi
+if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
+""")
+        driver.chmod(0o755)
+
+    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n"):
+        (self.work / "rows").write_bytes(jsonl(rows))
+        return subprocess.run([sys.executable, ROOT / "scripts/ci-upstream.py"],
+                              cwd=self.work, env=dict(os.environ, FAIL=fail, SUMMARY=summary),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_fresh_report_and_manual(self):
+        p = self.run_job(self.rows)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("manual\n", p.stdout)
+        self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
+        stale = self.work / "out/upstream"
+        stale.mkdir(parents=True)
+        (stale / "results.jsonl").write_bytes(jsonl(self.rows))
+        (stale / "manual.tests").write_text("current\n")
+        for fail in ("driver", "report", "examples", "manual"):
+            with self.subTest(fail=fail):
+                p = self.run_job(self.rows, fail)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertEqual("manual\n" in p.stdout, fail == "manual")
+
+    def test_example_shell_preserves_logfmt_escapes(self):
+        with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
+            from upstream.run import example_shell
+        # Emulate a host whose sh expands escape sequences in echo.
+        host = self.work / "sh"
+        host.write_text('#!/bin/bash\nexec /bin/bash -O xpg_echo "$@"\n')
+        host.chmod(0o755)
+        private = self.work / "scripts"
+        command = ["sh", "-c", r"""echo 'foo="line\nbreak"'"""]
+        env = dict(os.environ, PATH=f"{private}:{self.work}:{os.environ['PATH']}")
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\nbreak"\n')
+        example_shell(private)
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\\nbreak"\n')
+
+    def test_manual_replay_counts(self):
+        good = "579 out of 579 tests passed\n"
+        short = "1 out of 1 tests passed\n"
+        for summary in ("", "0 out of 0 tests passed\n", short, "578 out of 579 tests passed\n",
+                        "579 out of 580 tests passed\n", short + good, good + good, good + "more\n"):
+            with self.subTest(summary=summary):
+                p = self.run_job(self.rows, summary=summary)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("manual replay summary", p.stderr)
+                self.assertTrue(p.stdout.endswith("manual\n" + summary))
+
+    def test_bad_evidence(self):
+        for rows, reason in [(self.rows[:-1], "missing case"),
+                             (upstream_rows("0" * 64), "binary_sha256 mismatch")]:
+            with self.subTest(reason=reason):
+                p = self.run_job(rows)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(reason, p.stderr)
+                self.assertNotIn("manual\n", p.stdout)
+        (self.work / "bazel-bin/rjaq.verdict").write_bytes(b"wrong build")
+        p = self.run_job(self.rows)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("differs from its verdict", p.stderr)
+
+    def test_core_propagates_upstream_failure_only_when_enabled(self):
+        # Stand in for the build and earlier suites. Run the real core dispatcher.
+        scripts = self.work / "scripts"
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for path in (scripts / "setup.sh", scripts / "test.sh", self.work / "bazel"):
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.work / "bazel-bin" / name).write_bytes(b"harness")
+        (self.work / "tests").mkdir()
+        for suite in ("differential", "planner", "upgrade"):
+            (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
+        (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
+        env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled in (False, True):
+            if enabled:
+                env["RJAQ_CI_UPSTREAM"] = "1"
+            p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.work, env=env,
+                               capture_output=True, text=True, timeout=10)
+            self.assertEqual(p.returncode, 19 if enabled else 0, p.stderr)
+            self.assertIn("differential\nplanner\nupgrade\n", p.stdout)
+            self.assertEqual(p.stdout.endswith("upstream\n"), enabled)
+
+
 class ReportChecks(unittest.TestCase):
     def setUp(self):
         # The ordinary fixtures model two equal inventories even if the CLI grows.
@@ -478,8 +727,15 @@ class ReportChecks(unittest.TestCase):
         self.upstream = upstream_rows(self.digest)
         self.report = self.root / "upstream.jsonl"
         self.report.write_bytes(jsonl(random.Random(55).sample(self.upstream, len(self.upstream))))
-        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
-            (self.root / name).write_text("passed\n")
+        (self.root / "native.txt").write_text(
+            'Executing tests from //:rjaq_test\n' + "-" * 77 + "\n"
+            "ok      rjaq::one\nok      rjaq::two\n2 passed, 0 failed\n")
+        (self.root / "differential.txt").write_text(
+            "67 differential cases matched stdout, stderr and status (seeds (617, 701, 20261220) and fixed cases)\n")
+        self.stream, self.prefix, self.response = scale_text_fixtures()
+        self.assertEqual(len(self.stream), 16)
+        (self.root / "performance/stream.txt").write_text("".join(reversed(self.stream)))
+        (self.root / "performance/response.txt").write_text(self.prefix + repr(self.response) + "\n")
         (self.root / "private.log").write_text("local log")
         self.rows = performance_rows()
         rng = random.Random(26)
@@ -502,6 +758,8 @@ class ReportChecks(unittest.TestCase):
         with zipfile.ZipFile(self.archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {*release.REPORTS, *self.notices, "verified.sha256"})
             self.assertIsNone(bundle.testzip())
+            for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+                self.assertEqual(bundle.read(name), (self.root / name).read_bytes())
         checksum = release.sha(self.archive)
         self.assertEqual(self.verify(), self.digest)
         self.assertEqual(release.sha(self.archive), checksum)
@@ -510,6 +768,99 @@ class ReportChecks(unittest.TestCase):
         (self.root / "performance/traces.jsonl").write_bytes(jsonl(self.rows["traces"][1:]))
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
             self.verify()
+
+    def reject_text(self, name, variants):
+        path = self.root / name
+        original = path.read_bytes()
+        for i, data in enumerate(variants):
+            with self.subTest(name=name, variant=i):
+                path.write_text(data)
+                # Match the damaged bytes so the manifest cannot mask a missed validation.
+                manifest = release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS})
+                for marker in (manifest, manifest + release.checksums(self.notices)):
+                    self.marker.write_bytes(marker)
+                    with self.assertRaisesRegex(ValueError, path.name):
+                        self.verify()
+                    self.assertFalse(self.archive.exists())
+                self.archive.write_bytes(b"obsolete archive")
+                with self.assertRaisesRegex(ValueError, path.name):
+                    self.verify(fresh=True)
+                self.assertEqual(self.marker.read_bytes(), b"")
+                self.assertFalse(self.archive.exists())
+        path.write_bytes(original)
+
+    def test_text_report_framing(self):
+        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+            path = self.root / name
+            text = path.read_text()
+            # Match the damaged bytes on both repack paths as well as a fresh seal.
+            self.reject_text(name, [text.replace("\n", sep) for sep in
+                                    ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")])
+            path.write_bytes(text.replace("\n", "\r\n").encode())
+        self.assertEqual(release.check_stream((self.root / "performance/stream.txt").read_bytes()), len(self.stream))
+        self.verify(fresh=True)
+        self.verify()
+
+    def test_native_and_differential_reports(self):
+        native = (self.root / "native.txt").read_text()
+        self.reject_text("native.txt", [
+            "0 passed, 0 failed\n", "267 passed, 1 failed\n", "ok      one\n",
+            native.replace("two", "one"), native.replace("ok      rjaq::one\n", ""),
+            native.replace("rjaq::one", "\x00"), native.replace("two", "tw\x7fo"),
+            native.replace("2 passed", "1 passed"), native.replace("0 failed", "1 failed"),
+            native + "2 passed, 0 failed\n", "FAILED rjaq::bad\n" + native,
+            native + "interrupted\n",
+        ])
+        diff = (self.root / "differential.txt").read_text()
+        self.reject_text("differential.txt", [
+            "passed\n", diff.replace("67", "66"), diff.replace("617", "618"),
+            diff + diff, diff + "failed\n", diff[:45],
+        ])
+
+    def test_stream_and_response_reports(self):
+        rows = self.stream
+        stream = "".join(rows)
+        self.reject_text("performance/stream.txt", [
+            "".join(rows[1:]), rows[1] + "".join(rows[1:]), stream + rows[0],
+            stream.replace("1024 MiB", "1 MiB"), stream.replace("8192 rows", "8191 rows"),
+            stream.replace("65536 rows, 2.50", "65536 rows, 4.51"), stream[:-9],
+            *[stream.replace("2.50", bad, 1) for bad in ("NaN", "inf", "-1.00", "0.00", "8.00")],
+        ])
+        line = self.prefix + repr(self.response) + "\n"
+        self.reject_text("performance/response.txt", [
+            "   \n", line + line, line[:-6], line + "failed\n", line.replace("384 MiB", "1 MiB"),
+            line.replace("320 MiB", "512 MiB"), line.replace("{", "{'output_bytes': 1, "),
+            *[self.prefix + repr(dict(self.response, **change)) + "\n" for change in [
+                dict(output_bytes=402653184), dict(limit_bytes=2097152), dict(input_rows=1),
+                dict(output_rows=True), dict(peak_bytes=1048577), dict(peak_accumulator_bytes=0),
+                dict(materialized=0), dict(merge_passes=1), dict(spill_bytes=0), dict(group_count=2),
+                dict(merge_write_bytes=0), dict(peak_merge_bytes=0),
+                dict(peak_merge_bytes=0, peak_bytes=self.response["limit_bytes"] - 4),
+                dict(merge_write_bytes=self.response["spill_bytes"] + 1),
+                dict(peak_group_rows=self.response["input_rows"] + 1),
+                *[{key: self.response["peak_bytes"] + 1} for key in (
+                    "peak_merge_bytes", "peak_accumulator_bytes", "peak_pipeline_bytes", "peak_output_bytes")],
+            ]],
+        ])
+
+    def test_direct_merge_io_near_limit(self):
+        for spare in (0, 3):
+            stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)
+            (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+            self.verify(fresh=True)
+            self.verify()
+
+    def test_larger_native_inventory_and_independent_peaks(self):
+        rows = [f"ok      rjaq::test_{i}\n" for i in range(269)]
+        (self.root / "native.txt").write_text("".join(rows) + "269 passed, 0 failed\n")
+        # Valid even though the sum of the separate peaks exceeds the budget.
+        stats = dict(self.response, peak_output_bytes=self.response["peak_bytes"],
+                     merge_write_bytes=self.response["spill_bytes"], peak_group_rows=self.response["input_rows"])
+        (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+        self.verify(fresh=True)
+        original = self.archive.read_bytes()
+        self.verify()
+        self.assertEqual(self.archive.read_bytes(), original)
 
     def test_manifest_and_extracted_repack(self):
         self.verify(fresh=True)
@@ -680,6 +1031,48 @@ class ReportChecks(unittest.TestCase):
         self.assertIn("upstream.jsonl", str(caught.exception))
         self.assertEqual(self.marker.read_bytes(), b"")
         self.assertFalse(self.archive.exists())
+
+    def test_duplicate_report_fields(self):
+        control = b'{"a":"same","nested":{"a":"same","b":"same"}}\n'
+        self.assertEqual(list(release.report_rows("test.jsonl", control)),
+                         [("test.jsonl line 1", json.loads(control))])
+        reports = [(self.report, "passed", True, False)]
+        for suite, rows in self.rows.items():
+            path = self.root / f"performance/{suite}.jsonl"
+            reports.extend([(path, "ms", rows[1]["ms"], -3), (path, "spill_bytes", 0, -1)])
+        for path, field, valid, invalid in reports:
+            original = path.read_bytes()
+            lines = original.splitlines(keepends=True)
+            key = json.dumps(field) + ": "
+            good, bad = [(key + json.dumps(value)).encode() for value in (valid, invalid)]
+            self.assertIn(good, lines[1])
+            for pair in ((bad, good), (good, bad), (good, good)):
+                with self.subTest(report=path.name, field=field, pair=pair):
+                    row = lines[1].replace(good, b", ".join(pair), 1)
+                    path.write_bytes(b"".join([lines[0], row, *lines[2:]]))
+                    with self.assertRaisesRegex(ValueError, "line 2.*duplicate field") as caught:
+                        self.verify(fresh=True)
+                    self.assertIn(str(path.relative_to(self.root)), str(caught.exception))
+                    self.assertNotIn(row.decode().strip(), str(caught.exception))
+                    self.assertEqual(self.marker.read_bytes(), b"")
+                    self.assertFalse(self.archive.exists())
+            path.write_bytes(original)
+
+    def test_duplicate_report_fields_on_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        for path, field in [(self.report, b'"passed": true'),
+                            (self.root / "performance/groups.jsonl", b'"spill_bytes": 0')]:
+            with self.subTest(report=path.name):
+                original, manifest = path.read_bytes(), self.marker.read_text()
+                digest = release.sha(path)
+                path.write_bytes(original.replace(field, field + b", " + field, 1))
+                self.marker.write_text(manifest.replace(digest, release.sha(path)))
+                with self.assertRaisesRegex(ValueError, "line 1.*duplicate field"):
+                    self.verify()
+                self.assertFalse(self.archive.exists())
+                path.write_bytes(original)
+                self.marker.write_text(manifest)
 
     def test_upstream_inventory(self):
         self.verify(fresh=True)
@@ -857,6 +1250,129 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(change=change):
                 self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
+
+
+class ScaleJobChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="scale job ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("scripts", "tests", "bazel-bin", "scratch"):
+            (self.root / name).mkdir()
+        for name in ("ci.sh", "ci_scale.py", "run-scale.sh"):
+            path = Path("scripts") / name
+            (self.root / path).write_bytes((ROOT / path).read_bytes())
+        for name in ("scripts/setup.sh", "scripts/test.sh", "bazel"):
+            self.tool(name, "exit 0")
+        self.tool("bazel-bin/rjaq", "echo rjaq 1.2.3")
+        for name in ("rjaq", "rjaq_test_harness"):
+            path = self.root / "bazel-bin" / name
+            if not path.exists():
+                path.touch()
+            path.with_suffix(".verdict").write_bytes(path.read_bytes())
+        for name in ("differential", "planner", "upgrade"):
+            (self.root / f"tests/{name}.py").write_text(f"print('{name}')\n")
+        self.tool("control", "echo control >> calls\necho rjaq 0.10.0")
+        # Only replace the pinned digest in this isolated copy. Use real sha256sum.
+        script = self.root / "scripts/run-scale.sh"
+        pin = "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
+        self.assertEqual(script.read_text().count(pin), 1)
+        script.write_text(script.read_text().replace(pin, release.sha(self.root / "control")))
+        for name in ("tests/stream_scale.py", "tests/group_response.py", "tests/group_scale.py", "scripts/bench-ai.py"):
+            (self.root / name).write_text(r"""
+import os, sys
+from pathlib import Path
+stage = Path(sys.argv[0]).stem
+if stage == "bench-ai":
+    stage = next(name for flag, name in [("--budget-suite", "budgets"), ("--summary-scale", "summaries"),
+                                         ("--trace-scale", "traces")] if flag in sys.argv)
+    assert sys.argv[-2:] == ["--repeat", "5" if stage == "budgets" else "3"]
+    assert sys.argv[1:5] == ["--rjaq", "bazel-bin/rjaq", "--before", str(Path("control").resolve())]
+else:
+    assert sys.argv[1] == "bazel-bin/rjaq"
+with open("calls", "a") as out:
+    print(stage, file=out)
+if stage == "stream_scale":
+    print(Path("stream").read_text(), end="")
+elif stage == "group_response":
+    if os.environ["FAIL"] == "driver":
+        sys.exit(19)
+    print(Path("response").read_text(), end="")
+else:
+    if stage == "traces" and os.environ["FAIL"] == "missing":
+        (Path(os.environ["TMPDIR"]) / "budgets.jsonl").unlink()
+    print(Path("groups" if stage == "group_scale" else stage).read_text(), end="")
+""")
+
+    def tool(self, name, code):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + code + "\n")
+        path.chmod(0o755)
+
+    def run_core(self, enabled=True, fail=""):
+        streams, prefix, stats = scale_text_fixtures()
+        if fail == "small":
+            streams = [line.replace("1024 MiB", "1 MiB") for line in streams]
+        if fail == "query":
+            streams[0] = streams[0].replace("$r.n", "$r.wrong")
+        separators = {"fs": "\x1c", "vt": "\v", "unicode": "\u2028", "crlf": "\r\n"}
+        (self.root / "stream").write_text("".join(streams).replace("\n", separators.get(fail, "\n")))
+        (self.root / "response").write_text(prefix + ("{" if fail == "truncated" else repr(stats)) + "\n")
+        rows = performance_rows()
+        if fail == "sample":
+            rows["traces"][0]["samples"].pop()
+        for name, data in rows.items():
+            (self.root / name).write_bytes(jsonl(data))
+        scratch = self.root / "scratch"
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}",
+                   TMPDIR=str(scratch), PYTHONPATH=str(ROOT / "scripts"), FAIL=fail,
+                   RJAQ_BASELINE=str(self.root / "control"))
+        for key in ("RJAQ_CI_SCALE", "RJAQ_CI_FORWARD", "RJAQ_CI_UPSTREAM"):
+            env.pop(key, None)
+        if enabled:
+            env["RJAQ_CI_SCALE"] = "1"
+        calls = self.root / "calls"
+        calls.write_text("")
+        p = subprocess.run(["bash", "scripts/ci.sh", "core"], cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=15)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertFalse(list(self.root.rglob("verified.sha256")))
+        self.assertFalse(list(self.root.rglob("verification.zip")))
+        return p, calls.read_text().splitlines()
+
+    def test_scale_dispatch(self):
+        p, calls = self.run_core(enabled=False)
+        self.assertEqual((p.returncode, calls), (0, []), p.stderr)
+        p, calls = self.run_core()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(calls, ["control", "stream_scale", "group_response", "group_scale",
+                                 "budgets", "summaries", "traces"])
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+
+    def test_scale_stream_framing(self):
+        p, _ = self.run_core(fail="crlf")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+        for separator in ("fs", "vt", "unicode"):
+            with self.subTest(separator=separator):
+                p, _ = self.run_core(fail=separator)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("stream.txt invalid line separator", p.stderr)
+                self.assertNotIn("Verified ", p.stdout)
+
+    def test_scale_failures(self):
+        p, calls = self.run_core(fail="driver")
+        self.assertEqual((p.returncode, calls), (19, ["control", "stream_scale", "group_response"]))
+        self.assertNotIn("differential", p.stdout)
+        for fail, reason in (("missing", "budgets.jsonl"), ("sample", "expected 3 samples"),
+                             ("small", "stream.txt"), ("query", "stream.txt"), ("truncated", "response.txt")):
+            p, _ = self.run_core(fail=fail)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(reason, p.stderr)
+        self.tool("control", "echo damaged >> calls")
+        p, calls = self.run_core()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
