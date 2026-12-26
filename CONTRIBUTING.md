@@ -126,10 +126,12 @@ Pushing a new commit cancels superseded checks on that pull request.
 Look for both `checks` and `core` on the latest revision. Runs on other
 pull requests, pushes to `main` and manual runs proceed independently.
 
-Open a focused pull request against `main`. Link any related issues, explain
-what changes for users and list the commands you ran, results and untested
-cases. Highlight changes in output, errors or resource use. If you update
-the patch during review, rerun the affected checks and share the results.
+Open a focused pull request against `main`. Fill in the
+[pull request template](.github/PULL_REQUEST_TEMPLATE.md) once in either language.
+Link related issues and explain what changes for users. List the commands
+you ran, results and untested cases. Highlight changes in output, errors
+or resource use. If you update the patch during review, rerun the affected
+checks and share the results.
 
 ## Maintainer merge queue
 

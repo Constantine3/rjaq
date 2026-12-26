@@ -11,7 +11,7 @@ body:
 
         中英文任选其一，只需填写一次。请先查看[路线图](https://github.com/Constantine3/rjaq/blob/main/docs/roadmap.zh-CN.md)中的相关工作。
         请使用模拟数据，移除凭据、私有提示词、标识符和本地路径。
-        疑似安全问题请按 [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) 私下报告。
+        疑似安全问题请按[安全政策](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md)私下报告。
   - type: textarea
     id: problem
     attributes:
