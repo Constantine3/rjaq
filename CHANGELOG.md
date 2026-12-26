@@ -34,6 +34,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
+- Release checks read upstream and performance JSONL as UTF-8 without a
+  byte order mark. Only LF ends a record. CRLF and a final record without
+  a trailing newline still work.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
