@@ -20,6 +20,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- XML output writes a literal `<` in attribute values as `&lt;` and keeps
+  existing entity references intact. Reading the attribute preserves `&lt;`.
+- `toxml` and `--to xml` reject invalid element and attribute names,
+  including those in nested elements. An edit that would write an invalid
+  name leaves the original file and any existing destination intact.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
@@ -32,20 +37,25 @@ where you can download the binaries and checksums. Dates are in UTC.
 - A failed `input` or `inputs` while choosing a path with `//` now stops
   the edit. This prevents an empty replacement after an uncaught read
   error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
+- If the first `input` in `reduce` or `foreach` fails, an empty initializer
+  no longer hides the error. This protects files edited with `-i` or `-o`.
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
+- XML reads keep the full `DOCTYPE` internal subset when a comment, processing
+  instruction or quoted declaration contains `]` or `]>`. Earlier builds
+  could return a truncated first node and fail to read the following root.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.
-- `toxml` and `--to xml` reject invalid element and attribute names,
-  including those in nested elements. An edit that would write an invalid
-  name leaves the original file and any existing destination intact.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
+- YAML output now escapes U+0080–U+0084, U+0086–U+009F, U+FFFE and U+FFFF
+  in keys and strings, including text that already needs quotes. Other YAML
+  readers can now read these values after an export or in-place edit.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
 - YAML reads a mapping or sequence following a standalone root anchor as
