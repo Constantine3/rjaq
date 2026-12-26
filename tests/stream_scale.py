@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+import re
 import resource
 import subprocess
 import tempfile
@@ -14,12 +15,13 @@ MAX_RSS = 8
 MAX_GROWTH = 2
 
 
+def input_sum(rows):
+    return ["-n"], "reduce inputs as $r (0; . + ($r.n // 0))", f"{rows}\n".encode()
+
+
 def scenarios(mib=DEFAULT_MIB):
     """Expected commands and answers, grouped by the input file they share."""
-    groups = {
-        f"{rows} rows": [(["-n"], "reduce inputs as $r (0; . + ($r.n // 0))", f"{rows}\n".encode())]
-        for rows in INPUT_ROWS
-    }
+    groups = {f"{rows} rows": [input_sum(rows)] for rows in INPUT_ROWS}
     length = 'select(length == 2 and .[0] == ["prompt"]) | (.[1] | length)'
     groups[f"{mib} MiB string"] = [
         *[([], ".usage.total_tokens" + suffix, b"314\n") for suffix in ("", " // 0", " // empty")],
@@ -48,18 +50,36 @@ def limits():
     resource.setrlimit(resource.RLIMIT_AS, (320 << 20, 320 << 20))
 
 
-def check(program, source, label, flags, query, expected):
+def measure(program, source, flags, query, expected, run=None):
+    """Return the unrounded GNU time peak in KiB and any failed check."""
     rss = source.with_suffix(".peak")
-    with source.open("rb") as data:
-        cmd = ["/usr/bin/time", "-f", "%M", "-o", rss, program, "-c", *flags, query]
-        p = subprocess.run(cmd, stdin=data, capture_output=True, timeout=120, preexec_fn=limits)
+    rss.unlink(missing_ok=True)
+    cmd = ["/usr/bin/time", "-f", "%M", "-o", rss, program, "-c", *flags, query]
+    try:
+        with source.open("rb") as data:
+            p = (run or subprocess.run)(cmd, stdin=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        timeout=120, preexec_fn=limits)
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+    except OSError:
+        return None, "could not run measurement"
+    try:
+        raw = rss.read_bytes()
+    except OSError:
+        raw = b""
+    peak = int(raw) if re.fullmatch(rb"[0-9]{1,20}\n?", raw) else None
     if p.returncode or p.stderr or p.stdout != expected:
-        raise AssertionError((query, p.returncode, p.stdout[:100], p.stderr[:100]))
-    peak = int(rss.read_text()) / 1024
-    print(f"{label}, {peak:.2f} MiB peak RSS, {' '.join([*flags, query])}")
-    if peak >= MAX_RSS:
-        raise AssertionError("streaming filter reached 8 MiB RSS")
-    return peak
+        return peak, (f"incorrect program result (status {p.returncode}, "
+                      f"stdout matches: {p.stdout == expected}, stderr bytes: {len(p.stderr)})")
+    if not peak:
+        return None, "invalid peak RSS from GNU time"
+    if peak >= MAX_RSS * 1024:
+        return peak, f"streaming filter reached {MAX_RSS} MiB RSS"
+    return peak, None
+
+
+def report(label, peak, flags, query):
+    print(f"{label}, {peak / 1024:.2f} MiB peak RSS, {' '.join([*flags, query])}")
 
 
 def write_counters(source, rows):
@@ -67,6 +87,32 @@ def write_counters(source, rows):
     with source.open("wb") as out:
         for _ in range(rows):
             out.write(line)
+
+
+def input_pair(program, source, order=INPUT_ROWS, *, run=None, verbose=False):
+    """Keep launch order for replay, but always subtract small from large."""
+    peaks = {}
+    errors = []
+    for rows in order:
+        write_counters(source, rows)
+        flags, query, expected = input_sum(rows)
+        peak, error = measure(program, source, flags, query, expected, run)
+        peaks[rows] = peak
+        if verbose and peak is not None:
+            report(f"{rows} rows", peak, flags, query)
+        if error:
+            errors.append(f"{rows} rows: {error}")
+    small, large = (peaks[rows] for rows in INPUT_ROWS)
+    growth = None if None in (small, large) else large - small
+    if growth is not None and growth > MAX_GROWTH * 1024:
+        errors.append(f"input sum grew by more than {MAX_GROWTH} MiB RSS")
+    if errors:
+        values = ", ".join(f"{rows} rows: {peak if peak is not None else 'unavailable'} KiB"
+                           for rows, peak in peaks.items())
+        delta = "unavailable" if growth is None else f"{growth:+d}"
+        errors.append(f"{' '.join([*flags, query])}, {values}, growth {delta} KiB "
+                      f"(limit {MAX_GROWTH * 1024} KiB, each peak < {MAX_RSS * 1024} KiB)")
+    return peaks, growth, "; ".join(errors)
 
 
 def main():
@@ -81,14 +127,15 @@ def main():
         source = Path(tmp) / "one.json"
 
         def run(label):
-            return [check(args.program, source, label, *case) for case in cases[label]]
+            for flags, query, expected in cases[label]:
+                peak, error = measure(args.program, source, flags, query, expected)
+                if error:
+                    raise AssertionError(f"{label}, {query}: {error}")
+                report(label, peak, flags, query)
 
-        peaks = []
-        for rows in INPUT_ROWS:
-            write_counters(source, rows)
-            peaks.extend(run(f"{rows} rows"))
-        if peaks[1] - peaks[0] > MAX_GROWTH:
-            raise AssertionError("input sum grew by more than 2 MiB RSS")
+        _, _, error = input_pair(args.program, source, verbose=True)
+        if error:
+            raise AssertionError(error)
 
         with source.open("wb") as out:
             out.write(b'{"prompt":"')

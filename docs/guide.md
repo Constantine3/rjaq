@@ -1308,6 +1308,23 @@ and spills. The log reports elapsed time and samples free space on the
 whole scratch filesystem once a second. Other processes affect this reading.
 CI produces no release receipt or published performance measurements.
 
+To investigate input-fold RSS on Linux, replay the 8192-row and 65536-row
+cases on the same host with the verified build and a fixed control.
+
+```sh
+python3 tests/replay_input_rss.py ./bazel-bin/rjaq --pairs 8 --pages > candidate.jsonl
+python3 tests/replay_input_rss.py "$BEFORE" --pairs 8 --pages > control.jsonl
+```
+
+Each line records the executable digest, both peaks in launch order and
+growth in KiB (large minus small). The order alternates. Any failed pair
+makes the replay exit 1 after recording all pairs. Peaks must be below
+8192 KiB and growth must not exceed 2048 KiB. Only GNU time decides these
+checks. Optional `--pages` adds the child's `smaps_rollup` snapshot with
+the highest observed RSS, or `null` if unavailable. Compare `AnonHugePages`
+between runs. A snapshot can miss a peak and cannot establish the cause of
+an earlier failure. This diagnostic is separate from CI.
+
 Run release verification only on a clean, committed candidate with its own
 version and formula. The version must exceed the previous tag reachable
 from the candidate's parent. For example, at [the 0.16.0 release commit](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)

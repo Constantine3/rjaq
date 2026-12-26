@@ -1,4 +1,5 @@
 """Exercise the release guards without a compiler, Homebrew or network."""
+import io
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import release
 import ci_forward
 import discovery
+import replay_input_rss
 import stream_scale
 import upgrade
 from upstream import inventory
@@ -1250,6 +1252,108 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(change=change):
                 self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
+
+
+class InputFoldChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name) / "counter"
+        self.output = io.StringIO()
+        # Stand in for large input files and GNU time, not the gate or reporter.
+        for mock in (patch.object(stream_scale, "write_counters", lambda path, rows: path.write_text(str(rows))),
+                     patch("sys.stdout", self.output)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def timer(self, peaks, **changes):
+        raw = iter(peaks)
+
+        def run(cmd, *, stdin, timeout, preexec_fn, **kwargs):
+            self.assertEqual(cmd[:4], ["/usr/bin/time", "-f", "%M", "-o"])
+            self.assertEqual(cmd[6:], ["-c", "-n", "reduce inputs as $r (0; . + ($r.n // 0))"])
+            self.assertEqual((timeout, preexec_fn), (120, stream_scale.limits))
+            peak = next(raw)
+            if peak is not None:
+                cmd[4].write_bytes(peak)
+            result = dict(returncode=0, stdout=stdin.read() + b"\n", stderr=b"")
+            return SimpleNamespace(**dict(result, **changes))
+        return run
+
+    def test_exact_limits_and_signed_growth(self):
+        for small, large, reason in [(2048, 4096, ""), (2048, 4097, "grew by more"),
+                                     (8191, 2048, ""), (8192, 6144, "reached 8 MiB"),
+                                     (6144, 8192, "reached 8 MiB")]:
+            with self.subTest(small=small, large=large):
+                run = self.timer([f"{small}\n".encode(), f"{large}\n".encode()])
+                peaks, delta, error = stream_scale.input_pair("rjaq", self.source, run=run)
+                self.assertEqual((peaks, delta), ({8192: small, 65536: large}, large - small))
+                if reason:
+                    self.assertIn(reason, error)
+                    self.assertIn(f"growth {large - small:+d} KiB", error)
+                else:
+                    self.assertEqual(error, "")
+
+    def test_required_path_keeps_report_and_rejects_one_extra_kib(self):
+        with patch("sys.argv", ["stream_scale.py", "rjaq"]), \
+                patch("subprocess.run", side_effect=self.timer([b"2048\n", b"4097\n"])) as run, \
+                self.assertRaises(AssertionError) as failure:
+            stream_scale.main()
+        self.assertEqual(run.call_count, 2)
+        for detail in ("input sum grew by more than 2 MiB RSS", "reduce inputs", "8192 rows: 2048 KiB",
+                       "65536 rows: 4097 KiB", "growth +2049 KiB", "limit 2048 KiB"):
+            self.assertIn(detail, str(failure.exception))
+        # Both 4096 and 4097 round to 4.00 MiB. The raw check must decide.
+        lines, _, _ = scale_text_fixtures()
+        lines[:2] = self.output.getvalue().splitlines(keepends=True)
+        self.assertIn("4.00 MiB peak RSS", lines[1])
+        self.assertEqual(release.check_stream("".join(lines).encode()), 16)
+
+    def test_missing_or_bad_peak_and_incorrect_program(self):
+        for bad in (None, b"", b"0\n", b"-1", b"2.5", b"2100\n2200\n", b"1_024", b"\xff"):
+            with self.subTest(bad=bad):
+                run = self.timer([b"2176\n", bad])
+                _, delta, error = stream_scale.input_pair("rjaq", self.source, run=run)
+                self.assertIsNone(delta)
+                self.assertIn("65536 rows: invalid peak RSS", error)
+        for change in [dict(stdout=b"private"), dict(stderr=b"private"), dict(returncode=2)]:
+            run = self.timer([b"2176\n", b"2176\n"], **change)
+            _, _, error = stream_scale.input_pair("/private/rjaq", self.source, run=run)
+            self.assertIn("incorrect program result", error)
+            self.assertNotIn("private", error)
+
+    def test_replay_preserves_failure_and_launch_order(self):
+        program = Path(__file__).resolve()
+        peaks = [b"2100", b"4200", b"2300", b"2400"]
+        with patch("sys.argv", ["replay_input_rss.py", str(program), "--pairs", "2"]), \
+                patch("subprocess.run", side_effect=self.timer(peaks)) as run, \
+                self.assertRaises(SystemExit) as failure:
+            replay_input_rss.main()
+        self.assertEqual((failure.exception.code, run.call_count), (1, 4))
+        first, second = map(json.loads, self.output.getvalue().splitlines())
+        self.assertNotIn(str(program), self.output.getvalue())
+        self.assertEqual(first["sha256"], release.sha(program))
+        self.assertIn("growth +2100 KiB", first["error"])
+        self.assertIsNone(second["error"])
+        self.assertEqual(second["growth_kib"], -100)
+        self.assertEqual(second["samples"], [dict(rows=65536, peak_kib=2300), dict(rows=8192, peak_kib=2400)])
+
+    def test_page_snapshot_is_optional_and_separate_from_the_peak(self):
+        run = self.timer([b"2600", b"2604"])
+        snapshot = dict(Rss=9000, Anonymous=2600, AnonHugePages=2048)
+        observations = iter([None, snapshot])
+
+        def observe(program, pages, command, **kwargs):
+            pages.append(next(observations))
+            return run(command, **kwargs)
+
+        with patch("sys.argv", ["replay_input_rss.py", __file__, "--pairs", "1", "--pages"]), \
+                patch.object(replay_input_rss, "observe", observe):
+            replay_input_rss.main()
+        row = json.loads(self.output.getvalue())
+        self.assertEqual(row["growth_kib"], 4)
+        self.assertEqual([s["smaps_kib"] for s in row["samples"]], [None, snapshot])
+        self.assertIsNone(row["error"])
 
 
 class ScaleJobChecks(unittest.TestCase):
