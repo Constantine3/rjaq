@@ -44,7 +44,9 @@ in `/usr/bin` or `/bin`, including `yes`, `cat`, `date`, `seq`, `touch` and
 `rm`. A private directory at the start of `PATH` supplies the selected
 executable as `jaq`. Both `--shell` and `--shell-tests` check the exact input
 SHA-256 before parsing it with upstream `shelltest.rs --highlight`. The
-commands and expected lines come from that parser. The driver merges
+commands and expected lines come from that parser. Both the Makefile's
+shelltest and the per-case replay use Bash as `sh` on a private PATH so
+`echo` preserves literal backslashes in the reviewed logfmt input. The driver merges
 standard output and error as the upstream checker does, and requires a
 successful exit. Shell examples run with a 1 GiB address space limit per
 process because two examples stream unbounded input from `yes`.

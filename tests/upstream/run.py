@@ -96,12 +96,19 @@ def check_corpus(data, digest, name):
     return data
 
 
+def example_shell(directory):
+    # shelltest invokes sh by name. Some sh implementations expand backslash
+    # escapes in echo, changing the reviewed logfmt input before it reaches jaq.
+    (directory / "sh").symlink_to(Path(shutil.which("bash")).resolve())
+
+
 def make_docs(work, candidate, args):
     # Run before modifying any upstream files. Simple command names avoid
     # interpolating user-supplied paths into Makefile recipes and sed scripts.
     docs = work / "docs"
     tools = work / "doc-tools"
     tools.mkdir()
+    example_shell(tools)
     (tools / "jotdown").symlink_to(Path(shutil.which(args.jotdown)).resolve())
     (tools / "rjaq").symlink_to(candidate)
     env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
@@ -185,6 +192,7 @@ def shell_cases(work, candidate, args):
     groups = subprocess.check_output([parser, "--highlight"], input=data).splitlines()
     bindir = work / "bin"
     bindir.mkdir()
+    example_shell(bindir)
     (bindir / "jaq").symlink_to(candidate)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(work), "LC_ALL": "C"}
     rows = []

@@ -911,6 +911,8 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 完整测试包含 716 项集成和 REPL 检查、579 个手册示例、100 条 shell 命令和
 133 项补充命令行检查。只有原始 Rust 测试套件会直接调用 Rust 内部 API。
 
+文档构建和逐条重放 shell 示例时，驱动程序在临时 PATH 中用 Bash 作为 `sh`，
+以保留 logfmt 输入中的反斜杠。
 GitHub Actions 为必需的 `core` 任务设置 `RJAQ_CI_UPSTREAM=1`。自升级检查完成后，
 任务用同一份已通过证明检查的程序运行 `python3 scripts/ci-upstream.py`。
 脚本使用新报告和独立的示例目录，按照固定清单及命令行程序的 SHA-256 核验

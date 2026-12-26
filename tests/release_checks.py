@@ -493,6 +493,20 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
                 self.assertNotEqual(p.returncode, 0)
                 self.assertEqual("manual\n" in p.stdout, fail == "manual")
 
+    def test_example_shell_preserves_logfmt_escapes(self):
+        with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
+            from upstream.run import example_shell
+        # Emulate a host whose sh expands escape sequences in echo.
+        host = self.work / "sh"
+        host.write_text('#!/bin/bash\nexec /bin/bash -O xpg_echo "$@"\n')
+        host.chmod(0o755)
+        private = self.work / "scripts"
+        command = ["sh", "-c", r"""echo 'foo="line\nbreak"'"""]
+        env = dict(os.environ, PATH=f"{private}:{self.work}:{os.environ['PATH']}")
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\nbreak"\n')
+        example_shell(private)
+        self.assertEqual(subprocess.check_output(command, env=env), b'foo="line\\nbreak"\n')
+
     def test_manual_replay_counts(self):
         good = "579 out of 579 tests passed\n"
         short = "1 out of 1 tests passed\n"
