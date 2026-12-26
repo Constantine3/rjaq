@@ -1327,7 +1327,10 @@ You can also run each step separately to diagnose a failure.
 
 - `./scripts/ci.sh verify` checks the Rattle verdicts for the executable and
   test harness, runs native, CLI and seeded [differential tests](../tests/differential.py),
-  and checks the pinned jaq inventory. Set `JAQ_SOURCE` to reuse a local
+  and checks the pinned jaq inventory. The upstream driver compares 2,183
+  inputs across 261 signatures and 234 names once, checking the signatures
+  against the pinned source. A standalone `./scripts/test.sh --reference`
+  still runs the filter comparisons. Set `JAQ_SOURCE` to reuse a local
   clone or `JAQ_REFERENCE` to reuse a matching reference binary.
 - `./scripts/ci.sh bench` verifies the SHA-256 of the 0.10.0 baseline,
   runs the stream, response and group scale tests, and compares the two
