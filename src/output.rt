@@ -76,6 +76,21 @@ fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool) {
     }
 }
 
+fn yaml_explicit_key(key: &[u8], compact: bool) -> bool {
+    // Count the serialized key, including quotes and escapes. Block readers
+    // using UTF-16 offsets count a supplementary scalar twice. Flow keys
+    // retain the Unicode character limit.
+    if key.len() <= 1024 { return false; }
+    let mut width = 0usize;
+    for &byte in key {
+        if byte & 0xc0 == 0x80 { continue; }
+        let units = if !compact && (0xf0..=0xf4).contains(&byte) { 2 } else { 1 };
+        width = width.saturating_add(units);
+        if width > 1024 { return true; }
+    }
+    false
+}
+
 fn yaml_plain(text: &str) -> bool {
     let marker = (text.starts_with("---") || text.starts_with("..."))
         && matches!(text.as_bytes().get(3), None | Some(b' ' | b'\t'));
@@ -383,12 +398,7 @@ impl Printer {
 
     fn field_value(&self, value: &Value, out: &mut Vec<u8>, depth: usize, compact: bool, start: usize) {
         let yaml = self.format.as_str() == "yaml";
-        // The YAML implicit-key limit counts Unicode characters in the
-        // serialized key, including its quotes and escape sequences.
-        if yaml && out.len().saturating_sub(start) > 1024
-            && let Some(key) = out.get(start..)
-            && key.iter().filter(|b| **b & 0xc0 != 0x80).nth(1024).is_some()
-        {
+        if yaml && out.get(start..).is_some_and(|key| yaml_explicit_key(key, compact)) {
             out.insert(start, b' ');
             out.insert(start, b'?');
             if !compact {

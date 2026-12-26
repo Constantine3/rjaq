@@ -524,18 +524,27 @@ class Flags(unittest.TestCase):
 
     def test_yaml_escaped_key_length(self):
         # Two quotes and a six-character escape count toward the 1024 limit.
-        for size, explicit in ((1016, False), (1017, True)):
-            prefix = "中" * size
+        # Some block readers count the supplementary character as two units.
+        for prefix, block_explicit, flow_explicit in [
+            ("中" * 1016, False, False), ("中" * 1017, True, True),
+            ("x" * 1014 + "🙂", False, False), ("x" * 1015 + "🙂", True, False),
+            ("x" * 1016 + "🙂", True, True), ("🙂" * 509, True, False),
+        ]:
             key = prefix + "\u2028"
             encoded = '"' + prefix + r'\u2028"'
-            data = json.dumps({key: 7}, ensure_ascii=False, separators=(",", ":")).encode()
-            for flags in ([], ["-c"]):
-                field = ("? " if explicit else "") + encoded
-                field += "\n: 7" if explicit and not flags else ": 7"
-                body = "{" + field + "}" if flags else field
-                doc = ("---\n" + body + "\n...\n").encode()
-                self.check([*flags, "--to", "yaml", "."], data, doc)
-                self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
+            for nested in (False, True):
+                item = {"meta": {key: 7}} if nested else {key: 7}
+                data = json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()
+                block = "? " + encoded + "\n: 7" if block_explicit else encoded + ": 7"
+                flow = "{" + ("? " if flow_explicit else "") + encoded + ": 7}"
+                if nested:
+                    block = "meta:\n  " + block.replace("\n", "\n  ")
+                    flow = "{meta: " + flow + "}"
+                self.check(["-j", "toyaml"], data, flow.encode())
+                for flags, body in (([], block), (["-c"], flow)):
+                    doc = ("---\n" + body + "\n...\n").encode()
+                    self.check([*flags, "--to", "yaml", "."], data, doc)
+                    self.check(["-c", "--from", "yaml", "."], doc, data + b"\n")
 
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):

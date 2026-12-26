@@ -56,6 +56,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML output now writes `\u0085`, `\u2028` and `\u2029` in double-quoted
   keys and strings. This changes the exported bytes so readers that treat
   these characters as line breaks preserve distinct keys and values.
+  Block output also uses an explicit key when its spelling exceeds 1,024
+  UTF-16 units, so readers using those offsets can read long keys with emoji.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
 - YAML reads a mapping or sequence following a standalone root anchor as
