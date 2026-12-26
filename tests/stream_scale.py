@@ -20,6 +20,10 @@ MAX_GROWTH = 2
 TIMEOUT = 120
 
 
+class MeasurementError(AssertionError):
+    """A failed scale check with a diagnostic suitable for the command line."""
+
+
 def input_sum(rows):
     return ["-n"], "reduce inputs as $r (0; . + ($r.n // 0))", f"{rows}\n".encode()
 
@@ -163,12 +167,12 @@ def main():
             for flags, query, expected in cases[label]:
                 peak, error = measure(args.program, source, flags, query, expected)
                 if error:
-                    raise AssertionError(f"{label}, {query}: {error}")
+                    raise MeasurementError(f"{label}, {query}: {error}")
                 report(label, peak, flags, query)
 
         _, _, error = input_pair(args.program, source, verbose=True)
         if error:
-            raise AssertionError(error)
+            raise MeasurementError(error)
 
         with source.open("wb") as out:
             out.write(b'{"prompt":"')
@@ -210,4 +214,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except MeasurementError as error:
+        raise SystemExit(str(error)) from None

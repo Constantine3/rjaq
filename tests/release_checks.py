@@ -1328,6 +1328,21 @@ class InputFoldChecks(unittest.TestCase):
             self.assertIn("incorrect program result", error)
             self.assertNotIn("private", error)
 
+    def test_scale_cli_reports_measurement_failure_without_paths(self):
+        result = subprocess.run(
+            [sys.executable, ROOT / "tests/stream_scale.py", "/usr/bin/false", "--mib", "1"],
+            env={**os.environ, "TMPDIR": str(self.source.parent)},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 1)
+        for detail in ("status 1", "reduce inputs", "limit 2048 KiB", "each peak < 8192 KiB"):
+            self.assertIn(detail, result.stderr)
+        for rows in (8192, 65536):
+            self.assertRegex(result.stderr, rf"{rows} rows: \d+ KiB")
+        self.assertRegex(result.stderr, r"growth [+-]\d+ KiB")
+        for private in ("Traceback", str(ROOT), str(self.source.parent), "rjaq-scale-"):
+            self.assertNotIn(private, result.stderr)
+
     def test_real_timer_keeps_peak_on_failure(self):
         self.source.touch()
         peak, error = stream_scale.measure(sys.executable, self.source, [], "raise SystemExit(5)", b"")
