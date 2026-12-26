@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass
 from html import unescape
+import json
 import os
 from pathlib import Path
 import posixpath
@@ -10,13 +11,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 
-REQUIRED = {"README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting"}
-# Exact paths only. A translation turns a shared reference into a checked pair.
-SHARED = {
-    "AGENTS.md", "CODE_OF_CONDUCT.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md",
-    ".github/PULL_REQUEST_TEMPLATE.md", "tests/upstream/README.md",
-    "docs/compatibility.md", "docs/ai-benchmarks.md",
-}
+INVENTORY = Path(__file__).with_name("doc-pages.json")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
@@ -100,21 +95,44 @@ def anchors(items):
     return result
 
 
-def discover():
+def discover(report_pending):
+    # #334: move an English path from pending to required with its translation.
+    # A completed pair stays required even if both files and all links vanish.
+    inventory = json.loads(INVENTORY.read_text(encoding="utf-8"))
+    required, pending = inventory["required"], inventory["pending"]
+    if len(pending) > 8 or len(set(required)) != len(required) or set(required) & pending.keys():
+        raise ValueError(f"Invalid or overlapping documentation entries in {INVENTORY.name}")
+    if report_pending:
+        print(f"Pending translations: {len(pending)}")
+        for page, issue in pending.items():
+            print(f"  {page} (#{issue})")
     paths = set()
     for root, directories, files in os.walk("."):
         if root == ".":
             # Git metadata and local build/test output are not documentation.
             directories[:] = [d for d in directories if d not in {".git", "out", ".rattle"}]
         paths.update(str(Path(root) / name) for name in files if name.endswith(".md"))
-    stems = REQUIRED | {path.removesuffix(".md").removesuffix(".zh-CN") for path in paths - SHARED}
     pairs = {}
-    for stem in sorted(stems):
-        en, zh = stem + ".md", stem + ".zh-CN.md"
+    for en in [*required, *pending]:
+        if not en.endswith(".md") or en.endswith(".zh-CN.md"):
+            raise ValueError(f"Expected an English Markdown path in {INVENTORY.name}: {en}")
+        zh = en.removesuffix(".md") + ".zh-CN.md"
+        if en in pending:
+            if type(pending[en]) is not int or pending[en] <= 0:
+                raise ValueError(f"{en} needs a translation issue in {INVENTORY.name}")
+            if en not in paths:
+                raise ValueError(f"Missing pending original {en} (#{pending[en]})")
+            if zh in paths:
+                raise ValueError(f"{zh} exists: move {en} from pending to required in {INVENTORY.name}")
+            continue
         if en not in paths or zh not in paths:
-            raise ValueError(f"Missing or unclassified documentation pair: {en} and {zh}")
+            raise ValueError(f"Missing required documentation pair: {en} and {zh}")
         pairs[en] = zh
         pairs[zh] = en
+    unknown = paths - pairs.keys() - pending.keys()
+    if unknown:
+        stem = min(unknown).removesuffix(".md").removesuffix(".zh-CN")
+        raise ValueError(f"Unclassified pair: {stem}.md and {stem}.zh-CN.md. Register in {INVENTORY.name}")
     return {name: list(sections(name)) for name in sorted(paths)}, pairs
 
 
@@ -127,6 +145,12 @@ def resolve(source, target, label, pairs, destinations):
             # Match /owner/repo/blob/revision/path against known pairs.
             parts = url.path.split("/", 5)
             if len(parts) == 6 and (name := unquote(parts[5])) in pairs:
+                # A PR template needs absolute links that also work in the editor.
+                # Resolve main against this checkout, including localized fragments.
+                if parts[4] == "main":
+                    path = posixpath.relpath(parts[5], posixpath.dirname(source) or ".")
+                    local = url._replace(scheme="", netloc="", path=path).geturl()
+                    return resolve(source, local, label, pairs, destinations)
                 if source.endswith(".zh-CN.md") != name.endswith(".zh-CN.md"):
                     raise ValueError(f"{source} -> {target} must link to {pairs[name]}")
                 parts[5] = pairs[name] if name.endswith(".zh-CN.md") else name
@@ -247,12 +271,17 @@ def facts(section, source, pairs, destinations):
             "table": table, **inline(section.prose)}
 
 
-def paired_sections():
+def paired_sections(*, report_pending=False):
     """Return checked (English, Chinese) sections by stem in document order."""
-    pages, pairs = discover()
+    pages, pairs = discover(report_pending)
     destinations = {path: anchors(items) for path, items in pages.items()}
     checked = {}
     for path, items in pages.items():
+        # A heading, language selector and hidden comments alone are a placeholder.
+        body = "\n".join(s.prose.partition("\n")[2] if s.level else s.prose for s in items)
+        body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", body))
+        if not re.search(r"[^\W\d_]", re.sub(r"English|简体中文", "", body)):
+            raise ValueError(f"{path} is an empty documentation placeholder")
         checked[path] = [facts(section, path, pairs, destinations) for section in items]
         if path in pairs and not any(("", "language switch") in row["links"] for row in checked[path]):
             raise ValueError(f"{path} must switch to {pairs[path]}")

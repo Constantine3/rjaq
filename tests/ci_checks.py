@@ -37,6 +37,67 @@ def check_floating_answers():
                 raise AssertionError(f"accepted {want!r} vs {got!r}")
 
 
+def check_inventory(work, check):
+    """A completed translation cannot revert to a pending English page."""
+    register = work / "scripts/doc-pages.json"
+    inventory = json.loads(register.read_text())
+    log = check(0, f"Pending translations: {len(inventory['pending'])}")
+    for name, issue in inventory["pending"].items():
+        en = work / name
+        zh = en.with_suffix(".zh-CN.md")
+        assert f"{name} (#{issue})" in log
+        en.unlink()
+        check(1, f"Missing pending original {name}")
+        shutil.copy(ROOT / name, en)
+        zh.write_text("译文\n")
+        check(1, f"move {name} from pending to required")
+        zh.unlink()
+
+    for name in (".github/PULL_REQUEST_TEMPLATE.md", "tests/upstream/README.md", "tests/jsonl_order.md"):
+        inventory = json.loads(register.read_text())
+        en = work / name
+        zh = en.with_suffix(".zh-CN.md")
+        guide = work / "docs/guide.zh-CN.md"
+        migrating = name in inventory["pending"]
+        if migrating:
+            del inventory["pending"][name]
+            inventory["required"].append(name)
+            register.write_text(json.dumps(inventory))
+            base = "https://github.com/Constantine3/rjaq/blob/main/.github/" if name.startswith(".github/") else ""
+            en.write_text(f"# Instructions\nEnglish | [简体中文]({base}{zh.name})\n\nRun the checks.\n")
+            zh.write_text(f"# 说明\n[English]({base}{en.name}) | 简体中文\n\n运行检查。\n")
+            if name == "tests/upstream/README.md":
+                check(1, f"must link to {zh.relative_to(work)}")
+                guide.write_text(guide.read_text().replace(name, str(zh.relative_to(work))))
+        check(0, "Benchmark charts are up to date")
+
+        translation = zh.read_text()
+        zh.write_text(f"# 标题\n[English]({en.name}) | 简体中文\n<!-- 说明 -->\n")
+        check(1, f"{zh.relative_to(work)} is an empty documentation placeholder")
+        zh.write_text(translation)
+
+        # Remove inbound navigation as well as the surviving page's switch.
+        incoming = []
+        for doc in (work / "docs").glob("*.md"):
+            original = text = doc.read_text()
+            for target in (name, str(zh.relative_to(work))):
+                text = text.replace(f"](../{target})", "]")
+            if text != original:
+                incoming.append(doc)
+                doc.write_text(text)
+        for missing in ((en,), (zh,), (en, zh)):
+            for path in (en, zh):
+                path.write_text("No language switch.\n")
+            for path in missing:
+                path.unlink()
+            check(1, f"Missing required documentation pair: {name} and {zh.relative_to(work)}")
+        for path in (register, en, *incoming):
+            shutil.copy(ROOT / path.relative_to(work), path)
+        if not migrating:
+            zh.write_text(translation)
+    check(0, "Benchmark charts are up to date")
+
+
 def check_pages(work, check):
     """Exercise the same offline entry point with a moved, nested guide pair."""
     docs = work / "docs"
@@ -94,6 +155,11 @@ printf true
                                  switch="English | [简体中文](build%20notes.zh-CN.md)"))
     zh.write_text(example.format(title="开发", heading="构建！", slug="构建", locale=".zh-CN", runs="次运行",
                                  switch="[English](build%20notes.md) | 简体中文"))
+    register = work / "scripts/doc-pages.json"
+    inventory = json.loads(register.read_text())
+    check(1, "Unclassified pair: docs/moved/build notes.md")
+    inventory["required"].append("docs/moved/build notes.md")
+    register.write_text(json.dumps(inventory))
     for home, target in zip(homes, ("build%20notes.md#build-it-1", "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1")):
         home.write_text(home.read_text() + f"\n[Build](docs/moved/{target}) [First](docs/moved/{target[:-2]})\n")
     check(0, "Benchmark charts are up to date")
@@ -146,6 +212,16 @@ printf true
     ]:
         reject(zh, old, new, diagnostic)
 
+    for home in homes:
+        shutil.copy(ROOT / home.name, home)
+    moved.rename(docs / "archive")
+    check(1, "Missing required documentation pair: docs/moved/build notes.md")
+    inventory["required"][-1] = "docs/archive/build notes.md"
+    register.write_text(json.dumps(inventory))
+    check(0, "Benchmark charts are up to date")
+    (docs / "archive").rename(moved)
+    inventory["required"][-1] = "docs/moved/build notes.md"
+    register.write_text(json.dumps(inventory))
     for doc in (en, zh):
         doc.write_text(doc.read_text() + "\n[Moved]( ../missing.md )\n")
     check(1, "build notes.md -> ../missing.md")
@@ -153,8 +229,7 @@ printf true
     check(1, "build notes.md and docs/moved/build notes.zh-CN.md")
     en.unlink()
     moved.rmdir()
-    for home in homes:
-        shutil.copy(ROOT / home.name, home)
+    shutil.copy(ROOT / "scripts/doc-pages.json", register)
     unknown = docs / "unclassified.md"
     unknown.write_text("# New page")
     check(1, "docs/unclassified.md and docs/unclassified.zh-CN.md")
@@ -389,8 +464,8 @@ def check_benchmarks(work, check):
         doc.write_text(doc.read_text().replace("3.00 ms", "99.00 ms"))
     check(1, "benchmark figures do not match a single")
     # The complete comparison remains verifiable without any homepage charts.
-    for doc in docs:
-        doc.write_text(home(doc))
+    for doc, prose in zip(docs, ("A command-line query tool.", "命令行查询工具。")):
+        doc.write_text(home(doc) + prose + "\n")
     check(0, ok)
     chart = work / "docs/budget-benchmarks.zh-CN.svg"
     original_chart = chart.read_text()
@@ -473,6 +548,7 @@ def main():
             log = run.stdout + run.stderr
             if run.returncode != code or diagnostic not in log:
                 raise AssertionError(f"expected {code} and {diagnostic!r}, got {run.returncode}\n{log}")
+            return log
 
         check(0, "Benchmark charts are up to date")
         main = work / "src/main.rt"
@@ -490,6 +566,7 @@ def main():
         changelog.write_text(re.sub(r"/releases/tag/v[\d.]+", "/releases/tag/v999.0.0", original, count=1))
         check(1, "Mismatch in CHANGELOG release headings")
         changelog.write_text(original)
+        check_inventory(work, check)
         check_pages(work, check)
         check_benchmarks(work, check)
         check_standalone_suites(work)

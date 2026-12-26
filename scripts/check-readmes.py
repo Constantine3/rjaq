@@ -122,7 +122,7 @@ def check_charts(measured, measurements):
 def main():
     success = True
     try:
-        paired_sections()
+        paired_sections(report_pending=True)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         success = False

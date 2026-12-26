@@ -1,0 +1,21 @@
+{
+  "required": [
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "docs/guide.md",
+    "docs/roadmap.md",
+    "docs/scripting.md",
+    "tests/jsonl_order.md"
+  ],
+  "pending": {
+    ".github/PULL_REQUEST_TEMPLATE.md": 382,
+    "AGENTS.md": 381,
+    "CODE_OF_CONDUCT.md": 382,
+    "SECURITY.md": 382,
+    "THIRD_PARTY_NOTICES.md": 383,
+    "docs/ai-benchmarks.md": 342,
+    "docs/compatibility.md": 379,
+    "tests/upstream/README.md": 380
+  }
+}
