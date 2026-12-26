@@ -38,4 +38,5 @@ jobs:
       - name: Build with Rattle proofs and run native, CLI and differential tests
         env:
           RJAQ_PREBUILT: '1'
+          RJAQ_CI_SCALE: '1'
         run: ./scripts/ci.sh core
