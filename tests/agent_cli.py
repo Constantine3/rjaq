@@ -250,6 +250,30 @@ class AgentCLI(unittest.TestCase):
                 p = run(self.program, ["-r", query], data)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_delimited_identifier_types(self):
+        row = b'["-042","042","true",""]\n'
+        strings = b'[["-042","042","true",""],["string","string","string","string"]]\n'
+        for fmt, wire, decoded, reference in [
+            ("tsv", b'-042\t042\ttrue\t\n',
+             b'[[-42,42,true,null],["number","number","boolean","null"]]\n',
+             b'[["-042",42,true,null],["string","number","boolean","null"]]\n'),
+            ("csv", b'"-042","042","true",""\n', strings, strings),
+        ]:
+            if self.jq:
+                with self.subTest(program=self.jq, fmt=fmt):
+                    p = run(self.jq, ["-r", "@" + fmt], row)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, wire, b""))
+            for program, want in [(self.program, decoded), (self.reference, reference)]:
+                if not program:
+                    continue
+                with self.subTest(program=program, fmt=fmt):
+                    encoded = run(program, ["-r", "to" + fmt], row)
+                    self.assertEqual((encoded.returncode, encoded.stdout, encoded.stderr), (0, wire, b""))
+                    p = run(program, ["-c", "--from", fmt, "[., map(type)]"], encoded.stdout)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+                    p = run(program, ["-c", f"to{fmt} | from{fmt} | [., map(type)]"], row)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+
     def test_dynamic_formatter(self):
         for name, data, want in [
             ("text", b'"hello"', b'"hello"\n'),
