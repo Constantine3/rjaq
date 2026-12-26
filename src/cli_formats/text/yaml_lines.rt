@@ -328,12 +328,21 @@ fn continued_string(
         properties.push_str(property);
         properties.push(' ');
         node = rest.trim_start_matches(horizontal);
+        let after_property = next;
         while node.is_empty() || node.starts_with('#') {
             let Some(&raw) = lines.get(next) else { return Ok(None); };
             next += 1;
             node = raw.trim_start_matches(horizontal);
             if node.is_empty() || node.starts_with('#') { continue; }
             if let Some(level) = parent && !inside_entry(raw, level)? {
+                // Keep a separate tag and anchor on the original empty
+                // entry. Replaying the second property on its own would
+                // let it claim a sibling as a root-level continuation.
+                if string && after_property > *i {
+                    *i = after_property;
+                    properties.pop();
+                    return Ok(Some(properties));
+                }
                 return Ok(None);
             }
             // After an anchor alone, a tag on a mapping key belongs to
@@ -418,6 +427,7 @@ pub(super) fn prepare(
             pending_parent = Some(parent);
         }
         let joined;
+        let mut property_parent = None;
         let mut line = line;
         let mut raw = raw;
         if value.starts_with('!') || value.starts_with('&') {
@@ -430,6 +440,7 @@ pub(super) fn prepare(
             if let Some(level) = level && prefix.trim_matches(horizontal).is_empty() {
                 inside_entry(raw, level)?;
             }
+            property_parent = level;
             parent = level.unwrap_or(0);
             if let Some(node) = continued_string(value, &lines, &mut i, level)? {
                 joined = format!("{}{}", prefix, node);
@@ -466,7 +477,9 @@ pub(super) fn prepare(
             let mut normalized = prefix.to_string();
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
             emit(gap, &normalized)?;
-        } else if tagged && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*')) {
+        } else if let Some(parent) = property_parent
+            && tagged && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*'))
+        {
             if item(value) || explicit_key(value).is_some() {
                 return Err("invalid YAML plain scalar".to_string());
             }
