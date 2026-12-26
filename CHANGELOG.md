@@ -17,12 +17,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
-- Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
-  CBOR and reads through `input` or `inputs`. Malformed records still return 5.
-  See the [upgrade check](docs/scripting.md).
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
+  CBOR and reads through `input` or `inputs`. Malformed records still return 5.
+  See the [upgrade check](docs/scripting.md).
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
