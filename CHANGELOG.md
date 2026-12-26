@@ -31,6 +31,9 @@ where you can download the binaries and checksums. Dates are in UTC.
   A failed replay clears the local rehearsal receipt.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
+- YAML output now escapes U+0080–U+0084, U+0086–U+009F, U+FFFE and U+FFFF
+  in keys and strings, including text that already needs quotes. Other YAML
+  readers can now read these values after an export or in-place edit.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
 
