@@ -35,6 +35,126 @@ def check_floating_answers():
                 raise AssertionError(f"accepted {want!r} vs {got!r}")
 
 
+def check_pages(work, check):
+    """Exercise the same offline entry point with a moved, nested guide pair."""
+    docs = work / "docs"
+    moved = docs / "moved"
+    moved.mkdir()
+    en, zh = moved / "build notes.md", moved / "build notes.zh-CN.md"
+    homes = [work / "README.md", work / "README.zh-CN.md"]
+    example = """`preamble`
+
+# {title}
+
+{switch}
+
+[Earlier](#previous) [Local](#{slug}-1)
+![Image](../rjaq-logo.png)
+![Benchmark](../public-benchmarks{locale}.svg)
+[![Logo]( ../rjaq-logo.png )]( ../guide{locale}.md )
+
+## {heading}
+
+<a id="previous"></a>
+`[example](missing.md)`
+
+4. First
+5. Second
+10. Run
+    {title}
+
+- One
+- Two
+
+## {heading}
+
+| ID | {title} |
+| --- | --- |
+| alpha | {heading} |
+| beta | {title} |
+
+| Tool | CPU | RSS | {title} |
+| --- | --- | --- | --- |
+| rjaq | -5.0% | +3.0% | 3 {runs} |
+| jq | 12 ms | 13 MiB | 3 {runs} |
+
+```sh
+printf true
+# true
+[example](missing.md)
+```
+"""
+    en.write_text(example.format(title="Development", heading="Build it!", slug="build-it", locale="", runs="runs",
+                                 switch="English | [简体中文](build%20notes.zh-CN.md)"))
+    zh.write_text(example.format(title="开发", heading="构建！", slug="构建", locale=".zh-CN", runs="次运行",
+                                 switch="[English](build%20notes.md) | 简体中文"))
+    for home, target in zip(homes, ("build%20notes.md#build-it-1", "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1")):
+        home.write_text(home.read_text() + f"\n[Build](docs/moved/{target}) [First](docs/moved/{target[:-2]})\n")
+    check(0, "Benchmark charts are up to date")
+
+    def reject(path, old, new, diagnostic):
+        original = path.read_text()
+        assert old in original, old
+        path.write_text(original.replace(old, new, 1))
+        check(1, diagnostic)
+        path.write_text(original)
+
+    reject(homes[1], "%E6%9E%84%E5%BB%BA-1", "构建", "Mismatch in README section")
+    reject(homes[1], "[安装](#安装) · [性能对比](#性能对比)", "[安装](#性能对比) · [性能对比](#安装)",
+           "Mismatch in README section")
+    target = "docs/moved/build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA"
+    reject(homes[1], f"[Build]({target}-1) [First]({target})", f"[Build]({target}) [First]({target}-1)",
+           "Mismatch in README section")
+    reject(homes[0], "build-it-1", "build-it-2", "README.md -> docs/moved/build%20notes.md#build-it-2")
+    reject(homes[1], "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1", "build%20notes.md#build-it-1",
+           "README.zh-CN.md -> docs/moved/build%20notes.md#build-it-1")
+    reject(zh, "[English](build%20notes.md)", "", "must switch to docs/moved/build notes.md")
+    reject(en, "build%20notes.zh-CN.md", "../guide.zh-CN.md", "must switch to docs/moved/build notes.zh-CN.md")
+    reject(zh, 'id="previous"', 'id="other"', "build notes.zh-CN.md -> #previous")
+    reject(zh, "../rjaq-logo.png", "lost.png", "build notes.zh-CN.md -> lost.png")
+    reject(zh, "( ../guide.zh-CN.md )", "( lost.md )", "build notes.zh-CN.md -> lost.md")
+    reject(zh, "( ../rjaq-logo.png )", "( lost.png )", "build notes.zh-CN.md -> lost.png")
+    reject(zh, "public-benchmarks.zh-CN.svg", "public-benchmarks.svg",
+           "build notes.zh-CN.md -> ../public-benchmarks.svg has the wrong image language")
+    reject(work / "AGENTS.md", "docs/ai-benchmarks.md#stable-releases", "docs/lost.md", "AGENTS.md -> docs/lost.md")
+    reject(work / "CHANGELOG.md", "ai-benchmarks.md#stable-releases", "ai-benchmarks.md#lost",
+           "CHANGELOG.md -> docs/ai-benchmarks.md#lost")
+    for old, new, diagnostic in [
+        ("`preamble`", "`different`", "section 0 inline code"),
+        ("## 构建", "### 构建", "heading levels"),
+        ("4. First", "6. First", "lists"),
+        ("- One", "1. One", "lists"),
+        ("- Two", "", "lists"),
+        ("| beta | 开发 |", "| beta |", "table"),
+        ("-5.0%", "+5.0%", "table"),
+        ("12 ms", "12 MiB", "table"),
+        ("-5.0% | +3.0%", "+3.0% | -5.0%", "table"),
+        ("| alpha | 构建！ |\n| beta | 开发 |", "| beta | 开发 |\n| alpha | 构建！ |", "table"),
+        ("printf true", "printf false", "commands and examples"),
+        ("# true", "# false", "commands and examples"),
+    ]:
+        reject(zh, old, new, diagnostic)
+
+    for doc in (en, zh):
+        doc.write_text(doc.read_text() + "\n[Moved]( ../missing.md )\n")
+    check(1, "build notes.md -> ../missing.md")
+    zh.unlink()
+    check(1, "build notes.md and docs/moved/build notes.zh-CN.md")
+    en.unlink()
+    moved.rmdir()
+    for home in homes:
+        shutil.copy(ROOT / home.name, home)
+    unknown = docs / "unclassified.md"
+    unknown.write_text("# New page")
+    check(1, "docs/unclassified.md and docs/unclassified.zh-CN.md")
+    unknown.unlink()
+    for name in ("guide.md", "guide.zh-CN.md"):
+        (docs / name).unlink()
+    check(1, "docs/guide.md and docs/guide.zh-CN.md")
+    for name in ("guide.md", "guide.zh-CN.md"):
+        shutil.copy(ROOT / "docs" / name, docs)
+
+
 def check_standalone_suites(work):
     """Record the actual --no-build invocations without a compiler or reference programs."""
     expected = [f"tests/{name}.py" for name in (
@@ -160,108 +280,6 @@ def check_planner_failure(work):
             or (output / "expected.stderr").read_bytes() != b""):
         raise AssertionError(report)
     replay_failure(report["program"], output, report)
-
-
-def check_pages(work, check):
-    """Exercise the same offline entry point with a moved, nested guide pair."""
-    docs = work / "docs"
-    moved = docs / "moved"
-    moved.mkdir()
-    en, zh = moved / "build notes.md", moved / "build notes.zh-CN.md"
-    homes = [work / "README.md", work / "README.zh-CN.md"]
-    example = """`preamble`
-
-# {title}
-
-{switch}
-
-[Earlier](#previous) [Local](#{slug}-1)
-![Image](../rjaq-logo.png)
-![Benchmark](../public-benchmarks{locale}.svg)
-
-## {heading}
-
-<a id="previous"></a>
-`[example](missing.md)`
-
-4. First
-5. Second
-
-- One
-- Two
-
-## {heading}
-
-| ID | {title} |
-| --- | --- |
-| alpha | {heading} |
-| beta | {title} |
-
-```sh
-printf true
-# true
-[example](missing.md)
-```
-"""
-    en.write_text(example.format(title="Development", heading="Build it!", slug="build-it", locale="",
-                                 switch="English | [简体中文](build%20notes.zh-CN.md)"))
-    zh.write_text(example.format(title="开发", heading="构建！", slug="构建", locale=".zh-CN",
-                                 switch="[English](build%20notes.md) | 简体中文"))
-    for home, target in zip(homes, ("build%20notes.md#build-it-1", "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1")):
-        home.write_text(home.read_text() + f"\n[Build](docs/moved/{target})\n")
-    check(0, "Benchmark charts are up to date")
-
-    def reject(path, old, new, diagnostic):
-        original = path.read_text()
-        assert old in original, old
-        path.write_text(original.replace(old, new, 1))
-        check(1, diagnostic)
-        path.write_text(original)
-
-    reject(homes[1], "%E6%9E%84%E5%BB%BA-1", "构建", "Mismatch in README section")
-    reject(homes[0], "build-it-1", "build-it-2", "README.md -> docs/moved/build%20notes.md#build-it-2")
-    reject(homes[1], "build%20notes.zh-CN.md#%E6%9E%84%E5%BB%BA-1", "build%20notes.md#build-it-1",
-           "README.zh-CN.md -> docs/moved/build%20notes.md#build-it-1")
-    reject(zh, "[English](build%20notes.md)", "", "must switch to docs/moved/build notes.md")
-    reject(en, "build%20notes.zh-CN.md", "../guide.zh-CN.md", "must switch to docs/moved/build notes.zh-CN.md")
-    reject(zh, 'id="previous"', 'id="other"', "build notes.zh-CN.md -> #previous")
-    reject(zh, "../rjaq-logo.png", "lost.png", "build notes.zh-CN.md -> lost.png")
-    reject(zh, "public-benchmarks.zh-CN.svg", "public-benchmarks.svg",
-           "build notes.zh-CN.md -> ../public-benchmarks.svg has the wrong image language")
-    reject(work / "AGENTS.md", "docs/ai-benchmarks.md#stable-releases", "docs/lost.md", "AGENTS.md -> docs/lost.md")
-    reject(work / "CHANGELOG.md", "ai-benchmarks.md#stable-releases", "ai-benchmarks.md#lost",
-           "CHANGELOG.md -> docs/ai-benchmarks.md#lost")
-    for old, new, diagnostic in [
-        ("`preamble`", "`different`", "section 0 inline code"),
-        ("## 构建", "### 构建", "heading levels"),
-        ("4. First", "6. First", "lists"),
-        ("- One", "1. One", "lists"),
-        ("- Two", "", "lists"),
-        ("| beta | 开发 |", "| beta |", "table"),
-        ("| alpha | 构建！ |\n| beta | 开发 |", "| beta | 开发 |\n| alpha | 构建！ |", "table"),
-        ("printf true", "printf false", "commands and examples"),
-        ("# true", "# false", "commands and examples"),
-    ]:
-        reject(zh, old, new, diagnostic)
-
-    for doc in (en, zh):
-        doc.write_text(doc.read_text() + "\n[Moved](../missing.md)\n")
-    check(1, "build notes.md -> ../missing.md")
-    zh.unlink()
-    check(1, "build notes.md and docs/moved/build notes.zh-CN.md")
-    en.unlink()
-    moved.rmdir()
-    for home in homes:
-        shutil.copy(ROOT / home.name, home)
-    unknown = docs / "unclassified.md"
-    unknown.write_text("# New page")
-    check(1, "docs/unclassified.md and docs/unclassified.zh-CN.md")
-    unknown.unlink()
-    for name in ("guide.md", "guide.zh-CN.md"):
-        (docs / name).unlink()
-    check(1, "docs/guide.md and docs/guide.zh-CN.md")
-    for name in ("guide.md", "guide.zh-CN.md"):
-        shutil.copy(ROOT / "docs" / name, docs)
 
 
 def check_benchmarks(work, check):

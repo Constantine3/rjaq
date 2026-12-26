@@ -20,10 +20,13 @@ SHARED = {
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-LINK = re.compile(r'(!?)\[([^\[\]]*)\]\((<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)')
+LINK = re.compile(r'(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*'
+                  r'(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\s*\)')
 HTML_LINK = re.compile(r'<(a|img)\b[^>]*?\b(?:href|src)=["\']([^"\']+)["\']', re.I)
 ANCHOR = re.compile(r'<a\b[^>]*?\b(?:name|id)=["\']([^"\']+)["\']', re.I)
-NUMBER = re.compile(r"\d+(?:[.,]\d+)*%?")
+NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d+)*%?")
+MEASUREMENT = re.compile(r"[+−-]?\d+(?:[.,]\d+)*\s*(?:%|×|[KMGT]?i?B(?:/s)?|[nmµμ]?s)(?![A-Za-z])")
+ITEM = re.compile(r"^( *)(?:([-*+])|(\d+)[.)])[ \t]+")
 
 
 @dataclass
@@ -39,6 +42,7 @@ def sections(path):
     """Keep the original headings and bodies for review, including section zero."""
     level, heading, fence = 0, "", ""
     comment = False
+    list_indent = 0
     body, prose, examples = [], [], []
     for line in Path(path).read_text(encoding="utf-8").splitlines(keepends=True):
         if fence:
@@ -55,11 +59,21 @@ def sections(path):
             yield Section(level, heading, "".join(body), "".join(prose), examples)
             level, heading = len(match[1]), match[2]
             body, prose, examples = [], [heading + "\n"], []
+            list_indent = 0
             continue
-        elif line.startswith(("    ", "\t")):
-            examples.append([line.rstrip()])
         else:
-            prose.append(line)
+            # Inside a list, indented code starts four columns beyond
+            # the item content. "10. " already occupies four columns.
+            expanded = line.expandtabs(4)
+            indent = len(expanded) - len(expanded.lstrip(" "))
+            if line.strip() and indent >= list_indent + 4:
+                examples.append([line.rstrip()])
+            else:
+                if item := ITEM.match(line):
+                    list_indent = item.end()
+                elif line.strip() and indent < list_indent:
+                    list_indent = 0
+                prose.append(line)
         body.append(line)
     if fence:
         raise ValueError(f"{path} has an unclosed code fence")
@@ -152,7 +166,7 @@ def lists(lines):
     indent = None
     blank = False
     for line in lines:
-        item = re.match(r"^( *)(?:([-*+])|(\d+)[.)])\s+", line)
+        item = ITEM.match(line)
         if item:
             space, bullet, start = item.groups()
             key = len(space), bool(bullet)
@@ -185,29 +199,36 @@ def tables(lines, inline):
             rows.append(cells(row))
         if any(len(row) != len(separator) for row in rows):
             raise ValueError(f"Invalid table dimensions at {lines[i - 1]}")
-        result.append([[(cell, inline(cell)) for cell in row] for row in rows])
+        result.append([[(cell, inline(cell), MEASUREMENT.findall(cell)) for cell in row] for row in rows])
     return result
 
 
 def table_order(tables, translation):
     # A translated row need not share any prose. Keep cells such as tool names
     # when they occur on both sides, as well as links, code and numeric facts.
-    common = {cell for table in translation for row in table for cell, _ in row}
-    return [[[(cell if cell in common or NUMBER.match(cell) else None, facts)
-              for cell, facts in row] for row in table] for table in tables]
+    common = {cell for table in translation for row in table for cell, _, _ in row}
+    return [[[(cell if cell in common else None, facts, units)
+              for cell, facts, units in row] for row in table] for table in tables]
+
+
+def link_targets(visible):
+    # The outer link and the image have independent destinations.
+    matches = [(m.start(), *m.groups()) for m in LINK.finditer(visible)]
+    for offset, _, label, _ in matches.copy():
+        matches.extend((offset + 1 + m.start(), *m.groups()) for m in LINK.finditer(label))
+    matches.extend((m.start(), m[1], "", m[2]) for m in HTML_LINK.finditer(visible))
+    for _, kind, label, target in sorted(matches):
+        yield kind, label, target.strip("<>")
 
 
 def facts(section, source, pairs, destinations):
     def inline(text):
         code = CODE.findall(text)
         visible = CODE.sub("", text)
-        links = []
-        for kind, target in HTML_LINK.findall(visible):
-            links.append((kind, resolve(source, target, "", pairs, destinations)))
-        for image, label, target in LINK.findall(visible):
-            links.append((image, resolve(source, target.strip("<>"), label, pairs, destinations)))
-        prose = LINK.sub(r"\2", visible)
-        return {"links": Counter(links), "inline code": Counter(value for _, value in code),
+        links = [(kind, resolve(source, target, label, pairs, destinations))
+                 for kind, label, target in link_targets(visible)]
+        prose = LINK.sub(r"\2", LINK.sub(r"\2", visible))
+        return {"links": links, "inline code": Counter(value for _, value in code),
                 "numbers": Counter(NUMBER.findall(prose))}
 
     lines = section.prose.splitlines()
