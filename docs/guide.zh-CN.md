@@ -1028,7 +1028,10 @@ GitHub Actions 通过 `RJAQ_CI_FORWARD=1` 额外检查从固定 Linux x86-64 发
 列出当前选项。每次运行都检查新生成的报告，要求 22 项通过，另有一项新增的选项发现能力。
 
 用本地编译器时运行 `./scripts/ci.sh core`。计划器不一致时，`out/core/planner/failure.json`
-会保存用例和两条命令，输入保存在 `out/core/planner/input.jsonl`。
+会保存用例，输入保存在 `out/core/planner/input.jsonl`。通常需要重放 `ordinary` 和
+`optimized` 两条命令。分组限制检查只重放 `direct`，因为整批读取的对照命令无法执行该限制。
+将保存的参数传给 `program` 并送入保存的输入。把报告中的退出状态及同目录下的标准输出、
+标准错误文件与预期结果对比。
 升级检查失败时会输出用例、报告目录和重放命令。请填入用例名并指定新目录。
 发布验证会对比上一发布版和候选版的两个可执行文件，生成新的 `upgrade.json`，
 并检查上游测试套件和性能。
