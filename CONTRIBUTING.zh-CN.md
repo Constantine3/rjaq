@@ -21,7 +21,7 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 先查阅[变更记录](CHANGELOG.zh-CN.md)和[已有问题](https://github.com/Constantine3/rjaq/issues)。
 [提交问题](https://github.com/Constantine3/rjaq/issues/new/choose)时，请注明版本、运行平台、
 命令、最小输入、预期和实际输出、标准错误及退出码。报告兼容性问题时，请注明 jq 或 jaq
-的确切版本，并查阅[已知差异](docs/compatibility.md)。
+的确切版本，并查阅[已知差异](docs/compatibility.zh-CN.md)。
 
 公开报告和测试请使用模拟数据，删除凭据、私密提示词、标识符和本地路径。
 如怀疑存在安全问题，请按 [SECURITY.md](SECURITY.md) 中的说明私下报告。

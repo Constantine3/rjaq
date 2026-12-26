@@ -1,0 +1,212 @@
+# 与 jq 和 jaq 的兼容性
+
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
+[English](compatibility.md) | 简体中文
+
+[使用指南](guide.zh-CN.md) · [升级脚本](scripting.zh-CN.md) · [AI 基准测试](ai-benchmarks.md)
+
+正式版的差异见[脚本调用选项](#脚本调用选项)、[jaq 类型转换](#jaq-类型转换)、
+[流式过滤器](#流式过滤器)和 [JSON 文本序列](#json-文本序列)。
+下文的格式示例在 x86-64 Linux 上使用 [jaq 的 6ff4cef 修订版](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)复现，
+结果仅适用于该修订版。要对比结果，请将命令中的 `jaq` 换成 `rjaq` 再运行一次。
+[原生测试](../src/tests.rt)覆盖转换过滤器，[命令行测试](../tests/flags.py)检查可执行文件读写的字节。
+
+## 一个负数被拆成两条记录
+
+```sh
+printf '%s\n' '-042' | jaq -cs .
+printf '%s\n' '[-042]' | jaq -c .
+jaq -nc '"-042" | [fromjson]'
+```
+
+第一条和第三条命令都输出 `[0,42]` 并成功退出，第二条命令失败，退出码为 5。
+[XJON 语法](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L35-L40)明确允许 `-042`。作为对照，`042` 和 `+042` 都只产生一个输入值，
+而 `jaq -n -- '-042'` 会把过滤器中的字面量求值为 `-42`。
+[输入读取器](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-json/src/read.rs#L114-L128)使用 hifijson 0.5.1。它的[数字扫描器](https://github.com/01mf02/hifijson/blob/62eb097afa7f777f5da35f89cfd40296bc14048a/src/num.rs#L80-L104)读到负号后紧跟的零时，
+就会结束对整数部分的扫描。
+
+在这三条命令中，rjaq 都读出一个负数，输出 `[-42]`。
+即使整数超出有符号 64 位范围，rjaq 也会去掉前导零。
+例如，`-009223372036854775809` 与 `-9223372036854775809` 比较时相等。
+恒等过滤器会保留小数和指数的原始写法。
+
+## YAML 改变字符串类型并合并键
+
+```sh
+printf '%s\n' '{"a ":1,"a":2}' | jaq --to yaml | jaq -c --from yaml
+jaq -nc '["+1", ".5", "amy "] | toyaml | fromyaml'
+```
+
+第一条管道执行成功，却只输出 `{"a":2}`。第一个键末尾的空格丢失，第二个值覆盖了第一个值。
+第二条命令输出 `[1,0.5,"amy"]`。[YAML 写入器](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/yaml.rs#L148-L173)没有给这些标量加引号。
+rjaq 会加上引号，保留两个不同的键、字符串类型和末尾的空格。
+
+### 文件末尾的块文本
+
+```sh
+printf 'prompt: |\n  answer briefly' | jaq -c --from yaml '.prompt'
+printf 'prompt: |\n  answer briefly\n' | jaq -c --from yaml '.prompt'
+```
+
+指定修订版的 jaq 对两种输入都返回 `"answer briefly\n"`。
+rjaq 遵循 [YAML 1.2.2 对块标量末尾换行的处理规则](https://yaml.org/spec/1.2.2/#8112-block-chomping-indicator)，仅在原文以换行结尾时保留该换行。
+用 rjaq 运行第一条命令得到 `"answer briefly"`，第二条得到 `"answer briefly\n"`。
+
+### 较长的映射键
+
+[YAML 对隐式键的长度限制](https://yaml.org/spec/1.2.2/#822-block-mappings)为 1,024 个 Unicode 字符，引号和转义字符也计入长度。
+指定修订版的 jaq 可能写出更长的隐式键，导致它自己的块映射读取器无法读回。
+rjaq 会用问号将这类键标记为显式键。
+
+### 每个文档的锚点相互独立
+
+```sh
+printf '%s\n' '--- &v 1' '--- *v' | jaq -c --from yaml .
+```
+
+指定修订版的 jaq 会输出两次 `1`。rjaq 先输出第一个值，然后报告第二个文档中有未知别名，
+以退出码 5 结束。请在别名所在的文档中定义锚点。命令行工具会先读取完整的 UTF-8 文本，
+再按需逐个解析文档，因此只请求第一个文档的过滤器可以成功执行。
+
+## TOML 无法读回空键
+
+```sh
+printf '%s\n' '{"":1}' | jaq --to toml
+printf '%s\n' '{"":1}' | jaq --to toml | jaq -c --from toml
+```
+
+[TOML 写入器](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/toml.rs#L68-L78)输出 ` = 1`。尽管该输入属于[文档列出的可往返转换范围](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L239-L242)，
+读回这一行仍会失败，退出码为 5。rjaq 输出 `"" = 1`，两种读取器都能读回。
+
+## XML 属性的定界符与属性值中的引号冲突
+
+```sh
+printf '%s\n' "<p title='say \"hi\"'/>" | jaq --from xml --to xml .
+```
+
+[XML 写入器](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/xml.rs#L147-L160)输出 `<p title="say "hi""/>`，无法解析为 XML。
+[手册](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L349-L352)说明实体会原样保留。对这个输入，使用单引号作为属性值的定界符，
+就能完整保留原值，无需解码或重新编码任何实体。rjaq 采用这种做法，
+只有在构造出的值同时包含两种引号时，才会将其中的双引号转义为 `&quot;`。
+
+## 按非标准数值键分组
+
+标准 JSON 不包含 `NaN`。在 XJON 中，`NaN` 与自身不相等，即使它位于数组或对象中也是如此。
+因此，每个这样的键都单独成组。从 0.4.0 起，如果两个键在相互比较时都小于对方，
+`group_by` 会按出现顺序的逆序排列。这样，即使重复行的数量发生变化，
+流式汇总与普通求值器的结果也能保持一致。jaq 3.2.0 和较早的 rjaq 正式版可能给出不同的组间顺序。
+如果需要在不同实现间保持顺序一致，请在分组前将非标准键规范化。
+
+## 脚本调用选项
+
+[命令行用例](../tests/agent_cli.py)将 [rjaq 0.15.0](guide.zh-CN.md#构建)
+与官方发布的 [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) 和 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) 进行对比。
+[上游测试套件](../tests/upstream/README.md)使用较新的 jaq 开发版快照。
+
+[rjaq v0.14.0 正式版](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0)不接受 `trimstr` 和 `totype`，使用 `-o .csv` 时写出 CSV。
+在 0.15.0 中，[#20](https://github.com/Constantine3/rjaq/pull/20)新增了这两个过滤器，并将该文件名对应的默认输出格式改为 JSON。
+[使用指南](guide.zh-CN.md#过滤器与隐藏文件)给出了 0.14.0 的替代写法，
+也说明了如何在这两个版本中用 `--to json` 强制输出 JSON。
+
+```sh
+python3 tests/agent_cli.py ./bazel-bin/rjaq --jq jq --reference jaq
+```
+
+- jq 的 [`trimstr` 用例](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/jq.test#L1528-L1542)覆盖字符串两端和空模式。
+  rjaq 的源码测试还检查了重叠模式、生成器产生的多个参数和多字节文本。
+- jaq 的 [`-o` 示例](https://github.com/01mf02/jaq/blob/v3.2.0/docs/cli.dj#L198-L220)根据目标文件的扩展名选择 TOML 或 JSON。
+  jaq 3.2.0 和 rjaq 0.15.0 都能写入文件名达到长度上限的文件，
+  也能在所有输入都处理成功后替换其中一个输入文件。
+  无论读写，文件名开头的单个点本身都不表示后面是扩展名。
+- 以文件为输入时，`-i` 会逐个改写输入文件。若另用 `-o` 指定独立的目标文件，
+  成功后该文件为空。如果目标指向某个输入文件，jaq 3.2.0 和 rjaq 0.14.0 正式版
+  可能清空该输入并以退出码 0 结束。为避免数据丢失，rjaq 0.15.0 会在改写任何文件之前
+  以退出码 2 结束。它比较文件名和解析后的父目录。即使通过符号链接访问父目录，
+  检查仍然生效。路径最后一级的不同硬链接和符号链接仍视为不同的目录项。
+- 三种工具都支持用 `--args` 传入字符串位置参数，用 `--argjson` 传入具名 JSON 参数。
+  jq 和 rjaq 允许在同一条命令中用 `--jsonargs` 和 `--args` 切换模式。
+  如果一个位置参数的值不完整或包含多个值，两者都以退出码 2 结束。
+  rjaq 在此接受与具名 JSON 参数相同的 XJON 扩展，包括 `+3`。
+  无效的 `--argjson` 参数仍对应退出码 5。
+- jq 和 rjaq 都支持 `--unbuffered`，标准输入尚未关闭时就能输出结果。
+  rjaq 默认也会在每条记录结束时刷新输出。带内存预算的分组计划仍沿用整批输出规则，
+  要么输出全部结果，要么完全不输出。
+- jaq 3.2.0 不接受 `--jsonargs` 和 `--unbuffered`。
+  [JSON 错误格式](guide.zh-CN.md#脚本调用选项)是 rjaq 特有的功能。
+  两个对照工具都不接受 `--json-errors`。不加该选项，rjaq 仍可输出默认的文本错误和不带标签的分组统计。
+  可选的诊断字段 `code` 用于区分不支持的限制（`unsupported_group_plan`，
+  涵盖 `usage` 和 `io` 两种路径）、不同键的数量超限（`group_limit_exceeded`）、
+  内存预算容不下工作集（`group_budget_exceeded`）、禁止溢写（`spill_disabled`）
+  和溢写文件操作失败（`spill_io_error`）。编译和输入解析错误分别使用
+  `invalid_filter` 和 `invalid_input`。这也包括状态码为 0 的序列恢复诊断。
+  若错误码缺失或无法识别，请改用 `category` 和 `status`。
+  过滤器自定义的错误、统计信息和 `--stream-errors` 数据不会增加错误码。
+
+## jaq 类型转换
+
+[jaq 3.2.0](https://github.com/01mf02/jaq/blob/v3.2.0/jaq-json/src/defs.jq#L1-L4) 和 [rjaq 0.15.0](#脚本调用选项) 都提供 `totype(p; e)`。
+它可以从一个字符串产生多个结果。例如，`"1 false 2" | totype(isnumber; null)`
+依次产生 `1`、`null` 和 `2`。JSON 解析错误会传给调用方。
+
+对于 `tonumber`，rjaq 保持与 jq 1.8.2 一致的只转换一个数字的行为。
+输入为 `"1 2"` 时，两者执行 `[try tonumber catch null]` 都得到 `[null]`，
+而 jaq 3.2.0 返回 `[1,2]`。内置过滤器测试分别核对这些结果，还覆盖尾部空白和格式错误的文本。
+
+jaq 正式版和本地验证所用的开发版都显示 `jaq 3.2.0`。
+请将 `--jaq-release` 与官方二进制文件及对应版本的源码一起使用。
+[过滤器测试套件](../tests/filters.py)检查正式版中的 260 个签名，不包括交互式 `repl`。
+开发版套件使用单独的清单，其中以 `fromlogfmt` 和 `tologfmt` 取代了 `totype`。
+
+```sh
+release=$(command -v jaq)
+python3 tests/builtins.py ./bazel-bin/rjaq --jaq-release "$release"
+python3 tests/filters.py ./bazel-bin/rjaq --jaq-release "$release" --source /path/to/jaq-3.2.0
+```
+
+## 流式过滤器
+
+[流式处理用例](../tests/streaming.py)包含 [jq 1.8.2 手册中的示例](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/man.test#L956-L968)。
+测试核对输出字节、退出码和诊断信息，包括各命令行工具的错误前缀。
+jaq 3.2.0 报告这三个过滤器均未定义，退出码为 3。
+
+```sh
+python3 tests/streaming.py ./bazel-bin/rjaq --jq jq
+python3 tests/stream_scale.py ./bazel-bin/rjaq
+```
+
+- `tostream` 按插入顺序遍历已解析的值。解析时已经处理了重复键。
+  使用 `--stream` 时，重复键会依次传给 `fromstream(inputs)`。
+  对于相同的路径，最后一个值生效。同一键多次出现时，不同的子项可以同时保留下来。
+- `fromstream(f)` 遇到 `[[],value]` 或深度为一的闭合事件时输出根值。
+  输入结束时，它会丢弃尚未完成的根值。重建期间，当前根值保存在内存中。
+  如果要处理由非空对象组成的大数组，请参考[逐行处理示例](guide.zh-CN.md#从事件重建值)。
+  Linux 规模测试在 8 MiB 的峰值 RSS 限制内完成了 16,384 行数据的往返转换。
+- `n | truncate_stream(f)` 沿用调用方的变量绑定，以 `null` 为输入运行 `f`。
+  当 `n` 为非负整数时，它丢弃深度小于或等于 `n` 的事件，再从其余每条路径的开头移除 `n` 个分量。
+- 重建时支持由字符串键和数组下标组成的 JSON 路径。每条路径最多包含 512 个分量。
+  填补数组空位时，每个事件最多可隐式补入 1,048,576 个空值。
+  这一填充限制是 rjaq 特有的，稠密数组不消耗该额度。
+  本节不涵盖路径中的切片对象，也不保证对任意异常事件给出与 jq 完全相同的诊断。
+
+## JSON 文本序列
+
+[序列测试用例](../tests/streaming.py)固定使用 [jq 1.8.2](https://github.com/jqlang/jq/tree/jq-1.8.2)，并包含它的 [Shell 示例](https://github.com/jqlang/jq/blob/jq-1.8.2/tests/shtest#L60-L97)。
+运行上面的流式处理命令，可以逐字节对比标准输出和标准错误（包括 RS 和 LF），并检查退出码。
+jaq 3.2.0 和指定的开发版都不接受 `--seq`，退出码为 2。
+
+- 读取器跳过第一个 RS 之前的内容。如果整个输入都没有 RS，读取器会在文件末尾报告丢弃了一段文本。
+  允许空帧。请在每个数字之后保留换行符。若数字后直接到达文件末尾或紧跟 RS，
+  普通模式会丢弃可能被截断的数字，事件模式则会输出它。
+  如果未闭合的容器后面是空白和 RS，普通模式会直接丢弃该容器，不发出警告。
+- 纯文本警告保留 jq 的 `jq: ignoring parse error: ` 前缀。警告不改变 `-e` 判断所依据的最后一个结果。
+  使用 `--json-errors` 时，可恢复诊断中的状态码 0 只描述对应的记录。
+  求值失败仍会中止命令。`--stream-errors` 会将恢复事件发往标准输出。
+- rjaq 总会丢弃从出错处到下一个 RS 之前的内容。例如，对于 `\036bad\n99\n\0362\n`，
+  jq 1.8.2 可能同时输出 99 和 2。rjaq 只输出 2，并且只报告一次首个错误。
+  `input` 和 `inputs` 也采用相同的恢复方式，此时 jq 可能抛出求值错误。
+  对于任意格式错误的词法单元、非标准数字和不完整的字符串片段，具体诊断可能不同。
+  已经输出的流式事件无法撤回。要避免过滤器收到不完整的数据，请按整条记录处理。
+- [Linux 规模检查](../tests/stream_scale.py)选取特定事件路径，
+  在 8 MiB 的峰值 RSS 限制内测量一个 1 GiB 字符串的长度，并跳过一段同样大小的损坏文本。
+  构造完整的值或一次读入所有记录时，所需内存与保留的数据量成正比。

@@ -4,7 +4,7 @@
 
 [English](scripting.md) | 简体中文
 
-[使用指南](guide.zh-CN.md) · [兼容性](compatibility.md#scripting-options) · [变更记录](../CHANGELOG.zh-CN.md)
+[使用指南](guide.zh-CN.md) · [兼容性](compatibility.zh-CN.md#脚本调用选项) · [变更记录](../CHANGELOG.zh-CN.md)
 
 ## 命令成功也可能写入不同的字节
 
@@ -77,10 +77,10 @@ printf '1\n[1,]\n' | rjaq --json-errors -c .
   `kind` 为 `group-stats`。字节计数和溢写量均为实测值。
   参见[命令行测试](../tests/agent_cli.py)中的 `test_diagnostics` 和 `test_files_and_statistics`。
 
-[参考实现对比](compatibility.md#scripting-options)使用 jq 1.8.2 和 jaq 3.2.0。
+[参考实现对比](compatibility.zh-CN.md#脚本调用选项)使用 jq 1.8.2 和 jaq 3.2.0。
 两者均不接受 rjaq 的 `--json-errors`。jq 接受 `--jsonargs` 和 `--unbuffered`，
 jaq 拒绝这两个选项，也拒绝 `--seq`。若脚本依赖坏记录后的恢复行为，
-请先阅读[序列处理差异](compatibility.md#json-text-sequences)。
+请先阅读[序列处理差异](compatibility.zh-CN.md#json-文本序列)。
 
 运行[结构化升级检查](../tests/upgrade.py)可对比事件顺序、字段类型、
 位置和帧格式。[字段规则](../tests/upgrade_events.py)及[失败示例](../tests/upgrade_checks.py)
