@@ -896,7 +896,10 @@ class AgentCLI(unittest.TestCase):
 
     def assert_plain_statistics_error(self, stderr, path, message):
         # The filename in the final diagnostic contains a literal newline.
-        _, _, tail = stderr.split(b"\n", 2)
+        first, second, tail = stderr.split(b"\n", 2)
+        # A bare CR cannot hide a suffix of either JSON record.
+        for record in (first, second):
+            self.assertIsInstance(json.loads(record), dict)
         self.assertIsInstance(message, str)
         self.assertTrue(message)
         self.assertEqual(tail, f"Error: {path}: {message}\n".encode())
@@ -906,6 +909,12 @@ class AgentCLI(unittest.TestCase):
         path = 'b"\n.json'
         tail = b'Error: b"\n.json: bad input\n'
         self.assert_plain_statistics_error(prefix + tail, path, "bad input")
+        for suffix in (b"\rbroken", b'\r{"ignored":1}'):
+            for row in (0, 1):
+                lines = prefix.split(b"\n")
+                lines[row] += suffix
+                with self.subTest(row=row, suffix=suffix), self.assertRaises(json.JSONDecodeError):
+                    self.assert_plain_statistics_error(b"\n".join(lines) + tail, path, "bad input")
         for wrong in (b"", tail * 2, b"Error: other.json: bad input\n", tail[:-1],
                       tail.replace(b"bad input", b""), tail.replace(b"bad input", b"unrelated")):
             with self.subTest(tail=wrong), self.assertRaises(AssertionError):
