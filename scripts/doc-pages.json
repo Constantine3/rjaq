@@ -4,6 +4,7 @@
     "CONTRIBUTING.md",
     "README.md",
     "docs/guide.md",
+    "docs/release-ci.md",
     "docs/roadmap.md",
     "docs/scripting.md",
     "tests/jsonl_order.md"

@@ -19,6 +19,21 @@ MIGRATIONS = {
     "docs/ai-benchmarks.md": 342, "docs/compatibility.md": 379, "tests/upstream/README.md": 380,
 }
 REPOSITORY_BLOB = "https://github.com/Constantine3/rjaq/blob/"
+# Checked against the named Git trees. An archived path or fragment
+# cannot be inferred from the current checkout or today's translations.
+ARCHIVED_BLOBS = {
+    "v0.6.0": {"docs/ai-benchmarks.md#scale-with-the-number-of-groups"},
+    "v0.11.0": {"docs/ai-benchmarks.md"},
+    "v0.14.0": {"docs/guide.md", "docs/guide.zh-CN.md", "tests/stream_scale.py"},
+    "5eeb86c5cc68dd8dec1fc61529e10beef377a62a": {"docs/benchmarks/v0.14.0.jsonl"},
+    "a2b17535d960bd75c0a0a2071c7fb536d6c69963": {"docs/roadmap.md", "docs/roadmap.zh-CN.md"},
+    "9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b": {
+        "scripts/bench-queries.py#L37-L65", "scripts/bench-queries.py#L67-L108",
+        "src/aggregate.rt#L464-L488", "src/aggregate.rt#L507-L531",
+        "src/planner.rt#L30-L84", "src/planner.rt#L90-L112",
+        "src/planner/mode.rt", "src/planner/tests/reference.rt", "src/planner/view.rt",
+    },
+}
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
@@ -152,21 +167,30 @@ def discover(report_pending):
 
 def resolve(source, target, label, pairs, destinations):
     """Validate a real target before normalizing its locale or fragment."""
+    if (source in pairs and source in (".github/PULL_REQUEST_TEMPLATE.md", ".github/PULL_REQUEST_TEMPLATE.zh-CN.md")
+            and label == ("English" if source.endswith(".zh-CN.md") else "简体中文")):
+        expected = REPOSITORY_BLOB + "main/" + pairs[source]
+        if target != expected:
+            raise ValueError(f"{source} -> {target} must switch to {expected}")
     url = urlsplit(target)
     if target.startswith(REPOSITORY_BLOB + "main/"):
         # PR templates use absolute links. Validate every main target against
         # this checkout, including pages still awaiting their translation.
         name = posixpath.normpath(unquote(url.path.split("/", 5)[5]))
     elif url.scheme or url.netloc:
-        # Archived rjaq guides also have localized siblings. Never fetch them.
-        if source in pairs and target.startswith(REPOSITORY_BLOB):
-            # Match /owner/repo/blob/revision/path against known pairs.
-            parts = url.path.split("/", 5)
-            if len(parts) == 6 and (name := unquote(parts[5])) in pairs:
-                if source.endswith(".zh-CN.md") != name.endswith(".zh-CN.md"):
-                    raise ValueError(f"{source} -> {target} must link to {pairs[name]}")
-                parts[5] = pairs[name] if name.endswith(".zh-CN.md") else name
-                return url._replace(path="/".join(parts)).geturl()
+        if target.startswith(REPOSITORY_BLOB):
+            revision, _, name = target.removeprefix(REPOSITORY_BLOB).partition("/")
+            known = ARCHIVED_BLOBS.get(revision, set())
+            if name not in known:
+                raise ValueError(f"{source} -> {target} is not a checked archive target")
+            if source in pairs and name.endswith(".md"):
+                stem = name.removesuffix(".md").removesuffix(".zh-CN")
+                en, zh = stem + ".md", stem + ".zh-CN.md"
+                if en in known and zh in known:
+                    expected = zh if source.endswith(".zh-CN.md") else en
+                    if name != expected:
+                        raise ValueError(f"{source} -> {target} must link to {expected}")
+                    return REPOSITORY_BLOB + revision + "/" + en
         return target
     else:
         path = unquote(url.path)

@@ -67,6 +67,11 @@ def check_inventory(work, check):
             en.write_text(f"# Instructions\nEnglish | [简体中文]({base}{zh.name})\n\nRun the checks.\n")
             zh.write_text(f"# 说明\n[English]({base}{en.name}) | 简体中文\n\n运行检查。\n")
             if name == ".github/PULL_REQUEST_TEMPLATE.md":
+                for page, other_page in ((en, zh), (zh, en)):
+                    original = page.read_text()
+                    page.write_text(original.replace(base, ""))
+                    check(1, f"must switch to {base}{other_page.name}")
+                    page.write_text(original)
                 other = "docs/new-handbook.md"
                 (work / other).write_text("# Handbook\n\nBuild and test locally.\n")
                 check(1, "Unclassified pair: docs/new-handbook.md")
@@ -130,7 +135,7 @@ def check_pages(work, check):
 ![Image](../rjaq-logo.png)
 ![Benchmark](../public-benchmarks{locale}.svg)
 [![Logo]( ../rjaq-logo.png )]( ../guide{locale}.md )
-[Archive](https://github.com/Constantine3/rjaq/blob/v0.14.0/docs/roadmap{locale}.md)
+[Archive](https://github.com/Constantine3/rjaq/blob/a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap{locale}.md)
 
 ## {heading}
 
@@ -213,6 +218,15 @@ printf true
         home.write_text(original)
 
     guide = docs / "guide.md"
+    originals = {page: page.read_text() for page in (guide, docs / "guide.zh-CN.md")}
+    for page, original in originals.items():
+        assert "blob/v0.14.0/docs/guide" in original
+        page.write_text(original.replace("blob/v0.14.0/docs/guide", "blob/v0.14.0/docs/scripting"))
+    check(1, "is not a checked archive target")
+    for page, original in originals.items():
+        page.write_text(original)
+    reject(docs / "ai-benchmarks.md", "#scale-with-the-number-of-groups", "#missing-archive-section",
+           "is not a checked archive target")
     switch = "[简体中文](guide.zh-CN.md)"
     reject(guide, switch, "[简体中文]<!-- note -->(guide.zh-CN.md)", "must switch to docs/guide.zh-CN.md")
     reject(guide, switch, "[简体中文](guide.zh-CN.<!--note-->md)", "docs/guide.md -> guide.zh-CN.")
@@ -610,7 +624,7 @@ def main():
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
         main.write_text(source)
-        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG", "docs/release-ci"):
             translated = work / (stem + ".zh-CN.md")
             translated.write_text(translated.read_text() + "\n999999\n")
             check(1, f"Mismatch in {stem}")
@@ -628,11 +642,13 @@ def main():
         check_differential_failure(work)
         check_limit_replays(work)
         check_planner_failure(work)
-    for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
+    for suite in ("release_branch_checks", "release_ci_checks", "release_bench_checks",
+                  "upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
         print(f"Running tests/{suite}.py", flush=True)
         subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
 
 
 if __name__ == "__main__":
+    subprocess.run([sys.executable, ROOT / "tests/merge_queue_checks.py"], check=True)
     main()
