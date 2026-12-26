@@ -832,24 +832,24 @@ class AgentCLI(unittest.TestCase):
         small = b"1 2 1\n" * 64
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp, "missing")
-            for args, data, status, category, code in [
-                ([*budget, "."], b"", 2, "usage", "unsupported_group_plan"),
-                ([*budget, "length"], b"", 2, "io", "unsupported_group_plan"),
-                (["-cs", "--max-groups", "1", query], b"1 1 2", 5, "evaluation", "group_limit_exceeded"),
-                ([*budget, "--max-groups", "1", query], small, 5, "evaluation", "group_limit_exceeded"),
-                ([*budget, query], large, 5, "evaluation", "group_budget_exceeded"),
-                ([*budget, "--no-spill", query], large, 5, "evaluation", "group_budget_exceeded"),
-                ([*budget, "--no-spill", query], small, 5, "evaluation", "spill_disabled"),
-                ([*budget, "--spill-dir", missing, query], small, 2, "io", "spill_io_error"),
-                ([*budget, "--no-spill", query], small + b"[1,]", 5, "input", "invalid_input"),
-                (["-ne", "length(1)"], b"", 3, "compile", "invalid_filter"),
-                (["-ce", "."], b"1\n[1,]", 5, "input", "invalid_input"),
+            for args, data, status, category, code, expected_stdout in [
+                ([*budget, "."], b"", 2, "usage", "unsupported_group_plan", b""),
+                ([*budget, "length"], b"", 2, "io", "unsupported_group_plan", b""),
+                (["-cs", "--max-groups", "1", query], b"1 1 2", 5, "evaluation", "group_limit_exceeded", b""),
+                ([*budget, "--max-groups", "1", query], small, 5, "evaluation", "group_limit_exceeded", b""),
+                ([*budget, query], large, 5, "evaluation", "group_budget_exceeded", b""),
+                ([*budget, "--no-spill", query], large, 5, "evaluation", "group_budget_exceeded", b""),
+                ([*budget, "--no-spill", query], small, 5, "evaluation", "spill_disabled", b""),
+                ([*budget, "--spill-dir", missing, query], small, 2, "io", "spill_io_error", b""),
+                ([*budget, "--no-spill", query], small + b"[1,]", 5, "input", "invalid_input", b""),
+                (["-ne", "length(1)"], b"", 3, "compile", "invalid_filter", b""),
+                (["-ce", "."], b"1\n[1,]", 5, "input", "invalid_input", b"1\n"),
             ]:
                 with self.subTest(args=args, code=code):
                     plain = run(self.program, args, data)
                     p = run(self.program, ["--json-errors", *args], data)
-                    self.assertEqual((p.returncode, p.stdout), (status, plain.stdout))
-                    self.assertEqual(plain.returncode, status)
+                    self.assertEqual((plain.returncode, plain.stdout), (status, expected_stdout))
+                    self.assertEqual((p.returncode, p.stdout), (status, expected_stdout))
                     event = json.loads(p.stderr)
                     self.assertEqual((event["status"], event["category"], event["code"]), (status, category, code))
                     self.assertEqual(plain.stderr, f"Error: {event['message']}\n".encode())
