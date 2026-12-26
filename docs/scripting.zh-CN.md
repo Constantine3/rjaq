@@ -144,6 +144,22 @@ python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --c
 只有两端都必须与当前源码清单完全一致时，才使用 `--discovery both --current-inventory`。
 上一发行版的选项可能更少。
 
+## 区分读取失败和数据格式错误
+
+开发版在读取记录失败时返回 2，覆盖 CSV、TSV、logfmt、CBOR 以及通过 `input` 或
+`inputs` 读取的情况。使用 `--json-errors` 时，诊断类别为 `io`，包含读取失败的文件名，
+不带 `invalid_input` 错误码。此时标准输出中可能已有先前的结果。JSON 格式错误或
+CBOR 数据被截断仍返回 5，类别为 `input`，错误码为 `invalid_input`。
+
+同样的读取失败在 0.17.0 发行版上可能返回 5，类别为 `input` 或 `evaluation`。
+在 Linux 上，可用两个应当已修复的构建单独运行以下升级检查。它先读取一行 CSV，
+再尝试读取目录。如果任一端使用 0.17.0 发行版，该端的检查应当失败。
+默认的发布检查用例保持不变。
+
+```sh
+python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
+```
+
 ## 离线查看已发布的升级报告
 
 将 [0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 发布页中的

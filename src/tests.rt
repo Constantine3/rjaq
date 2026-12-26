@@ -1,7 +1,53 @@
 //! Exercise the parser, lexical validation and evaluator inside the native
 //! test binary. No subprocess, shell, or reference interpreter is involved.
 use crate::{cli, cli_modules, eval, json, validate};
-use std::io::{BufReader, Cursor};
+use std::io::{self, BufReader, Cursor, Read};
+
+#[derive(Drop)]
+struct FailAfter {
+    data: Cursor<Vec<u8>>,
+    interrupt_once: bool,
+}
+
+impl Read for FailAfter {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let n = self.data.read(bytes)?;
+        if n == 0 && !bytes.is_empty() {
+            if self.interrupt_once {
+                self.interrupt_once = false;
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "retry"));
+            }
+            return Err(io::Error::other("injected read failure"));
+        }
+        Ok(n)
+    }
+}
+
+#[test]
+#[unconfined]
+fn record_read_failure_after_a_value() {
+    let cases: [(&str, &[u8], bool); 7] = [
+        ("json", b"1\n", false),
+        ("csv", b"1\n\"unfinished", false),
+        ("tsv", b"1\n2", false),
+        ("logfmt", b"a=1\nb=", false),
+        ("cbor", b"\x01", false),
+        ("cbor", b"\x01\x18", true),
+        ("cbor", b"\x01\x62x", false),
+    ];
+    for (format, data, interrupt_once) in cases {
+        let source = FailAfter { data: Cursor::new(data.to_vec()), interrupt_once };
+        let mut records = crate::Records {
+            reader: json::Stream::new(BufReader::new(source)),
+            mode: crate::JsonInput::Records(Vec::new()),
+            format: format.to_string(),
+        };
+        assert!(matches!(records.read(), Ok(Some(_))));
+        let (status, message) = records.read().err().unwrap();
+        assert_eq!(status, 2);
+        assert_eq!(message, "injected read failure");
+    }
+}
 
 #[unconfined]
 fn run(code: &str, input: &str) -> Result<Vec<String>, String> {

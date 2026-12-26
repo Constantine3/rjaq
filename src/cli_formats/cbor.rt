@@ -1,5 +1,6 @@
 //! CBOR sequences, including indefinite containers, binary strings and
 //! integer tags 2 and 3. Never allocate based on an unchecked wire length.
+use crate::cli::Failure;
 use crate::json::Value;
 use crate::ops::Accumulator;
 use std::io::BufRead;
@@ -9,14 +10,26 @@ mod width;
 
 type Input<'a> = dyn BufRead + 'a;
 
-fn byte(reader: &mut Input<'_>) -> Result<u8, String> {
-    let mut data = [0u8; 1];
-    reader.read_exact(&mut data).map_err(|e| e.to_string())?;
-    Ok(data[0])
+fn invalid(message: &str) -> Failure {
+    (5, message.to_string())
 }
 
-fn length(reader: &mut Input<'_>, info: u8) -> Result<u64, String> {
-    let count = width::decode(info).ok_or("invalid CBOR length")?;
+fn byte(reader: &mut Input<'_>) -> Result<u8, Failure> {
+    // Retry interruptions like read_exact, but distinguish a short value
+    // from an error returned by the reader itself.
+    let mut data = [0u8; 1];
+    loop {
+        match reader.read(&mut data) {
+            Ok(0) => return Err(invalid("failed to fill whole buffer")),
+            Ok(_) => return Ok(data[0]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(crate::io_error(e)),
+        }
+    }
+}
+
+fn length(reader: &mut Input<'_>, info: u8) -> Result<u64, Failure> {
+    let count = width::decode(info).ok_or_else(|| invalid("invalid CBOR length"))?;
     if count == 0 {
         return Ok(info as u64);
     }
@@ -108,7 +121,7 @@ fn bigint(bytes: &[u8], negative: bool) -> Result<Value, String> {
     })
 }
 
-fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
+fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, Failure> {
     let mut bytes = Vec::new();
     loop {
         let size = if info == 31 {
@@ -117,7 +130,7 @@ fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
                 break;
             }
             if next >> 5 != kind {
-                return Err("invalid CBOR string chunk".to_string());
+                return Err(invalid("invalid CBOR string chunk"));
             }
             length(reader, next & 31)?
         } else {
@@ -126,9 +139,9 @@ fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
         let start = bytes.len();
         let mut remaining = size;
         while remaining > 0 {
-            let data = reader.fill_buf().map_err(|e| e.to_string())?;
+            let data = reader.fill_buf().map_err(crate::io_error)?;
             if data.is_empty() {
-                return Err("truncated CBOR string".to_string());
+                return Err(invalid("truncated CBOR string"));
             }
             let n = (remaining as usize).min(data.len());
             bytes.extend_from_slice(&data[..n]);
@@ -136,8 +149,8 @@ fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
             remaining -= n as u64;
         }
         if kind == 3 {
-            std::str::from_utf8(bytes.get(start..).ok_or("invalid string chunk")?)
-                .map_err(|e| e.to_string())?;
+            std::str::from_utf8(bytes.get(start..).ok_or_else(|| invalid("invalid string chunk"))?)
+                .map_err(|e| (5, e.to_string()))?;
         }
         if info != 31 {
             break;
@@ -148,13 +161,13 @@ fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, String> {
     } else {
         String::from_utf8(bytes)
             .map(Value::Str)
-            .map_err(|e| e.to_string())
+            .map_err(|e| (5, e.to_string()))
     }
 }
 
-fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, String> {
+fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Failure> {
     if depth > 128 {
-        return Err("CBOR nesting limit exceeded".to_string());
+        return Err(invalid("CBOR nesting limit exceeded"));
     }
     let kind = header >> 5;
     let info = header & 31;
@@ -191,37 +204,37 @@ fn value(reader: &mut Input<'_>, header: u8, depth: usize) -> Result<Value, Stri
         6 => {
             let tag = length(reader, info)?;
             if tag != 2 && tag != 3 {
-                return Err(format!("unsupported CBOR tag: {}", tag));
+                return Err((5, format!("unsupported CBOR tag: {}", tag)));
             }
             let next = byte(reader)?;
             if next >> 5 == 2 {
                 if let Value::Bytes(bytes) = string(reader, 2, next & 31)? {
-                    return bigint(&bytes, tag == 3);
+                    return bigint(&bytes, tag == 3).map_err(|e| (5, e));
                 }
             }
-            Err("expected CBOR bignum bytes".to_string())
+            Err(invalid("expected CBOR bignum bytes"))
         }
         _ => {
             let n = length(reader, info)?;
             match info {
                 25 => Ok(Value::Float(half(
-                    u16::try_from(n).map_err(|_| "invalid CBOR half")?,
+                    u16::try_from(n).map_err(|_| invalid("invalid CBOR half"))?,
                 ))),
                 26 => Ok(Value::Float(f64::from(f32::from_bits(
-                    u32::try_from(n).map_err(|_| "invalid CBOR single")?,
+                    u32::try_from(n).map_err(|_| invalid("invalid CBOR single"))?,
                 )))),
                 27 => Ok(Value::Float(f64::from_bits(n))),
                 // RFC 8949 section 3.3 requires one-byte encodings here.
                 20 | 21 => Ok(Value::Bool(info == 21)),
                 22 => Ok(Value::Null),
-                _ => Err(format!("unexpected CBOR simple value: {}", n)),
+                _ => Err((5, format!("unexpected CBOR simple value: {}", n))),
             }
         }
     }
 }
 
-pub(super) fn next(reader: &mut Input<'_>) -> Result<Option<Value>, String> {
-    if reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+pub(super) fn next(reader: &mut Input<'_>) -> Result<Option<Value>, Failure> {
+    if reader.fill_buf().map_err(crate::io_error)?.is_empty() {
         return Ok(None);
     }
     let header = byte(reader)?;

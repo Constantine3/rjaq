@@ -13,6 +13,7 @@ mod stream;
 mod substitute;
 mod update;
 
+use crate::cli::Failure;
 use crate::json::{self, stringify, Value};
 use crate::ops;
 use crate::parser::{Assign, Definition, Expr, Lookup, Op, Pattern, Step};
@@ -24,16 +25,16 @@ enum Signal {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
     // but printed as plain text if they reach the command line.
     Error(Value),
-    Diagnostic(String, Option<Box<crate::diagnostics::InputError>>),
+    Diagnostic(Failure, Option<Box<crate::diagnostics::InputError>>),
     Break(usize),
     Stop(usize),
-    Output(String),
+    Output(Failure),
     Halt(i32),
 }
 
 impl From<String> for Signal {
     fn from(s: String) -> Signal {
-        Signal::Diagnostic(s, None)
+        Signal::Diagnostic((5, s), None)
     }
 }
 fn argument(args: &[Expr], i: usize) -> Result<&Expr, Signal> {
@@ -64,11 +65,11 @@ struct Env<'a> {
 }
 
 impl<'a> Env<'a> {
-    // Move the input location into the signal. Catching or discarding it
-    // must also discard the location, even if another error has the same text.
+    // Keep the status and location on the signal. A catch discards both,
+    // even if another error has the same text.
     fn next_input(&self) -> Result<Option<Value>, Signal> {
-        self.runtime.next_input().map_err(|(_, message)| {
-            Signal::Diagnostic(message, self.runtime.input_log.take())
+        self.runtime.next_input().map_err(|failure| {
+            Signal::Diagnostic(failure, self.runtime.input_log.take())
         })
     }
 
@@ -158,6 +159,17 @@ pub fn run(
     runtime: &Runtime,
     emit: &mut (dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional),
 ) -> Result<Option<i32>, String> {
+    run_cli(expr, input, runtime, &mut |v| emit(v).map_err(|e| (5, e)))
+        .map_err(|(_, message)| message)
+}
+
+#[unconfined]
+pub fn run_cli(
+    expr: &Expr,
+    input: &Value,
+    runtime: &Runtime,
+    emit: &mut (dyn FnMut(&Value) -> Result<(), Failure> + Drop + std::marker::Unconditional),
+) -> Result<Option<i32>, Failure> {
     let root = Env {
         runtime,
         parent: None,
@@ -166,13 +178,13 @@ pub fn run(
     match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
         Ok(()) => Ok(None),
         Err(Signal::Halt(code)) => Ok(Some(code)),
-        Err(Signal::Diagnostic(s, Some(error))) => {
+        Err(Signal::Diagnostic(failure, Some(error))) => {
             runtime.input_log.restore(error);
-            Err(s)
+            Err(failure)
         }
-        Err(Signal::Output(s)) | Err(Signal::Diagnostic(s, None)) => Err(s),
-        Err(Signal::Error(v)) => Err(stringify(&v)),
-        Err(_) => Err("uncaught control flow".to_string()),
+        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, None)) => Err(failure),
+        Err(Signal::Error(v)) => Err((5, stringify(&v))),
+        Err(_) => Err((5, "uncaught control flow".to_string())),
     }
 }
 
@@ -194,7 +206,7 @@ pub(crate) fn fixed_path(input: &Value, keys: &[Value]) -> Result<Value, String>
             Ok(())
         }) {
             Ok(()) => value = next,
-            Err(Signal::Diagnostic(e, _)) => return Err(e),
+            Err(Signal::Diagnostic((_, e), _)) => return Err(e),
             Err(_) => return Err("unexpected path control flow".to_string()),
         }
     }

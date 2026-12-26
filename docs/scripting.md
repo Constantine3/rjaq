@@ -161,6 +161,24 @@ Keep `discovery.json` local to inspect failures or changed names.
 Use `--discovery both --current-inventory` only when both sides must match
 the current source list exactly. A previous release can have fewer names.
 
+## Distinguish a failed read from malformed data
+
+Development builds return 2 for a record read failure, including CSV, TSV,
+logfmt, CBOR and reads through `input` or `inputs`. With `--json-errors`,
+expect category `io`, the failing file and no `invalid_input` code. Earlier
+results can already be on stdout. Malformed JSON and truncated CBOR still
+return 5 with category `input` and code `invalid_input`.
+
+The 0.17.0 release can report 5 with category `input` or `evaluation` for
+the same read failure. On Linux, run this separate upgrade check with two
+builds that should have the fix. It reads one CSV row and then a directory.
+Using the published 0.17.0 as either side should fail that side's check.
+The default release cases stay unchanged.
+
+```sh
+python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
+```
+
 ## Inspect the published upgrade report offline
 
 Start with `rjaq-linux-x86_64` and `verification.zip` from
