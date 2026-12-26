@@ -72,9 +72,9 @@ pub fn letter(n: u8) -> u8
 /// the caller, which consumes just the leading percent sign.
 #[total]
 pub fn hex_pair(a: u8, b: u8) -> Option<u8>
-    ensures decimal { 48 ≤ a → a ≤ 57 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 48) * 16 + (b - 48)) }
-    ensures upper { 65 ≤ a → a ≤ 70 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 65 + 10) * 16 + (b - 65 + 10)) }
-    ensures invalid { 102 < a → result ≡ None }
+    ensures digits { (high : ℕ) → (low : ℕ) → crate::unicode::hex_digit(a) ≡ Some high → crate::unicode::hex_digit(b) ≡ Some low → result ≡ Some (high * 16 + low) }
+    ensures invalid_high { crate::unicode::hex_digit(a) ≡ None → result ≡ None }
+    ensures invalid_low { crate::unicode::hex_digit(b) ≡ None → result ≡ None }
 {
     let Some(high) = crate::unicode::hex_digit(a) else { return None; };
     let Some(low) = crate::unicode::hex_digit(b) else { return None; };
