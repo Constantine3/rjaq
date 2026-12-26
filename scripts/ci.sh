@@ -36,8 +36,19 @@ if [[ $1 == core || $1 == verify ]]; then
 fi
 if [[ $1 == core ]]; then
     ./scripts/test.sh --no-build
+    if [[ ${RJAQ_CI_SCALE:-0} == 1 ]]; then
+        echo "::group::Check scale and memory on the verified CLI"
+        python3 scripts/ci_scale.py
+        echo "::endgroup::"
+    fi
     python3 tests/differential.py "$program" --output out/core/differential
     python3 tests/planner.py "$program" --output out/core/planner
+
+    if [[ ${RJAQ_CI_FORWARD:-0} == 1 ]]; then
+        echo "::group::Check the forward upgrade from the pinned rjaq release"
+        python3 scripts/ci_forward.py
+        echo "::endgroup::"
+    fi
 
     # Each replay requires a new report directory, including on a local rerun.
     mkdir -p out/core
@@ -86,21 +97,4 @@ if [[ $1 == verify ]]; then
     exit 0
 fi
 
-# Pin the control independently of the candidate's version or formula.
-baseline=${RJAQ_BASELINE:-out/rjaq-0.10.0}
-if [[ ! -f $baseline && -z ${RJAQ_BASELINE:-} ]]; then
-    curl --fail --location --retry 3 -o "$baseline" \
-        https://github.com/Constantine3/rjaq/releases/download/v0.10.0/rjaq-linux-x86_64
-fi
-echo "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64  $baseline" | sha256sum --check
-if [[ -z ${RJAQ_BASELINE:-} ]]; then chmod +x "$baseline"; fi
-"$baseline" --version | tee -a "$reports/build.txt"
-sha256sum < "$baseline" | sed 's/  -$/  rjaq-0.10.0/' | tee -a "$reports/build.txt"
-python3 tests/stream_scale.py "$program" | tee "$reports/stream.txt"
-python3 tests/group_response.py "$program" | tee "$reports/response.txt"
-python3 tests/group_scale.py "$program" --groups 200000 1000000 --max-group-bytes 4194304 \
-    --group-stats > "$reports/groups.jsonl"
-common=(--rjaq "$program" --before "$baseline" --jq '' --jaq '')
-python3 scripts/bench-ai.py "${common[@]}" --budget-suite --budget-stats --repeat 5 > "$reports/budgets.jsonl"
-python3 scripts/bench-ai.py "${common[@]}" --summary-scale --repeat 3 > "$reports/summaries.jsonl"
-python3 scripts/bench-ai.py "${common[@]}" --trace-scale --repeat 3 > "$reports/traces.jsonl"
+bash scripts/run-scale.sh "$program" "$reports" out/rjaq-0.10.0

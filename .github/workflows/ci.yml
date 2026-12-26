@@ -31,6 +31,8 @@ jobs:
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RJAQ_CI_FORWARD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +49,7 @@ jobs:
         env:
           RJAQ_CI_UPSTREAM: '1'
           RJAQ_PREBUILT: '1'
+          RJAQ_CI_SCALE: '1'
         run: ./scripts/ci.sh core
       - name: Compare the verified CLI with jq and jaq releases
         run: ./scripts/test-stable.sh

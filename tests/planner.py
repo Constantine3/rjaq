@@ -3,9 +3,8 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 
-from differential import compare
+from differential import compare, run_case, save_failure
 
 
 # Use the query IDs from the offline benchmarks, without their large fixtures.
@@ -243,7 +242,7 @@ def cases(json_errors):
                 yield family, variant, fixture, data, None
 
 
-def check_group_limits(program, flags):
+def group_limit_cases(mode, flags):
     # A whole-record wrapper cannot enforce either limit. Check the CLI directly.
     json_errors = "--json-errors" in flags
     data = b'{"call_id":0}\n{"call_id":1}\n'
@@ -254,17 +253,22 @@ def check_group_limits(program, flags):
         usage = failure(json_errors, 2, "usage", f"{option} requires -s and a streamable JSON group or distinct count",
                         "unsupported_group_plan")
         group = QUERIES["group"]
-        for query, expected in [
-            (group["count"], canonical), (group["quoted"], canonical),
+        for variant, query, expected in [
+            ("count", group["count"], canonical), ("quoted", group["quoted"], canonical),
             # Without parentheses, the last identity is an existing group tail.
-            ("group_by(.call_id) | length | .", canonical),
-            (group["identity"], usage), (group["tail"], usage), (group["key-identity"], usage),
+            ("trailing-identity", "group_by(.call_id) | length | .", canonical),
+            ("identity", group["identity"], usage), ("tail", group["tail"], usage),
+            ("key-identity", group["key-identity"], usage),
         ]:
-            argv = [*flags, "-s", option, value, query]
-            p = subprocess.run([program, *argv], input=data, capture_output=True, timeout=30)
-            actual = (p.returncode, p.stdout, p.stderr)
-            if actual != expected:
-                raise AssertionError((argv, actual, expected))
+            report = dict(case=f"group.{variant}.{option[2:]}.{mode}",
+                          direct=[*flags, "-s", option, value, query])
+            yield report, data, expected
+
+
+def check_group_limit(program, output, report, data, expected):
+    actual = run_case(program, report, "direct", data)
+    if actual != expected:
+        save_failure(program, output, report, data, {"direct": actual}, expected)
 
 
 def main():
@@ -284,7 +288,8 @@ def main():
             compare(args.program, args.output, report, data, statuses, expected)
             count += 1
             exact += expected is not None
-        check_group_limits(args.program, flags)
+        for report, data, expected in group_limit_cases(mode, flags):
+            check_group_limit(args.program, args.output, report, data, expected)
     print(f"{count} planner comparisons matched stdout, stderr and status, including {exact} exact answers")
     print("Group limit diagnostics matched in compact and JSON modes")
 

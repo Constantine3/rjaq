@@ -1,5 +1,7 @@
 # rjaq 使用与开发指南
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](../README.zh-CN.md)
+
 [English](guide.md) | 简体中文
 
 [项目首页](../README.zh-CN.md) · [脚本升级](scripting.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.md)
@@ -1021,8 +1023,17 @@ python3 tests/release_checks.py
 `--discovery both --current-inventory` 分别按源码预期清单逐项核对两端，双方缺少同一项时也会失败。
 这项离线对比无需下载基线、jq 或 jaq。
 
+GitHub Actions 通过 `RJAQ_CI_FORWARD=1` 额外检查从固定 Linux x86-64 发行版升级的行为。
+要在本地重放，请在仓库根目录运行 `./scripts/ci.sh core` 后执行 `python3 scripts/ci_forward.py`。
+脚本用 curl 下载 0.17.0，在执行前核验其 SHA-256，然后使用 `--agent-cli both --discovery after`
+将该发行版与刚通过证明检查的同一份命令行程序进行对比。即使两端版本号相同，也仅应由候选版
+列出当前选项。每次运行都检查新生成的报告，要求 22 项通过，另有一项新增的选项发现能力。
+
 用本地编译器时运行 `./scripts/ci.sh core`。计划器不一致时，`out/core/planner/failure.json`
-会保存用例和两条命令，输入保存在 `out/core/planner/input.jsonl`。
+会保存用例，输入保存在 `out/core/planner/input.jsonl`。通常需要重放 `ordinary` 和
+`optimized` 两条命令。分组限制检查只重放 `direct`，因为整批读取的对照命令无法执行该限制。
+将保存的参数传给 `program` 并送入保存的输入。把报告中的退出状态及同目录下的标准输出、
+标准错误文件与预期结果对比。
 升级检查失败时会输出用例、报告目录和重放命令。请填入用例名并指定新目录。
 发布验证会对比上一发布版和候选版的两个可执行文件，生成新的 `upgrade.json`，
 并检查上游测试套件和性能。
@@ -1108,6 +1119,13 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 ./scripts/ci.sh bench
 python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
 ```
+
+GitHub Actions 在必需的 `core` 任务中启用 `RJAQ_CI_SCALE=1`。如需单独重放规模检查，
+请在仓库根目录运行 `./scripts/ci.sh core` 后执行 `python3 scripts/ci_scale.py`。
+它复用通过验证的命令行程序和 `bench` 的全部负载，在使用前核验固定的 0.10.0 对照程序，
+结束后删除临时报告。请在 `TMPDIR` 下为大文件和溢写预留空间。日志记录耗时，
+每秒采样一次临时目录所在文件系统的整体可用空间，读数也会受其他进程影响。
+CI 不生成发布验证凭据，也不发布性能测量结果。
 
 仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
 父提交回溯找到的上一版标签。例如，[0.16.0 发布提交](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
