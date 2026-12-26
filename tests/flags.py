@@ -366,6 +366,116 @@ class Flags(unittest.TestCase):
         self.check(["-c", "map(tobytes) | toyaml | fromyaml"], b'[[],[0]]', b'[b"",b"\\x00"]\n')
         self.check(["--from", "yaml"], b"!!int", status=5)
 
+    def test_yaml_string_tag_properties(self):
+        readers = (["-c", "--from", "yaml", "."], ["-Rsc", "fromyaml"])
+        valid = [
+            (b'!<tag:yaml.org,2002:str> "!!int false"\n', b'"!!int false"\n'),
+            (b'[!<tag:yaml.org,2002:str> "!!int false", 2]\n', b'["!!int false",2]\n'),
+            (b'{a: !<tag:yaml.org,2002:str>\tfalse}\n', b'{"a":"false"}\n'),
+            (b'!!str\t&r false\n', b'"false"\n'),
+            (b'!\t&r text\n', b'"text"\n'),
+            (b'! a\n\nb\n', b'"a\\nb"\n'),
+            (b'!<tag:yaml.org,2002:int>\t&r 7\n', b'7\n'),
+            (b'&r !!str\tfalse\n', b'"false"\n'),
+            (b'!!str\n\na\n  |\n', b'"a |"\n'),
+            (b'!<tag:yaml.org,2002:str>\t|-\n  s\n', b'"s"\n'),
+            (b'a: !<tag:yaml.org,2002:str>\t&r "false"\nb: *r\n', b'{"a":"false","b":"false"}\n'),
+            (b'[!!str &r false, *r]\n', b'["false","false"]\n'),
+            (b'a: !!str &r a\n  |\nb: *r\n', b'{"a":"a |","b":"a |"}\n'),
+            (b'- &r !!str a\n  b:c\n- *r\n', b'["a b:c","a b:c"]\n'),
+            (b'a: !!str\t"@x"\n', b'{"a":"@x"}\n'),
+            (b'- !!str\tx@y\n', b'["x@y"]\n'),
+            (b'[!!str\t"@x", !!str\tx!y]\n', b'["@x","x!y"]\n'),
+        ]
+        invalid = [
+            b"!<tag:yaml.org,2002:str> !!int false\n",
+            b"[!<tag:yaml.org,2002:str> !!int false]\n",
+            b"{a: !<tag:yaml.org,2002:str>\t@x}\n",
+            b"[!<tag:yaml.org,2002:str false]\n",
+            b"!!str\t!<tag:yaml.org,2002:str> false\n",
+            b"!!str\t&r !!int false\n",
+            b"!!str\t&r @x\n",
+            b"!!str\t&r [1]\n",
+            b"!!str\t&r &s false\n",
+            b"&r !!str &s false\n",
+            b"!!str\n\n a: c\nb\n",
+            b"a: !!str &r a\n  b: c\n",
+            b"- &r !!str a # end\n  b\n",
+            b"a: !!str\t@x\n",
+            b"- !!str\t@x\n",
+            b"[!!str\t@x]\n",
+            b"{a: !!str\t@x}\n",
+        ]
+        for tag in (b"!!str", b"!<tag:yaml.org,2002:str>"):
+            valid.extend([
+                (b" &r\n" + tag + b" x: 1\n", b'{"x":1}\n'),
+                (b"a:\n " + tag + b"\nb: z\n", b'{"a":"","b":"z"}\n'),
+                (b"- &r\n " + tag + b"\n- z\n", b'["","z"]\n'),
+                (b"- &r\n " + tag + b"\n x\n- *r\n", b'["x","x"]\n'),
+                (b"a: &r\n # gap\n " + tag + b"\n\nb: *r\n", b'{"a":"","b":""}\n'),
+                (b"a: &r\n " + tag + b"\nb: z\n", b'{"a":"","b":"z"}\n'),
+                (b"a: &r\n" + tag + b" b: z\n", b'{"a":null,"b":"z"}\n'),
+                (b"a:\n b: &r\n " + tag + b' "c": z\n', b'{"a":{"b":null,"c":"z"}}\n'),
+                (b"a:\n -\n  &r\n  " + tag + b"\n - *r\n", b'{"a":["",""]}\n'),
+                (b"a:\n -\n  " + tag + b"\n  x\n - z\n", b'{"a":["x","z"]}\n'),
+                (b"a:\n -\n  # note\n  " + tag + b"\t&r\n  x\n  y\n - *r\n", b'{"a":["x y","x y"]}\n'),
+                (b"a:\n  b:\n   &r\t" + tag + b"\n   x\n  c: *r\n", b'{"a":{"b":"x","c":"x"}}\n'),
+            ])
+            invalid.extend([
+                b"a:\n " + tag + b"\nx\n",
+                b"- &r\n " + tag + b"\nx\n",
+                b"a: &r\n" + tag + b"\nb: z\n",
+                b"a:\n &r\n # gap\n" + tag + b" # note\n b: z\n",
+                b"a:\n b: &r\n " + tag + b"\n c: z\n",
+                b"a: &r " + tag + b"\n" + tag + b"\nb: z\n",
+                b"a:\n - &r\n  " + tag + b"\n # gap\n x\n",
+                b"a: " + tag + b" &r\n\tx\nb: *r\n",
+                b"a:\n -\n  " + tag + b"\n \tx\n - z\n",
+                b"a: &r\t" + tag + b"\n x\n\ty\nb: *r\n",
+            ])
+        invalid.extend([b"a: ! &r x # end\n y\nb: *r\n", b"a: &r\t! x # end\n y\nb: *r\n"])
+        for props in (b"!!str &r", b"&r !!str", b"!<tag:yaml.org,2002:str>\t&r",
+                      b"&r\t!<tag:yaml.org,2002:str>", b"!!str\n &r", b"&r\n !!str"):
+            valid.extend([
+                (props + b"\n\n  |-\n  foo\n", b'"foo"\n'),
+                (b"a: " + props + b"\n a\n |\nb: *r\n", b'{"a":"a |","b":"a |"}\n'),
+                (b"- " + props + b"\n\n  a\n  b:c\n- *r\n", b'["a b:c","a b:c"]\n'),
+            ])
+            invalid.extend([b"a: " + props + b"\n a # end\n c\nb: *r\n",
+                            b"a: " + props + b"\n - item\nb: *r\n",
+                            b"- " + props + b"\n  a\n  # end\n  c\n- *r\n"])
+        for props in (b"!!str\t&r", b"&r\t!!str", b"!!str\n\n&r", b"&r\n!!str"):
+            valid.extend([(props + b" a\n  |\n", b'"a |"\n'),
+                          (props + b" a\n  b:c\n", b'"a b:c"\n')])
+            invalid.extend([props + b" a\n  b: c\n", props + b" a # end\n  b\n"])
+        with tempfile.TemporaryDirectory() as tmp:
+            source, existing, new = (Path(tmp, name + ".yaml") for name in ("in", "out", "new"))
+            for data, expected in valid:
+                with self.subTest(data=data):
+                    for args in readers:
+                        self.check(args, data, expected)
+                    source.write_bytes(data)
+                    existing.write_bytes(b"keep\n")
+                    for output in (existing, new):
+                        self.check(["-o", output, "--to", "yaml", ".", source])
+                        self.assertEqual(source.read_bytes(), data)
+                        self.check(readers[0], output.read_bytes(), expected)
+                    new.unlink()
+                    self.check(["-i", "--to", "yaml", ".", source])
+                    self.check(readers[0], source.read_bytes(), expected)
+            for data in invalid:
+                for args in readers:
+                    with self.subTest(data=data, args=args):
+                        self.check(args, data, status=5)
+                for flags in (["-i"], ["-o", existing], ["-o", new]):
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        existing.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(existing.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, existing})
+
     def test_yaml_numeric_prefixes_with_attached_hash(self):
         plain = b'+1#x: a\n+1#y: b\n'
         quoted = b'"+1#x": a\n"+1#y": b\n'
@@ -519,6 +629,126 @@ class Flags(unittest.TestCase):
         expected = b'[{"a":{"x":1,"y":2}},{"b":{"x":1,"y":2}}]\n'
         self.check(["--from", "yaml", "-c"], data, expected)
         self.check(["-Rsc", "fromyaml"], data, expected)
+
+    def test_yaml_plain_root_continuations(self):
+        readers = (["-c", "--from", "yaml", "."], ["-Rsc", "fromyaml"])
+        valid = [
+            (b"a\n  |\n", b'"a |"\n'),
+            (b"a\n  [x\n", b'"a [x"\n'),
+            (b"a\n  {x", b'"a {x"\n'),
+            (b'a\n  "open # end\n', b'"a \\"open"\n'),
+            (b"a\n  'open", b'"a \'open"\n'),
+            (b"  a\n>-\n  b\n", b'"a >- b"\n'),
+            (b"a\n  b#c\n  b:c # end\n", b'"a b#c b:c"\n'),
+            (b"a\r\n  \r\n  b\r\n\r\n\r\n  c", b'"a\\nb\\n\\nc"\n'),
+            (b"  ...\nfoo\n", b'"... foo"\n'),
+            (b"  ---\n  |\n", b'"--- |"\n'),
+            (b"a\n  [x\t# end\n", b'"a [x"\n'),
+            (b"--- a\n  ...\n  --- more # end\n...\n", b'"a ... --- more"\n'),
+            (b"# lead\n  a\n  -   b\n  ? c\n", b'"a -   b ? c"\n'),
+            (b"!!str a\n  |2-\n", b'"a |2-"\n'),
+            (b"!!str\na\n  |\n", b'"a |"\n'),
+            (b"--- !!str # tag\n# before\na\n  [x", b'"a [x"\n'),
+            (b"---\r\n!!str\r\n\r\n  true\r\n  >\r\n", b'"true >"\n'),
+            (b"!!str\n# before\n  123\n\n  'next # end\n", b'"123\\n\'next"\n'),
+            (b"!!str\n\n  false\n", b'"false"\n'),
+            (b'%YAML 1.2\n--- !!str\n"@x"\n', b'"@x"\n'),
+            (b'!!str\n\n# before\n"@x"\n', b'"@x"\n'),
+            (b'  !\r\n\r\n"%x"\r\n', b'"%x"\n'),
+            (b"!<tag:yaml.org,2002:str>\n\n  ',x'\n", b'",x"\n'),
+            (b"!!str\n?x\n  @x\n  %x\n", b'"?x @x %x"\n'),
+            (b"!!str\n-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
+            (b"!!str\n:x\n  `x\n", b'":x `x"\n'),
+            (b"!!str\nx@,]}`%\n", b'"x@,]}`%"\n'),
+            (b'%YAML 1.2\n---\n"@x"\n', b'"@x"\n'),
+            (b"?x\n  @x\n  %x\n", b'"?x @x %x"\n'),
+            (b"-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
+            (b":x\n  `x\n", b'":x `x"\n'),
+            (b"---\n# lead\na\n  >\n", b'"a >"\n'),
+            (b" a\nb\n...\n", b'"a b"\n'),
+            (b"a\n  [x\n... # x\n", b'"a [x"\n'),
+            (b"a\n...x\n", b'"a ...x"\n'),
+            (b"  !<tag:yaml.org,2002:str>\nfalse\n", b'"false"\n'),
+            (b"  !!str\nfalse\n", b'"false"\n'),
+            (b'  !<tag:yaml.org,2002:str>\n"false"\n', b'"false"\n'),
+            (b"!<tag:yaml.org,2002:str> 42\n", b'"42"\n'),
+        ]
+        invalid = [
+            (b"a\n  b: c\n", b"unexpected YAML mapping"),
+            (b"a\n  [b:\tc\n", b"unexpected YAML mapping"),
+            (b"a\r\n  'b:  \r\n", b"unexpected YAML mapping"),
+            (b"a\n  b:", b"unexpected YAML mapping"),
+            (b"a\n  b # c\nd\n", b"unexpected YAML content after comment"),
+            (b"--- a # end\n\n  [x", b"unexpected YAML content after comment"),
+            (b"a\n  # end\n  d\n", b"unexpected YAML content after comment"),
+            (b"!!str\na\n  b: c\n", b"unexpected YAML mapping"),
+            (b"!!str\na\n  b # c\nd\n", b"unexpected YAML content after comment"),
+            (b"--- !!str\n# before\na\n  b:\tc", b"unexpected YAML mapping"),
+            (b"---\n!!str # tag\n# before\na # end\n  [x\n", b"unexpected YAML content after comment"),
+            (b"  !!int\n%YAML 1.2\n3\n", b"invalid YAML plain scalar start"),
+            (b"--- !!str # tag\r\n# before\r\n%YAML 1.2\r\nx", b"invalid YAML plain scalar start"),
+            (b"!!str @x\n  y\n", b"invalid YAML plain scalar start"),
+            (b"!!str @x", b"invalid YAML plain scalar start"),
+            (b"---\n%x\na", b"invalid YAML plain scalar start"),
+            (b"%YAML 1.2\na\nb", b"expected YAML document marker after directive"),
+            (b" a\nb\n... x\n", b"unexpected content after YAML document end"),
+            (b"a\n  [x\n... x\n", b"unexpected content after YAML document end"),
+            (b"one\r\n...\t bad # comment\r\n", b"unexpected content after YAML document end"),
+            (b"[1]\n...  x", b"unexpected content after YAML document end"),
+        ]
+        for start in (b"@", b"`", b",", b"]", b"}", b"%"):
+            for prefix, end in [(b"  ", b"\n"), (b"# lead\r\n  ", b"\r\n"), (b"--- ", b"\n")]:
+                invalid.append((prefix + start + b"x" + end + b"a", b"invalid YAML plain scalar start"))
+        for tag in (b"!!str", b"!", b"!<tag:yaml.org,2002:str>"):
+            for start in (b"@", b"`", b",", b"]", b"}", b"  %"):
+                invalid.append((tag + b"\n\n" + start + b"x\n", b"invalid YAML plain scalar start"))
+        for args in readers:
+            for data, expected in valid + [
+                (b'"a\n  b"\n', b'"a b"\n'),
+                (b"[a,\n  {b: c}]\n", b'["a",{"b":"c"}]\n'),
+                (b"|\n  a\n  b\n", b'"a\\nb\\n"\n'),
+                (b">-\n  a\n  b\n", b'"a b"\n'),
+                (b"key:\n  - a\n  - b\n", b'{"key":["a","b"]}\n'),
+                (b"&root\n[1, 2]\n", b"[1,2]\n"),
+                (b"---\r\n &r # name\r\n\r\n   --- # end\r\n", b'"---"\n'),
+                (b"\r\n# lead\r\nkey:\r\n  - a\r\n", b'{"key":["a"]}\n'),
+                (b"---\r\n|-\r\n  a\r\n  b\r\n", b'"a\\nb"\n'),
+                (b"!!seq\n  [a, b]\n", b'["a","b"]\n'),
+                (b"!!map\n  {a: 1}\n", b'{"a":1}\n'),
+                (b'!!str\n  "a # b"\n', b'"a # b"\n'),
+                (b"!!str\n  |-\n    a\n    b\n", b'"a\\nb"\n'),
+                (b"!!str\n  >-\n    a\n    b\n", b'"a b"\n'),
+                (b"!!str\n...\n", b'""\n'),
+                (b"a\n  b # end\n---\nc\n  d\n...\n", b'"a b"\n"c d"\n'),
+            ]:
+                with self.subTest(data=data, args=args):
+                    self.check(args, data, expected)
+            for data, error in invalid:
+                with self.subTest(data=data, args=args):
+                    p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: " + error + b"\n"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output, new = (Path(tmp, name + ".yaml") for name in ("in", "out", "new"))
+            for data, expected in valid:
+                for flags, target in [(["-i"], source), (["-o", output], output)]:
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        output.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source])
+                        self.check(readers[0], target.read_bytes(), expected)
+                        if target == output:
+                            self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, output})
+            for data, _ in invalid:
+                for flags in (["-i"], ["-o", output], ["-o", new]):
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        output.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(output.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, output})
 
     def test_yaml_quotes_in_plain_strings(self):
         for data, expected in [
