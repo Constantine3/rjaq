@@ -1690,6 +1690,89 @@ do
 done
 ```
 
+### Other readers on indexed paths
+
+On 2026-12-26 we checked the six JSON query tools in
+[#267](https://github.com/Constantine3/rjaq/issues/267) and two more readers
+with native path syntax. This task calls for a single noninteractive JSON
+query on stdin, with no aggregation, schema inference or table conversion.
+The [observations and samples](benchmarks/indexed-peers-cc42e3d-484adb0.jsonl)
+give each executable digest, project URL, revision, command, input, expected
+output and actual result. This is a separate run from the two-build baseline.
+
+We checked each query on 314, a missing leaf, false, null, zero and an empty
+`messages` array (index 0 out of range). Each valid input had to produce
+the exact expected bytes, exit 0 and leave stderr empty. The seventh input
+put `"tail":[1,]` after the selected value. It had to fail with a diagnostic
+and no stdout. The error text and positive exit code may vary. A null
+`expected` field denotes this rejection. Only queries passing all seven
+checks were timed. Across 210 probes, 26 of 30 tool/query pairs qualified.
+
+Cells show median ms / peak MiB for the 64 MiB string. The same
+`-c` and filters ran on all of these tools.
+
+| Linux x86-64 build | Direct | Zero | Empty |
+|---|---:|---:|---:|
+| rjaq cc42e3d | 33.368 / 2.391 | 82.315 / 66.641 | 83.662 / 66.641 |
+| rjaq 484adb0 | 35.460 / 2.469 | 35.590 / 2.469 | 35.582 / 2.469 |
+| [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | 673.497 / 130.285 | 682.953 / 130.285 | 694.862 / 130.285 |
+| [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) | 314.491 / 152.359 | 316.612 / 152.398 | 317.038 / 152.398 |
+| [gojq 0.12.21](https://github.com/itchyny/gojq/releases/tag/v0.12.21) | 346.542 / 263.406 | 344.848 / 263.406 | 348.340 / 263.406 |
+| [6/qj 0.3.0](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2) | 82.073 / 203.531 | 80.921 / 203.527 | 82.442 / 203.594 |
+| [simdjson/sjq 0.4.1](https://github.com/simdjson/sjq/releases/tag/v0.4.1) | excluded | 74.205 / 129.785 | 72.585 / 129.785 |
+| [Enriquefft/zq 0.2.3](https://github.com/Enriquefft/zq/releases/tag/v0.2.3) | 181.509 / 193.207 | 179.558 / 193.203 | 177.630 / 193.207 |
+
+The direct sjq query returned `314` and status 0 for the malformed tail.
+Both alternatives rejected it. Keep validating skipped data in rjaq even
+when the result is already known. The plain rjaq path again took longer
+and used more memory than the previous build at both sizes.
+
+**Native commands.** [Mike Farah yq 4.55.1](https://github.com/mikefarah/yq/releases/tag/v4.55.1)
+used `-p json -o json -I=0`. For the empty case we replaced `// empty`
+with `| select(. != false and . != null)` because the literal command gave
+a lexer error. The three 64 MiB results were 846.803 / 785.957,
+843.434 / 786.082 and 852.652 / 786.082 respectively.
+[tidwall/jj 1.9.2](https://github.com/tidwall/jj/releases/tag/v1.9.2)
+with `-n messages.0.usage.total_tokens` printed nothing for missing,
+null and out-of-range values and accepted the invalid tail. Its key path
+does not implement the fallback operators. Appending either suffix
+produced no output even for 314. All three are excluded.
+
+**复核结果。** 本轮单独比较同一条索引路径和两种默认值写法。每种写法都先检查
+正常值、字段缺失、假值、空值、零、数组越界和跳过字段中的语法错误。
+直接查询时，sjq 接受了错误输入，故只计入通过检查的两种默认值写法。
+yq 的原生写法单列，jj 三项均未纳入计时。上表为 64 MiB 正文下的耗时和峰值常驻内存中位数，
+单位为毫秒和 MiB。两个输入规模下，rjaq 的两种默认值写法都减少了耗时和内存用量，
+但直接查询都变慢了，峰值内存也略有增加。两种规模的逐次结果和排除依据都在原始记录中。
+
+<details>
+<summary>Repeat the peer checks and timings</summary>
+
+Use the release builds above and the two verified rjaq executables. The
+qj release required GLIBC_2.39 on this glibc 2.38 host, so we built its
+linked commit with `cargo +nightly-2026-08-15 build --locked --release --bin qj`.
+Check the local binaries against the hashes in the sample file. Use the
+recorded arguments on each fixture from `checks` with regular-file stdin.
+For example, this invalid tail must be rejected even when a fallback is used.
+
+```sh
+printf '%s\n' '{"messages":[{"usage":{"total_tokens":314},"tail":[1,]}]}' > invalid.json
+rjaq -c '.messages[0].usage.total_tokens // 0' < invalid.json
+```
+
+Use the same CPU, host, seed and round counts as the two-build run above.
+The `indexed_defaults` generator in [bench-queries.py](../scripts/bench-queries.py)
+writes the same 8 and 64 MiB fixtures. For every matching row, pair its
+`argv` with those two cases in that order. Run one process at a time on
+CPU 6. The zero-based `positions` arrays record the order within each
+round, starting with the warmup. The script's `measure` function times GNU
+time and process startup with stdin and stdout redirected to regular files.
+It checks status 0, empty stderr and exactly `314\n` on every run.
+The 364 measured pairs use ms and MiB. No spill or temporary query data
+was involved. These observations apply only to this single-record workload.
+
+</details>
+
 ## Fixed fields with defaults
 
 With [#25](https://github.com/Constantine3/rjaq/issues/25), adding `// 0`
