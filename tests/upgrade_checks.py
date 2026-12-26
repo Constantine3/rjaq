@@ -289,6 +289,34 @@ class EventChecks(unittest.TestCase):
             errors = self.errors("explain", self.lines({**plan, key: value}), stream="stdout")
             self.assertEqual(errors, [f"stdout[1].{key}"])
 
+    def test_duplicate_json_fields_rejected(self):
+        # Raw bytes: json.dumps of a dict cannot preserve duplicate keys.
+        diagnostic = (b'{"kind": "diagnostic", "category": "input", "file": "<stdin>", '
+                      b'"message": "different", "recoverable": true, "code": "invalid_input", '
+                      b'"status": %d, "line": 1, "column": 5, "path": [1], "status": %d}\n')
+        for first, last in [(5, 0), (0, 5), (0, 0)]:
+            with self.subTest(first=first, last=last):
+                self.assertEqual(self.errors("recovery", diagnostic % (first, last)),
+                                 ["stderr[1].json"])
+        nested = (diagnostic % (0, 0)).replace(b'"status": 0, "line"', b'"line"', 1)
+        nested = nested[:-2] + b', "future": {"a": 1, "a": 1}}\n'
+        self.assertEqual(self.errors("recovery", nested), ["stderr[1].json"])
+        plan, = self.cases["explain"].expected.events["stdout"]
+        raw_plan = json.dumps(plan).encode()
+        for dup in [b'"streaming": false, ', b'"streaming": true, ']:
+            data = b"{" + dup + raw_plan[1:] + b"\n"
+            self.assertEqual(self.errors("explain", data, stream="stdout"), ["stdout[1].json"])
+        first, second, error = self.cases["stats-then-error"].expected.events["stderr"]
+        counters = dict(peak_bytes=300, spill_bytes=3, merge_write_bytes=0, encoded_rows=1,
+                        payload_buffers=1, peak_group_rows=1, merge_passes=0, peak_merge_bytes=0,
+                        peak_accumulator_bytes=0, peak_pipeline_bytes=0, peak_output_bytes=12,
+                        materialized=False)
+        a, b, e = dict(first, **counters), dict(second, **counters), dict(error, message="x")
+        raw_a = json.dumps(a).encode()
+        dup_a = b'{"limit_bytes": 1, ' + raw_a[1:] + b"\n"
+        self.assertEqual(self.errors("stats-then-error", dup_a + self.lines(b, e)),
+                         ["stderr[1].json"])
+
 
 if __name__ == "__main__":
     unittest.main()

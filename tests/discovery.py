@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from upgrade_events import invalid_constant
+from upgrade_events import invalid_constant, unique
 
 
 # Freeze the original minimum. Adding a spelling to the current CLI must not
@@ -19,13 +19,6 @@ BASE_OPTIONS = """
     --tab --to --unbuffered --version
 """.split()
 OPTIONS = BASE_OPTIONS.copy()
-
-
-def unique(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate field")
-    return obj
 
 
 def inventory(data):
