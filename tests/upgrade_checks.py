@@ -47,12 +47,12 @@ assert 'PRIVATE_MARKER' not in os.environ
         raw = (out / "report.json").read_text()
         self.assertNotIn(str(self.root), raw)
         self.assertNotIn("secret", raw)
+        self.assertNotIn(b"secret", p.stdout + p.stderr)
         report = json.loads(raw)
         self.assertEqual(report["schema"], 3 if profile else 2)
         for key, exe in [("before", before), ("after", after)]:
             self.assertEqual(report[key]["sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
             if profile:
-                self.assertNotIn(b"secret", p.stdout + p.stderr)
                 self.assertIs(report[key]["discovery"], profile in (key, "both"))
                 self.assertIs(report[key]["agent_cli"], True)
                 self.assertEqual(report[key]["version"], "0.17.0")
@@ -242,6 +242,40 @@ print('{"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"gr
         bad = self.program("missing event", "sys.exit()")
         self.assertIn("stdout[1].count", self.check(new, bad, "explain", 1)[0]["after_errors"])
 
+    def test_blank_messages_and_private_prose(self):
+        def diag(name, message):
+            event = dict(kind="diagnostic", category="compile", code="invalid_filter",
+                         byte=2, status=3, message=message, future="secret")
+            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+print({json.dumps(event, ensure_ascii=False)!r}, file=sys.stderr)
+sys.exit(3)""", "0.17.0")
+
+        def seq(name, message):
+            line = json.dumps([message, [1]], ensure_ascii=False).encode("utf-8")
+            payload = b"\x1e[[0],1]\n\x1e" + line + b"\n\x1e[[],2]\n"
+            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+sys.stdout.buffer.write({payload!r})""", "0.17.0")
+
+        good_diag = diag("good-diag", "secret compile failure")
+        intl_diag = diag("intl-diag", " \tエラー: 無効なフィルタ\u3000 ")
+        self.assertEqual(self.check(good_diag, intl_diag, "invalid_filter", 0)[0]["outcome"], "pass")
+        blank_diag = diag("blank-diag", " \t\u3000")
+        row, replay = self.check(good_diag, blank_diag, "invalid_filter", 1)
+        self.assertEqual(row["before_errors"], [])
+        self.assertEqual(row["after_errors"], ["stderr[1].message"])
+        self.assertIn(b"secret", bytes.fromhex(replay["before"]["stderr_hex"]))
+
+        good_seq = seq("good-seq", "secret parse failure")
+        intl_seq = seq("intl-seq", " \t错误：无效输入\u3000 ")
+        self.assertEqual(self.check(good_seq, intl_seq, "stream-errors", 0)[0]["outcome"], "pass")
+        blank_seq = seq("blank-seq", " \t\u3000")
+        row, replay = self.check(good_seq, blank_seq, "stream-errors", 1)
+        self.assertEqual(row["before_errors"], [])
+        self.assertEqual(row["after_errors"], ["stdout[2].message"])
+        self.assertIn(b"secret", bytes.fromhex(replay["before"]["stdout_hex"]))
+
 
 class EventChecks(unittest.TestCase):
     def setUp(self):
@@ -264,7 +298,25 @@ class EventChecks(unittest.TestCase):
         self.assertEqual(self.errors("recovery", data, agent=False), [])
         self.assertEqual(self.errors("recovery", data), ["stderr[1].code"])
         event["code"] = "invalid_input"
-        self.assertEqual(self.errors("recovery", self.lines(event)), [])
+        for text in ("different", "unexpected value after comma", " \tエラー: 無効な入力\u3000 "):
+            with self.subTest(text=text):
+                self.assertEqual(self.errors("recovery", self.lines({**event, "message": text})), [])
+        blank_or_bad = ("", " ", " \t\r\n ", "\u00a0", "\u3000", " \t\u2003\u3000 ",
+                        None, 0, True, ["text"], {"text": "secret"})
+        for message in blank_or_bad:
+            with self.subTest(message=message):
+                bad = self.errors("recovery", self.lines({**event, "message": message}))
+                self.assertEqual(bad, ["stderr[1].message"])
+        missing_message = event.copy()
+        del missing_message["message"]
+        self.assertEqual(self.errors("recovery", self.lines(missing_message)), ["stderr[1].message"])
+        compile_event = dict(kind="diagnostic", category="compile", code="invalid_filter",
+                             status=3, byte=2, future="secret")
+        self.assertEqual(self.errors("invalid_filter",
+                                     self.lines({**compile_event, "message": "  语法错误: secret  "})), [])
+        for message in (" ", "\t", "\u3000", None):
+            self.assertEqual(self.errors("invalid_filter", self.lines({**compile_event, "message": message})),
+                             ["stderr[1].message"])
         for key, value in [("status", False), ("status", "0"), ("line", 1.0), ("column", 4),
                            ("recoverable", 1), ("path", [True]), ("category", "future"),
                            ("code", "invalid_filter"), ("message", "")]:
@@ -297,9 +349,24 @@ class EventChecks(unittest.TestCase):
         self.assertIn("stderr[2].group_count", check(a, b, e))
 
     def test_sequence_framing_and_plan(self):
-        data = b'\x1e[[0],1]\n\x1e["any text",[1]]\n\x1e[[],2]\n'
+        seq = lambda middle: (b"\x1e[[0],1]\n\x1e"
+                              + json.dumps(middle, ensure_ascii=False).encode("utf-8")
+                              + b"\n\x1e[[],2]\n")
+        data = seq(["any text", [1]])
         check = lambda raw: self.errors("stream-errors", raw, stream="stdout")
         self.assertEqual(check(data), [])
+        for text in ("changed wording: secret", " \tエラー: 無効な入力\u3000 ", "  错误：无效输入  "):
+            with self.subTest(text=text):
+                self.assertEqual(check(seq([text, [1]])), [])
+        for message in ("", " ", " \t\r\n ", "\u00a0", "\u3000", " \t\u2003\u3000 ",
+                        None, 1, True, ["secret"], {"message": "secret"}):
+            with self.subTest(message=message):
+                errors = check(seq([message, [1]]))
+                self.assertEqual(errors, ["stdout[2].message"])
+        self.assertEqual(check(seq(["\u3000", [0]])), ["stdout[2].message", "stdout[2].path"])
+        self.assertEqual(check(b'\x1e["any text",[1]]\n\x1e[[0],1]\n\x1e[[],2]\n'),
+                         ["stdout[1].path", "stdout[1].value", "stdout[2].message", "stdout[2].path"])
+        self.assertEqual(check(data.replace(b"\n\x1e[[],2]", b"\r\n\x1e[[],2]")), ["stdout[2].LF"])
         self.assertEqual(check(data[1:]), ["stdout[1].RS"])
         self.assertEqual(check(data[:-1]), ["stdout[3].LF"])
         self.assertEqual(check(data.replace(b"[1]", b"[0]")), ["stdout[2].path"])
