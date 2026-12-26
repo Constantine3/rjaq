@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 import discovery
 import upgrade
 from upstream import inventory
-from upgrade_events import invalid_constant
 
 FORMULA = Path("Formula/rjaq.rb")
 ASSET = "rjaq-linux-x86_64"
@@ -137,8 +136,9 @@ def check_samples(row, repeats, median_digits, label):
     require(isinstance(rates, list) and len(rates) == repeats,
             f"{label} expected {repeats} throughput_MiB_s values")
     for i, (pair, rate) in enumerate(zip(samples, rates), 1):
-        require(isinstance(pair, list) and len(pair) == 2 and all(map(nonnegative, pair)) and pair[0] > 0,
-                f"{label} invalid elapsed time or RSS in sample {i}")
+        require(isinstance(pair, list) and len(pair) == 2, f"{label} invalid sample {i}")
+        require(nonnegative(pair[0]) and pair[0] > 0, f"{label} invalid elapsed time in sample {i}")
+        require(nonnegative(pair[1]), f"{label} invalid RSS in sample {i}")
         # Both producers divide by each unrounded elapsed time in sample order.
         try:
             expected = round(size * 1000 / (1 << 20) / pair[0], 3)
@@ -161,13 +161,21 @@ def check_samples(row, repeats, median_digits, label):
                 f"{label} missing or invalid {key}")
 
 
-def report_rows(name, data):
+def report_rows(name, data, *, diagnose=None):
     for number, line in enumerate(data.splitlines(), 1):
         label = f"{name} line {number}"
+        # Record every bare constant, even in ignored metadata. Its temporary
+        # None value lets the numeric checks identify the failing measurement.
+        constants = []
         try:
-            row = json.loads(line, parse_constant=invalid_constant)
+            row = json.loads(line, parse_constant=constants.append)
         except ValueError as error:
             raise ValueError(f"{label} invalid JSON: {error}") from error
+        if constants:
+            message = f"{label} invalid JSON: non-JSON number"
+            if diagnose and isinstance(row, dict):
+                diagnose(message, row)
+            raise ValueError(message)
         require(isinstance(row, dict), f"{label} expected a JSON object")
         yield label, row
 
@@ -215,11 +223,19 @@ def check_measurements(name, data, candidate):
         versions = {"rjaq": candidate, "before": "rjaq 0.10.0"}
         expected = {(case, program, value) for case in cases for program, value in versions.items()}
 
-    seen = set()
-    for label, row in report_rows(name, data):
+    def identify(row):
         key = tuple(row.get(field) for field in fields)
-        require(all(type(v) in (str, int) for v in key) and key in expected,
-                f"{name} unexpected measurement {key}")
+        return key, all(type(v) in (str, int) for v in key) and key in expected
+
+    def diagnose(label, row):
+        key, valid = identify(row)
+        if valid:
+            check_samples(row, repeats, median_digits, f"{label} {key}")
+
+    seen = set()
+    for label, row in report_rows(name, data, diagnose=diagnose):
+        key, valid = identify(row)
+        require(valid, f"{name} unexpected measurement {key}")
         require(key not in seen, f"{name} duplicate measurement {key}")
         seen.add(key)
         check_samples(row, repeats, median_digits, f"{label} {key}")
