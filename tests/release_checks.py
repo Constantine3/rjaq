@@ -32,10 +32,25 @@ def check_download_example(path, heading, tag):
     # A shell output comment such as "# rjaq 1.2.3" is not a Markdown heading.
     sections = []
     depth, fence, commented = 0, "", False
+    raw_html = ""
     # Only LF and CRLF end command lines. Python's splitlines and unrestricted
     # strip would also accept separators that the shell reads as data.
     text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if not fence and not commented:
+            # In raw HTML blocks even a fenced recipe is literal text.
+            if not raw_html and (opening := re.match(r" {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)", line, re.I)):
+                raw_html = opening[1].lower()
+            if raw_html:
+                if f"</{raw_html}>" in line.lower():
+                    raw_html = ""
+                continue
+            # A second visible recipe can use a Setext heading. These
+            # guides require a single hash-prefixed heading for the recipe.
+            if index + 1 < len(lines) and re.fullmatch(r" {0,3}" + re.escape(heading) + r"[ \t]*", line):
+                require(not re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", lines[index + 1]),
+                        "needs one section with a hash-prefixed heading, found an underlined title")
         if not fence and (commented or "<!--" in line):
             require(not depth, "instructions must be visible outside HTML comments")
             if "-->" in line or "<!--" in line:
@@ -216,6 +231,24 @@ class ReleaseChecks(unittest.TestCase):
             self.check_repository_versions(root)
 
             for targets in (guides[:1], guides[1:], guides):
+                for markup in ("---", "===", "<pre>", '  <PRE class="example">'):
+                    with self.subTest(targets=targets, markup=markup):
+                        for path, text in originals.items():
+                            if path in targets:
+                                title = "Direct download" if path == guides[0] else "直接下载"
+                                heading = "### " + title
+                                start = text.index(heading)
+                                end = text.index("\n##", start)
+                                recipe = text[start:end]
+                                if "<" in markup:
+                                    recipe = f"{markup}\n{recipe}\n</pre>\n"
+                                else:
+                                    stale_copy = recipe.replace(heading, title + "\n" + markup, 1)
+                                    recipe = stale_copy.replace(later, current) + "\n" + recipe
+                                text = text[:start] + recipe + text[end:]
+                            (root / path).write_text(text)
+                        with self.assertRaisesRegex(ValueError, rf"{targets[0]}: direct download needs one section"):
+                            self.check_repository_versions(root)
                 for original, wrong, fact in [
                     (f"[rjaq {later}]", f"[rjaq {current}]", "release link"),
                     (f"[rjaq {later}]", f"    [rjaq {later}]", "release link"),
@@ -276,6 +309,9 @@ class ReleaseChecks(unittest.TestCase):
                 heading = f"### {title}"
                 start = text.index(heading)
                 end = text.index("\n##", start)
+                sample = f"<pre>\n{heading}\n{title}\n===\n</pre>\n\n"
+                path.write_text(text[:start] + sample + text[start:])
+                check_download_example(path, title, tag)
                 for opening, body, closing in [("~~~", "", "~~~"), ("   ~~~~md", "```\n", "  ~~~~~\t"),
                                                (" ````md", "```\n", "   ````")]:
                     with self.subTest(guide=name, opening=opening):
@@ -283,7 +319,7 @@ class ReleaseChecks(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "needs one section"):
                             check_download_example(path, title, tag)
                     with self.subTest(guide=name, sample=opening):
-                        sample = f"{opening}\n{body}{heading}\n{closing}\n"
+                        sample = f"{opening}\n{body}{heading}\n{title}\n---\n<pre>\n{closing}\n"
                         path.write_text(text[:start] + sample + text[start:])
                         check_download_example(path, title, tag)
                 for depth in (1, 2, 4, 5, 6):
