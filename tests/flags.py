@@ -1285,6 +1285,9 @@ class Flags(unittest.TestCase):
             (b"  &a\n |-\n  %x\n", b'"%x"\n'),
             (b"%YAML 1.2\n---\n  &a\n plain\n", b'"plain"\n'),
             (b"  &a\n first\n%literal\n", b'"first %literal"\n'),
+            (b"  &a\nx\n... # note\n", b'"x"\n'),
+            (b"  &a\n!<tag:yaml.org,2002:str> false\n", b'"false"\n'),
+            (b"  &a\n!<tag:yaml.org,2002:str>\nfalse\n", b'"false"\n'),
             (b"&r\n!!str # tag\nhello\n", b'"hello"\n'),
             (b" &r\n!!str # tag\n\nhello\n", b'"hello"\n'),
             (b"&r\n[---, ...]\n", b'["---","..."]\n'),
@@ -1344,6 +1347,7 @@ class Flags(unittest.TestCase):
             (b" &r\n]abc\n", b"invalid YAML plain scalar"),
             (b"  &a\n %x\n", b"invalid YAML plain scalar"),
             (b"  &a\n%YAML 1.2\na\n", b"invalid YAML plain scalar"),
+            (b"  &a\nx\n... bad\n", b"unexpected content after YAML document end"),
             (b"  &a\n !!str %x\n", b"invalid YAML plain scalar"),
             (b"  &a\n !!str\n %x\n", b"invalid YAML plain scalar"),
             (b"%YAML 1.2\n  &a\n x\n", b"expected YAML document marker after directive"),
@@ -1382,6 +1386,9 @@ class Flags(unittest.TestCase):
             path.write_bytes(b" &r\n[&p 1, *p]\n")
             self.check(edit)
             self.check(read, path.read_bytes(), b"[1,1]\n")
+            path.write_bytes(b"  &a\n!<tag:yaml.org,2002:str>\nfalse\n")
+            self.check(edit)
+            self.check(read, path.read_bytes(), b'"false"\n')
             output = Path(tmp, "keep.yaml")
             output.write_bytes(b"keep\n")
             for malformed, _ in invalid:

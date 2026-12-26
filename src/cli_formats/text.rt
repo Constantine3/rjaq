@@ -473,6 +473,15 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         return Err("collection nesting limit exceeded".to_string());
     }
     let mut text = if toml { s.trim() } else { s.trim_matches(flow_space) };
+    // Preserve the standard string tag before discarding local tag names.
+    // Use the same scalar and quoting rules as its shorthand spelling.
+    let normalized;
+    if !toml && let Some(rest) = text.strip_prefix("!<tag:yaml.org,2002:str>")
+        && (rest.is_empty() || rest.starts_with(flow_space))
+    {
+        normalized = format!("!!str {}", rest.trim_start_matches(flow_space));
+        text = &normalized;
+    }
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
             let (name, rest) = anchor(after)?;
@@ -735,6 +744,13 @@ pub(crate) fn next_yaml(input: &str, pos: &mut usize) -> Result<Option<Value>, S
             }
             end = end.saturating_add(line.len());
             if marker(text, b"...") {
+                // Check the suffix before any scalar or collection reader can
+                // consume the document and discard the rest of this line.
+                let suffix = text.strip_prefix(b"...").ok_or("invalid YAML marker")?;
+                let first = suffix.iter().copied().find(|b| !matches!(*b, b' ' | b'\t' | b'\r' | b'\n'));
+                if !matches!(first, None | Some(b'#')) {
+                    return Err("unexpected content after YAML document end".to_string());
+                }
                 break;
             }
         }
