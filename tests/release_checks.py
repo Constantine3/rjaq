@@ -439,6 +439,96 @@ else:
         self.assertEqual(archive.read_bytes(), b"sealed archive")
 
 
+class UpstreamJobChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="upstream job ")
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        (self.work / "bazel-bin").mkdir()
+        (self.work / "scripts").mkdir()
+        program = self.work / "bazel-bin/rjaq"
+        program.write_text("""#!/bin/sh
+set -eu
+test "$1" = --run-tests
+test "$(cat "$2")" = current
+echo manual
+if [ "$FAIL" = manual ]; then exit 23; fi
+""")
+        program.chmod(0o755)
+        program.with_suffix(".verdict").write_bytes(program.read_bytes())
+        self.rows = upstream_rows(release.sha(program))
+        driver = self.work / "scripts/test-upstream.sh"
+        driver.write_text("""#!/bin/sh
+set -eu
+test "$1" = bazel-bin/rjaq
+shift
+test "$1 $2 $3 $4 $5" = "--docs --manual --shell --units --cargo-tests"
+test "$6" = --report
+test "$8" = --examples-dir
+if [ "$FAIL" = driver ]; then exit 19; fi
+if [ "$FAIL" != report ]; then cp rows "$7"; fi
+if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
+""")
+        driver.chmod(0o755)
+
+    def run_job(self, rows, fail=""):
+        (self.work / "rows").write_bytes(jsonl(rows))
+        return subprocess.run([sys.executable, ROOT / "scripts/ci-upstream.py"],
+                              cwd=self.work, env=dict(os.environ, FAIL=fail),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_fresh_report_and_manual(self):
+        p = self.run_job(self.rows)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("manual\n", p.stdout)
+        stale = self.work / "out/upstream"
+        stale.mkdir(parents=True)
+        (stale / "results.jsonl").write_bytes(jsonl(self.rows))
+        (stale / "manual.tests").write_text("current\n")
+        for fail in ("driver", "report", "examples", "manual"):
+            with self.subTest(fail=fail):
+                p = self.run_job(self.rows, fail)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertEqual("manual\n" in p.stdout, fail == "manual")
+
+    def test_bad_evidence(self):
+        for rows, reason in [(self.rows[:-1], "missing case"),
+                             (upstream_rows("0" * 64), "binary_sha256 mismatch")]:
+            with self.subTest(reason=reason):
+                p = self.run_job(rows)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(reason, p.stderr)
+                self.assertNotIn("manual\n", p.stdout)
+        (self.work / "bazel-bin/rjaq.verdict").write_bytes(b"wrong build")
+        p = self.run_job(self.rows)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("differs from its verdict", p.stderr)
+
+    def test_core_propagates_upstream_failure_only_when_enabled(self):
+        # Stand in for the build and earlier suites. Run the real core dispatcher.
+        scripts = self.work / "scripts"
+        (scripts / "ci.sh").write_bytes((ROOT / "scripts/ci.sh").read_bytes())
+        for path in (scripts / "setup.sh", scripts / "test.sh", self.work / "bazel"):
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+        for name in ("rjaq_test_harness", "rjaq_test_harness.verdict"):
+            (self.work / "bazel-bin" / name).write_bytes(b"harness")
+        (self.work / "tests").mkdir()
+        for suite in ("differential", "planner", "upgrade"):
+            (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
+        (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
+        env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
+        env.pop("RJAQ_CI_UPSTREAM", None)
+        for enabled in (False, True):
+            if enabled:
+                env["RJAQ_CI_UPSTREAM"] = "1"
+            p = subprocess.run(["bash", "./scripts/ci.sh", "core"], cwd=self.work, env=env,
+                               capture_output=True, text=True, timeout=10)
+            self.assertEqual(p.returncode, 19 if enabled else 0, p.stderr)
+            self.assertIn("differential\nplanner\nupgrade\n", p.stdout)
+            self.assertEqual(p.stdout.endswith("upstream\n"), enabled)
+
+
 class ReportChecks(unittest.TestCase):
     def setUp(self):
         # The ordinary fixtures model two equal inventories even if the CLI grows.

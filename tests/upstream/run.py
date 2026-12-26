@@ -148,12 +148,12 @@ def generate_examples(work, args):
                                        cwd=docs, timeout=60)
     (docs / "snippets.json").write_bytes(snippets)
     if args.manual:
-        args.manual_tests = OUT / "manual.tests"
+        args.manual_tests = args.examples_dir / "manual.tests"
         args.manual_tests.write_bytes(subprocess.check_output(
             [reference.resolve(), "--to", "raw", "-f", "jq-tests.jq", "snippets.json"],
             cwd=docs, timeout=60))
     if args.shell:
-        args.shell_tests = OUT / "shell.tests"
+        args.shell_tests = args.examples_dir / "shell.tests"
         args.shell_tests.write_bytes(subprocess.check_output(
             [reference.resolve(), "--raw-output0", ".shell // empty", "snippets.json"],
             cwd=docs, timeout=60))
@@ -272,6 +272,7 @@ def main():
     parser.add_argument("program", type=Path, nargs="?", default=ROOT / "bazel-bin/rjaq")
     parser.add_argument("--source", type=Path, help="local jaq git repo containing " + REV)
     parser.add_argument("--report", type=Path, default=OUT / "results.jsonl")
+    parser.add_argument("--examples-dir", type=Path, default=OUT, help="directory for generated manual and shell cases")
     parser.add_argument("--timeout", type=int, default=10, help="seconds per invocation")
     parser.add_argument("--units", action="store_true", help="check the filter registry and probe unit and doctest behavior")
     parser.add_argument("--docs", action="store_true", help="run the original docs/Makefile using the candidate")
@@ -298,6 +299,8 @@ def main():
     os.environ["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", OUT / "target")).resolve())
     OUT.mkdir(parents=True, exist_ok=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
+    if args.manual or args.shell:
+        args.examples_dir.mkdir(parents=True, exist_ok=True)
     passed = total = tests = tests_ok = 0
     inventory = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-upstream-") as tmp:

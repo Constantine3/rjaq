@@ -1054,6 +1054,18 @@ The full inventory comprises 716 integration and REPL checks, 579 manual
 examples, 100 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
+GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
+After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
+same proof-checked executable. The script uses a fresh report and example
+directory, checks all 1,528 cases and 1,078 distinct tests against the
+pinned inventory and CLI SHA-256, then replays the generated manual with
+`--run-tests`. The Cargo control results are separate. A failure at any
+stage fails the job.
+
+To repeat just that stage locally, install the tools above and run
+`python3 scripts/ci-upstream.py` from the repository root after
+`./scripts/ci.sh core`. The latter alone skips the upstream downloads.
+
 ### Compare two local builds
 
 Set `BEFORE` and `AFTER` to trusted local executables. Run the [offline
