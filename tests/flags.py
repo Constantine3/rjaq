@@ -253,6 +253,44 @@ class Flags(unittest.TestCase):
                 self.check(["-c", "totoml | fromtoml"], source, source + b"\n")
         self.check(["--from", "toml"], b" = 1\n", status=5)
 
+    def test_toml_numeric_range(self):
+        valid = b'{"min":-9223372036854775808,"max":9223372036854775807,"f":1e308}'
+        text = b'min = -9223372036854775808\nmax = 9223372036854775807\nf = 1e308\n'
+        self.check(["--to", "toml", "."], valid, text)
+        self.check(["-c", "totoml | fromtoml"], valid, valid + b"\n")
+        special = b'x = inf\ny = -inf\nz = nan\n'
+        self.check(["--from", "toml", "--to", "toml", "."], special, special)
+        self.check(["--from", "toml", "-j", "totoml"], special, special)
+
+        for number, kind in [(b"9223372036854775808", "integer"),
+                             (b"-9223372036854775809", "integer"), (b"1e999", "float")]:
+            obj = b'{"n":' + number + b'}'
+            message = f"TOML {kind} out of range".encode()
+            for data in (obj, b'{"nested":' + obj + b'}', b'{"tables":[' + obj + b']}',
+                         b'{"array":[[1,' + number + b']]}', b'{"inline":[0,' + obj + b']}'):
+                with self.subTest(data=data):
+                    p = subprocess.run([self.program, "--to", "toml", "."], input=data, capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (2, b"", b"Error: " + message + b"\n"))
+                    self.check(["-c", "totoml | try fromtoml catch -1"], data, b"-1\n")
+            self.check(["-j", "totoml"], obj, b"n = " + number + b"\n")
+            self.check(["-c", "."], obj, obj + b"\n")
+            self.check(["-c", "toyaml | fromyaml"], obj, obj + b"\n")
+            with self.subTest(number=number), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "data.toml"
+                path.write_bytes(b"original\n")
+                self.check(["--to", "toml", "-o", str(path), "."], valid + b"\n" + obj, status=2)
+                self.assertEqual(path.read_bytes(), b"original\n")
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+                original = valid + b"\n" + obj
+                path.write_bytes(original)
+                self.check(["-i", "--from", "json", "--to", "toml", ".", str(path)], status=2)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_totoml_preserves_read_errors(self):
+        for number in ("nth(1024; 1 | recurse(.*2))", "9223372036854775808"):
+            self.check(["-nc", "{a: " + number + "} | totoml | try fromtoml catch -1"], b"", b"-1\n")
+
     def test_toml_padded_decimals(self):
         data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2],"y":-000.00}'
         toml = b'x = [0.5, +1.30, -0.2, 1e-01, 0e2]\ny = -0.00\n'
@@ -1371,6 +1409,23 @@ class Flags(unittest.TestCase):
                    b'Testing .\nTesting .\n1 out of 2 tests passed\n', 1)
         self.check(["--run-tests"], b' \t # comment\n.\n1\n1\n \t\nempty\nnull\n\n# end',
                    b'Testing .\nTesting empty\n2 out of 2 tests passed\n')
+
+    def test_run_tests_file_runs_every_case(self):
+        valid = b".\n1\n1\n\n.\n2\n2\n\nempty\nnull\n\n.[]\n[3,4]\n3\n4\n\n"
+        listing = b"Testing .\nTesting .\nTesting empty\nTesting .[]\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multiple cases.tests"
+            for data, status, summary, diagnostic in [
+                (valid, 0, b"4 out of 4 tests passed\n", b""),
+                (valid.replace(b"2\n2\n", b"2\n1\n"), 1, b"3 out of 4 tests passed\n",
+                 b"expected [1], obtained [2]\n"),
+            ]:
+                with self.subTest(status=status):
+                    path.write_bytes(data)
+                    p = subprocess.run([self.program, "--run-tests", path], input=b".\n9\n9\n",
+                                       capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, listing + summary, diagnostic))
+                    self.assertEqual(path.read_bytes(), data)
 
     def test_jq_tests(self):
         self.check(["--run-tests"], b'# skip\n.\n1\n1\n\nempty\nnull\n',
