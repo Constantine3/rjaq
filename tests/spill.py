@@ -239,6 +239,19 @@ def staged_add_errors(root):
         check(prefix, 1024, b"--no-spill", "--no-spill", code="spill_disabled")
     check(wire([dict(k=1, v="x" * 2048)]), 1024, b"projected row", code="group_budget_exceeded")
 
+    # Raw string bytes can join a string in memory. An explicit byte
+    # string is a different operand even when it contains the same byte.
+    prefix = wire(dict(k=1, v="x" * 128) for _ in range(5))
+    raw = prefix + b'{"k":1,"v":"\xff"}\n'
+    binary = prefix + b'{"k":1,"v":b"\\xff"}\n'
+    check(raw, 1024, b"mixed group accumulator", code="group_budget_exceeded")
+    check(binary, 1024, b"cannot calculate string + byte string")
+    check(binary, 1 << 20, b"cannot calculate")
+    for mode in ([], ["--json-errors"]):
+        assert run(raw, query, *mode) == (0, b'["' + b"x" * 640 + b'\xff"]\n', b"")
+        measured(raw, query, 1 << 20, *mode, root=root)
+        assert not list(root.iterdir())
+
 
 def accounting(root):
     failed(run(b"1", "group_by(.)|length", "--group-stats"), 2, b"--max-group-bytes")
