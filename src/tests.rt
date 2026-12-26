@@ -143,6 +143,41 @@ fn truncate_stream_keeps_only_deeper_paths() {
 
 #[test]
 #[unconfined]
+fn sequence_recovery_discards_only_unfinished_stream_roots() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    // Feed the evaluator the recovery count alongside each visible event.
+    // The CLI tests exercise the reader and its stderr diagnostics.
+    for (filter, events, expected) in [
+        ("fromstream(inputs)",
+         vec![(0, r#"[["stale"],1]"#), (1, "[[0],2]"), (1, "[[0]]")], vec!["[2]".to_string()]),
+        ("fromstream(1 | truncate_stream(inputs)) | .id",
+         vec![(0, r#"[[0,"id"],3]"#), (0, r#"[[0,"id"]]"#), (0, r#"[[1,"id"],77]"#),
+              (2, r#"[[0,"ok"],1]"#), (2, r#"[[0,"ok"]]"#), (2, "[[0]]")],
+         vec!["3".to_string(), "null".to_string()]),
+    ] {
+        let count = Rc::new(Cell::new(0usize));
+        let reader = count.clone();
+        let mut events = events.into_iter();
+        let mut runtime = eval::Runtime::reader(Vec::new(), Box::new(move || {
+            let Some((n, event)) = events.next() else { return Ok(None); };
+            reader.set(n);
+            cli::single(event).map(Some).map_err(|e| (5, e))
+        }));
+        runtime.stream_recoveries = Some(count);
+        let mut out = Vec::new();
+        let expr = crate::parser::parse(filter).unwrap();
+        let halted = eval::run(&expr, &json::Value::Null, &runtime, &mut |v| {
+            out.push(json::stringify(v));
+            Ok(())
+        }).unwrap();
+        assert!(halted.is_none());
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
+#[unconfined]
 fn fromstream_emits_only_complete_roots_and_stops_on_demand() {
     check(
         r#"fromstream([["a",2],1],[["a",2],2],[["a"]],[[],false],[[0]],[[0],9])"#,

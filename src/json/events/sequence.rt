@@ -3,6 +3,7 @@
 use super::{Events, Reader, Source, State, Value};
 use crate::diagnostics::Diagnostic;
 use crate::json::{self, Syntax};
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub(super) const RS: u8 = 0x1e;
@@ -10,6 +11,7 @@ pub(super) const RS: u8 = 0x1e;
 #[derive(Drop)]
 pub(super) struct Sequence {
     pub(super) stack: Option<Vec<Value>>,
+    pub(super) recoveries: Option<Rc<Cell<usize>>>,
     file: Option<String>,
 }
 
@@ -19,10 +21,21 @@ impl Events {
             self.state = State::Start;
             self.sequence = Some(Sequence {
                 stack: if opts.stream { None } else { Some(Vec::new()) },
+                recoveries: None,
                 file: opts.json_errors.then(|| path.to_string()),
             });
         }
         self
+    }
+
+    // Share recovery boundaries with live event consumers without adding
+    // a synthetic value to the stream. --stream-errors has its own events.
+    pub(crate) fn watch_recovery(&mut self) -> Option<Rc<Cell<usize>>> {
+        let seq = self.sequence.as_mut()?;
+        if self.errors || seq.stack.is_some() { return None; }
+        let count = Rc::new(Cell::new(0));
+        seq.recoveries = Some(count.clone());
+        Some(count)
     }
 
     // In ordinary sequence mode jq quietly abandons an incomplete

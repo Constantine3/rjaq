@@ -58,6 +58,9 @@ impl Events {
             };
             if let Some(seq) = &mut self.sequence {
                 if let Some(stack) = &mut seq.stack { stack.clear(); }
+                if let Some(count) = &seq.recoveries {
+                    count.set(count.get().wrapping_add(1));
+                }
                 if !self.errors {
                     seq.warning(reader, &self.path, &message);
                 }

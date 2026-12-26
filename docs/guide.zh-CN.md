@@ -503,6 +503,8 @@ printf '%s\n' '[{"id":1},0,[],{},{"id":2}]' | \
 从 0.14.0 起，`--seq` 读取以 ASCII 记录分隔符（RS，`0x1e`）开头的 JSON 文本。
 每个 JSON 结果前都有 RS，默认以换行符结束。第一条命令会在标准错误上报告坏记录，
 标准输出保留两个数字。第二条命令从跨行数组中逐条提取对象的 ID。
+第三条命令保留已完成行的 ID 3，丢弃 ID 为 77 的未完成行，再为下一行输出
+`null`，退出码为 1。
 
 ```sh
 printf '\0361\n\036bad\n\0362\n' | rjaq --seq -c . | od -An -tx1
@@ -510,9 +512,14 @@ printf '\0361\n\036bad\n\0362\n' | rjaq --seq -c . | od -An -tx1
 
 printf '\036[\n{"id":1},\n{"id":2}\n]\n' |
   rjaq --seq -nc --stream 'fromstream(1 | truncate_stream(inputs)) | .id'
+
+printf '\036[{"id":3},{"id":77,}]\n\036[{"ok":1}]\n' |
+  rjaq --seq -nce --stream 'fromstream(1 | truncate_stream(inputs)) | .id'
 ```
 
 解析出错时，`--seq` 跳过下一个 RS 之前的全部内容。`--stream` 会保留已经输出的事件。
+恢复时，`fromstream(inputs)` 会丢弃尚未重建完成的值。配合
+`1 | truncate_stream(inputs)` 使用时，只丢弃未完成的那一行。
 使用 `--stream-errors` 可把错误作为 `[message,path]` 发到标准输出。否则，
 把 `--json-errors` 放在最前面，就能在标准错误上收到带 `"recoverable":true`
 和 `"status":0` 的 JSON 诊断。`-e` 仍按最后一个结果决定退出码。

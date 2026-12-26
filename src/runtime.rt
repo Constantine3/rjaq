@@ -16,6 +16,7 @@ pub struct Runtime {
     pub repl_stop: Cell<usize>,
     pub printer: Option<crate::output::Printer>,
     pub(crate) input_log: crate::diagnostics::InputLog,
+    pub(crate) stream_recoveries: Option<std::rc::Rc<Cell<usize>>>,
     source: RefCell<Option<Source>>,
 }
 
@@ -34,6 +35,7 @@ impl Runtime {
             repl_stop: Cell::new(0),
             printer: None,
             input_log: crate::diagnostics::InputLog::default(),
+            stream_recoveries: None,
             source: RefCell::new(Some(source)),
         }
     }

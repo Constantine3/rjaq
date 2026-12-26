@@ -33,6 +33,9 @@ where you can download the binaries and checksums. Dates are in UTC.
   cannot be mistaken for a byte order mark or expose a document marker.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
+- With `--seq --stream`, `fromstream(inputs)` and the [row filter](docs/guide.md)
+  drop unfinished values on recovery so fields from damaged records cannot
+  change the next result or its exit status.
 - YAML reads a mapping or sequence following a standalone root anchor as
   a collection. An identity edit now preserves its structure.
 
