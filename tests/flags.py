@@ -374,6 +374,7 @@ class Flags(unittest.TestCase):
             (b'{a: !<tag:yaml.org,2002:str>\tfalse}\n', b'{"a":"false"}\n'),
             (b'!!str\t&r false\n', b'"false"\n'),
             (b'!\t&r text\n', b'"text"\n'),
+            (b'! a\n\nb\n', b'"a\\nb"\n'),
             (b'!<tag:yaml.org,2002:int>\t&r 7\n', b'7\n'),
             (b'&r !!str\tfalse\n', b'"false"\n'),
             (b'!!str\n\na\n  |\n', b'"a |"\n'),
@@ -409,12 +410,18 @@ class Flags(unittest.TestCase):
             valid.extend([
                 (b" &r\n" + tag + b" x: 1\n", b'{"x":1}\n'),
                 (b"a:\n " + tag + b"\nb: z\n", b'{"a":"","b":"z"}\n'),
+                (b"- &r\n " + tag + b"\n- z\n", b'["","z"]\n'),
+                (b"- &r\n " + tag + b"\n x\n- *r\n", b'["x","x"]\n'),
+                (b"a: &r\n # gap\n " + tag + b"\n\nb: *r\n", b'{"a":"","b":""}\n'),
+                (b"a:\n -\n  &r\n  " + tag + b"\n - *r\n", b'{"a":["",""]}\n'),
                 (b"a:\n -\n  " + tag + b"\n  x\n - z\n", b'{"a":["x","z"]}\n'),
                 (b"a:\n -\n  # note\n  " + tag + b"\t&r\n  x\n  y\n - *r\n", b'{"a":["x y","x y"]}\n'),
                 (b"a:\n  b:\n   &r\t" + tag + b"\n   x\n  c: *r\n", b'{"a":{"b":"x","c":"x"}}\n'),
             ])
             invalid.extend([
                 b"a:\n " + tag + b"\nx\n",
+                b"- &r\n " + tag + b"\nx\n",
+                b"a:\n - &r\n  " + tag + b"\n # gap\n x\n",
                 b"a: " + tag + b" &r\n\tx\nb: *r\n",
                 b"a:\n -\n  " + tag + b"\n \tx\n - z\n",
                 b"a: &r\t" + tag + b"\n x\n\ty\nb: *r\n",
@@ -441,6 +448,12 @@ class Flags(unittest.TestCase):
                     for args in readers:
                         self.check(args, data, expected)
                     source.write_bytes(data)
+                    existing.write_bytes(b"keep\n")
+                    for output in (existing, new):
+                        self.check(["-o", output, "--to", "yaml", ".", source])
+                        self.assertEqual(source.read_bytes(), data)
+                        self.check(readers[0], output.read_bytes(), expected)
+                    new.unlink()
                     self.check(["-i", "--to", "yaml", ".", source])
                     self.check(readers[0], source.read_bytes(), expected)
             for data in invalid:
