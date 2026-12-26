@@ -62,8 +62,10 @@ printf '1\n[1,]\n' | rjaq --json-errors -c .
 - **Status.** With `-e`, a final false or null gives 1, no result gives 4
   and any other final value gives 0. Earlier results remain on stdout.
   See `test_exit_status_across_files` in the [flag tests](../tests/flags.py).
-- **Files.** Slurp is per file. Expect `[1,2]` and `[3]` on separate lines
-  in argument order. The malformed second record exits 5 and leaves
+- **Files.** Both `-n` and `-s` work per file. For JSON, expect `[1,2]` and
+  `[3]` on separate lines in argument order. With TOML, `-s` keeps the
+  document as an object. Use `[.]` for a one-element array.
+  The malformed second record exits 5 and leaves
   `keep.json` at `9` plus LF. With `-i`, an earlier successful replacement
   can survive a later failure. Keep `-o` separate from every `-i` input.
   The same name can truncate an input on 0.14.0. From 0.15.0 it exits 2

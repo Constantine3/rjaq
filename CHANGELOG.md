@@ -17,6 +17,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
+- `--help` now explains that `-n` runs once per file and `-s` keeps a TOML
+  document as an object. Input handling is unchanged.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
