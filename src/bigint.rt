@@ -6,11 +6,13 @@ use crate::json::Value;
 use crate::parser::Op;
 
 mod block;
+mod division;
 mod limb;
 #[cfg(test)]
 mod tests;
 
 use block::Block;
+pub use division::divide;
 
 fn text(value: &Value) -> Result<String, String> {
     match value {

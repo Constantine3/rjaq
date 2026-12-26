@@ -42,6 +42,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 - XML reads keep the full `DOCTYPE` internal subset when a comment, processing
   instruction or quoted declaration contains `]` or `]>`. Earlier builds
   could return a truncated first node and fail to read the following root.
+- [Division of very large integers](docs/guide.md) keeps finite fractions
+  even if an operand would overflow binary64. The extra precision costs
+  time for inputs with 309 or more digits. In the [local check](docs/ai-benchmarks.md#wide-integer-division),
+  6,000 wide records took about 42 ms longer. Median peak RSS rose by
+  40 KiB for both small and wide inputs.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.

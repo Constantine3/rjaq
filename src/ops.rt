@@ -278,6 +278,14 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             _ => {}
         }
     }
+    if matches!(op, Op::Div)
+        && (wide_integer_operand(a) || wide_integer_operand(b))
+        && matches!(a, Value::Big(_) | Value::Int(_))
+        && matches!(b, Value::Big(_) | Value::Int(_))
+        && !matches!(b, Value::Int(0))
+    {
+        return crate::bigint::divide(a, b);
+    }
     if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Rem)
         && matches!(a, Value::Big(_) | Value::Int(_))
         && matches!(b, Value::Big(_) | Value::Int(_))
@@ -312,6 +320,11 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         _ => return Err("expected an arithmetic operator".to_string()),
     };
     Ok(Value::Float(f64::from_bits(n.to_bits())))
+}
+
+// A finite binary64 magnitude has at most 309 decimal integer digits.
+fn wide_integer_operand(value: &Value) -> bool {
+    matches!(value, Value::Big(s) if s.trim_start_matches('-').len() >= 309)
 }
 
 fn text_bytes(v: &Value) -> &[u8] {

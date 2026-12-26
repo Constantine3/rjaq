@@ -1,0 +1,647 @@
+{
+  "date": "2026-12-26",
+  "platform": "Linux x86-64",
+  "issue": "https://github.com/Constantine3/rjaq/issues/400",
+  "stable_inventory": "tool-survey-2026-12-26.json",
+  "builds": {
+    "before": {
+      "build": "development",
+      "revision": "d32b9a5b7437e598e7a977aa300da60ed2f0ef22",
+      "executable_sha256": "6ad025a8a47b5c50bfde64bf9b93e7a48d47fae2bb2f5dd3f90915c2e72724a5",
+      "version_output": "rjaq 0.17.0"
+    },
+    "after": {
+      "build": "development",
+      "revision": "7eafc17936d01adc0be141344b5a75e801c6ae1a",
+      "executable_sha256": "aac96e076c64546bb1734bf4626fc50d2c316970b3ed1bfc4c01d1242fecdbd7",
+      "version_output": "rjaq 0.17.0"
+    },
+    "rjaq": {
+      "build": "published",
+      "revision": "a2d1f2b1fee96d25e6790f7a02ff79614296f9a0",
+      "tag": "v0.17.0",
+      "build_id": "6936622c419e6e4a",
+      "executable_sha256": "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335",
+      "release": "https://github.com/Constantine3/rjaq/releases/tag/v0.17.0"
+    },
+    "jq": {
+      "build": "published",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "tag": "jq-1.8.2",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "executable_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2"
+    },
+    "jaq": {
+      "build": "published",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "tag": "v3.2.0",
+      "build_id": "da96222803acbecdde01dfef1ad952d2ef1c5e8e",
+      "executable_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.2.0"
+    },
+    "gojq": {
+      "build": "published",
+      "revision": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "tag": "v0.12.21",
+      "build_id": "51c8137f7c123616424c61c83d847ed5f30cc059",
+      "executable_sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.21"
+    },
+    "qj": {
+      "build": "tagged source",
+      "revision": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "tag": "v0.3.0",
+      "build_id": "5f83e88116b45a5e2673df8297c1abedd398b61e",
+      "executable_sha256": "5a8fbc36b561f516e5294d3fbeea2b51a65736eed9451064a435d443e2ee776d",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0"
+    },
+    "sjq": {
+      "build": "published",
+      "revision": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "tag": "v0.4.1",
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25",
+      "executable_sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1"
+    },
+    "zq": {
+      "build": "published",
+      "revision": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "tag": "v0.2.3",
+      "build_id": null,
+      "executable_sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "release": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3"
+    },
+    "yq": {
+      "build": "published",
+      "revision": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "tag": "v4.55.1",
+      "build_id": "bd02392f2a6150fe022080f7bb4d48c79bc5f10d",
+      "executable_sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "release": "https://github.com/mikefarah/yq/releases/tag/v4.55.1"
+    },
+    "jj": {
+      "build": "published",
+      "revision": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "tag": "v1.9.2",
+      "build_id": null,
+      "executable_sha256": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+      "release": "https://github.com/tidwall/jj/releases/tag/v1.9.2"
+    }
+  },
+  "inputs": {
+    "small": "[[5,4],[3,4],[-5,2]]\n",
+    "wide": "[[250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000],[150000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000],[-250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]]\n",
+    "malformed": "[[5,4],[3,4],[-5,2]\n"
+  },
+  "expected": "[1.25,0.75,-2.5]\n",
+  "probes": {
+    "before": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[NaN,0.0,-Infinity]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "Error: input starting at line 1: expected ',' or ']' at byte 20\n",
+        "match": true
+      }
+    },
+    "after": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "Error: input starting at line 1: expected ',' or ']' at byte 20\n",
+        "match": true
+      }
+    },
+    "rjaq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[NaN,0.0,-Infinity]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "Error: input starting at line 1: expected ',' or ']' at byte 20\n",
+        "match": true
+      }
+    },
+    "jq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[null,0,-1.7976931348623157e+308]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "jq: parse error: Unfinished JSON term at EOF at line 2, column 0\n",
+        "match": true
+      }
+    },
+    "jaq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[NaN,0.0,-Infinity]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "Error: failed to parse: comma or end of sequence expected\n",
+        "match": true
+      }
+    },
+    "gojq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[null,0,-1.7976931348623157e+308]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "gojq: invalid json: <stdin>\n    [[5,4],[3,4],[-5,2]\n                       ^  unexpected EOF\n",
+        "match": true
+      }
+    },
+    "qj": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "[null,0,-1.7976931348623157e+308]\n",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "qj: parse error: Unfinished JSON term at EOF at line 2, column 0\n",
+        "match": true
+      }
+    },
+    "sjq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "sjq: error (at <stdin>): invalid JSON at line 1, column 3: number out of range\n",
+        "match": false
+      },
+      "malformed": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "sjq: error (at <stdin>): invalid JSON at line 1, column 1: unclosed array\n",
+        "match": true
+      }
+    },
+    "zq": {
+      "mode": "identical",
+      "argv": [
+        "-c",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 5,
+        "stdout": "",
+        "stderr": "zq: invalid number at line 1, col 4\n  map(.[0] / .[1])\n     ^\n  invalid number\n",
+        "match": false
+      },
+      "malformed": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": false
+      }
+    },
+    "yq": {
+      "mode": "native",
+      "argv": [
+        "-p",
+        "json",
+        "-o",
+        "json",
+        "-I=0",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "[1.25,0.75,-2.5]\n",
+        "stderr": "",
+        "match": true
+      },
+      "wide": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Error: bad file '-': json: cannot unmarshal number 250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 into Go value of type float64\n",
+        "match": false
+      },
+      "malformed": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Error: bad file '-': unexpected EOF\n",
+        "match": true
+      }
+    },
+    "jj": {
+      "mode": "unsupported path probe",
+      "argv": [
+        "-n",
+        "map(.[0] / .[1])"
+      ],
+      "small": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "match": false
+      },
+      "wide": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "match": false
+      },
+      "malformed": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "match": false
+      }
+    }
+  },
+  "timings": {
+    "small": {
+      "copies": 80000,
+      "input_sha256": "ba8c108ff6aa982df0aeb868668452ec96834f3e2e93a233093848750fd93691",
+      "bytes": 1680000,
+      "before": {
+        "stdout_sha256": "50d18cd4e1ce926735e1dc2947182843916da4e4efaf94a23453b76302b39e81",
+        "samples": [
+          [
+            774.188,
+            2584,
+            0,
+            0
+          ],
+          [
+            782.061,
+            2584,
+            0,
+            0
+          ],
+          [
+            778.147,
+            2584,
+            0,
+            0
+          ],
+          [
+            783.315,
+            2584,
+            0,
+            0
+          ],
+          [
+            767.719,
+            2584,
+            0,
+            0
+          ],
+          [
+            764.209,
+            2584,
+            0,
+            0
+          ],
+          [
+            782.341,
+            2584,
+            0,
+            0
+          ],
+          [
+            774.19,
+            2584,
+            0,
+            0
+          ]
+        ],
+        "medians": [
+          776.168,
+          2584.0,
+          0.0,
+          0.0
+        ]
+      },
+      "after": {
+        "stdout_sha256": "50d18cd4e1ce926735e1dc2947182843916da4e4efaf94a23453b76302b39e81",
+        "samples": [
+          [
+            813.992,
+            2624,
+            0,
+            0
+          ],
+          [
+            803.872,
+            2624,
+            0,
+            0
+          ],
+          [
+            763.929,
+            2624,
+            0,
+            0
+          ],
+          [
+            759.626,
+            2624,
+            0,
+            0
+          ],
+          [
+            752.301,
+            2624,
+            0,
+            0
+          ],
+          [
+            759.061,
+            2624,
+            0,
+            0
+          ],
+          [
+            757.617,
+            2624,
+            0,
+            0
+          ],
+          [
+            748.507,
+            2624,
+            0,
+            0
+          ]
+        ],
+        "medians": [
+          759.343,
+          2624.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "wide": {
+      "copies": 6000,
+      "input_sha256": "a4340656dcf047514629384bf3d2e8c1f9427f2e344c46a5969cfe4b2c5ac97f",
+      "bytes": 11214000,
+      "before": {
+        "stdout_sha256": "fc46c6d0ded7665f70bbfce76cb60878ae4103006b2d311849b9bc045f5f638e",
+        "samples": [
+          [
+            104.711,
+            2712,
+            0,
+            0
+          ],
+          [
+            102.944,
+            2712,
+            0,
+            0
+          ],
+          [
+            104.479,
+            2712,
+            0,
+            0
+          ],
+          [
+            103.801,
+            2712,
+            0,
+            0
+          ],
+          [
+            103.798,
+            2712,
+            0,
+            0
+          ],
+          [
+            102.943,
+            2712,
+            0,
+            0
+          ],
+          [
+            103.172,
+            2712,
+            0,
+            0
+          ],
+          [
+            104.409,
+            2712,
+            0,
+            0
+          ]
+        ],
+        "medians": [
+          103.799,
+          2712.0,
+          0.0,
+          0.0
+        ]
+      },
+      "after": {
+        "stdout_sha256": "53484c9b6a13a55d0a8c19177b45fe04ed07913dd97ee7227e23646a28ae80aa",
+        "samples": [
+          [
+            146.316,
+            2752,
+            0,
+            0
+          ],
+          [
+            144.53,
+            2752,
+            0,
+            0
+          ],
+          [
+            146.053,
+            2752,
+            0,
+            0
+          ],
+          [
+            144.751,
+            2752,
+            0,
+            0
+          ],
+          [
+            145.585,
+            2752,
+            0,
+            0
+          ],
+          [
+            147.167,
+            2752,
+            0,
+            0
+          ],
+          [
+            145.804,
+            2752,
+            0,
+            0
+          ],
+          [
+            146.593,
+            2752,
+            0,
+            0
+          ]
+        ],
+        "medians": [
+          145.928,
+          2752.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  "timing_method": {
+    "cpu": "AMD EPYC 7K62 48-Core Processor",
+    "affinity": [
+      12
+    ],
+    "cgroup_cpu_max": "max 100000",
+    "concurrency": 1,
+    "type": "local cached file stdin, captured pipe stdout, no temporary data requested",
+    "order": "small then wide, before/after on even rounds and after/before on odd, starting at zero",
+    "warmup_rounds": 1,
+    "measured_rounds": 8,
+    "columns": [
+      "wall_ms",
+      "peak_rss_KiB",
+      "fs_inputs",
+      "fs_outputs"
+    ],
+    "clock": "perf_counter_ns around GNU time -f %M,%I,%O",
+    "note": "Check full stdout against each preflight and require empty stderr and exit 0. Before/wide has incorrect output, cost observation only."
+  }
+}
