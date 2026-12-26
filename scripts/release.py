@@ -140,7 +140,8 @@ def check_native(data):
     names = set()
     for line in lines[:-1]:
         match = re.fullmatch(r"ok[ \t]+(\S+)", line)
-        require(match and match[1] not in names, "native.txt failed, invalid or duplicate test")
+        require(match and match[1].isprintable() and match[1] not in names,
+                "native.txt failed, invalid or duplicate test")
         names.add(match[1])
     require(names and lines[-1] == f"{len(names)} passed, 0 failed", "native.txt incomplete or failed summary")
 

@@ -31,6 +31,11 @@ def valid_stats(stats):
             and stats["group_count"] == stats["output_rows"] == 1
             and stats["limit_bytes"] == LIMIT_BYTES and stats["output_bytes"] == OUTPUT_BYTES
             and 0 < stats["peak_accumulator_bytes"] <= stats["peak_bytes"] <= LIMIT_BYTES
+            # Subpeaks may occur at different times. Bound each one independently.
+            and all(stats[k] <= stats["peak_bytes"] for k in
+                    ("peak_merge_bytes", "peak_pipeline_bytes", "peak_output_bytes"))
+            and stats["merge_write_bytes"] <= stats["spill_bytes"]
+            and stats["peak_group_rows"] <= stats["input_rows"]
             and stats["merge_passes"] > 1 and stats["spill_bytes"] >= OUTPUT_BYTES
             and stats["materialized"] is False)
 

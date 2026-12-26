@@ -535,10 +535,12 @@ class ReportChecks(unittest.TestCase):
             with self.subTest(name=name, variant=i):
                 path.write_text(data)
                 # Match the damaged bytes so the manifest cannot mask a missed validation.
-                self.marker.write_bytes(release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS}))
-                with self.assertRaisesRegex(ValueError, path.name):
-                    self.verify()
-                self.assertFalse(self.archive.exists())
+                manifest = release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS})
+                for marker in (manifest, manifest + release.checksums(self.notices)):
+                    self.marker.write_bytes(marker)
+                    with self.assertRaisesRegex(ValueError, path.name):
+                        self.verify()
+                    self.assertFalse(self.archive.exists())
                 self.archive.write_bytes(b"obsolete archive")
                 with self.assertRaisesRegex(ValueError, path.name):
                     self.verify(fresh=True)
@@ -551,6 +553,7 @@ class ReportChecks(unittest.TestCase):
         self.reject_text("native.txt", [
             "0 passed, 0 failed\n", "267 passed, 1 failed\n", "ok      one\n",
             native.replace("two", "one"), native.replace("ok      rjaq::one\n", ""),
+            native.replace("rjaq::one", "\x00"), native.replace("two", "tw\x7fo"),
             native.replace("2 passed", "1 passed"), native.replace("0 failed", "1 failed"),
             native + "2 passed, 0 failed\n", "FAILED rjaq::bad\n" + native,
             native + "interrupted\n",
@@ -578,8 +581,24 @@ class ReportChecks(unittest.TestCase):
                 dict(output_bytes=402653184), dict(limit_bytes=2097152), dict(input_rows=1),
                 dict(output_rows=True), dict(peak_bytes=1048577), dict(peak_accumulator_bytes=0),
                 dict(materialized=0), dict(merge_passes=1), dict(spill_bytes=0), dict(group_count=2),
+                dict(merge_write_bytes=self.response["spill_bytes"] + 1),
+                dict(peak_group_rows=self.response["input_rows"] + 1),
+                *[{key: self.response["peak_bytes"] + 1} for key in (
+                    "peak_merge_bytes", "peak_accumulator_bytes", "peak_pipeline_bytes", "peak_output_bytes")],
             ]],
         ])
+
+    def test_larger_native_inventory_and_independent_peaks(self):
+        rows = [f"ok      rjaq::test_{i}\n" for i in range(269)]
+        (self.root / "native.txt").write_text("".join(rows) + "269 passed, 0 failed\n")
+        # Valid even though the sum of the separate peaks exceeds the budget.
+        stats = dict(self.response, peak_output_bytes=self.response["peak_bytes"],
+                     merge_write_bytes=self.response["spill_bytes"], peak_group_rows=self.response["input_rows"])
+        (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+        self.verify(fresh=True)
+        original = self.archive.read_bytes()
+        self.verify()
+        self.assertEqual(self.archive.read_bytes(), original)
 
     def test_manifest_and_extracted_repack(self):
         self.verify(fresh=True)
