@@ -1410,6 +1410,23 @@ class Flags(unittest.TestCase):
         self.check(["--run-tests"], b' \t # comment\n.\n1\n1\n \t\nempty\nnull\n\n# end',
                    b'Testing .\nTesting empty\n2 out of 2 tests passed\n')
 
+    def test_run_tests_file_runs_every_case(self):
+        valid = b".\n1\n1\n\n.\n2\n2\n\nempty\nnull\n\n.[]\n[3,4]\n3\n4\n\n"
+        listing = b"Testing .\nTesting .\nTesting empty\nTesting .[]\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multiple cases.tests"
+            for data, status, summary, diagnostic in [
+                (valid, 0, b"4 out of 4 tests passed\n", b""),
+                (valid.replace(b"2\n2\n", b"2\n1\n"), 1, b"3 out of 4 tests passed\n",
+                 b"expected [1], obtained [2]\n"),
+            ]:
+                with self.subTest(status=status):
+                    path.write_bytes(data)
+                    p = subprocess.run([self.program, "--run-tests", path], input=b".\n9\n9\n",
+                                       capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, listing + summary, diagnostic))
+                    self.assertEqual(path.read_bytes(), data)
+
     def test_jq_tests(self):
         self.check(["--run-tests"], b'# skip\n.\n1\n1\n\nempty\nnull\n',
                    b'Testing .\nTesting empty\n2 out of 2 tests passed\n')
