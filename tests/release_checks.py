@@ -917,6 +917,50 @@ class ReportChecks(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), b"")
         self.assertFalse(self.archive.exists())
 
+    def test_jsonl_physical_lines(self):
+        separators = "\u0085\u2028\u2029"
+        first = ('{"text":"' + separators + '",\r"ok":true}').encode()
+        self.assertEqual(list(release.report_rows("demo", first + b'\r\n{"id":2}')),
+                         [("demo line 1", {"text": separators, "ok": True}), ("demo line 2", {"id": 2})])
+        with self.assertRaisesRegex(ValueError, "demo line 2 invalid JSON"):
+            list(release.report_rows("demo", first + b"\n" + b'{"bad":"\xff"}'))
+        for name in ("upstream.jsonl", *release.MEASUREMENT_REPORTS):
+            path = self.root / name
+            data = path.read_bytes().removesuffix(b"\n").replace(b"\n", b"\r\n")
+            path.write_bytes(data.replace(b"{", b"{\r", 1))
+        self.assertEqual(self.verify(fresh=True), self.digest)
+        self.assertEqual(self.verify(), self.digest)
+
+    def test_invalid_jsonl_framing(self):
+        for name in ("upstream.jsonl", *release.MEASUREMENT_REPORTS):
+            path = self.root / name
+            original = path.read_bytes()
+            first, remaining = original.split(b"\n", 1)
+            second, rest = remaining.split(b"\n", 1)
+            for defect, tail in [
+                ("BOM", b"\xef\xbb\xbf" + remaining),
+                ("bad UTF-8", b"\xff" + remaining),
+                ("blank", b" \r\n" + remaining),
+                ("empty", b"\n" + remaining),
+                ("UTF-16LE", second.decode().encode("utf-16le") + b"\n" + rest),
+                ("UTF-32BE", second.decode().encode("utf-32be") + b"\n" + rest),
+                ("lone CR", remaining.replace(b"\n", b"\r", 1)),
+            ]:
+                path.write_bytes(first + b"\r\n" + tail)
+                manifest = release.checksums({key: (self.root / key).read_bytes() for key in release.REPORTS})
+                receipts = [("fresh", None), ("local", manifest),
+                            ("extracted", manifest + release.checksums(self.notices))]
+                for mode, receipt in receipts:
+                    with self.subTest(report=name, defect=defect, mode=mode):
+                        if receipt is not None:
+                            self.marker.write_bytes(receipt)
+                        with self.assertRaisesRegex(ValueError, "line 2 invalid JSON") as caught:
+                            self.verify(fresh=receipt is None)
+                        self.assertIn(name, str(caught.exception))
+                        self.assertEqual(self.marker.read_bytes(), receipt or b"")
+                        self.assertFalse(self.archive.exists())
+            path.write_bytes(original)
+
     def test_duplicate_report_fields(self):
         control = b'{"a":"same","nested":{"a":"same","b":"same"}}\n'
         self.assertEqual(list(release.report_rows("test.jsonl", control)),

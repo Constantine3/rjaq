@@ -1,6 +1,7 @@
 """Prepare and verify Linux releases locally. No command publishes or changes tags."""
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
@@ -167,9 +168,12 @@ def unique_fields(pairs, message="duplicate field"):
 
 
 def report_rows(name, data):
-    for number, line in enumerate(data.splitlines(), 1):
+    # Only LF ends a record. A bare CR is ordinary JSON whitespace.
+    for number, raw in enumerate(io.BytesIO(data), 1):
         label = f"{name} line {number}"
         try:
+            # Passing bytes to json.loads would also accept a BOM or UTF-16/32.
+            line = raw.decode("utf-8")
             row = json.loads(line, object_pairs_hook=unique_fields)
         except ValueError as error:
             raise ValueError(f"{label} invalid JSON: {error}") from error
