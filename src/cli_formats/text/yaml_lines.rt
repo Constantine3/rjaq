@@ -138,7 +138,7 @@ fn flow(
 
 pub(super) fn prepare(
     input: &str,
-    emit: &mut (impl FnMut(usize, &str) -> Result<(), String> + Drop + std::marker::Unconditional),
+    emit: &mut (impl FnMut(usize, &str, bool) -> Result<(), String> + Drop + std::marker::Unconditional),
 ) -> Result<(), String> {
     let normalized;
     let input = if input.split('\r').skip(1).any(|s| !s.starts_with('\n')) {
@@ -153,6 +153,7 @@ pub(super) fn prepare(
     let mut blank = 0usize;
     let mut i = 0;
     let mut at_root = true;
+    let mut comment = false;
     while i < lines.len() {
         let raw = lines[i];
         let line = uncomment(raw);
@@ -160,9 +161,13 @@ pub(super) fn prepare(
         if line.is_empty() {
             if raw.trim_matches(horizontal).is_empty() {
                 blank = blank.saturating_add(1);
+            } else {
+                comment = true;
             }
             continue;
         }
+        let after_comment = comment;
+        comment = raw.trim_end_matches(horizontal).len() != line.len();
         let gap = std::mem::take(&mut blank);
         let mut value = line.trim_start_matches(horizontal);
         let mut parent = line.len().saturating_sub(value.len());
@@ -172,10 +177,12 @@ pub(super) fn prepare(
         // An explicit root scalar indent is relative to the document, not
         // to its header or a standalone anchor on an earlier line.
         if at_root {
-            if value.starts_with('|') || value.starts_with('>') {
+            let node = super::after_yaml_tag(value);
+            if node.starts_with('|') || node.starts_with('>') {
                 parent = 0;
             }
-            at_root = value == "---" || value.starts_with('%') || super::standalone_anchor(value)?;
+            at_root = value == "---" || value.starts_with('%') || super::standalone_anchor(value)?
+                || (value.starts_with('!') && super::yaml_property(value).is_none());
         }
         while item(value) && value.len() > 1 {
             let rest = value
@@ -195,10 +202,10 @@ pub(super) fn prepare(
         if let Some((_, tail)) = colon(value) {
             value = tail.trim_start_matches(horizontal);
         }
-        if value.starts_with('&') || value.starts_with('!') {
-            if let Some((_, rest)) = value.split_once(' ') {
-                value = rest.trim_start_matches(horizontal);
-            }
+        if (value.starts_with('&') || value.starts_with('!'))
+            && let Some((_, rest)) = super::yaml_property(value)
+        {
+            value = rest;
         }
         if value.starts_with('|') || value.starts_with('>') {
             let mut normalized = line
@@ -206,7 +213,7 @@ pub(super) fn prepare(
                 .ok_or("invalid YAML scalar")?
                 .to_string();
             normalized.push_str(&content(&lines, &mut i, parent, value, final_break)?);
-            emit(gap, &normalized)?;
+            emit(gap, &normalized, after_comment)?;
         } else if matches!(value.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\'')) {
             let prefix = line.strip_suffix(value).ok_or("invalid YAML scalar")?;
             let first = raw.strip_prefix(prefix).ok_or("invalid YAML scalar")?;
@@ -217,9 +224,9 @@ pub(super) fn prepare(
             };
             let mut normalized = prefix.to_string();
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
-            emit(gap, &normalized)?;
+            emit(gap, &normalized, after_comment)?;
         } else {
-            emit(gap, line)?;
+            emit(gap, line, after_comment)?;
         }
     }
     Ok(())

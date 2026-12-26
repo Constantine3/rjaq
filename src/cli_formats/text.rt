@@ -322,12 +322,11 @@ fn scalar(s: &str, toml: bool) -> Parsed {
     if !toml {
         if let Some(rest) = s.strip_prefix("!!") {
             // An empty tagged string has no separating space after trimming.
-            let (tag, text) = match rest.split_once(' ') {
+            let (tag, text) = match yaml_property(rest) {
                 Some(pair) => pair,
                 None if matches!(rest, "binary" | "str") => (rest, ""),
                 None => return Err("expected tagged scalar".to_string()),
             };
-            let text = text.trim_start_matches(horizontal);
             if tag == "binary" || tag == "str" {
                 let bytes = if text.starts_with('"') || text.starts_with('\'') {
                     quoted(text)?
@@ -450,7 +449,26 @@ fn flow_space(ch: char) -> bool {
     horizontal(ch) || ch == '\n'
 }
 
+fn yaml_property(s: &str) -> Option<(&str, &str)> {
+    let i = s.bytes().position(|b| matches!(b, b' ' | b'\t'))?;
+    let (property, body) = s.split_at_checked(i)?;
+    Some((property, body.trim_start_matches(flow_space)))
+}
+
+fn after_yaml_tag(s: &str) -> &str {
+    if s.starts_with('!') && let Some((_, body)) = yaml_property(s) {
+        return body;
+    }
+    s
+}
+
 fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
+    inline_node(s, toml, depth, anchors, false)
+}
+
+// A standalone root anchor can admit a node above the anchor's column.
+// Require one complete node at every level of that flow collection.
+fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchored_root: bool) -> Parsed {
     if depth >= 128 {
         return Err("collection nesting limit exceeded".to_string());
     }
@@ -458,8 +476,11 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
             let (name, rest) = anchor(after)?;
+            if anchored_root && (depth == 0 || rest.starts_with('&')) {
+                return Err("duplicate YAML anchor".to_string());
+            }
             // Bind only completed values. This rejects cyclic references.
-            let value = inline(rest, false, depth + 1, anchors)?;
+            let value = inline_node(rest, false, depth + 1, anchors, anchored_root)?;
             json::put(anchors, name.to_string(), value.clone());
             return Ok(value);
         }
@@ -470,18 +491,41 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
                 .map(|(_, val)| val.clone())
                 .ok_or_else(|| format!("unknown YAML alias: {}", name));
         }
-        if text.starts_with('!') {
-            if let Some((_, rest)) = text.split_once(' ') {
-                let rest = rest.trim_start_matches(flow_space);
-                if rest.starts_with('[') || rest.starts_with('{') || !text.starts_with("!!") {
-                    text = rest;
-                }
+        if text.starts_with('!') && let Some((_, rest)) = yaml_property(text) {
+            if anchored_root && matches!(rest.as_bytes().first(), Some(b'!' | b'&' | b'*')) {
+                return Err("invalid YAML node properties".to_string());
+            }
+            if rest.starts_with('[') || rest.starts_with('{') || !text.starts_with("!!") {
+                text = rest;
             }
         }
     }
     let array = text.starts_with('[');
     if !array && !text.starts_with('{') {
+        // Inside a flow collection, unquoted brackets belong to its
+        // structure. A stray one must never turn into part of a string.
+        if anchored_root {
+            let body = after_yaml_tag(text);
+            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}'))
+                || marker(body.as_bytes(), b"---") || marker(body.as_bytes(), b"...")
+                || colon(body).is_some()
+            {
+                return Err("invalid YAML plain scalar".to_string());
+            }
+            if depth > 0 && !matches!(body.as_bytes().first(), Some(b'"' | b'\''))
+                && body.bytes().any(|b| matches!(b, b'[' | b']' | b'{' | b'}'))
+            {
+                return Err("unexpected content after YAML collection".to_string());
+            }
+        }
         return scalar(text, toml);
+    }
+    if anchored_root {
+        let close = if array { b']' } else { b'}' };
+        let body = text.get(1..).ok_or("unclosed collection")?;
+        if delimiter(body, close, false).is_none_or(|(_, tail)| !tail.is_empty()) {
+            return Err("unexpected content after YAML collection".to_string());
+        }
     }
     let mut rest = if array {
         text.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
@@ -506,8 +550,8 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         } else if !toml && let Some((name, value)) = yaml_flow_pair(field, array)? {
             // Count the implicit mapping and bind any key anchor before its value.
             let child = if array { depth + 2 } else { depth + 1 };
-            let key = inline(name, false, child, anchors)?;
-            let val = inline(value, false, child, anchors)?;
+            let key = inline_node(name, false, child, anchors, anchored_root)?;
+            let val = inline_node(value, false, child, anchors, anchored_root)?;
             if array {
                 let mut entry = Value::object(Vec::new());
                 json::insert(&mut entry, key, val);
@@ -516,7 +560,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
                 json::insert(&mut object, key, val);
             }
         } else {
-            list.push(inline(field, toml, depth + 1, anchors)?);
+            list.push(inline_node(field, toml, depth + 1, anchors, anchored_root)?);
         }
         rest = next.trim_start_matches(flow_space);
     }
@@ -717,16 +761,8 @@ fn standalone_anchor(text: &str) -> Result<bool, String> {
 }
 
 fn anchored_root_node(first: &str, rest: &[Line]) -> Parsed {
-    // prepare() has already gathered an entire flow node or quoted scalar.
-    // Its first matching closing delimiter must also be the last byte.
-    let flow = first.strip_prefix('[').map(|s| (s, b']'))
-        .or_else(|| first.strip_prefix('{').map(|s| (s, b'}')));
-    if let Some((body, close)) = flow
-        && delimiter(body, close, false).is_none_or(|(_, tail)| !tail.is_empty())
-    {
-        return Err("unexpected content after YAML collection".to_string());
-    }
-    if !rest.is_empty() && matches!(first.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
+    let node = after_yaml_tag(first);
+    if !rest.is_empty() && matches!(node.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
     {
         return Err("unexpected YAML indentation".to_string());
     }
@@ -739,13 +775,14 @@ fn anchored_root_node(first: &str, rest: &[Line]) -> Parsed {
         }
         continuation(&mut content, line);
     }
-    inline(&content, false, 0, &mut Vec::new())
+    inline_node(&content, false, 0, &mut Vec::new(), true)
 }
 
 fn document(text: &str) -> Result<Option<Value>, String> {
     let mut lines = Vec::new();
     let mut active = false;
-    yaml_lines::prepare(text, &mut |mut blank, mut text| {
+    let mut continued_after_comment = false;
+    yaml_lines::prepare(text, &mut |mut blank, mut text, after_comment| {
         if text.is_empty() || text.starts_with('%') {
             return Ok(());
         }
@@ -766,6 +803,9 @@ fn document(text: &str) -> Result<Option<Value>, String> {
             }
         }
         active = true;
+        if after_comment && lines.len() >= 2 {
+            continued_after_comment = true;
+        }
         let mut indent = text.len().saturating_sub(text.trim_start_matches(horizontal).len());
         text = text.trim_start_matches(horizontal);
         while text.len() > 1 {
@@ -806,6 +846,9 @@ fn document(text: &str) -> Result<Option<Value>, String> {
         && standalone_anchor(first)?
     {
         if !item(next) && next != "?" && colon(next).is_none() {
+            if continued_after_comment {
+                return Err("unexpected YAML content after comment".to_string());
+            }
             return anchored_root_node(next, rest).map(Some);
         }
         pos = 1;

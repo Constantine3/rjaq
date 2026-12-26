@@ -1275,6 +1275,14 @@ class Flags(unittest.TestCase):
         for source, expected in [
             (b"   &r\n  |2-\n    x\n", b'"  x"\n'),
             (b"---\n   &r # root\n\n  >2-\n    x\n", b'"  x"\n'),
+            (b"   &r\n  !!str >2-\n    x\n    y\n", b'"  x\\n  y"\n'),
+            (b"   &r\n  !!str |2-\n    x\n    y\n", b'"  x\\n  y"\n'),
+            (b"   &r\n  !!str\t>2-\n    x\n    y\n", b'"  x\\n  y"\n'),
+            (b"   &r\n  !!str\n  |2-\n    x\n", b'"  x"\n'),
+            (b" &r\n!!str true # end\n", b'"true"\n'),
+            (b" &r\nalpha#part\nsecond # end\n", b'"alpha#part second"\n'),
+            (b' &r\n!!seq [1, !!map {x: ["]", "}"]}]\n', b'[1,{"x":["]","}"]}]\n'),
+            (b' &r\n[&p {a: "1] [2"}, *p]\n', b'[{"a":"1] [2"},{"a":"1] [2"}]\n'),
             (b"    &r\n   alpha\n  beta\n", b'"alpha beta"\n'),
             (b" &r\n[1, [2], \"]\"]\n", b'[1,[2],"]"]\n'),
             (b' &r\n{x: {y: "}"}}\n', b'{"x":{"y":"}"}}\n'),
@@ -1288,6 +1296,21 @@ class Flags(unittest.TestCase):
             (b" &r\nabc\nx: 1\n", b"unexpected YAML mapping"),
             (b" &r\n[1] [2]\n", b"unexpected content after YAML collection"),
             (b" &r\n{x: 1} {y: 2}\n", b"unexpected content after YAML collection"),
+            (b" &r\nabc # end\nsecond\n", b"unexpected YAML content after comment"),
+            (b" &r\nabc\n# end\nsecond\n", b"unexpected YAML content after comment"),
+            (b" &r\n!!seq [1] [2]\n", b"unexpected content after YAML collection"),
+            (b" &r\n{x: [1] [2]}\n", b"unexpected content after YAML collection"),
+            (b" &r\n[&v [1] [2]]\n", b"unexpected content after YAML collection"),
+            (b" &r\n!!map {x: !!seq [1] [2]}\n", b"unexpected content after YAML collection"),
+            (b" &r\n&p 1\n", b"duplicate YAML anchor"),
+            (b" &r\n[&p &q 1]\n", b"duplicate YAML anchor"),
+            (b" &r\n!!str !!seq [1]\n", b"invalid YAML node properties"),
+            (b" &r\n!!seq\t[1] [2]\n", b"unexpected content after YAML collection"),
+            (b" &r\n{x: y: z}\n", b"invalid YAML plain scalar"),
+            (b" &r\n]abc\n", b"invalid YAML plain scalar"),
+            (b"   &r\n  ---\nfoo\n", b"invalid YAML plain scalar"),
+            (b" &r\n[1}2]\n", b"unexpected content after YAML collection"),
+            (b" &r\n{x: [1}2]}\n", b"unexpected content after YAML collection"),
             (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
             (b"key: &r\n[1]\n", b"expected YAML mapping"),
         ]
@@ -1303,12 +1326,16 @@ class Flags(unittest.TestCase):
             path.write_bytes(b" &r\n[&p 1, *p]\n")
             self.check(edit)
             self.check(read, path.read_bytes(), b"[1,1]\n")
+            output = Path(tmp, "keep.yaml")
+            output.write_bytes(b"keep\n")
             for malformed, _ in invalid:
-                with self.subTest(malformed=malformed):
-                    path.write_bytes(malformed)
-                    self.check(edit, status=5)
-                    self.assertEqual(path.read_bytes(), malformed)
-                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+                for args in (edit, ["-o", output, "--to", "yaml", ".", path]):
+                    with self.subTest(malformed=malformed, args=args):
+                        path.write_bytes(malformed)
+                        self.check(args, status=5)
+                        self.assertEqual(path.read_bytes(), malformed)
+                        self.assertEqual(output.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {path, output})
 
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],
