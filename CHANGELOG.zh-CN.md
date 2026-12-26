@@ -10,8 +10,6 @@
 
 ## 尚未发布
 
-- 分组 `add` 暂存数组或字符串前缀后，遇到不兼容的操作数也会报告求值错误。
-  此时消息使用类型名，不再报告 `group_budget_exceeded`。
 - 命令行使用 `--to toml` 导出时，现在会拒绝超出 64 位有符号整数范围的整数和
   会让 binary64 溢出的十进制数。`-o` 或 `-i` 写入失败时会保留原文件。显式 TOML
   `inf` 和 `nan` 仍受支持。使用 `totoml` 的脚本仍可在 `fromtoml` 处捕获范围错误。
@@ -21,6 +19,8 @@
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
 - 使用 `--json-errors` 时，捕获输入错误会同时丢弃它的位置和 `invalid_input`
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
+- 分组 `add` 暂存数组或字符串前缀后，遇到不兼容的操作数也会报告求值错误。
+  此时消息使用类型名，不再报告 `group_budget_exceeded`。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
 - 读取 CSV、TSV、logfmt、CBOR 记录或通过 `input`、`inputs` 读取时，读取失败现返回 2，
