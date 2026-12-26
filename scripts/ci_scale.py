@@ -10,17 +10,9 @@ import release
 
 
 def check_results(work, version):
-    # The two text drivers already verify exact answers, memory and spill bounds.
-    streams = (work / "stream.txt").read_text().splitlines()
-    scenarios = set()
-    for line in streams:
-        label, separator, query = line.partition(" MiB peak RSS, ")
-        release.require(separator and query and ", " in label, "invalid stream result")
-        scenarios.add((label.rsplit(", ", 1)[0], query))
-    release.require(len(scenarios) == len(streams) == 16, "expected 16 distinct stream results")
-    response = (work / "response.txt").read_text().splitlines()
-    release.require(len(response) == 1 and response[0].startswith(
-        "384 MiB response matched under a 320 MiB address space limit {"), "missing response result")
+    streams = (work / "stream.txt").read_bytes()
+    release.check_stream(streams)
+    release.check_response((work / "response.txt").read_bytes())
     records = samples = 0
     for name in release.MEASUREMENT_REPORTS:
         data = (work / Path(name).name).read_bytes()
@@ -28,7 +20,7 @@ def check_results(work, version):
         for _, row in release.report_rows(name, data):
             records += 1
             samples += len(row["samples"])
-    print(f"Verified {len(streams)} stream scenarios, one response, {records} records and {samples} samples")
+    print(f"Verified {len(streams.splitlines())} stream scenarios, one response, {records} records and {samples} samples")
 
 
 def main():
