@@ -18,6 +18,8 @@
   首次提供清单只记为一项新增。移除选项会导致对比失败。
 - 读取 CSV、TSV、logfmt、CBOR 记录或通过 `input`、`inputs` 读取时，读取失败现返回 2，
   类别为 `io`。记录格式错误仍返回 5。参见[升级检查](docs/scripting.zh-CN.md)。
+- 使用 `//` 选择路径时，`input` 或 `inputs` 未被捕获的读取错误现会中止编辑，
+  避免 `path`、`=` 或 `|=` 将文件替换为空文件。参见[升级说明](docs/scripting.zh-CN.md)。
 - XML 读写会保留 `SYSTEM` 和 `PUBLIC` 标识符的引号。
   `doctype.external` 字符串现在包含引号。[自行构造该字段](docs/guide.zh-CN.md)时也要加引号，
   否则输出会失败。
