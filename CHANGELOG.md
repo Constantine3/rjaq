@@ -25,6 +25,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - Record read failures now return 2 with category `io` for CSV, TSV, logfmt,
   CBOR and reads through `input` or `inputs`. Malformed records still return 5.
   See the [upgrade check](docs/scripting.md).
+- A failed `input` or `inputs` while choosing a path with `//` now stops
+  the edit. This prevents an empty replacement after an uncaught read
+  error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.

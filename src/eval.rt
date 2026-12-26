@@ -21,11 +21,19 @@ pub use crate::runtime::Runtime;
 use std::cmp::Ordering;
 
 #[derive(Clone, Drop)]
+enum Origin {
+    Evaluation,
+    // A failed read consumes the cursor even in plain mode, where no
+    // structured location is recorded.
+    Input(Option<Box<crate::diagnostics::InputError>>),
+}
+
+#[derive(Clone, Drop)]
 enum Signal {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
     // but printed as plain text if they reach the command line.
     Error(Value),
-    Diagnostic(Failure, Option<Box<crate::diagnostics::InputError>>),
+    Diagnostic(Failure, Origin),
     Break(usize),
     Stop(usize),
     Output(Failure),
@@ -34,7 +42,7 @@ enum Signal {
 
 impl From<String> for Signal {
     fn from(s: String) -> Signal {
-        Signal::Diagnostic((5, s), None)
+        Signal::Diagnostic((5, s), Origin::Evaluation)
     }
 }
 fn argument(args: &[Expr], i: usize) -> Result<&Expr, Signal> {
@@ -69,7 +77,7 @@ impl<'a> Env<'a> {
     // even if another error has the same text.
     fn next_input(&self) -> Result<Option<Value>, Signal> {
         self.runtime.next_input().map_err(|failure| {
-            Signal::Diagnostic(failure, self.runtime.input_log.take())
+            Signal::Diagnostic(failure, Origin::Input(self.runtime.input_log.take()))
         })
     }
 
@@ -147,7 +155,9 @@ fn alternative<'a>(l: &'a Expr, r: &'a Expr, input: &Value, env: &Env) -> Result
     match result {
         Ok(()) => Ok(r),
         Err(Signal::Stop(n)) if n == id => Ok(l),
-        Err(Signal::Error(_) | Signal::Diagnostic(..)) => Ok(l),
+        // Retrying a failed read would see EOF and could commit an empty
+        // edit. Only ordinary filter errors can select the left path.
+        Err(Signal::Error(_) | Signal::Diagnostic(_, Origin::Evaluation)) => Ok(l),
         Err(e) => Err(e),
     }
 }
@@ -178,11 +188,11 @@ pub fn run_cli(
     match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
         Ok(()) => Ok(None),
         Err(Signal::Halt(code)) => Ok(Some(code)),
-        Err(Signal::Diagnostic(failure, Some(error))) => {
+        Err(Signal::Diagnostic(failure, Origin::Input(Some(error)))) => {
             runtime.input_log.restore(error);
             Err(failure)
         }
-        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, None)) => Err(failure),
+        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, _)) => Err(failure),
         Err(Signal::Error(v)) => Err((5, stringify(&v))),
         Err(_) => Err((5, "uncaught control flow".to_string())),
     }
