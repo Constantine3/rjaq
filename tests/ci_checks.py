@@ -171,6 +171,15 @@ printf true
         check(1, diagnostic)
         path.write_text(original)
 
+    for home, switch in zip(homes, ("[简体中文](README.zh-CN.md)", "[English](README.md)")):
+        for hidden in (f"<!-- {switch} -->", f"<!--\n{switch}\n-->", "\\" + switch):
+            reject(home, switch, hidden, f"{home.name} must switch to")
+        original = home.read_text()
+        home.write_text(original.replace(switch, "\\\\" + switch, 1))
+        check(0, "Benchmark charts are up to date")
+        home.write_text(original)
+    check(0, "Benchmark charts are up to date")
+
     for command, path in (("rjaq -cs --max-group-bytes 1048576 \\", homes[1]), ("    echo example \\", zh)):
         for trailing in (" ", "\t"):
             reject(path, command + "\n", command + trailing + "\n", "commands and examples")

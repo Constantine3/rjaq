@@ -15,7 +15,9 @@ INVENTORY = Path(__file__).with_name("doc-pages.json")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-LINK = re.compile(r'(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*'
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+# Pairs of backslashes render literally. A final unpaired one escapes the bracket.
+LINK = re.compile(r'(?<!\\)(?:\\\\)*(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(\s*'
                   r'(<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\s*\)')
 HTML_LINK = re.compile(r'<(a|img)\b[^>]*?\b(?:href|src)=["\']([^"\']+)["\']', re.I)
 ANCHOR = re.compile(r'<a\b[^>]*?\b(?:name|id)=["\']([^"\']+)["\']', re.I)
@@ -90,7 +92,7 @@ def anchors(items):
                 suffix += 1
                 slug = f"{base}-{suffix}"
             result[slug] = index
-        for name in ANCHOR.findall(CODE.sub("", section.prose)):
+        for name in ANCHOR.findall(COMMENT.sub("", CODE.sub("", section.prose))):
             result[name] = index
     return result
 
@@ -255,7 +257,7 @@ def link_targets(visible):
 def facts(section, source, pairs, destinations):
     def inline(text):
         code = CODE.findall(text)
-        visible = CODE.sub("", text)
+        visible = COMMENT.sub("", CODE.sub("", text))
         links = [(kind, resolve(source, target, label, pairs, destinations))
                  for kind, label, target in link_targets(visible)]
         prose = LINK.sub(r"\2", LINK.sub(r"\2", visible))
@@ -279,7 +281,7 @@ def paired_sections(*, report_pending=False):
     for path, items in pages.items():
         # A heading, language selector and hidden comments alone are a placeholder.
         body = "\n".join(s.prose.partition("\n")[2] if s.level else s.prose for s in items)
-        body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", body))
+        body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", COMMENT.sub("", body)))
         if not re.search(r"[^\W\d_]", re.sub(r"English|简体中文", "", body)):
             raise ValueError(f"{path} is an empty documentation placeholder")
         checked[path] = [facts(section, path, pairs, destinations) for section in items]
