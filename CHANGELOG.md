@@ -36,6 +36,9 @@ where you can download the binaries and checksums. Dates are in UTC.
   error in `path`, `=` or `|=`. See the [upgrade notes](docs/scripting.md).
 - If the first `input` in `reduce` or `foreach` fails, an empty initializer
   no longer hides the error. This protects files edited with `-i` or `-o`.
+- Grouped `add` now reports an incompatible operand as an evaluation
+  error even after staging an array or string prefix. In that case the
+  message uses type names and no longer reports `group_budget_exceeded`.
 - XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
   The `doctype.external` string now includes the quotes. Supply them in
   [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.

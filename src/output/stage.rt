@@ -207,7 +207,22 @@ impl Stage {
                 }
                 self.stage(b)?;
             }
-            _ => return Err(b.exceeded("mixed group accumulator")),
+            // A string can absorb raw bytes in memory, but after staging
+            // we can no longer change the representation of its prefix.
+            (Parts::Text(..), Value::Raw(_)) => return Err(b.exceeded("mixed group accumulator")),
+            (prefix, operand) => {
+                // The prefix may already be on disk. Report its type without
+                // reconstructing it or attributing the mismatch to the budget.
+                let left = match prefix {
+                    Parts::Array(_) => "array",
+                    Parts::Text(..) => "string",
+                };
+                let right = match operand {
+                    Value::Bytes(_) => "byte string",
+                    other => crate::builtins::type_name(other),
+                };
+                return Err(format!("cannot calculate {} + {}", left, right).into());
+            }
         }
         Ok(())
     }

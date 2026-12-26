@@ -206,6 +206,53 @@ def measured(rows, query, limit, *flags, root=None, error=False):
     return stats
 
 
+def staged_add_errors(root):
+    query = "group_by(.k) | map(map(.v) | add)"
+
+    def check(rows, limit, message, *flags, code=None):
+        for mode in ([], ["--json-errors"]):
+            result = run(rows, query, "--max-group-bytes", str(limit), "--group-stats", *flags, *mode,
+                         env={**os.environ, "TMPDIR": str(root)})
+            failed(result, 5, message)
+            assert not list(root.iterdir())
+            # No partial results or successful statistics on either error path.
+            if mode:
+                event = json.loads(result[2])
+                assert (event["status"], event["category"]) == (5, "evaluation"), event
+                assert event.get("code") == code and ("code" in event) == (code is not None), event
+                assert plain == f"Error: {event['message']}\n".encode()
+            else:
+                plain = result[2]
+                assert len(plain.splitlines()) == 1
+
+    for value, count, kind in [([1, 2, 3, 4], 6, "array"), ("x" * 128, 16, "string")]:
+        prefix = wire(dict(k=1, v=value) for _ in range(count))
+        bad = wire([dict(k=1, v=False)])
+        check(wire([dict(k=1, v=value)]) + bad, 1024, b"cannot calculate")
+        check(prefix + bad, 1 << 20, b"cannot calculate")
+        check(prefix + bad, 1024, f"cannot calculate {kind} + boolean".encode())
+        for suffix in (None, value):
+            for mode in ([], ["--json-errors"]):
+                rows = prefix + wire([dict(k=1, v=suffix)])
+                stats = measured(rows, query, 1024, *mode, root=root)
+                assert stats["spill_bytes"] > 0 and not list(root.iterdir())
+        check(prefix, 1024, b"--no-spill", "--no-spill", code="spill_disabled")
+    check(wire([dict(k=1, v="x" * 2048)]), 1024, b"projected row", code="group_budget_exceeded")
+
+    # Raw string bytes can join a string in memory. An explicit byte
+    # string is a different operand even when it contains the same byte.
+    prefix = wire(dict(k=1, v="x" * 128) for _ in range(5))
+    raw = prefix + b'{"k":1,"v":"\xff"}\n'
+    binary = prefix + b'{"k":1,"v":b"\\xff"}\n'
+    check(raw, 1024, b"mixed group accumulator", code="group_budget_exceeded")
+    check(binary, 1024, b"cannot calculate string + byte string")
+    check(binary, 1 << 20, b"cannot calculate")
+    for mode in ([], ["--json-errors"]):
+        assert run(raw, query, *mode) == (0, b'["' + b"x" * 640 + b'\xff"]\n', b"")
+        measured(raw, query, 1 << 20, *mode, root=root)
+        assert not list(root.iterdir())
+
+
 def accounting(root):
     failed(run(b"1", "group_by(.)|length", "--group-stats"), 2, b"--max-group-bytes")
     stats = measured(b"1 2 1", "group_by(.) | map(length)", 4096, "--no-spill")
@@ -578,6 +625,7 @@ with tempfile.TemporaryDirectory(prefix="rjaq-spill-") as temp:
     shared_budget(Path(temp))
     ordering(Path(temp))
     winner_transitions(Path(temp))
+    staged_add_errors(Path(temp))
     accounting(Path(temp))
     downstream_summaries(Path(temp))
     nested_fields(Path(temp))
