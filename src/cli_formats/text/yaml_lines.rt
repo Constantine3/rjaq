@@ -335,6 +335,11 @@ fn continued_string(
             node = raw.trim_start_matches(horizontal);
             if node.is_empty() || node.starts_with('#') { continue; }
             if let Some(level) = parent && !inside_entry(raw, level)? {
+                // At this indentation a tag can start a sibling key,
+                // but cannot continue the entry on a line of its own.
+                if node.starts_with('!') && colon(uncomment(node)).is_none() {
+                    return Err("invalid YAML indentation".to_string());
+                }
                 // Keep a separate tag and anchor on the original empty
                 // entry. Replaying the second property on its own would
                 // let it claim a sibling as a root-level continuation.
