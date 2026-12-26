@@ -294,7 +294,7 @@ fn float(out: &mut Vec<u8>, n: f64) {
     out.extend_from_slice(&n.to_be_bytes());
 }
 
-pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
+fn write_value(out: &mut Vec<u8>, v: &Value, key: bool) -> Result<(), String> {
     match v {
         Value::Null => out.push(0xf6),
         Value::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
@@ -329,28 +329,37 @@ pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
         Value::Float(n) => float(out, *n),
         Value::Decimal(_) => float(out, crate::ops::number(v)?),
         Value::Bytes(bytes) => data(out, 2, bytes),
+        // Map keys compare raw strings and byte strings by their original
+        // bytes. Keep malformed raw text in CBOR's byte-string domain so two
+        // distinct keys cannot collapse through U+FFFD replacement. Descend
+        // with the same rule when a container is itself a compound key.
+        Value::Raw(bytes) if key && std::str::from_utf8(bytes).is_err() => data(out, 2, bytes),
         Value::Raw(bytes) => data(out, 3, String::from_utf8_lossy(bytes).as_bytes()),
         Value::Str(s) => data(out, 3, s.as_bytes()),
         Value::Array(items) => {
             header(out, 4, items.len() as u64);
             for item in items.iter() {
-                write(out, item)?;
+                write_value(out, item, key)?;
             }
         }
         Value::Object(items) => {
             header(out, 5, items.len() as u64);
             for (k, v) in items.iter() {
                 data(out, 3, k.as_bytes());
-                write(out, v)?;
+                write_value(out, v, key)?;
             }
         }
         Value::Map(items) => {
             header(out, 5, items.len() as u64);
             for (k, v) in items.iter() {
-                write(out, k)?;
-                write(out, v)?;
+                write_value(out, k, true)?;
+                write_value(out, v, key)?;
             }
         }
     }
     Ok(())
+}
+
+pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
+    write_value(out, v, false)
 }
