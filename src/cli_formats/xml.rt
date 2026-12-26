@@ -112,8 +112,13 @@ impl<'a> Parser<'a> {
             if val.contains('<') {
                 return Err("invalid XML attribute".to_string());
             }
-            // Reuse the JSON field index for large attribute sets.
+            // Reuse the JSON field index. A replacement leaves the size
+            // unchanged, so reject this tag without a second lookup.
+            let count = attrs.len();
             attrs.insert(key.to_string(), string(val));
+            if attrs.len() == count {
+                return Err(format!("duplicate XML attribute: {}", key));
+            }
         }
         Ok(attrs)
     }

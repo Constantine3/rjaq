@@ -10,6 +10,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- XML input and `fromxml` reject duplicate attribute names on one element.
+  This prevents an edit from silently keeping only the last value, as jaq
+  currently does. Different elements can still reuse an attribute name.
 - CLI exports with `--to toml` now reject integers outside the signed
   64-bit range and decimals that overflow binary64, preserving existing
   files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still

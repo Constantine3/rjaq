@@ -623,6 +623,59 @@ class Flags(unittest.TestCase):
                 node = {"doctype": {"name": "x", "external": bad}}
                 self.check(["--to", "xml", "."], json.dumps(node).encode(), status=2)
 
+    def test_xml_attribute_names_are_unique_per_element(self):
+        valid = [
+            (b'<r id="a" ID="b"><s id="c"/><s id="d"/></r>\n',
+             {"t": "r", "a": {"id": "a", "ID": "b"},
+              "c": [{"t": "s", "a": {"id": "c"}}, {"t": "s", "a": {"id": "d"}}]}),
+        ]
+        invalid = [
+            b'<r id="one" id="two"/>\n',
+            b"""<r id="one" id='one'></r>\n""",
+            b"""<r><s id='one' id="two"/></r>\n""",
+        ]
+        for count in (31, 32, 33, 256):
+            attrs = {f"k{i}": str(i) for i in range(count)}
+            fields = "".join(f' {k}="{v}"' for k, v in attrs.items())
+            valid.append((f"<r{fields}/>\n".encode(), {"t": "r", "a": attrs}))
+            invalid.append(f"<r{fields} k0='again'/>\n".encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, old, new = (Path(tmp, name + ".xml") for name in ("in", "out", "new"))
+
+            def read(data, expected=b"", status=0):
+                source.write_bytes(data)
+                self.check(["-c", ".", source], expected=expected, status=status)
+                self.check(["-c", "--from", "xml", "."], data, expected, status)
+                self.check(["-Rsc", "fromxml"], data, expected, status)
+
+            for data, node in valid:
+                with self.subTest(size=len(data)):
+                    expected = (json.dumps(node, separators=(",", ":")) + "\n").encode()
+                    read(data, expected)
+                    self.check(["-i", "--to", "xml", ".", source])
+                    self.assertEqual(source.read_bytes(), data)
+                    self.check(["-c", ".", source], expected=expected)
+            for data in invalid:
+                with self.subTest(size=len(data)):
+                    read(data, status=5)
+                    old.write_bytes(b"keep\n")
+                    for flags in (["-i"], ["-o", old], ["-o", new]):
+                        self.check([*flags, "--to", "xml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(old.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, old})
+
+        for args, category in [(["--from", "xml", "."], "input"),
+                               (["-n", json.dumps(invalid[0].decode()) + " | fromxml"], "evaluation")]:
+            p = subprocess.run([self.program, "--json-errors", *args], input=invalid[0],
+                               capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            error = json.loads(p.stderr)
+            self.assertEqual((error["category"], error["message"]), (category, "duplicate XML attribute: id"))
+            self.assertEqual(error.get("code"), "invalid_input" if category == "input" else None)
+        self.check(["-c", "."], b'{"id":1,"id":2}', b'{"id":2}\n')
+
     def test_xml_attribute_quotes(self):
         for document in [
             b"""<p title='say "hi"'/>\n""",
