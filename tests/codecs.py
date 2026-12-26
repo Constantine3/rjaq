@@ -194,6 +194,41 @@ def check_cbor(binary):
     return 65536 + len(samples) + 2 * len(numbers)
 
 
+def _reject_duplicate_pairs(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate decoded JSON key: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def json_equal(actual, expected):
+    if type(actual) is bool or type(expected) is bool:
+        return type(actual) is type(expected) and actual is expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual == expected
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(
+            json_equal(a, b) for a, b in zip(actual, expected)
+        )
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(
+            json_equal(actual[k], expected[k]) for k in actual
+        )
+    return actual == expected
+
+
+def decode_and_match(stdout, expected):
+    try:
+        decoded = json.loads(stdout, object_pairs_hook=_reject_duplicate_pairs)
+    except ValueError:
+        return False
+    return json_equal(decoded, expected)
+
+
 def check(binary):
     count = 0
     for fmt, text, expected in cases():
@@ -203,7 +238,7 @@ def check(binary):
             if expected is None:
                 ok = result.returncode == 5 and result.stderr and not result.stdout
             else:
-                ok = result.returncode == 0 and json.loads(result.stdout) == expected
+                ok = result.returncode == 0 and decode_and_match(result.stdout, expected)
             if not ok:
                 raise AssertionError(f"{binary} {args} on {text!r} expected {expected!r}, "
                                      f"got {result.returncode}, {result.stdout!r}, {result.stderr!r}")
@@ -211,11 +246,83 @@ def check(binary):
     print(f"{binary} passed {count} text and {check_cbor(binary)} CBOR checks")
 
 
+def self_test():
+    """Verify positive and negative controls across both invocation paths without a binary."""
+    yaml_text = "[? foo, key:, ? next: true, a:b: 2]"
+    yaml_ok = '[{"foo":null},{"key":null},{"next":true},{"a:b":2}]\n'
+    toml_text = "a = {\n x = 1,\n b.c = 2,\n}"
+    toml_ok = '{"a":{"x":1,"b":{"c":2}}}\n'
+
+    # Positive controls: exact, numeric equivalence (1 vs 1.0), key order independence.
+    assert decode_and_match(yaml_ok, [{"foo": None}, {"key": None}, {"next": True}, {"a:b": 2}])
+    assert decode_and_match('{"a":{"b":{"c":2},"x":1.0}}\n', {"a": {"x": 1, "b": {"c": 2}}})
+    assert not decode_and_match("[2,1]\n", [1, 2])
+    assert not decode_and_match('[{"x":0}]\n', [{"x": False}])
+    assert not decode_and_match('[{"x":false}]\n', [{"x": 0}])
+
+    bad_yaml = [
+        yaml_ok.replace('{"next":true}', '{"next":1}'),
+        yaml_ok.replace('{"next":true}', '{"next":1.0}'),
+        yaml_ok.replace('{"next":true}', '{"next":false,"next":true}'),
+        yaml_ok.replace('{"next":true}', '{"next":false,"\\u006eext":true}'),
+    ]
+    bad_toml = [
+        toml_ok.replace('"x":1', '"x":true'),
+        toml_ok.replace('"x":1', '"x":2,"x":1'),
+        toml_ok.replace('"x":1', '"x":2,"\\u0078":1'),
+    ]
+
+    orig_run = subprocess.run
+    orig_cbor = globals()["check_cbor"]
+    try:
+        globals()["check_cbor"] = lambda _binary: 0
+        # Test all 14 substitutions (7 payloads x 2 invocation paths) must fail and report args + input.
+        rejected = 0
+        for fmt, target_text, good_out, bad_outs in [
+            ("yaml", yaml_text, yaml_ok, bad_yaml),
+            ("toml", toml_text, toml_ok, bad_toml),
+        ]:
+            for target_args in (["-c", "--from", fmt], ["-Rsc", "from" + fmt]):
+                for bad_out in bad_outs:
+                    def fake_run(cmd, input=None, **_kwargs):
+                        args = cmd[1:]
+                        # Lookup expected output for valid cases
+                        if args == target_args and input == target_text:
+                            return subprocess.CompletedProcess(cmd, 0, bad_out, "")
+                        for f, t, exp in cases():
+                            if args in (["-c", "--from", f], ["-Rsc", "from" + f]) and input == t:
+                                if exp is None:
+                                    return subprocess.CompletedProcess(cmd, 5, "", "parse error")
+                                return subprocess.CompletedProcess(cmd, 0, json.dumps(exp) + "\n", "")
+                        raise AssertionError(f"unexpected call: {cmd} {input!r}")
+
+                    subprocess.run = fake_run
+                    try:
+                        check("fake-rjaq")
+                    except AssertionError as exc:
+                        msg = str(exc)
+                        assert str(target_args) in msg and repr(target_text) in msg, msg
+                        rejected += 1
+                    else:
+                        raise AssertionError(f"Expected failure for {target_args} with {bad_out!r}")
+        assert rejected == 14, f"Expected 14 rejected substitutions, got {rejected}"
+    finally:
+        subprocess.run = orig_run
+        globals()["check_cbor"] = orig_cbor
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("program", type=Path)
+    parser.add_argument("program", type=Path, nargs="?")
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--self-test", action="store_true")
     options = parser.parse_args()
-    if options.reference:
-        check(options.reference.resolve())
-    check(options.program.resolve())
+    if options.self_test:
+        self_test()
+        print("self-test passed (all 14 negative substitutions rejected + positive controls)")
+    elif options.program is None:
+        parser.error("program is required unless --self-test is given")
+    else:
+        if options.reference:
+            check(options.reference.resolve())
+        check(options.program.resolve())
