@@ -451,6 +451,73 @@ class Flags(unittest.TestCase):
         self.check(["--from", "yaml", "-c"], data, expected)
         self.check(["-Rsc", "fromyaml"], data, expected)
 
+    def test_yaml_plain_root_continuations(self):
+        readers = (["-c", "--from", "yaml", "."], ["-Rsc", "fromyaml"])
+        valid = [
+            (b"a\n  |\n", b'"a |"\n'),
+            (b"a\n  [x\n", b'"a [x"\n'),
+            (b"a\n  {x", b'"a {x"\n'),
+            (b'a\n  "open # end\n', b'"a \\"open"\n'),
+            (b"a\n  'open", b'"a \'open"\n'),
+            (b"  a\n>-\n  b\n", b'"a >- b"\n'),
+            (b"a\n  b#c\n  b:c # end\n", b'"a b#c b:c"\n'),
+            (b"a\r\n  \r\n  b\r\n\r\n\r\n  c", b'"a\\nb\\n\\nc"\n'),
+            (b"  ...\nfoo\n", b'"... foo"\n'),
+            (b"  ---\n  |\n", b'"--- |"\n'),
+            (b"a\n  [x\t# end\n", b'"a [x"\n'),
+            (b"--- a\n  ...\n  --- more # end\n...\n", b'"a ... --- more"\n'),
+            (b"# lead\n  a\n  -   b\n  ? c\n", b'"a -   b ? c"\n'),
+            (b"!!str a\n  |2-\n", b'"a |2-"\n'),
+            (b"---\n# lead\na\n  >\n", b'"a >"\n'),
+        ]
+        invalid = [
+            (b"a\n  b: c\n", b"unexpected YAML mapping"),
+            (b"a\n  [b:\tc\n", b"unexpected YAML mapping"),
+            (b"a\r\n  'b:  \r\n", b"unexpected YAML mapping"),
+            (b"a\n  b:", b"unexpected YAML mapping"),
+            (b"a\n  b # c\nd\n", b"unexpected YAML content after comment"),
+            (b"--- a # end\n\n  [x", b"unexpected YAML content after comment"),
+            (b"a\n  # end\n  d\n", b"unexpected YAML content after comment"),
+        ]
+        for args in readers:
+            for data, expected in valid + [
+                (b'"a\n  b"\n', b'"a b"\n'),
+                (b"[a,\n  {b: c}]\n", b'["a",{"b":"c"}]\n'),
+                (b"|\n  a\n  b\n", b'"a\\nb\\n"\n'),
+                (b">-\n  a\n  b\n", b'"a b"\n'),
+                (b"key:\n  - a\n  - b\n", b'{"key":["a","b"]}\n'),
+                (b"&root\n[1, 2]\n", b"[1,2]\n"),
+                (b"a\n  b # end\n---\nc\n  d\n...\n", b'"a b"\n"c d"\n'),
+            ]:
+                with self.subTest(data=data, args=args):
+                    self.check(args, data, expected)
+            for data, error in invalid:
+                with self.subTest(data=data, args=args):
+                    p = subprocess.run([self.program, *args], input=data, capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: " + error + b"\n"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output, new = (Path(tmp, name + ".yaml") for name in ("in", "out", "new"))
+            for data, expected in valid:
+                for flags, target in [(["-i"], source), (["-o", output], output)]:
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        output.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source])
+                        self.check(readers[0], target.read_bytes(), expected)
+                        if target == output:
+                            self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, output})
+            for data, _ in invalid:
+                for flags in (["-i"], ["-o", output], ["-o", new]):
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        output.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(output.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, output})
+
     def test_yaml_quotes_in_plain_strings(self):
         for data, expected in [
             (b"[a 'b, 1]", b"""["a 'b",1]"""),
