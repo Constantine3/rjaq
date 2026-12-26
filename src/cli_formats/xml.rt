@@ -118,21 +118,35 @@ impl<'a> Parser<'a> {
         Ok(attrs)
     }
 
+    // Keep the complete external identifier. Joining the unquoted values
+    // would lose the boundary between PUBLIC literals containing spaces.
+    fn external(&mut self) -> Result<Option<&'a str>, String> {
+        let start = self.text;
+        let public = self.take("PUBLIC");
+        if !public && !self.take("SYSTEM") {
+            return Ok(None);
+        }
+        let count = if public { 2 } else { 1 };
+        for _ in 0..count {
+            let rest = self.text.trim_start_matches(space);
+            if rest.len() == self.text.len() {
+                return Err("expected space before XML identifier".to_string());
+            }
+            self.text = rest;
+            self.quoted()?;
+        }
+        let literal = start.len().checked_sub(self.text.len())
+            .and_then(|len| start.get(..len))
+            .ok_or("invalid XML identifier")?;
+        Ok(Some(literal))
+    }
+
     fn doctype(&mut self) -> Result<Value, String> {
         self.text = self.text.trim_start_matches(space);
         let mut fields = vec![("name".to_string(), string(self.name()?))];
         self.text = self.text.trim_start_matches(space);
-        let public = self.take("PUBLIC");
-        if public || self.take("SYSTEM") {
-            self.text = self.text.trim_start_matches(space);
-            let first = self.quoted()?;
-            let external = if public {
-                self.text = self.text.trim_start_matches(space);
-                format!("PUBLIC {} {}", first, self.quoted()?)
-            } else {
-                format!("SYSTEM {}", first)
-            };
-            fields.push(("external".to_string(), Value::Str(external)));
+        if let Some(external) = self.external()? {
+            fields.push(("external".to_string(), string(external)));
             self.text = self.text.trim_start_matches(space);
         }
         if self.take("[") {
@@ -340,8 +354,15 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                             .ok_or("missing XML node name")?;
                         out.push_str(text(name)?);
                         if let Some(extra) = get(keys, if pi { "content" } else { "external" }) {
+                            let extra = text(extra)?;
+                            if !pi {
+                                let mut parser = Parser { text: extra.trim_matches(space) };
+                                if parser.external()?.is_none() || !parser.text.is_empty() {
+                                    return Err("invalid XML external identifier".to_string());
+                                }
+                            }
                             out.push(' ');
-                            out.push_str(text(extra)?);
+                            out.push_str(extra);
                         }
                         if !pi {
                             if let Some(internal) = get(keys, "internal") {
