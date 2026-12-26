@@ -328,6 +328,50 @@ class Flags(unittest.TestCase):
         self.check(["-c", "map(tobytes) | toyaml | fromyaml"], b'[[],[0]]', b'[b"",b"\\x00"]\n')
         self.check(["--from", "yaml"], b"!!int", status=5)
 
+    def test_yaml_string_tag_properties(self):
+        readers = (["-c", "--from", "yaml", "."], ["-Rsc", "fromyaml"])
+        valid = [
+            (b'!<tag:yaml.org,2002:str> "!!int false"\n', b'"!!int false"\n'),
+            (b'!!str\t&r false\n', b'"false"\n'),
+            (b'&r !!str\tfalse\n', b'"false"\n'),
+            (b'a: !!str\t"@x"\n', b'{"a":"@x"}\n'),
+            (b'- !!str\tx@y\n', b'["x@y"]\n'),
+            (b'[!!str\t"@x", !!str\tx!y]\n', b'["@x","x!y"]\n'),
+        ]
+        invalid = [
+            b"!<tag:yaml.org,2002:str> !!int false\n",
+            b"!!str\t!<tag:yaml.org,2002:str> false\n",
+            b"!!str\t&r !!int false\n",
+            b"!!str\t&r @x\n",
+            b"!!str\t&r [1]\n",
+            b"!!str\t&r &s false\n",
+            b"a: !!str\t@x\n",
+            b"- !!str\t@x\n",
+            b"[!!str\t@x]\n",
+            b"{a: !!str\t@x}\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source, existing, new = (Path(tmp, name + ".yaml") for name in ("in", "out", "new"))
+            for data, expected in valid:
+                with self.subTest(data=data):
+                    for args in readers:
+                        self.check(args, data, expected)
+                    source.write_bytes(data)
+                    self.check(["-i", "--to", "yaml", ".", source])
+                    self.check(readers[0], source.read_bytes(), expected)
+            for data in invalid:
+                for args in readers:
+                    with self.subTest(data=data, args=args):
+                        self.check(args, data, status=5)
+                for flags in (["-i"], ["-o", existing], ["-o", new]):
+                    with self.subTest(data=data, flags=flags):
+                        source.write_bytes(data)
+                        existing.write_bytes(b"keep\n")
+                        self.check([*flags, "--to", "yaml", ".", source], status=5)
+                        self.assertEqual(source.read_bytes(), data)
+                        self.assertEqual(existing.read_bytes(), b"keep\n")
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, existing})
+
     def test_yaml_numeric_prefixes_with_attached_hash(self):
         plain = b'+1#x: a\n+1#y: b\n'
         quoted = b'"+1#x": a\n"+1#y": b\n'

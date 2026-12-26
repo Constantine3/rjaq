@@ -39,6 +39,8 @@ where you can download the binaries and checksums. Dates are in UTC.
   a collection. An identity edit now preserves its structure.
 - Multiline plain YAML roots keep continuation text such as `|` or `[x`.
   Both `!!str` and `!<tag:yaml.org,2002:str>` preserve string values.
+  A second tag is rejected. A root anchor beside the string tag is
+  treated as a property in either order.
   An invalid first character, a mapping separator on a continuation,
   extra content after a comment or non-comment text after a document
   end marker now fails before an edit can replace or create a file.
