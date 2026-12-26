@@ -1,4 +1,4 @@
-# <img src="docs/rjaq-logo.png" width="300" alt="rjaq">
+# <img src="docs/rjaq-banner.svg" width="100%" alt="rjaq">
 
 [English](README.md) | 简体中文
 
