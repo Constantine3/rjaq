@@ -33,17 +33,18 @@ def upstream_rows(digest):
 
 def performance_rows():
     """Small stand-ins for the four ci.sh outputs, independent of the validator."""
-    def row(repeats=3, **identity):
+    def row(repeats=3, *, spill=False, **identity):
         # The two medians come from different samples. The group time and
         # comparison RSS round ties to even. Rates use the full 5.0625 ms.
         samples = [[20, 3.1875], [5.0625, 4], [10.125, 2], [8, 1], [25, 5]]
         ms, peak = (10.12, 3.19) if "groups" in identity else (10.125, 3.188)
         return dict(identity, bytes=1 << 20, samples=samples[:repeats], ms=ms, peak_MiB=peak,
                     throughput_MiB_s=[50, 197.531, 98.765, 125, 40][:repeats],
-                    group_stats=dict(spill_bytes=0, merge_passes=0))
+                    group_stats=dict(limit_bytes=identity.get("max_group_bytes", 1 << 20), peak_bytes=0,
+                                     spill_bytes=100 if spill else 0, merge_passes=2 if spill else 0))
 
-    def comparisons(cases, repeats=3):
-        return [row(repeats, case=case, program=program, version=version) for case in cases
+    def comparisons(cases, repeats=3, *, spill=False):
+        return [row(repeats, spill=spill, case=case, program=program, version=version) for case in cases
                 for program, version in [("rjaq", "rjaq 1.2.3"), ("before", "rjaq 0.10.0")]]
 
     return {
@@ -52,7 +53,7 @@ def performance_rows():
                    for query in ("group_by(.call_id) | length",
                                  "group_by(.call_id) | map(max_by(.seq) | .tokens) | add")],
         "budgets": comparisons(["nested distinct", "output objects", "nested arrays", "pipeline fold",
-                                "regroup", "response chunks", "shared budget"], 5),
+                                "regroup", "response chunks", "shared budget"], 5, spill=True),
         "summaries": comparisons(f"{case} {scale}x" for case in ("provider usage", "MCP tools", "MCP counts")
                                  for scale in (1, 4, 16)),
         "traces": comparisons(f"{case} {traces}x{width}" for case in ("latest trace", "span edges")
@@ -816,6 +817,57 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(field=field, value=value):
                 self.reject("groups", [dict(first, **{field: value}), *rest], field, first["query"])
+
+    def test_group_limits(self):
+        for suite, rows in self.rows.items():
+            name = f"performance/{suite}.jsonl"
+            # Old controls have no newer counters. Both endpoints are valid.
+            for row in rows:
+                stats = row["group_stats"]
+                stats["peak_bytes"] = stats["limit_bytes"]
+            release.check_measurements(name, jsonl(rows), "rjaq 1.2.3")
+            for i, row in enumerate(rows):
+                stats = row["group_stats"]
+                limit = stats["limit_bytes"]
+                bad = {"limit_bytes": 2 * limit, "peak_bytes": limit + 1}
+                if suite == "budgets":
+                    bad.update(spill_bytes=0, merge_passes=0)
+                for field, value in bad.items():
+                    with self.subTest(suite=suite, line=i + 1, field=field):
+                        changed = dict(row, group_stats={**stats, field: value})
+                        data = jsonl([*rows[:i], changed, *rows[i+1:]])
+                        with self.assertRaisesRegex(ValueError, field) as caught:
+                            release.check_measurements(name, data, "rjaq 1.2.3")
+                        message = str(caught.exception)
+                        self.assertIn(f"{name} line {i + 1} ", message)
+                        self.assertIn(row.get("query") or row["case"], message)
+                        if "program" in row:
+                            self.assertIn(row["program"], message)
+
+    def test_invalid_group_limits(self):
+        first, *rest = self.rows["traces"]
+        for field in ("limit_bytes", "peak_bytes"):
+            for value in (None, False, -1, 0.0, float(1 << 20)):
+                with self.subTest(field=field, value=value):
+                    stats = first["group_stats"].copy()
+                    if value is None:
+                        del stats[field]
+                    else:
+                        stats[field] = value
+                    self.reject("traces", [dict(first, group_stats=stats), *rest], field, first["case"])
+
+    def test_budget_spill_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        path = self.root / "performance/budgets.jsonl"
+        digest = release.sha(path)
+        first, *rest = self.rows["budgets"]
+        stats = dict(first["group_stats"], merge_passes=0)
+        path.write_bytes(jsonl([dict(first, group_stats=stats), *rest]))
+        self.marker.write_text(self.marker.read_text().replace(digest, release.sha(path)))
+        with self.assertRaisesRegex(ValueError, "performance/budgets.jsonl.*merge_passes"):
+            self.verify()
+        self.assertFalse(self.archive.exists())
 
     def test_measurement_repack(self):
         self.verify(fresh=True)
