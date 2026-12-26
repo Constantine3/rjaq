@@ -14,15 +14,15 @@ where you can download the binaries and checksums. Dates are in UTC.
   64-bit range and decimals that overflow binary64, preserving existing
   files on failed `-o` or `-i` writes. Explicit TOML `inf` and `nan` still
   work. Scripts using `totoml` can still catch range errors at `fromtoml`.
-- CBOR output encodes malformed raw strings inside map keys as byte strings,
-  preserving distinct keys instead of replacing each invalid sequence with
-  the same text. Valid text and raw strings outside keys are unchanged.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- CBOR output encodes malformed raw strings inside map keys as byte strings,
+  preserving distinct keys instead of replacing each invalid sequence with
+  the same text. Valid text and raw strings outside keys are unchanged.
 - XML output writes a literal `<` in attribute values as `&lt;` and keeps
   existing entity references intact. Reading the attribute preserves `&lt;`.
 - With `--json-errors`, catching an input error now discards its location
