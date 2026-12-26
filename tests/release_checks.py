@@ -341,8 +341,9 @@ class ForwardChecks(unittest.TestCase):
         (scripts / "ci_forward.py").write_text(
             "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
         env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
-        env.pop("RJAQ_CI_FORWARD", None)
-        env.pop("RJAQ_CI_UPSTREAM", None)
+        # Exercise this dispatcher in isolation, even during a complete release run.
+        for key in ("RJAQ_CI_UPSTREAM", "RJAQ_CI_FORWARD", "RJAQ_CI_SCALE"):
+            env.pop(key, None)
         for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
                                           (True, 19, ["forward"])]:
             with self.subTest(enabled=enabled, status=status):
@@ -677,7 +678,9 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
             (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
         (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
         env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
-        env.pop("RJAQ_CI_UPSTREAM", None)
+        # Exercise this dispatcher in isolation, even during a complete release run.
+        for key in ("RJAQ_CI_UPSTREAM", "RJAQ_CI_FORWARD", "RJAQ_CI_SCALE"):
+            env.pop(key, None)
         for enabled in (False, True):
             if enabled:
                 env["RJAQ_CI_UPSTREAM"] = "1"

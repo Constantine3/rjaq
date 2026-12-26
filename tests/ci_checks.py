@@ -348,7 +348,7 @@ def main():
         main.write_text(source.replace("#![dialect(Rattle)]", "// missing dialect"))
         check(1, "src/main.rt must declare")
         main.write_text(source)
-        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG"):
+        for stem in ("README", "docs/roadmap", "CONTRIBUTING", "CHANGELOG", "docs/release-ci"):
             translated = work / (stem + ".zh-CN.md")
             translated.write_text(translated.read_text() + "\n999999\n")
             check(1, f"Mismatch in {stem}")
@@ -364,7 +364,8 @@ def main():
         check_differential_failure(work)
         check_limit_replays(work)
         check_planner_failure(work)
-    for suite in ("upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
+    for suite in ("release_branch_checks", "release_ci_checks", "release_bench_checks",
+                  "upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
         print(f"Running tests/{suite}.py", flush=True)
         subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")

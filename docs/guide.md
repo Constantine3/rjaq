@@ -1355,6 +1355,9 @@ command before a release. To check an extracted archive, run
 
 ## Linux release rehearsal
 
+See [freezing a branch and running Release CI](release-ci.md) to keep development
+on the main branch moving during verification.
+
 Use a full checkout with the previous release tag, a working pinned compiler
 and a dedicated Linux Homebrew prefix with its dependencies. Allow space
 under `TMPDIR` for a clean Bazel build and a private copy of the prefix.

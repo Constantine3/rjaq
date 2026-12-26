@@ -1,0 +1,88 @@
+# 冻结和验证 Linux 发布候选
+
+[English](release-ci.md) | 简体中文
+
+按照[指南中的发布演练](guide.zh-CN.md)准备干净的候选提交，包含用户能感知的改动、
+双语说明、配方和验证证据。冻结分支后，`main` 可以继续开发。
+发布 CI 对仓库只有读取权限，无法打标签、发布版本或更新分支。
+
+## 创建候选分支
+
+维护者只需配置一次仓库规则。安装前审阅 `ruleset` 的输出，每次切分支前重新运行
+`verify`。请使用可信的 `main` 检出、Python 3.11 和已登录的 GitHub CLI。
+
+```sh
+python3 scripts/release_branch.py ruleset
+python3 scripts/release_branch.py verify
+python3 scripts/release_branch.py cut "release/$VERSION" --sha "$CANDIDATE" --pr "$PR"
+```
+
+将 `VERSION` 设为不带前缀的 `X.Y.Z`，`PR` 设为已评审、目标为 `main` 的候选 PR 编号，
+`CANDIDATE` 设为该 PR 最新提交的完整 SHA，或它在 `main` 顶端的合并提交 SHA。
+未合入的候选必须包含最新的 `main`。请缩小候选改动范围。
+比较结果达到 GitHub 的 300 个文件上限时，脚本会停止。
+
+核对该提交的评审记录、版本、产物摘要以及 `checks` 和 `core` 的完整日志。
+仅当维护者本人是 PR 作者时，记录独立评审结果，并在两次运行时都加上
+`--maintainer-reviewed`。先预览，确认后加 `--apply` 重跑。
+脚本只创建新分支。创建时的例外允许首次发布检查启动。
+必须等该提交验证通过，才能接受候选。
+
+## 隔离修复
+
+将小范围修复 PR 提交到 `release/*`，在 `src/` 下补充原生回归测试。
+不要把后续 `main` 的改动合入冻结分支。冻结工作流、脚本、外部测试、示例、
+构建输入和 Homebrew 的安装及测试逻辑。如果需要调整校验流程，先在 `main`
+评审，再准备新候选。已接受的修复通过另一个 PR 带回 `main`。
+
+每次更新都必须解决全部讨论，并在最新基线上通过 GitHub Actions 的
+`checks`、`core` 和 `release`。禁止强制推送和删除。
+请核对合并结果及随后推送触发的检查。PR 检查使用实际试合并提交，
+推送和手动执行的分支检查使用分支提交。
+
+## 重跑和核验
+
+在 `main` 演练历史版本时，将 `TAG` 设为 `v0.17.0` 起已发布的稳定版标签。
+冻结分支上不传标签。按场景选择其中一条命令运行。
+
+```sh
+gh workflow run release.yml --ref main -f tag="$TAG"
+gh workflow run release.yml --ref "release/$VERSION"
+```
+
+Linux 任务运行对应修订的各项检查、稳定版对照和发布验证。
+核对从上一版产物升级的结果，比较 2 次干净构建和配方摘要，直接测试二进制，
+并使用隔离的 Homebrew 完成全新安装、升级及配方测试。控制脚本取自受保护的历史提交。
+
+## 横评范围
+
+依据 2026-12-26 的[工具调研](ai-benchmarks.md#choosing-comparison-tools)
+确定[固定命令和产物摘要](../scripts/release_bench.py)。
+使用相同的 CLI 输入运行 jq、jaq、gojq、qj、sjq 和 zq。
+单独记录 yq、fx、dasel、jql、jsongrep、jj、jp、qq、Miller、DuckDB、
+Polars 和 qsv 的原生查询。所有工具必须通过 8 MiB 提示词的直接字段查询。
+原生封装方式单列，不支持的操作和资源超限均记录原因，不参与排名。
+更新固定依赖前重新核对稳定版本。
+
+基准测试对两份构建使用同一套控制脚本中的负载。每项预热 1 次，采集 5 个样本。
+范围包括 1 GiB 提示词、公开数据、兼容 jq 的工具和使用相同输入的原生查询。
+从原始文件核查回退和排除项。不支持的命令记录原因，不计时。
+必要的对照一旦失败，任务立即停止。
+
+## 核验产物
+
+请在 14 天内下载通过检查的产物。对照工作流记录和 `release.json`，
+核验 `ci.json` 中的源提交、文件树、控制脚本修订及摘要。
+检查 `SHA256SUMS`、Linux 二进制、`verification.zip` 和
+`benchmarks/manifest.json`。发布说明中应保留验证归档的摘要。
+在产物解压目录中先校验二进制，再恢复可执行权限。
+
+```sh
+sha256sum -c SHA256SUMS && chmod +x rjaq-linux-x86_64
+```
+
+历史演练仅验证已发布的修订。发布前仍须在干净的候选提交上执行本地检查并遵循指南。
+
+```sh
+python3 scripts/release.py verify "$TAG"
+```
