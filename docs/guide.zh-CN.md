@@ -1161,6 +1161,8 @@ python3 scripts/release.py verify "$tag"
 
 ## Linux 发布演练
 
+请参阅[冻结分支和运行发布 CI](release-ci.zh-CN.md)，在验证期间继续推进主分支开发。
+
 准备包含上一版标签的完整仓库、可用的指定版本编译器和已装好依赖的 Linux Homebrew
 专用目录。在 `TMPDIR` 下为一次干净的 Bazel 构建和 Homebrew 目录副本预留空间。
 先更新程序版本、双语指南和发布说明，写明用户能感知的改进，并附上回归测试、测量

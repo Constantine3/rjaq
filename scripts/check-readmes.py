@@ -161,7 +161,8 @@ def check_charts(measured, measurements):
 
 
 def main():
-    checks = [compare(stem) for stem in ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting")]
+    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
+    checks = [compare(stem) for stem in pairs]
     try:
         measured, measurements = check_release()
         check_charts(measured, measurements)
