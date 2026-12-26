@@ -16,8 +16,10 @@ import time
 from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from discovery import unique
 from group_scale import write_trace
 from stream_scale import write_counters
+from upgrade_events import invalid_constant
 
 
 class Case(NamedTuple):
@@ -79,18 +81,33 @@ def group_stats(root):
     return cases
 
 
-def check_stats(data, case, reference):
-    event = json.loads(data)
-    if not isinstance(event, dict) or event.get("limit_bytes") != int(case.args[2]):
+def check_stats(data, case, legacy):
+    try:
+        event = json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
+    except RecursionError as error:
+        raise ValueError("invalid grouping statistics") from error
+    if (not isinstance(event, dict) or type(event.get("limit_bytes")) is not int
+            or event["limit_bytes"] != int(case.args[2])):
         raise ValueError("wrong grouping limit")
     spilled = event.get("spill_bytes")
     if type(spilled) is not int or spilled < 0 or (spilled > 0) != case.labels["spill"]:
         raise ValueError("wrong spill behavior")
-    if event.get("output_bytes") != len(case.expected):
+    if type(event.get("output_bytes")) is not int or event["output_bytes"] != len(case.expected):
         raise ValueError("wrong output byte count")
+    for field in ("peak_bytes", "merge_write_bytes", "encoded_rows", "payload_buffers", "peak_group_rows",
+                  "merge_passes", "peak_merge_bytes", "peak_accumulator_bytes", "peak_pipeline_bytes",
+                  "peak_output_bytes"):
+        if field in event and (type(event[field]) is not int or event[field] < 0):
+            raise ValueError(f"invalid grouping counter {field}")
+    if event.get("merge_write_bytes", 0) > spilled:
+        raise ValueError("merge_write_bytes exceeds spill_bytes")
+    if event.get("peak_bytes", 0) > event["limit_bytes"]:
+        raise ValueError("peak_bytes exceeds limit_bytes")
+    if "merge_passes" in event and (event["merge_passes"] > 0) != case.labels["spill"]:
+        raise ValueError("wrong merge behavior")
     # The 0.16.0 control lacks the per-file fields.
     expected = dict(file="<stdin>", plan="aggregate", input_rows=65536, group_count=128, output_rows=1)
-    if not reference or event.keys() & expected.keys():
+    if not legacy or event.keys() & expected.keys():
         if any(type(event.get(k)) is not type(v) or event[k] != v for k, v in expected.items()):
             raise ValueError("wrong per-file grouping counters")
 
@@ -235,7 +252,7 @@ def identify(program):
     return dict(version=proc.stdout.decode().strip(), binary_sha256=digest(Path(path).read_bytes()))
 
 
-def measure(argv, case, root, reference=False):
+def measure(argv, case, root, legacy=False):
     rss, output = root / "rss", root / "stdout"
     cmd = ["/usr/bin/time", "-o", rss, "-f", "%M", *argv]
     with case.source.open("rb") as data, output.open("wb") as out:
@@ -246,7 +263,7 @@ def measure(argv, case, root, reference=False):
     if proc.returncode or (proc.stderr and not (case.labels or {}).get("stats")):
         raise ValueError(f"exit {proc.returncode}, stderr={proc.stderr[:200]!r}")
     if (case.labels or {}).get("stats"):
-        check_stats(proc.stderr, case, reference)
+        check_stats(proc.stderr.decode("utf-8"), case, legacy)
     actual = proc.stdout if proc.stdout is not None else output.read_bytes()
     if actual != case.expected:
         raise ValueError(f"stdout mismatch, SHA-256 {digest(actual)}, expected {digest(case.expected)}")
@@ -365,7 +382,8 @@ def run(args, root):
                 continue
             name, role = key
             try:
-                pair = measure(job["argv"], cases[name], root, role == "before")
+                legacy = role == "before" and job["version"] == "rjaq 0.16.0"
+                pair = measure(job["argv"], cases[name], root, legacy)
             except (ValueError, OSError) as error:
                 raise ValueError(f"{name}/{role} {shlex.join(job['argv'])}: {error}") from error
             if iteration:
