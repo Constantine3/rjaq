@@ -1162,9 +1162,21 @@ class AgentCLI(unittest.TestCase):
                 for flags in ([], ["--json-errors"]):
                     with self.subTest(args=args, flags=flags):
                         normal = run(self.program, [*flags, *args], cwd=tmp)
-                        p = run(self.program, [*flags, "--check", *args], cwd=tmp)
-                        self.assertEqual(normal.returncode, status, normal.stderr)
-                        self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", normal.stderr))
+                        preflight = run(self.program, [*flags, "--check", *args], cwd=tmp)
+                        for mode, result in (("normal", normal), ("--check", preflight)):
+                            with self.subTest(mode=mode):
+                                self.assertEqual((result.returncode, result.stdout), (status, b""), result.stderr)
+                                self.assertTrue(result.stderr.strip())
+                                if flags:
+                                    self.assertEqual(len(result.stderr.splitlines()), 1)
+                                    event = json.loads(result.stderr)
+                                    self.assertIsInstance(event, dict)
+                                    self.assertEqual(event.get("kind"), "diagnostic")
+                                    self.assertIsInstance(event.get("message"), str)
+                                    self.assertTrue(event["message"].strip())
+                                    self.assertIs(type(event.get("status")), int)
+                                    self.assertEqual(event["status"], status)
+                        self.assertEqual(preflight.stderr, normal.stderr)
             Path(tmp, "--check").write_text(".\n1\n1\n")
             p = run(self.program, ["--run-tests", "--check"], cwd=tmp)
             self.assertEqual((p.returncode, p.stderr), (0, b""))
