@@ -453,7 +453,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
                 status
             });
             match r {
-                Err(Signal::Diagnostic(s)) if !downstream => {
+                Err(Signal::Diagnostic(s, _)) if !downstream => {
                     eval(catch, &Value::Str(s), env, &mut |x| Err(invalid(x)))
                 }
                 Err(Signal::Error(v)) if !downstream => {

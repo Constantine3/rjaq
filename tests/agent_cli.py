@@ -651,6 +651,43 @@ class AgentCLI(unittest.TestCase):
                 if category in ("input", "compile"):
                     self.assertEqual(event["code"], "invalid_input" if category == "input" else "invalid_filter")
 
+    def test_caught_input_does_not_label_later_errors(self):
+        def failure(codec, data, query):
+            args = ["--from", codec, "-nc", query]
+            p = run(self.program, ["--json-errors", *args], data)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertEqual(len(p.stderr.splitlines()), 1)
+            event = json.loads(p.stderr)
+            self.assertEqual((event["kind"], event["status"]), ("diagnostic", 5))
+            plain = run(self.program, args, data)
+            self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
+                             (5, b"", ("Error: " + event["message"] + "\n").encode()))
+            return event
+
+        for codec, text in [("yaml", "["), ("toml", "x = ["), ("xml", "<x>")]:
+            with self.subTest(codec=codec):
+                data = text.encode()
+                parse = f"{json.dumps(text)} | from{codec}"
+                direct = failure(codec, data, "input")
+                self.assertEqual((direct["category"], direct["code"]), ("input", "invalid_input"))
+                local = failure(codec, data, parse)
+                self.assertEqual(local["message"], direct["message"])
+                self.assertEqual(local["category"], "evaluation")
+                self.assertNotIn("code", local)
+                for read in ("input", "inputs", "reduce inputs as $x (0; . + $x)"):
+                    if read != "input":
+                        self.assertEqual(failure(codec, data, read), direct)
+                    self.assertEqual(failure(codec, data, f"(try {read} catch empty), ({parse})"), local)
+                p = run(self.program, ["--json-errors", "--from", codec, "-nc", 'try input catch "ok"'], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"ok"\n', b""))
+
+        direct = failure("json", b"[", "input")
+        self.assertEqual((direct["line"], direct["byte"], direct["code"]), (1, 1, "invalid_input"))
+        later = failure("json", b"[", 'try input catch error("other")')
+        self.assertEqual(later, failure("json", b"[", 'error("other")'))
+        for field in ("code", "line", "byte", "column", "path"):
+            self.assertNotIn(field, later)
+
     def test_group_error_codes(self):
         query = "group_by(.) | map(length)"
         budget = ["-cs", "--max-group-bytes", "1024"]

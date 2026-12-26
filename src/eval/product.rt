@@ -135,7 +135,7 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
             });
             match result {
                 Err(Signal::Error(v)) if !downstream => each(catch, &v, env, emit),
-                Err(Signal::Diagnostic(s)) if !downstream => each(catch, &Value::Str(s), env, emit),
+                Err(Signal::Diagnostic(s, _)) if !downstream => each(catch, &Value::Str(s), env, emit),
                 _ => result,
             }
         }

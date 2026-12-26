@@ -199,7 +199,7 @@ impl<'a> Values<'a> {
                 }
                 Part::Inputs(n, project) => {
                     if n > 0 {
-                        if let Some(v) = self.env.runtime.next_input().map_err(|(_, msg)| msg)? {
+                        if let Some(v) = self.env.next_input()? {
                             if let Some(f) = project {
                                 eval(f, &v, self.env, &mut |x| {
                                     source.seen.push(x.clone());
