@@ -323,6 +323,41 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
+单独的 `-` 出现在文件名之间或 `--args` 之后时，rjaq 会跳过它。没有输入文件时，
+rjaq 照常读取标准输入。如果同时给出文件名，管道传入的记录会被跳过，没有任何提示，
+退出码为 0。在 `--` 之后，`-` 表示名为 `-` 的文件，或传给 `--args` 的字符串。
+请在空目录中运行以下示例。
+
+```sh
+echo 23 > a.json
+echo 42 > ./-
+echo 7 | rjaq -c . - a.json
+# 23
+echo 7 | rjaq -c . /dev/stdin a.json
+# 7
+# 23
+rjaq -c . ./-
+# 42
+rjaq -nc --args '$ARGS.positional' -- -
+# ["-"]
+```
+
+jq 1.8.2 对 `-` 的处理不同，移植脚本时请逐一检查。
+标准输入为 `7`，文件同上时，输出如下：
+
+| 参数 | rjaq | jq |
+| --- | --- | --- |
+| `-c . -` | `7` | `7` |
+| `-c . - a.json` | `23` | `7`, `23` |
+| `-c . -- -` | `42` | `7` |
+| `-c . ./-` | `42` | `42` |
+| `-nc --args '$ARGS.positional' -` | `[]` | `["-"]` |
+| `-nc --args '$ARGS.positional' -- -` | `["-"]` | `["-"]` |
+
+如需同时读取标准输入和文件，请把 `-` 换成 `/dev/stdin`。文件名为 `-` 时写成 `./-`。
+要传入字符串 `-`，请在过滤器之后加上 `--`。这些写法在 jq 中结果相同。
+[选项测试](../tests/flags.py)固定了 rjaq 处理单独 `-` 的结果。
+
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 3

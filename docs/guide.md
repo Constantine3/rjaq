@@ -360,6 +360,43 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
+Among file names, or after `--args`, rjaq skips a lone `-`. With no input
+files it still reads stdin. If a file is named too, the piped records are
+skipped without a message and the exit status is 0. After `--`, a `-` counts
+as a file named `-`, or as a string for `--args`. Run these examples in an
+empty directory.
+
+```sh
+echo 23 > a.json
+echo 42 > ./-
+echo 7 | rjaq -c . - a.json
+# 23
+echo 7 | rjaq -c . /dev/stdin a.json
+# 7
+# 23
+rjaq -c . ./-
+# 42
+rjaq -nc --args '$ARGS.positional' -- -
+# ["-"]
+```
+
+jq 1.8.2 treats `-` differently, so check scripts that you port from it.
+With `7` on stdin and the two files above, the outputs are:
+
+| Arguments | rjaq | jq |
+| --- | --- | --- |
+| `-c . -` | `7` | `7` |
+| `-c . - a.json` | `23` | `7`, `23` |
+| `-c . -- -` | `42` | `7` |
+| `-c . ./-` | `42` | `42` |
+| `-nc --args '$ARGS.positional' -` | `[]` | `["-"]` |
+| `-nc --args '$ARGS.positional' -- -` | `["-"]` | `["-"]` |
+
+To read stdin together with files, replace `-` with `/dev/stdin`. Write `./-`
+for a file named `-`, and put `--` after the filter to pass the string `-`.
+Each of these gives the same result in jq. The [option tests](../tests/flags.py)
+pin the rjaq results for a lone `-`.
+
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 3
