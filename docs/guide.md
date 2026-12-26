@@ -1142,8 +1142,13 @@ checks each side against the exact source inventory, so identical omissions fail
 comparison needs no baseline, jq or jaq.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
-saves the case and both commands in `out/core/planner/failure.json` with
-the input in `out/core/planner/input.jsonl`. An upgrade failure prints the
+saves the case in `out/core/planner/failure.json` and the input in
+`out/core/planner/input.jsonl`. Normally, replay both `ordinary` and
+`optimized`. For a group-limit check, run only `direct` because the
+whole-input wrapper cannot enforce the limit. Pass the saved arguments
+to `program` and feed it the saved input. Compare the exit status in the
+report and the adjacent stdout and stderr files with the expected results.
+An upgrade failure prints the
 case, report directory and replay command. Supply the case name and a new
 directory. Release verification compares two distinct executables, the
 previous release and the candidate, to produce a fresh `upgrade.json`.
