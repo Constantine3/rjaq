@@ -90,6 +90,48 @@ event order, field types, locations and framing. The [field rules](../tests/upgr
 and [failure examples](../tests/upgrade_checks.py) cover both tagged and
 untagged statistics, sequence recovery and terminal diagnostics.
 
+## JSON input with a BOM or NUL
+
+Check the exit status before replacing a file with captured output.
+An earlier record can reach stdout before a read error. This Linux
+example captures stderr separately and prints stdout in hex.
+
+```sh
+(
+  set -e
+  d=$(mktemp -d)
+  trap 'rm -f "$d/a" "$d/b" "$d/raw" "$d/escaped" "$d/out" "$d/err" && rmdir "$d"' EXIT
+  printf '1\n' > "$d/a"
+  printf '\357\273\2772\n' > "$d/b"
+  printf '1\000 2\n' > "$d/raw"
+  printf '%s\n' '"\u0000"' > "$d/escaped"
+  show_json_bytes() {
+    status=0
+    "$tool" -c . "$@" > "$d/out" 2> "$d/err" || status=$?
+    printf '%s exit %s\n' "$tool" "$status"
+    od -An -tx1 "$d/out"
+  }
+  for tool in rjaq jq; do
+    show_json_bytes "$d/b"
+    show_json_bytes "$d/a" "$d/b"
+    show_json_bytes "$d/raw"
+    show_json_bytes "$d/escaped"
+  done
+)
+```
+
+Each cell gives the exit status and stdout bytes, including the final LF
+(`0a`). A dash means empty stdout. The UTF-8 BOM is `ef bb bf`.
+A literal zero byte (`00`) differs
+from the valid JSON escape `\u0000` inside a string.
+
+| Input | rjaq 0.17.0 | jq 1.8.2 |
+| --- | --- | --- |
+| BOM before 2 | 5, — | 0, `32 0a` |
+| 1, then a file with a BOM before 2 | 5, `31 0a` | 5, `31 0a` |
+| Raw NUL after 1 | 5, `31 0a` | 0, `31 0a 32 0a` |
+| Escaped NUL in a string | 0, `22 5c 75 30 30 30 30 22 0a` | 0, `22 5c 75 30 30 30 30 22 0a` |
+
 ## Preflight and diagnostics from 0.17.0
 
 Run the last command separately if your shell exits on failure.
