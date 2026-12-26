@@ -1601,6 +1601,95 @@ python3 tests/flags.py ./bazel-bin/rjaq
 python3 tests/stream_scale.py ./bazel-bin/rjaq
 ```
 
+## Indexed paths with defaults
+
+For [#268](https://github.com/Constantine3/rjaq/issues/268), each record has
+one message with `usage.total_tokens` set to 314 and an unrelated `content`
+string of 8 or 64 MiB. With the larger string, the median peak RSS for both
+indexed defaults fell from 66.641 to 2.469 MiB. Every run printed exactly
+`314\n`, exited 0 and left stderr empty.
+
+The two development builds both print `rjaq 0.17.0`. Each executable matched
+its [Rattle verdict](https://github.com/anthropics/rattle/commit/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The [stable comparison](#stable-releases) uses published binaries separately.
+
+| Role | Source revision | Executable SHA-256 |
+|---|---|---|
+| before | [cc42e3d](https://github.com/Constantine3/rjaq/commit/cc42e3dea27ae35602274f82e65f16b143e51144) | `bf45b3c88267e0d2e9e4b217c6bd5572b972f28f2cd27b12f030915cdfbd8bb2` |
+| rjaq | [484adb0](https://github.com/Constantine3/rjaq/commit/484adb04a73c5ca58102283c3b7163843a8ccac1) | `e96d5e455db6efc96b4f99502a3b0aacba7c4a2eb43be5c9190325d53c932813` |
+
+The [indexed samples](benchmarks/indexed-defaults-cc42e3d-484adb0.jsonl)
+use `.messages[0].usage.total_tokens` as the direct path. The zero and empty
+queries append ` // 0` and ` // empty`. Only those two changed from `records`
+to `path` in `--explain`. The piped control appends ` | . // 0` and uses
+`path` on both builds. The full-record control wraps the zero query in
+`def original: .; original | (...)` to keep `records` on both builds.
+The controls agree on this input. A fallback that reads the original record
+can change meaning if moved through a pipe.
+
+Cells show independent medians of wall time in ms and peak RSS in MiB.
+Time includes process launch. Percentages use unrounded medians.
+
+| Content | Query | Before (ms / MiB) | With #268 (ms / MiB) | Time change |
+|---|---|---:|---:|---:|
+| 8 MiB | Direct | 6.822 / 2.391 | 7.084 / 2.469 | +3.85% |
+| 8 MiB | Zero | 13.120 / 10.641 | 7.115 / 2.469 | -45.77% |
+| 8 MiB | Empty | 13.218 / 10.641 | 7.113 / 2.469 | -46.19% |
+| 8 MiB | Piped | 6.904 / 2.391 | 7.102 / 2.469 | +2.88% |
+| 8 MiB | Full record | 13.057 / 10.641 | 13.274 / 10.719 | +1.67% |
+| 64 MiB | Direct | 32.814 / 2.391 | 34.806 / 2.469 | +6.07% |
+| 64 MiB | Zero | 81.705 / 66.641 | 34.571 / 2.469 | -57.69% |
+| 64 MiB | Empty | 81.773 / 66.641 | 34.734 / 2.469 | -57.52% |
+| 64 MiB | Piped | 33.094 / 2.391 | 34.497 / 2.469 | +4.24% |
+| 64 MiB | Full record | 81.172 / 66.641 | 82.717 / 66.719 | +1.90% |
+
+All three controls slowed down at both sizes, by 1.67% to 6.07%, and their
+median peak RSS increased by 0.078 MiB. The ten existing
+[object-field controls](benchmarks/defaults-cc42e3d-484adb0.jsonl) also
+took 2.80% to 5.76% longer, with RSS changes from -0.047 to +0.078 MiB.
+These are observations on one host. The selected value and values needed
+for type errors still have to fit in memory. The reader validates the
+entire input record, including skipped siblings.
+
+<details>
+<summary>Object-field controls with the same before and after binaries</summary>
+
+| Case | Before (ms / MiB) | With #268 (ms / MiB) | Time change |
+|---|---:|---:|---:|
+| `prompt8.direct` | 6.830 / 2.391 | 7.036 / 2.344 | +3.02% |
+| `prompt8.zero` | 6.963 / 2.391 | 7.197 / 2.469 | +3.36% |
+| `prompt8.empty` | 6.940 / 2.391 | 7.134 / 2.344 | +2.80% |
+| `prompt64.direct` | 33.127 / 2.391 | 34.679 / 2.344 | +4.68% |
+| `prompt64.zero` | 32.937 / 2.391 | 34.836 / 2.469 | +5.76% |
+| `prompt64.empty` | 33.055 / 2.391 | 34.918 / 2.344 | +5.63% |
+| `nested32.direct` | 18.144 / 2.391 | 19.081 / 2.344 | +5.16% |
+| `nested32.zero` | 18.459 / 2.391 | 19.275 / 2.469 | +4.42% |
+| `nested32.empty` | 18.278 / 2.391 | 18.983 / 2.344 | +3.85% |
+| `nested32.piped` | 18.275 / 2.391 | 19.062 / 2.469 | +4.31% |
+
+</details>
+
+### Reproduce the indexed path measurements
+
+The measurements used Linux x86-64 on logical CPU 6 of an AMD EPYC 7K62,
+Python 3.11.6 and GNU time 1.9. Each suite ran one warm-up round and seven
+measured rounds in shuffled order with seed 617. Build each revision above
+with `./scripts/setup.sh` and compare `bazel-bin/rjaq` with
+`bazel-bin/rjaq.verdict`. Copy the two verified binaries into
+`out/issue-268/` as `rjaq-before` and `rjaq-after` in the checkout containing
+the new benchmark. Choose an available logical CPU on your machine.
+
+```sh
+set -eu
+for suite in indexed-defaults defaults
+do
+  set -- --suite "$suite" --rjaq ./out/issue-268/rjaq-after \
+    --before ./out/issue-268/rjaq-before --repeat 7 --seed 617
+  taskset -c 6 python3 scripts/bench-queries.py "$@" > "$suite.jsonl"
+  python3 scripts/bench-queries.py "$@" --check-report "$suite.jsonl"
+done
+```
+
 ## Fixed fields with defaults
 
 With [#25](https://github.com/Constantine3/rjaq/issues/25), adding `// 0`

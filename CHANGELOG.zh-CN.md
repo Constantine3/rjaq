@@ -10,6 +10,10 @@
 
 - YAML 会保留紧跟在数字后的 `#` 及其后面的文字。读取或原地编辑时，
   `+1#x` 和 `+1#y` 仍是两个不同的键。`12 # note` 中的空格仍能将数字和注释分开。
+- `.messages[0].usage.total_tokens // 0` 这类[带默认值的下标路径](docs/ai-benchmarks.md#indexed-paths-with-defaults)
+  现在会跳过无关数据，仍会校验整条记录。右侧也可以用内置的 `empty`。
+  消息正文为 64 MiB 时，峰值内存中位数从 66.641 MiB 降至 2.469 MiB。
+  在同一台机器上，不带默认值的路径对照查询耗时增加了 6.07%。
 - 开发版支持单独运行 `--capabilities`，用 JSON 列出长选项。与其他选项或过滤器混用时返回 2。
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
 - 使用 `--json-errors` 时，捕获输入错误会同时丢弃它的位置和 `invalid_input`

@@ -437,7 +437,9 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 如果字段缺失或值为 `null` 或 `false`，`.usage.total_tokens // 0` 返回零。
 用 `.usage.total_tokens // empty` 可以跳过这些结果。当 `//` 位于最外层、
 路径只含非可选对象键，且右侧是标量字面量或内置的 `empty` 时，
-rjaq 0.15.0 可以跳过无关数据。
+rjaq 0.15.0 可以跳过无关数据。开发版的这类路径还可以包含[固定的非负数组下标](ai-benchmarks.md#indexed-paths-with-defaults)。
+例如，`.messages[0].usage.total_tokens // 0` 会跳过消息正文，仍会检查它的语法。
+负下标、可选查找、动态下标和切片不适用这条规则。
 如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
 
 ```sh

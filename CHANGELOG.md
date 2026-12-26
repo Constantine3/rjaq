@@ -11,6 +11,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
+- [Indexed paths with defaults](docs/ai-benchmarks.md#indexed-paths-with-defaults)
+  such as `.messages[0].usage.total_tokens // 0` now skip unrelated data
+  while validating the full record. The built-in `empty` also works as a fallback.
+  With 64 MiB of message content, median peak RSS fell from 66.641 to
+  2.469 MiB. The plain path control took 6.07% longer on the same host.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).

@@ -488,8 +488,11 @@ With [fixed fields and defaults](ai-benchmarks.md#fixed-fields-with-defaults),
 Use `.usage.total_tokens // empty` to skip those results. For a top-level
 `//`, rjaq 0.15.0 can skip unrelated data when the path uses only
 mandatory object keys and the fallback is a scalar literal or the built-in
-`empty`. A fallback such as `.tail.num` can read the original record, so the
-reader keeps it in full.
+`empty`. Development builds also support [fixed nonnegative array indexes](ai-benchmarks.md#indexed-paths-with-defaults)
+in these paths. For example, `.messages[0].usage.total_tokens // 0` skips the
+message content while still checking its syntax. Negative, optional, dynamic
+and sliced lookups stay outside this rule. A fallback such as `.tail.num`
+can read the original record, so the reader keeps it in full.
 
 ```sh
 # Read one field without retaining the request.

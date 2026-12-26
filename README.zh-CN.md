@@ -85,6 +85,13 @@ rjaq -c '{
 # {"model":"demo-planner","messages":7,"tokens":314}
 ```
 
+用[固定下标](docs/guide.zh-CN.md)读取第一条消息的角色，缺失时返回默认值。
+
+```sh
+rjaq -r '.request.messages[0].role // "unknown"' examples/ai/context.json
+# system
+```
+
 ## 用 Rattle 构建
 
 [解释器和原生测试](src/) 100% 使用 [Rattle](https://github.com/anthropics/rattle) 编写。
