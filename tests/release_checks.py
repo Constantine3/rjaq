@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import release
 import ci_forward
 import discovery
+import stream_scale
 import upgrade
 from upstream import inventory
 
@@ -63,6 +64,18 @@ def performance_rows():
 
 def jsonl(rows):
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+
+def scale_text_fixtures():
+    stream = [f"{label}, 2.50 MiB peak RSS, {' '.join([*flags, query])}\n"
+              for label, cases in stream_scale.scenarios().items() for flags, query, _ in cases]
+    response = dict(file="<stdin>", plan="aggregate", input_rows=49152, group_count=1, output_rows=1,
+                    limit_bytes=1048576, peak_bytes=1000000, spill_bytes=1600000000,
+                    merge_write_bytes=960000000, encoded_rows=49152, payload_buffers=150000,
+                    peak_group_rows=0, merge_passes=4, peak_merge_bytes=73500, peak_accumulator_bytes=524288,
+                    peak_pipeline_bytes=0, peak_output_bytes=32768, output_bytes=402653185, materialized=False)
+    prefix = "384 MiB response matched under a 320 MiB address space limit "
+    return stream, prefix, response
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -714,8 +727,15 @@ class ReportChecks(unittest.TestCase):
         self.upstream = upstream_rows(self.digest)
         self.report = self.root / "upstream.jsonl"
         self.report.write_bytes(jsonl(random.Random(55).sample(self.upstream, len(self.upstream))))
-        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
-            (self.root / name).write_text("passed\n")
+        (self.root / "native.txt").write_text(
+            'Executing tests from //:rjaq_test\n' + "-" * 77 + "\n"
+            "ok      rjaq::one\nok      rjaq::two\n2 passed, 0 failed\n")
+        (self.root / "differential.txt").write_text(
+            "67 differential cases matched stdout, stderr and status (seeds (617, 701, 20261220) and fixed cases)\n")
+        self.stream, self.prefix, self.response = scale_text_fixtures()
+        self.assertEqual(len(self.stream), 16)
+        (self.root / "performance/stream.txt").write_text("".join(reversed(self.stream)))
+        (self.root / "performance/response.txt").write_text(self.prefix + repr(self.response) + "\n")
         (self.root / "private.log").write_text("local log")
         self.rows = performance_rows()
         rng = random.Random(26)
@@ -738,6 +758,8 @@ class ReportChecks(unittest.TestCase):
         with zipfile.ZipFile(self.archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {*release.REPORTS, *self.notices, "verified.sha256"})
             self.assertIsNone(bundle.testzip())
+            for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+                self.assertEqual(bundle.read(name), (self.root / name).read_bytes())
         checksum = release.sha(self.archive)
         self.assertEqual(self.verify(), self.digest)
         self.assertEqual(release.sha(self.archive), checksum)
@@ -746,6 +768,99 @@ class ReportChecks(unittest.TestCase):
         (self.root / "performance/traces.jsonl").write_bytes(jsonl(self.rows["traces"][1:]))
         with self.assertRaisesRegex(ValueError, "incomplete verification results"):
             self.verify()
+
+    def reject_text(self, name, variants):
+        path = self.root / name
+        original = path.read_bytes()
+        for i, data in enumerate(variants):
+            with self.subTest(name=name, variant=i):
+                path.write_text(data)
+                # Match the damaged bytes so the manifest cannot mask a missed validation.
+                manifest = release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS})
+                for marker in (manifest, manifest + release.checksums(self.notices)):
+                    self.marker.write_bytes(marker)
+                    with self.assertRaisesRegex(ValueError, path.name):
+                        self.verify()
+                    self.assertFalse(self.archive.exists())
+                self.archive.write_bytes(b"obsolete archive")
+                with self.assertRaisesRegex(ValueError, path.name):
+                    self.verify(fresh=True)
+                self.assertEqual(self.marker.read_bytes(), b"")
+                self.assertFalse(self.archive.exists())
+        path.write_bytes(original)
+
+    def test_text_report_framing(self):
+        for name in ("native.txt", "differential.txt", "performance/stream.txt", "performance/response.txt"):
+            path = self.root / name
+            text = path.read_text()
+            # Match the damaged bytes on both repack paths as well as a fresh seal.
+            self.reject_text(name, [text.replace("\n", sep) for sep in
+                                    ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")])
+            path.write_bytes(text.replace("\n", "\r\n").encode())
+        self.assertEqual(release.check_stream((self.root / "performance/stream.txt").read_bytes()), len(self.stream))
+        self.verify(fresh=True)
+        self.verify()
+
+    def test_native_and_differential_reports(self):
+        native = (self.root / "native.txt").read_text()
+        self.reject_text("native.txt", [
+            "0 passed, 0 failed\n", "267 passed, 1 failed\n", "ok      one\n",
+            native.replace("two", "one"), native.replace("ok      rjaq::one\n", ""),
+            native.replace("rjaq::one", "\x00"), native.replace("two", "tw\x7fo"),
+            native.replace("2 passed", "1 passed"), native.replace("0 failed", "1 failed"),
+            native + "2 passed, 0 failed\n", "FAILED rjaq::bad\n" + native,
+            native + "interrupted\n",
+        ])
+        diff = (self.root / "differential.txt").read_text()
+        self.reject_text("differential.txt", [
+            "passed\n", diff.replace("67", "66"), diff.replace("617", "618"),
+            diff + diff, diff + "failed\n", diff[:45],
+        ])
+
+    def test_stream_and_response_reports(self):
+        rows = self.stream
+        stream = "".join(rows)
+        self.reject_text("performance/stream.txt", [
+            "".join(rows[1:]), rows[1] + "".join(rows[1:]), stream + rows[0],
+            stream.replace("1024 MiB", "1 MiB"), stream.replace("8192 rows", "8191 rows"),
+            stream.replace("65536 rows, 2.50", "65536 rows, 4.51"), stream[:-9],
+            *[stream.replace("2.50", bad, 1) for bad in ("NaN", "inf", "-1.00", "0.00", "8.00")],
+        ])
+        line = self.prefix + repr(self.response) + "\n"
+        self.reject_text("performance/response.txt", [
+            "   \n", line + line, line[:-6], line + "failed\n", line.replace("384 MiB", "1 MiB"),
+            line.replace("320 MiB", "512 MiB"), line.replace("{", "{'output_bytes': 1, "),
+            *[self.prefix + repr(dict(self.response, **change)) + "\n" for change in [
+                dict(output_bytes=402653184), dict(limit_bytes=2097152), dict(input_rows=1),
+                dict(output_rows=True), dict(peak_bytes=1048577), dict(peak_accumulator_bytes=0),
+                dict(materialized=0), dict(merge_passes=1), dict(spill_bytes=0), dict(group_count=2),
+                dict(merge_write_bytes=0), dict(peak_merge_bytes=0),
+                dict(peak_merge_bytes=0, peak_bytes=self.response["limit_bytes"] - 4),
+                dict(merge_write_bytes=self.response["spill_bytes"] + 1),
+                dict(peak_group_rows=self.response["input_rows"] + 1),
+                *[{key: self.response["peak_bytes"] + 1} for key in (
+                    "peak_merge_bytes", "peak_accumulator_bytes", "peak_pipeline_bytes", "peak_output_bytes")],
+            ]],
+        ])
+
+    def test_direct_merge_io_near_limit(self):
+        for spare in (0, 3):
+            stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)
+            (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+            self.verify(fresh=True)
+            self.verify()
+
+    def test_larger_native_inventory_and_independent_peaks(self):
+        rows = [f"ok      rjaq::test_{i}\n" for i in range(269)]
+        (self.root / "native.txt").write_text("".join(rows) + "269 passed, 0 failed\n")
+        # Valid even though the sum of the separate peaks exceeds the budget.
+        stats = dict(self.response, peak_output_bytes=self.response["peak_bytes"],
+                     merge_write_bytes=self.response["spill_bytes"], peak_group_rows=self.response["input_rows"])
+        (self.root / "performance/response.txt").write_text(self.prefix + repr(stats) + "\n")
+        self.verify(fresh=True)
+        original = self.archive.read_bytes()
+        self.verify()
+        self.assertEqual(self.archive.read_bytes(), original)
 
     def test_manifest_and_extracted_repack(self):
         self.verify(fresh=True)
@@ -1135,6 +1250,129 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(change=change):
                 self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
+
+
+class ScaleJobChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="scale job ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("scripts", "tests", "bazel-bin", "scratch"):
+            (self.root / name).mkdir()
+        for name in ("ci.sh", "ci_scale.py", "run-scale.sh"):
+            path = Path("scripts") / name
+            (self.root / path).write_bytes((ROOT / path).read_bytes())
+        for name in ("scripts/setup.sh", "scripts/test.sh", "bazel"):
+            self.tool(name, "exit 0")
+        self.tool("bazel-bin/rjaq", "echo rjaq 1.2.3")
+        for name in ("rjaq", "rjaq_test_harness"):
+            path = self.root / "bazel-bin" / name
+            if not path.exists():
+                path.touch()
+            path.with_suffix(".verdict").write_bytes(path.read_bytes())
+        for name in ("differential", "planner", "upgrade"):
+            (self.root / f"tests/{name}.py").write_text(f"print('{name}')\n")
+        self.tool("control", "echo control >> calls\necho rjaq 0.10.0")
+        # Only replace the pinned digest in this isolated copy. Use real sha256sum.
+        script = self.root / "scripts/run-scale.sh"
+        pin = "1028b81393102d1bf1f898051d6f87b562ed7cc03b77ec49756700eb61f3ad64"
+        self.assertEqual(script.read_text().count(pin), 1)
+        script.write_text(script.read_text().replace(pin, release.sha(self.root / "control")))
+        for name in ("tests/stream_scale.py", "tests/group_response.py", "tests/group_scale.py", "scripts/bench-ai.py"):
+            (self.root / name).write_text(r"""
+import os, sys
+from pathlib import Path
+stage = Path(sys.argv[0]).stem
+if stage == "bench-ai":
+    stage = next(name for flag, name in [("--budget-suite", "budgets"), ("--summary-scale", "summaries"),
+                                         ("--trace-scale", "traces")] if flag in sys.argv)
+    assert sys.argv[-2:] == ["--repeat", "5" if stage == "budgets" else "3"]
+    assert sys.argv[1:5] == ["--rjaq", "bazel-bin/rjaq", "--before", str(Path("control").resolve())]
+else:
+    assert sys.argv[1] == "bazel-bin/rjaq"
+with open("calls", "a") as out:
+    print(stage, file=out)
+if stage == "stream_scale":
+    print(Path("stream").read_text(), end="")
+elif stage == "group_response":
+    if os.environ["FAIL"] == "driver":
+        sys.exit(19)
+    print(Path("response").read_text(), end="")
+else:
+    if stage == "traces" and os.environ["FAIL"] == "missing":
+        (Path(os.environ["TMPDIR"]) / "budgets.jsonl").unlink()
+    print(Path("groups" if stage == "group_scale" else stage).read_text(), end="")
+""")
+
+    def tool(self, name, code):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + code + "\n")
+        path.chmod(0o755)
+
+    def run_core(self, enabled=True, fail=""):
+        streams, prefix, stats = scale_text_fixtures()
+        if fail == "small":
+            streams = [line.replace("1024 MiB", "1 MiB") for line in streams]
+        if fail == "query":
+            streams[0] = streams[0].replace("$r.n", "$r.wrong")
+        separators = {"fs": "\x1c", "vt": "\v", "unicode": "\u2028", "crlf": "\r\n"}
+        (self.root / "stream").write_text("".join(streams).replace("\n", separators.get(fail, "\n")))
+        (self.root / "response").write_text(prefix + ("{" if fail == "truncated" else repr(stats)) + "\n")
+        rows = performance_rows()
+        if fail == "sample":
+            rows["traces"][0]["samples"].pop()
+        for name, data in rows.items():
+            (self.root / name).write_bytes(jsonl(data))
+        scratch = self.root / "scratch"
+        env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}",
+                   TMPDIR=str(scratch), PYTHONPATH=str(ROOT / "scripts"), FAIL=fail,
+                   RJAQ_BASELINE=str(self.root / "control"))
+        for key in ("RJAQ_CI_SCALE", "RJAQ_CI_FORWARD", "RJAQ_CI_UPSTREAM"):
+            env.pop(key, None)
+        if enabled:
+            env["RJAQ_CI_SCALE"] = "1"
+        calls = self.root / "calls"
+        calls.write_text("")
+        p = subprocess.run(["bash", "scripts/ci.sh", "core"], cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=15)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertFalse(list(self.root.rglob("verified.sha256")))
+        self.assertFalse(list(self.root.rglob("verification.zip")))
+        return p, calls.read_text().splitlines()
+
+    def test_scale_dispatch(self):
+        p, calls = self.run_core(enabled=False)
+        self.assertEqual((p.returncode, calls), (0, []), p.stderr)
+        p, calls = self.run_core()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(calls, ["control", "stream_scale", "group_response", "group_scale",
+                                 "budgets", "summaries", "traces"])
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+
+    def test_scale_stream_framing(self):
+        p, _ = self.run_core(fail="crlf")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Verified 16 stream scenarios, one response, 60 records and 208 samples", p.stdout)
+        for separator in ("fs", "vt", "unicode"):
+            with self.subTest(separator=separator):
+                p, _ = self.run_core(fail=separator)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("stream.txt invalid line separator", p.stderr)
+                self.assertNotIn("Verified ", p.stdout)
+
+    def test_scale_failures(self):
+        p, calls = self.run_core(fail="driver")
+        self.assertEqual((p.returncode, calls), (19, ["control", "stream_scale", "group_response"]))
+        self.assertNotIn("differential", p.stdout)
+        for fail, reason in (("missing", "budgets.jsonl"), ("sample", "expected 3 samples"),
+                             ("small", "stream.txt"), ("query", "stream.txt"), ("truncated", "response.txt")):
+            p, _ = self.run_core(fail=fail)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(reason, p.stderr)
+        self.tool("control", "echo damaged >> calls")
+        p, calls = self.run_core()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

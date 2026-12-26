@@ -19,6 +19,16 @@ For suspected security issues, follow https://github.com/Constantine3/rjaq/blob/
 请给出小示例或回归测试，注明输出、退出码及 jq/jaq 兼容性有无变化。 -->
 <!-- For optimizations, link the raw samples and both build identities. Report slowdowns and memory increases too.
 优化请附原始样本链接和两个构建的标识，同时报告耗时或内存用量的增加。 -->
+<!-- Benchmarks and design reviews only. Link your dated survey and decisions for this workload.
+Default to published stable artifacts. Link machine-readable identities and digests.
+Give commands, checked results or exclusions for each tool and case. Separate native equivalents.
+Use names and dates in public comparisons. Link README strengths to all results, including slower cases.
+Rank only verified matches.
+仅限基准测试和设计评审。请链接本次任务的调研日期、记录和取舍。
+默认使用正式发布的稳定版产物，链接机器可读的版本标识和摘要。
+按工具和用例列出命令、核验结果或排除依据。原生等价写法单列，只对核验一致的结果排名。
+公开对比写工具名和日期。README 中的优势要链接到包含较慢用例的完整结果。
+https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools -->
 
 ## Checks
 <!-- 提交前运行 python3 scripts/check-dialect.py，
