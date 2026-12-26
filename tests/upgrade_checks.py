@@ -47,12 +47,12 @@ assert 'PRIVATE_MARKER' not in os.environ
         raw = (out / "report.json").read_text()
         self.assertNotIn(str(self.root), raw)
         self.assertNotIn("secret", raw)
+        self.assertNotIn(b"secret", p.stdout + p.stderr)
         report = json.loads(raw)
         self.assertEqual(report["schema"], 3 if profile else 2)
         for key, exe in [("before", before), ("after", after)]:
             self.assertEqual(report[key]["sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
             if profile:
-                self.assertNotIn(b"secret", p.stdout + p.stderr)
                 self.assertIs(report[key]["discovery"], profile in (key, "both"))
                 self.assertIs(report[key]["agent_cli"], True)
                 self.assertEqual(report[key]["version"], "0.17.0")
@@ -241,6 +241,40 @@ print('{"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"gr
         self.check(new, old, "explain", 1)
         bad = self.program("missing event", "sys.exit()")
         self.assertIn("stdout[1].count", self.check(new, bad, "explain", 1)[0]["after_errors"])
+
+    def test_blank_messages_and_private_prose(self):
+        def diag(name, message):
+            event = dict(kind="diagnostic", category="compile", code="invalid_filter",
+                         byte=2, status=3, message=message, future="secret")
+            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+print({json.dumps(event, ensure_ascii=False)!r}, file=sys.stderr)
+sys.exit(3)""", "0.17.0")
+
+        def seq(name, message):
+            line = json.dumps([message, [1]], ensure_ascii=False).encode("utf-8")
+            payload = b"\x1e[[0],1]\n\x1e" + line + b"\n\x1e[[],2]\n"
+            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
+    sys.exit()
+sys.stdout.buffer.write({payload!r})""", "0.17.0")
+
+        good_diag = diag("good-diag", "secret compile failure")
+        intl_diag = diag("intl-diag", " \tエラー: 無効なフィルタ\u3000 ")
+        self.assertEqual(self.check(good_diag, intl_diag, "invalid_filter", 0)[0]["outcome"], "pass")
+        blank_diag = diag("blank-diag", " \t\u3000")
+        row, replay = self.check(good_diag, blank_diag, "invalid_filter", 1)
+        self.assertEqual(row["before_errors"], [])
+        self.assertEqual(row["after_errors"], ["stderr[1].message"])
+        self.assertIn(b"secret", bytes.fromhex(replay["before"]["stderr_hex"]))
+
+        good_seq = seq("good-seq", "secret parse failure")
+        intl_seq = seq("intl-seq", " \t错误：无效输入\u3000 ")
+        self.assertEqual(self.check(good_seq, intl_seq, "stream-errors", 0)[0]["outcome"], "pass")
+        blank_seq = seq("blank-seq", " \t\u3000")
+        row, replay = self.check(good_seq, blank_seq, "stream-errors", 1)
+        self.assertEqual(row["before_errors"], [])
+        self.assertEqual(row["after_errors"], ["stdout[2].message"])
+        self.assertIn(b"secret", bytes.fromhex(replay["before"]["stdout_hex"]))
 
 
 class EventChecks(unittest.TestCase):
