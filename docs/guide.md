@@ -349,29 +349,34 @@ Without `-a`, `--raw-output0` writes unquoted strings terminated by a
 `0x00` framing byte and rejects any string containing a decoded NUL.
 Check the exit status of `rjaq` before reading captured bytes, and keep
 binary output in files because shell variables cannot hold NUL bytes.
-Run each command below separately in a disposable directory.
+The subshell below uses a disposable directory and keeps the failing
+statuses visible.
 
 ```sh
-d=$(mktemp -d)
-printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json"
-rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin"
-echo "$?"
-# 2
-od -An -tx1 "$d/raw.bin"
-# 6f 6b 00
-printf 'keep\n' > "$d/out.bin"
-rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json"
-echo "$?"
-# 2
-od -An -tx1 "$d/out.bin"
-# 6b 65 65 70 0a
-rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
-echo "$?"
-# 0
-od -An -tx1 "$d/quoted.bin"
-# 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
-# 22 74 61 69 6c 22 00
-rm -rf "$d"
+(
+  d=$(mktemp -d) || exit 1
+  trap 'rm -f "$d/input.json" "$d/raw.bin" "$d/out.bin" "$d/quoted.bin"; rmdir "$d"' EXIT
+  printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json" || exit 1
+  rc=0
+  rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/raw.bin"
+  # 6f 6b 00
+  printf 'keep\n' > "$d/out.bin" || exit 1
+  rc=0
+  rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/out.bin"
+  # 6b 65 65 70 0a
+  rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
+  echo "$?"
+  # 0
+  od -An -tx1 "$d/quoted.bin"
+  # 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
+  # 22 74 61 69 6c 22 00
+)
 ```
 
 In `input.json`, `\u0000` is a valid JSON escape that decodes to a NUL

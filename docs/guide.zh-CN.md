@@ -311,29 +311,34 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 
 不加 `-a` 时，`--raw-output0` 输出不带引号的字符串并以 `0x00` 分隔字节结尾，
 遇到解码后含有 NUL 的字符串会报错。由于 shell 变量无法保存 NUL 字节，请将二进制输出
-写入文件，并在读取字节前先检查 `rjaq` 的退出码。请在临时目录中逐条运行以下命令。
+写入文件，并在读取字节前先检查 `rjaq` 的退出码。下面的子 shell 使用临时目录，并保留
+失败调用的退出码输出。
 
 ```sh
-d=$(mktemp -d)
-printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json"
-rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin"
-echo "$?"
-# 2
-od -An -tx1 "$d/raw.bin"
-# 6f 6b 00
-printf 'keep\n' > "$d/out.bin"
-rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json"
-echo "$?"
-# 2
-od -An -tx1 "$d/out.bin"
-# 6b 65 65 70 0a
-rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
-echo "$?"
-# 0
-od -An -tx1 "$d/quoted.bin"
-# 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
-# 22 74 61 69 6c 22 00
-rm -rf "$d"
+(
+  d=$(mktemp -d) || exit 1
+  trap 'rm -f "$d/input.json" "$d/raw.bin" "$d/out.bin" "$d/quoted.bin"; rmdir "$d"' EXIT
+  printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json" || exit 1
+  rc=0
+  rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/raw.bin"
+  # 6f 6b 00
+  printf 'keep\n' > "$d/out.bin" || exit 1
+  rc=0
+  rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/out.bin"
+  # 6b 65 65 70 0a
+  rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
+  echo "$?"
+  # 0
+  od -An -tx1 "$d/quoted.bin"
+  # 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
+  # 22 74 61 69 6c 22 00
+)
 ```
 
 在 `input.json` 中，`\u0000` 是合法的 JSON 转义序列，解码后成为第二个字符串中的
