@@ -31,25 +31,33 @@ def check_download_example(path, heading, tag):
 
     # A shell output comment such as "# rjaq 1.2.3" is not a Markdown heading.
     sections = []
-    active = fenced = False
-    for line in path.read_text(encoding="utf-8").splitlines():
+    active = fenced = commented = False
+    # Only LF and CRLF end command lines. Python's splitlines and unrestricted
+    # strip would also accept separators that the shell reads as data.
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    for line in text.split("\n"):
+        if not fenced and (commented or "<!--" in line):
+            require(not active, "instructions must be visible outside HTML comments")
+            if "-->" in line or "<!--" in line:
+                commented = line.rfind("<!--") > line.rfind("-->")
+            continue
         if line.startswith("```"):
             fenced = not fenced
-        if not fenced and re.match(r"^#{1,3}\s", line):
-            active = line.rstrip() == f"### {heading}"
+        if not fenced and re.match(r"^#{1,3}[ \t]", line):
+            active = line.rstrip(" \t") == f"### {heading}"
             if active:
                 sections.append([])
         elif active:
             sections[-1].append(line)
     require(len(sections) == 1, "needs one section")
     section = sections[0]
-    fences = [i for i, line in enumerate(section) if line.lstrip().startswith(("```", "~~~"))]
+    fences = [i for i, line in enumerate(section) if line.lstrip(" \t").startswith(("```", "~~~"))]
     require([section[i] for i in fences] == ["```sh", "```"], "needs one shell example")
     start, end = fences
     version = release.version(tag)
     link = f"[rjaq {version}]({release.DOWNLOAD.removesuffix('/download')}/tag/{tag})"
     prose = "\n".join(section[:start] + section[end + 1:])
-    require(prose.lstrip().startswith(link) and prose.count("/releases/tag/") == 1,
+    require(prose.lstrip(" \t\n").startswith(link) and prose.count("/releases/") == 1,
             f"release link must be {link}")
 
     # Check the complete chain in order, including the status guards. A correct
@@ -64,7 +72,7 @@ def check_download_example(path, heading, tag):
         ("version command", "rjaq --version"),
         ("version output", f"# rjaq {version}"),
     ]
-    lines = [line.strip() for line in section[start + 1:end] if line.strip()]
+    lines = [line.strip(" \t") for line in section[start + 1:end] if line.strip(" \t")]
     for i, (fact, expected) in enumerate(recipe):
         require(i < len(lines) and lines[i] == expected, f"{fact} must be {expected}")
     require(len(lines) == len(recipe), "has extra commands or output")
@@ -189,6 +197,12 @@ class ReleaseChecks(unittest.TestCase):
                 (root / path).write_text((ROOT / path).read_text().replace(current, later))
             self.check_repository_versions(root)
             originals = {path: (root / path).read_text() for path in guides}
+            stale = f"[Linux x86-64]({release.DOWNLOAD}/v{current}/{release.ASSET})"
+            for path, text in originals.items():
+                spaced = text.replace("\n  sha256sum", "\n\tsha256sum")
+                history = f"\n## History\n{stale}\n"
+                (root / path).write_bytes((spaced + history).replace("\n", "\r\n").encode())
+            self.check_repository_versions(root)
 
             for targets in (guides[:1], guides[1:], guides):
                 for original, wrong, fact in [
@@ -199,6 +213,10 @@ class ReleaseChecks(unittest.TestCase):
                     ("$url/SHA256SUMS", "$url/SHA256SUM", "checksum download"),
                     ("sha256sum -c SHA256SUMS", "sha256sum -c other", "checksum verification"),
                     ("SHA256SUMS &&", "SHA256SUMS ||", "checksum verification"),
+                    ("\n  sha256sum", "\n\u00a0 sha256sum", "checksum verification"),
+                    ("\n  sha256sum", "\u2028  sha256sum", "checksum download"),
+                    ("\n  sha256sum", "\r  sha256sum", "checksum download"),
+                    ("```sh\nurl=", f"{stale}\n```sh\nurl=", "release link"),
                     (f"install -Dm755 {release.ASSET}", "install -Dm755 other", "installed binary"),
                     (f"# rjaq {later}", f"# rjaq {current}", "version output"),
                     (f"# rjaq {later}", "", "version output"),
@@ -215,6 +233,11 @@ class ReleaseChecks(unittest.TestCase):
                             self.check_repository_versions(root)
 
             for path, text in originals.items():
+                hidden = text.replace("```sh\nurl=", "<!--\n```sh\nurl=", 1)
+                end = f"# rjaq {later}\n```"
+                (root / path).write_text(hidden.replace(end, end + "\n-->", 1))
+                with self.assertRaisesRegex(ValueError, rf"{path}: direct download .*visible"):
+                    self.check_repository_versions(root)
                 for ambiguous in ("", text + "\n" + text):
                     (root / path).write_text(ambiguous)
                     with self.assertRaisesRegex(ValueError, rf"{path}: direct download needs one section"):
