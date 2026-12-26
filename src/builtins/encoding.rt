@@ -72,9 +72,23 @@ pub fn letter(n: u8) -> u8
 /// the caller, which consumes just the leading percent sign.
 #[total]
 pub fn hex_pair(a: u8, b: u8) -> Option<u8>
-    ensures decimal { 48 ≤ a → a ≤ 57 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 48) * 16 + (b - 48)) }
-    ensures upper { 65 ≤ a → a ≤ 70 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 65 + 10) * 16 + (b - 65 + 10)) }
-    ensures invalid { 102 < a → result ≡ None }
+    ensures decimal_decimal { 48 ≤ a → a ≤ 57 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 48) * 16 + (b - 48)) }
+    ensures decimal_upper { 48 ≤ a → a ≤ 57 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 48) * 16 + (b - 65 + 10)) }
+    ensures decimal_lower { 48 ≤ a → a ≤ 57 → 97 ≤ b → b ≤ 102 → result ≡ Some ((a - 48) * 16 + (b - 97 + 10)) }
+    ensures upper_decimal { 65 ≤ a → a ≤ 70 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 65 + 10) * 16 + (b - 48)) }
+    ensures upper_upper { 65 ≤ a → a ≤ 70 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 65 + 10) * 16 + (b - 65 + 10)) }
+    ensures upper_lower { 65 ≤ a → a ≤ 70 → 97 ≤ b → b ≤ 102 → result ≡ Some ((a - 65 + 10) * 16 + (b - 97 + 10)) }
+    ensures lower_decimal { 97 ≤ a → a ≤ 102 → 48 ≤ b → b ≤ 57 → result ≡ Some ((a - 97 + 10) * 16 + (b - 48)) }
+    ensures lower_upper { 97 ≤ a → a ≤ 102 → 65 ≤ b → b ≤ 70 → result ≡ Some ((a - 97 + 10) * 16 + (b - 65 + 10)) }
+    ensures lower_lower { 97 ≤ a → a ≤ 102 → 97 ≤ b → b ≤ 102 → result ≡ Some ((a - 97 + 10) * 16 + (b - 97 + 10)) }
+    ensures invalid_a1 { a < 48 → result ≡ None }
+    ensures invalid_a2 { 57 < a → a < 65 → result ≡ None }
+    ensures invalid_a3 { 70 < a → a < 97 → result ≡ None }
+    ensures invalid_a4 { 102 < a → result ≡ None }
+    ensures invalid_b1 { b < 48 → result ≡ None }
+    ensures invalid_b2 { 57 < b → b < 65 → result ≡ None }
+    ensures invalid_b3 { 70 < b → b < 97 → result ≡ None }
+    ensures invalid_b4 { 102 < b → result ≡ None }
 {
     let Some(high) = crate::unicode::hex_digit(a) else { return None; };
     let Some(low) = crate::unicode::hex_digit(b) else { return None; };
