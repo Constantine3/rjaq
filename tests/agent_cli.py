@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from discovery import OPTIONS
+from upgrade_events import same
 
 
 def run(program, args, data=b"", *, cwd=None):
@@ -872,6 +873,20 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (0, b"[true,true,false]\n", b""))
 
+    def assert_group_counts(self, stats, counts, size):
+        for key, expected in zip(("input_rows", "group_count", "output_rows", "output_bytes"), (*counts, size)):
+            self.assertTrue(same(stats[key], expected), f"{key}: expected {expected!r}, got {stats[key]!r}")
+
+    def test_group_count_types(self):
+        for n in (0, 1):
+            counts = (n, n, n)
+            stats = dict(input_rows=n, group_count=n, output_rows=n, output_bytes=n)
+            self.assert_group_counts(stats, counts, n)
+            for key in stats:
+                for value in (bool(n), float(n)):
+                    with self.subTest(key=key, value=value), self.assertRaisesRegex(AssertionError, key):
+                        self.assert_group_counts({**stats, key: value}, counts, n)
+
     def test_logical_group_counts(self):
         group = "group_by(.) | map(length)"
         for data, tail, extra, output, counts, status in [
@@ -879,6 +894,7 @@ class AgentCLI(unittest.TestCase):
             (b"", " | .[]", ["-e"], b"", (0, 0, 0), 4),
             (b"1 2 1", "", [], b"[2,1]\n", (3, 2, 1), 0),
             (b"1 2 1", " | .[]", ["-j"], b"21", (3, 2, 2), 0),
+            (b"1 " * 10 + b"2", " | .[]", ["-j"], b"101", (11, 2, 2), 0),
             (b"1 2 3 1", " | " + group, [], b"[2,1]\n", (4, 3, 1), 0),
             (b"1 2 1", " | reverse | .[], false", ["-e"], b"1\n2\nfalse\n", (3, 2, 3), 1),
         ]:
@@ -891,8 +907,7 @@ class AgentCLI(unittest.TestCase):
                 stats = json.loads(p.stderr)
                 self.assertEqual((stats["kind"], stats["file"], stats["plan"]),
                                  ("group-stats", "<stdin>", "aggregate"))
-                self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]), counts)
-                self.assertEqual(stats["output_bytes"], len(output))
+                self.assert_group_counts(stats, counts, len(output))
 
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
