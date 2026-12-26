@@ -473,6 +473,11 @@ class Flags(unittest.TestCase):
             (b"---\r\n!!str\r\n\r\n  true\r\n  >\r\n", b'"true >"\n'),
             (b"!!str\n# before\n  123\n\n  'next # end\n", b'"123\\n\'next"\n'),
             (b"!!str\n\n  false\n", b'"false"\n'),
+            (b'%YAML 1.2\n--- !!str\n"@x"\n', b'"@x"\n'),
+            (b"!!str\n?x\n  @x\n  %x\n", b'"?x @x %x"\n'),
+            (b"!!str\n-x\n  ,x\n  ]x\n  }x\n", b'"-x ,x ]x }x"\n'),
+            (b"!!str\n:x\n  `x\n", b'":x `x"\n'),
+            (b"!!str\nx@,]}`%\n", b'"x@,]}`%"\n'),
             (b"---\n# lead\na\n  >\n", b'"a >"\n'),
         ]
         invalid = [
@@ -487,7 +492,14 @@ class Flags(unittest.TestCase):
             (b"!!str\na\n  b # c\nd\n", b"unexpected YAML content after comment"),
             (b"--- !!str\n# before\na\n  b:\tc", b"unexpected YAML mapping"),
             (b"---\n!!str # tag\n# before\na # end\n  [x\n", b"unexpected YAML content after comment"),
+            (b"  !!int\n%YAML 1.2\n3\n", b"invalid YAML plain scalar start"),
+            (b"--- !!str # tag\r\n# before\r\n%YAML 1.2\r\nx", b"invalid YAML plain scalar start"),
+            (b"!!str @x\n  y\n", b"invalid YAML plain scalar start"),
+            (b"!!str @x", b"invalid YAML plain scalar start"),
         ]
+        for tag in (b"!!str", b"!", b"!<tag:yaml.org,2002:str>"):
+            for start in (b"@", b"`", b",", b"]", b"}", b"  %"):
+                invalid.append((tag + b"\n\n" + start + b"x\n", b"invalid YAML plain scalar start"))
         for args in readers:
             for data, expected in valid + [
                 (b'"a\n  b"\n', b'"a b"\n'),

@@ -88,23 +88,25 @@ fn content(lines: &[&str], i: &mut usize, parent: usize, header: &str, final_bre
 
 // A standalone tag describes the next node. Keep it separate so intervening
 // comments and blank lines never become part of a plain scalar.
-fn plain_input(mut input: &str) -> Option<(Option<&str>, &str)> {
+fn plain_input(mut input: &str) -> Result<Option<(Option<&str>, &str)>, String> {
     let mut tag = None;
     if super::marker(input.as_bytes(), b"---") {
-        input = input.get(3..)?;
+        input = input.strip_prefix("---").ok_or("invalid YAML marker")?;
     }
     while !input.is_empty() {
         let (first, rest) = input.split_once('\n').unwrap_or((input, ""));
-        if rest.is_empty() && tag.is_none() { break; }
+        let single = rest.is_empty() && tag.is_none();
+        if single && !first.trim_start_matches(horizontal).starts_with('!') { break; }
         // Match lines() below even when a marker leaves only CRLF.
         let first = first.strip_suffix('\r').unwrap_or(first);
         let line = uncomment(first).trim_start_matches(horizontal);
-        if line.is_empty() || first.starts_with('%') {
+        if line.is_empty() || (tag.is_none() && first.starts_with('%')) {
             input = rest;
             continue;
         }
-        let node = if line.starts_with('!') {
-            if tag.is_some() { return None; }
+        let inline_tag = line.starts_with('!');
+        let node = if inline_tag {
+            if tag.is_some() { return Ok(None); }
             let Some((_, body)) = line.split_once(horizontal) else {
                 tag = Some(line);
                 input = rest;
@@ -114,15 +116,23 @@ fn plain_input(mut input: &str) -> Option<(Option<&str>, &str)> {
         } else {
             line
         };
+        // Once a tag has appeared, a directive cannot intervene. Check only
+        // the node start. These bytes are ordinary text on continuation lines.
+        if (tag.is_some() || inline_tag)
+            && matches!(node.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%'))
+        {
+            return Err("invalid YAML plain scalar start".to_string());
+        }
+        if single { break; }
         if !item(node) && explicit_key(node).is_none() && colon(line).is_none()
             && !super::marker(first.as_bytes(), b"...")
             && !matches!(node.as_bytes().first(), None | Some(b'[' | b'{' | b'"' | b'\'' | b'|' | b'>' | b'&' | b'*' | b'!'))
         {
-            return Some((tag, input));
+            return Ok(Some((tag, input)));
         }
         break;
     }
-    None
+    Ok(None)
 }
 
 // Gather a quoted scalar or a flow collection before splitting it into
@@ -236,7 +246,7 @@ pub(super) fn prepare(
         input
     };
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    if let Some((tag, plain)) = plain_input(input) {
+    if let Some((tag, plain)) = plain_input(input)? {
         let lines: Vec<&str> = plain.lines().collect();
         let text = plain_root(&lines)?;
         if let Some(tag) = tag {
