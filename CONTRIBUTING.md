@@ -74,6 +74,16 @@ for the task. Search current upstream documentation and releases. Include
 additional relevant projects. Record the date, URL, exact version or commit,
 command, observation, limits and what rjaq should adopt or avoid.
 
+Default to the latest published stable artifacts. Verify rjaq against the
+release and formula. Save tags, revisions, build IDs and digests in
+machine-readable evidence. Use tool names and an observation date without
+version numbers in new README highlights, benchmark prose, tables and charts.
+Both READMEs may feature selected verified strengths with the workload,
+conditions and a link to the full comparison, including slower results,
+exclusions and raw data. Label source builds and historical runs separately.
+Keep the existing historical link intact until [#310](https://github.com/Constantine3/rjaq/issues/310)
+migrates the check that requires its version number.
+
 Run each applicable tool under the same conditions. Show a checked result or
 the evidence for exclusion for every tool and case. Keep native equivalents
 separate from identical commands. Rank only verified matches. Record input

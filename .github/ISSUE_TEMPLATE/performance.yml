@@ -51,5 +51,7 @@ body:
     attributes:
       label: Workload comparisons (optional for reports) / 同类工具对比（报告问题时选填）
       description: |
-        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) for this task. Give versions, commands, results or reasons for exclusion for each tool and case. Separate native equivalents and rank only checked matches.
-        基准测试或设计评审请附上本次任务的[调研记录与日期](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools)。按工具和用例列出版本、命令、结果或排除依据。原生等价写法单列，只对核验一致的结果排名。
+        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) for this task. Default to published stable artifacts and link machine-readable versions and digests.
+        Give commands, results or exclusions for each tool and case. Separate native equivalents and rank only checked matches.
+        基准测试或设计评审请附上本次任务的[调研记录与日期](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools)。默认使用已发布的稳定版产物，链接机器可读的版本和摘要。
+        按工具和用例列出命令、结果或排除依据。原生等价写法单列，只对核验一致的结果排名。

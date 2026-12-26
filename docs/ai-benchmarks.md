@@ -110,6 +110,14 @@ try the relevant ones, including new projects. Recheck commands and the
 latest applicable releases on each task. Historical measurements cover
 only the builds, tools and cases named there.
 
+Default to the latest published stable artifacts, excluding prereleases.
+Verify rjaq against the release and the formula. Keep exact tags, revisions,
+build IDs and digests in machine-readable evidence. Label development
+builds and historical measurements separately. Use names and observation
+dates without version numbers in new benchmark text, tables, charts and
+README highlights. The READMEs can select verified strengths with a direct
+link to the complete results, including slower cases, failures and exclusions.
+
 | Workload | Starting points for discovery |
 |---|---|
 | JSON queries | [jq](https://github.com/jqlang/jq), [jaq](https://github.com/01mf02/jaq), [gojq](https://github.com/itchyny/gojq), [6/qj](https://github.com/6/qj), [simdjson/sjq](https://github.com/simdjson/sjq), [Enriquefft/zq](https://github.com/Enriquefft/zq) |
@@ -139,8 +147,10 @@ require no downloads there.
 
 On 2026-12-26 we checked a Linux script that accepts `ready` with LF or
 CRLF but treats a final CR without LF as data. This is an exit-status
-comparison, with each tool reading the same three pipes. Run each named
-version on `PATH` with its usual executable name.
+comparison, with each tool reading the same three pipes. The
+[build and result record](benchmarks/tool-survey-2026-12-26.json) covers
+both examples and identifies the qj source build. Put the recorded tools
+on `PATH` with their usual executable names.
 
 ```sh
 for tool in rjaq jq jaq gojq qj sjq zq yq jj
@@ -159,12 +169,12 @@ Both have empty stderr. U means exit 1, empty stdout and an unknown
 `-R` option on stderr. The links above identify the projects. We also
 checked [tidwall/jj](https://github.com/tidwall/jj), a JSON stream editor.
 
-| Linux x86-64 build | LF | CRLF | Final CR | Decision |
+| Tool on Linux x86-64 | LF | CRLF | Final CR | Decision |
 |---|---|---|---|---|
-| [rjaq 0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0), jaq 3.2.0 | T | T | F | Keep the single CRLF conversion. |
-| jq 1.8.2, gojq 0.12.21, [qj 0.3.0 from source](https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2), sjq 0.4.1 | T | F | F | Warn users about a changed branch on CRLF. |
-| zq 0.2.3 | T | T | T | Preserve a final data CR in rjaq. |
-| yq 4.55.1, jj 1.9.2 | U | U | U | Exclude these commands from raw-line comparisons. |
+| rjaq, jaq | T | T | F | Keep the single CRLF conversion. |
+| jq, gojq, qj, sjq | T | F | F | Warn users about a changed branch on CRLF. |
+| zq | T | T | T | Preserve a final data CR in rjaq. |
+| yq, jj | U | U | U | Exclude these commands from raw-line comparisons. |
 
 ### Design example without timing
 
@@ -180,11 +190,11 @@ printf '&r\nabc\n  ...\n' | yq -p yaml -o json -I=0 .
 printf '&r\nabc\n  ...\n' | python3 -c 'import sys, yaml; print(repr(yaml.safe_load(sys.stdin)))'
 ```
 
-With the versions above, rjaq, gojq and yq printed `"abc ..."` and
-exited 0. PyYAML 6.0.1 returned the same string. jaq exited 5 with an
+rjaq, gojq and yq printed `"abc ..."` and exited 0. PyYAML returned
+the same string. jaq exited 5 with an
 unexpected end of plain scalar and no stdout. Keep the indented text and
 test column-zero boundaries separately, following
-[YAML 1.2.2 production 206](https://yaml.org/spec/1.2.2/#912-document-markers).
+[the YAML document marker rule](https://yaml.org/spec/1.2.2/#912-document-markers).
 This one document says nothing about parser throughput or general YAML support.
 
 ## Reproduce the comparison

@@ -19,12 +19,12 @@ does for an agent. Lead with a runnable example. Make installation,
 platform support and a few useful workflows easy to find. Link to the
 guide for details and to the changelog for release history.
 
-Use the strongest representative measurement when it helps explain the
-benefit. Name the workload, measured version and conditions. Link the
-version to the [stable comparison](docs/ai-benchmarks.md#stable-releases)
-when quoting it and use the localized chart if including one. Identify
-historical results clearly. Individual changes and releases do not need
-a README edit unless they affect the introduction, examples or evidence.
+Both READMEs may highlight selected verified strengths of the current
+stable build. State the workload and conditions and link directly to the
+[complete comparison](docs/ai-benchmarks.md#stable-releases), including
+slower cases, regressions, exclusions and raw data. Use the localized
+chart if including one. Individual changes and releases do not need a
+README edit unless they affect the introduction, examples or evidence.
 
 Update both languages in the same change. Compare the meaning of each
 section, commands, examples, links, platforms, limitations, versions and
@@ -46,6 +46,14 @@ applicable tool on every case. Keep failures and exclusions with evidence.
 Separate identical commands from native equivalents. Only compare speeds
 for verified matches. Keep the pinned correctness and upgrade checks intact.
 Required CI must work without fetching any survey tools.
+
+Default to the latest published stable artifacts. Verify rjaq against the
+release and formula. Pin exact tags, revisions, build IDs and digests in
+machine-readable evidence. Use tool names and an observation date without
+version numbers in new README highlights, benchmark prose, tables and charts.
+Label development and historical evidence separately. Preserve the existing
+numbered historical link until [#310](https://github.com/Constantine3/rjaq/issues/310)
+migrates its validator. Never relabel an archived run as current.
 
 For each optimization, including one without a version bump, run the
 affected benchmarks on the previous and updated builds. Save the raw
