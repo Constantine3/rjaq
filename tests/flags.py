@@ -468,6 +468,11 @@ class Flags(unittest.TestCase):
             (b"--- a\n  ...\n  --- more # end\n...\n", b'"a ... --- more"\n'),
             (b"# lead\n  a\n  -   b\n  ? c\n", b'"a -   b ? c"\n'),
             (b"!!str a\n  |2-\n", b'"a |2-"\n'),
+            (b"!!str\na\n  |\n", b'"a |"\n'),
+            (b"--- !!str # tag\n# before\na\n  [x", b'"a [x"\n'),
+            (b"---\r\n!!str\r\n\r\n  true\r\n  >\r\n", b'"true >"\n'),
+            (b"!!str\n# before\n  123\n\n  'next # end\n", b'"123\\n\'next"\n'),
+            (b"!!str\n\n  false\n", b'"false"\n'),
             (b"---\n# lead\na\n  >\n", b'"a >"\n'),
         ]
         invalid = [
@@ -478,6 +483,10 @@ class Flags(unittest.TestCase):
             (b"a\n  b # c\nd\n", b"unexpected YAML content after comment"),
             (b"--- a # end\n\n  [x", b"unexpected YAML content after comment"),
             (b"a\n  # end\n  d\n", b"unexpected YAML content after comment"),
+            (b"!!str\na\n  b: c\n", b"unexpected YAML mapping"),
+            (b"!!str\na\n  b # c\nd\n", b"unexpected YAML content after comment"),
+            (b"--- !!str\n# before\na\n  b:\tc", b"unexpected YAML mapping"),
+            (b"---\n!!str # tag\n# before\na # end\n  [x\n", b"unexpected YAML content after comment"),
         ]
         for args in readers:
             for data, expected in valid + [
@@ -490,6 +499,12 @@ class Flags(unittest.TestCase):
                 (b"---\r\n &r # name\r\n\r\n   --- # end\r\n", b'"---"\n'),
                 (b"\r\n# lead\r\nkey:\r\n  - a\r\n", b'{"key":["a"]}\n'),
                 (b"---\r\n|-\r\n  a\r\n  b\r\n", b'"a\\nb"\n'),
+                (b"!!seq\n  [a, b]\n", b'["a","b"]\n'),
+                (b"!!map\n  {a: 1}\n", b'{"a":1}\n'),
+                (b'!!str\n  "a # b"\n', b'"a # b"\n'),
+                (b"!!str\n  |-\n    a\n    b\n", b'"a\\nb"\n'),
+                (b"!!str\n  >-\n    a\n    b\n", b'"a b"\n'),
+                (b"!!str\n...\n", b'""\n'),
                 (b"a\n  b # end\n---\nc\n  d\n...\n", b'"a b"\n"c d"\n'),
             ]:
                 with self.subTest(data=data, args=args):
