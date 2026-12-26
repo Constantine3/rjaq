@@ -506,7 +506,8 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         // structure. A stray one must never turn into part of a string.
         if anchored_root {
             let body = after_yaml_tag(text);
-            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}'))
+            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%'))
+                || (depth > 0 && matches!(body.as_bytes().first(), Some(b'|' | b'>')))
                 || colon(body).is_some()
             {
                 return Err("invalid YAML plain scalar".to_string());
@@ -780,9 +781,22 @@ fn anchored_root_node(first: &str, rest: &[Line]) -> Parsed {
 fn document(text: &str) -> Result<Option<Value>, String> {
     let mut lines = Vec::new();
     let mut active = false;
+    let mut directives = false;
     yaml_lines::prepare(text, &mut |mut blank, mut text| {
-        if text.is_empty() || text.starts_with('%') {
+        if text.is_empty() {
             return Ok(());
+        }
+        // The splitter starts a fresh document at ---. A directive cannot
+        // be skipped between a root property and the node it describes.
+        if !active && text.starts_with('%') {
+            directives = true;
+            return Ok(());
+        }
+        if directives {
+            return Err("expected YAML document marker after directive".to_string());
+        }
+        if text.starts_with('%') {
+            return Err("invalid YAML plain scalar".to_string());
         }
         if marker(text.as_bytes(), b"...") {
             return Ok(());

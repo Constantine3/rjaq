@@ -1280,6 +1280,11 @@ class Flags(unittest.TestCase):
             (b"   &r\n  !!str\t>2-\n    x\n    y\n", b'"  x\\n  y"\n'),
             (b"   &r\n  !!str\n  |2-\n    x\n", b'"  x"\n'),
             (b" &r\n!!str true # end\n", b'"true"\n'),
+            (b'  &a\n "%x"\n', b'"%x"\n'),
+            (b'  &a\n ["%x", "|x", ">x"]\n', b'["%x","|x",">x"]\n'),
+            (b"  &a\n |-\n  %x\n", b'"%x"\n'),
+            (b"%YAML 1.2\n---\n  &a\n plain\n", b'"plain"\n'),
+            (b"  &a\n first\n%literal\n", b'"first %literal"\n'),
             (b"&r\n!!str # tag\nhello\n", b'"hello"\n'),
             (b" &r\n!!str # tag\n\nhello\n", b'"hello"\n'),
             (b"&r\n[---, ...]\n", b'["---","..."]\n'),
@@ -1337,12 +1342,21 @@ class Flags(unittest.TestCase):
             (b" &r\n!!seq\t[1] [2]\n", b"unexpected content after YAML collection"),
             (b" &r\n{x: y: z}\n", b"invalid YAML plain scalar"),
             (b" &r\n]abc\n", b"invalid YAML plain scalar"),
+            (b"  &a\n %x\n", b"invalid YAML plain scalar"),
+            (b"  &a\n%YAML 1.2\na\n", b"invalid YAML plain scalar"),
+            (b"  &a\n !!str %x\n", b"invalid YAML plain scalar"),
+            (b"  &a\n !!str\n %x\n", b"invalid YAML plain scalar"),
+            (b"%YAML 1.2\n  &a\n x\n", b"expected YAML document marker after directive"),
             (b"&r\n  --- # end\nsecond\n", b"unexpected YAML content after comment"),
             (b" &r\n[1}2]\n", b"unexpected content after YAML collection"),
             (b" &r\n{x: [1}2]}\n", b"unexpected content after YAML collection"),
             (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
             (b"key: &r\n[1]\n", b"expected YAML mapping"),
         ]
+        for indicator in (b"%x", b"|x", b">x"):
+            for node in (b"[" + indicator + b"]", b"{key: !!str " + indicator + b"}",
+                         b"[{key: [&v " + indicator + b"]}]"):
+                invalid.append((b"  &a\n " + node + b"\n", b"invalid YAML plain scalar"))
         # A quote or flow opener on a continuation cannot hide a separator.
         for start in ("[", "{", '"', "'", "|", "x"):
             prefix = b" &r\nabc\n  " + start.encode()
