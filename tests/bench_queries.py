@@ -111,7 +111,7 @@ class GroupStatsHarness(Harness):
         extra = ["--before", str(before), "--repeat", "1"]
         answer = "[" + ",".join(["512"] * 128) + "]\n"
 
-        def install(program, version="0.17.0", change=""):
+        def install(program, version="0.17.0", change="", route=None):
             events = {}
             for limit, spilled in [(16777216, 0), (65536, 1234)]:
                 event = dict(limit_bytes=limit, spill_bytes=spilled, output_bytes=len(answer))
@@ -121,6 +121,10 @@ class GroupStatsHarness(Harness):
                     del event["group_count"]
                 if change == "route":
                     event["spill_bytes"] = int(not spilled)
+                if change == "boundary" or route:
+                    event.update(peak_bytes=limit, merge_write_bytes=spilled)
+                    if route == ("spill" if spilled else "memory"):
+                        event[change] += 1
                 raw = json.dumps(event)
                 if change == "duplicate":
                     raw = '{"output_bytes":0,' + raw[1:]
@@ -147,9 +151,18 @@ else:
         self.assertEqual(len(self.invoke(*extra)), 8)
         install(before, "0.16.0", "legacy")
         self.assertEqual(len(self.invoke(*extra)), 8)
+        install(self.program, change="boundary")
+        install(before, change="boundary")
+        self.assertEqual(len(self.invoke(*extra)), 8)
         for role, program in [("rjaq", self.program), ("before", before)]:
             install(self.program)
             install(before)
+            for route in ("memory", "spill"):
+                for field in ("merge_write_bytes", "peak_bytes"):
+                    with self.subTest(role=role, route=route, field=field):
+                        install(program, change=field, route=route)
+                        with self.assertRaisesRegex(SystemExit, rf"{route}\.on/{role} .*{field}"):
+                            self.invoke(*extra)
             for change in ("legacy", "partial", "duplicate", "escaped", "malformed", "constant", "route", "off"):
                 with self.subTest(role=role, change=change):
                     install(program, change=change)

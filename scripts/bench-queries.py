@@ -99,6 +99,10 @@ def check_stats(data, case, legacy):
                   "peak_output_bytes"):
         if field in event and (type(event[field]) is not int or event[field] < 0):
             raise ValueError(f"invalid grouping counter {field}")
+    if event.get("merge_write_bytes", 0) > spilled:
+        raise ValueError("merge_write_bytes exceeds spill_bytes")
+    if event.get("peak_bytes", 0) > event["limit_bytes"]:
+        raise ValueError("peak_bytes exceeds limit_bytes")
     if "merge_passes" in event and (event["merge_passes"] > 0) != case.labels["spill"]:
         raise ValueError("wrong merge behavior")
     # The 0.16.0 control lacks the per-file fields.
