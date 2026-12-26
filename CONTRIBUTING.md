@@ -6,6 +6,23 @@ You can help by reducing a failing query, testing a release, translating an
 example or changing the interpreter. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 Submit only work you have permission to share under the [MIT license](LICENSE).
 
+## Find an open task
+
+Browse [good first issue](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
+or [help wanted](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22help%20wanted%22).
+Both searches show open issues without an assignee and exclude pull requests.
+Someone may already be working on an unassigned issue. Read the prerequisites
+and comments, check linked PRs and look through the
+[open PRs](https://github.com/Constantine3/rjaq/pulls).
+
+If you decide to start, you can leave a short comment describing your plan.
+When your PR fixes the issue, link it in the description with `Closes #NNN`,
+replacing `NNN` with the issue number.
+
+For example, you can translate a CLI example and run the
+[offline checks](#prepare-a-change) without building Rattle. For interpreter
+changes, see the [interpreter tests](#test-interpreter-changes).
+
 ## Reproduce a problem without building Rattle
 
 On Linux x86-64, [install the release binary](docs/guide.md) and try a

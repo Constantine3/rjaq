@@ -5,6 +5,19 @@
 你可以精简出错的查询、测试发行版、翻译示例或改进解释器。请遵守[行为准则](CODE_OF_CONDUCT.md)，
 并确保你有权按 [MIT 许可证](LICENSE)分享所提交的内容。
 
+## 挑选待办任务
+
+可以从 [good first issue](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
+或 [help wanted](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22help%20wanted%22) 开始。
+这两项搜索只显示尚未关闭且未分配的问题，不含 PR。即使没有指定负责人，也可能有人正在处理。
+请先阅读前置条件和评论，检查关联的 PR，再看看[开放的 PR](https://github.com/Constantine3/rjaq/pulls)。
+
+如果决定动手，可以留一条简短评论说明计划。提交解决该问题的 PR 时，可以在描述中用
+`Closes #NNN` 关联问题，将 `NNN` 换成问题编号。
+
+例如，翻译一个命令行示例并运行[离线检查](#准备改动)就无需编译 Rattle。
+如果改动了解释器，请参阅[解释器测试](#测试解释器改动)。
+
 ## 无需编译 Rattle 即可复现问题
 
 在 Linux x86-64 上[安装发行版二进制文件](docs/guide.zh-CN.md)，用两条模拟日志尝试下面的查询。
