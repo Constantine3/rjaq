@@ -22,6 +22,9 @@ where you can download the binaries and checksums. Dates are in UTC.
   [script example and fallback for older builds](docs/scripting.md).
 - XML output writes a literal `<` in attribute values as `&lt;` and keeps
   existing entity references intact. Reading the attribute preserves `&lt;`.
+- `toxml` and `--to xml` reject invalid element and attribute names,
+  including those in nested elements. An edit that would write an invalid
+  name leaves the original file and any existing destination intact.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.

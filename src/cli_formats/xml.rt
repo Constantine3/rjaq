@@ -294,7 +294,17 @@ fn get<'a>(fields: &'a Object, key: &str) -> Option<&'a Value> {
     fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
+// The reader stops at the first delimiter. An output field must contain
+// exactly one complete Name, with no delimiter or trailing text.
+fn check_name(name: &str, kind: &str) -> Result<(), String> {
+    let mut parser = Parser { text: name };
+    if parser.name().is_err() || !parser.text.is_empty() {
+        return Err(format!("invalid XML {} name", kind));
+    }
+    Ok(())
+}
+
+fn attributes(out: &mut String, attrs: &Value, element: bool) -> Result<(), String> {
     for (key, value) in object(attrs)? {
         // Keep existing entity references verbatim. A literal '<' is
         // forbidden in attributes with either choice of delimiter.
@@ -307,6 +317,7 @@ fn attributes(out: &mut String, attrs: &Value) -> Result<(), String> {
             raw
         };
         out.push(' ');
+        if element { check_name(key, "attribute")?; }
         out.push_str(key);
         out.push('=');
         if !value.contains('"') {
@@ -337,6 +348,7 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
         Value::Object(fields) => {
             if let Some(name) = get(fields, "t") {
                 let name = text(name)?;
+                check_name(name, "element")?;
                 if fields
                     .iter()
                     .any(|(k, _)| !matches!(k.as_str(), "t" | "a" | "c"))
@@ -346,7 +358,7 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                 out.push('<');
                 out.push_str(name);
                 if let Some(attrs) = get(fields, "a") {
-                    attributes(out, attrs)?;
+                    attributes(out, attrs, true)?;
                 }
                 if let Some(children) = get(fields, "c") {
                     out.push('>');
@@ -374,7 +386,7 @@ fn write(out: &mut String, v: &Value) -> Result<(), String> {
                     }
                     "xmldecl" => {
                         out.push_str("<?xml");
-                        attributes(out, val)?;
+                        attributes(out, val, false)?;
                         out.push_str("?>");
                     }
                     "pi" | "doctype" => {
