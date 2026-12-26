@@ -1125,6 +1125,21 @@ GitHub Actions 在必需的 `core` 任务中启用 `RJAQ_CI_SCALE=1`。如需单
 每秒采样一次临时目录所在文件系统的整体可用空间，读数也会受其他进程影响。
 CI 不生成发布验证凭据，也不发布性能测量结果。
 
+在 Linux 上排查输入折叠的 RSS 时，请在同一台机器上用通过验证的构建和固定的对照程序，
+分别重放 8192 行和 65536 行的用例。
+
+```sh
+python3 tests/replay_input_rss.py ./bazel-bin/rjaq --pairs 8 --pages > candidate.jsonl
+python3 tests/replay_input_rss.py "$BEFORE" --pairs 8 --pages > control.jsonl
+```
+
+每行记录可执行文件的摘要、按启动顺序排列的两个峰值，以及以 KiB 为单位的增长量
+（大输入减小输入）。每组交换启动顺序。任一组失败，重放程序都会在记录完所有组后
+以状态码 1 退出。峰值必须低于 8192 KiB，增长量不得超过 2048 KiB。这两项检查只依据
+GNU time 的读数。可选的 `--pages` 会附上观测到的 RSS 最高时子进程的 `smaps_rollup`
+快照，无法采样时记为 `null`。可对比各次运行的 `AnonHugePages`。快照可能错过峰值，
+也无法确定历史故障的原因。这项诊断独立于 CI。
+
 仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
 父提交回溯找到的上一版标签。例如，[0.16.0 发布提交](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)
 对应的上一版为 `v0.15.1`。之后仍输出 0.16.0 的提交，其历史中已包含 `v0.16.0`，
