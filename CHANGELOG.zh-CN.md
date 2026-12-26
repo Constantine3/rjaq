@@ -1,5 +1,7 @@
 # rjaq 变更记录
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq 首页">](README.zh-CN.md)
+
 [English](CHANGELOG.md) | 简体中文
 
 升级前请用 `rjaq --version` 确认当前版本。各版本号均链接到
@@ -33,6 +35,8 @@
   通过输出文件名自动选择 YAML 时也适用。
 - 读取 YAML 时，单独一行的根锚点之后的映射或序列会保留其集合类型。
   使用恒等过滤器原地编辑时也能保留原有结构。
+- 文档启用 rjaq 标志。所有[基准图表](docs/ai-benchmarks.md#stable-releases)均用陶土橙突出
+  rjaq，在浅色和深色模式下都直接标注各工具的测量值。
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

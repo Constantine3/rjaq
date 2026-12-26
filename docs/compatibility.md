@@ -1,5 +1,9 @@
 # Compatibility with jq and jaq
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
+[Guide](guide.md) · [Script upgrades](scripting.md) · [AI benchmarks](ai-benchmarks.md)
+
 For stable releases see [scripting options](#scripting-options),
 [jaq conversions](#jaq-conversions), [stream filters](#stream-filters)
 and [JSON text sequences](#json-text-sequences). The format examples below were reproduced

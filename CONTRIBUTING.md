@@ -1,5 +1,7 @@
 # Contributing to rjaq
 
+[<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
+
 English | [简体中文](CONTRIBUTING.zh-CN.md)
 
 You can help by reducing a failing query, testing a release, translating an
@@ -56,6 +58,11 @@ measurements separately on the release host.
   failures. This check also runs in `./scripts/ci.sh check`.
 - Update English and Simplified Chinese documentation together. Run
   `python3 scripts/check-readmes.py` and review the translated prose.
+- Reuse the [rjaq logo](docs/rjaq-logo.png) in both languages. The
+  [chart generator](scripts/benchmark_charts.py) highlights rjaq in terracotta
+  (`#B8745D` in light mode and `#D9957E` in dark mode). After changing the chart style or
+  [stable comparison](docs/ai-benchmarks.md#stable-releases), run
+  `python3 scripts/benchmark_charts.py` and check both languages again.
 - For optimizations, follow [AGENTS.md](AGENTS.md). Compare both builds,
   record their revisions and SHA-256 digests, save raw samples under
   `docs/benchmarks/` and report regressions alongside improvements.

@@ -291,38 +291,26 @@ def compare_upgrade(reports, revision, tag, baseline, local):
         (reports / "upgrade.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
 
 
-def check_upgrade(data, revision, tag, digest):
+def check_upgrade_report(data, identity, old_inventory, new_inventory, changes):
     def unique(pairs):
         return unique_fields(pairs, "upgrade.json duplicate field")
 
-    previous, prior = previous_release(revision, tag)
     report = json.loads(data, object_pairs_hook=unique)
     require(isinstance(report, dict), "upgrade.json expected an object")
     rows = report.pop("cases", None)
-    identity = dict(schema=2, revision=revision, tree=source_tree(revision),
-                    before=dict(version=version(previous), sha256=prior["sha256"], agent_cli=agent_cli(previous)),
-                    after=dict(version=version(tag), sha256=digest, agent_cli=agent_cli(tag)))
     cases = UPGRADE_CASES
-    old_inventory = release_inventory(previous, candidate=False)
-    new_inventory = release_inventory(tag, candidate=True)
     if new_inventory is not None:
-        identity["schema"] = 3
-        identity["before"]["discovery"] = old_inventory is not None
-        identity["after"]["discovery"] = True
+        identity = dict(identity, schema=3,
+                        before=dict(identity["before"], discovery=old_inventory is not None),
+                        after=dict(identity["after"], discovery=True))
         cases += ("discovery",)
     # Compare JSON types as well as values. Reject extra fields such as local paths.
     require(json.dumps(report, sort_keys=True) == json.dumps(identity, sort_keys=True),
             "upgrade.json build, tree or schema mismatch")
     require(isinstance(rows, list) and len(rows) == len(cases), "upgrade.json wrong case count")
-    changes = {}
-    if (previous, tag) == ("v0.14.0", "v0.15.0"):
-        changes["dotfile"] = ("transition", ["files"])
-        changes["in-place-conflict"] = ("transition", ["status", "stderr", "files"])
-    if agent_cli(tag) and not agent_cli(previous):
-        changes["explain"] = ("addition", ["status", "stdout", "stderr"])
     if old_inventory != new_inventory:
         require(set(old_inventory or ()).issubset(new_inventory or ()), "upgrade.json removed option")
-        changes["discovery"] = ("addition", ["inventory"])
+        changes = dict(changes, discovery=("addition", ["inventory"]))
     for name, row in zip(cases, rows):
         outcome, changed = changes.get(name, ("pass", []))
         expected = dict(id=name, outcome=outcome, changed=changed, before_errors=[], after_errors=[],
@@ -331,6 +319,21 @@ def check_upgrade(data, revision, tag, digest):
             expected["inventories"] = [discovery.evidence(old_inventory), discovery.evidence(new_inventory)]
         require(json.dumps(row, sort_keys=True) == json.dumps(expected, sort_keys=True),
                 f"upgrade.json expected {name} with outcome {outcome}")
+
+
+def check_upgrade(data, revision, tag, digest):
+    previous, prior = previous_release(revision, tag)
+    identity = dict(schema=2, revision=revision, tree=source_tree(revision),
+                    before=dict(version=version(previous), sha256=prior["sha256"], agent_cli=agent_cli(previous)),
+                    after=dict(version=version(tag), sha256=digest, agent_cli=agent_cli(tag)))
+    changes = {}
+    if (previous, tag) == ("v0.14.0", "v0.15.0"):
+        changes["dotfile"] = ("transition", ["files"])
+        changes["in-place-conflict"] = ("transition", ["status", "stderr", "files"])
+    if agent_cli(tag) and not agent_cli(previous):
+        changes["explain"] = ("addition", ["status", "stdout", "stderr"])
+    check_upgrade_report(data, identity, release_inventory(previous, candidate=False),
+                         release_inventory(tag, candidate=True), changes)
 
 
 def check_reports(files, revision, toolchain, compiler_digest, tag):

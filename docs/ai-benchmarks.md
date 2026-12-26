@@ -1,5 +1,9 @@
 # Measuring rjaq on AI logs
 
+[<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
+
+[Guide](guide.md) · [Stable releases](#stable-releases) · [Reproduce the comparison](#reproduce-the-comparison)
+
 ## Upgrade measurements for group and projection queries
 
 These 44 paired queries compare the Linux x86-64 binaries for two adjacent
@@ -229,6 +233,11 @@ better. Each metric is a separate median following one warmup.
   for retries, OpenTelemetry spans, token usage and MCP summaries.
 - A dash indicates an unsupported filter or option. See separate results for
   [disk spill](#disk-spill) and a [1 GiB string](#single-1-gib-string).
+
+The charts highlight rjaq in terracotta and show jq and jaq in warm gray.
+On public datasets, each workload has its own scale for each metric so
+the smaller BFCL results remain visible. In the other charts, all workloads
+share the range printed above each column. The numbers give the medians.
 
 The [chart generator](../scripts/benchmark_charts.py) reads 25 rows from
 this table. Run `python3 scripts/benchmark_charts.py` and
