@@ -256,6 +256,44 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
+// A property-only line belongs to the node that follows it. Keep the
+// first content line intact so plain folding sees its original comment
+// and a block header uses the entry's indentation, not its own column.
+fn continued_string(
+    value: &str, lines: &[&str], i: &mut usize, parent: Option<usize>,
+) -> Option<String> {
+    let mut next = *i;
+    let mut node = value;
+    let mut properties = String::new();
+    let mut string = false;
+    for _ in 0..2 {
+        let (property, rest) = node.split_once(horizontal).unwrap_or((node, ""));
+        if matches!(property, "!!str" | "!<tag:yaml.org,2002:str>") {
+            string = true;
+        } else if !property.starts_with('&') {
+            break;
+        }
+        properties.push_str(property);
+        properties.push(' ');
+        node = rest.trim_start_matches(horizontal);
+        while node.is_empty() || node.starts_with('#') {
+            let raw = *lines.get(next)?;
+            next += 1;
+            node = raw.trim_start_matches(horizontal);
+            if !node.is_empty() && !node.starts_with('#')
+                && (parent.is_some_and(|level| raw.len().saturating_sub(node.len()) <= level)
+                    || super::marker(raw.as_bytes(), b"..."))
+            {
+                return None;
+            }
+        }
+    }
+    if !string || next == *i { return None; }
+    *i = next;
+    properties.push_str(node);
+    Some(properties)
+}
+
 pub(super) fn prepare(
     input: &str,
     emit: &mut (impl FnMut(usize, &str) -> Result<(), String> + Drop + std::marker::Unconditional),
@@ -331,6 +369,20 @@ pub(super) fn prepare(
         }
         if let Some((_, tail)) = colon(value) {
             value = tail.trim_start_matches(horizontal);
+        }
+        let joined;
+        let mut line = line;
+        let mut raw = raw;
+        if value.starts_with('!') || value.starts_with('&') {
+            let prefix = line.strip_suffix(value).ok_or("invalid YAML scalar")?;
+            let root = matches!(prefix.trim_matches(horizontal), "" | "---");
+            if let Some(node) = continued_string(value, &lines, &mut i, if root { None } else { Some(parent) }) {
+                if root { parent = 0; }
+                joined = format!("{}{}", prefix, node);
+                raw = &joined;
+                line = uncomment(raw);
+                value = line.strip_prefix(prefix).ok_or("invalid YAML scalar")?;
+            }
         }
         // A tag and anchor may occur in either order before a quoted
         // scalar, a flow node or a block header.
