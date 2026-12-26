@@ -1,11 +1,15 @@
 """Linux memory checks for JSON strings, input folds and arrays. Use TMPDIR on a large disk."""
 
 import argparse
+from functools import partial
+import os
 from pathlib import Path
 import re
 import resource
+import signal
 import subprocess
 import tempfile
+import time
 
 
 DEFAULT_MIB = 1024
@@ -13,6 +17,7 @@ INPUT_ROWS = (8192, 65536)
 ARRAY_ROWS = 16384
 MAX_RSS = 8
 MAX_GROWTH = 2
+TIMEOUT = 120
 
 
 def input_sum(rows):
@@ -50,15 +55,38 @@ def limits():
     resource.setrlimit(resource.RLIMIT_AS, (320 << 20, 320 << 20))
 
 
-def measure(program, source, flags, query, expected, run=None):
+def timed_run(command, *, observe=None, timeout, **kwargs):
+    """The timer and its child must both stop before the next measurement."""
+    with subprocess.Popen(command, start_new_session=True, **kwargs) as timer:
+        deadline = time.monotonic() + timeout
+        while True:
+            if observe:
+                observe(timer.pid)
+            remaining = deadline - time.monotonic()
+            try:
+                stdout, stderr = timer.communicate(timeout=min(0.002, remaining) if observe else remaining)
+                return subprocess.CompletedProcess(command, timer.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    try:
+                        os.killpg(timer.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    timer.communicate()
+                    raise
+
+
+def measure(program, source, flags, query, expected, *, observe=None):
     """Return the unrounded GNU time peak in KiB and any failed check."""
     rss = source.with_suffix(".peak")
-    rss.unlink(missing_ok=True)
-    cmd = ["/usr/bin/time", "-f", "%M", "-o", rss, program, "-c", *flags, query]
+    # -q keeps the exit diagnostic out of the numeric file. The status
+    # and the program's stdout and stderr are still checked independently.
+    cmd = ["/usr/bin/time", "-q", "-f", "%M", "-o", rss, program, "-c", *flags, query]
     try:
+        rss.unlink(missing_ok=True)
         with source.open("rb") as data:
-            p = (run or subprocess.run)(cmd, stdin=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                        timeout=120, preexec_fn=limits)
+            p = timed_run(cmd, stdin=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=TIMEOUT, preexec_fn=limits, observe=observe)
     except subprocess.TimeoutExpired:
         return None, "timed out"
     except OSError:
@@ -89,14 +117,19 @@ def write_counters(source, rows):
             out.write(line)
 
 
-def input_pair(program, source, order=INPUT_ROWS, *, run=None, verbose=False):
+def input_pair(program, source, order=INPUT_ROWS, *, observe=None, verbose=False):
     """Keep launch order for replay, but always subtract small from large."""
     peaks = {}
     errors = []
     for rows in order:
-        write_counters(source, rows)
         flags, query, expected = input_sum(rows)
-        peak, error = measure(program, source, flags, query, expected, run)
+        try:
+            write_counters(source, rows)
+        except OSError:
+            peak, error = None, "could not write counter input"
+        else:
+            sample = partial(observe, rows) if observe else None
+            peak, error = measure(program, source, flags, query, expected, observe=sample)
         peaks[rows] = peak
         if verbose and peak is not None:
             report(f"{rows} rows", peak, flags, query)

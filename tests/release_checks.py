@@ -7,6 +7,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1270,12 +1271,14 @@ class InputFoldChecks(unittest.TestCase):
         raw = iter(peaks)
 
         def run(cmd, *, stdin, timeout, preexec_fn, **kwargs):
-            self.assertEqual(cmd[:4], ["/usr/bin/time", "-f", "%M", "-o"])
-            self.assertEqual(cmd[6:], ["-c", "-n", "reduce inputs as $r (0; . + ($r.n // 0))"])
+            self.assertEqual(cmd[:5], ["/usr/bin/time", "-q", "-f", "%M", "-o"])
+            self.assertEqual(cmd[7:], ["-c", "-n", "reduce inputs as $r (0; . + ($r.n // 0))"])
             self.assertEqual((timeout, preexec_fn), (120, stream_scale.limits))
+            if kwargs["observe"]:
+                kwargs["observe"](1234)
             peak = next(raw)
             if peak is not None:
-                cmd[4].write_bytes(peak)
+                cmd[5].write_bytes(peak)
             result = dict(returncode=0, stdout=stdin.read() + b"\n", stderr=b"")
             return SimpleNamespace(**dict(result, **changes))
         return run
@@ -1286,7 +1289,8 @@ class InputFoldChecks(unittest.TestCase):
                                      (6144, 8192, "reached 8 MiB")]:
             with self.subTest(small=small, large=large):
                 run = self.timer([f"{small}\n".encode(), f"{large}\n".encode()])
-                peaks, delta, error = stream_scale.input_pair("rjaq", self.source, run=run)
+                with patch.object(stream_scale, "timed_run", run):
+                    peaks, delta, error = stream_scale.input_pair("rjaq", self.source)
                 self.assertEqual((peaks, delta), ({8192: small, 65536: large}, large - small))
                 if reason:
                     self.assertIn(reason, error)
@@ -1296,7 +1300,7 @@ class InputFoldChecks(unittest.TestCase):
 
     def test_required_path_keeps_report_and_rejects_one_extra_kib(self):
         with patch("sys.argv", ["stream_scale.py", "rjaq"]), \
-                patch("subprocess.run", side_effect=self.timer([b"2048\n", b"4097\n"])) as run, \
+                patch.object(stream_scale, "timed_run", side_effect=self.timer([b"2048\n", b"4097\n"])) as run, \
                 self.assertRaises(AssertionError) as failure:
             stream_scale.main()
         self.assertEqual(run.call_count, 2)
@@ -1313,20 +1317,53 @@ class InputFoldChecks(unittest.TestCase):
         for bad in (None, b"", b"0\n", b"-1", b"2.5", b"2100\n2200\n", b"1_024", b"\xff"):
             with self.subTest(bad=bad):
                 run = self.timer([b"2176\n", bad])
-                _, delta, error = stream_scale.input_pair("rjaq", self.source, run=run)
+                with patch.object(stream_scale, "timed_run", run):
+                    _, delta, error = stream_scale.input_pair("rjaq", self.source)
                 self.assertIsNone(delta)
                 self.assertIn("65536 rows: invalid peak RSS", error)
         for change in [dict(stdout=b"private"), dict(stderr=b"private"), dict(returncode=2)]:
             run = self.timer([b"2176\n", b"2176\n"], **change)
-            _, _, error = stream_scale.input_pair("/private/rjaq", self.source, run=run)
+            with patch.object(stream_scale, "timed_run", run):
+                _, _, error = stream_scale.input_pair("/private/rjaq", self.source)
             self.assertIn("incorrect program result", error)
             self.assertNotIn("private", error)
+
+    def test_real_timer_keeps_peak_on_failure(self):
+        self.source.touch()
+        peak, error = stream_scale.measure(sys.executable, self.source, [], "raise SystemExit(5)", b"")
+        self.assertIn("status 5", error)
+        self.assertGreater(peak, 0)
+        self.assertEqual(self.source.with_suffix(".peak").read_bytes(), f"{peak}\n".encode())
+
+    def test_timeout_stops_child_with_and_without_page_sampling(self):
+        self.source.touch()
+        markers = []
+        for pages in (False, True):
+            marker = self.source.with_name(f"late-{pages}")
+            markers.append(marker)
+            code = f"import time; time.sleep(0.6); open({str(marker)!r}, 'w').close()"
+            observe = (lambda pid: replay_input_rss.page_sample(pid, sys.executable)) if pages else None
+            with patch.object(stream_scale, "TIMEOUT", 0.25):
+                result = stream_scale.measure(sys.executable, self.source, [], code, b"", observe=observe)
+            self.assertEqual(result, (None, "timed out"))
+        time.sleep(0.7)
+        self.assertFalse(any(marker.exists() for marker in markers))
+
+    def test_file_errors_do_not_disclose_paths(self):
+        for obj, action, expected in [(stream_scale, "write_counters", "could not write counter input"),
+                                      (Path, "unlink", "could not run measurement")]:
+            with patch.object(obj, action, side_effect=OSError("/private/payload")):
+                _, growth, error = stream_scale.input_pair("rjaq", self.source)
+            self.assertIsNone(growth)
+            self.assertIn(expected, error)
+            self.assertNotIn("private", error)
+            self.assertNotIn(str(self.source.parent), error)
 
     def test_replay_preserves_failure_and_launch_order(self):
         program = Path(__file__).resolve()
         peaks = [b"2100", b"4200", b"2300", b"2400"]
         with patch("sys.argv", ["replay_input_rss.py", str(program), "--pairs", "2"]), \
-                patch("subprocess.run", side_effect=self.timer(peaks)) as run, \
+                patch.object(stream_scale, "timed_run", side_effect=self.timer(peaks)) as run, \
                 self.assertRaises(SystemExit) as failure:
             replay_input_rss.main()
         self.assertEqual((failure.exception.code, run.call_count), (1, 4))
@@ -1341,14 +1378,9 @@ class InputFoldChecks(unittest.TestCase):
     def test_page_snapshot_is_optional_and_separate_from_the_peak(self):
         run = self.timer([b"2600", b"2604"])
         snapshot = dict(Rss=9000, Anonymous=2600, AnonHugePages=2048)
-        observations = iter([None, snapshot])
-
-        def observe(program, pages, command, **kwargs):
-            pages.append(next(observations))
-            return run(command, **kwargs)
-
         with patch("sys.argv", ["replay_input_rss.py", __file__, "--pairs", "1", "--pages"]), \
-                patch.object(replay_input_rss, "observe", observe):
+                patch.object(stream_scale, "timed_run", run), \
+                patch.object(replay_input_rss, "page_sample", side_effect=[None, snapshot]):
             replay_input_rss.main()
         row = json.loads(self.output.getvalue())
         self.assertEqual(row["growth_kib"], 4)

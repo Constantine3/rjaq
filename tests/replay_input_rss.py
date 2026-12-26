@@ -4,12 +4,8 @@ import argparse
 from functools import partial
 import hashlib
 import json
-import os
 from pathlib import Path
-import signal
-import subprocess
 import tempfile
-import time
 
 import stream_scale
 
@@ -29,22 +25,10 @@ def page_sample(timer, program):
         return None
 
 
-def observe(program, pages, command, *, timeout, **kwargs):
-    """Optional sampling only. GNU time remains the sole source of the gate."""
-    pages.append(None)
-    deadline = time.monotonic() + timeout
-    with subprocess.Popen(command, start_new_session=True, **kwargs) as timer:
-        while True:
-            sample = page_sample(timer.pid, program)
-            if sample and (not pages[-1] or sample["Rss"] > pages[-1]["Rss"]):
-                pages[-1] = sample
-            try:
-                stdout, stderr = timer.communicate(timeout=0.002)
-                return subprocess.CompletedProcess(command, timer.returncode, stdout, stderr)
-            except subprocess.TimeoutExpired:
-                if time.monotonic() >= deadline:
-                    os.killpg(timer.pid, signal.SIGKILL)
-                    raise
+def observe(program, pages, rows, timer):
+    sample = page_sample(timer, program)
+    if sample and (rows not in pages or sample["Rss"] > pages[rows]["Rss"]):
+        pages[rows] = sample
 
 
 def main():
@@ -65,13 +49,13 @@ def main():
         source = Path(tmp) / "counters.jsonl"
         order = stream_scale.INPUT_ROWS
         for pair in range(1, args.pairs + 1):
-            pages = []
-            run = partial(observe, program, pages) if args.pages else None
-            peaks, growth, error = stream_scale.input_pair(program, source, order, run=run)
+            pages = {}
+            sample_pages = partial(observe, program, pages) if args.pages else None
+            peaks, growth, error = stream_scale.input_pair(program, source, order, observe=sample_pages)
             samples = [dict(rows=rows, peak_kib=peak) for rows, peak in peaks.items()]
             if args.pages:
-                for sample, snapshot in zip(samples, pages):
-                    sample["smaps_kib"] = snapshot
+                for sample in samples:
+                    sample["smaps_kib"] = pages.get(sample["rows"])
             print(json.dumps(dict(pair=pair, sha256=digest, samples=samples, growth_kib=growth,
                                   error=error or None)), flush=True)
             if error:
