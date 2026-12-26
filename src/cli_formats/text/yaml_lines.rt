@@ -341,9 +341,10 @@ pub(super) fn prepare(
             at_root = line == "---" || line.starts_with('%') || anchor
                 || (value.starts_with('!') && super::yaml_property(value).is_none());
             let node = super::after_yaml_tag(value);
+            // The block header may be on a later line than the anchor.
+            anchored_block = anchored || node.starts_with('&');
             if node.starts_with('|') || node.starts_with('>') {
                 parent = 0;
-                anchored_block = anchored;
             } else if anchored && !at_root && !item(value) && explicit_key(value).is_none()
                 && colon(value).is_none()
                 && !matches!(node.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
@@ -413,6 +414,9 @@ pub(super) fn prepare(
             normalized.push_str(&flow(first, &lines, &mut i, level)?);
             emit(gap, &normalized)?;
         } else if string_tag && !matches!(value.as_bytes().first(), None | Some(b'!' | b'&' | b'*')) {
+            if item(value) || explicit_key(value).is_some() {
+                return Err("invalid YAML plain scalar".to_string());
+            }
             // In a block entry, keep the binding and fold only through
             // its indented continuation, leaving the next sibling alone.
             let prefix = line.strip_suffix(properties).ok_or("invalid YAML scalar")?;

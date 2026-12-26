@@ -375,6 +375,7 @@ class Flags(unittest.TestCase):
                 (b"- " + props + b"\n\n  a\n  b:c\n- *r\n", b'["a b:c","a b:c"]\n'),
             ])
             invalid.extend([b"a: " + props + b"\n a # end\n c\nb: *r\n",
+                            b"a: " + props + b"\n - item\nb: *r\n",
                             b"- " + props + b"\n  a\n  # end\n  c\n- *r\n"])
         for props in (b"!!str\t&r", b"&r\t!!str", b"!!str\n\n&r", b"&r\n!!str"):
             valid.extend([(props + b" a\n  |\n", b'"a |"\n'),
