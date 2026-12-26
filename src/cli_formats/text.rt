@@ -23,6 +23,7 @@ fn horizontal(c: char) -> bool {
 enum Position {
     Start,
     Property,
+    VerbatimTag,
     Plain,
     Closed,
 }
@@ -61,6 +62,14 @@ impl Scan {
                 }
                 continue;
             }
+            // A verbatim tag URI can contain flow punctuation, including
+            // the comma in !<tag:yaml.org,2002:str>.
+            if position == Position::VerbatimTag {
+                if b == b'>' {
+                    position = Position::Property;
+                }
+                continue;
+            }
             // In a:b: 1 only the second colon separates the mapping.
             // A quoted key also permits the compact JSON form {"key":1}.
             // Keep accepting a collection immediately after the colon.
@@ -84,6 +93,9 @@ impl Scan {
                 b']' | b'}' => {
                     self.depth = self.depth.saturating_sub(1);
                     position = Position::Closed;
+                }
+                b'!' if !toml && position == Position::Start && next == Some(&b'<') => {
+                    position = Position::VerbatimTag;
                 }
                 b'&' | b'!' if position == Position::Start => position = Position::Property,
                 b'?' | b'-' if position == Position::Start && separated => {}
@@ -322,12 +334,11 @@ fn scalar(s: &str, toml: bool) -> Parsed {
     if !toml {
         if let Some(rest) = s.strip_prefix("!!") {
             // An empty tagged string has no separating space after trimming.
-            let (tag, text) = match rest.split_once(' ') {
+            let (tag, text) = match yaml_property(rest) {
                 Some(pair) => pair,
                 None if matches!(rest, "binary" | "str") => (rest, ""),
                 None => return Err("expected tagged scalar".to_string()),
             };
-            let text = text.trim_start_matches(horizontal);
             if tag == "binary" || tag == "str" {
                 let bytes = if text.starts_with('"') || text.starts_with('\'') {
                     quoted(text)?
@@ -450,16 +461,79 @@ fn flow_space(ch: char) -> bool {
     horizontal(ch) || ch == '\n'
 }
 
+fn yaml_property(s: &str) -> Option<(&str, &str)> {
+    let i = s.bytes().position(|b| matches!(b, b' ' | b'\t'))?;
+    let (property, body) = s.split_at_checked(i)?;
+    Some((property, body.trim_start_matches(flow_space)))
+}
+
+fn after_yaml_tag(s: &str) -> &str {
+    if s.starts_with('!') && let Some((_, body)) = yaml_property(s) {
+        return body;
+    }
+    s
+}
+
 fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
+    inline_node(s, toml, depth, anchors, false)
+}
+
+// A standalone root anchor can admit a node above the anchor's column.
+// Require one complete node at every level of that flow collection.
+fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchored_root: bool) -> Parsed {
     if depth >= 128 {
         return Err("collection nesting limit exceeded".to_string());
     }
     let mut text = if toml { s.trim() } else { s.trim_matches(flow_space) };
+    // Inspect properties before treating the rest as string content. The
+    // same check applies to block entries, flow members and root scalars.
+    let normalized;
+    if !toml && text.starts_with('!') {
+        let (tag, rest) = text.split_once(flow_space).unwrap_or((text, ""));
+        if tag.starts_with("!<") && (tag.len() == 3 || !tag.ends_with('>')) {
+            return Err("invalid YAML verbatim tag".to_string());
+        }
+        let body = rest.trim_start_matches(flow_space);
+        let string = matches!(tag, "!!str" | "!<tag:yaml.org,2002:str>");
+        if let Some(after) = body.strip_prefix('&') {
+            // Reuse the anchor-first path, including validation of the
+            // tagged value. Do not silently consume a second anchor.
+            let (name, value) = anchor(after)?;
+            if value.starts_with('&') || value.starts_with('!') {
+                return Err("invalid YAML node properties".to_string());
+            }
+            let tag = if string { "!!str" } else { tag };
+            normalized = format!("&{} {} {}", name, tag, value);
+            text = &normalized;
+        } else {
+            if body.starts_with('!') || body.starts_with('*') {
+                return Err("invalid YAML node properties".to_string());
+            }
+            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%' | b'|' | b'>')) {
+                return Err("invalid YAML plain scalar".to_string());
+            }
+            if string && matches!(body.as_bytes().first(), Some(b'[' | b'{')) {
+                return Err("expected YAML string scalar".to_string());
+            }
+            if string && !text.starts_with("!!str ") {
+                normalized = format!("!!str {}", body);
+                text = &normalized;
+            }
+        }
+    }
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
+            if anchored_root && depth == 0 {
+                return Err("duplicate YAML anchor".to_string());
+            }
             let (name, rest) = anchor(after)?;
+            if rest.starts_with('&') || (rest.starts_with('!') && rest.split_once(flow_space)
+                .is_some_and(|(_, s)| s.trim_start_matches(flow_space).starts_with('&')))
+            {
+                return Err("duplicate YAML anchor".to_string());
+            }
             // Bind only completed values. This rejects cyclic references.
-            let value = inline(rest, false, depth + 1, anchors)?;
+            let value = inline_node(rest, false, depth + 1, anchors, anchored_root)?;
             json::put(anchors, name.to_string(), value.clone());
             return Ok(value);
         }
@@ -470,18 +544,41 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
                 .map(|(_, val)| val.clone())
                 .ok_or_else(|| format!("unknown YAML alias: {}", name));
         }
-        if text.starts_with('!') {
-            if let Some((_, rest)) = text.split_once(' ') {
-                let rest = rest.trim_start_matches(flow_space);
-                if rest.starts_with('[') || rest.starts_with('{') || !text.starts_with("!!") {
-                    text = rest;
-                }
+        if text.starts_with('!') && let Some((_, rest)) = yaml_property(text) {
+            if anchored_root && matches!(rest.as_bytes().first(), Some(b'!' | b'&' | b'*')) {
+                return Err("invalid YAML node properties".to_string());
+            }
+            if rest.starts_with('[') || rest.starts_with('{') || !text.starts_with("!!") {
+                text = rest;
             }
         }
     }
     let array = text.starts_with('[');
     if !array && !text.starts_with('{') {
+        // Inside a flow collection, unquoted brackets belong to its
+        // structure. A stray one must never turn into part of a string.
+        if anchored_root {
+            let body = after_yaml_tag(text);
+            if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}' | b'%'))
+                || (depth > 0 && matches!(body.as_bytes().first(), Some(b'|' | b'>')))
+                || colon(body).is_some()
+            {
+                return Err("invalid YAML plain scalar".to_string());
+            }
+            if depth > 0 && !matches!(body.as_bytes().first(), Some(b'"' | b'\''))
+                && body.bytes().any(|b| matches!(b, b'[' | b']' | b'{' | b'}'))
+            {
+                return Err("unexpected content after YAML collection".to_string());
+            }
+        }
         return scalar(text, toml);
+    }
+    if anchored_root {
+        let close = if array { b']' } else { b'}' };
+        let body = text.get(1..).ok_or("unclosed collection")?;
+        if delimiter(body, close, false).is_none_or(|(_, tail)| !tail.is_empty()) {
+            return Err("unexpected content after YAML collection".to_string());
+        }
     }
     let mut rest = if array {
         text.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
@@ -506,8 +603,8 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
         } else if !toml && let Some((name, value)) = yaml_flow_pair(field, array)? {
             // Count the implicit mapping and bind any key anchor before its value.
             let child = if array { depth + 2 } else { depth + 1 };
-            let key = inline(name, false, child, anchors)?;
-            let val = inline(value, false, child, anchors)?;
+            let key = inline_node(name, false, child, anchors, anchored_root)?;
+            let val = inline_node(value, false, child, anchors, anchored_root)?;
             if array {
                 let mut entry = Value::object(Vec::new());
                 json::insert(&mut entry, key, val);
@@ -516,7 +613,7 @@ fn inline(s: &str, toml: bool, depth: usize, anchors: &mut Anchors) -> Parsed {
                 json::insert(&mut object, key, val);
             }
         } else {
-            list.push(inline(field, toml, depth + 1, anchors)?);
+            list.push(inline_node(field, toml, depth + 1, anchors, anchored_root)?);
         }
         rest = next.trim_start_matches(flow_space);
     }
@@ -691,6 +788,13 @@ pub(crate) fn next_yaml(input: &str, pos: &mut usize) -> Result<Option<Value>, S
             }
             end = end.saturating_add(line.len());
             if marker(text, b"...") {
+                // Check the suffix before any scalar or collection reader can
+                // consume the document and discard the rest of this line.
+                let suffix = text.strip_prefix(b"...").ok_or("invalid YAML marker")?;
+                let first = suffix.iter().copied().find(|b| !matches!(*b, b' ' | b'\t' | b'\r' | b'\n'));
+                if !matches!(first, None | Some(b'#')) {
+                    return Err("unexpected content after YAML document end".to_string());
+                }
                 break;
             }
         }
@@ -711,12 +815,48 @@ pub(super) fn yaml(text: &str, emit: &mut Emit<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn standalone_anchor(text: &str) -> Result<bool, String> {
+    let Some(after) = text.strip_prefix('&') else { return Ok(false); };
+    Ok(colon(text).is_none() && anchor(after)?.1.is_empty())
+}
+
+fn anchored_root_node(first: &str, rest: &[Line]) -> Parsed {
+    let node = after_yaml_tag(first);
+    if !rest.is_empty() && matches!(node.as_bytes().first(), Some(b'[' | b'{' | b'"' | b'\''))
+    {
+        return Err("unexpected YAML indentation".to_string());
+    }
+    // Plain root lines can move left all the way to column one. A mapping
+    // indicator cannot be folded into the preceding scalar.
+    let mut content = first.to_string();
+    for line in rest {
+        if colon(&line.1).is_some() {
+            return Err("unexpected YAML mapping".to_string());
+        }
+        continuation(&mut content, line);
+    }
+    inline_node(&content, false, 0, &mut Vec::new(), true)
+}
+
 fn document(text: &str) -> Result<Option<Value>, String> {
     let mut lines = Vec::new();
     let mut active = false;
+    let mut directives = false;
     yaml_lines::prepare(text, &mut |mut blank, mut text| {
-        if text.is_empty() || text.starts_with('%') {
+        if text.is_empty() {
             return Ok(());
+        }
+        // The splitter starts a fresh document at ---. A directive cannot
+        // be skipped between a root property and the node it describes.
+        if !active && text.starts_with('%') {
+            directives = true;
+            return Ok(());
+        }
+        if directives {
+            return Err("expected YAML document marker after directive".to_string());
+        }
+        if text.starts_with('%') {
+            return Err("invalid YAML plain scalar".to_string());
         }
         if marker(text.as_bytes(), b"...") {
             return Ok(());
@@ -769,14 +909,14 @@ fn document(text: &str) -> Result<Option<Value>, String> {
         return Ok(Some(Value::Null));
     }
     let mut pos = 0;
-    // A standalone anchor decorates the root collection. It does not add
-    // a nesting level, and no later node can refer to the completed root.
-    if let [(_, first, _), (_, next, _), ..] = lines.as_slice()
-        && let Some(after) = first.strip_prefix('&')
-        && colon(first).is_none()
-        && anchor(after)?.1.is_empty()
-        && (item(next) || next == "?" || colon(next).is_some())
+    // A standalone root anchor adds no nesting level. Block collections
+    // still use their own indentation for their entries.
+    if let [(_, first, _), (_, next, _), rest @ ..] = lines.as_slice()
+        && standalone_anchor(first)?
     {
+        if !item(next) && next != "?" && colon(next).is_none() {
+            return anchored_root_node(next, rest).map(Some);
+        }
         pos = 1;
     }
     let value = block(&lines, &mut pos, 0, &mut Vec::new())?;

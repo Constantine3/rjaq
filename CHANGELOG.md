@@ -59,6 +59,12 @@ where you can download the binaries and checksums. Dates are in UTC.
   a collection. An identity edit now preserves its structure.
 - The documentation now uses the rjaq logo. All [benchmark charts](docs/ai-benchmarks.md#stable-releases)
   highlight rjaq in terracotta and label each tool's measurements in light and dark modes.
+- A YAML scalar or flow collection can start farther left than its
+  standalone root anchor, including after a comment or blank line.
+  Explicit string tags preserve the type in either order with a root
+  anchor. Duplicate tags, invalid tagged scalars, misplaced directives, invalid
+  flow members and trailing text after the document end marker stop an
+  edit before it can replace or create a file.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 
