@@ -19,6 +19,8 @@
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
 - 输出 XML 时，属性值中的 `<` 会写成 `&lt;`，已有的实体引用保持不变。
   读回属性时会保留 `&lt;` 的写法。
+- 输出 XML 时会拒绝含有对应结束分隔符的注释、CDATA 和处理指令内容，
+  防止编辑时改变节点树结构。
 - 使用 `--json-errors` 时，捕获输入错误会同时丢弃它的位置和 `invalid_input`
   错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。

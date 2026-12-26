@@ -354,6 +354,29 @@ fn xml_special_nodes_reject_unrecognised_fields() {
 
 #[test]
 #[unconfined]
+fn xml_special_nodes_preserve_their_delimiters() {
+    for node in [
+        r#"{"comment":"a-b 雪 &amp;"}"#,
+        r#"{"cdata":"a]] text ]> 雪"}"#,
+        r#"{"pi":{"target":"ping","content":"a? > b 雪 &amp;"}}"#,
+    ] {
+        check("toxml | fromxml", node, &[node]);
+    }
+    for (node, error) in [
+        (r#"{"comment":"bad--dash"}"#, r#""invalid XML comment content""#),
+        (r#"{"comment":"bad-"}"#, r#""invalid XML comment content""#),
+        (r#"{"cdata":"bad]]>text"}"#, r#""invalid XML CDATA content""#),
+        (
+            r#"{"pi":{"target":"ping","content":"bad?>text"}}"#,
+            r#""invalid XML processing instruction content""#,
+        ),
+    ] {
+        check("try toxml catch .", node, &[error]);
+    }
+}
+
+#[test]
+#[unconfined]
 fn overflow_promotes_and_demotes() {
     check(
         ".+1 | ., .-1",
