@@ -552,6 +552,20 @@ class AgentCLI(unittest.TestCase):
                 (path / "probe.jq").write_text("def value: 42;")
                 check(["-nc", "--library-path", name, 'import "probe" as p; p::value'], b"42\n")
 
+    def test_standalone_help_and_version(self):
+        # Appending --version in the inventory check masks standalone help.
+        def output(flag):
+            p = self.run_unread([flag], b"1\n")
+            self.assertEqual((p.returncode, p.stderr), (0, b""), flag)
+            return p.stdout
+
+        help_text = output("--help")
+        self.assertIn(b"Usage: rjaq", help_text)
+        self.assertEqual(output("-h"), help_text)
+        version = output("--version")
+        self.assertRegex(version, rb"^rjaq \d+\.\d+\.\d+\n\Z")
+        self.assertEqual(output("-V"), version)
+
     def test_version_precedes_help(self):
         version = self.run_unread(["--version"], b"1\n")
         self.assertRegex(version.stdout, rb"^rjaq \d+\.\d+\.\d+\n\Z")
