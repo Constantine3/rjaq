@@ -507,7 +507,7 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         if anchored_root {
             let body = after_yaml_tag(text);
             if matches!(body.as_bytes().first(), Some(b'@' | b'`' | b',' | b']' | b'}'))
-                || marker(body.as_bytes(), b"---") || marker(body.as_bytes(), b"...")
+                || (depth == 0 && (marker(body.as_bytes(), b"---") || marker(body.as_bytes(), b"...")))
                 || colon(body).is_some()
             {
                 return Err("invalid YAML plain scalar".to_string());
@@ -781,8 +781,7 @@ fn anchored_root_node(first: &str, rest: &[Line]) -> Parsed {
 fn document(text: &str) -> Result<Option<Value>, String> {
     let mut lines = Vec::new();
     let mut active = false;
-    let mut continued_after_comment = false;
-    yaml_lines::prepare(text, &mut |mut blank, mut text, after_comment| {
+    yaml_lines::prepare(text, &mut |mut blank, mut text| {
         if text.is_empty() || text.starts_with('%') {
             return Ok(());
         }
@@ -803,9 +802,6 @@ fn document(text: &str) -> Result<Option<Value>, String> {
             }
         }
         active = true;
-        if after_comment && lines.len() >= 2 {
-            continued_after_comment = true;
-        }
         let mut indent = text.len().saturating_sub(text.trim_start_matches(horizontal).len());
         text = text.trim_start_matches(horizontal);
         while text.len() > 1 {
@@ -846,9 +842,6 @@ fn document(text: &str) -> Result<Option<Value>, String> {
         && standalone_anchor(first)?
     {
         if !item(next) && next != "?" && colon(next).is_none() {
-            if continued_after_comment {
-                return Err("unexpected YAML content after comment".to_string());
-            }
             return anchored_root_node(next, rest).map(Some);
         }
         pos = 1;
