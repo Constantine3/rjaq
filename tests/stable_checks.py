@@ -15,7 +15,7 @@ class StableChecks(unittest.TestCase):
         self.root = Path(tmp.name)
         self.tools = self.root / "tools"
         self.tools.mkdir()
-        for name in ("bash", "cat", "chmod", "cmp", "cp", "dirname", "mktemp", "rm", "sha256sum"):
+        for name in ("bash", "cat", "chmod", "cmp", "cp", "diff", "dirname", "mktemp", "rm", "sha256sum", "sort"):
             (self.tools / name).symlink_to(shutil.which(name))
         shutil.copytree(Path(__file__).resolve().parents[1] / "scripts", self.root / "scripts")
         (self.root / "bazel-bin").mkdir()
@@ -71,6 +71,18 @@ if [ "$1" = "$FAIL" ]; then exit 19; fi
         self.calls.unlink()
         self.assertEqual(self.compare("tests/filters.py").returncode, 19)
         self.assertEqual(self.calls.read_text().splitlines(), calls[:-1])
+
+    def test_manifest_must_cover_each_control_once(self):
+        manifest = self.root / "scripts/stable.sha256"
+        jq, jaq = manifest.read_bytes().splitlines(keepends=True)
+        for entries in (jq, jaq, jq + jq, jaq + jaq, jq + jaq + jq, jaq + jq + jaq):
+            with self.subTest(entries=entries):
+                manifest.write_bytes(entries)
+                self.assertNotEqual(self.compare().returncode, 0)
+                self.assertFalse(self.calls.exists())
+        manifest.write_bytes(jaq + jq)
+        self.assertEqual(self.compare().returncode, 0)
+        self.assertEqual(self.calls.read_text().splitlines()[:2], ["jq", "jaq"])
 
     def test_wrong_candidate_or_controls(self):
         for name in ("jq", "jaq", "bazel-bin/rjaq"):
