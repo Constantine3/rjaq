@@ -15,6 +15,7 @@ pub struct Runtime {
     pub repl_depth: Cell<usize>,
     pub repl_stop: Cell<usize>,
     pub printer: Option<crate::output::Printer>,
+    pub(crate) input_log: crate::diagnostics::InputLog,
     source: RefCell<Option<Source>>,
 }
 
@@ -32,13 +33,15 @@ impl Runtime {
             repl_depth: Cell::new(0),
             repl_stop: Cell::new(0),
             printer: None,
+            input_log: crate::diagnostics::InputLog::default(),
             source: RefCell::new(Some(source)),
         }
     }
 
     // Non-JSON codecs have no path stack. Capture failures at the input
     // boundary, even for reads initiated by the filter itself.
-    pub fn track_input(&mut self, log: crate::diagnostics::InputLog) {
+    pub fn track_input(&mut self) {
+        let log = self.input_log.clone();
         let mut source = self.source.borrow_mut();
         if let Some(mut next) = source.take() {
             *source = Some(Box::new(move || next().map_err(|e| {

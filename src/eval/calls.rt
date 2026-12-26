@@ -162,12 +162,12 @@ pub(super) fn builtin(
             Some(path) => emit(path),
             None => emit(&Value::Str("<stdin>".to_string())),
         },
-        ("input", 0) => match env.runtime.next_input().map_err(|(_, message)| message)? {
+        ("input", 0) => match env.next_input()? {
             Some(v) => emit(&v),
             None => Ok(()),
         },
         ("inputs", 0) => {
-            while let Some(v) = env.runtime.next_input().map_err(|(_, message)| message)? {
+            while let Some(v) = env.next_input()? {
                 emit(&v)?;
             }
             Ok(())

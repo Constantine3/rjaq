@@ -10,6 +10,8 @@
 
 - 开发版支持单独运行 `--capabilities`，用 JSON 列出长选项。与其他选项或过滤器混用时返回 2。
   参见[脚本示例和旧版兼容方法](docs/scripting.zh-CN.md)。
+- 使用 `--json-errors` 时，捕获输入错误会同时丢弃它的位置和 `invalid_input`
+  错误码。之后的求值错误即使消息相同，也会保留自己的分类。
 - 用 [`tests/upgrade.py --discovery`](docs/scripting.zh-CN.md) 比较版本号相同的构建所提供的选项。
   首次提供清单只记为一项新增。移除选项会导致对比失败。
 - [发布验证](docs/guide.zh-CN.md)在封存和重新打包后续候选版时，会核对 `upgrade.json`

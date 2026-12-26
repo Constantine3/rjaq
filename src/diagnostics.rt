@@ -12,8 +12,8 @@ pub(crate) enum Position {
     Event(usize, usize),
 }
 
-#[derive(Drop)]
-struct InputError {
+#[derive(Clone, Drop)]
+pub(crate) struct InputError {
     message: String,
     fields: Vec<(String, Value)>,
 }
@@ -23,6 +23,16 @@ pub(crate) struct InputLog(Option<Rc<RefCell<Option<InputError>>>>);
 
 impl InputLog {
     pub fn enabled() -> Self { Self(Some(Rc::new(RefCell::new(None)))) }
+
+    pub fn take(&self) -> Option<Box<InputError>> {
+        self.0.as_ref()?.borrow_mut().take().map(Box::new)
+    }
+
+    pub fn restore(&self, error: Box<InputError>) {
+        if let Some(log) = &self.0 {
+            *log.borrow_mut() = Some(*error);
+        }
+    }
 
     pub fn record(&self, message: &str, position: Option<Position>, path: Option<&[Value]>) {
         let Some(log) = &self.0 else { return };
