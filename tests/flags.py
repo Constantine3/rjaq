@@ -402,6 +402,30 @@ class Flags(unittest.TestCase):
             self.check(["-c", "--from", "yaml"], doc, data)
             self.check(["-c", "toyaml | fromyaml"], data, data)
 
+    def test_yaml_bom_is_data_in_strings(self):
+        read = ["-cs", "--from", "yaml", "."]
+        self.check(read, b"\xef\xbb\xbf---\nx: 1\n", b'[{"x":1}]\n')
+        for text in ("\ufeff", "\ufeffstart", "\ufeff\ufeffstart", "in\ufeffside",
+                     "\ufeff--- x", "\ufeff... x"):
+            scalar = json.dumps(text, ensure_ascii=False).encode()
+            quoted = json.dumps(text).encode()
+            mapping = b'{' + scalar + b':' + scalar + b',"x":2}'
+            with self.subTest(text=text):
+                for data in (scalar, mapping):
+                    self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+                    for flags in ([], ["-c"]):
+                        p = subprocess.run([self.program, *flags, "--to", "yaml", "."],
+                                           input=data, capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stderr), (0, b""))
+                        self.check(read, p.stdout, b"[" + data + b"]\n")
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp, "keys.yaml")
+                    path.write_bytes(quoted + b": " + quoted + b"\nx: 2\n")
+                    self.check(["-i", "--to", "yaml", ".", path])
+                    self.check(read, path.read_bytes(), b"[" + mapping + b"]\n")
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):
             for space in (b" ", br"\t"):
