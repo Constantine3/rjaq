@@ -53,7 +53,7 @@ python3 tests/release_checks.py
   `#B8745D`，深色模式用 `#D9957E`。
   修改图表样式或[稳定版对比表](docs/ai-benchmarks.md#stable-releases)后，运行
   `python3 scripts/benchmark_charts.py`，再检查中英文文档。
-- 优化时请遵循 [AGENTS.md](AGENTS.md)，对比改动前后的构建，记录各自的提交和 SHA-256
+- 优化时请遵循[项目维护说明](AGENTS.zh-CN.md)，对比改动前后的构建，记录各自的提交和 SHA-256
   摘要，把原始样本保存在 `docs/benchmarks/` 中，同时报告性能提升和退化。
 
 ## 选择对比工具

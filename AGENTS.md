@@ -1,5 +1,7 @@
 # Working on rjaq
 
+English | [简体中文](AGENTS.zh-CN.md)
+
 ## 100% Native Rattle
 
 The dialect count covers all interpreter source code and native tests
@@ -33,8 +35,8 @@ and review the translated prose before committing.
 
 ## Record changes and measurements
 
-Summarize each user-visible improvement, fix and trade-off in
-[CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md).
+Summarize each user-visible improvement, fix and trade-off in both
+[changelog](CHANGELOG.md) files, `CHANGELOG.md` and `CHANGELOG.zh-CN.md`.
 Group pending entries under `Unreleased` and `尚未发布`, then move them
 under the dated release heading when they ship.
 
