@@ -94,6 +94,8 @@ fn plain_input(mut input: &str) -> Option<&str> {
     }
     while let Some((first, rest)) = input.split_once('\n') {
         if rest.is_empty() { break; }
+        // Match lines() below even when a marker leaves only CRLF.
+        let first = first.strip_suffix('\r').unwrap_or(first);
         let line = uncomment(first).trim_start_matches(horizontal);
         if line.is_empty() || first.starts_with('%') {
             input = rest;

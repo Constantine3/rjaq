@@ -487,6 +487,9 @@ class Flags(unittest.TestCase):
                 (b">-\n  a\n  b\n", b'"a b"\n'),
                 (b"key:\n  - a\n  - b\n", b'{"key":["a","b"]}\n'),
                 (b"&root\n[1, 2]\n", b"[1,2]\n"),
+                (b"---\r\n &r # name\r\n\r\n   --- # end\r\n", b'"---"\n'),
+                (b"\r\n# lead\r\nkey:\r\n  - a\r\n", b'{"key":["a"]}\n'),
+                (b"---\r\n|-\r\n  a\r\n  b\r\n", b'"a\\nb"\n'),
                 (b"a\n  b # end\n---\nc\n  d\n...\n", b'"a b"\n"c d"\n'),
             ]:
                 with self.subTest(data=data, args=args):
