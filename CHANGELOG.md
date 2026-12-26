@@ -17,6 +17,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
+- [Division of very large integers](docs/guide.md) keeps finite fractions
+  even if an operand would overflow binary64. The extra precision costs
+  time for inputs with 309 or more digits.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).

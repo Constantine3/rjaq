@@ -123,6 +123,14 @@ spelling through identity filters. Integer addition, subtraction,
 multiplication and remainder promote to arbitrary precision. Floating-point
 operations use binary64.
 
+On development builds, when two integers are divided and either has at
+least 309 decimal digits, a nonzero divisor gives the exact ratio rounded
+once to binary64 (nearest, ties to even). For example, scaling both 5 and
+4 by `10^400` still gives 1.25. Subnormal results are retained. A true
+underflow can give signed zero and overflow can give infinity. Smaller
+operands, mixed floating-point division and division by zero still convert
+each operand to binary64 first.
+
 ```sh
 printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 # ["a","b"]

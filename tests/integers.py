@@ -1,7 +1,10 @@
 """Check signed integer arithmetic as exact decimal output, including overflow."""
 
 import argparse
+from fractions import Fraction
 import itertools
+import json
+import math
 import random
 import subprocess
 
@@ -73,6 +76,66 @@ def check(program, values):
     print(f"{program} passed {len(values) * 4} integer operations")
 
 
+def ratios():
+    n = 5 * 10**307
+    yield from [(5*n, 4*n), (3*n, 4*n), (-5*n, 2*n), (10**400, 10**400),
+                (1, 2**1074), (3, 2**1075), (1, 2**1075), (2**52 - 1, 2**1074),
+                (5, 5 * 2**1022), (0, n*4), (0, -n*4), (10**400, -3)]
+    # Straddle midpoints at 1, the next binade, the normal/subnormal
+    # boundary and overflow. A difference in the last digit must survive.
+    scale = 10**400
+    for a, b in [(2**53 + 1, 2**53), (2**53 + 3, 2**53), (2**54 - 1, 2**53),
+                 (2**53 - 1, 2**1075), (1, 2**1075), (2**1024 - 2**970, 1)]:
+        for delta in (-1, 0, 1):
+            yield a * scale + delta, b * scale
+    rng = random.Random(400)
+    for _ in range(160):
+        digits = rng.choice([309, 310, 400, 750])
+        gap = rng.choice([0, 1, 18, 253, 307, 308, 309, 323, 324, 325])
+        a = rng.randrange(10**(digits - 1), 10**digits) * rng.choice([-1, 1])
+        b = rng.randrange(1, 10**max(1, digits - gap)) * rng.choice([-1, 1])
+        yield a, b
+        yield b, a
+
+
+def expected_ratio(a, b):
+    if not a and b < 0:
+        return -0.0
+    try:
+        return float(Fraction(a, b))
+    except OverflowError:
+        return -math.inf if (a < 0) != (b < 0) else math.inf
+
+
+def check_division(program):
+    def run(args, data=""):
+        p = subprocess.run([program, *args], input=data, capture_output=True,
+                           encoding="utf-8", timeout=30)
+        if p.returncode or p.stderr or not p.stdout.endswith("\n"):
+            raise AssertionError(f"division failed: {p.returncode}, {p.stderr!r}, {p.stdout!r}")
+        return json.loads(p.stdout)
+
+    values = list(ratios())
+    inputs = run(["-c", "map(.[0] / .[1])"], json.dumps(values))
+    literals = []
+    # Bound the size of each filter argument independently of the total case count.
+    for i in range(0, len(values), 16):
+        code = ", ".join(f"{a} / ({b})" for a, b in values[i:i+16])
+        literals.extend(run(["-cn", f"[{code}]"]))
+    for (a, b), x, y in zip(values, inputs, literals, strict=True):
+        expected = expected_ratio(a, b)
+        if any(type(v) is not float or v.hex() != expected.hex() for v in (x, y)):
+            raise AssertionError(f"{a} / {b}: expected {expected}, input {x}, literal {y}")
+
+    # Mixed arithmetic and division by zero still use binary64 operands.
+    code = "[. / 0, (-.) / 0, 0 / 0, . / 10.0, 10.0 / ., . % 7]"
+    pos, neg, nan, mixed, tiny, rem = run(["-c", code], str(10**309))
+    if ((pos, neg, mixed, tiny, rem) != (math.inf, -math.inf, math.inf, 0.0, 10**309 % 7)
+            or not math.isnan(nan)):
+        raise AssertionError("division controls changed")
+    print(f"{program} passed {len(values)} integer ratios as inputs and filter literals")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", help="path to the rjaq binary")
@@ -80,5 +143,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     values = list(pairs())
     check(args.program, values)
+    check_division(args.program)
     if args.reference:
         check(args.reference, values)
