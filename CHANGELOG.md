@@ -28,6 +28,8 @@ where you can download the binaries and checksums. Dates are in UTC.
   A failed replay clears the local rehearsal receipt.
 - YAML output with `--indent 0` uses flow style to keep nested mappings
   and sequences intact, including when the output filename selects YAML.
+- YAML reads a mapping or sequence following a standalone root anchor as
+  a collection. An identity edit now preserves its structure.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

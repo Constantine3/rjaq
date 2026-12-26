@@ -1154,6 +1154,36 @@ class Flags(unittest.TestCase):
                    b'{"file":"<stdin>","format":"json","plan":"records","streaming":true,'
                    b'"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}\n')
 
+    def test_yaml_standalone_root_anchor(self):
+        read = ["--from", "yaml", "-c", "."]
+        for prefix in (b"&root\n", b"--- &root\n", b"---\n&root # collection\n"):
+            for indent in (b"", b"  "):
+                for lines, expected in [
+                    ([b"x: 1", b"y: 2"], b'{"x":1,"y":2}\n'),
+                    ([b"- a", b"- b"], b'["a","b"]\n'),
+                    ([b"base: &v", b"  n: true", b"copy: *v"], b'{"base":{"n":true},"copy":{"n":true}}\n'),
+                    ([b"- &v", b"  n: 1", b"- *v"], b'[{"n":1},{"n":1}]\n'),
+                ]:
+                    source = prefix + b"".join(indent + line + b"\n" for line in lines)
+                    with self.subTest(source=source):
+                        self.check(read, source, expected)
+                        self.check(["-Rsc", "fromyaml"], source, expected)
+                        with tempfile.TemporaryDirectory() as tmp:
+                            path = Path(tmp, "root.yaml")
+                            path.write_bytes(source)
+                            self.check(["-i", "--to", "yaml", ".", path])
+                            self.check(read, path.read_bytes(), expected)
+                            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        self.check(read, b"&r\nfirst\n  second\n", b'"first second"\n')
+        self.check(read, b"&r\n", b"null\n")
+        self.check(read, b"&r {a: &v 1, b: *v}\n", b'{"a":1,"b":1}\n')
+        self.check(read, b"&r\nx: *r\n", status=5)
+        self.check(read, b"&r\nx: 1\n---\n*r\n", b'{"x":1}\n', status=5)
+        for prefix in (b"", b"&r\n"):
+            self.check(["-c", "--from", "yaml", "length"], prefix + b"- " * 127 + b"1\n", b"1\n")
+            self.check(read, prefix + b"- " * 128 + b"1\n", status=5)
+
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],
                    b'---\npeople:\n  - name: ann\n    id: 1\n  - name: lou\n    id: 2\n...\n',
