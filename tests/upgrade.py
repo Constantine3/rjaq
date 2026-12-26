@@ -16,6 +16,7 @@ from upgrade_events import validate
 
 
 PROBE_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"}
+PROBE_STDIN = b"1\n"
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Result:
     stderr: bytes = b""
     files: dict = field(default_factory=dict)
     events: dict = field(default_factory=dict)
+    stdin_unread: bool = True
 
 
 @dataclass
@@ -36,6 +38,7 @@ class Case:
     initial: dict = field(default_factory=dict)
     # Only the two documented 0.14.0 behaviors in #119 and #20 differ.
     legacy: Optional[Result] = None
+    unread_stdin: bool = False
 
     def answer(self, version, agent):
         if self.name == "explain" and not agent:
@@ -108,13 +111,30 @@ def event_cases():
         yield Case(code, ["--json-errors", *args], data, Result(status, events={"stderr": [event]}))
     plan = dict(file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
                 max_groups=None, max_group_bytes=4096, spill_allowed=True)
-    yield Case("explain", ["--json-errors", "--explain", *group], b"", Result(0, events={"stdout": [plan]}))
+    yield Case("explain", ["--json-errors", "--explain", *group], PROBE_STDIN,
+               Result(0, events={"stdout": [plan]}), unread_stdin=True)
 
 
 def invoke(program, args, data, cwd, timeout):
     # Do not forward the caller's configuration, secrets or startup files.
     return subprocess.run([program, *args], cwd=cwd, env=PROBE_ENV,
                           input=data, capture_output=True, timeout=timeout)
+
+
+def invoke_unread(program, args, data, cwd, timeout):
+    # Keep stdin open through exit. A reader that waits for EOF must time out.
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as producer:
+        producer.write(data)
+        try:
+            p = subprocess.run([program, *args], cwd=cwd, env=PROBE_ENV, stdin=source,
+                               capture_output=True, timeout=timeout)
+            result = Result(p.returncode, p.stdout, p.stderr)
+        except subprocess.TimeoutExpired as e:
+            result = Result(None, e.stdout or b"", e.stderr or b"")
+        os.set_blocking(reader, False)
+        unread = source.read() == data
+    return result, unread
 
 
 def identity(program, timeout):
@@ -126,13 +146,17 @@ def identity(program, timeout):
     return dict(version=match[1].decode(), sha256=hashlib.sha256(program.read_bytes()).hexdigest())
 
 
-def has_preflight(program, timeout):
+def probe_preflight(program, timeout):
     # The published control and newer builds can print the same version.
     # Use a separate, silent operation so a damaged --explain result cannot
     # select a weaker schema for its own check.
     with tempfile.TemporaryDirectory() as tmp:
-        p = invoke(program, ["--check", "-n", "true"], b"", tmp, timeout)
-    return (p.returncode, p.stdout, p.stderr) == (0, b"", b"")
+        result, unread = invoke_unread(program, ["--check", "-n", "true"], PROBE_STDIN, tmp, timeout)
+        errors = [] if unread else ["stdin"]
+        if any(Path(tmp).iterdir()):
+            errors.append("files")
+    errors.extend(differences(result, Result(0)))
+    return result, errors
 
 
 def execute(program, case, timeout):
@@ -140,19 +164,27 @@ def execute(program, case, timeout):
         cwd = Path(tmp)
         for name, data in case.initial.items():
             (cwd / name).write_bytes(data)
-        try:
-            p = invoke(program, case.args, case.data, cwd, timeout)
-        except subprocess.TimeoutExpired as e:
-            p = subprocess.CompletedProcess(case.args, None, e.stdout or b"", e.stderr or b"")
+        if case.unread_stdin:
+            result, unread = invoke_unread(program, case.args, case.data, cwd, timeout)
+            result.stdin_unread = unread
+        else:
+            try:
+                p = invoke(program, case.args, case.data, cwd, timeout)
+            except subprocess.TimeoutExpired as e:
+                p = subprocess.CompletedProcess(case.args, None, e.stdout or b"", e.stderr or b"")
+            result = Result(p.returncode, p.stdout, p.stderr)
         files = {}
         for path in cwd.iterdir():
             # Never follow an unexpected link into the host filesystem.
             files[path.name] = path.read_bytes() if not path.is_symlink() and path.is_file() else None
-        return Result(p.returncode, p.stdout, p.stderr, files)
+        result.files = files
+        return result
 
 
 def differences(actual, expected, agent=False):
     errors = []
+    if actual.stdin_unread != expected.stdin_unread:
+        errors.append("stdin")
     for key in ("status", "stdout", "stderr", "files"):
         value = getattr(actual, key)
         if key in expected.events:
@@ -202,19 +234,9 @@ def compare(case, programs, builds, out, timeout, allow_known):
 
 
 def probe_discovery(program, required, timeout, *, current=False):
-    # Keep stdin open through exit. A reader that waits for EOF must time out.
     with tempfile.TemporaryDirectory() as tmp:
-        reader, writer = os.pipe()
-        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as producer:
-            producer.write(b"1\n")
-            try:
-                p = subprocess.run([program, "--capabilities"], cwd=tmp, env=PROBE_ENV, stdin=source,
-                                   capture_output=True, timeout=timeout)
-                result = Result(p.returncode, p.stdout, p.stderr)
-            except subprocess.TimeoutExpired as e:
-                result = Result(None, e.stdout or b"", e.stderr or b"")
-            os.set_blocking(reader, False)
-            errors = [] if source.read() == b"1\n" else ["stdin"]
+        result, unread = invoke_unread(program, ["--capabilities"], PROBE_STDIN, tmp, timeout)
+        errors = [] if unread else ["stdin"]
         if any(Path(tmp).iterdir()):
             errors.append("files")
     names = None
@@ -254,7 +276,7 @@ def compare_discovery(programs, builds, out, timeout, *, current=False):
     elif required == [False, True] or added:
         outcome = "addition"
     if outcome == "fail" or added:
-        write_json(out / "discovery.json", dict(args=["--capabilities"], stdin_hex=b"1\n".hex(),
+        write_json(out / "discovery.json", dict(args=["--capabilities"], stdin_hex=PROBE_STDIN.hex(),
                    before=snapshot(actual[0]), after=snapshot(actual[1]), added=added, removed=removed))
     return dict(id="discovery", outcome=outcome, changed=["inventory"] if before != after else [],
                 before_errors=errors[0], after_errors=errors[1], timed_out=[r.status is None for r in actual],
@@ -283,12 +305,17 @@ def main():
     try:
         builds = [identity(p, 5) for p in programs]
         for side, build, program in zip(("before", "after"), builds, programs):
-            observed = has_preflight(program, 5)
+            result, errors = probe_preflight(program, 5)
+            observed = not errors
             if args.agent_cli is not None:
                 expected = args.agent_cli in (side, "both")
                 if observed != expected:
                     requirement = "expected" if expected else "unexpected"
-                    raise ValueError(f"{side}: {requirement} silent success from --check -n true")
+                    detail = ""
+                    if errors:
+                        labels = ["timeout", *errors] if result.status is None else errors
+                        detail = f" ({', '.join(labels)})"
+                    raise ValueError(f"{side}: {requirement} silent success from --check -n true{detail}")
             build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
         results = [compare(c, programs, builds, args.output, 5, args.allow_known)
