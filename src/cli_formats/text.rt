@@ -498,10 +498,13 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
         if let Some(after) = body.strip_prefix('&') {
             // Reuse the anchor-first path, including validation of the
             // tagged value. Do not silently consume a second anchor.
-            if depth != 0 || !string {
+            if !string {
                 return Err("invalid YAML node properties".to_string());
             }
             let (name, value) = anchor(after)?;
+            if value.starts_with('&') || value.starts_with('!') {
+                return Err("invalid YAML node properties".to_string());
+            }
             normalized = format!("&{} !!str {}", name, value);
             text = &normalized;
         } else {
@@ -523,6 +526,11 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
     if !toml {
         if let Some(after) = text.strip_prefix('&') {
             let (name, rest) = anchor(after)?;
+            if rest.starts_with('&') || (rest.starts_with('!') && rest.split_once(flow_space)
+                .is_some_and(|(_, s)| s.trim_start_matches(flow_space).starts_with('&')))
+            {
+                return Err("duplicate YAML anchor".to_string());
+            }
             if anchored_root && (depth == 0 || rest.starts_with('&')) {
                 return Err("duplicate YAML anchor".to_string());
             }

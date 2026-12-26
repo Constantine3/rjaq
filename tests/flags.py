@@ -336,6 +336,10 @@ class Flags(unittest.TestCase):
             (b'{a: !<tag:yaml.org,2002:str>\tfalse}\n', b'{"a":"false"}\n'),
             (b'!!str\t&r false\n', b'"false"\n'),
             (b'&r !!str\tfalse\n', b'"false"\n'),
+            (b'!!str\n\na\n  |\n', b'"a |"\n'),
+            (b'!<tag:yaml.org,2002:str>\t|-\n  s\n', b'"s"\n'),
+            (b'a: !<tag:yaml.org,2002:str>\t&r "false"\nb: *r\n', b'{"a":"false","b":"false"}\n'),
+            (b'[!!str &r false, *r]\n', b'["false","false"]\n'),
             (b'a: !!str\t"@x"\n', b'{"a":"@x"}\n'),
             (b'- !!str\tx@y\n', b'["x@y"]\n'),
             (b'[!!str\t"@x", !!str\tx!y]\n', b'["@x","x!y"]\n'),
@@ -350,11 +354,17 @@ class Flags(unittest.TestCase):
             b"!!str\t&r @x\n",
             b"!!str\t&r [1]\n",
             b"!!str\t&r &s false\n",
+            b"&r !!str &s false\n",
+            b"!!str\n\n a: c\nb\n",
             b"a: !!str\t@x\n",
             b"- !!str\t@x\n",
             b"[!!str\t@x]\n",
             b"{a: !!str\t@x}\n",
         ]
+        for props in (b"!!str\t&r", b"&r\t!!str", b"!!str\n\n&r", b"&r\n!!str"):
+            valid.extend([(props + b" a\n  |\n", b'"a |"\n'),
+                          (props + b" a\n  b:c\n", b'"a b:c"\n')])
+            invalid.extend([props + b" a\n  b: c\n", props + b" a # end\n  b\n"])
         with tempfile.TemporaryDirectory() as tmp:
             source, existing, new = (Path(tmp, name + ".yaml") for name in ("in", "out", "new"))
             for data, expected in valid:
