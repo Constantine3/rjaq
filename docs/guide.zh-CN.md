@@ -100,8 +100,8 @@ RJAQ_PREBUILT=1 ./scripts/ci.sh core
 
 运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
 未指定文件时，rjaq 从标准输入读取数据。默认输出带缩进的 JSON。
-用 `-c` 紧凑输出每条记录，用 `-r` 直接输出字符串内容，用 `-n` 将单个 null
-作为输入。使用 `--help` 查看全部选项。
+用 `-c` 紧凑输出每条记录，用 `-r` 直接输出字符串内容，用 `-n` 对每个文件以 null
+为输入运行一次（从标准输入读取时只运行一次）。使用 `--help` 查看全部选项。
 
 求值器支持流、递归定义、过滤器参数、词法作用域变量、解构、标签、条件表达式、
 路径表达式、更新、折叠和字符串插值。用 `-L`、`include` 和 `import` 指定模块搜索路径并加载模块。
@@ -285,6 +285,37 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 XJON 和字节字符串沿用静态形式的规则。例如，`base64d` 可保留非 UTF-8 字节。
 即使输入是 Unicode JSON，rjaq 的 `html`、`sh` 和 `csv` 也会保留嵌入的 NUL 字符。
 jq 1.8.2 会把每个 NUL 替换为反斜杠和数字 0（`\0`）。
+
+### 逐个处理文件或合并求值
+
+使用 `-n` 时，每个文件都会重新开始求值。在 rjaq 0.17.0 中，下面第一条求和命令会分别
+输出每个文件的总和。对于这些以换行符结尾的记录，jq 1.8.2 只输出一个 `33`。
+要用 rjaq 计算总和，可以先将每个 JSON 值单独输出为一行，再对整个输入流求和。
+这样即使文件末尾没有换行符，相邻记录也能正确分开。
+
+请在临时目录中运行。
+
+```sh
+printf '11\n' > first.json
+printf '22\n' > second.json
+rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 11
+# 22
+rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
+# 33
+```
+
+`-s` 按文件收集输入值。单个 YAML 文档会被放入数组。无论通过 `.toml` 文件名推断格式，
+还是用 `--from toml` 指定格式，TOML 文档都保留为对象。用 `[.]` 可将它放入单元素数组。
+
+```sh
+printf 'a: 1\n' | rjaq -cs --from yaml .
+# [{"a":1}]
+printf 'a = 1\n' | rjaq -cs --from toml .
+# {"a":1}
+printf 'a = 1\n' | rjaq -cs --from toml '[.]'
+# [{"a":1}]
+```
 
 ### 输出文件与退出码
 

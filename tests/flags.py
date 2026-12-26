@@ -1293,6 +1293,24 @@ class Flags(unittest.TestCase):
         self.check(["-e"], status=4)
         self.check(["-e"], b'true false', b'true\nfalse\n', 1)
 
+    def test_null_input_and_slurp_per_file(self):
+        reduce = "reduce inputs as $n (0; . + $n)"
+        with tempfile.TemporaryDirectory() as directory:
+            first, second = Path(directory, "first.json"), Path(directory, "second.json")
+            first.write_bytes(b"11")
+            second.write_bytes(b"22")
+            self.check(["-nc", reduce, first, second], expected=b"11\n22\n")
+            self.check(["-c", ".", first, second], expected=b"11\n22\n")
+            self.check(["-nc", reduce], b"11\n22\n", b"33\n")
+
+            first, second = first.with_suffix(".toml"), second.with_suffix(".toml")
+            first.write_bytes(b"a = 1\n")
+            second.write_bytes(b"a = 2\n")
+            self.check(["-cs", ".", first, second], expected=b'{"a":1}\n{"a":2}\n')
+        self.check(["-cs", "--from", "toml", "."], b"a = 1\n", b'{"a":1}\n')
+        self.check(["-cs", "--from", "toml", "[.]"], b"a = 1\n", b'[{"a":1}]\n')
+        self.check(["-cs", "--from", "yaml", "."], b"a: 1\n", b'[{"a":1}]\n')
+
     def test_exit_status_across_files(self):
         with tempfile.TemporaryDirectory() as directory:
             a, b = Path(directory, "a.json"), Path(directory, "b.json")
