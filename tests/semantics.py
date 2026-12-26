@@ -11,6 +11,11 @@ from collections import defaultdict
 
 def cases():
     rng = random.Random(0x5EED)
+    # These are string data, even when emitted as literal UTF-8.
+    for separator in ("\u0085", "\u2028", "\u2029"):
+        text = f"a{separator}b"
+        yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", {"xs": [], "s": text, "i": 0, "j": 3}, [None, [], text]
+
     # Check signed index normalization with independent Python slice semantics.
     for n in range(20):
         text = ("a🚀雪e\u0301" * 4)[:n]
@@ -155,15 +160,23 @@ def check(program, groups):
     count = 0
     for code, pairs in groups.items():
         source = "".join(json.dumps(x, ensure_ascii=False) + "\n" for x, _ in pairs)
-        proc = subprocess.run([program, "-c", "--", code], input=source, capture_output=True,
-                              encoding="utf-8", timeout=15)
-        if proc.returncode:
-            raise AssertionError(f"{program} {code} exited {proc.returncode}: {proc.stderr[:300]}")
-        lines = proc.stdout.splitlines()
+        proc = subprocess.run([program, "-c", "--", code], input=source.encode("utf-8"),
+                              capture_output=True, timeout=15)
+        if proc.returncode or proc.stderr:
+            raise AssertionError(f"{program} {code} exited {proc.returncode}, stderr: {proc.stderr[:300]!r}")
+        # Text mode normalizes CRLF, and splitlines also splits JSON strings.
+        lines = proc.stdout.split(b"\n")
+        if lines.pop():
+            raise AssertionError(f"{code} missing final LF after record {len(lines) + 1}")
         if len(lines) != len(pairs):
             raise AssertionError(f"{code} emitted {len(lines)} records for {len(pairs)} inputs")
-        for (value, expected), line in zip(pairs, lines):
-            got = json.loads(line)
+        for row, ((value, expected), line) in enumerate(zip(pairs, lines), 1):
+            if b"\r" in line:
+                raise AssertionError(f"{code} unexpected CR in record {row}")
+            try:
+                got = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise AssertionError(f"{code} invalid UTF-8 JSON in record {row}: {error}") from error
             if json.dumps(got) != json.dumps(expected):
                 raise AssertionError(f"{code} on {value!r}: {got!r} != {expected!r}")
             count += 1

@@ -326,6 +326,7 @@ def check_benchmarks(work, check):
 
 def main():
     subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
+    subprocess.run([sys.executable, ROOT / "tests/semantics_checks.py"], check=True)
     check_floating_answers()
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
