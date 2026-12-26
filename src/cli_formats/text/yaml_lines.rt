@@ -152,6 +152,7 @@ pub(super) fn prepare(
     let lines: Vec<&str> = input.lines().collect();
     let mut blank = 0usize;
     let mut i = 0;
+    let mut at_root = true;
     while i < lines.len() {
         let raw = lines[i];
         let line = uncomment(raw);
@@ -167,6 +168,14 @@ pub(super) fn prepare(
         let mut parent = line.len().saturating_sub(value.len());
         if let Some(rest) = value.strip_prefix("--- ").or_else(|| value.strip_prefix("---\t")) {
             value = rest.trim_start_matches(horizontal);
+        }
+        // An explicit root scalar indent is relative to the document, not
+        // to its header or a standalone anchor on an earlier line.
+        if at_root {
+            if value.starts_with('|') || value.starts_with('>') {
+                parent = 0;
+            }
+            at_root = value == "---" || value.starts_with('%') || super::standalone_anchor(value)?;
         }
         while item(value) && value.len() > 1 {
             let rest = value

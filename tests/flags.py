@@ -1272,9 +1272,26 @@ class Flags(unittest.TestCase):
                     self.check(read, source, expected)
                     self.check(convert, source, expected)
 
-        for source, error in [(b" &r\n[1]\n[2]\n", b"unexpected YAML indentation"),
-                              (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
-                              (b"key: &r\n[1]\n", b"expected YAML mapping")]:
+        for source, expected in [
+            (b"   &r\n  |2-\n    x\n", b'"  x"\n'),
+            (b"---\n   &r # root\n\n  >2-\n    x\n", b'"  x"\n'),
+            (b"    &r\n   alpha\n  beta\n", b'"alpha beta"\n'),
+            (b" &r\n[1, [2], \"]\"]\n", b'[1,[2],"]"]\n'),
+            (b' &r\n{x: {y: "}"}}\n', b'{"x":{"y":"}"}}\n'),
+        ]:
+            with self.subTest(source=source):
+                self.check(read, source, expected)
+                self.check(convert, source, expected)
+
+        invalid = [
+            (b" &r\n[1]\n[2]\n", b"unexpected YAML indentation"),
+            (b" &r\nabc\nx: 1\n", b"unexpected YAML mapping"),
+            (b" &r\n[1] [2]\n", b"unexpected content after YAML collection"),
+            (b" &r\n{x: 1} {y: 2}\n", b"unexpected content after YAML collection"),
+            (b" &r\n[*missing]\n", b"unknown YAML alias: missing"),
+            (b"key: &r\n[1]\n", b"expected YAML mapping"),
+        ]
+        for source, error in invalid:
             for args in (read, convert):
                 with self.subTest(source=source, args=args):
                     p = subprocess.run([self.program, *args], input=source, capture_output=True, timeout=10)
@@ -1286,11 +1303,12 @@ class Flags(unittest.TestCase):
             path.write_bytes(b" &r\n[&p 1, *p]\n")
             self.check(edit)
             self.check(read, path.read_bytes(), b"[1,1]\n")
-            malformed = b" &r\n[1]\n[2]\n"
-            path.write_bytes(malformed)
-            self.check(edit, status=5)
-            self.assertEqual(path.read_bytes(), malformed)
-            self.assertEqual(list(Path(tmp).iterdir()), [path])
+            for malformed, _ in invalid:
+                with self.subTest(malformed=malformed):
+                    path.write_bytes(malformed)
+                    self.check(edit, status=5)
+                    self.assertEqual(path.read_bytes(), malformed)
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
 
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],
