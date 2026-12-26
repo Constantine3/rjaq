@@ -838,6 +838,34 @@ class ReportChecks(unittest.TestCase):
             ]],
         ])
 
+    def test_response_payload_reads_and_merge_depth(self):
+        name = "performance/response.txt"
+        rows = self.response["encoded_rows"]
+        # At most 127 deltas plus record storage fit per run. In the first
+        # two layers at most 7 and 63 slots can terminate at such runs.
+        minimum = rows + (rows - 7 * 127) + (rows - 63 * 127)
+        maximum = rows * self.response["merge_passes"]
+
+        def report(**change):
+            return self.prefix + repr(dict(self.response, **change)) + "\n"
+
+        self.reject_text(name, [
+            report(payload_buffers=0), report(payload_buffers=rows),
+            report(payload_buffers=minimum - 1), report(payload_buffers=maximum + 1),
+            report(merge_passes=2), report(merge_passes=7), report(merge_passes=rows + 1),
+            # Three passes cannot account for the original 150,000 reads.
+            report(merge_passes=3), report(merge_passes=3, payload_buffers=3 * rows + 1),
+        ])
+        for text in (report(), report(payload_buffers=minimum), report(payload_buffers=maximum),
+                     report(merge_passes=3, payload_buffers=3 * rows), report(merge_passes=6)):
+            with self.subTest(text=text):
+                (self.root / name).write_text(text)
+                self.assertEqual(self.verify(fresh=True), self.digest)
+                self.assertEqual(self.verify(), self.digest)
+                with zipfile.ZipFile(self.archive) as bundle:
+                    self.marker.write_bytes(bundle.read("verified.sha256"))
+                self.assertEqual(self.verify(), self.digest)
+
     def test_direct_merge_io_near_limit(self):
         for spare in (0, 3):
             stats = dict(self.response, peak_bytes=self.response["limit_bytes"] - spare, peak_merge_bytes=0)

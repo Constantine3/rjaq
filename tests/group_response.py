@@ -16,6 +16,38 @@ OUTPUT_BYTES = CHUNKS * CHUNK_BYTES + 1
 SUMMARY = f"{CHUNKS * CHUNK_BYTES >> 20} MiB response matched under a {ADDRESS_MIB} MiB address space limit"
 
 
+def response_bounds():
+    """Bounds for this single sorter in src/aggregate/spill.rt, not arbitrary group plans."""
+    fan_in = 8
+    # A buffered row owns at least its delta plus a nonempty record slot.
+    # At distance k from the final merge there are at most fan_in**k runs.
+    # Until they can hold all chunks, at least one must be an intermediate
+    # run. Rows outside the other slots need at least one more payload read.
+    per_run = (LIMIT_BYTES - 1) // CHUNK_BYTES
+    slots = fan_in
+    minimum = 1
+    reads = CHUNKS
+    while slots * per_run < CHUNKS:
+        reads += CHUNKS - (slots - 1) * per_run
+        minimum += 1
+        slots *= fan_in
+
+    # enqueue carries equal levels in base eight, so a level k costs 8**k
+    # nonempty initial runs. visit adds the last buffer, then combines tails
+    # of eight until the final merge. Each tail reaches a higher original
+    # level than the previous tail (at most seven per level plus the buffer).
+    # Reaching depth d before the final result needs either a level d-1
+    # carry or a tail starting at level d-2 with another run at least that
+    # high outside it. Either way there are at least 2 * 8**(d-2) leaves.
+    maximum = 2
+    while 2 * fan_in ** (maximum - 1) <= CHUNKS:
+        maximum += 1
+    return minimum, maximum, reads
+
+
+MIN_PASSES, MAX_PASSES, MIN_READS = response_bounds()
+
+
 def valid_stats(stats):
     if not isinstance(stats, dict):
         return False
@@ -40,7 +72,12 @@ def valid_stats(stats):
             # down. Direct I/O is possible only with fewer than four bytes free.
             and (stats["peak_merge_bytes"] > 0 or LIMIT_BYTES - stats["peak_bytes"] < 4)
             and stats["peak_group_rows"] <= stats["input_rows"]
-            and stats["merge_passes"] > 1 and stats["spill_bytes"] >= OUTPUT_BYTES
+            and MIN_PASSES <= stats["merge_passes"] <= MAX_PASSES
+            # Each encoded row is read once per merge on its path, even
+            # with direct I/O. This sorter always has a final buffered run
+            # alongside earlier spills, so the last merge counts as a pass.
+            and MIN_READS <= stats["payload_buffers"] <= CHUNKS * stats["merge_passes"]
+            and stats["spill_bytes"] >= OUTPUT_BYTES
             and stats["materialized"] is False)
 
 
