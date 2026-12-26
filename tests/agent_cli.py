@@ -236,6 +236,20 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_uri_escape_boundaries(self):
+        cases = [
+            ("%2f", b"/"), ("%2F", b"/"), ("%aB%00%FF", b"\xab\x00\xff"),
+            ("%%2f", b"%/"), ("%2%41", b"%2A"),
+            ("%", b"%"), ("%2", b"%2"), ("%g0", b"%g0"), ("%0g", b"%0g"),
+            ("%E9%9B%AA%E5%B1%B1", "雪山".encode()),
+        ]
+        data = b"".join(json.dumps(text).encode() + b"\n" for text, _ in cases)
+        expected = b"".join(decoded + b"\n" for _, decoded in cases)
+        for query in ("@urid", 'format("urid")', "decode_uri"):
+            with self.subTest(query=query):
+                p = run(self.program, ["-r", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_dynamic_formatter(self):
         for name, data, want in [
             ("text", b'"hello"', b'"hello"\n'),
@@ -439,8 +453,15 @@ class AgentCLI(unittest.TestCase):
         help_text = run(self.program, ["--help"]).stdout.decode()
         flags = re.findall(r"^  (?:(-\w), |    )(--[\w-]+)\s", help_text, re.M)
         self.assertEqual(sorted(long for _, long in flags), names)
-        self.assertEqual(sorted(short for short, _ in flags if short),
-                         sorted("-n -R -s -a -c -r -j -S -C -M -o -i -f -L -e -h -V".split()))
+        aliases = {
+            "-n": "--null-input", "-R": "--raw-input", "-s": "--slurp",
+            "-a": "--ascii-output", "-c": "--compact-output", "-r": "--raw-output",
+            "-j": "--join-output", "-S": "--sort-keys", "-C": "--color-output",
+            "-M": "--monochrome-output", "-o": "--output", "-i": "--in-place",
+            "-f": "--from-file", "-L": "--library-path", "-e": "--exit-status",
+            "-h": "--help", "-V": "--version",
+        }
+        self.assertCountEqual([(short, long) for short, long in flags if short], aliases.items())
         values = {
             "--arg": ["x", "text"], "--argjson": ["x", "1"], "--from": ["json"],
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
@@ -636,6 +657,43 @@ class AgentCLI(unittest.TestCase):
                     self.assertNotIn("code", event)
                 if category in ("input", "compile"):
                     self.assertEqual(event["code"], "invalid_input" if category == "input" else "invalid_filter")
+
+    def test_caught_input_does_not_label_later_errors(self):
+        def failure(codec, data, query):
+            args = ["--from", codec, "-nc", query]
+            p = run(self.program, ["--json-errors", *args], data)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertEqual(len(p.stderr.splitlines()), 1)
+            event = json.loads(p.stderr)
+            self.assertEqual((event["kind"], event["status"]), ("diagnostic", 5))
+            plain = run(self.program, args, data)
+            self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
+                             (5, b"", ("Error: " + event["message"] + "\n").encode()))
+            return event
+
+        for codec, text in [("yaml", "["), ("toml", "x = ["), ("xml", "<x>")]:
+            with self.subTest(codec=codec):
+                data = text.encode()
+                parse = f"{json.dumps(text)} | from{codec}"
+                direct = failure(codec, data, "input")
+                self.assertEqual((direct["category"], direct["code"]), ("input", "invalid_input"))
+                local = failure(codec, data, parse)
+                self.assertEqual(local["message"], direct["message"])
+                self.assertEqual(local["category"], "evaluation")
+                self.assertNotIn("code", local)
+                for read in ("input", "inputs", "reduce inputs as $x (0; . + $x)"):
+                    if read != "input":
+                        self.assertEqual(failure(codec, data, read), direct)
+                    self.assertEqual(failure(codec, data, f"(try {read} catch empty), ({parse})"), local)
+                p = run(self.program, ["--json-errors", "--from", codec, "-nc", 'try input catch "ok"'], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"ok"\n', b""))
+
+        direct = failure("json", b"[", "input")
+        self.assertEqual((direct["line"], direct["byte"], direct["code"]), (1, 1, "invalid_input"))
+        later = failure("json", b"[", 'try input catch error("other")')
+        self.assertEqual(later, failure("json", b"[", 'error("other")'))
+        for field in ("code", "line", "byte", "column", "path"):
+            self.assertNotIn(field, later)
 
     def test_group_error_codes(self):
         query = "group_by(.) | map(length)"

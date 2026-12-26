@@ -144,6 +144,53 @@ python3 tests/upgrade.py --before "$stable" --after "$dev" --discovery after --c
 只有两端都必须与当前源码清单完全一致时，才使用 `--discovery both --current-inventory`。
 上一发行版的选项可能更少。
 
+## 离线查看已发布的升级报告
+
+将 [0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) 发布页中的
+`rjaq-linux-x86_64` 和 `verification.zip` 放在当前目录。发布页的 `SHA256SUMS`
+用于核对可执行文件。下面的 Python 3 示例先用发布说明中单独列出的 SHA-256 核对压缩包，
+再在内存中读取 `upgrade.json`，确认本地可执行文件与报告中的候选程序一致。
+整个过程无需运行新旧程序。
+
+```sh
+python3 - <<'PY'
+import hashlib, io, json, zipfile
+from collections import Counter
+from pathlib import Path
+
+archive = Path("verification.zip").read_bytes()
+digest = "42658b0451cc32e03cbc07c8f08d03789ee04de4c40075e38bc734507f4d892e"
+if hashlib.sha256(archive).hexdigest() != digest:
+    raise SystemExit("archive digest mismatch")
+with zipfile.ZipFile(io.BytesIO(archive)) as evidence:
+    report = json.loads(evidence.read("upgrade.json"))
+if report.get("schema") != 2:
+    raise SystemExit("unexpected upgrade schema")
+binary = Path("rjaq-linux-x86_64").read_bytes()
+if hashlib.sha256(binary).hexdigest() != report["after"]["sha256"]:
+    raise SystemExit("candidate digest mismatch")
+
+rows = report["cases"]
+print(report["before"]["version"], "->", report["after"]["version"])
+for outcome, count in sorted(Counter(row["outcome"] for row in rows).items()):
+    print(outcome, count)
+for row in rows:
+    if row["outcome"] != "pass":
+        print(row["id"], row["outcome"])
+PY
+```
+
+```text
+0.16.0 -> 0.17.0
+addition 1
+pass 21
+explain addition
+```
+
+唯一的新增项是 `explain`。这份 schema 2 报告没有 `discovery` 行。用源码工具对比时，
+如果要求检查选项清单，即使版本号相同也可能生成 schema 3 报告。
+若摘要不符或不认识报告格式，请停止判断，核对发布文件和对应的报告格式后再使用结果。
+
 ## 记录升级决策
 
 - **有意变更。** 可沿用上面的点文件示例，记录最后正常版本、首个发生变化的版本、

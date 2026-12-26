@@ -8,20 +8,35 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
+  `+1#y` survive a read or an in-place edit. In `12 # note` the space
+  still separates the number from the comment.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
+- With `--json-errors`, catching an input error now discards its location
+  and `invalid_input` code. A later evaluation error with the same message
+  keeps its own category.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
+- XML round trips preserve quoted `SYSTEM` and `PUBLIC` identifiers.
+  The `doctype.external` string now includes the quotes. Supply them in
+  [constructed values](docs/guide.md) too. Unquoted identifiers fail on output.
 - [Release verification](docs/guide.md) now checks the option counts and
   digests in `upgrade.json` when sealing and repacking later candidates.
   The 0.17.0 archive keeps its original 22 cases.
-- For syntax errors in imported module headers, `--json-errors` reports
-  the failing module in `file` and its full-source UTF-8 offset in `byte`.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
+- For syntax errors in imported module headers, `--json-errors` reports
+  the failing module in `file` and its full-source UTF-8 offset in `byte`.
+- YAML output quotes keys and strings containing U+FEFF so a data character
+  cannot be mistaken for a byte order mark or expose a document marker.
+- YAML output with `--indent 0` uses flow style to keep nested mappings
+  and sequences intact, including when the output filename selects YAML.
+- YAML reads a mapping or sequence following a standalone root anchor as
+  a collection. An identity edit now preserves its structure.
 
 ## [v0.17.0](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0) · 2026-12-25
 

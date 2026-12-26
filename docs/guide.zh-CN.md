@@ -120,6 +120,24 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### 构造 XML 文档类型声明
+
+在开发版中，`doctype.external` 会保留每个标识符两边的引号，例如
+`SYSTEM "example.dtd"`。可以使用单引号或双引号。读取器不会打开 DTD 文件，
+也不会展开实体引用。
+
+如果脚本构造的是 `PUBLIC One two three.dtd`，请从原始 XML 或生成程序中找回两个标识符。
+旧字符串可能表示 `PUBLIC "One two" "three.dtd"`，也可能表示
+`PUBLIC "One" "two three.dtd"`。写入器会拒绝未加引号的标识符。
+若原意是第一种，请传入以下 JSON。
+
+```sh
+printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd\""}}' '{"t":"x"}' |
+  rjaq --to xml .
+# <!DOCTYPE x PUBLIC "One two" "three.dtd">
+# <x/>
+```
+
 ### 查询可执行文件支持的选项
 
 在支持此功能的开发构建上单独运行以下命令。0.17.0 发行版尚不支持该选项。

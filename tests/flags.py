@@ -328,6 +328,35 @@ class Flags(unittest.TestCase):
         self.check(["-c", "map(tobytes) | toyaml | fromyaml"], b'[[],[0]]', b'[b"",b"\\x00"]\n')
         self.check(["--from", "yaml"], b"!!int", status=5)
 
+    def test_yaml_numeric_prefixes_with_attached_hash(self):
+        plain = b'+1#x: a\n+1#y: b\n'
+        quoted = b'"+1#x": a\n"+1#y": b\n'
+        expected = b'{"+1#x":"a","+1#y":"b"}\n'
+        read = ["--from", "yaml", "-c", "."]
+        for source in (plain, quoted, b'{+1#x: a, +1#y: b}'):
+            with self.subTest(source=source):
+                self.check(read, source, expected)
+        self.check(["-c", "toyaml | fromyaml"], expected, expected)
+        self.check(["-Rsc", "fromyaml"], plain, expected)
+        for flags in ([], ["-c"]):
+            with self.subTest(flags=flags):
+                p = subprocess.run([self.program, "--from", "yaml", "--to", "yaml", *flags, "."],
+                                   input=quoted, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stderr), (0, b""))
+                self.check(read, p.stdout, expected)
+        self.check(read, b'v: 12#ref\nw: 12 # note\n', b'{"v":"12#ref","w":12}\n')
+        self.check(read, b'[12#ref, +1#x, -2.5#part, 3e2#ref, 1.e2#tag, "+1", +1, -2, 3e2]',
+                   b'["12#ref","+1#x","-2.5#part","3e2#ref","1.e2#tag","+1",1,-2,3e2]\n')
+        self.check(["-c", "."], b'12#ref', b'12\n')
+        self.check(["--from", "toml", "-c", "."], b'n = 12#ref', b'{"n":12}\n')
+        for source in (plain, quoted):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "keys.yaml"
+                path.write_bytes(source)
+                self.check(["--from", "yaml", "--to", "yaml", "-i", ".", str(path)])
+                self.check(read, path.read_bytes(), expected)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_yaml_exponent_after_point(self):
         self.check(["--from", "yaml", "-c", "map(. + 0)"], b"[1.e2, -2.E+3, !!float +3.e-1]",
                    b"[100.0,-2000.0,0.3]\n")
@@ -373,6 +402,30 @@ class Flags(unittest.TestCase):
             self.check(["-c", "--from", "yaml"], doc, data)
             self.check(["-c", "toyaml | fromyaml"], data, data)
 
+    def test_yaml_bom_is_data_in_strings(self):
+        read = ["-cs", "--from", "yaml", "."]
+        self.check(read, b"\xef\xbb\xbf---\nx: 1\n", b'[{"x":1}]\n')
+        for text in ("\ufeff", "\ufeffstart", "\ufeff\ufeffstart", "in\ufeffside",
+                     "\ufeff--- x", "\ufeff... x"):
+            scalar = json.dumps(text, ensure_ascii=False).encode()
+            quoted = json.dumps(text).encode()
+            mapping = b'{' + scalar + b':' + scalar + b',"x":2}'
+            with self.subTest(text=text):
+                for data in (scalar, mapping):
+                    self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+                    for flags in ([], ["-c"]):
+                        p = subprocess.run([self.program, *flags, "--to", "yaml", "."],
+                                           input=data, capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stderr), (0, b""))
+                        self.check(read, p.stdout, b"[" + data + b"]\n")
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp, "keys.yaml")
+                    path.write_bytes(quoted + b": " + quoted + b"\nx: 2\n")
+                    self.check(["-i", "--to", "yaml", ".", path])
+                    self.check(read, path.read_bytes(), b"[" + mapping + b"]\n")
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_yaml_marker_prefixes(self):
         for marker in (b"---", b"..."):
             for space in (b" ", br"\t"):
@@ -417,6 +470,49 @@ class Flags(unittest.TestCase):
         for node in (b'{"pi":{"target":"t","name":"a"}}',
                      b'{"doctype":{"name":"n","target":"a"}}'):
             self.check(["--to", "xml"], node, status=2)
+
+    def test_xml_doctype_identifiers(self):
+        read = ["--from", "xml", "-c", "."]
+        write = ["--from", "xml", "--to", "xml"]
+        for external, internal in [
+            ("", ""),
+            ('SYSTEM "example.dtd"', ""),
+            ("""SYSTEM 'a "quoted" file.dtd'""", ""),
+            ('PUBLIC "One two" "three.dtd"', ""),
+            ('PUBLIC "One" "two three.dtd"', ""),
+            ("PUBLIC 'One two' \"three.dtd\"", '<!ENTITY msg "hello">'),
+        ]:
+            with self.subTest(external=external):
+                declaration = {"name": "x"}
+                if external:
+                    declaration["external"] = external
+                if internal:
+                    declaration["internal"] = internal
+                subset = f" [{internal}]" if internal else ""
+                header = f"<!DOCTYPE x{(' ' + external) if external else ''}{subset}>\n"
+                content = "&msg;" if internal else "text"
+                data = (header + f"<!--ok-->\n<x>{content}</x>\n").encode()
+                nodes = [{"doctype": declaration}, {"comment": "ok"}, {"t": "x", "c": [content]}]
+                expected = b"".join(json.dumps(node, separators=(",", ":")).encode() + b"\n"
+                                    for node in nodes)
+                self.check(read, data, expected)
+                self.check(["--to", "xml", "."], expected, data)
+                p = subprocess.run([self.program, *write, "."], input=data, capture_output=True, timeout=10)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, data, b""))
+                self.check(read, p.stdout, expected)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "document.xml"
+                    path.write_bytes(data)
+                    self.check([*write, "-i", ".", str(path)])
+                    self.check(read, path.read_bytes(), expected)
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        for bad in ("SYSTEM bare.dtd", "PUBLIC One two three.dtd", 'PUBLIC "missing"',
+                    'SYSTEM "unclosed', 'SYSTEM "x" junk', 'PUBLIC "a""b"'):
+            with self.subTest(bad=bad):
+                self.check(read, f"<!DOCTYPE x {bad}><x/>".encode(), status=5)
+                node = {"doctype": {"name": "x", "external": bad}}
+                self.check(["--to", "xml", "."], json.dumps(node).encode(), status=2)
 
     def test_xml_attribute_quotes(self):
         for document in [
@@ -1103,6 +1199,57 @@ class Flags(unittest.TestCase):
         for encoded in ("f814", "f815", "f816", "81f814", "9ff815ff", "a16161f816"):
             with self.subTest(encoded=encoded):
                 self.check(args, bytes.fromhex(encoded), status=5)
+
+    def test_yaml_zero_indent(self):
+        data = b'{"outer":{"x":1},"x":2}\n[{"box":[1,{"x":3}]}]\n'
+        flow = b'---\n{outer: {x: 1}, x: 2}\n...\n---\n[{box: [1, {x: 3}]}]\n...\n'
+        opts = ["--to", "yaml", "--indent", "0"]
+        self.check([*opts, "."], data, flow)
+        self.check(["-c", *opts, "."], data, flow)
+        self.check(["--from", "yaml", "-c", "."], flow, data)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "records.yaml"
+            self.check(["--indent", "0", "-o", str(path), "."], data)
+            self.check(["--from", "yaml", "-c", "."], path.read_bytes(), data)
+
+        first = data.splitlines()[0]
+        self.check(["--to", "yaml", "--indent", "1", "."], first,
+                   b"---\nouter:\n x: 1\nx: 2\n...\n")
+        self.check(["--indent", "0", "."], first, b'{\n"outer": {\n"x": 1\n},\n"x": 2\n}\n')
+        self.check(["--check", *opts, "."], data)
+        self.check(["--explain", *opts, "."], data,
+                   b'{"file":"<stdin>","format":"json","plan":"records","streaming":true,'
+                   b'"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}\n')
+
+    def test_yaml_standalone_root_anchor(self):
+        read = ["--from", "yaml", "-c", "."]
+        for prefix in (b"&root\n", b"--- &root\n", b"---\n&root # collection\n"):
+            for indent in (b"", b"  "):
+                for lines, expected in [
+                    ([b"x: 1", b"y: 2"], b'{"x":1,"y":2}\n'),
+                    ([b"- a", b"- b"], b'["a","b"]\n'),
+                    ([b"base: &v", b"  n: true", b"copy: *v"], b'{"base":{"n":true},"copy":{"n":true}}\n'),
+                    ([b"- &v", b"  n: 1", b"- *v"], b'[{"n":1},{"n":1}]\n'),
+                ]:
+                    source = prefix + b"".join(indent + line + b"\n" for line in lines)
+                    with self.subTest(source=source):
+                        self.check(read, source, expected)
+                        self.check(["-Rsc", "fromyaml"], source, expected)
+                        with tempfile.TemporaryDirectory() as tmp:
+                            path = Path(tmp, "root.yaml")
+                            path.write_bytes(source)
+                            self.check(["-i", "--to", "yaml", ".", path])
+                            self.check(read, path.read_bytes(), expected)
+                            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+        self.check(read, b"&r\nfirst\n  second\n", b'"first second"\n')
+        self.check(read, b"&r\n", b"null\n")
+        self.check(read, b"&r {a: &v 1, b: *v}\n", b'{"a":1,"b":1}\n')
+        self.check(read, b"&r\nx: *r\n", status=5)
+        self.check(read, b"&r\nx: 1\n---\n*r\n", b'{"x":1}\n', status=5)
+        for prefix in (b"", b"&r\n"):
+            self.check(["-c", "--from", "yaml", "length"], prefix + b"- " * 127 + b"1\n", b"1\n")
+            self.check(read, prefix + b"- " * 128 + b"1\n", status=5)
 
     def test_yaml(self):
         self.check(["--from", "yaml", "-c"],

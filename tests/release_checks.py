@@ -681,6 +681,48 @@ class ReportChecks(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), b"")
         self.assertFalse(self.archive.exists())
 
+    def test_duplicate_report_fields(self):
+        control = b'{"a":"same","nested":{"a":"same","b":"same"}}\n'
+        self.assertEqual(list(release.report_rows("test.jsonl", control)),
+                         [("test.jsonl line 1", json.loads(control))])
+        reports = [(self.report, "passed", True, False)]
+        for suite, rows in self.rows.items():
+            path = self.root / f"performance/{suite}.jsonl"
+            reports.extend([(path, "ms", rows[1]["ms"], -3), (path, "spill_bytes", 0, -1)])
+        for path, field, valid, invalid in reports:
+            original = path.read_bytes()
+            lines = original.splitlines(keepends=True)
+            key = json.dumps(field) + ": "
+            good, bad = [(key + json.dumps(value)).encode() for value in (valid, invalid)]
+            self.assertIn(good, lines[1])
+            for pair in ((bad, good), (good, bad), (good, good)):
+                with self.subTest(report=path.name, field=field, pair=pair):
+                    row = lines[1].replace(good, b", ".join(pair), 1)
+                    path.write_bytes(b"".join([lines[0], row, *lines[2:]]))
+                    with self.assertRaisesRegex(ValueError, "line 2.*duplicate field") as caught:
+                        self.verify(fresh=True)
+                    self.assertIn(str(path.relative_to(self.root)), str(caught.exception))
+                    self.assertNotIn(row.decode().strip(), str(caught.exception))
+                    self.assertEqual(self.marker.read_bytes(), b"")
+                    self.assertFalse(self.archive.exists())
+            path.write_bytes(original)
+
+    def test_duplicate_report_fields_on_repack(self):
+        self.verify(fresh=True)
+        self.archive = self.root / "repacked.zip"
+        for path, field in [(self.report, b'"passed": true'),
+                            (self.root / "performance/groups.jsonl", b'"spill_bytes": 0')]:
+            with self.subTest(report=path.name):
+                original, manifest = path.read_bytes(), self.marker.read_text()
+                digest = release.sha(path)
+                path.write_bytes(original.replace(field, field + b", " + field, 1))
+                self.marker.write_text(manifest.replace(digest, release.sha(path)))
+                with self.assertRaisesRegex(ValueError, "line 1.*duplicate field"):
+                    self.verify()
+                self.assertFalse(self.archive.exists())
+                path.write_bytes(original)
+                self.marker.write_text(manifest)
+
     def test_upstream_inventory(self):
         self.verify(fresh=True)
         self.reject_upstream(jsonl([dict(binary_sha256=self.digest, passed=True)]), "line 1.*suite")

@@ -283,12 +283,21 @@ fn number(s: &str, toml: bool) -> Option<Value> {
         let exp = exp.strip_prefix('+').unwrap_or(exp);
         return Some(Value::Decimal(format!("{}{}.0e{}", sign, whole, exp)));
     }
-    if let Ok(v @ (Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_))) =
-        cli::single(raw)
-    {
-        if !body.is_empty() && body.as_bytes()[0].is_ascii_digit() {
-            return Some(v);
+    // The YAML scanner has already removed separated comments. A second
+    // XJON read would skip an attached suffix such as the #x in +1#x.
+    let parsed = if toml {
+        cli::single(raw).ok()
+    } else {
+        let mut pos = 0;
+        match json::parse_next(raw, &mut pos) {
+            Ok(value) if pos == raw.len() => value,
+            _ => None,
         }
+    };
+    if let Some(v @ (Value::Int(_) | Value::Big(_) | Value::Decimal(_) | Value::Float(_))) = parsed
+        && body.as_bytes().first().is_some_and(|c| c.is_ascii_digit())
+    {
+        return Some(v);
     }
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = body.strip_prefix(prefix) {
@@ -760,6 +769,16 @@ fn document(text: &str) -> Result<Option<Value>, String> {
         return Ok(Some(Value::Null));
     }
     let mut pos = 0;
+    // A standalone anchor decorates the root collection. It does not add
+    // a nesting level, and no later node can refer to the completed root.
+    if let [(_, first, _), (_, next, _), ..] = lines.as_slice()
+        && let Some(after) = first.strip_prefix('&')
+        && colon(first).is_none()
+        && anchor(after)?.1.is_empty()
+        && (item(next) || next == "?" || colon(next).is_some())
+    {
+        pos = 1;
+    }
     let value = block(&lines, &mut pos, 0, &mut Vec::new())?;
     if pos != lines.len() {
         return Err("unexpected YAML indentation".to_string());
