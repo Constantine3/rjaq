@@ -19,7 +19,9 @@ where you can download the binaries and checksums. Dates are in UTC.
   still separates the number from the comment.
 - [Division of very large integers](docs/guide.md) keeps finite fractions
   even if an operand would overflow binary64. The extra precision costs
-  time for inputs with 309 or more digits.
+  time for inputs with 309 or more digits. In the [local check](docs/ai-benchmarks.md#wide-integer-division),
+  6,000 wide records took about 42 ms longer. Median peak RSS rose by
+  40 KiB for both small and wide inputs.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).

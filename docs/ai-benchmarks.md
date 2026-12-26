@@ -197,6 +197,59 @@ test column-zero boundaries separately, following
 [the YAML document marker rule](https://yaml.org/spec/1.2.2/#912-document-markers).
 This one document says nothing about parser throughput or general YAML support.
 
+### Wide integer division
+
+On 2026-12-26 we replayed [the scaling example and its exclusions](https://github.com/Constantine3/rjaq/issues/400).
+The [raw probes and timings](benchmarks/integer-division-2026-12-26.json)
+record the two development revisions, binary digests, exact commands,
+input bytes, diagnostics and exit status. We rechecked the latest release
+tags and executable hashes against [the tool inventory](benchmarks/tool-survey-2026-12-26.json)
+and the rjaq asset against its release and formula. qj uses its tagged
+source build. The original issue covers additional modes outside this replay.
+
+For either scale the expected result is `[1.25,0.75,-2.5]`. Use
+`float(Fraction(a, b))` in Python as the numerical oracle. Only the new
+development build passed both scales. Exclude all of these alternatives
+from speed comparisons for this operation.
+
+| Command family | Observation and decision |
+|---|---|
+| Identical filter and flags, published rjaq, earlier build and jaq | Small control passed. Wide input gave `[NaN,0.0,-Infinity]`. Round the ratio before converting either operand. |
+| Identical, jq, stable gojq and qj | Small passed. Wide gave null, zero and a saturated negative value. Keep these as compatibility controls. The [gojq development fix](https://github.com/itchyny/gojq/pull/362) is separate from the tested release. |
+| Identical, sjq and zq | Small passed. Both rejected a wide number. zq also accepted the truncated array. Keep independent input checks. |
+| Native yq JSON options | Small passed, wide input failed while decoding. Exclude this reader for large integer ratios. |
+| jj path probe | No division result for either input. Path lookup cannot substitute for this query. |
+
+To reproduce the local cost check, generate each file once and redirect it
+into each proof-checked executable. For a single probe use one copy. Remove
+the final closing bracket of the small record for the malformed control.
+
+```sh
+python3 - <<'PY'
+import json
+from pathlib import Path
+for name, n, count in [('small', 1, 80000), ('wide', 5 * 10**307, 6000)]:
+    row = json.dumps([[5*n,4*n],[3*n,4*n],[-5*n,2*n]], separators=(',', ':')) + '\n'
+    Path(name + '.jsonl').write_bytes(row.encode() * count)
+PY
+taskset -c 12 rjaq -c 'map(.[0] / .[1])' < wide.jsonl
+```
+
+One process used one CPU on Linux with cached file input and captured
+stdout. After one warmup per build, alternate the order for eight rounds.
+Time each invocation with Python's monotonic performance counter around
+GNU time, record peak RSS and file I/O, and verify the complete output
+against that build's probe. All timed calls exited 0 with empty stderr.
+
+| Records | Earlier median | Updated median | Median peak RSS, KiB |
+|---|---:|---:|---:|
+| 80,000 small | 776.168 ms | 759.343 ms | 2,584 → 2,624 |
+| 6,000 wide | 103.799 ms (wrong result) | 145.928 ms | 2,712 → 2,752 |
+
+Small-input samples overlap. The wide fix cost about 42 ms here and
+median peak RSS rose by 40 KiB in each case. The earlier wide result is
+included solely to quantify the cost of correcting it.
+
 ## Reproduce the comparison
 
 Use the Linux x86-64 downloads from [rjaq 0.14.0](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0),
