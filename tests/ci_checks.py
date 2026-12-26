@@ -16,6 +16,17 @@ from planner import check_group_limit, group_limit_cases
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_maintainer_commands():
+    # Both pages could lose the same command and still match each other.
+    for name in ("AGENTS.md", "AGENTS.zh-CN.md"):
+        page = (ROOT / name).read_text(encoding="utf-8")
+        blocks = re.findall(r"^```sh\n(.*?)^```$", page, re.M | re.S)
+        commands = {line for block in blocks for line in block.splitlines()}
+        for required in ('python3 scripts/release.py verify "$tag"', "python3 scripts/check-dialect.py"):
+            if required not in commands:
+                raise AssertionError(f"{name} is missing the required command {required}")
+
+
 def check_floating_answers():
     check_floating("acosh", 1, b"[0.0]", b"[0]")
     check_floating("cos", 0, b"[1]", b"[1.0000000000005]")
@@ -325,6 +336,7 @@ def check_benchmarks(work, check):
 
 
 def main():
+    check_maintainer_commands()
     subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
     check_floating_answers()
     subprocess.run([sys.executable, ROOT / "tests/stable_checks.py"], check=True)
