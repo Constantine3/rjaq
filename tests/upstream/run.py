@@ -270,9 +270,14 @@ def parse_case_rows(lines, suite):
     return rows
 
 
+def load_case_log(log, suite):
+    with log.open(encoding="utf-8", newline="\n") as fh:
+        return parse_case_rows(fh, suite)
+
+
 def run_suite(work, candidate, timeout, name, executable):
     log = work / "cases.jsonl"
-    log.write_text("")
+    log.write_text("", encoding="utf-8")
     env = dict(os.environ, RJAQ_BINARY=str(candidate), RJAQ_TIMEOUT=str(timeout), RJAQ_LOG=str(log))
     cwd = work / name.parts[0]
     listed = subprocess.check_output([executable, "--list"], cwd=cwd, text=True)
@@ -282,8 +287,7 @@ def run_suite(work, candidate, timeout, name, executable):
     if cp.returncode:
         print(cp.stdout)
         cp.check_returncode()
-    # #201 separately changes which physical lines are passed to this parser.
-    rows = parse_case_rows(log.read_text().splitlines(), name)
+    rows = load_case_log(log, name)
     if not tests or tests != {r["test"] for r in rows}:
         raise RuntimeError(f"{name}: collected cases differ from libtest inventory")
     return rows

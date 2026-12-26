@@ -453,6 +453,36 @@ fn typed_error_and_paths() {
     check("try error({x:1}) catch .x", "null", &["1"]);
     check("[path(.[] // .)]", "[null,2]", &["[[0],[1]]"]);
 }
+
+#[test]
+#[unconfined]
+fn path_alternatives_propagate_unlocated_reader_errors() {
+    for code in [
+        "path(.[input] // .x)",
+        "(.[inputs] // .x) = 1",
+        "(.[input] // .x) |= .",
+    ] {
+        let mut options = cli::Options::default();
+        options.filter = Some(code.to_string());
+        let mut vars = Vec::new();
+        let expr = cli_modules::load(&options, &mut vars).unwrap();
+        let runtime = eval::Runtime::reader(vars, Box::new(|| {
+            Err((2, "reader failed".to_string()))
+        }));
+        let mut emitted = false;
+        let result = eval::run_cli(&expr, &json::Value::Null, &runtime, &mut |_| {
+            emitted = true;
+            Ok(())
+        });
+        let (status, message) = result.unwrap_err();
+        assert_eq!(status, 2);
+        assert_eq!(message, "reader failed");
+        assert!(!emitted);
+    }
+    check("path(.a // .x)", r#"{"a":false}"#, &[r#"["x"]"#]);
+    check("path(.a // .x)", r#"{"a":null}"#, &[r#"["x"]"#]);
+}
+
 #[test]
 #[unconfined]
 fn deep_tail_calls_release_stack_frames() {

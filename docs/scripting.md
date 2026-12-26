@@ -181,6 +181,20 @@ The default release cases stay unchanged.
 python3 tests/upgrade.py --before "$dev" --after "$candidate" --case record-io --output record-io
 ```
 
+## Protect edits that select a path with `//`
+
+On 0.17.0, `path(.[input] // .x)` can consume a read error while choosing
+the left branch. A retry sees end of input. With `-n`, the command can
+exit 0 and replace an existing `-i` or `-o` file with zero bytes.
+Use disposable copies to check an older binary.
+
+Development builds propagate uncaught reads from `input` and `inputs`
+through `path`, `=` and `|=`. Malformed data returns 5 and a failed read
+returns 2. The affected input or output file keeps its original bytes,
+and a new destination stays absent. Earlier stdout can still be visible.
+An explicit `try … catch` can handle the error. A false or null value
+still selects the fallback.
+
 ## Inspect the published upgrade report offline
 
 Start with `rjaq-linux-x86_64` and `verification.zip` from
