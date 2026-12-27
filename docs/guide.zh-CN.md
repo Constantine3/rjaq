@@ -374,6 +374,30 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
 
+对于有效输入，如果用 `--arg`、`--rawfile`、`--slurpfile` 或 `--argjson`
+多次绑定同一个名称，rjaq 0.17.0 会按这个固定顺序应用它们，与它们在命令行中
+出现的顺序无关，该固定应用顺序中的最后一个绑定胜出。因此 `--argjson` 优先于
+其他三个，`--slurpfile` 优先于 `--rawfile` 和 `--arg`。重复使用同一个选项时
+保留最后一个值。`$x` 和 `$ARGS.named.x` 看到的都是胜出的值：
+
+```sh
+rjaq -nc --arg x alpha --arg x beta '[$x,$ARGS.named.x]'
+# ["beta","beta"]
+rjaq -nc --argjson x 1 --arg x beta '[$x,$ARGS.named.x]'
+# [1,1]
+```
+
+jq 1.8.2 的行为不同：对于有效输入，它取命令行中的第一个绑定，因此在第一个
+命令中保留 `alpha`，当 `--arg` 出现在 `--argjson` 之前时也保留 `--arg` 的值。
+脚本需要在两者下运行时不要依赖重复的名称。改为给每个值起自己的名称，并在
+过滤器中明确选择，例如
+`rjaq -nc --arg x_text alpha --argjson x_json 2 '$x_json'`，它选择 JSON 值，
+在 rjaq、jq 和 jaq 上都打印 `2`。在 rjaq 中，较早的绑定仍会被读取和检查，
+因此即使后面的绑定胜出，无效的值或缺失的文件也可能使命令失败：文件不存在时，
+`-nc --argjson x 2 --rawfile x missing '[$x,$ARGS.named.x]'` 在 rjaq 上以状态
+2 退出，stdout 为空且 stderr 有错误，而 jq 打印 `[2,2]` 并以状态 0 退出。
+无效的较早 `--argjson x '{' --argjson x 2` 在 rjaq 上以状态 5 失败。
+
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
 # 3
