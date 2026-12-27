@@ -36,6 +36,22 @@ The [build script](../scripts/setup.sh) pins Rattle at `3237c14` and the
 0.16.0 source build uses Bazel 9.3.1. This describes the tested builds
 and makes no commitment about future platforms or maintenance periods.
 
+## Delete original array elements by index
+
+rjaq applies `delpaths` in the order given. Deleting one element shifts each
+later element one position to the left. Both commands exit 0.
+
+```sh
+printf '%s\n' '[[0,1,2,3,4,5,6,7,8,9]]' | rjaq -c 'delpaths([[0,4],[0,6]])'
+printf '%s\n' '[[0,1,2,3,4,5,6,7,8,9]]' | rjaq -c 'delpaths([[0,6],[0,4]])'
+```
+
+The first removes the original values `4` and `7`. After the first deletion,
+index `6` holds `7`. The second removes the original `6` and `4`, as jq does
+in both examples. To remove distinct nonnegative indices in one array,
+delete in descending order. This advice does not cover repeated or negative
+indices, different parent arrays or overlapping paths.
+
 ## What to assert
 
 The following probes use the same disposable directory. Check the status
