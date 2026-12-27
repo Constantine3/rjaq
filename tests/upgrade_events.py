@@ -73,6 +73,13 @@ def invalid_constant(_):
     raise ValueError("non-JSON number")
 
 
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field")
+    return obj
+
+
 def validate(stream, data, expected, agent):
     # Never use splitlines here. RS is a delimiter in JSON sequences.
     framed = isinstance(expected[0], list)
@@ -91,7 +98,8 @@ def validate(stream, data, expected, agent):
             errors.append(prefix + "LF")
             continue
         try:
-            value = json.loads(line[int(framed):].decode("utf-8"), parse_constant=invalid_constant)
+            value = json.loads(line[int(framed):].decode("utf-8"),
+                               object_pairs_hook=unique, parse_constant=invalid_constant)
         except (ValueError, RecursionError):
             errors.append(prefix + "json")
             continue
