@@ -1122,6 +1122,32 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((stats["input_rows"], stats["group_count"], stats["output_rows"]), counts)
                 self.assertEqual(stats["output_bytes"], len(output))
 
+    def assert_plain_statistics_error(self, stderr, path, message):
+        # The filename in the final diagnostic contains a literal newline.
+        first, second, tail = stderr.split(b"\n", 2)
+        # A bare CR cannot hide a suffix of either JSON record.
+        for record in (first, second):
+            self.assertIsInstance(json.loads(record), dict)
+        self.assertIsInstance(message, str)
+        self.assertTrue(message)
+        self.assertEqual(tail, f"Error: {path}: {message}\n".encode())
+
+    def test_plain_statistics_error_tail(self):
+        prefix = b'{"n":1}\n{"n":2}\n'
+        path = 'b"\n.json'
+        tail = b'Error: b"\n.json: bad input\n'
+        self.assert_plain_statistics_error(prefix + tail, path, "bad input")
+        for suffix in (b"\rbroken", b'\r{"ignored":1}'):
+            for row in (0, 1):
+                lines = prefix.split(b"\n")
+                lines[row] += suffix
+                with self.subTest(row=row, suffix=suffix), self.assertRaises(json.JSONDecodeError):
+                    self.assert_plain_statistics_error(b"\n".join(lines) + tail, path, "bad input")
+        for wrong in (b"", tail * 2, b"Error: other.json: bad input\n", tail[:-1],
+                      tail.replace(b"bad input", b""), tail.replace(b"bad input", b"unrelated")):
+            with self.subTest(tail=wrong), self.assertRaises(AssertionError):
+                self.assert_plain_statistics_error(prefix + wrong, path, "bad input")
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, 'a"\n.json')
@@ -1147,6 +1173,7 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(error["code"], "invalid_input")
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
                              ("diagnostic", "input", str(bad), 2))
+            self.assert_plain_statistics_error(old.stderr, bad, error["message"])
             missing = Path(tmp, "missing")
             for arg in [[".", missing], ["-f", missing]]:
                 p = run(self.program, ["--json-errors", *arg])
