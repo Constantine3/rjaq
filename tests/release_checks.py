@@ -584,13 +584,22 @@ class UpstreamJobChecks(unittest.TestCase):
 set -eu
 test "$1" = --run-tests
 test "$(cat "$2")" = current
-echo manual
+cat replay
 printf '%s' "$SUMMARY"
 if [ "$FAIL" = manual ]; then exit 23; fi
 """)
         program.chmod(0o755)
         program.with_suffix(".verdict").write_bytes(program.read_bytes())
         self.rows = upstream_rows(release.sha(program))
+        self.filters = []
+        for row in self.rows:
+            if row["suite"] == "docs/jq-tests.jq":
+                # A legitimate repeat, significant whitespace and a Unicode
+                # line separator inside a single physical output line.
+                n = row["case"]
+                query = ' \t"雪\u2028山"  ' if n in (1, 3) else f". + {n}"
+                row["filter"] = query
+                self.filters.append(query)
         driver = self.work / "scripts/test-upstream.sh"
         driver.write_text("""#!/bin/sh
 set -eu
@@ -605,16 +614,19 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
 """)
         driver.chmod(0o755)
 
-    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n"):
+    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n", filters=None):
         (self.work / "rows").write_bytes(jsonl(rows))
+        entries = self.filters if filters is None else filters
+        (self.work / "replay").write_text("".join(f"Testing {query}\n" for query in entries))
         return subprocess.run([sys.executable, ROOT / "scripts/ci-upstream.py"],
                               cwd=self.work, env=dict(os.environ, FAIL=fail, SUMMARY=summary),
                               capture_output=True, text=True, timeout=10)
 
     def test_fresh_report_and_manual(self):
-        p = self.run_job(self.rows)
+        # The verified case numbers determine replay order, even for a shuffled report.
+        p = self.run_job(list(reversed(self.rows)))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("manual\n", p.stdout)
+        self.assertEqual(p.stdout.count("Testing "), len(self.filters))
         self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
         stale = self.work / "out/upstream"
         stale.mkdir(parents=True)
@@ -624,7 +636,7 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
             with self.subTest(fail=fail):
                 p = self.run_job(self.rows, fail)
                 self.assertNotEqual(p.returncode, 0)
-                self.assertEqual("manual\n" in p.stdout, fail == "manual")
+                self.assertEqual("Testing " in p.stdout, fail == "manual")
 
     def test_example_shell_preserves_logfmt_escapes(self):
         with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
@@ -649,16 +661,40 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
                 p = self.run_job(self.rows, summary=summary)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn("manual replay summary", p.stderr)
-                self.assertTrue(p.stdout.endswith("manual\n" + summary))
+                self.assertTrue(p.stdout.endswith(f"Testing {self.filters[-1]}\n" + summary))
+
+    def test_manual_replay_entries(self):
+        first, second, *tail = self.filters
+        for name, entries, position in [
+            ("missing", [], 1),
+            ("short", self.filters[:-1], 579),
+            ("extra", self.filters + [first], 580),
+            ("swapped", [second, first, *tail], 1),
+            ("duplicate", [first, first, *tail], 2),
+            ("last", [*self.filters[:-1], first], 579),
+            ("spacing", [first.rstrip(), second, *tail], 1),
+            ("line break", [first.replace("\u2028", "\n"), second, *tail], 1),
+        ]:
+            with self.subTest(name=name):
+                p = self.run_job(self.rows, filters=entries)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(f"manual replay case {position}:", p.stderr)
+                self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
 
     def test_bad_evidence(self):
+        manual = next(r for r in self.rows if r["suite"] == "docs/jq-tests.jq")
+        for invalid in (None, 3, " \t", "one\ntwo", "one\rtwo"):
+            with self.subTest(invalid=invalid), patch.dict(manual, filter=invalid):
+                p = self.run_job(self.rows)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("invalid manual filter for case 1", p.stderr)
         for rows, reason in [(self.rows[:-1], "missing case"),
                              (upstream_rows("0" * 64), "binary_sha256 mismatch")]:
             with self.subTest(reason=reason):
                 p = self.run_job(rows)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(reason, p.stderr)
-                self.assertNotIn("manual\n", p.stdout)
+                self.assertNotIn("Testing ", p.stdout)
         (self.work / "bazel-bin/rjaq.verdict").write_bytes(b"wrong build")
         p = self.run_job(self.rows)
         self.assertNotEqual(p.returncode, 0)

@@ -1127,8 +1127,10 @@ After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
 directory, checks all 1,528 cases and 1,078 distinct tests against the
 pinned inventory and CLI SHA-256, then replays the generated manual with
-`--run-tests`. The Cargo control results are separate. A failure at any
-stage fails the job.
+`--run-tests`. Each `Testing` line must match the filter for that case
+number in the verified report, including repeated filters and whitespace.
+The final count must also match. The Cargo control results are separate.
+A failure at any stage fails the job.
 
 To repeat just that stage locally, install the tools above and run
 `python3 scripts/ci-upstream.py` from the repository root after
