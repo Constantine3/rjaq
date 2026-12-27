@@ -1178,13 +1178,27 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"2\n1\n", b""))
 
     def test_expected_status_and_recovery(self):
-        for args, data, code in [(["-ne", "false"], b"", 1), (["-ne", "empty"], b"", 4),
-                                 (["-ce", "--stream-errors", "."], b'[1,]\n2', 0),
-                                 (["-n", "halt(7)"], b"", 7),
-                                 (["-nc", "--args", "$ARGS.positional", "--", "--json-errors"], b"", 0)]:
-            p = run(self.program, ["--json-errors", *args], data)
-            self.assertEqual((p.returncode, p.stderr), (code, b""))
-            self.assertEqual(p.stdout, run(self.program, args, data).stdout)
+        for args, status, output in [
+            (["-ne", "false"], 1, b"false\n"),
+            (["-ne", "empty"], 4, b""),
+            (["-n", "halt(7)"], 7, b""),
+            (["-nc", "--args", "$ARGS.positional", "--", "--json-errors"], 0, b'["--json-errors"]\n'),
+        ]:
+            for flags in ([], ["--json-errors"]):
+                with self.subTest(args=args, flags=flags):
+                    p = run(self.program, [*flags, *args])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, output, b""))
+
+        # The error is a stream value. The final recovered value determines -e.
+        events = (b'[[0],1]\n'
+                  b'["Expected another array element at line 1, column 4",[1]]\n'
+                  b'[[],2]\n')
+        for data, query, output, status in [(b"[1,]\n2", ".", events, 0),
+                                            (b"[1,]\nfalse", ".[1]", b"1\n[1]\nfalse\n", 1)]:
+            for flags in ([], ["--json-errors"]):
+                with self.subTest(query=query, flags=flags):
+                    p = run(self.program, [*flags, "-ce", "--stream-errors", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, output, b""))
 
     def test_check_leaves_open_stdin_unread(self):
         self.assertIn(b"--check", run(self.program, ["--help"]).stdout)
