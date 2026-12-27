@@ -123,6 +123,10 @@ with the official [jq 1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2)
 [jaq 3.2.0](https://github.com/01mf02/jaq/releases/tag/v3.2.0) releases.
 The [upstream suite](../tests/upstream/README.md) uses a later jaq development snapshot.
 
+For rjaq 0.17.0 and jq 1.8.2, compare exit codes and partial output with
+a UTF-8 BOM, a raw NUL or a JSON escape in the scripting notes
+([English](scripting.md#json-input-with-a-bom-or-nul) · [简体中文](scripting.zh-CN.md#带-bom-或-nul-的-json-输入)).
+
 The [rjaq v0.14.0 release](https://github.com/Constantine3/rjaq/releases/tag/v0.14.0)
 rejects `trimstr` and `totype` and writes CSV for `-o .csv`.
 In 0.15.0, [#20](https://github.com/Constantine3/rjaq/pull/20) adds both
