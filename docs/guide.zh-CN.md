@@ -340,8 +340,34 @@ d=$(mktemp -d) &&
 也能识别通过父目录符号链接访问同一文件的情况。名称不同的硬链接和路径末尾的符号链接
 视为独立目录项。后续文件处理失败时，之前已完成的替换仍然保留。
 
-使用 `-e` 时，若最后一个输出为 false 或 null，退出码为 1。没有输出时为 4，
-其余情况为 0。用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
+使用 `-e` 时，退出码取决于**所有输入中最后输出的值**。最后一个值为 `false`
+或 `null` 时返回 1，其他值返回 0，完全没有输出时返回 4。最后一个文件的内容
+全部被过滤时，之前的输出仍决定退出码。下面两次运行都会清空 `b.json`，
+但只有第一次有输出（向 `a.json` 写入 `2`）。
+
+```sh
+(
+  set -e
+  d=$(mktemp -d)
+  trap 'rm -f "$d/a.json" "$d/b.json" && rmdir "$d"' EXIT
+  printf '2\n' > "$d/a.json"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/a.json" "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+)
+# exit 0, b.json bytes 0
+# exit 4, b.json bytes 0
+```
+
+**退出码为 1 或 4 时，文件也可能已成功替换。** 使用 `-o FILE` 时，
+最后输出的 `false` 或 `null` 会写入目标文件，完全没有输出则会清空目标文件。
+遇到 `halt` 或求值错误时，尚未完成的替换会被取消，即使 `halt` 返回 0 也是如此。
+用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
 
 ### ASCII 输出
 
