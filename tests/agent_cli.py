@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from discovery import OPTIONS
+from upgrade_events import same
 
 
 def run(program, args, data=b"", *, cwd=None):
@@ -635,6 +636,23 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout), (status, output))
                     self.assertIn(message, p.stderr)
 
+    def assert_diagnostic_fields(self, event, expected):
+        for key, value in expected.items():
+            self.assertTrue(same(event[key], value), f"{key}: expected {value!r}, got {event[key]!r}")
+
+    def test_diagnostic_field_types(self):
+        expected = dict(line=1, column=9, status=5, path=["a", 1])
+        self.assert_diagnostic_fields(json.loads('{"line":1,"column":9,"status":5,"path":["a",1]}'), expected)
+        for key, value in [
+            ("line", True), ("line", 1.0), ("column", 9.0), ("status", 5.0),
+            ("path", ["a", True]), ("path", ["a", 1.0]), ("path", ["a", "1"]), ("path", ["a", 2]),
+        ]:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(AssertionError, key):
+                self.assert_diagnostic_fields({**expected, key: value}, expected)
+        self.assert_diagnostic_fields({"byte": 4}, {"byte": 4})
+        with self.assertRaisesRegex(AssertionError, "byte"):
+            self.assert_diagnostic_fields({"byte": 4.0}, {"byte": 4})
+
     def test_diagnostics(self):
         for args, data, category, code, extra in [
             (["--bad"], b"", "usage", 2, {}),
@@ -661,8 +679,7 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(len(p.stderr.splitlines()), 1)
                 event = json.loads(p.stderr)
                 self.assertEqual(default.stderr, ("Error: " + event["message"] + "\n").encode())
-                for key, value in dict(kind="diagnostic", category=category, status=code, **extra).items():
-                    self.assertEqual(event[key], value)
+                self.assert_diagnostic_fields(event, dict(kind="diagnostic", category=category, status=code, **extra))
                 if category == "evaluation":
                     self.assertNotIn("line", event)
                     self.assertNotIn("path", event)
