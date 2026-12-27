@@ -481,6 +481,48 @@ In this mode `--group-stats` adds a kind of `group-stats` to its counters.
 `-e` statuses, explicit filter writes to stderr, the REPL and the test-file
 runner keep their own behavior. See the [compatibility notes](compatibility.md#scripting-options).
 
+Among file names, or after `--args`, rjaq skips a lone `-` without a message.
+With no input files it still reads stdin. If a file is named too, the piped
+records are not read. The usual exit status rules for files, filters and `-e`
+still apply.
+
+Once the filter is given, a `-` after `--` counts as a file named `-`, or as a
+string for `--args`. For example, `rjaq -c . -- -` reads the file named `-`.
+In `rjaq -c -- -` the dash is the filter, so compilation fails with status 3.
+Run these examples in an empty directory.
+
+```sh
+echo 23 > a.json
+echo 42 > ./-
+echo 7 | rjaq -c . - a.json
+# 23
+echo 7 | rjaq -c . /dev/stdin a.json
+# 7
+# 23
+rjaq -c . ./-
+# 42
+rjaq -nc --args '$ARGS.positional' -- -
+# ["-"]
+```
+
+jq 1.8.2 treats `-` differently, so check scripts that you port from it.
+With `7` on stdin and the two files above, each command exits with status 0
+and prints:
+
+| Arguments | rjaq | jq |
+| --- | --- | --- |
+| `-c . -` | `7` | `7` |
+| `-c . - a.json` | `23` | `7`, `23` |
+| `-c . -- -` | `42` | `7` |
+| `-c . ./-` | `42` | `42` |
+| `-nc --args '$ARGS.positional' -` | `[]` | `["-"]` |
+| `-nc --args '$ARGS.positional' -- -` | `["-"]` | `["-"]` |
+
+To read stdin together with files, replace `-` with `/dev/stdin`. Write `./-`
+for a file named `-`, and put `--` after the filter to pass the string `-`.
+Each of these gives the same result in jq. The [option tests](../tests/flags.py)
+pin the rjaq results for a lone `-`.
+
 ## Agent traces and model context logs
 
 Try the synthetic [agent trace](../examples/ai/trace.jsonl) and
