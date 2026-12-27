@@ -8,10 +8,11 @@ import select
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class Flags(unittest.TestCase):
-    def check(self, args, data=b"", expected=b"", status=0, **env):
+    def check(self, args, data=b"", expected=b"", status=0, *, quiet=False, **env):
         with self.subTest(args=args):
             process = subprocess.run(
                 [self.program, *args], input=data, capture_output=True,
@@ -19,7 +20,7 @@ class Flags(unittest.TestCase):
             )
             self.assertEqual(process.returncode, status, process.stderr)
             self.assertEqual(process.stdout, expected)
-            if status == 0:
+            if status == 0 or quiet:
                 self.assertEqual(process.stderr, b"")
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
@@ -1008,7 +1009,7 @@ class Flags(unittest.TestCase):
         self.check(["-c", "sum"], b'[] [null] [1,null,2] {"a":4,"b":6,"a":2}', b"0\n0\n3\n8\n")
         self.check(["-c", "add"], b'[] ["a","b"] [{"a":0},{"a":1}]', b'null\n"ab"\n{"a":1}\n')
         self.check(["-c", "length"], b'{"foo":1,b"foo":2,1:4,1.0:5} true', b'2\n', status=5)
-        self.check(["-ce", "add"], b'[]', b'null\n', status=1)
+        self.check(["-ce", "add"], b'[]', b'null\n', status=1, quiet=True)
 
     def test_streaming_slurp_and_fallbacks(self):
         data = b'{"usage":{"tokens":2}}\n{"usage":null}\n{"usage":{"tokens":6}}\n'
@@ -1050,7 +1051,7 @@ class Flags(unittest.TestCase):
                    good + bad + good + bad, b'["skip"]\n["skip"]\n')
         self.check(["-ce", "--stream", 'select(length == 2 and .[0][-1] == "total") | .[1]'],
                    good + good, b'5\n5\n')
-        self.check(["-ce", "--stream", 'select(.[0] == ["absent"]) | .[1]'], good, status=4)
+        self.check(["-ce", "--stream", 'select(.[0] == ["absent"]) | .[1]'], good, status=4, quiet=True)
 
     def test_projected_event_lengths_and_close_events(self):
         text = b'x' * 8186 + '雪'.encode() + b'\\n\\uD83D\\uDE00'
@@ -1290,8 +1291,16 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "input"], b'1\n{broken', b'1\n')
         self.check(["-cs"], b'false 2 {"a":1}', b'[false,2,{"a":1}]\n')
         self.check(["-cs"], b'', b'[]\n')
-        self.check(["-e"], status=4)
-        self.check(["-e"], b'true false', b'true\nfalse\n', 1)
+        self.check(["-e"], status=4, quiet=True)
+        self.check(["-e"], b'true false', b'true\nfalse\n', 1, quiet=True)
+
+    def test_quiet_exit_status_rejects_stderr(self):
+        for status, output in [(1, b"false\n"), (4, b"")]:
+            result = subprocess.CompletedProcess(["-e"], status, output, b"Error: unwanted diagnostic\n")
+            with self.subTest(status=status), patch.object(subprocess, "run", return_value=result):
+                # Use a separate case so check's subTest propagates the expected failure.
+                with self.assertRaises(AssertionError):
+                    Flags().check(["-e"], expected=output, status=status, quiet=True)
 
     def test_null_input_and_slurp_per_file(self):
         reduce = "reduce inputs as $n (0; . + $n)"
@@ -1320,12 +1329,12 @@ class Flags(unittest.TestCase):
             self.check(args, expected=b'true\n')
             a.write_bytes(b'false')
             b.write_bytes(b'1')
-            self.check(args, expected=b'false\n', status=1)
+            self.check(args, expected=b'false\n', status=1, quiet=True)
             b.write_bytes(b'true')
             self.check(args, expected=b'false\ntrue\n')
             a.write_bytes(b'')
             b.write_bytes(b'1')
-            self.check(args, status=4)
+            self.check(args, status=4, quiet=True)
 
     def test_bindings(self):
         self.check(["-nc", "--args", "--arg", "x", "a", "$ARGS", "1", "--", "--arg"],
