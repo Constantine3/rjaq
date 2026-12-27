@@ -1,6 +1,7 @@
 """Offline queue tests using disposable Git repos and simulated GitHub responses."""
 from contextlib import redirect_stdout
 from io import StringIO
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,17 @@ class Queue(unittest.TestCase):
         self.members = {11: self.a, 22: self.b}
         self.install(11, self.a, issues(41))
         self.install(22, self.b, issues(41, 42))
+        source = dict(full_name=queue.REPO)
+        self.push = dict(id=1000, run_attempt=1, workflow_id=71, path=".github/workflows/ci.yml",
+                         event="push", head_branch="main", head_sha=self.base, repository=source,
+                         head_repository=source.copy(), status="completed", conclusion="success")
+        self.runs = dict(total_count=1, workflow_runs=[self.push])
+        self.responses[f"actions/workflows/71/runs?event=push&branch=main&head_sha={self.base}&per_page=2"] = self.runs
+        jobs = deepcopy(self.responses["actions/runs/1011/jobs?filter=latest&per_page=100"])
+        self.push_jobs = jobs["jobs"]
+        for i, job in enumerate(self.push_jobs):
+            job.update(head_sha=self.base, run_id=1000, id=10000+i)
+        self.responses["actions/runs/1000/jobs?filter=latest&per_page=100"] = jobs
         self.branch = queue.branch_name(self.base, self.members)
         self.batch = None
 
@@ -183,6 +195,99 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.git("ls-tree", "-r", "--name-only", self.batch).splitlines(),
                          ["first", "second", "src/main.rt"])
 
+    def test_in_progress_main_allows_staging_only(self):
+        core = self.push_jobs[1]
+        running = deepcopy(core["steps"][:-1])
+        running[3].update(status="in_progress", conclusion=None)
+        for step in running[4:]:
+            step.update(status="pending", conclusion=None)
+        with patch.dict(self.push, status="in_progress", conclusion=None), \
+                patch.dict(core, status="in_progress", conclusion=None, steps=running):
+            self.reject(core, "head_sha", self.a)
+            self.reject(core, "status", "queued", "completed")
+            self.reject(core, "run_attempt", 2)
+            self.reject(core, "id", self.push_jobs[0]["id"])
+            self.reject(running[0], "conclusion", "failure", "skipped")
+            self.reject(running[2], "name", ci_jobs.STEPS["checks"][0])
+            self.reject(core, "steps", running[:2] + running[3:], running[::-1])
+            self.reject(running[4], "status", "in_progress")
+            with patch.dict(core, steps=running[:-1]):
+                self.execute()
+            self.execute(apply=True)
+            self.assertIn("/actions/runs/1000", self.writes[0][1]["body"])
+            with self.assertRaisesRegex(ValueError, "main push CI"):
+                self.execute("land", apply=True)
+            self.assertEqual(len(self.writes), 1)
+        self.execute("land", apply=True)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_main_failure_after_branch_creation_stops_before_opening_pr(self):
+        ref = "refs/heads/" + self.branch
+        inspect = queue.other_heads
+
+        def fail_after_push(*args):
+            inspect(*args)
+            if self.git("for-each-ref", ref):
+                self.push.update(status="completed", conclusion="failure")
+
+        with patch.dict(self.push), patch.object(queue, "other_heads", fail_after_push), \
+                self.assertRaisesRegex(ValueError, "main push CI"):
+            self.execute(apply=True)
+        staged = self.git("rev-parse", ref)
+        self.assertFalse(self.writes)
+        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+            self.execute(apply=True)
+        self.assertEqual(self.git("rev-parse", ref), staged)
+        self.assertFalse(self.writes)
+
+    def test_push_can_finish_during_staging(self):
+        original = queue.other_heads
+        self.push.update(status="in_progress", conclusion=None)
+
+        def finish(*args):
+            original(*args)
+            self.push.update(status="completed", conclusion="success")
+
+        with patch.object(queue, "other_heads", finish):
+            self.execute(apply=True)
+        self.assertEqual([path for path, _ in self.writes], ["pulls"])
+
+    def test_require_current_main_push_before_writing(self):
+        for command in ("stage", "land"):
+            if command == "land":
+                self.execute(apply=True)
+            self.reject(self.runs, "total_count", 0, 2, command=command)
+            self.reject(self.runs, "workflow_runs", [], [self.push, self.push], command=command)
+            self.reject(self.push, "event", "pull_request", "workflow_dispatch", command=command)
+            self.reject(self.push, "head_sha", self.a, command=command)
+            self.reject(self.push, "head_branch", "topic", command=command)
+            self.reject(self.push, "workflow_id", 72, command=command)
+            self.reject(self.push, "path", ".github/workflows/release.yml", command=command)
+            self.reject(self.push["head_repository"], "full_name", "another/rjaq", command=command)
+            self.reject(self.push, "conclusion", "failure", "cancelled", None, command=command)
+            self.reject(self.push, "run_attempt", 0, 2, command=command)
+            self.reject(self.push_jobs[1]["steps"][3], "conclusion", "skipped", command=command)
+
+    def test_restarted_main_rechecked_before_merge(self):
+        self.execute(apply=True)
+        inspect = queue.other_heads
+
+        scans = 0
+
+        def rerun(*args):
+            nonlocal scans
+            inspect(*args)
+            scans += 1
+            if scans == 1:
+                return
+            self.push["run_attempt"] = 2
+            for job in self.push_jobs:
+                job.update(run_attempt=2, id=job["id"] + 100)
+
+        with patch.object(queue, "other_heads", rerun), self.assertRaisesRegex(ValueError, "changed"):
+            self.execute("land", apply=True)
+        self.assertEqual(len(self.writes), 1)
+
     def test_unexpected_queue_actor(self):
         self.viewer = "contributor"
         with self.assertRaisesRegex(ValueError, "owner"):
@@ -218,6 +323,48 @@ class Queue(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed"):
                     self.execute(command, apply=True)
             self.assertEqual(len(self.writes), 0 if command == "stage" else 1)
+
+    def test_member_changes_during_last_ci_audit(self):
+        self.execute(apply=True)
+        api = queue.api
+        member = self.data["pr11"]
+
+        def during_jobs(path, **kwargs):
+            nonlocal reads
+            result = api(path, **kwargs)
+            if path.startswith("actions/runs/1011/jobs?"):
+                reads += 1
+                if reads == 2:  # After the last pre-audit GraphQL snapshot.
+                    member.update(change)
+            return result
+
+        revision = self.commit("first", "revised\n", self.a)
+        for change in (dict(headRefOid=revision), dict(reviewThreads=connection(dict(isResolved=False)))):
+            reads = 0
+            with self.subTest(change=change), patch.dict(member), patch.object(queue, "api", during_jobs):
+                with self.assertRaisesRegex(ValueError, "#11"):
+                    self.execute("land", apply=True)
+                self.assertEqual([path for path, _ in self.writes], ["pulls"])
+
+    def test_main_restart_during_last_ci_audit(self):
+        self.execute(apply=True)
+        api = queue.api
+        reads = 0
+
+        def restart(path, **kwargs):
+            nonlocal reads
+            result = api(path, **kwargs)
+            if path.startswith("actions/runs/1000/jobs?"):
+                reads += 1
+                if reads == 2:
+                    self.push["run_attempt"] += 1
+                    for job in self.push_jobs:
+                        job.update(run_attempt=2, id=job["id"] + 100)
+            return result
+
+        with patch.object(queue, "api", restart), self.assertRaisesRegex(ValueError, "changed"):
+            self.execute("land", apply=True)
+        self.assertEqual([path for path, _ in self.writes], ["pulls"])
 
     def test_current_review_and_no_unresolved_discussion(self):
         pr = self.data["pr11"]

@@ -13,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 
-from ci_jobs import verify_jobs
+from ci_jobs import STEPS, step_names, verify_jobs
 
 REPO = "Constantine3/rjaq"
 REMOTE = f"https://github.com/{REPO}.git"
@@ -134,9 +134,53 @@ def check_workflow(pr, run_id, workflow, base):
     return run["run_attempt"], ids
 
 
-def state(base, selection, batch=None):
-    workflow = api("actions/workflows/ci.yml")
-    require(workflow["state"] == "active", "ci.yml is not active")
+def check_main_push(base, workflow, *, staging):
+    """Overlap testing with the previous push, but finish both before landing."""
+    runs = api(f"actions/workflows/{workflow}/runs?event=push&branch=main&head_sha={base}&per_page=2")
+    require(runs["total_count"] == len(runs["workflow_runs"]) == 1, "missing or ambiguous main push CI")
+    run, = runs["workflow_runs"]
+    run_id, attempt = run["id"], run["run_attempt"]
+    require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
+            and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPO
+            and run["workflow_id"] == workflow and run["path"] == ".github/workflows/ci.yml"
+            and run["event"] == "push" and run["head_branch"] == "main" and run["head_sha"] == base,
+            "main push CI does not match the base")
+    active = staging and run["status"] == "in_progress" and run["conclusion"] is None
+    require(active or (run["status"] == "completed" and run["conclusion"] == "success"),
+            f"main push CI {run_id} must pass before landing")
+    jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    if not active:
+        return run_id, attempt, verify_jobs(jobs, base, run_id, attempt)
+
+    # Running jobs do not have a final step list yet. This path can only stage.
+    require(jobs["total_count"] == len(jobs["jobs"]) == len(CHECKS)
+            and {j["name"] for j in jobs["jobs"]} == CHECKS, "wait for both main jobs")
+    ids = {}
+    for job in jobs["jobs"]:
+        require(job["head_sha"] == base and job["run_id"] == run_id and job["run_attempt"] == attempt
+                and type(job["id"]) is int and job["id"] > 0 and job["id"] not in ids.values()
+                and (job["status"], job["conclusion"]) in (("in_progress", None), ("completed", "success"))
+                and job["steps"] and all((s["status"], s["conclusion"]) in
+                                         (("pending", None), ("in_progress", None), ("completed", "success"))
+                                         for s in job["steps"]),
+                f"check the current main push job {job['name']}")
+        # Setup may precede registration of the post-checkout and final cleanup steps.
+        expected = step_names(STEPS[job["name"]])
+        names = tuple(s["name"] for s in job["steps"])
+        if job["status"] == "completed":
+            require(names == expected and all(s["status"] == "completed" for s in job["steps"]),
+                    "incomplete main job")
+        else:
+            require(names in (expected, expected[:-1], expected[:-2]), "unexpected main job steps")
+            phases = [s["status"] for s in job["steps"]]
+            order = ("completed", "in_progress", "pending")
+            require(phases.count("in_progress") <= 1 and phases == sorted(phases, key=order.index),
+                    "unexpected main job progress")
+        ids[job["name"]] = job["id"]
+    return run_id, attempt, ids
+
+
+def pull_state(base, selection, batch, workflow):
     expected = dict(selection)
     if batch:
         number, head, branch = batch
@@ -151,17 +195,33 @@ def state(base, selection, batch=None):
     for n, head in expected.items():
         pr = data[f"pr{n}"]
         require(pr and pr["number"] == n, f"missing PR #{n}")
-        observed[n] = validate(pr, head, workflow["id"], None if n in selection else branch)
+        observed[n] = validate(pr, head, workflow, None if n in selection else branch)
     if batch:
         closing = {i for n in selection for i in observed[n][1]}
         require(set(observed[number][1]) == closing, "integration PR closing issues changed")
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    return data, observed
+
+
+def state(base, selection, batch=None, *, before_write=False):
+    workflow = api("actions/workflows/ci.yml")
+    require(workflow["state"] == "active", "ci.yml is not active")
+    data, observed = pull_state(base, selection, batch, workflow["id"])
+    with ThreadPoolExecutor(max_workers=4) as pool:
         audits = {n: pool.submit(check_workflow, data[f"pr{n}"], observed[n][0], workflow["id"],
                                 None if n in selection else base)
-                  for n in expected}
-        for n, audit in audits.items():
-            observed[n] += (audit.result(),)
-    return observed
+                  for n in observed}
+        push = pool.submit(check_main_push, base, workflow["id"], staging=batch is None)
+        ready = {n: observed[n] + (audit.result(),) for n, audit in audits.items()}
+        verified_push = push.result()
+        if before_write:
+            # A member can change or the base CI can restart during the Actions requests.
+            final_push = pool.submit(check_main_push, base, workflow["id"], staging=batch is None)
+            latest, current = pull_state(base, selection, batch, workflow["id"])
+            require(current == observed and final_push.result() == verified_push
+                    and all(latest[f"pr{n}"][key] == data[f"pr{n}"][key] for n in observed
+                            for key in ("headRepository", "headRefName", "mergeStateStatus")),
+                    "main push, PR source, run or closing issues changed during CI audit")
+    return ready, verified_push
 
 
 def strict_main(rules):
@@ -230,10 +290,13 @@ def branch_name(base, selection):
     return f"queue/{key}"
 
 
-def description(base, selection, trees, results):
+def description(base, selection, trees, results, push):
     lines = ["## Summary", "", "Test these approved PRs together against " + base + ".",
              "Use a merge commit to retain the reviewed heads. If a head or main moves, rebuild the batch.",
-             "", "## Evidence", "", "| PR | Reviewed head | Combined tree so far | Checks |",
+             "", "## Evidence", "",
+             f"[Main push CI](https://github.com/{REPO}/actions/runs/{push[0]}) at staging, attempt {push[1]}.",
+             "Both the main push and this combination must pass before landing.", "",
+             "| PR | Reviewed head | Combined tree so far | Checks |",
              "|---|---|---|---|"]
     for n, head in selection.items():
         run = results[n][0]
@@ -296,7 +359,8 @@ def run(args):
         require(args.pr > 0, "invalid batch PR")
         batch = (args.pr, sha(args.head), branch)
     strict_main(api("rules/branches/main"))
-    ready = state(base, selection, batch)
+    ready, push = state(base, selection, batch)
+    print(f"Main push CI https://github.com/{REPO}/actions/runs/{push[0]} (attempt {push[1]})")
     with tempfile.TemporaryDirectory(prefix="rjaq-queue-") as tmp:
         fetch(tmp, base, selection, batch)
         head, trees = compose(tmp, base, selection, batch[1] if batch else None)
@@ -312,9 +376,10 @@ def run(args):
             return
 
         def confirm():
-            strict_main(api("rules/branches/main"))
-            require(state(base, selection, batch) == ready, "reviews, checks or closing issues changed")
             other_heads(tmp, base, selection, head, batch)
+            strict_main(api("rules/branches/main"))
+            require(state(base, selection, batch, before_write=True) == (ready, push),
+                    "main push, reviews, checks or closing issues changed")
 
         if batch:
             confirm()
@@ -329,7 +394,8 @@ def run(args):
         print(f"Created {branch} at {head}", flush=True)
         confirm()
         title = "Merge reviewed PRs " + ", ".join(f"#{n}" for n in selection)
-        pr = api("pulls", base="main", head=branch, title=title, body=description(base, selection, trees, ready))
+        pr = api("pulls", base="main", head=branch, title=title,
+                 body=description(base, selection, trees, ready, push))
         require(pr["head"]["sha"] == head and pr["base"]["sha"] == base, "unexpected batch refs")
         print(pr["html_url"])
         print(f"After reviewing the combined PR, preview with\npython3 scripts/merge_queue.py land "

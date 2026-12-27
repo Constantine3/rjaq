@@ -189,6 +189,20 @@ python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
 python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
 ```
 
+Review the next group while the current group runs. A member that is
+behind `main` can keep its approved head if it merges cleanly and passes
+its checks. Resolve conflicts or changed dependencies before staging.
+For a standalone PR, update its base when it reaches the front.
+
+Once the previous merge and its tree are confirmed, `stage` can start
+while both jobs on that push are running or passing. Check the local
+results and the linked main run before `land`. The `land` command requires
+both the push run on `BASE` and the integration PR to pass. If the push
+check fails, stop and investigate.
+
+Before each write, the queue rechecks the base push and the latest PR state.
+Review new commits and resolve open discussions before previewing again.
+
 1. Run `stage` first. Each member needs a current owner approval, resolved
    threads and successful `checks` and `core`. The queue checks the dialect
    at each merge and opens one PR from a new `queue/*` branch. Original
@@ -204,3 +218,7 @@ python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N
    batch. Close a superseded integration PR, retain its evidence and rebuild
    from the current inputs. For a failing combination, split it into smaller
    groups. Never force an existing branch or bypass a failed check.
+   If staging stops after creating a branch, compare its tip with the
+   printed commit. If a matching PR exists, continue reviewing it.
+   Otherwise inspect the leftover branch before retrying. `stage` will
+   not reuse it. Preserve the branch if its history or ownership is unclear.
