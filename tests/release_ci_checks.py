@@ -78,7 +78,8 @@ class Events(unittest.TestCase):
 class Evidence(unittest.TestCase):
     @patch.object(ci, "measure")
     @patch.object(ci, "run")
-    def test_required_actions(self, run, measure):
+    @patch.object(Path, "samefile", return_value=True)
+    def test_required_actions(self, samefile, run, measure):
         template, binary = Path("brew-template"), Path("previous")
         release = Mock()
         release.previous_asset.return_value = binary
@@ -100,6 +101,49 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(OSError):
             ci.rehearse(release, template, TAG, False, OLD, dict(sha256=PRIOR))
         self.assertEqual(run.call_count, 1)
+        measure.assert_not_called()
+
+    @patch.object(ci, "run")
+    @patch.object(ci.subprocess, "run")
+    @patch.object(ci.os, "getuid", return_value=1001)
+    @patch.object(ci.os, "getgid", return_value=1002)
+    @patch.object(Path, "samefile")
+    def test_historical_shell(self, samefile, gid, uid, process, run):
+        command = (sys.executable, "scripts/release.py", "verify", OLD, "--previous-binary", Path("a b"))
+        samefile.return_value = True
+        ci.historical_verify(command)
+        run.assert_called_once_with(*command)
+        process.assert_not_called()
+
+        env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_REF="refs/heads/main", HOME="/example", PATH="/bin", TMPDIR="/a b",
+                   GH_TOKEN="private", UNRELATED="unrelated")
+        samefile.side_effect = lambda other: other == "/usr/bin/dash"
+        for change in [dict(GITHUB_ACTIONS="false"), dict(GITHUB_EVENT_NAME="pull_request"),
+                       dict(GITHUB_REF=REF)]:
+            with patch.dict(ci.os.environ, dict(env, **change), clear=True), self.assertRaises(ValueError):
+                ci.historical_verify(command)
+        process.assert_not_called()
+        with patch.dict(ci.os.environ, env, clear=True):
+            ci.historical_verify(command)
+        args, = process.call_args.args
+        self.assertEqual(args[:8], ["/usr/bin/sudo", "-n", "/usr/bin/unshare", "--mount",
+                                   "--propagation", "private", "/usr/bin/dash", "-ec"])
+        self.assertIn("mount --bind /usr/bin/bash /usr/bin/dash", args[8])
+        self.assertIn("exec /usr/bin/setpriv", args[8])
+        self.assertEqual(args[9:], ["release-shell", "1001", "1002", "/usr/bin/env", "-i",
+                                   "HOME=/example", "PATH=/bin", "TMPDIR=/a b", *command])
+        self.assertEqual(process.call_args.kwargs, {"check": True})
+
+    @patch.object(ci, "measure")
+    @patch.object(ci, "run")
+    @patch.object(ci, "historical_verify", side_effect=OSError("shell setup failed"))
+    def test_no_fallback_after_historical_shell_failure(self, verify, run, measure):
+        release = Mock()
+        with self.assertRaisesRegex(OSError, "shell setup failed"):
+            ci.rehearse(release, Path("brew"), OLD, True, "v0.16.0", dict(sha256=PRIOR))
+        verify.assert_called_once()
+        run.assert_not_called()
         measure.assert_not_called()
 
     def test_matrix_binding(self):
