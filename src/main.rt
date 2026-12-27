@@ -628,7 +628,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         report.category = "io";
         return cli_tests::run(opts.files.last());
     }
-    let mut vars = opts.bindings().map_err(|e| {
+    let mut vars = opts.bindings_located(&mut report.file).map_err(|e| {
         if e.0 == 2 { report.category = "io"; }
         e
     })?;

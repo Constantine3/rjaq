@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import discovery
-from upgrade import cases, compare_discovery, differences, execute, probe_discovery, Result
+from upgrade import cases, compare_discovery, differences, execute, probe_discovery, probe_preflight, Result
 
 
 class UpgradeChecks(unittest.TestCase):
@@ -191,7 +191,7 @@ sys.exit({status})""", "0.17.0")
     def test_transitions_only_match_exact_files_case_and_versions(self):
         def build(version, data):
             return self.program("tool " + version,
-                                f"assert not Path('.csv').exists()\nPath('.csv').write_bytes({data!r})", version)
+                                f"if '--check' in sys.argv:\n    sys.exit(2)\nassert not Path('.csv').exists()\nPath('.csv').write_bytes({data!r})", version)
         old = build("0.14.0", b"1,2\n")
         new = build("0.15.0", b"[1,2]\n")
         row, replay = self.check(old, new, "dotfile", 1)
@@ -205,7 +205,7 @@ sys.exit({status})""", "0.17.0")
         self.check(old, build("0.15.0", b"[1,2]"), "dotfile", 1, allow=True)
 
     def test_stage_replay_and_timeout(self):
-        bad = self.program("leaks temporary file", "Path('leftover').touch()")
+        bad = self.program("leaks temporary file", "if '--check' in sys.argv:\n    sys.exit(2)\nPath('leftover').touch()")
         row, replay = self.check(bad, bad, "stage-failure", 1)
         self.assertEqual(row["after_errors"], ["status", "stderr", "files"])
         self.assertEqual(replay["initial_hex"], {"keep.json": "390a"})
@@ -241,6 +241,106 @@ print('{"file":"<stdin>","format":"json","plan":"aggregate","streaming":true,"gr
         self.check(new, old, "explain", 1)
         bad = self.program("missing event", "sys.exit()")
         self.assertIn("stdout[1].count", self.check(new, bad, "explain", 1)[0]["after_errors"])
+
+    def test_preflight_isolation_and_replay(self):
+        plan = json.dumps(dict(file="<stdin>", format="json", plan="aggregate", streaming=True,
+                               group_limits=True, max_groups=None, max_group_bytes=4096, spill_allowed=True))
+
+        def build(name, *, check="", explain=""):
+            return self.program(name, f"""if '--check' in sys.argv:
+    {check or 'pass'}
+    sys.exit()
+{explain}
+print({plan!r})""")
+
+        clean = build("clean")
+        self.assertEqual(probe_preflight(clean, 2)[1], [])
+        self.assertEqual(self.check(clean, clean, "explain", 0)[0]["outcome"], "pass")
+
+        for label, operation, expected in [
+            ("stdin", "os.read(0, 1)", "stdin"),
+            ("files", "Path('secret').touch()", "files"),
+        ]:
+            with self.subTest(probe="check", case=label):
+                bad = build(f"check-{label}", check=operation)
+                self.assertEqual(probe_preflight(bad, 2)[1], [expected])
+                out = self.root / f"check-{label}-report"
+                cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", clean,
+                       "--after", bad, "--agent-cli", "both", "--case", "explain", "--output", out]
+                p = subprocess.run(cmd, capture_output=True, timeout=15)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(b"after", p.stderr)
+                self.assertIn(b"--check", p.stderr)
+                self.assertIn(expected.encode(), p.stderr)
+                self.assertNotIn(b"secret", p.stderr)
+                self.assertFalse((out / "report.json").exists())
+
+            with self.subTest(probe="explain", case=label):
+                bad = build(f"explain-{label}", explain=operation)
+                row, replay = self.check(clean, bad, "explain", 1)
+                self.assertEqual(row["before_errors"], [])
+                self.assertEqual(row["after_errors"], [expected])
+                self.assertEqual(row["changed"], [expected])
+                self.assertEqual(bytes.fromhex(replay["stdin_hex"]), b"1\n")
+                if label == "files":
+                    self.assertIn("secret", replay["after"]["files_hex"])
+
+        slow_check = build("check-eof", check="sys.stdin.read()")
+        result, errors = probe_preflight(slow_check, 0.1)
+        self.assertIsNone(result.status)
+        self.assertIn("stdin", errors)
+        self.assertIn("status", errors)
+
+        explain_case = next(c for c in cases() if c.name == "explain")
+        slow_explain = build("explain-eof", explain="sys.stdin.read()")
+        result = execute(slow_explain, explain_case, 0.1)
+        self.assertIsNone(result.status)
+        self.assertFalse(result.stdin_unread)
+        errors = differences(result, explain_case.expected, agent=True)
+        self.assertIn("stdin", errors)
+        self.assertIn("status", errors)
+
+    def test_preflight_isolation_rejected_on_auto_and_unselected_sides(self):
+        legacy = self.program("legacy-clean", "sys.exit(2 if '--check' in sys.argv else 4)")
+        modern = self.program("modern-clean", "sys.exit(0 if '--check' in sys.argv else 4)")
+
+        # Exercise automatic detection (no --agent-cli) and the unselected side
+        # of both pinned modes (--agent-cli after / before).
+        cases_to_check = [
+            ("auto", [], "before", legacy),
+            ("unselected-before", ["--agent-cli", "after"], "before", modern),
+            ("unselected-after", ["--agent-cli", "before"], "after", modern),
+        ]
+        for label, op, expected_label in [
+            ("stdin", "os.read(0, 1)", b"stdin"),
+            ("files", "Path('secret').touch()", b"files"),
+            ("timeout", "sys.stdin.read()", b"timeout"),
+        ]:
+            bad = self.program(f"bad-{label}", f"if '--check' in sys.argv:\n    {op}\n    sys.exit(2)\nsys.exit(4)")
+            for mode, flag, bad_side, other in cases_to_check:
+                before_exe, after_exe = (bad, other) if bad_side == "before" else (other, bad)
+                with self.subTest(case=label, mode=mode):
+                    out = self.root / f"iso-{label}-{mode}"
+                    cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", before_exe,
+                           "--after", after_exe, *flag, "--case", "exit-empty", "--output", out]
+                    p = subprocess.run(cmd, capture_output=True, timeout=20)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(bad_side.encode(), p.stderr)
+                    self.assertIn(b"--check", p.stderr)
+                    self.assertIn(expected_label, p.stderr)
+                    self.assertNotIn(b"secret", p.stderr)
+                    self.assertFalse((out / "report.json").exists())
+
+        # Normal legacy detection still succeeds cleanly under auto and pinned modes.
+        for flag in ([], ["--agent-cli", "after"]):
+            out = self.root / f"legacy-ok-{len(flag)}"
+            cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", legacy,
+                   "--after", modern, *flag, "--case", "exit-empty", "--output", out]
+            p = subprocess.run(cmd, capture_output=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            report = json.loads((out / "report.json").read_text())
+            self.assertIs(report["before"]["agent_cli"], False)
+            self.assertIs(report["after"]["agent_cli"], True)
 
 
 class EventChecks(unittest.TestCase):

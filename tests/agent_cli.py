@@ -484,14 +484,26 @@ class AgentCLI(unittest.TestCase):
     def test_capability_consumer(self):
         # The scripting guide reads only fields it understands. No result
         # means the caller should try the harmless compatibility probe.
-        query = ('select(.schema == 1 and (.options | type == "array")) '
-                 '| .options | any(. == "--ascii-output")')
-        records = (b'{"schema":1,"options":["--ascii-output"],"future":true}\n'
-                   b'{"schema":1,"options":["--other"]}\n'
-                   b'{"schema":2,"options":["--ascii-output"]}\n'
-                   b'{"schema":1}\n')
-        p = run(self.program, ["-c", query], records)
-        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"true\nfalse\n", b""))
+        query = ('select(length == 1) | .[0] '
+                 '| select(type == "object" and (.schema | tojson == "1") '
+                 'and (.options | type == "array")) '
+                 '| .options '
+                 '| select(all(.[]; type == "string" and test("^--[a-z][a-z0-9]*(-[a-z0-9]+)*$"))) '
+                 '| any(. == "--ascii-output")')
+        present = b'{"schema":1,"options":["--ascii-output"],"future":true}\n'
+        absent = b'{"schema":1,"options":["--other"]}\n'
+        for data, expected in [
+            (present, b"true\n"), (absent, b"false\n"), (b'{"schema":1,"options":[]}', b"false\n"),
+            (present + absent, b""), (b"", b""), (b'{"schema":2,"options":[]}', b""),
+            (b'{"schema":1.00000000000000001,"options":["--help"]}', b""),
+            (b'{"schema":1.0,"options":[]}', b""), (b'{"schema":1e0,"options":[]}', b""),
+            (b'{"schema":"1","options":[]}', b""),
+            (b'{"schema":1}', b""), (b'{"schema":1,"options":[null]}', b""),
+            (b'{"schema":1,"options":["--ascii-output","bad"]}', b""),
+        ]:
+            with self.subTest(data=data):
+                p = run(self.program, ["-sc", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
     def test_capabilities_must_be_standalone(self):
         flag = "--capabilities"
@@ -1011,6 +1023,31 @@ class AgentCLI(unittest.TestCase):
             broken.write_bytes(header + b"def answer:")
             check([include], f"{broken}: expected ';' at byte 13", file=str(broken), byte=28)
 
+            # Keep the parser's message, but locate the failure in the original module.
+            for declaration, message, byte in [
+                ('module {broken: };\ndef answer: 2;\n', "expected identifier at byte 9", 22),
+                ('include "good" {error: };', "expected identifier at byte 8", 29),
+                ('import "good" as ;', "expected a module alias", 23),
+                ('import "good";', "expected 'as' after import", 19),
+                ('include "good"', "missing ';' after module declaration", 20),
+                ('include "bad;', "unterminated string at byte 19", 19),
+                (r'include "\uD800";', "unpaired surrogate at byte 17", 17),
+                (r'module {title:"\uD800"};', "unpaired surrogate at byte 23", 23),
+                ('include -In;', "expected digit at byte 15", 15),
+                ('include 0;', "expected a module path string", 14),
+            ]:
+                broken.write_text("# 雪\n" + declaration, encoding="utf-8")
+                for args in [["--check", "-f", "./driver.jq"], ["--explain", include],
+                             ['import "middle" as m; m::wrapper'],
+                             ['include "good"; import "broken" as b; b::answer']]:
+                    check(args, message, file=str(broken), byte=byte)
+
+            # Lookup and cycle errors have no syntax position in a dependency.
+            broken.write_text('include "absent";')
+            check([include], f"module 'absent' not found (from {broken})")
+            broken.write_text('include "broken";')
+            check(["-f", "./driver.jq"], f"cyclic module import: {broken}", file="./driver.jq")
+
             # A successful import must leave later errors in the caller's own context.
             driver.write_text('include "good"; [1,;')
             check(["-f", "./driver.jq"], "expected identifier at byte 3", file="./driver.jq", byte=19)
@@ -1202,6 +1239,51 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(p.returncode, 2)
             self.assertEqual(json.loads(p.stderr)["file"], "missing.json")
 
+    def test_binding_error_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = "./missing: 雪.txt"
+            bad = "./bad: 雪.json"
+            directory = "./dir: 雪"
+            (root / bad).write_bytes(b"1\n[1,]\n")
+            (root / directory).mkdir()
+            (root / "ok").write_bytes(b"1\n")
+            out = root / "out"
+            out.write_bytes(b"original")
+            original = set(root.iterdir())
+            for args, path, category, status in [
+                (["--rawfile", "x", missing, "$x"], missing, "io", 2),
+                (["--slurpfile", "x", missing, "$x"], missing, "io", 2),
+                (["--rawfile", "x", directory, "$x"], directory, "io", 2),
+                (["--slurpfile", "x", directory, "$x"], directory, "io", 2),
+                (["--slurpfile", "x", bad, "$x"], bad, "io", 2),
+                (["--rawfile", "a", "ok", "--slurpfile", "x", bad, "$x"], bad, "io", 2),
+                # Raw bindings are loaded before slurp bindings, even in reverse argument order.
+                (["--slurpfile", "a", bad, "--rawfile", "x", missing, "$x"], missing, "io", 2),
+                (["--rawfile", "a", "ok", "--argjson", "x", "[", "."], None, "usage", 5),
+                (["--slurpfile", "a", "ok", "missing"], None, "compile", 3),
+                (["--rawfile", "a", "ok", "-f", "missing.jq"], "missing.jq", "io", 2),
+            ]:
+                for mode in (["-o", "out"], ["--check", "-o", "out"], ["--explain"]):
+                    with self.subTest(args=args, mode=mode):
+                        flags = [*mode, *args]
+                        plain = run(self.program, flags, cwd=tmp)
+                        p = run(self.program, ["--json-errors", *flags], cwd=tmp)
+                        for result in (plain, p):
+                            self.assertEqual((result.returncode, result.stdout), (status, b""))
+                        self.assertEqual(len(p.stderr.splitlines()), 1)
+                        event = json.loads(p.stderr)
+                        self.assertEqual((event["kind"], event["category"], event["status"]),
+                                         ("diagnostic", category, status))
+                        self.assertEqual(plain.stderr, ("Error: " + event["message"] + "\n").encode())
+                        if path is None:
+                            self.assertNotIn("file", event)
+                        else:
+                            self.assertEqual(event["file"], path)
+                            self.assertTrue(event["message"].startswith(path + ": "))
+                        self.assertEqual(out.read_bytes(), b"original")
+                        self.assertEqual(set(root.iterdir()), original)
+
     def test_check_matches_normal_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "broken.jq").write_text("def bad: [.;")
@@ -1247,6 +1329,8 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(plan, dict(file=path, format="json", plan="aggregate", streaming=True,
                                         group_limits=True, max_groups=None, max_group_bytes=limit,
                                         spill_allowed=True))
+            for field in ("streaming", "group_limits", "spill_allowed"):
+                self.assertIs(plan[field], True, field)
             for extra in ([], ["--group-stats"]):
                 p = run(self.program, [*flags, *extra, *query])
                 self.assertEqual((p.returncode, len(p.stdout)), (0, 281))
@@ -1265,6 +1349,13 @@ class AgentCLI(unittest.TestCase):
                 event = json.loads(p.stderr)
                 self.assertEqual((event["file"], event["status"], event["category"], event["code"]),
                                  (path, 2, "io", "unsupported_group_plan"))
+
+    def check_explain_plan(self, output, expected):
+        actual = json.loads(output)
+        self.assertEqual(actual, expected)
+        # Dictionary equality alone accepts 0 and 1 in place of JSON booleans.
+        for field in ("streaming", "group_limits", "spill_allowed"):
+            self.assertIs(type(actual[field]), bool, field)
 
     def test_explain_readers(self):
         # Keep these routes aligned with the native planner tests.
@@ -1286,7 +1377,7 @@ class AgentCLI(unittest.TestCase):
             with self.subTest(flags=flags, query=query):
                 p = run(self.program, ["--explain", *flags, query])
                 self.assertEqual((p.returncode, p.stderr), (0, b""))
-                self.assertEqual(json.loads(p.stdout), dict(
+                self.check_explain_plan(p.stdout, dict(
                     file="<stdin>", format="json", plan=plan, streaming=streaming, group_limits=limits,
                     max_groups=None, max_group_bytes=None, spill_allowed=False))
 
@@ -1297,7 +1388,7 @@ class AgentCLI(unittest.TestCase):
                     "group_by(.id) | map(length)"]
             p = self.run_unread(args, b'{"unfinished":')
             self.assertEqual((p.returncode, p.stderr), (0, b""))
-            self.assertEqual(json.loads(p.stdout), dict(
+            self.check_explain_plan(p.stdout, dict(
                 file="<stdin>", format="json", plan="aggregate", streaming=True, group_limits=True,
                 max_groups=9, max_group_bytes=4194304, spill_allowed="--no-spill" not in policy))
 
@@ -1313,7 +1404,8 @@ class AgentCLI(unittest.TestCase):
             rows = list(map(json.loads, p.stdout.splitlines()))
             self.assertEqual([r["file"] for r in rows], names)
             self.assertEqual([r["format"] for r in rows], ["json", "csv", "yaml", "json"])
-            self.assertEqual([r["streaming"] for r in rows], [True, True, False, True])
+            for row, expected in zip(rows, (True, True, False, True)):
+                self.assertIs(row["streaming"], expected, row["file"])
             self.assertNotIn(b"private-marker", p.stdout)
             self.assertNotIn(b"$marker", p.stdout)
             limits = ["-s", "--max-group-bytes", "4096"]

@@ -105,7 +105,8 @@ and `format` require rjaq 0.16.0 or later.
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
 `.`. Standard input supplies the values when no file is given. JSON is
 pretty printed by default. Pass `-c` for compact records, `-r` for raw
-strings and `-n` for one null input. Use `--help` to see all options.
+strings and `-n` to run once on null per file (once for standard input).
+Use `--help` to see all options.
 
 The evaluator supports streams, recursive definitions, filter parameters,
 lexical variables, destructuring, labels, conditionals, path expressions,
@@ -315,6 +316,39 @@ Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
 in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
 digit 0 (`\0`).
 
+### Evaluate files separately or together
+
+With `-n`, each file starts a new evaluation. In rjaq 0.17.0 the first
+reduction below prints one sum per file. With these newline-terminated
+records jq 1.8.2 prints a single `33`. For one total in rjaq, emit each
+JSON value on its own line and feed that stream to one reduction. This
+also separates records when a file lacks a final newline.
+
+Run in a temporary directory.
+
+```sh
+printf '11\n' > first.json
+printf '22\n' > second.json
+rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 11
+# 22
+rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
+# 33
+```
+
+`-s` collects values per file. A single YAML document becomes an array,
+but a TOML document stays an object whether selected by a `.toml` filename
+or by `--from toml`. Use `[.]` to wrap it in a one-element array.
+
+```sh
+printf 'a: 1\n' | rjaq -cs --from yaml .
+# [{"a":1}]
+printf 'a = 1\n' | rjaq -cs --from toml .
+# {"a":1}
+printf 'a = 1\n' | rjaq -cs --from toml '[.]'
+# [{"a":1}]
+```
+
 ### Output files and exit status
 
 Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
@@ -400,8 +434,10 @@ Place `--json-errors` first so it is active if a later option fails. Each
 uncaught CLI error produces a single JSON line with `kind` set to `diagnostic`,
 a `category` of `usage`, `compile`, `io`, `input` or `evaluation`, a `message`
 and numeric exit `status`. When available, `file` identifies the input or
-filter that failed. If rjaq cannot create, flush or rename the temporary
-file for `-o`, rjaq 0.15.0 reports the destination in `file`
+filter that failed. In development builds an `io` diagnostic for a failed
+`--rawfile` or `--slurpfile` binding includes the supplied path in `file`,
+even for invalid JSON in a slurp file. If rjaq cannot create, flush or rename
+the temporary file for `-o`, rjaq 0.15.0 reports the destination in `file`
 exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
 
@@ -427,12 +463,13 @@ predict whether retrying with spill will work.
 A recovered record keeps `recoverable` set to `true` and `status` set to `0`.
 User errors from `error(...)` and statistics never receive these codes.
 
-Filter syntax errors use a zero-based `byte` in the source.
-If a filter loaded with `import` or `include` has a syntax error in its body,
-rjaq 0.15.0 reports the resolved module path in `file`.
-Use `byte` to locate the error in that file. It includes any leading comments
-and module declarations. An offset in `message` counts from the start of
-the parsed body.
+For filter syntax errors, use `file` and the zero-based UTF-8 `byte` to
+locate the error in the full source, including comments and declarations.
+Since 0.15.0, a syntax error in the body of a module loaded with `import`
+or `include` identifies the resolved module path. Development builds also
+locate errors in that module's header, including metadata and import aliases.
+For nested modules the location points to the file with the syntax error.
+An offset in `message` can be relative to the parsed body or metadata.
 
 For JSON records, `line` is the first line of the record,
 counted from 1, and the byte offset starts at the beginning of that line.

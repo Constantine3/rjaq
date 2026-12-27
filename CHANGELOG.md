@@ -22,6 +22,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - YAML keeps an attached `#` in plain strings, so keys such as `+1#x` and
   `+1#y` survive a read or an in-place edit. In `12 # note` the space
   still separates the number from the comment.
+- With `--json-errors`, a failed `--rawfile` or `--slurpfile` binding
+  now reports its original path in `file`, including for invalid JSON.
 - Run `--capabilities` alone on a development build to list long options as JSON.
   Combining it with another option or a filter returns 2. See the
   [script example and fallback for older builds](docs/scripting.md).
@@ -30,6 +32,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - With `--json-errors`, catching an input error now discards its location
   and `invalid_input` code. A later evaluation error with the same message
   keeps its own category.
+- `--help` now explains that `-n` runs once per file and `-s` keeps a TOML
+  document as an object. Input handling is unchanged.
 - Compare option inventories across builds with the same version using
   [`tests/upgrade.py --discovery`](docs/scripting.md). The first inventory
   counts as one addition. Losing an option fails the comparison.
@@ -53,6 +57,8 @@ where you can download the binaries and checksums. Dates are in UTC.
 - [Installation checks](docs/guide.md) verify the option inventory after a
   direct install, a fresh Homebrew install and each step of an upgrade.
   A failed replay clears the local rehearsal receipt.
+- For syntax errors in imported module headers, `--json-errors` reports
+  the failing module in `file` and its full-source UTF-8 offset in `byte`.
 - YAML output quotes keys and strings containing U+FEFF so a data character
   cannot be mistaken for a byte order mark or expose a document marker.
 - YAML output now escapes U+0080–U+0084, U+0086–U+009F, U+FFFE and U+FFFF
