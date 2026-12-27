@@ -554,7 +554,13 @@ impl<R: Read + Drop + 'static> Records<R> {
                 }),
             ));
         }
-        Ok(Runtime::reader(vars, Box::new(move || self.read())))
+        let recoveries = match &mut self.mode {
+            JsonInput::Events(events) => events.watch_recovery(),
+            _ => None,
+        };
+        let mut runtime = Runtime::reader(vars, Box::new(move || self.read()));
+        runtime.stream_recoveries = recoveries;
+        Ok(runtime)
     }
 
     #[unconfined]

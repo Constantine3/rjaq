@@ -1464,6 +1464,51 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual(error["message"],
                                      f"{flag} requires -s and a streamable JSON group or distinct count")
 
+    def test_sequence_reconstruction_after_recovery(self):
+        row = "fromstream(1 | truncate_stream(inputs)) | .id"
+        root = "fromstream(inputs)"
+        bad = b'\x1e[{"id":77,}]\n'
+        good = b'\x1e[{"ok":1}]\n'
+        stale = b'\x1e{"stale":1,}\n'
+
+        def message(line, column):
+            return f"Expected another key:value pair at line {line}, column {column} (need RS to resync)"
+
+        def warning(line, column):
+            return f"jq: ignoring parse error: {message(line, column)}\n".encode()
+
+        for query, data, status, output, errors in [
+            (row, bad + good, 1, b"\x1enull\n", warning(1, 12)),
+            (row, bad, 4, b"", warning(1, 12)),
+            (row, b'\x1e[{"id":3},{"id":77,}]\n' + bad + good,
+             1, b"\x1e3\n\x1enull\n", warning(1, 21) + warning(2, 12)),
+            (row, bad + b"\x1e[]\n" + good, 1, b"\x1enull\n", warning(1, 12)),
+            (root, stale + b'\x1e{"live":2}\n', 0, b'\x1e{"live":2}\n', warning(1, 13)),
+            (root, stale + b"\x1e[2]\n", 0, b"\x1e[2]\n", warning(1, 13)),
+            (root, b'\x1e{"a":1', 4, b"",
+             b"jq: ignoring parse error: Unfinished JSON term at EOF at line 1, column 7\n"),
+            ('fromstream([["a"],1], (inputs | empty), [["b"],2], [["b"]])',
+             bad + good, 0, b'\x1e{"a":1,"b":2}\n', warning(1, 12)),
+        ]:
+            with self.subTest(query=query, data=data):
+                p = run(self.program, ["--seq", "--stream", "-nce", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (status, output, errors))
+
+        p = run(self.program, ["--json-errors", "--seq", "--stream", "-nce", row], bad + good)
+        self.assertEqual((p.returncode, p.stdout), (1, b"\x1enull\n"))
+        self.assertEqual(json.loads(p.stderr), {
+            "kind": "diagnostic", "recoverable": True, "status": 0, "code": "invalid_input",
+            "line": 1, "column": 12, "path": [0, None], "file": "<stdin>",
+            "category": "input", "message": message(1, 12),
+        })
+
+        prefix = b'\x1e[[0,"id"],77]\n'
+        tail = b'\x1e[[0,"ok"],1]\n\x1e[[0,"ok"]]\n\x1e[[0]]\n'
+        event = f'\x1e["{message(1, 12)}",[0,null]]\n'.encode()
+        for flag, middle, errors in [("--stream", b"", warning(1, 12)), ("--stream-errors", event, b"")]:
+            p = run(self.program, ["--seq", flag, "-nce", "inputs"], bad + good)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, prefix + middle + tail, errors))
+
     def test_sequence_open_pipe(self):
         # Neither a completed root nor a stream error waits for the next RS.
         for flags, query, chunk, output in [
@@ -1471,6 +1516,8 @@ class AgentCLI(unittest.TestCase):
             (["--stream-errors"], ".[1]", b"\x1e[1,]", b"\x1e1\n\x1e[1]\n"),
             (["-n", "--stream"], "first(fromstream(1|truncate_stream(inputs)))",
              b'\x1e[{"n":1},', b'\x1e{"n":1}\n'),
+            (["-n", "--stream"], "first(fromstream(1|truncate_stream(inputs)))",
+             b'\x1e[{"id":77,}]\n\x1e[{"n":1},', b'\x1e{"n":1}\n'),
         ]:
             with self.subTest(query=query), subprocess.Popen(
                 [self.program, "--seq", "-c", *flags, query], stdin=subprocess.PIPE,

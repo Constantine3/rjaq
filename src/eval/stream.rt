@@ -106,10 +106,35 @@ fn store(root: &mut Value, keys: &[Value], value: &Value, padding: usize) -> Res
     }
 }
 
+// Only the live input stream carries parser boundaries. A filter can
+// consume input as a side effect while constructing an unrelated event list.
+fn live_events(source: &Expr, env: &Env) -> bool {
+    let producer = match source {
+        Expr::Pipe(_, right) => &**right,
+        _ => source,
+    };
+    let Expr::Call(name, args) = producer else { return false; };
+    if env.shadows(name, args.len()) { return false; }
+    match (name.as_str(), args.as_slice()) {
+        ("inputs", []) => true,
+        ("truncate_stream", [events]) => live_events(events, env),
+        _ => false,
+    }
+}
+
 #[unconfined]
 pub(super) fn from_stream(source: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     let mut root = Value::Null;
+    let recoveries = env.runtime.stream_recoveries.as_ref().filter(|_| live_events(source, env));
+    let mut seen = recoveries.map(|n| n.get());
     eval(source, input, env, &mut |event| {
+        // Several failed records or paths dropped by truncate_stream may
+        // separate two visible events. Only discard the unfinished root.
+        let current = recoveries.map(|n| n.get());
+        if current != seen {
+            root = Value::Null;
+            seen = current;
+        }
         // jq checks the event's length before indexing it.
         if let Value::Bool(b) = event {
             return Err(length_error(*b).into());

@@ -55,6 +55,8 @@
   也能读取这些值。
 - 输出 YAML 时，`--indent 0` 会使用流式写法来保留映射和序列的嵌套关系。
   通过输出文件名自动选择 YAML 时也适用。
+- 使用 `--seq --stream` 时，`fromstream(inputs)` 和[逐行过滤器](docs/guide.zh-CN.md)
+  会在解析出错后丢弃未完成的值，避免坏记录中的字段影响下一个结果或退出码。
 - 读取 YAML 时，单独一行的根锚点之后的映射或序列会保留其集合类型。
   使用恒等过滤器原地编辑时也能保留原有结构。
 - 文档启用 rjaq 标志。所有[基准图表](docs/ai-benchmarks.md#stable-releases)均用陶土橙突出
