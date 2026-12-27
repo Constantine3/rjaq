@@ -271,6 +271,17 @@ def check_upstream(data, digest):
                 f"upstream.jsonl {suite} expected {expected} distinct tests, got {len(tests[suite])}")
 
 
+def check_group_limits(name, stats, label):
+    limit = 4_194_304 if name == GROUP_REPORT else 1_048_576
+    require(type(stats.get("limit_bytes")) is int and stats["limit_bytes"] == limit,
+            f"{label} missing or invalid limit_bytes, expected {limit}")
+    require(type(stats.get("peak_bytes")) is int and 0 <= stats["peak_bytes"] <= limit,
+            f"{label} missing or invalid peak_bytes, expected 0..{limit}")
+    if name == "performance/budgets.jsonl":
+        for key in ("spill_bytes", "merge_passes"):
+            require(stats[key] > 0, f"{label} expected positive {key}")
+
+
 def check_measurements(name, data, candidate):
     if name == GROUP_REPORT:
         fields = ("groups", "query", "max_group_bytes")
@@ -293,6 +304,7 @@ def check_measurements(name, data, candidate):
         require(key not in seen, f"{name} duplicate measurement {key}")
         seen.add(key)
         check_samples(row, repeats, median_digits, f"{label} {key}")
+        check_group_limits(name, row["group_stats"], f"{label} {key}")
     missing = expected - seen
     require(not missing, f"{name} missing measurements {sorted(missing)}")
 
