@@ -1,6 +1,5 @@
 """Compare facts that must survive translation. Review translated prose separately."""
 
-from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -9,47 +8,7 @@ from statistics import median
 import sys
 
 from benchmark_charts import REPORT, charts, read_table
-
-
-def sections(path):
-    text = Path(path).read_text(encoding="utf-8")
-    blocks = []
-    for block in text.split("```")[1::2]:
-        lines = [line.rstrip() for line in block.splitlines()
-                 if not re.match(r"^\s*#\s+[A-Za-z\u4e00-\u9fff]", line)]
-        blocks.append("\n".join(lines))
-    text = re.sub(r"```.*?```", "", text, flags=re.S)
-    headings = re.findall(r"^(#+) (.+)$", text, re.M)
-    anchors = ["#" + name.lower().replace(" ", "-") for _, name in headings]
-    for target in re.findall(r"\]\((#[^)]+)\)", text):
-        if target not in anchors:
-            raise ValueError(f"{path} has a broken section link {target}")
-        text = text.replace(f"]({target})", f"](section-{anchors.index(target)})")
-    text = text.replace(".zh-CN.md)", ".md)").replace(".zh-CN.svg)", ".svg)")
-    facts = {"commands and examples": blocks,
-             "heading levels": [level for level, _ in headings]}
-    if Path(path).name.startswith("CHANGELOG."):
-        facts["release headings"] = [name for _, name in headings
-                                     if re.search(r"\d{4}-\d{2}-\d{2}|/releases/tag/", name)]
-    for i, body in enumerate(re.split(r"^#+ .+$", text, flags=re.M)[1:]):
-        facts[f"section {i} links"] = Counter(re.findall(r"\]\(([^)]+)\)", body))
-        facts[f"section {i} inline code"] = Counter(re.findall(r"`([^`\n]+)`", body))
-        # Compare performance rows in order so swapped columns are caught.
-        facts[f"section {i} table"] = [line.split("|")[2:-1] for line in body.splitlines()
-                                        if line.startswith("|") and line.count("|") >= 4]
-        prose = re.sub(r"`[^`]+`|\]\([^)]+\)", "", body)
-        facts[f"section {i} numbers"] = Counter(re.findall(r"\d+(?:[.,]\d+)*%?", prose))
-    return facts
-
-
-def compare(stem):
-    en, zh = sections(stem + ".md"), sections(stem + ".zh-CN.md")
-    differences = sorted(k for k in en.keys() | zh.keys() if en.get(k) != zh.get(k))
-    for key in differences:
-        print(f"Mismatch in {stem} {key}", file=sys.stderr)
-        for doc in (en, zh):
-            print(str(doc.get(key))[:500], file=sys.stderr)
-    return not differences
+from doc_pairs import paired_sections
 
 
 def check_release():
@@ -161,15 +120,19 @@ def check_charts(measured, measurements):
 
 
 def main():
-    pairs = ("README", "CONTRIBUTING", "CHANGELOG", "docs/guide", "docs/roadmap", "docs/scripting", "docs/release-ci")
-    checks = [compare(stem) for stem in pairs]
+    success = True
+    try:
+        paired_sections(report_pending=True)
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        success = False
     try:
         measured, measurements = check_release()
         check_charts(measured, measurements)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
-        checks.append(False)
-    if not all(checks):
+        success = False
+    if not success:
         return 1
     print("Bilingual documentation matches. Benchmark charts are up to date.")
     return 0

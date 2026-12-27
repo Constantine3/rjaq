@@ -16,6 +16,44 @@ OUTPUT_BYTES = CHUNKS * CHUNK_BYTES + 1
 SUMMARY = f"{CHUNKS * CHUNK_BYTES >> 20} MiB response matched under a {ADDRESS_MIB} MiB address space limit"
 
 
+def response_bounds():
+    """Bounds for this single sorter in src/aggregate/spill.rt, not arbitrary group plans."""
+    fan_in = 8
+    # A buffered row owns at least its delta plus a nonempty record slot.
+    # Even two full layers of runs cannot hold all the rows. If x runs
+    # terminate at depth one and y at depth two, 8*x + y <= 63 because
+    # one slot must continue. Their saving over three reads per row is
+    # at most (2*x + y) * per_run. Count the shared slots only once.
+    per_run = (LIMIT_BYTES - 1) // CHUNK_BYTES
+    assert fan_in**2 * per_run < CHUNKS <= fan_in**3 * per_run
+    savings = (fan_in**2 - 1) * per_run
+
+    # enqueue carries equal levels in base eight, so a level k costs 8**k
+    # nonempty initial runs. visit adds the last buffer, then combines tails
+    # of eight until the final merge. Each tail reaches a higher original
+    # level than the previous tail (at most seven per level plus the buffer).
+    # Reaching depth d before the final result needs either a level d-1
+    # carry or a tail starting at level d-2 with another run at least that
+    # high outside it. Either way we need at least 2 * 8**(d-2) runs.
+    bounds = {}
+    depth = 3
+    while 2 * (leaves := fan_in ** (depth - 2)) <= CHUNKS:
+        # A full carry has fan_in * leaves rows at depth d or deeper.
+        carry = 3 * CHUNKS - savings + (depth - 3) * fan_in * leaves
+        # Otherwise at least 'leaves' rows reach d inside the merged
+        # tail. At d >= 5 all other final inputs reach at least four
+        # reads. Only the tail can save reads, with the same two layers
+        # of shallow slots inside it as above the three-read baseline.
+        baseline = 4 if depth >= 5 else 3
+        tail = baseline * CHUNKS - savings + (depth - baseline) * leaves
+        bounds[depth] = min(carry, tail)
+        depth += 1
+    return bounds
+
+
+MIN_READS = response_bounds()
+
+
 def valid_stats(stats):
     if not isinstance(stats, dict):
         return False
@@ -34,13 +72,21 @@ def valid_stats(stats):
             # Subpeaks may occur at different times. Bound each one independently.
             and all(stats[k] <= stats["peak_bytes"] for k in
                     ("peak_merge_bytes", "peak_pipeline_bytes", "peak_output_bytes"))
-            # More than one merge level requires a nonempty intermediate run.
-            and 0 < stats["merge_write_bytes"] <= stats["spill_bytes"]
+            # Initial spills also contain the deltas, outside any rewrites.
+            and stats["merge_write_bytes"] + CHUNKS * CHUNK_BYTES <= stats["spill_bytes"]
             # io_capacity reserves a quarter of the available budget, rounded
             # down. Direct I/O is possible only with fewer than four bytes free.
             and (stats["peak_merge_bytes"] > 0 or LIMIT_BYTES - stats["peak_bytes"] < 4)
             and stats["peak_group_rows"] <= stats["input_rows"]
-            and stats["merge_passes"] > 1 and stats["spill_bytes"] >= OUTPUT_BYTES
+            and stats["merge_passes"] in MIN_READS
+            # Each encoded row is read once per merge on its path, even
+            # with direct I/O. This sorter always has a final buffered run
+            # alongside earlier spills, so the last merge counts as a pass.
+            and MIN_READS[stats["merge_passes"]] <= stats["payload_buffers"] <= CHUNKS * stats["merge_passes"]
+            # Every read except the final one per chunk emits an encoded
+            # row to an intermediate run. Ignore key and framing overhead.
+            and (stats["payload_buffers"] - CHUNKS) * CHUNK_BYTES <= stats["merge_write_bytes"]
+            and stats["spill_bytes"] >= OUTPUT_BYTES
             and stats["materialized"] is False)
 
 

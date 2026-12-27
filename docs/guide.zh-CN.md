@@ -100,8 +100,8 @@ RJAQ_PREBUILT=1 ./scripts/ci.sh core
 
 运行 `rjaq [options] [FILTER] [FILE ...]`。默认过滤器是 `.`。
 未指定文件时，rjaq 从标准输入读取数据。默认输出带缩进的 JSON。
-用 `-c` 紧凑输出每条记录，用 `-r` 直接输出字符串内容，用 `-n` 将单个 null
-作为输入。使用 `--help` 查看全部选项。
+用 `-c` 紧凑输出每条记录，用 `-r` 直接输出字符串内容，用 `-n` 对每个文件以 null
+为输入运行一次（从标准输入读取时只运行一次）。使用 `--help` 查看全部选项。
 
 求值器支持流、递归定义、过滤器参数、词法作用域变量、解构、标签、条件表达式、
 路径表达式、更新、折叠和字符串插值。用 `-L`、`include` 和 `import` 指定模块搜索路径并加载模块。
@@ -286,6 +286,37 @@ XJON 和字节字符串沿用静态形式的规则。例如，`base64d` 可保�
 即使输入是 Unicode JSON，rjaq 的 `html`、`sh` 和 `csv` 也会保留嵌入的 NUL 字符。
 jq 1.8.2 会把每个 NUL 替换为反斜杠和数字 0（`\0`）。
 
+### 逐个处理文件或合并求值
+
+使用 `-n` 时，每个文件都会重新开始求值。在 rjaq 0.17.0 中，下面第一条求和命令会分别
+输出每个文件的总和。对于这些以换行符结尾的记录，jq 1.8.2 只输出一个 `33`。
+要用 rjaq 计算总和，可以先将每个 JSON 值单独输出为一行，再对整个输入流求和。
+这样即使文件末尾没有换行符，相邻记录也能正确分开。
+
+请在临时目录中运行。
+
+```sh
+printf '11\n' > first.json
+printf '22\n' > second.json
+rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 11
+# 22
+rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
+# 33
+```
+
+`-s` 按文件收集输入值。单个 YAML 文档会被放入数组。无论通过 `.toml` 文件名推断格式，
+还是用 `--from toml` 指定格式，TOML 文档都保留为对象。用 `[.]` 可将它放入单元素数组。
+
+```sh
+printf 'a: 1\n' | rjaq -cs --from yaml .
+# [{"a":1}]
+printf 'a = 1\n' | rjaq -cs --from toml .
+# {"a":1}
+printf 'a = 1\n' | rjaq -cs --from toml '[.]'
+# [{"a":1}]
+```
+
 ### 输出文件与退出码
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
@@ -309,15 +340,40 @@ d=$(mktemp -d) &&
 也能识别通过父目录符号链接访问同一文件的情况。名称不同的硬链接和路径末尾的符号链接
 视为独立目录项。后续文件处理失败时，之前已完成的替换仍然保留。
 
-使用 `-e` 时，若最后一个输出为 false 或 null，退出码为 1。没有输出时为 4，
-其余情况为 0。用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
+使用 `-e` 时，退出码取决于**所有输入中最后输出的值**。最后一个值为 `false`
+或 `null` 时返回 1，其他值返回 0，完全没有输出时返回 4。最后一个文件的内容
+全部被过滤时，之前的输出仍决定退出码。下面两次运行都会清空 `b.json`，
+但只有第一次有输出（向 `a.json` 写入 `2`）。
+
+```sh
+(
+  set -e
+  d=$(mktemp -d)
+  trap 'rm -f "$d/a.json" "$d/b.json" && rmdir "$d"' EXIT
+  printf '2\n' > "$d/a.json"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/a.json" "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+  printf '1\n' > "$d/b.json"
+  status=0
+  rjaq -cei 'select(.>1)' "$d/b.json" || status=$?
+  printf 'exit %s, b.json bytes %s\n' "$status" "$(wc -c < "$d/b.json")"
+)
+# exit 0, b.json bytes 0
+# exit 4, b.json bytes 0
+```
+
+**退出码为 1 或 4 时，文件也可能已成功替换。** 使用 `-o FILE` 时，
+最后输出的 `false` 或 `null` 会写入目标文件，完全没有输出则会清空目标文件。
+遇到 `halt` 或求值错误时，尚未完成的替换会被取消，即使 `halt` 返回 0 也是如此。
+用法或文件错误返回 2，编译错误返回 3，输入或求值错误返回 5。
 
 ### ASCII 输出
 
 使用 `-a` 或 `--ascii-output`，将 JSON 字符串和对象键转义为与 jq 兼容的
-ASCII 文本。即使使用 `-r` 或 `-j`，字符串也会加上引号。后者省略换行符。
-使用 `--raw-output0` 时，字符串中的 NUL 转义为 `\u0000`，每个结果以一个
-NUL 结尾。使用 `--seq` 时，原始字符串仍不加记录分隔符。
+ASCII 文本。配合 `-r`、`-j` 或 `--raw-output0` 时，字符串也会加上引号。
+`-j` 省略换行符。使用 `--seq` 时，原始字符串仍不加记录分隔符。
 
 ```sh
 printf '%s\n' '{"é":"🚀"}' | rjaq -ac .
@@ -329,6 +385,46 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 该选项适用于 JSON、`raw` 和 `raw0` 输出。其他输出格式（包括根据文件扩展名
 推断的格式）会导致命令以状态码 2 退出。用 `--to json` 可以覆盖扩展名推断结果。
 输入解码、`tojson` 和默认的 UTF-8 输出保持不变。
+
+不加 `-a` 时，`--raw-output0` 输出不带引号的字符串并以 `0x00` 分隔字节结尾，
+遇到解码后含有 NUL 的字符串会报错。由于 shell 变量无法保存 NUL 字节，请将二进制输出
+写入文件，并在读取字节前先检查 `rjaq` 的退出码。下面的子 shell 使用临时目录，并保留
+失败调用的退出码输出。
+
+```sh
+(
+  d=$(mktemp -d) || exit 1
+  trap 'rm -f "$d/input.json" "$d/raw.bin" "$d/out.bin" "$d/quoted.bin"; rmdir "$d"' EXIT
+  printf '%s\n' '["ok","a\u0000b","tail"]' > "$d/input.json" || exit 1
+  rc=0
+  rjaq --raw-output0 '.[]' "$d/input.json" > "$d/raw.bin" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/raw.bin"
+  # 6f 6b 00
+  printf 'keep\n' > "$d/out.bin" || exit 1
+  rc=0
+  rjaq --raw-output0 -o "$d/out.bin" '.[]' "$d/input.json" || rc=$?
+  echo "$rc"
+  # 2
+  od -An -tx1 "$d/out.bin"
+  # 6b 65 65 70 0a
+  rjaq -a --raw-output0 '.[]' "$d/input.json" > "$d/quoted.bin"
+  echo "$?"
+  # 0
+  od -An -tx1 "$d/quoted.bin"
+  # 22 6f 6b 22 00 22 61 5c 75 30 30 30 30 62 22 00
+  # 22 74 61 69 6c 22 00
+)
+```
+
+在 `input.json` 中，`\u0000` 是合法的 JSON 转义序列，解码后成为第二个字符串中的
+NUL 字符。不加 `-a` 并重定向标准输出时，先前产生的结果（`6f 6b 00`）已经刷出，
+随后程序向标准错误写入诊断、跳过 `tail` 并以状态码 2 退出。改用
+[`-o`](#输出文件与退出码) 暂存输出时同样以状态码 2 退出，原有的 `out.bin` 保持不变
+（`6b 65 65 70 0a`）。加上 `-a` 后命令以状态码 0 退出，输出三个带引号的字符串，
+其中嵌入的 NUL 编码为 ASCII 转义 `\u0000`（`5c 75 30 30 30 30`），只有每项末尾的
+`00` 字节表示记录边界。
 
 ### 脚本调用选项
 
@@ -342,6 +438,30 @@ printf '%s\n' '"雪"' | rjaq --ascii-output -r .
 rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 # ["worker",3,false,{"ok":true}]
 ```
+
+对于有效输入，如果用 `--arg`、`--rawfile`、`--slurpfile` 或 `--argjson`
+多次绑定同一个名称，rjaq 0.17.0 会按这个固定顺序应用它们，与它们在命令行中
+出现的顺序无关，该固定应用顺序中的最后一个绑定胜出。因此 `--argjson` 优先于
+其他三个，`--slurpfile` 优先于 `--rawfile` 和 `--arg`。重复使用同一个选项时
+保留最后一个值。`$x` 和 `$ARGS.named.x` 看到的都是胜出的值：
+
+```sh
+rjaq -nc --arg x alpha --arg x beta '[$x,$ARGS.named.x]'
+# ["beta","beta"]
+rjaq -nc --argjson x 1 --arg x beta '[$x,$ARGS.named.x]'
+# [1,1]
+```
+
+jq 1.8.2 的行为不同：对于有效输入，它取命令行中的第一个绑定，因此在第一个
+命令中保留 `alpha`，当 `--arg` 出现在 `--argjson` 之前时也保留 `--arg` 的值。
+脚本需要在两者下运行时不要依赖重复的名称。改为给每个值起自己的名称，并在
+过滤器中明确选择，例如
+`rjaq -nc --arg x_text alpha --argjson x_json 2 '$x_json'`，它选择 JSON 值，
+在 rjaq、jq 和 jaq 上都打印 `2`。在 rjaq 中，较早的绑定仍会被读取和检查，
+因此即使后面的绑定胜出，无效的值或缺失的文件也可能使命令失败：文件不存在时，
+`-nc --argjson x 2 --rawfile x missing '[$x,$ARGS.named.x]'` 在 rjaq 上以状态
+2 退出，stdout 为空且 stderr 有错误，而 jq 打印 `[2,2]` 并以状态 0 退出。
+无效的较早 `--argjson x '{' --argjson x 2` 在 rjaq 上以状态 5 失败。
 
 ```sh
 printf '%s\n' '{"ids":[3,5]}' | rjaq --unbuffered -c '.ids[]'
@@ -360,7 +480,9 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 最前面，就能捕获后续选项的解析错误。每个未捕获的命令行错误占一行 JSON。
 `kind` 为 `diagnostic`，`category` 取值为 `usage`、`compile`、`io`、`input`
 或 `evaluation`，另有错误消息 `message` 和数值退出码 `status`。
-能确定文件时，`file` 标明出错的输入文件或过滤器文件。如果创建、刷新或重命名
+能确定文件时，`file` 标明出错的输入文件或过滤器文件。开发版中，若 `--rawfile`
+或 `--slurpfile` 绑定失败，`io` 诊断的 `file` 会原样保留指定路径。
+这也适用于后者读取的 JSON 无效的情况。如果创建、刷新或重命名
 `-o` 的临时文件失败，rjaq 0.15.0 会在 `file` 中原样保留命令行指定的
 输出目标。`-i` 和 `-o` 冲突时只输出一条 `usage` 诊断，也会标明该目标。
 
@@ -384,10 +506,11 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 已恢复的记录仍将 `recoverable` 设为 `true`，将 `status` 设为 `0`。
 用户通过 `error(...)` 产生的错误和统计记录都不会带有这些错误码。
 
-过滤器语法错误的 `byte` 是从源码起始处算起的字节偏移，从零开始。
-如果通过 `import` 或 `include` 引入的过滤器正文有语法错误，rjaq 0.15.0 会在
-`file` 中给出解析后的模块路径。请用 `byte` 在该文件中定位错误，文件开头的注释
-和模块声明也计入偏移量。`message` 中若有偏移量，则从正文开头算起。
+定位过滤器语法错误时，请使用 `file` 和从零开始的 UTF-8 字节偏移 `byte`。
+偏移从完整源码的开头算起，包括注释和声明。从 0.15.0 起，通过 `import` 或
+`include` 引入的模块正文有语法错误时，会报告解析后的模块路径。开发版还可定位
+模块头中的错误，包括元数据和导入别名。多层嵌套时，位置指向实际存在语法错误的文件。
+`message` 中的偏移量可能从所解析的正文或元数据开头算起。
 
 对于 JSON 记录，`line` 是记录的起始行号，
 从 1 开始，字节偏移从该行开头起算。流式解析错误包含读取器报告的行号、列号
@@ -398,20 +521,65 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 过滤器主动写入标准错误的内容、交互模式和测试文件运行器都保持原有行为。
 详见[兼容性说明](compatibility.md#scripting-options)。
 
+单独的 `-` 出现在文件名之间或 `--args` 之后时，rjaq 会跳过它，没有任何提示。
+没有输入文件时，rjaq 照常读取标准输入。如果同时给出文件名，则不读取管道传入的记录。
+退出码仍遵循文件、过滤器和 `-e` 的常规规则。
+
+给出过滤器之后，`--` 后面的 `-` 表示名为 `-` 的文件，或传给 `--args` 的字符串。
+例如，`rjaq -c . -- -` 读取名为 `-` 的文件。而在 `rjaq -c -- -` 中，横线处在过滤器的
+位置，因此编译失败，退出码为 3。请在空目录中运行以下示例。
+
+```sh
+echo 23 > a.json
+echo 42 > ./-
+echo 7 | rjaq -c . - a.json
+# 23
+echo 7 | rjaq -c . /dev/stdin a.json
+# 7
+# 23
+rjaq -c . ./-
+# 42
+rjaq -nc --args '$ARGS.positional' -- -
+# ["-"]
+```
+
+jq 1.8.2 对 `-` 的处理不同，移植脚本时请逐一检查。
+标准输入为 `7`，文件同上时，每条命令的退出码均为 0，输出如下：
+
+| 参数 | rjaq | jq |
+| --- | --- | --- |
+| `-c . -` | `7` | `7` |
+| `-c . - a.json` | `23` | `7`, `23` |
+| `-c . -- -` | `42` | `7` |
+| `-c . ./-` | `42` | `42` |
+| `-nc --args '$ARGS.positional' -` | `[]` | `["-"]` |
+| `-nc --args '$ARGS.positional' -- -` | `["-"]` | `["-"]` |
+
+如需同时读取标准输入和文件，请把 `-` 换成 `/dev/stdin`。文件名为 `-` 时写成 `./-`。
+要传入字符串 `-`，请在过滤器之后加上 `--`。这些写法在 jq 中结果相同。
+[选项测试](../tests/flags.py)固定了 rjaq 处理单独 `-` 的结果。
+
 ## 智能体执行轨迹与模型上下文日志
 
 可以在仓库根目录试用两组模拟数据，分别是[智能体执行轨迹](../examples/ai/trace.jsonl)
 和[模型请求与响应](../examples/ai/context.json)。
 
+只把匹配的失败记录交给智能体，省略提示词和工具参数。
+
 ```sh
-# 只把匹配的失败记录交给智能体，省略提示词和工具参数。
 rjaq -c --arg run trip 'select(.run_id == $run and .status == "error") |
   {call_id, tool, attempt}' examples/ai/trace.jsonl
+```
 
-# 按运行汇总 token 用量、工具重试和失败。
+按运行汇总 token 用量、工具重试和失败。
+
+```sh
 rjaq -cs -f examples/ai/trace.jq examples/ai/trace.jsonl
+```
 
-# 检查工具是否返回结果，统计请求中的文本量。
+检查工具是否返回结果，统计请求中的文本量。
+
+```sh
 rjaq -c -f examples/ai/context.jq examples/ai/context.json
 ```
 
@@ -442,17 +610,24 @@ rjaq 会自动跳过无关值，仍会校验整条记录。支持带引号的键
 rjaq 0.15.0 可以跳过无关数据。
 如果右侧是 `.tail.num` 这类能访问原记录的表达式，读取器会保留整条记录。
 
+只取响应里的一个字段，跳过请求正文。
+
 ```sh
-# 只取响应里的一个字段，跳过请求正文。
 rjaq -c '.response.usage.total_tokens' examples/ai/context.json
 # 314
+```
 
-# 匹配到第一个事件就返回，无需等待输入结束。
+匹配到第一个事件就返回，无需等待输入结束。
+
+```sh
 rjaq -nc --stream \
   'first(inputs | select(.[0] == ["request","model"])) | .[1]' examples/ai/context.json
 # "demo-planner"
+```
 
-# 只输出坏记录的错误信息和 JSON 路径。
+只输出坏记录的错误信息和 JSON 路径。
+
+```sh
 printf '%s\n' '{"tokens":bad}' '{"tokens":2}' |
   rjaq -c --stream-errors 'select(.[0] | type == "string")'
 # ["Invalid numeric literal at line 1, column 14",["tokens"]]
@@ -545,16 +720,23 @@ printf '%s\n' '[2,3]' | rjaq -c 'IN(.[]; 1,2)'
 对 JSON 数组或 JSONL 文件，rjaq 能边读边计数或求和。直接使用普通过滤器即可。
 `--stream` 会把过滤器接收的输入改为事件。
 
+统计一次模型请求中的消息数。
+
 ```sh
-# 统计一次模型请求中的消息数。
 rjaq '.request.messages | length' examples/ai/context.json
 # 7
+```
 
-# 统计 JSONL 记录数，无需保留所有记录。
+统计 JSONL 记录数，无需保留所有记录。
+
+```sh
 rjaq -s length examples/ai/trace.jsonl
 # 10
+```
 
-# 对每条消息的 token 数求和，以下三种写法等价。
+对每条消息的 token 数求和，以下三种写法等价。
+
+```sh
 data='{"messages":[{"tokens":120},{"tokens":8}]}'
 printf '%s\n' "$data" | rjaq '.messages | map(.tokens) | add'
 printf '%s\n' "$data" | rjaq 'sum(.messages[].tokens)'
@@ -1124,6 +1306,21 @@ GitHub Actions 在必需的 `core` 任务中启用 `RJAQ_CI_SCALE=1`。如需单
 结束后删除临时报告。请在 `TMPDIR` 下为大文件和溢写预留空间。日志记录耗时，
 每秒采样一次临时目录所在文件系统的整体可用空间，读数也会受其他进程影响。
 CI 不生成发布验证凭据，也不发布性能测量结果。
+
+在 Linux 上排查输入折叠的 RSS 时，请在同一台机器上用通过验证的构建和固定的对照程序，
+分别重放 8192 行和 65536 行的用例。
+
+```sh
+python3 tests/replay_input_rss.py ./bazel-bin/rjaq --pairs 8 --pages > candidate.jsonl
+python3 tests/replay_input_rss.py "$BEFORE" --pairs 8 --pages > control.jsonl
+```
+
+每行记录可执行文件的摘要、按启动顺序排列的两个峰值，以及以 KiB 为单位的增长量
+（大输入减小输入）。每组交换启动顺序。任一组失败，重放程序都会在记录完所有组后
+以状态码 1 退出。峰值必须低于 8192 KiB，增长量不得超过 2048 KiB。这两项检查只依据
+GNU time 的读数。可选的 `--pages` 会附上观测到的 RSS 最高时子进程的 `smaps_rollup`
+快照，无法采样时记为 `null`。可对比各次运行的 `AnonHugePages`。快照可能错过峰值，
+也无法确定历史故障的原因。这项诊断独立于 CI。
 
 仅在候选版本号和配方均已提交且工作区干净时执行发布验证。候选版本必须高于从该提交的
 父提交回溯找到的上一版标签。例如，[0.16.0 发布提交](https://github.com/Constantine3/rjaq/commit/9a192ca4336db0fefc0c5d82cd9c221c36441012)

@@ -144,6 +144,8 @@ pub(super) fn next(format: &str, reader: &mut dyn BufRead) -> std::io::Result<Op
                     } else {
                         bytes.push(c);
                     }
+                } else {
+                    bytes.push(c);
                 }
             } else if c != b'\n' && !(c == b'\r' && line.get(i) == Some(&b'\n')) {
                 bytes.push(c);

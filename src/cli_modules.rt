@@ -128,11 +128,20 @@ impl Loader<'_> {
         Err(format!("module '{}' not found (from {})", name, parent))
     }
 
+    // Record syntax errors at the point of parsing. Lookup, cycle and
+    // recursive load errors must not acquire a location in the caller.
+    fn header_error(&mut self, h: &Header, message: String) -> String {
+        if let Some(path) = self.active.last() {
+            *self.location = Some(h.location(Some(path.as_str()), 0));
+        }
+        message
+    }
+
     #[unconfined]
     fn imports(&mut self, h: &mut Header, path: &str) -> Parsed<Names> {
         let mut names = Vec::new();
         if h.eat("module") {
-            h.metadata()?;
+            h.metadata().map_err(|e| self.header_error(h, e))?;
         }
         loop {
             let aliased = h.eat("import");
@@ -140,23 +149,26 @@ impl Loader<'_> {
                 break;
             }
             h.space();
-            let Value::Str(file) = json::literal(h.text, &mut h.pos)? else {
-                return Err("expected a module path string".to_string());
+            let start = h.pos;
+            let Value::Str(file) = json::literal_with_cursor(h.text, &mut h.pos)
+                .map_err(|e| self.header_error(h, e))? else {
+                h.pos = start;
+                return Err(self.header_error(h, "expected a module path string".to_string()));
             };
             let mut data = false;
             let mut alias = String::new();
             if aliased {
                 if !h.eat("as") {
-                    return Err("expected 'as' after import".to_string());
+                    return Err(self.header_error(h, "expected 'as' after import".to_string()));
                 }
                 h.space();
                 if h.rest().starts_with('$') {
                     h.advance(1);
                     data = true;
                 }
-                alias = h.name()?;
+                alias = h.name().map_err(|e| self.header_error(h, e))?;
             }
-            let search = h.metadata()?;
+            let search = h.metadata().map_err(|e| self.header_error(h, e))?;
             let found = self.find(path, &file, &search, data)?;
             if data {
                 let value = cli::json_file(&found).map_err(|(_, msg)| msg)?;
@@ -296,9 +308,12 @@ impl Header<'_> {
                         .text
                         .get(start..self.pos)
                         .ok_or("invalid token boundaries")?;
-                    self.advance(1);
                     if !src.is_empty() {
-                        if let Expr::Object(fields) = parser::parse(src)? {
+                        let expr = parser::parse_located(src).map_err(|(offset, message)| {
+                            self.pos = crate::cursor::advance(start, offset, self.pos);
+                            message
+                        })?;
+                        if let Expr::Object(fields) = expr {
                             for (key, value) in fields {
                                 if matches!(key, Expr::Literal(Value::Str(s)) if s.as_str()=="search")
                                 {
@@ -309,10 +324,11 @@ impl Header<'_> {
                             }
                         }
                     }
+                    self.advance(1);
                     return Ok(search);
                 }
                 b'"' => {
-                    json::literal(self.text, &mut self.pos)?;
+                    json::literal_with_cursor(self.text, &mut self.pos)?;
                 }
                 b'#' => self.space(),
                 _ => self.advance(1),
@@ -334,6 +350,19 @@ fn filter_locations_use_original_source_bytes() {
     let empty = Header { text: "", pos: 0 };
     assert_eq!(empty.location(None, 0).byte, 0);
     assert_eq!(empty.location(Some("lib.jq"), 2).byte, 0);
+}
+
+#[test]
+fn metadata_locations_include_utf8_prefixes_and_stop_at_eof() {
+    let mut h = Header { text: "# 雪\nmodule {broken: };", pos: 0 };
+    assert!(h.eat("module"));
+    assert!(h.metadata().is_err());
+    assert_eq!(h.location(Some("bad.jq"), 0).byte, 22);
+
+    let mut h = Header { text: "# 雪\nmodule {}", pos: 0 };
+    assert!(h.eat("module"));
+    assert!(h.metadata().is_err());
+    assert_eq!(h.pos, h.text.len());
 }
 
 #[test]
