@@ -1154,6 +1154,39 @@ class ReportChecks(unittest.TestCase):
                         row[field] = value
                     self.reject_upstream(jsonl([row]) + tail, f"line 1.*{field}")
 
+    def test_report_constants(self):
+        control = b'{"values": [1.25e2, -3E-1]}\n'
+        self.assertEqual(list(release.report_rows("test.jsonl", control)),
+                         [("test.jsonl line 1", {"values": [125, -0.3]})])
+        with self.assertRaisesRegex(ValueError, "test.jsonl line 2 invalid JSON"):
+            list(release.report_rows("test.jsonl", control + b'{"metadata": [[{"value": -Infinity}]]}\n'))
+        for name in ("upstream.jsonl", *release.MEASUREMENT_REPORTS):
+            path = self.root / name
+            original = path.read_bytes()
+            first, second, rest = original.split(b"\n", 2)
+            row = dict(json.loads(second), extra="private contents")
+            for token in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(report=name, token=token):
+                    if path == self.report:
+                        row["error"] = token
+                    else:
+                        row["group_stats"]["input_rows"] = token
+                    quoted = first + b"\n" + jsonl([row]) + rest
+                    path.write_bytes(quoted)
+                    self.assertEqual(self.verify(fresh=True), self.digest)
+                    self.archive.unlink()
+                    digest = release.sha(path)
+                    path.write_bytes(quoted.replace(json.dumps(token).encode(), token.encode(), 1))
+                    # A matching manifest must not bypass parsing on repack.
+                    self.marker.write_text(self.marker.read_text().replace(digest, release.sha(path)))
+                    for fresh in (False, True):
+                        with self.assertRaisesRegex(ValueError, f"{name} line 2 invalid JSON") as caught:
+                            self.verify(fresh=fresh)
+                        self.assertNotIn("private contents", str(caught.exception))
+                        self.assertFalse(self.archive.exists())
+                    self.assertEqual(self.marker.read_bytes(), b"")
+                    path.write_bytes(original)
+
     def test_upstream_repack(self):
         self.verify(fresh=True)
         self.archive = self.root / "repacked.zip"
@@ -1270,6 +1303,7 @@ class ReportChecks(unittest.TestCase):
     def test_invalid_measurements(self):
         first, *rest = self.rows["summaries"]
         rates = first["throughput_MiB_s"]
+        identity = (first["case"], first["program"], first["version"])
         for change, reason in [
             (dict(bytes=10 ** 400), "overflow.*bytes"),
             (dict(samples=[[1, 0]] * 2, throughput_MiB_s=[0] * 2), "expected 3 samples"),
@@ -1280,21 +1314,21 @@ class ReportChecks(unittest.TestCase):
             (dict(samples=[["1", 2]] * 3), "elapsed"),
             (dict(samples=[[True, 2]] * 3), "elapsed"),
             (dict(samples=[[0, 1]] * 3), "elapsed"),
-            (dict(samples=[[float("nan"), 1]] * 3), "elapsed"),
+            (dict(samples=[[float("nan"), 1]] * 3), "line 1.*invalid elapsed time in sample 1"),
             (dict(samples=[[1, -1]] * 3), "RSS"),
             (dict(samples=[[1, False]] * 3), "RSS"),
-            (dict(samples=[[1, float("inf")]] * 3), "RSS"),
+            (dict(samples=[[1, float("inf")]] * 3), "line 1.*invalid RSS in sample 1"),
             (dict(throughput_MiB_s=[*rates[:-1], -1]), "throughput"),
-            (dict(throughput_MiB_s=[*rates[:-1], float("nan")]), "throughput"),
+            (dict(throughput_MiB_s=[*rates[:-1], float("nan")]), "line 1.*invalid throughput_MiB_s in sample 3"),
             (dict(throughput_MiB_s=[*rates[:-1], True]), "throughput"),
             (dict(group_stats=dict(spill_bytes=0)), "merge_passes"),
             (dict(group_stats=dict(spill_bytes=-1, merge_passes=0)), "spill_bytes"),
             (dict(group_stats=dict(spill_bytes=0, merge_passes=False)), "merge_passes"),
-            (dict(ms=float("inf")), "invalid ms"),
+            (dict(ms=float("inf")), "line 1.*invalid ms"),
             (dict(peak_MiB=-1), "peak_MiB"),
         ]:
             with self.subTest(change=change):
-                self.reject("summaries", [dict(first, **change), *rest], reason, first["case"])
+                self.reject("summaries", [dict(first, **change), *rest], reason, str(identity))
 
 
 class ScaleJobChecks(unittest.TestCase):

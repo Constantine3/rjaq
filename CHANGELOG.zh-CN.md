@@ -44,6 +44,8 @@
   `DOCTYPE` 内部子集。旧版可能返回被截断的首个节点，并且无法读取后面的根元素。
 - [发布验证](docs/guide.zh-CN.md)在封存和重新打包后续候选版时，会核对 `upgrade.json`
   中的选项数量和摘要。0.17.0 验证包仍按原有 22 项用例检查。
+- [发布验证](docs/guide.zh-CN.md)在封存和重新打包时，会拒绝上游和性能 JSONL 报告中
+  未加引号的 `NaN`、`Infinity` 和 `-Infinity`。
 - [安装检查](docs/guide.zh-CN.md)在直接安装、Homebrew 全新安装和升级前后分别核对选项清单。
   重跑失败时会清除本地演练记录。
 - 导入模块的头部出现语法错误时，`--json-errors` 会在 `file` 中报告出错的模块，
