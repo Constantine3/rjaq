@@ -132,6 +132,26 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Preserve string identifiers in delimited data
+
+An unquoted field can become a number, a boolean or, for an empty field,
+`null`. If identifiers must stay strings, use quoted CSV for rows like
+this one. Each command shows the encoded row as a JSON string, then the
+decoded values and their types.
+
+```sh
+row='["-042","042","true",""]'
+printf '%s\n' "$row" | rjaq -c 'totsv | ., (fromtsv | [., map(type)])'
+# "-042\t042\ttrue\t"
+# [[-42,42,true,null],["number","number","boolean","null"]]
+printf '%s\n' "$row" | rjaq -c 'tocsv | ., (fromcsv | [., map(type)])'
+# "\"-042\",\"042\",\"true\",\"\""
+# [["-042","042","true",""],["string","string","string","string"]]
+```
+
+On this TSV input rjaq reads `-042` as the number `-42`. jaq 3.2.0
+keeps `"-042"` as text. Both writers produce the same TSV bytes.
+
 ### Construct an XML doctype
 
 In development builds, `doctype.external` keeps the quotes around each

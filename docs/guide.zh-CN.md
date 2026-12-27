@@ -122,6 +122,25 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### 在分隔符数据中保留字符串标识符
+
+没有引号的字段可能被读成数字或布尔值，空字段会被读成 `null`。
+如果下面这样的标识符需要保留为字符串，可以使用带引号的 CSV。
+每条命令先用 JSON 字符串显示编码后的一行，再显示解码后的值和类型。
+
+```sh
+row='["-042","042","true",""]'
+printf '%s\n' "$row" | rjaq -c 'totsv | ., (fromtsv | [., map(type)])'
+# "-042\t042\ttrue\t"
+# [[-42,42,true,null],["number","number","boolean","null"]]
+printf '%s\n' "$row" | rjaq -c 'tocsv | ., (fromcsv | [., map(type)])'
+# "\"-042\",\"042\",\"true\",\"\""
+# [["-042","042","true",""],["string","string","string","string"]]
+```
+
+对这行 TSV 数据，rjaq 将 `-042` 读成数字 `-42`，jaq 3.2.0
+则保留字符串 `"-042"`。两者写出的 TSV 字节相同。
+
 ### 构造 XML 文档类型声明
 
 在开发版中，`doctype.external` 会保留每个标识符两边的引号，例如
