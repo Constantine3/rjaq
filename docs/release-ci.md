@@ -71,15 +71,25 @@ the [pinned commands and asset digests](../scripts/release_bench.py).
 Run jq, jaq, gojq, qj, sjq and zq on the common CLI inputs. Record native
 queries separately for yq, fx, dasel, jql, jsongrep, jj, jp, qq, Miller,
 DuckDB, Polars and qsv. The direct field query on an 8 MiB prompt is required
-for every tool. Keep native framing separate and record unsupported operations
-or resource limits without ranking them. Recheck stable releases before updating
-the pins.
+for every tool. The six common CLI tools must also pass the BFCL turns query.
+Keep native framing separate and record unsupported operations or resource
+limits without ranking them. Recheck stable releases before updating the pins.
 
-The benchmark matrix uses the controller's workloads for both builds. Each
-measurement has 1 warmup and 5 samples. It includes the 1 GiB prompt, public
-fixtures, jq-compatible tools and native queries with matching inputs. Review
-regressions and exclusions in the raw files. Unsupported commands have a reason
-and no timing. A failed required control stops the job.
+The controller uses the same workloads for both builds. They include the
+1 GiB prompt, public fixtures, jq-compatible tools and native queries with
+matching inputs. The indexed path suite requires all 10 cases across the
+8 MiB and 64 MiB inputs. The `-s` sum suite requires all four queries
+on both 8,192 and 65,536 rows. Each measurement has 1 warmup and 5 samples.
+The 120-second limit includes process startup and applies to both rjaq
+builds and all reference tools, including warmups.
+
+A failure on either build or a required control stops the job. If any
+other reference tool times out, the report records the failed round and
+excludes the entire measurement. Unsupported commands have a reason and
+no timing. The controller reads the reports back to check the workload list,
+both time limits, the samples and all required controls. Reported timeouts
+must match the comparison limit. Successful rows cannot carry a failed round
+or an exclusion reason. Review regressions and exclusions in the raw files.
 
 ## Check the artifacts
 

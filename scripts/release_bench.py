@@ -33,13 +33,13 @@ REPEAT = 5
 SEED = 617
 CONVERTER = "1.4.3"
 TRACES = "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f"
-WALL, PEER_WALL = 120, 30
+WALL = 120
 RSS_GIB, ARENA_GIB = 4, 24
 CLI = ("jq", "jaq", "gojq", "qj", "sjq", "zq")
 PAIR = ("rjaq", "before")
 # Floor for the existing drivers. Newly registered query suites run automatically.
 MINIMUM = {"general": 6, "equivalent": 14, "defaults": 10, "group-stats": 4, "input-fold": 6,
-           "selection": 18, "winners": 15, "summary": 15, "projections": 8,
+           "selection": 18, "winners": 15, "indexed-defaults": 10, "slurp-add": 8, "summary": 15, "projections": 8,
            "ai": 35, "large-prompt": 3, "public": 3}
 # GitHub repository@release/asset, archive SHA-256, executable SHA-256 if packaged.
 PINS = {
@@ -164,6 +164,17 @@ def cases_for(suite, root, public):
         raise ValueError("unexpected large prompt fixtures")
     if len(cases) < MINIMUM.get(suite, 1):
         raise ValueError(f"{suite}: incomplete workload inventory")
+    if suite in ("indexed-defaults", "slurp-add"):
+        if suite == "indexed-defaults":
+            required = {f"messages{mib}.{name}" for mib in (8, 64)
+                        for name in ("direct", "zero", "empty", "piped", "records")}
+        else:
+            required = {f"rows{rows}.{name}" for rows in (8192, 65536)
+                        for name in ("plain", "default", "field", "reduce")}
+        if not required <= cases.keys():
+            raise ValueError(f"{suite}: incomplete case coverage")
+        if len({(cases[k].source, tuple(cases[k].args)) for k in required}) != len(required):
+            raise ValueError(f"{suite}: duplicate measurement")
     return cases
 
 
@@ -312,7 +323,11 @@ def measure(command, case, root, *, previous=False, timeout=WALL):
                 if isinstance(error, subprocess.TimeoutExpired):
                     raise ValueError(f"exceeded {timeout}s") from None
                 raise
-        ms = (time.perf_counter_ns() - start) / 1e6
+        # A process can finish after the deadline but before the next RSS poll.
+        elapsed = time.perf_counter_ns() - start
+        if elapsed > timeout * 1_000_000_000:
+            raise ValueError(f"exceeded {timeout}s")
+        ms = elapsed / 1e6
     stderr = diagnostic.read_bytes()
     if child.returncode or (stderr and not labels.get("stats")):
         raise ValueError(f"exit {child.returncode}, stderr={stderr[:240]!r}")
@@ -376,7 +391,7 @@ def comparison(tool, flags, info, case, programs, root):
     samples = []
     for iteration in range(REPEAT + 1):
         try:
-            pair = measure([*prefix, *flags], case, root, timeout=PEER_WALL)
+            pair = measure([*prefix, *flags], case, root)
         except ValueError as error:
             if required_control(tool, info["suite"], info["case"]):
                 raise ValueError(f"{tool} required control: {error}") from error
@@ -530,7 +545,7 @@ def main(argv=None):
         metadata = dict(programs=identities, warmup=1, repeat=REPEAT, suites=counts, reports=files,
                         public=[public_data.SWE, public_data.BFCL], cpus=sorted(os.sched_getaffinity(0)),
                         converter=CONVERTER, driver_sha256=sha(Path(__file__)),
-                        limits=dict(pair_seconds=WALL, comparison_seconds=PEER_WALL, rss_gib=RSS_GIB,
+                        limits=dict(pair_seconds=WALL, comparison_seconds=WALL, rss_gib=RSS_GIB,
                                     address_gib=ARENA_GIB, pipe_or_gib_input_address_gib=RSS_GIB),
                         drivers={Path(m.__file__).name: sha(Path(m.__file__)) for m in (ai, queries, public_data)},
                         native_scope={"wide": "every direct .usage.total_tokens query",

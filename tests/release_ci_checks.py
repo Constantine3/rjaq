@@ -147,35 +147,147 @@ class Evidence(unittest.TestCase):
         measure.assert_not_called()
 
     def test_matrix_binding(self):
+        from release_bench import CLI, MINIMUM, PINS
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake = SimpleNamespace(sha=lambda path: hashlib.sha256(path.read_bytes()).hexdigest())
             driver = Path(__file__)
             manifest = root / "manifest.json"
-            reports = {}
             programs = dict(rjaq=dict(binary_sha256=DIGEST), before=dict(binary_sha256=PRIOR))
-            peers = {f"tool{i}": dict(binary_sha256=PRIOR) for i in range(18)}
-            for i in range(12):
-                for suffix, names in ((".jsonl", programs), ("-references.jsonl", peers)):
-                    path = root / (str(i) + suffix)
-                    records = [dict(case="x", suite=str(i), program=k, status="verified") for k in names]
-                    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-                    reports[path.name] = fake.sha(path)
+            peers = {name: dict(binary_sha256=PRIOR) for name in (*PINS, "polars")}
             data = dict(programs={**programs, **peers}, driver_sha256=fake.sha(driver),
-                        repeat=5, warmup=1, reports=reports,
-                        suites={str(i): dict(cases=1, paired=2, comparisons=18, excluded=0) for i in range(12)})
-            def verify():
+                        repeat=5, warmup=1, reports={}, suites={},
+                        limits=dict(pair_seconds=120, comparison_seconds=120))
+
+            def archive(suite, cases, omit=None, exclude=None, edit=None, failed_round=0):
+                # Recompute both digests and counts, even for deliberately incomplete reports.
+                paired, references = [], []
+                for case in cases:
+                    # All tools also pass another case so that a success elsewhere cannot
+                    # stand in for either required control.
+                    tools = peers if suite == "public" or case == "prompt8.direct" else CLI
+                    for tool in (*programs, *tools):
+                        if (case, tool) == omit:
+                            continue
+                        row = dict(case=case, suite=suite, program=tool)
+                        if suite == "group-stats" and tool not in programs:
+                            row.update(status="excluded", reason="rjaq-specific group budget and statistics")
+                        elif (case, tool) == exclude:
+                            row.update(status="excluded", reason="unsupported")
+                            if failed_round is not None:
+                                row["failed_round"] = failed_round
+                        elif tool not in programs:
+                            row["status"] = "verified"
+                        if row.get("status") != "excluded":
+                            row["samples"] = [[1, 2]] * 5
+                        if edit and (case, tool) == edit[:2]:
+                            row.update(edit[2])
+                        (paired if tool in programs else references).append(row)
+                for suffix, rows in ((".jsonl", paired), ("-references.jsonl", references)):
+                    path = root / (suite + suffix)
+                    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                    data["reports"][path.name] = fake.sha(path)
+                data["suites"][suite] = dict(cases=len(cases), paired=len(paired), comparisons=len(references),
+                                             excluded=sum(r["status"] == "excluded" for r in references))
+
+            def verify(**changes):
+                manifest.write_text(json.dumps(dict(data, **changes)))
                 return ci.check_matrix(fake, root, DIGEST, PRIOR, driver)
+
+            cases = {k: list(map(str, range(n))) for k, n in MINIMUM.items()}
+            indexed = cases["indexed-defaults"] = [f"messages{size}.{name}" for size in (8, 64)
+                                                   for name in ("direct", "zero", "empty", "piped", "records")]
+            slurp = cases["slurp-add"] = [f"rows{size}.{name}" for size in (8192, 65536)
+                                         for name in ("plain", "default", "field", "reduce")]
+            cases["defaults"][0] = "prompt8.direct"
+            cases["public"][0] = "BFCL turns"
+            for suite, names in cases.items():
+                archive(suite, names)
+            self.assertEqual(verify(), fake.sha(manifest))
             for mutation in (dict(repeat=4), dict(warmup=0), dict(warmup=True), dict(driver_sha256=PRIOR),
                              dict(reports={}), dict(suites={}),
-                             dict(suites={**data["suites"], "1": {**data["suites"]["1"], "excluded": 2}}),
+                             dict(suites={**data["suites"], "ai": {**data["suites"]["ai"], "excluded": 2}}),
                              dict(programs={**data["programs"], "missing": {}}),
                              dict(programs={**data["programs"], "rjaq": dict(binary_sha256=PRIOR)})):
-                manifest.write_text(json.dumps(dict(data, **mutation)))
                 with self.assertRaises(ValueError):
+                    verify(**mutation)
+            for key in data["limits"]:
+                for bad in (30, 120.0, "120", True, None):
+                    with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "time limits"):
+                        verify(limits={**data["limits"], key: bad})
+
+            # New cases and suites are allowed. Optional comparisons can be excluded.
+            for tool in ("before", "rjaq", "jq"):
+                for bad in ([[1, 2]] * 4, [[1, 2]] * 6, [[True, 2]] * 5,
+                            [[1, 2]] * 4 + [[120001, 2]], [[1, 4097]] * 5):
+                    archive("extra", ["one"], edit=("one", tool, {"samples": bad}))
+                    with self.subTest(tool=tool, samples=bad), self.assertRaisesRegex(ValueError, "sample"):
+                        verify()
+            for invalid in ({"ms": 1}, {"samples": []}, {"peak_MiB": 2}, {"reason": " "}):
+                archive("extra", ["one"], exclude=("one", "jq"), edit=("one", "jq", invalid))
+                with self.assertRaisesRegex(ValueError, "exclusion"):
                     verify()
-            manifest.write_text(json.dumps(data))
+            for reason in ("exceeded 30s", "exceeded 120.1s", "exceeded 121s"):
+                archive("extra", ["one"], exclude=("one", "jq"), edit=("one", "jq", {"reason": reason}))
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "timeout"):
+                    verify()
+            for reason in ("exceeded 120s", "exceeded 4 GiB RSS"):
+                archive("extra", ["one"], exclude=("one", "jq"), edit=("one", "jq", {"reason": reason}))
+                self.assertEqual(verify(), fake.sha(manifest))
+            for tool in ("before", "rjaq", "jq"):
+                for stale in ({"failed_round": 0}, {"reason": "unsupported"}):
+                    archive("extra", ["one"], edit=("one", tool, stale))
+                    with self.subTest(tool=tool, stale=stale), self.assertRaisesRegex(ValueError, "exclusion"):
+                        verify()
+            for bad in (None, -1, 6, True, 1.0, "1"):
+                archive("extra", ["one"], exclude=("one", "jq"), failed_round=bad)
+                with self.subTest(failed_round=bad), self.assertRaisesRegex(ValueError, "exclusion round"):
+                    verify()
+            for boundary in (0, 5):
+                archive("extra", ["one"], exclude=("one", "jq"), failed_round=boundary)
+                self.assertEqual(verify(), fake.sha(manifest))
+            groups = cases["group-stats"]
+            for invalid in ({"failed_round": 0}, {"reason": "unsupported"}, {"samples": [[1, 2]] * 5},
+                            {"status": "verified", "samples": [[1, 2]] * 5}):
+                archive("group-stats", groups, edit=(groups[0], "jq", invalid))
+                with self.subTest(group_stats=invalid), self.assertRaisesRegex(ValueError, "exclusion"):
+                    verify()
+            archive("group-stats", groups)
+            for suite, required, target in (("indexed-defaults", indexed, "messages64.records"),
+                                             ("slurp-add", slurp, "rows65536.default")):
+                archive(suite, [*required, "extra"])
+                self.assertEqual(verify(), fake.sha(manifest))
+                del data["suites"][suite]
+                for suffix in (".jsonl", "-references.jsonl"):
+                    name = suite + suffix
+                    del data["reports"][name]
+                    (root / name).unlink()
+                with self.assertRaisesRegex(ValueError, "schedule"):
+                    verify()
+                for names in (required[:-1], [*required[:-1], "renamed"]):
+                    archive(suite, names)
+                    with self.assertRaisesRegex(ValueError, "incomplete"):
+                        verify()
+                for tool in ("rjaq", "before", *CLI):
+                    archive(suite, required, omit=(target, tool))
+                    with self.subTest(tool=tool), self.assertRaises(ValueError):
+                        verify()
+                archive(suite, required, exclude=(target, "before"))
+                with self.assertRaisesRegex(ValueError, "paired"):
+                    verify()
+                archive(suite, required)
+            archive("defaults", cases["defaults"], omit=("prompt8.direct", "polars"))
+            with self.assertRaisesRegex(ValueError, "verified tool"):
+                verify()
+            for suite, tools in (("defaults", peers), ("public", CLI)):
+                for tool in tools:
+                    archive(suite, cases[suite], exclude=(cases[suite][0], tool))
+                    with self.subTest(suite=suite, tool=tool), self.assertRaisesRegex(ValueError, "verified tool"):
+                        verify()
+                archive(suite, cases[suite])
             self.assertEqual(verify(), fake.sha(manifest))
+            path = root / "ai.jsonl"
             path.write_bytes(b"drift")
             with self.assertRaisesRegex(ValueError, "changed benchmark report"):
                 verify()

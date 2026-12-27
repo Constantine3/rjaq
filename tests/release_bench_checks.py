@@ -41,13 +41,47 @@ class Checks(unittest.TestCase):
                 self.assertRegex(digest, "^[a-f0-9]{64}$")
         with patch.object(bench.queries, "SUITES", {}), self.assertRaisesRegex(ValueError, "suite"):
             bench.main(self.cli)
-        with patch.dict(bench.queries.SUITES, general=lambda _: {"only": self.case}):
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                bench.cases_for("general", self.root, None)
+        for suite, count in (("general", 5), ("indexed-defaults", 9), ("slurp-add", 7)):
+            cases = {str(i): self.case for i in range(count)}
+            with (patch.dict(bench.queries.SUITES, {suite: lambda _: cases}),
+                  self.assertRaisesRegex(ValueError, "incomplete")):
+                bench.cases_for(suite, self.root, None)
         row = ("a", self.source, ["."], b"1\n")
         with patch.object(bench.ai, "fixtures", return_value=[row] * 35):
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 bench.cases_for("ai", self.root, None)
+
+    def test_indexed_cases_cannot_replace_each_other(self):
+        suite = "indexed-defaults"
+        cases = {f"messages{mib}.{name}": self.case._replace(source=self.root / str(mib), args=["-c", name])
+                 for mib in (8, 64) for name in ("direct", "zero", "empty", "piped", "records")}
+        self.assert_case_coverage(suite, cases, "messages64.piped", "messages8.piped")
+
+    def test_slurped_add_cases_cannot_replace_each_other(self):
+        cases = {f"rows{rows}.{name}": self.case._replace(source=self.root / str(rows), args=["-cs", name])
+                 for rows in (8192, 65536) for name in ("plain", "default", "field", "reduce")}
+        self.assert_case_coverage("slurp-add", cases, "rows65536.default", "rows65536.plain")
+
+    def assert_case_coverage(self, suite, cases, target, other):
+        for path in {case.source for case in cases.values()}:
+            path.write_bytes(path.name.encode())
+        programs = {k: self.root / k for k in (*bench.PAIR, *bench.CLI)}
+        identities = {k: dict(version="test", binary_sha256=bench.sha(self.source)) for k in bench.PAIR}
+        expected = [(str(tool), tuple(c.args), c.source, c.expected, None)
+                    for tool in programs.values() for c in cases.values()] * 6
+        with patch.dict(bench.queries.SUITES, {suite: lambda _: dict(cases)}):
+            with patch.object(bench, "measure", return_value=[1, 2]) as measure:
+                bench.run_suite(suite, self.root, None, programs, identities, self.root)
+            # Check the commands actually executed, regardless of randomized order.
+            actual = [(str(cmd[0]), tuple(cmd[1:]), c.source, c.expected, c.labels)
+                      for cmd, c, _ in (call.args for call in measure.call_args_list)]
+            self.assertCountEqual(actual, expected)
+            cases["other"] = cases.pop(target)
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                bench.cases_for(suite, self.root, None)
+            cases[target] = cases[other]
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                bench.cases_for(suite, self.root, None)
 
     def test_all_tools_must_pass_the_positive_control(self):
         info = {"suite": "defaults", "case": "prompt8.direct"}
@@ -77,6 +111,34 @@ class Checks(unittest.TestCase):
                     run(code)
             with self.assertRaisesRegex(ValueError, "exceeded"):
                 run("import time; time.sleep(10)", timeout=0.1)
+
+    def test_completed_process_must_still_meet_the_deadline(self):
+        command = [sys.executable, "-c", "print(1)"]
+        limit = 120_000_000_000
+        for capture in ("file", "pipe"):
+            case = self.case._replace(labels={"capture": capture})
+            for elapsed in (limit - 1, limit, limit + 1):
+                with (self.subTest(capture=capture, elapsed=elapsed),
+                      patch.object(bench.time, "perf_counter_ns", side_effect=[0, elapsed])):
+                    if elapsed <= limit:
+                        self.assertEqual(bench.measure(command, case, self.root)[0], elapsed / 1e6)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "exceeded 120s"):
+                            bench.measure(command, case, self.root)
+
+    def test_same_time_limit_for_builds_and_references(self):
+        case = self.case._replace(args=["-c", "print(1)"])
+        programs = dict.fromkeys((*bench.PAIR, "jaq", "qq"), Path(sys.executable))
+        identities = {k: dict(version="test", binary_sha256=bench.sha(path)) for k, path in programs.items()}
+        info = dict(suite="public", case="SWE messages")
+        with patch.object(bench, "wait_bounded", wraps=bench.wait_bounded) as wait:
+            bench.paired("public", {info["case"]: case}, {info["case"]: info},
+                         programs, identities, self.root, self.out)
+            for tool in ("jaq", "qq"):
+                row = bench.comparison(tool, case.args, info, case, programs, self.root)
+                self.assertEqual(row["status"], "verified")
+        # Both builds and both kinds of reference get the full window, including warmup.
+        self.assertEqual([call.args[1] for call in wait.call_args_list], [120] * (4 * 6))
 
     def test_archive_and_executable_pins(self):
         package = io.BytesIO()
@@ -143,6 +205,8 @@ class Checks(unittest.TestCase):
         count = self.exercise(lambda *a, **kw: [1.5, 2])
         meta = json.loads((self.out / "manifest.json").read_bytes())
         self.assertEqual(set(meta["suites"]), {"extra", "ai", "large-prompt", "public"})
+        self.assertEqual(meta["limits"]["pair_seconds"], 120)
+        self.assertEqual(meta["limits"]["comparison_seconds"], 120)
         self.assertEqual(count, 4 * 2 * 8 * 6)
         self.assertEqual(len(meta["reports"]), 8)
         for name, digest in meta["reports"].items():

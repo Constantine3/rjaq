@@ -209,6 +209,22 @@ def check_matrix(release, root, candidate, previous, driver):
         require(len(dict(pairs)) == len(pairs), "duplicate benchmark field")
         return dict(pairs)
 
+    def check_samples(row):
+        samples = row.get("samples")
+        require(isinstance(samples, list) and len(samples) == 5, "incomplete benchmark samples")
+        for sample in samples:
+            require(isinstance(sample, list) and len(sample) == 2
+                    and all(type(x) in (int, float) for x in sample)
+                    and 0 < sample[0] <= 120_000 and 0 < sample[1] <= 4096,
+                    "invalid benchmark sample")
+
+    # Check the archived inventory against a floor from the protected controller.
+    # A driver can add workloads, but cannot redefine coverage via its manifest.
+    minimum = {"general": 6, "equivalent": 14, "defaults": 10, "group-stats": 4, "input-fold": 6,
+               "selection": 18, "winners": 15, "indexed-defaults": 10, "slurp-add": 8, "summary": 15, "projections": 8,
+               "ai": 35, "large-prompt": 3, "public": 3}
+    cli = {"jq", "jaq", "gojq", "qj", "sjq", "zq"}
+    native = {"polars", "duckdb", "qsv", "mlr", "jg", "jp", "jj", "jql", "dasel", "fx", "qq", "yq"}
     manifest = root / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "invalid benchmark manifest")
     data = json.loads(manifest.read_bytes(), object_pairs_hook=strict)
@@ -216,8 +232,12 @@ def check_matrix(release, root, candidate, previous, driver):
             and data["programs"]["before"]["binary_sha256"] == previous
             and data["driver_sha256"] == release.sha(driver), "benchmark identity mismatch")
     require(type(data["repeat"]) is type(data["warmup"]) is int
-            and data["repeat"] == 5 and data["warmup"] == 1 and len(data["suites"]) >= 12,
+            and data["repeat"] == 5 and data["warmup"] == 1 and minimum.keys() <= data["suites"].keys(),
             "incomplete benchmark schedule")
+    limits = data.get("limits")
+    require(isinstance(limits, dict) and all(type(limits.get(k)) is int and limits[k] == 120
+                                             for k in ("pair_seconds", "comparison_seconds")),
+            "unexpected benchmark time limits")
     files = {name + suffix for name in data["suites"] for suffix in (".jsonl", "-references.jsonl")}
     require(files == set(data["reports"]) == {p.name for p in root.iterdir() if p != manifest},
             "missing or extra benchmark report")
@@ -228,7 +248,9 @@ def check_matrix(release, root, candidate, previous, driver):
     # Count what was actually archived, independently of the driver's counters.
     pair = {"rjaq", "before"}
     peers = set(data["programs"]) - pair
-    measured = set()
+    require(cli | native <= peers, "missing benchmark tool")
+    controls = {("defaults", "prompt8.direct", tool) for tool in peers}
+    controls.update(("public", "BFCL turns", tool) for tool in cli)
     for suite, counts in data["suites"].items():
         seen = set()
         excluded = 0
@@ -236,22 +258,55 @@ def check_matrix(release, root, candidate, previous, driver):
             for raw in (root / (suite + suffix)).read_bytes().splitlines():
                 row = json.loads(raw, object_pairs_hook=strict)
                 case, tool = key = row["case"], row["program"]
-                require(row["suite"] == suite and key not in seen and tool in programs,
+                require(row["suite"] == suite and isinstance(case, str) and case.strip()
+                        and isinstance(tool, str) and key not in seen and tool in programs,
                         f"unexpected or duplicate benchmark row in {suite}")
                 seen.add(key)
                 if tool in peers:
                     require(row["status"] in ("verified", "excluded"), "invalid comparison outcome")
-                    if row["status"] == "verified":
-                        measured.add(tool)
-                    else:
+                    if suite == "group-stats":
+                        require(row["status"] == "excluded" and "failed_round" not in row
+                                and row.get("reason") == "rjaq-specific group budget and statistics",
+                                "invalid group-stats exclusion")
+                    elif row["status"] == "excluded":
+                        attempt = row.get("failed_round")
+                        require(type(attempt) is int and 0 <= attempt <= data["repeat"],
+                                "invalid benchmark exclusion round")
+                    if row["status"] == "excluded":
+                        require(not {"samples", "ms", "peak_MiB"}.intersection(row)
+                                and isinstance(row.get("reason"), str) and row["reason"].strip(),
+                                "invalid benchmark exclusion")
+                        reason = row["reason"]
+                        if re.fullmatch(r"exceeded\s+[0-9.]+\s*s", reason.strip()):
+                            require(reason == f"exceeded {limits['comparison_seconds']}s",
+                                    "benchmark timeout differs from the manifest")
                         excluded += 1
+                        continue
+                    controls.discard((suite, case, tool))
+                else:
+                    # Paired reports have no status field and may never skip a build.
+                    require(row.get("status", "verified") == "verified", "invalid paired benchmark outcome")
+                require("failed_round" not in row and "reason" not in row,
+                        "successful benchmark has exclusion fields")
+                check_samples(row)
         cases = {case for case, _ in seen}
+        require(len(cases) >= minimum.get(suite, 1), f"incomplete benchmark suite {suite}")
+        if suite == "slurp-add":
+            required = {f"rows{rows}.{name}" for rows in (8192, 65536)
+                        for name in ("plain", "default", "field", "reduce")}
+            require(required <= cases, "incomplete slurped add coverage")
+        if suite == "indexed-defaults":
+            required = {f"messages{mib}.{name}" for mib in (8, 64)
+                        for name in ("direct", "zero", "empty", "piped", "records")}
+            require(required <= cases, "incomplete indexed path coverage")
+        require(all((case, tool) in seen for case in cases for tool in cli),
+                f"missing CLI comparison in {suite}")
         paired = {(case, tool) for case in cases for tool in pair}
-        require(cases and paired <= seen and all(type(n) is int for n in counts.values())
+        require(paired <= seen and all(type(n) is int for n in counts.values())
                 and counts == dict(cases=len(cases), paired=len(paired),
                                    comparisons=len(seen - paired), excluded=excluded),
                 f"benchmark counts differ for {suite}")
-    require(measured == peers and len(peers) >= 18, "missing verified tool control")
+    require(not controls, f"missing verified tool control: {sorted(controls)}")
     return release.sha(manifest)
 
 
