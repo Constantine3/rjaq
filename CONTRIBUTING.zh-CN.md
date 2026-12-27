@@ -31,6 +31,25 @@ printf '%s\n' '{"status":"ok"}' '{"status":"error"}' |
 # 1
 ```
 
+做小规模回归测试时，依次写下过滤器、一个输入和各个预期输出，每项占一行，
+用空行结束每个用例。这里 `.[]` 输出两个值，`empty` 没有输出。
+
+```sh
+(
+  d=$(mktemp -d) || exit 1
+  trap 'rm -f "$d/quick.tests" "$d/log" && rmdir "$d"' EXIT
+  printf '%s\n' '.[]' '[1,2]' '1' '2' '' 'empty' 'null' '' > "$d/quick.tests" || exit 1
+  rjaq --run-tests "$d/quick.tests" > "$d/log" || exit $?
+  summary=$(tail -n 1 "$d/log") || exit 1
+  printf '%s\n' "$summary"
+  test "$summary" = '2 out of 2 tests passed'
+)
+```
+
+先检查命令的退出码，再读取最后一行。把预期值 `2` 改为 `3` 后，
+`--run-tests` 返回 1。空文件会返回 0 并报告 `0 out of 0 tests passed`，
+检查用例数就能发现这种情况。完整测试见[使用指南](docs/guide.zh-CN.md)的“测试”一节。
+
 先查阅[变更记录](CHANGELOG.zh-CN.md)和[已有问题](https://github.com/Constantine3/rjaq/issues)。
 [提交问题](https://github.com/Constantine3/rjaq/issues/new/choose)时，请注明版本、运行平台、
 命令、最小输入、预期和实际输出、标准错误及退出码。报告兼容性问题时，请注明 jq 或 jaq
