@@ -102,10 +102,12 @@ class Queue(unittest.TestCase):
         for name in ("checks", "core"):
             workflow = dict(databaseId=run, event="pull_request", workflow=dict(databaseId=71))
             suite = dict(app=dict(databaseId=15368), workflowRun=workflow)
-            contexts.append(dict(name=name, status="COMPLETED", conclusion="SUCCESS", checkSuite=suite))
+            job_id = run*10 + len(jobs)
+            contexts.append(dict(name=name, databaseId=job_id, status="COMPLETED",
+                                 conclusion="SUCCESS", checkSuite=suite))
             steps = [dict(name=step, status="completed", conclusion="success")
                      for step in ci_jobs.step_names(ci_jobs.STEPS[name])]
-            jobs.append(dict(id=run*10 + len(jobs), name=name, head_sha=head, status="completed",
+            jobs.append(dict(id=job_id, name=name, head_sha=head, status="completed",
                              run_id=run, run_attempt=1, conclusion="success", steps=steps))
         approval = dict(state="APPROVED", author=dict(login=queue.OWNER), commit=dict(oid=head))
         rollup = dict(state="SUCCESS", contexts=connection(*contexts))
@@ -346,6 +348,29 @@ class Queue(unittest.TestCase):
                     self.execute("land", apply=True)
                 self.assertEqual([path for path, _ in self.writes], ["pulls"])
 
+    def test_rerun_finishes_during_last_pr_audit(self):
+        self.execute(apply=True)
+        api = queue.api
+
+        def rerun(path, **kwargs):
+            nonlocal reads
+            result = api(path, **kwargs)
+            if path.startswith(f"actions/runs/{1000 + number}/jobs?"):
+                reads += 1
+                if reads == 2:
+                    # A green retry keeps the workflow run ID but replaces the job.
+                    check["databaseId"] += 100
+            return result
+
+        for number in (11, 90):
+            commit = self.data[f"pr{number}"]["commits"]["nodes"][0]["commit"]
+            for check in commit["statusCheckRollup"]["contexts"]["nodes"]:
+                reads = 0
+                with self.subTest(pr=number, job=check["name"]), patch.dict(check), patch.object(queue, "api", rerun):
+                    with self.assertRaisesRegex(ValueError, "changed"):
+                        self.execute("land", apply=True)
+                    self.assertEqual([path for path, _ in self.writes], ["pulls"])
+
     def test_main_restart_during_last_ci_audit(self):
         self.execute(apply=True)
         api = queue.api
@@ -388,6 +413,7 @@ class Queue(unittest.TestCase):
         one, two = jobs["nodes"]
         self.reject(jobs, "nodes", [one], [one, one], [one, two, two])
         self.reject(one, "conclusion", "SKIPPED", "FAILURE")
+        self.reject(one, "databaseId", None, 0, two["databaseId"])
         self.reject(one["checkSuite"]["app"], "databaseId", 7)
         workflow = one["checkSuite"]["workflowRun"]
         self.reject(workflow, "event", "push")

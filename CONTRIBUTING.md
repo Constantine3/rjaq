@@ -192,7 +192,7 @@ python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N
 Review the next group while the current group runs. A member that is
 behind `main` can keep its approved head if it merges cleanly and passes
 its checks. Resolve conflicts or changed dependencies before staging.
-For a standalone PR, update its base when it reaches the front.
+Bring a standalone PR up to date with `main` when it reaches the front.
 
 Once the previous merge and its tree are confirmed, `stage` can start
 while both jobs on that push are running or passing. Check the local
@@ -201,6 +201,7 @@ both the push run on `BASE` and the integration PR to pass. If the push
 check fails, stop and investigate.
 
 Before each write, the queue rechecks the base push and the latest PR state.
+If a rerun replaces a job during the check, the queue stops.
 Review new commits and resolve open discussions before previewing again.
 
 1. Run `stage` first. Each member needs a current owner approval, resolved

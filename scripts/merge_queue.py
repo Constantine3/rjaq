@@ -28,7 +28,7 @@ latestOpinionatedReviews(first:100) {pageInfo {hasNextPage} nodes {state author 
 reviewThreads(first:100) {pageInfo {hasNextPage} nodes {isResolved}}
 closingIssuesReferences(first:50) {pageInfo {hasNextPage} nodes {number repository {nameWithOwner}}}
 commits(last:1) {nodes {commit {oid statusCheckRollup {state contexts(first:100) {
-  pageInfo {hasNextPage} nodes { ... on CheckRun { name status conclusion checkSuite {
+  pageInfo {hasNextPage} nodes { ... on CheckRun { name databaseId status conclusion checkSuite {
     app {databaseId} workflowRun {databaseId event workflow {databaseId}}
   }}}
 }}}}}
@@ -114,6 +114,13 @@ def validate(pr, head, workflow, branch=None):
     return runs.pop(), sorted(issues)
 
 
+def check_ids(pr):
+    # A rerun can replace one check without changing the workflow run ID.
+    commit, = pr["commits"]["nodes"]
+    jobs = nodes(commit["commit"]["statusCheckRollup"]["contexts"])
+    return {job["name"]: job.get("databaseId") for job in jobs if job.get("name") in CHECKS}
+
+
 def check_workflow(pr, run_id, workflow, base):
     run = api(f"actions/runs/{run_id}")
     number = pr["number"]
@@ -131,6 +138,7 @@ def check_workflow(pr, run_id, workflow, base):
                 f"#{number} unexpected workflow target")
     jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     ids = verify_jobs(jobs, pr["headRefOid"], run_id, run["run_attempt"], behind=pr["mergeStateStatus"] == "BEHIND")
+    require(check_ids(pr) == ids, f"#{number} check jobs changed during CI audit")
     return run["run_attempt"], ids
 
 
@@ -218,6 +226,7 @@ def state(base, selection, batch=None, *, before_write=False):
             final_push = pool.submit(check_main_push, base, workflow["id"], staging=batch is None)
             latest, current = pull_state(base, selection, batch, workflow["id"])
             require(current == observed and final_push.result() == verified_push
+                    and all(check_ids(latest[f"pr{n}"]) == check_ids(data[f"pr{n}"]) for n in observed)
                     and all(latest[f"pr{n}"][key] == data[f"pr{n}"][key] for n in observed
                             for key in ("headRepository", "headRefName", "mergeStateStatus")),
                     "main push, PR source, run or closing issues changed during CI audit")
