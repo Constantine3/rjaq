@@ -200,6 +200,8 @@ class Evidence(unittest.TestCase):
                                                    for name in ("direct", "zero", "empty", "piped", "records")]
             slurp = cases["slurp-add"] = [f"rows{size}.{name}" for size in (8192, 65536)
                                          for name in ("plain", "default", "field", "reduce")]
+            nested = cases["nested-input"] = [f"rows{size}.{name}" for size in (8192, 65536)
+                                               for name in ("nested", "flat", "conditional")]
             cases["defaults"][0] = "prompt8.direct"
             cases["public"][0] = "BFCL turns"
             for suite, names in cases.items():
@@ -255,7 +257,8 @@ class Evidence(unittest.TestCase):
                     verify()
             archive("group-stats", groups)
             for suite, required, target in (("indexed-defaults", indexed, "messages64.records"),
-                                             ("slurp-add", slurp, "rows65536.default")):
+                                             ("slurp-add", slurp, "rows65536.default"),
+                                             ("nested-input", nested, "rows65536.nested")):
                 archive(suite, [*required, "extra"])
                 self.assertEqual(verify(), fake.sha(manifest))
                 del data["suites"][suite]
@@ -265,10 +268,13 @@ class Evidence(unittest.TestCase):
                     (root / name).unlink()
                 with self.assertRaisesRegex(ValueError, "schedule"):
                     verify()
-                for names in (required[:-1], [*required[:-1], "renamed"]):
-                    archive(suite, names)
-                    with self.assertRaisesRegex(ValueError, "incomplete"):
-                        verify()
+                for dropped in (required[-1], target):
+                    missing = [name for name in required if name != dropped]
+                    for names in (missing, [*missing, "renamed"]):
+                        archive(suite, names)
+                        with (self.subTest(suite=suite, dropped=dropped),
+                              self.assertRaisesRegex(ValueError, "incomplete")):
+                            verify()
                 for tool in ("rjaq", "before", *CLI):
                     archive(suite, required, omit=(target, tool))
                     with self.subTest(tool=tool), self.assertRaises(ValueError):

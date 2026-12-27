@@ -39,7 +39,8 @@ CLI = ("jq", "jaq", "gojq", "qj", "sjq", "zq")
 PAIR = ("rjaq", "before")
 # Floor for the existing drivers. Newly registered query suites run automatically.
 MINIMUM = {"general": 6, "equivalent": 14, "defaults": 10, "group-stats": 4, "input-fold": 6,
-           "selection": 18, "winners": 15, "indexed-defaults": 10, "slurp-add": 8, "summary": 15, "projections": 8,
+           "selection": 18, "winners": 15, "indexed-defaults": 10, "slurp-add": 8,
+           "nested-input": 6, "summary": 15, "projections": 8,
            "ai": 35, "large-prompt": 3, "public": 3}
 # GitHub repository@release/asset, archive SHA-256, executable SHA-256 if packaged.
 PINS = {
@@ -164,13 +165,14 @@ def cases_for(suite, root, public):
         raise ValueError("unexpected large prompt fixtures")
     if len(cases) < MINIMUM.get(suite, 1):
         raise ValueError(f"{suite}: incomplete workload inventory")
-    if suite in ("indexed-defaults", "slurp-add"):
+    if suite in ("indexed-defaults", "slurp-add", "nested-input"):
         if suite == "indexed-defaults":
             required = {f"messages{mib}.{name}" for mib in (8, 64)
                         for name in ("direct", "zero", "empty", "piped", "records")}
         else:
-            required = {f"rows{rows}.{name}" for rows in (8192, 65536)
-                        for name in ("plain", "default", "field", "reduce")}
+            names = (("nested", "flat", "conditional") if suite == "nested-input"
+                     else ("plain", "default", "field", "reduce"))
+            required = {f"rows{rows}.{name}" for rows in (8192, 65536) for name in names}
         if not required <= cases.keys():
             raise ValueError(f"{suite}: incomplete case coverage")
         if len({(cases[k].source, tuple(cases[k].args)) for k in required}) != len(required):

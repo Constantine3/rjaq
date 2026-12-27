@@ -41,7 +41,14 @@ class Checks(unittest.TestCase):
                 self.assertRegex(digest, "^[a-f0-9]{64}$")
         with patch.object(bench.queries, "SUITES", {}), self.assertRaisesRegex(ValueError, "suite"):
             bench.main(self.cli)
-        for suite, count in (("general", 5), ("indexed-defaults", 9), ("slurp-add", 7)):
+        without_nested = dict(bench.queries.SUITES)
+        del without_nested["nested-input"]
+        with (patch.object(bench.queries, "SUITES", without_nested),
+              patch.object(bench, "prepare") as prepare,
+              self.assertRaisesRegex(ValueError, "suite")):
+            bench.main(self.cli)
+        prepare.assert_not_called()
+        for suite, count in (("general", 5), ("indexed-defaults", 9), ("slurp-add", 7), ("nested-input", 5)):
             cases = {str(i): self.case for i in range(count)}
             with (patch.dict(bench.queries.SUITES, {suite: lambda _: cases}),
                   self.assertRaisesRegex(ValueError, "incomplete")):
@@ -61,6 +68,11 @@ class Checks(unittest.TestCase):
         cases = {f"rows{rows}.{name}": self.case._replace(source=self.root / str(rows), args=["-cs", name])
                  for rows in (8192, 65536) for name in ("plain", "default", "field", "reduce")}
         self.assert_case_coverage("slurp-add", cases, "rows65536.default", "rows65536.plain")
+
+    def test_nested_counter_cases_cannot_replace_each_other(self):
+        cases = {f"rows{rows}.{name}": self.case._replace(source=self.root / str(rows), args=["-nc", name])
+                 for rows in (8192, 65536) for name in ("nested", "flat", "conditional")}
+        self.assert_case_coverage("nested-input", cases, "rows65536.nested", "rows65536.flat")
 
     def assert_case_coverage(self, suite, cases, target, other):
         for path in {case.source for case in cases.values()}:

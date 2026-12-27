@@ -79,7 +79,9 @@ The controller uses the same workloads for both builds. They include the
 1 GiB prompt, public fixtures, jq-compatible tools and native queries with
 matching inputs. The indexed path suite requires all 10 cases across the
 8 MiB and 64 MiB inputs. The `-s` sum suite requires all four queries
-on both 8,192 and 65,536 rows. Each measurement has 1 warmup and 5 samples.
+on both 8,192 and 65,536 rows. At both sizes the `nested-input` suite
+requires the nested sum, the single-key sum and the explicit `if` control.
+Each measurement has 1 warmup and 5 samples.
 The 120-second limit includes process startup and applies to both rjaq
 builds and all reference tools, including warmups.
 
