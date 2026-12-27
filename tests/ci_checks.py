@@ -642,6 +642,7 @@ def main():
         check_differential_failure(work)
         check_limit_replays(work)
         check_planner_failure(work)
+    subprocess.run([sys.executable, "scripts/readme_demo.py", "--check"], cwd=ROOT, check=True)
     for suite in ("release_branch_checks", "release_ci_checks", "release_bench_checks",
                   "upgrade_checks", "bench_ai", "bench_queries", "streaming_paths", "upstream/test_log"):
         print(f"Running tests/{suite}.py", flush=True)

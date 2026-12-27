@@ -10,12 +10,23 @@ rjaq 是面向 AI 智能体的 JSON 和 JSONL 命令行工具。用熟悉的
 
 [安装](#安装) · [性能对比](#性能对比) · [示例](#智能体工作流) · [使用指南](docs/guide.zh-CN.md) · [脚本升级](docs/scripting.zh-CN.md)
 
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/rjaq-demo-narrow.svg">
+  <img src="docs/rjaq-demo.svg" width="100%" alt="rjaq 只返回失败的调用。天气工具在第一次尝试时超时。">
+</picture>
+
+<details>
+<summary>复制命令</summary>
+
 ```sh
-printf '%s\n' '{"tool":"search","status":"ok"}' \
+printf '%s\n' \
+  '{"tool":"search","status":"ok"}' \
   '{"tool":"weather","status":"error","error":"timeout","attempt":1}' |
   rjaq -c 'select(.status == "error") | {tool, error, attempt}'
 # {"tool":"weather","error":"timeout","attempt":1}
 ```
+
+</details>
 
 - **精简模型输入**，只选需要的字段。加上 `-c`，每条结果输出为一行紧凑的 JSON。
 - **流式读取大文件**，分组缓冲区超出预算时可将数据暂存到磁盘。
