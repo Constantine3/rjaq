@@ -2991,5 +2991,5 @@ fn json_ranges_keep_invalid_unicode_separators_out_of_records() {
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
     assert_eq!((first.start, first.end), (0, 7));
-    assert_eq!((second.start, second.end), (27, 34));
+    assert_eq!((second.start, second.end), (17, 24));
 }
