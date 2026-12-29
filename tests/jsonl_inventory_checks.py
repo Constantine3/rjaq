@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 import hashlib
 import io
+import json
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -23,9 +25,14 @@ class ReplayInventory(unittest.TestCase):
         self.fixtures = list(serial.cases())
         self.data = inventory.evidence()
 
+    def run_stub(self, results):
+        def run(args, **kwargs):
+            item = next(results)
+            return subprocess.CompletedProcess(args, item.status, item.stdout, item.stderr)
+        return patch.object(subprocess, "run", side_effect=run)
+
     def peer(self, name="jq"):
-        # Let the ordinary hash check accept this local stand-in. Only invoke
-        # is mocked, so the driver still has to select every supported cell.
+        # Use a local stand-in with the normal hash and invocation checks.
         program = Path(__file__)
         self.data["tools"][name]["executable_sha256"] = hashlib.sha256(program.read_bytes()).hexdigest()
         column = self.data["columns"].index(name)
@@ -40,20 +47,20 @@ class ReplayInventory(unittest.TestCase):
                             yield serial.Result(status, out.encode(), err.encode())
 
         with patch.object(peers, "cases", return_value=self.fixtures), \
-                patch.object(peers, "invoke", side_effect=recorded()) as invoke, \
+                self.run_stub(recorded()) as run, \
                 patch.object(inventory, "evidence", return_value=self.data), \
                 patch.object(sys, "argv", ["jsonl_order_peers.py", name, str(program)]), \
                 redirect_stdout(io.StringIO()):
             peers.main()
-            return invoke.call_count
+            return run.call_count
 
-    def standalone(self):
+    def standalone(self, command=None):
         results = [case.expected(source, mode) for case in self.fixtures
                    for source in case.sources() for mode in serial.MODES]
         with patch.object(serial, "cases", return_value=self.fixtures), \
-                patch.object(serial, "invoke", side_effect=results) as invoke:
-            serial.replay(["serial"], self.root)
-            return invoke.call_count
+                self.run_stub(iter(results)) as run:
+            serial.replay(command or ["serial"], self.root)
+            return run.call_count
 
     def both_reject(self, message):
         for driver in (self.standalone, self.peer):
@@ -64,6 +71,40 @@ class ReplayInventory(unittest.TestCase):
         self.assertEqual(90, self.standalone())
         for name, count in [("jq", 90), ("yq", 44), ("jj", 22)]:
             self.assertEqual(count, self.peer(name))
+
+    def test_equal_output_cannot_hide_an_ordinary_invocation_in_exit_mode(self):
+        original = serial.invoke
+        row = self.data["observations"]
+        self.assertEqual(row["keys/rows.jsonl/ordinary"][:3], row["keys/rows.jsonl/exit"][:3])
+
+        def drop_exit(args, *rest, **kwargs):
+            if kwargs["key"] == ("keys", "rows.jsonl", "exit"):
+                args.remove("-e")
+            return original(args, *rest, **kwargs)
+
+        with patch.object(serial, "invoke", drop_exit), patch.object(peers, "invoke", drop_exit):
+            self.both_reject("wrong invocation")
+
+    def test_candidate_prefix_and_actual_source_and_query(self):
+        prefix = ["adapter", "4", "-e"]
+        self.assertEqual(90, self.standalone(prefix))
+        key = ("keys", "rows.jsonl", "ordinary")
+        for flags in [["-c", ".v"], ["-c", ".", "rows.jsonl"], ["-c", ".v", "other"]]:
+            with self.assertRaisesRegex(AssertionError, "wrong invocation"):
+                inventory.check_invocation(key, "serial", prefix, prefix + flags, self.fixtures[0], key[1])
+
+    def test_historical_result_types_and_first_error(self):
+        key = "two-input-errors/rows.jsonl/structured"
+        self.assertEqual([65, 65], self.data["observations"][key][:2])
+        for invalid in [None, [], [True, "", ""], [5, 0, ""], [5, "", None]]:
+            self.data["results"][65] = invalid
+            with self.assertRaisesRegex(AssertionError, "invalid result tuple at index 65"):
+                inventory.validate_evidence(self.data)
+        for column in (0, 1):
+            self.data = inventory.evidence()
+            self.data["observations"][key][column] = 30
+            with patch.object(Path, "read_text", return_value=json.dumps(self.data)):
+                self.both_reject(f"{key}/{inventory.COLUMNS[column]}: recorded result")
 
     def test_same_count_substitution(self):
         keys = next(c for c in self.fixtures if c.name == "keys")

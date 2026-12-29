@@ -57,10 +57,10 @@ def main():
                     if index is None:
                         raise AssertionError(f"{key}: expected unsupported mode")
                     status, out, err = evidence["results"][index]
-                    actual = invoke([program, *flags], case, source, root)
+                    actual = invoke([program, *flags], case, source, root, key=(case.name, source, mode),
+                                    tool=args.name, prefix=[program], calls=calls)
                     compare(key, Result(status, out.encode(), err.encode()), actual)
-                    calls.append(key)
-    inventory.exact("peer invocations", expected, calls)
+    inventory.exact("peer invocations", expected, ("/".join(key) for key in calls))
     inventory.exact("unsupported cells", evidence["observations"].keys() - expected, unsupported)
     print(f"{args.name} reproduced {len(calls)} observations")
 

@@ -45,6 +45,10 @@ def validate_evidence(data):
     exact("inputs", set(QUERIES), data["input_sha256"])
     exact("observations", {"/".join(key) for key in EXPECTED}, data["observations"])
     exact("columns", set(data["tools"]), data["columns"])
+    for index, result in enumerate(data["results"]):
+        if (type(result) is not list or len(result) != 3 or type(result[0]) is not int
+                or not all(isinstance(value, str) for value in result[1:])):
+            raise AssertionError(f"invalid result tuple at index {index}")
     for key, row in data["observations"].items():
         if len(row) != len(data["columns"]):
             raise AssertionError(f"{key}: wrong column count")
@@ -78,3 +82,30 @@ def check_cases(fixtures, modes, data):
             raise AssertionError(f"{name}: unexpected filter, source or input")
     exact("replay cells", EXPECTED, ((case.name, source, mode) for case in fixtures
                                      for source in case.sources() for mode in modes))
+
+    # A valid index can still point to another fixture's first error. Check
+    # both historical rjaq columns independently of the peer observations.
+    by_name = {case.name: case for case in fixtures}
+    for name, source, mode in sorted(EXPECTED):
+        key = f"{name}/{source}/{mode}"
+        expected = by_name[name].expected(source, mode)
+        for tool in ("serial", "public"):
+            index = data["observations"][key][COLUMNS.index(tool)]
+            status, out, err = data["results"][index]
+            if (status, out.encode(), err.encode()) != (expected.status, expected.stdout, expected.stderr):
+                raise AssertionError(f"{key}/{tool}: recorded result differs from fixture")
+
+
+def check_invocation(key, tool, prefix, args, case, source):
+    name, expected_source, mode = key
+    if key not in EXPECTED or case.name != name or case.query != QUERIES[name] or source != expected_source:
+        raise AssertionError(f"{key}: wrong fixture, query or source")
+    path = [] if source == "<stdin>" else [source]
+    if tool == "jj":
+        expected = [*prefix, "-n", *(["-i", source] if path else []), "v"]
+    elif tool == "yq":
+        expected = [*prefix, *FLAGS[mode], "-p", "json", "-o", "json", "-I=0", QUERIES[name], *path]
+    else:
+        expected = [*prefix, *FLAGS[mode], "-c", QUERIES[name], *path]
+    if args != expected:
+        raise AssertionError(f"{key}/{tool}: wrong invocation, expected {expected!r}, got {args!r}")

@@ -111,7 +111,8 @@ def cases():
     yield Case("closed", ".v", b'{"v":1}\n' * 4096, b"", closed=True)
 
 
-def invoke(args, case, source, root):
+def invoke(args, case, source, root, *, key, tool, prefix, calls):
+    inventory.check_invocation(key, tool, prefix, args, case, source)
     data = case.data if source == "<stdin>" else b""
     sink = subprocess.PIPE
     if case.closed:
@@ -124,6 +125,8 @@ def invoke(args, case, source, root):
     finally:
         if case.closed:
             os.close(sink)
+    inventory.check_invocation(key, tool, prefix, result.args, case, source)
+    calls.append(key)
     return Result(result.returncode, result.stdout or b"", result.stderr)
 
 
@@ -166,8 +169,8 @@ def replay(command, root, reference=None):
                 args = [*command, *MODES[mode], "-c", case.query]
                 if source != "<stdin>":
                     args.append(source)
-                actual = invoke(args, case, source, root)
-                calls.append(key)
+                actual = invoke(args, case, source, root, key=key, tool="serial",
+                                prefix=command, calls=calls)
                 compare(key, case.expected(source, mode), actual)
                 if reference is not None:
                     compare(key, reference[key], actual)
