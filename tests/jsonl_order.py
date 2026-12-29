@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from typing import Optional
 
+import jsonl_inventory as inventory
+
 
 BLOCK = 64 * 1024
 PUBLIC = "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"
@@ -149,8 +151,13 @@ def check_oracle():
 
 
 def replay(command, root, reference=None):
+    fixtures = list(cases())
+    inventory.check_cases(fixtures, MODES, inventory.evidence())
+    if reference is not None:
+        inventory.exact("reference", inventory.EXPECTED, reference)
     results = {}
-    for case in cases():
+    calls = []
+    for case in fixtures:
         if case.path == "rows.jsonl":
             (root / case.path).write_bytes(case.data)
         for source in case.sources():
@@ -160,10 +167,12 @@ def replay(command, root, reference=None):
                 if source != "<stdin>":
                     args.append(source)
                 actual = invoke(args, case, source, root)
+                calls.append(key)
                 compare(key, case.expected(source, mode), actual)
                 if reference is not None:
                     compare(key, reference[key], actual)
                 results[key] = actual
+    inventory.exact("serial invocations", inventory.EXPECTED, calls)
     return results
 
 

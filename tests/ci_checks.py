@@ -1051,6 +1051,7 @@ def main():
     check_maintainer_commands()
     check_release_runbook()
     subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
+    subprocess.run([sys.executable, ROOT / "tests/jsonl_inventory_checks.py"], check=True)
     subprocess.run([sys.executable, ROOT / "tests/semantics_checks.py"], check=True)
     subprocess.run([sys.executable, ROOT / "tests/build_comparison_checks.py"], check=True)
     check_floating_answers()
