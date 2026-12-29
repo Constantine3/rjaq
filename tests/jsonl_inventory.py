@@ -109,3 +109,21 @@ def check_invocation(key, tool, prefix, args, case, source):
         expected = [*prefix, *FLAGS[mode], "-c", QUERIES[name], *path]
     if args != expected:
         raise AssertionError(f"{key}/{tool}: wrong invocation, expected {expected!r}, got {args!r}")
+
+
+def check_input(case, source, root, data):
+    if source == "<stdin>":
+        if data != case.data:
+            raise AssertionError(f"{case.name}: wrong stdin bytes")
+        return
+    path = root / source
+    if data != b"":
+        raise AssertionError(f"{case.name}: unexpected stdin for {source}")
+    if case.name == "missing":
+        if path.exists() or path.is_symlink():
+            raise AssertionError(f"{case.name}: expected a missing path")
+    elif case.name == "unreadable":
+        if not path.is_dir():
+            raise AssertionError(f"{case.name}: expected a directory")
+    elif not path.is_file() or path.read_bytes() != case.data:
+        raise AssertionError(f"{case.name}: wrong file bytes for {source}")

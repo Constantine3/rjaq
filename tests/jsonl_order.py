@@ -114,6 +114,7 @@ def cases():
 def invoke(args, case, source, root, *, key, tool, prefix, calls):
     inventory.check_invocation(key, tool, prefix, args, case, source)
     data = case.data if source == "<stdin>" else b""
+    inventory.check_input(case, source, root, data)
     sink = subprocess.PIPE
     if case.closed:
         # Close the consumer before exec so there is no reader/writer race.

@@ -22,12 +22,24 @@ class ReplayInventory(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        (self.root / "unreadable.jsonl").mkdir()
         self.fixtures = list(serial.cases())
         self.data = inventory.evidence()
 
+    replace_whitespace = None
+
     def run_stub(self, results):
         def run(args, **kwargs):
-            item = next(results)
+            case, source, item = next(results)
+            # Observe the actual subprocess arguments and on-disk bytes even
+            # if a later edit bypasses the driver's input check.
+            if case.name == "whitespace" and source == self.replace_whitespace:
+                if source == "<stdin>":
+                    kwargs["input"] = b""
+                else:
+                    (kwargs["cwd"] / source).write_bytes(b"")
+            inventory.check_input(case, source, kwargs["cwd"], kwargs["input"])
+            self.assertEqual(kwargs["stdout"] != subprocess.PIPE, case.closed)
             return subprocess.CompletedProcess(args, item.status, item.stdout, item.stderr)
         return patch.object(subprocess, "run", side_effect=run)
 
@@ -44,7 +56,7 @@ class ReplayInventory(unittest.TestCase):
                         index = self.data["observations"][f"{case.name}/{source}/{mode}"][column]
                         if index is not None:
                             status, out, err = self.data["results"][index]
-                            yield serial.Result(status, out.encode(), err.encode())
+                            yield case, source, serial.Result(status, out.encode(), err.encode())
 
         with patch.object(peers, "cases", return_value=self.fixtures), \
                 self.run_stub(recorded()) as run, \
@@ -55,7 +67,7 @@ class ReplayInventory(unittest.TestCase):
             return run.call_count
 
     def standalone(self, command=None):
-        results = [case.expected(source, mode) for case in self.fixtures
+        results = [(case, source, case.expected(source, mode)) for case in self.fixtures
                    for source in case.sources() for mode in serial.MODES]
         with patch.object(serial, "cases", return_value=self.fixtures), \
                 self.run_stub(iter(results)) as run:
@@ -84,6 +96,12 @@ class ReplayInventory(unittest.TestCase):
 
         with patch.object(serial, "invoke", drop_exit), patch.object(peers, "invoke", drop_exit):
             self.both_reject("wrong invocation")
+
+    def test_empty_input_cannot_replace_whitespace(self):
+        for source in ("<stdin>", "rows.jsonl"):
+            with self.subTest(source=source):
+                self.replace_whitespace = source
+                self.both_reject("whitespace: wrong .* bytes")
 
     def test_candidate_prefix_and_actual_source_and_query(self):
         prefix = ["adapter", "4", "-e"]
