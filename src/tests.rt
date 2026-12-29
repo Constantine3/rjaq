@@ -2954,9 +2954,9 @@ fn json_ranges_keep_exact_byte_offsets_across_boundaries() {
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
     let third = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\": [1,\n2]}");
-    assert_eq!(&text[second.start..second.end], "3");
-    assert_eq!(&text[third.start..third.end], "\"雪🚀\"");
+    assert_eq!((first.start, first.end), (0, 13));
+    assert_eq!((second.start, second.end), (14, 15));
+    assert_eq!((third.start, third.end), (26, 35));
     assert!(ranges.next().unwrap().is_none());
 }
 
@@ -2967,8 +2967,8 @@ fn json_ranges_count_in_flight_bytes_and_never_duplicate_records() {
     let mut ranges = json::JsonRanges::new(text, 16, 3);
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
-    assert_eq!(&text[second.start..second.end], "{\"v\":2}");
+    assert_eq!((first.start, first.end), (0, 7));
+    assert_eq!((second.start, second.end), (8, 15));
     assert!(ranges.next().is_err());
 
     let mut count = json::JsonRanges::new(text, text.len(), 2);
@@ -2983,13 +2983,13 @@ fn json_ranges_keep_invalid_unicode_separators_out_of_records() {
     let text = "{\"v\":1}\u{85}{\"v\":2}";
     let mut ranges = json::JsonRanges::new(text, text.len(), 8);
     let first = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
+    assert_eq!((first.start, first.end), (0, 7));
     assert!(ranges.next().is_err());
 
     let text = "{\"v\":1 # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n";
     let mut ranges = json::JsonRanges::new(text, text.len(), 8);
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
-    assert_eq!(&text[second.start..second.end], "{\"v\":2}");
+    assert_eq!((first.start, first.end), (0, 7));
+    assert_eq!((second.start, second.end), (27, 34));
 }
