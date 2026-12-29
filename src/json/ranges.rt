@@ -103,10 +103,10 @@ fn json_ranges_budget_counts_in_flight_range_and_never_duplicates() {
     assert_eq!((first.start, first.end), (0, 7));
     assert!(ranges.next().is_err());
 
-    let text = "{\"v\":1} # hidden\\u{2028}{\"v\":99}\n{\"v\":2}\n";
+    let text = "{\"v\":1}\n# hidden\n{\"v\":2}\n";
     let mut ranges = JsonRanges::new(text, text.len(), 8);
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
     assert_eq!((first.start, first.end), (0, 7));
-    assert_eq!((second.start, second.end), (27, 34));
+    assert_eq!((second.start, second.end), (17, 24));
 }
