@@ -1,0 +1,109 @@
+//! Locate independently parseable JSON input ranges without copying records.
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct JsonRange {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+#[derive(Drop)]
+pub(crate) struct JsonRanges<'a> {
+    text: &'a str,
+    pos: usize,
+    bytes: usize,
+    count: usize,
+    max_bytes: usize,
+    max_count: usize,
+}
+
+impl<'a> JsonRanges<'a> {
+    // The limits cover ranges already returned and the range in progress.
+    // They are queue budgets, not a hidden JSON record-size restriction:
+    // callers can use one range at a time with a zero queue budget.
+    pub(crate) fn new(text: &'a str, max_bytes: usize, max_count: usize) -> Self {
+        Self { text, pos: 0, bytes: 0, count: 0, max_bytes, max_count }
+    }
+
+    pub(crate) fn next(&mut self) -> Result<Option<JsonRange>, String> {
+        self.skip_space();
+        if self.pos >= self.text.len() { return Ok(None); }
+        let start = self.pos;
+        let mut end = start;
+        crate::json::parse_next(self.text, &mut end)?
+            .ok_or_else(|| "empty JSON range".to_string())?;
+        if end <= start || end > self.text.len() {
+            return Err("invalid JSON range boundary".to_string());
+        }
+        let width = end.saturating_sub(start);
+        if self.count.saturating_add(1) > self.max_count {
+            return Err("JSON range count budget exceeded".to_string());
+        }
+        if self.bytes.saturating_add(width) > self.max_bytes {
+            return Err("JSON range byte budget exceeded".to_string());
+        }
+        self.pos = end;
+        self.bytes = self.bytes.saturating_add(width);
+        self.count = self.count.saturating_add(1);
+        Ok(Some(JsonRange { start, end }))
+    }
+
+    fn skip_space(&mut self) {
+        let bytes = self.text.as_bytes();
+        while let Some(byte) = bytes.get(self.pos).copied() {
+            match byte {
+                b' ' | b'\t' | b'\r' | b'\n' => self.pos += 1,
+                b'#' => {
+                    while let Some(next) = bytes.get(self.pos).copied() {
+                        self.pos += 1;
+                        if next == b'\n' { break; }
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn json_ranges_preserve_multiline_and_same_line_values() {
+    let text = "{\"v\": [1,\n2]} 3\n# comment\n\"雪🚀\"\n";
+    let mut ranges = JsonRanges::new(text, text.len(), 4);
+    let first = ranges.next().unwrap().unwrap();
+    let second = ranges.next().unwrap().unwrap();
+    let third = ranges.next().unwrap().unwrap();
+    assert_eq!(&text[first.start..first.end], "{\"v\": [1,\n2]}");
+    assert_eq!(&text[second.start..second.end], "3");
+    assert_eq!(&text[third.start..third.end], "\"雪🚀\"");
+    assert!(ranges.next().unwrap().is_none());
+}
+
+#[test]
+#[unconfined]
+fn json_ranges_budget_counts_in_flight_range_and_never_duplicates() {
+    let text = "{\"v\":1}\n{\"v\":2}\n{\"v\":3}\n";
+    let mut ranges = JsonRanges::new(text, 16, 3);
+    let first = ranges.next().unwrap().unwrap();
+    let second = ranges.next().unwrap().unwrap();
+    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
+    assert_eq!(&text[second.start..second.end], "{\"v\":2}");
+    assert!(ranges.next().is_err());
+
+    let mut count = JsonRanges::new(text, text.len(), 2);
+    assert!(count.next().unwrap().is_some());
+    assert!(count.next().unwrap().is_some());
+    assert!(count.next().is_err());
+}
+
+#[test]
+#[unconfined]
+fn json_ranges_reject_bad_boundaries_without_emitting_a_prefix() {
+    for text in [
+        "{\"v\":1}\u{85}{\"v\":2}",
+        "{\"v\":1 # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n",
+        "{\"v\":1,}",
+    ] {
+        let mut ranges = JsonRanges::new(text, text.len(), 8);
+        assert!(ranges.next().is_err(), "accepted {text:?}");
+    }
+}
