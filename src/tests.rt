@@ -2986,7 +2986,7 @@ fn json_ranges_keep_invalid_unicode_separators_out_of_records() {
     assert_eq!((first.start, first.end), (0, 7));
     assert!(ranges.next().is_err());
 
-    let text = "{\"v\":1 # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n";
+    let text = "{\"v\":1} # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n";
     let mut ranges = json::JsonRanges::new(text, text.len(), 8);
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
