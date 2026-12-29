@@ -72,9 +72,9 @@ fn json_ranges_preserve_multiline_and_same_line_values() {
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
     let third = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\": [1,\n2]}");
-    assert_eq!(&text[second.start..second.end], "3");
-    assert_eq!(&text[third.start..third.end], "\"雪🚀\"");
+    assert_eq!((first.start, first.end), (0, 13));
+    assert_eq!((second.start, second.end), (14, 15));
+    assert_eq!((third.start, third.end), (26, 35));
     assert!(ranges.next().unwrap().is_none());
 }
 
@@ -85,8 +85,8 @@ fn json_ranges_budget_counts_in_flight_range_and_never_duplicates() {
     let mut ranges = JsonRanges::new(text, 16, 3);
     let first = ranges.next().unwrap().unwrap();
     let second = ranges.next().unwrap().unwrap();
-    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
-    assert_eq!(&text[second.start..second.end], "{\"v\":2}");
+    assert_eq!((first.start, first.end), (0, 7));
+    assert_eq!((second.start, second.end), (8, 15));
     assert!(ranges.next().is_err());
 
     let mut count = JsonRanges::new(text, text.len(), 2);
