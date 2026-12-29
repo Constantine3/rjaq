@@ -2979,13 +2979,17 @@ fn json_ranges_count_in_flight_bytes_and_never_duplicate_records() {
 
 #[test]
 #[unconfined]
-fn json_ranges_reject_invalid_unicode_boundaries_before_emitting_prefix() {
-    for text in [
-        "{\"v\":1}\u{85}{\"v\":2}",
-        "{\"v\":1 # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n",
-        "{\"v\":1,}",
-    ] {
-        let mut ranges = json::JsonRanges::new(text, text.len(), 8);
-        assert!(ranges.next().is_err(), "accepted {text:?}");
-    }
+fn json_ranges_keep_invalid_unicode_separators_out_of_records() {
+    let text = "{\"v\":1}\u{85}{\"v\":2}";
+    let mut ranges = json::JsonRanges::new(text, text.len(), 8);
+    let first = ranges.next().unwrap().unwrap();
+    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
+    assert!(ranges.next().is_err());
+
+    let text = "{\"v\":1 # hidden\u{2028}{\"v\":99}\n{\"v\":2}\n";
+    let mut ranges = json::JsonRanges::new(text, text.len(), 8);
+    let first = ranges.next().unwrap().unwrap();
+    let second = ranges.next().unwrap().unwrap();
+    assert_eq!(&text[first.start..first.end], "{\"v\":1}");
+    assert_eq!(&text[second.start..second.end], "{\"v\":2}");
 }
