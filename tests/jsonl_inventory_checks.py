@@ -166,6 +166,15 @@ class ReplayInventory(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "invalid observation index"):
             inventory.validate_evidence(self.data)
 
+    def test_duplicate_evidence_key_before_json_decoding_loses_it(self):
+        key = "keys/rows.jsonl/ordinary"
+        cell = f"{json.dumps(key)}: {json.dumps(self.data['observations'][key])}"
+        raw = json.dumps(self.data).replace(cell, f"{cell}, {cell}", 1)
+        self.assertNotEqual(raw, json.dumps(self.data))
+        with patch.object(Path, "read_text", return_value=raw):
+            with self.assertRaisesRegex(AssertionError, f"duplicate evidence key {key}"):
+                inventory.evidence()
+
     def test_recorded_inventory_and_invocation_counts(self):
         cells = list(inventory.EXPECTED)
         for altered in [cells[:-1], cells + cells[:1], cells[:-1] + cells[:1]]:
