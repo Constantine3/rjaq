@@ -47,7 +47,15 @@ fn real(value: i64) -> Real {
     value.cast()
 }
 
-fn micros_of(seconds: i64) -> Result<i64, String> {
+ghost { from RattleIntegers.Integer use ◌*ℤ◌ };
+
+fn micros_of(seconds: i64) -> Result<i64, String>
+    ensures product {
+        let us = seconds *ℤ pos 1000000 in
+        (n : ℤ) → (result ≡ Ok n ↔ n ≡ us ×
+            pos 0 -ℤ pos 9223372036854775808 ≤ℤ us × us ≤ℤ pos 9223372036854775807)
+    }
+{
     seconds.checked_mul(SECOND).ok_or_else(invalid)
 }
 
@@ -858,11 +866,47 @@ fn week_year_is_independent_of_calendar_year() {
     assert!(parse("2021-W53-1 2020-12-28", "%G-W%V-%u %F").is_err());
 }
 
-fn checked_micros(us: i64) -> Result<i64, String> {
+fn checked_micros(us: i64) -> Result<i64, String>
+    ensures range {
+        (n : ℤ) → (result ≡ Ok n ↔ n ≡ us ×
+            pos 0 -ℤ pos 377705023201999999 ≤ℤ us × us ≤ℤ pos 253402207200999999)
+    }
+{
     if !(-377705023201999999..=253402207200999999).contains(&us) {
         return Err("parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200".to_string());
     }
     Ok(us)
+}
+
+#[test]
+#[unconfined]
+fn seconds_must_fit_before_checking_calendar_limits() {
+    let last = 9_223_372_036_854i64;
+    let product = 9_223_372_036_854_000_000i64;
+    for (seconds, us) in [(-last, -product), (-1, -1_000_000), (0, 0), (1, 1_000_000), (last, product)] {
+        assert_eq!(micros_of(seconds).unwrap(), us);
+    }
+    for seconds in [i64::MIN, -last - 1, last + 1, i64::MAX] {
+        assert_eq!(micros_of(seconds).unwrap_err(), "invalid date or time");
+    }
+
+    let min = -377_705_023_201_999_999i64;
+    let max = 253_402_207_200_999_999i64;
+    for us in [min, min + 1, -1, 0, 1, max - 1, max] {
+        assert_eq!(checked_micros(us).unwrap(), us);
+    }
+    for (us, seconds) in [(min - 1, "-377705023202"), (max + 1, "253402207201")] {
+        let message = checked_micros(us).unwrap_err();
+        assert_eq!(message, "parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200");
+        assert_eq!(parse(seconds, "%s").err().unwrap(), message);
+    }
+}
+
+#[test]
+#[unconfined]
+fn timezone_offsets_cross_the_epoch() {
+    assert!(matches!(parse_iso("1970-01-01T00:00:59+00:01"), Ok(Int(-1))));
+    assert!(matches!(parse_iso("1969-12-31T23:59:01-00:01"), Ok(Int(1))));
 }
 
 fn epoch(us: i64, fractional: bool) -> Value {
