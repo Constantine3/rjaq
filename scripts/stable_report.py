@@ -30,6 +30,8 @@ def display_name(tool, zh):
         count = DUCKDB_THREADS[tool]
         unit = "线程" if zh else "thread" if count == 1 else "threads"
         return f"DuckDB {count} {unit}"
+    if tool == "super":
+        return "SuperDB"
     if tool == "tq-raised":
         return "tq (128 MiB)"
     return tool
@@ -202,7 +204,8 @@ def reproduce(zh):
         "    data.checked(Path('inputs'), source, True)\n"
         "PY\n"
         "jq '{channel, rjaq, release}' docs/benchmarks/stable.json > identity.json\n"
-        "taskset -c 0,2,4,6,16,18,20,22 python3 scripts/stable_trials.py --identity identity.json "
+        "cpus=$(jq -r '.cpus | join(\",\")' docs/benchmarks/stable.json)\n"
+        'taskset -c "$cpus" python3 scripts/stable_trials.py --identity identity.json '
         "--paths paths.json --public inputs --output new-run"
     )
     return [
@@ -226,11 +229,11 @@ def reproduce(zh):
          "for example `{\"jq\":{\"program\":\"/opt/bin/jq\"}}`. Include `rjaq`. Omit the aliases "
          "`duckdb-single`, `duckdb-eight` and `tq-raised`."),
         ("在上述 Linux 环境中使用带 `hashlib.file_digest` 的 Python、DuckDB 的 Python 包、jq、"
-         "curl、GNU time 和 util-linux。以下命令会下载固定输入。按本机拓扑选择 8 个不同的物理核，"
-         "并指定尚不存在的输出目录。逐次核对 `wall_ns`、`peak_kib`、退出码和输出摘要。" if zh else
+         "curl、GNU time 和 util-linux。以下命令会下载固定输入，并复用本次记录的 CPU 编号。"
+         "若本机拓扑不同，请调整 `cpus`，选取 8 个不同的物理核。指定尚不存在的输出目录。逐次核对 `wall_ns`、`peak_kib`、退出码和输出摘要。" if zh else
          "Use the Linux setup above with Python supporting `hashlib.file_digest`, the DuckDB Python package, jq, "
-         "curl, GNU time and util-linux. These commands download the pinned inputs. Select 8 distinct physical cores "
-         "for your topology and a new output directory. Inspect `wall_ns`, `peak_kib`, exit codes and output hashes "
+         "curl, GNU time and util-linux. These commands download pinned inputs and reuse the recorded CPU IDs. "
+         "If your topology differs, adjust `cpus` to select 8 distinct physical cores. Use a new output directory. Inspect `wall_ns`, `peak_kib`, exit codes and output hashes "
          "for each trial."),
         f"```sh\n{command}\n```",
         ("分组的输出键依次为 `model`、`attempts`、`solved`。仅键序不同也算字节不符。"

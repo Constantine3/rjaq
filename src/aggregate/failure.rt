@@ -10,8 +10,24 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
-    pub(crate) fn coded(status: i32, code: &'static str, message: String) -> Self {
+    #[total]
+    pub(crate) fn coded(status: i32, code: &'static str, message: String) -> Self
+        ensures keeps_status { result.status ≡ status }
+        ensures keeps_message { result.message ≡ message }
+        ensures keeps_code { result.code ≡ Some code }
+    {
         Self { status, message, code: Some(code) }
+    }
+}
+
+#[test]
+#[unconfined]
+fn coded_failure_keeps_the_supplied_details() {
+    for status in [i32::MIN, 0, 2, 5, i32::MAX] {
+        let error = Failure::coded(status, "test_code", "test message".to_string());
+        assert_eq!(error.status, status);
+        assert_eq!(error.message, "test message");
+        assert_eq!(error.code, Some("test_code"));
     }
 }
 

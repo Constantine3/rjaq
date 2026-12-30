@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 524" width="960" height="524" role="img" aria-labelledby="title desc">
-<title id="title">Count SWE-smith messages · Same command · File redirected to stdin · Stable release · 2026-12-28</title>
+<title id="title">Count SWE-smith messages · Same command · File redirected to stdin · Stable release · 2026-12-30</title>
 <desc id="desc">Log scale · Dots show medians. Lines span the full range. Lower is better. 7 verified · 0 others in table</desc>
 <style>
 text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
@@ -41,7 +41,7 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 </style>
 <rect class="paper" x=".5" y=".5" width="959" height="523" rx="14"/>
 <text x="24" y="37" class="name" text-anchor="start">Count SWE-smith messages</text>
-<text x="936" y="37" class="foot" text-anchor="end">Stable release · 2026-12-28</text>
+<text x="936" y="37" class="foot" text-anchor="end">Stable release · 2026-12-30</text>
 <text x="24" y="69" class="detail" text-anchor="start">Same command · File redirected to stdin</text>
 <text x="24" y="112" class="heading" text-anchor="start">Tool</text>
 <text x="254" y="112" class="heading" text-anchor="start">Wall time (ms)</text>
@@ -59,38 +59,38 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 <text x="846.0" y="143" class="unit" text-anchor="middle">10000</text>
 <path class="grid" d="M846.0 155V468"/>
 <text x="24" y="188" class="tool focus" text-anchor="start">rjaq</text>
-<g><title>Wall time · 543.31 ms (538.72–602.80)</title><path class="interval selected" d="M336.64 182H342.16"/><circle class="point selected" cx="337.06" cy="182" r="5.5"/></g>
-<text x="574" y="188" class="focus" text-anchor="end">543.31</text>
-<g><title>Peak RSS · 9.35 MiB (9.10–10.26)</title><path class="interval selected" d="M674.18 182H677.12"/><circle class="point selected" cx="674.84" cy="182" r="5.5"/></g>
-<text x="940" y="188" class="focus" text-anchor="end">9.35</text>
+<g><title>Wall time · 358.67 ms (357.21–360.84)</title><path class="interval selected" d="M316.48 182H316.98"/><circle class="point selected" cx="316.68" cy="182" r="5.5"/></g>
+<text x="574" y="188" class="focus" text-anchor="end">358.67</text>
+<g><title>Peak RSS · 2.60 MiB (2.60–2.60)</title><path class="interval selected" d="M643.46 182H643.46"/><circle class="point selected" cx="643.46" cy="182" r="5.5"/></g>
+<text x="940" y="188" class="focus" text-anchor="end">2.60</text>
 <text x="24" y="232" class="tool" text-anchor="start">jq</text>
-<g><title>Wall time · 2298.20 ms (2284.94–2337.21)</title><path class="interval" d="M407.55 226H408.66"/><circle class="point" cx="407.84" cy="226" r="5.5"/></g>
-<text x="574" y="232" class="" text-anchor="end">2298.20</text>
-<g><title>Peak RSS · 593.00 MiB (592.75–593.00)</title><path class="interval" d="M776.67 226H776.68"/><circle class="point" cx="776.68" cy="226" r="5.5"/></g>
+<g><title>Wall time · 2240.00 ms (2239.01–2276.17)</title><path class="interval" d="M406.56 226H407.36"/><circle class="point" cx="406.58" cy="226" r="5.5"/></g>
+<text x="574" y="232" class="" text-anchor="end">2240.00</text>
+<g><title>Peak RSS · 593.00 MiB (593.00–593.00)</title><path class="interval" d="M776.68 226H776.68"/><circle class="point" cx="776.68" cy="226" r="5.5"/></g>
 <text x="940" y="232" class="" text-anchor="end">593.00</text>
 <text x="24" y="276" class="tool" text-anchor="start">jaq</text>
-<g><title>Wall time · 3717.18 ms (2597.93–4005.41)</title><path class="interval" d="M413.85 270H435.10"/><circle class="point" cx="431.43" cy="270" r="5.5"/></g>
-<text x="574" y="276" class="" text-anchor="end">3717.18</text>
-<g><title>Peak RSS · 762.63 MiB (745.05–763.26)</title><path class="interval" d="M782.28 270H782.87"/><circle class="point" cx="782.85" cy="270" r="5.5"/></g>
-<text x="940" y="276" class="" text-anchor="end">762.63</text>
+<g><title>Wall time · 1058.69 ms (1054.99–1070.70)</title><path class="interval" d="M369.63 270H370.35"/><circle class="point" cx="369.80" cy="270" r="5.5"/></g>
+<text x="574" y="276" class="" text-anchor="end">1058.69</text>
+<g><title>Peak RSS · 816.42 MiB (816.40–816.45)</title><path class="interval" d="M784.52 270H784.52"/><circle class="point" cx="784.52" cy="270" r="5.5"/></g>
+<text x="940" y="276" class="" text-anchor="end">816.42</text>
 <text x="24" y="320" class="tool" text-anchor="start">gojq</text>
-<g><title>Wall time · 2004.86 ms (1997.34–2079.69)</title><path class="interval" d="M400.95 314H402.93"/><circle class="point" cx="401.14" cy="314" r="5.5"/></g>
-<text x="574" y="320" class="" text-anchor="end">2004.86</text>
-<g><title>Peak RSS · 607.21 MiB (596.78–633.77)</title><path class="interval" d="M776.83 314H778.31"/><circle class="point" cx="777.26" cy="314" r="5.5"/></g>
-<text x="940" y="320" class="" text-anchor="end">607.21</text>
+<g><title>Wall time · 1945.85 ms (1926.11–1968.39)</title><path class="interval" d="M399.17 314H400.23"/><circle class="point" cx="399.67" cy="314" r="5.5"/></g>
+<text x="574" y="320" class="" text-anchor="end">1945.85</text>
+<g><title>Peak RSS · 629.53 MiB (616.78–642.28)</title><path class="interval" d="M777.64 314H778.64"/><circle class="point" cx="778.14" cy="314" r="5.5"/></g>
+<text x="940" y="320" class="" text-anchor="end">629.53</text>
 <text x="24" y="364" class="tool" text-anchor="start">qj</text>
-<g><title>Wall time · 1215.08 ms (418.60–1655.94)</title><path class="interval" d="M324.26 358H391.75"/><circle class="point" cx="376.56" cy="358" r="5.5"/></g>
-<text x="574" y="364" class="" text-anchor="end">1215.08</text>
-<g><title>Peak RSS · 494.46 MiB (488.93–500.72)</title><path class="interval" d="M771.94 358H772.53"/><circle class="point" cx="772.22" cy="358" r="5.5"/></g>
-<text x="940" y="364" class="" text-anchor="end">494.46</text>
+<g><title>Wall time · 311.92 ms (307.78–313.59)</title><path class="interval" d="M309.17 358H310.09"/><circle class="point" cx="309.83" cy="358" r="5.5"/></g>
+<text x="574" y="364" class="" text-anchor="end">311.92</text>
+<g><title>Peak RSS · 504.21 MiB (504.14–505.93)</title><path class="interval" d="M772.69 358H772.78"/><circle class="point" cx="772.70" cy="358" r="5.5"/></g>
+<text x="940" y="364" class="" text-anchor="end">504.21</text>
 <text x="24" y="408" class="tool" text-anchor="start">sjq</text>
-<g><title>Wall time · 1282.27 ms (1196.51–1575.06)</title><path class="interval" d="M375.80 402H389.29"/><circle class="point" cx="379.20" cy="402" r="5.5"/></g>
-<text x="574" y="408" class="" text-anchor="end">1282.27</text>
-<g><title>Peak RSS · 1421.99 MiB (1421.81–1422.31)</title><path class="interval" d="M798.14 402H798.14"/><circle class="point" cx="798.14" cy="402" r="5.5"/></g>
-<text x="940" y="408" class="" text-anchor="end">1421.99</text>
+<g><title>Wall time · 1246.35 ms (1240.60–1256.67)</title><path class="interval" d="M377.58 402H378.21"/><circle class="point" cx="377.81" cy="402" r="5.5"/></g>
+<text x="574" y="408" class="" text-anchor="end">1246.35</text>
+<g><title>Peak RSS · 1422.06 MiB (1422.06–1422.31)</title><path class="interval" d="M798.14 402H798.14"/><circle class="point" cx="798.14" cy="402" r="5.5"/></g>
+<text x="940" y="408" class="" text-anchor="end">1422.06</text>
 <text x="24" y="452" class="tool" text-anchor="start">zq</text>
-<g><title>Wall time · 601.93 ms (588.41–623.44)</title><path class="interval" d="M340.97 446H343.81"/><circle class="point" cx="342.09" cy="446" r="5.5"/></g>
-<text x="574" y="452" class="" text-anchor="end">601.93</text>
+<g><title>Wall time · 593.60 ms (588.61–597.92)</title><path class="interval" d="M340.99 446H341.76"/><circle class="point" cx="341.40" cy="446" r="5.5"/></g>
+<text x="574" y="452" class="" text-anchor="end">593.60</text>
 <g><title>Peak RSS · 733.75 MiB (733.75–733.75)</title><path class="interval" d="M781.90 446H781.90"/><circle class="point" cx="781.90" cy="446" r="5.5"/></g>
 <text x="940" y="452" class="" text-anchor="end">733.75</text>
 <path class="rule" d="M24 472H936"/>

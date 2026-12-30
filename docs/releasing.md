@@ -182,7 +182,12 @@ failure. Installation checks leave `verification.zip` untouched.
 
 Only proceed after local verification and the dry run both pass.
 After tagging the same tree locally, run `python3 scripts/release.py check "$tag"`
-on that commit. If the check passes, publish `rjaq-linux-x86_64`, its
+on that commit. The check stays offline and read-only. In addition to the tag,
+tree, staged binary, `SHA256SUMS`, formula and `verification.zip` digest, it
+verifies `upgraded_from` and the ordered `installed` stages (`direct`, `fresh`,
+`upgrade-before` and `upgrade-after`) in `out/$tag/release.json` against the
+previous release tag and formula, expected probe cases, and per-version option
+counts and digests. If the check passes, publish `rjaq-linux-x86_64`, its
 `SHA256SUMS` file and `verification.zip` from the staged directory.
 Copy the archive's SHA-256
 from the `verification_sha256` field of `out/$tag/release.json` into the

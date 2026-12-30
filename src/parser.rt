@@ -123,9 +123,29 @@ enum Infix {
 fn string(s: &str) -> Expr {
     Expr::Literal(Value::Str(s.to_string()))
 }
-fn word(b: u8) -> bool {
+#[total]
+fn word(b: u8) -> bool
+    ensures upper { 65 ≤ b → b ≤ 90 → result ≡ true }
+    ensures lower { 97 ≤ b → b ≤ 122 → result ≡ true }
+    ensures digit { 48 ≤ b → b ≤ 57 → result ≡ true }
+    ensures underscore { b ≡ 95 → result ≡ true }
+    ensures below_digit { b < 48 → result ≡ false }
+    ensures between_digit_upper { 57 < b → b < 65 → result ≡ false }
+    ensures between_upper_lower { 90 < b → b < 95 → result ≡ false }
+    ensures after_underscore { 95 < b → b < 97 → result ≡ false }
+    ensures after_lower { 122 < b → result ≡ false }
+{
     b.is_ascii_alphanumeric() || b == b'_'
 }
+
+#[test]
+fn parser_word_accepts_exact_ascii_set() {
+    for b in 0u8..=255 {
+        let expected = matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_');
+        assert_eq!(word(b), expected);
+    }
+}
+
 fn guard(depth: usize) -> Parsed<()> {
     if depth >= MAX_DEPTH {
         Err("filter nesting limit exceeded".to_string())

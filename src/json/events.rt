@@ -30,11 +30,21 @@ impl Events {
         Self::planned(errors, EventPlan::all())
     }
 
-    pub(crate) fn planned(errors: bool, plan: EventPlan) -> Self {
+    #[total]
+    pub(crate) fn planned(errors: bool, plan: EventPlan) -> Self
+        ensures first { result.state ≡ types.json-events-State.First }
+        ensures errors { result.errors ≡ errors }
+        ensures plan { result.plan ≡ plan }
+        ensures unframed { result.sequence ≡ None }
+        ensures empty { result.path ≡ [] }
+    {
         Self { path: Vec::new(), state: State::First, errors, plan, sequence: None }
     }
 
-    pub(crate) fn recovering(&self) -> bool {
+    #[total]
+    pub(crate) fn recovering(&self) -> bool
+        ensures recovery { result ≡ true ↔ self.now.state ≡ types.json-events-State.Recover }
+    {
         matches!(self.state, State::Recover)
     }
 
@@ -411,5 +421,31 @@ impl<S: Source> Reader<S> {
             return Err(self.event_error(&format!("{} at EOF", message)));
         }
         Err(self.event_error(message))
+    }
+}
+
+#[test]
+#[unconfined]
+fn recovery_bypasses_the_projection_for_one_event() {
+    use std::io::Cursor;
+    let expr = crate::parser::parse(".[1]").unwrap();
+    for errors in [false, true] {
+        let plan = EventPlan::compile(&expr, &Vec::new()).unwrap();
+        let mut events = Events::planned(errors, plan);
+        let input = Cursor::new(b"]\n\"ok\"\n".to_vec());
+        let mut stream = Stream::new(BufReader::with_capacity(1, input));
+        assert!(!events.recovering());
+        if !errors {
+            assert!(matches!(events.read(&mut stream), Err((5, _))));
+            assert!(!events.recovering());
+            continue;
+        }
+        let error = events.read(&mut stream).unwrap().unwrap();
+        assert!(events.recovering());
+        assert_eq!(crate::json::stringify(&error).as_str(),
+                   r#"["Unmatched ']' at the top-level at line 1, column 1",[]]"#);
+        assert!(matches!(events.read(&mut stream), Ok(Some(Value::Str(s))) if s == "ok"));
+        assert!(!events.recovering());
+        assert!(events.read(&mut stream).unwrap().is_none());
     }
 }

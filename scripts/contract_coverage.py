@@ -6,7 +6,7 @@ from collections import Counter
 import difflib
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -95,19 +95,26 @@ def digest(tokens):
 
 
 def inventory(root):
+    return inventory_sources({p.relative_to(root).as_posix(): p.read_bytes()
+                              for p in (root / "src").rglob("*.rt")})
+
+
+def inventory_sources(sources):
     """Follow module edges from main.rt, carrying the test scope into child files."""
     modules = {}
     functions = {}
     ghosts = {}
 
     def module(path, test):
-        file = path.relative_to(root).as_posix()
+        file = path.as_posix()
+        if file not in sources:
+            raise ValueError(f"missing Rattle source: {file}")
         if file in modules:
             raise ValueError(f"duplicate module {file}")
         modules[file] = []
         directory = path.parent if path.name in ("main.rt", "mod.rt") else path.with_suffix("")
         try:
-            visit(tokens(path.read_text(encoding="utf-8")), file, directory, (), test)
+            visit(tokens(sources[file].decode("utf-8")), file, directory, (), test)
         except ValueError as error:
             raise ValueError(f"{file}: {error}") from error
 
@@ -180,7 +187,7 @@ def inventory(root):
                 name = items[i + 1]
                 if word == "mod" and body == ";":
                     child = directory / (name + ".rt")
-                    module(child if child.exists() else directory / name / "mod.rt", excluded)
+                    module(child if child.as_posix() in sources else directory / name / "mod.rt", excluded)
                 elif body != ";":
                     if word in ("impl", "trait", "struct", "enum"):
                         name = scope_name(items[i:end])
@@ -207,8 +214,8 @@ def inventory(root):
                     visit(word[1:-1], file, directory, scope, excluded)
                 i += 1
 
-    module(root / "src/main.rt", False)
-    extra = {p.relative_to(root).as_posix() for p in (root / "src").rglob("*.rt")} - modules.keys()
+    module(PurePosixPath("src/main.rt"), False)
+    extra = sources.keys() - modules.keys()
     if extra:
         raise ValueError("unclassified Rattle source: " + ", ".join(sorted(extra)))
     all_rows = [functions[k] for k in sorted(functions)]

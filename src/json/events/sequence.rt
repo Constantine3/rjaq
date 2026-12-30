@@ -122,15 +122,31 @@ fn terminator(numeric: bool, next: Option<u8>) -> Terminator
 }
 
 impl<S: Source> Reader<S> {
-    pub(super) fn sequence(&self) -> bool {
+    #[total]
+    pub(super) fn sequence(&self) -> bool
+        ensures framing {
+            result ≡ true ↔ (self.now.syntax ≡ types.json-Syntax.Sequence true ⊎
+                              self.now.syntax ≡ types.json-Syntax.Sequence false)
+        }
+    {
         matches!(self.syntax, Syntax::Sequence { .. })
     }
 
-    pub(super) fn whole_record(&self) -> bool {
+    #[total]
+    pub(super) fn whole_record(&self) -> bool
+        ensures assemble { result ≡ true ↔ self.now.syntax ≡ types.json-Syntax.Sequence true }
+    {
         matches!(self.syntax, Syntax::Sequence { records: true })
     }
 
-    pub(super) fn begin_sequence(&mut self, records: bool) {
+    #[total]
+    pub(super) fn begin_sequence(&mut self, records: bool)
+        ensures framing { self.new.syntax ≡ types.json-Syntax.Sequence records }
+        ensures position {
+            self.new.base ≡ self.old.base × self.new.pos ≡ self.old.pos ×
+            self.new.origin ≡ self.old.origin
+        }
+    {
         self.syntax = Syntax::Sequence { records };
     }
 
@@ -237,5 +253,22 @@ fn sequence_error_skips_lines_and_resets_paths() {
             assert_eq!(json::stringify(&event).as_str(), expected);
         }
         assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}
+
+#[test]
+fn sequence_framing_preserves_the_diagnostic_cursor() {
+    for syntax in [Syntax::Input, Syntax::Filter, Syntax::Embedded] {
+        let mut reader = Reader::new("abc".as_bytes(), 2, syntax);
+        reader.base = 8;
+        reader.origin = 3;
+        assert!(!reader.sequence() && !reader.whole_record());
+        for records in [false, true, false] {
+            reader.begin_sequence(records);
+            assert!(reader.sequence());
+            assert_eq!(reader.whole_record(), records);
+            assert_eq!(reader.offset(), 7);
+            assert!(!reader.embedded());
+        }
     }
 }

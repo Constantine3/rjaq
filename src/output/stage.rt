@@ -31,7 +31,12 @@ impl Stage {
                     raw_nul: false, bytes: Vec::new(), pending: Vec::new(), file: None })
     }
 
-    pub(crate) fn sorted(&self) -> bool { self.printer.sort }
+    #[total]
+    pub(crate) fn sorted(&self) -> bool
+        ensures ordering { result ≡ self.now.printer.sort }
+    {
+        self.printer.sort
+    }
 
     pub(crate) fn open(&mut self, object: bool) {
         if object { self.printer.token(&mut self.bytes, 6, b"{"); }
@@ -110,6 +115,18 @@ impl Stage {
     pub(crate) fn spill_pending(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
         if self.pending.is_empty() { return Ok(()); }
         self.start_file(budget)
+    }
+
+    // into_inner writes any pending bytes and drops the allocation. Further
+    // writes go directly to the same spill file without a second charge.
+    #[unconfined]
+    pub(crate) fn release_buffer(&mut self, budget: Budget<'_>, shortage: usize) -> Result<(), Failure> {
+        let Some(file) = self.file.take_if(|f| f.capacity() >= shortage) else { return Ok(()); };
+        let held = file.capacity();
+        let file = file.into_inner().map_err(|e| disk(e.into_error()))?;
+        budget.charge(&budget.stats.output, held, 0);
+        self.file = Some(BufWriter::with_capacity(0, file));
+        Ok(())
     }
 
     #[unconfined]

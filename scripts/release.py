@@ -61,6 +61,8 @@ REPORTS = ("build.txt", "native.txt", "differential.txt", "upstream.jsonl", "upg
            *MEASUREMENT_REPORTS)
 TAP = "constantine3/rjaq/rjaq"
 DOWNLOAD = "https://github.com/Constantine3/rjaq/releases/download"
+INSTALLED_STAGES = ("direct", "fresh", "upgrade-before", "upgrade-after")
+INSTALLED_CASES = ("raw-nul", "invalid_filter", "recovery", "stage-failure")
 
 
 def require(ok, reason):
@@ -403,9 +405,14 @@ def agent_cli(tag):
 def release_inventory(tag, *, candidate):
     # Keep published inventories stable when the source CLI grows. Add a
     # tag boundary here when a larger inventory ships.
-    if version_parts(tag) <= (0, 17, 0):
+    version = version_parts(tag)
+    if version <= (0, 17, 0):
         return None
-    return discovery.OPTIONS if candidate else discovery.BASE_OPTIONS
+    if version < (0, 19, 0):
+        return discovery.BASE_OPTIONS
+    if version == (0, 19, 0) or not candidate:
+        return sorted([*discovery.BASE_OPTIONS, "--max-row-bytes"])
+    return discovery.OPTIONS
 
 
 def source_tree(revision):
@@ -436,7 +443,12 @@ def check_upgrade_report(data, identity, old_inventory, new_inventory, changes):
     def unique(pairs):
         return unique_fields(pairs, "upgrade.json duplicate field")
 
-    report = json.loads(data, object_pairs_hook=unique)
+    # json.loads on bytes also accepts a BOM and detects UTF-16/32.
+    try:
+        text = data if isinstance(data, str) else data.decode("utf-8")
+        report = json.loads(text, object_pairs_hook=unique)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("upgrade.json expected UTF-8 JSON without a BOM") from error
     require(isinstance(report, dict), "upgrade.json expected an object")
     rows = report.pop("cases", None)
     cases = UPGRADE_CASES
@@ -604,6 +616,86 @@ def clean_build(root, revision, rattle, dest):
     print(f"{dest.name} {sha(dest)}", flush=True)
 
 
+def installed_cases(tag):
+    cases = list(INSTALLED_CASES)
+    if agent_cli(tag):
+        cases.append("preflight")
+    cases.append("discovery")
+    return cases
+
+
+def expected_installed(tag, digest, previous, old_digest):
+    stages = []
+    for stage in INSTALLED_STAGES:
+        before = stage == "upgrade-before"
+        stage_tag, checksum = (previous, old_digest) if before else (tag, digest)
+        options = release_inventory(stage_tag, candidate=not before)
+        stages.append(dict(stage=stage, tag=stage_tag, sha256=checksum,
+                           cases=installed_cases(stage_tag),
+                           inventory=discovery.evidence(options)))
+    return stages
+
+
+def load_receipt(path):
+    def unique(pairs):
+        return unique_fields(pairs, "release.json duplicate field")
+
+    def bad_constant(token):
+        raise ValueError(f"release.json invalid JSON: {token}")
+
+    try:
+        text = path.read_bytes().decode("utf-8")
+        receipt = json.loads(text, object_pairs_hook=unique, parse_constant=bad_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"release.json invalid JSON: {error}") from error
+    require(isinstance(receipt, dict), "release.json expected an object")
+    return receipt
+
+
+def check_installed(stages, tag, digest, previous, old_digest):
+    expected = expected_installed(tag, digest, previous, old_digest)
+    require(isinstance(stages, list), "release.json installed must be a list")
+    seen = set()
+    for index, row in enumerate(stages):
+        label = expected[index]["stage"] if index < len(expected) else str(index)
+        require(isinstance(row, dict), f"release.json installed stage {label} must be an object")
+        name = row.get("stage")
+        require(isinstance(name, str), f"release.json installed stage {label} missing or invalid stage")
+        require(name not in seen, f"release.json duplicate installed stage {name}")
+        seen.add(name)
+    missing = [want["stage"] for want in expected if want["stage"] not in seen]
+    if missing:
+        raise ValueError(f"release.json installed missing stage {missing[0]}")
+    require(len(stages) == len(expected), "release.json installed stage count mismatch")
+    for actual, want in zip(stages, expected):
+        name = want["stage"]
+        require(actual["stage"] == name,
+                f"release.json installed stage order mismatch, expected {name}")
+        for field in ("tag", "sha256", "cases", "inventory"):
+            require(field in actual, f"release.json installed stage {name} missing {field}")
+        require(set(actual) == set(want),
+                f"release.json installed stage {name} unexpected fields")
+        for field in ("tag", "sha256", "cases", "inventory"):
+            require(json.dumps(actual[field], sort_keys=True, allow_nan=False)
+                    == json.dumps(want[field], sort_keys=True),
+                    f"release.json installed stage {name} {field} mismatch")
+
+
+def check_release(stage, revision, tag):
+    # A merge commit may have a different ID but must contain the exact tree tested.
+    receipt = load_receipt(stage / "release.json")
+    digest = check_assets(stage, tag)
+    require(receipt.get("tag") == tag and receipt.get("sha256") == digest,
+            "staged assets differ from the dry run")
+    require(receipt.get("verification_sha256") == sha(stage / ARCHIVE), "verification archive mismatch")
+    require(output("git", "rev-parse", f"refs/tags/{tag}^{{commit}}") == revision and
+            receipt.get("tree") == output("git", "rev-parse", "HEAD^{tree}"), "tag or tree mismatch")
+    previous, prior = previous_release(revision, tag)
+    require(receipt.get("upgraded_from") == previous,
+            f"release.json upgraded_from mismatch, expected {previous}")
+    check_installed(receipt.get("installed"), tag, digest, previous, prior["sha256"])
+
+
 def installed_probe(prefix, stage, tag, digest):
     try:
         binary = (prefix / "bin/rjaq").resolve(strict=True)
@@ -616,12 +708,11 @@ def installed_probe(prefix, stage, tag, digest):
     except ValueError as error:
         raise ValueError(f"{stage} identity: {error}") from error
     fixtures = {case.name: case for case in upgrade.cases()}
-    names = ["raw-nul", "invalid_filter", "recovery", "stage-failure"]
+    names = installed_cases(tag)
     agent = agent_cli(tag)
     if agent:
         fixtures["preflight"] = upgrade.Case("preflight", ["--check", "-n", "true"], b"", upgrade.Result(0))
-        names.append("preflight")
-    for name in names:
+    for name in names[:-1]:
         case = fixtures[name]
         try:
             result = upgrade.execute(binary, case, 5)
@@ -638,7 +729,6 @@ def installed_probe(prefix, stage, tag, digest):
     require(result.status is not None, f"{stage} discovery: timed out")
     require(not errors, f"{stage} discovery: {', '.join(errors)}")
     require(options == expected, f"{stage} discovery: unexpected inventory")
-    names.append("discovery")
     print(f"{stage} {tag} {digest} passed {', '.join(names)}", flush=True)
     return dict(stage=stage, tag=tag, sha256=digest, cases=names, inventory=discovery.evidence(options))
 
@@ -807,13 +897,7 @@ def main():
             (stage / "release.json").unlink(missing_ok=True)
             raise
     else:
-        # A merge commit may have a different ID but must contain the exact tree tested.
-        receipt = json.loads((stage / "release.json").read_text())
-        require(receipt["tag"] == args.tag and receipt["sha256"] == check_assets(stage, args.tag),
-                "staged assets differ from the dry run")
-        require(receipt.get("verification_sha256") == sha(stage / ARCHIVE), "verification archive mismatch")
-        require(output("git", "rev-parse", f"refs/tags/{args.tag}^{{commit}}") == revision and
-                receipt["tree"] == output("git", "rev-parse", "HEAD^{tree}"), "tag or tree mismatch")
+        check_release(stage, revision, args.tag)
         print(f"{args.tag} at {revision} matches the tested tree and staged downloads")
 
 

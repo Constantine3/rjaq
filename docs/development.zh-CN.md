@@ -9,7 +9,7 @@
 
 ## 构建
 
-检出 `v0.18.0` 后，在仓库根目录运行以下命令。
+检出 `v0.19.0` 后，在仓库根目录运行以下命令。
 请使用支持 AVX2 的 x86-64 Linux 系统。安装 Git、GCC、
 [rustup](https://rustup.rs/) 和 [Bazelisk](https://github.com/bazelbuild/bazelisk)，
 并确保可以通过 `bazel` 命令调用 Bazelisk。
@@ -22,7 +22,7 @@
 ./scripts/setup.sh
 export PATH="$PWD/bazel-bin:$PATH"
 rjaq --version
-# rjaq 0.18.0
+# rjaq 0.19.0
 rjaq --help
 ```
 
@@ -119,6 +119,19 @@ python3 scripts/contract_coverage.py --check
 JSON 报告列出文件和函数的限定名称。`checks` 和发布验证都会把合约声明与已审查的基线逐项比对。
 即使总数不变，修改函数签名、条款或终止性声明也可能导致检查失败。
 基线还涵盖具名的 `ghost` 字段和模型定义。仅改排版或函数体无需更新基线。`core` 负责校验证明并运行测试。
+
+必跑的 `checks` 还会按试合提交的第一父提交，核对带 `ensures` 的生产函数占比，队列 PR 同样适用。
+检出版本必须与事件提交一致，第二父提交必须与 PR 分支头一致。若事件记录的是更早的基线，
+必须验证它是双亲唯一的合并基点。浅检出会在临时仓库获取该固定提交的历史来完成校验。
+历史缺失或不匹配都会失败。推送到 `main` 时与推送前的分支头比较，手动运行时与第一父提交比较。
+比如 66/1109 和 66/1110 都显示为 5.95%，后者实际更低。
+同一个函数增加多条约束仍只算一次。刷新声明基线不能消除占比回退。
+应在真实调用路径上明确有效保证，并用错误结果验证证明器能拒绝它。
+在本地核对已提交的合并结果与第一父提交时，保留两层历史即可。仅检查源码仍无需 Git。
+
+```sh
+python3 scripts/contract_delta.py --base "$(git rev-parse HEAD^1)"
+```
 
 有意修改合约时，先生成候选基线。文件存在差异时，`diff` 的退出码为 1。
 
@@ -506,14 +519,14 @@ python3 scripts/bench-queries.py --suite equivalent --rjaq ./bazel-bin/rjaq \
 
 发布前，在支持 AVX2、负载较低的 Linux x86-64 机器上检出可信提交，保持工作区干净。
 准备好[构建环境](#构建)、上述测试工具、GNU time 和 curl，在 `TMPDIR` 下为大文件和溢写
-预留空间。要单独检查升级到 0.18.0 时的变化，请分别运行以下命令。
-把 `BEFORE` 设为已经核验的 0.17.0 发行版，并使用全新的输出目录。两端都支持预检，
-只有 0.18.0 能列出选项。这些检查不会封存验证包。
+预留空间。要检查升级到 0.19.0 时的变化，把 `BEFORE` 设为已经核验的 0.18.0
+发行版，并使用全新的输出目录。两端都支持预检和选项查询。预期 22 项通过，
+选项清单因新增 `--max-row-bytes` 记为一项新增。这些检查不会封存验证包。
 
 ```sh
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
-python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery after --output out/dev-upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery both --output out/dev-upgrade
 ```
 
 GitHub Actions 在必需的 `core` 任务中启用 `RJAQ_CI_SCALE=1`。如需单独重放规模检查，

@@ -17,7 +17,15 @@ enum RecordError {
 }
 
 impl RecordError {
-    fn message(self) -> String {
+    fn message(self) -> String
+        // Preserve the raw0 diagnostic and the original encoder error.
+        ensures raw {
+            self ≡ types.output-RecordError.RawNul →
+            result ≡ [ 78, 85, 76, 32, 105, 110, 32, 45, 45, 114, 97, 119, 45,
+                       111, 117, 116, 112, 117, 116, 48, 32, 115, 116, 114, 105, 110, 103 ]
+        }
+        ensures format { (s : List ℕ) → self ≡ types.output-RecordError.Format s → result ≡ s }
+    {
         match self {
             Self::RawNul => "NUL in --raw-output0 string".to_string(),
             Self::Format(message) => message,
@@ -63,7 +71,11 @@ fn palette(opts: &Options) -> Vec<String> {
         .collect()
 }
 
-fn nested(v: &Value) -> bool {
+// The Value model in ops carries the variant tag. Container sizes stay
+// a runtime check, including the distinction between [] and [null].
+fn nested(v: &Value) -> bool
+    ensures scalar { v.now.0 < 10 → result ≡ false }
+{
     match v {
         Value::Object(items) => !items.is_empty(),
         Value::Map(items) => !items.is_empty(),
@@ -72,7 +84,13 @@ fn nested(v: &Value) -> bool {
     }
 }
 
-fn yaml_escape(ch: char) -> bool {
+#[total]
+fn yaml_escape(ch: char) -> bool
+    ensures exact {
+        result ≡ true ↔ ((0x80 ≤ ch × ch ≤ 0x9f) ⊎ ch ≡ 0x2028 ⊎ ch ≡ 0x2029
+            ⊎ ch ≡ 0xfffe ⊎ ch ≡ 0xffff)
+    }
+{
     // In addition to non-printable scalars, escape NEL, LS and PS. Some
     // readers treat them as line breaks even though YAML 1.2 permits them.
     matches!(ch, '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}')
@@ -101,7 +119,9 @@ fn yaml_string(out: &mut Vec<u8>, text: &str, ascii: bool, pos: YamlPosition) {
     }
 }
 
-fn yaml_explicit_key(key: &[u8], compact: bool) -> bool {
+fn yaml_explicit_key(key: &[u8], compact: bool) -> bool
+    ensures short { length key.now ≤ 1024 → result ≡ false }
+{
     // Count the serialized key, including quotes and escapes. Block readers
     // using UTF-16 offsets count a supplementary scalar twice. Flow keys
     // retain the Unicode character limit.
@@ -116,7 +136,12 @@ fn yaml_explicit_key(key: &[u8], compact: bool) -> bool {
     false
 }
 
-fn yaml_plain(text: &str, pos: YamlPosition) -> bool {
+// At every position the complete strings "<<", "=" and "~" need quotes.
+fn yaml_plain(text: &str, pos: YamlPosition) -> bool
+    ensures merge { text.now ≡ [ 60, 60 ] → result ≡ false }
+    ensures value { text.now ≡ [ 61 ] → result ≡ false }
+    ensures null { text.now ≡ [ 126 ] → result ≡ false }
+{
     let marker = (text.starts_with("---") || text.starts_with("..."))
         && matches!(text.as_bytes().get(3), None | Some(b' ' | b'\t'));
     // An unquoted U+FEFF at a line boundary can be read as a document BOM.
@@ -175,8 +200,22 @@ fn yaml_plain(text: &str, pos: YamlPosition) -> bool {
     true
 }
 
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+
 impl Printer {
-    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<(&'a str, Document)> {
+    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<(&'a str, Document)>
+        ensures toml {
+            self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some (path, types.output-Document.Toml)
+        }
+        ensures xml {
+            self.now.format ≡ [ 120, 109, 108 ] → result ≡ Some (path, types.output-Document.Xml)
+        }
+        ensures other {
+            text_eq self.now.format [ 116, 111, 109, 108 ] ≡ false →
+            text_eq self.now.format [ 120, 109, 108 ] ≡ false → result ≡ None
+        }
+    {
         match self.format.as_str() {
             "toml" => Some((path, Document::Toml)),
             "xml" => Some((path, Document::Xml)),
@@ -184,7 +223,10 @@ impl Printer {
         }
     }
 
-    pub fn colored(&self) -> bool {
+    #[total]
+    pub fn colored(&self) -> bool
+        ensures palette { result ≡ true ↔ 0 < length self.now.colors }
+    {
         !self.colors.is_empty()
     }
 
@@ -293,7 +335,18 @@ impl Printer {
         Ok((result, b""))
     }
 
-    fn start_style(&self, out: &mut Vec<u8>, style: usize) -> bool {
+    fn start_style(&self, out: &mut Vec<u8>, style: usize) -> bool
+        ensures requested {
+            (code : List ℕ) → style < length self.now.colors → HasAt self.now.colors style code →
+            (result ≡ true ↔ 0 < length code)
+        }
+        ensures writes {
+            (code : List ℕ) → HasAt self.now.colors style code →
+            result ≡ true → out.new ≡ out.old ++ code
+        }
+        ensures present { result ≡ true → style < length self.now.colors }
+        ensures unchanged { result ≡ false → out.new ≡ out.old }
+    {
         if let Some(code) = self.colors.get(style) {
             if !code.is_empty() {
                 out.extend_from_slice(code.as_bytes());
@@ -303,7 +356,17 @@ impl Printer {
         false
     }
 
-    fn token(&self, out: &mut Vec<u8>, style: usize, text: &[u8]) {
+    // A nonempty style gets a matching ESC [ 0 m after this token.
+    fn token(&self, out: &mut Vec<u8>, style: usize, text: &[u8])
+        ensures plain { length self.now.colors ≤ style → out.new ≡ out.old ++ text.now }
+        ensures empty {
+            style < length self.now.colors → HasAt self.now.colors style [] → out.new ≡ out.old ++ text.now
+        }
+        ensures styled {
+            (code : List ℕ) → style < length self.now.colors → HasAt self.now.colors style code →
+            0 < length code → out.new ≡ ((out.old ++ code) ++ text.now) ++ [ 27, 91, 48, 109 ]
+        }
+    {
         let colored = self.start_style(out, style);
         out.extend_from_slice(text);
         if colored {
@@ -518,4 +581,86 @@ pub fn yaml(value: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     printer.value(value, &mut out, 0, true);
     out
+}
+
+#[test]
+fn raw_nul_and_encoder_messages_remain_distinct() {
+    assert_eq!(RecordError::RawNul.message(), "NUL in --raw-output0 string");
+    assert_eq!(RecordError::Format("wrong XML root".to_string()).message(), "wrong XML root");
+}
+
+#[test]
+fn yaml_block_nesting_requires_a_nonempty_container() {
+    for scalar in [
+        Value::Null, Value::Int(1), Value::Str("a".to_string()), Value::Bytes(vec![42]),
+        Value::array(vec![]), Value::object(vec![]), Value::map(vec![]),
+    ] {
+        assert!(!nested(&scalar));
+    }
+    assert!(nested(&Value::array(vec![Value::Null])));
+    assert!(nested(&Value::object(vec![("k".to_string(), Value::Null)])));
+    assert!(nested(&Value::map(vec![(Value::Int(1), Value::Null)])));
+}
+
+#[test]
+fn yaml_escape_and_legacy_tags_have_exact_boundaries() {
+    for ch in ['\u{80}', '\u{85}', '\u{9f}', '\u{2028}', '\u{2029}', '\u{fffe}', '\u{ffff}'] {
+        assert!(yaml_escape(ch));
+    }
+    for ch in ['\u{7f}', '\u{a0}', '\u{2027}', '\u{202a}', '\u{fffd}', '\u{10000}', '雪'] {
+        assert!(!yaml_escape(ch));
+    }
+    for pos in [YamlPosition::Root, YamlPosition::Block, YamlPosition::Flow] {
+        for tag in ["<<", "=", "~"] {
+            assert!(!yaml_plain(tag, pos));
+        }
+        for other in ["<<x", "a=b", "~x"] {
+            assert!(yaml_plain(other, pos));
+        }
+    }
+}
+
+#[test]
+fn yaml_key_width_depends_on_context_and_encoded_text() {
+    for compact in [false, true] {
+        assert!(!yaml_explicit_key(&vec![b'k'; 1024], compact));
+        assert!(yaml_explicit_key(&vec![b'k'; 1025], compact));
+    }
+    let edge = "🚀".repeat(512);
+    let over = "🚀".repeat(513);
+    assert!(!yaml_explicit_key(edge.as_bytes(), false));
+    assert!(yaml_explicit_key(over.as_bytes(), false));
+    assert!(!yaml_explicit_key(over.as_bytes(), true));
+}
+
+#[test]
+#[unconfined]
+fn printer_preserves_document_path_sort_flag_and_style_bytes() {
+    let mut printer = Printer {
+        format: "json".to_string(), indent: String::new(), compact: true, ascii: false,
+        seq: false, join: false, sort: false, colors: vec![],
+    };
+    assert!(!printer.colored());
+    assert!(!Stage::new(&printer, None).unwrap().sorted());
+    printer.sort = true;
+    assert!(Stage::new(&printer, None).unwrap().sorted());
+    let path = "data/雪";
+    assert!(printer.document(path).is_none());
+    printer.format = "toml".to_string();
+    assert!(matches!(printer.document(path), Some((name, Document::Toml)) if name == path));
+    printer.format = "xml".to_string();
+    assert!(matches!(printer.document(path), Some((name, Document::Xml)) if name == path));
+    printer.format = "yaml".to_string();
+    assert!(printer.document(path).is_none());
+
+    let mut out = vec![b':'];
+    printer.colors = vec![String::new(), "\x1b[31m".to_string()];
+    assert!(printer.colored());
+    assert!(!printer.start_style(&mut out, 0));
+    assert!(!printer.start_style(&mut out, 2));
+    assert_eq!(out.as_slice(), b":");
+    printer.token(&mut out, 0, b"a");
+    printer.token(&mut out, 1, b"b");
+    printer.token(&mut out, 2, b"c");
+    assert_eq!(out.as_slice(), b":a\x1b[31mb\x1b[0mc");
 }

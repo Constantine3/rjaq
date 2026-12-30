@@ -143,7 +143,13 @@ struct Scan {
 }
 
 impl Scan {
-    fn keep(&self, query: RowQuery) -> bool {
+    #[total]
+    fn keep(&self, query: RowQuery) -> bool
+        ensures selected {
+            result ≡ true ↔ (query ≡ types.cli_formats-rows-RowQuery.Full ⊎
+                              query ≡ types.cli_formats-rows-RowQuery.Column self.now.column)
+        }
+    {
         matches!(query, RowQuery::Full) || matches!(query, RowQuery::Column(i) if i == self.column)
     }
 
@@ -678,6 +684,19 @@ fn limited_rows_charge_long_plain_spans_before_the_next_delimiter() {
                 assert_eq!(err.0, 5);
                 assert!(err.1.ends_with(format!("byte offset {}", limit).as_str()));
             }
+        }
+    }
+}
+
+#[test]
+fn projection_retains_only_the_requested_column() {
+    for column in [0usize, 1, 17, usize::MAX] {
+        let mut scan = Scan::default();
+        scan.column = column;
+        assert!(scan.keep(RowQuery::Full));
+        assert!(!scan.keep(RowQuery::Count));
+        for wanted in [0usize, 1, 17, usize::MAX] {
+            assert!(scan.keep(RowQuery::Column(wanted)) == (wanted == column));
         }
     }
 }

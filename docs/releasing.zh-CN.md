@@ -143,6 +143,10 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 
 本地验证与演练均通过后才能继续。
 在本地为相同源码树打标签后，在该提交运行 `python3 scripts/release.py check "$tag"`。
+该检查保持离线且只读。除核对标签、源码树、暂存程序、`SHA256SUMS`、配方和
+`verification.zip` 摘要外，还会对照上一版标签及其配方、预期用例以及各版本的
+选项数量和摘要，核验 `out/$tag/release.json` 中的 `upgraded_from` 和按序记录的
+`installed` 阶段（`direct`、`fresh`、`upgrade-before` 与 `upgrade-after`）。
 检查通过后，从暂存目录发布 `rjaq-linux-x86_64`、校验文件 `SHA256SUMS` 和 `verification.zip`。
 将 `out/$tag/release.json` 中 `verification_sha256` 字段记录的压缩包 SHA-256
 校验值写入发布说明。按[直接下载步骤](guide.zh-CN.md#直接下载)验证线上程序，

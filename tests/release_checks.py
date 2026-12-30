@@ -36,7 +36,8 @@ from upstream import inventory
 # Independent fixtures for sorted long names joined by LF without a trailing LF.
 # Keep the published inventory separate from the current source CLI.
 OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
-SOURCE_OPTIONS = dict(count=44, sha256="9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56")
+ROW_LIMIT_OPTIONS = dict(count=44, sha256="9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56")
+SOURCE_OPTIONS = ROW_LIMIT_OPTIONS.copy()
 
 
 def check_download_example(path, heading, tag):
@@ -489,6 +490,19 @@ class ReleaseChecks(unittest.TestCase):
                     release.previous_asset(root, prior, local)
                 run.assert_not_called()
 
+    def test_release_inventories(self):
+        # A future source addition must not change either side of a published upgrade.
+        future = sorted([*discovery.BASE_OPTIONS, "--max-row-bytes", "--z-next"])
+        with patch.object(discovery, "OPTIONS", future):
+            for tag, expected in [("v0.17.0", None), ("v0.18.0", OPTIONS), ("v0.19.0", ROW_LIMIT_OPTIONS)]:
+                for candidate in (False, True):
+                    with self.subTest(tag=tag, candidate=candidate):
+                        names = release.release_inventory(tag, candidate=candidate)
+                        self.assertEqual(discovery.evidence(names), expected)
+            previous = release.release_inventory("v0.19.1", candidate=False)
+            self.assertEqual(discovery.evidence(previous), ROW_LIMIT_OPTIONS)
+            self.assertEqual(release.release_inventory("v0.20.0", candidate=True), future)
+
     def test_upgrade_profiles(self):
         for previous, candidate, agent, discovery in [
             ("v0.16.0", "v0.17.0", "after", None),
@@ -769,7 +783,7 @@ else:
     def test_installed_discovery(self):
         data = jsonl([dict(schema=1, options=discovery.OPTIONS, future="private")])
         for stage, version in [("direct", "1.2.3"), ("fresh", "1.2.3"),
-                               ("upgrade-before", "1.2.2"), ("upgrade-after", "1.2.3")]:
+                               ("upgrade-before", "0.18.0"), ("upgrade-after", "1.2.3")]:
             with self.subTest(stage=stage):
                 digest = self.build(version, listing=data)
                 result = release.installed_probe(self.prefix, stage, "v" + version, digest)
@@ -799,7 +813,7 @@ else:
         with patch.object(discovery, "OPTIONS", expanded):
             for stage in ("upgrade-before", "upgrade-after", "fresh", "direct"):
                 prior = stage == "upgrade-before"
-                version = "1.2.2" if prior else "1.2.3"
+                version = "0.18.0" if prior else "1.2.3"
                 expected = discovery.BASE_OPTIONS if prior else expanded
                 for names in (discovery.BASE_OPTIONS, expanded):
                     with self.subTest(stage=stage, count=len(names)):
@@ -810,6 +824,18 @@ else:
                         else:
                             record = release.installed_probe(self.prefix, stage, "v" + version, digest)
                             self.assertEqual(record["inventory"]["count"], 43 if prior else 44)
+
+    def test_installed_row_limit_baseline(self):
+        for extra in ("--max-row-bytes", "--z-next", None):
+            with self.subTest(extra=extra):
+                names = sorted([*discovery.BASE_OPTIONS, extra]) if extra else discovery.BASE_OPTIONS
+                digest = self.build("0.19.0", listing=jsonl([dict(schema=1, options=names)]))
+                args = self.prefix, "upgrade-before", "v0.19.0", digest
+                if extra == "--max-row-bytes":
+                    self.assertEqual(release.installed_probe(*args)["inventory"], ROW_LIMIT_OPTIONS)
+                else:
+                    with self.assertRaisesRegex(ValueError, "upgrade-before discovery: unexpected inventory"):
+                        release.installed_probe(*args)
 
     def test_stage_failure_permissions(self):
         changed = "Path('keep.json').chmod(0o600)\n    sys.exit(5)"
@@ -1145,15 +1171,15 @@ class ReportChecks(unittest.TestCase):
         (self.root / "performance").mkdir()
         (self.root / "build.txt").write_text(build + "CLI tests passed\n")
         (self.root / "performance/build.txt").write_text(build + "rjaq 0.10.0\n")
-        self.prior = release.metadata("v1.2.2", "c" * 64)
-        for key, result in [("previous_release", ("v1.2.2", self.prior)), ("source_tree", "tree")]:
+        self.prior = release.metadata("v0.18.0", "c" * 64)
+        for key, result in [("previous_release", ("v0.18.0", self.prior)), ("source_tree", "tree")]:
             mock = patch.object(release, key, return_value=result)
             mock.start()
             self.addCleanup(mock.stop)
         self.upgrade = self.root / "upgrade.json"
         self.comparison = dict(
             schema=3, revision="abc", tree="tree",
-            before=dict(version="1.2.2", sha256=self.prior["sha256"], agent_cli=True, discovery=True),
+            before=dict(version="0.18.0", sha256=self.prior["sha256"], agent_cli=True, discovery=True),
             after=dict(version="1.2.3", sha256=self.digest, agent_cli=True, discovery=True),
             cases=[dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
                         timed_out=[False, False]) for c in upgrade.cases()])
@@ -1210,7 +1236,8 @@ class ReportChecks(unittest.TestCase):
         original = path.read_bytes()
         for i, data in enumerate(variants):
             with self.subTest(name=name, variant=i):
-                path.write_text(data)
+                raw = data.encode("utf-8") if isinstance(data, str) else data
+                path.write_bytes(raw)
                 # Match the damaged bytes so the manifest cannot mask a missed validation.
                 manifest = release.checksums({n: (self.root / n).read_bytes() for n in release.REPORTS})
                 for marker in (manifest, manifest + release.checksums(self.notices)):
@@ -1218,11 +1245,13 @@ class ReportChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, path.name):
                         self.verify()
                     self.assertFalse(self.archive.exists())
+                    self.assertEqual(path.read_bytes(), raw)
                 self.archive.write_bytes(b"obsolete archive")
                 with self.assertRaisesRegex(ValueError, path.name):
                     self.verify(fresh=True)
                 self.assertEqual(self.marker.read_bytes(), b"")
                 self.assertFalse(self.archive.exists())
+                self.assertEqual(path.read_bytes(), raw)
         path.write_bytes(original)
 
     def test_text_report_framing(self):
@@ -1407,6 +1436,22 @@ class ReportChecks(unittest.TestCase):
                 self.verify(reports=extracted)
             self.assertFalse(self.archive.exists())
 
+    def test_upgrade_report_encoding(self):
+        text = self.upgrade.read_text(encoding="utf-8")
+        invalid = [text.encode("utf-8-sig"), text.encode()[:-1] + b"\xff}"]
+        for codec in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            invalid.extend([text.encode(codec), ("\ufeff" + text).encode(codec)])
+        self.reject_text("upgrade.json", invalid)
+
+        for data in (text.encode(), b" \t\r\n" + text.encode() + b"\n"):
+            self.upgrade.write_bytes(data)
+            for fresh in (True, False):
+                with self.subTest(fresh=fresh, final_lf=data.endswith(b"\n")):
+                    self.assertEqual(self.verify(fresh=fresh), self.digest)
+                    self.assertEqual(self.upgrade.read_bytes(), data)
+                    with zipfile.ZipFile(self.archive) as bundle:
+                        self.assertEqual(bundle.read("upgrade.json"), data)
+
     def test_upgrade_inventory_and_results(self):
         self.verify(fresh=True)
         report = self.comparison
@@ -1459,6 +1504,7 @@ class ReportChecks(unittest.TestCase):
                     if row["id"] in changes:
                         row["outcome"], row["changed"] = changes[row["id"]]
                 check()
+                release.check_upgrade(json.dumps(report).encode(), "abc", "v" + new, self.digest)
                 next(r for r in report["cases"] if r["id"] in changes)["changed"] = []
                 with self.assertRaisesRegex(ValueError, "upgrade.json"):
                     check()
@@ -1912,6 +1958,208 @@ class ReportChecks(unittest.TestCase):
         ]:
             with self.subTest(change=change):
                 self.reject("summaries", [dict(first, **change), *rest], reason, str(identity))
+
+    def stage_check(self, tag="v1.2.3", previous="v1.2.2", *, prior_digest=None,
+                    digest=None, source="abc", tree="tree"):
+        digest = digest or self.digest
+        prior_digest = prior_digest or self.prior["sha256"]
+        stage = self.root / "out" / tag
+        stage.mkdir(parents=True, exist_ok=True)
+        archive = stage / release.ARCHIVE
+        if not archive.exists():
+            self.verify(fresh=True)
+            archive.write_bytes(self.archive.read_bytes())
+        receipt = dict(
+            tag=tag, source=source, tree=tree, rattle="def", compiler_sha256=self.compiler,
+            sha256=digest, verification_sha256=release.sha(archive), upgraded_from=previous,
+            installed=release.expected_installed(tag, digest, previous, prior_digest),
+        )
+        return stage, archive, receipt
+
+    def run_local_check(self, stage, tag, receipt, *, digest=None, previous=None,
+                        replies=None, raw=None):
+        digest = digest or self.digest
+        path = stage / "release.json"
+        payload = raw if raw is not None else json.dumps(receipt).encode("utf-8")
+        path.write_bytes(payload)
+        archive = stage / release.ARCHIVE
+        before_archive = archive.read_bytes()
+        replies = list(replies or ["", "merge", "merge", "tree"])
+        prior = previous or ("v1.2.2", self.prior)
+        with patch.object(release, "ROOT", self.root), patch("os.chdir"), \
+                patch.object(sys, "argv", ["release.py", "check", tag]), \
+                patch.object(release, "check_assets", return_value=digest), \
+                patch.object(release, "previous_release", return_value=prior), \
+                patch.object(release, "output", side_effect=replies), \
+                patch("builtins.print"):
+            try:
+                release.main()
+            finally:
+                self.assertEqual(path.read_bytes(), payload)
+                self.assertEqual(archive.read_bytes(), before_archive)
+
+    def test_local_release_check_profiles_and_guards(self):
+        # Accept an unchanged inventory and a merge commit with a different SHA
+        # but the exact tested tree.
+        stage, _, receipt = self.stage_check()
+        self.run_local_check(stage, "v1.2.3", receipt)
+
+        # Preserve existing tag, tree, archive and staged executable checks.
+        with self.assertRaisesRegex(ValueError, "tag or tree mismatch"):
+            self.run_local_check(stage, "v1.2.3", receipt, replies=["", "merge", "other", "tree"])
+        with self.assertRaisesRegex(ValueError, "tag or tree mismatch"):
+            self.run_local_check(stage, "v1.2.3", dict(receipt, tree="other"))
+        with self.assertRaisesRegex(ValueError, "verification archive mismatch"):
+            self.run_local_check(stage, "v1.2.3", dict(receipt, verification_sha256="0" * 64))
+        for bad in (dict(receipt, sha256="0" * 64), dict(receipt, tag="v1.2.4")):
+            with self.assertRaisesRegex(ValueError, "staged assets differ"):
+                self.run_local_check(stage, "v1.2.3", bad)
+        with patch.object(release, "ROOT", self.root), patch("os.chdir"), \
+                patch.object(sys, "argv", ["release.py", "check", "v1.2.3"]), \
+                patch.object(release, "check_assets", side_effect=ValueError("binary version mismatch")), \
+                patch.object(release, "output", side_effect=["", "merge"]):
+            with self.assertRaisesRegex(ValueError, "binary version mismatch"):
+                release.main()
+
+        # Accept a valid 43->44 additive upgrade and reject candidate counts on
+        # upgrade-before or stale 43-option inventories on the candidate stages.
+        old, new = "v0.18.0", "v0.19.0"
+        prior = (old, release.metadata(old, self.prior["sha256"]))
+        stage_add, _, additive = self.stage_check(tag=new, previous=old)
+        self.assertEqual(additive["installed"][2]["inventory"], OPTIONS)
+        self.assertEqual(additive["installed"][3]["inventory"], ROW_LIMIT_OPTIONS)
+        self.run_local_check(stage_add, new, additive, previous=prior)
+
+        wrong_prior = deepcopy(additive)
+        wrong_prior["installed"][2]["inventory"] = ROW_LIMIT_OPTIONS
+        with self.assertRaisesRegex(ValueError, "upgrade-before.*inventory"):
+            self.run_local_check(stage_add, new, wrong_prior, previous=prior)
+
+        for index, name in ((0, "direct"), (1, "fresh"), (3, "upgrade-after")):
+            stale = deepcopy(additive)
+            stale["installed"][index]["inventory"] = OPTIONS
+            with self.subTest(stale=name), self.assertRaisesRegex(ValueError, f"{name}.*inventory"):
+                self.run_local_check(stage_add, new, stale, previous=prior)
+
+        # Accept supported legacy profiles (pre-agent, pre-discovery, transition).
+        for old_tag, new_tag, old_preflight, new_preflight, old_inv, new_inv in [
+            ("v0.15.0", "v0.16.0", False, False, None, None),
+            ("v0.16.0", "v0.17.0", False, True, None, None),
+            ("v0.17.0", "v0.18.0", True, True, None, OPTIONS),
+        ]:
+            with self.subTest(old_tag=old_tag, new_tag=new_tag):
+                old_meta = release.metadata(old_tag, self.prior["sha256"])
+                legacy_stage, _, legacy = self.stage_check(tag=new_tag, previous=old_tag)
+                self.assertEqual("preflight" in legacy["installed"][2]["cases"], old_preflight)
+                self.assertEqual("preflight" in legacy["installed"][3]["cases"], new_preflight)
+                self.assertEqual(legacy["installed"][2]["inventory"], old_inv)
+                self.assertEqual(legacy["installed"][3]["inventory"], new_inv)
+                self.run_local_check(legacy_stage, new_tag, legacy, previous=(old_tag, old_meta))
+                if old_inv is None:
+                    bad_legacy = deepcopy(legacy)
+                    bad_legacy["installed"][2]["inventory"] = OPTIONS
+                    with self.assertRaisesRegex(ValueError, "upgrade-before.*inventory"):
+                        self.run_local_check(legacy_stage, new_tag, bad_legacy, previous=(old_tag, old_meta))
+
+    def test_local_release_check_rejects_invalid_installed_receipts(self):
+        stage, _, valid = self.stage_check()
+        stages = valid["installed"]
+
+        # Reject missing, wrong or mistyped upgraded_from.
+        missing_prev = valid.copy()
+        del missing_prev["upgraded_from"]
+        for bad in (missing_prev, dict(valid, upgraded_from="v1.2.1"),
+                    dict(valid, upgraded_from=None), dict(valid, upgraded_from=123),
+                    dict(valid, upgraded_from=True)):
+            with self.subTest(upgraded_from=bad.get("upgraded_from")), \
+                    self.assertRaisesRegex(ValueError, "upgraded_from"):
+                self.run_local_check(stage, "v1.2.3", bad)
+
+        # Reject missing or mistyped installed field.
+        missing_installed = valid.copy()
+        del missing_installed["installed"]
+        for bad in (missing_installed, dict(valid, installed=None), dict(valid, installed={}),
+                    dict(valid, installed="direct"), dict(valid, installed=4), dict(valid, installed=True)):
+            with self.subTest(installed=type(bad.get("installed")).__name__), \
+                    self.assertRaisesRegex(ValueError, "installed"):
+                self.run_local_check(stage, "v1.2.3", bad)
+
+        # Reject missing stages.
+        for i, row in enumerate(stages):
+            with self.subTest(missing_stage=row["stage"]), \
+                    self.assertRaisesRegex(ValueError, f"missing stage {row['stage']}"):
+                self.run_local_check(stage, "v1.2.3", dict(valid, installed=stages[:i] + stages[i + 1:]))
+
+        # Reject extra stage, reordered stages and duplicate stages.
+        extra = dict(stages[0], stage="extra")
+        with self.assertRaisesRegex(ValueError, "installed"):
+            self.run_local_check(stage, "v1.2.3", dict(valid, installed=[*stages, extra]))
+        for reordered, expected_name in [
+            ([stages[1], stages[0], stages[2], stages[3]], "direct"),
+            ([stages[0], stages[1], stages[3], stages[2]], "upgrade-before"),
+            (list(reversed(stages)), "direct"),
+        ]:
+            with self.subTest(reordered=[r["stage"] for r in reordered]), \
+                    self.assertRaisesRegex(ValueError, f"order.*{expected_name}"):
+                self.run_local_check(stage, "v1.2.3", dict(valid, installed=reordered))
+        for duplicated in ([stages[0], stages[0], stages[2], stages[3]],
+                           [stages[0]] * 4, [*stages, stages[0]]):
+            with self.subTest(duplicated=len(duplicated)), \
+                    self.assertRaisesRegex(ValueError, "duplicate.*direct"):
+                self.run_local_check(stage, "v1.2.3", dict(valid, installed=duplicated))
+
+        # Reject wrong previous/candidate identity, cases, inventories, extra fields and JSON types.
+        cases = [
+            (2, dict(tag="v1.2.3"), "upgrade-before.*tag"),
+            (2, dict(sha256=self.digest), "upgrade-before.*sha256"),
+            (3, dict(tag="v1.2.2"), "upgrade-after.*tag"),
+            (3, dict(sha256=self.prior["sha256"]), "upgrade-after.*sha256"),
+            (0, dict(cases=stages[0]["cases"][:-1]), "direct.*cases"),
+            (1, dict(cases=list(reversed(stages[1]["cases"]))), "fresh.*cases"),
+            (0, dict(cases="raw-nul"), "direct.*cases"),
+            (0, dict(inventory=None), "direct.*inventory"),
+            (1, dict(inventory=dict(SOURCE_OPTIONS, count=42)), "fresh.*inventory"),
+            (2, dict(inventory=dict(ROW_LIMIT_OPTIONS, sha256="0" * 64)), "upgrade-before.*inventory"),
+            (3, dict(inventory=dict(SOURCE_OPTIONS, count=True)), "upgrade-after.*inventory"),
+            (3, dict(inventory=dict(SOURCE_OPTIONS, count=float(SOURCE_OPTIONS["count"]))), "upgrade-after.*inventory"),
+            (3, dict(inventory=dict(SOURCE_OPTIONS, count=str(SOURCE_OPTIONS["count"]))), "upgrade-after.*inventory"),
+            (3, dict(inventory=dict(SOURCE_OPTIONS, extra=1)), "upgrade-after.*inventory"),
+            (0, dict(extra=1), "direct.*unexpected"),
+        ]
+        for index, change, pattern in cases:
+            mutated = deepcopy(valid)
+            mutated["installed"][index].update(change)
+            with self.subTest(index=index, change=change), self.assertRaisesRegex(ValueError, pattern):
+                self.run_local_check(stage, "v1.2.3", mutated)
+
+        for field in ("tag", "sha256", "cases", "inventory"):
+            mutated = deepcopy(valid)
+            del mutated["installed"][0][field]
+            with self.subTest(missing_field=field), \
+                    self.assertRaisesRegex(ValueError, f"direct.*missing {field}"):
+                self.run_local_check(stage, "v1.2.3", mutated)
+
+        for bad_row in (None, "direct", [], dict(stages[0], stage=123), dict(stages[0], stage=True)):
+            mutated = deepcopy(valid)
+            mutated["installed"][0] = bad_row
+            with self.subTest(bad_row=bad_row), self.assertRaisesRegex(ValueError, "installed.*direct"):
+                self.run_local_check(stage, "v1.2.3", mutated)
+
+        # Reject malformed JSON, duplicate keys, NaN, UTF-8 BOM and non-object JSON.
+        valid_text = json.dumps(valid)
+        nonfinite = deepcopy(valid)
+        nonfinite["installed"][0]["inventory"]["count"] = math.nan
+        for label, raw in [
+            ("bom", valid_text.encode("utf-8-sig")),
+            ("duplicate-key", ('{"tag": "v1.2.3", ' + valid_text[1:]).encode("utf-8")),
+            ("duplicate-stage-field", valid_text.replace(
+                '"stage": "direct"', '"stage": "direct", "stage": "direct"', 1).encode("utf-8")),
+            ("nan", json.dumps(nonfinite).encode("utf-8")),
+            ("array", b"[]"),
+            ("null", b"null"),
+        ]:
+            with self.subTest(raw=label), self.assertRaisesRegex(ValueError, r"release\.json"):
+                self.run_local_check(stage, "v1.2.3", valid, raw=raw)
 
 
 class InputFoldChecks(unittest.TestCase):

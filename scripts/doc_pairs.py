@@ -28,6 +28,12 @@ ARCHIVED_BLOBS = {
     "0104ee9fde1be845faf15ed573096ef7bbee6e6e": {
         "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
     },
+    "8f7ceb33b1aa5f75acb272698345c6515fd3e58c": {
+        "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
+    },
+    "fe8a7f1ac78094b51746dab42eb0339182937285": {
+        "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
+    },
     "5eeb86c5cc68dd8dec1fc61529e10beef377a62a": {"docs/benchmarks/v0.14.0.jsonl"},
     "a2b17535d960bd75c0a0a2071c7fb536d6c69963": {"docs/roadmap.md", "docs/roadmap.zh-CN.md"},
     "9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b": {

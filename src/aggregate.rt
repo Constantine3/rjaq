@@ -99,6 +99,21 @@ enum Kind {
     Best(std::rc::Rc<winner::Choice>),
 }
 
+// Model the variant and the first grouping limit. The payload of a
+// reduction has no bearing on this choice of reader or accumulator.
+impl std::marker::Model for Kind {
+    ghost Value = { ℕ × Option ℕ };
+    ghost Count = { (0, None) };
+    ghost Add = { (1, None) };
+    ghost AddOrZero = { (2, None) };
+    ghost Sum = { (3, None) };
+    ghost Maximum = { (4, None) };
+    ghost Reduce = { λ _ _. (5, None) };
+    ghost Nth = { λ _. (6, None) };
+    ghost Groups = { λ g. (7, g.limit) };
+    ghost Best = { λ _. (8, None) };
+}
+
 #[derive(Clone, Default, Drop)]
 struct Field {
     path: Vec<Value>,
@@ -108,7 +123,13 @@ struct Field {
 }
 
 impl Field {
-    fn identity(&self) -> bool {
+    #[total]
+    fn identity(&self) -> bool
+        ensures plain {
+            result ≡ true ↔ self.now.path ≡ [] × self.now.literal ≡ None ×
+            self.now.length ≡ false × self.now.default ≡ None
+        }
+    {
         self.path.is_empty() && self.literal.is_none() && !self.length && self.default.is_none()
     }
 
@@ -340,7 +361,15 @@ impl Plan {
         Self { spec, fields, selection, progress: None }
     }
 
-    fn sums_array_lengths(&self) -> bool {
+    // These are necessary conditions. The key must also be a string.
+    #[total]
+    fn sums_array_lengths(&self) -> bool
+        ensures path { result ≡ true → length self.now.spec.field.path ≡ 1 }
+        ensures source {
+            result ≡ true → (self.now.spec.kind.0 ≡ 1 ⊎ self.now.spec.kind.0 ≡ 3) ×
+            self.now.spec.test ≡ None × self.now.spec.field.length ≡ true
+        }
+    {
         matches!(self.spec.kind, Kind::Add | Kind::Sum)
             && self.spec.test.is_none() && self.spec.field.length
             && matches!(self.spec.field.path.as_slice(), [Value::Str(_)])
@@ -383,7 +412,11 @@ impl Plan {
 
     // Only the first table of a recognized slurp pipeline takes the CLI limit.
     // Return its eligibility even when the caller requested no limit.
-    pub(crate) fn configure_groups(&mut self, limit: Option<usize>) -> bool {
+    #[total]
+    pub(crate) fn configure_groups(&mut self, limit: Option<usize>) -> bool
+        ensures grouped { result ≡ true ↔ self.old.spec.kind.0 ≡ 7 }
+        ensures applied { result ≡ true → self.new.spec.kind ≡ (7, limit) }
+    {
         let Kind::Groups(g) = &mut self.spec.kind else { return false; };
         g.limit = limit;
         true
@@ -588,6 +621,53 @@ pub(crate) fn map_add(expr: &Expr) -> Option<(Vec<Value>, Plan)> {
     // A later lookup error must still win over an earlier addition error.
     let spec = Spec { kind: Kind::Add, field, test: None, eager_map: true };
     Some((keys, Plan::new(spec)))
+}
+
+#[test]
+fn identity_keeps_only_an_unmodified_row() {
+    let plain = Field::default();
+    assert!(plain.identity());
+    assert!(matches!(plain.read(&Value::Int(9)), Ok(Value::Int(9))));
+    for field in [
+        Field { literal: Some(Value::Null), ..Field::default() },
+        Field { default: Some(Value::Bool(false)), ..Field::default() },
+        Field { length: true, ..Field::default() },
+        Field { path: vec![Value::Str("model".to_string())], ..Field::default() },
+    ] {
+        assert!(!field.identity());
+    }
+}
+
+#[test]
+#[unconfined]
+fn filtered_lengths_keep_the_row_predicate() {
+    use std::io::{BufReader, Cursor};
+    let data = br#"{"keep":false,"items":[1,2]} {"keep":true,"items":[3]}"#;
+    for (code, fast, count) in [
+        ("map(.items | length) | sum", true, 3),
+        ("map(select(.keep) | .items | length) | sum", false, 1),
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let (_, mut fold) = plan(&expr, &Vec::new()).unwrap();
+        assert_eq!(fold.sums_array_lengths(), fast);
+        let mut input = crate::json::Stream::new(BufReader::with_capacity(3, Cursor::new(data.to_vec())));
+        fold.read_slurp(&mut input).unwrap();
+        assert!(matches!(fold.finish().unwrap(), Some(Value::Int(n)) if n == count));
+    }
+}
+
+#[test]
+fn only_the_initial_group_accepts_and_resets_the_key_limit() {
+    let expr = crate::parser::parse("group_by(.model) | map(length)").unwrap();
+    let (_, mut grouped) = plan(&expr, &Vec::new()).unwrap();
+    for limit in [Some(1), Some(3), None] {
+        assert!(grouped.configure_groups(limit));
+        assert!(matches!(&grouped.spec.kind, Kind::Groups(g) if g.limit == limit));
+    }
+    let length = crate::parser::parse("length").unwrap();
+    let (_, mut fold) = plan(&length, &Vec::new()).unwrap();
+    assert!(!fold.configure_groups(Some(1)));
+    assert!(!fold.configure_groups(None));
 }
 
 #[test]

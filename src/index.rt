@@ -94,7 +94,21 @@ impl Slice {
         })
     }
 
-    pub fn range(&self, len: usize) -> (usize, usize) {
+    #[total]
+    pub fn range(&self, len: usize) -> (usize, usize)
+        ensures bound { result.0 ≤ len × result.1 ≤ len }
+        ensures missing_start { self.now.start ≡ None → result.0 ≡ 0 }
+        ensures missing_end { self.now.end ≡ None → result.1 ≡ len }
+        ensures start {
+            (p : _) → self.now.start ≡ Some p →
+            result.0 ≡ cond p.backward (len - p.distance) (min p.distance len)
+        }
+        ensures ordered {
+            result.0 ≤ result.1 ×
+            ((p : _) → self.now.end ≡ Some p →
+             result.1 ≡ max (cond p.backward (len - p.distance) (min p.distance len)) result.0)
+        }
+    {
         let at = |p: Endpoint| clamp(len, p.backward, p.distance);
         let start = self.start.map_or(0, at);
         (start, self.end.map_or(len, at).max(start))
@@ -152,6 +166,31 @@ fn last_element_and_past_end() {
     assert!(clamp(5, false, 6) == 5);
     assert!(clamp(5, true, 0) == 5);
     assert!(clamp(5, true, 6) == 0);
+}
+
+#[test]
+fn slice_endpoints() {
+    let forward = |distance| Some(Endpoint { backward: false, distance });
+    let backward = |distance| Some(Endpoint { backward: true, distance });
+    for (len, start, end, expected) in [
+        (0, None, None, (0, 0)),
+        (0, forward(usize::MAX), backward(usize::MAX), (0, 0)),
+        (4, None, None, (0, 4)),
+        (4, None, forward(2), (0, 2)),
+        (4, forward(2), None, (2, 4)),
+        (4, backward(3), backward(1), (1, 3)),
+        (4, forward(3), forward(1), (3, 3)),
+        (4, backward(1), backward(3), (3, 3)),
+        (4, forward(2), backward(2), (2, 2)),
+        (4, backward(4), backward(0), (0, 4)),
+        (4, backward(usize::MAX), forward(usize::MAX), (0, 4)),
+        (4, forward(usize::MAX), backward(usize::MAX), (4, 4)),
+        (usize::MAX, backward(usize::MAX), forward(usize::MAX), (0, usize::MAX)),
+        (usize::MAX, backward(1), None, (usize::MAX - 1, usize::MAX)),
+    ] {
+        let slice = Slice { start, end };
+        assert_eq!(slice.range(len), expected);
+    }
 }
 
 #[test]

@@ -133,6 +133,52 @@ done
 对于 JSON 事件流中的固定路径，[子树调研](../ai-benchmarks.zh-CN.md#其他读取工具执行子树任务的表现)
 介绍了列投影、有序路径事件和出错后恢复之间的区别。
 
+2026-12-29，我们[核对了发布来源并进行了不计时的验证](../benchmarks/peer-review-2026-12-29.json)。
+我们更新了 jello 和 sq，保留了 DuckDB 不同线程数的对照。
+[SuperDB](https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/command/input.md#L23-L32)
+用原生查询直接读取各个文件，以紧凑 JSON 输出，结果与预期逐字节一致。
+遇到字段缺失或输入截断时，它的行为与 rjaq 不同。
+
+[flatjsonl](https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336)
+提取的值与预期一致，但关闭进度显示后仍向标准错误写入[状态消息](https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L548-L550)。
+处理长记录还需要增大缓冲区。这些投影结果不参与排名。
+单独提取一列无法算出所需的总数或分组计数。
+
+jqp 和 jless 用于交互操作。gron 输出赋值语句，jonq 调用 jq，PyYAML 是程序库。
+调研记录单独列出了未核验运行环境的工具。
+
+2026-12-29 的独立计时使用当时公开下载的 rjaq 和
+[这些工具](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable-tools.json)。
+180 项中，153 项输出逐字节一致，20 项不适用，4 项输出不同，3 项运行失败。
+表格只列出输出完全一致时的耗时。
+[运行清单](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable.json)记录程序和机器信息。
+[原始日志](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable.jsonl)保留含预热在内的全部 960 次调用。
+
+2026-12-30，我们[复核了 28 个工具和另外 9 个项目](../benchmarks/peer-review-2026-12-30.json)。
+仅 sq 发布了新版。两个 sq 版本在 9 项不计时验证中的退出码、标准输出和
+标准错误完全一致。2 项数组计数仍排除在外。先前的计时记录保留原始工具清单。
+
+用重定向输入按模型汇总 SWE-smith 时，qj 和 jaq 在[首轮](../benchmarks/stable-repeat-2026-12-30/first.json)的
+第 3 至 5 次正式测量中都变慢了。我们保留了[全部 960 次调用](../benchmarks/stable-repeat-2026-12-30/first.jsonl)。
+在重新运行整套横评之前，我们已[决定展示复测结果](../benchmarks/stable-repeat-2026-12-30/selection.json)，
+不受排名影响。首次复测于 UTC 03:47 启动，在写出原始样本和清单前中断，
+我们于 UTC 03:52 从头重跑。两轮完整测量使用相同的工具、输入和 CPU。
+每轮数据都完整保留，未跨轮拼接样本。
+
+| 工具 | 首轮耗时范围（ms） | 复测耗时范围（ms） |
+|---|---:|---:|
+| rjaq | 354.69–356.40 | 349.09–361.18 |
+| qj | 311.10–2489.73 | 307.75–312.68 |
+| jaq | 1077.23–5510.94 | 1064.68–1084.61 |
+
+每个范围均覆盖 5 次正式测量，不含预热。
+
+复测使用同一个公开发布的 rjaq 程序和[更新后的工具](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable-tools.json)。
+[复测清单](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable.json)记录了可执行文件和 CPU 选择。
+[复测日志](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable.jsonl)保留含预热在内的全部 960 次运行。
+180 项中，153 项输出逐字节一致，20 项不适用，4 项输出不同，3 项运行失败。
+只有通过验证的结果参与排名。
+
 ### 原始行状态的完整对比
 
 2026-12-26，我们在 Linux 上检查了一个脚本。它接受以 LF 或 CRLF 结尾的 `ready`，

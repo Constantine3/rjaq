@@ -6,38 +6,22 @@ English | [简体中文](roadmap.zh-CN.md)
 
 ## Current release
 
-[0.18.0 · CLI upgrades · #119](https://github.com/Constantine3/rjaq/issues/119) adds `--capabilities`
-so scripts can discover all 43 long options before sending data.
-[Upgrade checks](scripting.md) compare output bytes, files and exit status
-with 0.17.0 and verify the new inventory. The [private replay](https://github.com/Constantine3/rjaq/issues/356)
-records unexpected files and whether discovery read standard input.
+[0.19.0 · Memory budgets for long logs · #267](https://github.com/Constantine3/rjaq/issues/267)
+adds [`--max-row-bytes`](scripting.md#limit-the-size-of-a-csv-or-tsv-record) for logical CSV and TSV records.
+Skipped columns count. The default stays unlimited. [`--from yaml-stream`](guide.md#read-yaml-before-the-pipe-closes)
+can deliver complete documents before EOF.
 
-This release also reduces memory for some indexed lookups, event filters
-and nested sums. It distinguishes read failures from malformed records.
+Supported queries can count repeated keys in memory, share a grouping budget for conditional counts
+or sum array lengths without retaining every item. [Release checks · #593](https://github.com/Constantine3/rjaq/issues/593)
+cover file safety, diagnostics, numeric results and grouping limits.
+[Upgrading from 0.18.0](scripting.md#discover-an-option-before-running-a-script) adds one name to `--capabilities`.
 
 ## Next release
 
-All 13 tasks in [0.19.0 · Memory budgets for long logs · #267](https://github.com/Constantine3/rjaq/issues/267)
-have passed verification on `main`. The [milestone](https://github.com/Constantine3/rjaq/milestone/8)
-has no release date. Source builds include the following changes.
-
-- rjaq can count repeated keys in memory when the counts fit the grouping budget.
-- Supported queries sum array lengths without retaining every message.
-- rjaq can select one CSV or TSV column or count fields without buffering unrelated columns.
-  The new `--max-row-bytes` option limits a logical record. The default stays unlimited.
-- Required CI now [checks memory and spill](https://github.com/Constantine3/rjaq/pull/526) against the reviewed limits.
-- XML output escapes bare `&` while preserving references and prevents adjacent text from forming `]]>`.
-  [XML file edits](https://github.com/Constantine3/rjaq/pull/534) also reject misplaced declarations.
-- With `--from yaml-stream`, rjaq [reads complete YAML documents before EOF](https://github.com/Constantine3/rjaq/pull/527).
-- [Conditional counts](https://github.com/Constantine3/rjaq/pull/528) can share a grouping budget.
-
-The new row limit warrants a minor release. Maintainers still need to
-[freeze and verify the candidate and approve publication](releasing.md#decide-when-to-ship).
-
-## Proposals
-
 [0.20.0 · Ordered JSONL processing · #302](https://github.com/Constantine3/rjaq/issues/302) proposes faster single-core field selection,
 then opt-in parallel processing that preserves output and error order. Serial processing would remain the default.
+
+## Proposals
 
 [0.21.0 · Agent output limits · #564](https://github.com/Constantine3/rjaq/issues/564) proposes separate limits on results and encoded bytes.
 An empty string can produce one result and zero bytes, while a single large result can exhaust an agent's byte budget.
@@ -119,3 +103,5 @@ keeps the measurements, caveats and issue links under the same headings.
 ### [0.17.0 · Agent CLI reliability and query preflight](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0)
 
 ### [0.18.0 · CLI option discovery and upgrade checks](https://github.com/Constantine3/rjaq/releases/tag/v0.18.0)
+
+### [0.19.0 · Memory budgets for long logs](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0)

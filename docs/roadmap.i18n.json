@@ -16,24 +16,24 @@
       "rjaq roadmap [1]",
       "Current release [1]"
     ],
-    "en": "712eb1e03f77a6d1da67bd9e1f6b6744d8a04aba62fb7201686346fcc8749814",
-    "zh-CN": "be4f957b9ab0f9c300f347025a336de28f03a2d53efc240fd302fdc7cd0e6e40"
+    "en": "14c70210dd96f86788e856160dee7ca0366f9df6657da18e8f83f23d091292a3",
+    "zh-CN": "4026f6faad478678faf9728ca9bcf78809abdd538647dea8c3c02ae7a1bd8f55"
   },
   {
     "path": [
       "rjaq roadmap [1]",
       "Next release [1]"
     ],
-    "en": "25583f9ba6fb3d687abff3ed54c6e15bac3802701de21e09e9b3fc039ff30823",
-    "zh-CN": "6d28c167948f0ac7e4cbfb9d1583507a5803b3b71c4e723842955ae864a2d556"
+    "en": "274651c7fc61f21b345540520901ab97182e284c57ac4ba34e175bcbac4759b6",
+    "zh-CN": "68b8a2569fe5d22bb5a3c0f5432c5b8a3565defde7898ff16e65afc9918e6ccc"
   },
   {
     "path": [
       "rjaq roadmap [1]",
       "Proposals [1]"
     ],
-    "en": "2ab55e744ffc7b72d4a34c062c7ded7ba8be750c3498f1365970d2d1b331ab46",
-    "zh-CN": "3751d2f6046c26f98a82c009d45f3c3052d71321e915ca88695788e514f6f8ab"
+    "en": "da4ac4994c211989d9580e987f5fc9187899ccf041e0f15e19b88d53ebba840b",
+    "zh-CN": "e3947976016e422b3fafefbb23702a9107cd0b71444e51ec392ed62e4503a1f2"
   },
   {
     "path": [
@@ -208,7 +208,16 @@
       "Released milestones [1]",
       "[0.18.0 · CLI option discovery and upgrade checks](https://github.com/Constantine3/rjaq/releases/tag/v0.18.0) [1]"
     ],
-    "en": "9a93022598c2c7bf705932f270d3df5ae35773363846dbdbf7c023bffed4b86c",
-    "zh-CN": "0fb9b26ce972ca598a660e748afbe5dbeb059c3a9c4e27e921f96f115e902927"
+    "en": "2fb61f86e32628c1c5ccd3e41d38d5924741b3810b05008a009fe1a3df6268b8",
+    "zh-CN": "a644cd81945370c559175fa7931c7f18b9b3e0f8f97da4be576ee14feb801bb2"
+  },
+  {
+    "path": [
+      "rjaq roadmap [1]",
+      "Released milestones [1]",
+      "[0.19.0 · Memory budgets for long logs](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) [1]"
+    ],
+    "en": "d0e32ce28adc649f45066077943f9dc491b5ab34ebf09d6a9eabf078590ee7ed",
+    "zh-CN": "02b495d4ae38d12fc7c5d5184c5543a333cb96f39cb75c74de6d69111a177669"
   }
 ]

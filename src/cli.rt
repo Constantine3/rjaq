@@ -396,14 +396,7 @@ impl Options {
                 ("named".to_string(), named),
             ]),
         ));
-        vars.push((
-            "ENV".to_string(),
-            Value::object(
-                std::env::vars()
-                    .map(|(name, text)| (name, Value::Str(text)))
-                    .collect(),
-            ),
-        ));
+        vars.push(("ENV".to_string(), crate::builtins::environment()));
         Ok(vars)
     }
 }

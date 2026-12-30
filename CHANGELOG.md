@@ -10,6 +10,23 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
+
+- On Linux, rjaq no longer aborts at startup if an environment variable
+  has an invalid UTF-8 name or value. `$ENV` and `env` skip just that variable.
+- With `--max-group-bytes`, grouped conditional counts can now reclaim the
+  write buffer for spilled output. This fixes cases where raising the limit
+  caused `group_budget_exceeded`.
+  When both the input and spill directory are invalid, scripts should
+  handle the first error reported. In the [five-key test](tests/spill.py),
+  at 416–422 bytes rjaq now reaches the malformed last row and exits 5
+  (`invalid_input`) before trying to spill. The previous release exited 2
+  (`spill_io_error`) on the missing directory.
+  With `--no-spill`, the [three-key example](https://github.com/Constantine3/rjaq/issues/686) still exits 5 at
+  345–385 bytes. Its diagnostic changes from `spill_disabled` to
+  `group_budget_exceeded`. At 72–271 bytes the change goes the other way.
+  Handle both codes in scripts. At 64 KiB both versions succeed, but the peak
+  grouping buffer reported by `--group-stats` grows from 1,107 to 2,336 bytes.
 - On Linux, rjaq now reports invalid UTF-8 in a command-line argument
   as a usage error. It exits with status 2 before `-o` or `-i` can create
   or replace a file.

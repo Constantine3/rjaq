@@ -290,7 +290,13 @@ class Comparison(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreviewed comparison"):
             evidence.check_peers(root, incomplete)
         schedule = list(evidence.schedule(live))
-        self.assertEqual((len(schedule), sum(len(g[-1]) for g in schedule)), (17, 175))
+        self.assertEqual((len(schedule), sum(len(g[-1]) for g in schedule)), (17, 180))
+        self.assertEqual([(group, mode) for group, _, mode, _, names in schedule if "super" in names],
+                         [(key + "-native", "file") for key in evidence.WORKLOADS])
+        for query in live["super"]["queries"].values():
+            self.assertNotIn("reason", query)
+            self.assertEqual(query["args"][:4], ["-i", "json", "-j", "-c"])
+            self.assertEqual(query["args"][-1], "{input}")
         for name, included in (("logq", set(evidence.WORKLOADS)),
                                ("sq", {"swe-outcomes", "projection", "wide"}), ("jdx", {"wide"})):
             queries = live[name]["queries"]

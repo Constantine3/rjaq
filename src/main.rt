@@ -710,7 +710,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         return Ok(0);
     }
     if opts.version {
-        println!("rjaq 0.18.0");
+        println!("rjaq 0.19.0");
         return Ok(0);
     }
     if opts.help {

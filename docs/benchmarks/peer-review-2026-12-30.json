@@ -1,0 +1,933 @@
+{
+  "schema": 1,
+  "date": "2026-12-30",
+  "scope": "Read-only release-channel check. The prior timed run retains its original identities, samples and date.",
+  "previous_survey": "peer-review-2026-12-29.json",
+  "previous_survey_sha256": "21ebdecdd56a33a7ecfefe691839f4de0268254aab709b268fa4d2320b2fe4f4",
+  "previous_inventory_sha256": "1736f25aca68fd123751b487b50345a01efb49c1e7253a63c7524843db1b16f0",
+  "previous_peer_digest": "b1362273a00e4b25ee59b4b8745b89a68bf037d619ca917fbc288712689eb44b",
+  "previous_raw_sha256": "ca0c712fafa05e8a4c86a4b4058b14789cdb5cd7837d5b9d765813dc11e0bb98",
+  "variants": {
+    "duckdb-single": "duckdb",
+    "duckdb-eight": "duckdb",
+    "tq-raised": "tq"
+  },
+  "projects": {
+    "jq": {
+      "project": "jqlang/jq",
+      "channel": "https://github.com/jqlang/jq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "tag": "jq-1.8.2",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "published_utc": "2026-06-20T14:11:27Z",
+      "docs": "https://github.com/jqlang/jq/blob/84882169b9b420547e3b2a28aa7c68570984d4b6/README.md",
+      "docs_blob": "bb320f68b26ed07e9f24e8c82c415ffe39251a76",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "jaq": {
+      "project": "01mf02/jaq",
+      "channel": "https://github.com/01mf02/jaq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.2.0",
+      "tag": "v3.2.0",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "published_utc": "2026-11-19T09:12:28Z",
+      "docs": "https://github.com/01mf02/jaq/blob/1de39903443da2cc846300f68f222120cbd1fa4d/README.md",
+      "docs_blob": "33165bfc0617e55bd283c3bd88dcb88559dff823",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "gojq": {
+      "project": "itchyny/gojq",
+      "channel": "https://github.com/itchyny/gojq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.21",
+      "tag": "v0.12.21",
+      "revision": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "published_utc": "2026-12-15T00:17:33Z",
+      "docs": "https://github.com/itchyny/gojq/blob/df6f938d7d384154af5db675deaa158c63fc6041/README.md",
+      "docs_blob": "c48efc1ca88c0a95c4678ca9bd2d5150797a051c",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "qj": {
+      "project": "6/qj",
+      "channel": "https://github.com/6/qj/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+      "tag": "v0.3.0",
+      "revision": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "published_utc": "2026-10-15T02:01:09Z",
+      "docs": "https://github.com/6/qj/blob/67569d66af8cb337b6c33e65060cd0a55385eac2/README.md",
+      "docs_blob": "059540256ff6b97fd6dc82ba81512223b407d885",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "sjq": {
+      "project": "simdjson/sjq",
+      "channel": "https://github.com/simdjson/sjq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+      "tag": "v0.4.1",
+      "revision": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "published_utc": "2026-12-09T10:03:25Z",
+      "docs": "https://github.com/simdjson/sjq/blob/4432cee81fb65ead56758a8a246cdddf0447c080/README.md",
+      "docs_blob": "aded691fb595302a9397996a17bb1850dca3c436",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "zq": {
+      "project": "Enriquefft/zq",
+      "channel": "https://github.com/Enriquefft/zq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:46Z",
+      "release": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3",
+      "tag": "v0.2.3",
+      "revision": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "published_utc": "2026-03-30T19:05:19Z",
+      "docs": "https://github.com/Enriquefft/zq/blob/794f544380df7be5ffae9ac192dbfffd5392580c/README.md",
+      "docs_blob": "bfd1f34da077da2d7c9cc4d00bf7a5e795c5f5ec",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "mlr": {
+      "project": "johnkerl/miller",
+      "channel": "https://github.com/johnkerl/miller/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/johnkerl/miller/releases/tag/v6.25.0",
+      "tag": "v6.25.0",
+      "revision": "be73dcd88b96976f06c21e2a2cd9c0f74b653bd5",
+      "published_utc": "2026-12-21T16:43:47Z",
+      "docs": "https://github.com/johnkerl/miller/blob/7a6a230cc869dd8a047167dacccc23ddcca30310/README.md",
+      "docs_blob": "455d14a27dde539e2e6a65a14e0c13142eb02823",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "duckdb": {
+      "project": "duckdb/duckdb",
+      "channel": "https://github.com/duckdb/duckdb/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+      "tag": "v2.0.1",
+      "revision": "8d78114e90a53823803660bf821f6073ac87da8c",
+      "published_utc": "2026-11-20T13:34:16Z",
+      "docs": "https://github.com/duckdb/duckdb/blob/dcb7f0c7bbab3f71f5e589a5cc7b2313efc31695/README.md",
+      "docs_blob": "f9cd154ac7c41b49784cc66e659d60412d468fce",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "polars": {
+      "project": "pola-rs/polars",
+      "channel": "https://github.com/pola-rs/polars/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/pola-rs/polars/releases/tag/py-2.2.0",
+      "tag": "py-2.2.0",
+      "revision": "08b2814ce6386c0efe0fea512912353f42a8b7b6",
+      "published_utc": "2026-11-24T18:19:22Z",
+      "docs": "https://github.com/pola-rs/polars/blob/0a14e57302f45de390c13f4274a73ae957ce2f88/README.md",
+      "docs_blob": "3bec3488d1b787692dfdf365696f94b944d4dbf9",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "two_pypi_wheels"
+    },
+    "qsv": {
+      "project": "dathere/qsv",
+      "channel": "https://github.com/dathere/qsv/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/dathere/qsv/releases/tag/30.0.0",
+      "tag": "30.0.0",
+      "revision": "00998d00c5793f3cc394c6d06f2ee77624e457a1",
+      "published_utc": "2026-11-30T04:48:50Z",
+      "docs": "https://github.com/dathere/qsv/blob/eddce4399f8714aac487415afbb46767e7991cf9/README.md",
+      "docs_blob": "876034ddf0636ec50b8880b93f818a424d7d5bba",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "yq": {
+      "project": "mikefarah/yq",
+      "channel": "https://github.com/mikefarah/yq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/mikefarah/yq/releases/tag/v4.55.1",
+      "tag": "v4.55.1",
+      "revision": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "published_utc": "2026-12-13T04:23:40Z",
+      "docs": "https://github.com/mikefarah/yq/blob/13c26c57e9b34e7a835e1675de24c1bd65c090e5/README.md",
+      "docs_blob": "4588044a99fafc468badf46a9e87c15c7e7815cb",
+      "default_branch_advanced": true,
+      "docs_changed": true,
+      "release_changed": false,
+      "archive_check": "github_asset_digest",
+      "previous_docs": "https://github.com/mikefarah/yq/blob/adab7bb8bf7f977554621fce58455878483ddb9e/README.md",
+      "change": "Only PowerShell quoting examples changed. The Linux argument lists are unaffected."
+    },
+    "fx": {
+      "project": "antonmedv/fx",
+      "channel": "https://github.com/antonmedv/fx/releases/latest",
+      "checked_utc": "2026-12-30T03:15:49Z",
+      "release": "https://github.com/antonmedv/fx/releases/tag/40.0.2",
+      "tag": "40.0.2",
+      "revision": "0cd57fae925d65f2f488b227d9c141316859e893",
+      "published_utc": "2026-11-20T15:15:06Z",
+      "docs": "https://github.com/antonmedv/fx/blob/7621f0f210f007684bb1bc3f1c4fee2612870517/README.md",
+      "docs_blob": "78ed87104344e23cfde89339970df8fee8cebd6f",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "dasel": {
+      "project": "TomWright/dasel",
+      "channel": "https://github.com/TomWright/dasel/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/TomWright/dasel/releases/tag/v3.12.1",
+      "tag": "v3.12.1",
+      "revision": "10a84d04b959afe5121bdbc172b3e50369370ac7",
+      "published_utc": "2026-12-11T23:35:42Z",
+      "docs": "https://github.com/TomWright/dasel/blob/10a84d04b959afe5121bdbc172b3e50369370ac7/README.md",
+      "docs_blob": "ed91dc6df6e8cd5b86a79f194ecc8e4c92bdb57a",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "jql": {
+      "project": "yamafaktory/jql",
+      "channel": "https://github.com/yamafaktory/jql/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/yamafaktory/jql/releases/tag/jql-v9.0.6",
+      "tag": "jql-v9.0.6",
+      "revision": "3caa45eda5284864d4639317ccea3273874f03c2",
+      "published_utc": "2026-12-07T20:47:52Z",
+      "docs": "https://github.com/yamafaktory/jql/blob/fe5dc8063a385e0e90d187c600b66fe0e60accfa/README.md",
+      "docs_blob": "e3899f42ee7263275dd4ac8320c9eb26e070f1fb",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "jg": {
+      "project": "micahkepe/jsongrep",
+      "channel": "https://github.com/micahkepe/jsongrep/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/micahkepe/jsongrep/releases/tag/v0.11.0",
+      "tag": "v0.11.0",
+      "revision": "28d55ce89546178b281951aac2cb249762cafc92",
+      "published_utc": "2026-12-13T14:41:10Z",
+      "docs": "https://github.com/micahkepe/jsongrep/blob/1c19d588e8caa797b277cf78f5c3432985525399/README.md",
+      "docs_blob": "484bf3ec61746fcc10b443bacf8f622742381f4a",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "jj": {
+      "project": "tidwall/jj",
+      "channel": "https://github.com/tidwall/jj/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/tidwall/jj/releases/tag/v1.9.2",
+      "tag": "v1.9.2",
+      "revision": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "published_utc": "2022-02-02T12:31:58Z",
+      "docs": "https://github.com/tidwall/jj/blob/ab3eb1ef1c0f5bcdd0c9734b4164225ccc7fd233/README.md",
+      "docs_blob": "a96a9c78821173880202b36e1c3676109073f830",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "reviewed_hash_only"
+    },
+    "jp": {
+      "project": "jmespath/jp",
+      "channel": "https://github.com/jmespath/jp/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/jmespath/jp/releases/tag/0.2.1",
+      "tag": "0.2.1",
+      "revision": "1331b6f3cbdbea8820b89eea5b8d1a92148f6b32",
+      "published_utc": "2021-09-30T18:29:10Z",
+      "docs": "https://github.com/jmespath/jp/blob/04b69e3dcd9c94c1dfe0d650839b37cc694bc42c/README.md",
+      "docs_blob": "ef4efaf8f90a8af413e230086516fdca04fdd2c1",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "checksum_text"
+    },
+    "qq": {
+      "project": "JFryy/qq",
+      "channel": "https://github.com/JFryy/qq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:51Z",
+      "release": "https://github.com/JFryy/qq/releases/tag/v0.6.0",
+      "tag": "v0.6.0",
+      "revision": "76cb81f8ab5f38f5dd956082369a5abe416d53d5",
+      "published_utc": "2026-12-17T19:34:05Z",
+      "docs": "https://github.com/JFryy/qq/blob/76cb81f8ab5f38f5dd956082369a5abe416d53d5/README.md",
+      "docs_blob": "2a6673a9a34f1baf86653499fb16cc1eb9297b05",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "tq": {
+      "project": "commandzero/tq",
+      "channel": "https://github.com/commandzero/tq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/commandzero/tq/releases/tag/v0.5.0",
+      "tag": "v0.5.0",
+      "revision": "214b39945989edcfc3b693b21c27bf6c5fd1f366",
+      "published_utc": "2026-10-17T22:05:32Z",
+      "docs": "https://github.com/commandzero/tq/blob/e139adb0b36107e54841f5e37ba2b4dffbbd7e69/README.md",
+      "docs_blob": "53ad32250bc65ab395acba9ee3d5d274176b71af",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "fq": {
+      "project": "wader/fq",
+      "channel": "https://github.com/wader/fq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/wader/fq/releases/tag/v0.18.0",
+      "tag": "v0.18.0",
+      "revision": "6f01e5ba28957801ba6154458c0e89d1eb7e8941",
+      "published_utc": "2026-08-25T17:54:58Z",
+      "docs": "https://github.com/wader/fq/blob/bf1c5d752ab736bf7ed7dae658927734fadaaec1/README.md",
+      "docs_blob": "0e9c77199fef1351b4b9ec5906311195256f96ca",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "jello": {
+      "project": "kellyjonbrazil/jello",
+      "channel": "https://github.com/kellyjonbrazil/jello/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
+      "tag": "v2.2.0",
+      "revision": "a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+      "published_utc": "2026-12-28T18:45:12Z",
+      "docs": "https://github.com/kellyjonbrazil/jello/blob/a698569c8ef94c3c7f8a815517fd8557163f5d3d/README.md",
+      "docs_blob": "932a739c9a70e9b7153e58edd979bba12d9482fe",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "trdsql": {
+      "project": "noborus/trdsql",
+      "channel": "https://github.com/noborus/trdsql/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/noborus/trdsql/releases/tag/v1.2.3",
+      "tag": "v1.2.3",
+      "revision": "d02cd91adc553408935605f09217b5ade48f766d",
+      "published_utc": "2026-05-29T05:31:23Z",
+      "docs": "https://github.com/noborus/trdsql/blob/68fe71d0cbc340ea9136cc3897525067ab0708e7/README.md",
+      "docs_blob": "73feb5867cb719369b16ca662b57899d75d1909d",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "dsq": {
+      "project": "multiprocessio/dsq",
+      "channel": "https://github.com/multiprocessio/dsq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/multiprocessio/dsq/releases/tag/v0.23.0",
+      "tag": "v0.23.0",
+      "revision": "0ff1a1218f57fbd81d9dae48e82cbe3f24572b88",
+      "published_utc": "2022-10-20T22:33:07Z",
+      "docs": "https://github.com/multiprocessio/dsq/blob/c3ae0bafb0c3283e3c98cb250ada5a19e79ad58e/README.md",
+      "docs_blob": "635b01fbd80b3fd519892514f53c2b79848118c3",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "reviewed_hash_only"
+    },
+    "jsift": {
+      "project": "aikoschurmann/jsift",
+      "channel": "https://github.com/aikoschurmann/jsift/releases/latest",
+      "checked_utc": "2026-12-30T03:15:54Z",
+      "release": "https://github.com/aikoschurmann/jsift/releases/tag/v3.1.0",
+      "tag": "v3.1.0",
+      "revision": "e931e21c138b8f6a3597f0dea8c41530d797be09",
+      "published_utc": "2026-11-26T00:09:37Z",
+      "docs": "https://github.com/aikoschurmann/jsift/blob/e931e21c138b8f6a3597f0dea8c41530d797be09/README.md",
+      "docs_blob": "a7fb60aa06a0018a43736074e462127debc98623",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "logq": {
+      "project": "MnO2/logq",
+      "channel": "https://github.com/MnO2/logq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:57Z",
+      "release": "https://github.com/MnO2/logq/releases/tag/v0.6.1",
+      "tag": "v0.6.1",
+      "revision": "c11d15aca9a2c0be70d1106453fc8ded44cc72b1",
+      "published_utc": "2026-12-22T19:09:18Z",
+      "docs": "https://github.com/MnO2/logq/blob/a264e45f036a6ac3e079acdd862d6efa26e49042/README.md",
+      "docs_blob": "77b32c77175528b9bbc97ce4841711f523b8c2a0",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "sq": {
+      "project": "neilotoole/sq",
+      "channel": "https://github.com/neilotoole/sq/releases/latest",
+      "checked_utc": "2026-12-30T03:15:57Z",
+      "release": "https://github.com/neilotoole/sq/releases/tag/v0.60.1",
+      "tag": "v0.60.1",
+      "revision": "68bfe89e1da7054e5e0194c15b37f77bfe980f68",
+      "published_utc": "2026-12-29T21:00:14Z",
+      "docs": "https://github.com/neilotoole/sq/blob/a6cac010b3a12e24f0b5303eba6747216c1eaec3/README.md",
+      "docs_blob": "9ea994ccd78dd539288c8c76eb52e1db2e4a803a",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": true,
+      "archive_check": "github_asset_digest_and_publisher_checksums",
+      "previous_release": "https://github.com/neilotoole/sq/releases/tag/v0.60.0",
+      "previous_archive_still_listed": true,
+      "verified_release_docs": "https://github.com/neilotoole/sq/blob/68bfe89e1da7054e5e0194c15b37f77bfe980f68/README.md",
+      "linux": {
+        "started": "2026-12-30T03:16:50Z",
+        "observed_utc": "2026-12-30T03:17:00Z",
+        "tag": "v0.60.1",
+        "release": "https://github.com/neilotoole/sq/releases/tag/v0.60.1",
+        "published": "2026-12-29T21:00:14Z",
+        "revision": "68bfe89e1da7054e5e0194c15b37f77bfe980f68",
+        "archive": {
+          "name": "sq-0.60.1-linux-amd64.tar.gz",
+          "downloadUrl": "https://github.com/neilotoole/sq/releases/download/v0.60.1/sq-0.60.1-linux-amd64.tar.gz",
+          "size": 56660699,
+          "digest": "sha256:405c132727ecc785d6687e03ce7ecd204deb93da2be447fc2a08d1592e54b312",
+          "updatedAt": "2026-12-29T20:59:36Z"
+        },
+        "publisher_checksums": {
+          "name": "checksums.txt",
+          "downloadUrl": "https://github.com/neilotoole/sq/releases/download/v0.60.1/checksums.txt",
+          "size": 1310,
+          "digest": "sha256:dbc37612486e3329e75081cd8dedb9247e03de97573c180730b9641cd334587f",
+          "updatedAt": "2026-12-29T21:00:05Z"
+        },
+        "verified_line": "405c132727ecc785d6687e03ce7ecd204deb93da2be447fc2a08d1592e54b312  sq-0.60.1-linux-amd64.tar.gz",
+        "executable": {
+          "build_id": "fd25f2953cb85605c1e569c55535085c300ef1fa",
+          "member": "sq",
+          "sha256": "521354497ffba04f4413b4ae6ed277bffd993990426ccd09c24a169f1356f206",
+          "bytes": 164989504,
+          "interpreter": []
+        }
+      },
+      "change": "The new release fixes failure handling during database writes and input loading."
+    },
+    "jdx": {
+      "project": "eladbash/jdx",
+      "channel": "https://github.com/eladbash/jdx/releases/latest",
+      "checked_utc": "2026-12-30T03:15:57Z",
+      "release": "https://github.com/eladbash/jdx/releases/tag/v0.2.0",
+      "tag": "v0.2.0",
+      "revision": "ebe4c3c880c578069e15245acac5920288fbd5dc",
+      "published_utc": "2026-02-23T13:50:06Z",
+      "docs": "https://github.com/eladbash/jdx/blob/24773be6a49f1dd08da8664d200f0664d4faba0b/README.md",
+      "docs_blob": "478cf650d710640e772959dd458fa8abcf3be8cb",
+      "default_branch_advanced": false,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    },
+    "super": {
+      "project": "superdb/super",
+      "channel": "https://github.com/superdb/super/releases/latest",
+      "checked_utc": "2026-12-30T03:15:57Z",
+      "release": "https://github.com/superdb/super/releases/tag/v0.6.0",
+      "tag": "v0.6.0",
+      "revision": "b57661b49662d9ccc352f0d2940d082e905451ed",
+      "published_utc": "2026-12-21T19:11:52Z",
+      "docs": "https://github.com/superdb/super/blob/8a2629fa0703530478bf63bc0ab23ca94e836760/README.md",
+      "docs_blob": "3c761422591998186ab023eeb1c6e363791c63d6",
+      "default_branch_advanced": true,
+      "docs_changed": false,
+      "release_changed": false,
+      "archive_check": "github_asset_digest"
+    }
+  },
+  "other_projects": {
+    "observed_utc": "2026-12-30T03:18:10Z",
+    "projects": {
+      "jqp": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.9.0",
+        "revision": "79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e",
+        "release": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+        "docs": "https://github.com/noahgorstein/jqp/blob/79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e/README.md",
+        "decision": "Interactive gojq playground, no independent batch workload here."
+      },
+      "jless": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.9.0",
+        "revision": "21dd6100edb47145bb9570931bec29697bcd0d9b",
+        "release": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+        "docs": "https://github.com/PaulJuliusMartinez/jless/blob/21dd6100edb47145bb9570931bec29697bcd0d9b/README.md",
+        "decision": "Interactive viewer, no matching transformation command."
+      },
+      "gron": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.7.1",
+        "revision": "badf401da553eb41b7ffde4be6a64809ed0ed846",
+        "release": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+        "docs": "https://github.com/tomnomnom/gron/blob/badf401da553eb41b7ffde4be6a64809ed0ed846/README.mkd",
+        "decision": "Converts values to assignment statements, requires another transformation."
+      },
+      "pyyaml": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "6.0.5",
+        "revision": "49e3d3a50246d84656b8670c10a5256119be9de8",
+        "release": "https://github.com/yaml/pyyaml/releases/tag/6.0.5",
+        "docs": "https://github.com/yaml/pyyaml/blob/49e3d3a50246d84656b8670c10a5256119be9de8/README.md",
+        "decision": "YAML library, not a standalone JSONL query CLI."
+      },
+      "jonq": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.3.4",
+        "revision": "78f3ff06c48b456d573f589558d34771fd9137f0",
+        "release": "https://github.com/duriantaco/jonq/releases/tag/v0.3.4",
+        "docs": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/README.md",
+        "decision": "Front end that delegates queries to jq, already covered directly."
+      },
+      "spyql": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.9.0",
+        "revision": "958ede5f5bc17a749c11c5871bbc097997b1f600",
+        "release": "https://github.com/dcmoura/spyql/releases/tag/v0.9.0",
+        "docs": "https://github.com/dcmoura/spyql/blob/958ede5f5bc17a749c11c5871bbc097997b1f600/README.rst",
+        "decision": "Not run. Python package and its runtime were not independently verified for this cohort."
+      },
+      "jtc": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "LatestBuild",
+        "revision": "effcee2d386c9cdb964cbc5b7aa9a47973af3273",
+        "release": "https://github.com/ldn-softdev/jtc/releases/tag/LatestBuild",
+        "docs": "https://github.com/ldn-softdev/jtc/blob/effcee2d386c9cdb964cbc5b7aa9a47973af3273/README.md",
+        "decision": "Not run. The latest release points to a moving LatestBuild, not a pinned stable numbered artifact."
+      },
+      "ndjson-cli": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.3.1",
+        "revision": "dcff1be298070fc4df88776442ca200768a4b970",
+        "release": "https://github.com/mbostock/ndjson-cli/releases/tag/v0.3.1",
+        "docs": "https://github.com/mbostock/ndjson-cli/blob/dcff1be298070fc4df88776442ca200768a4b970/README.md",
+        "decision": "Not run. Node.js runtime and command stages were not verified for this cohort."
+      },
+      "flatjsonl": {
+        "same_release": true,
+        "unchanged_release_docs": true,
+        "tag": "v0.10.8",
+        "revision": "af23716c5a658284a90333fb240582717eaacb01",
+        "release": "https://github.com/vearutop/flatjsonl/releases/tag/v0.10.8",
+        "docs": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md",
+        "decision": "Exclude from the measured grid. Retain the failed projections and the three unavailable aggregates separately."
+      }
+    }
+  },
+  "summary": {
+    "unchanged_releases": 27,
+    "changed_releases": [
+      "sq"
+    ],
+    "changed_docs": [
+      "yq"
+    ],
+    "unchanged_secondary_projects": 9,
+    "default_heads_changed": 8
+  },
+  "limits": [
+    "jj and dsq do not expose a publisher checksum in the GitHub asset metadata. Existing local digests remain required.",
+    "The jp checksum text matched. No signature verification was performed."
+  ],
+  "untimed_replay": {
+    "start": "2026-12-30T03:20:59Z",
+    "network": "socket denied",
+    "timings": false,
+    "builds": {
+      "previous": {
+        "tag": "v0.60.0",
+        "sha256": "0247567dde9b9796932c32c2db12540cadb34c9e664e2ac4523a787aa661d8c5",
+        "version": {
+          "args": [
+            "--version"
+          ],
+          "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "source_bytes": 0,
+          "returncode": 0,
+          "stdout_bytes": 11,
+          "stdout_sha256": "c11b3d68cec942b8088cedea74d7535b2229732606f972750dde4b852a1d370e",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "results": {
+          "swe-messages": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(messages)) from data"
+            ],
+            "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+            "source_bytes": 310,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 113,
+            "stderr_sha256": "c3ca1b08805bc3f5ea46bc69210cb7ed978a8f4c2796e86dc4a5750acc27dd18",
+            "expected_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+            "matches_previous_decision": true
+          },
+          "swe-outcomes": {
+            "args": [
+              "sql",
+              "--text",
+              "--no-header",
+              "select json_group_array(json_object('model',model,'attempts',attempts,'solved',solved)) from (select model,count(*) as attempts,sum(resolved) as solved from data group by model order by model)"
+            ],
+            "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+            "source_bytes": 310,
+            "returncode": 0,
+            "stdout_bytes": 78,
+            "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+            "matches_previous_decision": true
+          },
+          "bfcl-turns": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+            "source_bytes": 190,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 22,
+            "stderr_sha256": "49cb8e94fb9fe5d461ef072b001e768fcb2e2417c5060620423c7c4e739f2a79",
+            "expected_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+            "matches_previous_decision": true
+          },
+          "projection": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "source_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+            "source_bytes": 172,
+            "returncode": 0,
+            "stdout_bytes": 8,
+            "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+            "matches_previous_decision": true
+          },
+          "wide": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "source_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+            "source_bytes": 553,
+            "returncode": 0,
+            "stdout_bytes": 4,
+            "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+            "matches_previous_decision": true
+          },
+          "masked-array": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+            "source_bytes": 206,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 113,
+            "stderr_sha256": "87806838ffdf78a130d95fc3d8315721d73da1c08afe4a44fa166b98056498d8",
+            "matches_previous_decision": true
+          },
+          "untouched-id": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select id from data order by rowid"
+            ],
+            "source_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+            "source_bytes": 206,
+            "returncode": 0,
+            "stdout_bytes": 6,
+            "stdout_sha256": "ed9d649e5caa29ba7022fee2f7e5c986a24eb4f9f44ec91ca35be1606e544257",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "matches_previous_decision": true
+          },
+          "stringified-control-only": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "f1b43ae754cb6ae4779a1730331b16a69ff3eed04283e4231ead356036ab204c",
+            "source_bytes": 250,
+            "returncode": 0,
+            "stdout_bytes": 2,
+            "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "matches_previous_decision": true
+          },
+          "original-bfcl": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "a7c2b44cfe14e243e66acbb0737970f1085460fed5793bfa0137fb4782ff8fc4",
+            "source_bytes": 392651,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 94,
+            "stderr_sha256": "2df38493920431b3468f9c0a520acab4ca0b82ac142e545676e1248c4ce02334",
+            "matches_previous_decision": true
+          }
+        }
+      },
+      "selected": {
+        "tag": "v0.60.1",
+        "sha256": "521354497ffba04f4413b4ae6ed277bffd993990426ccd09c24a169f1356f206",
+        "version": {
+          "args": [
+            "--version"
+          ],
+          "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "source_bytes": 0,
+          "returncode": 0,
+          "stdout_bytes": 11,
+          "stdout_sha256": "3af0e48521679282c043f00e15074c37c7f1506bb703ddbfd6e2d0430e5cb347",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "results": {
+          "swe-messages": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(messages)) from data"
+            ],
+            "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+            "source_bytes": 310,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 113,
+            "stderr_sha256": "c3ca1b08805bc3f5ea46bc69210cb7ed978a8f4c2796e86dc4a5750acc27dd18",
+            "expected_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+            "matches_previous_decision": true
+          },
+          "swe-outcomes": {
+            "args": [
+              "sql",
+              "--text",
+              "--no-header",
+              "select json_group_array(json_object('model',model,'attempts',attempts,'solved',solved)) from (select model,count(*) as attempts,sum(resolved) as solved from data group by model order by model)"
+            ],
+            "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+            "source_bytes": 310,
+            "returncode": 0,
+            "stdout_bytes": 78,
+            "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+            "matches_previous_decision": true
+          },
+          "bfcl-turns": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+            "source_bytes": 190,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 22,
+            "stderr_sha256": "49cb8e94fb9fe5d461ef072b001e768fcb2e2417c5060620423c7c4e739f2a79",
+            "expected_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+            "matches_previous_decision": true
+          },
+          "projection": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "source_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+            "source_bytes": 172,
+            "returncode": 0,
+            "stdout_bytes": 8,
+            "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+            "matches_previous_decision": true
+          },
+          "wide": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "source_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+            "source_bytes": 553,
+            "returncode": 0,
+            "stdout_bytes": 4,
+            "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "expected_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+            "matches_previous_decision": true
+          },
+          "masked-array": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+            "source_bytes": 206,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 113,
+            "stderr_sha256": "87806838ffdf78a130d95fc3d8315721d73da1c08afe4a44fa166b98056498d8",
+            "matches_previous_decision": true
+          },
+          "untouched-id": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select id from data order by rowid"
+            ],
+            "source_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+            "source_bytes": 206,
+            "returncode": 0,
+            "stdout_bytes": 6,
+            "stdout_sha256": "ed9d649e5caa29ba7022fee2f7e5c986a24eb4f9f44ec91ca35be1606e544257",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "matches_previous_decision": true
+          },
+          "stringified-control-only": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "f1b43ae754cb6ae4779a1730331b16a69ff3eed04283e4231ead356036ab204c",
+            "source_bytes": 250,
+            "returncode": 0,
+            "stdout_bytes": 2,
+            "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "matches_previous_decision": true
+          },
+          "original-bfcl": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "source_sha256": "a7c2b44cfe14e243e66acbb0737970f1085460fed5793bfa0137fb4782ff8fc4",
+            "source_bytes": 392651,
+            "returncode": 1,
+            "stdout_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_bytes": 94,
+            "stderr_sha256": "2df38493920431b3468f9c0a520acab4ca0b82ac142e545676e1248c4ce02334",
+            "matches_previous_decision": true
+          }
+        }
+      }
+    },
+    "identical_cases": true,
+    "end": "2026-12-30T03:21:09Z",
+    "scope": "Linux x86-64. Per build, run --version and the nine listed argument vectors with a regular file redirected to stdin. No command strings are evaluated. Measure no time or memory. Capture exit status, stdout and stderr separately, without rewriting errors or changing input bytes.",
+    "fixtures_utf8": {
+      "swe-messages": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+      "swe-outcomes": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+      "bfcl-turns": "{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n",
+      "projection": "{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":1},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":7},\"ignored\":\"z\"}\n",
+      "wide": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}\n",
+      "masked-array": "{\"id\":11,\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"id\":19,\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n",
+      "untouched-id": "{\"id\":11,\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"id\":19,\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n",
+      "stringified-control-only": "{\"id\":11,\"question\":\"[[{\\\"content\\\":\\\"x\\\",\\\"role\\\":\\\"user\\\"}],[{\\\"content\\\":\\\"x\\\",\\\"role\\\":\\\"user\\\"}]]\"}\n{\"id\":19,\"question\":\"[[{\\\"content\\\":\\\"x\\\",\\\"role\\\":\\\"user\\\"}],[{\\\"content\\\":\\\"x\\\",\\\"role\\\":\\\"user\\\"}],[{\\\"content\\\":\\\"x\\\",\\\"role\\\":\\\"user\\\"}]]\"}\n"
+    },
+    "original_bfcl": "Use the unmodified bfcl.jsonl input identified by the previous public comparison. The small wide case checks field access only. Full-size runs remain independent.",
+    "decision": "Only swe-outcomes, projection and wide remain eligible. Message and turn arrays were unavailable. The scalar id remains readable. A stringified array is a control only. Do not substitute transformed input."
+  },
+  "peer_digest": "ac3b72a61341e6e718806b93913b287ae2031e3ff0d9f4543c0b3243828a0912",
+  "inventory_sha256": "4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b",
+  "decision": "Use the newly released sq program for the upcoming independent measurements. Keep the original queries and exclusions. The earlier timed comparison is unchanged."
+}

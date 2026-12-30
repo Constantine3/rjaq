@@ -271,11 +271,26 @@ impl Grouping {
         Ok(Value::array(keys))
     }
 
-    pub(super) fn array_result(&self) -> bool {
+    #[total]
+    pub(super) fn array_result(&self) -> bool
+        ensures array {
+            result ≡ true ↔ self.now.end ≡ types.aggregate-groups-End.Array ×
+            self.now.output ≢ types.aggregate-groups-Output.Count
+        }
+    {
         matches!(self.end, End::Array) && !matches!(self.output, Output::Count)
     }
 
-    pub(super) fn counts_rows(&self) -> bool {
+    #[total]
+    pub(super) fn counts_rows(&self) -> bool
+        ensures width { result ≡ true → length self.now.stats ≡ 1 }
+        ensures identity {
+            (s : _) → self.now.stats ≡ s ∷ [] →
+            (result ≡ true ↔ self.now.output ≡ types.aggregate-groups-Output.Scalar ×
+             s.kind.0 ≡ 0 × s.test ≡ None × s.field.path ≡ [] × s.field.literal ≡ None ×
+             s.field.length ≡ false × s.field.default ≡ None)
+        }
+    {
         matches!(self.output, Output::Scalar) &&
             matches!(self.stats.as_slice(), [s] if matches!(s.kind, Kind::Count)
                      && s.test.is_none() && s.field.identity())
@@ -283,14 +298,35 @@ impl Grouping {
 
     // The first sort may discard rows only for a direct map(length).
     // A folded terminal, eager map or further pipeline keeps its own plan.
-    pub(super) fn direct_count(&self, tail: Option<&Expr>) -> bool {
+    #[total]
+    pub(super) fn direct_count(&self, tail: Option<&Expr>) -> bool
+        ensures width { result ≡ true → length self.now.stats ≡ 1 }
+        ensures direct {
+            (s : _) → self.now.stats ≡ s ∷ [] →
+            (result ≡ true ↔ tail ≡ None × self.now.end ≡ types.aggregate-groups-End.Array ×
+             self.now.output ≡ types.aggregate-groups-Output.Scalar × s.eager_map ≡ false ×
+             s.kind.0 ≡ 0 × s.test ≡ None × s.field.path ≡ [] × s.field.literal ≡ None ×
+             s.field.length ≡ false × s.field.default ≡ None)
+        }
+    {
         tail.is_none() && self.array_result() && self.counts_rows()
             && self.stats.first().is_some_and(|s| !s.eager_map)
     }
 
     // Only a direct key projection, length and map(select(.flag)) | length.
     // A different lookup might fail later, in sorted rather than input order.
-    pub(super) fn summary_flag(&self, tail: Option<&Expr>) -> Option<&super::Field> {
+    #[total]
+    pub(super) fn summary_flag(&self, tail: Option<&Expr>) -> Option<&super::Field>
+        ensures terminal {
+            result ≢ None → tail ≡ None × self.now.test ≡ None ×
+            self.now.end ≡ types.aggregate-groups-End.Array
+        }
+        ensures shape { result ≢ None → length self.now.keys ≡ 1 × length self.now.stats ≡ 3 }
+        ensures flag {
+            (f : _) → result ≡ Some f →
+            length f.now.path ≡ 1 × f.now.length ≡ false × f.now.default ≡ None × f.now.literal ≡ None
+        }
+    {
         if tail.is_some() || self.test.is_some() || !matches!(self.end, End::Array)
             || !matches!(self.output, Output::Object(_)) { return None; }
         let [path] = self.keys.as_slice() else { return None; };
@@ -485,6 +521,38 @@ pub(super) struct Sorted<'a, 'b, 'e> {
 }
 
 #[test]
+fn array_output_and_direct_counts_have_different_requirements() {
+    for (code, array, counts, direct) in [
+        ("group_by(.k) | map(length)", true, true, true),
+        ("group_by(.k) | map(map(.) | length)", true, true, false),
+        ("group_by(.k) | map(map(select(.ok)) | length)", true, false, false),
+        ("group_by(.k) | map({n:length})", true, false, false),
+        ("group_by(.k) | map(length) | reverse", true, true, false),
+        ("group_by(.k) | map(length) | sum", false, true, false),
+        ("group_by(.k) | length", false, false, false),
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let (_, p, tail) = super::pipeline(&expr, &Vec::new(), true).unwrap();
+        let Kind::Groups(g) = &p.spec.kind else { panic!("expected grouping"); };
+        assert_eq!(g.array_result(), array, "{}", code);
+        assert_eq!(g.counts_rows(), counts, "{}", code);
+        assert_eq!(g.direct_count(tail), direct, "{}", code);
+    }
+}
+
+#[test]
+fn summary_flag_requires_a_direct_final_projection() {
+    let expr = crate::parser::parse("group_by(.model) | map({model:.[0].model, \
+        attempts:length, solved:(map(select(.resolved)) | length)})").unwrap();
+    let (_, p) = plan(&expr, &Vec::new()).unwrap();
+    let Kind::Groups(g) = &p.spec.kind else { panic!("expected grouping"); };
+    let flag = g.summary_flag(None).unwrap();
+    assert!(matches!(flag.path.as_slice(), [Value::Str(key)] if key == "resolved"));
+    let tail = crate::parser::parse("reverse").unwrap();
+    assert!(g.summary_flag(Some(&tail)).is_none());
+}
+
+#[test]
 fn distinct_counts_only_index_the_requested_field() {
     use crate::json::ArraySink;
     use crate::planner::{choose, Plan};
@@ -584,6 +652,12 @@ impl<'a, 'b, 'e> Sorted<'a, 'b, 'e> {
                 let Some(peer) = self.nested.iter_mut().flatten().max_by_key(|s| s.held()) else { break; };
                 if peer.held() == 0 { break; }
                 peer.flush(b)?;
+            }
+            // Even a newly spilled stage can hold an optional write buffer.
+            // Keep the budget error if reclaiming it cannot cover the shortfall.
+            let shortage = n.saturating_sub(b.allowance(self.retained));
+            if shortage > 0 && let Some(stage) = &mut self.stage {
+                stage.release_buffer(b, shortage)?;
             }
         }
         if n > b.allowance(self.retained) { return Err(b.exceeded("group accumulator")); }
@@ -841,4 +915,39 @@ fn statistic(
     };
     if let Some(s) = stage { s.value(budget, depth, &value)?; }
     Ok(value)
+}
+
+#[test]
+#[unconfined]
+fn staged_output_yields_the_last_bytes_to_a_tally() {
+    let dir = std::env::temp_dir();
+    let mut opts = crate::cli::Options::default();
+    opts.compact = true;
+    opts.mono = true;
+    let printer = crate::output::Printer::new(&opts).unwrap();
+    // A short first result is pending when the second tally needs space.
+    // A long one already has a spill writer by then.
+    for name in ["id", "a_field_name_longer_than_the_room_left_for_one_live_tally"] {
+        let query = format!("group_by(.k)|map({{{}:.[0].k,n:length,t:(map(select(.ok))|length)}})", name);
+        let expr = crate::parser::parse(&query).unwrap();
+        let (_, plan) = super::plan(&expr, &Vec::new()).unwrap();
+        let Kind::Groups(g) = &plan.spec.kind else { panic!("expected a group"); };
+        let stats = super::Stats::default();
+        let b = Budget { limit: 512, dir: dir.to_str().unwrap(), no_spill: false, stats: &stats, later: false };
+        let held = b.limit.saturating_sub(super::spill::tally_bytes());
+        b.resize(0, held);
+        let mut stage = Stage::new(&printer, None).unwrap();
+        let mut sorted = Sorted::new(g, b, Some(&mut stage), 0, None);
+        for key in [0, 1, 2] {
+            sorted.push(Value::Int(key), Payload::Tally(2, 1)).unwrap();
+            assert_eq!(b.allowance(held), held);
+        }
+        sorted.finish().unwrap();
+        assert_eq!(b.allowance(0), super::spill::tally_bytes());
+        b.resize(held, 0);
+        let mut out = Vec::new();
+        assert_eq!(stage.commit(b, &mut out).unwrap(), 0);
+        assert!(out.ends_with(b"\"n\":2,\"t\":1}]\n"));
+        assert_eq!(b.allowance(0), b.limit);
+    }
 }

@@ -7,6 +7,7 @@ import re
 import resource
 from pathlib import Path
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -1534,6 +1535,47 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["--json-errors", *flags, query], data)
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_distinct_group_limit_and_input_priority(self):
+        query = "group_by(.) | map(length)"
+        for budget in ([], ["--max-group-bytes", "128"]):
+            args = ["--json-errors", "-cs", *budget, "--max-groups"]
+            # At the cap, both the last key and an earlier key must still match.
+            for limit, data, expected in [
+                ("0", b"", b"[]\n"),
+                ("1", b"1 1\n", b"[2]\n"),
+                ("2", b"2 1 2\n", b"[1,2]\n"),
+            ]:
+                p = run(self.program, [*args, limit, query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+            for data, details in [
+                (b"1 1 2\n", dict(category="evaluation", code="group_limit_exceeded",
+                                  message="streaming group limit exceeded (--max-groups 1)")),
+                (b"1 2 [1,]\n", dict(category="input", code="invalid_input", line=1, byte=7,
+                                     message="input starting at line 1: expected JSON value at byte 7")),
+            ]:
+                p = run(self.program, [*args, "1", query], data)
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                self.assertEqual(json.loads(p.stderr), dict(kind="diagnostic", file="<stdin>", status=5, **details))
+
+    def test_group_cap_unbounded_zero_and_below_limit(self):
+        query = "group_by(.) | map(length)"
+        for budget in ([], ["--max-group-bytes", "1024"]):
+            for cap, data, output in [
+                (None, b"1 2", b"[1,1]\n"),
+                ("0", b"1", b""),
+                ("2", b"1 1", b"[2]\n"),
+            ]:
+                limit = [] if cap is None else ["--max-groups", cap]
+                with self.subTest(budget=budget, cap=cap, data=data):
+                    p = run(self.program, ["--json-errors", "-cs", *budget, *limit, query], data)
+                    self.assertEqual((p.returncode, p.stdout), (5 if cap == "0" else 0, output))
+                    if cap == "0":
+                        self.assertEqual(json.loads(p.stderr), dict(
+                            kind="diagnostic", file="<stdin>", status=5, category="evaluation",
+                            code="group_limit_exceeded", message="streaming group limit exceeded (--max-groups 0)"))
+                    else:
+                        self.assertEqual(p.stderr, b"")
+
     def test_single_row_byte_boundary(self):
         query = "group_by(.) | length"
         flags = ["--json-errors", "-cs", "--group-stats", "--max-group-bytes"]
@@ -1933,6 +1975,46 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["--json-errors", *args, *names], cwd=tmp)
             self.assertEqual(p.returncode, 2)
             self.assertEqual(json.loads(p.stderr)["file"], "missing.json")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux byte environment")
+    def test_non_utf8_environment(self):
+        def disable_core():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+        program = os.path.abspath(shutil.which(self.program))
+        with tempfile.TemporaryDirectory() as tmp:
+            def invoke(args, entries):
+                return subprocess.run([program, *args], input=b"", cwd=tmp, env=dict(entries),
+                                      capture_output=True, timeout=5, preexec_fn=disable_core)
+
+            bad_key = (b"RQCHECK\xff", b"invalid")
+            bad_value = (b"RQCHECK", b"x\xffy")
+            valid = ("RQCHECK\ufffd".encode(), b"kept")
+            later = [(b"UNICODE", "雪".encode()), (b"EMPTY", b""), (b"NEXT", b"ok")]
+            query = '[$ENV, env] | map([has("RQCHECK"), .RQCHECK, .])'
+            for entries in [[bad_value], [bad_key], [bad_key, valid], [valid, bad_key]]:
+                with self.subTest(entries=entries):
+                    p = invoke(["-nc", query], entries + later)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    expected = {"UNICODE": "雪", "EMPTY": "", "NEXT": "ok"}
+                    if valid in entries:
+                        expected["RQCHECK\ufffd"] = "kept"
+                    actual = json.loads(p.stdout.decode("utf-8"), object_pairs_hook=unique,
+                                        parse_constant=invalid_constant)
+                    self.assertTrue(same(actual, [[False, None, expected]] * 2))
+
+            bindings = "[$RQCHECK, $ARGS.named.RQCHECK, $ENV.RQCHECK, env.RQCHECK]"
+            p = invoke(["-nc", "--arg", "RQCHECK", "--json-errors", bindings], [bad_value, *later])
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (0, b'["--json-errors","--json-errors",null,null]\n', b""))
+
+            for args, status in [(["--json-errors", "-n", "."], 0), (["--check", "-n", "true"], 0),
+                                 (["--json-errors", "--not-an-option"], 2), (["--version"], 0)]:
+                with self.subTest(args=args):
+                    clean = invoke(args, later)
+                    self.assertEqual(clean.returncode, status)
+                    p = invoke(args, [bad_key, bad_value, *later])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, clean.stdout, clean.stderr))
 
     def test_binding_error_file(self):
         with tempfile.TemporaryDirectory() as tmp:

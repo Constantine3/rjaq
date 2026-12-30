@@ -15,17 +15,17 @@ program = sys.argv[1]
 count = 0
 
 
-def run(data, query, *flags, full=False, env=None):
+def run(data, query, *flags, file_limit=None, env=None):
     global count
     count += 1
 
     def no_space():
         # Simulate a short write and a failed flush without filling a disk.
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-        resource.setrlimit(resource.RLIMIT_FSIZE, (7, 7))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
 
     result = subprocess.run([program, "-cs", *flags, query], input=data, capture_output=True,
-                            timeout=15, env=env, preexec_fn=no_space if full else None)
+                            timeout=15, env=env, preexec_fn=no_space if file_limit is not None else None)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -71,7 +71,7 @@ def groups(root):
     ties = wire(dict(k=i % 5, s=1, n=i) for i in range(501))
     assert run(ties, latest, *flags, "--max-groups", "5") == (0, b"[500,496,497,498,499]\n", b"")
     failed(run(ties, latest, *flags, "--max-groups", "4"), 5, b"--max-groups")
-    failed(run(data, base, *flags, full=True), 2, b"group spill")
+    failed(run(data, base, *flags, file_limit=7), 2, b"group spill")
     failed(run(data, base, "--max-group-bytes", "1024", "--no-spill"), 5, b"--no-spill")
     failed(run(wire([{"k": "x" * 3000}]), base, *flags), 5, b"projected row")
     failed(run(data, base, *flags, "--spill-dir", str(root / "missing")), 2, b"group spill")
@@ -378,7 +378,7 @@ def direct_counts(root):
     assert exact == run(many, counts)
     assert stats["input_rows"] == 1802 and stats["group_count"] == 1200
     assert stats["merge_passes"] >= 2 and stats["merge_write_bytes"] > 0
-    failed(run(many, counts, "--max-group-bytes", "4096", full=True), 2, b"group spill")
+    failed(run(many, counts, "--max-group-bytes", "4096", file_limit=7), 2, b"group spill")
 
     def diagnostic(data, expected, *flags):
         status, output, err = run(data, counts, "--max-group-bytes", "4096", "--json-errors",
@@ -392,6 +392,69 @@ def direct_counts(root):
     diagnostic(many + b"[1,]", "invalid_input", "--no-spill")
     diagnostic(b"1 1.0 2\n" * 200, "group_limit_exceeded", "--max-groups", "1")
     assert not list(root.iterdir())
+
+
+def conditional_count_limits(root, query):
+    # Increasing the limit can keep the sorter resident, leaving a single
+    # tally's worth of room for the reduction and its staged output.
+    env = {**os.environ, "TMPDIR": str(root)}
+    flags = ["--json-errors", "--group-stats", "--max-group-bytes"]
+
+    def check(rows, expected, limit, *policy):
+        status, out, err = run(wire(rows), query, *flags, str(limit), *policy, env=env)
+        assert (status, out) == (0, wire([expected])), (limit, policy, err)
+        stats = json.loads(err)
+        assert (stats["input_rows"], stats["group_count"], stats["output_rows"]) == (
+            len(rows), len(expected), 1)
+        assert stats["output_bytes"] == len(out)
+        assert 0 < stats["peak_accumulator_bytes"] <= stats["peak_bytes"] <= stats["limit_bytes"] == limit
+        assert not stats["materialized"] and not list(root.iterdir())
+
+    for n, low, high in [(3, 345, 349), (5, 415, 423), (17, 2287, 2307)]:
+        rows = [dict(k=i) for i in range(n)]
+        expected = [dict(id=i, n=1, t=0) for i in range(n)]
+        for limit in range(low, high + 1):
+            check(rows, expected, limit)
+            check(rows, expected, limit, "--spill-dir", str(root))
+    check([dict(k=i, ok=i % 2 == 0) for i in reversed(range(5))],
+          [dict(id=i, n=1, t=int(i % 2 == 0)) for i in range(5)], 416)
+
+    # The first result spills, and the second sits in the writer. The last
+    # key needs that space. With 1470 bytes it is too large even without it.
+    def wide(width):
+        return [dict(k=k) for k in ("a" * 1450, "b", "z" * width)]
+
+    rows = wide(1455)
+    check(rows, [dict(id=r["k"], n=1, t=0) for r in rows], 1600)
+
+    dest = root / "out.json"
+    dest.write_bytes(b"original\n")
+
+    def reject(data, limit, status, code, *policy, file_limit=None):
+        result = run(data, query, *flags, str(limit), *policy, "-o", str(dest),
+                     env=env, file_limit=file_limit)
+        event = json.loads(result[2])
+        assert result[:2] == (status, b"") and event["code"] == code, result
+        if code == "invalid_input":
+            assert (event["line"], event["byte"]) == (6, 3)
+        assert dest.read_bytes() == b"original\n" and list(root.iterdir()) == [dest]
+
+    data = wire(dict(k=i) for i in range(5))
+    missing = str(root / "missing")
+    reject(data, 71, 5, "group_budget_exceeded")
+    reject(data, 415, 5, "spill_disabled", "--no-spill")
+    reject(data, 416, 5, "group_budget_exceeded", "--no-spill")
+    reject(data, 416, 5, "group_limit_exceeded", "--max-groups", "2")
+    reject(data, 416, 2, "spill_io_error", "--spill-dir", missing)
+    # At 415 the sorter spills before reaching the malformed suffix.
+    malformed = data + b'[1,]\n'
+    reject(malformed, 415, 2, "spill_io_error", "--spill-dir", missing)
+    for limit in (416, 422):
+        reject(malformed, limit, 5, "invalid_input", "--spill-dir", missing)
+    # Allow the first 1472 bytes but cut the 23-byte buffered record short.
+    reject(wire(rows), 1600, 2, "spill_io_error", file_limit=1479)
+    reject(wire(wide(1470)), 1600, 5, "group_budget_exceeded", file_limit=1479)
+    dest.unlink()
 
 
 def conditional_counts(root):
@@ -431,6 +494,8 @@ def conditional_counts(root):
     assert measured(six, q, 2048, "--no-spill")["peak_accumulator_bytes"] > 0
     failed(run(six, q, "--max-group-bytes", "2047", "--no-spill"), 5, b"group buffer")
 
+    conditional_count_limits(root, q)
+
     # The first two keys have partial counts when the table fills. Revisit
     # both after several runs, including a different numeric spelling.
     prefix = b'{"k":1.00,"ok":0}\n{"k":2,"ok":false}\n' * 100
@@ -442,7 +507,7 @@ def conditional_counts(root):
         assert stats["merge_passes"] >= 2 and stats["merge_write_bytes"] > 0
     flags = ["--max-group-bytes", "4096", "--json-errors"]
     assert run(many, q, *flags, "--max-groups", "1200") == run(many, q)
-    failed(run(many, q, *flags, full=True), 2, b"spill_io_error")
+    failed(run(many, q, *flags, file_limit=7), 2, b"spill_io_error")
     for data, extra, status, code in [
         (many, ["--max-groups", "1199"], 5, "group_limit_exceeded"),
         (many, ["--no-spill"], 5, "spill_disabled"),
@@ -549,7 +614,7 @@ def accounting(root):
     rows = wire(dict(k=1, v={"key" + str(i): i}) for i in range(100))
     failed(run(rows, q, "--max-group-bytes", "2048"), 5, b"group accumulator")
     failed(run(rows, "group_by(.k) | map(.[0].k)", "--max-group-bytes", "1024",
-               "--group-stats", full=True), 2, b"group spill")
+               "--group-stats", file_limit=7), 2, b"group spill")
     # Each file gets a fresh ledger and exactly one JSON diagnostic.
     f = root / "trace.jsonl"
     f.write_bytes(b"1 2 3")
@@ -646,7 +711,7 @@ def downstream_summaries(root):
         check(b"", query)
         check(rows, query, 1048576, options=("--no-spill",))
         failed(run(rows * 32, query, "--max-group-bytes", "4096", "--no-spill"), 5, b"--no-spill")
-        failed(run(rows * 32, query, "--max-group-bytes", "4096", full=True), 2, b"group spill")
+        failed(run(rows * 32, query, "--max-group-bytes", "4096", file_limit=7), 2, b"group spill")
 
     # The second equal rank wins. A missing count and a false first
     # alternative must survive selection across multiple sorted runs.
@@ -691,7 +756,7 @@ def downstream_summaries(root):
     limit = check(many, base + "add", 1048576)["peak_bytes"] * 3 // 2
     assert check(few, base + sizes, limit, options=("--no-spill",))["spill_bytes"] == 0
     failed(run(many, base + sizes, "--max-group-bytes", str(limit), "--no-spill"), 5, b"--no-spill")
-    failed(run(many, base + sizes, "--max-group-bytes", str(limit), full=True), 2, b"group spill")
+    failed(run(many, base + sizes, "--max-group-bytes", str(limit), file_limit=7), 2, b"group spill")
     # An earlier downstream key failure must wait for a later map error.
     check(wire([dict(id=1, x={"a": 0}), dict(id=2, x=3)]),
           base + "map(.a) | group_by(.bad) | map(length)", error=True)
@@ -755,7 +820,7 @@ def trace_joins(root):
             assert stats["merge_passes"] >= 2 and stats["peak_pipeline_bytes"] > 0
         assert measured(b"", query, 1024, root=root)["peak_group_rows"] == 0
         failed(run(rows, query, "--max-group-bytes", "4096", "--no-spill"), 5, b"--no-spill")
-        failed(run(rows, query, "--max-group-bytes", "4096", full=True), 2, b"group spill")
+        failed(run(rows, query, "--max-group-bytes", "4096", file_limit=7), 2, b"group spill")
 
     huge = wire(dict(traceId=0, spanId=i, parentSpanId=i-1, name="m") for i in range(120))
     stats = measured(huge, spans, 4096, root=root)

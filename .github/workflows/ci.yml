@@ -21,8 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Check Rattle dialect, translations, roadmap and charts
-        run: ./scripts/ci.sh check
+        run: |
+          ./scripts/ci.sh check
+          python3 scripts/contract_delta.py --ci
       - name: Check failure propagation and differential diagnostics
         run: python3 tests/ci_checks.py
       - name: Check release metadata, reports and assets

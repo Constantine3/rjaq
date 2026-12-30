@@ -3,37 +3,37 @@
   "release": {
     "draft": false,
     "prerelease": false,
-    "tag_name": "v0.18.0",
-    "published_at": "2026-12-27T19:03:10Z",
-    "revision": "bf0685d72a3abd7cb81410386f0c590b37ab82e7",
+    "tag_name": "v0.19.0",
+    "published_at": "2026-12-30T07:34:19Z",
+    "revision": "6b93175074145b2d890e7037ca9c07d5dcbbdc05",
     "assets": [
       {
-        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/rjaq-linux-x86_64",
-        "digest": "sha256:dad6c64738190bf279803b1673313848530f46c7ecc42b9586bcff53badadac2",
-        "name": "rjaq-linux-x86_64"
+        "name": "rjaq-linux-x86_64",
+        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+        "digest": "sha256:649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5"
       },
       {
-        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/SHA256SUMS",
-        "digest": "sha256:9f1faf8326cddbae07911fe53cfa6704c90202360167f32e49df0b6f0300fb34",
-        "name": "SHA256SUMS"
+        "name": "SHA256SUMS",
+        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/SHA256SUMS",
+        "digest": "sha256:3d90eb774ace27df2aadb7986218ff99f2a9edfcb0af7943fc26ba61ff6b7239"
       },
       {
-        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/verification.zip",
-        "digest": "sha256:2f49301d2bc38062b2514a9b502a0a4929efbdddca245310f49968b227f828e7",
-        "name": "verification.zip"
+        "name": "verification.zip",
+        "browser_download_url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/verification.zip",
+        "digest": "sha256:c243bc32869802d1db2f3a439ff08d722a7d54355fe845a19989471bbc75b556"
       }
     ]
   },
   "rjaq": {
     "source": "https://github.com/Constantine3/rjaq",
-    "url": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/rjaq-linux-x86_64",
-    "sha256": "dad6c64738190bf279803b1673313848530f46c7ecc42b9586bcff53badadac2",
-    "build": "release",
-    "version": "0.18.0",
-    "files": {}
+    "files": {},
+    "version": "0.19.0",
+    "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+    "url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+    "build": "release"
   },
   "schema": 1,
-  "date": "2026-12-28",
+  "date": "2026-12-30",
   "platform": "Linux x86-64",
   "cpu": "AMD EPYC",
   "cores": 8,
@@ -42,13 +42,13 @@
     2,
     4,
     6,
-    16,
-    18,
-    20,
-    22
+    8,
+    10,
+    12,
+    14
   ],
   "seed": 617,
-  "formula_sha256": "cfbae442721455cd23a69f8fe2b7cad6c18ac7641d947cc96ac7fc9937346874",
-  "raw_sha256": "c0712561f2fd000794ff0d1323af12450a54f5829fa60c0ea17d6d92f96bf43b",
-  "tools_sha256": "489839584b5315c78ac089c1725896773e4104f76b0af24f0be8585e6eceb6b9"
+  "formula_sha256": "bf2ed45d3222162bb75891b4bccd7f9bfd516bbd3851782c781164482badeae8",
+  "raw_sha256": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
+  "tools_sha256": "4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b"
 }

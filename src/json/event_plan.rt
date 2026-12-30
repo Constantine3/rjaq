@@ -193,7 +193,23 @@ impl EventPlan {
         self.test.accepts(path, leaf)
     }
 
-    pub(super) fn mode<'a>(&self, accept: bool, count: &'a mut usize) -> StringMode<'a> {
+    #[total]
+    pub(super) fn mode<'a>(&self, accept: bool, count: &'a mut usize) -> StringMode<'a>
+        ensures rejected { accept ≡ false → result ≡ types.json-StringMode.Skip }
+        ensures count {
+            accept ≡ true → self.now.pick ≡ types.json-event_plan-Pick.Length →
+            result ≡ types.json-StringMode.Count count
+        }
+        ensures keep {
+            accept ≡ true →
+            (self.now.pick ≡ types.json-event_plan-Pick.Value ⊎ self.now.pick ≡ types.json-event_plan-Pick.Event) →
+            result ≡ types.json-StringMode.Event
+        }
+        ensures metadata {
+            (self.now.pick ≡ types.json-event_plan-Pick.Path ⊎ self.now.pick ≡ types.json-event_plan-Pick.Depth ⊎
+             self.now.pick ≡ types.json-event_plan-Pick.Width) → result ≡ types.json-StringMode.Skip
+        }
+    {
         if !accept { return StringMode::Skip; }
         match self.pick {
             Pick::Length => StringMode::Count(count),
@@ -211,6 +227,27 @@ impl EventPlan {
             Pick::Value => value.unwrap_or(Value::Null),
             Pick::Length => return Output::Measure(value.unwrap_or(Value::Null)),
         })
+    }
+}
+
+#[test]
+fn projection_decodes_only_the_requested_string_data() {
+    use super::{Reader, Syntax};
+    let text = r#""雪\u0041""#;
+    for (pick, rendered, length) in [
+        (Pick::Event, r#""雪A""#, 0), (Pick::Value, r#""雪A""#, 0),
+        (Pick::Length, "null", 2), (Pick::Path, "null", 0),
+        (Pick::Depth, "null", 0), (Pick::Width, "null", 0),
+    ] {
+        let plan = EventPlan { test: Test::All, pick };
+        for accept in [false, true] {
+            let mut count = 0;
+            let mut reader = Reader::new(text.as_bytes(), 0, Syntax::Input);
+            let value = reader.decode_string(plan.mode(accept, &mut count)).unwrap();
+            assert_eq!(super::stringify(&value).as_str(), if accept { rendered } else { "null" });
+            assert_eq!(count, if accept { length } else { 0 });
+            assert_eq!(reader.pos, text.len());
+        }
     }
 }
 

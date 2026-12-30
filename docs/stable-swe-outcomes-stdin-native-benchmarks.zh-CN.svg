@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 304" width="960" height="304" role="img" aria-labelledby="title desc">
-<title id="title">按模型汇总 SWE-smith 尝试结果 · 原生等价查询 · 文件重定向到标准输入 · 稳定版 · 2026-12-28</title>
+<title id="title">按模型汇总 SWE-smith 尝试结果 · 原生等价查询 · 文件重定向到标准输入 · 稳定版 · 2026-12-30</title>
 <desc id="desc">对数刻度 · 圆点为中位数，线段为最小值至最大值。越靠左越好。 2 项通过，另 1 项见结果表</desc>
 <style>
 text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
@@ -41,7 +41,7 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 </style>
 <rect class="paper" x=".5" y=".5" width="959" height="303" rx="14"/>
 <text x="24" y="37" class="name" text-anchor="start">按模型汇总 SWE-smith 尝试结果</text>
-<text x="936" y="37" class="foot" text-anchor="end">稳定版 · 2026-12-28</text>
+<text x="936" y="37" class="foot" text-anchor="end">稳定版 · 2026-12-30</text>
 <text x="24" y="69" class="detail" text-anchor="start">原生等价查询 · 文件重定向到标准输入</text>
 <text x="24" y="112" class="heading" text-anchor="start">工具</text>
 <text x="254" y="112" class="heading" text-anchor="start">耗时 (ms)</text>
@@ -59,15 +59,15 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 <text x="846.0" y="143" class="unit" text-anchor="middle">10000</text>
 <path class="grid" d="M846.0 155V248"/>
 <text x="24" y="188" class="tool focus" text-anchor="start">rjaq</text>
-<g><title>耗时 · 358.73 ms (356.40–359.56)</title><path class="interval selected" d="M316.37 182H316.80"/><circle class="point selected" cx="316.69" cy="182" r="5.5"/></g>
-<text x="574" y="188" class="focus" text-anchor="end">358.73</text>
-<g><title>峰值常驻内存 · 2.35 MiB (2.35–2.35)</title><path class="interval selected" d="M640.94 182H640.94"/><circle class="point selected" cx="640.94" cy="182" r="5.5"/></g>
+<g><title>耗时 · 358.95 ms (358.22–360.31)</title><path class="interval selected" d="M316.62 182H316.90"/><circle class="point selected" cx="316.72" cy="182" r="5.5"/></g>
+<text x="574" y="188" class="focus" text-anchor="end">358.95</text>
+<g><title>峰值常驻内存 · 2.35 MiB (2.35–2.35)</title><path class="interval selected" d="M640.98 182H640.98"/><circle class="point selected" cx="640.98" cy="182" r="5.5"/></g>
 <text x="940" y="188" class="focus" text-anchor="end">2.35</text>
 <text x="24" y="232" class="tool" text-anchor="start">sq</text>
-<g><title>耗时 · 3412.50 ms (3356.75–3474.61)</title><path class="interval" d="M426.43 226H428.12"/><circle class="point" cx="427.24" cy="226" r="5.5"/></g>
-<text x="574" y="232" class="" text-anchor="end">3412.50</text>
-<g><title>峰值常驻内存 · 1638.62 MiB (1637.23–1652.11)</title><path class="interval" d="M801.60 226H801.82"/><circle class="point" cx="801.62" cy="226" r="5.5"/></g>
-<text x="940" y="232" class="" text-anchor="end">1638.62</text>
+<g><title>耗时 · 3244.40 ms (3231.99–3281.34)</title><path class="interval" d="M424.57 226H425.31"/><circle class="point" cx="424.76" cy="226" r="5.5"/></g>
+<text x="574" y="232" class="" text-anchor="end">3244.40</text>
+<g><title>峰值常驻内存 · 1645.73 MiB (1639.55–1661.20)</title><path class="interval" d="M801.63 226H801.95"/><circle class="point" cx="801.72" cy="226" r="5.5"/></g>
+<text x="940" y="232" class="" text-anchor="end">1645.73</text>
 <path class="rule" d="M24 252H936"/>
 <text x="24" y="284" class="foot" text-anchor="start">对数刻度 · 圆点为中位数，线段为最小值至最大值。越靠左越好。</text>
 <text x="936" y="284" class="foot" text-anchor="end">2 项通过，另 1 项见结果表</text>

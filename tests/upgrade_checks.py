@@ -1,6 +1,7 @@
 """Offline fixtures for upgrade.py. No installed rjaq or network required."""
 
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import upgrade
 import discovery
 from upgrade import cases, cbor_edit_cases, compare, compare_discovery, differences, execute, identity, probe_discovery, probe_preflight, Result
 
@@ -254,6 +256,70 @@ sys.exit(2)
             files = replay[side]["files_hex"]
             self.assertEqual(len(files), 16)
             self.assertCountEqual(files.values(), ["78" * 4096] * 4 + [None] * 12)
+
+    def test_program_replaced_and_restored_during_launch(self):
+        # All three programs have the same version, size and observable behavior.
+        explain = next(c for c in cases() if c.name == "explain")
+        plan, = explain.expected.events["stdout"]
+        options = dict(schema=1, options=discovery.OPTIONS)
+        body = f"""
+if '--check' in sys.argv:
+    sys.exit()
+if '--explain' in sys.argv:
+    print({json.dumps(plan)!r})
+elif '--capabilities' in sys.argv:
+    print({json.dumps(options)!r})
+elif '-i' in sys.argv:
+    Path('n.cbor').write_bytes(b'1\\n')
+elif sys.argv[1:] == ['-c', '.', 'n.cbor']:
+    print('-18\\n10')
+else:
+    assert sys.argv[1:] == ['-ce', 'empty']
+    sys.exit(4)
+"""
+        before, after, spare = [self.program(label, body + "# " + label, "0.17.0") for label in "ABC"]
+        saved = self.root / "saved"
+        launch = subprocess.run
+        edit = next(cbor_edit_cases())
+
+        def replace(command, **kwargs):
+            if command[0] != target or command[1:] != trigger:
+                return launch(command, **kwargs)
+            calls.append(command)
+            target.rename(saved)
+            spare.rename(target)
+            try:
+                return launch(command, **kwargs)
+            finally:
+                target.rename(spare)
+                saved.rename(target)
+
+        for case, trigger, phase in [
+            ("exit-empty", ["--version"], "version"),
+            ("exit-empty", ["--check", "-n", "true"], "preflight"),
+            ("exit-empty", ["-ce", "empty"], "exit-empty"),
+            ("explain", explain.args, "explain"),
+            ("cbor-edit", edit.readback, edit.name + " readback"),
+            ("discovery", ["--capabilities"], "discovery"),
+        ]:
+            for side, target in (("before", before), ("after", after)):
+                with self.subTest(phase=phase, side=side):
+                    calls = []
+                    out = self.root / f"{side} {phase}"
+                    argv = ["upgrade.py", "--before", str(before), "--after", str(after), "--output", str(out),
+                            "--case", case, "--agent-cli", "both", "--discovery", "both"]
+                    with patch.object(sys, "argv", argv), patch.object(subprocess, "run", replace), \
+                            patch.object(upgrade, "cbor_edit_cases", return_value=[edit]), \
+                            patch("sys.stderr", new_callable=StringIO) as err, patch("sys.stdout", StringIO()), \
+                            self.assertRaises(SystemExit) as stopped:
+                        upgrade.main()
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertEqual(len(calls), 1)
+                    self.assertIn(f"{side}: program changed during {phase}", err.getvalue())
+                    self.assertNotIn(str(self.root), err.getvalue())
+                    self.assertFalse((out / "report.json").exists())
+        self.check(before, after, "exit-empty", 0)
+        self.check(before, before, "discovery", 0, profile="both")
 
     def test_equal_wrong_outputs_and_different_builds(self):
         wrong = self.legacy_program("wrong build", "print('secret', os.getcwd())")

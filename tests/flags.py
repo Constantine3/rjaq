@@ -57,6 +57,23 @@ class Flags(unittest.TestCase):
             self.check(["-c", query], data, expected)
             self.check(["-c", f". as $saved | {query} | ., $saved"], data, expected + data)
 
+    def test_slice_endpoints_and_reversed_assignment(self):
+        data = b"[0,1,2,3]\n"
+        self.check(["-c", ".[:2], .[2:], .[-3:-1], .[3:1], (.[3:1] = [9])"], data,
+                   b"[0,1]\n[2,3]\n[1,2]\n[]\n[0,1,2,9,3]\n")
+        self.check(["-c", ".[{}], (.[-1:-3] |= . + [9]), (.[9:-9] = [8])"], data,
+                   b"[0,1,2,3]\n[0,1,2,9,3]\n[0,1,2,3,8]\n")
+        self.check(["-c", ".[3:1], (.[3:1] = [9])"], b"[]\n", b"[]\n[9]\n")
+        self.check(["-c", ".[-18446744073709551615:18446744073709551615]"], data, data)
+
+    def test_slice_endpoints_on_raw_input_and_bytes(self):
+        # Raw input keeps the truncated final sequence together. Bytes use byte offsets.
+        data = b"a\xff\xc3\xa9\xe2\x82"
+        self.check(["-Rsj", ".[-1:]"], data, b"\xe2\x82")
+        self.check(["-Rsj", ".[1:3]"], data, b"\xff\xc3\xa9")
+        self.check(["-Rsc", ".[3:1]"], data, b'""\n')
+        self.check(["-j", ".[-1:]"], br'b"a\xff\xc3\xa9\xe2\x82"', b"\x82")
+
     def test_getpath_interleaves_paths_and_replacements(self):
         self.check(["-nc", '{} | [getpath([1,2][] | [input][]) |= input, [inputs]]'],
                    b'["a"] 2 ["b"] 4', b'[{"a":2,"b":4},[]]\n')
@@ -372,6 +389,44 @@ class Flags(unittest.TestCase):
         self.check(["--to", "toml"], data, toml)
         self.check(["--from", "toml", "-c"], toml, expected)
         self.check(["-c", "totoml | fromtoml"], data, expected)
+
+    def test_toml_closing_quotes(self):
+        for quote in ('"', "'"):
+            opening = "k=" + quote * 3 + "v"
+            for args in (["--from", "toml", "-c", "."], ["-Rsc", "fromtoml"]):
+                for run, ending in enumerate((quote + "x", quote * 2 + "x", "", quote, quote * 2), 1):
+                    suffix = "x" + quote * 3 if run < 3 else ""
+                    data = (opening + quote * run + suffix + "\n").encode()
+                    expected = json.dumps({"k": "v" + ending}, separators=(",", ":"))
+                    self.check(args, data, (expected + "\n").encode())
+                self.check(args, ("k=" + quote + "v" + quote + "\n").encode(), b'{"k":"v"}\n')
+                for run in range(2, 8):
+                    self.check(args, ("k=" + quote + "v" + quote * run + "\n").encode(), status=5)
+
+    def test_toml_excess_quotes_preserve_input(self):
+        for quote in (b'"', b"'"):
+            for run in (6, 7):
+                source = b"k=" + quote * 3 + b"v" + quote * run + b"\n"
+                for args, category in ((["--from", "toml", "."], "input"), (["-Rs", "fromtoml"], "evaluation")):
+                    with self.subTest(source=source, args=args), tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp, "config.toml")
+                        path.write_bytes(source)
+                        path.chmod(0o640)
+                        before = path.stat()
+                        edit = ["-i", "--to", "toml", *args, path]
+                        for command, data, file in [(args, source, "<stdin>"), (edit, b"", str(path))]:
+                            p = subprocess.run([self.program, "--json-errors", *command],
+                                               input=data, capture_output=True, timeout=5)
+                            self.assertEqual((p.returncode, p.stdout), (5, b""))
+                            expected = dict(kind="diagnostic", status=5, file=file, category=category,
+                                            message="too many quotes closing a TOML string")
+                            if category == "input":
+                                expected["code"] = "invalid_input"
+                            self.assertEqual(json.loads(p.stderr), expected)
+                        self.assertEqual(path.read_bytes(), source)
+                        self.assertEqual(path.stat().st_mode, before.st_mode)
+                        self.assertEqual(path.stat().st_ino, before.st_ino)
+                        self.assertEqual(list(Path(tmp).iterdir()), [path])
 
     def test_signed_json_tokens(self):
         self.check(["-c"], b"-012 -00 012 +012 -0.12 -0e1", b"-12\n0\n12\n12\n-0.12\n-0e1\n")
@@ -1397,6 +1452,7 @@ class Flags(unittest.TestCase):
             ('.c=[{"comment":"valid"},{"comment":"bad--dash"}]',
              "invalid XML comment content"),
             (r'.a={title:"a\u0001b"}', "invalid XML character"),
+            (r'.c=["valid", "a\ufffeb"]', "invalid XML character"),
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2546,6 +2602,17 @@ class Flags(unittest.TestCase):
             data.write_bytes(b'1\n"two"\n')
             self.check(["-nc", "--slurpfile", "x", data, "$x"], expected=b'[1,"two"]\n')
             self.check(["-cs", ".", data, data], expected=b'[1,"two"]\n' * 2)
+
+    def test_filter_word_boundaries(self):
+        self.check(["-n", "def def_x: 7; def_x"], expected=b"7\n")
+        self.check(["-n", "def def7: 9; def7-2"], expected=b"7\n")
+        self.check(["-n", "def foo::bar_x: 8; foo::bar_x"], expected=b"8\n")
+        bad = subprocess.run([self.program, "--json-errors", "-n", "a::"],
+                             input=b"", capture_output=True, timeout=10)
+        self.assertEqual((bad.returncode, bad.stdout), (3, b""))
+        error = json.loads(bad.stderr)
+        self.assertEqual((error["code"], error["byte"], error["message"]),
+                         ("invalid_filter", 3, "expected a qualified name at byte 3"))
 
     def test_module_declaration_order(self):
         with tempfile.TemporaryDirectory() as directory:

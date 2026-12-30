@@ -9,11 +9,23 @@ type Object = Vec<(String, Value)>;
 
 // XML 1.0 §2.3 defines S and Name independently of Unicode properties.
 // Some Unicode spaces (e.g. U+1680) can even start an attribute name.
-fn space(ch: char) -> bool {
+#[total]
+fn space(ch: char) -> bool
+    ensures separator { result ≡ true ↔ (ch ≡ 9 ⊎ ch ≡ 10 ⊎ ch ≡ 13 ⊎ ch ≡ 32) }
+{
     matches!(ch, ' ' | '\t' | '\r' | '\n')
 }
 
-fn name_start(ch: char) -> bool {
+#[total]
+fn name_start(ch: char) -> bool
+    ensures start {
+        result ≡ true ↔ (ch ≡ 58 ⊎ ch ≡ 95 ⊎ (65 ≤ ch × ch ≤ 90) ⊎ (97 ≤ ch × ch ≤ 122) ⊎
+            (0xc0 ≤ ch × ch ≤ 0xd6) ⊎ (0xd8 ≤ ch × ch ≤ 0xf6) ⊎ (0xf8 ≤ ch × ch ≤ 0x2ff) ⊎
+            (0x370 ≤ ch × ch ≤ 0x37d) ⊎ (0x37f ≤ ch × ch ≤ 0x1fff) ⊎ (0x200c ≤ ch × ch ≤ 0x200d) ⊎
+            (0x2070 ≤ ch × ch ≤ 0x218f) ⊎ (0x2c00 ≤ ch × ch ≤ 0x2fef) ⊎ (0x3001 ≤ ch × ch ≤ 0xd7ff) ⊎
+            (0xf900 ≤ ch × ch ≤ 0xfdcf) ⊎ (0xfdf0 ≤ ch × ch ≤ 0xfffd) ⊎ (0x10000 ≤ ch × ch ≤ 0xeffff))
+    }
+{
     matches!(ch, ':' | '_' | 'A'..='Z' | 'a'..='z')
         || matches!(
             ch as u32,
@@ -24,7 +36,13 @@ fn name_start(ch: char) -> bool {
         )
 }
 
-fn name_extra(ch: char) -> bool {
+#[total]
+fn name_extra(ch: char) -> bool
+    ensures extra {
+        result ≡ true ↔ (ch ≡ 45 ⊎ ch ≡ 46 ⊎ (48 ≤ ch × ch ≤ 57) ⊎ ch ≡ 0xb7 ⊎
+                         (0x300 ≤ ch × ch ≤ 0x36f) ⊎ (0x203f ≤ ch × ch ≤ 0x2040))
+    }
+{
     matches!(ch, '-' | '.' | '0'..='9' | '·' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
 }
 
@@ -309,8 +327,37 @@ fn check_name(name: &str, kind: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn xml_character(ch: u32) -> bool {
+#[total]
+fn xml_character(ch: u32) -> bool
+    ensures tab { ch ≡ 9 → result ≡ true }
+    ensures lf { ch ≡ 10 → result ≡ true }
+    ensures cr { ch ≡ 13 → result ≡ true }
+    ensures text { 32 ≤ ch → ch ≤ 55295 → result ≡ true }
+    ensures text_after_gap { 57344 ≤ ch → ch ≤ 65533 → result ≡ true }
+    ensures supplementary { 65536 ≤ ch → ch ≤ 1114111 → result ≡ true }
+    ensures below_tab { ch < 9 → result ≡ false }
+    ensures between_lf_cr { 10 < ch → ch < 13 → result ≡ false }
+    ensures before_text { 13 < ch → ch < 32 → result ≡ false }
+    ensures surrogate_gap { 55295 < ch → ch < 57344 → result ≡ false }
+    ensures noncharacter_gap { 65533 < ch → ch < 65536 → result ≡ false }
+    ensures above_unicode { 1114111 < ch → result ≡ false }
+{
     matches!(ch, 0x9 | 0xa | 0xd | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff)
+}
+
+#[test]
+fn xml_character_boundary_partition() {
+    for (ch, expected) in [
+        (0, false), (8, false), (9, true), (10, true), (11, false), (12, false),
+        (13, true), (14, false), (31, false), (32, true), (33, true),
+        (55294, true), (55295, true), (55296, false), (57343, false),
+        (57344, true), (57345, true), (65532, true), (65533, true),
+        (65534, false), (65535, false), (65536, true), (65537, true),
+        (1114110, true), (1114111, true),
+        (1114112, false), (u32::MAX, false),
+    ] {
+        assert_eq!(xml_character(ch), expected);
+    }
 }
 
 // The caller already split at '&'. Check only the start of this piece
@@ -617,4 +664,39 @@ pub(super) fn encode(v: &Value) -> Result<Vec<u8>, String> {
         return Err("invalid XML character".to_string());
     }
     Ok(out.into_bytes())
+}
+
+#[test]
+fn name_characters_and_xml_separators() {
+    for ch in [' ', '\t', '\r', '\n'] {
+        assert!(space(ch) && !name_start(ch) && !name_extra(ch));
+    }
+    for ch in ['\u{85}', '\u{a0}', '\u{1680}', '\u{2028}'] {
+        assert!(!space(ch));
+    }
+    // The XML name ranges have gaps that a general Unicode classifier misses.
+    for (lo, hi) in [
+        (0x3au32, 0x3a), (0x41, 0x5a), (0x5f, 0x5f), (0x61, 0x7a),
+        (0xc0, 0xd6), (0xd8, 0xf6), (0xf8, 0x2ff), (0x370, 0x37d),
+        (0x37f, 0x1fff), (0x200c, 0x200d), (0x2070, 0x218f), (0x2c00, 0x2fef),
+        (0x3001, 0xd7ff), (0xf900, 0xfdcf), (0xfdf0, 0xfffd), (0x10000, 0xeffff),
+    ] {
+        for point in [lo, hi] {
+            let ch = char::from_u32(point).unwrap();
+            assert!(name_start(ch) && !name_extra(ch));
+        }
+        for point in [lo.saturating_sub(1), hi.saturating_add(1)] {
+            if let Some(ch) = char::from_u32(point) { assert!(!name_start(ch)); }
+        }
+    }
+    for ch in ['-', '.', '0', '9', '·', '\u{300}', '\u{36f}', '\u{203f}', '\u{2040}'] {
+        assert!(name_extra(ch) && !name_start(ch));
+    }
+    for ch in [',', '/', ':', '¶', '¸', '\u{2ff}', '\u{370}', '\u{203e}', '\u{2041}'] {
+        assert!(!name_extra(ch));
+    }
+    assert!(parse("<\u{1680}a·\rkey-1='v'/>", &mut |_| Ok(())).is_ok());
+    for invalid in ["<-a/>", "<·a/>", "<a 0key='v'/>", "<a\u{a0}key='v'/>", "<\u{f0000}/>"] {
+        assert!(parse(invalid, &mut |_| Ok(())).is_err());
+    }
 }

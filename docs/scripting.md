@@ -229,6 +229,11 @@ exits with status 0 and emits three quoted strings, encoding the
 embedded NUL as the ASCII escape `\u0000` (`5c 75 30 30 30 30`) so only
 each trailing `00` byte marks a record boundary.
 
+Since 0.19.0, when `--max-group-bytes` stages output for `--raw-output0`,
+a grouped addition, field lookup or `--max-groups` failure takes precedence
+over a NUL in a staged string. The command discards those results and exits 5.
+If grouping succeeds, the unescaped NUL still causes status 2.
+
 ## Repeated argument names
 
 For valid inputs, if the same name is bound more than once with `--arg`,
@@ -258,6 +263,14 @@ fail the command even when a later binding wins: `-nc --argjson x 2 --rawfile x 
 status 2 on rjaq, with empty stdout and an error on stderr, while jq prints
 `[2,2]` and exits with status 0. An invalid earlier `--argjson x '{' --argjson x 2` fails on rjaq with status 5.
 
+## Reading environment variables
+
+On Linux, rjaq 0.19.0 and later omit variables with invalid UTF-8 names or values
+from both `$ENV` and `env`. If `RQCHECK` has an invalid value,
+`rjaq -nc '$ENV | [has("RQCHECK"), .RQCHECK]'` prints `[false,null]`.
+rjaq preserves a literal U+FFFD in a valid name. It does not substitute
+that character for malformed bytes or change the process environment.
+
 ## Output buffering and diagnostics
 
 ```sh
@@ -286,8 +299,8 @@ the temporary file for `-o`, rjaq 0.15.0 reports the destination in `file`
 exactly as supplied. The same applies to the single `usage` diagnostic
 when `-i` and `-o` conflict.
 
-On Linux, command-line arguments, including file names, must be valid UTF-8.
-rjaq checks them in order, so an earlier option error takes precedence.
+On Linux, rjaq 0.19.0 and later report invalid UTF-8 in command-line arguments,
+including file names. Arguments are checked in order, so an earlier option error takes precedence.
 If an argument fails this check, rjaq exits with status 2 and empty stdout
 before `-o` or `-i` can create or replace a file. If rjaq has already parsed
 `--json-errors`, it writes one `usage` diagnostic to stderr. Otherwise it
@@ -311,6 +324,10 @@ space with live buffers and can exhaust the remaining budget. Enabling
 spill may free enough space in that case, but cannot fit a single row
 larger than the entire budget. `group_budget_exceeded` alone does not
 predict whether retrying with spill will work.
+
+With `--no-spill`, a different buffer allocation can change which operation fails first.
+When upgrading, handle both `spill_disabled` and `group_budget_exceeded` for status `5`.
+A wider budget sweep of the [three-key example](https://github.com/Constantine3/rjaq/issues/686) shows both changes.
 
 A recovered record keeps `recoverable` set to `true` and `status` set to `0`.
 User errors from `error(...)` and statistics never receive these codes.
@@ -470,13 +487,15 @@ The 0.16.0 and 0.17.0 releases lack discovery but the escape probe gives
 cannot establish that an option is absent. Keep the [upgrade tests](../tests/upgrade.py)
 for actual behavior.
 
-From the repository root, compare the verified 0.17.0 download (`previous`)
-with 0.18.0 (`current`). Use fresh
-directories. The second command replays just the inventory check.
+For 0.17.0 to 0.18.0, use `--discovery after`. For 0.18.0 (`previous`) to
+0.19.0 (`current`), both downloads list options. The new `--max-row-bytes`
+entry counts as one `addition`. Run these commands with the verified binaries
+from the repository root, using fresh directories. The second command
+replays just the inventory check.
 
 ```sh
-python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --discovery after --output forward
-python3 tests/upgrade.py --before "$previous" --after "$current" --discovery after --case discovery --output replay
+python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --discovery both --output forward
+python3 tests/upgrade.py --before "$previous" --after "$current" --discovery both --case discovery --output replay
 ```
 
 Pin `--discovery` independently of `--agent-cli`. Use `neither` for
@@ -495,7 +514,7 @@ the current source list exactly. A previous release can have fewer names.
 
 ## Limit the size of a CSV or TSV record
 
-Use `--max-row-bytes N` with a positive integer. By default, records have no size limit.
+In 0.19.0 and later, `--max-row-bytes N` accepts a positive integer. The default is unlimited.
 The budget starts again with each logical record. Quotes, separators, escapes, multibyte text,
 a lone CR and newlines inside CSV quotes all count at their original byte lengths.
 Only the final LF or CRLF is free. A trailing CR may require another byte or EOF to decide.
@@ -529,14 +548,13 @@ results can already be on stdout. Malformed JSON and truncated CBOR still
 return 5 with category `input` and code `invalid_input`.
 
 The 0.17.0 release can report 5 with category `input` or `evaluation` for
-the same read failure. On Linux, run this separate check with 0.18.0 (`current`)
-and another build expected to have the fix (`candidate`). It reads one CSV row
-and then a directory.
+the same read failure. On Linux, run this separate check with 0.18.0 (`previous`)
+and 0.19.0 (`current`). It reads one CSV row and then a directory.
 Using the published 0.17.0 as either side should fail that side's check.
 The default release cases stay unchanged.
 
 ```sh
-python3 tests/upgrade.py --before "$current" --after "$candidate" --case record-io --output record-io
+python3 tests/upgrade.py --before "$previous" --after "$current" --case record-io --output record-io
 ```
 
 ## Keep CBOR output when editing a file

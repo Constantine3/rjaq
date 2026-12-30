@@ -1,8 +1,9 @@
-"""Exercise the source inventory without Bazel, Git history or external packages."""
+"""Exercise the source inventory and coverage comparison on synthetic inputs."""
 
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import contract_coverage as contracts
+import contract_delta as delta
 
 
 class Inventory(unittest.TestCase):
@@ -204,6 +206,183 @@ class Inventory(unittest.TestCase):
         for metric, floor in dict(with_ensures=58, ensures=249, with_requires=6,
                                   requires=6, total=55).items():
             self.assertGreaterEqual(report["production"][metric], floor, metric)
+
+
+class CoverageChange(unittest.TestCase):
+    def test_exact_fraction_and_empty_inventory(self):
+        def ratio(marked, all_functions):
+            return dict(with_ensures=marked, functions=all_functions)
+
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            delta.compare(ratio(1, 3), ratio(2, 6))
+            delta.compare(ratio(1, 3), ratio(2, 5))
+            with self.assertRaisesRegex(ValueError, "decreased"):
+                delta.compare(ratio(66, 1109), ratio(66, 1110))
+            for old, new in [((0, 0), (1, 1)), ((1, 1), (0, 0))]:
+                with self.assertRaisesRegex(ValueError, "empty"):
+                    delta.compare(ratio(*old), ratio(*new))
+        self.assertIn("66/1109 (5.95%) -> 66/1110 (5.95%)", log.getvalue())
+
+    def test_required_comparison(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        checks = workflow.split("\n  checks:\n", 1)[1].split("\n  core:\n", 1)[0]
+        self.assertIn("          fetch-depth: 2\n", checks)
+        self.assertIn("          ./scripts/ci.sh check\n          python3 scripts/contract_delta.py --ci\n", checks)
+
+    def test_event_identity(self):
+        a, b, c, d = (x * 40 for x in "abcd")
+        pr = {"pull_request": {"base": {"sha": a}, "head": {"sha": b}}}
+        push = {"before": a, "after": c}
+        self.assertEqual(delta.event_base("pull_request", pr, c, c, [a, b]), a)
+        self.assertEqual(delta.event_base("push", push, c, c, [a, b]), a)
+        self.assertEqual(delta.event_base("workflow_dispatch", {}, c, c, [b]), b)
+        for event, body, head, parents in [
+                ("pull_request", pr, d, [a, b]), ("pull_request", pr, c, [b, a]),
+                ("pull_request", pr, c, [a, b, d]), ("pull_request", pr, c, [a]),
+                ("push", push, c, [b]), ("push", dict(push, after=b), c, [a]),
+                ("workflow_dispatch", {}, c, []), ("invalid", {}, c, [a])]:
+            with self.subTest(event=event, head=head, parents=parents), self.assertRaises(ValueError):
+                delta.event_base(event, body, c, head, parents)
+
+    def test_behind_pr_checks_actual_merge_parent(self):
+        # Pin both sides of the real merge even if the event names the fork
+        # point. The tip of main has higher coverage than the fork point.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for who in ("AUTHOR", "COMMITTER"):
+                env[f"GIT_{who}_NAME"] = "fixture"
+                env[f"GIT_{who}_EMAIL"] = "test@example.invalid"
+
+            def git(*args, data=""):
+                return subprocess.check_output(["git", *args], cwd=root, env=env,
+                                               input=data, text=True).strip()
+
+            def revision(source, subject, *parents):
+                blob = git("hash-object", "-w", "--stdin", data=source)
+                src = git("mktree", data=f"100644 blob {blob}\tmain.rt\n")
+                tree = git("mktree", data=f"040000 tree {src}\tsrc\n")
+                links = [arg for p in parents for arg in ("-p", p)]
+                return git("commit-tree", tree, *links, "-m", subject)
+
+            git("init", "--bare", "--quiet")
+            plain = "fn a() {}\n"
+            proved = "fn a() ensures rule { true } {}\n"
+            old = revision(plain, "older")
+            fork = revision(plain, "fork", old)
+            base = revision(proved, "main", fork)
+            tip = revision(plain, "feature", fork)
+            good = revision(proved, "merge", base, tip)
+            bad = revision(proved + "fn b() {}\n", "dilution", base, tip)
+            another = revision(plain, "same tree", old)
+            left = revision(plain, "left", base, tip)
+            right = revision(plain, "right", tip, base)
+            cross = revision(plain, "ambiguous", left, right)
+            git("update-ref", "refs/heads/integration", good)
+            git("update-ref", "refs/heads/ambiguous", cross)
+            git("update-ref", "refs/heads/diluted", bad)
+            shallow = root / "shallow.git"
+            git("clone", "--bare", "--quiet", "--depth=2", "--no-single-branch", root.as_uri(), str(shallow))
+            # Route the history fetch to the fixture. Forbid any network transport.
+            path = root / "event.json"
+            env.update(GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(path),
+                       GITHUB_STEP_SUMMARY=str(root / "summary.md"),
+                       GITHUB_REPOSITORY="fixture/project", GIT_ALLOW_PROTOCOL="file",
+                       GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{root.as_uri()}.insteadOf",
+                       GIT_CONFIG_VALUE_0="https://github.com/fixture/project.git")
+            self.assertEqual(git("-C", str(shallow), "rev-parse", "--is-shallow-repository"), "true")
+
+            def compare(sha, expected=None, *, reported=fork, pr_head=tip,
+                        ref="refs/pull/17/merge", folder=shallow):
+                git("-C", str(folder), "update-ref", "--no-deref", "HEAD", sha)
+                path.write_text(json.dumps({"number": 17, "pull_request": {
+                    "base": {"sha": reported}, "head": {"sha": pr_head},
+                }}), encoding="utf-8")
+                run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/contract_delta.py"), "--ci"],
+                                     cwd=folder, env=dict(env, GITHUB_SHA=sha, GITHUB_REF=ref),
+                                     text=True, capture_output=True)
+                self.assertEqual(run.returncode, int(expected is not None), run)
+                if expected:
+                    self.assertIn(expected, run.stderr)
+                return run.stdout
+
+            self.assertIn(f"{base} -> {good}", compare(good))
+            self.assertIn(f"{base} -> {good}", compare(good, folder=root))
+            self.assertIn("1/1 (100.00%) -> 1/2", compare(bad, "coverage decreased"))
+            for mismatched in (old, another, tip):
+                compare(good, "parents differ", reported=mismatched)
+            for point in (base, tip):
+                compare(cross, "parents differ", reported=point, pr_head=right)
+            self.assertEqual((root / "summary.md").read_text().count("decreased"), 1)
+            compare(good, "parents differ", pr_head=another)
+            compare(good, "parents differ", ref="refs/pull/18/merge")
+            self.assertEqual(git("-C", str(shallow), "rev-parse", "--is-shallow-repository"), "true")
+            env["GIT_CONFIG_KEY_0"] = f"url.{(root / 'missing').as_uri()}.insteadOf"
+            compare(good, "comparison failed")
+            self.assertIn(f"{base} -> {good}", compare(good, reported=base))
+
+    def test_trees_and_fresh_declaration_baseline(self):
+        # Synthetic objects only. No checkout, user repository or network needed.
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for who in ("AUTHOR", "COMMITTER"):
+                env[f"GIT_{who}_NAME"] = "fixture"
+                env[f"GIT_{who}_EMAIL"] = "test@example.invalid"
+
+            def git(*args, data=""):
+                return subprocess.check_output(["git", *args], cwd=tmp, env=env,
+                                               input=data, text=True).strip()
+
+            git("init", "--bare", "--quiet")
+
+            def tree(text, mode="100644"):
+                oid = git("hash-object", "-w", "--stdin", data=text)
+                src = git("mktree", data=f"{mode} blob {oid}\tmain.rt\n")
+                return git("mktree", data=f"040000 tree {src}\tsrc\n")
+
+            def revision(src, message, *parents):
+                links = [arg for p in parents for arg in ("-p", p)]
+                return git("commit-tree", src, *links, "-m", message)
+
+            one = "fn a() ensures first { true } {}\n"
+            plain = "#[total] fn b() {}\n"
+            base = revision(tree(one), "base")
+            head = revision(tree(one + plain), "head", base)
+            twin = revision(tree(one + plain), "same tree, other commit", base)
+            path = Path(tmp) / "event.json"
+            summary = Path(tmp) / "summary.md"
+            env.update(GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(path),
+                       GITHUB_STEP_SUMMARY=str(summary))
+
+            def check(candidate, expected, second=head, first=base):
+                sha = revision(candidate, "test merge", base, second)
+                git("update-ref", "HEAD", sha)
+                path.write_text(json.dumps({"pull_request": {
+                    "base": {"sha": first}, "head": {"sha": head},
+                }}), encoding="utf-8")
+                cmd = [sys.executable, "-B", str(ROOT / "scripts/contract_delta.py"), "--ci"]
+                run = subprocess.run(cmd, cwd=tmp, env=dict(env, GITHUB_SHA=sha),
+                                     text=True, capture_output=True)
+                self.assertEqual(run.returncode, int(expected is not None), run)
+                if expected:
+                    self.assertIn(expected, run.stderr)
+                return run.stdout
+
+            # Totals, extra clauses and test functions cannot hide dilution.
+            self.assertIn("1/1 (100.00%) -> 1/1", check(tree(one + "#[test] fn test() {}"), None))
+            two = one.replace("first { true }", "first { true } ensures second { true }")
+            for body in (one + plain, two + plain, plain + "#[test] " + one):
+                report = contracts.inventory_sources({"src/main.rt": body.encode()})
+                tsv = Path(tmp) / "contract-baseline.tsv"
+                tsv.write_text(contracts.baseline(report), encoding="utf-8")
+                contracts.check(report, tsv)
+                check(tree(body), "coverage decreased")
+            self.assertEqual(summary.read_text(encoding="utf-8").count("decreased"), 3)
+            check(tree(one), "parents differ", second=twin)
+            check(tree(one), "parents differ", first="e" * 40)
+            check(tree("target", "120000"), "regular Rattle file")
+            check(tree("mod absent;"), "missing Rattle source")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,24 @@ use crate::json::{self, Value};
 
 use super::{escape, pop};
 
+// Five quotes can end a string, but a sixth is always an error.
+#[derive(Drop)]
+struct QuoteRun {
+    full: bool,
+    closes: bool,
+    keep: usize,
+}
+
+#[total]
+fn quote_run(run: usize) -> QuoteRun
+    ensures limit { result.full ≡ false ↔ run < 5 }
+    ensures close { result.closes ≡ true ↔ 3 ≤ run × run ≤ 5 }
+    ensures content { run < 3 → result.keep ≡ run }
+    ensures trailing { 3 ≤ run → run ≤ 5 → 3 + result.keep ≡ run }
+{
+    QuoteRun { full: run >= 5, closes: run >= 3 && run <= 5, keep: run % 3 }
+}
+
 fn string(s: &mut &str, quote: char) -> Result<String, String> {
     let multiline = if quote == '"' {
         s.starts_with("\"\"")
@@ -34,15 +52,16 @@ fn string(s: &mut &str, quote: char) -> Result<String, String> {
             let mut run = 1usize;
             while let Some(tail) = s.strip_prefix(quote) {
                 *s = tail;
-                if run >= 5 {
+                if quote_run(run).full {
                     return Err("too many quotes closing a TOML string".to_string());
                 }
                 run += 1;
             }
-            for _ in 0..run % 3 {
+            let quotes = quote_run(run);
+            for _ in 0..quotes.keep {
                 out.push(quote);
             }
-            if run >= 3 {
+            if quotes.closes {
                 break;
             }
         } else if quote == '"' && ch == '\\' {
@@ -107,4 +126,29 @@ pub(super) fn statements(input: &str) -> Result<Vec<String>, String> {
         lines.push(line);
     }
     Ok(lines)
+}
+
+#[test]
+#[unconfined]
+fn toml_quote_runs() {
+    for q in ["\"", "'"] {
+        let delimiter = q.repeat(3);
+        // A short run needs a suffix and a real closing delimiter.
+        for (run, keep, suffix) in [(1, 1, "x"), (2, 2, "x"), (3, 0, ""), (4, 1, ""), (5, 2, "")] {
+            let end = if suffix.is_empty() { "" } else { delimiter.as_str() };
+            let input = format!("k={}v{}{}{}\n", delimiter, q.repeat(run), suffix, end);
+            let expected = format!("v{}{}", q.repeat(keep), suffix);
+            let Value::Object(row) = super::toml(&input).unwrap() else { panic!("expected a table"); };
+            assert!(matches!(row.field(&"k".to_string()), Some(Value::Str(s)) if s == &expected));
+        }
+        for run in [6, 7] {
+            let input = format!("k={}v{}\n", delimiter, q.repeat(run));
+            let error = super::toml(&input).err().unwrap();
+            assert_eq!(error, "too many quotes closing a TOML string");
+        }
+        for run in 1..=7 {
+            let input = format!("k={}v{}\n", q, q.repeat(run));
+            assert_eq!(super::toml(&input).is_ok(), run == 1);
+        }
+    }
 }
