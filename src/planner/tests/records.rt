@@ -148,6 +148,10 @@ fn first_serial_reason_for_all_record_modes() {
 fn parsed_options_reach_the_record_classifier() {
     for (args, expected) in [
         (vec![".n"], Ok(Local::FieldPath)),
+        (vec!["-s", ".n"], Err(Serial::InputMode)),
+        (vec!["--stream", ".n"], Err(Serial::InputMode)),
+        (vec!["-s", "--max-groups", "0", "group_by(.k) | length"], Err(Serial::InputMode)),
+        (vec!["-s", "--max-group-bytes", "64", "group_by(.k) | length"], Err(Serial::InputMode)),
         (vec!["--to", "json", ".n", "one.json"], Ok(Local::FieldPath)),
         (vec!["-e", ".n"], Err(Serial::ExitStatus)),
         (vec!["-i", ".n", "one.json"], Err(Serial::OutputMode)),

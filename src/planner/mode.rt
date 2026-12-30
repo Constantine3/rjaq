@@ -27,7 +27,17 @@ pub(super) enum FirstStage {
 }
 
 impl Mode {
-    pub(super) fn new(format: &str, opts: &Options) -> Self {
+    // The string model exposes the UTF-8 bytes of the resolved format ("json").
+    #[total]
+    pub(super) fn new(format: &str, opts: &Options) -> Self
+        ensures json { result.json ≡ true ↔ format.now ≡ [ 106, 115, 111, 110 ] }
+        ensures seq { result.seq ≡ opts.now.seq }
+        ensures stream { result.stream ≡ opts.now.stream }
+        ensures null_input { result.null_input ≡ opts.now.null_input }
+        ensures slurp { result.slurp ≡ opts.now.slurp }
+        ensures groups { result.groups ≡ true ↔ opts.now.max_groups ≢ None }
+        ensures bytes { result.bytes ≡ true ↔ opts.now.max_group_bytes ≢ None }
+    {
         Self {
             json: format == "json",
             seq: opts.seq,
@@ -150,5 +160,24 @@ impl Mode {
         if self.bytes { return Some(Limit::Bytes); }
         if self.groups { return Some(Limit::Groups); }
         None
+    }
+}
+
+#[test]
+fn constructor_preserves_all_seven_input_facts() {
+    for bits in 0u8..128 {
+        let mut opts = super::tests::options(bits);
+        // At this boundary even Some(0) is present. The CLI only accepts
+        // zero for the group count, not for the byte budget.
+        opts.max_groups = opts.max_groups.map(|_| 0);
+        opts.max_group_bytes = opts.max_group_bytes.map(|_| 0);
+        let mode = Mode::new(opts.from.as_deref().unwrap(), &opts);
+        assert_eq!(mode.json, bits & 64 != 0);
+        assert_eq!(mode.seq, bits & 32 != 0);
+        assert_eq!(mode.stream, bits & 16 != 0);
+        assert_eq!(mode.null_input, bits & 8 != 0);
+        assert_eq!(mode.slurp, bits & 4 != 0);
+        assert_eq!(mode.groups, bits & 2 != 0);
+        assert_eq!(mode.bytes, bits & 1 != 0);
     }
 }
