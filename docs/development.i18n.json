@@ -16,8 +16,8 @@
       "Developing rjaq [1]",
       "Build [1]"
     ],
-    "en": "4509a32149c99ea48b290c1a28f36651f25aa4425d3a1e6449c27ee660ee62d2",
-    "zh-CN": "c2a4adadff55c922d012b4c17ae25865b3880944decbd2cc4278f00d45009e03"
+    "en": "d85f1db12e77273767fbfc5d4d3064a271abc5ec7887159d470a38ff2d7c306b",
+    "zh-CN": "a3aaf2eea20e17b72889ef6df19341ddfd99454f461a93cbd22de88cb4fddedf"
   },
   {
     "path": [
@@ -41,8 +41,8 @@
       "Formal verification with Rattle [1]",
       "Review Rattle contracts [1]"
     ],
-    "en": "8fd0112a29d17f4592e58490fbc71e2d096ad5cd95a01a4c556ad0cbade94431",
-    "zh-CN": "740ce0ec802f154e96ec77a3743ad45880b452c7902306bd38c44d9ecc9d73a1"
+    "en": "be55be71b14f96e6a9f80ab9eea3d3c4f6e5d2dd43436e02165acb73b1c6a809",
+    "zh-CN": "d97aa1ead0db040c7eac13898d910e36c191305bc67f8deb39da147be46cf4cf"
   },
   {
     "path": [
@@ -50,8 +50,8 @@
       "Formal verification with Rattle [1]",
       "Examples of checked contracts [1]"
     ],
-    "en": "6812f889d2a3db2985be28ab9c2511d182ffde889edff150c58cde339cfb22c3",
-    "zh-CN": "54f7a18df57f9f9da46ad43cd9be46949bb88cf02fec18555ed0df441f1c3f15"
+    "en": "d14eafdf4245f57e030c7a3b49e8026b899a909d968af173b503aca301e2b3ad",
+    "zh-CN": "00d01200ddd78c6f1b3354b4a4240ccea3559748692ac0233de500906223ea73"
   },
   {
     "path": [
@@ -67,8 +67,8 @@
       "Developing rjaq [1]",
       "Tests [1]"
     ],
-    "en": "6e7f1164699898ac71bec579dad3bab85f1df51231a365be6554b7edf7848719",
-    "zh-CN": "81a13391af3fc54b5d3fbe9179df1194743a076fd7041eaeb2de689a8354dbba"
+    "en": "6b674369253bccf3bf8793251f3c9e359ba374992abbe117513c5eb69865407a",
+    "zh-CN": "988c4cfee3e5c6a7d47755500c47c53453ea36d8c5be2b6cbbea968e5f9ec3f1"
   },
   {
     "path": [
@@ -95,8 +95,8 @@
       "Tests [1]",
       "Compare memory and time by workload [1]"
     ],
-    "en": "4eca5b1bf93e66c08f29b288de165cdc4aaccebcc92c64f7623fda4f4ca90af5",
-    "zh-CN": "0540bc3c489ce48a118d263163627ca65f3cfdb4c07f5b4c01be3345282b01f5"
+    "en": "2aa9a9cd3bb2c2285f559f8928ded833dcffd162a0080f96569bd27ae86ae031",
+    "zh-CN": "bd9a9da3b02622aaf2f690a523679bd243666f7b1857fbeeee527b53de7dc413"
   },
   {
     "path": [
@@ -140,7 +140,7 @@
       "Tests [1]",
       "Local verification and benchmarks [1]"
     ],
-    "en": "9c3c4fed83e91a31e5c7653339c05e61e8346f6ef615c80a83ad0215365cb110",
-    "zh-CN": "eb3f8bb1bc05b4f6771d43a65b4de880d110750e1b9d72cc6508be3d71768c69"
+    "en": "87a67a544a61e32d571ee545089185ed196095eb2adda2c58add2638ae8e5713",
+    "zh-CN": "67f3dd0d369f1fdce7f7edaaa2cf1fa96c04e11265e9fb9efeda815aaeb7f069"
   }
 ]

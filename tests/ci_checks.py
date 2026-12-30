@@ -1,5 +1,6 @@
 """Exercise the PR job in an isolated tree with deliberately broken inputs."""
 
+from collections import Counter
 import importlib
 import json
 import os
@@ -1045,23 +1046,40 @@ def check_portable_doc_paths():
 
     print("Portable documentation path checks passed")
 
-def main():
-    check_core_timings()
-    check_portable_doc_paths()
-    check_maintainer_commands()
-    check_release_runbook()
-    subprocess.run([sys.executable, ROOT / "tests/planner_checks.py"], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/jsonl_inventory_checks.py"], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/semantics_checks.py"], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/build_comparison_checks.py"], check=True)
-    check_floating_answers()
-    for suite in ("stable_checks", "stable_evidence_checks", "stable_report_checks",
-                  "benchmark_history_checks", "benchmark_sections_checks", "doc_lengths_checks",
-                  "contract_checks"):
-        subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/verify_checks.py"], check=True)
-    with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
-        work = Path(tmp)
+
+def dispatch(tests, steps):
+    steps = tuple(steps)
+    # ci_checks is this entry point. doc_review_checks is imported above.
+    # CI runs release_checks in its own step.
+    separate = {"ci_checks.py", "doc_review_checks.py", "release_checks.py"}
+    inventory = {path.name for path in tests.glob("*_checks.py") if path.is_file()}
+    counts = Counter(step for step in steps if isinstance(step, str))
+    for name in counts:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or name != path.as_posix():
+            raise SystemExit(f"expected a relative suite name without aliases: {name}")
+    problems = []
+    for reason, names in (
+        ("unregistered", inventory - separate - counts.keys()),
+        ("missing", [name for name in counts if not (tests / name).is_file()]),
+        ("duplicate", [name for name in counts if counts[name] > 1]),
+        ("excluded", separate & counts.keys()),
+    ):
+        if names:
+            problems.append(f"{reason} suites: {', '.join(sorted(names))}")
+    if problems:
+        raise SystemExit("\n".join(problems))
+
+    for step in steps:
+        if isinstance(step, str):
+            print(f"Running tests/{step}", flush=True)
+            subprocess.run([sys.executable, tests / step], check=True)
+        else:
+            step()
+
+
+def offline_steps(work):
+    def check_inputs():
         for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
@@ -1141,19 +1159,38 @@ def main():
         check_benchmarks(work, check)
         check_standalone_suites(work)
         check_compiler_mismatch(work)
-        subprocess.run([sys.executable, ROOT / "tests/native_checks.py"], check=True)
+
+    def replay_failures():
         check_differential_failure(work)
         check_limit_replays(work)
         check_planner_failure(work)
-    subprocess.run([sys.executable, "scripts/readme_demo.py", "--check"], cwd=ROOT, check=True)
-    for suite in ("release_branch_checks", "release_ci_checks", "release_bench_checks",
-                  "upgrade_checks", "bench_ai", "bench_queries", "survey_checks",
-                  "streaming_paths", "upstream/test_log"):
-        print(f"Running tests/{suite}.py", flush=True)
-        subprocess.run([sys.executable, ROOT / f"tests/{suite}.py"], check=True)
+
+    def check_demo():
+        subprocess.run([sys.executable, "scripts/readme_demo.py", "--check"], cwd=ROOT, check=True)
+
+    # Only explicitly named files run. Keep in-process checks in their original order.
+    return (
+        "merge_queue_checks.py", "dispatch_checks.py",
+        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_release_runbook,
+        "planner_checks.py", "jsonl_inventory_checks.py",
+        "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
+        check_floating_answers,
+        "stable_checks.py", "stable_evidence_checks.py", "stable_report_checks.py",
+        "changelog_merge_checks.py",
+        "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
+        "contract_checks.py", "peer_build_checks.py", "verify_checks.py",
+        check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
+        "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
+        "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",
+        "streaming_paths.py", "upstream/test_log.py",
+    )
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
+        dispatch(ROOT / "tests", offline_steps(Path(tmp)))
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
 
 
 if __name__ == "__main__":
-    subprocess.run([sys.executable, ROOT / "tests/merge_queue_checks.py"], check=True)
     main()

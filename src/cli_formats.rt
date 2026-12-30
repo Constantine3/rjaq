@@ -94,7 +94,14 @@ pub fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Value>, cli
     }
 }
 
-pub(crate) fn whole_text(format: &str) -> bool {
+// UTF-8 bytes of yaml, toml and xml. The yaml-stream reader handles one document at a time.
+#[total]
+pub(crate) fn whole_text(format: &str) -> bool
+    ensures formats {
+        result ≡ true ↔ (format.now ≡ [ 121, 97, 109, 108 ] ⊎
+                         format.now ≡ [ 116, 111, 109, 108 ] ⊎ format.now ≡ [ 120, 109, 108 ])
+    }
+{
     matches!(format, "yaml" | "toml" | "xml")
 }
 
@@ -114,4 +121,14 @@ pub fn parse(format: &str, bytes: &[u8], emit: &mut Emit<'_>) -> Result<(), Stri
         emit(&item)?;
     }
     Ok(())
+}
+
+#[test]
+fn whole_text_excludes_streaming_and_unknown_formats() {
+    for format in ["yaml", "toml", "xml"] {
+        assert!(whole_text(format));
+    }
+    for format in ["yaml-stream", "yml", "YAML", "yaml ", "json", "cbor", "csv", "tsv", "logfmt", ""] {
+        assert!(!whole_text(format));
+    }
 }

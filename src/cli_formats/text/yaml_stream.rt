@@ -10,6 +10,19 @@ pub(crate) struct YamlStream {
     start: Vec<u8>,
 }
 
+// A bare "---" at the end of a buffer could still be "---x".
+// Measure the current line after stripping its optional BOM.
+#[total]
+fn starts_next_document(line: usize, marker: bool, eof: bool, width: usize) -> bool
+    ensures first_line { line ≡ 0 → result ≡ false }
+    ensures content { marker ≡ false → result ≡ false }
+    ensures pending { eof ≡ false → width ≤ 3 → result ≡ false }
+    ensures terminal { 0 < line → marker ≡ true → eof ≡ true → result ≡ true }
+    ensures separator { 0 < line → marker ≡ true → 3 < width → result ≡ true }
+{
+    line > 0 && (eof || width > 3) && marker
+}
+
 impl YamlStream {
     fn frame(&mut self, reader: &mut dyn BufRead) -> Result<Vec<u8>, Failure> {
         let mut doc = std::mem::take(&mut self.start);
@@ -43,8 +56,7 @@ impl YamlStream {
             }
             let raw = doc.get(line..).ok_or_else(|| (5, "invalid YAML boundary".to_string()))?;
             let text = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
-            // A bare "---" at the end of a buffer could still be "---x".
-            if line > 0 && (eof || text.len() > 3) && super::marker(text, b"---") {
+            if starts_next_document(line, super::marker(text, b"---"), eof, text.len()) {
                 self.start = doc.split_off(line);
                 break;
             }
@@ -108,5 +120,40 @@ fn lookahead_ends_at_the_separator_not_the_next_line_break() {
         assert_eq!(docs.start.as_slice(), marker.as_bytes());
         assert!(matches!(docs.next(&mut reader), Ok(Some(Value::Str(s))) if s.len() == 1024));
         assert!(docs.next(&mut reader).unwrap().is_none());
+    }
+}
+
+#[test]
+#[unconfined]
+fn split_start_marker_waits_for_a_separator_or_eof() {
+    use std::io::{BufReader, Cursor, Seek};
+    // A 5-byte buffer ends at "7\n---", or 8 bytes with the BOM.
+    // Positions count consumed bytes, including any saved lookahead.
+    for (input, first, boundary, second, end) in [
+        ("7\n---x\n--- 3\n", r#""7 ---x""#, 11, "3", 13),
+        ("7\n\u{feff}---x\n--- 3\n", "\"7 \u{feff}---x\"", 14, "3", 16),
+        ("7\n---", "7", 5, "null", 5),
+        ("7\n\u{feff}---", "7", 8, "null", 8),
+        ("--- 7\n--- 3\n", "7", 10, "3", 12),
+        ("\u{feff}--- 7\n--- 3\n", "7", 13, "3", 15),
+        ("7\n--- 3\n", "7", 6, "3", 8),
+        ("7\n---\t3\n", "7", 6, "3", 8),
+        ("7\n---\r3\n", "7", 6, "3", 8),
+        ("7\n---\n3\n", "7", 6, "3", 8),
+        ("7\n\u{feff}--- 3\n", "7", 9, "3", 11),
+        ("7\n\u{feff}---\t3\n", "7", 9, "3", 11),
+        ("7\n\u{feff}---\r3\n", "7", 9, "3", 11),
+        ("7\n\u{feff}---\n3\n", "7", 9, "3", 11),
+    ] {
+        for size in [1, 5, 8] {
+            let mut reader = BufReader::with_capacity(size, Cursor::new(input.as_bytes().to_vec()));
+            let mut docs = YamlStream::default();
+            for (expected, at) in [(first, boundary), (second, end)] {
+                let value = docs.next(&mut reader).unwrap().unwrap();
+                assert_eq!(crate::json::stringify(&value).as_str(), expected);
+                assert_eq!(reader.stream_position().unwrap(), at);
+            }
+            assert!(docs.next(&mut reader).unwrap().is_none());
+        }
     }
 }

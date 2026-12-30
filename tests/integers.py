@@ -88,6 +88,11 @@ def ratios():
                  (2**53 - 1, 2**1075), (1, 2**1075), (2**1024 - 2**970, 1)]:
         for delta in (-1, 0, 1):
             yield a * scale + delta, b * scale
+    # Exact quarter-ulp steps at 1. The last tie carries into the exponent.
+    q = 2**54
+    for top in (q + 2, q + 3, q + 5, q + 6, 2*q - 3, 2*q - 2):
+        for a, b in itertools.product((top, -top), (q, -q)):
+            yield a * 10**320, b * 10**320
     rng = random.Random(400)
     for _ in range(160):
         digits = rng.choice([309, 310, 400, 750])

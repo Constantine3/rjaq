@@ -403,9 +403,14 @@ def agent_cli(tag):
 def release_inventory(tag, *, candidate):
     # Keep published inventories stable when the source CLI grows. Add a
     # tag boundary here when a larger inventory ships.
-    if version_parts(tag) <= (0, 17, 0):
+    version = version_parts(tag)
+    if version <= (0, 17, 0):
         return None
-    return discovery.OPTIONS if candidate else discovery.BASE_OPTIONS
+    if version < (0, 19, 0):
+        return discovery.BASE_OPTIONS
+    if version == (0, 19, 0) or not candidate:
+        return sorted([*discovery.BASE_OPTIONS, "--max-row-bytes"])
+    return discovery.OPTIONS
 
 
 def source_tree(revision):

@@ -15,7 +15,10 @@ type Parsed = Result<Value, String>;
 
 // Only space and tab separate YAML tokens. Other Unicode spaces can
 // distinguish two keys or turn what looks like a boolean into a string.
-fn horizontal(c: char) -> bool {
+#[total]
+fn horizontal(c: char) -> bool
+    ensures separator { result ≡ true ↔ (c ≡ 9 ⊎ c ≡ 32) }
+{
     matches!(c, ' ' | '\t')
 }
 
@@ -315,12 +318,8 @@ fn number(s: &str, toml: bool) -> Option<Value> {
     }
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = body.strip_prefix(prefix) {
-            if toml && body != text.as_str() {
-                return None;
-            }
-            // from_str_radix accepts a leading sign, but the prefix must
-            // be followed by a digit. Any YAML sign was handled above.
-            if digits.starts_with('+') || digits.starts_with('-') {
+            let outer = body != text.as_str();
+            if scalar_rules::reject_radix_sign(toml, outer, digits.as_bytes().first().copied()) {
                 return None;
             }
             let n = i64::from_str_radix(digits, radix).ok()?;
@@ -464,7 +463,10 @@ fn yaml_flow_pair(field: &str, sequence: bool) -> Result<Option<(&str, &str)>, S
     Ok(Some((key, value)))
 }
 
-fn flow_space(ch: char) -> bool {
+#[total]
+fn flow_space(ch: char) -> bool
+    ensures flow { result ≡ true ↔ (ch ≡ 9 ⊎ ch ≡ 10 ⊎ ch ≡ 32) }
+{
     horizontal(ch) || ch == '\n'
 }
 
@@ -631,7 +633,12 @@ fn inline_node(s: &str, toml: bool, depth: usize, anchors: &mut Anchors, anchore
     }
 }
 
-fn item(s: &str) -> bool {
+#[total]
+fn item(s: &str) -> bool
+    ensures sequence {
+        result ≡ true ↔ (s.now ≡ [ 45 ] ⊎ take 2 s.now ≡ [ 45, 32 ] ⊎ take 2 s.now ≡ [ 45, 9 ])
+    }
+{
     s == "-" || s.starts_with("- ") || s.starts_with("-\t")
 }
 
@@ -1209,4 +1216,21 @@ pub(super) fn encode_toml(value: &Value, check_range: bool) -> Result<Vec<u8>, S
     let mut out = String::new();
     table(&mut out, "", value, check_range)?;
     Ok(out.into_bytes())
+}
+
+#[test]
+fn yaml_item_and_flow_separators_are_distinct() {
+    for c in [' ', '\t'] {
+        assert!(horizontal(c) && flow_space(c));
+    }
+    assert!(!horizontal('\n') && flow_space('\n'));
+    for c in ['\r', '\u{85}', '\u{a0}', '\u{1680}', '\u{2028}'] {
+        assert!(!horizontal(c) && !flow_space(c));
+    }
+    for s in ["-", "- ", "-\t", "- null", "-\t[]"] {
+        assert!(item(s));
+    }
+    for s in ["", "-1", "---", "--", "+ ", "-\n", "-\u{a0}", " -"] {
+        assert!(!item(s));
+    }
 }

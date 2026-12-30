@@ -70,3 +70,21 @@ refreshing the set.
 
 This is an offline correctness comparison. It changes no release inventory,
 benchmark samples or interpreter behavior.
+
+## Record independence on 2026-12-29
+
+With four records numbered 1 through 4, `def f(g): input; def f(g): g; f(.n)`
+emits every number. Change the call to `f(input) | .n` and only 2 and 4 remain.
+The [internal classifier](../src/planner/records.rt) checks arguments in the caller
+and definitions in declaration order. It permits mandatory object paths, constants
+and a small set of operations with at most one result. Variable reads, expansions,
+diagnostics, unknown calls and `-e` stay serial. This check neither starts workers
+nor changes `--explain`.
+
+The [effect probes](jsonl_effects.json) record commands, input, build identities
+and decisions. Pipe the UTF-8 `input` to each executable with the argument list
+in `cases` and the recorded environment. Compare both output streams and status.
+jaq matched all 13 cases. jq, gojq, qj and sjq differed in debug spacing. The
+qj release required a newer glibc, so the probe used the tagged source build.
+zq returned success with no output for the extra read. qq rejected the stream
+by default and treated it as an array with the separate `-i jsonl` option.

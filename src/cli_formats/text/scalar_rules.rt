@@ -1,4 +1,4 @@
-//! Arithmetic shared by the structural and scalar parts of text decoding.
+//! Rules for structural and scalar text decoding.
 #![dialect(Rattle)]
 
 /// YAML explicit indentation is a single digit from 1 to 9, relative to
@@ -31,6 +31,32 @@ pub fn extend(prefix: u32, digit: u32) -> Option<u32>
 {
     if prefix >= 69632 || digit >= 16 { return None; }
     Some(prefix * 16 + digit)
+}
+
+/// After recognizing a radix prefix, only YAML allows an outer sign.
+/// Neither format allows a sign after the prefix. from_str_radix accepts
+/// a leading sign, so check placement here and leave digits and range to it.
+#[total]
+pub fn reject_radix_sign(toml: bool, outer: bool, first: Option<u8>) -> bool
+    ensures plus { first ≡ Some 43 → result ≡ true }
+    ensures minus { first ≡ Some 45 → result ≡ true }
+    ensures other { first ≢ Some 43 → first ≢ Some 45 → (result ≡ true ↔ toml ≡ true × outer ≡ true) }
+{
+    (toml && outer) || first == Some(b'+') || first == Some(b'-')
+}
+
+#[test]
+fn radix_sign_positions() {
+    for (toml, outer, rejected) in [
+        (false, false, false), (false, true, false),
+        (true, false, false), (true, true, true),
+    ] {
+        assert!(reject_radix_sign(toml, outer, None) == rejected);
+        for byte in 0u8..=255 {
+            let expected = match byte { b'+' | b'-' => true, _ => rejected };
+            assert!(reject_radix_sign(toml, outer, Some(byte)) == expected);
+        }
+    }
 }
 
 #[test]

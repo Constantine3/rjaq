@@ -30,6 +30,14 @@ pub fn octets(a: u8, b: u8, c: u8, d: u8) -> (u8, u8, u8)
     (a * 4 + b / 16, b % 16 * 16 + c / 4, c % 4 * 64 + d)
 }
 
+/// An '=' (61) in position three or four discards the corresponding output octet.
+#[total]
+pub fn nonzero_padding(c: u8, d: u8, second: u8, third: u8) -> bool
+    ensures exact { result ≡ true ↔ ((c ≡ 61 × second ≢ 0) ⊎ (d ≡ 61 × third ≢ 0)) }
+{
+    (c == b'=' && second != 0) || (d == b'=' && third != 0)
+}
+
 #[total]
 pub fn value(byte: u8) -> Option<u8>
     ensures upper { 65 ≤ byte → byte ≤ 90 → result ≡ Some (byte - 65) }
@@ -110,6 +118,17 @@ fn triplet_round_trip(x: u8, y: u8, z: u8) {
 fn alphabet_round_trip(n: u8) {
     if n < 64 {
         assert!(value(letter(n)) == Some(n));
+    }
+}
+
+#[test]
+fn base64_discarded_octets() {
+    for second in 0..=255 {
+        for third in 0..=255 {
+            assert!(!nonzero_padding(b'J', b'D', second, third));
+            assert!(nonzero_padding(b'I', b'=', second, third) == (third != 0));
+            assert!(nonzero_padding(b'=', b'=', second, third) == (second != 0 || third != 0));
+        }
     }
 }
 

@@ -1,0 +1,195 @@
+//! Record independence is separate from reader selection. A later dispatcher
+//! must still check the actual file and commit results and errors in order.
+use super::{Mode, object_path};
+use crate::cli::Options;
+use crate::json::Value;
+use crate::parser::{Expr, Lookup};
+
+#[derive(Clone, Copy, Drop, PartialEq)]
+pub(crate) enum Local {
+    FieldPath,
+    Pure,
+}
+
+#[derive(Clone, Copy, Drop, PartialEq)]
+pub(crate) enum Serial {
+    InputMode,
+    OutputMode,
+    ExitStatus,
+    Input,
+    Diagnostic,
+    Halt,
+    Environment,
+    Interactive,
+    Accumulation,
+    Expansion,
+    Binding,
+    Update,
+    Recursive,
+    UnknownCall,
+    Unsupported,
+}
+
+// The proof takes normalized facts as given. Some combinations, such as
+// group stats without a group byte limit, are unreachable through the CLI.
+#[total]
+fn mode_rejection(
+    projection: bool, stream_errors: bool, row_limit: bool, tests: bool, many_files: bool,
+    in_place: bool, named: bool, unbuffered: bool, group_stats: bool, non_json: bool,
+    exit_status: bool,
+) -> Option<Serial>
+    ensures block_projection { projection ≡ false → result ≡ Some types.planner-records-Serial.InputMode }
+    ensures block_stream_errors { stream_errors ≡ true → result ≡ Some types.planner-records-Serial.InputMode }
+    ensures block_row_limit { row_limit ≡ true → result ≡ Some types.planner-records-Serial.InputMode }
+    ensures block_tests { tests ≡ true → result ≡ Some types.planner-records-Serial.InputMode }
+    ensures block_files { many_files ≡ true → result ≡ Some types.planner-records-Serial.InputMode }
+    ensures block_in_place {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        in_place ≡ true → result ≡ Some types.planner-records-Serial.OutputMode
+    }
+    ensures block_named {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        named ≡ true → result ≡ Some types.planner-records-Serial.OutputMode
+    }
+    ensures block_unbuffered {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        unbuffered ≡ true → result ≡ Some types.planner-records-Serial.OutputMode
+    }
+    ensures block_stats {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        group_stats ≡ true → result ≡ Some types.planner-records-Serial.OutputMode
+    }
+    ensures block_format {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        non_json ≡ true → result ≡ Some types.planner-records-Serial.OutputMode
+    }
+    ensures block_exit_status {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        in_place ≡ false → named ≡ false → unbuffered ≡ false → group_stats ≡ false → non_json ≡ false →
+        exit_status ≡ true → result ≡ Some types.planner-records-Serial.ExitStatus
+    }
+    ensures admit {
+        projection ≡ true → stream_errors ≡ false → row_limit ≡ false → tests ≡ false → many_files ≡ false →
+        in_place ≡ false → named ≡ false → unbuffered ≡ false → group_stats ≡ false → non_json ≡ false →
+        exit_status ≡ false → result ≡ None
+    }
+{
+    if !projection || stream_errors || row_limit || tests || many_files {
+        return Some(Serial::InputMode);
+    }
+    if in_place || named || unbuffered || group_stats || non_json {
+        return Some(Serial::OutputMode);
+    }
+    // -e depends on the last emitted value, even across empty records.
+    if exit_status { return Some(Serial::ExitStatus); }
+    None
+}
+
+// Call after module resolution and validation, with the inferred input format.
+// These are eligibility facts only. Preflight and ordinary execution do not
+// need to compute them until there is a worker request.
+pub(crate) fn classify(expr: &Expr, format: &str, opts: &Options) -> Result<Local, Serial> {
+    if let Some(reason) = mode_rejection(
+        Mode::new(format, opts).projection(), opts.stream_errors, opts.max_row_bytes.is_some(),
+        opts.tests, opts.files.len() > 1, opts.in_place, opts.output.is_some(), opts.unbuffered,
+        opts.group_stats, !matches!(opts.to.as_deref(), None | Some("json")), opts.exit_status,
+    ) {
+        return Err(reason);
+    }
+    if object_path(expr).is_some() { return Ok(Local::FieldPath); }
+    inspect(expr, &mut Vec::new())?;
+    Ok(Local::Pure)
+}
+
+type Check = Result<(), Serial>;
+type Scope<'a> = Vec<(&'a str, usize, Check)>;
+
+// Every admitted expression produces at most one result per record. An
+// ordinary type error belongs to that record. Direct writes, explicit errors
+// and process control must stay on the serial executor.
+fn inspect<'a>(expr: &'a Expr, scope: &mut Scope<'a>) -> Check {
+    match expr {
+        Expr::Id | Expr::Empty | Expr::Literal(_) => Ok(()),
+        Expr::Path(base, steps) => {
+            inspect(base, scope)?;
+            for step in steps {
+                match &step.lookup {
+                    Lookup::Key(_) | Lookup::Index(Expr::Literal(Value::Str(_))) => {}
+                    Lookup::Each => return Err(Serial::Expansion),
+                    Lookup::Index(key) => {
+                        inspect(key, scope)?;
+                        return Err(Serial::Unsupported);
+                    }
+                }
+                if step.optional || step.range { return Err(Serial::Unsupported); }
+            }
+            Ok(())
+        }
+        Expr::Pipe(left, right) | Expr::Alt(left, right) | Expr::Binary(_, left, right)
+        | Expr::Logic(_, left, right) => {
+            inspect(left, scope)?;
+            inspect(right, scope)
+        }
+        Expr::Neg(inner) => inspect(inner, scope),
+        Expr::Def(defs, body) => {
+            // Summarize once in declaration order, including the definition
+            // itself. Later redefinitions cannot capture an earlier call.
+            let outer = scope.len();
+            for def in defs {
+                let entry = (def.name.as_str(), def.args.len());
+                let before = scope.len();
+                scope.push((entry.0, entry.1, Err(Serial::Recursive)));
+                for arg in &def.args {
+                    // A filter parameter is safe only because we check *all*
+                    // actuals in the caller, including unused lazy arguments.
+                    if !arg.starts_with('$') { scope.push((arg, 0, Ok(()))); }
+                }
+                let summary = inspect(&def.body, scope);
+                scope.truncate(before);
+                scope.push((entry.0, entry.1, summary));
+            }
+            let result = inspect(body, scope);
+            scope.truncate(outer);
+            result
+        }
+        Expr::Call(name, args) => {
+            for arg in args { inspect(arg, scope)?; }
+            for (bound, arity, summary) in scope.iter().rev() {
+                if *bound == name.as_str() && *arity == args.len() { return *summary; }
+            }
+            builtin(name, args.len())
+        }
+        Expr::Var(name) if name == "ENV" => Err(Serial::Environment),
+        Expr::Var(_) => Err(Serial::Binding),
+        Expr::Bind(value, _, body) => {
+            inspect(value, scope)?;
+            inspect(body, scope)?;
+            Err(Serial::Binding)
+        }
+        Expr::Fold(..) => Err(Serial::Accumulation),
+        Expr::Update(..) => Err(Serial::Update),
+        Expr::Comma(..) => Err(Serial::Expansion),
+        Expr::Collect(inner) => {
+            inspect(inner, scope)?;
+            Err(Serial::Unsupported)
+        }
+        _ => Err(Serial::Unsupported),
+    }
+}
+
+fn builtin(name: &str, arity: usize) -> Check {
+    match (name, arity) {
+        ("type" | "not" | "length" | "ascii_upcase" | "ascii_downcase", 0)
+        | ("select", 1) => Ok(()),
+        ("input" | "inputs", 0) => Err(Serial::Input),
+        ("debug" | "error", 0..=1) | ("stderr" | "debug_empty" | "stderr_empty" | "error_empty", 0) =>
+            Err(Serial::Diagnostic),
+        ("halt" | "halt_error", 0..=1) => Err(Serial::Halt),
+        ("repl", 0) => Err(Serial::Interactive),
+        ("env" | "now" | "input_filename" | "localtime", 0) | ("strflocaltime", 1) =>
+            Err(Serial::Environment),
+        ("add" | "group_by" | "INDEX" | "sum", _) => Err(Serial::Accumulation),
+        ("range" | "repeat" | "fromjson" | "recurse", _) => Err(Serial::Expansion),
+        _ => Err(Serial::UnknownCall),
+    }
+}

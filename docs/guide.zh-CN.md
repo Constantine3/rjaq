@@ -27,19 +27,19 @@ rjaq --version
 
 ### 直接下载
 
-[rjaq 0.18.0](https://github.com/Constantine3/rjaq/releases/tag/v0.18.0) 提供静态链接的
+[rjaq 0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) 提供静态链接的
 Linux x86-64 二进制文件和 SHA-256 校验文件。请在空目录执行以下命令。
 运行时无需编译 Rattle。如需从源码构建，请参阅[开发指南](development.zh-CN.md#构建)。
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/download/v0.18.0
+url=https://github.com/Constantine3/rjaq/releases/download/v0.19.0
 curl -fLO "$url/rjaq-linux-x86_64" &&
   curl -fLO "$url/SHA256SUMS" &&
   sha256sum -c SHA256SUMS &&
   install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
   export PATH="$HOME/.local/bin:$PATH" &&
   rjaq --version
-# rjaq 0.18.0
+# rjaq 0.19.0
 ```
 
 ## 快速开始
@@ -313,11 +313,15 @@ printf 'a = 1\n' | rjaq -cs --from toml '[.]'
 
 ### 在管道关闭前读取 YAML
 
-运行 `rjaq --from yaml-stream --unbuffered -c .` 可逐份查看已读完的文档。
+从 0.19.0 起，运行 `rjaq --from yaml-stream --unbuffered -c .` 可逐份查看已读完的文档。
+发送数据前，运行 `rjaq --check --from yaml-stream .` 可检查是否支持该模式。
+`--capabilities` 清单只列选项名称，省略具体格式值。
+
 让 `...` 单独成行并换行，或以 `---` 后接空格、制表符或换行开始下一份文档。
 末份文档没有边界时需等到输入结束。用 `-nc 'first(inputs)'` 可以提前退出。
 每份文档单独解析锚点。后续语法或 UTF-8 错误不会撤回已写到标准输出的值。
 `-i` 失败时保留该文件原样。输出 YAML 请用 `--to yaml`。
+键或值为完整字符串 `<<` 或 `=` 时，写入器会加上引号，让旧版读取器将其保留为文本。
 内存用量取决于当前文档和保留的值。`-s` 会收集整个文件的输入。
 使用 `.` 时，`--explain` 显示 `"plan":"records"` 和 `"streaming":true`。
 不能与 `--stream`、`--seq` 合用。
@@ -352,8 +356,9 @@ printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
 rjaq 先在同一目录写入临时文件，成功后再替换目标文件。0.15.0 使用较短的临时文件名。
 
-在 `main` 上，写入 XML 文件时可以在文件开头放一条声明。声明重复或位置错误时，
-程序以状态码 2 退出，目标文件保持原状。标准输出和 `toxml` 仍允许输出片段。
+从 0.19.0 起，写入 XML 文件时可在文件开头放一条声明，根元素前最多放一个 `DOCTYPE`。
+两者中任一个重复或位置错误，程序就会以状态码 2 退出，不创建或替换目标文件。
+标准输出和 `toxml` 仍允许输出片段。
 
 两个版本都把 `.data.csv` 识别为 CSV 文件。把下面的数组写入名为 `.csv` 的文件时，
 v0.14.0 发行版默认写入 `1,2`，v0.15.0 默认写入 `[1,2]`。

@@ -14,6 +14,16 @@ fn double(x: &mut Vec<Block>) {
     }
 }
 
+#[total]
+fn round_up(below: bool, above: bool, bits: u64) -> bool
+    ensures lower { below ≡ true → result ≡ false }
+    ensures higher { below ≡ false → above ≡ true → result ≡ true }
+    ensures even { below ≡ false → above ≡ false → bits % 2 ≡ 0 → result ≡ false }
+    ensures odd { below ≡ false → above ≡ false → bits % 2 ≡ 1 → result ≡ true }
+{
+    !below && (above || bits % 2 != 0)
+}
+
 fn quotient(mut x: Vec<Block>, mut y: Vec<Block>) -> Result<u64, String> {
     if y.is_empty() {
         return Err("expected a nonzero divisor".to_string());
@@ -54,7 +64,9 @@ fn quotient(mut x: Vec<Block>, mut y: Vec<Block>) -> Result<u64, String> {
         }
     }
     double(&mut x);
-    if !less(&x, &y) && (less(&y, &x) || bits & 1 != 0) {
+    let below = less(&x, &y);
+    let above = !below && less(&y, &x);
+    if round_up(below, above, bits) {
         // Carrying into the exponent handles both normal boundaries and overflow.
         bits = bits.checked_add(1).ok_or_else(|| "integer size overflow".to_string())?;
     }
@@ -69,4 +81,13 @@ pub fn divide(a: &Value, b: &Value) -> Result<Value, String> {
     let y = magnitude(right.trim_start_matches('-'))?;
     let sign = if negative { 1u64 << 63 } else { 0 };
     Ok(Value::Float(f64::from_bits(sign | quotient(x, y)?)))
+}
+
+#[test]
+fn quotient_rounds_ties_to_even() {
+    for (bits, odd) in [(0, false), (1, true), (2, false), ((1u64 << 52) - 1, true)] {
+        assert!(!round_up(true, false, bits));
+        assert!(round_up(false, true, bits));
+        assert!(round_up(false, false, bits) == odd);
+    }
 }

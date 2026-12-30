@@ -9,11 +9,23 @@ type Object = Vec<(String, Value)>;
 
 // XML 1.0 §2.3 defines S and Name independently of Unicode properties.
 // Some Unicode spaces (e.g. U+1680) can even start an attribute name.
-fn space(ch: char) -> bool {
+#[total]
+fn space(ch: char) -> bool
+    ensures separator { result ≡ true ↔ (ch ≡ 9 ⊎ ch ≡ 10 ⊎ ch ≡ 13 ⊎ ch ≡ 32) }
+{
     matches!(ch, ' ' | '\t' | '\r' | '\n')
 }
 
-fn name_start(ch: char) -> bool {
+#[total]
+fn name_start(ch: char) -> bool
+    ensures start {
+        result ≡ true ↔ (ch ≡ 58 ⊎ ch ≡ 95 ⊎ (65 ≤ ch × ch ≤ 90) ⊎ (97 ≤ ch × ch ≤ 122) ⊎
+            (0xc0 ≤ ch × ch ≤ 0xd6) ⊎ (0xd8 ≤ ch × ch ≤ 0xf6) ⊎ (0xf8 ≤ ch × ch ≤ 0x2ff) ⊎
+            (0x370 ≤ ch × ch ≤ 0x37d) ⊎ (0x37f ≤ ch × ch ≤ 0x1fff) ⊎ (0x200c ≤ ch × ch ≤ 0x200d) ⊎
+            (0x2070 ≤ ch × ch ≤ 0x218f) ⊎ (0x2c00 ≤ ch × ch ≤ 0x2fef) ⊎ (0x3001 ≤ ch × ch ≤ 0xd7ff) ⊎
+            (0xf900 ≤ ch × ch ≤ 0xfdcf) ⊎ (0xfdf0 ≤ ch × ch ≤ 0xfffd) ⊎ (0x10000 ≤ ch × ch ≤ 0xeffff))
+    }
+{
     matches!(ch, ':' | '_' | 'A'..='Z' | 'a'..='z')
         || matches!(
             ch as u32,
@@ -24,7 +36,13 @@ fn name_start(ch: char) -> bool {
         )
 }
 
-fn name_extra(ch: char) -> bool {
+#[total]
+fn name_extra(ch: char) -> bool
+    ensures extra {
+        result ≡ true ↔ (ch ≡ 45 ⊎ ch ≡ 46 ⊎ (48 ≤ ch × ch ≤ 57) ⊎ ch ≡ 0xb7 ⊎
+                         (0x300 ≤ ch × ch ≤ 0x36f) ⊎ (0x203f ≤ ch × ch ≤ 0x2040))
+    }
+{
     matches!(ch, '-' | '.' | '0'..='9' | '·' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
 }
 
@@ -444,15 +462,27 @@ fn contains_declaration(v: &Value) -> bool {
     }
 }
 
+// A DOCTYPE is legal only in the document prolog, never inside an element.
+fn contains_doctype(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(contains_doctype),
+        Value::Object(fields) => get(fields, "doctype").is_some()
+            || get(fields, "c").is_some_and(contains_doctype),
+        _ => false,
+    }
+}
+
 // Like write, flatten arrays at the document level. Empty arrays and empty
 // strings do not use up the position for a leading declaration.
-pub(crate) fn document_level(v: &Value, count: &mut usize, started: &mut bool) -> Result<(), &'static str> {
+pub(crate) fn document_level(v: &Value, count: &mut usize, started: &mut bool,
+                             doctypes: &mut usize) -> Result<(), &'static str> {
     const DECL: &str = "XML declaration must be at the beginning of the file";
+    const DOCTYPE: &str = "XML DOCTYPE must be before the root element and appear once";
     const TEXT: &str = "cannot write character data outside the XML root element";
     match v {
         Value::Array(items) => {
             for item in items.iter() {
-                document_level(item, count, started)?;
+                document_level(item, count, started, doctypes)?;
                 if *count > 1 { break; }
             }
         }
@@ -460,6 +490,10 @@ pub(crate) fn document_level(v: &Value, count: &mut usize, started: &mut bool) -
             if get(fields, "t").is_some() {
                 *count = count.saturating_add(1);
                 if get(fields, "c").is_some_and(contains_declaration) { return Err(DECL); }
+                if get(fields, "c").is_some_and(contains_doctype) { return Err(DOCTYPE); }
+            } else if get(fields, "doctype").is_some() {
+                if *count > 0 || *doctypes > 0 { return Err(DOCTYPE); }
+                *doctypes = doctypes.saturating_add(1);
             } else if *started && get(fields, "xmldecl").is_some() {
                 return Err(DECL);
             } else if get(fields, "cdata").is_some() {
@@ -601,4 +635,39 @@ pub(super) fn encode(v: &Value) -> Result<Vec<u8>, String> {
         return Err("invalid XML character".to_string());
     }
     Ok(out.into_bytes())
+}
+
+#[test]
+fn name_characters_and_xml_separators() {
+    for ch in [' ', '\t', '\r', '\n'] {
+        assert!(space(ch) && !name_start(ch) && !name_extra(ch));
+    }
+    for ch in ['\u{85}', '\u{a0}', '\u{1680}', '\u{2028}'] {
+        assert!(!space(ch));
+    }
+    // The XML name ranges have gaps that a general Unicode classifier misses.
+    for (lo, hi) in [
+        (0x3au32, 0x3a), (0x41, 0x5a), (0x5f, 0x5f), (0x61, 0x7a),
+        (0xc0, 0xd6), (0xd8, 0xf6), (0xf8, 0x2ff), (0x370, 0x37d),
+        (0x37f, 0x1fff), (0x200c, 0x200d), (0x2070, 0x218f), (0x2c00, 0x2fef),
+        (0x3001, 0xd7ff), (0xf900, 0xfdcf), (0xfdf0, 0xfffd), (0x10000, 0xeffff),
+    ] {
+        for point in [lo, hi] {
+            let ch = char::from_u32(point).unwrap();
+            assert!(name_start(ch) && !name_extra(ch));
+        }
+        for point in [lo.saturating_sub(1), hi.saturating_add(1)] {
+            if let Some(ch) = char::from_u32(point) { assert!(!name_start(ch)); }
+        }
+    }
+    for ch in ['-', '.', '0', '9', '·', '\u{300}', '\u{36f}', '\u{203f}', '\u{2040}'] {
+        assert!(name_extra(ch) && !name_start(ch));
+    }
+    for ch in [',', '/', ':', '¶', '¸', '\u{2ff}', '\u{370}', '\u{203e}', '\u{2041}'] {
+        assert!(!name_extra(ch));
+    }
+    assert!(parse("<\u{1680}a·\rkey-1='v'/>", &mut |_| Ok(())).is_ok());
+    for invalid in ["<-a/>", "<·a/>", "<a 0key='v'/>", "<a\u{a0}key='v'/>", "<\u{f0000}/>"] {
+        assert!(parse(invalid, &mut |_| Ok(())).is_err());
+    }
 }

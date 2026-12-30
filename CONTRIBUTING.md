@@ -173,6 +173,19 @@ For a focused check, run `python3 tests/agent_cli.py ./bazel-bin/rjaq`.
 Use `./scripts/test.sh` for broader coverage. The [development guide](docs/development.md#tests)
 explains how to compare results with jq and jaq.
 
+To cite extra CLI tests in a PR review, reserve a clean checkout and its
+build output directory for one run. Record the commit and tree with
+`git rev-parse HEAD 'HEAD^{tree}'`. For a test merge also record the base
+and PR head. Wait for `core` to pass, then confirm the same commit, tree
+and clean checkout. A missing, interrupted or different run cannot support
+the review. Two stale files can pass `cmp`.
+
+Run `cmp bazel-bin/rjaq bazel-bin/rjaq.verdict`. On success, copy the CLI
+bytes to a fresh directory for this run and record the copy's SHA-256.
+Run the extra tests against that copy. Check its digest before and after
+testing and discard the results if it changes. Cite the commit, tree,
+digest, command and outcome. Different trees can produce identical bytes.
+
 ### Replay the long-log checks
 
 Hosted `core` reuses the proof-checked CLI. To run just its 61 long-log
@@ -282,6 +295,21 @@ with `--apply` to write.
 python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
 python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
 ```
+
+If `stage` prints `Created` and a queue commit but the PR request is
+interrupted, set `QUEUE_HEAD` to that full commit ID. Keep the original
+`BASE`, member commits and order. Preview recovery before trying to write.
+
+```sh
+python3 scripts/merge_queue.py recover --base "$BASE" --head "$QUEUE_HEAD" "$N@$A" "$M@$B"
+```
+
+For a single matching open PR, `recover` reports its link and CI status,
+even while checks are pending. Only if no PR has ever matched can
+`--apply` attempt to open one after fresh checks. A changed branch, a
+closed or merged PR, multiple matches or an uncertain result stops the write.
+Recovery never changes branches, merges or retries a write. If the response
+is lost again, repeat the preview.
 
 Review the next group while the current group runs. A member that is
 behind `main` can keep its approved head if it merges cleanly and passes

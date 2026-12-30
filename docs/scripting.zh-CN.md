@@ -213,6 +213,10 @@ NUL 字符。不加 `-a` 并重定向标准输出时，先前产生的结果（`
 其中嵌入的 NUL 编码为 ASCII 转义 `\u0000`（`5c 75 30 30 30 30`），只有每项末尾的
 `00` 字节表示记录边界。
 
+从 0.19.0 起，同时使用 `--max-group-bytes` 和 `--raw-output0` 时，如果暂存的字符串
+含有 NUL，分组加法、字段查找或 `--max-groups` 错误会优先报告。程序丢弃这批暂存结果，
+以状态码 5 退出。分组成功时，未转义的 NUL 仍导致退出码 2。
+
 ## 重复绑定参数名
 
 对于有效输入，如果用 `--arg`、`--rawfile`、`--slurpfile` 或 `--argjson`
@@ -239,6 +243,13 @@ jq 1.8.2 的行为不同：对于有效输入，它取命令行中的第一个�
 2 退出，stdout 为空且 stderr 有错误，而 jq 打印 `[2,2]` 并以状态 0 退出。
 无效的较早 `--argjson x '{' --argjson x 2` 在 rjaq 上以状态 5 失败。
 
+## 读取环境变量
+
+从 0.19.0 起，在 Linux 上，如果环境变量的名称或值不是有效的 UTF-8，`$ENV` 和 `env`
+都会跳过该变量。例如，`RQCHECK` 的值无法解码时，
+`rjaq -nc '$ENV | [has("RQCHECK"), .RQCHECK]'` 会输出 `[false,null]`。
+rjaq 会保留有效名称中的 U+FFFD 字符，不会用它替换无效字节，也不会修改进程环境。
+
 ## 输出缓冲与诊断
 
 ```sh
@@ -264,6 +275,11 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 `-o` 的临时文件失败，rjaq 0.15.0 会在 `file` 中原样保留命令行指定的
 输出目标。`-i` 和 `-o` 冲突时只输出一条 `usage` 诊断，也会标明该目标。
 
+在 Linux 上，0.19.0 及更高版本会报告命令行参数（包括文件名）中的无效 UTF-8。程序按顺序检查参数，
+先报告前面选项中的错误。遇到无法解码的参数时，rjaq 以状态码 2 退出，标准输出为空，
+`-o` 和 `-i` 都不会创建或替换文件。如果此前已解析 `--json-errors`，rjaq 会向标准错误
+写入一条 `usage` 诊断，否则写入纯文本错误。
+
 部分诊断还带有稳定的字符串字段 `code`。如果字段缺失或值未知，请使用
 `category` 和 `status` 判断，避免解析 `message` 文本。
 
@@ -281,6 +297,10 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 这种情况下允许溢写可能腾出足够的空间，但如果单行已超过全部预算，允许溢写也
 无法容纳该行。仅凭 `group_budget_exceeded` 无法判断开启溢写后重试能否成功。
 
+使用 `--no-spill` 时，缓冲区分配方式会影响哪个操作先失败。升级时，如果退出码为 `5`，
+请同时处理 `spill_disabled` 和 `group_budget_exceeded`。
+扩展[三键示例](https://github.com/Constantine3/rjaq/issues/686)的预算范围后，可以观察到这两种变化。
+
 已恢复的记录仍将 `recoverable` 设为 `true`，将 `status` 设为 `0`。
 用户通过 `error(...)` 产生的错误和统计记录都不会带有这些错误码。
 
@@ -294,9 +314,10 @@ printf '%s\n' '{"a":[1,]}' | rjaq --json-errors --stream -c .
 模块头中的错误，包括元数据和导入别名。多层嵌套时，位置指向实际存在语法错误的文件。
 `message` 中的偏移量可能从所解析的正文或元数据开头算起。
 
-如果 `import "data" as $cfg` 找到了 JSON 文件，但读取或解析失败，`file` 会给出
-解析后的数据文件路径。此时诊断不含 `byte`，类别仍为 `compile`，错误码仍为
-`invalid_filter`，退出状态仍为 3。
+如果无法以文本形式读取 `.jq` 依赖，`file` 会给出该文件解析后的路径。
+即使有多层嵌套，也会指向实际失败的文件。读取或解析 `import "data" as $cfg` 引入的 JSON 文件失败时同理。
+这两类诊断均不含 `byte`，类别仍为 `compile`，错误码仍为 `invalid_filter`，退出状态仍为 3。
+如果读取入口脚本本身失败，`file` 保留传给 `-f` 的原始路径，类别为 `io`，退出状态为 2。
 
 对于 JSON 记录，`line` 是记录的起始行号，
 从 1 开始，字节偏移从该行开头起算。流式解析错误包含读取器报告的行号、列号
@@ -417,12 +438,14 @@ fi
 在 0.15.1 上示例输出 `unknown`。命令失败可能有多种原因，不能据此断言选项不存在。
 仍需用[升级测试](../tests/upgrade.py)检查实际行为。
 
-在仓库根目录对比校验过的 0.17.0 发行版（`previous`）和 0.18.0（`current`）。
-每次使用新目录。第二条命令只重跑清单检查。
+从 0.17.0 升至 0.18.0 时用 `--discovery after`。从 0.18.0（`previous`）升至
+0.19.0（`current`）时，两端都能列出选项。新增的 `--max-row-bytes` 记为一项
+`addition`。在仓库根目录用已经校验过的两个程序运行以下命令，每次使用新目录。
+第二条命令只重跑清单检查。
 
 ```sh
-python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --discovery after --output forward
-python3 tests/upgrade.py --before "$previous" --after "$current" --discovery after --case discovery --output replay
+python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --discovery both --output forward
+python3 tests/upgrade.py --before "$previous" --after "$current" --discovery both --case discovery --output replay
 ```
 
 `--discovery` 与 `--agent-cli` 分别指定。两端均为旧版用 `neither`，只有新版提供清单用
@@ -438,7 +461,7 @@ python3 tests/upgrade.py --before "$previous" --after "$current" --discovery aft
 
 ## 限制 CSV 或 TSV 单条记录的大小
 
-`--max-row-bytes N` 接受正整数。默认不限制记录大小，每条逻辑记录重新计数。
+从 0.19.0 起，可用 `--max-row-bytes N` 指定正整数上限。默认不限制记录大小，每条逻辑记录重新计数。
 按解码前的字节数计算引号、分隔符、转义、多字节文本、单独的 CR 和 CSV 引号内的换行。
 只有末尾的 LF 或 CRLF 不计入。遇到末尾的 CR，可能要读取下一个字节或等到 EOF 才能判定。
 
@@ -469,12 +492,12 @@ printf '0,ok\n7,abcz' | rjaq --max-row-bytes 5 --from csv -c --json-errors '.[0]
 CBOR 数据被截断仍返回 5，类别为 `input`，错误码为 `invalid_input`。
 
 同样的读取失败在 0.17.0 发行版上可能返回 5，类别为 `input` 或 `evaluation`。
-在 Linux 上，用 0.18.0（`current`）和另一个应已修复的构建（`candidate`）单独运行以下检查。它先读取一行 CSV，
+在 Linux 上，用 0.18.0（`previous`）和 0.19.0（`current`）单独运行以下检查。它先读取一行 CSV，
 再尝试读取目录。如果任一端使用 0.17.0 发行版，该端的检查应当失败。
 默认的发布检查用例保持不变。
 
 ```sh
-python3 tests/upgrade.py --before "$current" --after "$candidate" --case record-io --output record-io
+python3 tests/upgrade.py --before "$previous" --after "$current" --case record-io --output record-io
 ```
 
 ## 原地编辑时保留 CBOR 输出格式

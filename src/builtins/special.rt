@@ -162,6 +162,17 @@ fn log_gamma_positive(mut x: Real) -> Real {
     (x - 0.5) * x.ln() - x + Real::new(0.5) * (Real::new(2.0) * PI).ln() + series / x
 }
 
+// For either sign, exponent zero and a nonzero 52-bit fraction select
+// the open interval between signed zero and the first normal magnitude.
+#[total]
+fn is_subnormal(bits: u64) -> bool
+    ensures positive { bits < 2 ^ 63 → (result ≡ true ↔ (0 < bits × bits < 2 ^ 52)) }
+    ensures negative { 2 ^ 63 ≤ bits → (result ≡ true ↔ (2 ^ 63 < bits × bits < 2 ^ 63 + 2 ^ 52)) }
+{
+    (0 < bits && bits < 0x0010_0000_0000_0000)
+        || (0x8000_0000_0000_0000 < bits && bits < 0x8010_0000_0000_0000)
+}
+
 pub(super) fn gamma(x: f64, log: bool) -> f64 {
     plain(gamma_real(Real::new(x), log))
 }
@@ -200,6 +211,18 @@ fn gamma_real(x: Real, log: bool) -> Real {
             return if log { result.ln() } else { result };
         }
     }
+    if log {
+        // For subnormal x, log|Gamma(1+x)| is negligible. Reflection
+        // would lose significant bits when rounding pi*x.
+        if is_subnormal(x.to_bits()) {
+            return -x.abs().ln();
+        }
+        // ln(x) < 1024 for every finite positive f64. Where x*ln(x)
+        // could overflow, the smaller Stirling terms are below one ulp.
+        if x > Real::new(f64::MAX) / 1024.0 {
+            return x * (x.ln() - 1.0);
+        }
+    }
     let (magnitude, sign): (Real, Real) = if x >= 0.5 {
         (log_gamma_positive(x), 1.0)
     } else {
@@ -218,6 +241,20 @@ fn gamma_real(x: Real, log: bool) -> Real {
         magnitude
     } else {
         magnitude.exp().copysign(plain(sign))
+    }
+}
+
+#[test]
+fn signed_subnormal_boundaries() {
+    let normal = f64::MIN_POSITIVE.to_bits();
+    for sign in [0u64, 1u64 << 63] {
+        assert!(!is_subnormal(sign));
+        assert!(is_subnormal(sign | 1));
+        assert!(is_subnormal(sign | (normal - 1)));
+        assert!(!is_subnormal(sign | normal));
+        assert!(!is_subnormal(sign | f64::INFINITY.to_bits()));
+        assert!(!is_subnormal(sign | 0x7ff8_0000_0000_0000)); // quiet NaN
+        assert!(!is_subnormal(sign | 0x7ff0_0000_0000_0001)); // signaling NaN
     }
 }
 

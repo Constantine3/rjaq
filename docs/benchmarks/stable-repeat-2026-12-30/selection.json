@@ -1,0 +1,15 @@
+{
+  "selection_rule": "Use the complete second Dec 30 run for the active stable comparison regardless of relative performance. Preserve the complete first run and do not merge, replace, filter or reweight the samples across runs.",
+  "decided_before_second_run": true,
+  "trigger": "In the first Dec 30 run, both qj and jaq slowed in timed rounds 3 to 5 of same-filter redirected SWE-smith grouping. The wide case also moved across tools. Investigate variability using a full repetition.",
+  "rule_per_run": "One warm-up then five timed trials, deterministic order seeded with 617, 17 groups and 180 cells. Every eligible cell runs six times. Show medians and complete ranges only for verified outputs. Keep failures, differing output and exclusions.",
+  "first_run": {
+    "started": "2026-12-30T03:23:59Z",
+    "ended": "2026-12-30T03:44:58Z",
+    "manifest_sha256": "7879eee2c229c367108eb3cef35570515580cc161b428c734cee40c613c98f0d",
+    "raw_sha256": "553221fdceaef64ff49caa118b0741f6b273fefe050eaf58fa73b063f4aa4678"
+  },
+  "repeat_started": "2026-12-30T03:47:00Z",
+  "inventory_sha256": "4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b",
+  "cpus": [0, 2, 4, 6, 8, 10, 12, 14]
+}

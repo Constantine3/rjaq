@@ -49,12 +49,14 @@ struct FileResults<'a> {
     document: Option<(&'a str, output::Document)>,
     count: usize,
     xml_started: bool,
+    xml_doctypes: usize,
     invalid_xml: bool,
 }
 
 impl<'a> FileResults<'a> {
     fn new(document: Option<(&'a str, output::Document)>) -> Self {
-        Self { last: 4, document, count: 0, xml_started: false, invalid_xml: false }
+        Self { last: 4, document, count: 0, xml_started: false, xml_doctypes: 0,
+               invalid_xml: false }
     }
 
     fn record<'b>(
@@ -73,7 +75,9 @@ impl<'a> FileResults<'a> {
         let record = printer.record(value, buffer).map_err(|e| (2, e))?;
         // Preserve XML encoder diagnostics before checking the document.
         if let Some((_, output::Document::Xml)) = self.document {
-            if let Err(message) = cli_formats::xml_document_level(value, &mut self.count, &mut self.xml_started) {
+            if let Err(message) = cli_formats::xml_document_level(value, &mut self.count,
+                                                                  &mut self.xml_started,
+                                                                  &mut self.xml_doctypes) {
                 self.invalid_xml = true;
                 return Err((2, message.to_string()));
             }
@@ -429,13 +433,20 @@ impl Program {
                 run(out)
             }
             .map_err(|e| results.error(Some(path), opts, report, e))?;
-            // An empty or fully filtered file leaves the last output unchanged.
-            if file_status != 4 {
-                status = file_status;
-            }
+            status = file_exit_status(status, file_status);
         }
         Ok(status)
     }
+}
+
+// On success, 4 means no result. Even a string written as zero bytes
+// counts as a result. A halt or error leaves the loop before this call.
+#[total]
+fn file_exit_status(previous: i32, current: i32) -> i32
+    ensures empty { current ≡ pos 4 → result ≡ previous }
+    ensures emitted { current ≢ pos 4 → result ≡ current }
+{
+    if current == 4 { previous } else { current }
 }
 
 #[derive(Drop)]
@@ -699,7 +710,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         return Ok(0);
     }
     if opts.version {
-        println!("rjaq 0.18.0");
+        println!("rjaq 0.19.0");
         return Ok(0);
     }
     if opts.help {
@@ -773,7 +784,7 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
-            if code != 141 && !reason.is_empty() {
+            if diagnostics::should_append(code, reason.is_empty()) {
                 if opts.json_errors {
                     eprintln!("{}", report.render(code, &reason));
                 } else {

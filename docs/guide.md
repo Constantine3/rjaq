@@ -28,20 +28,20 @@ To upgrade, run `brew update` and `brew upgrade constantine3/rjaq/rjaq`.
 
 ### Direct download
 
-[rjaq 0.18.0](https://github.com/Constantine3/rjaq/releases/tag/v0.18.0)
+[rjaq 0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0)
 includes a statically linked Linux x86-64 binary and a SHA-256 checksum.
 Run these commands in an empty directory. The executable runs without
 building Rattle. For a local build, see the [development guide](development.md#build).
 
 ```sh
-url=https://github.com/Constantine3/rjaq/releases/download/v0.18.0
+url=https://github.com/Constantine3/rjaq/releases/download/v0.19.0
 curl -fLO "$url/rjaq-linux-x86_64" &&
   curl -fLO "$url/SHA256SUMS" &&
   sha256sum -c SHA256SUMS &&
   install -Dm755 rjaq-linux-x86_64 "$HOME/.local/bin/rjaq" &&
   export PATH="$HOME/.local/bin:$PATH" &&
   rjaq --version
-# rjaq 0.18.0
+# rjaq 0.19.0
 ```
 
 ## Quick start
@@ -346,11 +346,15 @@ printf 'a = 1\n' | rjaq -cs --from toml '[.]'
 
 ### Read YAML before the pipe closes
 
-Use `rjaq --from yaml-stream --unbuffered -c .` to see each completed document. Send a
-full `...` line or start the next document with `---` and a space, tab or line break.
+Since 0.19.0, `rjaq --from yaml-stream --unbuffered -c .` prints each completed document.
+To check support without sending data, run `rjaq --check --from yaml-stream .`.
+The `--capabilities` inventory lists option names and omits format values.
+
+Send a full `...` line or start the next document with `---` and a space, tab or line break.
 A final document without a boundary waits for EOF. With `-nc 'first(inputs)'` the
 process can exit early. Anchors reset per document. A later syntax or UTF-8 error leaves
 earlier output on stdout. If `-i` fails, that file stays intact. Use `--to yaml` for YAML output.
+The writer quotes the exact strings `<<` and `=` in keys and values so older readers preserve them as text.
 Memory includes the active document and retained values. `-s` collects the entire file.
 With `.`, `--explain` reports `"plan":"records"` and `"streaming":true`.
 You cannot combine this mode with `--stream` or `--seq`.
@@ -387,9 +391,10 @@ the destination can be one of the inputs. rjaq writes to a temporary file in
 the same directory and replaces the destination only after success. Version
 0.15.0 uses a short temporary filename.
 
-On `main`, an XML file can have one optional declaration at the very start.
-A repeated or misplaced declaration returns status 2 and leaves the destination
-unchanged. Standard output and `toxml` still allow fragments.
+Since 0.19.0, XML file output allows one optional declaration at the very
+start and at most one `DOCTYPE` before the root element. Repeating or
+misplacing either exits with status 2 without creating or replacing the
+destination. Standard output and `toxml` still allow fragments.
 
 Both builds infer CSV for `.data.csv`. If the filename is just `.csv`,
 v0.14.0 writes the array below as `1,2` by default and v0.15.0

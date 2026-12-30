@@ -121,18 +121,44 @@ fn bigint(bytes: &[u8], negative: bool) -> Result<Value, String> {
     })
 }
 
+#[derive(Clone, Copy, Drop, PartialEq)]
+enum ChunkAction {
+    End,
+    WrongKind,
+    ReadLength,
+}
+
+// A matching major type still leaves reserved lengths and nested
+// indefinite strings for length() to reject.
+#[total]
+fn chunk_action(kind: u8, header: u8) -> ChunkAction
+    ensures end { header ≡ 255 → result ≡ types.cli_formats-cbor-ChunkAction.End }
+    ensures wrong_kind {
+        header ≢ 255 → header / 32 ≢ kind → result ≡ types.cli_formats-cbor-ChunkAction.WrongKind
+    }
+    ensures read_length {
+        header ≢ 255 → header / 32 ≡ kind → result ≡ types.cli_formats-cbor-ChunkAction.ReadLength
+    }
+{
+    if header == 255 {
+        return ChunkAction::End;
+    }
+    if header >> 5 != kind {
+        return ChunkAction::WrongKind;
+    }
+    ChunkAction::ReadLength
+}
+
 fn string(reader: &mut Input<'_>, kind: u8, info: u8) -> Result<Value, Failure> {
     let mut bytes = Vec::new();
     loop {
         let size = if info == 31 {
             let next = byte(reader)?;
-            if next == 255 {
-                break;
+            match chunk_action(kind, next) {
+                ChunkAction::End => break,
+                ChunkAction::WrongKind => return Err(invalid("invalid CBOR string chunk")),
+                ChunkAction::ReadLength => length(reader, next & 31)?,
             }
-            if next >> 5 != kind {
-                return Err(invalid("invalid CBOR string chunk"));
-            }
-            length(reader, next & 31)?
         } else {
             length(reader, info)?
         };
@@ -362,4 +388,18 @@ fn write_value(out: &mut Vec<u8>, v: &Value, key: bool) -> Result<(), String> {
 
 pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
     write_value(out, v, false)
+}
+
+#[test]
+fn indefinite_string_headers() {
+    for kind in [2u8, 3] {
+        for header in 0u8..=255 {
+            let expected = match (kind, header) {
+                (_, 0xff) => ChunkAction::End,
+                (2, 0x40..=0x5f) | (3, 0x60..=0x7f) => ChunkAction::ReadLength,
+                _ => ChunkAction::WrongKind,
+            };
+            assert!(chunk_action(kind, header) == expected, "{} {}", kind, header);
+        }
+    }
 }

@@ -7,6 +7,7 @@ import re
 import resource
 from pathlib import Path
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -1024,6 +1025,81 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual(sorted(os.listdir(tmp)), ["out.json", "pipe"])
 
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux byte arguments")
+    def test_non_utf8_arguments(self):
+        def disable_core():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+        program = os.path.abspath(self.program) if os.path.dirname(self.program) else self.program
+        with tempfile.TemporaryDirectory() as tmp:
+            def invoke(args, data=b""):
+                return subprocess.run([program, *args], cwd=tmp, input=data,
+                                      capture_output=True, timeout=5, preexec_fn=disable_core)
+
+            def files():
+                return {p.name: (p.stat().st_ino, p.read_bytes()) for p in Path(tmp).iterdir()}
+
+            # Lossy decoding would select a different, existing file.
+            bad = b"row-\xff.json"
+            valid = {"row-\ufffd.json": b"37\n", "雪.json": b"41\n", "a\nb.json": b"43\n"}
+            csv = b"1,2\n"
+            bad_csv = b"row-\xff.csv"
+            good_csv = "row-\ufffd.csv".encode()
+            fixtures = {**valid, os.fsdecode(bad): b"23\n", "in.json": b"47\n",
+                        os.fsdecode(bad_csv): csv, os.fsdecode(good_csv): csv}
+            for name, data in fixtures.items():
+                Path(tmp, name).write_bytes(data)
+            before = files()
+            invalid = "command-line argument is not valid UTF-8"
+
+            def usage(args, message, machine, data=b""):
+                flags = [b"--json-errors"] if machine else []
+                with self.subTest(args=args, flags=flags):
+                    p = invoke(flags + args, data)
+                    self.assertEqual((p.returncode, p.stdout), (2, b""), p.stderr)
+                    if machine:
+                        self.assertEqual(len(p.stderr.splitlines()), 1)
+                        event = json.loads(p.stderr, object_pairs_hook=unique, parse_constant=invalid_constant)
+                        self.assert_diagnostic_fields(event, dict(
+                            kind="diagnostic", category="usage", status=2, message=message))
+                    else:
+                        self.assertEqual(p.stderr, f"Error: {message}\n".encode())
+                    self.assertEqual(files(), before)
+
+            for args, message in [
+                ([bad, "--json-errors"], invalid),
+                ([".", bad], invalid),
+                ([".", "--", bad], invalid),
+                (["--arg", "k", bad, "."], invalid),
+                (["--args", ".", bad], invalid),
+                (["--jsonargs", ".", bad], invalid),
+                (["--run-tests", "--json-errors", bad], invalid),
+                (["-o", bad, ".", "in.json"], invalid),
+                (["-o", "row-\ufffd.json", ".", bad], invalid),
+                (["-o", "new.json", ".", bad], invalid),
+                (["-i", ". + 1", "in.json", bad], invalid),
+                (["--bad-option", "--json-errors", bad], "unknown option: bad-option"),
+                (["--indent", "x", bad], "--indent expects an integer"),
+            ]:
+                for machine in (False, True):
+                    usage(args, message, machine)
+
+            # An invalid option value and a bad path after a valid limit
+            # reach different parts of the argument parser.
+            limit = [b"--max-row-bytes"]
+            query = [b"--from", b"csv", b"."]
+            usage(limit + [b"\xff"] + query, invalid, True, csv)
+            usage(limit + [b"bad"] + query, "--max-row-bytes expects a positive byte count", True, csv)
+            args = limit + [b"8"] + query
+            usage(args + [bad_csv], invalid, True)
+            p = invoke([b"--json-errors"] + args + [good_csv])
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"[\n  1,\n  2\n]\n", b""))
+            self.assertEqual(files(), before)
+
+            for name, data in valid.items():
+                p = invoke([".", name])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, data, b""), name)
+
     def test_option_shaped_operands(self):
         # Global scans for mode switches can misinterpret values and filenames.
         for name in ("--version", "--capabilities"):
@@ -1512,18 +1588,19 @@ class AgentCLI(unittest.TestCase):
             (root / "good.jq").write_text("def value: 42;")
             (root / "middle.jq").write_text('include "broken"; def wrapper: answer;')
 
-            def check(args, message, **position):
+            def check(args, message, *, io_error=False, **position):
                 with self.subTest(args=args, position=position):
+                    failure = dict(category="io", status=2) if io_error else dict(
+                        category="compile", status=3, code="invalid_filter")
                     flags = ["-n", "-L", ".", *args]
                     plain = run(self.program, flags, cwd=tmp)
                     structured = run(self.program, ["--json-errors", *flags], cwd=tmp)
                     for result in (plain, structured):
-                        self.assertEqual((result.returncode, result.stdout), (3, b""))
+                        self.assertEqual((result.returncode, result.stdout), (failure["status"], b""))
                     self.assertEqual(plain.stderr, f"Error: {message}\n".encode())
                     self.assertEqual(len(structured.stderr.splitlines()), 1)
                     self.assertEqual(json.loads(structured.stderr), dict(
-                        kind="diagnostic", category="compile", status=3, message=message,
-                        code="invalid_filter", **position))
+                        kind="diagnostic", message=message, **failure, **position))
 
             error = "expected identifier at byte 27"
             for args in [["-f", "./driver.jq"], [include], ['import "broken" as b; b::answer'],
@@ -1573,6 +1650,16 @@ class AgentCLI(unittest.TestCase):
             check([include], f"module 'absent' not found (from {broken})")
             broken.write_text('include "broken";')
             check(["-f", "./driver.jq"], f"cyclic module import: {broken}", file="./driver.jq")
+
+            # A module read failure occurs before the parser can supply a byte offset.
+            broken.write_bytes(b"# \xff\ndef answer: 42;\n")
+            driver.write_text('include "middle"; wrapper')
+            reason = "stream did not contain valid UTF-8"
+            for mode in [[], ["--check"], ["--explain"]]:
+                for caller in [[include], ['import "middle" as m; m::wrapper'], ["-f", "./driver.jq"]]:
+                    check(mode + caller, f"{broken}: {reason}", file=str(broken))
+                check(mode + ["-f", "./broken.jq"], f"./broken.jq: {reason}",
+                      io_error=True, file="./broken.jq")
 
             # A successful import must leave later errors in the caller's own context.
             driver.write_text('include "good"; [1,;')
@@ -1847,6 +1934,46 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["--json-errors", *args, *names], cwd=tmp)
             self.assertEqual(p.returncode, 2)
             self.assertEqual(json.loads(p.stderr)["file"], "missing.json")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux byte environment")
+    def test_non_utf8_environment(self):
+        def disable_core():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+        program = os.path.abspath(shutil.which(self.program))
+        with tempfile.TemporaryDirectory() as tmp:
+            def invoke(args, entries):
+                return subprocess.run([program, *args], input=b"", cwd=tmp, env=dict(entries),
+                                      capture_output=True, timeout=5, preexec_fn=disable_core)
+
+            bad_key = (b"RQCHECK\xff", b"invalid")
+            bad_value = (b"RQCHECK", b"x\xffy")
+            valid = ("RQCHECK\ufffd".encode(), b"kept")
+            later = [(b"UNICODE", "雪".encode()), (b"EMPTY", b""), (b"NEXT", b"ok")]
+            query = '[$ENV, env] | map([has("RQCHECK"), .RQCHECK, .])'
+            for entries in [[bad_value], [bad_key], [bad_key, valid], [valid, bad_key]]:
+                with self.subTest(entries=entries):
+                    p = invoke(["-nc", query], entries + later)
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    expected = {"UNICODE": "雪", "EMPTY": "", "NEXT": "ok"}
+                    if valid in entries:
+                        expected["RQCHECK\ufffd"] = "kept"
+                    actual = json.loads(p.stdout.decode("utf-8"), object_pairs_hook=unique,
+                                        parse_constant=invalid_constant)
+                    self.assertTrue(same(actual, [[False, None, expected]] * 2))
+
+            bindings = "[$RQCHECK, $ARGS.named.RQCHECK, $ENV.RQCHECK, env.RQCHECK]"
+            p = invoke(["-nc", "--arg", "RQCHECK", "--json-errors", bindings], [bad_value, *later])
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (0, b'["--json-errors","--json-errors",null,null]\n', b""))
+
+            for args, status in [(["--json-errors", "-n", "."], 0), (["--check", "-n", "true"], 0),
+                                 (["--json-errors", "--not-an-option"], 2), (["--version"], 0)]:
+                with self.subTest(args=args):
+                    clean = invoke(args, later)
+                    self.assertEqual(clean.returncode, status)
+                    p = invoke(args, [bad_key, bad_value, *later])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, clean.stdout, clean.stderr))
 
     def test_binding_error_file(self):
         with tempfile.TemporaryDirectory() as tmp:

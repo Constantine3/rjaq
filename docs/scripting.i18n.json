@@ -56,8 +56,8 @@
       "Upgrading scripts that use rjaq [1]",
       "NUL-delimited output [1]"
     ],
-    "en": "f962abc426e310bd1d92804127537821607df9e4f2ab01d2f7c356279c7ded55",
-    "zh-CN": "58382c8859ec9135f963b9cce5d5f5022eca30f9f45def59f68688277f03ede3"
+    "en": "ccef816dbe5f99106a12ebd98fe42baf7ae4cb12a91c6d78bc10d640d05e4980",
+    "zh-CN": "aabf86711abdddb119fc476c31dc1cea02b24684cccc830c7b197f823df53d25"
   },
   {
     "path": [
@@ -70,10 +70,18 @@
   {
     "path": [
       "Upgrading scripts that use rjaq [1]",
+      "Reading environment variables [1]"
+    ],
+    "en": "24b385f39403ef39e69d0e959069306d46a612cd6a1aa4a46788d02d552dff90",
+    "zh-CN": "28d227043234d9de2c0a83eb08e19f0541177a92eb089b573b7bed3be4098584"
+  },
+  {
+    "path": [
+      "Upgrading scripts that use rjaq [1]",
       "Output buffering and diagnostics [1]"
     ],
-    "en": "9964d560b76fc4ef90041dd295027997f7bf6d2cf504546e01ee5e618cec0184",
-    "zh-CN": "08967f0463ad5dc7fcc064e64f4280130da65725257a71f19d2a77fbedf6f50d"
+    "en": "ffd2627084a6e9c381d46c522f2345cda1d04b200b307784feb0918909e26350",
+    "zh-CN": "3e023c4ce6648e0e4f23937fae746e37fac692513011308ceedcd39320059936"
   },
   {
     "path": [
@@ -104,24 +112,24 @@
       "Upgrading scripts that use rjaq [1]",
       "Discover an option before running a script [1]"
     ],
-    "en": "cc4513dcb5068df523e1e27ffc13bc1f59ad0ae918948aa4b1e4baf58a48dd92",
-    "zh-CN": "194c65cf1ff71692626f9e44c508a521aa4e66845b56508895aa0855aefb0b78"
+    "en": "cc554fb3490e2a2c86f84f1b8e816d701b89207980897d989446da9034f5c3a2",
+    "zh-CN": "8793904cd8eb26feae49eff7b24fa854c244fc8cc7250a6d1e78459009f443d0"
   },
   {
     "path": [
       "Upgrading scripts that use rjaq [1]",
       "Limit the size of a CSV or TSV record [1]"
     ],
-    "en": "870a6ab4e69e6e7348bfbd022108c753f91e6b7f1c6e9e9d84630da22ffb32ba",
-    "zh-CN": "62a10ac8881ca95ea4e07fa05bc87e93aa56cc32929d8ae9870388ac9d77574e"
+    "en": "439379faf1798e34cbe85347c3eb5c6b0f70130ae80fe00cae11a18ba8932c31",
+    "zh-CN": "da5959c6fcc080a9301bb8803e9d03946bf564eea385843335cb8de75a7c6935"
   },
   {
     "path": [
       "Upgrading scripts that use rjaq [1]",
       "Distinguish a failed read from malformed data [1]"
     ],
-    "en": "f30708fa8c6bd551dac1a4bdc4165566fc74eb4050dfa61688546da91abe32f2",
-    "zh-CN": "f42016002dd0c6281b03469ea3d8f30d722205d292c42dd008de32042a5a8258"
+    "en": "89043607b99a7aebd832a15390b32e517211110387249dd5942b2c95b1a02575",
+    "zh-CN": "054238785a3019bfcf9ef06148f409578e70b54bcbaf81bfccf8dfba4b55dec9"
   },
   {
     "path": [

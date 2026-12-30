@@ -173,8 +173,32 @@ fn lookup(input: &Value, key: &Value) -> ResultValue {
 
 // Numbers only contain equal numbers. In particular this is not true
 // of strings (substring matching) or containers (recursive containment).
-fn numeric(v: &Value) -> bool {
+// Tags 3 through 6 are the numeric variants. A NaN fails the additional
+// self-comparison below and must never become a binary-search key.
+fn numeric(v: &Value) -> bool
+    ensures numbers_only { result ≡ true → 3 ≤ v.now.0 × v.now.0 ≤ 6 }
+{
     matches!(v, Int(_) | Big(_) | Decimal(_) | Float(_)) && same(v, v)
+}
+
+#[test]
+fn numeric_search_preserves_substrings_and_rejects_nan() {
+    for value in [Int(0), Big("9223372036854775808".to_string()), Decimal("0.5".to_string()), Float(-0.0)] {
+        assert!(numeric(&value));
+    }
+    for value in [Float(f64::NAN), Null, Bool(true), Str("1".to_string()), Value::array(vec![])] {
+        assert!(!numeric(&value));
+    }
+    // Four hits on the last element exhaust the scan budget. The next
+    // substring still needs containment, even on the indexed path.
+    let mut items = vec![Int(0); 62];
+    items.push(Str("abc".to_string()));
+    items.push(Int(1));
+    let mut queries = vec![Int(1); 16];
+    queries.push(Str("bc".to_string()));
+    assert!(contains_array(&items, &queries));
+    queries.push(Str("bd".to_string()));
+    assert!(!contains_array(&items, &queries));
 }
 
 fn contains_array(items: &[Value], queries: &[Value]) -> bool {

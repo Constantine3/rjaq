@@ -1741,24 +1741,24 @@
   "jello": {
     "source": "https://github.com/kellyjonbrazil/jello",
     "project": "kellyjonbrazil/jello",
-    "tag": "v2.1.0",
-    "build": "8af3970366723eb40408ad823edbf2b893e9617e",
-    "commit_url": "https://github.com/kellyjonbrazil/jello/commit/8af3970366723eb40408ad823edbf2b893e9617e",
-    "observed_utc": "2026-12-27T12:23:40Z",
-    "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.1.0",
+    "tag": "v2.2.0",
+    "build": "a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+    "commit_url": "https://github.com/kellyjonbrazil/jello/commit/a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+    "observed_utc": "2026-12-29T13:22:58Z",
+    "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
     "latest": "https://github.com/kellyjonbrazil/jello/releases/latest",
-    "released_utc": "2026-12-06T23:21:43Z",
-    "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.1.0/jello-2.1.0-linux-x86_64.tar.gz",
-    "sha256": "40f99155b0d8e2f813d72bd0d768d1d2679638fa417278dede7e99e0ee99b4fa",
-    "archive_sha256": "2f3ab95076242e05c8fa2c262bcb9946a08308f3f1081192a1bd224c8bbf7bc2",
-    "asset_listing": "https://github.com/kellyjonbrazil/jello/releases/expanded_assets/v2.1.0",
+    "released_utc": "2026-12-28T18:45:12Z",
+    "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+    "sha256": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+    "archive_sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+    "asset_listing": "https://github.com/kellyjonbrazil/jello/releases/expanded_assets/v2.2.0",
     "assets": [
       {
-        "name": "jello-2.1.0-linux-x86_64.tar.gz",
-        "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.1.0/jello-2.1.0-linux-x86_64.tar.gz",
-        "sha256": "2f3ab95076242e05c8fa2c262bcb9946a08308f3f1081192a1bd224c8bbf7bc2",
-        "bytes": 9543306,
-        "published_sha256": "2f3ab95076242e05c8fa2c262bcb9946a08308f3f1081192a1bd224c8bbf7bc2",
+        "name": "jello-2.2.0-linux-x86_64.tar.gz",
+        "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+        "sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+        "bytes": 9551678,
+        "published_sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
         "member": "jello"
       }
     ],
@@ -1769,10 +1769,10 @@
     "version_args": [
       "-v"
     ],
-    "version": "v2.1.0",
-    "version_output": "2.1.0",
+    "version": "v2.2.0",
+    "version_output": "2.2.0",
     "files": {},
-    "build_id": "d19ac770174ad52d745fbb0cc30d9f1d00d3adc1",
+    "build_id": "5898f0e997aaa0365c870628c9fa10b94a90469e",
     "elf_interpreter_name": "ld-linux-x86-64.so.2",
     "queries": {
       "swe-messages": {
@@ -2407,24 +2407,24 @@
   "sq": {
     "source": "https://github.com/neilotoole/sq",
     "project": "neilotoole/sq",
-    "tag": "v0.59.0",
-    "build": "224fc400606720dd9b12e2c21dfc6c8045288443",
-    "commit_url": "https://github.com/neilotoole/sq/commit/224fc400606720dd9b12e2c21dfc6c8045288443",
-    "observed_utc": "2026-12-28T00:51:16Z",
-    "release": "https://github.com/neilotoole/sq/releases/tag/v0.59.0",
+    "tag": "v0.60.1",
+    "build": "68bfe89e1da7054e5e0194c15b37f77bfe980f68",
+    "commit_url": "https://github.com/neilotoole/sq/commit/68bfe89e1da7054e5e0194c15b37f77bfe980f68",
+    "observed_utc": "2026-12-30T03:17:00Z",
+    "release": "https://github.com/neilotoole/sq/releases/tag/v0.60.1",
     "latest": "https://github.com/neilotoole/sq/releases/latest",
-    "released_utc": "2026-12-24T22:08:28Z",
-    "url": "https://github.com/neilotoole/sq/releases/download/v0.59.0/sq-0.59.0-linux-amd64.tar.gz",
-    "sha256": "c0518a8985afec162a09d34448dc34e7a9a625fae97318bea52ba9516dad4cdb",
-    "archive_sha256": "28504b1d2173f5490f105758045963cd9a2d1b368f507a262788b0bb6f2579e5",
-    "asset_listing": "https://github.com/neilotoole/sq/releases/expanded_assets/v0.59.0",
+    "released_utc": "2026-12-29T21:00:14Z",
+    "url": "https://github.com/neilotoole/sq/releases/download/v0.60.1/sq-0.60.1-linux-amd64.tar.gz",
+    "sha256": "521354497ffba04f4413b4ae6ed277bffd993990426ccd09c24a169f1356f206",
+    "archive_sha256": "405c132727ecc785d6687e03ce7ecd204deb93da2be447fc2a08d1592e54b312",
+    "asset_listing": "https://github.com/neilotoole/sq/releases/expanded_assets/v0.60.1",
     "assets": [
       {
-        "name": "sq-0.59.0-linux-amd64.tar.gz",
-        "url": "https://github.com/neilotoole/sq/releases/download/v0.59.0/sq-0.59.0-linux-amd64.tar.gz",
-        "sha256": "28504b1d2173f5490f105758045963cd9a2d1b368f507a262788b0bb6f2579e5",
-        "bytes": 53056436,
-        "published_sha256": "28504b1d2173f5490f105758045963cd9a2d1b368f507a262788b0bb6f2579e5",
+        "name": "sq-0.60.1-linux-amd64.tar.gz",
+        "url": "https://github.com/neilotoole/sq/releases/download/v0.60.1/sq-0.60.1-linux-amd64.tar.gz",
+        "sha256": "405c132727ecc785d6687e03ce7ecd204deb93da2be447fc2a08d1592e54b312",
+        "bytes": 56660699,
+        "published_sha256": "405c132727ecc785d6687e03ce7ecd204deb93da2be447fc2a08d1592e54b312",
         "member": "sq"
       }
     ],
@@ -2435,10 +2435,10 @@
     "version_args": [
       "--version"
     ],
-    "version": "v0.59.0",
-    "version_output": "sq v0.59.0",
+    "version": "v0.60.1",
+    "version_output": "sq v0.60.1",
     "files": {},
-    "build_id": "5ed3401df757cd066fab823622c34c06e0f65bbd",
+    "build_id": "fd25f2953cb85605c1e569c55535085c300ef1fa",
     "queries": {
       "swe-messages": {
         "args": [
@@ -2490,7 +2490,7 @@
           "returncode": 1,
           "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stdout_bytes": 0,
-          "stderr_sha256": "b0c9702e348f1ee0648b931ddc622a0edf806630811dbcfd4037af6cb625579b",
+          "stderr_sha256": "49cb8e94fb9fe5d461ef072b001e768fcb2e2417c5060620423c7c4e739f2a79",
           "canonical_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
           "input_mode": "stdin-file",
           "source": "bfcl.jsonl",
@@ -2704,6 +2704,99 @@
           "yaml",
           "-Q",
           ".usage.total_tokens",
+          "{input}"
+        ],
+        "input": "file"
+      }
+    }
+  },
+  "super": {
+    "source": "https://github.com/superdb/super",
+    "project": "superdb/super",
+    "tag": "v0.6.0",
+    "build": "b57661b49662d9ccc352f0d2940d082e905451ed",
+    "commit_url": "https://github.com/superdb/super/commit/b57661b49662d9ccc352f0d2940d082e905451ed",
+    "observed_utc": "2026-12-29T13:50:19Z",
+    "release": "https://github.com/superdb/super/releases/tag/v0.6.0",
+    "latest": "https://github.com/superdb/super/releases/latest",
+    "released_utc": "2026-12-21T19:11:52Z",
+    "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+    "sha256": "5f5f1b0d521e4573c50f25553c4a7058c19e2e7ceb4950751b934b52613278e7",
+    "archive_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+    "asset_listing": "https://github.com/superdb/super/releases/expanded_assets/v0.6.0",
+    "assets": [
+      {
+        "name": "super-v0.6.0.linux-amd64.tar.gz",
+        "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+        "sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+        "bytes": 18534875,
+        "published_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+        "member": "super"
+      }
+    ],
+    "loader": false,
+    "prefix": [
+      "{executable}"
+    ],
+    "version_args": [
+      "-version"
+    ],
+    "version": "v0.6.0",
+    "version_output": "Version: v0.6.0",
+    "files": {},
+    "build_id": "aa69901a779bbbf15831581e15cd2d11b974f75c",
+    "queries": {
+      "swe-messages": {
+        "args": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(messages)) | values total",
+          "{input}"
+        ],
+        "input": "file"
+      },
+      "swe-outcomes": {
+        "args": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+          "{input}"
+        ],
+        "input": "file"
+      },
+      "bfcl-turns": {
+        "args": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(question)) | values total",
+          "{input}"
+        ],
+        "input": "file"
+      },
+      "projection": {
+        "args": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
+          "{input}"
+        ],
+        "input": "file"
+      },
+      "wide": {
+        "args": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
           "{input}"
         ],
         "input": "file"

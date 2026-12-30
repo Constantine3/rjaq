@@ -1,12 +1,24 @@
 //! Integer arithmetic used by the Gregorian calendar and time formatter.
 #![dialect(Rattle)]
 
+ghost { from RattleIntegers.Integer use floor_div, ◌*ℤ◌ };
+
 /// The weekday and ISO week calculations need one year on either side
 /// of the supported [-9999, 9999] civil range.
 #[total]
 pub fn start(year: i64) -> i64
     ensures bounds { pos 0 -ℤ pos 5000000 ≤ℤ result × result ≤ℤ pos 5000000 }
     ensures epoch { year ≡ pos 1970 → result ≡ pos 0 }
+    // Count ordinary days since 1970, then account for leap days before
+    // each January 1. Euclidean floors also count years before year zero.
+    ensures year_start {
+        pos 0 -ℤ pos 10001 ≤ℤ year → year ≤ℤ pos 10001 →
+        let leaps = λ (y : ℤ). floor_div (y -ℤ pos 1) 4 -ℤ floor_div (y -ℤ pos 1) 100
+            +ℤ floor_div (y -ℤ pos 1) 400 in
+        result ≡ (year -ℤ pos 1970) *ℤ pos 365 +ℤ (leaps year -ℤ leaps (pos 1970))
+    }
+    ensures clamp_low { year ≤ℤ pos 0 -ℤ pos 10001 → result ≡ pos 0 -ℤ pos 4372318 }
+    ensures clamp_high { pos 10001 ≤ℤ year → result ≡ pos 2933263 }
 {
     let clamped = if year < -10001 { -10001 } else if year > 10001 { 10001 } else { year };
     let y = clamped - 1;
@@ -83,4 +95,22 @@ fn midnight_rollover() {
     assert!(h == 0 && m == 0 && s == 0 && ns == 0);
     let (h, m, s, ns) = split(86400000000 + 1);
     assert!(h == 0 && m == 0 && s == 0 && ns == 1000);
+}
+
+#[test]
+fn january_first_matches_the_gregorian_year_length() {
+    for (year, offset) in [
+        (-10001, -4372318), (-9999, -4371587), (-400, -865625),
+        (-1, -719893), (0, -719528), (1, -719162), (1900, -25567),
+        (1970, 0), (2000, 10957), (2001, 11323), (2100, 47482),
+        (9999, 2932532), (10001, 2933263),
+    ] {
+        assert!(start(year) == offset);
+    }
+    for year in -10001i64..10001 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        assert!(start(year + 1) - start(year) == if leap { 366 } else { 365 });
+    }
+    assert!(start(i64::MIN) == start(-10001));
+    assert!(start(i64::MAX) == start(10001));
 }

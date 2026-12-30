@@ -10,6 +10,41 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
+
+- On Linux, rjaq no longer aborts at startup if an environment variable
+  has an invalid UTF-8 name or value. `$ENV` and `env` skip just that variable.
+- With `--max-group-bytes`, grouped conditional counts can now reclaim the
+  write buffer for spilled output. This fixes cases where raising the limit
+  caused `group_budget_exceeded`.
+  When both the input and spill directory are invalid, scripts should
+  handle the first error reported. In the [five-key test](tests/spill.py),
+  at 416–422 bytes rjaq now reaches the malformed last row and exits 5
+  (`invalid_input`) before trying to spill. The previous release exited 2
+  (`spill_io_error`) on the missing directory.
+  With `--no-spill`, the [three-key example](https://github.com/Constantine3/rjaq/issues/686) still exits 5 at
+  345–385 bytes. Its diagnostic changes from `spill_disabled` to
+  `group_budget_exceeded`. At 72–271 bytes the change goes the other way.
+  Handle both codes in scripts. At 64 KiB both versions succeed, but the peak
+  grouping buffer reported by `--group-stats` grows from 1,107 to 2,336 bytes.
+- On Linux, rjaq now reports invalid UTF-8 in a command-line argument
+  as a usage error. It exits with status 2 before `-o` or `-i` can create
+  or replace a file.
+- YAML output now quotes the exact string scalars `<<` and `=` so readers that
+  resolve legacy merge or value tags preserve them as strings. Longer strings
+  such as `<<x` and `a=b` remain plain.
+- XML file output now rejects repeated or misplaced DOCTYPE nodes before replacing
+  or creating a destination. Standard output and `toxml` still allow fragments.
+- With `--max-group-bytes` and `--raw-output0`, a NUL in a staged string
+  no longer hides a grouped addition, field lookup or `--max-groups` error.
+  These failures exit with status 5 without emitting the staged results.
+  If grouping succeeds, the NUL still causes an output error with status 2
+  unless `-a` escapes it.
+- If reading a `.jq` dependency fails, `--json-errors` now identifies the
+  resolved path of that dependency in `file`, including for nested imports.
+- `lgamma` now handles tiny nonzero inputs of either sign accurately and
+  keeps large finite results near the overflow boundary. This prevents
+  `select(lgamma | isfinite)` from dropping those rows.
 - Regular expressions now reject a leading plus in hexadecimal escapes
   such as `\x{+41}`. A failed substitution exits with status 5 and leaves
   the current `-i` or `-o` destination unchanged or absent.

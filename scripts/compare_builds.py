@@ -1,7 +1,7 @@
 """Run or inspect a paired Linux measurement without rebuilding either program."""
 
 import argparse
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 import json
@@ -184,17 +184,54 @@ def validate(report):
     require(report["digest"] == checksum({key: report[key] for key in keys}), "changed comparison data")
 
 
+def program_stamp(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def run(args, work):
-    programs = {side: getattr(args, side).resolve(strict=True) for side in SIDES}
-    builds = {}
-    # Check both independent pins before even invoking --version.
-    for side, program in programs.items():
+    programs, stamps, builds = {}, {}, {}
+    for side in SIDES:
+        try:
+            program = getattr(args, side).resolve(strict=True)
+            require(program.is_file(), f"{side} expected a regular file for the initial digest")
+            stamps[side] = program_stamp(program)
+        except (OSError, RuntimeError):  # Path.resolve reports symlink loops differently before Python 3.13.
+            raise ValueError(f"{side} program unavailable for the initial digest") from None
+        programs[side] = program
         revision, sha = getattr(args, side + "_revision"), getattr(args, side + "_sha256")
         require(revision_id(revision), "full revision required")
-        require(digest(sha) and program.is_file() and file_sha(program) == sha, f"{side} digest mismatch")
         builds[side] = dict(revision=revision, sha256=sha)
+
+    def check(phase):
+        for side, path in programs.items():
+            try:
+                require(program_stamp(path) == stamps[side], f"{side} program changed during {phase}")
+            except OSError:
+                raise ValueError(f"{side} program unavailable during {phase}") from None
+
+    @contextmanager
+    def unchanged(side, phase):
+        # Check both sides against the original stamps, outside the timer in measure().
+        check(phase)
+        try:
+            yield
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"{side} {phase} failed ({type(exc).__name__})") from None
+        finally:
+            check(phase)
+
+    def verify_digests(phase):
+        for side, path in programs.items():
+            sha = builds[side]["sha256"]
+            with unchanged(side, phase):
+                require(digest(sha) and file_sha(path) == sha, f"{side} digest mismatch during {phase}")
+
+    # Check both independent pins before even invoking --version.
+    verify_digests("initial digest")
     for side, program in programs.items():
-        builds[side]["version"] = version(program, work)
+        with unchanged(side, "version probe"):
+            builds[side]["version"] = version(program, work)
     report = dict(schema="paired-builds-1", date=datetime.now(timezone.utc).date().isoformat(), full=args.full,
                   system=platform.system(), architecture=platform.machine(), cpus=sorted(os.sched_getaffinity(0)),
                   builds=builds, repeats=args.repeats, cases=[])
@@ -204,12 +241,13 @@ def run(args, work):
         for turn in range(args.repeats + 1):
             for side in (SIDES[::-1] if turn % 2 else SIDES):
                 disabled = "--no-spill" in case.args and seen[case.source["key"], side]
-                sample = measure(programs[side], work, case, disabled)
+                with unchanged(side, "warm-up" if turn == 0 else "measurement"):
+                    sample = measure(programs[side], work, case, disabled)
                 samples.append(dict(turn=turn, side=side, **sample))
         report["cases"].append(dict(case=asdict(case), samples=samples,
                                     summary=summary(case, samples, args.repeats, seen)))
         require(file_sha(work / case.source["key"]) == case.source["sha256"], "fixture changed")
-    require(all(file_sha(p) == builds[k]["sha256"] for k, p in programs.items()), "program changed")
+    verify_digests("final digest")
     return dict(report, digest=checksum(report))
 
 

@@ -1,0 +1,2629 @@
+{
+  "schema": 1,
+  "date": "2026-12-29",
+  "scope": "Linux x86-64, untimed discovery and output checks for five workload inputs. No throughput, elapsed-time or RSS measurements.",
+  "reviewed_base": "227e3ae7579868f384ff44a731c85ddf6367a046",
+  "inventory_sha256": "1736f25aca68fd123751b487b50345a01efb49c1e7253a63c7524843db1b16f0",
+  "peer_digest": "b1362273a00e4b25ee59b4b8745b89a68bf037d619ca917fbc288712689eb44b",
+  "variants": {
+    "duckdb-single": "duckdb",
+    "duckdb-eight": "duckdb",
+    "tq-raised": "tq"
+  },
+  "method": {
+    "source": "https://github.com/Constantine3/rjaq/blob/227e3ae7579868f384ff44a731c85ddf6367a046/scripts/stable_trials.py#L32-L77",
+    "oracle": "https://github.com/Constantine3/rjaq/blob/227e3ae7579868f384ff44a731c85ddf6367a046/scripts/stable_evidence.py#L36-L65",
+    "semantics": "Use one program and one file path per command. Replace {input} with its basename. Replace {stdout_device} with the Linux standard output device for descriptor 1. Capture stdout and stderr separately. Do not discard status output. Full-input digests include newlines and record order. An exact match requires exit 0, empty stderr and unchanged expected stdout bytes. The queries use native syntax. Fresh runs can differ in diagnostic timestamps.",
+    "controls": "SuperDB and flatjsonl were tested offline on synthetic controls. Full-size checks use the exact named inputs with no conversion between the input and the reader. Aggregate controls for flatjsonl test extraction only, not an equivalent implementation. Old rjaq controls are separate from candidate measurements."
+  },
+  "prior_peer_review": {
+    "jq": {
+      "project": "jqlang/jq",
+      "prior": "jq-1.8.2",
+      "current": "jq-1.8.2",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "published_at": "2026-06-20T14:11:27Z",
+      "observed_utc": "2026-12-29T13:22:58Z",
+      "api": "https://api.github.com/repos/jqlang/jq/releases/latest",
+      "asset": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "jaq": {
+      "project": "01mf02/jaq",
+      "prior": "v3.2.0",
+      "current": "v3.2.0",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.2.0",
+      "published_at": "2026-11-19T09:12:28Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/01mf02/jaq/releases/latest",
+      "asset": "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-gnu",
+      "archive_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "gojq": {
+      "project": "itchyny/gojq",
+      "prior": "v0.12.21",
+      "current": "v0.12.21",
+      "revision": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.21",
+      "published_at": "2026-12-15T00:17:33Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/itchyny/gojq/releases/latest",
+      "asset": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "archive_sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+      "sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "qj": {
+      "project": "6/qj",
+      "prior": "v0.3.0",
+      "current": "v0.3.0",
+      "revision": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+      "published_at": "2026-10-15T02:01:09Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/6/qj/releases/latest",
+      "asset": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+      "files": {
+        "libstdcxx": "7f74fe3a508f7ba823940b16197401f1500d9b3858daafa7296645d779e52de4",
+        "libgcc": "4c9ee976a635286573f14ca2983cc3870c585079861ccba086042ea788682536",
+        "libm": "62f8b41b793a1858b3760c62aa978b57e67cd0a2fa698fd77b684e3cab28dfd8",
+        "libc": "7eb4cc476ece274b0b353331a9e8410c62766b28d773dbe0452dd5976c5e3404",
+        "loader": "b5b4f11e78d71ebb1a72f144c57af7316c958bf1303d5dae528599250fe612f3"
+      },
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "sjq": {
+      "project": "simdjson/sjq",
+      "prior": "v0.4.1",
+      "current": "v0.4.1",
+      "revision": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+      "published_at": "2026-12-09T10:03:25Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/simdjson/sjq/releases/latest",
+      "asset": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "archive_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "zq": {
+      "project": "Enriquefft/zq",
+      "prior": "v0.2.3",
+      "current": "v0.2.3",
+      "revision": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "release": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3",
+      "published_at": "2026-03-30T19:05:19Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/Enriquefft/zq/releases/latest",
+      "asset": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "archive_sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+      "sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "mlr": {
+      "project": "johnkerl/miller",
+      "prior": "v6.25.0",
+      "current": "v6.25.0",
+      "revision": "be73dcd88b96976f06c21e2a2cd9c0f74b653bd5",
+      "release": "https://github.com/johnkerl/miller/releases/tag/v6.25.0",
+      "published_at": "2026-12-21T16:43:47Z",
+      "observed_utc": "2026-12-29T13:22:59Z",
+      "api": "https://api.github.com/repos/johnkerl/miller/releases/latest",
+      "asset": "https://github.com/johnkerl/miller/releases/download/v6.25.0/miller-6.25.0-linux-amd64.tar.gz",
+      "archive_sha256": "9ae4cf8c3746cbd3c34f80c95dae6c2e28c8d40136cfa089b30a167c0d0d0b04",
+      "sha256": "75a8c12c035d869ee0450e0e5571eabe5a41392144fd24beb977c4f9f24a91e0",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "duckdb": {
+      "project": "duckdb/duckdb",
+      "prior": "v2.0.1",
+      "current": "v2.0.1",
+      "revision": "8d78114e90a53823803660bf821f6073ac87da8c",
+      "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+      "published_at": "2026-11-20T13:34:16Z",
+      "observed_utc": "2026-12-29T13:23:01Z",
+      "api": "https://api.github.com/repos/duckdb/duckdb/releases/latest",
+      "asset": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+      "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+      "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "polars": {
+      "project": "pola-rs/polars",
+      "prior": "py-2.2.0",
+      "current": "py-2.2.0",
+      "revision": "08b2814ce6386c0efe0fea512912353f42a8b7b6",
+      "release": "https://github.com/pola-rs/polars/releases/tag/py-2.2.0",
+      "published_at": "2026-11-24T18:19:22Z",
+      "observed_utc": "2026-12-29T13:23:00Z",
+      "api": "https://api.github.com/repos/pola-rs/polars/releases/latest",
+      "asset": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "archive_sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+      "sha256": "8291c1b91b0e6d641ce38ed6baacd42c5cfcf051b5a6af05bcdb016c5b331814",
+      "files": {
+        "python": "cbbc2302257d877db3f18d8f7ad306f46a681f483f7d364ecab1501f63dbeb25",
+        "polars_init": "e1d959984b6baa00436896db63117ddee4cb010fdc51113c440610eea4ffd3a8",
+        "runtime_init": "be04528f9d4fd9df3b056df19c7dd56fbf0e89bacb7691723678e44691845cf4",
+        "runtime_wheel": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+        "polars_wheel": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f"
+      },
+      "basis": "two verified PyPI wheels",
+      "decision": "retain",
+      "pypi": [
+        {
+          "url": "https://pypi.org/pypi/polars-runtime-32/json",
+          "checked_utc": "2026-12-29T13:23:42Z",
+          "wheel": {
+            "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+            "filename": "polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+            "size": 52143061,
+            "yanked": false,
+            "digests": {
+              "blake2b_256": "eff845a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66",
+              "md5": "9b4216e1b27cf209314363ea1bee7c85",
+              "sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9"
+            },
+            "upload_time_iso_8601": "2026-11-24T18:16:08.850564Z"
+          }
+        },
+        {
+          "url": "https://pypi.org/pypi/polars/json",
+          "checked_utc": "2026-12-29T13:23:42Z",
+          "wheel": {
+            "url": "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl",
+            "filename": "polars-2.2.0-py3-none-any.whl",
+            "size": 1031193,
+            "yanked": false,
+            "digests": {
+              "blake2b_256": "03bdf7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75",
+              "md5": "f648c3dc32e1b44e01d3caba149493b0",
+              "sha256": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f"
+            },
+            "upload_time_iso_8601": "2026-11-24T18:15:56.740158Z"
+          }
+        }
+      ],
+      "note": "Python distribution and its matching runtime, distinct from the separately versioned CLI."
+    },
+    "qsv": {
+      "project": "dathere/qsv",
+      "prior": "30.0.0",
+      "current": "30.0.0",
+      "revision": "00998d00c5793f3cc394c6d06f2ee77624e457a1",
+      "release": "https://github.com/dathere/qsv/releases/tag/30.0.0",
+      "published_at": "2026-11-30T04:48:50Z",
+      "observed_utc": "2026-12-29T13:23:00Z",
+      "api": "https://api.github.com/repos/dathere/qsv/releases/latest",
+      "asset": "https://github.com/dathere/qsv/releases/download/30.0.0/qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
+      "archive_sha256": "a726a562d4e39452d01c5db43ec994fdeb4e71d3fe32a9404e18cdb96fa02866",
+      "sha256": "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a",
+      "files": {
+        "libssl": "140098aafeeb7a69c502cb362a4e6d9382fae4d68a349e2e7b8ba6b8385ad39d",
+        "libcrypto": "7602b7691b3dc69820fd0255ead37a578ee3fe0aab18afaa7c99dccdd4d1cfba",
+        "libstdcxx": "5f01b99a907796cdbcaca31efb3f127ecd6a138faf2bcdc75024529251625637",
+        "libwayland": "4afc396e873c00317ad8a10cf7b34c515c6299122603be20c43f156f72bff3eb",
+        "libgcc": "b5c3ac46d96c819779cfa4a300d69237e99d617279bb28f5be1b5520099720fc",
+        "libm": "62f8b41b793a1858b3760c62aa978b57e67cd0a2fa698fd77b684e3cab28dfd8",
+        "libc": "7eb4cc476ece274b0b353331a9e8410c62766b28d773dbe0452dd5976c5e3404",
+        "loader": "b5b4f11e78d71ebb1a72f144c57af7316c958bf1303d5dae528599250fe612f3",
+        "libz": "ea27bd91663bd6cd6742c04dc3da48c3d453d20314805b44bdd9b801df49048e",
+        "libffi": "8818adfac6a1006ffaf00bd01f624024ee885678e6583fbc7f552d5303e518f4"
+      },
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "yq": {
+      "project": "mikefarah/yq",
+      "prior": "v4.55.1",
+      "current": "v4.55.1",
+      "revision": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "release": "https://github.com/mikefarah/yq/releases/tag/v4.55.1",
+      "published_at": "2026-12-13T04:23:40Z",
+      "observed_utc": "2026-12-29T13:23:01Z",
+      "api": "https://api.github.com/repos/mikefarah/yq/releases/latest",
+      "asset": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz",
+      "archive_sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
+      "sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "fx": {
+      "project": "antonmedv/fx",
+      "prior": "40.0.2",
+      "current": "40.0.2",
+      "revision": "0cd57fae925d65f2f488b227d9c141316859e893",
+      "release": "https://github.com/antonmedv/fx/releases/tag/40.0.2",
+      "published_at": "2026-11-20T15:15:06Z",
+      "observed_utc": "2026-12-29T13:23:01Z",
+      "api": "https://api.github.com/repos/antonmedv/fx/releases/latest",
+      "asset": "https://github.com/antonmedv/fx/releases/download/40.0.2/fx_linux_amd64",
+      "archive_sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "dasel": {
+      "project": "TomWright/dasel",
+      "prior": "v3.12.1",
+      "current": "v3.12.1",
+      "revision": "10a84d04b959afe5121bdbc172b3e50369370ac7",
+      "release": "https://github.com/TomWright/dasel/releases/tag/v3.12.1",
+      "published_at": "2026-12-11T23:35:42Z",
+      "observed_utc": "2026-12-29T13:23:01Z",
+      "api": "https://api.github.com/repos/TomWright/dasel/releases/latest",
+      "asset": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64.gz",
+      "archive_sha256": "9b33eeb53ec486ce1b62f619ccacb610b97d5faf3328017b7f98b295f5015b98",
+      "sha256": "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain",
+      "excluded": {
+        "swe-messages": "conversion",
+        "swe-outcomes": "conversion",
+        "bfcl-turns": "conversion"
+      }
+    },
+    "jql": {
+      "project": "yamafaktory/jql",
+      "prior": "jql-v9.0.6",
+      "current": "jql-v9.0.6",
+      "revision": "3caa45eda5284864d4639317ccea3273874f03c2",
+      "release": "https://github.com/yamafaktory/jql/releases/tag/jql-v9.0.6",
+      "published_at": "2026-12-07T20:47:52Z",
+      "observed_utc": "2026-12-29T13:23:02Z",
+      "api": "https://api.github.com/repos/yamafaktory/jql/releases/latest",
+      "asset": "https://github.com/yamafaktory/jql/releases/download/jql-v9.0.6/jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "1db7b9411afaade0a3233f13779ad547e2336639913af9092a84a2c67691beb1",
+      "sha256": "22d94f90d4e57763ec71fee594c96140bda13eb6d2b50885ed23878aaf7b3a4b",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain",
+      "excluded": {
+        "swe-messages": "no-query",
+        "swe-outcomes": "no-query",
+        "bfcl-turns": "no-query"
+      }
+    },
+    "jg": {
+      "project": "micahkepe/jsongrep",
+      "prior": "v0.11.0",
+      "current": "v0.11.0",
+      "revision": "28d55ce89546178b281951aac2cb249762cafc92",
+      "release": "https://github.com/micahkepe/jsongrep/releases/tag/v0.11.0",
+      "published_at": "2026-12-13T14:41:10Z",
+      "observed_utc": "2026-12-29T13:23:02Z",
+      "api": "https://api.github.com/repos/micahkepe/jsongrep/releases/latest",
+      "asset": "https://github.com/micahkepe/jsongrep/releases/download/v0.11.0/jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "ba3e101db2cad519802c82238aaa6293bf3c8122ac759cf64c9841effbf4edde",
+      "sha256": "4128e481e3a2c22789e3cd65cb75dd243b4c9566b7e64a6d805ef67c6184fcff",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain",
+      "excluded": {
+        "swe-outcomes": "no-query"
+      }
+    },
+    "jj": {
+      "project": "tidwall/jj",
+      "prior": "v1.9.2",
+      "current": "v1.9.2",
+      "revision": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "release": "https://github.com/tidwall/jj/releases/tag/v1.9.2",
+      "published_at": "2022-02-02T12:31:58Z",
+      "observed_utc": "2026-12-29T13:23:02Z",
+      "api": "https://api.github.com/repos/tidwall/jj/releases/latest",
+      "asset": "https://github.com/tidwall/jj/releases/download/v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
+      "archive_sha256": "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
+      "sha256": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+      "files": {},
+      "basis": "prior reviewed hash, no supplier asset digest listed",
+      "decision": "retain",
+      "excluded": {
+        "swe-messages": "no-query",
+        "swe-outcomes": "no-query",
+        "bfcl-turns": "no-query"
+      }
+    },
+    "jp": {
+      "project": "jmespath/jp",
+      "prior": "0.2.1",
+      "current": "0.2.1",
+      "revision": "1331b6f3cbdbea8820b89eea5b8d1a92148f6b32",
+      "release": "https://github.com/jmespath/jp/releases/tag/0.2.1",
+      "published_at": "2021-09-30T18:29:10Z",
+      "observed_utc": "2026-12-29T13:23:03Z",
+      "api": "https://api.github.com/repos/jmespath/jp/releases/latest",
+      "asset": "https://github.com/jmespath/jp/releases/download/0.2.1/jp-linux-amd64",
+      "archive_sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "files": {},
+      "basis": "prior reviewed hash and original checksum list",
+      "decision": "retain",
+      "excluded": {
+        "swe-messages": "conversion",
+        "swe-outcomes": "no-query",
+        "bfcl-turns": "conversion",
+        "projection": "conversion"
+      }
+    },
+    "qq": {
+      "project": "JFryy/qq",
+      "prior": "v0.6.0",
+      "current": "v0.6.0",
+      "revision": "76cb81f8ab5f38f5dd956082369a5abe416d53d5",
+      "release": "https://github.com/JFryy/qq/releases/tag/v0.6.0",
+      "published_at": "2026-12-17T19:34:05Z",
+      "observed_utc": "2026-12-29T13:23:03Z",
+      "api": "https://api.github.com/repos/JFryy/qq/releases/latest",
+      "asset": "https://github.com/JFryy/qq/releases/download/v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
+      "archive_sha256": "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
+      "sha256": "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "tq": {
+      "project": "commandzero/tq",
+      "prior": "v0.5.0",
+      "current": "v0.5.0",
+      "revision": "214b39945989edcfc3b693b21c27bf6c5fd1f366",
+      "release": "https://github.com/commandzero/tq/releases/tag/v0.5.0",
+      "published_at": "2026-10-17T22:05:32Z",
+      "observed_utc": "2026-12-29T13:23:03Z",
+      "api": "https://api.github.com/repos/commandzero/tq/releases/latest",
+      "asset": "https://github.com/commandzero/tq/releases/download/v0.5.0/tq-v0.5.0-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "8bdb804c03c49e8d66534b77a9e9b1c45d8bf52b4c5c9a16c0785511e8940421",
+      "sha256": "8c8451aabb4df679893c6e29115406b1c9a9868003b30ec6b9b7e73439b3af1b",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "fq": {
+      "project": "wader/fq",
+      "prior": "v0.18.0",
+      "current": "v0.18.0",
+      "revision": "6f01e5ba28957801ba6154458c0e89d1eb7e8941",
+      "release": "https://github.com/wader/fq/releases/tag/v0.18.0",
+      "published_at": "2026-08-25T17:54:58Z",
+      "observed_utc": "2026-12-29T13:23:03Z",
+      "api": "https://api.github.com/repos/wader/fq/releases/latest",
+      "asset": "https://github.com/wader/fq/releases/download/v0.18.0/fq_0.18.0_linux_amd64.tar.gz",
+      "archive_sha256": "07d9407c0cde116f6d9244b5d477a4570c917fef33d6e77c46ed58a38bf5e2b3",
+      "sha256": "c62928ba3387b2b6b172231659fb76248b89f4591a007f479fc9794133ba0acd",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "jello": {
+      "project": "kellyjonbrazil/jello",
+      "prior": "v2.1.0",
+      "current": "v2.2.0",
+      "revision": "a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+      "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
+      "published_at": "2026-12-28T18:45:12Z",
+      "observed_utc": "2026-12-29T13:22:58Z",
+      "api": "https://api.github.com/repos/kellyjonbrazil/jello/releases/latest",
+      "asset": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+      "archive_sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+      "sha256": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+      "files": {},
+      "basis": "publisher digest, updated artifact",
+      "decision": "update"
+    },
+    "trdsql": {
+      "project": "noborus/trdsql",
+      "prior": "v1.2.3",
+      "current": "v1.2.3",
+      "revision": "d02cd91adc553408935605f09217b5ade48f766d",
+      "release": "https://github.com/noborus/trdsql/releases/tag/v1.2.3",
+      "published_at": "2026-05-29T05:31:23Z",
+      "observed_utc": "2026-12-29T13:23:04Z",
+      "api": "https://api.github.com/repos/noborus/trdsql/releases/latest",
+      "asset": "https://github.com/noborus/trdsql/releases/download/v1.2.3/trdsql_v1.2.3_linux_amd64.zip",
+      "archive_sha256": "812d1e81f98b6a8b6e7c5f1d8ef8e451d6ea75a14bd8a72c1c2334d7c78d9305",
+      "sha256": "642cdbab1fbee3a2b7dc68d757c095464e094c2a4a30b57bac0a2111e206a8b8",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "dsq": {
+      "project": "multiprocessio/dsq",
+      "prior": "v0.23.0",
+      "current": "v0.23.0",
+      "revision": "0ff1a1218f57fbd81d9dae48e82cbe3f24572b88",
+      "release": "https://github.com/multiprocessio/dsq/releases/tag/v0.23.0",
+      "published_at": "2022-10-20T22:33:07Z",
+      "observed_utc": "2026-12-29T13:23:04Z",
+      "api": "https://api.github.com/repos/multiprocessio/dsq/releases/latest",
+      "asset": "https://github.com/multiprocessio/dsq/releases/download/v0.23.0/dsq-linux-x64-v0.23.0.zip",
+      "archive_sha256": "dfae1ecd578a4869d75ba815cbbbf3ef962fee60794cada25f50c144d5acccb4",
+      "sha256": "178486b82817c5821f9946eb1510beae526b66c2b474da4376deff6a0428bb13",
+      "files": {},
+      "basis": "prior reviewed hash, no supplier asset digest listed",
+      "decision": "retain"
+    },
+    "jsift": {
+      "project": "aikoschurmann/jsift",
+      "prior": "v3.1.0",
+      "current": "v3.1.0",
+      "revision": "e931e21c138b8f6a3597f0dea8c41530d797be09",
+      "release": "https://github.com/aikoschurmann/jsift/releases/tag/v3.1.0",
+      "published_at": "2026-11-26T00:09:37Z",
+      "observed_utc": "2026-12-29T13:23:04Z",
+      "api": "https://api.github.com/repos/aikoschurmann/jsift/releases/latest",
+      "asset": "https://github.com/aikoschurmann/jsift/releases/download/v3.1.0/jsift-linux-amd64",
+      "archive_sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "logq": {
+      "project": "MnO2/logq",
+      "prior": "v0.6.1",
+      "current": "v0.6.1",
+      "revision": "c11d15aca9a2c0be70d1106453fc8ded44cc72b1",
+      "release": "https://github.com/MnO2/logq/releases/tag/v0.6.1",
+      "published_at": "2026-12-22T19:09:18Z",
+      "observed_utc": "2026-12-29T13:23:04Z",
+      "api": "https://api.github.com/repos/MnO2/logq/releases/latest",
+      "asset": "https://github.com/MnO2/logq/releases/download/v0.6.1/logq-x86_64-unknown-linux-musl.tar.xz",
+      "archive_sha256": "ba9c89bf0aa2dc4b0b0d46ea9c04b0e896fdd36176827f873baeebf12f91d14e",
+      "sha256": "f8d6e96478974bbeb9d3f5a59392cd61f510aced82fadfc2ddd5ade86359521c",
+      "files": {},
+      "basis": "publisher digest",
+      "decision": "retain"
+    },
+    "sq": {
+      "project": "neilotoole/sq",
+      "prior": "v0.59.0",
+      "current": "v0.60.0",
+      "revision": "ad2daa2e31a3b0133cf646026eb5b73fa0e1988a",
+      "release": "https://github.com/neilotoole/sq/releases/tag/v0.60.0",
+      "published_at": "2026-12-29T07:41:43Z",
+      "observed_utc": "2026-12-29T13:22:58Z",
+      "api": "https://api.github.com/repos/neilotoole/sq/releases/latest",
+      "asset": "https://github.com/neilotoole/sq/releases/download/v0.60.0/sq-0.60.0-linux-amd64.tar.gz",
+      "archive_sha256": "3b986483568c70c381b647c22873800fe2247c2060d43eb0d7a339802ce7c3d3",
+      "sha256": "0247567dde9b9796932c32c2db12540cadb34c9e664e2ac4523a787aa661d8c5",
+      "files": {},
+      "basis": "publisher digest, updated artifact",
+      "decision": "update",
+      "excluded": {
+        "swe-messages": "no-input",
+        "bfcl-turns": "no-input"
+      }
+    },
+    "jdx": {
+      "project": "eladbash/jdx",
+      "prior": "v0.2.0",
+      "current": "v0.2.0",
+      "revision": "ebe4c3c880c578069e15245acac5920288fbd5dc",
+      "release": "https://github.com/eladbash/jdx/releases/tag/v0.2.0",
+      "published_at": "2026-02-23T13:50:06Z",
+      "observed_utc": "2026-12-29T13:23:04Z",
+      "api": "https://api.github.com/repos/eladbash/jdx/releases/latest",
+      "asset": "https://github.com/eladbash/jdx/releases/download/v0.2.0/jdx-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "925b144335410e40d6a35298cb69e349c0da85877a3a0e6359eb4c3d0cd54207",
+      "sha256": "5aa1ace2906a5d808c7fa0347156dc671c79709bb97e31faf55ae2bec0f694af",
+      "files": {
+        "libssl": "140098aafeeb7a69c502cb362a4e6d9382fae4d68a349e2e7b8ba6b8385ad39d",
+        "libcrypto": "7602b7691b3dc69820fd0255ead37a578ee3fe0aab18afaa7c99dccdd4d1cfba",
+        "libgcc": "b5c3ac46d96c819779cfa4a300d69237e99d617279bb28f5be1b5520099720fc",
+        "libm": "62f8b41b793a1858b3760c62aa978b57e67cd0a2fa698fd77b684e3cab28dfd8",
+        "libc": "7eb4cc476ece274b0b353331a9e8410c62766b28d773dbe0452dd5976c5e3404",
+        "loader": "b5b4f11e78d71ebb1a72f144c57af7316c958bf1303d5dae528599250fe612f3",
+        "libz": "ea27bd91663bd6cd6742c04dc3da48c3d453d20314805b44bdd9b801df49048e"
+      },
+      "basis": "publisher digest",
+      "decision": "retain",
+      "excluded": {
+        "swe-messages": "no-query",
+        "swe-outcomes": "no-query",
+        "bfcl-turns": "no-query",
+        "projection": "no-query"
+      }
+    }
+  },
+  "update_controls": {
+    "method": "Use synthetic fixture_utf8 inputs from super.small. For sq redirect each file to stdin. matches_prior_contract describes the previous recorded observation, which can itself be an exclusion.",
+    "observed_utc": "2026-12-29T13:26:09Z",
+    "tools": {
+      "jello": {
+        "new": {
+          "sha256": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+          "cases": {
+            "swe-messages": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "6\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "6\n",
+              "stdout_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+              "stdout_bytes": 2,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "swe-outcomes": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+              "stdout_bytes": 78,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "bfcl-turns": {
+              "input_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+              "input_bytes": 190,
+              "expected_utf8": "5\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "5\n",
+              "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+              "stdout_bytes": 2,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "projection": {
+              "input_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+              "input_bytes": 172,
+              "expected_utf8": "3\n1\n3\n7\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "3\n1\n3\n7\n",
+              "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+              "stdout_bytes": 8,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "wide": {
+              "input_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+              "input_bytes": 553,
+              "expected_utf8": "314\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "314\n",
+              "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+              "stdout_bytes": 4,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            }
+          }
+        },
+        "old": {
+          "sha256": "40f99155b0d8e2f813d72bd0d768d1d2679638fa417278dede7e99e0ee99b4fa",
+          "cases": {
+            "swe-messages": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "6\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "6\n",
+              "stdout_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+              "stdout_bytes": 2,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "swe-outcomes": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+              "stdout_bytes": 78,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "bfcl-turns": {
+              "input_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+              "input_bytes": 190,
+              "expected_utf8": "5\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "5\n",
+              "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+              "stdout_bytes": 2,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "projection": {
+              "input_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+              "input_bytes": 172,
+              "expected_utf8": "3\n1\n3\n7\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "3\n1\n3\n7\n",
+              "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+              "stdout_bytes": 8,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "wide": {
+              "input_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+              "input_bytes": 553,
+              "expected_utf8": "314\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "314\n",
+              "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+              "stdout_bytes": 4,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            }
+          }
+        },
+        "queries": {
+          "swe-messages": {
+            "args": [
+              "-Sc",
+              "sum(len(x.messages) for x in _)",
+              "-f",
+              "{input}"
+            ],
+            "input": "file"
+          },
+          "swe-outcomes": {
+            "args": [
+              "-Sc",
+              "g={}\nfor x in _:\n v=g.setdefault(x.model,dict(model=x.model,attempts=0,solved=0));v[\"attempts\"]+=1;v[\"solved\"]+=int(x.resolved)\n[[g[k] for k in sorted(g)]]",
+              "-f",
+              "{input}"
+            ],
+            "input": "file"
+          },
+          "bfcl-turns": {
+            "args": [
+              "-Sc",
+              "sum(len(x.question) for x in _)",
+              "-f",
+              "{input}"
+            ],
+            "input": "file"
+          },
+          "projection": {
+            "args": [
+              "-Sc",
+              "(x.usage.total_tokens for x in _)",
+              "-f",
+              "{input}"
+            ],
+            "input": "file"
+          },
+          "wide": {
+            "args": [
+              "-Sc",
+              "(x.usage.total_tokens for x in _)",
+              "-f",
+              "{input}"
+            ],
+            "input": "file"
+          }
+        }
+      },
+      "sq": {
+        "new": {
+          "sha256": "0247567dde9b9796932c32c2db12540cadb34c9e664e2ac4523a787aa661d8c5",
+          "cases": {
+            "swe-messages": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "6\n",
+              "matches_prior_contract": true,
+              "returncode": 1,
+              "stdout_utf8": "",
+              "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout_bytes": 0,
+              "stderr_utf8": "sq: SQL query against @stdin failed: select sum(json_array_length(messages)) from data: no such column: messages\n",
+              "stderr_sha256": "c3ca1b08805bc3f5ea46bc69210cb7ed978a8f4c2796e86dc4a5750acc27dd18",
+              "stderr_bytes": 113
+            },
+            "swe-outcomes": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+              "stdout_bytes": 78,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "bfcl-turns": {
+              "input_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+              "input_bytes": 190,
+              "expected_utf8": "5\n",
+              "matches_prior_contract": false,
+              "returncode": 1,
+              "stdout_utf8": "",
+              "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout_bytes": 0,
+              "stderr_utf8": "sq: empty JSONL input\n",
+              "stderr_sha256": "49cb8e94fb9fe5d461ef072b001e768fcb2e2417c5060620423c7c4e739f2a79",
+              "stderr_bytes": 22
+            },
+            "projection": {
+              "input_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+              "input_bytes": 172,
+              "expected_utf8": "3\n1\n3\n7\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "3\n1\n3\n7\n",
+              "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+              "stdout_bytes": 8,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "wide": {
+              "input_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+              "input_bytes": 553,
+              "expected_utf8": "314\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "314\n",
+              "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+              "stdout_bytes": 4,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            }
+          }
+        },
+        "old": {
+          "sha256": "c0518a8985afec162a09d34448dc34e7a9a625fae97318bea52ba9516dad4cdb",
+          "cases": {
+            "swe-messages": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "6\n",
+              "matches_prior_contract": true,
+              "returncode": 1,
+              "stdout_utf8": "",
+              "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout_bytes": 0,
+              "stderr_utf8": "sq: SQL query against @stdin failed: select sum(json_array_length(messages)) from data: no such column: messages\n",
+              "stderr_sha256": "c3ca1b08805bc3f5ea46bc69210cb7ed978a8f4c2796e86dc4a5750acc27dd18",
+              "stderr_bytes": 113
+            },
+            "swe-outcomes": {
+              "input_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+              "input_bytes": 310,
+              "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+              "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+              "stdout_bytes": 78,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "bfcl-turns": {
+              "input_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+              "input_bytes": 190,
+              "expected_utf8": "5\n",
+              "matches_prior_contract": true,
+              "returncode": 1,
+              "stdout_utf8": "",
+              "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stdout_bytes": 0,
+              "stderr_utf8": "sq: SQL query against @stdin failed: select sum(json_array_length(question)) from data: no such table: data\n",
+              "stderr_sha256": "b0c9702e348f1ee0648b931ddc622a0edf806630811dbcfd4037af6cb625579b",
+              "stderr_bytes": 108
+            },
+            "projection": {
+              "input_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+              "input_bytes": 172,
+              "expected_utf8": "3\n1\n3\n7\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "3\n1\n3\n7\n",
+              "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+              "stdout_bytes": 8,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            },
+            "wide": {
+              "input_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+              "input_bytes": 553,
+              "expected_utf8": "314\n",
+              "matches_prior_contract": true,
+              "returncode": 0,
+              "stdout_utf8": "314\n",
+              "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+              "stdout_bytes": 4,
+              "stderr_utf8": "",
+              "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "stderr_bytes": 0
+            }
+          }
+        },
+        "queries": {
+          "swe-messages": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(messages)) from data"
+            ],
+            "input": "stdin-file"
+          },
+          "swe-outcomes": {
+            "args": [
+              "sql",
+              "--text",
+              "--no-header",
+              "select json_group_array(json_object('model',model,'attempts',attempts,'solved',solved)) from (select model,count(*) as attempts,sum(resolved) as solved from data group by model order by model)"
+            ],
+            "input": "stdin-file"
+          },
+          "bfcl-turns": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select sum(json_array_length(question)) from data"
+            ],
+            "input": "stdin-file"
+          },
+          "projection": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "input": "stdin-file"
+          },
+          "wide": {
+            "args": [
+              "sql",
+              "--csv",
+              "--no-header",
+              "select usage_total_tokens from data order by rowid"
+            ],
+            "input": "stdin-file"
+          }
+        }
+      }
+    },
+    "sq_array_controls": {
+      "bfcl-redirected-reference": {
+        "input_sha256": "a7c2b44cfe14e243e66acbb0737970f1085460fed5793bfa0137fb4782ff8fc4",
+        "input_bytes": 392651,
+        "args": [
+          "sql",
+          "--csv",
+          "--no-header",
+          "select sum(json_array_length(question)) from data"
+        ],
+        "returncode": 1,
+        "stdout_utf8": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_bytes": 0,
+        "stderr_utf8": "sq: duplicate column name: initial_config_GorillaFileSystem_root_alex_contents_documents_type\n",
+        "stderr_sha256": "2df38493920431b3468f9c0a520acab4ca0b82ac142e545676e1248c4ce02334",
+        "stderr_bytes": 94
+      },
+      "array-only": {
+        "input_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+        "input_bytes": 190,
+        "args": [
+          "sql",
+          "--csv",
+          "--no-header",
+          "select sum(json_array_length(question)) from data"
+        ],
+        "returncode": 1,
+        "stdout_utf8": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_bytes": 0,
+        "stderr_utf8": "sq: empty JSONL input\n",
+        "stderr_sha256": "49cb8e94fb9fe5d461ef072b001e768fcb2e2417c5060620423c7c4e739f2a79",
+        "stderr_bytes": 22
+      },
+      "array-and-id": {
+        "input_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+        "input_bytes": 206,
+        "args": [
+          "sql",
+          "--csv",
+          "--no-header",
+          "select sum(json_array_length(question)) from data"
+        ],
+        "returncode": 1,
+        "stdout_utf8": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_bytes": 0,
+        "stderr_utf8": "sq: SQL query against @stdin failed: select sum(json_array_length(question)) from data: no such column: question\n",
+        "stderr_sha256": "87806838ffdf78a130d95fc3d8315721d73da1c08afe4a44fa166b98056498d8",
+        "stderr_bytes": 113
+      },
+      "only-id-selection": {
+        "input_sha256": "a27fc72054e8e40a90753718a11ec8e0e6e68c43304e3fe751aa2287743efabb",
+        "input_bytes": 206,
+        "args": [
+          "sql",
+          "--csv",
+          "--no-header",
+          "select id from data order by rowid"
+        ],
+        "returncode": 0,
+        "stdout_utf8": "11\n19\n",
+        "stdout_sha256": "ed9d649e5caa29ba7022fee2f7e5c986a24eb4f9f44ec91ca35be1606e544257",
+        "stdout_bytes": 6,
+        "stderr_utf8": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0
+      },
+      "encoded-array-out-of-scope": {
+        "input_sha256": "f1b43ae754cb6ae4779a1730331b16a69ff3eed04283e4231ead356036ab204c",
+        "input_bytes": 250,
+        "args": [
+          "sql",
+          "--csv",
+          "--no-header",
+          "select sum(json_array_length(question)) from data"
+        ],
+        "returncode": 0,
+        "stdout_utf8": "5\n",
+        "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+        "stdout_bytes": 2,
+        "stderr_utf8": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0
+      }
+    }
+  },
+  "workloads": {
+    "swe-messages": {
+      "source": "traces.jsonl",
+      "input_bytes": 369037209,
+      "input_records": 3013,
+      "input_sha256": "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f",
+      "expected_stdout_sha256": "1c05d50147df044829b430f7c80d483754538619ef8027a97effb84c2e9e7aee"
+    },
+    "swe-outcomes": {
+      "source": "traces.jsonl",
+      "input_bytes": 369037209,
+      "input_records": 3013,
+      "input_sha256": "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f",
+      "expected_stdout_sha256": "078856daa9170c637e0e2bd9edafe23b6169581295d000b85fcff018e84fb787"
+    },
+    "bfcl-turns": {
+      "source": "bfcl.jsonl",
+      "input_bytes": 392651,
+      "input_records": 200,
+      "input_sha256": "a7c2b44cfe14e243e66acbb0737970f1085460fed5793bfa0137fb4782ff8fc4",
+      "expected_stdout_sha256": "19a9908e426e40a62c15171cd34233aaad3442b4ab5e3c17d40c65adf5cd2858"
+    },
+    "projection": {
+      "source": "events.jsonl",
+      "input_bytes": 14229526,
+      "input_records": 40000,
+      "input_sha256": "9a86cd300f431c06574f48411f90988ea0145c30608f157dcb600fd5ee7a5ed8",
+      "expected_stdout_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5"
+    },
+    "wide": {
+      "source": "wide64.json",
+      "input_bytes": 67108905,
+      "input_records": 1,
+      "input_sha256": "a95ef2c80e045d9d3f39470156ba7a65270bd3ae9bfd602b92bb8b575644abbe",
+      "expected_stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a"
+    }
+  },
+  "super": {
+    "decision": "Include SuperDB as native file queries on all five workloads. Compact JSON is required for grouped byte equality. The commands do not claim equivalence on absent fields or malformed input.",
+    "identity": {
+      "source": "https://github.com/superdb/super",
+      "project": "superdb/super",
+      "tag": "v0.6.0",
+      "build": "b57661b49662d9ccc352f0d2940d082e905451ed",
+      "commit_url": "https://github.com/superdb/super/commit/b57661b49662d9ccc352f0d2940d082e905451ed",
+      "observed_utc": "2026-12-29T13:50:19Z",
+      "release": "https://github.com/superdb/super/releases/tag/v0.6.0",
+      "latest": "https://github.com/superdb/super/releases/latest",
+      "released_utc": "2026-12-21T19:11:52Z",
+      "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+      "sha256": "5f5f1b0d521e4573c50f25553c4a7058c19e2e7ceb4950751b934b52613278e7",
+      "archive_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+      "asset_listing": "https://github.com/superdb/super/releases/expanded_assets/v0.6.0",
+      "assets": [
+        {
+          "name": "super-v0.6.0.linux-amd64.tar.gz",
+          "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+          "sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+          "bytes": 18534875,
+          "published_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+          "member": "super"
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "-version"
+      ],
+      "version": "v0.6.0",
+      "version_output": "Version: v0.6.0",
+      "files": {},
+      "build_id": "aa69901a779bbbf15831581e15cd2d11b974f75c",
+      "queries": {
+        "swe-messages": {
+          "args": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(messages)) | values total",
+            "{input}"
+          ],
+          "input": "file"
+        },
+        "swe-outcomes": {
+          "args": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+            "{input}"
+          ],
+          "input": "file"
+        },
+        "bfcl-turns": {
+          "args": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(question)) | values total",
+            "{input}"
+          ],
+          "input": "file"
+        },
+        "projection": {
+          "args": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "input": "file"
+        },
+        "wide": {
+          "args": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "input": "file"
+        }
+      }
+    },
+    "manuals": [
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/README.md",
+        "sha256": "430c81b4848de0a76b055dee802051cb8906962f250bec5f7bcc64fadbf07797",
+        "observed": "2026-12-29T13:51:18Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/command/input.md",
+        "sha256": "e9fd25bd888c8c0498638dd0609baa85d968683c9dd6bb76dd66d9c33266117f",
+        "observed": "2026-12-29T13:51:17Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/command/output.md",
+        "sha256": "f814f312edfbbc42630d8d11d327b97f2fea9f46fee4aa248326ed1c5baa1120",
+        "observed": "2026-12-29T13:51:18Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/command/super.md",
+        "sha256": "089d663791e386453f18cd389559e895cd2ce7d6a40f461398419f07819aad84",
+        "observed": "2026-12-29T13:51:18Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/super-sql/operators/aggregate.md",
+        "sha256": "9caddbbdb01d982410a99c5874634d4efaad198b1076e4266fb7dacced8ae6ea",
+        "observed": "2026-12-29T13:51:18Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/super-sql/operators/sort.md",
+        "sha256": "dfd0e5fa09056875ab46daa8a322d444637862be758945a59e71a0bb17488de7",
+        "observed": "2026-12-29T13:51:18Z"
+      },
+      {
+        "url": "https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/super-sql/operators/values.md",
+        "sha256": "b5a55ef841d6091a5949f853d0ffd4e13a2d75767ebc75f8077889043f2ee551",
+        "observed": "2026-12-29T13:51:19Z"
+      }
+    ],
+    "small": {
+      "swe-messages": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(messages)) | values total",
+          "{input}"
+        ],
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+        "expected_utf8": "6\n",
+        "returncode": 0,
+        "stdout_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+        "stdout_bytes": 2,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "6\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "swe-outcomes": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+          "{input}"
+        ],
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+        "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+        "returncode": 0,
+        "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+        "stdout_bytes": 78,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "bfcl-turns": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(question)) | values total",
+          "{input}"
+        ],
+        "fixture_utf8": "{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n",
+        "expected_utf8": "5\n",
+        "returncode": 0,
+        "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+        "stdout_bytes": 2,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "5\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "projection": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
+          "{input}"
+        ],
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":1},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":7},\"ignored\":\"z\"}\n",
+        "expected_utf8": "3\n1\n3\n7\n",
+        "returncode": 0,
+        "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+        "stdout_bytes": 8,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "3\n1\n3\n7\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "wide": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
+          "{input}"
+        ],
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}\n",
+        "expected_utf8": "314\n",
+        "returncode": 0,
+        "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+        "stdout_bytes": 4,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "314\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      }
+    },
+    "indentation_control": {
+      "argv": [
+        "-i",
+        "json",
+        "-f",
+        "json",
+        "-c",
+        "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+        "{input}"
+      ],
+      "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+      "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+      "returncode": 0,
+      "stdout_sha256": "296db7142949c433490d3b4831d9d9f64cec289a6710ec54a903e0225df25ec0",
+      "stdout_bytes": 127,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0,
+      "stdout_utf8": "[\n  {\n    \"model\": \"a\",\n    \"attempts\": 1,\n    \"solved\": 1\n  },\n  {\n    \"model\": \"z\",\n    \"attempts\": 2,\n    \"solved\": 1\n  }\n]\n",
+      "stderr_utf8": "",
+      "other_files": [],
+      "match": false
+    },
+    "full": {
+      "swe-messages": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(messages)) | values total",
+          "{input}"
+        ],
+        "input_bytes": 369037209,
+        "input_records": 3013,
+        "input_sha256": "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f",
+        "expected_sha256": "1c05d50147df044829b430f7c80d483754538619ef8027a97effb84c2e9e7aee",
+        "returncode": 0,
+        "stdout_sha256": "1c05d50147df044829b430f7c80d483754538619ef8027a97effb84c2e9e7aee",
+        "stdout_bytes": 7,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "182865\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "swe-outcomes": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+          "{input}"
+        ],
+        "input_bytes": 369037209,
+        "input_records": 3013,
+        "input_sha256": "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f",
+        "expected_sha256": "078856daa9170c637e0e2bd9edafe23b6169581295d000b85fcff018e84fb787",
+        "returncode": 0,
+        "stdout_sha256": "078856daa9170c637e0e2bd9edafe23b6169581295d000b85fcff018e84fb787",
+        "stdout_bytes": 138,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "[{\"model\":\"claude-3-5-sonnet-20241022\",\"attempts\":590,\"solved\":162},{\"model\":\"claude-3-7-sonnet-20250219\",\"attempts\":2423,\"solved\":1250}]\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "bfcl-turns": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "aggregate total:=sum(len(question)) | values total",
+          "{input}"
+        ],
+        "input_bytes": 392651,
+        "input_records": 200,
+        "input_sha256": "a7c2b44cfe14e243e66acbb0737970f1085460fed5793bfa0137fb4782ff8fc4",
+        "expected_sha256": "19a9908e426e40a62c15171cd34233aaad3442b4ab5e3c17d40c65adf5cd2858",
+        "returncode": 0,
+        "stdout_sha256": "19a9908e426e40a62c15171cd34233aaad3442b4ab5e3c17d40c65adf5cd2858",
+        "stdout_bytes": 4,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "745\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "projection": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
+          "{input}"
+        ],
+        "input_bytes": 14229526,
+        "input_records": 40000,
+        "input_sha256": "9a86cd300f431c06574f48411f90988ea0145c30608f157dcb600fd5ee7a5ed8",
+        "expected_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+        "returncode": 0,
+        "stdout_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+        "stdout_bytes": 189139,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": null,
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      },
+      "wide": {
+        "argv": [
+          "-i",
+          "json",
+          "-j",
+          "-c",
+          "values usage.total_tokens",
+          "{input}"
+        ],
+        "input_bytes": 67108905,
+        "input_records": 1,
+        "input_sha256": "a95ef2c80e045d9d3f39470156ba7a65270bd3ae9bfd602b92bb8b575644abbe",
+        "expected_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+        "returncode": 0,
+        "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+        "stdout_bytes": 4,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "314\n",
+        "stderr_utf8": "",
+        "other_files": [],
+        "match": true
+      }
+    },
+    "edge_reference": {
+      "source": "https://github.com/Constantine3/rjaq",
+      "url": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/rjaq-linux-x86_64",
+      "sha256": "dad6c64738190bf279803b1673313848530f46c7ecc42b9586bcff53badadac2",
+      "build": "release",
+      "version": "0.18.0",
+      "files": {}
+    },
+    "edges": [
+      {
+        "key": "swe-messages",
+        "control": "short-final",
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}",
+        "expected_utf8": "6\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "6\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(messages)) | values total",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "6\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.messages | length) | add",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "swe-messages",
+        "control": "truncated-tail",
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"z\":",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "9b3b5f521c4898b73deb86e9c716d75152017072ed0846056ff64055c5a57ec8",
+          "stderr_bytes": 41,
+          "stdout_utf8": "",
+          "stderr_utf8": "traces.jsonl: line 4: invalid JSON value\n",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(messages)) | values total",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 5,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "9e919b6439faf91d59e796f9a7e4ada6443392b70b08ea01dccdc34493ef5815",
+          "stderr_bytes": 77,
+          "stdout_utf8": "",
+          "stderr_utf8": "Error: traces.jsonl: input starting at line 4: expected JSON value at byte 5\n",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.messages | length) | add",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "swe-outcomes",
+        "control": "short-final",
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}",
+        "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+          "stdout_bytes": 78,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+          "stdout_bytes": 78,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "group_by(.model) | map({model:.[0].model,attempts:length,solved:(map(select(.resolved))|length)})",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "swe-outcomes",
+        "control": "truncated-tail",
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"z\":",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "9b3b5f521c4898b73deb86e9c716d75152017072ed0846056ff64055c5a57ec8",
+          "stderr_bytes": 41,
+          "stdout_utf8": "",
+          "stderr_utf8": "traces.jsonl: line 4: invalid JSON value\n",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 5,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "9e919b6439faf91d59e796f9a7e4ada6443392b70b08ea01dccdc34493ef5815",
+          "stderr_bytes": 77,
+          "stdout_utf8": "",
+          "stderr_utf8": "Error: traces.jsonl: input starting at line 4: expected JSON value at byte 5\n",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "group_by(.model) | map({model:.[0].model,attempts:length,solved:(map(select(.resolved))|length)})",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "bfcl-turns",
+        "control": "short-final",
+        "fixture_utf8": "{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}",
+        "expected_utf8": "5\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "5\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(question)) | values total",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "5\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.question | length) | add",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "bfcl-turns",
+        "control": "truncated-tail",
+        "fixture_utf8": "{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"z\":",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "9bb1c9ea4c804ba33f7a4154743a094febcde9056b160777696e972f950ec0bd",
+          "stderr_bytes": 39,
+          "stdout_utf8": "",
+          "stderr_utf8": "bfcl.jsonl: line 3: invalid JSON value\n",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(question)) | values total",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 5,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "b25ddb8f9131c728a1cbcd679b5cb32a789e0a6519f9a43949e69bdaa233b4b0",
+          "stderr_bytes": 75,
+          "stdout_utf8": "",
+          "stderr_utf8": "Error: bfcl.jsonl: input starting at line 3: expected JSON value at byte 5\n",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.question | length) | add",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "projection",
+        "control": "short-final",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":1},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":7},\"ignored\":\"z\"}",
+        "expected_utf8": "3\n1\n3\n7\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+          "stdout_bytes": 8,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n1\n3\n7\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+          "stdout_bytes": 8,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n1\n3\n7\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "projection",
+        "control": "truncated-tail",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":1},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":7},\"ignored\":\"z\"}\n{\"z\":",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "87baea8c04a1e63f8a31bb5468b8902a6e206e6c883f7aa57eff1ff955bda87c",
+          "stderr_bytes": 41,
+          "stdout_utf8": "",
+          "stderr_utf8": "events.jsonl: line 5: invalid JSON value\n",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 5,
+          "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+          "stdout_bytes": 8,
+          "stderr_sha256": "3ba4c58e1904386ef0dd4e2bdb4c01f6db406638dbd84b03b0c0f93adafc6dcd",
+          "stderr_bytes": 77,
+          "stdout_utf8": "3\n1\n3\n7\n",
+          "stderr_utf8": "Error: events.jsonl: input starting at line 5: expected JSON value at byte 5\n",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "wide",
+        "control": "short-final",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}",
+        "expected_utf8": "314\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "314\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "314\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "wide",
+        "control": "truncated-tail",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}\n{\"z\":",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "1ccc94ba29669934ba47cfa78349f549338dd7e34df8d6df2ac3ff8143ad440a",
+          "stderr_bytes": 40,
+          "stdout_utf8": "",
+          "stderr_utf8": "wide64.json: line 2: invalid JSON value\n",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 5,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "206cbe96cd30c6130b276948557586061ef6dbcb95bfec2eaac59afb708ed732",
+          "stderr_bytes": 76,
+          "stdout_utf8": "314\n",
+          "stderr_utf8": "Error: wide64.json: input starting at line 2: expected JSON value at byte 5\n",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "swe-messages",
+        "control": "empty-arrays",
+        "fixture_utf8": "{\"messages\":[]}\n{\"messages\":[1,2]}\n",
+        "expected_utf8": "2\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "2\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(messages)) | values total",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "2\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.messages | length) | add",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "bfcl-turns",
+        "control": "empty-arrays",
+        "fixture_utf8": "{\"question\":[]}\n{\"question\":[[],[1],[2,3]]}\n",
+        "expected_utf8": "3\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate total:=sum(len(question)) | values total",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2",
+          "stdout_bytes": 2,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "map(.question | length) | add",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "swe-outcomes",
+        "control": "unsolved",
+        "fixture_utf8": "{\"model\":\"z\",\"resolved\":false}\n{\"model\":\"a\",\"resolved\":true}\n{\"model\":\"z\",\"resolved\":false}\n",
+        "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":0}]\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "b103f525777176ace3724aa81c3cc6273b5e08b899c397e85d2819db425b1420",
+          "stdout_bytes": 78,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":0}]\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "aggregate attempts:=count(),solved:=count() filter (resolved) by model | sort model | aggregate rows:=collect({model,attempts,solved}) | values rows",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "b103f525777176ace3724aa81c3cc6273b5e08b899c397e85d2819db425b1420",
+          "stdout_bytes": 78,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":0}]\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            "-s",
+            "group_by(.model) | map({model:.[0].model,attempts:length,solved:(map(select(.resolved))|length)})",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "projection",
+        "control": "missing-or-null",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":null}}\n{}\n{\"usage\":{\"total_tokens\":0}}\n",
+        "expected_utf8": null,
+        "both_equal": false,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "959e6b33e2575c8ab7ef77cf50a18968c2f4352cc0e761740815fcfaa75ae2fa",
+          "stdout_bytes": 39,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "null\n{\"error\":\"no such field usage\"}\n0\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ]
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "69f136a172d32584ecc74b10838988019690f5b24e97f9765a52e546c843dab9",
+          "stdout_bytes": 12,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "null\nnull\n0\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "key": "projection",
+        "control": "crlf-duplicate-value",
+        "fixture_utf8": "{\"usage\":{\"total_tokens\":3}}\r\n{\"usage\":{\"total_tokens\":2}}\r\n{\"usage\":{\"total_tokens\":3}}\r\n",
+        "expected_utf8": "3\n2\n3\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "983fdbcd95c3bc7ed67679b79be523568c9b9130fc91ea548162f5ab98e420c4",
+          "stdout_bytes": 6,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n2\n3\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "983fdbcd95c3bc7ed67679b79be523568c9b9130fc91ea548162f5ab98e420c4",
+          "stdout_bytes": 6,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "3\n2\n3\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        }
+      },
+      {
+        "key": "wide",
+        "control": "prefix",
+        "fixture_utf8": "{\"ignored\":\"prefix\",\"usage\":{\"total_tokens\":314}}\n",
+        "expected_utf8": "314\n",
+        "both_equal": true,
+        "super": {
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "314\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-i",
+            "json",
+            "-j",
+            "-c",
+            "values usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        },
+        "stable": {
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stdout_utf8": "314\n",
+          "stderr_utf8": "",
+          "other_files": [],
+          "argv": [
+            "-c",
+            ".usage.total_tokens",
+            "{input}"
+          ],
+          "matches": true
+        }
+      }
+    ]
+  },
+  "flatjsonl": {
+    "decision": "Exclude from the measured grid. Retain the failed projections and the three unavailable aggregates separately.",
+    "identity": {
+      "repo": "vearutop/flatjsonl",
+      "released_at": "2026-12-11T15:30:21Z",
+      "tag": "v0.10.8",
+      "release": "https://github.com/vearutop/flatjsonl/releases/tag/v0.10.8",
+      "revision": "af23716c5a658284a90333fb240582717eaacb01",
+      "docs": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md",
+      "readme_sha256": "1d8bd3386edf8637d09864851e33e5ef80f48b401c990f782ebf245269177e66",
+      "queried_utc": "2026-12-29T13:56:31Z"
+    },
+    "program": {
+      "observed": "2026-12-29T13:57:34Z",
+      "verified": "2026-12-29T13:58:02Z",
+      "asset": {
+        "browser_download_url": "https://github.com/vearutop/flatjsonl/releases/download/v0.10.8/linux_amd64.tar.gz",
+        "digest": "sha256:5f215a5e94e4c21e48d4630c72c75fa74cf8846000a635a91dc8d04526d43f21",
+        "name": "linux_amd64.tar.gz",
+        "size": 17731407
+      },
+      "sha256": "84adb635f68f4775a526ceaca7a9122265feeb0170cec2659dcb44c572298326",
+      "bytes": 33650067,
+      "member": "flatjsonl",
+      "build_id": [
+        "a28686893294ac154fa2d2efa8d519ae19f9d64a"
+      ],
+      "interpreters": []
+    },
+    "official_sources": [
+      {
+        "url": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/flags.go",
+        "sha256": "a3607d531f282538e6b45ca718340c08be308c0ecf30c3f6ca2612ae0fd30786",
+        "observed": "2026-12-29T13:58:43Z"
+      },
+      {
+        "url": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go",
+        "sha256": "3f3614586f4d73e3063000d1b47fc9fab52f4460c48d25cb15686bff6a7e0141",
+        "observed": "2026-12-29T13:58:44Z"
+      },
+      {
+        "url": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/raw_writer.go",
+        "sha256": "419268a2f4e3516f20cd6abd44e6860ae689ef8358ea0a25d76f152526918a33",
+        "observed": "2026-12-29T13:58:44Z"
+      }
+    ],
+    "anchors": [
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L130-L131",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L206-L207",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L132-L134",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L167-L170",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L370-L376",
+      "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L548-L550"
+    ],
+    "classification": {
+      "swe-messages": "no-query: a selected array column does not sum per-record lengths",
+      "swe-outcomes": "no-query: model field selection is not a grouped count and resolved total",
+      "bfcl-turns": "no-query: a selected question column does not sum array lengths",
+      "projection": "failed: correct stdout, nonempty stderr even with progress disabled",
+      "wide": "failed: default line limit. With a larger buffer stdout matched but stderr was nonempty."
+    },
+    "raw": {
+      "binary_sha256": "84adb635f68f4775a526ceaca7a9122265feeb0170cec2659dcb44c572298326",
+      "version": {
+        "returncode": 0,
+        "stdout_sha256": "cd14796a6dc44aadd28b0abc3912f89f49b54047652c3491791e312b867e6de0",
+        "stdout_bytes": 8,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_bytes": 0,
+        "stdout_utf8": "v0.10.8\n",
+        "stdout_rows": 1,
+        "stderr_utf8": "",
+        "other_files": []
+      },
+      "rows": [
+        {
+          "workload": "swe-messages",
+          "control": "tiny",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".messages",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "traces.jsonl",
+          "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+          "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+          "source_bytes": 310,
+          "expected_utf8": "6\n",
+          "canonical_sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7",
+          "returncode": 0,
+          "stdout_sha256": "6a3cf5192354f71615ac51034b3e97c20eda99643fcaf5bbe6d41ad59bd12167",
+          "stdout_bytes": 3,
+          "stderr_sha256": "e233a587d994c8214e7b02800b8ed2c6ec5b885dc2c4fd44e7e11ff6d8cc4789",
+          "stderr_bytes": 37,
+          "stdout_utf8": "\n\n\n",
+          "stdout_rows": 3,
+          "stderr_utf8": "flattening data...\nlines: 3, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "swe-outcomes",
+          "control": "tiny",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".model",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "traces.jsonl",
+          "fixture_utf8": "{\"model\":\"z\",\"resolved\":false,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"a\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"}]}\n{\"model\":\"z\",\"resolved\":true,\"messages\":[{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"},{\"content\":\"x\",\"role\":\"user\"}]}\n",
+          "source_sha256": "f9c314e4360554f752299b6a2352404da0b0f961760378b594732912fa4b4049",
+          "source_bytes": 310,
+          "expected_utf8": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":2,\"solved\":1}]\n",
+          "canonical_sha256": "eab8149101c5f5141ed5f182be7d59d67ae2266a787eab73b8ffd5e5eeec020a",
+          "returncode": 0,
+          "stdout_sha256": "2c14a20ea6b357ad9965924df41306ac902d876bf76f9760e3b18d99506e4173",
+          "stdout_bytes": 6,
+          "stderr_sha256": "e233a587d994c8214e7b02800b8ed2c6ec5b885dc2c4fd44e7e11ff6d8cc4789",
+          "stderr_bytes": 37,
+          "stdout_utf8": "z\na\nz\n",
+          "stdout_rows": 3,
+          "stderr_utf8": "flattening data...\nlines: 3, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "bfcl-turns",
+          "control": "tiny",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".question",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "bfcl.jsonl",
+          "fixture_utf8": "{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n{\"question\":[[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}],[{\"content\":\"x\",\"role\":\"user\"}]]}\n",
+          "source_sha256": "fa7c975a6935c528cf2acd8c03fd3d6e690be0d7c7858b72e5a2148c78f787a7",
+          "source_bytes": 190,
+          "expected_utf8": "5\n",
+          "canonical_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+          "returncode": 0,
+          "stdout_sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+          "stdout_bytes": 2,
+          "stderr_sha256": "671459b2d81fef99819895779c6212260cbbd3e3f40ff9c8e5b1dea44a1bfc49",
+          "stderr_bytes": 37,
+          "stdout_utf8": "\n\n",
+          "stdout_rows": 2,
+          "stderr_utf8": "flattening data...\nlines: 2, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "projection",
+          "control": "tiny",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "events.jsonl",
+          "fixture_utf8": "{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":1},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":3},\"ignored\":\"z\"}\n{\"usage\":{\"total_tokens\":7},\"ignored\":\"z\"}\n",
+          "source_sha256": "fe83cb8739ae5cd53094f88a21197178493efae0b51589b1176ecd7313303a1f",
+          "source_bytes": 172,
+          "expected_utf8": "3\n1\n3\n7\n",
+          "canonical_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+          "returncode": 0,
+          "stdout_sha256": "94981a65f40bdf19cfa2fc30448bdd9154bb73aa154eda8fef9978d23864cb95",
+          "stdout_bytes": 8,
+          "stderr_sha256": "dbd614eeadf6430c396d63b8aa11c8b047db9173f3066123e9207475c6499957",
+          "stderr_bytes": 37,
+          "stdout_utf8": "3\n1\n3\n7\n",
+          "stdout_rows": 4,
+          "stderr_utf8": "flattening data...\nlines: 4, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "wide",
+          "control": "tiny",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "wide64.json",
+          "fixture_utf8": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}\n",
+          "source_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+          "source_bytes": 553,
+          "expected_utf8": "314\n",
+          "canonical_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "05946c36e5dd97d7a9a191071398955a2131878382e1249d202da1520fae176f",
+          "stderr_bytes": 37,
+          "stdout_utf8": "314\n",
+          "stdout_rows": 1,
+          "stderr_utf8": "flattening data...\nlines: 1, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "wide",
+          "control": "tiny-raised",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0",
+            "-buf-size",
+            "134217728"
+          ],
+          "source": "wide64.json",
+          "fixture_utf8": "{\"usage\":{\"total_tokens\":314},\"tail\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}\n",
+          "source_sha256": "5849a58d7295987a3594686fd9944524641a0d2722008c2f1ddee9783d1d2446",
+          "source_bytes": 553,
+          "expected_utf8": "314\n",
+          "canonical_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "05946c36e5dd97d7a9a191071398955a2131878382e1249d202da1520fae176f",
+          "stderr_bytes": 37,
+          "stdout_utf8": "314\n",
+          "stdout_rows": 1,
+          "stderr_utf8": "flattening data...\nlines: 1, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "projection",
+          "control": "full",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "events.jsonl",
+          "source_sha256": "9a86cd300f431c06574f48411f90988ea0145c30608f157dcb600fd5ee7a5ed8",
+          "source_bytes": 14229526,
+          "canonical_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+          "returncode": 0,
+          "stdout_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+          "stdout_bytes": 189139,
+          "stderr_sha256": "4ad29f2e16f9cc531c7c29338a509ac2686a11fc5a1f0e4de1d2262b6208abc4",
+          "stderr_bytes": 41,
+          "stdout_utf8": null,
+          "stdout_rows": 40000,
+          "stderr_utf8": "flattening data...\nlines: 40000, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "wide",
+          "control": "full",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0"
+          ],
+          "source": "wide64.json",
+          "source_sha256": "a95ef2c80e045d9d3f39470156ba7a65270bd3ae9bfd602b92bb8b575644abbe",
+          "source_bytes": 67108905,
+          "canonical_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "returncode": 1,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stdout_bytes": 0,
+          "stderr_sha256": "c3aee27744c70c5d4b9bac1a2aba8a08b97ef627d341f22cd67a7cb4f58891ef",
+          "stderr_bytes": 113,
+          "stdout_utf8": "",
+          "stdout_rows": 0,
+          "stderr_utf8": "flattening data...\n2026/12/29 13:58:28 failed to process file {wide64.json <nil>}: bufio.Scanner: token too long\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "wide",
+          "control": "full-raised",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0",
+            "-buf-size",
+            "134217728"
+          ],
+          "source": "wide64.json",
+          "source_sha256": "a95ef2c80e045d9d3f39470156ba7a65270bd3ae9bfd602b92bb8b575644abbe",
+          "source_bytes": 67108905,
+          "canonical_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "05946c36e5dd97d7a9a191071398955a2131878382e1249d202da1520fae176f",
+          "stderr_bytes": 37,
+          "stdout_utf8": "314\n",
+          "stdout_rows": 1,
+          "stderr_utf8": "flattening data...\nlines: 1, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "projection",
+          "control": "full-serial",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0",
+            "-concurrency",
+            "1"
+          ],
+          "source": "events.jsonl",
+          "source_sha256": "9a86cd300f431c06574f48411f90988ea0145c30608f157dcb600fd5ee7a5ed8",
+          "source_bytes": 14229526,
+          "canonical_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+          "returncode": 0,
+          "stdout_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+          "stdout_bytes": 189139,
+          "stderr_sha256": "4ad29f2e16f9cc531c7c29338a509ac2686a11fc5a1f0e4de1d2262b6208abc4",
+          "stderr_bytes": 41,
+          "stdout_utf8": null,
+          "stdout_rows": 40000,
+          "stderr_utf8": "flattening data...\nlines: 40000, keys: 1\n",
+          "other_files": [],
+          "match": false
+        },
+        {
+          "workload": "wide",
+          "control": "full-raised-serial",
+          "argv": [
+            "-input",
+            "{input}",
+            "-raw",
+            "{stdout_device}",
+            "-get-key",
+            ".usage.total_tokens",
+            "-case-sensitive-keys",
+            "-verbosity",
+            "0",
+            "-concurrency",
+            "1",
+            "-buf-size",
+            "134217728"
+          ],
+          "source": "wide64.json",
+          "source_sha256": "a95ef2c80e045d9d3f39470156ba7a65270bd3ae9bfd602b92bb8b575644abbe",
+          "source_bytes": 67108905,
+          "canonical_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "returncode": 0,
+          "stdout_sha256": "79d03872c65b8680b09df96eeb31d4713d439108f1bad6a0bf53369a4bb30c7a",
+          "stdout_bytes": 4,
+          "stderr_sha256": "05946c36e5dd97d7a9a191071398955a2131878382e1249d202da1520fae176f",
+          "stderr_bytes": 37,
+          "stdout_utf8": "314\n",
+          "stdout_rows": 1,
+          "stderr_utf8": "flattening data...\nlines: 1, keys: 1\n",
+          "other_files": [],
+          "match": false
+        }
+      ]
+    }
+  },
+  "other_sources": {
+    "jqp": {
+      "repo": "noahgorstein/jqp",
+      "released_at": "2026-12-12T04:07:50Z",
+      "tag": "v0.9.0",
+      "release": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+      "revision": "79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e",
+      "docs": "https://github.com/noahgorstein/jqp/blob/79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e/README.md",
+      "readme_sha256": "91dfe64317279b3814101df4119d9ec6eef9f191c24ba66cabf7ea744af1573d",
+      "queried_utc": "2026-12-29T13:56:28Z",
+      "decision": "Interactive gojq playground, no independent batch workload here."
+    },
+    "jless": {
+      "repo": "PaulJuliusMartinez/jless",
+      "released_at": "2023-07-17T02:51:34Z",
+      "tag": "v0.9.0",
+      "release": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+      "revision": "21dd6100edb47145bb9570931bec29697bcd0d9b",
+      "docs": "https://github.com/PaulJuliusMartinez/jless/blob/21dd6100edb47145bb9570931bec29697bcd0d9b/README.md",
+      "readme_sha256": "7aa58189b0911772fab4768387d41fae8339eaf380f2e6c20ef922662afc0a24",
+      "queried_utc": "2026-12-29T13:56:28Z",
+      "decision": "Interactive viewer, no matching transformation command."
+    },
+    "gron": {
+      "repo": "tomnomnom/gron",
+      "released_at": "2022-04-13T14:09:29Z",
+      "tag": "v0.7.1",
+      "release": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+      "revision": "badf401da553eb41b7ffde4be6a64809ed0ed846",
+      "docs": "https://github.com/tomnomnom/gron/blob/badf401da553eb41b7ffde4be6a64809ed0ed846/README.mkd",
+      "readme_sha256": "8015dc182a3a7d0be739e05de1b77d930d1217e3c5c99e4b2c7e3bacf2cd08da",
+      "queried_utc": "2026-12-29T13:56:28Z",
+      "decision": "Converts values to assignment statements, requires another transformation."
+    },
+    "pyyaml": {
+      "repo": "yaml/pyyaml",
+      "released_at": "2026-12-15T00:29:26Z",
+      "tag": "6.0.5",
+      "release": "https://github.com/yaml/pyyaml/releases/tag/6.0.5",
+      "revision": "49e3d3a50246d84656b8670c10a5256119be9de8",
+      "docs": "https://github.com/yaml/pyyaml/blob/49e3d3a50246d84656b8670c10a5256119be9de8/README.md",
+      "readme_sha256": "f51c6018a7778f7ab7f32d750eaed501a178e06e893fc1e4c0b9b32bf90cb45d",
+      "queried_utc": "2026-12-29T13:56:30Z",
+      "decision": "YAML library, not a standalone JSONL query CLI."
+    },
+    "jonq": {
+      "repo": "duriantaco/jonq",
+      "released_at": "2026-04-30T01:08:34Z",
+      "tag": "v0.3.4",
+      "release": "https://github.com/duriantaco/jonq/releases/tag/v0.3.4",
+      "revision": "78f3ff06c48b456d573f589558d34771fd9137f0",
+      "docs": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/README.md",
+      "readme_sha256": "27f3b3ce624b12d86b6c11934a8b2464d316f446ea584b9376b473d054672329",
+      "queried_utc": "2026-12-29T13:56:31Z",
+      "decision": "Front end that delegates queries to jq, already covered directly."
+    },
+    "spyql": {
+      "repo": "dcmoura/spyql",
+      "released_at": "2022-12-04T00:20:01Z",
+      "tag": "v0.9.0",
+      "release": "https://github.com/dcmoura/spyql/releases/tag/v0.9.0",
+      "revision": "958ede5f5bc17a749c11c5871bbc097997b1f600",
+      "docs": "https://github.com/dcmoura/spyql/blob/958ede5f5bc17a749c11c5871bbc097997b1f600/README.rst",
+      "readme_sha256": "d0f6306d6a4227d6d955e52637dea01e7cea6e5fcf8e68ca738906fedbff2f5d",
+      "queried_utc": "2026-12-29T13:56:33Z",
+      "decision": "Not run. Python package and its runtime were not independently verified for this cohort."
+    },
+    "jtc": {
+      "repo": "ldn-softdev/jtc",
+      "released_at": "2020-05-15T18:32:12Z",
+      "tag": "LatestBuild",
+      "release": "https://github.com/ldn-softdev/jtc/releases/tag/LatestBuild",
+      "revision": "effcee2d386c9cdb964cbc5b7aa9a47973af3273",
+      "docs": "https://github.com/ldn-softdev/jtc/blob/effcee2d386c9cdb964cbc5b7aa9a47973af3273/README.md",
+      "readme_sha256": "09180d6a2aab2d486075ced31ac5421ec73edd1700198f482904034fdc68d689",
+      "queried_utc": "2026-12-29T13:56:33Z",
+      "decision": "Not run. The latest release points to a moving LatestBuild, not a pinned stable numbered artifact."
+    },
+    "ndjson-cli": {
+      "repo": "mbostock/ndjson-cli",
+      "released_at": "2017-07-13T22:55:06Z",
+      "tag": "v0.3.1",
+      "release": "https://github.com/mbostock/ndjson-cli/releases/tag/v0.3.1",
+      "revision": "dcff1be298070fc4df88776442ca200768a4b970",
+      "docs": "https://github.com/mbostock/ndjson-cli/blob/dcff1be298070fc4df88776442ca200768a4b970/README.md",
+      "readme_sha256": "febe4b17dad0d05cffc6b64631d6590aadeeaa08a229e496b8791374ca0ce6e4",
+      "queried_utc": "2026-12-29T13:56:34Z",
+      "decision": "Not run. Node.js runtime and command stages were not verified for this cohort."
+    }
+  }
+}

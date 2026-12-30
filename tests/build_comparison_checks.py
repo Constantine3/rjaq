@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -105,6 +106,121 @@ class PairedChecks(unittest.TestCase):
         for option, size in (("--after-sha256", 64), ("--before-revision", 40)):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 paired.main(["read", str(self.out), option, "e" * size])
+
+    def reject_change(self, side, phase):
+        errors = io.StringIO()
+        report = self.root / f"{side}-{phase}.json"
+        args = self.args.copy()
+        args[args.index("--output") + 1] = str(report)
+        with redirect_stderr(errors), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            paired.main(args)
+        self.assertEqual(exc.exception.code, 2)
+        self.assertIn(side, errors.getvalue())
+        self.assertIn(phase, errors.getvalue())
+        self.assertNotIn(str(self.root), errors.getvalue())
+        self.assertFalse(report.exists())
+
+    def test_replaced_during_invocation(self):
+        version = paired.version
+        for side, name, other in (("before", "old", "new"), ("after", "new", "old")):
+            path, replacement = self.root / name, self.root / other
+            original = path.read_bytes()
+            self.assertEqual(len(original), replacement.stat().st_size)
+            self.assertNotEqual(original, replacement.read_bytes())
+            for phase in ("version probe", "warm-up", "measurement"):
+                with self.subTest(side=side, phase=phase):
+                    # Make a rewrite visible even on a coarse filesystem clock.
+                    os.utime(path, (1, 1))
+                    calls = 0
+
+                    def probe(program, work):
+                        if phase != "version probe" or program != path:
+                            return version(program, work)
+                        path.write_bytes(replacement.read_bytes())
+                        try:
+                            return version(program, work)  # Same version, different bytes.
+                        finally:
+                            path.write_bytes(original)
+
+                    def take(program, *args):
+                        nonlocal calls
+                        calls += 1
+                        if program != path or phase != ("warm-up" if calls <= 2 else "measurement"):
+                            return sample(program, *args)
+                        path.write_bytes(replacement.read_bytes())
+                        try:
+                            return sample(replacement, *args)
+                        finally:
+                            path.write_bytes(original)
+
+                    with patch.object(paired, "version", probe), patch.object(paired, "measure", take):
+                        self.reject_change(side, phase)
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_rename_between_cases(self):
+        for side, name, other in (("before", "old", "new"), ("after", "new", "old")):
+            with self.subTest(side=side):
+                path, saved = self.root / name, self.root / "saved"
+                old = path.stat()
+
+                def replace(full, root):
+                    for index, case in enumerate(fixtures.cases(full, root)):
+                        if index == 1:
+                            path.rename(saved)
+                            path.write_bytes((self.root / other).read_bytes())
+                            saved.replace(path)
+                            restored = path.stat()
+                            self.assertEqual(restored.st_ino, old.st_ino)
+                            self.assertEqual(restored.st_mtime_ns, old.st_mtime_ns)
+                            self.assertNotEqual(restored.st_ctime_ns, old.st_ctime_ns)
+                        yield case
+
+                with (patch.object(paired, "cases", replace),
+                      patch.object(paired, "measure", side_effect=sample) as take):
+                    self.reject_change(side, "warm-up")
+                    self.assertEqual(take.call_count, 4)
+
+    def test_hash_while_rebuilding_and_final_digest(self):
+        path = self.root / "new"
+        original, sha = path.read_bytes(), paired.file_sha
+        for phase in ("initial digest", "final digest"):
+            with self.subTest(phase=phase):
+                os.utime(path, (1, 1))
+                reads = 0
+
+                def read(program):
+                    nonlocal reads
+                    value = sha(program)
+                    if program == path:
+                        reads += 1
+                        if phase == "initial digest":
+                            path.write_bytes((self.root / "old").read_bytes())
+                            path.write_bytes(original)
+                        elif reads == 2:
+                            return "0" * 64
+                    return value
+
+                with patch.object(paired, "file_sha", read), patch.object(paired, "measure", sample):
+                    self.reject_change("after", phase)
+
+    def test_unavailable_probe_omits_private_paths(self):
+        (self.root / "old").chmod(0o600)
+        self.reject_change("before", "version probe")
+
+    def test_unresolvable_path_omits_private_paths(self):
+        program = self.root / "new"
+        program.unlink()
+        program.symlink_to(program.name)
+        self.reject_change("after", "initial digest")
+
+    def test_permanent_change_to_idle_side(self):
+        def take(program, *args):
+            self.assertEqual(program, self.root / "old")
+            (self.root / "new").unlink()
+            return sample(program, *args)
+
+        with patch.object(paired, "measure", take):
+            self.reject_change("after", "warm-up")
 
     def test_reverse_builds_keep_historical_failure(self):
         # The old program can be either side even if both have the same version.

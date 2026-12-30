@@ -134,7 +134,17 @@ class Queue(unittest.TestCase):
         data = json.loads(kwargs.get("input") or "{}")
         if path == "graphql":
             self.assertIn("viewer {login}", data["query"])
-            return json.dumps(dict(data=dict(viewer=dict(login=self.viewer), repository=self.data)))
+            repo = dict(self.data)
+            query = data["query"]
+            if "queueRef:" in query:
+                self.assertIn(f'queueRef:ref(qualifiedName:"refs/heads/{self.branch}")', query)
+                tip = self.git("for-each-ref", "--format=%(objectname)", "refs/heads/" + self.branch)
+                repo["queueRef"] = dict(target=dict(oid=tip)) if tip else None
+            if "pullRequests(headRefName:" in query:
+                self.assertIn(f'pullRequests(headRefName:"{self.branch}", states:[OPEN,CLOSED,MERGED]', query)
+                matches = [repo["pr90"]] if "pr90" in repo else []
+                repo.setdefault("pullRequests", dict(connection(*matches), totalCount=len(matches)))
+            return json.dumps(dict(data=dict(viewer=dict(login=self.viewer), repository=repo)))
         if "--method" in argv:
             data["method"] = argv[argv.index("--method") + 1]
         return json.dumps(self.api(path, **data))
@@ -155,19 +165,24 @@ class Queue(unittest.TestCase):
             self.writes.append((path, kwargs))
             self.assertEqual(kwargs, dict(method="PUT", sha=self.batch, merge_method="merge"))
             return dict(merged=True, sha=self.merge)
+        self.assertNotIn("method", kwargs)
         self.assertIn(path, self.responses)
         return self.responses[path]
 
     def execute(self, command="stage", *, apply=False):
-        args = SimpleNamespace(command=command, apply=apply, base=self.base, pr=90, head=self.batch,
+        head = self.printed if command == "recover" else self.batch
+        args = SimpleNamespace(command=command, apply=apply, base=self.base, pr=90, head=head,
                                members=[f"{n}@{h}" for n, h in self.members.items()])
-        with redirect_stdout(StringIO()):
+        self.output = StringIO()
+        with redirect_stdout(self.output):
             if apply:
                 queue.run(args)
             else:
                 argv = ["merge_queue.py", command, "--base", self.base, *args.members]
                 if command == "land":
                     argv += ["--pr", "90", "--head", self.batch]
+                elif command == "recover":
+                    argv += ["--head", self.printed]
                 with patch.object(sys, "argv", argv):
                     queue.main()
 
@@ -197,6 +212,214 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.git("ls-tree", "-r", "--name-only", self.batch).splitlines(),
                          ["first", "second", "src/main.rt"])
 
+    def lose_response(self, command, recorded):
+        api = self.api
+
+        def timeout(path, **kwargs):
+            if path != "pulls":
+                return api(path, **kwargs)
+            if recorded:
+                api(path, **kwargs)
+                self.responses["pulls/90"] = dict(state="open")
+            else:
+                self.writes.append((path, kwargs))
+            raise TimeoutError("lost create response")
+
+        with patch.object(self, "api", timeout), self.assertRaises(TimeoutError):
+            self.execute(command, apply=True)
+        self.assertEqual(len(self.writes), 1)
+        path, body = self.writes.pop()
+        self.assertEqual((path, body["method"]), ("pulls", "POST"))
+        return path, body
+
+    def interrupt_stage(self, recorded=False):
+        request = self.lose_response("stage", recorded)
+        prefix = f"Created {self.branch} at "
+        # Recovery always takes the first printed SHA, even if the branch moves later.
+        self.printed, = (line[len(prefix):] for line in self.output.getvalue().splitlines()
+                         if line.startswith(prefix))
+        self.assertEqual(self.printed, self.git("rev-parse", "refs/heads/" + self.branch))
+        return request
+
+    def check_stage_retries(self, recorded):
+        refs = self.git("show-ref")
+        reason = "unselected PR #90" if recorded else "batch ref already exists"
+        with self.assertRaisesRegex(ValueError, reason):
+            self.execute(apply=True)
+        self.assertEqual(self.git("show-ref"), refs)
+        os.environ["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:01Z"
+        other, _ = queue.compose(self.repo, self.base, self.members)
+        self.assertNotEqual(other, self.printed)
+        self.assertEqual(self.git("rev-parse", other + "^{tree}"),
+                         self.git("rev-parse", self.printed + "^{tree}"))
+        with self.assertRaises(subprocess.CalledProcessError) as failed:
+            self.execute(apply=True)
+        self.assertIn("stale info", failed.exception.output)
+        self.assertEqual(self.git("show-ref"), refs)
+        self.assertFalse(self.writes)
+
+    def test_recover_missing_pr(self):
+        request = self.interrupt_stage()
+        self.check_stage_retries(False)
+        before = self.git("show-ref")
+        with patch.object(queue, "run") as run:
+            self.execute("recover")
+            run.assert_called_once()
+            args, = run.call_args.args
+            self.assertEqual((args.head, args.apply), (self.printed, False))
+            self.assertFalse(hasattr(args, "pr"))
+        self.execute("recover")
+        self.assertIn("Preview only", self.output.getvalue())
+        self.assertFalse(self.writes)
+        self.assertEqual(self.git("show-ref"), before)
+        branches = self.git("show-ref", "--heads")
+        self.execute("recover", apply=True)
+        self.assertEqual(self.writes, [request])
+        self.assertEqual(self.git("show-ref", "--heads"), branches)
+
+    def test_recover_pending_pr(self):
+        self.interrupt_stage(recorded=True)
+        self.check_stage_retries(True)
+        self.data["pr90"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = dict(state="PENDING")
+        refs = self.git("show-ref")
+        for apply in (False, True):
+            self.execute("recover", apply=apply)
+            self.assertIn(f"https://github.com/{queue.REPO}/pull/90 (CI: PENDING)", self.output.getvalue())
+            self.assertFalse(self.writes)
+            self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recover_pending_pr_during_confirmation(self):
+        self.interrupt_stage()
+        reads, refs = 0, None
+
+        def intercept(argv, **kwargs):
+            nonlocal reads, refs
+            if "graphql" in argv:
+                reads += 1
+                if reads == 2:
+                    # Another caller opened the PR after the initial lookup.
+                    self.install(90, self.printed, issues(41, 42))
+                    self.data["pr90"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = dict(state="PENDING")
+                    refs = self.git("show-ref")
+            return self.transport(argv, **kwargs)
+
+        with patch.object(subprocess, "check_output", intercept):
+            self.execute("recover", apply=True)
+        self.assertIn("/pull/90 (CI: PENDING)", self.output.getvalue())
+        self.assertFalse(self.writes)
+        self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recover_after_losing_the_second_response(self):
+        request = self.interrupt_stage()
+        branches = self.git("show-ref", "--heads")
+        self.assertEqual(self.lose_response("recover", True), request)
+        self.assertEqual(self.git("show-ref", "--heads"), branches)
+        refs = self.git("show-ref")
+        self.execute("recover", apply=True)
+        self.assertIn("/pull/90 (CI: SUCCESS)", self.output.getvalue())
+        self.assertFalse(self.writes)
+        self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recovery_rejects_untrusted_history(self):
+        self.interrupt_stage(recorded=True)
+        refs = self.git("show-ref")
+        pr = self.data["pr90"]
+        self.reject(pr, "state", "CLOSED", "MERGED", command="recover")
+        self.reject(pr, "headRefOid", self.b, command="recover")
+        self.reject(pr, "closingIssuesReferences", issues(41), command="recover")
+        self.reject(pr["author"], "login", "someone-else", command="recover")
+        self.reject(pr["headRepository"], "nameWithOwner", "other/rjaq", command="recover")
+        self.reject(pr, "baseRefName", "other", command="recover")
+        self.reject(pr, "headRefName", "queue/other", command="recover")
+        self.reject(self.data, "pullRequests", dict(connection(pr, pr), totalCount=2),
+                    dict(connection(), totalCount=0), command="recover")
+        self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recovery_needs_complete_history_before_creating(self):
+        self.interrupt_stage()
+        refs = self.git("show-ref")
+        for history in [dict(connection(), totalCount=1),
+                        dict(connection(), totalCount=0, pageInfo=dict(hasNextPage=True)), None]:
+            with self.subTest(history=history), patch.dict(self.data, pullRequests=history):
+                with self.assertRaises((ValueError, TypeError)):
+                    self.execute("recover", apply=True)
+                self.assertFalse(self.writes)
+                self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recovery_checks_inputs_again(self):
+        self.interrupt_stage()
+        refs = self.git("show-ref")
+        self.reject(self.data["defaultBranchRef"]["target"], "oid", self.a, command="recover")
+        self.reject(self.data["pr11"], "headRefOid", self.b, command="recover")
+        self.reject(self.responses["actions/runs/1011"], "conclusion", "failure", command="recover")
+        tree = self.git("rev-parse", self.printed + "^{tree}")
+        wrong = self.git("commit-tree", tree, "-p", self.printed + "^1", "-p", self.a, "-m", "Different parent")
+        with self.assertRaisesRegex(ValueError, "parents or tree"):
+            queue.compose(self.repo, self.base, self.members, wrong)
+        self.assertFalse(self.writes)
+        self.assertEqual(self.git("show-ref"), refs)
+
+    def test_recovery_rechecks_after_slow_reads(self):
+        request = self.interrupt_stage()
+        self.git("update-ref", "refs/pull/33/head", self.ancestor)
+        self.responses["pulls/33"] = dict(state="closed")
+        ref = "refs/heads/" + self.branch
+        moved = self.git("commit-tree", self.printed + "^{tree}", "-p", self.printed, "-m", "Same tree")
+        changes = {
+            "closed": dict(state="CLOSED"),
+            "approval": dict(latestOpinionatedReviews=connection()),
+            "thread": dict(reviewThreads=connection(dict(isResolved=False))),
+            "links": dict(closingIssuesReferences=issues(44)),
+        }
+
+        def intercept(argv, **kwargs):
+            nonlocal reads, refs
+            # Fail before the simulated POST can install PR refs for a later subtest.
+            if "--method" in argv:
+                self.assertNotIn(f"repos/{queue.REPO}/pulls", argv, "unexpected PR creation")
+            reply = self.transport(argv, **kwargs)
+            if point in argv:
+                reads += 1
+                if reads == 2:
+                    if change == "move":
+                        self.git("update-ref", ref, moved)
+                    elif change == "delete":
+                        self.git("update-ref", "-d", ref)
+                    elif change == "history":
+                        self.data["pullRequests"] = dict(connection(), totalCount=1)
+                    else:
+                        self.data["pr11"].update(changes[change])
+                    refs = self.git("show-ref")
+            return reply
+
+        for point in ("ls-remote", f"repos/{queue.REPO}/pulls/33"):
+            for change in [*changes, "move", "delete", "history"]:
+                with self.subTest(point=point, change=change), patch.dict(self.data), patch.dict(self.data["pr11"]):
+                    reads, refs = 0, None
+                    try:
+                        with patch.object(subprocess, "check_output", intercept), self.assertRaises(ValueError):
+                            self.execute("recover", apply=True)
+                        self.assertEqual(reads, 2)
+                        self.assertEqual(self.git("show-ref"), refs)
+                        self.assertFalse(self.writes)
+                    finally:
+                        self.git("update-ref", ref, self.printed)
+        self.execute("recover", apply=True)
+        self.assertEqual(self.writes, [request])
+
+    def test_recovery_checks_the_create_response(self):
+        request = self.interrupt_stage()
+        api = self.api
+
+        def changed(path, **kwargs):
+            reply = api(path, **kwargs)
+            if path == "pulls":
+                reply["head"]["sha"] = self.a
+            return reply
+
+        with patch.object(self, "api", changed), self.assertRaisesRegex(ValueError, "unexpected batch refs"):
+            self.execute("recover", apply=True)
+        self.assertEqual(self.writes, [request])
     def test_in_progress_main_allows_staging_only(self):
         core = self.push_jobs[1]
         running = deepcopy(core["steps"][:-1])
@@ -517,11 +740,17 @@ class Queue(unittest.TestCase):
         self.execute(apply=True)
         tree = self.git("rev-parse", self.batch + "^{tree}")
         wrong = self.git("rev-parse", self.a + "^{tree}")
-        for parent, candidate in [(self.a, tree), (self.base, wrong)]:
-            merge = self.git("commit-tree", candidate, "-p", parent, "-p", self.batch, "-m", "Wrong merge")
+        other = self.git("commit-tree", tree, "-p", self.batch, "-m", "Same tree")
+        for base, head, candidate in [(self.a, self.batch, tree), (self.base, self.batch, wrong),
+                                      (self.base, other, tree)]:
+            merge = self.git("commit-tree", candidate, "-p", base, "-p", head, "-m", "Wrong merge")
             self.git("update-ref", "refs/pull/90/merge", merge)
+            refs = self.git("show-ref")
+            with self.assertRaisesRegex(SystemExit, "test merge"):
+                self.execute("land")
             with self.assertRaisesRegex(ValueError, "test merge"):
                 self.execute("land", apply=True)
+            self.assertEqual(self.git("show-ref"), refs)
         self.assertEqual(len(self.writes), 1)
 
     def test_integration_requires_strict_rules_and_exact_history(self):

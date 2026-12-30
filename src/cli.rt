@@ -1,6 +1,7 @@
 //! Command-line syntax and startup variables. Options can follow the filter.
 pub use crate::json::raw;
 use crate::json::{self, Value};
+use std::ffi::OsString;
 use std::fs;
 
 pub type Failure = (i32, String);
@@ -111,9 +112,14 @@ enum Arguments {
     Json,
 }
 
-fn argument(args: &mut std::env::Args, option: &str) -> Result<String, String> {
+fn decode_argument(arg: OsString) -> Result<String, String> {
+    arg.into_string().map_err(|_| "command-line argument is not valid UTF-8".to_string())
+}
+
+fn argument<I: Iterator<Item = OsString>>(args: &mut I, option: &str) -> Result<String, String> {
     args.next()
         .ok_or_else(|| format!("missing argument to {}", option))
+        .and_then(decode_argument)
 }
 
 pub fn single(text: &str) -> Result<Value, String> {
@@ -151,7 +157,7 @@ pub fn text_file(path: &str) -> Result<String, Failure> {
 // short aliases, and the option terminator belongs to the outer parser.
 macro_rules! declare_options {
     ($this:ident, $flag:ident, $args:ident, $($($name:literal)|+ => $action:expr,)+) => {
-        fn option(&mut $this, $flag: &str, $args: &mut std::env::Args) -> Result<(), String> {
+        fn option<I: Iterator<Item = OsString>>(&mut $this, $flag: &str, $args: &mut I) -> Result<(), String> {
             match $flag {
                 $($($name)|+ => $action,)+
                 _ => return Err(format!("unknown option: {}", $flag)),
@@ -178,11 +184,18 @@ macro_rules! declare_options {
 impl Options {
     // Keep options already consumed on failure, including --json-errors.
     pub fn parse(&mut self) -> Result<(), String> {
-        let mut args = std::env::args();
+        let mut args = std::env::args_os();
         args.next();
+        self.parse_args(args)
+    }
+
+    pub(crate) fn parse_args<I: Iterator<Item = OsString> + ExactSizeIterator + Drop>(
+        &mut self, mut args: I,
+    ) -> Result<(), String> {
         let standalone = args.len() == 1;
         let mut flags = true;
         while let Some(arg) = args.next() {
+            let arg = decode_argument(arg)?;
             if flags && arg.as_str() == "--" {
                 flags = false;
             } else if flags && arg.starts_with("--") {
@@ -194,7 +207,7 @@ impl Options {
                     return Err("--capabilities must be used alone".to_string());
                 }
                 if self.tests {
-                    self.files = args.collect();
+                    self.files = args.map(decode_argument).collect::<Result<Vec<_>, _>>()?;
                     break;
                 }
             } else if flags && arg.starts_with('-')
@@ -383,14 +396,7 @@ impl Options {
                 ("named".to_string(), named),
             ]),
         ));
-        vars.push((
-            "ENV".to_string(),
-            Value::object(
-                std::env::vars()
-                    .map(|(name, text)| (name, Value::Str(text)))
-                    .collect(),
-            ),
-        ));
+        vars.push(("ENV".to_string(), crate::builtins::environment()));
         Ok(vars)
     }
 }

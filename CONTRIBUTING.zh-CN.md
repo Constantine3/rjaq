@@ -141,6 +141,15 @@ RJAQ_PREBUILT=1 ./scripts/ci.sh core
 可单独运行 `python3 tests/agent_cli.py ./bazel-bin/rjaq`，也可用 `./scripts/test.sh`
 运行更完整的测试。与 jq 和 jaq 的对照方法见[开发指南](docs/development.zh-CN.md#测试)。
 
+在 PR 评审中引用额外的命令行测试结果时，请为本轮测试独占一份干净的检出目录和构建输出目录。
+用 `git rev-parse HEAD 'HEAD^{tree}'` 记录提交和文件树。试合时还要记录基线和 PR 头提交。
+等本轮 `core` 通过，再确认提交和文件树未变、工作区仍干净。缺少运行记录、运行中断或版本不符时，
+都不能引用结果。两个旧文件也能通过 `cmp`。
+
+运行 `cmp bazel-bin/rjaq bazel-bin/rjaq.verdict`。比较通过后，把命令行程序的实际字节
+复制到本轮新建的目录，记录副本的 SHA-256。用该副本运行补充测试，在测试前后核对摘要。
+若摘要有变，请丢弃结果。评审时列出提交、文件树、摘要、命令和结果。不同文件树也可能生成相同的程序字节。
+
 ### 复查长日志用例
 
 托管的 `core` 复用通过证明检查的命令行程序。在 Linux 上单独离线运行这 61 个长日志用例时，
@@ -231,6 +240,20 @@ CI 只读记录。如有记录缺失、过期或没有对应的文档，检查�
 python3 scripts/merge_queue.py stage --base "$BASE" "$N@$A" "$M@$B"
 python3 scripts/merge_queue.py land --pr "$PR" --head "$HEAD" --base "$BASE" "$N@$A" "$M@$B"
 ```
+
+如果 `stage` 已打印 `Created` 和队列提交，随后创建 PR 的请求中断，
+请将 `QUEUE_HEAD` 设为当时打印的完整提交 ID，保留原来的 `BASE`、
+各成员提交及其顺序。先预览恢复结果。
+
+```sh
+python3 scripts/merge_queue.py recover --base "$BASE" --head "$QUEUE_HEAD" "$N@$A" "$M@$B"
+```
+
+仅有一个精确匹配且仍处于打开状态的 PR 时，`recover` 会给出链接和 CI 状态，
+包括检查尚未完成的情况。只有从未有过匹配的 PR 时，加上 `--apply`
+并再次核验通过才会尝试创建一次。分支有变、PR 已关闭或合并、匹配不唯一
+或结果不确定都会阻止写入。恢复操作不会改动分支、执行合并或自动重试写入。
+如果再次丢失响应，请重新预览。
 
 当前批次运行期间即可评审下一批。如果成员分支落后于 `main`，但能干净合并且
 检查通过，可保留已批准的提交。先处理冲突或依赖变动。单独合入的 PR 等排到

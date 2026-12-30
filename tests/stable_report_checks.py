@@ -104,6 +104,8 @@ class DisplayChecks(unittest.TestCase):
             self.assertIn("| fast | 15.75 | 6.75 |", report)
             self.assertIn("| error | — | — |", report)
             self.assertIn("139", report)
+            self.assertIn("cpus=$(jq -r '.cpus | join(\",\")' docs/benchmarks/stable.json)", report)
+            self.assertIn('taskset -c "$cpus" python3 scripts/stable_trials.py', report)
             for group in self.data["groups"]:
                 self.assertIn(group["query"], report)
                 self.assertIn(f'{group["bytes"]:,}', report)
@@ -136,6 +138,8 @@ class DisplayChecks(unittest.TestCase):
         self.assertEqual(names, ["rjaq", "duckdb-single", "duckdb", "duckdb-eight", "polars"])
         self.assertEqual(stable_report.display_name("duckdb", True), "DuckDB 2 线程")
         self.assertEqual(stable_report.display_name("duckdb-eight", False), "DuckDB 8 threads")
+        for zh in (False, True):
+            self.assertEqual(stable_report.display_name("super", zh), "SuperDB")
 
     def test_no_stable_highlight(self):
         stable_report.comparison(None, write=True)

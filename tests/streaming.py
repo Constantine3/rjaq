@@ -588,6 +588,27 @@ def check_sequences(program, jq):
             check(jq, *case)
         count += 1
 
+    def truncation(message, column):
+        return wire(dict(kind="diagnostic", recoverable=True, line=1, column=column, path=[],
+                         file="<stdin>", category="input", message=f"{message} at line 1, column {column}",
+                         status=0, code="invalid_input")) + b"\n"
+
+    adjacent = b"\x1e1\x1e2\n"
+    numeric = "Potentially truncated top-level numeric value"
+    # Put the second RS on both sides of the 8192-byte reader boundary.
+    for padding in (0, 8189, 8190):
+        check(program, ["--json-errors"], ".", b" " * padding + adjacent,
+              (0, framed(2), truncation(numeric, padding + 3)))
+    # The warning has status 0 even when -e sees no output and exits 4.
+    check(program, ["--json-errors"], ".", b"\x1e1", (4, b"", truncation(numeric + " at EOF", 2)))
+    check(program, ["--json-errors"], ".", b"\x1enull\x1e2\n",
+          (0, framed(2), truncation("Truncated value", 6)))
+    check(program, ["--json-errors"], ".", b"\x1efalse", (1, framed(False), b""))
+    check(program, ["--json-errors"], ".", b'\x1e"x"\x1e1 \x1e2\n', (0, framed("x", 1, 2), b""))
+    for mode in ("--stream", "--stream-errors"):
+        check(program, [mode, "--json-errors"], ".", adjacent, (0, framed([[], 1], [[], 2]), b""))
+        check(program, [mode, "--json-errors"], ".", b"\x1e1", (0, framed([[], 1]), b""))
+
     # A damaged text can contain apparent JSONL records. Ignore its entire
     # suffix, even if jq would accept a token before the next RS.
     bad = b'\x1e{"a":[1,]}\n99\n' + b'x' * 32768 + b'\n\x1e2\n'

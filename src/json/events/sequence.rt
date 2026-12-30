@@ -86,16 +86,67 @@ impl Sequence {
     }
 }
 
+#[derive(Clone, Copy, Drop, PartialEq)]
+enum Terminator {
+    Complete,
+    NumberEof,
+    NumberRs,
+    LiteralRs,
+}
+
+// Only completed, unquoted scalars at the root of a whole record reach this check.
+#[total]
+fn terminator(numeric: bool, next: Option<u8>) -> Terminator
+    ensures number_eof {
+        numeric ≡ true → next ≡ None → result ≡ types.json-events-sequence-Terminator.NumberEof
+    }
+    ensures number_rs {
+        numeric ≡ true → next ≡ Some 30 → result ≡ types.json-events-sequence-Terminator.NumberRs
+    }
+    ensures literal_rs {
+        numeric ≡ false → next ≡ Some 30 → result ≡ types.json-events-sequence-Terminator.LiteralRs
+    }
+    ensures literal_eof {
+        numeric ≡ false → next ≡ None → result ≡ types.json-events-sequence-Terminator.Complete
+    }
+    ensures other {
+        next ≢ None → next ≢ Some 30 → result ≡ types.json-events-sequence-Terminator.Complete
+    }
+{
+    match next {
+        None if numeric => Terminator::NumberEof,
+        Some(RS) if numeric => Terminator::NumberRs,
+        Some(RS) => Terminator::LiteralRs,
+        _ => Terminator::Complete,
+    }
+}
+
 impl<S: Source> Reader<S> {
-    pub(super) fn sequence(&self) -> bool {
+    #[total]
+    pub(super) fn sequence(&self) -> bool
+        ensures framing {
+            result ≡ true ↔ (self.now.syntax ≡ types.json-Syntax.Sequence true ⊎
+                              self.now.syntax ≡ types.json-Syntax.Sequence false)
+        }
+    {
         matches!(self.syntax, Syntax::Sequence { .. })
     }
 
-    pub(super) fn whole_record(&self) -> bool {
+    #[total]
+    pub(super) fn whole_record(&self) -> bool
+        ensures assemble { result ≡ true ↔ self.now.syntax ≡ types.json-Syntax.Sequence true }
+    {
         matches!(self.syntax, Syntax::Sequence { records: true })
     }
 
-    pub(super) fn begin_sequence(&mut self, records: bool) {
+    #[total]
+    pub(super) fn begin_sequence(&mut self, records: bool)
+        ensures framing { self.new.syntax ≡ types.json-Syntax.Sequence records }
+        ensures position {
+            self.new.base ≡ self.old.base × self.new.pos ≡ self.old.pos ×
+            self.new.origin ≡ self.old.origin
+        }
+    {
         self.syntax = Syntax::Sequence { records };
     }
 
@@ -103,12 +154,13 @@ impl<S: Source> Reader<S> {
     // truncated in record mode. Path events have different framing rules.
     pub(super) fn check_terminator(&mut self, value: &Value) -> Result<(), String> {
         let numeric = !matches!(value, Value::Bool(_) | Value::Null);
-        match self.peek() {
-            None if numeric => Err(self.event_error("Potentially truncated top-level numeric value at EOF")),
-            Some(RS) if numeric => Err(self.event_error("Potentially truncated top-level numeric value")),
-            Some(RS) => Err(self.event_error("Truncated value")),
-            _ => Ok(()),
-        }
+        let message = match terminator(numeric, self.peek()) {
+            Terminator::Complete => return Ok(()),
+            Terminator::NumberEof => "Potentially truncated top-level numeric value at EOF",
+            Terminator::NumberRs => "Potentially truncated top-level numeric value",
+            Terminator::LiteralRs => "Truncated value",
+        };
+        Err(self.event_error(message))
     }
 
     // No record-sized read_until buffer, including during recovery.
@@ -127,6 +179,37 @@ impl<S: Source> Reader<S> {
             self.advance(n);
         }
         false
+    }
+}
+
+#[test]
+fn sequence_terminators_cover_eof_and_every_byte() {
+    assert!(terminator(true, None) == Terminator::NumberEof);
+    assert!(terminator(false, None) == Terminator::Complete);
+    for byte in 0..=255 {
+        let (number, literal) = if byte == 0x1e {
+            (Terminator::NumberRs, Terminator::LiteralRs)
+        } else {
+            (Terminator::Complete, Terminator::Complete)
+        };
+        assert!(terminator(true, Some(byte)) == number);
+        assert!(terminator(false, Some(byte)) == literal);
+    }
+}
+
+#[test]
+#[unconfined]
+fn sequence_truncation_leaves_the_next_separator_for_recovery() {
+    use std::io::{BufReader, Cursor};
+    let mut opts = crate::cli::Options::default();
+    opts.seq = true;
+    let data = b"\x1e1\x1e2\n";
+    for size in 1..=3 {
+        let mut events = Events::new(false).framed(&opts, "test");
+        let mut stream = json::Stream::new(BufReader::with_capacity(size, Cursor::new(data.to_vec())));
+        assert!(matches!(events.next(&mut stream.reader), Err(message)
+            if message == "Potentially truncated top-level numeric value at line 1, column 3"));
+        assert!(stream.reader.peek() == Some(0x1e));
     }
 }
 
@@ -170,5 +253,22 @@ fn sequence_error_skips_lines_and_resets_paths() {
             assert_eq!(json::stringify(&event).as_str(), expected);
         }
         assert!(events.read(&mut stream).unwrap().is_none());
+    }
+}
+
+#[test]
+fn sequence_framing_preserves_the_diagnostic_cursor() {
+    for syntax in [Syntax::Input, Syntax::Filter, Syntax::Embedded] {
+        let mut reader = Reader::new("abc".as_bytes(), 2, syntax);
+        reader.base = 8;
+        reader.origin = 3;
+        assert!(!reader.sequence() && !reader.whole_record());
+        for records in [false, true, false] {
+            reader.begin_sequence(records);
+            assert!(reader.sequence());
+            assert_eq!(reader.whole_record(), records);
+            assert_eq!(reader.offset(), 7);
+            assert!(!reader.embedded());
+        }
     }
 }

@@ -8,56 +8,56 @@
     "path": [
       "Benchmark comparison [1]"
     ],
-    "en": "1feebbba13ab57629cdb349746f6e21ab9969c9e73e236423689c88190bcaa27",
-    "zh-CN": "6dc8c41fc41939f992a903b5edfc09182376e21bcaf2e2683b3465e6bdead12f"
+    "en": "3006233dd1912f7019f7333ee277e7fb4517868bd48b1f7b18976a6dc8032f61",
+    "zh-CN": "9a837f638e1b9ef5b45d90d85dbcb96a66e652bf0de4cf8d5ddf52b000407f21"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Count SWE-smith messages [1]"
     ],
-    "en": "3c30097b689e5f709381ea3e13ee7f9df7cf0f332c9e0c82eb198e8f55f10aeb",
-    "zh-CN": "cad5deb14be0fe8980406b95dace632a8bf64104752f44bf5a94555d759a3af5"
+    "en": "5aa8ab47ce65202cb8aa482fefaff16be524ea69eb018e8491a9f3f3fd3cb5ec",
+    "zh-CN": "3cc3a9ebf00fccff38682bea54323d7510f2ee72d784bbf6038d3b02ae80137e"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Group SWE-smith attempts by model [1]"
     ],
-    "en": "b4d73dc5d93a3f9ea1552e83581df1ebf851a8bdfc18afe9c3e2c314812cc650",
-    "zh-CN": "9f0bfe11c775058ea264e402ef79cfb04c3b63edf1f62c568ea71eecfa7b7635"
+    "en": "d6b426a292de8b964eb4781f7fdd1c016b0d10febfc05573b7485e10a3d19c69",
+    "zh-CN": "db31a8d5d3c4f91eaa25596fd7ff27352bc276e03a44ebd97b8f8567f2e15c97"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Count BFCL turns [1]"
     ],
-    "en": "4d02c64e276e6303db05874260ea076c250638cf27ac3c2a140dbb01a5baa4c5",
-    "zh-CN": "417f72f85ecdd713c175f8e0e28f47aff0b012b880987a33979b76706a19b50c"
+    "en": "d15227c1b973a91aedb0b98c74e65653c88e14f8c7367fe4ecd8b7b9fb51fd3d",
+    "zh-CN": "c021e97dc0572e1a85e7ca0edb6439be3f278816c90d7ead35e9eaca9fba3664"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Project JSONL token counts [1]"
     ],
-    "en": "b4f9f7d0cfa4efbb343065d544b33decae80f034549cca0b800c459f0dfb719b",
-    "zh-CN": "5c01bbe4437e9d8bfd50dfdd5a2ecd34abe27d1b974d6c303e20b3cb33a55276"
+    "en": "4ad5064e4034f75491c0e35ad835a0f59136dcea31d4e295ee6553a5f4f5f263",
+    "zh-CN": "854f4b5ef1bf1c8eeaee9f593eb8b859f406439a2479ee9a6b3c984523ad7b77"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Skip a 64 MiB trailing field [1]"
     ],
-    "en": "2c9be7ac61c2344d750c486a15a682be50b2d43384f7edc1fe9200a03c1b154d",
-    "zh-CN": "9df0a7d43933837b1372ffc8c91396e06b3fac4489f6f510c8f57d49c2b3a153"
+    "en": "f74e3856cee3c575df5c050d48edd5b29f862895ab04707bf1a0c71b71825eb3",
+    "zh-CN": "d906df0c8a9048af03ad7fa1dcee3f3ac84f90f984f75e552d7799c29ca84543"
   },
   {
     "path": [
       "Benchmark comparison [1]",
       "Reproduce this comparison [1]"
     ],
-    "en": "2fe77bf4cd57b769eb0f888ec60f337224cb1f4214cc7d69a688b3f7a839cb1f",
-    "zh-CN": "fbfcbab70ff7f5bc61019883c26315410558d4d41b0daa456bd7aec2e8e53752"
+    "en": "7288289142b46a89466af4cea89f1fc19e2adfe9aba5dfafdfdd26c04aa3b758",
+    "zh-CN": "91cb63d9dff6671e876dc70239dddd3bba96d0da8ffd1c4ed5d0d9ee87247cf2"
   },
   {
     "path": [

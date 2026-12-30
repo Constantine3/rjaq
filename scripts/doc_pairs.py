@@ -28,6 +28,12 @@ ARCHIVED_BLOBS = {
     "0104ee9fde1be845faf15ed573096ef7bbee6e6e": {
         "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
     },
+    "8f7ceb33b1aa5f75acb272698345c6515fd3e58c": {
+        "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
+    },
+    "fe8a7f1ac78094b51746dab42eb0339182937285": {
+        "docs/benchmarks/stable-tools.json", "docs/benchmarks/stable.json", "docs/benchmarks/stable.jsonl",
+    },
     "5eeb86c5cc68dd8dec1fc61529e10beef377a62a": {"docs/benchmarks/v0.14.0.jsonl"},
     "a2b17535d960bd75c0a0a2071c7fb536d6c69963": {"docs/roadmap.md", "docs/roadmap.zh-CN.md"},
     "9c9ff4b46cd394f0e1d44a1a1ecef300493cb99b": {
@@ -66,12 +72,16 @@ class Section:
 
 
 def sections(path):
+    yield from parse_sections(path, Path(path).read_text(encoding="utf-8"))
+
+
+def parse_sections(path, text):
     """Keep the original headings and bodies for review, including section zero."""
     level, heading, fence = 0, "", ""
     comment = False
     list_indent = 0
     body, prose, examples = [], [], []
-    for line in Path(path).read_text(encoding="utf-8").splitlines(keepends=True):
+    for line in text.splitlines(keepends=True):
         if fence:
             if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line):
                 fence = ""
@@ -209,9 +219,12 @@ def resolve(source, target, label, pairs, destinations):
         raise ValueError(f"{error} is missing or outside the checkout")
     fragment = unquote(url.fragment)
     if name.endswith(".md"):
-        if name not in destinations:
+        if name not in destinations and name not in pairs:
             raise ValueError(f"{error} is not classified")
         if fragment:
+            # An isolated pair may link to a registered page in the trusted checkout.
+            if name not in destinations:
+                destinations[name] = anchors(sections(name))
             if fragment not in destinations[name]:
                 raise ValueError(f"{error} has a broken section link")
             fragment = destinations[name][fragment]
@@ -326,6 +339,11 @@ def facts(section, source, pairs, destinations):
 def paired_sections(*, report_pending=False):
     """Return checked (English, Chinese) sections by stem in document order."""
     pages, pairs = discover(report_pending)
+    return check_pairs(pages, pairs)
+
+
+def check_pairs(pages, pairs):
+    """Validate the supplied sections using the trusted map of translation targets."""
     if unpaired := pages.keys() - pairs.keys():
         raise ValueError(f"Translation required for review: {min(unpaired)}")
     destinations = {path: anchors(items) for path, items in pages.items()}
@@ -343,7 +361,7 @@ def paired_sections(*, report_pending=False):
 
     inventory = {}
     for en, zh in pairs.items():
-        if en.endswith(".zh-CN.md"):
+        if en not in pages or en.endswith(".zh-CN.md"):
             continue
         stem = en.removesuffix(".md")
         error = f"Mismatch in {stem}"

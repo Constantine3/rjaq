@@ -205,6 +205,16 @@ pub fn accepts(name: &str, arity: usize) -> bool {
 
 pub(crate) const GROUPS: &[&[SignatureGroup]] = &[VALUES, math::GROUPS, EXTERNAL];
 
+pub(crate) fn environment() -> Value {
+    let mut vars = Vec::new();
+    for (name, text) in std::env::vars_os() {
+        if let (Ok(name), Ok(text)) = (name.into_string(), text.into_string()) {
+            vars.push((name, Str(text)));
+        }
+    }
+    Value::object(vars)
+}
+
 fn diagnostic(v: &Value) -> String {
     match v {
         Raw(bytes) => json::stringify(&Str(String::from_utf8_lossy(bytes).into_owned())),
@@ -412,7 +422,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         "isinfinite" => Bool(infinite(input)),
         "isfinite" => Bool(finite(input)),
         "isnormal" => Bool(normal(input)),
-        "env" => Value::object(std::env::vars().map(|(k, v)| (k, Str(v))).collect()),
+        "env" => environment(),
         "combinations" => return values::combinations(input, args, emit),
         "fromjson" => return format::from_json(input, emit),
         _ if external_format(name, args.len()) => return crate::cli_formats::filter(name, input, emit),

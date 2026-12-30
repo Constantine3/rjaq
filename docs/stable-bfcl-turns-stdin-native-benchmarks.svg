@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-labelledby="title desc">
-<title id="title">Count BFCL turns · Native equivalents · File redirected to stdin · Stable release · 2026-12-28</title>
+<title id="title">Count BFCL turns · Native equivalents · File redirected to stdin · Stable release · 2026-12-30</title>
 <desc id="desc">Log scale · Dots show medians. Lines span the full range. Lower is better. 1 verified · 2 others in table</desc>
 <style>
 text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeric: tabular-nums; fill: #252421 }
@@ -41,7 +41,7 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 </style>
 <rect class="paper" x=".5" y=".5" width="959" height="259" rx="14"/>
 <text x="24" y="37" class="name" text-anchor="start">Count BFCL turns</text>
-<text x="936" y="37" class="foot" text-anchor="end">Stable release · 2026-12-28</text>
+<text x="936" y="37" class="foot" text-anchor="end">Stable release · 2026-12-30</text>
 <text x="24" y="69" class="detail" text-anchor="start">Native equivalents · File redirected to stdin</text>
 <text x="24" y="112" class="heading" text-anchor="start">Tool</text>
 <text x="254" y="112" class="heading" text-anchor="start">Wall time (ms)</text>
@@ -55,10 +55,10 @@ text { font: 18px system-ui, "Noto Sans CJK SC", sans-serif; font-variant-numeri
 <text x="846.0" y="143" class="unit" text-anchor="middle">10</text>
 <path class="grid" d="M846.0 155V204"/>
 <text x="24" y="188" class="tool focus" text-anchor="start">rjaq</text>
-<g><title>Wall time · 3.42 ms (3.17–3.73)</title><path class="interval selected" d="M367.10 182H383.27"/><circle class="point selected" cx="374.64" cy="182" r="5.5"/></g>
-<text x="574" y="188" class="focus" text-anchor="end">3.42</text>
-<g><title>Peak RSS · 2.35 MiB (2.35–2.35)</title><path class="interval selected" d="M703.76 182H703.76"/><circle class="point selected" cx="703.76" cy="182" r="5.5"/></g>
-<text x="940" y="188" class="focus" text-anchor="end">2.35</text>
+<g><title>Wall time · 2.60 ms (2.54–2.65)</title><path class="interval selected" d="M345.62 182H349.67"/><circle class="point selected" cx="347.94" cy="182" r="5.5"/></g>
+<text x="574" y="188" class="focus" text-anchor="end">2.60</text>
+<g><title>Peak RSS · 2.60 MiB (2.60–2.60)</title><path class="interval selected" d="M713.84 182H713.84"/><circle class="point selected" cx="713.84" cy="182" r="5.5"/></g>
+<text x="940" y="188" class="focus" text-anchor="end">2.60</text>
 <path class="rule" d="M24 208H936"/>
 <text x="24" y="240" class="foot" text-anchor="start">Log scale · Dots show medians. Lines span the full range. Lower is better.</text>
 <text x="936" y="240" class="foot" text-anchor="end">1 verified · 2 others in table</text>

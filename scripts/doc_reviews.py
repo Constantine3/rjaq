@@ -49,7 +49,11 @@ def unique_fields(pairs):
 def verify(path, expected):
     if not path.is_file():
         raise ValueError("missing review file")
-    current = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    verify_text(path.read_text(encoding="utf-8"), expected)
+
+
+def verify_text(text, expected):
+    current = json.loads(text, object_pairs_hook=unique_fields)
     if not isinstance(current, list):
         raise ValueError("expected a list of section reviews")
 

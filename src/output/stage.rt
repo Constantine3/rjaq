@@ -1,6 +1,6 @@
 //! Stage terminal JSON arrays until the last group succeeds. Only a single
 //! field or item is formatted at a time, even for nested group arrays.
-use super::Printer;
+use super::{Printer, RecordError};
 use crate::aggregate::{disk, temporary, Budget, Failure};
 use crate::json::{self, Value};
 use crate::parser::{Expr, Lookup};
@@ -12,6 +12,7 @@ pub(crate) struct Stage {
     printer: Printer,
     pub(crate) each: bool,
     status: i32,
+    raw_nul: bool,
     bytes: Vec<u8>,
     pending: Vec<u8>,
     file: Option<BufWriter<File>>,
@@ -27,10 +28,15 @@ impl Stage {
         };
         if !matches!(printer.format.as_str(), "json" | "raw" | "raw0") { return None; }
         Some(Self { printer: printer.clone(), each, status: if each { 4 } else { 0 },
-                    bytes: Vec::new(), pending: Vec::new(), file: None })
+                    raw_nul: false, bytes: Vec::new(), pending: Vec::new(), file: None })
     }
 
-    pub(crate) fn sorted(&self) -> bool { self.printer.sort }
+    #[total]
+    pub(crate) fn sorted(&self) -> bool
+        ensures ordering { result ≡ self.now.printer.sort }
+    {
+        self.printer.sort
+    }
 
     pub(crate) fn open(&mut self, object: bool) {
         if object { self.printer.token(&mut self.bytes, 6, b"{"); }
@@ -71,10 +77,15 @@ impl Stage {
     pub(crate) fn value(&mut self, budget: Budget<'_>, depth: usize, value: &Value) -> Result<(), Failure> {
         if depth == 0 {
             // A terminal .[] uses ordinary record formatting and -e status.
+            if self.raw_nul { return Ok(()); }
+            let mut scratch = Vec::new();
+            let (bytes, end) = match self.printer.encode_record(value, &mut scratch) {
+                Ok(record) => record,
+                Err(RecordError::RawNul) => return self.defer_nul(budget),
+                Err(RecordError::Format(e)) => return Err((2, e).into()),
+            };
             budget.stats.emitted();
             self.status = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
-            let mut scratch = Vec::new();
-            let (bytes, end) = self.printer.record(value, &mut scratch).map_err(|e| (2, e))?;
             self.bytes.extend_from_bytes(bytes);
             self.bytes.extend_from_bytes(end);
         } else {
@@ -83,10 +94,39 @@ impl Stage {
         self.stage(budget)
     }
 
+    // map must finish before .[] can emit a string. Drop the unusable
+    // output, but surface any pending spill write failure immediately.
+    #[unconfined]
+    fn defer_nul(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        let held = if let Some(mut file) = self.file.take() {
+            file.flush().map_err(disk)?;
+            file.capacity()
+        } else {
+            self.pending.capacity()
+        };
+        budget.charge(&budget.stats.output, held, 0);
+        self.pending = Vec::new();
+        self.bytes = Vec::new();
+        self.raw_nul = true;
+        Ok(())
+    }
+
     #[unconfined]
     pub(crate) fn spill_pending(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
         if self.pending.is_empty() { return Ok(()); }
         self.start_file(budget)
+    }
+
+    // into_inner writes any pending bytes and drops the allocation. Further
+    // writes go directly to the same spill file without a second charge.
+    #[unconfined]
+    pub(crate) fn release_buffer(&mut self, budget: Budget<'_>, shortage: usize) -> Result<(), Failure> {
+        let Some(file) = self.file.take_if(|f| f.capacity() >= shortage) else { return Ok(()); };
+        let held = file.capacity();
+        let file = file.into_inner().map_err(|e| disk(e.into_error()))?;
+        budget.charge(&budget.stats.output, held, 0);
+        self.file = Some(BufWriter::with_capacity(0, file));
+        Ok(())
     }
 
     #[unconfined]
@@ -108,6 +148,10 @@ impl Stage {
 
     #[unconfined]
     fn stage(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+        if self.raw_nul {
+            self.bytes = Vec::new();
+            return Ok(());
+        }
         budget.stats.written(self.bytes.len());
         let n = self.pending.len().saturating_add(self.bytes.len());
         let held = self.pending.capacity();
@@ -136,6 +180,7 @@ impl Stage {
 
     #[unconfined]
     pub(crate) fn commit(self, budget: Budget<'_>, out: &mut dyn Write) -> Result<i32, Failure> {
+        if self.raw_nul { return Err((2, RecordError::RawNul.message()).into()); }
         if let Some(mut file) = self.file {
             file.flush().map_err(disk)?;
             let held = file.capacity();
@@ -197,9 +242,11 @@ impl Stage {
                 }
             }
             (Parts::Text(raw, _), Value::Str(s)) => {
+                // Keep checking later operands against the staged type.
+                if self.raw_nul { return Ok(()); }
                 if *raw {
                     if self.printer.format == "raw0" && s.as_bytes().contains(&0) {
-                        return Err((2, "NUL in --raw-output0 string".to_string()).into());
+                        return self.defer_nul(b);
                     }
                     self.bytes.extend_from_bytes(s.as_bytes());
                 } else {

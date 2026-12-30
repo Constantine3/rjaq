@@ -440,7 +440,7 @@ fn unbase64(data: &[u8]) -> ResultValue {
             encoding::value(*d).ok_or("invalid base64 character")?
         };
         let (first, second, third) = encoding::octets(w, x, y, z);
-        if (*c == b'=' && second != 0) || (*d == b'=' && third != 0) {
+        if encoding::nonzero_padding(*c, *d, second, third) {
             return Err("invalid base64 padding".to_string());
         }
         out.push(first);

@@ -169,6 +169,25 @@ impl Diagnostic {
     }
 }
 
+// A halt leaves the reason empty even if halt_error wrote to stderr.
+// A broken pipe can carry a nonempty I/O error.
+#[total]
+pub(super) fn should_append(code: i32, reason_empty: bool) -> bool
+    ensures diagnostic { result ≡ true ↔ code ≢ pos 141 × reason_empty ≡ false }
+{
+    code != 141 && !reason_empty
+}
+
+#[test]
+fn final_diagnostic_skips_empty_reasons_and_status_141() {
+    for code in [0, 5] {
+        assert!(should_append(code, false));
+        assert!(!should_append(code, true));
+    }
+    assert!(!should_append(141, false));
+    assert!(!should_append(141, true));
+}
+
 #[test]
 #[unconfined]
 fn successful_inputs_leave_no_locations_on_output_errors() {

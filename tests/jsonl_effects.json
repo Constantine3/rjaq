@@ -1,0 +1,917 @@
+{
+  "observed": "2026-12-29",
+  "purpose": "Record-local effects, correctness only",
+  "platform": "Linux x86-64, AMD EPYC 7K62",
+  "source": "stdin",
+  "input": "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n",
+  "environment": {
+    "PATH": "",
+    "RJAQ_PROBE": "set",
+    "LC_ALL": "C",
+    "TZ": "UTC"
+  },
+  "concurrency": "one invocation at a time, default tool settings",
+  "builds": [
+    {
+      "tool": "rjaq",
+      "revision": "bf0685d72a3abd7cb81410386f0c590b37ab82e7",
+      "tag": "v0.18.0",
+      "release_id": 499900990,
+      "release_asset": "https://github.com/Constantine3/rjaq/releases/download/v0.18.0/rjaq-linux-x86_64",
+      "artifact_sha256": "dad6c64738190bf279803b1673313848530f46c7ecc42b9586bcff53badadac2",
+      "version_output": "rjaq 0.18.0",
+      "executable_sha256": "dad6c64738190bf279803b1673313848530f46c7ecc42b9586bcff53badadac2",
+      "build_id": "71c6501a9729d86a",
+      "build": "published",
+      "project": "https://github.com/Constantine3/rjaq"
+    },
+    {
+      "tool": "jq",
+      "tag": "jq-1.8.2",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "release_asset": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "artifact_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "executable_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "version_output": "jq-1.8.2",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "build": "published",
+      "release_id": 342331441,
+      "project": "https://github.com/jqlang/jq"
+    },
+    {
+      "tool": "jaq",
+      "tag": "v3.2.0",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "release_asset": "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-gnu",
+      "artifact_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "executable_sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "version_output": "jaq 3.2.0",
+      "build_id": "da96222803acbecdde01dfef1ad952d2ef1c5e8e",
+      "build": "published",
+      "release_id": 451086907,
+      "project": "https://github.com/01mf02/jaq"
+    },
+    {
+      "tool": "gojq",
+      "tag": "v0.12.21",
+      "revision": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "release_asset": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "artifact_sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+      "executable_sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "version_output": "gojq 0.12.21 (rev: d12562d/go1.27.4)",
+      "build_id": "51c8137f7c123616424c61c83d847ed5f30cc059",
+      "build": "published",
+      "release_id": 482484383,
+      "project": "https://github.com/itchyny/gojq"
+    },
+    {
+      "tool": "sjq",
+      "tag": "v0.4.1",
+      "revision": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "release_asset": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "artifact_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "executable_sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "version_output": "sjq 0.4.1 (simdjson 5.3.0)",
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25",
+      "build": "published",
+      "release_id": 474982663,
+      "project": "https://github.com/simdjson/sjq"
+    },
+    {
+      "tool": "zq",
+      "tag": "v0.2.3",
+      "revision": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "release_asset": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "artifact_sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+      "executable_sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "version_output": "zq 0.2.3",
+      "build_id": null,
+      "build": "published",
+      "release_id": 303362321,
+      "project": "https://github.com/Enriquefft/zq"
+    },
+    {
+      "tool": "qj",
+      "tag": "v0.3.0",
+      "revision": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "release_asset": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "artifact_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "executable_sha256": "5a8fbc36b561f516e5294d3fbeea2b51a65736eed9451064a435d443e2ee776d",
+      "version_output": "qj 0.3.0",
+      "build_id": "5f83e88116b45a5e2673df8297c1abedd398b61e",
+      "build": "tagged source",
+      "reason": "The published binary requires GLIBC_2.39. The host has glibc 2.38.",
+      "command": "cargo +nightly-2026-08-15 build --locked --offline --release -j 3 --bin qj",
+      "release_id": 413344203,
+      "project": "https://github.com/6/qj"
+    },
+    {
+      "tool": "qq",
+      "revision": "76cb81f8ab5f38f5dd956082369a5abe416d53d5",
+      "tag": "v0.6.0",
+      "release_id": 486887902,
+      "release_asset": "https://github.com/JFryy/qq/releases/download/v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
+      "artifact_sha256": "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
+      "version_output": "qq version v0.6.0",
+      "executable_sha256": "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf",
+      "build_id": "e76c68efeff8a886e39622aca27954f6aafdfdd8",
+      "build": "published",
+      "project": "https://github.com/JFryy/qq"
+    }
+  ],
+  "cases": {
+    "field": [
+      "-c",
+      ".n"
+    ],
+    "fallback": [
+      "-c",
+      ".x // .n"
+    ],
+    "select": [
+      "-c",
+      "select(.n > 1) | .n"
+    ],
+    "argument": [
+      "-c",
+      "def f(g): input; def f(g): g; f(.n)"
+    ],
+    "read": [
+      "-c",
+      "def f(g): input; def f(g): g; f(input) | .n"
+    ],
+    "drain": [
+      "-c",
+      ".x // (inputs | .n)"
+    ],
+    "private": [
+      "-c",
+      "def length: input; def g: length; def length: .; g | .n"
+    ],
+    "debug": [
+      "-c",
+      ".n | debug"
+    ],
+    "write": [
+      "-c",
+      ".n | stderr"
+    ],
+    "exit": [
+      "-c",
+      "halt"
+    ],
+    "environment": [
+      "-c",
+      "env.RJAQ_PROBE"
+    ],
+    "expansion": [
+      "-c",
+      ".n, .n"
+    ],
+    "last": [
+      "-e",
+      "-c",
+      ".x"
+    ]
+  },
+  "results": {
+    "rjaq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\", 1]\n[\"DEBUG:\", 2]\n[\"DEBUG:\", 3]\n[\"DEBUG:\", 4]\n",
+        "matches_rjaq": true
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "jq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\",1]\n[\"DEBUG:\",2]\n[\"DEBUG:\",3]\n[\"DEBUG:\",4]\n",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "jaq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\", 1]\n[\"DEBUG:\", 2]\n[\"DEBUG:\", 3]\n[\"DEBUG:\", 4]\n",
+        "matches_rjaq": true
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "gojq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\",1]\n[\"DEBUG:\",2]\n[\"DEBUG:\",3]\n[\"DEBUG:\",4]\n",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "sjq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\",1]\n[\"DEBUG:\",2]\n[\"DEBUG:\",3]\n[\"DEBUG:\",4]\n",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "zq": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "private": {
+        "status": 4,
+        "stdout": "",
+        "stderr": "zq: type error at line 1, col 55\n  def length: input; def g: length; def length: .; g | .n\n                                                        ^\n  type error\nzq: type error at line 1, col 55\n  def length: input; def g: length; def length: .; g | .n\n                                                        ^\n  type error\nzq: type error at line 1, col 55\n  def length: input; def g: length; def length: .; g | .n\n                                                        ^\n  type error\nzq: type error at line 1, col 55\n  def length: input; def g: length; def length: .; g | .n\n                                                        ^\n  type error\n",
+        "matches_rjaq": false
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "qj": {
+      "field": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "fallback": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "select": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "argument": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "read": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "drain": {
+        "status": 0,
+        "stdout": "2\n3\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "private": {
+        "status": 0,
+        "stdout": "2\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "debug": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "[\"DEBUG:\",1]\n[\"DEBUG:\",2]\n[\"DEBUG:\",3]\n[\"DEBUG:\",4]\n",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": "1234",
+        "matches_rjaq": true
+      },
+      "exit": {
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "environment": {
+        "status": 0,
+        "stdout": "\"set\"\n\"set\"\n\"set\"\n\"set\"\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "expansion": {
+        "status": 0,
+        "stdout": "1\n1\n2\n2\n3\n3\n4\n4\n",
+        "stderr": "",
+        "matches_rjaq": true
+      },
+      "last": {
+        "status": 1,
+        "stdout": "null\nnull\nnull\nnull\n",
+        "stderr": "",
+        "matches_rjaq": true
+      }
+    },
+    "qq": {
+      "field": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "fallback": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "select": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "argument": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "read": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "drain": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "private": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "debug": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: function not defined: debug/0\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "write": {
+        "status": 1,
+        "stdout": "Error parsing jq expression: function not defined: stderr/0\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "exit": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "environment": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "expansion": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      },
+      "last": {
+        "status": 1,
+        "stdout": "error parsing input: invalid character after top-level value\n",
+        "stderr": "",
+        "matches_rjaq": false
+      }
+    }
+  },
+  "native_equivalents": {
+    "qq": {
+      "prefix": [
+        "-i",
+        "jsonl"
+      ],
+      "results": {
+        "field": {
+          "status": 1,
+          "stdout": "Error executing jq expression: expected an object but got: array ([{\"n\":1},{\"n\":2},{\"n\":3}, ...])\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "fallback": {
+          "status": 1,
+          "stdout": "Error executing jq expression: expected an object but got: array ([{\"n\":1},{\"n\":2},{\"n\":3}, ...])\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "select": {
+          "status": 1,
+          "stdout": "Error executing jq expression: expected an object but got: array ([{\"n\":1},{\"n\":2},{\"n\":3}, ...])\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "argument": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "read": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "drain": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "private": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: input(s)/0 is not allowed\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "debug": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: function not defined: debug/0\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "write": {
+          "status": 1,
+          "stdout": "Error parsing jq expression: function not defined: stderr/0\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "exit": {
+          "status": 1,
+          "stdout": "Error executing jq expression: halt error: null\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "environment": {
+          "status": 0,
+          "stdout": "\"set\"\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "expansion": {
+          "status": 1,
+          "stdout": "Error executing jq expression: expected an object but got: array ([{\"n\":1},{\"n\":2},{\"n\":3}, ...])\n",
+          "stderr": "",
+          "matches_rjaq": false
+        },
+        "last": {
+          "status": 1,
+          "stdout": "Error executing jq expression: expected an object but got: array ([{\"n\":1},{\"n\":2},{\"n\":3}, ...])\n",
+          "stderr": "",
+          "matches_rjaq": false
+        }
+      }
+    }
+  },
+  "decisions": {
+    "rjaq": "Use serial output, diagnostics and exit status as the contract. The shadowed call emits 1,2,3,4 with .n but only 2,4 with input.",
+    "jq": "The extra read consumes the next record. Keep input and inputs serial even inside a fallback or argument. Debug spacing differs.",
+    "jaq": "All cases agree, including the debug bytes. Preserve those bytes and the last-result status.",
+    "gojq": "The CLI shares the input cursor. Track lexical definitions and arguments, even when an embedding could disable input. Debug spacing differs.",
+    "qj": "Ordered output alone does not establish independence. The tagged build consumes extra input and debug spacing differs.",
+    "sjq": "The field and fallback results agree, but debug spacing differs. Preserve diagnostics independently of projection support.",
+    "zq": "The hidden read succeeds with empty output. Debug and stderr omit writes. Reject those effects even when the process succeeds.",
+    "qq": "Default mode rejects this stream. Explicit JSONL groups records into an array and input calls are unavailable. Exclude both modes as serial references."
+  }
+}

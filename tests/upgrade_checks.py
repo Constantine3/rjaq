@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import discovery
-from upgrade import cases, cbor_edit_cases, compare, compare_discovery, differences, execute, probe_discovery, probe_preflight, Result
+from upgrade import cases, cbor_edit_cases, compare, compare_discovery, differences, execute, identity, probe_discovery, probe_preflight, Result
 
 
 class UpgradeChecks(unittest.TestCase):
@@ -40,7 +40,7 @@ assert 'PRIVATE_MARKER' not in os.environ
     sys.exit(2)
 """ + body, version)
 
-    def check(self, before, after, case, status, *, allow=False, profile=None, delta=False):
+    def check(self, before, after, case, status, *, allow=False, profile=None, delta=False, umask=-1):
         out = self.root / f"report {len(list(self.root.iterdir()))}"
         cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", before,
                "--after", after, "--case", case, "--output", out]
@@ -48,7 +48,8 @@ assert 'PRIVATE_MARKER' not in os.environ
             cmd.append("--allow-known")
         if profile:
             cmd.extend(["--agent-cli", "both", "--discovery", profile])
-        p = subprocess.run(cmd, capture_output=True, timeout=15, env=dict(os.environ, PRIVATE_MARKER="secret"))
+        p = subprocess.run(cmd, capture_output=True, timeout=15, umask=umask,
+                           env=dict(os.environ, PRIVATE_MARKER="secret"))
         self.assertEqual(p.returncode, status, p.stderr)
         raw = (out / "report.json").read_text()
         self.assertNotIn(str(self.root), raw)
@@ -56,6 +57,7 @@ assert 'PRIVATE_MARKER' not in os.environ
         self.assertNotIn(b"secret", p.stdout + p.stderr)
         self.assertNotIn(os.fsencode(self.root), p.stdout + p.stderr)
         self.assertNotIn(b"secret".hex().encode(), raw.encode() + p.stdout + p.stderr)
+        self.assertNotIn("stdin_unread", raw)
         report = json.loads(raw)
         self.assertEqual(report["schema"], 3 if profile else 2)
         for key, exe in [("before", before), ("after", after)]:
@@ -64,6 +66,9 @@ assert 'PRIVATE_MARKER' not in os.environ
                 self.assertIs(report[key]["discovery"], profile in (key, "both"))
                 self.assertIs(report[key]["agent_cli"], True)
                 self.assertEqual(report[key]["version"], "0.17.0")
+        if case == "stage-failure":
+            self.assertNotIn("keep.json", raw)
+            self.assertNotIn('"390a"', raw)
         row, = report["cases"]
         self.assertEqual(row["id"], case)
         replay = out / (case + ".json")
@@ -257,6 +262,8 @@ sys.exit(2)
         self.assertEqual(row["changed"], ["status", "stdout"])
         self.assertEqual(row["before_errors"], [])
         self.assertEqual(replay["args"], ["-ce", "empty"])
+        for key in ("before", "after", "expected_before", "expected_after"):
+            self.assertNotIn("stdin_unread", replay[key])
         self.assertEqual(bytes.fromhex(replay["stdin_hex"]), b"1\n")
         self.assertEqual(replay["before"]["status"], 4)
         self.assertEqual(set(replay["before"]), {"status", "stdout_hex", "stderr_hex", "files_hex", "events"})
@@ -340,39 +347,62 @@ sys.exit({status})""", "0.17.0")
             self.assertEqual(row["before_errors"], [])
             self.assertTrue(row["after_errors"])
 
-    def test_blank_messages_and_private_prose(self):
-        def diag(name, message):
+    def message_program(self, name, case, message, *, legacy=False, escaped=False):
+        if case == "invalid_filter":
             event = dict(kind="diagnostic", category="compile", code="invalid_filter",
                          byte=2, status=3, message=message, future="secret")
-            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
-    sys.exit()
-print({json.dumps(event, ensure_ascii=False)!r}, file=sys.stderr)
-sys.exit(3)""", "0.17.0")
-
-        def seq(name, message):
-            line = json.dumps([message, [1]], ensure_ascii=False).encode("utf-8")
+            payload = (json.dumps(event, ensure_ascii=escaped) + "\n").encode()
+            body = f"sys.stderr.buffer.write({payload!r})\nsys.exit(3)"
+        else:
+            self.assertEqual(case, "stream-errors")
+            line = json.dumps([message, [1]], ensure_ascii=escaped).encode()
             payload = b"\x1e[[0],1]\n\x1e" + line + b"\n\x1e[[],2]\n"
-            return self.program(name, f"""if sys.argv[1:] == ['--check', '-n', 'true']:
-    sys.exit()
-sys.stdout.buffer.write({payload!r})""", "0.17.0")
+            body = f"sys.stdout.buffer.write({payload!r})"
+        if legacy:
+            return self.legacy_program(name, body), payload
+        check = "if sys.argv[1:] == ['--check', '-n', 'true']: sys.exit()\n"
+        return self.program(name, check + body, "0.17.0"), payload
 
-        good_diag = diag("good-diag", "secret compile failure")
-        intl_diag = diag("intl-diag", " \tエラー: 無効なフィルタ\u3000 ")
-        self.assertEqual(self.check(good_diag, intl_diag, "invalid_filter", 0)[0]["outcome"], "pass")
-        blank_diag = diag("blank-diag", " \t\u3000")
-        row, replay = self.check(good_diag, blank_diag, "invalid_filter", 1)
-        self.assertEqual(row["before_errors"], [])
-        self.assertEqual(row["after_errors"], ["stderr[1].message"])
-        self.assertIn(b"secret compile failure", bytes.fromhex(replay["before"]["stderr_hex"]))
+    def test_blank_messages_and_private_prose(self):
+        for case, stream, field, translated in [
+            ("invalid_filter", "stderr", "stderr[1].message", " \tエラー: 無効なフィルタ\u3000 "),
+            ("stream-errors", "stdout", "stdout[2].message", " \t错误：无效输入\u3000 "),
+        ]:
+            good, raw = self.message_program("good", case, "secret failure")
+            intl, _ = self.message_program("intl", case, translated)
+            self.assertEqual(self.check(good, intl, case, 0)[0]["outcome"], "pass")
+            blank, _ = self.message_program("blank", case, " \t\u3000")
+            row, replay = self.check(good, blank, case, 1)
+            self.assertEqual(row["before_errors"], [])
+            self.assertEqual(row["after_errors"], [field])
+            self.assertEqual(bytes.fromhex(replay["before"][stream + "_hex"]), raw)
 
-        good_seq = seq("good-seq", "secret parse failure")
-        intl_seq = seq("intl-seq", " \t错误：无效输入\u3000 ")
-        self.assertEqual(self.check(good_seq, intl_seq, "stream-errors", 0)[0]["outcome"], "pass")
-        blank_seq = seq("blank-seq", " \t\u3000")
-        row, replay = self.check(good_seq, blank_seq, "stream-errors", 1)
-        self.assertEqual(row["before_errors"], [])
-        self.assertEqual(row["after_errors"], ["stdout[2].message"])
-        self.assertIn(b"secret parse failure", bytes.fromhex(replay["before"]["stdout_hex"]))
+    def test_decoded_message_surrogates(self):
+        for case, stream, field in [("invalid_filter", "stderr", "stderr[1].message"),
+                                    ("stream-errors", "stdout", "stdout[2].message")]:
+            # Exercise legacy and agent validation on opposite sides of each replay.
+            for text, escaped in [("🚀", True), ("🚀", False), ("输入错误", False), (r"\ud800", False)]:
+                with self.subTest(case=case, text=text, escaped=escaped):
+                    before, _ = self.message_program("before", case, text, legacy=True, escaped=escaped)
+                    after, _ = self.message_program("after", case, text, escaped=escaped)
+                    self.assertEqual(self.check(before, after, case, 0)[0]["outcome"], "pass")
+
+            for shape, bad in [("high", "\ud800"), ("low", "\udc00"),
+                               ("embedded", "secret\ud800text"), ("reversed", "\udc00\ud800")]:
+                for affected in ("before", "after", "both"):
+                    with self.subTest(case=case, shape=shape, affected=affected):
+                        left = affected in ("before", "both")
+                        right = affected in ("after", "both")
+                        before, first = self.message_program("before", case, bad if left else "secret",
+                                                             legacy=True, escaped=True)
+                        after, second = self.message_program("after", case, bad if right else "secret",
+                                                             escaped=True)
+                        row, replay = self.check(before, after, case, 1)
+                        self.assertEqual(row["before_errors"], [field] if left else [])
+                        self.assertEqual(row["after_errors"], [field] if right else [])
+                        self.assertNotIn(json.dumps(bad), json.dumps(row))
+                        self.assertEqual(bytes.fromhex(replay["before"][stream + "_hex"]), first)
+                        self.assertEqual(bytes.fromhex(replay["after"][stream + "_hex"]), second)
 
     def test_transitions_only_match_exact_files_case_and_versions(self):
         def build(version, data):
@@ -390,12 +420,52 @@ sys.stdout.buffer.write({payload!r})""", "0.17.0")
         self.check(old, build("0.15.1", b"[1,2]\n"), "dotfile", 1, allow=True)
         self.check(old, build("0.15.0", b"[1,2]"), "dotfile", 1, allow=True)
 
+    def test_stage_failure_permissions(self):
+        def program(name, effect):
+            body = r"""
+assert sys.argv[1:] == ["-c", "-o", "keep.json", "."]
+assert sys.stdin.buffer.read() == b"1\n[1,]\n"
+target = Path("keep.json")
+assert target.read_bytes() == b"9\n"
+print("Error: input starting at line 2: expected JSON value at byte 3", file=sys.stderr)
+"""
+            return self.legacy_program(name, body + effect + "\nsys.exit(5)")
+
+        good = program("preserved", "")
+        mode = program("permission change", "target.chmod(0o600)")
+        short = program("missing LF", "target.write_bytes(b'9')")
+        for mask in (0o022, 0o077):
+            for before, after, left, right in [
+                (good, good, [], []),
+                (mode, good, ["modes"], []),
+                (good, mode, [], ["modes"]),
+                (mode, mode, ["modes"], ["modes"]),
+                (good, short, [], ["files"]),
+            ]:
+                with self.subTest(mask=oct(mask), before=before.name, after=after.name):
+                    failed = bool(left or right)
+                    row, replay = self.check(before, after, "stage-failure", int(failed), umask=mask)
+                    self.assertEqual(row["outcome"], "fail" if failed else "pass")
+                    self.assertEqual(row["changed"], [] if left == right else left + right)
+                    self.assertEqual(row["before_errors"], left)
+                    self.assertEqual(row["after_errors"], right)
+                    if failed:
+                        self.assertEqual(replay.get("initial_modes"), {"keep.json": 0o640})
+                        for side, errors in (("before", left), ("after", right)):
+                            actual = replay[side]
+                            self.assertEqual(replay["expected_" + side]["modes"], {"keep.json": 0o640})
+                            mode_seen = 0o600 if "modes" in errors else 0o640
+                            content = "39" if "files" in errors else "390a"
+                            self.assertEqual(actual["modes"], {"keep.json": mode_seen})
+                            self.assertEqual(actual["files_hex"], {"keep.json": content})
+
     def test_stage_replay_and_timeout(self):
         bad = self.legacy_program("leaks temporary file", "Path('leftover').touch()")
         row, replay = self.check(bad, bad, "stage-failure", 1)
-        self.assertEqual(row["after_errors"], ["status", "stderr", "files"])
+        self.assertEqual(row["after_errors"], ["status", "stderr", "files", "modes"])
         self.assertEqual(replay["initial_hex"], {"keep.json": "390a"})
         self.assertIn("leftover", replay["after"]["files_hex"])
+        self.assertIn("leftover", replay["after"]["modes"])
         slow = self.program("slow", "time.sleep(10)")
         self.assertIsNone(execute(slow, next(cases()), 0.1).status)
 
@@ -414,6 +484,37 @@ sys.stdout.buffer.write({payload!r})""", "0.17.0")
                     self.assertNotEqual(p.returncode, 0)
                     self.assertIn(b"after", p.stderr)
                     self.assertIn(b"--check", p.stderr)
+                    self.assertFalse((out / "report.json").exists())
+
+    def test_version_probe_rejects_input_waits_and_leftovers(self):
+        clean = self.program("clean", "sys.exit(0 if '--check' in sys.argv else 4)")
+        self.assertEqual(identity(clean, 2)["version"], "0.16.0")
+        self.check(clean, clean, "exit-empty", 0)
+        faults = [
+            ("stdin", "os.read(0, 1)", "read stdin"),
+            ("timeout", "sys.stdin.buffer.read()", "timed out"),
+            ("files", "Path('secret').touch()", "left files"),
+        ]
+        for label, body, reason in faults:
+            bad = self.root / label
+            bad.write_text(f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+                           "if sys.argv[1:] == ['--version']:\n"
+                           f"    {body}\n    print('rjaq 0.16.0')\n    sys.exit()\n"
+                           "sys.exit(0 if '--check' in sys.argv else 4)\n")
+            bad.chmod(0o755)
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, reason):
+                identity(bad, 0.5)
+            for left, right, side in ((bad, clean, "before"), (clean, bad, "after"), (bad, bad, "before")):
+                with self.subTest(label=label, left=left.name, right=right.name):
+                    out = self.root / f"probe {left.name} {right.name}"
+                    cmd = [sys.executable, Path(__file__).with_name("upgrade.py"), "--before", left,
+                           "--after", right, "--agent-cli", "both", "--case", "exit-empty", "--output", out]
+                    p = subprocess.run(cmd, capture_output=True, timeout=15)
+                    self.assertEqual(p.returncode, 2)
+                    self.assertEqual(p.stdout, b"")
+                    self.assertTrue(p.stderr.endswith(f"{side}: rjaq --version {reason}\n".encode()), p.stderr)
+                    self.assertNotIn(os.fsencode(self.root), p.stderr)
+                    self.assertNotIn(b"secret", p.stderr)
                     self.assertFalse((out / "report.json").exists())
 
     def test_same_version_preflight_profiles(self):
@@ -488,15 +589,31 @@ print({plan!r})""")
                 self.assertNotIn(b"secret", p.stderr)
                 self.assertFalse((out / "report.json").exists())
 
-            with self.subTest(probe="explain", case=label):
-                bad = build(f"explain-{label}", explain=operation)
-                row, replay = self.check(clean, bad, "explain", 1)
-                self.assertEqual(row["before_errors"], [])
-                self.assertEqual(row["after_errors"], [expected])
-                self.assertEqual(row["changed"], [expected])
+        one = build("one", explain="os.read(0, 1)")
+        full = build("full", explain="os.read(0, 2)")
+        file_only = build("file", explain="Path('secret').touch()")
+        errors = {clean: [], one: ["stdin"], full: ["stdin"], file_only: ["files"]}
+        for left, right, changed in [
+            (one, clean, ["stdin"]), (full, clean, ["stdin"]),
+            (clean, one, ["stdin"]), (clean, full, ["stdin"]),
+            (one, full, []), (clean, file_only, ["files"]),
+        ]:
+            with self.subTest(before=left.name, after=right.name):
+                row, replay = self.check(left, right, "explain", 1)
+                self.assertEqual(row, dict(id="explain", outcome="fail", changed=changed,
+                                           before_errors=errors[left], after_errors=errors[right],
+                                           timed_out=[False, False]))
                 self.assertEqual(bytes.fromhex(replay["stdin_hex"]), b"1\n")
-                if label == "files":
-                    self.assertIn("secret", replay["after"]["files_hex"])
+                for side, program in (("before", left), ("after", right)):
+                    unread = program in (clean, file_only)
+                    files = {"secret": ""} if program == file_only else {}
+                    self.assertNotIn("stdin_unread", replay["expected_" + side])
+                    actual = replay[side]
+                    self.assertIs(actual["stdin_unread"], unread)
+                    self.assertEqual(actual["status"], 0)
+                    self.assertEqual(bytes.fromhex(actual["stdout_hex"]), (plan + "\n").encode())
+                    self.assertEqual(actual["stderr_hex"], "")
+                    self.assertEqual(actual["files_hex"], files)
 
         slow_check = build("check-eof", check="sys.stdin.read()")
         result, errors = probe_preflight(slow_check, 0.1)
@@ -506,12 +623,18 @@ print({plan!r})""")
 
         explain_case = next(c for c in cases() if c.name == "explain")
         slow_explain = build("explain-eof", explain="sys.stdin.read()")
-        result = execute(slow_explain, explain_case, 0.1)
-        self.assertIsNone(result.status)
-        self.assertFalse(result.stdin_unread)
-        errors = differences(result, explain_case.expected, agent=True)
-        self.assertIn("stdin", errors)
-        self.assertIn("status", errors)
+        builds = [dict(version="0.16.0", agent_cli=True)] * 2
+        row = compare(explain_case, [clean, slow_explain], builds, self.root, 0.5, False)
+        self.assertEqual(row["timed_out"], [False, True])
+        self.assertEqual(row["changed"], ["stdin", "status"])
+        self.assertEqual(row["before_errors"], [])
+        self.assertEqual(row["after_errors"], ["stdin", "status", "stdout[1].count"])
+        replay = json.loads((self.root / "explain.json").read_text())
+        self.assertIs(replay["before"]["stdin_unread"], True)
+        self.assertIs(replay["after"]["stdin_unread"], False)
+        self.assertIsNone(replay["after"]["status"])
+        self.assertEqual(replay["after"]["stdout_hex"], "")
+        self.assertEqual(replay["after"]["stderr_hex"], "")
 
     def test_preflight_isolation_rejected_on_auto_and_unselected_sides(self):
         legacy = self.legacy_program("legacy-clean", "sys.exit(4)")

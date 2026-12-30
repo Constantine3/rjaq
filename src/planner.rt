@@ -1,5 +1,6 @@
 //! Choose the input reader and its per-file state before any records are read.
 mod mode;
+pub(crate) mod records;
 pub(crate) mod view;
 pub(crate) use mode::Limit;
 use mode::{FirstStage, Mode};

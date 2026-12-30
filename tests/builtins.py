@@ -116,6 +116,14 @@ def fixtures(jaq_release=False):
     yield "try implode catch null", [0xD800], None
     yield "try tobytes catch null", [256], None
     yield "try @base64d catch null", "a!bc", None
+    # QR== and QUJ= would alias QQ== and QUI= if a nonzero tail were ignored.
+    for decode in ("@base64d", "decode_base64", '"!!binary " + tojson | fromyaml | tostring'):
+        for encoded, expected in [
+            ("AA==", "\0"), ("AAA=", "\0\0"), ("QQ==", "A"), ("QUI=", "AB"),
+            ("QUJD", "ABC"), ("QUJDQUI=", "ABCAB"), ("QR==", None), ("QUJ=", None),
+            ("QUJDQR==", None), ("QQ=A", None), ("QQ==QQ==", None),
+        ]:
+            yield f"try ({decode}) catch null", encoded, expected
     yield 'try test("a"; "q") catch .', "x", "invalid regex flag: q"
     yield 'try test("[abc") catch null', "x", None
     yield '[scan("(?<major>[0-9]+)\\\\.([0-9]+)")]', "v1.2, v12.3", [["1", "2"], ["12", "3"]]
@@ -135,6 +143,19 @@ def fixtures(jaq_release=False):
     yield "[floor,round,ceil,rint,nearbyint]", -2.5, [-3, -3, -2, -2, -3]
     yield "[ilogb,logb,significand,modf,frexp]", -6.25, [2, 2, -1.5625, [-0.25, -6], [-0.78125, 3]]
     yield "[gamma,tgamma,lgamma]", 6, [120, 120, math.lgamma(6)]
+    # MPFR lgamma at 256 bits, rounded to binary64. The two largest inputs
+    # are adjacent floats on opposite sides of the overflow boundary.
+    yield "lgamma", 5e-324, 744.4400719213812
+    yield "lgamma", -5e-324, 744.4400719213812
+    yield "lgamma > 744.45", -5e-324, False
+    yield "lgamma", -1e-323, 743.7469247408213
+    last, overflow = 2.5599833278516383e305, 2.5599833278516387e305
+    yield "lgamma", last, 1.7976931348623157e308
+    yield "lgamma | isinfinite", overflow, True
+    yield "[.[] | select(lgamma | isfinite)]", [last, overflow, -1, 6], [last, 6]
+    yield "[(lgamma | isinfinite), (gamma | isnan), (tgamma | isnan)]", -1, [True, True, True]
+    for x in [5e-324, -5e-324, -1e-323, last]:
+        yield "[(gamma | isinfinite), (tgamma | isinfinite)]", x, [True, True]
     yield "[j0,j1,y0,y1,jn(2;.),yn(2;.)]", 1, [
         0.7651976865579666, 0.4400505857449335, 0.08825696421567697,
         -0.7812128213002887, 0.11490348493190049, -1.6506826068162543,

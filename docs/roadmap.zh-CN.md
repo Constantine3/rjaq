@@ -6,42 +6,31 @@
 
 ## 当前版本
 
-[0.18.0 · 命令行升级 · #119](https://github.com/Constantine3/rjaq/issues/119) 新增 `--capabilities`，
-脚本可在发送数据前查询全部 43 个长选项。[升级检查](scripting.zh-CN.md)以 0.17.0 为基线，
-对比输出字节、文件和退出码，并核验新增的选项清单。[本地回放](https://github.com/Constantine3/rjaq/issues/356)
-会记录意外生成的文件，以及查询选项时是否读取了标准输入。
+[0.19.0 · 长日志的内存预算 · #267](https://github.com/Constantine3/rjaq/issues/267)
+新增 [`--max-row-bytes`](scripting.zh-CN.md#限制-csv-或-tsv-单条记录的大小)，可限制单条 CSV 或 TSV 逻辑记录的字节数。
+跳过的列也计入，默认不限制。[`--from yaml-stream`](guide.zh-CN.md#在管道关闭前读取-yaml)
+可在输入结束前输出完整文档。
 
-本版还降低了部分下标查询、事件筛选和嵌套求和的内存占用，
-并区分读取失败与记录格式错误。
+对支持的查询，可在内存中统计重复键、为条件计数共用分组预算，或在计算数组长度之和时省去保留每个元素的开销。
+[发布验收 #593](https://github.com/Constantine3/rjaq/issues/593)覆盖文件安全、诊断、数值结果和分组上限。
+[从 0.18.0 升级](scripting.zh-CN.md#在运行脚本前查询选项)时，`--capabilities` 清单新增一个选项名。
 
 ## 下一版本
-
-[0.19.0 · 长日志的内存预算 · #267](https://github.com/Constantine3/rjaq/issues/267)
-的 13 项开发任务已在 `main` 通过验收。[里程碑](https://github.com/Constantine3/rjaq/milestone/8)
-暂未设定发布日期，可从源码构建体验以下变更。
-
-- 分组预算足够容纳计数时，可直接在内存中统计重复键。
-- 对支持的数组长度求和查询，无需保留每条消息的内容。
-- 读取 CSV 或 TSV 单列或统计列数时，不缓存跳过的列。
-  新增的 `--max-row-bytes` 选项可限制单条逻辑记录的大小，默认仍不限制。
-- 必跑 CI 已按审定上限[检查内存占用和溢写量](https://github.com/Constantine3/rjaq/pull/526)。
-- XML 输出会转义单独出现的 `&`，保留已有引用，防止相邻文本拼出 `]]>`。
-  [编辑 XML 文件](https://github.com/Constantine3/rjaq/pull/534)时也会拒绝位置错误的声明。
-- 用 `--from yaml-stream` 可[在输入结束前读取完整的 YAML 文档](https://github.com/Constantine3/rjaq/pull/527)。
-- [按条件计数](https://github.com/Constantine3/rjaq/pull/528)可共用分组预算。
-
-新增单条记录上限，因此本次升次版本。后续仍需[冻结候选、验证并取得发布授权](releasing.zh-CN.md#判断何时发布)。
-
-## 提案
 
 [0.20.0 · 按序处理 JSONL · #302](https://github.com/Constantine3/rjaq/issues/302) 提议先加快单核字段提取，
 再提供可选的多核并行处理。并行处理须保持输出和错误的顺序，默认仍采用串行处理。
 
+## 提案
+
+[0.21.0 · 智能体输出限额 · #564](https://github.com/Constantine3/rjaq/issues/564) 提议分别限制结果条数和编码后的字节数。
+空字符串可能产生一条结果却不输出任何字节，而一条很大的结果就可能耗尽智能体的字节预算。
+
 ## 形式化验证
 
-[跟踪七项规则](https://github.com/Constantine3/rjaq/issues/547)，涉及日期、JSON、正则表达式、写入、诊断与索引。
-先完成[合约统计](https://github.com/Constantine3/rjaq/issues/548)和 [CI 防退化检查](https://github.com/Constantine3/rjaq/issues/549)。
-每项规则均须[验证 Rattle 能通过生产代码的证明，并拒绝一个具体的错误实现](development.zh-CN.md#审查-rattle-合约)。
+[PR #558](https://github.com/Constantine3/rjaq/pull/558) 增加了生产代码的合约清单。
+必跑检查和发布验证都会将合约声明与已审查的基线比对。
+[验证专项 #547](https://github.com/Constantine3/rjaq/issues/547) 中的每条规则
+仍须[通过生产代码的证明，并验证 Rattle 会拒绝一个具体的错误实现](development.zh-CN.md#审查-rattle-合约)。
 
 ## 贡献、检查与发布
 
@@ -109,3 +98,5 @@
 ### [0.17.0 · 智能体命令行可靠性与查询预检](https://github.com/Constantine3/rjaq/releases/tag/v0.17.0)
 
 ### [0.18.0 · 命令行选项查询与升级检查](https://github.com/Constantine3/rjaq/releases/tag/v0.18.0)
+
+### [0.19.0 · 长日志的内存预算](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0)

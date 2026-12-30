@@ -16,7 +16,15 @@
       "Ordered JSONL output and the first error [1]",
       "Observations on 2026-12-26 [1]"
     ],
-    "en": "48a9d6970412bb199aa684b0772a0cb34d63001a6977a8fc85295d949c006d18",
-    "zh-CN": "1186b9e4f18df151bc8d20b2b29b2c0ada6e1d0c4185d5c6be8412f5df8b4356"
+    "en": "0ad8d0663ef83ec302e18b291ed2bc3b5571ab0d4c9b4f3d7a42e1355c31e6ee",
+    "zh-CN": "87b36aab032bd913679f3a37d41b05a0f22c6dbbddd321e5e7e992a21d85a360"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Record independence on 2026-12-29 [1]"
+    ],
+    "en": "ba8f5517a7258f1a490b9473653c2a992dc4fc3520e7e74584880443d5bdced8",
+    "zh-CN": "a74e6852be94a2cf5f9dd9e0ba96a956f812738d45bb9da85d8225f3ad037504"
   }
 ]

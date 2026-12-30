@@ -472,6 +472,15 @@ fn enqueue(budget: Budget<'_>, file: File, runs: &mut Vec<(usize, File)>) -> Res
     Ok(())
 }
 
+// Keep a quarter of the slots (rounded down) empty for probing.
+#[total]
+fn can_index_count(rows: usize, slots: usize) -> bool
+    ensures admitted { result ≡ true → rows + slots / 4 < slots }
+    ensures full { result ≡ false → slots ≤ rows + slots / 4 }
+{
+    rows < slots - slots / 4
+}
+
 // A nested statistic uses the same run format, ordering and spill policy
 // as a root grouping. Empty sorters allocate no files or row slots.
 #[derive(Default, Drop)]
@@ -514,7 +523,7 @@ impl Sorter {
             for j in (start..n).chain(0..start) {
                 let Some(&pos) = self.counts.get(j) else { break; };
                 if pos == usize::MAX {
-                    if self.buffer.rows.len() < n - n / 4 { return Some(j); }
+                    if can_index_count(self.buffer.rows.len(), n) { return Some(j); }
                     break;
                 }
                 if let Some(rec) = self.buffer.rows.get_mut(pos)
@@ -788,6 +797,65 @@ fn summary_keeps_one_key_and_both_counts() {
     let result = merged.finish().unwrap();
     assert_eq!(json::stringify(&result).as_str(), r#"[{"id":"first","n":100,"t":24}]"#);
     assert_eq!(b.allowance(0), b.limit);
+}
+
+#[test]
+fn count_index_boundary() {
+    assert!(!can_index_count(0, 0));
+    for (slots, below, limit, above) in [(8, 5, 6, 7), (9, 6, 7, 8), (11, 8, 9, 10)] {
+        assert!(can_index_count(below, slots));
+        assert!(!can_index_count(limit, slots));
+        assert!(!can_index_count(above, slots));
+    }
+}
+
+#[test]
+#[unconfined]
+fn count_index_probes_existing_keys_at_the_limit() {
+    assert_eq!(super::group_index::fingerprint(&Value::Null),
+               super::group_index::fingerprint(&Value::object(Vec::new())));
+    for (query, conditional) in [
+        ("group_by(.k)|map(length)", false),
+        ("group_by(.k)|map({id:.[0].k,n:length,t:(map(select(.ok))|length)})", true),
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        let (_, plan) = super::plan(&expr, &Vec::new()).unwrap();
+        let Kind::Groups(g) = &plan.spec.kind else { panic!("expected a group"); };
+        let flag = g.summary_flag(None);
+        assert_eq!(flag.is_some(), conditional);
+        for (slots, limit, bytes) in [(9, 7, 2304), (11, 9, 2816)] {
+            let stats = super::Stats::default();
+            let b = Budget { limit: bytes, dir: "", no_spill: true, stats: &stats, later: false };
+            let mut sorter = Sorter::default();
+            // Null and {} both start at slot zero. Revisit {} at the limit
+            // with one hit and one miss, without releasing the index.
+            let distinct = (0i64..).take(limit).map(|i| (i, false));
+            for (i, ok) in distinct.chain([(1, true), (1, false)]) {
+                let key = match i {
+                    0 => Value::Null,
+                    1 => Value::object(Vec::new()),
+                    _ => Value::Int(i),
+                };
+                let row = Value::object(vec![
+                    ("k".to_string(), key), ("ok".to_string(), Value::Bool(ok)),
+                ]);
+                if let Some(flag) = flag {
+                    sorter.tally(g, b, &row, flag).unwrap();
+                } else {
+                    sorter.push(g, b, &row, g.direct_count(None), None, &mut []).unwrap();
+                }
+            }
+            assert_eq!(sorter.counts.len(), slots);
+            assert!(matches!(sorter.counts.as_slice(), [0, 1, ..]));
+            assert_eq!(sorter.buffer.rows.len(), limit);
+            let row = &sorter.buffer.rows.get(1).unwrap().row;
+            if conditional { assert!(matches!(row, Payload::Tally(3, 1))); }
+            else { assert!(matches!(row, Payload::Count(3))); }
+            assert_eq!(sorter.count_slot(b, &Value::Bool(true), 0), Some(usize::MAX));
+            assert!(sorter.counts.is_empty());
+            assert_eq!(b.allowance(0), b.limit.saturating_sub(sorter.buffer.used));
+        }
+    }
 }
 
 #[test]

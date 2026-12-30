@@ -58,6 +58,16 @@ pub(crate) enum Node {
     Folds(Batch),
 }
 
+// A leaf answers the overlap check immediately. A branch still has to
+// inspect its children, so its tag alone cannot determine the answer.
+impl std::marker::Model for Node {
+    ghost Value = { Option Bool };
+    ghost Whole = { Some false };
+    ghost Indexed = { λ _. Some false };
+    ghost Branch = { λ _. None };
+    ghost Folds = { λ _. Some true };
+}
+
 // Borrow plans for one record only. A batch can occur anywhere in the
 // input tree, but each plan belongs to exactly one expression position.
 // Small summaries need no allocation. Plain fields never grow the table.
@@ -150,7 +160,9 @@ impl Node {
         Some(())
     }
 
-    fn has_folds(&self) -> bool {
+    fn has_folds(&self) -> bool
+        ensures leaf { (fold : Bool) → self.now ≡ Some fold → result ≡ fold }
+    {
         match self {
             Self::Whole | Self::Indexed(_) => false,
             Self::Folds(_) => true,
@@ -255,6 +267,21 @@ impl Node {
         }
         Ok(result)
     }
+}
+
+#[test]
+fn keeping_a_whole_object_cannot_erase_a_nested_fold() {
+    let mut root = Node::Branch(Vec::new());
+    assert!(!root.has_folds());
+    assert!(!Node::Whole.has_folds());
+    assert!(!Node::Indexed(Vec::new()).has_folds());
+    let expr = crate::parser::parse("length").unwrap();
+    let (_, fold) = plan(&expr, &Vec::new()).unwrap();
+    let key = Value::Str("messages".to_string());
+    root.add(&[key], 0, Some(fold)).unwrap();
+    assert!(root.has_folds());
+    assert!(root.retain(&[]).is_none());
+    assert!(root.has_folds());
 }
 
 #[test]

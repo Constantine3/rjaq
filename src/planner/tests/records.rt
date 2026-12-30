@@ -1,0 +1,172 @@
+//! Exercise the resolved program, including lexical calls and module names.
+use crate::cli::Options;
+use crate::planner::records::{classify, Local, Serial};
+use crate::{Program, cli_modules, output, validate};
+use std::io::Write;
+
+#[unconfined]
+fn program(code: &str, opts: &mut Options) -> Program {
+    opts.filter = Some(code.to_string());
+    let mut vars = opts.bindings().unwrap();
+    let expr = cli_modules::load(opts, &mut vars).unwrap();
+    validate::check(&expr, &vars).unwrap();
+    Program { expr, vars, printer: output::Printer::new(opts).unwrap() }
+}
+
+#[test]
+#[unconfined]
+fn independent_records_are_single_valued_or_empty() {
+    let mut opts = Options::default();
+    for code in [".usage.total", ".usage | .total", "(.usage).total", r#".usage["total"]"#] {
+        let p = program(code, &mut opts);
+        assert!(classify(&p.expr, "json", &opts) == Ok(Local::FieldPath), "{}", code);
+    }
+    for code in [
+        ".", "42", "true", ".n // 0", ".n // empty", ".a // .b",
+        "select(.ok and .n > 0) | .n + 1", ".name | ascii_upcase | length",
+        "def input: .n; input", "def f(input): input; f(.n)",
+        "def f: inputs; def f(x): x; f(.n)", "def f: .n; def g: f; def f: inputs; g",
+        "def f(g): g; def h: f(.n); h", "def f: input; (def f: .n; f)",
+    ] {
+        let p = program(code, &mut opts);
+        assert!(classify(&p.expr, "json", &opts) == Ok(Local::Pure), "{}", code);
+    }
+}
+
+#[test]
+#[unconfined]
+fn effects_stay_serial_even_when_the_reader_can_project() {
+    let mut opts = Options::default();
+    for (code, why) in [
+        (".n | input", Serial::Input), (".n // inputs", Serial::Input),
+        (".n + input", Serial::Input), (".[input]", Serial::Input),
+        ("select(input) | .n", Serial::Input), ("[inputs]", Serial::Input),
+        ("def f(x): .n; f(input)", Serial::Input),
+        ("def f($x): .n; f(input)", Serial::Input),
+        ("def length: inputs; def g: length; def length: .n; g", Serial::Input),
+        ("def input: .n; def f(g): g; def input: inputs; f(input)", Serial::Input),
+        ("def f: .n; def f(x): input; f(1)", Serial::Input),
+        ("def f: f; f", Serial::Recursive), ("def length: length; length", Serial::Recursive),
+        (".n | debug", Serial::Diagnostic), (".n // error", Serial::Diagnostic),
+        ("def show(g): g; show(stderr)", Serial::Diagnostic),
+        ("halt", Serial::Halt), ("halt_error(7)", Serial::Halt),
+        ("now", Serial::Environment), ("env", Serial::Environment),
+        ("$ENV", Serial::Environment), ("input_filename", Serial::Environment),
+        ("repl", Serial::Interactive), ("reduce .[] as $n (0; . + $n)", Serial::Accumulation),
+        ("group_by(.n)", Serial::Accumulation), (".n |= .+1", Serial::Update),
+        (".n as $x | $x", Serial::Binding), ("$ARGS", Serial::Binding),
+        (".n,.m", Serial::Expansion), (".n[]", Serial::Expansion),
+        (".n?", Serial::Unsupported), (".[0]", Serial::Unsupported),
+        ("map(.n)", Serial::UnknownCall), ("try .n catch 0", Serial::Unsupported),
+    ] {
+        let p = program(code, &mut opts);
+        assert!(classify(&p.expr, "json", &opts) == Err(why), "{}", code);
+    }
+    // Normally validation catches an undefined call before planning.
+    let unknown = crate::parser::parse("unproved(.n)").unwrap();
+    assert!(classify(&unknown, "json", &opts) == Err(Serial::UnknownCall));
+}
+
+#[test]
+#[unconfined]
+fn a_shadowed_call_can_change_independence_without_changing_explain() {
+    let mut opts = Options::default();
+    opts.explain = true;
+    for (code, expected) in [
+        ("def f(g): input; def f(g): g; f(.n)", Ok(Local::Pure)),
+        ("def f(g): input; def f(g): g; f(input)", Err(Serial::Input)),
+        ("def f(g): input; def f(g): g; f(.n | input)", Err(Serial::Input)),
+    ] {
+        let p = program(code, &mut opts);
+        assert!(classify(&p.expr, "json", &opts) == expected);
+        let Ok(file) = p.plan_file("<stdin>", &opts) else { panic!("plan"); };
+        assert_eq!(file.describe().as_str(),
+            r#"{"file":"<stdin>","format":"json","plan":"records","streaming":true,"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}"#);
+    }
+}
+
+#[test]
+#[unconfined]
+fn imported_functions_keep_their_private_scope() {
+    let mut opts = Options::default();
+    let dir = std::env::temp_dir();
+    let name = format!("rjaq-records-{}", std::process::id());
+    let path = dir.join(format!("{}.jq", name));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+    file.write_all(b"def hidden: inputs; def get: hidden; def field: .n;").unwrap();
+    opts.libraries.push(dir.to_str().unwrap().to_string());
+    let hidden = program(&format!(r#"import "{}" as m; def hidden: .n; m::get"#, name), &mut opts);
+    let pure = program(&format!(r#"import "{}" as m; def field: input; m::field"#, name), &mut opts);
+    std::fs::remove_file(&path).unwrap();
+    assert!(classify(&hidden.expr, "json", &opts) == Err(Serial::Input));
+    assert!(classify(&pure.expr, "json", &opts) == Ok(Local::Pure));
+}
+
+#[test]
+fn a_fixed_path_does_not_override_the_execution_mode() {
+    let path = crate::parser::parse(".n").unwrap();
+    for bits in 0u8..128 {
+        let opts = super::options(bits);
+        let answer = classify(&path, opts.from.as_deref().unwrap(), &opts);
+        if bits == 64 { assert!(answer == Ok(Local::FieldPath)); }
+        else { assert!(answer == Err(Serial::InputMode)); }
+    }
+    for format in ["raw0", "csv", "xml", "yaml"] {
+        assert!(classify(&path, format, &Options::default()) == Err(Serial::InputMode));
+    }
+}
+
+#[test]
+fn first_serial_reason_for_all_record_modes() {
+    let path = crate::parser::parse(".n").unwrap();
+    // Five input bits, five output bits and -e, in descending priority.
+    // Keep the facts independent even when the parser would set two together.
+    for bits in 0u16..2048 {
+        let mut opts = Options::default();
+        let format = if bits & 1024 != 0 { "raw" } else { "json" };
+        opts.stream_errors = bits & 512 != 0;
+        if bits & 256 != 0 { opts.max_row_bytes = Some(8); }
+        opts.tests = bits & 128 != 0;
+        if bits & 64 != 0 { opts.files = vec!["one".to_string(), "two".to_string()]; }
+        opts.in_place = bits & 32 != 0;
+        if bits & 16 != 0 { opts.output = Some("file".to_string()); }
+        opts.unbuffered = bits & 8 != 0;
+        opts.group_stats = bits & 4 != 0;
+        if bits & 2 != 0 { opts.to = Some("raw".to_string()); }
+        opts.exit_status = bits & 1 != 0;
+        let expected = match bits {
+            0 => Ok(Local::FieldPath),
+            1 => Err(Serial::ExitStatus),
+            2..=63 => Err(Serial::OutputMode),
+            _ => Err(Serial::InputMode),
+        };
+        assert!(classify(&path, format, &opts) == expected, "{}", bits);
+    }
+}
+
+#[test]
+fn parsed_options_reach_the_record_classifier() {
+    for (args, expected) in [
+        (vec![".n"], Ok(Local::FieldPath)),
+        (vec!["--to", "json", ".n", "one.json"], Ok(Local::FieldPath)),
+        (vec!["-e", ".n"], Err(Serial::ExitStatus)),
+        (vec!["-i", ".n", "one.json"], Err(Serial::OutputMode)),
+        (vec!["-o", "out.json", ".n"], Err(Serial::OutputMode)),
+        (vec!["-o", "-", ".n"], Err(Serial::OutputMode)),
+        (vec!["--unbuffered", ".n"], Err(Serial::OutputMode)),
+        (vec!["-re", ".n"], Err(Serial::OutputMode)),
+        (vec!["-R", ".n"], Err(Serial::InputMode)),
+        (vec!["--stream-errors", ".n"], Err(Serial::InputMode)),
+        (vec![".n", "--run-tests"], Err(Serial::InputMode)),
+        (vec!["--max-row-bytes", "8", ".n"], Err(Serial::InputMode)),
+        (vec!["--group-stats", "--max-group-bytes", "64", ".n"], Err(Serial::InputMode)),
+        (vec!["-eo", "out.json", ".n", "one.json", "two.json"], Err(Serial::InputMode)),
+        (vec!["input"], Err(Serial::Input)),
+    ] {
+        let mut opts = Options::default();
+        opts.parse_args(args.into_iter().map(|arg| std::ffi::OsString::from(arg))).unwrap();
+        let expr = crate::parser::parse(opts.filter.as_deref().unwrap()).unwrap();
+        let format = opts.from.as_deref().unwrap_or("json");
+        assert!(classify(&expr, format, &opts) == expected);
+    }
+}

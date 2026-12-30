@@ -145,6 +145,47 @@ pub(super) fn user(
     })
 }
 
+#[derive(Clone, Copy, Drop, PartialEq)]
+enum HaltRange {
+    Below,
+    Within,
+    Above,
+}
+
+#[total]
+fn halt_range(code: i64) -> HaltRange
+    ensures below { result ≡ types.eval-calls-HaltRange.Below ↔ code <ℤ pos 0 -ℤ pos 2147483648 }
+    ensures within {
+        result ≡ types.eval-calls-HaltRange.Within ↔
+        pos 0 -ℤ pos 2147483648 ≤ℤ code × code ≤ℤ pos 2147483647
+    }
+    ensures above { result ≡ types.eval-calls-HaltRange.Above ↔ pos 2147483647 <ℤ code }
+{
+    if code < i64::from(i32::MIN) {
+        return HaltRange::Below;
+    }
+    if code > i64::from(i32::MAX) {
+        return HaltRange::Above;
+    }
+    HaltRange::Within
+}
+
+#[test]
+fn halt_range_covers_the_signed_endpoints_before_truncation() {
+    for (code, expected) in [
+        (i64::MIN, HaltRange::Below),
+        (-2147483649, HaltRange::Below),
+        (-2147483648, HaltRange::Within),
+        (-2147483647, HaltRange::Within),
+        (2147483646, HaltRange::Within),
+        (2147483647, HaltRange::Within),
+        (2147483648, HaltRange::Above),
+        (i64::MAX, HaltRange::Above),
+    ] {
+        assert!(halt_range(code) == expected);
+    }
+}
+
 #[unconfined]
 pub(super) fn builtin(
     name: &str,
@@ -199,12 +240,13 @@ pub(super) fn builtin(
                 let Value::Int(n) = code else {
                     return Err(builtins::type_error(code, "integer").into());
                 };
-                if *n < i64::from(i32::MIN) || *n > i64::from(i32::MAX) {
-                    let size = if *n < 0 { "small" } else { "large" };
-                    let msg = format!("number too {} to fit in target type", size);
-                    return Err(Signal::Error(Value::Str(msg)));
-                }
-                Err(Signal::Halt((*n & 255) as i32))
+                let size = match halt_range(*n) {
+                    HaltRange::Below => "small",
+                    HaltRange::Above => "large",
+                    HaltRange::Within => return Err(Signal::Halt((*n & 255) as i32)),
+                };
+                let msg = format!("number too {} to fit in target type", size);
+                Err(Signal::Error(Value::Str(msg)))
             };
             if args.is_empty() {
                 exit(&Value::Int(if name == "halt" { 0 } else { 5 }))

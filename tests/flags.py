@@ -608,6 +608,9 @@ class Flags(unittest.TestCase):
         self.check(["-Rsc", "fromyaml"], source, expected)
         self.check(read, b"[0x+1, 0o+7, 0b-1, 0b+1, -0x-1, -0xA, +0o7, 0b11]",
                    b'["0x+1","0o+7","0b-1","0b+1","-0x-1",-10,7,3]\n')
+        self.check(read, b"[+0xA, -0o7, +0b1, -0b1, +1, -1]", b"[10,-7,1,-1,1,-1]\n")
+        self.check(read, b"[0x, 0xG, 0o8, 0b2, 0x8000000000000000]",
+                   b'["0x","0xG","0o8","0b2","0x8000000000000000"]\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "keys.yaml"
             path.write_bytes(source)
@@ -616,19 +619,21 @@ class Flags(unittest.TestCase):
 
     def test_toml_sign_after_radix_prefix(self):
         read = ["--from", "toml", "-c", "."]
+        invalid = [b"0x", b"0xG", b"0o8", b"0b2", b"0x8000000000000000"]
         for prefix in (b"0x", b"0o", b"0b"):
             for sign in (b"+", b"-"):
-                source = b"id = " + prefix + sign + b"1\n"
-                with self.subTest(source=source):
-                    self.check(read, source, status=5)
-                    self.check(["-Rsc", "fromtoml"], source, status=5)
+                invalid.extend((prefix + sign + b"1", sign + prefix + b"1"))
         self.check(read, b"id = [0xA_B, 0o17, 0b11, +1, -1]", b'{"id":[171,15,3,1,-1]}\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
-            source = b"id = 0x-1\n"
-            path.write_bytes(source)
-            self.check(["--from", "toml", "--to", "toml", "-i", ".", str(path)], status=5)
-            self.assertEqual(path.read_bytes(), source)
+            for token in invalid:
+                with self.subTest(token=token):
+                    source = b"id = " + token + b"\n"
+                    self.check(read, source, status=5)
+                    self.check(["-Rsc", "fromtoml"], source, status=5)
+                    path.write_bytes(source)
+                    self.check(["--from", "toml", "--to", "toml", "-i", ".", str(path)], status=5)
+                    self.assertEqual(path.read_bytes(), source)
 
     def test_yaml_exponent_after_point(self):
         self.check(["--from", "yaml", "-c", "map(. + 0)"], b"[1.e2, -2.E+3, !!float +3.e-1]",
@@ -694,6 +699,16 @@ class Flags(unittest.TestCase):
             self.assertEqual(source.read_bytes(), block)
             self.assertEqual(sorted(Path(tmp).iterdir()), [output, source])
 
+    def test_yaml_quotes_legacy_merge_and_value_scalars(self):
+        data = b'{"<<":{"n":1},"=":"=","merge":"<<x","equal":"a=b"}'
+        block = b'---\n"<<":\n  n: 1\n"=": "="\nmerge: <<x\nequal: a=b\n...\n'
+        self.check(["--to", "yaml", "."], data, block)
+        self.check(["-c", "--to", "yaml", "."], data,
+                   b'---\n{"<<": {n: 1}, "=": "=", merge: <<x, equal: a=b}\n...\n')
+        self.check(["-c", "toyaml | fromyaml"], data, data + b"\n")
+        self.check(["-j", "toyaml"], b'["<<","=","<<x","a=b"]',
+                   b'["<<", "=", <<x, a=b]')
+
     def test_yaml_root_punctuation(self):
         # A root string stays outside flow collections even with -c or toyaml.
         for text in (b"Sure?", b"?x", b":x", b"a?b"):
@@ -758,24 +773,33 @@ class Flags(unittest.TestCase):
             self.assertEqual(sorted(Path(tmp).iterdir()), [output, source])
 
     def test_yaml_stream_reads_only_to_the_document_boundary(self):
-        for boundary in (b"...\n", b"... # end\r", b"---\n", b"--- ", b"\xef\xbb\xbf---\t"):
+        bom = b"\xef\xbb\xbf"
+        ends = (b"...\n", b"... # end\r", b"---\n", b"--- ", bom + b"---\t")
+        cases = [(b"---\nid: 7\n" + end, b'{"id":7}\n') for end in ends]
+        for prefix in (b"", bom):
+            head = b"7\n" + prefix + b"---"
+            self.check(["--from", "yaml-stream", "--json-errors", "-ce", "."],
+                       head, b"7\nnull\n", 1, quiet=True)
+            cases.extend((head + sep, b"7\n") for sep in (b" ", b"\t", b"\r", b"\n"))
+            cases.append((head + b"x\n--- ", b'"7 ' + prefix + b'---x"\n'))
+        for data, first in cases:
             for args in (["--unbuffered", "-c", "."], ["-nc", "first(inputs)"]):
-                with self.subTest(boundary=boundary, args=args), subprocess.Popen(
+                with self.subTest(data=data, args=args), subprocess.Popen(
                     [self.program, "--from", "yaml-stream", *args],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 ) as p:
                     try:
-                        p.stdin.write(b"---\nid: 7\n" + boundary)
+                        p.stdin.write(data)
                         p.stdin.flush()
                         if "--unbuffered" in args:
                             self.assertTrue(select.select([p.stdout], [], [], 5)[0])
-                            self.assertEqual(os.read(p.stdout.fileno(), 4096), b'{"id":7}\n')
+                            self.assertEqual(os.read(p.stdout.fileno(), 4096), first)
                             self.assertIsNone(p.poll())
                             out, err = p.communicate(b"8\n...\n", timeout=5)
                             self.assertEqual((p.returncode, out, err), (0, b"8\n", b""))
                         else:
                             self.assertEqual(p.wait(timeout=5), 0)
-                            self.assertEqual((p.stdout.read(), p.stderr.read()), (b'{"id":7}\n', b""))
+                            self.assertEqual((p.stdout.read(), p.stderr.read()), (first, b""))
                     finally:
                         if p.poll() is None:
                             p.kill()
@@ -796,6 +820,23 @@ class Flags(unittest.TestCase):
             self.check(["--from", "yaml-stream", "-nc", "first(inputs)", one, two], expected=b"1\n3\n")
             self.check(["--from", "yaml-stream", "--to", "yaml", "-i", ". + 1", one])
             self.assertEqual(one.read_bytes(), b"---\n2\n...\n---\n3\n...\n")
+
+    def test_base64_padding_and_error_order(self):
+        self.check(["-c", 'format("base64d")'], b'"QQ==" "QUI=" "QUJD"', b'"A"\n"AB"\n"ABC"\n')
+        for encoded, error in [
+            ("QQ==A", "length"), ("QQ==!!!!", "padding"), ("!A=A", "padding"),
+            ("Q!==", "character"), ("QR==", "padding"), ("QUJDQUJ=", "padding"),
+        ]:
+            self.check(["-c", 'try format("base64d") catch .'], json.dumps(encoded).encode(),
+                       f'"invalid base64 {error}"\n'.encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "saved"
+            dest.write_bytes(b"previous\n")
+            for decode in ("@base64d", "decode_base64", 'format("base64d")', "fromyaml"):
+                data = b'"!!binary QUJDQR=="' if decode == "fromyaml" else b'"QUJDQR=="'
+                self.check(["-c", "-o", dest, decode], data, status=5)
+                self.assertEqual(dest.read_bytes(), b"previous\n")
 
     def test_yaml_stream_late_failure_keeps_stdout_and_preserves_the_file(self):
         for tail, status in [(b"*old", 5), (b"[", 5), (b"\xff", 2)]:
@@ -821,6 +862,13 @@ class Flags(unittest.TestCase):
                 if status == 2:
                     self.check(["-c", ".", path], status=2)
                     self.check(["--from", "yaml", "-nc", "first(inputs)"], data, status=2)
+                dest = Path(tmp, "out.yaml")
+                dest.write_bytes(b"keep\n")
+                before = dest.stat()
+                self.check([*args, "--to", "yaml", "-o", dest, ". + 1", path], status=status)
+                self.assertEqual(dest.read_bytes(), b"keep\n")
+                self.assertEqual(dest.stat().st_ino, before.st_ino)
+                self.assertEqual(set(path.parent.iterdir()), {path, dest})
 
     def test_yaml_stream_preflight_and_input_only_format(self):
         for mode in ("--check", "--explain"):
@@ -1265,6 +1313,42 @@ class Flags(unittest.TestCase):
                     '<xml><?xml-stylesheet href="x.css"?><?π ok?></xml>\n').encode()
         self.check(["--from", "xml", "--to", "xml", "."], document, document)
 
+    def test_xml_file_rejects_misplaced_doctypes(self):
+        doctype = '{doctype:{name:"r"}}'
+        queries = [
+            f'., {doctype}',
+            f'[{doctype}, [[{doctype}]], .]',
+            f'{{t:"r", c:[{doctype}]}}',
+            f'{doctype}, {doctype}, .',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "in.xml")
+            existing = Path(tmp, "out.xml")
+            original = b"<r/>\n"
+            for query in queries:
+                for args, destination in [
+                    (["-i"], source),
+                    (["-o", existing], existing),
+                    (["-o", Path(tmp, "new.xml")], Path(tmp, "new.xml")),
+                ]:
+                    with self.subTest(query=query, args=args, destination=destination.name):
+                        source.write_bytes(original)
+                        existing.write_bytes(b"keep\n")
+                        new = Path(tmp, "new.xml")
+                        new.unlink(missing_ok=True)
+                        self.check(["--to", "xml", *args, query, source], status=2)
+                        self.assertEqual(source.read_bytes(), original)
+                        self.assertEqual(existing.read_bytes(), b"keep\n")
+                        self.assertFalse(new.exists())
+                        self.assertEqual(set(Path(tmp).iterdir()), {source, existing})
+
+            # One leading DOCTYPE is valid for each independent destination.
+            other = Path(tmp, "other.xml")
+            other.write_bytes(original)
+            self.check(["--to", "xml", "-i", f'[{doctype}, .]', source, other])
+            for path in (source, other):
+                self.assertEqual(path.read_bytes(), b"<!DOCTYPE r><r/>\n")
+
     def test_xml_special_node_boundaries(self):
         import xml.parsers.expat
 
@@ -1703,6 +1787,29 @@ class Flags(unittest.TestCase):
         self.check(["-CM"], b'null', b'null\n')
         self.check(["-j"], b'[] "ab" "cd" 0 {}', b'[]abcd0{}')
         self.check(["-r"], b'"ab" [1]', b'ab\n[\n  1\n]\n')
+
+    def test_tsv_and_logfmt_escape_bytes(self):
+        for fmt, key, data, expected in [
+            ("tsv", ".[0]", b'left\\"\\qright\n', b'left\\"\\qright\0'),
+            ("logfmt", ".a", b'a="left\\"\\qright"\n', b'left"\\qright\0'),
+            ("logfmt", ".a", b'a="left\\0right"\n', b'left\\0right\0'),
+        ]:
+            self.check(["--raw-output0", "--from", fmt, key], data, expected)
+            self.check(["--raw-output0", "-Rs", f"from{fmt} | {key}"], data, expected)
+
+        error = dict(kind="diagnostic", file="<stdin>", category="io",
+                     message="NUL in --raw-output0 string", status=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp, "out")
+            output.write_bytes(b"old\n")
+            for args in [["--from", "tsv", ".[0]"], ["-Rs", "fromtsv | .[0]"]]:
+                with self.subTest(args=args):
+                    cmd = [self.program, "--json-errors", "--raw-output0", "-o", output, *args]
+                    p = subprocess.run(cmd, input=b"left\\0right\n", capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout), (2, b""))
+                    self.assertEqual(json.loads(p.stderr), error)
+                    self.assertEqual(output.read_bytes(), b"old\n")
+                    self.assertEqual(list(Path(tmp).iterdir()), [output])
 
     def test_logfmt_line_and_quote_boundaries(self):
         data = (b"k=hello\tword other=aa\rzz\r\n"
@@ -2370,6 +2477,34 @@ class Flags(unittest.TestCase):
             b.write_bytes(b'1')
             self.check(args, status=4, quiet=True)
 
+    def test_exit_status_counts_zero_byte_strings_across_files(self):
+        # A raw empty string and a filtered input both write zero bytes.
+        values = {0: (b'""\n', b""), 1: (b"false\n", b"false"), 4: (b"0\n", b"")}
+        for first, row in [(0, (0, 1, 0)), (1, (0, 1, 1)), (4, (0, 1, 4))]:
+            for second, status in zip((0, 1, 4), row):
+                with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
+                    a, b, out = (Path(tmp, name) for name in ("a.json", "b.json", "out.json"))
+                    a.write_bytes(values[first][0])
+                    b.write_bytes(values[second][0])
+                    out.write_bytes(b"old")
+                    args = ["select(. != 0)", a, b]
+                    left, right = values[first][1], values[second][1]
+                    self.check(["-rje", *args], expected=left + right, status=status, quiet=True)
+                    self.check(["-rje", "-o", out, *args], status=status, quiet=True)
+                    self.assertEqual(out.read_bytes(), left + right)
+                    self.check(["-rje", "-i", *args], status=status, quiet=True)
+                    self.assertEqual((a.read_bytes(), b.read_bytes()), (left, right))
+
+    def test_exit_status_distinguishes_empty_files_from_failures(self):
+        query = "if . == 1 then halt(4) else . end"
+        for data, status in [(b"", 1), (b"1\n", 4), (b"[\n", 5)]:
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp:
+                a, b = Path(tmp, "a.json"), Path(tmp, "b.json")
+                a.write_bytes(b"false\n")
+                b.write_bytes(data)
+                self.check(["-rje", "-i", query, a, b], status=status, quiet=status != 5)
+                self.assertEqual((a.read_bytes(), b.read_bytes()), (b"false", data))
+
     def test_exit_status_with_file_replacement(self):
         def check(args, status, expected):
             p = subprocess.run([self.program, *args], input=b"", capture_output=True, timeout=10)
@@ -2925,10 +3060,72 @@ class Flags(unittest.TestCase):
             self.check(["-nc", "-L", directory, 'import "data" as $x; $x'],
                        expected=b'["\xff",2]\n')
 
+    def test_final_diagnostic_after_output(self):
+        for flags in ([], ["--json-errors"]):
+            for query, status, reason in [
+                ("halt(0)", 0, None),
+                ("halt(5)", 5, None),
+                ('error("note")', 5, '"note"'),
+                ('error("")', 5, '""'),
+            ]:
+                with self.subTest(flags=flags, query=query):
+                    p = subprocess.run([self.program, *flags, "-nce", "0," + query],
+                                       input=b"", capture_output=True, timeout=10)
+                    if reason is None:
+                        expected = b""
+                    elif flags:
+                        event = dict(kind="diagnostic", file="<stdin>", category="evaluation",
+                                     message=reason, status=5)
+                        expected = json.dumps(event, separators=(",", ":")).encode() + b"\n"
+                    else:
+                        expected = f"Error: {reason}\n".encode()
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"0\n", expected))
+
+    def test_closed_stdout_pipe_skips_final_diagnostic(self):
+        for flags in ([], ["--json-errors"]):
+            with self.subTest(flags=flags):
+                reader, writer = os.pipe()
+                os.close(reader)
+                with os.fdopen(writer, "wb") as sink:
+                    p = subprocess.run([self.program, *flags, "-nce", "0"], input=b"",
+                                       stdout=sink, stderr=subprocess.PIPE, timeout=10)
+                self.assertEqual((p.returncode, p.stderr), (141, b""))
+
+    def test_halt_catches_a_range_error_but_discards_output_on_a_valid_halt(self):
+        job = b'"job"\n'
+        caught = job + b'"number too large to fit in target type"\n'
+        for code, stdout, saved in [
+            ("2147483648", caught, caught),
+            ("-2147483648", job, b"old\n"),
+        ]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                query = f".,(try halt({code}) catch .)"
+                self.check(["--json-errors", "-ce", query], job, stdout)
+                path = Path(tmp) / "output.json"
+                path.write_bytes(b"old\n")
+                self.check(["--json-errors", "-ce", "-o", path, query], job)
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_uncaught_halt_range_errors(self):
+        for code, message in [
+            ("-2147483649", '"number too small to fit in target type"'),
+            ("2147483648", '"number too large to fit in target type"'),
+        ]:
+            event = dict(kind="diagnostic", file="<stdin>", category="evaluation",
+                         message=message, status=5)
+            diagnostic = json.dumps(event, separators=(",", ":")).encode() + b"\n"
+            for name, prefix in [("halt", b""), ("halt_error", b"job")]:
+                with self.subTest(code=code, name=name):
+                    p = subprocess.run([self.program, "--json-errors", "-ce", f"{name}({code})"],
+                                       input=b'"job"\n', capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", prefix + diagnostic))
+
     def test_halt_error_exit_codes(self):
         # Pin the observed status independently of the implementation's conversion.
         cases = [
-            ("0", 0, None), ("7", 7, None), ("255", 255, None),
+            ("0", 0, None), ("5", 5, None), ("7", 7, None),
+            ("141", 141, None), ("255", 255, None),
             ("256", 0, None), ("-256", 0, None), ("257", 1, None),
             ("512", 0, None), ("-512", 0, None),
             ("2147483648", 5, '"number too large to fit in target type"'),

@@ -65,9 +65,10 @@ def cases():
     inputs = {"a.json": b"1 2\n", "b.json": b"3\n"}
     yield Case("per-file", ["-cs", ".", *inputs], b"", Result(0, b"[1,2]\n[3]\n", files=inputs), inputs)
     original = {"keep.json": b"9\n"}
+    modes = {"keep.json": 0o640}
     yield Case("stage-failure", ["-c", "-o", "keep.json", "."], b"1\n[1,]\n",
                Result(5, stderr=b"Error: input starting at line 2: expected JSON value at byte 3\n",
-                      files=original), original)
+                      files=original, modes=modes), original, initial_modes=modes)
     yield Case("in-place-conflict", ["-c", "-i", "-o", "keep.json", ".", "keep.json"], b"",
                Result(2, stderr=b"Error: --output keep.json conflicts with --in-place input keep.json\n",
                       files=original), original, legacy=Result(0, files={"keep.json": b""}))
@@ -198,7 +199,15 @@ def invoke_unread(program, args, data, cwd, timeout):
 
 def identity(program, timeout):
     with tempfile.TemporaryDirectory() as tmp:
-        p = invoke(program, ["--version"], b"", tmp, timeout)
+        result, unread = invoke_unread(program, ["--version"], PROBE_STDIN, tmp, timeout)
+        if result.status is None:
+            raise ValueError("rjaq --version timed out")
+        if not unread:
+            raise ValueError("rjaq --version read stdin")
+        leftovers = sorted(path.name for path in Path(tmp).iterdir())
+        if leftovers:
+            raise ValueError("rjaq --version left files")
+        p = subprocess.CompletedProcess(program, result.status, result.stdout, result.stderr)
     match = re.fullmatch(rb"rjaq ([0-9]+\.[0-9]+\.[0-9]+)\n?", p.stdout)
     if p.returncode or p.stderr or not match:
         raise ValueError("expected rjaq --version to report a numeric release")
@@ -305,6 +314,9 @@ def compare(case, programs, builds, out, timeout, allow_known):
         replay = dict(args=case.args, stdin_hex=case.data.hex(), initial_hex=file_bytes(case.initial),
                       before=snapshot(actual[0]), after=snapshot(actual[1]),
                       expected_before=snapshot(expected[0]), expected_after=snapshot(expected[1]))
+        if case.unread_stdin:
+            replay["before"]["stdin_unread"] = actual[0].stdin_unread
+            replay["after"]["stdin_unread"] = actual[1].stdin_unread
         if case.initial_modes:
             replay.update(initial_modes=case.initial_modes, readback_args=case.readback)
         write_json(out / (case.name + ".json"), replay)
@@ -433,7 +445,12 @@ def main():
         parser.error("--current-inventory requires --discovery both")
     programs = [args.before.resolve(), args.after.resolve()]
     try:
-        builds = [identity(p, 5) for p in programs]
+        builds = []
+        for side, program in zip(("before", "after"), programs):
+            try:
+                builds.append(identity(program, 5))
+            except ValueError as error:
+                raise ValueError(f"{side}: {error}") from error
         for side, build, program in zip(("before", "after"), builds, programs):
             result, errors = probe_preflight(program, 5)
             labels = ["timeout", *errors] if result.status is None else errors

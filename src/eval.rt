@@ -136,8 +136,24 @@ impl<'a> Env<'a> {
     }
 }
 
-pub(crate) fn truthy(v: &Value) -> bool {
+// In the Value model only null and false occupy tags 0 and 1.
+#[total]
+pub(crate) fn truthy(v: &Value) -> bool
+    ensures exact { result ≡ true ↔ 1 < v.now.0 }
+{
     !matches!(v, Value::Null | Value::Bool(false))
+}
+
+#[test]
+fn only_null_and_false_are_falsy() {
+    assert!(!truthy(&Value::Null));
+    assert!(!truthy(&Value::Bool(false)));
+    for value in [
+        Value::Bool(true), Value::Int(0), Value::Float(f64::NAN), Value::Str(String::new()),
+        Value::array(vec![]), Value::object(vec![]), Value::map(vec![]),
+    ] {
+        assert!(truthy(&value));
+    }
 }
 
 // For paths and updates the alternative operator chooses an entire

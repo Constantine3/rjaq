@@ -206,7 +206,10 @@ impl Loader<'_> {
             return Err("module nesting limit exceeded".to_string());
         }
         self.active.push(path.to_string());
-        let code = cli::text_file(path).map_err(|(_, msg)| msg)?;
+        let code = cli::text_file(path).map_err(|(_, msg)| {
+            *self.location = Some(Location { module: Some(path.to_string()), byte: None });
+            msg
+        })?;
         let mut h = Header {
             text: &code,
             pos: 0,

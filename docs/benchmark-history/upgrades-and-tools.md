@@ -151,6 +151,56 @@ For fixed paths in JSON event streams, see the
 [subtree survey](../ai-benchmarks.md#other-readers-on-the-subtree-workload) for the distinction
 between column projection, ordered path events and recovery after an error.
 
+On 2026-12-29 we [checked the release sources and ran untimed probes](../benchmarks/peer-review-2026-12-29.json).
+We updated jello and sq and retained the DuckDB thread controls.
+[SuperDB](https://github.com/superdb/super/blob/b57661b49662d9ccc352f0d2940d082e905451ed/book/src/command/input.md#L23-L32)
+matched the expected bytes on each file using native queries and compact JSON.
+Missing fields and truncated input behaved differently from rjaq.
+
+[flatjsonl](https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336)
+matched the projected values but still wrote [status messages](https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/flatjsonl/processor.go#L548-L550)
+to stderr with progress disabled. The wide record also needed a larger buffer.
+We left these projections unranked. Extracting a column alone cannot produce
+the required totals or grouped counts.
+
+jqp and jless are interactive. gron outputs assignments, jonq delegates to jq,
+and PyYAML is a library. The survey lists tools without a verified runtime separately.
+
+The separate timed comparison on 2026-12-29 used the published rjaq executable and
+[these tools](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable-tools.json).
+Of 180 entries, 153 matched the expected bytes, 20 were inapplicable, 4 had different
+output and 3 failed. Only exact matches received timings in the tables.
+The [manifest](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable.json) identifies the executable and machine.
+The [raw log](https://github.com/Constantine3/rjaq/blob/8f7ceb33b1aa5f75acb272698345c6515fd3e58c/docs/benchmarks/stable.jsonl) retains all 960 invocations, including warm-ups.
+
+On 2026-12-30 we [rechecked 28 tools and 9 other projects](../benchmarks/peer-review-2026-12-30.json).
+Only sq had a new release. Both sq builds gave identical exit codes, stdout and
+stderr on 9 untimed probes. The 2 array counts remain excluded.
+The earlier timed results retain their original tools.
+
+During SWE-smith grouping on redirected input, qj and jaq slowed in trials
+3 through 5 of the [first run](../benchmarks/stable-repeat-2026-12-30/first.json).
+We preserved [all 960 calls](../benchmarks/stable-repeat-2026-12-30/first.jsonl).
+Before repeating the full comparison, we [chose to display the repeat](../benchmarks/stable-repeat-2026-12-30/selection.json)
+regardless of rank. The first attempt to repeat the run began at 03:47 UTC and
+stopped before writing any raw samples or manifest. We restarted from scratch at
+03:52 UTC. Both complete runs used the same tools, inputs and CPUs. We kept each
+run intact and never combined samples from different runs.
+
+| Tool | First run range (ms) | Repeat range (ms) |
+|---|---:|---:|
+| rjaq | 354.69–356.40 | 349.09–361.18 |
+| qj | 311.10–2489.73 | 307.75–312.68 |
+| jaq | 1077.23–5510.94 | 1064.68–1084.61 |
+
+Each range covers 5 timed trials and excludes the warm-up.
+
+The repeat used the same published rjaq executable and [the refreshed tools](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable-tools.json).
+The [repeat manifest](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable.json) records the executable and CPU selection.
+The [repeat log](https://github.com/Constantine3/rjaq/blob/fe8a7f1ac78094b51746dab42eb0339182937285/docs/benchmarks/stable.jsonl) retains all 960 runs, including warm-ups.
+Of 180 entries, 153 matched the expected bytes, 20 were inapplicable,
+4 differed and 3 failed. Only verified results enter the rankings.
+
 ### Completed comparison of raw line status
 
 On 2026-12-26 we checked a Linux script that accepts `ready` with LF or

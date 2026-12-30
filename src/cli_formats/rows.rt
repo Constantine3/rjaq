@@ -28,7 +28,20 @@ fn field(bytes: Vec<u8>, quoted: bool, log: bool) -> Value {
     cli::raw(bytes)
 }
 
-fn escape(c: u8, log: bool) -> Option<u8> {
+#[total]
+fn escape(c: u8, log: bool) -> Option<u8>
+    ensures newline { c ≡ 110 → result ≡ Some 10 }
+    ensures tab { c ≡ 116 → result ≡ Some 9 }
+    ensures carriage { c ≡ 114 → result ≡ Some 13 }
+    ensures backslash { c ≡ 92 → result ≡ Some 92 }
+    ensures tsv_nul { c ≡ 48 → log ≡ false → result ≡ Some 0 }
+    ensures log_nul { c ≡ 48 → log ≡ true → result ≡ None }
+    ensures tsv_quote { c ≡ 34 → log ≡ false → result ≡ None }
+    ensures log_quote { c ≡ 34 → log ≡ true → result ≡ Some 34 }
+    ensures other {
+        c ≢ 110 → c ≢ 116 → c ≢ 114 → c ≢ 92 → c ≢ 48 → c ≢ 34 → result ≡ None
+    }
+{
     match c {
         b'n' => Some(b'\n'),
         b't' => Some(b'\t'),
@@ -37,6 +50,22 @@ fn escape(c: u8, log: bool) -> Option<u8> {
         b'"' if log => Some(b'"'),
         b'\\' => Some(b'\\'),
         _ => None,
+    }
+}
+
+#[test]
+fn row_escapes_cover_every_byte_in_both_formats() {
+    let mut tsv = [None; 256];
+    let mut logfmt = [None; 256];
+    for (code, byte) in [(b'n', b'\n'), (b't', b'\t'), (b'r', b'\r'), (b'\\', b'\\')] {
+        tsv[usize::from(code)] = Some(byte);
+        logfmt[usize::from(code)] = Some(byte);
+    }
+    tsv[usize::from(b'0')] = Some(0);
+    logfmt[usize::from(b'"')] = Some(b'"');
+    for code in 0..=255 {
+        assert_eq!(escape(code, false), tsv[usize::from(code)]);
+        assert_eq!(escape(code, true), logfmt[usize::from(code)]);
     }
 }
 
@@ -114,7 +143,13 @@ struct Scan {
 }
 
 impl Scan {
-    fn keep(&self, query: RowQuery) -> bool {
+    #[total]
+    fn keep(&self, query: RowQuery) -> bool
+        ensures selected {
+            result ≡ true ↔ (query ≡ types.cli_formats-rows-RowQuery.Full ⊎
+                              query ≡ types.cli_formats-rows-RowQuery.Column self.now.column)
+        }
+    {
         matches!(query, RowQuery::Full) || matches!(query, RowQuery::Column(i) if i == self.column)
     }
 
@@ -220,6 +255,16 @@ pub(crate) struct RowLimit {
     log: crate::diagnostics::InputLog,
 }
 
+#[total]
+fn pending_cr_counts(pending: Option<u8>, next: Option<u8>) -> bool
+    ensures eof { next ≡ None → (result ≡ true ↔ pending ≡ Some 13) }
+    ensures lookahead {
+        (byte : ℕ) → next ≡ Some byte → (result ≡ true ↔ pending ≡ Some 13 × byte ≢ 10)
+    }
+{
+    pending == Some(b'\r') && next != Some(b'\n')
+}
+
 impl RowLimit {
     pub(crate) fn new(max: usize, log: crate::diagnostics::InputLog) -> Self {
         Self { max, left: max, first: 1, line: 1, log }
@@ -240,7 +285,7 @@ impl RowLimit {
     }
 
     fn before(&mut self, row: &Scan, next: Option<u8>) -> Result<(), cli::Failure> {
-        if row.pending == Some(b'\r') && next != Some(b'\n') {
+        if pending_cr_counts(row.pending, next) {
             self.charge()?;
         }
         let Some(byte) = next else { return Ok(()); };
@@ -558,6 +603,53 @@ fn row_limits_charge_input_bytes_across_buffer_boundaries() {
 }
 
 #[test]
+#[unconfined]
+fn pending_cr_limits_match_for_full_and_projected_rows() {
+    use std::io::{BufReader, Cursor};
+    for (format, data, max, expected) in [
+        ("csv", "a\r", 1, None),
+        ("tsv", "a\r", 1, None),
+        ("csv", "a\r\n", 1, Some("a")),
+        ("tsv", "a\r\n", 1, Some("a")),
+        ("csv", "\r\r", 1, None),
+        ("tsv", "\r\r", 1, None),
+        ("csv", "\r\r", 2, Some("\r\r")),
+        ("tsv", "\r\r", 2, Some("\r\r")),
+        ("csv", "\r\r\n", 1, Some("\r")),
+        ("tsv", "\r\r\n", 1, Some("\r")),
+        ("csv", "\"\r\n\"\r\n", 3, None),
+        ("csv", "\"\r\n\"\r\n", 4, Some("\r\n")),
+        ("tsv", "\\", 1, Some("\\")),
+        ("csv", "a", 1, Some("a")),
+    ] {
+        for width in [1, 16] {
+            for query in [RowQuery::Full, RowQuery::Column(0), RowQuery::Column(1)] {
+                let mut input = BufReader::with_capacity(width, Cursor::new(data.as_bytes().to_vec()));
+                let mut report = crate::Diagnostic::new();
+                report.input = crate::InputLog::enabled();
+                let mut cap = Some(RowLimit::new(max, report.input.clone()));
+                let result = query.read(format, &mut input, &mut cap);
+                if let Some(text) = expected {
+                    let field = Value::Str(text.to_string());
+                    let want = match query {
+                        RowQuery::Full => Value::array(vec![field]),
+                        RowQuery::Column(0) => field,
+                        _ => Value::Null,
+                    };
+                    assert_eq!(json::stringify(&result.unwrap().unwrap()), json::stringify(&want));
+                    assert!(query.read(format, &mut input, &mut cap).unwrap().is_none());
+                } else {
+                    let (status, message) = result.err().unwrap();
+                    assert_eq!(status, 5);
+                    let event = report.render(status, &message);
+                    assert!(event.contains(format!(r#""line":1,"byte":{},"#, max).as_str()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn limited_rows_stop_before_buffering_the_excess_byte() {
     for query in [RowQuery::Full, RowQuery::Column(0), RowQuery::Column(1), RowQuery::Count] {
         let mut row = Scan::default();
@@ -592,6 +684,19 @@ fn limited_rows_charge_long_plain_spans_before_the_next_delimiter() {
                 assert_eq!(err.0, 5);
                 assert!(err.1.ends_with(format!("byte offset {}", limit).as_str()));
             }
+        }
+    }
+}
+
+#[test]
+fn projection_retains_only_the_requested_column() {
+    for column in [0usize, 1, 17, usize::MAX] {
+        let mut scan = Scan::default();
+        scan.column = column;
+        assert!(scan.keep(RowQuery::Full));
+        assert!(!scan.keep(RowQuery::Count));
+        for wanted in [0usize, 1, 17, usize::MAX] {
+            assert!(scan.keep(RowQuery::Column(wanted)) == (wanted == column));
         }
     }
 }

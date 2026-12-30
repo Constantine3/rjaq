@@ -194,3 +194,8 @@ docs/benchmarks/zone-lookup-e2ede51-6baae64/run1.jsonl	67919	da6acb63f2babbcb66f
 docs/benchmarks/zone-lookup-e2ede51-6baae64/run2.jsonl	67921	802daa2fdd9910ee9515ea7d4326a758d78e1a515005ebd5bf66afe0da68305c
 docs/benchmarks/zone-lookup-e2ede51-6baae64/boundaries.json	75568	0953f184bf969e26d123ca1d216f36dc350ee939611fe03ba227a05e46851cf3
 docs/benchmarks/zone-lookup-e2ede51-6baae64/survey.json	79892	8868f2282646f592bba1ed5c58047fa4ea38af690e5cfdeef0e25ca94c10a597
+docs/benchmarks/peer-review-2026-12-29.json	116912	21ebdecdd56a33a7ecfefe691839f4de0268254aab709b268fa4d2320b2fe4f4
+docs/benchmarks/peer-review-2026-12-30.json	45701	f342c76bcf89a48769757dd8540ee3b2fcfb1fbb93e5dc3b86b229a78ba69058
+docs/benchmarks/stable-repeat-2026-12-30/first.json	1778	7879eee2c229c367108eb3cef35570515580cc161b428c734cee40c613c98f0d
+docs/benchmarks/stable-repeat-2026-12-30/first.jsonl	341169	553221fdceaef64ff49caa118b0741f6b273fefe050eaf58fa73b063f4aa4678
+docs/benchmarks/stable-repeat-2026-12-30/selection.json	1201	3b6ff50af865fb1b4197664812eb6f78edd3ad4405a692780f2b7de0d0452482

@@ -8,6 +8,25 @@ use crate::parser::Op;
 use std::cmp::Ordering;
 use std::num::{casts::FloatCast, MaybeNan};
 
+// Value recurs through Rc, so the verifier needs a model to distinguish
+// variants. Keep the tag, split false from true and retain text bytes.
+// Comparing models is not a definition of filter equality.
+impl std::marker::Model for Value {
+    ghost Value = { ℕ × List ℕ };
+    ghost Null = { (0, []) };
+    ghost Bool = { λ b. (elim b [ true ↦ 2 | false ↦ 1 ], []) };
+    ghost Int = { λ _. (3, []) };
+    ghost Big = { λ s. (4, s) };
+    ghost Decimal = { λ _. (5, []) };
+    ghost Float = { λ _. (6, []) };
+    ghost Str = { λ s. (7, s) };
+    ghost Bytes = { λ s. (8, s) };
+    ghost Raw = { λ s. (9, s) };
+    ghost Array = { λ _. (10, []) };
+    ghost Object = { λ _. (11, []) };
+    ghost Map = { λ _. (12, []) };
+}
+
 // Convert an integer for floating-point arithmetic.
 fn rounded(n: i64) -> f64 {
     let x: MaybeNan<f64> = n.cast();
@@ -40,11 +59,27 @@ pub(crate) fn integer128(v: &Value) -> Option<i128> {
     }
 }
 
-pub(crate) fn wide(n: i128) -> Value {
+pub(crate) fn wide(n: i128) -> Value
+    ensures fits { pos 0 -ℤ pos (2 ^ 63) ≤ℤ n → n <ℤ pos (2 ^ 63) → result.0 ≡ 3 }
+    ensures low { n <ℤ pos 0 -ℤ pos (2 ^ 63) → result.0 ≡ 4 }
+    ensures high { pos (2 ^ 63) ≤ℤ n → result.0 ≡ 4 }
+{
     if n >= i64::MIN as i128 && n <= i64::MAX as i128 {
         Value::Int(n as i64)
     } else {
         Value::Big(n.to_string())
+    }
+}
+
+#[test]
+fn wide_chooses_the_integer_representation_at_both_limits() {
+    let lo = i64::MIN as i128;
+    let hi = i64::MAX as i128;
+    for n in [lo, lo + 1, 0, hi - 1, hi] {
+        assert!(matches!(wide(n), Value::Int(i) if i as i128 == n));
+    }
+    for n in [lo - 1, hi + 1] {
+        assert!(matches!(wide(n), Value::Big(s) if s == n.to_string()));
     }
 }
 
@@ -56,7 +91,10 @@ fn pairs(obj: &Value) -> Vec<(Value, &Value)> {
     }
 }
 
-fn is_object(v: &Value) -> bool {
+#[total]
+fn is_object(v: &Value) -> bool
+    ensures object { result ≡ true ↔ 10 < v.now.0 }
+{
     matches!(v, Value::Map(_) | Value::Object(_))
 }
 
@@ -82,7 +120,15 @@ fn merge(a: &Value, b: &Value) -> Value {
     out
 }
 
-pub fn string_key(v: &Value, s: &str) -> bool {
+ghost { from Rattle.core.specs.Traits.Cmp use list_eq, is_eq, nat_cmp };
+
+#[total]
+pub fn string_key(v: &Value, s: &str) -> bool
+    ensures exact {
+        result ≡ true ↔ (7 ≤ v.now.0 × v.now.0 ≤ 9
+            × list_eq (λ x y. is_eq (nat_cmp x y)) v.now.1 s.now ≡ true)
+    }
+{
     matches!(v, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) && text_bytes(v) == s.as_bytes()
 }
 
@@ -327,7 +373,12 @@ fn wide_integer_operand(value: &Value) -> bool {
     matches!(value, Value::Big(s) if s.trim_start_matches('-').len() >= 309)
 }
 
-fn text_bytes(v: &Value) -> &[u8] {
+#[total]
+fn text_bytes(v: &Value) -> &[u8]
+    ensures text { 7 ≤ v.now.0 → v.now.0 ≤ 9 → result.now ≡ v.now.1 }
+    ensures scalar { v.now.0 < 7 → result.now ≡ [] }
+    ensures container { 9 < v.now.0 → result.now ≡ [] }
+{
     match v {
         Value::Str(s) => s.as_bytes(),
         Value::Raw(b) | Value::Bytes(b) => b,
@@ -346,7 +397,15 @@ pub fn number(value: &Value) -> Result<f64, String> {
     }
 }
 
-fn rank(value: &Value) -> u8 {
+#[total]
+fn rank(value: &Value) -> u8
+    ensures null { value.now.0 ≡ 0 → result ≡ 0 }
+    ensures flag { 1 ≤ value.now.0 → value.now.0 ≤ 2 → result ≡ 1 }
+    ensures numeric { 3 ≤ value.now.0 → value.now.0 ≤ 6 → result ≡ 2 }
+    ensures text { 7 ≤ value.now.0 → value.now.0 ≤ 9 → result ≡ 3 }
+    ensures array { value.now.0 ≡ 10 → result ≡ 5 }
+    ensures object { 11 ≤ value.now.0 → result ≡ 6 }
+{
     match value {
         Value::Null => 0,
         Value::Bool(_) => 1,
@@ -358,6 +417,43 @@ fn rank(value: &Value) -> u8 {
     }
 }
 
+#[test]
+fn mixed_value_rank_and_object_membership() {
+    for (value, expected) in [
+        (Value::Null, 0),
+        (Value::Bool(false), 1), (Value::Bool(true), 1),
+        (Value::Int(0), 2), (Value::Big("9223372036854775808".to_string()), 2),
+        (Value::Decimal("1.0".to_string()), 2), (Value::Float(f64::NAN), 2),
+        (Value::Str(String::new()), 3), (Value::Bytes(vec![]), 3), (Value::Raw(vec![255]), 3),
+        (Value::array(vec![]), 5),
+        (Value::object(vec![]), 6), (Value::map(vec![]), 6),
+    ] {
+        assert_eq!(rank(&value), expected);
+        assert_eq!(is_object(&value), expected == 6);
+    }
+}
+
+#[test]
+fn text_keys_require_the_same_bytes_and_a_text_kind() {
+    let key = "雪";
+    for value in [
+        Value::Str(key.to_string()), Value::Raw(key.as_bytes().to_vec()),
+        Value::Bytes(key.as_bytes().to_vec()),
+    ] {
+        assert_eq!(text_bytes(&value), key.as_bytes());
+        assert!(string_key(&value, key));
+        assert!(!string_key(&value, "雪山"));
+    }
+    let invalid = Value::Raw(vec![255]);
+    assert_eq!(text_bytes(&invalid), &[255]);
+    assert!(!string_key(&invalid, "�"));
+    assert!(string_key(&Value::Bytes(vec![]), ""));
+    for value in [Value::Null, Value::Big("9223372036854775808".to_string()), Value::map(vec![])] {
+        assert!(text_bytes(&value).is_empty());
+        assert!(!string_key(&value, ""));
+    }
+}
+
 // Object iteration preserves insertion order, but comparison uses sorted keys.
 fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
     let mut items: Vec<&(String, Value)> = fields.iter().collect();
@@ -365,11 +461,34 @@ fn sorted(fields: &[(String, Value)]) -> Vec<&(String, Value)> {
     items
 }
 
-// Compare the new item on the left. NaN sorts before itself, including
-// when nested inside an array or object. Equal keys keep the first
-// minimum or the last maximum.
+ghost { from Rattle.core.specs.Traits.Cmp use Less, Equal, Greater };
+
+// Given the candidate-first comparison, keep the first minimum and last
+// maximum on ties. This rule assumes no ordering laws about the keys.
+#[total]
+fn prefer_order(order: Ordering, max: bool) -> bool
+    ensures lower { order ≡ Less → result ≡ not max }
+    ensures tie { order ≡ Equal → result ≡ max }
+    ensures higher { order ≡ Greater → result ≡ max }
+{
+    (order == Ordering::Less) != max
+}
+
 pub fn prefer(candidate: &Value, prior: &Value, max: bool) -> bool {
-    (compare(candidate, prior) == Ordering::Less) != max
+    // NaN compares less than itself, even inside an array or object.
+    prefer_order(compare(candidate, prior), max)
+}
+
+#[test]
+fn prefer_each_ordering() {
+    for (order, minimum, maximum) in [
+        (Ordering::Less, true, false),
+        (Ordering::Equal, false, true),
+        (Ordering::Greater, false, true),
+    ] {
+        assert_eq!(prefer_order(order, false), minimum);
+        assert_eq!(prefer_order(order, true), maximum);
+    }
 }
 
 pub fn extreme(xs: &[Value], max: bool) -> Option<&Value> {

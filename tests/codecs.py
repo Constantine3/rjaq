@@ -6,6 +6,7 @@ import math
 import struct
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 def cases():
@@ -153,6 +154,77 @@ def shortest(value):
         if struct.unpack(fmt, packed)[0] == value:
             return code + packed
     return b"\xfb" + struct.pack(">d", value)
+
+
+def check_indefinite_strings(binary):
+    wrong = "invalid CBOR string chunk"
+    invalid = "invalid CBOR length"
+    cases = {}
+    for outer, base, prefix in [(0x5f, 0x40, b"b"), (0x7f, 0x60, b"")]:
+        for header in range(256):
+            raw = bytes([outer, header])
+            if header == 0xff:
+                cases[raw] = prefix + b'""\n'
+            elif not base <= header < base + 32:
+                cases[raw] = f'"{wrong}"\n'.encode()
+            elif header >= base + 28:
+                cases[raw] = f'"{invalid}"\n'.encode()
+            else:
+                size = header - base
+                if size >= 24:
+                    raw += (1).to_bytes((1, 2, 4, 8)[size - 24], "big")
+                    size = 1
+                payload = b"A" * size
+                cases[raw + payload + b"\xff"] = prefix + b'"' + payload + b'"\n'
+
+    # A failed read ends the current file. Use a file per header and a
+    # JSON array per fromcbor call to run the whole table in two processes.
+    expected = b"".join(cases.values())
+    arrays = b"".join(json.dumps(list(raw)).encode() + b"\n" for raw in cases)
+    transcode(binary, ["-c", "try (tobytes | fromcbor) catch ."], arrays, expected)
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = []
+        for raw in cases:
+            path = Path(tmp, raw.hex())
+            path.write_bytes(raw)
+            paths.append(path)
+        transcode(binary, ["-nc", "--from", "cbor", "try inputs catch .", *paths], b"", expected)
+
+    # Check uncaught errors, including their priority and exact diagnostics.
+    eof = "failed to fill whole buffer"
+    for encoded, want in [
+        ("", b""), ("7fff", b'""\n'), ("5fff", b'b""\n'),
+        ("7f6141ff", b'"A"\n'), ("5f4141ff", b'b"A"\n'),
+        ("7f4141ff", wrong), ("5f6141ff", wrong), ("7f7fffff", invalid), ("5f5fffff", invalid),
+        ("7f6141606142ff", b'"AB"\n'), ("5f4141404142ff", b'b"AB"\n'),
+        ("7f61414142ff", wrong), ("5f41416142ff", wrong),
+        ("7f", eof), ("5f4141", eof), ("7f78", eof), ("7f62c3", "truncated CBOR string"),
+        # C3 A9 is valid together, but each text chunk must stand on its own.
+        ("7f61c361a9ff", "incomplete utf-8 byte sequence from index 0"),
+        ("5f41c341a9ff", b'b"\\xc3\\xa9"\n'),
+    ]:
+        raw = bytes.fromhex(encoded)
+        expected = (0, want, b"") if isinstance(want, bytes) else (5, b"", f"Error: {want}\n".encode())
+        for args, data in [
+            (["-c", "--from", "cbor", "."], raw),
+            (["-c", "tobytes | fromcbor"], json.dumps(list(raw)).encode()),
+        ]:
+            result = subprocess.run([binary, *args], input=data, capture_output=True, timeout=10)
+            actual = result.returncode, result.stdout, result.stderr
+            if actual != expected:
+                raise AssertionError(f"{args} on {encoded} expected {expected!r}, got {actual!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "data.cbor")
+        # The first item can already have reached the staging file.
+        original = bytes.fromhex("01 7f 61 41 41 42 ff")
+        path.write_bytes(original)
+        result = subprocess.run([binary, "-i", "--from", "cbor", ".", path.name],
+                                cwd=tmp, input=b"", capture_output=True, timeout=10)
+        if (result.returncode, result.stdout, result.stderr) != (5, b"", f"Error: {path.name}: {wrong}\n".encode()):
+            raise AssertionError(f"expected a failed CBOR edit, got {result!r}")
+        if set(Path(tmp).iterdir()) != {path} or path.read_bytes() != original:
+            raise AssertionError("failed CBOR edit changed the input or left a staging file")
 
 
 def check_cbor(binary):
@@ -320,3 +392,5 @@ if __name__ == "__main__":
     if options.reference:
         check(options.reference.resolve())
     check(options.program.resolve())
+    # Exact diagnostics and failed edits are specific to rjaq.
+    check_indefinite_strings(options.program.resolve())

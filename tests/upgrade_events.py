@@ -13,7 +13,14 @@ def same(value, expected):
 
 
 def has_message(value):
-    return isinstance(value, str) and bool(value.strip())
+    if not isinstance(value, str) or not value.strip():
+        return False
+    # JSON escapes can introduce lone surrogates even in valid UTF-8 input.
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def fields(event, expected, agent):
