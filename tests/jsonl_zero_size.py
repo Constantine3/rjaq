@@ -15,7 +15,8 @@ from jsonl_order import Result, compare
 
 
 PID_MAX = Path("/proc/sys/kernel/pid_max")
-ROWS = b" 17\n42"
+# Start with a digit so even a one-byte preflight read changes the result.
+ROWS = b"17\n42"
 OUTPUT = b"17\n42\n"
 PLAN = (b'{"file":"<stdin>","format":"json","plan":"records","streaming":true,'
         b'"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}\n')
