@@ -90,6 +90,8 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::begin_sequence	0	2
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::sequence	0	1	1	dca8ccbb9bdcd2b3ce256c9212c34a5eed538509a3399c828ef1abd4f887c20f
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1	55ea06fa9aecee550539ebe274abbd4b113acb4bae3b93da264e12b07305541c
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
+src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
+src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/ops.rt	is_object	0	1	1	052f253fc6f76f03b28fc1f64ea741a653333dbe3558932738f9d1d79f8f878f
 src/ops.rt	prefer_order	0	3	1	4898950e874973da52479322c033160cf3b62109e4b263083ba192a64b29d6ec

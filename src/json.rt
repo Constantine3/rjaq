@@ -11,6 +11,7 @@ use crate::cursor::{deeper, MAX_DEPTH};
 
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
+pub(crate) mod ranges;
 mod events;
 pub(crate) use events::Events;
 

@@ -1,0 +1,194 @@
+//! Locate work in an eligible regular JSON file. The caller selects the mode
+//! before reading. This component neither starts workers nor emits output.
+use super::{Keep, Reader, Source, Stream, Syntax};
+use std::collections::VecDeque;
+use std::io::{self, BufReader, Read};
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct JsonRange {
+    pub(crate) number: usize,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    // The next record can start on this same line, even after a multiline value.
+    line: usize,
+    line_start: usize,
+}
+
+#[derive(Drop)]
+pub(crate) enum Step {
+    Ready(JsonRange),
+    Full,   // Commit the oldest outstanding range before scanning another.
+    Serial, // Cancel speculative work and call into_serial, including on error.
+    End,
+}
+
+// A single allocation covers queued payloads, the current token, separators
+// and read-ahead. Only the newest chunk is visible to the grammar. No seek
+// is needed to replay bytes from the last committed end.
+#[derive(Drop)]
+pub(crate) struct Window<R: Read + Drop> {
+    input: R,
+    bytes: Vec<u8>,
+    head: usize,
+    chunk: usize,
+    end: usize,
+    serial: bool,
+    failure: Option<io::Error>,
+}
+
+impl<R: Read + Drop> Source for Window<R> {
+    const FIXED: bool = false;
+
+    fn buffer(&self) -> &[u8] {
+        self.bytes.get(self.chunk..self.end).unwrap_or(&[])
+    }
+
+    fn refill(&mut self) -> io::Result<bool> {
+        // The parser consumed the current chunk. Compact only on refill,
+        // never while its cursor points into the middle of a buffer.
+        if self.end == self.bytes.len() && self.head > 0 && self.head <= self.end {
+            self.bytes.copy_within(self.head.., 0);
+            self.end -= self.head;
+            self.head = 0;
+        }
+        self.chunk = self.end;
+        let room = self.bytes.get_mut(self.end..).unwrap_or(&mut []);
+        if room.is_empty() {
+            // An apparent EOF here could turn the prefix of 12e3 into 12.
+            self.serial = true;
+            return Ok(false);
+        }
+        loop {
+            match self.input.read(room) {
+                Ok(n) => {
+                    self.end = self.end.saturating_add(n);
+                    return Ok(n != 0);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    // Reproduce even a one-shot failure after the buffered
+                    // prefix. The serial parser decides error precedence.
+                    self.failure = Some(e);
+                    self.serial = true;
+                    return Ok(false);
+                }
+            }
+        }
+    }
+}
+
+// Used only after handing the window to Stream. A read must never skip
+// outstanding ranges or read past a pending transport error.
+impl<R: Read + Drop> Read for Window<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() { return Ok(0); }
+        if self.head < self.end {
+            let mut rest = self.bytes.get(self.head..self.end).unwrap_or(&[]);
+            let n = rest.read(out)?;
+            self.head = self.head.saturating_add(n);
+            return Ok(n);
+        }
+        if let Some(e) = self.failure.take() { return Err(e); }
+        self.input.read(out)
+    }
+}
+
+// Reserve one slot before touching the input. The logical sum cannot wrap.
+#[total]
+fn has_slot(queued: usize, limit: usize) -> bool
+    ensures room { result ≡ true ↔ queued + 1 ≤ limit }
+{
+    queued < limit
+}
+
+#[total]
+fn retained(base: usize, held: usize, start: usize, end: usize) -> bool
+    ensures progress { result ≡ true → base ≤ start × start < end }
+    ensures bounded { result ≡ true → end ≤ base + held }
+    ensures complete { base ≤ start → start < end → end ≤ base + held → result ≡ true }
+{
+    base <= start && start < end && end - base <= held
+}
+
+#[derive(Drop)]
+pub(crate) struct JsonRanges<R: Read + Drop> {
+    reader: Reader<Window<R>>,
+    pending: VecDeque<JsonRange>,
+    committed: JsonRange,
+    max_count: usize,
+}
+
+impl<R: Read + Drop> JsonRanges<R> {
+    pub(crate) fn new(input: R, max_bytes: usize, max_count: usize) -> Self {
+        let mut bytes = Vec::new();
+        if max_count != 0 && bytes.try_reserve_exact(max_bytes).is_ok() {
+            bytes.resize(max_bytes, 0);
+        }
+        let window = Window {
+            input, serial: bytes.is_empty(), bytes, head: 0, chunk: 0, end: 0, failure: None,
+        };
+        Self {
+            reader: Reader::new(window, 0, Syntax::Input),
+            pending: VecDeque::new(),
+            committed: JsonRange { number: 0, start: 0, end: 0, line: 1, line_start: 0 },
+            max_count,
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> Step {
+        let r = &mut self.reader;
+        if r.text.serial { return Step::Serial; }
+        if !has_slot(self.pending.len(), self.max_count) { return Step::Full; }
+        r.space();
+        let start = r.offset();
+        // Reuse the complete input grammar without building a discarded tree.
+        // Never publish a token that needed a byte beyond the window.
+        let result = r.next(false, Keep::Skip);
+        if r.text.serial || result.is_err() {
+            r.text.serial = true;
+            return Step::Serial;
+        }
+        if matches!(result, Ok(None)) { return Step::End; }
+        let end = r.offset();
+        let held = r.text.end.saturating_sub(r.text.head);
+        if !retained(self.committed.end, held, start, end) {
+            r.text.serial = true;
+            return Step::Serial;
+        }
+        // A nonempty value advances by at least one byte per range.
+        let number = self.committed.number.saturating_add(self.pending.len()).saturating_add(1);
+        let range = JsonRange { number, start, end, line: r.line, line_start: r.line_start };
+        self.pending.push_back(range);
+        Step::Ready(range)
+    }
+
+    pub(crate) fn bytes(&self, number: usize) -> Option<&[u8]> {
+        let index = number.checked_sub(self.committed.number)?.checked_sub(1)?;
+        let range = self.pending.get(index)?;
+        let w = &self.reader.text;
+        let held = w.bytes.get(w.head..w.end)?;
+        held.get(range.start.checked_sub(self.committed.end)?..range.end.checked_sub(self.committed.end)?)
+    }
+
+    // Only ordered output releases the bytes, including preceding separators.
+    pub(crate) fn commit(&mut self, number: usize) -> bool {
+        let Some(&first) = self.pending.front() else { return false; };
+        if first.number != number { return false; }
+        let w = &mut self.reader.text;
+        w.head = w.head.saturating_add(first.end.saturating_sub(self.committed.end));
+        self.committed = first;
+        self.pending.pop_front();
+        true
+    }
+
+    pub(crate) fn into_serial(self) -> Stream<Window<R>> {
+        let mut stream = Stream::new(BufReader::new(self.reader.text));
+        stream.reader.base = self.committed.end;
+        stream.reader.line = self.committed.line;
+        stream.reader.line_start = self.committed.line_start;
+        stream
+    }
+}
+
+#[cfg(test)]
+mod tests;
