@@ -314,6 +314,13 @@ pub(super) fn check_room(count: usize, limit: Option<usize>) -> Result<(), Failu
     ensures unlimited { limit ≡ None → result ≡ Ok tt }
     ensures limited { (max : ℕ) → limit ≡ Some max → (result ≡ Ok tt ↔ count < max) }
     ensures status { (failure : _) → result ≡ Err failure → failure.status ≡ pos 5 }
+    // UTF-8 bytes of group_limit_exceeded.
+    ensures coded {
+        (failure : _) → result ≡ Err failure →
+        (code : _) × (failure.code ≡ Some code) ×
+            (code.now ≡ [ 103, 114, 111, 117, 112, 95, 108, 105, 109, 105,
+                          116, 95, 101, 120, 99, 101, 101, 100, 101, 100 ])
+    }
 {
     if let Some(max) = limit && !within_limit(count, max) {
         return Err(Failure::coded(5, "group_limit_exceeded",
@@ -325,10 +332,12 @@ pub(super) fn check_room(count: usize, limit: Option<usize>) -> Result<(), Failu
 #[test]
 #[unconfined]
 fn distinct_key_limit_checks_existing_count() {
+    assert!(check_room(0, None).is_ok());
     assert!(check_room(usize::MAX, None).is_ok());
     assert!(check_room(0, Some(1)).is_ok());
+    assert!(check_room(1, Some(2)).is_ok());
     assert!(check_room(usize::MAX - 1, Some(usize::MAX)).is_ok());
-    for (count, max) in [(0, 0), (1, 1), (2, 1), (usize::MAX, usize::MAX)] {
+    for (count, max) in [(0, 0), (1, 0), (1, 1), (2, 1), (usize::MAX, usize::MAX)] {
         let Err(error) = check_room(count, Some(max)) else { panic!("accepted a new key"); };
         assert_eq!(error.status, 5);
         assert_eq!(error.code, Some("group_limit_exceeded"));

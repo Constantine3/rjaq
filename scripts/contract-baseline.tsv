@@ -6,7 +6,7 @@ src/aggregate/budget.rt	allowance	0	4	1	234b09648115cc35ac3812c0c1265953af314652
 src/aggregate/budget.rt	buffer_capacity	0	3	1	aeee13e19079852ca3089a42e6c965c25417b2955ff45eaa66689b3ca4f83b01
 src/aggregate/budget.rt	update	0	5	1	9271e4b93db1837c1dbabf201b76303931e90abb1e521a04cfd3e29273328411
 src/aggregate/failure.rt	impl Failure::coded	0	3	1	1a7cc132016569b5298cc92a289dc388d5172f3f2edbcf5c64ea3bb04c91339d
-src/aggregate/group_index.rt	check_room	0	3	1	685c268883808cd083ad3804f20f8ee58a316563d97484ffc4c1b88bc4af2532
+src/aggregate/group_index.rt	check_room	0	4	1	13b1e33005b2842d0cd53edac431946f232025aa78874caceed72e067c9e6a4d
 src/aggregate/group_index.rt	within_limit	0	2	1	c13101c1d58833cb57100239964571d41f443b5c3191ad595b2ee81f068b941f
 src/aggregate/groups.rt	impl Grouping::array_result	0	1	1	b33c68c96bbbe7a6bac7b09adb76f33191f22bdacc4cad7ba8255b098fff5a29
 src/aggregate/groups.rt	impl Grouping::counts_rows	0	2	1	bd799a34235fed21f099759a3e6fab82a8eced4180919652268add8e7069bea7

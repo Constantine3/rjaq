@@ -1557,6 +1557,25 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((p.returncode, p.stdout), (5, b""))
                 self.assertEqual(json.loads(p.stderr), dict(kind="diagnostic", file="<stdin>", status=5, **details))
 
+    def test_group_cap_unbounded_zero_and_below_limit(self):
+        query = "group_by(.) | map(length)"
+        for budget in ([], ["--max-group-bytes", "1024"]):
+            for cap, data, output in [
+                (None, b"1 2", b"[1,1]\n"),
+                ("0", b"1", b""),
+                ("2", b"1 1", b"[2]\n"),
+            ]:
+                limit = [] if cap is None else ["--max-groups", cap]
+                with self.subTest(budget=budget, cap=cap, data=data):
+                    p = run(self.program, ["--json-errors", "-cs", *budget, *limit, query], data)
+                    self.assertEqual((p.returncode, p.stdout), (5 if cap == "0" else 0, output))
+                    if cap == "0":
+                        self.assertEqual(json.loads(p.stderr), dict(
+                            kind="diagnostic", file="<stdin>", status=5, category="evaluation",
+                            code="group_limit_exceeded", message="streaming group limit exceeded (--max-groups 0)"))
+                    else:
+                        self.assertEqual(p.stderr, b"")
+
     def test_single_row_byte_boundary(self):
         query = "group_by(.) | length"
         flags = ["--json-errors", "-cs", "--group-stats", "--max-group-bytes"]
