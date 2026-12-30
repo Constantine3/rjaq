@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rjaq.crate.given use json-integer_prefix-given
+from RattleIntegers.Integer use pos
+from Prim.Native.Nat use ◌≤◌, ◌-◌
+from native.List use length, drop
+from std.Path use ◌≡◌
+
+-- The unconsumed suffix starts after the optional sign and shrinks
+-- one byte at a time. Before the first digit the accumulator is zero.
+abbrev pub json-integer_prefix {𝓁} : json-integer_prefix-given {𝓁, _}
+json-integer_prefix = record {
+  loop-rest = λ now.
+    length now.rest.now ≤ length now.digits.now ×
+    drop (length now.bytes.now - length now.rest.now) now.bytes.now ≡ now.rest.now ×
+    (length now.rest.now ≡ length now.digits.now → now.rest.now ≡ now.digits.now × now.n ≡ pos 0);
+  loop-rest-measure = λ now. length now.rest;
+}

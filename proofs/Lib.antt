@@ -1,1 +1,14 @@
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌
+from native.List use drop-drop, length
+from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
+
+-- Advancing the suffix by one drops one more byte from the input.
+pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
+json-integer_prefix-loop-rest-preserved known =
+  let bytes = known.args.bytes.now in
+  grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)
