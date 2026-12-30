@@ -2,6 +2,7 @@
 mod records;
 mod reference;
 mod view;
+mod worker;
 
 use super::{choose, FirstStage, Input, Limit, Mode, Plan, Reason};
 use crate::cli::Options;
@@ -13,7 +14,7 @@ use std::rc::Rc;
 
 // The seven bits, from high to low, are JSON, seq, stream, null, slurp,
 // max-groups and max-group-bytes. Include modes normally rejected by the CLI.
-fn options(bits: u8) -> Options {
+pub(super) fn options(bits: u8) -> Options {
     let mut opts = Options::default();
     opts.from = Some(if bits & 64 != 0 { "json" } else { "raw" }.to_string());
     opts.seq = bits & 32 != 0;
