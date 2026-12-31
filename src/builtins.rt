@@ -273,7 +273,16 @@ fn json_text(v: &Value) -> Value {
     string(data)
 }
 
-pub(crate) fn type_name(v: &Value) -> &'static str {
+// Use the Value tags from ops. The model splits false and true and retains string bytes.
+#[total]
+pub(crate) fn type_name(v: &Value) -> &'static str
+    ensures null { v.now.0 ≡ 0 → result.now ≡ [ 110, 117, 108, 108 ] }
+    ensures flag { 1 ≤ v.now.0 → v.now.0 ≤ 2 → result.now ≡ [ 98, 111, 111, 108, 101, 97, 110 ] }
+    ensures numeric { 3 ≤ v.now.0 → v.now.0 ≤ 6 → result.now ≡ [ 110, 117, 109, 98, 101, 114 ] }
+    ensures text { 7 ≤ v.now.0 → v.now.0 ≤ 9 → result.now ≡ [ 115, 116, 114, 105, 110, 103 ] }
+    ensures array { v.now.0 ≡ 10 → result.now ≡ [ 97, 114, 114, 97, 121 ] }
+    ensures object { 11 ≤ v.now.0 → result.now ≡ [ 111, 98, 106, 101, 99, 116 ] }
+{
     match v {
         Null => "null",
         Bool(_) => "boolean",
@@ -281,6 +290,21 @@ pub(crate) fn type_name(v: &Value) -> &'static str {
         Str(_) | Bytes(_) | Raw(_) => "string",
         Array(_) => "array",
         Object(_) | Map(_) => "object",
+    }
+}
+
+#[test]
+fn type_labels_are_strings_for_every_variant() {
+    for (item, expected) in [
+        (Null, "null"), (Bool(false), "boolean"), (Bool(true), "boolean"),
+        (Int(-1), "number"), (Big("9223372036854775808".to_string()), "number"),
+        (Decimal("1.0".to_string()), "number"), (Float(f64::NAN), "number"),
+        (Str(String::new()), "string"), (Bytes(vec![1]), "string"), (Raw(vec![255]), "string"),
+        (Value::array(vec![Null]), "array"),
+        (Value::object(vec![]), "object"), (Value::map(vec![(Int(1), Bool(true))]), "object"),
+    ] {
+        assert_eq!(type_name(&item), expected);
+        assert!(matches!(type_value(&item), Str(label) if label == expected));
     }
 }
 
@@ -368,7 +392,15 @@ pub(crate) fn map_simple(name: &str, items: &[Value]) -> Option<ResultValue> {
     }
 }
 
-fn type_value(item: &Value) -> Value {
+#[total]
+fn type_value(item: &Value) -> Value
+    ensures null { item.now.0 ≡ 0 → result ≡ (7, [ 110, 117, 108, 108 ]) }
+    ensures flag { 1 ≤ item.now.0 → item.now.0 ≤ 2 → result ≡ (7, [ 98, 111, 111, 108, 101, 97, 110 ]) }
+    ensures numeric { 3 ≤ item.now.0 → item.now.0 ≤ 6 → result ≡ (7, [ 110, 117, 109, 98, 101, 114 ]) }
+    ensures text { 7 ≤ item.now.0 → item.now.0 ≤ 9 → result ≡ (7, [ 115, 116, 114, 105, 110, 103 ]) }
+    ensures array { item.now.0 ≡ 10 → result ≡ (7, [ 97, 114, 114, 97, 121 ]) }
+    ensures object { 11 ≤ item.now.0 → result ≡ (7, [ 111, 98, 106, 101, 99, 116 ]) }
+{
     Str(type_name(item).to_string())
 }
 

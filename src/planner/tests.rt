@@ -170,6 +170,48 @@ fn plan<'e>(expr: &'e Expr, opts: &Options) -> Plan<'e> {
 }
 
 #[test]
+fn reader_labels_do_not_report_batch_execution() {
+    assert_eq!(Plan::Delimited(crate::cli_formats::RowQuery::Count).strategy(), "records");
+    for batch in [false, true] {
+        for (input, label) in [
+            (Input::Records, "records"),
+            (Input::Path(Vec::new()), "path"),
+            (Input::Fields(Vec::new(), None), "fields"),
+            (Input::Events, "events"),
+        ] {
+            assert_eq!(Plan::Regular { input, batch }.strategy(), label);
+        }
+    }
+    for (filter, bits, label) in [
+        ("select(.ok) | .n", 64, "direct"),
+        ("length", 68, "aggregate"),
+        ("{n:length}", 64, "summary"),
+        (".[0]", 80, "projected-events"),
+    ] {
+        let expr = parse(filter).unwrap();
+        assert_eq!(plan(&expr, &options(bits)).strategy(), label);
+    }
+}
+
+#[test]
+fn rejection_messages_follow_the_reason() {
+    for (reason, expected) in [
+        (Reason::Format(String::new()), ""),
+        (Reason::Format("雪\0?".to_string()), "雪\0?"),
+        (Reason::SequenceFormat, "--seq requires JSON or raw input"),
+        (Reason::RowFormat, "--max-row-bytes requires CSV or TSV input"),
+        (Reason::StreamFormat, "--stream requires JSON input"),
+        (Reason::UnsupportedLimit(Limit::Bytes),
+            "--max-group-bytes requires -s and a streamable JSON group or distinct count"),
+        (Reason::UnsupportedLimit(Limit::Groups),
+            "--max-groups requires -s and a streamable JSON group or distinct count"),
+    ] {
+        let rejection = super::Rejection { reason, category: "usage" };
+        assert_eq!(rejection.message(), expected);
+    }
+}
+
+#[test]
 fn select_can_keep_projected_fields_without_a_direct_result() {
     let opts = Options::default();
     let direct = parse("select(.ok) | .n").unwrap();
