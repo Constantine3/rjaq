@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from urllib.parse import quote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,10 +86,11 @@ class Sections(unittest.TestCase):
             Path(f".github/PULL_REQUEST_TEMPLATE{suffix}.md").write_text(
                 f"[Survey]({self.survey if suffix else history.SURVEY})\n"
                 + ("" if suffix else f"<!-- 调研 {history.SURVEY} -->\n"))
+        self.form_survey = quote(self.survey, safe=":/#")
         Path(history.FORM).write_text(
             "body:\n  - type: textarea\n    id: comparisons\n    attributes:\n"
             f"      label: Compare\n      description: |\n        [Survey]({history.SURVEY})\n"
-            f"        [调研]({self.survey})\n")
+            f"        [Survey in Simplified Chinese]({self.form_survey})\n")
         self.assertEqual(history.check_sections(), (3, 3, 2))
 
     def record(self, name):
@@ -169,7 +171,7 @@ class Sections(unittest.TestCase):
         self.reject(self.report, "[Topics]", "![Topics]", "groups.md")
         self.reject(self.report, "[Topics](benchmark-history/groups.md)",
                     '<a href="benchmark-history/groups.md"></a>', "groups.md")
-        self.reject(history.FORM, self.survey, history.SURVEY, "performance.yml")
+        self.reject(history.FORM, self.form_survey, history.SURVEY, "performance.yml")
         self.reject(history.MAP, '"report": "报告"', '"nested-groups-and-output": "报告"', "duplicate")
         self.reject(history.MAP, '"report": "报告"', '"report": "测试"', "测试")
         self.reject(history.MAP, '"zh-CN": "docs/ai-benchmarks.zh-CN.md"', '"zh-CN": null', "report")
@@ -181,8 +183,8 @@ class Sections(unittest.TestCase):
 
     def test_forms_and_pr_editor(self):
         self.reject(history.FORM, "id: comparisons", "id: notes", "performance.yml")
-        self.reject(history.FORM, "[调研]", "[Survey]", "performance.yml")
-        self.reject(history.FORM, "[调研]", "![调研]", "performance.yml")
+        self.reject(history.FORM, "[Survey in Simplified Chinese]", "[Survey]", "performance.yml")
+        self.reject(history.FORM, "[Survey in Simplified Chinese]", "![Survey in Simplified Chinese]", "performance.yml")
         self.reject(history.FORM, "[Survey]", "~~~md\n        [Survey]", "performance.yml")
         self.reject(history.FORM, history.SURVEY, history.SURVEY.split("#")[0], "performance.yml")
         self.reject(history.TEMPLATE, "<!-- 调研", "调研", "editor")

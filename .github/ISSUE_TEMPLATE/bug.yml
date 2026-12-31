@@ -1,50 +1,43 @@
-name: Bug report / 缺陷报告
-description: Report a failure, unexpected output or performance regression in rjaq. 报告错误、意外输出或性能回退。
+name: Bug report
+description: Report a failure, unexpected output or performance regression in rjaq.
 body:
   - type: markdown
     attributes:
       value: |
-        Answer once in English or Simplified Chinese.
+        **Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**
         Use synthetic data. Remove credentials, private prompts, identifiers and local paths.
-        For suspected security issues, follow [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) privately.
+        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) or the [policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md).
 
-        中英文任选其一，只需填写一次。
-        请使用模拟数据，移除凭据、私有提示词、标识符和本地路径。
-        疑似安全问题请按[安全政策](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md)私下报告。
   - type: input
     id: environment
     attributes:
-      label: rjaq version and platform / rjaq 版本和平台
+      label: rjaq version and platform
       description: |
         Include the output of `rjaq --version`, OS, CPU architecture and installation method. For a source build, include the commit.
-        请给出 `rjaq --version` 输出、操作系统、CPU 架构和安装方式。源码构建请附提交号。
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: Minimal command and input / 最小复现命令和输入
+      label: Minimal command and input
       description: |
         Include the filter, flags and smallest input that reproduces the problem.
-        请给出过滤器、参数和能复现问题的最小输入。
       render: shell
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior / 预期行为
+      label: Expected behavior
       description: |
         If this used to work, include the last working version.
-        若曾经正常，请注明最后一个正常版本。
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
-      label: Actual behavior / 实际行为
+      label: Actual behavior
       description: |
         Include stdout, stderr and exit status. For a slowdown, include input size and timings.
-        请给出标准输出、标准错误和退出码。若运行变慢，请附输入大小和耗时。
     validations:
       required: true
