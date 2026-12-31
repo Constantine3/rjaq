@@ -3,12 +3,23 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌-◌
+from Prim.Native.Nat use bit_and, ◌-◌, ◌^◌
+from native.Bits use bit_and-two-pow-sub-one, bit_and_assoc, bit_and-zero, bit_or-add-bit_and
 from native.List use drop-drop, length
-from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
+from Rattle.rjaq.crate.needs use
+    cli_formats-cbor-significand-returns-clause-fraction-goal, json-integer_prefix-loop-rest-preserved-goal
 
 -- Advancing the suffix by one drops one more byte from the input.
 pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
 json-integer_prefix-loop-rest-preserved known =
   let bytes = known.args.bytes.now in
   grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)
+
+-- The mask and hidden bit are disjoint, so their OR adds the hidden bit.
+pub cli_formats-cbor-significand-returns-clause-fraction {𝓁} :
+    cli_formats-cbor-significand-returns-clause-fraction-goal {𝓁}
+cli_formats-cbor-significand-returns-clause-fraction known =
+  let bits = known.args.bits in
+  let mask = 2 ^ 52 - 1 in
+  grind_qf (bit_and-two-pow-sub-one 52 bits, bit_and_assoc bits mask (2 ^ 52), bit_and-zero bits,
+      bit_or-add-bit_and (bit_and bits mask) (2 ^ 52))
