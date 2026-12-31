@@ -4,6 +4,7 @@ src/aggregate.rt	impl Plan::configure_groups	0	2	1	b83702b5a43fcc38fbccfc710b042
 src/aggregate.rt	impl Plan::sums_array_lengths	0	2	1	a790e6cb05ea2006454ae7d923dede2a5d315d59ddf119d70b0358b0b07de771
 src/aggregate/budget.rt	allowance	0	4	1	234b09648115cc35ac3812c0c1265953af3146527a0ec3396a29ac7daf87047f
 src/aggregate/budget.rt	buffer_capacity	0	3	1	aeee13e19079852ca3089a42e6c965c25417b2955ff45eaa66689b3ca4f83b01
+src/aggregate/budget.rt	impl Budget < '_ >::downstream	0	5	1	1ad1b5668e11e90ff54e7eaedd297fa4654ff5aa8ce7dfcf385a72ada3d074b8
 src/aggregate/budget.rt	update	0	5	1	9271e4b93db1837c1dbabf201b76303931e90abb1e521a04cfd3e29273328411
 src/aggregate/failure.rt	impl Failure::coded	0	3	1	1a7cc132016569b5298cc92a289dc388d5172f3f2edbcf5c64ea3bb04c91339d
 src/aggregate/group_index.rt	check_room	0	4	1	13b1e33005b2842d0cd53edac431946f232025aa78874caceed72e067c9e6a4d
