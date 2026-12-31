@@ -226,14 +226,24 @@ pub(crate) fn type_error(v: &Value, expected: &str) -> String {
     format!("cannot use {} as {}", diagnostic(v), expected)
 }
 
-fn array(v: &Value) -> Result<&[Value], String> {
+// The Value model retains the Array and Int tags. Check the payloads natively.
+fn array(v: &Value) -> Result<&[Value], String>
+    ensures array { elim result [ Ok _ ↦ v.now.0 ≡ 10 | Err _ ↦ v.now.0 ≢ 10 ] }
+{
     match v {
         Array(a) => Ok(a),
         _ => Err(type_error(v, "array")),
     }
 }
 
-fn text(v: &Value) -> Result<&str, String> {
+ghost { use Rattle.core.specs.Text.Utf8 as utf8 };
+
+fn text(v: &Value) -> Result<&str, String>
+    ensures string { v.now.0 ≡ 7 → (s : _) × result ≡ Ok s × s.now ≡ v.now.1 }
+    ensures raw { v.now.0 ≡ 9 → utf8.IsUtf8 v.now.1 → (s : _) × result ≡ Ok s × s.now ≡ v.now.1 }
+    ensures malformed { v.now.0 ≡ 9 → ¬ (utf8.IsUtf8 v.now.1) → (e : _) × result ≡ Err e }
+    ensures other { v.now.0 ≢ 7 → v.now.0 ≢ 9 → (e : _) × result ≡ Err e }
+{
     match v {
         Str(s) => Ok(s),
         Raw(bytes) => std::str::from_utf8(bytes).map_err(|e| e.to_string()),
@@ -241,11 +251,44 @@ fn text(v: &Value) -> Result<&str, String> {
     }
 }
 
+#[test]
+fn array_and_integer_preserve_values_and_reject_other_tags() {
+    assert!(matches!(array(&Value::array(vec![])), Ok([])));
+    let input = Value::array(vec![Int(-1), Null, Int(2)]);
+    assert!(matches!(array(&input), Ok([Int(-1), Null, Int(2)])));
+    for n in [i64::MIN, -1, 0, i64::MAX] {
+        assert!(matches!(integer(&Int(n)), Ok(i) if i == n));
+    }
+    for value in [Big("9223372036854775808".to_string()), Decimal("1.0".to_string()), Float(1.0), Null] {
+        assert!(integer(&value).is_err());
+        assert!(array(&value).is_err());
+    }
+    assert!(matches!(values::apply("min", &[], &Int(2)), Err(e) if e == "cannot use 2 as array"));
+    let big = Value::array(vec![Big("9223372036854775808".to_string())]);
+    assert!(matches!(format::apply("implode", &[], &big),
+        Err(e) if e == "cannot use 9223372036854775808 as integer"));
+}
+
+#[test]
+fn text_decodes_raw_but_never_byte_strings() {
+    for s in ["", "a\0雪"] {
+        assert!(matches!(text(&Str(s.to_string())), Ok(t) if t == s));
+        assert!(matches!(text(&Raw(s.as_bytes().to_vec())), Ok(t) if t == s));
+        assert!(text(&Bytes(s.as_bytes().to_vec())).is_err());
+    }
+    assert!(text(&Raw(vec![0xe2, 0x82])).is_err());
+    assert!(text(&Raw(vec![255])).is_err());
+    assert!(matches!(format::apply("ascii_upcase", &[], &Bytes(b"ab".to_vec())),
+        Err(e) if e == "cannot use b\"ab\" as string"));
+}
+
 fn number(v: &Value) -> Result<f64, String> {
     ops::number(v).map_err(|_| type_error(v, "number"))
 }
 
-fn integer(v: &Value) -> Result<i64, String> {
+fn integer(v: &Value) -> Result<i64, String>
+    ensures integer { elim result [ Ok _ ↦ v.now.0 ≡ 3 | Err _ ↦ v.now.0 ≢ 3 ] }
+{
     match v {
         Int(i) => Ok(*i),
         _ => Err(type_error(v, "integer")),
@@ -273,7 +316,16 @@ fn json_text(v: &Value) -> Value {
     string(data)
 }
 
-pub(crate) fn type_name(v: &Value) -> &'static str {
+// Use the Value tags from ops. The model splits false and true and retains string bytes.
+#[total]
+pub(crate) fn type_name(v: &Value) -> &'static str
+    ensures null { v.now.0 ≡ 0 → result.now ≡ [ 110, 117, 108, 108 ] }
+    ensures flag { 1 ≤ v.now.0 → v.now.0 ≤ 2 → result.now ≡ [ 98, 111, 111, 108, 101, 97, 110 ] }
+    ensures numeric { 3 ≤ v.now.0 → v.now.0 ≤ 6 → result.now ≡ [ 110, 117, 109, 98, 101, 114 ] }
+    ensures text { 7 ≤ v.now.0 → v.now.0 ≤ 9 → result.now ≡ [ 115, 116, 114, 105, 110, 103 ] }
+    ensures array { v.now.0 ≡ 10 → result.now ≡ [ 97, 114, 114, 97, 121 ] }
+    ensures object { 11 ≤ v.now.0 → result.now ≡ [ 111, 98, 106, 101, 99, 116 ] }
+{
     match v {
         Null => "null",
         Bool(_) => "boolean",
@@ -281,6 +333,21 @@ pub(crate) fn type_name(v: &Value) -> &'static str {
         Str(_) | Bytes(_) | Raw(_) => "string",
         Array(_) => "array",
         Object(_) | Map(_) => "object",
+    }
+}
+
+#[test]
+fn type_labels_are_strings_for_every_variant() {
+    for (item, expected) in [
+        (Null, "null"), (Bool(false), "boolean"), (Bool(true), "boolean"),
+        (Int(-1), "number"), (Big("9223372036854775808".to_string()), "number"),
+        (Decimal("1.0".to_string()), "number"), (Float(f64::NAN), "number"),
+        (Str(String::new()), "string"), (Bytes(vec![1]), "string"), (Raw(vec![255]), "string"),
+        (Value::array(vec![Null]), "array"),
+        (Value::object(vec![]), "object"), (Value::map(vec![(Int(1), Bool(true))]), "object"),
+    ] {
+        assert_eq!(type_name(&item), expected);
+        assert!(matches!(type_value(&item), Str(label) if label == expected));
     }
 }
 
@@ -371,7 +438,15 @@ pub(crate) fn map_simple(name: &str, items: &[Value]) -> Option<ResultValue> {
     }
 }
 
-fn type_value(item: &Value) -> Value {
+#[total]
+fn type_value(item: &Value) -> Value
+    ensures null { item.now.0 ≡ 0 → result ≡ (7, [ 110, 117, 108, 108 ]) }
+    ensures flag { 1 ≤ item.now.0 → item.now.0 ≤ 2 → result ≡ (7, [ 98, 111, 111, 108, 101, 97, 110 ]) }
+    ensures numeric { 3 ≤ item.now.0 → item.now.0 ≤ 6 → result ≡ (7, [ 110, 117, 109, 98, 101, 114 ]) }
+    ensures text { 7 ≤ item.now.0 → item.now.0 ≤ 9 → result ≡ (7, [ 115, 116, 114, 105, 110, 103 ]) }
+    ensures array { item.now.0 ≡ 10 → result ≡ (7, [ 97, 114, 114, 97, 121 ]) }
+    ensures object { 11 ≤ item.now.0 → result ≡ (7, [ 111, 98, 106, 101, 99, 116 ]) }
+{
     Str(type_name(item).to_string())
 }
 

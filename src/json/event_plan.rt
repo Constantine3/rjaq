@@ -159,7 +159,13 @@ impl Test {
 }
 
 impl EventPlan {
-    pub(super) fn all() -> Self { Self { test: Test::All, pick: Pick::Event } }
+    #[total]
+    pub(super) fn all() -> Self
+        ensures all { result.test ≡ types.json-event_plan-Test.All }
+        ensures event { result.pick ≡ types.json-event_plan-Pick.Event }
+    {
+        Self { test: Test::All, pick: Pick::Event }
+    }
 
     pub(crate) fn compile(expr: &Expr, vars: &Bindings) -> Option<Self> {
         let (head, tail) = match expr {

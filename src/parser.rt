@@ -3,6 +3,11 @@
 use crate::json::{literal, Value};
 
 use crate::cursor::{deeper, MAX_DEPTH};
+ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from native.List use drop };
+
 type Parsed<T> = Result<T, String>;
 
 #[derive(Clone, Copy, Drop)]
@@ -146,7 +151,10 @@ fn parser_word_accepts_exact_ascii_set() {
     }
 }
 
-fn guard(depth: usize) -> Parsed<()> {
+#[total]
+fn guard(depth: usize) -> Parsed<()>
+    ensures depth_limit { result ≡ Ok tt ↔ depth < 512 }
+{
     if depth >= MAX_DEPTH {
         Err("filter nesting limit exceeded".to_string())
     } else {
@@ -156,7 +164,16 @@ fn guard(depth: usize) -> Parsed<()> {
 
 // Module headers and filter expressions use the same comment rules.
 // An odd number of backslashes continues the comment over LF or CRLF.
-pub(crate) fn after_space(text: &str, pos: usize) -> usize {
+pub(crate) fn after_space(text: &str, pos: usize) -> usize
+    ensures bound { result ≤ length text.now }
+    ensures forward { pos ≤ length text.now → pos ≤ result }
+    ensures invalid { ¬ IsBoundary text.now pos → result ≡ length text.now }
+    ensures token {
+        IsBoundary text.now pos →
+        (c : ℕ) (rest : List ℕ) → IsFirst (drop pos text.now) c rest →
+        is_whitespace c ≢ true → c ≢ 35 → result ≡ pos
+    }
+{
     let mut rest = text.get(pos..).unwrap_or("");
     loop {
         rest = rest.trim_start();
@@ -174,25 +191,80 @@ pub(crate) fn after_space(text: &str, pos: usize) -> usize {
     }
 }
 
+// Byte offsets shared by the lexer and module-header tests.
+#[cfg(test)]
+pub(crate) const SPACE_CASES: [(&str, usize, usize); 18] = [
+    ("", 0, 0),
+    ("雪", 0, 0),
+    ("雪=1", 1, 5),
+    ("x雪", 2, 4),
+    ("x", 2, 1),
+    ("x", usize::MAX, 1),
+    ("a\u{2003}雪", 1, 4),
+    ("a\t\u{2003} ", 1, 6),
+    (" #eof", 0, 5),
+    (" #hi\n.", 0, 5),
+    ("#\r\n.", 0, 3),
+    ("#\\\nskip\n.", 0, 8),
+    ("#\\\\\nnext", 0, 4),
+    ("#\\\r\nskip\r\n.", 0, 10),
+    ("#\\\\\r\nnext", 0, 5),
+    ("#\\\\\\\n#\\\nignored\n.", 0, 16),
+    ("x#\\\nEOF", 1, 7),
+    ("x#\\\\\\\r\nignored\r\n  雪", 1, 18),
+];
+
+#[test]
+fn filter_space_stops_before_the_next_token() {
+    for (text, pos, expected) in SPACE_CASES {
+        assert_eq!(after_space(text, pos), expected);
+        let mut lexer = Lexer { text, pos };
+        lexer.space();
+        assert_eq!(lexer.pos, expected);
+        assert_eq!(lexer.text, text);
+    }
+}
+
 #[derive(Drop)]
 struct Lexer<'a> {
     text: &'a str,
     pos: usize,
 }
+
+ghost { from Rattle.core.specs.Sequences.Slice use Gets, HasAt };
+
 impl Lexer<'_> {
     fn error(&self, message: &str) -> String {
         format!("{} at byte {}", message, self.pos)
     }
-    fn advance(&mut self, width: usize) {
+    #[total]
+    fn advance(&mut self, width: usize)
+        ensures text { self.new.text ≡ self.old.text }
+        ensures exact { self.old.pos + width ≤ length self.old.text.now → self.new.pos ≡ self.old.pos + width }
+        ensures clamp { length self.old.text.now ≤ self.old.pos + width → self.new.pos ≡ length self.old.text.now }
+    {
         self.pos = crate::cursor::advance(self.pos, width, self.text.len());
     }
-    fn peek(&self) -> Option<u8> {
+    #[total]
+    fn peek(&self) -> Option<u8>
+        ensures byte {
+            Gets (self.now.pos < length self.now.text.now) (HasAt self.now.text.now self.now.pos) result
+        }
+    {
         self.text.as_bytes().get(self.pos).copied()
     }
     fn rest(&self) -> &str {
         self.text.get(self.pos..).unwrap_or("")
     }
-    fn take(&mut self, b: u8) -> bool {
+    #[total]
+    fn take(&mut self, b: u8) -> bool
+        ensures text { self.new.text ≡ self.old.text }
+        ensures matched {
+            result ≡ true ↔ self.old.pos < length self.old.text.now × HasAt self.old.text.now self.old.pos b
+        }
+        ensures consumed { result ≡ true → self.new.pos ≡ self.old.pos + 1 }
+        ensures unchanged { result ≡ false → self.new.pos ≡ self.old.pos }
+    {
         if self.peek() == Some(b) {
             self.advance(1);
             true
@@ -200,7 +272,17 @@ impl Lexer<'_> {
             false
         }
     }
-    fn space(&mut self) {
+    fn space(&mut self)
+        ensures input { self.new.text ≡ self.old.text }
+        ensures bound { self.new.pos ≤ length self.old.text.now }
+        ensures forward { self.old.pos ≤ length self.old.text.now → self.old.pos ≤ self.new.pos }
+        ensures invalid { ¬ IsBoundary self.old.text.now self.old.pos → self.new.pos ≡ length self.old.text.now }
+        ensures token {
+            IsBoundary self.old.text.now self.old.pos →
+            (c : ℕ) (rest : List ℕ) → IsFirst (drop self.old.pos self.old.text.now) c rest →
+            is_whitespace c ≢ true → c ≢ 35 → self.new.pos ≡ self.old.pos
+        }
+    {
         self.pos = after_space(self.text, self.pos);
     }
     fn expect(&mut self, b: u8) -> Parsed<()> {
@@ -751,4 +833,44 @@ pub(crate) fn parse_located(text: &str) -> Result<Expr, (usize, String)> {
         return Err((lex.pos, lex.error("unexpected token after filter")));
     }
     Ok(expr)
+}
+
+#[test]
+#[unconfined]
+fn expression_stops_before_the_depth_limit() {
+    assert!(guard(511).is_ok());
+    assert!(guard(512).is_err());
+    assert!(guard(usize::MAX).is_err());
+    let mut lex = Lexer { text: ". + .", pos: 0 };
+    assert!(lex.expression(0, true, 511).is_err());
+    assert_eq!(lex.pos, 2);
+    let mut lex = Lexer { text: ".", pos: 0 };
+    assert!(lex.expression(0, true, 512).is_err());
+    assert_eq!(lex.pos, 0);
+    assert!(lex.expression(0, true, 511).is_ok());
+}
+
+#[test]
+#[unconfined]
+fn punctuation_consumes_only_a_matching_byte() {
+    let mut lex = Lexer { text: "é]", pos: 1 };
+    assert_eq!(lex.peek(), Some(0xa9));
+    assert_eq!(lex.pos, 1);
+    lex.advance(1);
+    assert!(!lex.take(b','));
+    assert_eq!(lex.pos, 2);
+    assert!(lex.expect(b']').is_ok());
+    assert_eq!(lex.pos, 3);
+    assert_eq!(lex.peek(), None);
+    assert!(!lex.take(b']'));
+    assert_eq!(lex.pos, 3);
+    lex.pos = usize::MAX;
+    assert_eq!(lex.peek(), None);
+    assert!(!lex.take(0));
+    assert_eq!(lex.pos, usize::MAX);
+    lex.advance(usize::MAX);
+    assert_eq!(lex.pos, 3);
+    lex.pos = 1;
+    lex.advance(usize::MAX);
+    assert_eq!(lex.pos, 3);
 }

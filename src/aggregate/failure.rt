@@ -31,16 +31,55 @@ fn coded_failure_keeps_the_supplied_details() {
     }
 }
 
+// Each From::from inherits the trait's ensures { from_gives value result }.
 impl From<cli::Failure> for Failure {
+    ghost from_gives = {
+        λ value result.
+            result.status ≡ value.0 × result.message ≡ value.1 × result.code ≡ None
+    };
+
+    #[total]
     fn from((status, message): cli::Failure) -> Self {
         Self { status, message, code: None }
     }
 }
 
 impl From<String> for Failure {
+    ghost from_gives = {
+        λ value result.
+            result.status ≡ pos 5 × result.message ≡ value × result.code ≡ None
+    };
+
+    #[total]
     fn from(message: String) -> Self { Self::from((5, message)) }
 }
 
 impl From<&str> for Failure {
+    ghost from_gives = {
+        λ value result.
+            result.status ≡ pos 5 × result.message ≡ value.now × result.code ≡ None
+    };
+
+    #[total]
     fn from(message: &str) -> Self { Self::from(message.to_string()) }
+}
+
+#[test]
+#[unconfined]
+fn uncoded_conversions_preserve_the_message() {
+    for text in ["", "雪☃\n"] {
+        for status in [2, 5] {
+            let failure = Failure::from((status, text.to_string()));
+            assert_eq!(failure.status, status);
+            assert_eq!(failure.message, text);
+            assert_eq!(failure.code, None);
+        }
+        let progress = super::Progress { state: super::State::Failed(text.to_string()), map_error: None };
+        let Err(deferred) = progress.finish_checked() else { panic!("lost deferred failure"); };
+        for failure in [Failure::from(text), Failure::from(text.to_string()), deferred] {
+            assert_eq!(failure.status, 5);
+            assert_eq!(failure.message, text);
+            assert_eq!(failure.code, None);
+        }
+    }
 }
