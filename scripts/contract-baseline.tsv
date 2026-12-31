@@ -42,6 +42,8 @@ src/builtins/encoding.rt	nonzero_padding	0	1	1	ddc5b5118c8167db9603ef26932e5807a
 src/builtins/encoding.rt	octets	1	9	1	03736623f1f6faded9c4860bcb75dbb4be575fb920c52b0c4b2f90f22abe9cba
 src/builtins/encoding.rt	sextets	0	6	1	f3140d63ae9b1c4ab2acddef909927d3809994a1d6a15f9c6e902f87bded0fc6
 src/builtins/encoding.rt	value	0	11	1	8b3cb4096fe01025a713b46d6d9dfa078cece297aba19dde3a98904302c61c1d
+src/builtins/format.rt	bytes	0	2	0	2550243a2bdbdee208e146b8a14f4658e8dd00fbf7e1c77316c7f69d258f496e
+src/builtins/format.rt	to_boolean	0	5	0	53637acf5f577e721d7b233b430582769e5c6090956d4adc594af0041ff1a572
 src/builtins/progress.rt	after	0	6	1	84ee00e45dc027da0d960dea6ef129bf7a3a5fdf81628b5636e0c9adcb754dd2
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
