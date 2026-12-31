@@ -4,9 +4,8 @@ import random
 from html import escape as esc
 from itertools import pairwise
 from math import ceil, floor, log, log2, log10
-from statistics import median
 
-from benchmark_latency import RUNS
+from benchmark_latency import percentiles
 from stable_evidence import CLI, require
 from stable_evidence import RUNS as GROUP_RUNS
 
@@ -134,24 +133,25 @@ def latency_chart(latency, zh):
     def tr(en, cn):
         return cn if zh else en
 
-    names = sorted(CLI, key=lambda t: median(r[t]["first"]))
-    med = {t: (median(r[t]["first"]), median(r[t]["full"])) for t in names}
+    first = {t: percentiles(r[t]["first"]) for t in CLI}
+    full = {t: percentiles(r[t]["full"]) for t in CLI}
+    names = sorted(CLI, key=lambda t: first[t][0])
+    med = {t: (first[t][0], full[t][0]) for t in names}
     best = {
         t
         for t in names
         if not any(a <= med[t][0] and b <= med[t][1] and (a, b) != med[t] for a, b in med.values())
     }
-    # P95 is the nearest rank, excluding the warm-up.
-    p95s = {t: sorted(r[t]["first"])[RUNS * 95 // 100 - 1] for t in names}
-    minima = min(a for a, b in med.values()), min(p95s.values()), min(b for a, b in med.values())
+    minima = [min(column) for column in zip(*(first[t] + full[t] for t in names))]
     title = tr(
         "First-result and completion latency on 40,000 JSONL records", "从 40,000 条 JSONL 记录中提取词元数"
     )
-    alt = tr("Medians in ms, first result and completion. ", "单位为毫秒，依次为首条和整批的中位数。")
-    alt += " · ".join(f"{t} ({a:.2f}, {b:.2f})" for t, (a, b) in med.items())
+    alt = tr("First result and completion, P50 / P95 in ms. ", "依次为首条响应和整批耗时的 P50 / P95，单位为毫秒。")
+    alt += " · ".join(f"{t} ({first[t][0]:.2f} / {first[t][1]:.2f}, {full[t][0]:.2f} / {full[t][1]:.2f})"
+                      for t in names)
     fig = Figure(624, title, alt, "zh-CN" if zh else "en")
     fig.heading(14, 38, "a", tr("First result vs. completion", "首条响应与整批完成时间"))
-    fig.heading(667, 38, "b", tr("Latency distribution and percentiles", "响应延迟分布与分位数"))
+    fig.heading(667, 38, "b", tr("Latency distribution and percentiles", "延迟分布与分位数"))
     # Equal physical distances represent equal ratios on each axis.
     xl, xr, yt, yb = 103, 600, 83, 450
     X = logscale(xlo, xhi, xl, xr)
@@ -186,8 +186,9 @@ def latency_chart(latency, zh):
         x, y = X(a), Y(b)
         c = ink(t)
         fig.group(f"{t} · {a:.3f} ms / {b:.3f} ms")
-        for a_run, b_run in zip(r[t]["first"], r[t]["full"]):
-            fig.dot(X(a_run), Y(b_run), 2.25, c, 0.23)
+        for a_run, b_run in zip(r[t]["first"], r[t]["full"], strict=True):
+            slow = a_run > first[t][1] or b_run > full[t][1]
+            fig.dot(X(a_run), Y(b_run), 2.25, c, 0.12 if slow else 0.17)
         fig.marker(x, y, t, 7.5 if t in best else 6)
         dx, dy = nudges[t]
         if (dx < 0 and x < xl + 84) or (dx > 0 and x > xr - 84):
@@ -205,26 +206,19 @@ def latency_chart(latency, zh):
             MONO,
         )
         fig.endgroup()
-    # Identify the slowest first line, keeping its paired completion time.
-    tail = max(names, key=lambda t: max(r[t]["first"]))
-    outlier = max(range(RUNS), key=lambda i: r[tail]["first"][i])
-    xx, yy = X(r[tail]["first"][outlier]), Y(r[tail]["full"][outlier])
-    direction = 1 if yy < yt + 46 else -1
-    fig.line(xx - 7, yy + direction * 7, xx - 20, yy + direction * 21, ink(tail), 1.25)
-    label = tr(f"{tail}, run {outlier + 1}", f"{tail} 第 {outlier + 1} 次")
-    fig.text(xx - 25, yy + direction * 29, label, 20, ink(tail), "end")
     fig.text(158, 361, tr("Better", "更优"), 22, SOFT)
     fig.path("M187,370L144,410 M145,392L144,410L162,408", SOFT, 2.2)
     # Each observation appears once. Vertical jitter is independent of latency.
-    left, right = 749, 1134
+    left, right = 749, 1066
     dx = logscale(xlo, xhi, left, right)
     label_y = 99
     fig.text(668, label_y, tr("Tool", "工具"), 21, SOFT)
     fig.text((left + right) / 2, label_y, tr("First result, 100 runs", "首条响应（100 次）"), 21, SOFT, "middle")
-    fig.text(1234, 71, tr("First (ms)", "首条（ms）"), 21, TEXT, "middle")
-    fig.text(1382, 71, tr("Total (ms)", "整批（ms）"), 21, TEXT, "middle")
-    for xx, header in [(1209, "P50"), (1308, "P95"), (1426, "P50")]:
-        fig.text(xx, label_y, header, 21, SOFT, "end")
+    columns = (1151, 1236, 1336, 1426)
+    fig.text(1172, 71, tr("First (ms)", "首条（ms）"), 21, TEXT, "middle")
+    fig.text(1349, 71, tr("Total (ms)", "整批（ms）"), 21, TEXT, "middle")
+    for xx, header in zip(columns, ("P50", "P95", "P50", "P95")):
+        fig.text(xx, label_y, header, 21, INK, "end", 700)
     fig.line(664, 114, 1428, 114, INK, 1.65)
     grid(fig, dx, xticks, 115, yb)
     rng = random.Random(617)
@@ -233,19 +227,16 @@ def latency_chart(latency, zh):
         c = ink(t)
         fig.line(left, y, right, y, LIGHT, 1.0)
         fig.text(669, y + 8, t, 23, c if t in best else INK, weight=700 if t in best else 400, font=MONO)
-        a, b = med[t]
-        p95 = p95s[t]
-        fig.group(f"{t} · P50 {a:.3f} ms · P95 {p95:.3f} ms")
-        coords = [(dx(timing), y + rng.uniform(-13, 13)) for timing in r[t]["first"]]
-        for x, yy in coords:
-            fig.dot(x, yy, 2.6, c, 0.38)
-        if t == tail:
-            ox, oy = coords[outlier]
-            fig.text(ox - 12, oy + 5, f"{r[t]['first'][outlier]:.2f}", 19, ink(t), "end")
-        fig.line(dx(a), y - 17, dx(a), y + 17, BG, 6.4)
-        fig.line(dx(a), y - 17, dx(a), y + 17, c, 3.5)
+        p50, p95 = first[t]
+        fig.group(f"{t} · P50 {p50:.3f} ms · P95 {p95:.3f} ms")
+        for timing in r[t]["first"]:
+            fig.dot(dx(timing), y + rng.uniform(-9, 13), 2.6, c, 0.15 if timing > p95 else 0.25)
+        # Give the P95 triangle its own vertical space so ties remain legible.
+        fig.line(dx(p50), y - 10, dx(p50), y + 16, BG, 7)
+        fig.line(dx(p50), y - 10, dx(p50), y + 16, c, 4.2)
+        fig.path(f"M{f(dx(p95))},{y - 6}l-8,-13h16Z", BG, 1.5, c)
         fig.endgroup()
-        for j, (x, v) in enumerate([(1209, a), (1308, p95), (1426, b)]):
+        for j, (x, v) in enumerate(zip(columns, first[t] + full[t])):
             win = v == minima[j]
             fig.text(x, y + 8, f"{v:.2f}", 23, c if win else INK, "end", 700 if win else 400)
     fig.line(664, yb, 1428, yb, INK, 1.65)
@@ -270,8 +261,8 @@ def latency_chart(latency, zh):
         13,
         604,
         tr(
-            "Log scales. One dot per run. (a) Large symbols show medians. Shading marks times worse on both axes than at least one tool. (b) Lines show medians.",
-            "时间轴采用对数刻度，每个小点为一次测量。(a) 大标记为中位数，阴影区表示两项均慢于至少一种工具。(b) 竖线为中位数。",
+            "Log scales. Each dot is one run. (a) Large markers show medians. (b) Vertical bars mark P50 and triangles mark P95 for the first result.",
+            "时间轴采用对数刻度，每个小点为一次测量。(a) 大标记表示中位数。(b) 竖线和倒三角分别表示首条响应延迟的 P50 和 P95。",
         ),
         20,
         TEXT,
@@ -361,8 +352,8 @@ def workloads_chart(data, zh):
         "每项任务的耗时和峰值常驻内存中位数。下划线标注各列最小值。",
     )
     fig = Figure(630, title, desc, "zh-CN" if zh else "en")
-    fig.heading(12, 39, "a", tr("Elapsed time (ms)", "整批耗时（ms）"))
-    fig.heading(753, 39, "b", tr("Peak resident memory (MiB)", "峰值常驻内存（MiB）"))
+    fig.heading(12, 39, "a", tr("Median elapsed time (ms)", "整批耗时中位数（ms）"))
+    fig.heading(753, 39, "b", tr("Median peak RSS (MiB)", "峰值常驻内存中位数（MiB）"))
     w = 121
     h = 48
     top = 128
