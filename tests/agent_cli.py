@@ -1622,6 +1622,46 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((short.returncode, short.stdout), (5, b""))
             self.assertEqual(json.loads(short.stderr)["code"], "group_budget_exceeded")
 
+    def test_downstream_group_uses_the_shared_budget(self):
+        first = "group_by(.id) | map(.[0].x)"
+        both = first + " | group_by(.) | map(length)"
+        flags = ["-cs", "--json-errors", "--group-stats", "--max-group-bytes"]
+        data = "".join('{"id":%d,"x":%d}\n' % (i, i % 3) for i in range(8))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "logs.json").write_text(data)
+            for limit, policy, query, status, expected in [
+                (1024, ["--no-spill"], first, 0, b"[0,1,2,0,1,2,0,1]\n"),
+                (1024, ["--no-spill"], both, 5, b""),
+                (1024, ["--spill-dir", "missing"], both, 2, b""),
+                (1024, ["--spill-dir", "."], both, 0, b"[3,3,2]\n"),
+                (4096, ["--no-spill"], both, 0, b"[3,3,2]\n"),
+            ]:
+                with self.subTest(limit=limit, policy=policy, query=query):
+                    p = run(self.program, [*flags, str(limit), *policy, query, "logs.json"], cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (status, expected))
+                    self.assertEqual(os.listdir(tmp), ["logs.json"])
+                    event = json.loads(p.stderr)
+                    self.assertEqual(event["file"], "logs.json")
+                    if status:
+                        reason = ("io", "spill_io_error") if status == 2 else ("evaluation", "spill_disabled")
+                        self.assertEqual((event["kind"], event["status"]), ("diagnostic", status))
+                        self.assertEqual((event["category"], event["code"]), reason)
+                        continue
+                    self.assertEqual(event["kind"], "group-stats")
+                    self.assertEqual(event["group_count"], 8)
+                    self.assertEqual(event["output_rows"], 1)
+                    self.assertEqual(event["output_bytes"], len(expected))
+                    self.assertEqual(event["limit_bytes"], limit)
+                    self.assertLessEqual(event["peak_bytes"], limit)
+                    if query == both:
+                        self.assertGreater(event["peak_pipeline_bytes"], 0)
+                    else:
+                        self.assertEqual(event["peak_pipeline_bytes"], 0)
+                    if policy == ["--spill-dir", "."]:
+                        self.assertGreater(event["spill_bytes"], 0)
+                    else:
+                        self.assertEqual(event["spill_bytes"], 0)
+
     def test_nested_group_remaining_budget(self):
         query = "group_by(.k) | map({key:.[0].k, items: (group_by(.s)|map(.[0].n))}) | .[]"
         flags = ["-cs", "--max-group-bytes", "512", "--group-stats"]

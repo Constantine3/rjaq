@@ -151,7 +151,16 @@ impl Budget<'_> {
         if self.later { self.stats.pipeline.resize(old, new); }
     }
 
-    pub(super) fn downstream(self) -> Self { Self { later: true, ..self } }
+    #[total]
+    pub(super) fn downstream(self) -> Self
+        ensures downstream { result.later ≡ true }
+        ensures limit { result.limit ≡ self.limit }
+        ensures spill { result.no_spill ≡ self.no_spill }
+        ensures directory { result.dir ≡ self.dir }
+        ensures stats { result.stats ≡ self.stats }
+    {
+        Self { later: true, ..self }
+    }
 
     pub(crate) fn charge(self, meter: &Meter, old: usize, new: usize) {
         self.stats.total.resize(old, new);
@@ -173,6 +182,32 @@ impl Budget<'_> {
     // spare capacity, use direct file I/O instead of an implicit 8 KiB.
     pub(crate) fn io_capacity(self) -> usize {
         buffer_capacity(self.limit, self.allowance(0))
+    }
+}
+
+#[test]
+fn downstream_keeps_the_policy_and_live_meters() {
+    for limit in [0, 1, usize::MAX] {
+        for no_spill in [false, true] {
+            let stats = Stats::default();
+            let first = Budget { limit, dir: "spill", no_spill, stats: &stats, later: false };
+            let second = first.downstream();
+            let third = second.downstream();
+            for stage in [second, third] {
+                assert!(stage.later);
+                assert_eq!(stage.limit, limit);
+                assert_eq!(stage.dir, "spill");
+                assert_eq!(stage.no_spill, no_spill);
+            }
+            second.resize(0, limit);
+            assert_eq!(stats.total.current.get(), limit);
+            assert_eq!(stats.pipeline.current.get(), limit);
+            third.resize(limit, 0);
+            assert_eq!(stats.total.current.get(), 0);
+            assert_eq!(stats.pipeline.current.get(), 0);
+            assert_eq!(stats.total.peak.get(), limit);
+            assert_eq!(stats.pipeline.peak.get(), limit);
+        }
     }
 }
 
