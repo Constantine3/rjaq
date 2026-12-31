@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+from math import log
 import os
 from pathlib import Path
 import runpy
@@ -104,7 +105,9 @@ class DisplayChecks(unittest.TestCase):
         # This integration case uses the checkout's current links and review records.
         self.data = fixture(benchmark_latency.active_directory())
         latency = benchmark_latency.load_latency(self.data)
-        reading = median(latency["samples"]["rjaq"]["first"])
+        timings = latency["samples"]["rjaq"]["first"]
+        reading = median(timings)
+        p95 = sorted(timings)[94]
         for path in Path("docs").glob("stable-*-benchmarks*.svg"):
             path.unlink()
         Path("docs", TOOLS).touch()
@@ -121,6 +124,7 @@ class DisplayChecks(unittest.TestCase):
         self.assertEqual(len(pictures), 2 * len(self.data["groups"]))
         for page in self.homes:
             self.assertIn(f"**{reading:.2f} ms**", page.read_text())
+            self.assertIn(f"P95{' 为' if 'zh-CN' in page.name else ''} **{p95:.2f} ms**", page.read_text())
             self.assertNotIn("21.25 MiB", page.read_text())
         for suffix in ("", ".zh-CN"):
             report = Path(f"docs/stable-comparison{suffix}.md").read_text()
@@ -191,9 +195,16 @@ class DisplayChecks(unittest.TestCase):
             for radius in ("2.25", "2.6"):
                 self.assertEqual(sum(dot.get("r") == radius for dot in dots), 700)
             labels = [node.text for node in first.findall(".//{*}text")]
-            for value in ("0.73", "0.79", "57.18", "5.14", "12.14"):
+            for value in ("0.73", "0.79", "57.18", "61.52", "5.14", "5.45"):
                 self.assertIn(value, labels)
+            self.assertEqual([s for s in labels if s in ("P50", "P95")], ["P50", "P95"] * 2)
+            self.assertNotIn("12.14", labels)
+            self.assertNotRegex(" ".join(first.getroot().itertext()), r"(?i)\brun\s+\d+|第\s*\d+\s*次")
             matrix = ElementTree.parse(f"docs/benchmark-workloads{suffix}.svg")
+            headings = [n.text for n in matrix.findall("{*}text")
+                        if n.text.startswith(("Median ", "整批耗时", "峰值常驻内存"))]
+            self.assertEqual(len(headings), 2)
+            self.assertTrue(all(("中位数" if suffix else "Median") in s for s in headings))
             cells = matrix.findall("{*}g")
             self.assertEqual(len(cells), 5 * 2 * 2)
             winners = [g.find("{*}text").text for g in cells if g.find("{*}path") is not None]
@@ -207,6 +218,40 @@ class DisplayChecks(unittest.TestCase):
             rows = [[node.text for node in row.findall("{*}text")] for row in svg.findall("{*}g")]
             self.assertEqual(rows, [["rjaq", "3.12"], ["qj", "6.75"]])
             self.assertNotRegex(image.read_text(), r"21\.25|15\.75|1\.2\.3|mismatch|unsupported")
+
+    def test_latency_tails_stay_in_both_plots_without_callouts(self):
+        latency = benchmark_latency.load_latency(self.data)
+        # Different runs have the largest first and total times. Neither is a percentile.
+        times = latency["samples"]["qj"]
+        times["first"] = [14.0] + [1.0] * 50 + [2.0] * 44 + [3.0] + [4.0] * 4
+        times["full"] = [30.0] * 50 + [31.0] * 44 + [32.0] + [33.0] * 4 + [204.25]
+        self.assertEqual(benchmark_latency.percentiles(times["first"]), (1.5, 3.0))
+        self.assertEqual(benchmark_latency.percentiles(times["full"]), (30.5, 32.0))
+        with self.assertRaisesRegex(ValueError, "all latency trials"):
+            benchmark_latency.percentiles(times["first"][1:])
+        for zh in (False, True):
+            chart = ElementTree.fromstring(stable_report.latency_chart(latency, zh))
+            groups = [node for node in chart.findall("{*}g") if node.find("{*}title").text.startswith("qj ")]
+            scatter, distribution = groups
+            for group in groups:
+                dots = group.findall("{*}circle")
+                self.assertEqual(len(dots), 100)
+                self.assertGreater(float(dots[0].get("fill-opacity")), 0)
+                self.assertLess(float(dots[0].get("fill-opacity")), float(dots[1].get("fill-opacity")))
+                self.assertEqual(dots[0], max(dots, key=lambda dot: float(dot.get("cx"))))
+            # The late completion must remain paired with the last first-result observation.
+            paired = scatter.findall("{*}circle")
+            self.assertEqual(paired[-1], min(paired, key=lambda dot: float(dot.get("cy"))))
+            labels = [node.text for node in chart.findall(".//{*}text")]
+            self.assertNotIn("14.00", labels)
+            self.assertNotIn("204.25", labels)
+            row = list(chart).index(distribution)
+            self.assertEqual([node.text for node in list(chart)[row + 1:row + 5]],
+                             ["1.50", "3.00", "30.50", "32.00"])
+            _, bar, triangle = distribution.findall("{*}path")
+            for mark, expected in ((bar, 1.5), (triangle, 3.0)):
+                x = float(mark.get("d").split(",")[0][1:])
+                self.assertAlmostEqual(x, 749 + (1066 - 749) * log(expected / 0.45) / log(15.4 / 0.45), places=3)
 
     def test_latency_rejects_wrong_artifacts_and_tampered_samples(self):
         root = Path("docs") / benchmark_latency.LEGACY
@@ -243,10 +288,14 @@ class DisplayChecks(unittest.TestCase):
         for dot in dots:
             x, y = float(dot.get("cx")), float(dot.get("cy"))
             if dot.get("r") == "2.6":
-                self.assertTrue(749 <= x <= 1134)
+                self.assertTrue(749 <= x <= 1066)
             else:
                 self.assertTrue(103 <= x <= 600 and 83 <= y <= 450)
-        self.assertIn("18.00", [label.text for label in chart.findall(".//{*}text")])
+        self.assertNotIn("18.00", [label.text for label in chart.findall(".//{*}text")])
+        for radius, left, right in (("2.25", 103, 600), ("2.6", 749, 1066)):
+            xs = [float(dot.get("cx")) for dot in dots if dot.get("r") == radius]
+            self.assertEqual(len(xs), 700)
+            self.assertAlmostEqual(max(xs), left + (right - left) * log(18 / 0.18) / log(19.8 / 0.18), places=3)
         latency = benchmark_latency.load_latency(self.data)
         # A single tool can win both metrics. The boundary must follow it.
         latency["samples"]["qj"]["first"] = [0.5] * 100
@@ -307,7 +356,7 @@ class DisplayChecks(unittest.TestCase):
     def test_same_invention_in_both_languages(self):
         stable_report.comparison(self.data, write=True)
         originals = [page.read_text() for page in self.homes]
-        for old, new in [("0.73 ms", "0.01 ms"), ("40,000", "30,013"), ("JSONL", "BFCL"),
+        for old, new in [("0.73 ms", "0.01 ms"), ("0.79 ms", "0.01 ms"), ("40,000", "30,013"), ("JSONL", "BFCL"),
                          (".usage.total_tokens", ".usage.other"), ("AMD EPYC", "AMD EPYC · fastest")]:
             with self.subTest(change=new):
                 for path, text in zip(self.homes, originals):

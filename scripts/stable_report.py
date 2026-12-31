@@ -3,7 +3,6 @@
 from html import escape, unescape
 from pathlib import Path
 import re
-from statistics import median
 from textwrap import wrap
 from math import ceil, floor, log10
 from xml.etree import ElementTree
@@ -258,8 +257,8 @@ def figure_path(name, suffix):
 
 def latency_embed(suffix, *, homepage=False):
     path = figure_path("latency", suffix)
-    alt = ("七种命令行工具的首条响应延迟、整批完成时间和首条延迟分布" if suffix else
-           "First result, completion time and first-result latency distribution for seven CLI tools")
+    alt = ("七种命令行工具首条响应和整批耗时的中位数与 P95" if suffix else
+           "Median and P95 times to first result and completion for seven CLI tools")
     return f"![{alt}]({path if homepage else path.name})"
 
 
@@ -290,14 +289,20 @@ def overview(latency, suffix):
         latency_embed(suffix),
         ("从启动进程前开始计时，读取端收到输出管道中的第一个换行符时记下首条延迟，"
          "读完两个输出流并等待进程退出后记下整批耗时。每次都核对完整输出、空标准错误和成功退出码。"
-         "P50 是中位数，P95 取升序第 95 项。虚线表示帕累托前沿。" if zh else
+         "P50 是中位数，P95 取升序第 95 项。" if zh else
          "Timing starts before launch. The reader records the first newline on the output pipe, "
          "then drains both streams and waits for exit. Every run must match all output bytes, "
          "write nothing to stderr and exit successfully. P50 is the median and P95 is the 95th "
-         "ordered observation. The dashed line marks the Pareto frontier."),
-        ("只绘制 `regular` 组的正式测量。第 0 轮预热和 `pause` 组单独保留。"
+         "ordered observation."),
+        ("左图的大标记表示中位数，虚线表示帕累托前沿。阴影区内的点在两项指标上都落后于至少一种工具。"
+         "右图的竖线和倒三角分别标出首条响应延迟的 P50 和 P95。" if zh else
+         "On the left, large markers show medians and the dashed line marks the Pareto frontier. "
+         "In the shaded area, at least one tool is faster on both measures. On the right, vertical bars "
+         "and triangles mark P50 and P95 for the first result."),
+        ("每个浅色点代表一次 `regular` 正式测量，所有点都参与统计。第 0 轮预热和 `pause` 组单独保留。"
          f"两次实验的{difference}不同，请在各图内比较。" if zh else
-         "Only measured `regular` runs appear here. The log also retains round 0 and separate `pause` trials. "
+         "Each faint dot represents one measured `regular` run. All these runs count toward the percentiles. "
+         "The log also retains round 0 and separate `pause` trials. "
          f"Compare within each figure. The two experiments differ in {difference}."),
         latency_links(zh, latency["directory"]),
         "## 五项任务的耗时和内存" if zh else "## Time and memory across five workloads",
@@ -330,8 +335,8 @@ def report(data, suffix, latency):
                           if zh else "Each column uses the same command with a file redirected to stdin. "
                           "Cells show medians of 5 runs. Underlining marks column minima. Color shows the ratio "
                           "to each minimum on a log scale. Mismatches and failures remain visible and unranked."))
-            parts.append(f"![五项任务的整批耗时和峰值常驻内存]({matrix})" if zh else
-                         f"![Elapsed time and peak RSS across five workloads]({matrix})")
+            parts.append(f"![五项任务的整批耗时与峰值常驻内存中位数]({matrix})" if zh else
+                         f"![Median elapsed time and peak RSS across five workloads]({matrix})")
         parts.append(f'[{"测量条件" if zh else "Run details"}]({data["manifest"]}) · '
                      f'[{"程序和命令" if zh else "Programs and commands"}]({TOOLS}) · '
                      f'[{"全部样本和失败记录" if zh else "All samples and failures"}]({data["raw"]})')
@@ -454,17 +459,17 @@ def highlight(data, suffix, latency):
                 if suffix else f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
                 "(docs/ai-benchmarks.md#stable-releases).")
     count = f'{WORKLOADS["projection"]["records"]:,}'
-    first = f'{median(latency["samples"]["rjaq"]["first"]):.2f} ms'
+    p50, p95 = benchmark_latency.percentiles(latency["samples"]["rjaq"]["first"])
     runs = benchmark_latency.RUNS
     chart = latency_embed(suffix, homepage=True)
     conditions = f'{latency["date"]} · {data["platform"]} · {data["cpu"]}'
     if suffix:
         return (f"从 {count} 条 JSONL 记录提取 `.usage.total_tokens` 时，稳定版 rjaq 返回首条完整结果的"
-                f"延迟中位数为 **{first}**（{runs} 次测量）。\n\n{chart}\n\n"
+                f"延迟中位数为 **{p50:.2f} ms**，P95 为 **{p95:.2f} ms**（{runs} 次测量）。\n\n{chart}\n\n"
                 f"{conditions} · {data['cores']} 个逻辑 CPU · 文件输入，管道输出，默认缓冲。"
                 f"[完整对比、命令和原始样本]({target})")
     return (f"Extracting `.usage.total_tokens` from {count} JSONL records, stable rjaq returned the first "
-            f"complete line in **{first}** (median of {runs} runs).\n\n{chart}\n\n"
+            f"complete line in a median of **{p50:.2f} ms** (P95 **{p95:.2f} ms** over {runs} runs).\n\n{chart}\n\n"
             f"{conditions} · {data['cores']} logical CPUs · File input, piped output, default buffering. "
             f"[Full comparison, commands and samples]({target})")
 

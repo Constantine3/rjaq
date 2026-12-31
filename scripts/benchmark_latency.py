@@ -5,6 +5,7 @@ from math import isfinite
 from pathlib import Path
 import random
 import re
+from statistics import median
 
 from benchmark_history import load_inventory
 from stable_evidence import CLI, SEED, WORKLOADS, digest, read_json, require, sha
@@ -15,6 +16,13 @@ RUNS = 100
 ROUNDS = {"regular": RUNS, "pause": 5}
 FIELDS = ("version", "url", "sha256", "files")
 FIRST_INPUT = "f0fb6b6c3fce041d19ec4a53e9640616cf55c81dbcdcb10fcf9a13d8bc7fe3ff"
+
+
+def percentiles(values):
+    """Use all measured trials. The nearest-rank P95 is the 95th of 100 observations."""
+    require(len(values) == RUNS, "Expected all latency trials")
+    ordered = sorted(values)
+    return median(ordered), ordered[(95 * RUNS + 99) // 100 - 1]
 
 
 def active_directory(root=Path(".")):
