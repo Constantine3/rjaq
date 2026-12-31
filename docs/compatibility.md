@@ -132,6 +132,16 @@ handler never run. jq 1.8.2 agrees on the first command but prints
 `1`, `9`, `2` on the second. rjaq 0.19.0 reported an invalid path after
 `1` on the first command (status 5) and printed `1`, `9`, `2` on the second.
 
+A jump in the target of `|=` skips its right-hand side. The jump also works
+in `del` and in assignments such as `=`, `+=` and `//=`, which evaluate
+their right-hand side first.
+
+For a single JSON file, `label $out | ((break $out) |= 3)` produces no
+output. **`-i` empties the input file and `-o` empties the destination**,
+even when `-e` returns 4. To cancel replacement, use an uncaught
+`error("stop")` in place of `break $out`. To keep skipped records unchanged,
+use `if .skip then . else (.v |= . + 1) end`.
+
 ## Scripting options
 
 The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)
