@@ -10,6 +10,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- On Linux x86-64, `rjaq --version` and small queries now start with a
+  256 MiB [address space or data segment limit](docs/guide.md#start-under-a-process-memory-limit)
+  applied separately. Rattle's generic tables have 192 MiB of space, down
+  from 256 MiB. Filling the tables can still terminate the process.
+
 - A [`break` on the left of `|=`](docs/compatibility.md#breaking-from-an-update-target)
   now keeps earlier output, skips the updater and exits the matching label.
   As in jaq 3.2.0, `try` lets the jump pass through.

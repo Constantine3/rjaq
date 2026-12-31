@@ -220,6 +220,11 @@ The [raw observations](../docs/benchmarks/jsonl-threads/samples.jsonl) include
 output hashes and exit codes. The medians describe this sample. They do not
 establish a portable speedup or a tail-latency bound.
 
+Peak RSS cannot tell us whether Linux can load the executable. The current
+[build](../BUILD.bazel) reserves 192 MiB for generic tables. The
+[startup tests](../tests/agent_cli.py) apply 256 MiB address space and data
+segment limits separately. The verdict permits an abort if the tables fill.
+
 ## Conclusion
 
 A callback can expose a signal even when no value reaches stdout. Accounting for the
