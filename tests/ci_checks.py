@@ -1105,7 +1105,7 @@ def dispatch(tests, steps):
 
 def offline_steps(work):
     def check_inputs():
-        for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs", "paper"):
+        for directory in ("src", "scripts", "docs", "Formula", ".github", "examples", "tests", "proofs", "specs", "paper"):
             shutil.copytree(ROOT / directory, work / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
             shutil.copy(path, work)

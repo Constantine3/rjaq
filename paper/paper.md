@@ -7,6 +7,8 @@ prefix. An implementation that streams results to a callback must also respect t
 at which the callback stops. We give a relational account of this boundary in rjaq,
 a jq interpreter written in Rattle. With AnTT we connect finite streams to production
 callbacks and show how a check of output values alone can miss a lost error.
+For a finite source, we show when serial execution can resume at the first uncommitted
+record while preserving all output through the first error.
 We then study ordered workers on JSON Lines files. In a controlled comparison,
 workers shorten elapsed time for field extraction and lengthen it for sparse selection.
 The two workloads read identical bytes. Time to first result and peak memory increase in both.
@@ -34,7 +36,7 @@ first-result latency and memory when a user requests workers?
 We study the jq subset in Färber’s revised specification [[1]](https://arxiv.org/pdf/2403.20132v2).
 The small reference interpreter ujq shares a parser with jaq. Agreement with either has
 limits as an independent check. We start with an already resolved filter. Our evidence
-concerns rjaq. The proof argument addresses Q1 at individual evaluator boundaries.
+concerns rjaq. The proof argument addresses Q1 at evaluator boundaries and across records.
 The experiment addresses Q2 on an archived development build. Scheduler equivalence
 remains a separate obligation.
 
@@ -114,7 +116,7 @@ for `jq.comma` and `jq.pipe`. The product path dispatches values and signals.
 Ordinary evaluation dispatches values and returns unhandled signals directly.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 4/13 (30.77%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 5/13 (38.46%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -124,6 +126,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
+| `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
 [Main CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) verified the first four rules
@@ -145,6 +148,41 @@ stop       emit(1) fault(19) fault(17)
 The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
+
+### Serial execution and continuation
+
+The `rjaq.stream` refinement extends the stream model in §4 of [[1]](https://arxiv.org/pdf/2403.20132v2)
+to one finite JSON source on the `records` path without `--slurp`, `--null-input` or shortcuts.
+In (4), $M(x)$ expands an input event $x$ to a record’s finite result stream or, for a read failure $e$, to
+$[\operatorname{fault}(e)]$. Observation stops at the first fault.
+
+```math
+\begin{aligned}
+\operatorname{serial}([])&=[] \\
+\operatorname{serial}(x::s)&=M(x)\mathbin{+\!+}\operatorname{serial}(s)
+\end{aligned}
+\tag{4}
+```
+
+The [production loop](../src/main.rt) `serial_records` calls `next_input` and `apply`.
+The [contract](../specs/Lib.antt) pairs each read with a visit of that value up to EOF
+or first failure. Source position and output boundaries are assumptions per occurrence.
+Given record-local $M$ and successful writes, `serial-resume` composes the `Run Record`
+prefix and suffix. A failing visit retains its earlier output. An empty suffix preserves
+the last status. In `hidden-eof` both callbacks keep the same unit state. On `true`, `false`
+and EOF, `(., .) | .` emits `true true false false` and ends with status 1.
+
+For `.v, .v[]` on `{"v":[6,1]}`, `{"v":4}` and `[1,]`, the CLI emits `[6,1]`, `6`, `1`
+and `4` before the evaluation error. Reversing the last two inputs gives an input
+error on line 2 at byte 3, with no `4`. Both exits have status 5.
+
+A mutant reads the second record and applies the first again. It fails the loop
+preservation obligation `serial_records-records-preserved`. For `(., .) | .`
+on `1`, `2` and `3`, both runs print six lines and exit 0. Byte comparisons on stdin
+and a regular file distinguish `1 1 2 2 3 3` from `1 1 1 1 3 3`.
+[Plan eligibility](https://github.com/Constantine3/rjaq/issues/823) and
+[worker ordering and handoff](https://github.com/Constantine3/rjaq/issues/824)
+remain separate obligations.
 
 ### Interpreting coverage
 
@@ -229,15 +267,17 @@ segment limits separately. The verdict permits an abort if the tables fill.
 
 A callback can expose a signal even when no value reaches stdout. Accounting for the
 consumer’s state and stop decision lets us check this behavior at selected evaluator
-boundaries. For the measured JSON Lines workloads, earlier completion can come at the
-cost of a later first result and higher peak memory.
+boundaries. Across records, a correctly positioned reader and record-local evaluation
+preserve the ordered prefix and first error when writes succeed. For the measured JSON
+Lines workloads, earlier completion can come at the cost of a later first result and
+higher peak memory.
 
 Let a serial consumer stop after a prefix. An ordered worker implementation must
 commit the same prefix exactly once, return the same signal and discard speculative
 later results. In particular, if an oversized record forces fallback, the first
 resumed record must follow the last committed record without a gap or a duplicate.
-A proof would need an invariant relating worker offsets, buffered results and the
-committed prefix. A timing experiment cannot provide that invariant.
+Discharging the reader-position assumption requires an invariant relating worker
+offsets, buffered results and the committed prefix. A timing experiment cannot provide that invariant.
 
 ## Reproducibility
 
