@@ -84,6 +84,9 @@ src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
 src/json.rt	impl < S : Source > Reader < S >::offset	0	2	1	3373e2487a8d7acd79d60f34608445c19753b099402c0e697132c00820b516d1
+src/json.rt	impl Fields::edit	0	2	1	86eb5fad49e1efc0b8c0a595eb17a032418319537972f2dc49bce9ed55989680
+src/json.rt	impl Fields::new	0	2	1	aba81fb121b61131c2637778d51be3f6db4a6fbeaae29b2fb85fd46401844ad9
+src/json.rt	impl MapFields::edit	0	2	1	3049f292829fe74c66f2bb49e5800388510e902e5c7405136d13f05fcc3278e1
 src/json.rt	impl MapFields::indexed	0	1	1	3f6aaf38af8eb74c582623382950e88fc8fd7d8284b55e073d0b3dea275bc18b
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
