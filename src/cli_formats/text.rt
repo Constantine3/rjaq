@@ -5,6 +5,12 @@ use crate::cli;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
 
+ghost { from Rattle.core.specs.Text.Str.Pattern use EndIs, IsAmong, StripsAll };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+ghost { from Rattle.core.specs.Traits.Cmp use list_eq, is_eq, nat_cmp };
+ghost { from native.List use drop };
+
 mod scalar_rules;
 mod toml_lines;
 mod yaml_lines;
@@ -642,12 +648,37 @@ fn item(s: &str) -> bool
     s == "-" || s.starts_with("- ") || s.starts_with("-\t")
 }
 
-fn explicit_key(s: &str) -> Option<&str> {
-    let rest = s.strip_prefix('?')?;
-    if rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t') {
-        Some(rest.trim_start_matches(horizontal))
+// Literal patterns expose the delimiter bytes to the proof. The trim set
+// contains exactly the two separators accepted by horizontal.
+#[total]
+fn explicit_key(s: &str) -> Option<&str>
+    ensures accepted {
+        let rest = drop 1 s.now in
+        result ≢ None ↔ (take 1 s.now ≡ [ 63 ] ×
+            (length rest ≡ 0 ⊎ take 1 rest ≡ [ 32 ] ⊎ take 1 rest ≡ [ 9 ]))
+    }
+    ensures key {
+        (key : _) → result ≡ Some key →
+        StripsAll (EndIs IsFirst (IsAmong [ 32, 9 ])) drop (drop 1 s.now) key.now
+    }
+{
+    let rest = s.strip_prefix("?")?;
+    if rest.is_empty() || rest.starts_with(" ") || rest.starts_with("\t") {
+        Some(rest.trim_start_matches(&[' ', '\t']))
     } else {
         None
+    }
+}
+
+#[test]
+fn explicit_key_only_trims_horizontal_separators() {
+    for (text, expected) in [
+        ("", None), ("x?", None), ("?x", None), ("?", Some("")),
+        ("? x", Some("x")), ("?\t x ", Some("x ")), ("? \t ", Some("")),
+        ("?\n", None), ("?\r", None), ("?\u{2003}x", None),
+        ("? \u{2003}x", Some("\u{2003}x")), ("?\t雪", Some("雪")),
+    ] {
+        assert_eq!(explicit_key(text), expected);
     }
 }
 
@@ -794,10 +825,35 @@ fn block(lines: &[Line], pos: &mut usize, depth: usize, anchors: &mut Anchors) -
 
 // A marker must start a physical line, so indented document-like
 // text in a block scalar stays part of that document.
-fn marker(line: &[u8], prefix: &[u8]) -> bool {
+#[total]
+fn marker(line: &[u8], prefix: &[u8]) -> bool
+    ensures delimiter {
+        let len = length prefix.now in
+        let rest = drop len line.now in
+        result ≡ true ↔
+          (len ≤ length line.now ×
+           list_eq (λ x y. is_eq (nat_cmp x y)) (take len line.now) prefix.now ≡ true ×
+           (length rest ≡ 0 ⊎ HasAt rest 0 32 ⊎ HasAt rest 0 9 ⊎ HasAt rest 0 13 ⊎ HasAt rest 0 10))
+    }
+{
     line.strip_prefix(prefix).is_some_and(|rest| {
         matches!(rest.first(), None | Some(b' ' | b'\t' | b'\r' | b'\n'))
     })
+}
+
+#[test]
+fn document_marker_checks_the_following_byte() {
+    assert!(marker(b"", b""));
+    assert!(marker(b"---", b"---"));
+    assert!(marker(b"... # end", b"..."));
+    assert!(!marker(b"--", b"---"));
+    assert!(!marker(b" ---", b"---"));
+    assert!(!marker(b"---x", b"---"));
+    for byte in 0u8..=255 {
+        let expected = matches!(byte, b' ' | b'\t' | b'\r' | b'\n');
+        assert_eq!(marker(&[b'-', b'-', b'-', byte], b"---"), expected);
+        assert_eq!(marker(&[byte], b""), expected);
+    }
 }
 
 pub(crate) fn next_yaml(input: &str, pos: &mut usize) -> Result<Option<Value>, String> {
