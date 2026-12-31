@@ -46,9 +46,11 @@ src/builtins/progress.rt	after	0	6	1	84ee00e45dc027da0d960dea6ef129bf7a3a5fdf816
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
 src/builtins/time.rt	checked_micros	0	1	0	e985964550d63456e0a501c255b4eaf4f210a56629f62b4ab40a29caf9209113
+src/builtins/time.rt	field_width	0	1	0	c98d3330f2f43553c37525fbd5cdda5750fa9b85b2c4802004f945ca41561bf2
 src/builtins/time.rt	impl Date::ordinal	0	1	0	d5657052d2e70eb6a872020535080c864ca9458fc49746fea841f1d4a7f7c0e1
 src/builtins/time.rt	impl Date::weekday	0	1	0	77dbfb54a4fcc0cddbf92f6c20c5552c1a43c147e42635d063bf4f8a0192d567
 src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9209ebedab41b0dc08174e
+src/builtins/time.rt	named_field	0	4	0	494d4af99e7811a430c0ef789993513e6588c11cf5832b0205b97b67ece3b155
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
 src/cli_formats.rt	whole_text	0	1	1	48c17734f2db687aa7d0343f2ecf6fa985aa2c73416923b6d4b70e9fb7439289
 src/cli_formats/cbor.rt	chunk_action	0	3	1	706952f16f685b9f54c4879583b79ec4fe3d3b44d66c2a3877cefcdef89072b5

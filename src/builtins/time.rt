@@ -59,17 +59,74 @@ fn micros_of(seconds: i64) -> Result<i64, String>
     seconds.checked_mul(SECOND).ok_or_else(invalid)
 }
 
-fn field_width(width: usize, code: usize) -> Result<usize, String> {
+// Date::format and parse check is_ascii_digit before calling. Keep
+// the checked arithmetic specified even for codes outside that range.
+fn field_width(width: usize, code: usize) -> Result<usize, String>
+    ensures width_limit {
+        let next = width * 10 + (code - 48) in
+        (n : ℕ) → result ≡ Ok n ↔ 48 ≤ code × next ≤ 255 × n ≡ next
+    }
+{
     let digit = code.checked_sub('0' as usize).ok_or_else(invalid)?;
     let n = width.checked_mul(10).and_then(|x| x.checked_add(digit)).ok_or_else(invalid)?;
     if n > 255 {return Err(invalid());}
     Ok(n)
 }
 
-fn named_field<'a>(names: &[&'a str], i: i64, short: bool) -> Result<&'a str, String> {
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from native.List use take };
+
+fn named_field<'a>(names: &[&'a str], i: i64, short: bool) -> Result<&'a str, String>
+    ensures lookup {
+        (s : _) → result ≡ Ok s → pos 0 ≤ℤ i × i <ℤ pos (length names.now)
+    }
+    ensures full {
+        (j : ℕ) → i ≡ pos j → j < length names.now → short ≡ false →
+        (name : _) → HasAt names.now j name → result ≡ Ok name
+    }
+    ensures prefix {
+        (j : ℕ) → i ≡ pos j → short ≡ true → (name : _) → HasAt names.now j name →
+        (s : _) → result ≡ Ok s → IsBoundary name.now 3 × s.now ≡ take 3 name.now
+    }
+    ensures available {
+        (j : ℕ) → i ≡ pos j → j < length names.now → short ≡ true →
+        (name : _) → HasAt names.now j name → IsBoundary name.now 3 →
+        (e : _) → result ≢ Err e
+    }
+{
     let i = usize::try_from(i).map_err(|_| invalid())?;
     let full = *names.get(i).ok_or_else(invalid)?;
     if short { full.get(..3).ok_or_else(invalid) } else { Ok(full) }
+}
+
+#[test]
+#[unconfined]
+fn format_and_parse_check_widths_and_name_boundaries() {
+    assert_eq!(field_width(25, '4' as usize).unwrap(), 254);
+    assert_eq!(field_width(25, '5' as usize).unwrap(), 255);
+    assert!(field_width(25, '6' as usize).is_err());
+    assert!(field_width(0, '/' as usize).is_err());
+    assert!(field_width(usize::MAX, '0' as usize).is_err());
+    assert!(field_width(usize::MAX / 10, '6' as usize).is_err());
+    // The helper checks arithmetic. Only its callers check for digits.
+    assert_eq!(field_width(0, ':' as usize).unwrap(), 10);
+
+    let names = ["July", "é", "abé", "aé!"];
+    assert!(named_field(&names, -1, false).is_err());
+    assert!(named_field(&names, 4, true).is_err());
+    assert_eq!(named_field(&names, 0, false).unwrap(), "July");
+    assert_eq!(named_field(&names, 0, true).unwrap(), "Jul");
+    assert!(named_field(&names, 1, true).is_err());
+    assert!(named_field(&names, 2, true).is_err());
+    assert_eq!(named_field(&names, 2, false).unwrap(), "abé");
+    assert_eq!(named_field(&names, 3, true).unwrap(), "aé");
+
+    let epoch = Date::at(0).unwrap();
+    assert!(matches!(epoch.format("%255Y", 0, "UTC", "UTC"), Ok(Str(s)) if s.len() == 255));
+    assert!(epoch.format("%256Y", 0, "UTC", "UTC").is_err());
+    assert!(parse("1970-01-01", "%255Y-%m-%d").is_ok());
+    assert!(parse("1970-01-01", "%256Y-%m-%d").is_err());
 }
 
 fn invalid() -> String {
