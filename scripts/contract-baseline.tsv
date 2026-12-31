@@ -87,7 +87,9 @@ src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
+src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43
+src/index.rt	impl Slice::text	0	6	1	e5046aca7e1f9f4cf6f85593d07d3f06c51830fe6581701bf4430c44cd04e310
 src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4943300c11c262
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
