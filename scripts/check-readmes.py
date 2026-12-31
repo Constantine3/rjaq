@@ -16,7 +16,7 @@ from doc_pairs import COMMENT, REPOSITORY_BLOB, link_targets, paired_sections, s
 from benchmark_history import check_inventory
 from benchmark_sections import check_sections
 from stable_evidence import load_comparison
-from stable_report import comparison
+from stable_report import comparison, memory_path
 
 
 def check_release():
@@ -219,6 +219,20 @@ def sample_figures(row):
     return figures
 
 
+def check_readme_charts():
+    # Regeneration alone would accept a generator that dropped both embeds.
+    headings = {"": "Benchmarks", ".zh-CN": "性能对比"}
+    charts = {memory_path(suffix).as_posix() for suffix in headings}
+    for suffix, heading in headings.items():
+        page = Path(f"README{suffix}.md")
+        expected = memory_path(suffix).as_posix()
+        images = [(section.heading, url) for section in sections(page)
+                  for kind, label, url in link_targets(visible_text(section.prose))
+                  if kind == "!" and label.strip() and url in charts]
+        if images != [(heading, expected)]:
+            raise ValueError(f"{page} must show {expected} exactly once under {heading}")
+
+
 def check_charts(measured, measurements):
     # Both localized galleries must be visible, even when the homepage has no chart.
     gallery = set()
@@ -305,7 +319,10 @@ def main(refresh=None):
         gallery = check_charts(measured, measurements)
         check_archive(gallery)
         check_sections(check_inventory())
-        comparison(load_comparison(Path.cwd()))
+        data = load_comparison(Path.cwd())
+        comparison(data)
+        if data and data["channel"] == "stable":
+            check_readme_charts()
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         success = False
