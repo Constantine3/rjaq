@@ -324,7 +324,20 @@ fn raw_input_and_builtin_strings_keep_the_original_bytes() {
     }
 }
 
-fn as_string(v: &Value) -> Value {
+// Existing Raw values stay Raw even if they contain valid UTF-8.
+// The fallback proof uses the actual bytes returned by json_text.
+fn as_string(v: &Value) -> Value
+    ensures text { v.now.0 ≡ 7 → result ≡ v.now }
+    ensures raw { v.now.0 ≡ 9 → result ≡ v.now }
+    ensures payload { v.now.0 ≡ 8 → result.1 ≡ v.now.1 }
+    ensures valid { v.now.0 ≡ 8 → IsUtf8 v.now.1 → result.0 ≡ 7 }
+    ensures invalid { v.now.0 ≡ 8 → ¬ (IsUtf8 v.now.1) → result.0 ≡ 9 }
+    ensures encoded {
+        v.now.0 ≢ 7 → v.now.0 ≢ 8 → v.now.0 ≢ 9 →
+        (bytes : List ℕ) × result.1 ≡ bytes ×
+        (IsUtf8 bytes → result.0 ≡ 7) × (¬ (IsUtf8 bytes) → result.0 ≡ 9)
+    }
+{
     match v {
         Str(_) | Raw(_) => v.clone(),
         Bytes(b) => string(b.clone()),
@@ -332,10 +345,49 @@ fn as_string(v: &Value) -> Value {
     }
 }
 
-fn json_text(v: &Value) -> Value {
+// The proof uses the buffer left by append_json as the witness.
+fn json_text(v: &Value) -> Value
+    ensures encoded {
+        (bytes : List ℕ) × result.1 ≡ bytes ×
+        (IsUtf8 bytes → result.0 ≡ 7) × (¬ (IsUtf8 bytes) → result.0 ≡ 9)
+    }
+{
     let mut data = Vec::new();
     json::append_json(&mut data, v);
     string(data)
+}
+
+#[test]
+fn tostring_keeps_existing_text_and_classifies_bytes() {
+    for s in ["", "雪\"\0"] {
+        let bytes = s.as_bytes();
+        assert!(matches!(as_string(&Str(s.to_string())), Str(t) if t == s));
+        assert!(matches!(as_string(&Raw(bytes.to_vec())), Raw(b) if b == bytes));
+        assert!(matches!(as_string(&Bytes(bytes.to_vec())), Str(t) if t == s));
+    }
+    for bytes in [vec![0xe2, 0x82], vec![0xff, b'"', 0]] {
+        for v in [Raw(bytes.clone()), Bytes(bytes.clone())] {
+            assert!(matches!(as_string(&v), Raw(b) if b == bytes));
+        }
+    }
+}
+
+#[test]
+fn json_text_quotes_once_and_keeps_nested_raw_bytes() {
+    let text = Str("雪\"\0".to_string());
+    assert!(matches!(format::apply("tostring", &[], &text), Ok(Str(s)) if s == "雪\"\0"));
+    assert!(matches!(format::apply("tojson", &[], &text), Ok(Str(s)) if s == "\"雪\\\"\\u0000\""));
+    let bytes = vec![0xff, b'"', 0];
+    assert!(matches!(json_text(&Bytes(bytes.clone())), Str(s) if s == "b\"\\xff\\\"\\x00\""));
+    let raw = Raw(bytes);
+    assert!(matches!(json_text(&raw), Raw(b) if b == b"\"\xff\\\"\\u0000\""));
+    let nested = Value::array(vec![Value::object(vec![("x".to_string(), raw)]), Null]);
+    for name in ["tostring", "tojson"] {
+        assert!(matches!(format::apply(name, &[], &nested),
+            Ok(Raw(b)) if b == b"[{\"x\":\"\xff\\\"\\u0000\"},null]"));
+        assert!(matches!(format::apply(name, &[], &Value::array(vec![Int(7)])),
+            Ok(Str(s)) if s == "[7]"));
+    }
 }
 
 // Use the Value tags from ops. The model splits false and true and retains string bytes.

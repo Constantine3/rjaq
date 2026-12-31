@@ -43,9 +43,11 @@ src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a1
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
 src/builtins.rt	arg	0	2	0	d2412c842ca2f0ad91b499fc623d904aa708df84bda75ce256ca4eb388fab196
 src/builtins.rt	array	0	1	0	415550c836e39ceac059e65a2c6d4c1f1d29f59c457aa0c717ff281d61bb9498
+src/builtins.rt	as_string	0	6	0	699b768172c88bd5b691b0394e0dc7dee07a5a8941bd0d51001e97a091835746
 src/builtins.rt	finite	0	2	0	3f099dacb3e63537338f441c82cf5e6fe547ae4087d2c75f9f6c881b9818a37b
 src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a6a52ae171d25bee
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
+src/builtins.rt	json_text	0	1	0	33a0257a2edd0eba9cae7ff6038351118525fbda9910484ca2e5c0a922209244
 src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
 src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
@@ -141,6 +143,7 @@ src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
 src/eval/paths.rt	sequence	0	1	1	acc6a6c6cf4a36dc82384a9d437e170a231cb8dd886cf33cb981f8e4af8fe0c3
+src/eval/paths.rt	string_like	0	4	1	09bf8e12f8e77e9fc7d4bc6252a777e61c3f63994cbe53eee2ffa87530e7777c
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43
