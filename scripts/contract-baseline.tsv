@@ -104,6 +104,8 @@ src/cli_formats/text/scalar_rules.rt	reject_radix_sign	0	3	1	f6c4c10ab75412b2c06
 src/cli_formats/text/toml_lines.rt	quote_run	0	4	1	8824208f53899830984d6b5891778fa5177c28cfec47e8d94f3e37e4df24481a
 src/cli_formats/text/yaml_lines.rt	inside_entry	0	1	1	f8d24febb9eccbd389294041af6e4538b09be9e2f7d46c6f87c76f5dee247756
 src/cli_formats/text/yaml_stream.rt	starts_next_document	0	5	1	6446411839751474fc317325290b1c4abbbc9feeef19f4f12e0c259f4e7ea28a
+src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::before	0	3	1	cda381d9aafcba1645f4384e688c7a3188fdac3783e45bf1d212e635cb3210ed
+src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::quoted	0	3	1	1a9f6b71e73714f7a3a58ab8a41323ed68f929e3d8ac961fd6d70b37833eb63a
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::require	0	3	1	8ab16967b702dc7ccde416387641731b42221b82a804383c4a003f7e818ef77c
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::take	0	3	1	ee6ac76d22a6af576f8f9ce3964885748f10715bb7b7e162c159bb75a476412e
 src/cli_formats/xml.rt	name_extra	0	1	1	a83745b00a5025b52bf2a39b6b384a6c3aaf25e7cd19ff29f794d039a51322a4
