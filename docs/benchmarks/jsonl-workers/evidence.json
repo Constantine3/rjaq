@@ -1,0 +1,1032 @@
+{
+  "date_utc": "2026-12-31",
+  "scope": "The public CLI calls serial_files. Worker requests are compiled only in the test crate.",
+  "release": {
+    "project": "Constantine3/rjaq",
+    "release": "https://github.com/Constantine3/rjaq/releases/tag/v0.19.0",
+    "tag": "v0.19.0",
+    "build": "6b93175074145b2d890e7037ca9c07d5dcbbdc05",
+    "url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+    "archive_sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+    "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+    "documentation": "https://raw.githubusercontent.com/Constantine3/rjaq/6b93175074145b2d890e7037ca9c07d5dcbbdc05/README.md",
+    "doc_sha256": "bb80d2c266fc9483cf8d781cf4ceefa6e6bf2b984a84835c63b539db31772093",
+    "observed": "2026-12-31T06:42:56.624178+00:00",
+    "bytes": 3159976,
+    "build_id": "8cd1c82b284ad7a6"
+  },
+  "formula_sha256": "bf2ed45d3222162bb75891b4bccd7f9bfd516bbd3851782c781164482badeae8",
+  "before": {
+    "build": "d8790a7f8478d5b3ebddf99c294cd4ae8f5b5966",
+    "sha256": "9f6d5b689c63b6a12617d940a9b90f6da5582a65ba170cf851898c24d6e33894",
+    "bytes": 3159976,
+    "build_id": "f7bca1e92db0d9f3",
+    "verdict_sha256": "9f6d5b689c63b6a12617d940a9b90f6da5582a65ba170cf851898c24d6e33894",
+    "harness_sha256": "0d95f8a64925ec5a6a36ed6acdda330d0db6e4e8cf209eec9192cb43abce1cf0"
+  },
+  "public": {
+    "build": "dbf7fc429a6d3e7b9ad28e7f87b1923782c1ecd1",
+    "sha256": "fb4f5049196fe235b1f6ab82ae379dcbb71f2f9aaa652016192add8f792ed8b6",
+    "bytes": 3164768,
+    "build_id": "1e7817ac4e9aba8f",
+    "verdict_sha256": "fb4f5049196fe235b1f6ab82ae379dcbb71f2f9aaa652016192add8f792ed8b6",
+    "harness": {
+      "sha256": "7ee4ae4a429f19129972deed91eda5752ad33ffdc047c235d36cc8ee10f83966",
+      "bytes": 4913672,
+      "build_id": "12282b849896c6ce",
+      "verdict_sha256": "7ee4ae4a429f19129972deed91eda5752ad33ffdc047c235d36cc8ee10f83966"
+    }
+  },
+  "internal": {
+    "build": "dbf7fc429a6d3e7b9ad28e7f87b1923782c1ecd1",
+    "sha256": "133a09e7a9f59141356cc90c528ee460bf0633891e92091a5364b2f7c55d93cf",
+    "bytes": 3518400,
+    "build_id": "61b3634ab236b3a5",
+    "verdict_sha256": "133a09e7a9f59141356cc90c528ee460bf0633891e92091a5364b2f7c55d93cf",
+    "source": "tests/jsonl_worker_adapter.rt",
+    "source_sha256": "ab2bd3038d424ffa65213fb40b3719dea6d56c798497fd32137da884225d9453",
+    "additional_file": "tests/BUILD.bazel",
+    "additional_sha256": "df2e46427add432b6df8adb3d5824760e1bbc340bd20a20c18e6d2b26ad55859",
+    "commands": [
+      "bazel test //tests:jsonl_worker_adapter //:rjaq_test --nocache_test_results '--remote_download_regex=.*(jsonl_worker_adapter|rjaq_test_harness)[.]verdict$' '--remote_download_regex=.*rjaq[.]tests[.]test-list$'",
+      "cmp bazel-bin/tests/jsonl_worker_adapter bazel-bin/tests/jsonl_worker_adapter.verdict",
+      "cmp bazel-bin/rjaq_test_harness bazel-bin/rjaq_test_harness.verdict",
+      "./scripts/test.sh --check-native"
+    ],
+    "harness_matches_public_build": true
+  },
+  "toolchain": {
+    "loader": {
+      "sha256": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+      "build_id": "d3be28183ade5a508f46b9d647b068fdab2f2a17",
+      "bytes": 939936
+    },
+    "library_sha256": {
+      "qj": {
+        "libstdc++.so.6": "46b9c95454a04abcdc3c13454269ea107adc1ce59a03d3110da59461eb512203",
+        "libgcc_s.so.1": "563a8c8af8e942d70d6055b1bdc13c0222a26db5185a5daca76352127357d224",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31",
+        "/lib64/ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188"
+      },
+      "qsv": {
+        "libssl.so.3": "9aec161fdbc82d3e4280f5084843118939f1f4acc53c98ec963de03cfe812fad",
+        "libcrypto.so.3": "72db1b3de8b7dfbaba4c056135f408da555f9d5e137c82129478e07e769f8070",
+        "libstdc++.so.6": "e7848e32af4932840ba775169041759a2a8dd5a008af360e5c55bce506eebcf4",
+        "libwayland-client.so.0": "a670cef062aecc919539af3b630b23bddb5e901a982851c4c86d2079a49d5b3b",
+        "libgcc_s.so.1": "2bd1552c47799ef67e701e81d4383061fd76059868e446e63560f0dd0d5ec14e",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "/lib64/ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31",
+        "libffi.so.8": "983e72b7e964f3db43fe8a3dc8b338e731fade6ca38df6867aebb58186aaeb68",
+        "libpthread.so.0": "a5d9d0f1f4b286734d685e711028ca8f4ae096b42252864d97c4506b274d11e3"
+      },
+      "jdx": {
+        "libssl.so.3": "9aec161fdbc82d3e4280f5084843118939f1f4acc53c98ec963de03cfe812fad",
+        "libcrypto.so.3": "72db1b3de8b7dfbaba4c056135f408da555f9d5e137c82129478e07e769f8070",
+        "libgcc_s.so.1": "2bd1552c47799ef67e701e81d4383061fd76059868e446e63560f0dd0d5ec14e",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "/lib64/ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "tq": {
+        "libgcc_s.so.1": "563a8c8af8e942d70d6055b1bdc13c0222a26db5185a5daca76352127357d224",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "/lib64/ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "trdsql": {
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31",
+        "/lib64/ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188"
+      }
+    },
+    "python": {
+      "sha256": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+      "build_id": "03d0ec05e708ea98d617d5a1684401553f8f458b",
+      "bytes": 22384
+    },
+    "python_version": "3.13.5",
+    "gnu_time": {
+      "sha256": "8f691f006f1e922e59889531a641409df3652f95095bf492191dfac1c61c57ab",
+      "build_id": "592002b55e3c551b1f95715e0b3fb81287ac31d7",
+      "bytes": 27328
+    },
+    "gnu_time_version": "time (GNU Time) UNKNOWN",
+    "rattle": {
+      "revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+      "sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+    },
+    "library_scope": "Resolved shared libraries for peers using the alternate loader. Excludes host instrumentation."
+  },
+  "peers": {
+    "jq": {
+      "project": "jqlang/jq",
+      "tag": "jq-1.8.2",
+      "build": "34f7186b86743a083a589741b6cea95293524108",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "observed": "2026-12-31T06:40:39.098615+00:00",
+      "documentation": "https://raw.githubusercontent.com/jqlang/jq/34f7186b86743a083a589741b6cea95293524108/README.md",
+      "doc_sha256": "8d8885652b071a412749c366eb960dd54e76ab3232a98826a14e9a44083df716",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "bytes": 2267912,
+      "mode": "same arguments",
+      "decision": "Keep independent expected bytes and the first failing record. Compare all six identical filters."
+    },
+    "jaq": {
+      "project": "01mf02/jaq",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.3.0",
+      "tag": "v3.3.0",
+      "build": "aba8cad2067e7e854a6fc4f1879bb728150e1a0a",
+      "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-musl",
+      "archive_sha256": "c25be2fcb9085bc584ecd48c938546e3c3dbd2a5d2fef44bb4138c5d93482a79",
+      "sha256": "c25be2fcb9085bc584ecd48c938546e3c3dbd2a5d2fef44bb4138c5d93482a79",
+      "documentation": "https://raw.githubusercontent.com/01mf02/jaq/aba8cad2067e7e854a6fc4f1879bb728150e1a0a/README.md",
+      "doc_sha256": "d103f04adcd9f2442fd8afa99ce05b58d15a28ae81258306cbe1710690933280",
+      "observed": "2026-12-31T06:42:46.642621+00:00",
+      "build_id": null,
+      "bytes": 4559280,
+      "mode": "same arguments",
+      "decision": "Use the current upstream release with the same filter text and verify every emitted byte."
+    },
+    "gojq": {
+      "project": "itchyny/gojq",
+      "tag": "v0.12.21",
+      "build": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.21",
+      "url": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "archive_sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+      "observed": "2026-12-31T06:40:38.577410+00:00",
+      "documentation": "https://raw.githubusercontent.com/itchyny/gojq/d12562d5df5ce08fad7b6389861dd3fd9d50d5db/README.md",
+      "doc_sha256": "719208306fcb1813787dd457868eee041b7190f17407095313fce200ed5b5f92",
+      "build_id": "51c8137f7c123616424c61c83d847ed5f30cc059",
+      "bytes": 6099104,
+      "mode": "same arguments",
+      "decision": "Check the independent evaluator and every status, including a second read."
+    },
+    "qj": {
+      "project": "6/qj",
+      "tag": "v0.3.0",
+      "build": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+      "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+      "archive_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "observed": "2026-12-31T06:40:38.907556+00:00",
+      "documentation": "https://raw.githubusercontent.com/6/qj/67569d66af8cb337b6c33e65060cd0a55385eac2/README.md",
+      "doc_sha256": "eefd07160092a35156896eb2104d39263be7c01b7d3b37aff26aedddaf79b3a4",
+      "build_id": "7cd17250e025c0e5cf7302f8c01975eef48b2bcf",
+      "bytes": 3559528,
+      "mode": "same arguments",
+      "decision": "Probe the identical filter on a regular file and include the loader in the build identity."
+    },
+    "sjq": {
+      "project": "simdjson/sjq",
+      "tag": "v0.4.1",
+      "build": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+      "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "archive_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "observed": "2026-12-31T06:40:40.207885+00:00",
+      "documentation": "https://raw.githubusercontent.com/simdjson/sjq/107f89c40a0b0439dc61b02fdbe211bd62bdc204/README.md",
+      "doc_sha256": "8286bdf3c0c087794b2cee72f2c040f4db30dbd6de16a0882ef4784a9205397d",
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25",
+      "bytes": 2392608,
+      "mode": "same arguments",
+      "decision": "Check the streaming path under the same CPU mask. Do not infer error ordering from throughput."
+    },
+    "zq": {
+      "project": "Enriquefft/zq",
+      "tag": "v0.2.3",
+      "build": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "release": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3",
+      "url": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "archive_sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+      "observed": "2026-12-31T06:40:40.809241+00:00",
+      "documentation": "https://raw.githubusercontent.com/Enriquefft/zq/979276c6618148ecebce071527d2daf63f1af2f3/README.md",
+      "doc_sha256": "fdd95a7412cc1ce430f223f4baa1205f0f15dd83a1c8f048f2dd16ed381b25c5",
+      "build_id": null,
+      "bytes": 1134352,
+      "mode": "same arguments",
+      "decision": "Require the exact prefix and record multiplicity even on successful exit."
+    },
+    "qq": {
+      "project": "JFryy/qq",
+      "tag": "v0.6.0",
+      "build": "76cb81f8ab5f38f5dd956082369a5abe416d53d5",
+      "release": "https://github.com/JFryy/qq/releases/tag/v0.6.0",
+      "url": "https://github.com/JFryy/qq/releases/download/v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
+      "sha256": "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf",
+      "archive_sha256": "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
+      "observed": "2026-12-31T06:40:46.239892+00:00",
+      "documentation": "https://raw.githubusercontent.com/JFryy/qq/76cb81f8ab5f38f5dd956082369a5abe416d53d5/README.md",
+      "doc_sha256": "9163262e5191a27cb93c5563e96b7d3d240f839cf638796dbe022ba46e3ba053",
+      "build_id": "e76c68efeff8a886e39622aca27954f6aafdfdd8",
+      "bytes": 48398498,
+      "mode": "native",
+      "decision": "Explicitly unpack the JSONL array for row-local operations."
+    },
+    "tq": {
+      "project": "commandzero/tq",
+      "tag": "v0.5.0",
+      "build": "214b39945989edcfc3b693b21c27bf6c5fd1f366",
+      "release": "https://github.com/commandzero/tq/releases/tag/v0.5.0",
+      "url": "https://github.com/commandzero/tq/releases/download/v0.5.0/tq-v0.5.0-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "8c8451aabb4df679893c6e29115406b1c9a9868003b30ec6b9b7e73439b3af1b",
+      "archive_sha256": "8bdb804c03c49e8d66534b77a9e9b1c45d8bf52b4c5c9a16c0785511e8940421",
+      "observed": "2026-12-31T06:40:46.812159+00:00",
+      "documentation": "https://raw.githubusercontent.com/commandzero/tq/214b39945989edcfc3b693b21c27bf6c5fd1f366/README.md",
+      "doc_sha256": "cb823551ead8820b18644fdaa7f8c52b0647dc02993e5ba16c1179ac133af7fa",
+      "build_id": "b242f12932939eec35083fd5ddfe490eefe61639",
+      "bytes": 41341400,
+      "mode": "native",
+      "decision": "Use explicit JSONL framing and retain unsupported string operations as exclusions."
+    },
+    "fq": {
+      "project": "wader/fq",
+      "tag": "v0.18.0",
+      "build": "6f01e5ba28957801ba6154458c0e89d1eb7e8941",
+      "release": "https://github.com/wader/fq/releases/tag/v0.18.0",
+      "url": "https://github.com/wader/fq/releases/download/v0.18.0/fq_0.18.0_linux_amd64.tar.gz",
+      "sha256": "c62928ba3387b2b6b172231659fb76248b89f4591a007f479fc9794133ba0acd",
+      "archive_sha256": "07d9407c0cde116f6d9244b5d477a4570c917fef33d6e77c46ed58a38bf5e2b3",
+      "observed": "2026-12-31T06:40:47.430364+00:00",
+      "documentation": "https://raw.githubusercontent.com/wader/fq/6f01e5ba28957801ba6154458c0e89d1eb7e8941/README.md",
+      "doc_sha256": "e1c44ac55aa73319b4201a64241755164ae3c2139876e17595b24a1c87e6ef96",
+      "build_id": "d3dc59f9c4abfacfc57a85211f7eff7cd5895662",
+      "bytes": 12968096,
+      "mode": "native",
+      "decision": "Parse each raw line with fromjson. This route covers the valid single-line inputs here."
+    },
+    "yq": {
+      "project": "mikefarah/yq",
+      "tag": "v4.55.1",
+      "build": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "release": "https://github.com/mikefarah/yq/releases/tag/v4.55.1",
+      "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz",
+      "sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "archive_sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
+      "observed": "2026-12-31T06:40:43.051769+00:00",
+      "documentation": "https://raw.githubusercontent.com/mikefarah/yq/c445872bc57a912fb752f753abb620fd249f8f09/README.md",
+      "doc_sha256": "bd661da640a3ce79e3121bd47b4314298dc99342af829dbaa3b726a23ea4c5e6",
+      "build_id": "bd02392f2a6150fe022080f7bb4d48c79bc5f10d",
+      "bytes": 15515808,
+      "mode": "native",
+      "decision": "Request compact JSON and verify inter-document separators."
+    },
+    "fx": {
+      "project": "antonmedv/fx",
+      "tag": "40.0.2",
+      "build": "0cd57fae925d65f2f488b227d9c141316859e893",
+      "release": "https://github.com/antonmedv/fx/releases/tag/40.0.2",
+      "url": "https://github.com/antonmedv/fx/releases/download/40.0.2/fx_linux_amd64",
+      "sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "archive_sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "observed": "2026-12-31T06:40:43.048122+00:00",
+      "documentation": "https://raw.githubusercontent.com/antonmedv/fx/0cd57fae925d65f2f488b227d9c141316859e893/README.md",
+      "doc_sha256": "1c4e1934539fda93b3b38c7a5b4a3d66a88ed227d113bf9053aac5fd420828bb",
+      "build_id": "4f6e696e78ae091e8548190168ed4d27e14e5284",
+      "bytes": 22334088,
+      "mode": "native",
+      "decision": "Use noninteractive JavaScript reductions and compare quoted strings including the final LF."
+    },
+    "jello": {
+      "project": "kellyjonbrazil/jello",
+      "tag": "v2.2.0",
+      "build": "a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+      "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
+      "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+      "sha256": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+      "archive_sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+      "observed": "2026-12-31T06:40:48.004192+00:00",
+      "documentation": "https://raw.githubusercontent.com/kellyjonbrazil/jello/8af3970366723eb40408ad823edbf2b893e9617e/README.md",
+      "doc_sha256": "daf50f57dc6cc055a79979113536a7a42e4d519c32e3f7c62914c553cde3b741",
+      "build_id": "5898f0e997aaa0365c870628c9fa10b94a90469e",
+      "bytes": 24538408,
+      "mode": "native",
+      "decision": "Use a generator over the streaming reader instead of accumulating all output lines."
+    },
+    "mlr": {
+      "project": "johnkerl/miller",
+      "tag": "v6.25.0",
+      "build": "be73dcd88b96976f06c21e2a2cd9c0f74b653bd5",
+      "release": "https://github.com/johnkerl/miller/releases/tag/v6.25.0",
+      "url": "https://github.com/johnkerl/miller/releases/download/v6.25.0/miller-6.25.0-linux-amd64.tar.gz",
+      "sha256": "75a8c12c035d869ee0450e0e5571eabe5a41392144fd24beb977c4f9f24a91e0",
+      "archive_sha256": "9ae4cf8c3746cbd3c34f80c95dae6c2e28c8d40136cfa089b30a167c0d0d0b04",
+      "observed": "2026-12-31T06:40:40.820376+00:00",
+      "documentation": "https://raw.githubusercontent.com/johnkerl/miller/be73dcd88b96976f06c21e2a2cd9c0f74b653bd5/README.md",
+      "doc_sha256": "8b7f28c81a2020203c73dfd7c55d4437e6cb5c338c244ddda8350e25e1b1c765",
+      "build_id": "77928e845885e6b2e637ace320479c48be03618d",
+      "bytes": 18206882,
+      "mode": "native",
+      "decision": "Use JSONL and print. Repeat is a native DSL doubling loop over positive counts."
+    },
+    "polars": {
+      "project": "pola-rs/polars",
+      "tag": "py-2.2.0",
+      "build": "08b2814ce6386c0efe0fea512912353f42a8b7b6",
+      "release": "https://github.com/pola-rs/polars/releases/tag/py-2.2.0",
+      "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "8291c1b91b0e6d641ce38ed6baacd42c5cfcf051b5a6af05bcdb016c5b331814",
+      "archive_sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+      "observed": "2026-12-31T06:40:42.643479+00:00",
+      "documentation": "https://raw.githubusercontent.com/pola-rs/polars/08b2814ce6386c0efe0fea512912353f42a8b7b6/README.md",
+      "doc_sha256": "8bab4356a6dbd707e456dae150901f26c376bd38ce5094c8237b881173ac5007",
+      "wheels": [
+        {
+          "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9"
+        },
+        {
+          "url": "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl",
+          "sha256": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f"
+        }
+      ],
+      "build_id": "46cee52ae609595b7a12b8c16a5ae99aeea365ee",
+      "bytes": 171094288,
+      "mode": "native",
+      "decision": "Scan ordered NDJSON and use a single unquoted output column over these numeric and ASCII values."
+    },
+    "duckdb": {
+      "project": "duckdb/duckdb",
+      "tag": "v2.0.1",
+      "build": "8d78114e90a53823803660bf821f6073ac87da8c",
+      "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+      "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+      "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+      "observed": "2026-12-31T06:40:40.904346+00:00",
+      "documentation": "https://raw.githubusercontent.com/duckdb/duckdb/8d78114e90a53823803660bf821f6073ac87da8c/README.md",
+      "doc_sha256": "907b44f4727089c4475a5f9342e76ed2cdb39cac5619feb4ed9c5c065f5cc559",
+      "build_id": "272c506bd0e0d88ebb81aba170da5a21fadf920c",
+      "bytes": 78117056,
+      "mode": "native",
+      "decision": "Keep insertion order and fix the SQL worker count. Output is one unheaded column."
+    },
+    "qsv": {
+      "project": "dathere/qsv",
+      "tag": "30.0.0",
+      "build": "00998d00c5793f3cc394c6d06f2ee77624e457a1",
+      "release": "https://github.com/dathere/qsv/releases/tag/30.0.0",
+      "url": "https://github.com/dathere/qsv/releases/download/30.0.0/qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
+      "sha256": "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a",
+      "archive_sha256": "a726a562d4e39452d01c5db43ec994fdeb4e71d3fe32a9404e18cdb96fa02866",
+      "observed": "2026-12-31T06:40:42.728513+00:00",
+      "documentation": "https://raw.githubusercontent.com/dathere/qsv/00998d00c5793f3cc394c6d06f2ee77624e457a1/README.md",
+      "doc_sha256": "179f2181d9bb9445c00504b6f949c1bfd50f028498e1f86b44aa039de6f6c360",
+      "build_id": "dc78244509e64cf48b013862c5c3c1a1b0d8017f",
+      "bytes": 203143968,
+      "mode": "native",
+      "decision": "Keep the SQL reader but count a CSV header as a framing mismatch."
+    },
+    "dsq": {
+      "project": "multiprocessio/dsq",
+      "tag": "v0.23.0",
+      "build": "0ff1a1218f57fbd81d9dae48e82cbe3f24572b88",
+      "release": "https://github.com/multiprocessio/dsq/releases/tag/v0.23.0",
+      "url": "https://github.com/multiprocessio/dsq/releases/download/v0.23.0/dsq-linux-x64-v0.23.0.zip",
+      "sha256": "178486b82817c5821f9946eb1510beae526b66c2b474da4376deff6a0428bb13",
+      "archive_sha256": "dfae1ecd578a4869d75ba815cbbbf3ef962fee60794cada25f50c144d5acccb4",
+      "observed": "2026-12-31T06:40:49.081377+00:00",
+      "documentation": "https://raw.githubusercontent.com/multiprocessio/dsq/0ff1a1218f57fbd81d9dae48e82cbe3f24572b88/README.md",
+      "doc_sha256": "875483e697450aea2d5f81846bcf6c4b2c11f845de27dfb63947108e74552d69",
+      "build_id": "63eece20f54fdbe0bf2be0443613c591b1726960",
+      "bytes": 67604584,
+      "mode": "native",
+      "decision": "Do not strip the result array or object wrappers to make them match."
+    },
+    "sq": {
+      "project": "neilotoole/sq",
+      "release": "https://github.com/neilotoole/sq/releases/tag/v0.61.0",
+      "tag": "v0.61.0",
+      "build": "33b617f03b86a56ca62fa4171702ea2ac2a13cc0",
+      "url": "https://github.com/neilotoole/sq/releases/download/v0.61.0/sq-0.61.0-linux-amd64.tar.gz",
+      "archive_sha256": "d4d0787d4d27fc1edef1c300ddc6c112545aa42b4ca41056e588a1ec8d9680e6",
+      "sha256": "04358a94052191823a570747ba7c53f8b6e23807770f529ef40c58693e7ad35f",
+      "documentation": "https://raw.githubusercontent.com/neilotoole/sq/33b617f03b86a56ca62fa4171702ea2ac2a13cc0/README.md",
+      "doc_sha256": "0cbd6404b38719df080760653f8cbfdec4ffd7021152238abc2c8cce653630f7",
+      "observed": "2026-12-31T06:42:55.885122+00:00",
+      "build_id": "6f0990dedd59f1adbba46794cd6b94f8e798e894",
+      "bytes": 165207456,
+      "mode": "native",
+      "decision": "Feed a regular file descriptor into SQL. Keep CSV escaping in the check."
+    },
+    "trdsql": {
+      "project": "noborus/trdsql",
+      "tag": "v1.2.3",
+      "build": "d02cd91adc553408935605f09217b5ade48f766d",
+      "release": "https://github.com/noborus/trdsql/releases/tag/v1.2.3",
+      "url": "https://github.com/noborus/trdsql/releases/download/v1.2.3/trdsql_v1.2.3_linux_amd64.zip",
+      "sha256": "642cdbab1fbee3a2b7dc68d757c095464e094c2a4a30b57bac0a2111e206a8b8",
+      "archive_sha256": "812d1e81f98b6a8b6e7c5f1d8ef8e451d6ea75a14bd8a72c1c2334d7c78d9305",
+      "observed": "2026-12-31T06:40:48.266181+00:00",
+      "documentation": "https://raw.githubusercontent.com/noborus/trdsql/d02cd91adc553408935605f09217b5ade48f766d/README.md",
+      "doc_sha256": "775963f0badd9b200198d15c427a943b5b8c3e9b54396089445c2a15aad9fb5c",
+      "build_id": "4b03b0dd3c677f7dac64053f557a7aa408dbe9f4",
+      "bytes": 17935920,
+      "mode": "native",
+      "decision": "Predicate values are text. Test repeat with SQLite zeroblob and quote the string."
+    },
+    "logq": {
+      "project": "MnO2/logq",
+      "tag": "v0.6.1",
+      "build": "c11d15aca9a2c0be70d1106453fc8ded44cc72b1",
+      "release": "https://github.com/MnO2/logq/releases/tag/v0.6.1",
+      "url": "https://github.com/MnO2/logq/releases/download/v0.6.1/logq-x86_64-unknown-linux-musl.tar.xz",
+      "sha256": "f8d6e96478974bbeb9d3f5a59392cd61f510aced82fadfc2ddd5ade86359521c",
+      "archive_sha256": "ba9c89bf0aa2dc4b0b0d46ea9c04b0e896fdd36176827f873baeebf12f91d14e",
+      "observed": "2026-12-31T06:40:50.532347+00:00",
+      "documentation": "https://raw.githubusercontent.com/MnO2/logq/c11d15aca9a2c0be70d1106453fc8ded44cc72b1/README.md",
+      "doc_sha256": "79eadf75c4b931b61a82bc48b0b29b7362cf5c8be3ea460dbd9320a0e70279ed",
+      "build_id": "22a9ee161976c47d5410f2e57856400b306f5bc2",
+      "bytes": 13441344,
+      "mode": "native",
+      "decision": "Use direct JSONL files and eight threads. These files are below the documented parallel batch threshold."
+    },
+    "jsift": {
+      "project": "aikoschurmann/jsift",
+      "tag": "v3.1.0",
+      "build": "e931e21c138b8f6a3597f0dea8c41530d797be09",
+      "release": "https://github.com/aikoschurmann/jsift/releases/tag/v3.1.0",
+      "url": "https://github.com/aikoschurmann/jsift/releases/download/v3.1.0/jsift-linux-amd64",
+      "sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "archive_sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "observed": "2026-12-31T06:40:49.267401+00:00",
+      "documentation": "https://raw.githubusercontent.com/aikoschurmann/jsift/e931e21c138b8f6a3597f0dea8c41530d797be09/README.md",
+      "doc_sha256": "1b292f7b42bc49b765bba62381b967137102da306e2ee10b66a58aea9c97a8bd",
+      "build_id": null,
+      "bytes": 5193752,
+      "mode": "native",
+      "decision": "Check TSV single-field projection and the boolean predicate separately."
+    },
+    "super": {
+      "project": "superdb/super",
+      "tag": "v0.6.0",
+      "build": "b57661b49662d9ccc352f0d2940d082e905451ed",
+      "release": "https://github.com/superdb/super/releases/tag/v0.6.0",
+      "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+      "sha256": "5f5f1b0d521e4573c50f25553c4a7058c19e2e7ceb4950751b934b52613278e7",
+      "archive_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+      "observed": "2026-12-31T06:40:51.024649+00:00",
+      "documentation": "https://raw.githubusercontent.com/superdb/super/b57661b49662d9ccc352f0d2940d082e905451ed/README.md",
+      "doc_sha256": "430c81b4848de0a76b055dee802051cb8906962f250bec5f7bcc64fadbf07797",
+      "build_id": "aa69901a779bbbf15831581e15cd2d11b974f75c",
+      "bytes": 58851488,
+      "mode": "native",
+      "decision": "Check the native values pipeline and exclude unknown functions."
+    },
+    "jg": {
+      "project": "micahkepe/jsongrep",
+      "tag": "v0.11.0",
+      "build": "28d55ce89546178b281951aac2cb249762cafc92",
+      "release": "https://github.com/micahkepe/jsongrep/releases/tag/v0.11.0",
+      "url": "https://github.com/micahkepe/jsongrep/releases/download/v0.11.0/jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "4128e481e3a2c22789e3cd65cb75dd243b4c9566b7e64a6d805ef67c6184fcff",
+      "archive_sha256": "ba3e101db2cad519802c82238aaa6293bf3c8122ac759cf64c9841effbf4edde",
+      "observed": "2026-12-31T06:40:44.881203+00:00",
+      "documentation": "https://raw.githubusercontent.com/micahkepe/jsongrep/28d55ce89546178b281951aac2cb249762cafc92/README.md",
+      "doc_sha256": "47c0a9ba33bfd0ce54c1be07066fe425b858495f9cc2c61c3f2adad684b8c932",
+      "build_id": "eefb5c9925511ab6fd5f265379be2550efd553d7",
+      "bytes": 3142624,
+      "mode": "native",
+      "decision": "Use machine-readable regular paths. Sibling predicates and string expansion need a different interface."
+    },
+    "jdx": {
+      "project": "eladbash/jdx",
+      "tag": "v0.2.0",
+      "build": "ebe4c3c880c578069e15245acac5920288fbd5dc",
+      "release": "https://github.com/eladbash/jdx/releases/tag/v0.2.0",
+      "url": "https://github.com/eladbash/jdx/releases/download/v0.2.0/jdx-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "5aa1ace2906a5d808c7fa0347156dc671c79709bb97e31faf55ae2bec0f694af",
+      "archive_sha256": "925b144335410e40d6a35298cb69e349c0da85877a3a0e6359eb4c3d0cd54207",
+      "observed": "2026-12-31T06:40:50.941171+00:00",
+      "documentation": "https://raw.githubusercontent.com/eladbash/jdx/ebe4c3c880c578069e15245acac5920288fbd5dc/README.md",
+      "doc_sha256": "95df65e6d28baae5e682bb41f0d0cdca415e4b970b289b3e2309b80a56b5a11e",
+      "build_id": "60a6d4335ccaeeeb1a79b8d09f2fa84bc6c0e977",
+      "bytes": 7244088,
+      "mode": "native",
+      "decision": "Exercise the noninteractive query mode and retain differences in the selected NDJSON shape."
+    },
+    "jql": {
+      "project": "yamafaktory/jql",
+      "tag": "jql-v9.0.6",
+      "build": "3caa45eda5284864d4639317ccea3273874f03c2",
+      "release": "https://github.com/yamafaktory/jql/releases/tag/jql-v9.0.6",
+      "url": "https://github.com/yamafaktory/jql/releases/download/jql-v9.0.6/jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "22d94f90d4e57763ec71fee594c96140bda13eb6d2b50885ed23878aaf7b3a4b",
+      "archive_sha256": "1db7b9411afaade0a3233f13779ad547e2336639913af9092a84a2c67691beb1",
+      "observed": "2026-12-31T06:40:44.404791+00:00",
+      "documentation": "https://raw.githubusercontent.com/yamafaktory/jql/3caa45eda5284864d4639317ccea3273874f03c2/README.md",
+      "doc_sha256": "9c838d764df73a54555ceca5d5b4ee92be4e3ed846af876b0d992dd1f1694ada",
+      "build_id": null,
+      "bytes": 1600248,
+      "mode": "native",
+      "decision": "Use the line reader. An array lens applied to one object may fail."
+    },
+    "jp": {
+      "project": "jmespath/jp",
+      "tag": "0.2.1",
+      "build": "1331b6f3cbdbea8820b89eea5b8d1a92148f6b32",
+      "release": "https://github.com/jmespath/jp/releases/tag/0.2.1",
+      "url": "https://github.com/jmespath/jp/releases/download/0.2.1/jp-linux-amd64",
+      "sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "archive_sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "observed": "2026-12-31T06:40:46.621653+00:00",
+      "documentation": "https://raw.githubusercontent.com/jmespath/jp/1331b6f3cbdbea8820b89eea5b8d1a92148f6b32/README.md",
+      "doc_sha256": "0663f47b2890e5530621073925cbdd31def2b6b2cd390b4d54728a76b4eccbce",
+      "build_id": "JC5TP1M5QRPaeuHAPs-T/JjTaChg7JJLdPTeI_c4E/KqMPmSZZ0QcwXhuNMvdI/YhCZPp-IUS-4LQLnruiF",
+      "bytes": 4623311,
+      "mode": "native",
+      "decision": "Test a direct file before considering a conversion into a single array."
+    },
+    "jj": {
+      "project": "tidwall/jj",
+      "tag": "v1.9.2",
+      "build": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "release": "https://github.com/tidwall/jj/releases/tag/v1.9.2",
+      "url": "https://github.com/tidwall/jj/releases/download/v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
+      "sha256": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+      "archive_sha256": "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
+      "observed": "2026-12-31T06:40:44.767195+00:00",
+      "documentation": "https://raw.githubusercontent.com/tidwall/jj/edc12d8082f6012a0b3577f3421f18eb42b51a12/README.md",
+      "doc_sha256": "ede173b445fc33e9e55ddf16f67fff833dd28323054e9de0ef9600c2d6f632f6",
+      "build_id": "9MghQ_E2R7q9frm1UBbp/7gKDop83cCx-zk4gCTQR/e1itN94fQdDUAfIbAE4T/c1Z_zw690PCbI6-q7ieq",
+      "bytes": 2742169,
+      "mode": "native",
+      "decision": "Probe stream paths. A single JSON array does not replace separate scalar records."
+    },
+    "dasel": {
+      "project": "TomWright/dasel",
+      "tag": "v3.12.1",
+      "build": "10a84d04b959afe5121bdbc172b3e50369370ac7",
+      "release": "https://github.com/TomWright/dasel/releases/tag/v3.12.1",
+      "url": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64.gz",
+      "sha256": "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001",
+      "archive_sha256": "9b33eeb53ec486ce1b62f619ccacb610b97d5faf3328017b7f98b295f5015b98",
+      "observed": "2026-12-31T06:40:44.296980+00:00",
+      "documentation": "https://raw.githubusercontent.com/TomWright/dasel/10a84d04b959afe5121bdbc172b3e50369370ac7/README.md",
+      "doc_sha256": "6d43ed183ec3a533a371deb3086f0b0a846a9e1443a51d261ca46d04d4699107",
+      "build_id": "93d7b8d6d89d30db0ae7580e87ee2ebc47b45638",
+      "bytes": 12894368,
+      "mode": "native",
+      "decision": "Keep blank lines and document boundaries visible when reading multiple documents."
+    }
+  },
+  "excluded_all": {
+    "jqp": {
+      "tag": "v0.9.0",
+      "project": "noahgorstein/jqp",
+      "build": "79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e",
+      "release": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+      "documentation": "https://raw.githubusercontent.com/noahgorstein/jqp/79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e/README.md",
+      "doc_sha256": "91dfe64317279b3814101df4119d9ec6eef9f191c24ba66cabf7ea744af1573d",
+      "decision": "Interactive jq session. No equivalent noninteractive scalar JSONL output contract."
+    },
+    "jless": {
+      "tag": "v0.9.0",
+      "project": "PaulJuliusMartinez/jless",
+      "build": "21dd6100edb47145bb9570931bec29697bcd0d9b",
+      "release": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+      "documentation": "https://raw.githubusercontent.com/PaulJuliusMartinez/jless/21dd6100edb47145bb9570931bec29697bcd0d9b/README.md",
+      "doc_sha256": "7aa58189b0911772fab4768387d41fae8339eaf380f2e6c20ef922662afc0a24",
+      "decision": "Interactive document pager. Exclude interactive browsing from all six batch cases."
+    },
+    "gron": {
+      "tag": "v0.7.1",
+      "project": "tomnomnom/gron",
+      "build": "badf401da553eb41b7ffde4be6a64809ed0ed846",
+      "release": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+      "documentation": "https://raw.githubusercontent.com/tomnomnom/gron/badf401da553eb41b7ffde4be6a64809ed0ed846/README.mkd",
+      "doc_sha256": "8015dc182a3a7d0be739e05de1b77d930d1217e3c5c99e4b2c7e3bacf2cd08da",
+      "decision": "Emits path assignments. Exclude external filtering and reconstruction from all six batch cases."
+    }
+  },
+  "measurement": {
+    "runner": "run.py",
+    "runner_sha256": "eec7f97092bdab03d3881da004cda57880f97e42a00cbc153d0023d9e36be066",
+    "observer": "scripts/jsonl_first_result.py",
+    "observer_sha256": "fa8d17377fc82c92fdea8776520905d91eb60b1eb1330bbf96855f476305da91",
+    "command": "taskset -c 0,2,4,6,8,10,12,14 python3 docs/benchmarks/jsonl-workers/run.py --bin \"$bin\" --loader \"$loader\" --extra-lib \"$lib1\" --extra-lib \"$lib2\" --output \"$out\" --measure",
+    "working_directory": "repository root",
+    "source": "regular files, stdin redirection only for sq and dasel",
+    "iterations": {
+      "warmup": 0,
+      "measured": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "timeout_s": 30,
+    "order": "Seed 307, reshuffle eligible tool/case pairs before each round. Exclude all rounds for a pair with any invalid observation.",
+    "cpu": "(user_us + system_us) * 1000 / exit_ns, wait4 includes GNU time and the child",
+    "rss": "GNU time %M, KiB, maximum resident set of the launched tool",
+    "io": "GNU time %I and %O, filesystem input and output operations",
+    "clock": "monotonic_ns at launch through the first read with output, first complete LF-terminated record and GNU time exit observed on pidfd",
+    "files": [
+      "controls.json",
+      "probes.jsonl",
+      "samples.jsonl"
+    ],
+    "screening_start": "2026-12-31T08:02:32Z",
+    "completed": "2026-12-31T08:13:50Z"
+  },
+  "validation": {
+    "native": 435,
+    "worker_tests": 9,
+    "text_bytes": {
+      "command": "size -A \"$program\"",
+      "before": 2608592,
+      "public": 2610528
+    },
+    "test_list_sha256": "bba09e036183a5896f25b374d065d0cb5874fa7d752fc1fec1a0257c57522ec3",
+    "test_log_sha256": "519a847b529154bf2350d7962bc18483634610da0a81d7499dfe5ad3de0e6f8f",
+    "jsonl_order": {
+      "serial": {
+        "workers": [
+          0
+        ],
+        "checks_per_worker_count": 90,
+        "log_sha256": "64c34b058238e48b61d3e9d01e45d6cbca08e42ec74e870d536385a89c5c5a18",
+        "stable_log_sha256": "7968bfb3f73a7b29dd08b788d0ef4ff8444229418f465c6ff2a64527dfc03dd8"
+      },
+      "run": {
+        "workers": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "checks_per_worker_count": 90,
+        "log_sha256": "ffef3d1ab054ca4337cebc475e3553bce26bc1b867c559510c8dbb7ecdcb3ac3",
+        "stable_log_sha256": "a9271828b799b63efa22a1e3f2df980f0983956cea81ec53af02a18cffd0d1a4"
+      },
+      "late": {
+        "workers": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "checks_per_worker_count": 90,
+        "log_sha256": "ffef3d1ab054ca4337cebc475e3553bce26bc1b867c559510c8dbb7ecdcb3ac3",
+        "stable_log_sha256": "a9271828b799b63efa22a1e3f2df980f0983956cea81ec53af02a18cffd0d1a4"
+      }
+    },
+    "coverage_before": {
+      "functions": 1129,
+      "ensures": 169,
+      "clauses": 594
+    },
+    "coverage_after": {
+      "functions": 1133,
+      "ensures": 170,
+      "clauses": 596
+    },
+    "worker_symbols": {
+      "command": "nm --defined-only \"$program\" | grep -Ec 'rjaq::(parallel::|.*::worker_safe$)'",
+      "counts": {
+        "before": 0,
+        "public": 0,
+        "internal": 24
+      }
+    },
+    "tty_native": {
+      "command": "env -u NO_COLOR script -qefc './bazel-bin/rjaq_test_harness 882973c025eb094c' /dev/null",
+      "status": 50,
+      "all_worker_tests": 9
+    },
+    "tty_cli": {
+      "source": "{\"n\":7}\n{\"n\":false}\n{\"n\":null}\n",
+      "stdout": "raw PTY",
+      "matched": [
+        "stable",
+        "before",
+        "public",
+        "run 0/1/2/4/8"
+      ],
+      "cases": [
+        {
+          "argv": [
+            "-c",
+            ".n",
+            "rows.jsonl"
+          ],
+          "NO_COLOR": null,
+          "status": 0,
+          "stdout": "\u001b[39m7\u001b[0m\n\u001b[39mfalse\u001b[0m\n\u001b[90mnull\u001b[0m\n",
+          "stderr": "",
+          "probes": {
+            "1": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "2": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "4": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "8": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            }
+          }
+        },
+        {
+          "argv": [
+            "-Mc",
+            ".n",
+            "rows.jsonl"
+          ],
+          "NO_COLOR": null,
+          "status": 0,
+          "stdout": "7\nfalse\nnull\n",
+          "stderr": "",
+          "probes": {
+            "1": {
+              "started": 1,
+              "joined": 1,
+              "committed": 3
+            },
+            "2": {
+              "started": 2,
+              "joined": 2,
+              "committed": 3
+            },
+            "4": {
+              "started": 4,
+              "joined": 4,
+              "committed": 3
+            },
+            "8": {
+              "started": 8,
+              "joined": 8,
+              "committed": 3
+            }
+          }
+        },
+        {
+          "argv": [
+            "-Cc",
+            ".n",
+            "rows.jsonl"
+          ],
+          "NO_COLOR": null,
+          "status": 0,
+          "stdout": "\u001b[39m7\u001b[0m\n\u001b[39mfalse\u001b[0m\n\u001b[90mnull\u001b[0m\n",
+          "stderr": "",
+          "probes": {
+            "1": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "2": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "4": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            },
+            "8": {
+              "started": 0,
+              "joined": 0,
+              "committed": 0
+            }
+          }
+        },
+        {
+          "argv": [
+            "-c",
+            ".n",
+            "rows.jsonl"
+          ],
+          "NO_COLOR": "1",
+          "status": 0,
+          "stdout": "7\nfalse\nnull\n",
+          "stderr": "",
+          "probes": {
+            "1": {
+              "started": 1,
+              "joined": 1,
+              "committed": 3
+            },
+            "2": {
+              "started": 2,
+              "joined": 2,
+              "committed": 3
+            },
+            "4": {
+              "started": 4,
+              "joined": 4,
+              "committed": 3
+            },
+            "8": {
+              "started": 8,
+              "joined": 8,
+              "committed": 3
+            }
+          }
+        }
+      ]
+    },
+    "mutant_compile": "rattle bodies --threads 2 --crate-name rjaq $mode --interface \"$core/core.rti\" --interface \"$std/std.rti\" --codegen-interface \"$core/core.rtc\" --codegen-interface \"$std/std.rtc\" --output rjaq.tests.rtb --export-output rjaq.tests.rtg src/main.rt",
+    "mutant_check": "bash \"$dev\" $mode --only \"$target\" --no-callees --antt Invariants.antt=proofs/Invariants.antt",
+    "mutant_notes": "One isolated replacement at a time. Set mode to --tests only for entries with tests=true. Use the pinned development script and core and std interfaces. Each status has elapsed seconds and the SHA-256 of its combined output log.",
+    "mutants": [
+      {
+        "file": "src/main.rt",
+        "label": "command_requested",
+        "before": "if exit_status { last } else { 0 }",
+        "after": "if exit_status && last != 4 { last } else { 0 }",
+        "target": "command_status",
+        "tests": false,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.82
+        },
+        "trial": {
+          "status": 1,
+          "sha": "106d89a340d1340464ed76d47c33012beaa5cfca2c791fdafb29d4f4e9245533",
+          "seconds": 21.0
+        },
+        "goals": [
+          "goal returns-clause-requested, line 834 : ⟦exit_status ≡ true → result ≡ last⟧ where exit_status = args.exit_status, last = args.last, result = after-if-exit_status.value"
+        ]
+      },
+      {
+        "file": "src/main.rt",
+        "label": "command_normal",
+        "before": "if exit_status { last } else { 0 }",
+        "after": "if exit_status || last == 1 { last } else { 0 }",
+        "target": "command_status",
+        "tests": false,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.57
+        },
+        "trial": {
+          "status": 1,
+          "sha": "5e5cfc85a6c56f34fa6ed12de01d1467fa877a19ab9185dee1c0a124b0f2620d",
+          "seconds": 7.85
+        },
+        "goals": [
+          "goal returns-clause-normal, line 834 : ⟦exit_status ≡ false → result ≡ pos 0⟧ where exit_status = args.exit_status, result = after-if-exit_status.value"
+        ]
+      },
+      {
+        "file": "src/parallel/worker.rt",
+        "label": "fits",
+        "before": "more <= limit - used",
+        "after": "more < limit - used",
+        "target": "parallel-worker-fits",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.72
+        },
+        "trial": {
+          "status": 1,
+          "sha": "1520fcb0989fe5bd39510160cde34278bd360396f2eac3d94ae0d7f4b9d9f0a7",
+          "seconds": 15.95
+        },
+        "goals": [
+          "goal returns-clause-bound, line 37 : ⟦result ≡ true ↔ used + more ≤ limit⟧ where used = args.used, more = args.more, limit = args.limit, result = after-if-used-limit.value"
+        ]
+      },
+      {
+        "file": "src/parallel.rt",
+        "label": "usable",
+        "before": "size >= threshold",
+        "after": "size > threshold",
+        "target": "parallel-usable",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.82
+        },
+        "trial": {
+          "status": 1,
+          "sha": "aacdb7a483d2d4c3eef674b3bf3b94118c685bfaaa9a468b41d27e6d8a112921",
+          "seconds": 13.38
+        },
+        "goals": [
+          "goal returns-clause-eligible, line 61 : ⟦result ≡ true ↔ regular ≡ true × 0 < size × threshold ≤ size⟧ where regular = args.regular, size = args.size, threshold = args.threshold, result = after-if-regular.value"
+        ]
+      },
+      {
+        "file": "src/parallel.rt",
+        "label": "advance",
+        "before": "index + 1 < count { index + 1 }",
+        "after": "index + 1 <= count { index + 1 }",
+        "target": "parallel-advance",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.82
+        },
+        "trial": {
+          "status": 1,
+          "sha": "9256156298cd7ed796972b75b797818b964f47d09eb46b37f68a679847cee5a0",
+          "seconds": 16.66
+        },
+        "goals": [
+          "goal returns-clause-wrap, line 71 : ⟦count ≤ index + 1 → result ≡ 0⟧ where index = args.index, count = args.count, result = after-if-index-count.value",
+          "goal returns-clause-inside, line 71 : ⟦0 < count → result < count⟧ where count = args.count, result = after-if-index-count.value"
+        ]
+      },
+      {
+        "file": "src/parallel.rt",
+        "label": "bounded",
+        "before": "self.batch <= 256",
+        "after": "self.batch <= 257",
+        "target": "parallel-impl-Request-bounded",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.77
+        },
+        "trial": {
+          "status": 1,
+          "sha": "6dc271494385a62622be3317b22801bf6ac455acb7b644eebe8244383638b537",
+          "seconds": 14.18
+        },
+        "goals": [
+          "goal returns-clause-outstanding, line 102 : ⟦result ≡ true → 0 < self.now.batch × self.now.batch ≤ 256 × 0 < self.now.window × self.now.window ≤ 4194304⟧ where self = args.self, result = after-match-workers.value"
+        ]
+      },
+      {
+        "file": "src/parallel.rt",
+        "label": "new",
+        "before": "waiting: 512 * 1024",
+        "after": "waiting: 511 * 1024",
+        "target": "parallel-impl-Request-new",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 0.72
+        },
+        "trial": {
+          "status": 1,
+          "sha": "6e6f8f02683198e01a6140ded0666c2a581262cc3379be45c740dedfbe29ee14",
+          "seconds": 17.79
+        },
+        "goals": [
+          "goal returns-clause-limits, line 83 : ⟦result.window ≡ 524288 × result.waiting ≡ 524288 × result.batch ≡ 64⟧ where result = { workers = args.workers; min_bytes = 0; window = 512 * 1024; waiting = 511 * 1024; batch = 64; delay_first = false; fail_at = option-Option-make-None ℕ; decision = option-Option-make-None (result-Result-Value planner-records-Local-Value planner-records-Serial-Value); stats = default.result; }"
+        ]
+      },
+      {
+        "file": "src/output.rt",
+        "label": "worker_safe",
+        "before": "self.indent.len() <= 32",
+        "after": "self.indent.len() <= 31",
+        "target": "output-impl-Printer-worker_safe",
+        "tests": true,
+        "compile": {
+          "status": 0,
+          "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "seconds": 2.08
+        },
+        "trial": {
+          "status": 1,
+          "sha": "d9826fffd3edcc96f1d48e47a836277907390405cc7a4cde3db9d42c608edfb6",
+          "seconds": 29.61
+        },
+        "goals": [
+          "goal returns-clause-bounded, line 214 : ⟦result ≡ true ↔ length self.now.colors ≡ 0 × length self.now.indent ≤ 32⟧ where self = args.self, result = after-if-is_empty.value"
+        ]
+      }
+    ]
+  }
+}

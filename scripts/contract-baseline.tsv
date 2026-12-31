@@ -40,8 +40,10 @@ src/bigint/limb.rt	digit	0	4	1	225ad8d70f7a93b1b88f5e79fc70d3879ef8f090349838d86
 src/bigint/limb.rt	multiply	1	3	1	11c4ca0a714b70a7c7afb62166be9fd2d89329841d0df6a74f40721c11313142
 src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a194a988c356362e7
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
+src/builtins.rt	arg	0	2	0	d2412c842ca2f0ad91b499fc623d904aa708df84bda75ce256ca4eb388fab196
 src/builtins.rt	array	0	1	0	415550c836e39ceac059e65a2c6d4c1f1d29f59c457aa0c717ff281d61bb9498
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
+src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
 src/builtins.rt	type_name	0	6	1	e93947727130aa056cd30d3c646c4f5d79c6efb934a22ac192bc94a0d8dfe25f
 src/builtins.rt	type_value	0	6	1	736256283c5503779933520f18ab0d31d7e00b64d35e76db40027ac06016df0a
@@ -66,12 +68,14 @@ src/builtins/regex.rt	impl Parser::read	0	4	0	4b7b86099a4592a015831fb688870d6426
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
 src/builtins/time.rt	checked_micros	0	1	0	e985964550d63456e0a501c255b4eaf4f210a56629f62b4ab40a29caf9209113
+src/builtins/time.rt	field_width	0	1	0	c98d3330f2f43553c37525fbd5cdda5750fa9b85b2c4802004f945ca41561bf2
 src/builtins/time.rt	impl Cursor < '_ >::digits	0	6	0	1111ac7abe2708f9e2fcf4f09dac06c1ca312863c08d16cc4503878be46040ee
 src/builtins/time.rt	impl Cursor < '_ >::peek	0	1	1	e237eea303cc6468ed6121c61105ab345e6abbee57ac29e2af488f8d1a5e917b
 src/builtins/time.rt	impl Cursor < '_ >::take	0	4	1	553c56300109692aa05c94dc7ff7f50c072006ff2c4a4c0ae6658b2de9d867ec
 src/builtins/time.rt	impl Date::ordinal	0	1	0	d5657052d2e70eb6a872020535080c864ca9458fc49746fea841f1d4a7f7c0e1
 src/builtins/time.rt	impl Date::weekday	0	1	0	77dbfb54a4fcc0cddbf92f6c20c5552c1a43c147e42635d063bf4f8a0192d567
 src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9209ebedab41b0dc08174e
+src/builtins/time.rt	named_field	0	4	0	494d4af99e7811a430c0ef789993513e6588c11cf5832b0205b97b67ece3b155
 src/builtins/values.rt	array_item	0	4	1	f15208ba36c4f2f4bf17f6e16c9b8c5d263e8e66ca92b674591d7cb2d8134762
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
 src/cli_formats.rt	check	0	1	1	d914f5a1f984102c479576bf1e1b6c70c857ffe1224f8e99344377a8355b8a3b
@@ -119,6 +123,7 @@ src/cursor.rt	deeper	0	3	1	af72955dc284abd94f20533ae3bff061485f5086b0795626c2a62
 src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615a9a63408aefe2bdd0ea1e36f2222dbcc9fe53496
 src/diagnostics.rt	impl Diagnostic::new	0	5	0	a24f2850528e20de3c597a097b5404848aa1c702004ce28333fee767918f1d7e
 src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb27347a18c4330a82987d1cde
+src/eval.rt	argument	0	2	0	df2cc0da991d306770377b202eb3b29a2dbb140b20054b2553cd12ee75f8a80e
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
@@ -126,7 +131,9 @@ src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c1598
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
 src/eval/paths.rt	sequence	0	1	1	acc6a6c6cf4a36dc82384a9d437e170a231cb8dd886cf33cb981f8e4af8fe0c3
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
+src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43
+src/index.rt	impl Slice::text	0	6	1	e5046aca7e1f9f4cf6f85593d07d3f06c51830fe6581701bf4430c44cd04e310
 src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4943300c11c262
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
 src/json.rt	impl < 'a > Embedded < 'a >::new	0	3	0	671e23992b2c797600e45b5b5dff0f5b87247f808f2f9c03a0f46a9d7e63c417
@@ -138,7 +145,11 @@ src/json.rt	impl Fields::edit	0	2	1	86eb5fad49e1efc0b8c0a595eb17a032418319537972
 src/json.rt	impl Fields::new	0	2	1	aba81fb121b61131c2637778d51be3f6db4a6fbeaae29b2fb85fd46401844ad9
 src/json.rt	impl MapFields::edit	0	2	1	3049f292829fe74c66f2bb49e5800388510e902e5c7405136d13f05fcc3278e1
 src/json.rt	impl MapFields::indexed	0	1	1	3f6aaf38af8eb74c582623382950e88fc8fd7d8284b55e073d0b3dea275bc18b
+src/json.rt	impl Value::array	0	1	1	1497afc5a029553733a2997eeec34258022d3f5c5a10e5f631c0a8e7badf86db
+src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061f86fcb664b455c85a8
+src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
+src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
 src/json/events.rt	impl Events::new	0	6	1	003e44f1a6ba7693131b61e1f71226d59fa22eb7c2ed8e76b1a469d4e3b2a29a
@@ -150,6 +161,7 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
 src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
 src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
+src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6

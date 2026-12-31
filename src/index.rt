@@ -49,6 +49,10 @@ struct Endpoint {
     distance: usize,
 }
 
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from Rattle.core.specs.Text.Starts use starts_in };
+ghost { from native.List use take };
+
 impl Endpoint {
     fn parse(value: &Value) -> Result<Option<Self>, String> {
         let invalid = || crate::builtins::type_error(value, "integer");
@@ -65,7 +69,17 @@ impl Endpoint {
     }
 
     // Skip from the requested end, without allocating a table of offsets.
-    fn byte(self, s: &str) -> usize {
+    #[total]
+    fn byte(self, s: &str) -> usize
+        ensures scalar_cut {
+            let count = starts_in s.now in
+            let back = self.distance - 1 in
+            IsBoundary s.now result ×
+            (starts_in (take result s.now) ≡ cond self.backward (count - (back + 1)) (min self.distance count)) ×
+            (self.backward ≡ false → count ≤ self.distance → result ≡ length s.now) ×
+            (self.backward ≡ true → count ≤ back → result ≡ 0)
+        }
+    {
         if self.backward {
             s.char_indices().rev().nth(self.distance.saturating_sub(1)).map_or(0, |p| p.0)
         } else {
@@ -114,7 +128,25 @@ impl Slice {
         (start, self.end.map_or(len, at).max(start))
     }
 
-    pub fn text(&self, s: &str) -> (usize, usize) {
+    #[total]
+    pub fn text(&self, s: &str) -> (usize, usize)
+        ensures ordered { result.0 ≤ result.1 }
+        ensures cuts { IsBoundary s.now result.0 × IsBoundary s.now result.1 }
+        ensures missing_start { self.now.start ≡ None → result.0 ≡ 0 }
+        ensures missing_end { self.now.end ≡ None → result.1 ≡ length s.now }
+        ensures start {
+            (p : _) → self.now.start ≡ Some p →
+            let count = starts_in s.now in
+            starts_in (take result.0 s.now) ≡ cond p.backward (count - (p.distance - 1 + 1)) (min p.distance count)
+        }
+        ensures end {
+            (p : _) → self.now.end ≡ Some p →
+            let count = starts_in s.now in
+            (cut : ℕ) × IsBoundary s.now cut ×
+            (starts_in (take cut s.now) ≡ cond p.backward (count - (p.distance - 1 + 1)) (min p.distance count)) ×
+            result.1 ≡ max cut result.0
+        }
+    {
         let start = self.start.map_or(0, |p| p.byte(s));
         (start, self.end.map_or(s.len(), |p| p.byte(s)).max(start))
     }
@@ -190,6 +222,34 @@ fn slice_endpoints() {
     ] {
         let slice = Slice { start, end };
         assert_eq!(slice.range(len), expected);
+    }
+}
+
+#[test]
+fn text_slices_use_scalar_boundaries_in_both_directions() {
+    let forward = |distance| Some(Endpoint { backward: false, distance });
+    let backward = |distance| Some(Endpoint { backward: true, distance });
+    // The combining accent occupies its own scalar. Byte starts are 0, 1, 3 and 7.
+    let s = "e\u{301}🦀雪";
+    for (text, start, end, expected) in [
+        ("", None, None, (0, 0)),
+        ("", backward(0), forward(0), (0, 0)),
+        (s, None, None, (0, 10)),
+        (s, None, forward(0), (0, 0)),
+        (s, forward(1), forward(2), (1, 3)),
+        (s, forward(2), backward(1), (3, 7)),
+        (s, backward(3), backward(2), (1, 3)),
+        (s, backward(0), None, (7, 10)),
+        (s, backward(1), backward(3), (7, 7)),
+        (s, forward(2), forward(1), (3, 3)),
+        (s, backward(4), forward(4), (0, 10)),
+        (s, backward(usize::MAX), forward(usize::MAX), (0, 10)),
+        (s, forward(usize::MAX), backward(usize::MAX), (10, 10)),
+    ] {
+        let slice = Slice { start, end };
+        let (a, b) = slice.text(text);
+        assert_eq!((a, b), expected);
+        assert!(text.get(a..b).is_some());
     }
 }
 

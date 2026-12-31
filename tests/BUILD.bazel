@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Replay exercises an explicit internal request using the actual test crate.
+rattle_binary(
+    name = "jsonl_worker_adapter",
+    testonly = True,
+    root = "jsonl_worker_adapter.rt",
+    srcs = ["jsonl_worker_adapter.rt"],
+    tags = ["manual"],
+    deps = [
+        "//:rjaq.tests",
+        "@rattle//library/std",
+    ],
+)

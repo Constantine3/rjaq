@@ -295,10 +295,32 @@ fn integer(v: &Value) -> Result<i64, String>
     }
 }
 
-fn string(bytes: Vec<u8>) -> Value {
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+#[total]
+fn string(bytes: Vec<u8>) -> Value
+    ensures valid { IsUtf8 bytes → result.0 ≡ 7 }
+    ensures invalid { ¬ (IsUtf8 bytes) → result.0 ≡ 9 }
+    ensures payload { result.1 ≡ bytes }
+{
     match String::from_utf8(bytes) {
         Ok(s) => Str(s),
         Err(e) => Raw(e.into_bytes()),
+    }
+}
+
+#[test]
+fn raw_input_and_builtin_strings_keep_the_original_bytes() {
+    for text in ["", "a\0b", "雪"] {
+        let bytes = text.as_bytes();
+        for value in [json::raw(bytes.to_vec()), string(bytes.to_vec())] {
+            assert!(matches!(value, Str(s) if s.as_bytes() == bytes));
+        }
+    }
+    for bytes in [vec![0xe2, 0x82], vec![0xff]] {
+        for value in [json::raw(bytes.clone()), string(bytes.clone())] {
+            assert!(matches!(value, Raw(b) if b == bytes));
+        }
     }
 }
 
@@ -393,9 +415,29 @@ pub(crate) fn size(n: usize) -> Value {
     }
 }
 
-fn arg(args: &[Value], position: usize) -> Result<&Value, String> {
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+
+fn arg(args: &[Value], position: usize) -> Result<&Value, String>
+    ensures found {
+        (v : _) → result ≡ Ok v ↔ position < length args.now × HasAt args.now position v.now
+    }
+    ensures missing {
+        length args.now ≤ position →
+        result ≡ Err [ 109, 105, 115, 115, 105, 110, 103, 32, 102, 105, 108, 116, 101, 114, 32, 97, 114, 103, 117, 109, 101, 110, 116 ]
+    }
+{
     args.get(position)
         .ok_or_else(|| "missing filter argument".to_string())
+}
+
+#[test]
+fn builtin_argument_positions() {
+    let args = [Int(17), Str("second".to_string())];
+    assert!(matches!(arg(&args, 0), Ok(Int(17))));
+    assert!(matches!(arg(&args, 1), Ok(Str(s)) if s == "second"));
+    for (values, index) in [(&args[..], args.len()), (&args[..], usize::MAX), (&[][..], 0)] {
+        assert!(matches!(arg(values, index), Err(e) if e == "missing filter argument"));
+    }
 }
 
 pub(crate) fn selector(name: &str) -> bool {
