@@ -465,8 +465,43 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 emit,
             )
         }
+        _ => target_exit(place, input, &|name| env.label(name)),
+    }
+}
+
+// A break names a lexical destination even in update position. Neither
+// the updater nor the output consumer participates in this dispatch.
+fn target_exit<F: Fn(&str) -> Option<usize> + std::marker::Unconditional>(
+    place: &Expr, input: &Value, label: &F,
+) -> Flow
+    ensures transfer {
+        (name : _) → place.now ≡ types.parser-Expr.Break name →
+        (key : _) × (found : _) × key.now ≡ name × F-Fn.post label.now key found ×
+        ((id : ℕ) → found ≡ Some id → result ≡ Err (types.eval-Signal.Break id))
+    }
+{
+    match place {
+        Expr::Break(name) => match label(name) {
+            Some(id) => Err(Signal::Break(id)),
+            None => Err(format!("unknown label: {}", name).into()),
+        },
         _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
     }
+}
+
+#[test]
+#[unconfined]
+fn break_target_calls_neither_updater_nor_consumer() {
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let outer = root.push(Binding::Label("out", 37));
+    let inner = outer.push(Binding::Label("inner", 41));
+    let flow = apply(
+        &Expr::Break("out".to_string()), &Value::Null, &inner,
+        &|_, _| panic!("unexpected update"),
+        &mut |_| panic!("unexpected output"),
+    );
+    assert!(matches!(flow, Err(Signal::Break(37))));
 }
 
 // Value parameters form a sequence of updates. A filter parameter

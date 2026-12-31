@@ -119,6 +119,60 @@ class Flags(unittest.TestCase):
 
         self.check(["-ce", '((. as {(error("key")):$a} | $a) + empty),42'], b"10\n", b"42\n")
 
+    def check_binding_files(self, query, data, output, status=0, *, flags=(), error=b""):
+        # Check all files, including an unrelated destination and any staging leftovers.
+        for target, options in [
+            (None, []),
+            ("in.json", ["-i"]),
+            ("out.json", ["-o", "out.json"]),
+            ("new.json", ["-o", "new.json"]),
+        ]:
+            args = [*flags, "-ce", *options, query, "in.json"]
+            with self.subTest(args=args, data=data), tempfile.TemporaryDirectory() as tmp:
+                files = {"in.json": data, "out.json": b"[-1]\n"}
+                for name, content in files.items():
+                    Path(tmp, name).write_bytes(content)
+                result = subprocess.run([self.program, *args], cwd=tmp, input=b"",
+                                        capture_output=True, timeout=10)
+                # An empty result under -e still commits a successful edit.
+                if target and status in (0, 4):
+                    files[target] = output
+                actual = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+                self.assertEqual((result.returncode, result.stdout, result.stderr, actual),
+                                 (status, b"" if target else output, error, files))
+
+    def test_product_dynamic_key_preserves_input_failures(self):
+        query = "((. as {(input):$a} | $a) + empty),42"
+        good = b'{"x":8}\n"x"\n'
+        bad = b"{}\n{"
+        for flags in [[], ["--json-errors"]]:
+            self.check_binding_files(query, good, b"42\n", flags=flags)
+            # An earlier result stays on stdout but must never replace a file.
+            for data, line, prefix in [(bad, 2, b""), (good + bad, 4, b"42\n")]:
+                message = f"input starting at line {line}: expected JSON value at byte 1"
+                report = dict(kind="diagnostic", line=line, byte=1, file="in.json", category="input",
+                              message=message, status=5, code="invalid_input")
+                error = json.dumps(report, separators=(",", ":")) if flags else "Error: in.json: " + message
+                self.check_binding_files(query, data, prefix, 5, flags=flags, error=(error + "\n").encode())
+
+            # A read failure has a different diagnostic and exit status from malformed data.
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run([self.program, *flags, "-nce", query, "."], cwd=tmp,
+                                        input=b"", capture_output=True, timeout=10)
+                message = "Is a directory (os error 21)"
+                report = dict(kind="diagnostic", file=".", category="io", message=message, status=2)
+                error = json.dumps(report, separators=(",", ":")) if flags else "Error: .: " + message
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, b"", (error + "\n").encode()))
+
+        self.check(["-ce", "(. as {(input):$a} | $a) + 1"], good, b"9\n")
+        self.check(["-ce", "try ((. as {(input):$a} | $a) + empty) catch 9"], bad, b"9\n")
+        self.check(["-ce", 'try ((. as {(error("key")):$a} | $a) + 1) catch .'], b"10\n", b'"key"\n')
+
+    def test_product_binding_catch_migration(self):
+        self.check_binding_files("try ((. as [$a] | $a) + empty) catch 9", b"10\n", b"", 4)
+        self.check_binding_files("try (. as [$a] | ($a + empty)) catch 9", b"10\n", b"9\n")
+
     def test_product_binding_preserves_lexical_exits(self):
         for left in [
             ". as {(break $out):$a} | $a",
@@ -2591,6 +2645,34 @@ class Flags(unittest.TestCase):
                 b.write_bytes(data)
                 self.check(["-rje", "-i", query, a, b], status=status, quiet=status != 5)
                 self.assertEqual((a.read_bytes(), b.read_bytes()), (b"false", data))
+
+    def test_update_target_break_skips_the_updater(self):
+        query = "(label $o | 1, ((break $o) |= input), 2), input"
+        self.check(["-nce", query], b"4\n5\n", b"1\n4\n")
+        query = "(label $o | 1, ((break $o) = input), 2), input"
+        self.check(["-nce", query], b"4\n5\n", b"1\n5\n")
+        query = "if .skip then . else (.v |= . + 1) end"
+        self.check(["-ce", query], b'{"skip":true,"v":0}\n{"v":1}\n',
+                   b'{"skip":true,"v":0}\n{"v":2}\n')
+
+    def test_update_target_break_and_file_replacement(self):
+        for flags, target in [(["-ice"], "in.json"), (["-ce", "-o", "out.json"], "out.json")]:
+            for expr, status, stderr in [
+                ("break $out", 4, b""),
+                ('error("stop")', 5, b'Error: in.json: "stop"\n'),
+            ]:
+                with self.subTest(flags=flags, expr=expr), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    files = {"in.json": b"0\n", "out.json": b"9\n"}
+                    for name, data in files.items():
+                        (root / name).write_bytes(data)
+                    query = f"label $out | (({expr}) |= 3)"
+                    p = subprocess.run([self.program, *flags, query, "in.json"], cwd=root,
+                                       input=b"", capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
+                    if status == 4:
+                        files[target] = b""
+                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, files)
 
     def test_exit_status_with_file_replacement(self):
         def check(args, status, expected):

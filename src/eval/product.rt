@@ -38,6 +38,8 @@ fn stream(
 // A pattern may fail before it reaches the body. Only its own errors
 // become product items. Control signals and any failure returned by the
 // body must keep unwinding, even through an enclosing try or label.
+// A read from a dynamic key can fail before the body runs. Propagate
+// that failure even if the other operand would consume no values.
 #[inline]
 #[total]
 fn finish_binding<T: Drop, F: FnMut(Result<T, Signal>) -> Flow + std::marker::Unconditional>(
@@ -61,16 +63,20 @@ fn finish_binding<T: Drop, F: FnMut(Result<T, Signal>) -> Flow + std::marker::Un
         (code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
         result ≡ outcome × emit.new ≡ emit.old
     }
+    ensures input {
+        (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
     ensures producer {
         downstream ≡ false →
         ((v : _) → outcome ≡ Err (types.eval-Signal.Error v) →
             F-FnMut.post emit.old (Err (types.eval-Signal.Error v)) result emit.new) ×
-        ((e : _) (o : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e o) →
-            F-FnMut.post emit.old (Err (types.eval-Signal.Diagnostic e o)) result emit.new)
+        ((e : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) →
+            F-FnMut.post emit.old (Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation)) result emit.new)
     }
 {
     match outcome {
-        Err(signal @ (Signal::Error(_) | Signal::Diagnostic(..))) if !downstream => {
+        Err(signal @ (Signal::Error(_) | Signal::Diagnostic(_, Origin::Evaluation))) if !downstream => {
             emit(Err(signal))
         }
         _ => outcome,
@@ -108,6 +114,25 @@ fn binding_fault_occupies_one_position() {
             assert_eq!(state, 191);
             assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(75)))));
         }
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_keeps_input_failures_out_of_the_product() {
+    let log = crate::diagnostics::InputLog::enabled();
+    log.record("bad key", None, None);
+    for source in [None, log.take()] {
+        let structured = source.is_some();
+        let failure = Signal::Diagnostic((5, "bad key".to_string()), Origin::Input(source));
+        let mut calls = Vec::new();
+        let result = finish_binding::<Value, _>(Err(failure), false, &mut |item| {
+            calls.push(item);
+            Ok(())
+        });
+        assert!(calls.is_empty());
+        assert!(matches!(result, Err(Signal::Diagnostic((5, message), Origin::Input(detail)))
+            if message == "bad key" && detail.is_some() == structured));
     }
 }
 

@@ -13,6 +13,16 @@ where you can download the binaries and checksums. Dates are in UTC.
 - A [destructuring error in a product](docs/compatibility.md#destructuring-in-a-product)
   now waits for a matching result on the right. On `10`, `((. as [$a] | $a) + empty),42`
   prints `42` and succeeds. An empty right side may still consume input.
+  On the same input, `try ((. as [$a] | $a) + empty) catch 9` now emits
+  nothing. A successful `-i` or `-o` edit can empty the file even with
+  `-e` status 4. To retain the old `9` here, use
+  `try (. as [$a] | ($a + empty)) catch 9`. Failed reads still abort the edit.
+
+- A [`break` on the left of `|=`](docs/compatibility.md#breaking-from-an-update-target)
+  now keeps earlier output, skips the updater and exits the matching label.
+  As in jaq 3.2.0, `try` lets the jump pass through.
+  If the jump leaves no output for a single JSON file, `-i` or `-o` can
+  empty the target even when `-e` returns 4.
 
 - The [working paper](paper/paper.md) connects the AnTT proofs with
   executable examples and reports the costs of ordered workers. Release
