@@ -98,6 +98,94 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "[{x:" + score + ",k:(input // empty)},[inputs]]"],
                    b"null 2 4", b'[{"x":3,"k":2},[4]]\n')
 
+    def test_products_keep_attempted_reads(self):
+        bad = b"{}\n{"
+        msg = b"input starting at line 2: expected JSON value at byte 1"
+        for op in [
+            "input + empty", "inputs + empty", "select(input) + empty",
+            "(if input then . else empty end) + empty",
+            "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
+            "1 + (input + empty)",
+            # A literal-key prefix evaluates single fields without each.
+            "{a:[input],b:empty}", "({a:[inputs]} + empty)",
+            "{a:([1] | map(input)),b:empty}", "{a:(10 | .[0]),b:[input],c:empty}",
+        ]:
+            with self.subTest(op=op):
+                result = subprocess.run([self.program, "-ce", f"({op}),42"],
+                                        input=bad, capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (5, b"", b"Error: " + msg + b"\n"))
+        self.check(["-ce", "try (input + empty) catch ."], bad, b'"' + msg + b'"\n')
+        self.check(["-ce", "(input + empty),42"], b"{}\n", b"42\n")
+        self.check(["-nce", "(input + empty),input"], b"1\n2\n", b"2\n")
+        self.check(["-nce", "first(7,input)"], b"{", b"7\n")
+        self.check(["-nce", "first(7,input),input"], b"8\n", b"7\n8\n")
+        self.check(["-nce", '(error("E") + empty),42'], b"", b"42\n")
+        self.check(["-nce", 'try (error("E") + input) catch .'], b"1\n", b'"E"\n')
+
+    def test_product_ends_before_the_second_partner(self):
+        q = '(try (error("E") + (7,input)) catch 99),input'
+        self.check(["-nce", q], b"7\n8\n", b"99\n7\n")
+        # The read belongs to the consumer. Its failure must bypass the
+        # producer's handler and retain its location on the first record.
+        p = subprocess.run([self.program, "--json-errors", "-nce", "(try 1 catch 99) + input"],
+                           input=b"{", capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        error = json.loads(p.stderr)
+        self.assertEqual((error["code"], error["line"], error["byte"]), ("invalid_input", 1, 1))
+
+    def test_failed_product_read_aborts_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst, new = root / "in", root / "out", root / "new"
+            src.write_bytes(b"{}\n{")
+            dst.write_bytes(b"keep\n")
+            src.chmod(0o640)
+            dst.chmod(0o644)
+
+            def snapshot():
+                return {p.name: (p.read_bytes(), p.stat().st_mode) for p in root.iterdir()}
+
+            before = snapshot()
+            for file, flags, status in [(src, "-ce", 5), (root, "-nce", 2)]:
+                for options in ([], ["--json-errors"]):
+                    def run(query, edit):
+                        argv = [self.program, *options, flags, *edit, query, file]
+                        return subprocess.run(argv, capture_output=True, timeout=10)
+
+                    control = run("input", [])
+                    self.assertEqual((control.returncode, control.stdout), (status, b""))
+                    self.assertTrue(control.stderr)
+                    if options:
+                        diagnostic = json.loads(control.stderr)
+                        self.assertEqual((diagnostic["file"], diagnostic["status"]), (str(file), status))
+                        if status == 5:
+                            self.assertEqual((diagnostic["code"], diagnostic["line"], diagnostic["byte"]),
+                                             ("invalid_input", 2, 1))
+                        else:
+                            self.assertEqual(diagnostic["category"], "io")
+                    edits = [[], ["-o", dst], ["-o", new]]
+                    if file == src:
+                        edits.append(["-i"])
+                    for query, prefix in [
+                        ("(input + empty),42", b""), ("7,(inputs + empty),42", b"7\n"),
+                        ("(input + empty),false", b""), ("inputs + empty", b""),
+                        ("{a:[input],b:empty},42", b""),
+                    ]:
+                        for edit in edits:
+                            with self.subTest(file=file, options=options, query=query, edit=edit):
+                                p = run(query, edit)
+                                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                                 (status, b"" if edit else prefix, control.stderr))
+                                self.assertEqual(snapshot(), before)
+
+            # An explicit handler can make the edit successful, even if
+            # -e later reports an empty result.
+            for handler, expected, status in [("99", b"99\n", 0), ("empty", b"", 4)]:
+                self.check(["-ce", "-o", dst, f"try (input + empty) catch {handler}", src],
+                           status=status, quiet=True)
+                self.assertEqual(dst.read_bytes(), expected)
+
     def test_unpaired_errors_preserve_input_order(self):
         for left in [
             '(error("L"),input)',

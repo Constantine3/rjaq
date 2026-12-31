@@ -10,6 +10,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- An uncaught [failed read in a product](docs/compatibility.md#failed-reads-in-products)
+  now cancels `-i` and `-o` even when the other operand is empty.
+  Previously `(input + empty),42` could replace a file with `42` after a
+  malformed record. An explicit `try` can still catch the failure and
+  allow replacement. Earlier stdout stays visible.
+
 - On Linux x86-64, `rjaq --version` and small queries now start with a
   256 MiB [address space or data segment limit](docs/guide.md#start-under-a-process-memory-limit)
   applied separately. Rattle's generic tables have 192 MiB of space, down

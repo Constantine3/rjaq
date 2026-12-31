@@ -693,13 +693,13 @@ fn object(
             Some(_) => break,
             None => paths::select(input, key, false, &mut save),
         };
-        // A failed field still needs a partner from every later field.
-        // Keep the first failure while consuming the rest of this prefix.
+        // A failed read unwinds here too. Only product items can wait
+        // for a later field, and the first such item takes precedence.
         match status {
-            Err(Signal::Stop(_) | Signal::Output(_)) => return status,
-            Err(signal) => {
+            Err(_) => product::finish_stream(status, false, &mut |signal| {
                 if pending.is_none() { pending = Some(signal); }
-            }
+                Ok(())
+            })?,
             Ok(()) => {
                 let Some(v) = field else { return Ok(()); };
                 if pending.is_none() { json::insert(&mut obj, key.clone(), v); }

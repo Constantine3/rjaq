@@ -166,6 +166,10 @@ Substituting an invalid path error compiles but fails the AnTT `transfer` obliga
 [Native tests](../src/tests.rt) check the surrounding dispatch and skipped updater.
 This case adds no rule to the count.
 
+On failed reads, [`finish_stream`](../src/eval/product.rt) preserves the signal
+and callback state. Dropping that arm compiles but violates `input`.
+[CLI tests](../tests/flags.py) check locations and file edits. No full rule is added.
+
 ## Ordered parallelism on JSON Lines
 
 In the 2026-12-31 experiment we compare the serial default and `--threads 4` on the same development binary.

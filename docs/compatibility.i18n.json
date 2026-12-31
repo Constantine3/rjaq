@@ -89,6 +89,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Failed reads in products [1]"
+    ],
+    "en": "09c6bf1b17499de8394ca186a7a2c3889cfa8d3d03c9eecf89f572f2168839d2",
+    "zh-CN": "589e2bb5948dad06e7d161a491478862195be7378ca936c26d95a3f79c6990c7"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Scripting options [1]"
     ],
     "en": "7a1ded2f0113d2df58f898e936066638e0a2df2b6f511506fa029e369bfaca13",

@@ -142,6 +142,37 @@ even when `-e` returns 4. To cancel replacement, use an uncaught
 `error("stop")` in place of `break $out`. To keep skipped records unchanged,
 use `if .skip then . else (.v |= . + 1) end`.
 
+## Failed reads in products
+
+```sh
+printf '{}\n{' | rjaq -ce '(input + empty),42'
+printf '{}\n{' | rjaq -ce '7,(inputs + empty),42'
+printf '{}\n{' | rjaq -ce 'try (input + empty) catch 99'
+```
+
+The first command prints nothing. The second prints only `7`. Both reach
+the incomplete record inside the filter, report line 2, byte 1 and exit 5.
+With `--json-errors` the code is `invalid_input`. An I/O failure during
+the read keeps status 2. The third command catches the failure and prints
+`99`. In rjaq 0.19.0 the first two commands also printed `42`, and the
+third produced no output. With no partner for the failed read, the product
+could lose the error.
+
+An evaluation error still needs a partner. For example, `error("E") + empty`
+produces no output. In `error("E") + input` a successful read exposes
+`"E"`, but a failed read now reports the input failure itself. End of
+input yields no value. With `-n`, `first(7,input)` leaves the first
+record unread. If a later iteration of the outer input loop discovers
+a bad record, earlier output may already include `42`.
+
+**An uncaught failed read cancels the edit.** With the first two filters,
+`-i` leaves the source intact and `-o` neither replaces nor creates a file.
+Earlier output may remain on stdout. Catching the failure permits an edit,
+so the third filter can replace the file with `99`. Use a catch only if
+the replacement is intentional. Returning `false` or no output from the
+handler can still write `false` or an empty file before `-e` returns
+1 or 4.
+
 ## Scripting options
 
 The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)

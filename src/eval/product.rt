@@ -1,6 +1,6 @@
 //! Arithmetic, comparisons, object fields and interpolation combine streams
-//! of results. A failure on the left only surfaces if it has a partner on
-//! the right. The consumer may itself fail or stop the product at any time.
+//! of results. An evaluation error may need a partner. A failed input
+//! read must reach a handler or unwind even without a partner.
 use super::*;
 
 pub(super) type Item<'a> =
@@ -28,11 +28,98 @@ fn stream(
         downstream = status.is_err();
         status
     });
-    match result {
-        Err(Signal::Stop(_) | Signal::Output(_)) => result,
-        Err(signal) if !downstream => emit(Err(signal)),
-        _ => result,
+    finish_stream(result, downstream, &mut |signal| emit(Err(signal)))
+}
+
+// Input is consumed before a partner runs. Keep a failed read on the
+// return path, including its original position. An enclosing try may
+// still catch it. Do not offer the consumer its own failure as an item.
+#[inline]
+#[total]
+pub(super) fn finish_stream<F: FnMut(Signal) -> Flow + std::marker::Unconditional>(
+    outcome: Flow, downstream: bool, send: &mut F,
+) -> Flow
+    ensures input {
+        (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) →
+        result ≡ outcome × send.new ≡ send.old
     }
+    ensures consumer { downstream ≡ true → result ≡ outcome × send.new ≡ send.old }
+    ensures complete { outcome ≡ Ok tt → result ≡ outcome × send.new ≡ send.old }
+    ensures stop {
+        (id : ℕ) → outcome ≡ Err (types.eval-Signal.Stop id) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures output {
+        (e : _) → outcome ≡ Err (types.eval-Signal.Output e) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures producer {
+        downstream ≡ false →
+        ((v : _) → outcome ≡ Err (types.eval-Signal.Error v) →
+            F-FnMut.post send.old (types.eval-Signal.Error v) result send.new) ×
+        ((e : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) →
+            F-FnMut.post send.old (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) result send.new) ×
+        ((id : ℕ) → outcome ≡ Err (types.eval-Signal.Break id) →
+            F-FnMut.post send.old (types.eval-Signal.Break id) result send.new) ×
+        ((code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
+            F-FnMut.post send.old (types.eval-Signal.Halt code) result send.new)
+    }
+{
+    match outcome {
+        Err(Signal::Diagnostic(_, Origin::Input(_))) => outcome,
+        Err(Signal::Stop(_) | Signal::Output(_)) => outcome,
+        Err(signal) if !downstream => send(signal),
+        _ => outcome,
+    }
+}
+
+#[test]
+#[unconfined]
+fn stream_preserves_a_failed_read_after_a_prefix() {
+    use crate::diagnostics::{InputLog, Position};
+    for status in [2, 5] {
+        let log = InputLog::enabled();
+        log.record("read", Some(Position::Record(3, 1)), None);
+        for source in [None, log.take()] {
+            let structured = source.is_some();
+            let failure = Signal::Diagnostic((status, "read".to_string()), Origin::Input(source));
+            let mut seen = Vec::new();
+            let result = forward(&mut |item| {
+                match item {
+                    Ok(Value::Int(n)) => seen.push(*n),
+                    _ => panic!("unexpected product item"),
+                }
+                Ok(())
+            }, &mut |out| {
+                out(&Value::Int(71))?;
+                Err(failure.clone())
+            });
+            assert_eq!(seen, vec![71]);
+            assert!(matches!(result, Err(Signal::Diagnostic((code, msg), Origin::Input(detail)))
+                if code == status && msg == "read" && detail.is_some() == structured));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn stream_sends_only_the_producers_own_items() {
+    for reject in [false, true] {
+        let mut calls = Vec::new();
+        let result = forward(&mut |item| {
+            calls.push(matches!(item, Err(Signal::Diagnostic((5, s), Origin::Evaluation)) if s == "read"));
+            if reject { Err(Signal::Stop(23)) } else { Ok(()) }
+        }, &mut |_| Err(Signal::from("read".to_string())));
+        assert_eq!(calls, vec![true]);
+        assert!(if reject { matches!(result, Err(Signal::Stop(23))) } else { result.is_ok() });
+    }
+    let mut calls = Vec::new();
+    let result = forward(&mut |item| {
+        calls.push(item.is_ok());
+        Err(Signal::Break(41))
+    }, &mut |out| out(&Value::Null));
+    assert_eq!(calls, vec![true]);
+    assert!(matches!(result, Err(Signal::Break(41))));
 }
 
 // These expressions neither consume input nor introduce a second branch.
