@@ -843,6 +843,51 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((t["plan"], t["max_workers"]), ("serial", 0))
                 self.assertTrue(t["reason"])
 
+    @unittest.skipUnless(sys.platform == "linux", "observe the CLI's worker threads on Linux")
+    def test_public_workers_preserve_order_and_error_prefix(self):
+        rows = b"".join(b'{"n":%d}\n' % n for n in range(8192))
+        expected = b"".join(b"%d\n" % n for n in range(8192))
+        unlimited = all(resource.getrlimit(cap)[0] == resource.RLIM_INFINITY
+                        for cap in (resource.RLIMIT_AS, resource.RLIMIT_DATA))
+        parallel = unlimited and len(os.sched_getaffinity(0)) >= 2
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workers.jsonl"
+            args = ["--json-errors", "-Mc", ".n", path]
+            request = [self.program, "--threads", "2", *args]
+            for tail in (b"", b'{"n":9,"tail":[1,]}\n{"n":10}\n'):
+                path.write_bytes(rows + tail)
+                serial = run(self.program, args)
+                self.assertEqual(serial.returncode, 5 if tail else 0)
+                self.assertEqual(serial.stdout, expected)
+                if tail:
+                    error = json.loads(serial.stderr)
+                    self.assertEqual((error["code"], error["line"]), ("invalid_input", 8193))
+                else:
+                    self.assertEqual(serial.stderr, b"")
+
+                # Hold the first output in a pipe smaller than the valid prefix.
+                # The coordinator cannot finish and join the pool until we drain it.
+                with subprocess.Popen(request, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, pipesize=4096) as proc:
+                    try:
+                        self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
+                        if parallel:
+                            self.assertEqual(len(os.listdir(f"/proc/{proc.pid}/task")), 3)
+                        out, err = proc.communicate(timeout=15)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                    self.assertEqual((proc.returncode, out, err),
+                                     (serial.returncode, serial.stdout, serial.stderr))
+
+            # A closed reader must win over the malformed tail in the same file.
+            reader, writer = os.pipe()
+            os.close(reader)
+            with os.fdopen(writer, "wb") as sink:
+                p = subprocess.run(request, stdin=subprocess.DEVNULL, stdout=sink,
+                                   stderr=subprocess.PIPE, timeout=10)
+            self.assertEqual((p.returncode, p.stderr), (141, b""))
+
     def test_threads_under_process_limits(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "threshold.jsonl"
