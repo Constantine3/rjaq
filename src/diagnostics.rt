@@ -94,8 +94,22 @@ pub(crate) struct Diagnostic {
     pub byte: Option<usize>,
 }
 
+#[test]
+fn new_diagnostic_has_no_input_context() {
+    let report = Diagnostic::new();
+    assert_eq!(report.category, "usage");
+    assert!(report.code.is_none() && report.byte.is_none() && report.file.is_none());
+    assert!(report.input.0.is_none());
+}
+
 impl Diagnostic {
-    pub fn new() -> Self {
+    pub fn new() -> Self
+        ensures usage { result.category.now ≡ [ 117, 115, 97, 103, 101 ] }
+        ensures code { result.code ≡ None }
+        ensures file { result.file ≡ None }
+        ensures byte { result.byte ≡ None }
+        ensures log { result.input.field-0 ≡ None }
+    {
         Self { category: "usage", code: None, file: None, byte: None, input: InputLog::default() }
     }
 

@@ -5,6 +5,8 @@ use super::Emit;
 use crate::json::{self, Value};
 use std::rc::Rc;
 
+ghost { from native.List use drop };
+
 type Object = Vec<(String, Value)>;
 
 // XML 1.0 §2.3 defines S and Name independently of Unicode properties.
@@ -58,8 +60,41 @@ struct Parser<'a> {
     text: &'a str,
 }
 
+#[test]
+fn xml_delimiter_consumption() {
+    for (text, prefix, matched, suffix) in [
+        ("", "", true, ""),
+        ("雪", "", true, "雪"),
+        ("", "=", false, ""),
+        ("='v'", "=", true, "'v'"),
+        ("'v'", "=", false, "'v'"),
+        ("?>", "?>", true, ""),
+        ("?><x/>", "?>", true, "<x/>"),
+        ("?", "?>", false, "?"),
+        ("?雪", "?>", false, "?雪"),
+        ("雪🌲!", "雪🌲", true, "!"),
+        ("雪🌲!", "雪🌳", false, "雪🌲!"),
+    ] {
+        let mut optional = Parser { text };
+        assert_eq!(optional.take(prefix), matched);
+        assert_eq!(optional.text, suffix);
+
+        let mut required = Parser { text };
+        assert_eq!(required.require(prefix).is_ok(), matched);
+        assert_eq!(required.text, suffix);
+    }
+}
+
 impl<'a> Parser<'a> {
-    fn take(&mut self, prefix: &str) -> bool {
+    #[total]
+    fn take(&mut self, prefix: &str) -> bool
+        ensures matched { result ≡ true ↔ take (length prefix.now) self.old.text.now ≡ prefix.now }
+        ensures suffix {
+            take (length prefix.now) self.old.text.now ≡ prefix.now →
+            self.new.text.now ≡ drop (length prefix.now) self.old.text.now
+        }
+        ensures unchanged { take (length prefix.now) self.old.text.now ≢ prefix.now → self.new.text ≡ self.old.text }
+    {
         if let Some(rest) = self.text.strip_prefix(prefix) {
             self.text = rest;
             true
@@ -68,7 +103,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn require(&mut self, prefix: &str) -> Result<(), String> {
+    #[total]
+    fn require(&mut self, prefix: &str) -> Result<(), String>
+        ensures matched { result ≡ Ok tt ↔ take (length prefix.now) self.old.text.now ≡ prefix.now }
+        ensures suffix {
+            take (length prefix.now) self.old.text.now ≡ prefix.now →
+            self.new.text.now ≡ drop (length prefix.now) self.old.text.now
+        }
+        ensures unchanged { take (length prefix.now) self.old.text.now ≢ prefix.now → self.new.text ≡ self.old.text }
+    {
         if self.take(prefix) {
             Ok(())
         } else {

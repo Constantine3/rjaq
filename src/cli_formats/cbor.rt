@@ -277,13 +277,38 @@ pub(super) fn next(reader: &mut Input<'_>) -> Result<Option<Value>, Failure> {
     value(reader, header, 0).map(Some)
 }
 
-fn header(out: &mut Vec<u8>, major: u8, n: u64) {
+ghost { from Prim.Native.Nat use bit_or };
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+
+// Shifting a u8 keeps the low three bits of major. Do not restrict callers.
+fn header(out: &mut Vec<u8>, major: u8, n: u64)
+    ensures encoded {
+        let writes : ℕ → ℕ → Type 0 = λ info width.
+            out.new ≡ (out.old ++ [ bit_or (major * 32 % 256) info ]) ++ big_endian width n in
+        (n < 24 → writes n 0) ×
+        (24 ≤ n → n < 256 → writes 24 1) ×
+        (256 ≤ n → n < 65536 → writes 25 2) ×
+        (65536 ≤ n → n < 4294967296 → writes 26 4) ×
+        (4294967296 ≤ n → writes 27 8)
+    }
+{
     let (info, size) = width::encode(n);
     out.push((major << 5) | info);
     out.extend_from_slice(&n.to_be_bytes()[8 - size..]);
 }
 
-fn data(out: &mut Vec<u8>, major: u8, bytes: &[u8]) {
+fn data(out: &mut Vec<u8>, major: u8, bytes: &[u8])
+    ensures payload {
+        let n = length bytes.now in
+        let writes : ℕ → ℕ → Type 0 = λ info width.
+            out.new ≡ ((out.old ++ [ bit_or (major * 32 % 256) info ]) ++ big_endian width n) ++ bytes.now in
+        (n < 24 → writes n 0) ×
+        (24 ≤ n → n < 256 → writes 24 1) ×
+        (256 ≤ n → n < 65536 → writes 25 2) ×
+        (65536 ≤ n → n < 4294967296 → writes 26 4) ×
+        (4294967296 ≤ n → writes 27 8)
+    }
+{
     header(out, major, bytes.len() as u64);
     out.extend_from_slice(bytes);
 }
@@ -443,6 +468,42 @@ fn significand_keeps_the_fraction_for_short_subnormals() {
         float(&mut out, f64::from_bits(bits | 1));
         assert!(matches!(out.first(), Some(0xfb)));
     }
+}
+
+#[test]
+fn header_preserves_prefix_and_encodes_shortest_width() {
+    for (n, expected) in [
+        (0u64, vec![0x60u8]),
+        (23, vec![0x77]),
+        (24, vec![0x78, 24]),
+        (255, vec![0x78, 0xff]),
+        (256, vec![0x79, 1, 0]),
+        (65535, vec![0x79, 0xff, 0xff]),
+        (65536, vec![0x7a, 0, 1, 0, 0]),
+        (4294967295, vec![0x7a, 0xff, 0xff, 0xff, 0xff]),
+        (4294967296, vec![0x7b, 0, 0, 0, 1, 0, 0, 0, 0]),
+        (0x0102030405060708, vec![0x7b, 1, 2, 3, 4, 5, 6, 7, 8]),
+        (u64::MAX, vec![0x7b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+    ] {
+        let mut out = vec![0x81];
+        header(&mut out, 3, n);
+        assert_eq!(out[0], 0x81);
+        assert_eq!(&out[1..], expected.as_slice());
+    }
+    let mut out = Vec::new();
+    header(&mut out, 0, 1);
+    header(&mut out, 5, 1);
+    header(&mut out, u8::MAX, 1);
+    assert_eq!(out, vec![0x01, 0xa1, 0xe1]);
+}
+
+#[test]
+fn data_appends_byte_and_text_payloads_once() {
+    let mut out = vec![0x83];
+    data(&mut out, 2, b"");
+    data(&mut out, 2, &[0, 255]);
+    data(&mut out, 3, "雪".as_bytes());
+    assert_eq!(out, vec![0x83, 0x40, 0x42, 0, 255, 0x63, 0xe9, 0x9b, 0xaa]);
 }
 
 #[test]
