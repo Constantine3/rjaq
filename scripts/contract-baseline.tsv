@@ -6,6 +6,9 @@ src/aggregate/budget.rt	allowance	0	4	1	234b09648115cc35ac3812c0c1265953af314652
 src/aggregate/budget.rt	buffer_capacity	0	3	1	aeee13e19079852ca3089a42e6c965c25417b2955ff45eaa66689b3ca4f83b01
 src/aggregate/budget.rt	update	0	5	1	9271e4b93db1837c1dbabf201b76303931e90abb1e521a04cfd3e29273328411
 src/aggregate/failure.rt	impl Failure::coded	0	3	1	1a7cc132016569b5298cc92a289dc388d5172f3f2edbcf5c64ea3bb04c91339d
+src/aggregate/failure.rt	impl From < & str > for Failure::from	0	0	1	c1358528dd2eeef9795d8d4e644b6d0bca16f0a7512de02e8ace1aa9e4c05385
+src/aggregate/failure.rt	impl From < String > for Failure::from	0	0	1	c9d99e37a7f0d528d46cb26ccddb45128195cc0bc5d10485f37a995ec1a0e467
+src/aggregate/failure.rt	impl From < cli :: Failure > for Failure::from	0	0	1	37247ba57b32b5037a20002514f1da0319228bba6155dddd3fb95f14de294dd8
 src/aggregate/group_index.rt	check_room	0	4	1	13b1e33005b2842d0cd53edac431946f232025aa78874caceed72e067c9e6a4d
 src/aggregate/group_index.rt	within_limit	0	2	1	c13101c1d58833cb57100239964571d41f443b5c3191ad595b2ee81f068b941f
 src/aggregate/groups.rt	impl Grouping::array_result	0	1	1	b33c68c96bbbe7a6bac7b09adb76f33191f22bdacc4cad7ba8255b098fff5a29
@@ -136,6 +139,9 @@ src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Nth				1f5d47abe9c3
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Reduce				602525625f33a25bf353332df2918b237330c202f945955503d724c38f8cbd18
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Sum				36bb629b46e5009a72e699eac2e606e9bc25d2165b85b96489c5922feb0a624c
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Value				8975310ff8d23aa15ca95170c2c3a68cf5f8b314a442aa434341e34042dcf695
+src/aggregate/failure.rt	impl From < & str > for Failure::ghost from_gives				7ddd4418f2de6c3e72937ebac498df2a70e4af6a659362038711abd4714f75b1
+src/aggregate/failure.rt	impl From < String > for Failure::ghost from_gives				e8e42c34bdd9882787001556bf9267f5a95afa9f87ce9812125b04d36e726997
+src/aggregate/failure.rt	impl From < cli :: Failure > for Failure::ghost from_gives				af0a2d05d9865e6b2e5aa72c6b2a0739679053feb7d455e8af4be72bbc0531f3
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Branch				b385b0d17ee066f30e6bc4ed3e50ad3693a0512629ade35ab0d1310293dcc040
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Folds				b60135629b432a61df8a267c4e55941ef06e8351cae27dee9e263bd230dbca80
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Indexed				ea02aa5156584bebbdba46499b29b1d57e8f7041d5411fcb8d997d6bcad672f7
