@@ -26,7 +26,15 @@ pub(crate) struct Events {
 }
 
 impl Events {
-    pub(crate) fn new(errors: bool) -> Self {
+    #[total]
+    pub(crate) fn new(errors: bool) -> Self
+        ensures all { result.plan.test ≡ types.json-event_plan-Test.All }
+        ensures event { result.plan.pick ≡ types.json-event_plan-Pick.Event }
+        ensures first { result.state ≡ types.json-events-State.First }
+        ensures errors { result.errors ≡ errors }
+        ensures unframed { result.sequence ≡ None }
+        ensures empty { result.path ≡ [] }
+    {
         Self::planned(errors, EventPlan::all())
     }
 
@@ -421,6 +429,39 @@ impl<S: Source> Reader<S> {
             return Err(self.event_error(&format!("{} at EOF", message)));
         }
         Err(self.event_error(message))
+    }
+}
+
+#[test]
+#[unconfined]
+fn default_events_include_values_closures_and_the_requested_error_mode() {
+    use std::io::Cursor;
+    for errors in [false, true] {
+        let mut events = Events::new(errors);
+        let input = Cursor::new(b"7 {\"a\":[1]}".to_vec());
+        let mut stream = Stream::new(BufReader::with_capacity(1, input));
+        for expected in [r#"[[],7]"#, r#"[["a",0],1]"#, r#"[["a",0]]"#, r#"[["a"]]"#] {
+            let value = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(crate::json::stringify(&value), expected);
+        }
+        assert!(events.read(&mut stream).unwrap().is_none());
+
+        let mut events = Events::new(errors);
+        let input = Cursor::new(b"]\n7\n".to_vec());
+        let mut stream = Stream::new(BufReader::with_capacity(1, input));
+        let first = events.read(&mut stream);
+        if errors {
+            assert_eq!(crate::json::stringify(&first.unwrap().unwrap()),
+                       r#"["Unmatched ']' at the top-level at line 1, column 1",[]]"#);
+            assert!(events.recovering());
+            let next = events.read(&mut stream).unwrap().unwrap();
+            assert_eq!(crate::json::stringify(&next), "[[],7]");
+            assert!(!events.recovering());
+        } else {
+            assert!(matches!(first, Err((5, message))
+                if message == "Unmatched ']' at the top-level at line 1, column 1"));
+            assert!(!events.recovering());
+        }
     }
 }
 

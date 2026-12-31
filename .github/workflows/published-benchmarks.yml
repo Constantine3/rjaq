@@ -1,0 +1,37 @@
+name: Verify published benchmark inputs
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Latest stable release to verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  public-assets:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Match the public tag, assets and Homebrew formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: python3 scripts/benchmark_release.py "$TAG" > receipt.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-benchmark-inputs
+          path: receipt.json
+          if-no-files-found: error
+          retention-days: 14

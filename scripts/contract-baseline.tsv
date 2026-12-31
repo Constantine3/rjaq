@@ -4,8 +4,12 @@ src/aggregate.rt	impl Plan::configure_groups	0	2	1	b83702b5a43fcc38fbccfc710b042
 src/aggregate.rt	impl Plan::sums_array_lengths	0	2	1	a790e6cb05ea2006454ae7d923dede2a5d315d59ddf119d70b0358b0b07de771
 src/aggregate/budget.rt	allowance	0	4	1	234b09648115cc35ac3812c0c1265953af3146527a0ec3396a29ac7daf87047f
 src/aggregate/budget.rt	buffer_capacity	0	3	1	aeee13e19079852ca3089a42e6c965c25417b2955ff45eaa66689b3ca4f83b01
+src/aggregate/budget.rt	impl Budget < '_ >::downstream	0	5	1	1ad1b5668e11e90ff54e7eaedd297fa4654ff5aa8ce7dfcf385a72ada3d074b8
 src/aggregate/budget.rt	update	0	5	1	9271e4b93db1837c1dbabf201b76303931e90abb1e521a04cfd3e29273328411
 src/aggregate/failure.rt	impl Failure::coded	0	3	1	1a7cc132016569b5298cc92a289dc388d5172f3f2edbcf5c64ea3bb04c91339d
+src/aggregate/failure.rt	impl From < & str > for Failure::from	0	0	1	c1358528dd2eeef9795d8d4e644b6d0bca16f0a7512de02e8ace1aa9e4c05385
+src/aggregate/failure.rt	impl From < String > for Failure::from	0	0	1	c9d99e37a7f0d528d46cb26ccddb45128195cc0bc5d10485f37a995ec1a0e467
+src/aggregate/failure.rt	impl From < cli :: Failure > for Failure::from	0	0	1	37247ba57b32b5037a20002514f1da0319228bba6155dddd3fb95f14de294dd8
 src/aggregate/group_index.rt	check_room	0	4	1	13b1e33005b2842d0cd53edac431946f232025aa78874caceed72e067c9e6a4d
 src/aggregate/group_index.rt	within_limit	0	2	1	c13101c1d58833cb57100239964571d41f443b5c3191ad595b2ee81f068b941f
 src/aggregate/groups.rt	impl Grouping::array_result	0	1	1	b33c68c96bbbe7a6bac7b09adb76f33191f22bdacc4cad7ba8255b098fff5a29
@@ -59,6 +63,9 @@ src/cli_formats/cbor/digits.rt	decimal	0	6	1	684f7e844d958bbbfccdbb096eee0f610e7
 src/cli_formats/cbor/width.rt	decode	0	7	1	629eb1bf1953b48eec272963354de45b7bd67b8c893ce65484a73169906cdde8
 src/cli_formats/cbor/width.rt	encode	0	7	1	c5d24cdf46433a94265b6d728949df5c228ad31156aa314dcb66a06ac793f2c2
 src/cli_formats/rows.rt	escape	0	9	1	47aa3bb0a51d28fd1f1f7199e6be939a37aba71bacdc8397507fafdaa065accc
+src/cli_formats/rows.rt	impl RowLimit::before	0	4	0	8b30fccef6403e654055e1bb660829cabb08f1dcc7d3694fba9d52a204d8f927
+src/cli_formats/rows.rt	impl RowLimit::charge	0	4	0	1599e3111009fb3ecd3590e524a5183fef447b54daae529347d28eb761779216
+src/cli_formats/rows.rt	impl RowLimit::new	0	2	1	eca6ca1281124f369ac559dffa704daae95ce37f7fac679e4c006c610356eff5
 src/cli_formats/rows.rt	impl Scan::keep	0	1	1	677d4e8e5e2f648bf28cd24001d79e62146a58dcd8619e3afe03401610983e3b
 src/cli_formats/rows.rt	pending_cr_counts	0	2	1	42b0b04c177bcfec9023f8cb46aa5b50c0234a71869f74e6e01f174f0411c100
 src/cli_formats/text.rt	flow_space	0	1	1	d41cdcd84f891b75b45abe4f243658a97a5f9be4ea9285e248f56961b0888daf
@@ -75,6 +82,7 @@ src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b6
 src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
 src/cursor.rt	advance	0	5	1	aa68805fa203465c01f5aca69194c4dee553a70c718e2b45c90ef80da874f621
 src/cursor.rt	deeper	0	3	1	af72955dc284abd94f20533ae3bff061485f5086b0795626c2a62ed2660a7e2a
+src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615a9a63408aefe2bdd0ea1e36f2222dbcc9fe53496
 src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb27347a18c4330a82987d1cde
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
@@ -86,9 +94,14 @@ src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
 src/json.rt	impl < S : Source > Reader < S >::offset	0	2	1	3373e2487a8d7acd79d60f34608445c19753b099402c0e697132c00820b516d1
+src/json.rt	impl Fields::edit	0	2	1	86eb5fad49e1efc0b8c0a595eb17a032418319537972f2dc49bce9ed55989680
+src/json.rt	impl Fields::new	0	2	1	aba81fb121b61131c2637778d51be3f6db4a6fbeaae29b2fb85fd46401844ad9
+src/json.rt	impl MapFields::edit	0	2	1	3049f292829fe74c66f2bb49e5800388510e902e5c7405136d13f05fcc3278e1
 src/json.rt	impl MapFields::indexed	0	1	1	3f6aaf38af8eb74c582623382950e88fc8fd7d8284b55e073d0b3dea275bc18b
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
+src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
+src/json/events.rt	impl Events::new	0	6	1	003e44f1a6ba7693131b61e1f71226d59fa22eb7c2ed8e76b1a469d4e3b2a29a
 src/json/events.rt	impl Events::planned	0	5	1	2724d134141db9a42904dabeee39ea8213441b4f0ad1a454ae9113289bfe51d8
 src/json/events.rt	impl Events::recovering	0	1	1	584f509ae017911bc6ef9eb22492aea8066c1ae66f8cb2c361915fc338a04339
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::begin_sequence	0	2	1	46172fd53064dc121f9506b8a75e6c501089c20bd4cc1cd20e1640bc86926d4f
@@ -114,6 +127,10 @@ src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce52
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
+src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
+src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc
+src/parser.rt	impl Lexer < '_ >::peek	0	1	1	e628daa15e54b28aab07b092235228f158f18411e7d13760f2b3b07f14d43a5c
+src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
 src/planner/mode.rt	impl Mode::aggregate	0	4	1	9f3492e98865258efc72e8022418388036c7b1fc7d8dc0b6e93ea0c862ae7117
 src/planner/mode.rt	impl Mode::events	0	2	1	9632a19bc482cabcae4c764fe73cbc4571a01f82a7348b340772c1f134168eb8
@@ -122,6 +139,7 @@ src/planner/mode.rt	impl Mode::new	0	7	1	f053a45ea6237f0d022eaafbacb086ca093b0dc
 src/planner/mode.rt	impl Mode::projection	0	2	1	9fad792141113826d1d49fa6beb1e15c4c569ca2011d8269ae2f5497aaaa7dba
 src/planner/mode.rt	impl Mode::rejected_limit	0	5	1	6a5e27ec6d5057d0e9aa81bb3315f56ff2bd8ae51682fbc083ad1d218f062e75
 src/planner/mode.rt	impl Mode::summary	0	2	1	d9a21ff812edb1e96e4b0e9c53f9e602c5352e327a334e8e39ceb2dc2333d9a7
+src/planner/records.rt	builtin	0	1	1	e807b236e7ece01e25b70aaf9ec67b85177f391cec83ce664ca19f2cefe9f126
 src/planner/records.rt	mode_rejection	0	12	1	857a32a622f4714e5dcfe919b20a4b7d27269dfa1950419e809e35cc679b1ebd
 src/quota.rt	step	0	7	1	838ef7ba2e9bdb2a45cd60de63f46cea64a91cfa71c4e6fca11b2fffa9d4d035
 src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8c0107cf37b1e5
@@ -138,6 +156,9 @@ src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Nth				1f5d47abe9c3
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Reduce				602525625f33a25bf353332df2918b237330c202f945955503d724c38f8cbd18
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Sum				36bb629b46e5009a72e699eac2e606e9bc25d2165b85b96489c5922feb0a624c
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Value				8975310ff8d23aa15ca95170c2c3a68cf5f8b314a442aa434341e34042dcf695
+src/aggregate/failure.rt	impl From < & str > for Failure::ghost from_gives				7ddd4418f2de6c3e72937ebac498df2a70e4af6a659362038711abd4714f75b1
+src/aggregate/failure.rt	impl From < String > for Failure::ghost from_gives				e8e42c34bdd9882787001556bf9267f5a95afa9f87ce9812125b04d36e726997
+src/aggregate/failure.rt	impl From < cli :: Failure > for Failure::ghost from_gives				af0a2d05d9865e6b2e5aa72c6b2a0739679053feb7d455e8af4be72bbc0531f3
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Branch				b385b0d17ee066f30e6bc4ed3e50ad3693a0512629ade35ab0d1310293dcc040
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Folds				b60135629b432a61df8a267c4e55941ef06e8351cae27dee9e263bd230dbca80
 src/aggregate/summary.rt	impl std :: marker :: Model for Node::ghost Indexed				ea02aa5156584bebbdba46499b29b1d57e8f7041d5411fcb8d997d6bcad672f7

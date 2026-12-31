@@ -99,7 +99,16 @@ impl Diagnostic {
         Self { category: "usage", code: None, file: None, byte: None, input: InputLog::default() }
     }
 
-    pub fn group_failure(&mut self, error: crate::aggregate::Failure) -> Failure {
+    #[total]
+    pub fn group_failure(&mut self, error: crate::aggregate::Failure) -> Failure
+        ensures status { result.0 ≡ error.status }
+        ensures message { result.1 ≡ error.message }
+        ensures code { self.new.code ≡ error.code }
+        ensures file { self.new.file ≡ self.old.file }
+        ensures category { self.new.category ≡ self.old.category }
+        ensures byte { self.new.byte ≡ self.old.byte }
+        ensures input { self.new.input ≡ self.old.input }
+    {
         self.code = error.code;
         (error.status, error.message)
     }
@@ -186,6 +195,31 @@ fn final_diagnostic_skips_empty_reasons_and_status_141() {
     }
     assert!(!should_append(141, false));
     assert!(!should_append(141, true));
+}
+
+#[test]
+#[unconfined]
+fn group_failures_replace_only_the_code() {
+    use crate::aggregate::Failure;
+    let mut report = Diagnostic::new();
+    report.category = "evaluation";
+    report.file = Some("logs.json".to_string());
+    report.byte = Some(17);
+    report.input = InputLog::enabled();
+    let log = report.input.clone();
+    for (status, message, code) in [(2, "spill", Some("spill_io_error")), (5, "雪", None)] {
+        log.record("bad row", Some(Position::Record(3, 7)), None);
+        let error = Failure { status, message: message.to_string(), code };
+        let (actual, reason) = report.group_failure(error);
+        assert_eq!(actual, status);
+        assert_eq!(reason, message);
+        assert_eq!(report.code, code);
+        assert_eq!(report.category, "evaluation");
+        assert_eq!(report.file.as_deref(), Some("logs.json"));
+        assert_eq!(report.byte, Some(17));
+        assert_eq!(report.input.take().unwrap().message, "bad row");
+        assert!(log.take().is_none());
+    }
 }
 
 #[test]

@@ -878,7 +878,10 @@ def main():
     os.chdir(ROOT)
     version(args.tag)
     if args.action == "formula":
+        from benchmark_snapshot import retire
+        retire(args.tag, preflight=True)
         update_formula(args.tag)
+        retire(args.tag)
         return
     require(not output("git", "status", "--porcelain"), "commit changes before verifying a release")
     revision = output("git", "rev-parse", "HEAD")

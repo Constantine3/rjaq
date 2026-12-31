@@ -115,7 +115,11 @@ impl MapFields {
         }
     }
 
-    pub(crate) fn edit(&mut self) -> &mut Vec<(Value, Value)> {
+    #[total]
+    pub(crate) fn edit(&mut self) -> &mut Vec<(Value, Value)>
+        ensures unindexed { self.new.order ≡ [] }
+        ensures items { result.old ≡ self.old.items × self.new.items ≡ result.new }
+    {
         self.order.clear();
         &mut self.items
     }
@@ -164,7 +168,11 @@ impl std::ops::Deref for Fields {
 }
 
 impl Fields {
-    pub(crate) fn new(items: Vec<(String, Value)>) -> Self {
+    #[total]
+    pub(crate) fn new(items: Vec<(String, Value)>) -> Self
+        ensures unindexed { result.index ≡ None }
+        ensures items { result.items ≡ items }
+    {
         Self { items, index: None }
     }
 
@@ -252,7 +260,11 @@ impl Fields {
     }
 
     // Structural edits outside insert can move fields to new positions.
-    pub fn edit(&mut self) -> &mut Vec<(String, Value)> {
+    #[total]
+    pub fn edit(&mut self) -> &mut Vec<(String, Value)>
+        ensures unindexed { self.new.index ≡ None }
+        ensures items { result.old ≡ self.old.items × self.new.items ≡ result.new }
+    {
         self.index = None;
         &mut self.items
     }
@@ -278,6 +290,62 @@ impl Fields {
             self.items.push((key, value));
         }
     }
+}
+
+#[test]
+fn object_edits_drop_positions_before_removing_a_key() {
+    use Value::{Int, Str};
+    let mut empty = Fields::new(Vec::new());
+    assert!(empty.index.is_none() && empty.edit().is_empty());
+    assert!(empty.index.is_none());
+
+    let items = (0..32).map(|i| (i.to_string(), Int(i))).collect();
+    let mut fields = Fields::new(items);
+    assert!(fields.index.is_none());
+    assert!(matches!(fields.field(&"0".to_string()), Some(Int(0))));
+    fields.insert("32".to_string(), Int(32));
+    assert!(fields.index.is_some());
+    let last = Str("32".to_string());
+    assert!(matches!(fields.lookup(&last), Some(Int(32))));
+
+    fields.edit().remove(0);
+    assert!(fields.index.is_none());
+    assert!(fields.field(&"0".to_string()).is_none());
+    assert!(matches!(fields.lookup(&last), Some(Int(32))));
+    fields.insert("33".to_string(), Int(33));
+    assert!(fields.index.is_some());
+    assert!(fields.field(&"0".to_string()).is_none());
+    assert!(matches!(fields.lookup(&last), Some(Int(32))));
+    assert_eq!(fields.len(), 33);
+    for ((key, value), i) in fields.iter().zip(1..=33) {
+        assert_eq!(key, &i.to_string());
+        assert!(matches!(value, Int(n) if *n == i));
+    }
+}
+
+#[test]
+fn map_edits_drop_sorted_order_before_replacing_a_key() {
+    use Value::{Bool, Int, Str};
+    let mut map = MapFields {
+        items: vec![(Str("z".to_string()), Int(1)), (Int(7), Int(2)), (Bool(true), Int(3))],
+        order: Vec::new(),
+    };
+    map.reindex();
+    assert!(map.indexed());
+    assert!(matches!(map.lookup(&Int(7)), Some(Int(2))));
+
+    let key = Str("zz".to_string());
+    map.edit().get_mut(1).unwrap().0 = key.clone();
+    assert!(!map.indexed());
+    assert!(map.lookup(&Int(7)).is_none());
+    assert!(matches!(map.lookup(&key), Some(Int(2))));
+    map.reindex();
+    assert!(map.indexed());
+    assert!(map.lookup(&Int(7)).is_none());
+    assert!(matches!(map.lookup(&key), Some(Int(2))));
+    assert!(matches!(map.lookup(&Str("z".to_string())), Some(Int(1))));
+    assert!(matches!(map.as_slice(), [(Str(a), Int(1)), (Str(b), Int(2)), (Bool(true), Int(3))]
+        if a == "z" && b == "zz"));
 }
 
 impl Value {
