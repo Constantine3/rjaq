@@ -199,3 +199,5 @@ docs/benchmarks/peer-review-2026-12-30.json	45701	f342c76bcf89a48769757dd8540ee3
 docs/benchmarks/stable-repeat-2026-12-30/first.json	1778	7879eee2c229c367108eb3cef35570515580cc161b428c734cee40c613c98f0d
 docs/benchmarks/stable-repeat-2026-12-30/first.jsonl	341169	553221fdceaef64ff49caa118b0741f6b273fefe050eaf58fa73b063f4aa4678
 docs/benchmarks/stable-repeat-2026-12-30/selection.json	1201	3b6ff50af865fb1b4197664812eb6f78edd3ad4405a692780f2b7de0d0452482
+docs/benchmarks/latency-2026-12-31/manifest.json	3105	85dba8bddd845043e80121a0460d58dd860d47451c7930b39e133631ce63a3bc
+docs/benchmarks/latency-2026-12-31/samples.jsonl	267401	cda67bfef49df21006e6867f6940668155e528449d8f357e21dba67680fdbbec

@@ -16,7 +16,7 @@ from doc_pairs import COMMENT, REPOSITORY_BLOB, link_targets, paired_sections, s
 from benchmark_history import check_inventory
 from benchmark_sections import check_sections
 from stable_evidence import load_comparison
-from stable_report import comparison, memory_path
+from stable_report import comparison
 
 
 def check_release():
@@ -219,18 +219,31 @@ def sample_figures(row):
     return figures
 
 
-def check_readme_charts():
-    # Regeneration alone would accept a generator that dropped both embeds.
-    headings = {"": "Benchmarks", ".zh-CN": "性能对比"}
-    charts = {memory_path(suffix).as_posix() for suffix in headings}
-    for suffix, heading in headings.items():
-        page = Path(f"README{suffix}.md")
-        expected = memory_path(suffix).as_posix()
-        images = [(section.heading, url) for section in sections(page)
-                  for kind, label, url in link_targets(visible_text(section.prose))
-                  if kind == "!" and label.strip() and url in charts]
-        if images != [(heading, expected)]:
-            raise ValueError(f"{page} must show {expected} exactly once under {heading}")
+def check_overview_charts():
+    # A renderer that drops a figure can still reproduce its own output.
+    # Check the required placements independently, including collapsed sections.
+    for suffix, heading, first, second in (
+        ("", "Benchmarks", "First result and completion", "Time and memory across five workloads"),
+        (".zh-CN", "性能对比", "首条响应与整批完成时间", "五项任务的耗时和内存"),
+    ):
+        latency = f"benchmark-latency{suffix}.svg"
+        workloads = f"benchmark-workloads{suffix}.svg"
+        for page, expected in (
+            (Path(f"README{suffix}.md"), [(heading, f"docs/{latency}")]),
+            (Path(f"docs/stable-comparison{suffix}.md"), [(first, latency), (second, workloads)]),
+        ):
+            images = []
+            for section in sections(page):
+                prose = visible_text(section.prose)
+                for kind, label, url in link_targets(prose):
+                    if kind != "!" or not label.strip():
+                        continue
+                    if section.heading in (heading, first, second) or url.startswith(("benchmark-", "docs/benchmark-")):
+                        if "<details" in prose.lower().split(url, 1)[0]:
+                            raise ValueError(f"{page} must show {url} outside collapsed content")
+                        images.append((section.heading, url))
+            if images != expected:
+                raise ValueError(f"{page} must show each localized overview chart once in order: {expected}")
 
 
 def check_charts(measured, measurements):
@@ -322,7 +335,7 @@ def main(refresh=None):
         data = load_comparison(Path.cwd())
         comparison(data)
         if data and data["channel"] == "stable":
-            check_readme_charts()
+            check_overview_charts()
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         success = False

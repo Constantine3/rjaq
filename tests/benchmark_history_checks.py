@@ -50,6 +50,8 @@ class Inventory(unittest.TestCase):
             ("96252996", rows[107:111], 2, 285980, "7031d4e022b70e819672c721b7d18449b348c55cf6210939a53c342045a2620d"),
             ("9e370086", rows[111:115], 2, 292959, "73f3b96eccd7af9ea378b8743d075039697084ff7e284be0f66b2782882ce453"),
             ("568e8373", rows[115:120], 2, 1230921, "b3bb691c2c4ace033031bec99de51f4304ba8d8394df36d8de96127e58646333"),
+            ("latency-2026-12-31", rows[200:202], 1, 270506,
+             "2a273f7af0325a604db9731756649cb9758c2550f9e9162aa2a8cd9324d49643"),
         ):
             with self.subTest(revision=revision):
                 self.assertEqual(hashlib.sha256(b"".join(group)).hexdigest(), digest)

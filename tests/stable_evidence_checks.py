@@ -90,7 +90,7 @@ class Comparison(unittest.TestCase):
         self.assertIsNone(self.read())
         self.write(*self.record)
         data = self.read()
-        self.assertEqual(data["highlight"], "swe-outcomes")
+        self.assertEqual(data["highlight"], "projection")
         self.assertEqual(len(data["groups"]), 12)
         row = data["groups"][0]["rows"][0]
         self.assertEqual((row["ms"], row["mib"]), (3, 2051 / 1024))

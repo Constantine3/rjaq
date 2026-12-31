@@ -1,0 +1,365 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1440" height="630" viewBox="0 0 1440 630" role="img" aria-labelledby="title description">
+<title id="title">Run time and memory across five JSON workloads</title>
+<desc id="description">Median wall time and peak RSS by task. Underlined figures are minima.</desc>
+<rect width="1440" height="630" fill="#ffffff"/>
+<text x="12" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(a)</text>
+<text x="58" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Elapsed time (ms)</text>
+<text x="753" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(b)</text>
+<text x="799" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Peak resident memory (MiB)</text>
+<text x="85" y="160" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="700" text-anchor="end" fill="#b04318">rjaq</text>
+<text x="85" y="208" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">gojq</text>
+<text x="85" y="256" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jaq</text>
+<text x="85" y="304" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jq</text>
+<text x="85" y="352" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">qj</text>
+<text x="85" y="400" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">sjq</text>
+<text x="85" y="448" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">zq</text>
+<text x="161.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">SWE-smith</text>
+<text x="161.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Messages</text>
+<g><title>rjaq · SWE-smith Messages · 358.67 ms</title>
+<rect x="102" y="129" width="119" height="46" fill="#16456a" opacity="1"/>
+<text x="161.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">358.67</text>
+</g>
+<g><title>gojq · SWE-smith Messages · 1945.85 ms</title>
+<rect x="102" y="177" width="119" height="46" fill="#579eb0" opacity="1"/>
+<text x="161.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1945.85</text>
+</g>
+<g><title>jaq · SWE-smith Messages · 1058.69 ms</title>
+<rect x="102" y="225" width="119" height="46" fill="#39849d" opacity="1"/>
+<text x="161.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1058.69</text>
+</g>
+<g><title>jq · SWE-smith Messages · 2240.00 ms</title>
+<rect x="102" y="273" width="119" height="46" fill="#5ea4b4" opacity="1"/>
+<text x="161.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">2240.00</text>
+</g>
+<g><title>qj · SWE-smith Messages · 311.92 ms</title>
+<rect x="102" y="321" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="161.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">311.92</text>
+<path d="M125.75,356L197.25,356" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>sjq · SWE-smith Messages · 1246.35 ms</title>
+<rect x="102" y="369" width="119" height="46" fill="#408ca3" opacity="1"/>
+<text x="161.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1246.35</text>
+</g>
+<g><title>zq · SWE-smith Messages · 593.60 ms</title>
+<rect x="102" y="417" width="119" height="46" fill="#236687" opacity="1"/>
+<text x="161.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">593.60</text>
+</g>
+<text x="282.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">SWE-smith</text>
+<text x="282.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">By model</text>
+<g><title>rjaq · SWE-smith By model · 359.15 ms</title>
+<rect x="223" y="129" width="119" height="46" fill="#16456a" opacity="1"/>
+<text x="282.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">359.15</text>
+</g>
+<rect x="223" y="177" width="119" height="46" fill="#f4f4f4" opacity="1"/>
+<text x="282.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#536575" font-style="italic">Mismatch</text>
+<g><title>jaq · SWE-smith By model · 1068.96 ms</title>
+<rect x="223" y="225" width="119" height="46" fill="#3a849d" opacity="1"/>
+<text x="282.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1068.96</text>
+</g>
+<g><title>jq · SWE-smith By model · 2248.96 ms</title>
+<rect x="223" y="273" width="119" height="46" fill="#5fa4b4" opacity="1"/>
+<text x="282.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">2248.96</text>
+</g>
+<g><title>qj · SWE-smith By model · 312.33 ms</title>
+<rect x="223" y="321" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="282.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">312.33</text>
+<path d="M246.75,356L318.25,356" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>sjq · SWE-smith By model · 1251.00 ms</title>
+<rect x="223" y="369" width="119" height="46" fill="#408ca3" opacity="1"/>
+<text x="282.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1251.00</text>
+</g>
+<rect x="223" y="417" width="119" height="46" fill="#f4f4f4" opacity="1"/>
+<text x="282.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#536575" font-style="italic">Failed</text>
+<text x="403.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">BFCL</text>
+<text x="403.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Turns</text>
+<g><title>rjaq · BFCL Turns · 2.79 ms</title>
+<rect x="344" y="129" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="403.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.79</text>
+<path d="M380.75,164L426.25,164" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>gojq · BFCL Turns · 7.62 ms</title>
+<rect x="344" y="177" width="119" height="46" fill="#317995" opacity="1"/>
+<text x="403.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">7.62</text>
+</g>
+<g><title>jaq · BFCL Turns · 5.84 ms</title>
+<rect x="344" y="225" width="119" height="46" fill="#266b8c" opacity="1"/>
+<text x="403.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">5.84</text>
+</g>
+<g><title>jq · BFCL Turns · 6.91 ms</title>
+<rect x="344" y="273" width="119" height="46" fill="#2d7492" opacity="1"/>
+<text x="403.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">6.91</text>
+</g>
+<g><title>qj · BFCL Turns · 4.09 ms</title>
+<rect x="344" y="321" width="119" height="46" fill="#1c5578" opacity="1"/>
+<text x="403.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">4.09</text>
+</g>
+<g><title>sjq · BFCL Turns · 6.24 ms</title>
+<rect x="344" y="369" width="119" height="46" fill="#296f8e" opacity="1"/>
+<text x="403.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">6.24</text>
+</g>
+<g><title>zq · BFCL Turns · 2.90 ms</title>
+<rect x="344" y="417" width="119" height="46" fill="#133f64" opacity="1"/>
+<text x="403.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">2.90</text>
+</g>
+<text x="524.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">JSONL</text>
+<text x="524.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Projection</text>
+<g><title>rjaq · JSONL Projection · 56.45 ms</title>
+<rect x="465" y="129" width="119" height="46" fill="#69acba" opacity="1"/>
+<text x="524.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">56.45</text>
+</g>
+<g><title>gojq · JSONL Projection · 183.74 ms</title>
+<rect x="465" y="177" width="119" height="46" fill="#a1cfd7" opacity="1"/>
+<text x="524.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">183.74</text>
+</g>
+<g><title>jaq · JSONL Projection · 104.56 ms</title>
+<rect x="465" y="225" width="119" height="46" fill="#86c0cb" opacity="1"/>
+<text x="524.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">104.56</text>
+</g>
+<g><title>jq · JSONL Projection · 110.61 ms</title>
+<rect x="465" y="273" width="119" height="46" fill="#89c1cc" opacity="1"/>
+<text x="524.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">110.61</text>
+</g>
+<g><title>qj · JSONL Projection · 6.34 ms</title>
+<rect x="465" y="321" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="524.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">6.34</text>
+<path d="M501.75,356L547.25,356" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>sjq · JSONL Projection · 9.99 ms</title>
+<rect x="465" y="369" width="119" height="46" fill="#1e5a7c" opacity="1"/>
+<text x="524.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">9.99</text>
+</g>
+<g><title>zq · JSONL Projection · 12.37 ms</title>
+<rect x="465" y="417" width="119" height="46" fill="#236789" opacity="1"/>
+<text x="524.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">12.37</text>
+</g>
+<text x="645.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">64 MiB</text>
+<text x="645.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Skip field</text>
+<g><title>rjaq · 64 MiB Skip field · 21.21 ms</title>
+<rect x="586" y="129" width="119" height="46" fill="#194d71" opacity="1"/>
+<text x="645.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">21.21</text>
+</g>
+<g><title>gojq · 64 MiB Skip field · 172.32 ms</title>
+<rect x="586" y="177" width="119" height="46" fill="#71b1bf" opacity="1"/>
+<text x="645.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">172.32</text>
+</g>
+<g><title>jaq · 64 MiB Skip field · 92.18 ms</title>
+<rect x="586" y="225" width="119" height="46" fill="#529aad" opacity="1"/>
+<text x="645.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">92.18</text>
+</g>
+<g><title>jq · 64 MiB Skip field · 323.81 ms</title>
+<rect x="586" y="273" width="119" height="46" fill="#8fc5cf" opacity="1"/>
+<text x="645.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">323.81</text>
+</g>
+<g><title>qj · 64 MiB Skip field · 36.39 ms</title>
+<rect x="586" y="321" width="119" height="46" fill="#296f8e" opacity="1"/>
+<text x="645.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">36.39</text>
+</g>
+<g><title>sjq · 64 MiB Skip field · 16.27 ms</title>
+<rect x="586" y="369" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="645.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">16.27</text>
+<path d="M616.25,404L674.75,404" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>zq · 64 MiB Skip field · 93.42 ms</title>
+<rect x="586" y="417" width="119" height="46" fill="#539bad" opacity="1"/>
+<text x="645.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">93.42</text>
+</g>
+<text x="813" y="160" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="700" text-anchor="end" fill="#b04318">rjaq</text>
+<text x="813" y="208" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">gojq</text>
+<text x="813" y="256" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jaq</text>
+<text x="813" y="304" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jq</text>
+<text x="813" y="352" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">qj</text>
+<text x="813" y="400" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">sjq</text>
+<text x="813" y="448" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">zq</text>
+<text x="889.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">SWE-smith</text>
+<text x="889.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Messages</text>
+<g><title>rjaq · SWE-smith Messages · 2.60 MiB</title>
+<rect x="830" y="129" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="889.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.60</text>
+<path d="M866.75,164L912.25,164" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>gojq · SWE-smith Messages · 629.53 MiB</title>
+<rect x="830" y="177" width="119" height="46" fill="#e1f0f2" opacity="1"/>
+<text x="889.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">629.53</text>
+</g>
+<g><title>jaq · SWE-smith Messages · 816.42 MiB</title>
+<rect x="830" y="225" width="119" height="46" fill="#e6f2f3" opacity="1"/>
+<text x="889.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">816.42</text>
+</g>
+<g><title>jq · SWE-smith Messages · 593.00 MiB</title>
+<rect x="830" y="273" width="119" height="46" fill="#e0f0f1" opacity="1"/>
+<text x="889.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">593.00</text>
+</g>
+<g><title>qj · SWE-smith Messages · 504.21 MiB</title>
+<rect x="830" y="321" width="119" height="46" fill="#dceef0" opacity="1"/>
+<text x="889.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">504.21</text>
+</g>
+<g><title>sjq · SWE-smith Messages · 1422.06 MiB</title>
+<rect x="830" y="369" width="119" height="46" fill="#f0f6f6" opacity="1"/>
+<text x="889.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1422.06</text>
+</g>
+<g><title>zq · SWE-smith Messages · 733.75 MiB</title>
+<rect x="830" y="417" width="119" height="46" fill="#e4f2f3" opacity="1"/>
+<text x="889.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">733.75</text>
+</g>
+<text x="1010.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">SWE-smith</text>
+<text x="1010.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">By model</text>
+<g><title>rjaq · SWE-smith By model · 2.35 MiB</title>
+<rect x="951" y="129" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="1010.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.35</text>
+<path d="M987.75,164L1033.25,164" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<rect x="951" y="177" width="119" height="46" fill="#f4f4f4" opacity="1"/>
+<text x="1010.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#536575" font-style="italic">Mismatch</text>
+<g><title>jaq · SWE-smith By model · 816.87 MiB</title>
+<rect x="951" y="225" width="119" height="46" fill="#e8f3f4" opacity="1"/>
+<text x="1010.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">816.87</text>
+</g>
+<g><title>jq · SWE-smith By model · 593.25 MiB</title>
+<rect x="951" y="273" width="119" height="46" fill="#e2f1f2" opacity="1"/>
+<text x="1010.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">593.25</text>
+</g>
+<g><title>qj · SWE-smith By model · 504.27 MiB</title>
+<rect x="951" y="321" width="119" height="46" fill="#deeff0" opacity="1"/>
+<text x="1010.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">504.27</text>
+</g>
+<g><title>sjq · SWE-smith By model · 1422.30 MiB</title>
+<rect x="951" y="369" width="119" height="46" fill="#f1f7f7" opacity="1"/>
+<text x="1010.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">1422.30</text>
+</g>
+<rect x="951" y="417" width="119" height="46" fill="#f4f4f4" opacity="1"/>
+<text x="1010.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#536575" font-style="italic">Failed</text>
+<text x="1131.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">BFCL</text>
+<text x="1131.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Turns</text>
+<g><title>rjaq · BFCL Turns · 2.60 MiB</title>
+<rect x="1072" y="129" width="119" height="46" fill="#184c70" opacity="1"/>
+<text x="1131.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">2.60</text>
+</g>
+<g><title>gojq · BFCL Turns · 7.78 MiB</title>
+<rect x="1072" y="177" width="119" height="46" fill="#3e8aa1" opacity="1"/>
+<text x="1131.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">7.78</text>
+</g>
+<g><title>jaq · BFCL Turns · 12.56 MiB</title>
+<rect x="1072" y="225" width="119" height="46" fill="#579eb0" opacity="1"/>
+<text x="1131.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">12.56</text>
+</g>
+<g><title>jq · BFCL Turns · 4.50 MiB</title>
+<rect x="1072" y="273" width="119" height="46" fill="#286e8e" opacity="1"/>
+<text x="1131.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">4.50</text>
+</g>
+<g><title>qj · BFCL Turns · 12.34 MiB</title>
+<rect x="1072" y="321" width="119" height="46" fill="#569daf" opacity="1"/>
+<text x="1131.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">12.34</text>
+</g>
+<g><title>sjq · BFCL Turns · 5.53 MiB</title>
+<rect x="1072" y="369" width="119" height="46" fill="#307895" opacity="1"/>
+<text x="1131.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">5.53</text>
+</g>
+<g><title>zq · BFCL Turns · 2.04 MiB</title>
+<rect x="1072" y="417" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="1131.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.04</text>
+<path d="M1108.75,452L1154.25,452" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<text x="1252.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">JSONL</text>
+<text x="1252.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Projection</text>
+<g><title>rjaq · JSONL Projection · 2.35 MiB</title>
+<rect x="1193" y="129" width="119" height="46" fill="#133f65" opacity="1"/>
+<text x="1252.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#ffffff">2.35</text>
+</g>
+<g><title>gojq · JSONL Projection · 11.95 MiB</title>
+<rect x="1193" y="177" width="119" height="46" fill="#4f98ab" opacity="1"/>
+<text x="1252.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">11.95</text>
+</g>
+<g><title>jaq · JSONL Projection · 10.30 MiB</title>
+<rect x="1193" y="225" width="119" height="46" fill="#4792a7" opacity="1"/>
+<text x="1252.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">10.30</text>
+</g>
+<g><title>jq · JSONL Projection · 2.25 MiB</title>
+<rect x="1193" y="273" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="1252.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.25</text>
+<path d="M1229.75,308L1275.25,308" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>qj · JSONL Projection · 52.95 MiB</title>
+<rect x="1193" y="321" width="119" height="46" fill="#97cad2" opacity="1"/>
+<text x="1252.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">52.95</text>
+</g>
+<g><title>sjq · JSONL Projection · 19.79 MiB</title>
+<rect x="1193" y="369" width="119" height="46" fill="#69abba" opacity="1"/>
+<text x="1252.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">19.79</text>
+</g>
+<g><title>zq · JSONL Projection · 17.20 MiB</title>
+<rect x="1193" y="417" width="119" height="46" fill="#62a6b6" opacity="1"/>
+<text x="1252.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">17.20</text>
+</g>
+<text x="1373.5" y="86" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="400" text-anchor="middle" fill="#354657">64 MiB</text>
+<text x="1373.5" y="115" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="21" font-weight="700" text-anchor="middle" fill="#182530">Skip field</text>
+<g><title>rjaq · 64 MiB Skip field · 2.35 MiB</title>
+<rect x="1314" y="129" width="119" height="46" fill="#123c62" opacity="1"/>
+<text x="1373.5" y="159" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="700" text-anchor="middle" fill="#ffffff">2.35</text>
+<path d="M1350.75,164L1396.25,164" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round" fill="none" opacity="1"/>
+</g>
+<g><title>gojq · 64 MiB Skip field · 262.78 MiB</title>
+<rect x="1314" y="177" width="119" height="46" fill="#d0e8ea" opacity="1"/>
+<text x="1373.5" y="207" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">262.78</text>
+</g>
+<g><title>jaq · 64 MiB Skip field · 152.34 MiB</title>
+<rect x="1314" y="225" width="119" height="46" fill="#bfdfe4" opacity="1"/>
+<text x="1373.5" y="255" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">152.34</text>
+</g>
+<g><title>jq · 64 MiB Skip field · 130.25 MiB</title>
+<rect x="1314" y="273" width="119" height="46" fill="#badce2" opacity="1"/>
+<text x="1373.5" y="303" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">130.25</text>
+</g>
+<g><title>qj · 64 MiB Skip field · 138.03 MiB</title>
+<rect x="1314" y="321" width="119" height="46" fill="#bcdde3" opacity="1"/>
+<text x="1373.5" y="351" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">138.03</text>
+</g>
+<g><title>sjq · 64 MiB Skip field · 65.79 MiB</title>
+<rect x="1314" y="369" width="119" height="46" fill="#a0ced6" opacity="1"/>
+<text x="1373.5" y="399" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">65.79</text>
+</g>
+<g><title>zq · 64 MiB Skip field · 193.00 MiB</title>
+<rect x="1314" y="417" width="119" height="46" fill="#c7e3e7" opacity="1"/>
+<text x="1373.5" y="447" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="23.5" font-weight="400" text-anchor="middle" fill="#08131d">193.00</text>
+</g>
+<text x="12" y="511" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="22" font-weight="400" text-anchor="start" fill="#182530">Relative to each column minimum</text>
+<defs><linearGradient id="ratio">
+<stop offset="0%" stop-color="#123c62"/>
+<stop offset="10%" stop-color="#24698a"/>
+<stop offset="20%" stop-color="#408ca3"/>
+<stop offset="30%" stop-color="#64a8b7"/>
+<stop offset="40%" stop-color="#85bfca"/>
+<stop offset="50%" stop-color="#a6d2d9"/>
+<stop offset="60%" stop-color="#bfdfe4"/>
+<stop offset="70%" stop-color="#d4eaec"/>
+<stop offset="80%" stop-color="#e2f1f2"/>
+<stop offset="90%" stop-color="#eff6f6"/>
+<stop offset="100%" stop-color="#f7f9fa"/>
+</linearGradient></defs>
+<rect x="375" y="489" width="1010" height="17" fill="url(#ratio)" opacity="1"/>
+<path d="M375,506L375,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="375" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">1×</text>
+<path d="M476,506L476,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="476" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">2×</text>
+<path d="M577,506L577,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="577" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">4×</text>
+<path d="M678,506L678,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="678" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">8×</text>
+<path d="M779,506L779,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="779" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">16×</text>
+<path d="M880,506L880,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="880" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">32×</text>
+<path d="M981,506L981,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="981" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">64×</text>
+<path d="M1082,506L1082,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="1082" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">128×</text>
+<path d="M1183,506L1183,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="1183" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">256×</text>
+<path d="M1284,506L1284,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="1284" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">512×</text>
+<path d="M1385,506L1385,512" stroke="#182530" stroke-width="1.2" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="1385" y="534" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="19" font-weight="400" text-anchor="middle" fill="#354657">1024×</text>
+<path d="M12,552L1428,552" stroke="#d3dbe1" stroke-width="1.5" stroke-linejoin="round" fill="none" opacity="1"/>
+<text x="13" y="583" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="22" font-weight="700" text-anchor="start" fill="#182530">Same command per task  ·  5 runs per tool  ·  Linux x86-64  ·  AMD EPYC, 8 logical CPUs  ·  2026-12-30</text>
+<text x="13" y="614" font-family="Liberation Sans,Arial,Noto Sans CJK SC,Source Han Sans SC,sans-serif" font-size="20" font-weight="400" text-anchor="start" fill="#354657">Cells show medians. Lower is better. Underlining marks the best verified result in each column. Color encodes ratios on a log scale.</text>
+</svg>
