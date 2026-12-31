@@ -1,0 +1,218 @@
+-- Finite value-level fragment of Michael Färber, arXiv:2403.20132v2,
+-- §§2.2–2.3 and §4.1, Table 5. No interpreter or generated goal imports.
+-- We omit optional path provenance, divergence and external effects.
+from Prim.Native.Nat use ℕ, zero, suc
+from std.Option use Option, some, none
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ◌≡◌, refl, ap, ◌∙◌, sym, fun_ext
+from std.Bool use Bool, true, false
+
+-- Specialize the success and error payloads to the same value type.
+-- A fresh label is distinct from an error even if its payload is a number.
+pub data Outcome (A : Type 0) : Type 0 where
+  emit : A → Outcome A
+  fault : A → Outcome A
+  jump : ℕ → Outcome A
+
+abbrev pub Stream : Type 0 → Type 0
+Stream A = List (Outcome A)
+
+-- Empty is a library filter in the newer account. See also
+-- arXiv:2302.10576v1 §3.2 Table 3, where it is explicit.
+abbrev pub identity : {A : Type 0} → A → Stream A
+identity input = emit input ∷ []
+
+abbrev pub empty : {A : Type 0} → A → Stream A
+empty _ = []
+
+abbrev pub comma : {A : Type 0} → Stream A → Stream A → Stream A
+comma xs ys = xs ++ ys
+
+-- This is bind on IR streams. Errors and breaks pass through unchanged.
+-- A first-error consumer or an enclosing label may observe only a prefix.
+abbrev pub pipe : {A : Type 0} → Stream A → (A → Stream A) → Stream A
+pipe [] g = []
+pipe (emit x ∷ xs) g = g x ++ pipe xs g
+pipe (fault e ∷ xs) g = fault e ∷ pipe xs g
+pipe (jump k ∷ xs) g = jump k ∷ pipe xs g
+
+-- Empty discards successes, but a fault upstream of empty is observable.
+abbrev pub exceptions : {A : Type 0} → Stream A → Stream A
+exceptions [] = []
+exceptions (emit _ ∷ xs) = exceptions xs
+exceptions (fault e ∷ xs) = fault e ∷ exceptions xs
+exceptions (jump k ∷ xs) = jump k ∷ exceptions xs
+
+pub pipe-empty : {A : Type 0} (xs : Stream A) → pipe xs empty ≡ exceptions xs
+pipe-empty [] = refl
+pipe-empty (emit _ ∷ xs) = pipe-empty xs
+pipe-empty (fault e ∷ xs) = rw (pipe-empty xs) refl
+pipe-empty (jump k ∷ xs) = rw (pipe-empty xs) refl
+
+-- A lexical environment is a stack. Index zero names the newest value,
+-- and a reference to an outer binder shifts by one under a new binder.
+abbrev pub Env : Type 0 → Type 0
+Env A = List A
+
+abbrev pub lookup : {A : Type 0} → Env A → ℕ → Option A
+lookup [] _ = none
+lookup (x ∷ xs) zero = some x
+lookup (x ∷ xs) (suc n) = lookup xs n
+
+abbrev pub Filter : Type 0 → Type 0
+Filter A = Env A → A → Stream A
+
+-- Evaluation only. These equations do not define updates to a path.
+abbrev pub commaFilter : {A : Type 0} → Filter A → Filter A → Filter A
+commaFilter f g env input = comma (f env input) (g env input)
+
+abbrev pub compose : {A : Type 0} → Filter A → Filter A → Filter A
+compose f g env input = pipe (f env input) (g env)
+
+-- f as $x | g changes the environment but keeps the original input.
+abbrev pub bindAs : {A : Type 0} → Filter A → Filter A → Filter A
+bindAs f g env input = pipe (f env input) (λ x. g (x ∷ env) input)
+
+-- The external consumer sees the prefix through the first unhandled
+-- exception. Never perform this truncation inside the general IR bind.
+abbrev pub observe : {A : Type 0} → Stream A → Stream A
+observe [] = []
+observe (emit x ∷ xs) = emit x ∷ observe xs
+observe (fault e ∷ xs) = fault e ∷ []
+observe (jump k ∷ xs) = jump k ∷ []
+
+mod _ {A : Type 0} where
+  pub lookup-here : (x : A) (env : Env A) → lookup (x ∷ env) zero ≡ some x
+  lookup-here _ _ = refl
+
+  pub lookup-outer : (x : A) (env : Env A) (i : ℕ) → lookup (x ∷ env) (suc i) ≡ lookup env i
+  lookup-outer _ _ _ = refl
+
+  pub pipe-left : (x : A) (g : A → Stream A) → pipe (identity x) g ≡ g x
+  pipe-left x g = append-nil (g x)
+
+  pub pipe-right : (xs : Stream A) → pipe xs identity ≡ xs
+  pipe-right [] = refl
+  pipe-right (emit x ∷ xs) = rw (pipe-right xs) refl
+  pipe-right (fault e ∷ xs) = rw (pipe-right xs) refl
+  pipe-right (jump k ∷ xs) = rw (pipe-right xs) refl
+
+  pub pipe-comma : (xs ys : Stream A) (g : A → Stream A) →
+    pipe (comma xs ys) g ≡ comma (pipe xs g) (pipe ys g)
+  pipe-comma [] ys g = refl
+  pipe-comma (emit x ∷ xs) ys g = rw (pipe-comma xs ys g, append_assoc (g x) (pipe xs g) (pipe ys g)) refl
+  pipe-comma (fault e ∷ xs) ys g = rw (pipe-comma xs ys g) refl
+  pipe-comma (jump k ∷ xs) ys g = rw (pipe-comma xs ys g) refl
+
+  pub pipe-assoc : (xs : Stream A) (g h : A → Stream A) →
+    pipe (pipe xs g) h ≡ pipe xs (λ x. pipe (g x) h)
+  pipe-assoc [] g h = refl
+  pipe-assoc (emit x ∷ xs) g h = rw (pipe-comma (g x) (pipe xs g) h, pipe-assoc xs g h) refl
+  pipe-assoc (fault e ∷ xs) g h = rw (pipe-assoc xs g h) refl
+  pipe-assoc (jump k ∷ xs) g h = rw (pipe-assoc xs g h) refl
+
+  pub observe-comma : (xs ys zs : Stream A) → observe ys ≡ observe zs →
+    observe (comma xs ys) ≡ observe (comma xs zs)
+  observe-comma [] ys zs h = h
+  observe-comma (emit x ∷ xs) ys zs h = rw (observe-comma xs ys zs h) refl
+  observe-comma (fault e ∷ xs) ys zs _ = refl
+  observe-comma (jump k ∷ xs) ys zs _ = refl
+
+  -- A first-exception consumer can stop requesting the source of a pipe
+  -- at its first exception without changing the observable result.
+  pub pipe-prefix : (xs : Stream A) (g : A → Stream A) →
+    observe (pipe (observe xs) g) ≡ observe (pipe xs g)
+  pipe-prefix [] g = refl
+  pipe-prefix (emit x ∷ xs) g =
+    observe-comma (g x) (pipe (observe xs) g) (pipe xs g) (pipe-prefix xs g)
+  pipe-prefix (fault e ∷ xs) g = refl
+  pipe-prefix (jump k ∷ xs) g = refl
+
+-- The surface try filter, after lowering with a fresh break label.
+-- Only a raised value enters the handler. The rest of the source is
+-- discarded on the first error (§3.3 Table 3, §4.1 and ujq/Eval.hs).
+abbrev pub tryCatch : {A : Type 0} → Stream A → (A → Stream A) → Stream A
+tryCatch [] g = []
+tryCatch (emit x ∷ xs) g = emit x ∷ tryCatch xs g
+tryCatch (fault e ∷ xs) g = g e
+tryCatch (jump k ∷ xs) g = jump k ∷ tryCatch xs g
+
+-- §4.4 reduce with one evaluated seed, a finite generator and an
+-- arbitrary update stream. Each successful branch gets the same suffix.
+abbrev pub reduce : {A : Type 0} → (A → A → Stream A) → Stream A → A → Stream A
+reduce step [] acc = identity acc
+reduce step (emit x ∷ xs) acc = pipe (step x acc) (λ next. reduce step xs next)
+reduce step (fault e ∷ xs) acc = fault e ∷ []
+reduce step (jump k ∷ xs) acc = jump k ∷ []
+
+mod _ {A : Type 0} where
+  pub bind-input : (g : Filter A) (env : Env A) (x : A) →
+    bindAs (λ _. identity) g env x ≡ g (x ∷ env) x
+  bind-input g env x = pipe-left x (λ y. g (y ∷ env) x)
+
+  pub reduce-comma : (step : A → A → Stream A) (xs ys : Stream A) (acc : A) →
+    reduce step (comma xs ys) acc ≡ pipe (reduce step xs acc) (reduce step ys)
+  reduce-comma step [] ys acc = sym (pipe-left acc (reduce step ys))
+  reduce-comma step (emit x ∷ xs) ys acc =
+    ap (pipe (step x acc)) (fun_ext (reduce-comma step xs ys)) ∙
+      sym (pipe-assoc (step x acc) (reduce step xs) (reduce step ys))
+  reduce-comma step (fault e ∷ xs) ys acc = refl
+  reduce-comma step (jump k ∷ xs) ys acc = refl
+
+-- Appendix A, restricted to finite tree shapes. Number and text are
+-- parameters for already-decoded scalars. Object fields record traversal
+-- order. This assumes unique keys and claims no parser properties.
+mutual
+  pub data Json (Number Text : Type 0) : Type 0 where
+    null : Json Number Text
+    boolean : Bool → Json Number Text
+    number : Number → Json Number Text
+    string : Text → Json Number Text
+    array : Elements Number Text → Json Number Text
+    object : Fields Number Text → Json Number Text
+  pub data Elements (Number Text : Type 0) : Type 0 where
+    noElements : Elements Number Text
+    element : Json Number Text → Elements Number Text → Elements Number Text
+  pub data Fields (Number Text : Type 0) : Type 0 where
+    noFields : Fields Number Text
+    field : Text → Json Number Text → Fields Number Text → Fields Number Text
+
+mod _ {Number Text : Type 0} where
+  abbrev pub truthy : Json Number Text → Bool
+  truthy null = false
+  truthy (boolean b) = b
+  truthy _ = true
+
+  -- select(p) is if p then . else empty end. A predicate may emit
+  -- multiple results, so a single input can be retained more than once.
+  abbrev pub keep : Json Number Text → Json Number Text → Stream (Json Number Text)
+  keep input predicate = elim (truthy predicate) [ true ↦ identity input | false ↦ empty input ]
+
+  abbrev pub select : Filter (Json Number Text) → Filter (Json Number Text)
+  select predicate env input = pipe (predicate env input) (keep input)
+
+  abbrev pub iterate : Elements Number Text → Stream (Json Number Text)
+  iterate noElements = []
+  iterate (element x xs) = emit x ∷ iterate xs
+
+  -- Array construction preserves order and returns the first exception.
+  -- The continuation prefixes the elements already seen.
+  abbrev pub gather : Stream (Json Number Text) →
+    (Elements Number Text → Elements Number Text) → Outcome (Json Number Text)
+  gather [] front = emit (array (front noElements))
+  gather (emit x ∷ xs) front = gather xs (λ tail. front (element x tail))
+  gather (fault e ∷ xs) _ = fault e
+  gather (jump k ∷ xs) _ = jump k
+
+  -- map(f) = [.[] | f] on arrays. This fragment does not define object iteration.
+  abbrev pub mapArray : (Json Number Text → Stream (Json Number Text)) →
+    Elements Number Text → Stream (Json Number Text)
+  mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []
+
+  pub gather-iterate : (xs : Elements Number Text) (front : Elements Number Text → Elements Number Text) →
+    gather (iterate xs) front ≡ emit (array (front xs))
+  gather-iterate noElements _ = refl
+  gather-iterate (element x xs) front = gather-iterate xs (λ tail. front (element x tail))
+
+  pub map-identity : (xs : Elements Number Text) → mapArray identity xs ≡ identity (array xs)
+  map-identity xs = rw (pipe-right (iterate xs), gather-iterate xs (λ tail. tail)) refl

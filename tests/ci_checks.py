@@ -481,6 +481,7 @@ def check_core_timings():
         ("Forward upgrade", ["ci_forward.py"]),
         ("Same-build upgrade", ["upgrade.py"]),
         ("Pinned upstream verification", ["ci-upstream.py"]),
+        ("Semantic rules and CLI replay", ["semantic_coverage.py"]),
     ]
     with tempfile.TemporaryDirectory(prefix="core timings ") as tmp:
         root = Path(tmp)
@@ -505,6 +506,10 @@ if [ "$stage" = ci_scale.py ] && [ "$FAIL" = cancel ]; then
     # The fixture runs as a foreground child of the isolated core shell.
     kill -TERM "$PPID"
     exit 0
+fi
+if [ "$stage" = semantic_coverage.py ]; then
+    test "$2" = --core && test "$3" = ./bazel-bin/rjaq || exit 21
+    echo "Semantic test summary"
 fi
 if [ "$stage" = "$FAIL" ]; then
     echo "test failure in $stage" >&2
@@ -551,6 +556,8 @@ fi
                 raise AssertionError(run.stderr)
             report = summary.read_text()
             if hosted and not broken:
+                if ("Semantic test summary" in report) != (not fail):
+                    raise AssertionError(report)
                 if not report.startswith("first entry\n### Core checks\n") or (
                         re.findall("^" + row, report, re.M) != rows):
                     raise AssertionError(report)
@@ -1095,6 +1102,12 @@ def offline_steps(work):
         log = check(0, "Benchmark charts are up to date")
         if "Rattle production contracts" not in log:
             raise AssertionError("ci.sh check skipped the contract inventory")
+        if "Semantic candidates" not in log or "Verified semantic" in log:
+            raise AssertionError("check must report candidates only")
+        rules = work / "scripts/semantic-rules.json"
+        rules.unlink()
+        check(1, "semantic-rules.json")
+        shutil.copy(ROOT / "scripts/semantic-rules.json", rules)
         cursor = work / "src/cursor.rt"
         original = cursor.read_text(encoding="utf-8")
         # A tautology leaves the source totals and the clause name unchanged.
@@ -1179,7 +1192,7 @@ def offline_steps(work):
         "benchmark_release_checks.py", "benchmark_snapshot_checks.py",
         "changelog_merge_checks.py",
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
-        "contract_checks.py", "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
+        "contract_checks.py", "semantic_coverage_checks.py", "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
         check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",

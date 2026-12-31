@@ -309,11 +309,91 @@ fn codepoints(
     }
 }
 
+// Quantify over the whole input and the consumer's state and signal.
+// Production passes a borrowed Value, without allocating a result list.
+#[inline]
+#[total]
+fn eval_leaf<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    expr: &Expr, input: T, emit: &mut F,
+) -> Result<(), E>
+    ensures identity { expr.now ≡ types.parser-Expr.Id → F-FnMut.post emit.old input result emit.new }
+    ensures empty { expr.now ≡ types.parser-Expr.Empty → result ≡ Ok tt × emit.new ≡ emit.old }
+{
+    if matches!(expr, Expr::Id) { emit(input) } else { Ok(()) }
+}
+
+#[test]
+#[unconfined]
+fn identity_preserves_input_and_signal() {
+    let mut opts = crate::cli::Options::default();
+    opts.filter = Some(".".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    assert!(matches!(&expr, Expr::Id));
+    let mut tokens = Vec::new();
+    let result = eval_leaf(&expr, (1usize, 7usize), &mut |token| {
+        tokens.push(token);
+        Err(42usize)
+    });
+    assert_eq!(result, Err(42));
+    assert_eq!(tokens, vec![(1, 7)]);
+
+    // Equal tags cannot distinguish these pairs. Check the actual borrowed
+    // value through the usual evaluator, including the consumer's error.
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    for text in ["null", "false", "1", "2", "1.23e45", r#""雪""#, "[1]", "[2]",
+                 r#"{"k":[1,null]}"#, r#"{"k":[2,false]}"#] {
+        let input = crate::cli::single(text).unwrap();
+        for fail in [false, true] {
+            let mut calls = 0usize;
+            let status = run_cli(&expr, &input, &runtime, &mut |got| {
+                assert!(core::ptr::eq(got, &input));
+                calls = calls.saturating_add(1);
+                if fail { Err((141, "closed".to_string())) } else { Ok(()) }
+            });
+            assert_eq!(calls, 1);
+            if fail {
+                assert_eq!(status, Err((141, "closed".to_string())));
+            } else {
+                assert_eq!(status, Ok(None));
+            }
+        }
+    }
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn empty_skips_the_consumer() {
+    let mut opts = crate::cli::Options::default();
+    opts.filter = Some("empty".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    assert!(matches!(&expr, Expr::Empty));
+    let mut tokens = vec![(1usize, 7usize)];
+    let result = eval_leaf(&expr, (1usize, 8usize), &mut |token| {
+        tokens.push(token);
+        Err(42usize)
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(tokens, vec![(1, 7)]);
+
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let mut calls = 0usize;
+    for text in ["null", "false", "2", "[1]", r#"{"k":[2,false]}"#] {
+        let input = crate::cli::single(text).unwrap();
+        let status = run_cli(&expr, &input, &runtime, &mut |_| {
+            calls = calls.saturating_add(1);
+            Err((141, "closed".to_string()))
+        });
+        assert_eq!(status, Ok(None));
+    }
+    assert_eq!(calls, 0);
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
 #[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
-        Expr::Id => emit(input),
-        Expr::Empty => Ok(()),
+        Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)),
         Expr::Literal(v) => emit(v),
         Expr::Comma(left, right) => {
             eval(left, input, env, emit)?;

@@ -1,0 +1,54 @@
+[
+  {
+    "path": [],
+    "en": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de",
+    "zh-CN": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]"
+    ],
+    "en": "406ca551fdd8e52711d945900201cd007c1126d411d9470649d60daa76d96b06",
+    "zh-CN": "70e02f037e1e92185143f9db9237d0144b4c3b5076fc3101628f7c7522c0a53b"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Scope and sources [1]"
+    ],
+    "en": "092a8454872e424a36e10aa4c5f357705adec9f3362031850c9b3ceca027cfdc",
+    "zh-CN": "2da7058d979c544432307cd23ecd6da2713bfb9f9aa87bad27c8eea215db196c"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Choosing evidence [1]"
+    ],
+    "en": "ae2f5e93f0d12ac980b6faea51407fa80edf8a41f2d70e0392d9ee3635a42e57",
+    "zh-CN": "3729a8d81695dc2af97c7bad0ffdfd4c1db33653b1b2d0a34d9525e0c6073fc4"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Fixed rule inventory [1]"
+    ],
+    "en": "09c7351cd4f95eea541eb0cef4dd20c3dead624aada34dcfed2ffaf014be9ba2",
+    "zh-CN": "0502275304c5cf41fca0cbcd2c35f9cfd488fc46dc11dc24b82afa8d1095ac5c"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "First production proofs [1]"
+    ],
+    "en": "6cd9308ee73064fe30577e58ba7a1d6679d305b39bae14b6a4056e016940d55b",
+    "zh-CN": "04bd4bb36dcc75855c00037e6c74dc718599fa62377130a3f1931632c5e78376"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Verification boundary [1]"
+    ],
+    "en": "7ff06cdc2b9834e7077c11bfca44a9a29e283778ed6aa3ed3b3d28a96509f342",
+    "zh-CN": "dac2a56ede50d03f357db6df2ff2e83ec21d35db9cc8efa0a373434dae347813"
+  }
+]

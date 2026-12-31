@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "source": "https://arxiv.org/pdf/2403.20132v2",
+  "rules": [
+    {
+      "id": "jq.identity",
+      "reference": "§4.1, Table 5",
+      "proof": {
+        "file": "src/eval.rt",
+        "function": "eval_leaf",
+        "clause": "identity",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "identity"
+        },
+        "test": "eval::identity_preserves_input_and_signal",
+        "counterexample": "jq.identity"
+      }
+    },
+    {
+      "id": "jq.empty",
+      "reference": "§3.5, Example 8 and note 7, §4.1, Table 5, ujq/defs.jq line 1",
+      "proof": {
+        "file": "src/eval.rt",
+        "function": "eval_leaf",
+        "clause": "empty",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "empty"
+        },
+        "test": "eval::empty_skips_the_consumer",
+        "counterexample": "jq.empty"
+      }
+    },
+    {
+      "id": "jq.comma",
+      "reference": "§4.1, Table 5"
+    },
+    {
+      "id": "jq.pipe",
+      "reference": "§4.1, Table 5"
+    },
+    {
+      "id": "jq.select",
+      "reference": "§4.1, Table 5, ujq/defs.jq line 10"
+    },
+    {
+      "id": "jq.map",
+      "reference": "§4.1, Table 5, ujq/defs.jq line 45"
+    },
+    {
+      "id": "jq.reduce",
+      "reference": "§4.4, Table 5"
+    },
+    {
+      "id": "jq.update",
+      "reference": "§5, Tables 6 and 7"
+    },
+    {
+      "id": "jq.recursion",
+      "reference": "§4.1 and §4.2, Table 5"
+    },
+    {
+      "id": "jq.catch",
+      "reference": "§3.3 and §4.1, Tables 3 and 5"
+    },
+    {
+      "id": "rjaq.stream",
+      "reference": "Refinement of §4, serial input"
+    },
+    {
+      "id": "rjaq.planner",
+      "reference": "Refinement of §4, planner"
+    },
+    {
+      "id": "rjaq.parallel",
+      "reference": "Refinement of §4, ordered workers"
+    }
+  ]
+}

@@ -4,6 +4,13 @@
 
 English | [简体中文](roadmap.zh-CN.md)
 
+## Highest priority · jq semantics in AnTT
+
+[Project #812](https://github.com/Constantine3/rjaq/issues/812) checks rjaq against the jq subset formalized by the author of jaq.
+The first proofs cover `.` and `empty` in the production evaluator. Next come ordered concatenation and pipes.
+The initial [semantic coverage](semantics.md) is 2/13 (15.38%). The denominator covers 10 language rules and 3 execution strategies.
+CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
+
 ## Current release
 
 [0.19.0 · Memory budgets for long logs · #267](https://github.com/Constantine3/rjaq/issues/267)
@@ -17,6 +24,8 @@ cover file safety, diagnostics, numeric results and grouping limits.
 [Upgrading from 0.18.0](scripting.md#discover-an-option-before-running-a-script) adds one name to `--capabilities`.
 
 ## Next release
+
+**Second priority · Ordered multicore execution.** Review worker changes and parity checks after the formal verification work above.
 
 [0.20.0 · Ordered JSONL processing · #302](https://github.com/Constantine3/rjaq/issues/302) proposes faster single-core field selection,
 then opt-in parallel processing that preserves output and error order. Serial processing would remain the default.
