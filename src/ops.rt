@@ -49,9 +49,22 @@ pub fn count(v: &Value) -> Result<usize, String> {
         .cast())
 }
 
+ghost { from Rattle.core.specs.Numbers.Decimal use ReadsAsInteger };
+
 // Decimal integers can leave the machine range and later return to it.
 // Keep the exact value until an operation actually requires more digits.
-pub(crate) fn integer128(v: &Value) -> Option<i128> {
+#[total]
+pub(crate) fn integer128(v: &Value) -> Option<i128>
+    ensures int {
+        v.now.0 ≡ 3 → (n : ℤ) × result ≡ Some n × pos 0 -ℤ pos (2 ^ 63) ≤ℤ n × n <ℤ pos (2 ^ 63)
+    }
+    ensures parse {
+        v.now.0 ≡ 4 → length v.now.1 ≤ 40 → (n : ℤ) →
+        (result ≡ Some n ↔ ReadsAsInteger (2 ^ 127 - 1) v.now.1 n)
+    }
+    ensures long { v.now.0 ≡ 4 → 40 < length v.now.1 → result ≡ None }
+    ensures other { v.now.0 ≢ 3 → v.now.0 ≢ 4 → result ≡ None }
+{
     match v {
         Value::Int(n) => Some(*n as i128),
         Value::Big(s) if s.len() <= 40 => s.parse::<i128>().ok(),
@@ -368,9 +381,62 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     Ok(Value::Float(f64::from_bits(n.to_bits())))
 }
 
+ghost { from Rattle.core.specs.Text.Str.Pattern use StripsAll, EndIs };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+
 // A finite binary64 magnitude has at most 309 decimal integer digits.
-fn wide_integer_operand(value: &Value) -> bool {
+// Unlike integer128, this guard counts only bytes after the leading minus signs.
+#[total]
+fn wide_integer_operand(value: &Value) -> bool
+    ensures big {
+        value.now.0 ≡ 4 → (magnitude : List ℕ)
+        × StripsAll (EndIs IsFirst λ c. c ≡ 45) drop value.now.1 magnitude
+        × (result ≡ true ↔ 309 ≤ length magnitude)
+    }
+    ensures other { value.now.0 ≢ 4 → result ≡ false }
+{
     matches!(value, Value::Big(s) if s.trim_start_matches('-').len() >= 309)
+}
+
+#[test]
+fn integer128_counts_the_sign_and_checks_the_parsed_value() {
+    for n in [i64::MIN, -1, 0, i64::MAX] {
+        assert!(integer128(&Value::Int(n)) == Some(n as i128));
+    }
+    for n in [i128::MIN, i128::MAX] {
+        assert!(integer128(&Value::Big(n.to_string())) == Some(n));
+    }
+    for (zeros, width) in [(37usize, 39usize), (38, 40), (39, 41)] {
+        for (prefix, n) in [("0", 7i128), ("-", -7), ("+", 7)] {
+            let text = format!("{}{}7", prefix, "0".repeat(zeros));
+            assert_eq!(text.len(), width);
+            let expected = if width <= 40 { Some(n) } else { None };
+            assert!(integer128(&Value::Big(text)) == expected);
+        }
+    }
+    for text in ["", "12x", "170141183460469231731687303715884105728",
+                 "-170141183460469231731687303715884105729"] {
+        assert!(integer128(&Value::Big(text.to_string())).is_none());
+    }
+    assert!(integer128(&Value::Decimal("7.0".to_string())).is_none());
+    assert!(integer128(&Value::Str("7".to_string())).is_none());
+}
+
+#[test]
+fn division_counts_the_magnitude_and_falls_back_before_float_overflow() {
+    for sign in ["", "-", "--"] {
+        for width in [308usize, 309] {
+            let value = Value::Big(format!("{}{}", sign, "9".repeat(width)));
+            assert_eq!(wide_integer_operand(&value), width == 309);
+        }
+    }
+    assert!(!wide_integer_operand(&Value::Int(i64::MIN)));
+    assert!(!wide_integer_operand(&Value::Str("9".repeat(309))));
+    let n = Value::Big("9".repeat(309));
+    assert!(matches!(binary(Op::Div, &n, &n), Ok(Value::Float(f)) if f == 1.0));
+    let high = Value::Big(i128::MAX.to_string());
+    assert!(matches!(binary(Op::Add, &high, &Value::Int(1)),
+        Ok(Value::Big(s)) if s == "170141183460469231731687303715884105728"));
 }
 
 #[total]

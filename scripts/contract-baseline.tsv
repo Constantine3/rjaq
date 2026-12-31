@@ -37,6 +37,7 @@ src/bigint/limb.rt	digit	0	4	1	225ad8d70f7a93b1b88f5e79fc70d3879ef8f090349838d86
 src/bigint/limb.rt	multiply	1	3	1	11c4ca0a714b70a7c7afb62166be9fd2d89329841d0df6a74f40721c11313142
 src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a194a988c356362e7
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
+src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins/calendar.rt	days	0	5	1	b31312b50afbfb3c0c87f6f51bd5a02eab36cf0859bf399bcf0cf83c6dcf0e45
 src/builtins/calendar.rt	split	0	5	1	70b1a5704e668f9789772ffaa0c437496516bfa61ad6801314067887523a7f98
 src/builtins/calendar.rt	start	0	5	1	4001f742d35a6995aa5925dc8a0546fe0f5d0f947d0540e7b9dd2beba1ddf3b0
@@ -109,12 +110,14 @@ src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6
 src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
 src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
+src/ops.rt	integer128	0	4	1	667059d208e566c7ff63fcc1732219502fd83e0963632c75e440cb0b24cd3553
 src/ops.rt	is_object	0	1	1	052f253fc6f76f03b28fc1f64ea741a653333dbe3558932738f9d1d79f8f878f
 src/ops.rt	prefer_order	0	3	1	4898950e874973da52479322c033160cf3b62109e4b263083ba192a64b29d6ec
 src/ops.rt	rank	0	6	1	fcdacd3528682867bc6b542f822f26f1f27e62313efd3b9f762c44b6d9e324d4
 src/ops.rt	string_key	0	1	1	987bb066021251b154de682ee6dc64f5dac6b88c0ff22d3f1cee2c23c14ad229
 src/ops.rt	text_bytes	0	3	1	9cf9e5d478e1ee30abae7358c9ffe0d913eddad6e67d097c6b579bdae48154eb
 src/ops.rt	wide	0	3	0	73f95eedacf2dec87498c8e4dbc0d56d3e0ce5b0abd8700c5952c488d9516319
+src/ops.rt	wide_integer_operand	0	2	1	ebc8e78fef91ef7c8d831e29092fec0126e560c3b448f8ec3fd6fbfaa5a601eb
 src/output.rt	impl Printer::colored	0	1	1	19e6a9620dedb5797100f2467714228832cc057d3fb254d6ae982a146d1e9a4e
 src/output.rt	impl Printer::document	0	3	0	4dbb6ed8bffcf74caf8a9771429ad3f8028b1982ea74aa882ac747dfc39f5f7c
 src/output.rt	impl Printer::start_style	0	4	0	394b358d2ec1bdeceffb82253df8fa92090816514a6f7b6dfdb4c9e550f7eae9
