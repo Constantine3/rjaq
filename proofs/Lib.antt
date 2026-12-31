@@ -83,6 +83,26 @@ from Rattle.rjaq.crate.needs use
 
 from RattleGenerated.Prelude use Result, Ok, ⊤, Lift
 
+from Rattle.rjaq.crate.needs use
+    builtins-as_string-returns-clause-encoded-goal,
+    builtins-json_text-returns-clause-encoded-goal
+
+-- Use the buffer returned by append_json, then the bytes returned by
+-- json_text. The Value model does not describe nested JSON contents.
+pub builtins-json_text-returns-clause-encoded {𝓁} : builtins-json_text-returns-clause-encoded-goal {𝓁}
+builtins-json_text-returns-clause-encoded it =
+    (it.borrow-append_json.new, grind_qf, grind_qf, grind_qf)
+
+pub builtins-as_string-returns-clause-encoded {𝓁} : builtins-as_string-returns-clause-encoded-goal {𝓁}
+builtins-as_string-returns-clause-encoded it other_text other_bytes other_raw =
+    elim it.match-v.branch [
+      | inl way ↦ grind
+      | inr rest ↦ elim rest [
+          | inl way ↦ grind
+          | inr way ↦ (way.json_text.result.1, grind_qf, grind, grind)
+        ]
+    ]
+
 -- The complete observation of a nullary value stream. Either the consumer
 -- stays untouched and evaluation succeeds, or its sole transition receives
 -- the actual payload and returns the entire signal (including any error).

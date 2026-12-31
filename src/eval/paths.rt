@@ -219,12 +219,54 @@ pub(super) fn parts<T>(
     Ok((&data[..start], &data[start..end], &data[end..]))
 }
 
-pub(super) fn string_like(v: &Value, bytes: Vec<u8>) -> Value {
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+#[total]
+pub(super) fn string_like(v: &Value, bytes: Vec<u8>) -> Value
+    ensures bytes { v.now.0 ≡ 8 → result.0 ≡ 8 }
+    ensures valid { v.now.0 ≢ 8 → IsUtf8 bytes → result.0 ≡ 7 }
+    ensures invalid { v.now.0 ≢ 8 → ¬ (IsUtf8 bytes) → result.0 ≡ 9 }
+    ensures payload { result.1 ≡ bytes }
+{
     if matches!(v, Value::Bytes(_)) {
         Value::Bytes(bytes)
     } else {
         crate::cli::raw(bytes)
     }
+}
+
+#[test]
+fn string_like_uses_the_source_tag_and_the_new_bytes() {
+    use Value::{Bytes, Null, Raw, Str};
+    let binary = Bytes(vec![1]);
+    for text in ["", "雪\"\0"] {
+        let bytes = text.as_bytes();
+        assert!(matches!(string_like(&binary, bytes.to_vec()), Bytes(b) if b == bytes));
+        for source in [Str("old".to_string()), Raw(vec![255]), Null] {
+            assert!(matches!(string_like(&source, bytes.to_vec()), Str(s) if s == text));
+        }
+    }
+    for bytes in [vec![0xe2, 0x82], vec![0xff, b'"', 0]] {
+        assert!(matches!(string_like(&binary, bytes.clone()), Bytes(b) if b == bytes));
+        for source in [Str("old".to_string()), Raw(vec![255]), Null] {
+            assert!(matches!(string_like(&source, bytes.clone()), Raw(b) if b == bytes));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn byte_slice_update_keeps_the_selection_and_result_binary() {
+    let expr = crate::parser::parse(".[1:2] |= . + ([0,34,255] | tobytes)").unwrap();
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let mut results = Vec::new();
+    let source = Value::Bytes(b"AxZ".to_vec());
+    let halt = crate::eval::run(&expr, &source, &runtime, &mut |v| {
+        results.push(v.clone());
+        Ok(())
+    }).unwrap();
+    assert!(halt.is_none());
+    assert!(matches!(results.as_slice(), [Value::Bytes(b)] if b == b"Ax\0\"\xffZ"));
 }
 
 fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
