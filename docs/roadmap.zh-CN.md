@@ -4,6 +4,13 @@
 
 [English](roadmap.md) | 简体中文
 
+## 最高优先级 · 用 AnTT 验证 jq 语义
+
+[专项 #812](https://github.com/Constantine3/rjaq/issues/812) 依据 jaq 作者形式化的 jq 子集核验 rjaq。
+首批证明覆盖生产求值器中的 `.` 和 `empty`，接下来验证按序拼接和管道。
+[语义覆盖率](semantics.zh-CN.md)初始为 2/13（15.38%），分母含 10 条语言规则和 3 种执行策略。
+CI 仅在 AnTT 与回归检查通过后计入完整的生产证明。[函数合约 #547](https://github.com/Constantine3/rjaq/issues/547) 单独统计。
+
 ## 当前版本
 
 [0.19.0 · 长日志的内存预算 · #267](https://github.com/Constantine3/rjaq/issues/267)
@@ -16,6 +23,8 @@
 [从 0.18.0 升级](scripting.zh-CN.md#在运行脚本前查询选项)时，`--capabilities` 清单新增一个选项名。
 
 ## 下一版本
+
+**次高优先级 · 有序多核执行。** 优先处理上述形式化验证，随后评审多核调度改动并核对串并行行为。
 
 [0.20.0 · 按序处理 JSONL · #302](https://github.com/Constantine3/rjaq/issues/302) 提议先加快单核字段提取，
 再提供可选的多核并行处理。并行处理须保持输出和错误的顺序，默认仍采用串行处理。

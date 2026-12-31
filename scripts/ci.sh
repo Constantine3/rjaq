@@ -15,6 +15,7 @@ case ${1:-} in
         python3 scripts/check-readmes.py
         python3 scripts/doc_lengths.py
         python3 scripts/contract_coverage.py --check
+        python3 scripts/semantic_coverage.py --check
         exit 0
         ;;
     core|verify|bench) ;;
@@ -82,6 +83,10 @@ core_finish() {
         printf '%s\n' '### Core checks' '' '| Stage | Result | Elapsed |' \
             '|---|---|---:|' "${core_rows[@]}" '' >> "$GITHUB_STEP_SUMMARY" ||
             printf 'Could not append the core timing summary\n' >&2
+        if [[ $result == 0 && ${core_complete:-} == 1 ]]; then
+            printf '\n%s\n' "$semantic_report" >> "$GITHUB_STEP_SUMMARY" ||
+                printf 'Could not append the semantic summary\n' >&2
+        fi
     fi
     exit "$result"
 }
@@ -143,6 +148,10 @@ if [[ $1 == core ]]; then
         python3 scripts/ci-upstream.py
         echo "::endgroup::"
     fi
+    # Only successful builds and test runs can report proof-backed rules.
+    core_stage 'Semantic rules and CLI replay'
+    semantic_report=$(python3 scripts/semantic_coverage.py --core "$program")
+    printf '%s\n' "$semantic_report"
     core_complete=1
     exit 0
 fi
@@ -176,6 +185,7 @@ if [[ $1 == verify ]]; then
     python3 scripts/contract_coverage.py --check
     source scripts/cli-suites.sh
     run_cli_suites after-upstream "$program" --reference "$reference"
+    python3 scripts/semantic_coverage.py --core "$program"
     echo 'CLI tests passed' | tee -a "$reports/build.txt"
     exit 0
 fi

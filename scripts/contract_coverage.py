@@ -99,7 +99,7 @@ def inventory(root):
                               for p in (root / "src").rglob("*.rt")})
 
 
-def inventory_sources(sources):
+def inventory_sources(sources, *, declarations=None):
     """Follow module edges from main.rt, carrying the test scope into child files."""
     modules = {}
     functions = {}
@@ -203,6 +203,8 @@ def inventory_sources(sources):
                         if counts or total:
                             effects = sorted(EFFECTS.intersection(attributes))
                             row["sha256"] = digest([effects, items[i:end]])
+                        if declarations is not None:
+                            declarations[key] = (items[i:end], body)
                         functions[key] = row
                         modules[file].append(row)
                     if word != "fn" or not excluded:

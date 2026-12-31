@@ -70,6 +70,45 @@ from Rattle.rjaq.crate.needs use
     json-impl-Value-map-returns-clause-variant-goal,
     json-impl-Value-object-returns-clause-variant-goal
 
+pub mod Semantics
+from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as jaq_empty, Stream, emit
+from Rattle.rjaq.crate.needs use
+    eval-eval_leaf-returns-clause-identity-goal,
+    eval-eval_leaf-returns-clause-empty-goal
+
+from RattleGenerated.Prelude use Result, Ok, ⊤, Lift
+
+-- The complete observation of a nullary value stream. Either the consumer
+-- stays untouched and evaluation succeeds, or its sole transition receives
+-- the actual payload and returns the entire signal (including any error).
+-- Longer streams, filter errors and breaks are outside these two rules.
+abbrev Delivers {ℓ} : {T F E : Type 0} →
+    (F → T → Result ⊤ E → F → Type ℓ) → F → Result ⊤ E → F → Stream T → Type ℓ
+Delivers post before result after [] = Lift {0, ℓ} (result ≡ Ok tt × after ≡ before)
+Delivers post before result after (emit value ∷ []) = post before value result after
+Delivers _ _ _ _ _ = Lift {0, ℓ} ⊥
+
+pub eval-eval_leaf-returns-clause-identity {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-eval_leaf-returns-clause-identity-goal {𝓁}
+eval-eval_leaf-returns-clause-identity g it matched =
+    let observed : Delivers g.F-FnMut.post it.args.emit.old it.if-matches.value it.args.emit.new
+            (jaq_identity it.args.input) =
+          elim it.if-matches.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] in
+    observed
+
+pub eval-eval_leaf-returns-clause-empty {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-eval_leaf-returns-clause-empty-goal {𝓁}
+eval-eval_leaf-returns-clause-empty g it matched =
+    let observed : Delivers g.F-FnMut.post it.args.emit.old it.if-matches.value it.args.emit.new
+            (jaq_empty it.args.input) =
+          record { lower = elim it.if-matches.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] } in
+    observed.lower
+
 -- The number in the Error model only distinguishes NotFound and Interrupted.
 -- Compare the actual return value with the kind read by output_error.
 pub output_error-returns-clause-status {𝓁} : output_error-returns-clause-status-goal {𝓁}

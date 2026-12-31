@@ -32,20 +32,22 @@ def fetch_history(repo, sha, objects):
         f"--filter={objects}", "origin", sha, repo=repo)
 
 
-def files(revision, repo=None, *, notes=False):
+def files(revision, repo=None, *, notes=False, paths=None):
     # Read the raw blobs independent of export attributes or local edits.
-    paths = NOTES if notes else ("src",)
+    rattle = not notes and paths is None
+    if paths is None:
+        paths = NOTES if notes else ("src",)
     tree = git("ls-tree", "-rz", "--full-tree", revision, "--", *paths, repo=repo)
     data = {}
     for entry in tree.split(b"\0"):
         if not entry:
             continue
         info, path = entry.split(b"\t", 1)
-        if not notes and not path.endswith(b".rt"):
+        if rattle and not path.endswith(b".rt"):
             continue
         mode, kind, oid = info.split()
         if mode not in (b"100644", b"100755") or kind != b"blob":
-            label = "changelog" if notes else "Rattle"
+            label = "Rattle" if rattle else "changelog" if notes else "semantic"
             raise ValueError(f"expected a regular {label} file: {path!r}")
         data[path.decode()] = git("cat-file", "blob", oid.decode(), repo=repo)
     return MappingProxyType(data)
@@ -142,9 +144,16 @@ def comparisons(pr, base, sha):
         yield tmp, revisions
 
 
-def compare_pr(pr, base, sha):
+def compare_pr(pr, base, sha, *, semantic=None):
     errors = []
     with comparisons(pr, base, sha) as (repo, revisions):
+        # Standalone queue trees exist only inside this verified replay.
+        if semantic is not None:
+            for label, before in revisions:
+                try:
+                    semantic(before, sha, repo)
+                except ERRORS as error:
+                    errors.append(f"{label} semantic {before} -> {sha}: {error}")
         for name, compare in (("native", native_loss.compare), ("changelog", changelog_loss.compare)):
             notes = name == "changelog"
             try:

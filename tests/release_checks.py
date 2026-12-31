@@ -663,13 +663,14 @@ class ForwardChecks(unittest.TestCase):
         tests.mkdir()
         for stage in ("differential", "planner", "upgrade"):
             (tests / f"{stage}.py").write_text(f"print('{stage}')\n")
+        (scripts / "semantic_coverage.py").write_text("print('semantic')\n")
         (scripts / "ci_forward.py").write_text(
             "import os\nprint('forward')\nraise SystemExit(int(os.environ['FORWARD_STATUS']))\n")
         env = dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
         # Exercise this dispatcher in isolation, even during a complete release run.
         for key in ("RJAQ_CI_UPSTREAM", "RJAQ_CI_FORWARD", "RJAQ_CI_SCALE", "GITHUB_STEP_SUMMARY"):
             env.pop(key, None)
-        for enabled, status, expected in [(False, 0, ["upgrade"]), (True, 0, ["forward", "upgrade"]),
+        for enabled, status, expected in [(False, 0, ["upgrade", "semantic"]), (True, 0, ["forward", "upgrade", "semantic"]),
                                           (True, 19, ["forward"])]:
             with self.subTest(enabled=enabled, status=status):
                 if enabled:
@@ -1133,6 +1134,7 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
         (self.work / "tests").mkdir()
         for suite in ("differential", "planner", "upgrade"):
             (self.work / "tests" / f"{suite}.py").write_text(f"print('{suite}')\n")
+        (scripts / "semantic_coverage.py").write_text("print('semantic')\n")
         (scripts / "ci-upstream.py").write_text("print('upstream')\nraise SystemExit(19)\n")
         env = dict(os.environ, HOME=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
         # Exercise this dispatcher in isolation, even during a complete release run.
@@ -1146,6 +1148,7 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
             self.assertEqual(p.returncode, 19 if enabled else 0, p.stderr)
             self.assertIn("differential\nplanner\nupgrade\n", p.stdout)
             self.assertEqual(p.stdout.endswith("upstream\n"), enabled)
+            self.assertEqual("semantic\n" in p.stdout, not enabled)
 
 
 class ReportChecks(unittest.TestCase):
@@ -2732,6 +2735,7 @@ class ScaleJobChecks(unittest.TestCase):
             path.with_suffix(".verdict").write_bytes(path.read_bytes())
         for name in ("differential", "planner", "upgrade"):
             (self.root / f"tests/{name}.py").write_text(f"print('{name}')\n")
+        (self.root / "scripts/semantic_coverage.py").write_text("print('semantic')\n")
         self.tool("control", "echo control >> calls\necho rjaq 0.10.0")
         # Only replace the pinned digest in this isolated copy. Use real sha256sum.
         script = self.root / "scripts/run-scale.sh"

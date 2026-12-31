@@ -10,6 +10,7 @@ import tempfile
 
 from contract_coverage import inventory_sources
 from retention import ERRORS, compare_pr, fetch_history, files, git
+import semantic_coverage as semantic
 
 
 def commit(value):
@@ -80,6 +81,27 @@ def compare(before, after, summary=None):
         raise ValueError("postcondition coverage decreased. Review new functions and lost guarantees.")
 
 
+def semantic_snapshot(revision, repo):
+    data = files(revision, repo, paths=semantic.INPUTS)
+    if semantic.RULES not in data:
+        # Old trees and synthetic histories predate the entire inventory.
+        if semantic.REPLAY in data or semantic.MUTATIONS in data or "scripts/semantic_coverage.py" in data:
+            raise ValueError(f"{revision} missing {semantic.RULES}")
+        return None
+    return semantic.inventory(data, files(revision, repo))
+
+
+def semantic_delta(base, head, repo=None):
+    before = semantic_snapshot(base, repo)
+    after = semantic_snapshot(head, repo)
+    change = semantic.compare(before, after)
+    summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if change and summary:
+        with Path(summary).open("a", encoding="utf-8") as out:
+            print(f"### Semantic candidates against `{base[:12]}`\n\n{change}. "
+                  "See core for the verified count.\n", file=out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -108,7 +130,12 @@ def main():
         except ERRORS as error:
             errors.append(str(error))
         if args.ci and event == "pull_request":
-            errors.extend(compare_pr(payload["pull_request"], base, head))
+            errors.extend(compare_pr(payload["pull_request"], base, head, semantic=semantic_delta))
+        else:
+            try:
+                semantic_delta(base, head)
+            except ERRORS as error:
+                errors.append(f"semantic {base} -> {head}: {error}")
         if errors:
             raise ValueError("\n".join(errors))
     except ERRORS as error:

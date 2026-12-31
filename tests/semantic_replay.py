@@ -1,0 +1,68 @@
+"""Exercise the semantic rules on the verdict-checked CLI without a peer binary."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+
+# Each case fixes the query, input and output. The optional last three fields
+# override the usual -c, successful status and empty diagnostic stream.
+CASES = {
+    "jq.identity": [
+        (".", b'null\nfalse\ntrue\n-7\n', b'null\nfalse\ntrue\n-7\n'),
+        (".", b'{"a":[1,{"b":"x"}]}\n[{},[]]\n', b'{"a":[1,{"b":"x"}]}\n[{},[]]\n'),
+        (".", b'"a\\u0000b"\n', b'"a\\u0000b"\n'),
+        ("[.]", b'{"n":17}\n{"n":18}\n', b'[{"n":17}]\n[{"n":18}]\n'),
+        (". as $prior | .", b'["two",true]\n', b'["two",true]\n'),
+        (".", b'false\n', b'false\n', "-ec", 1, b''),
+        (".", b'false\n{bad}\n', b'false\n', "-c", 5,
+         b'Error: input starting at line 2: expected byte string at byte 2\n'),
+    ],
+    "jq.empty": [
+        ("empty", b'null\nfalse\n0\n{}\n[]\n', b''),
+        ("[empty]", b'null\n{"key":1}\n', b'[]\n[]\n'),
+        ("empty, .", b'17\n18\n', b'17\n18\n'),
+        ("., empty", b'null\nfalse\n', b'null\nfalse\n'),
+        ('empty | error("unreachable")', b'1\n', b''),
+        ("empty", b'false\n', b'', "-ec", 4, b''),
+        ("empty", b'false\n{bad}\n', b'', "-c", 5,
+         b'Error: input starting at line 2: expected byte string at byte 2\n'),
+    ],
+}
+
+
+def run(program, options, query, data):
+    return subprocess.run(
+        [program, *options, query], input=data, capture_output=True, timeout=10,
+        env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
+    )
+
+
+def check(program, rule):
+    cases = CASES[rule]
+    if not cases:
+        raise ValueError(f"{rule} has no replay cases")
+    for query, source, expected, *overrides in cases:
+        option, code, errors = overrides or ("-c", 0, b"")
+        result = run(program, [option], query, source)
+        if (result.returncode, result.stdout, result.stderr) != (code, expected, errors):
+            raise ValueError(f"{rule} failed {option} {query!r} on {source!r}, got "
+                             f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("program", type=Path)
+    parser.add_argument("rules", nargs="*")
+    args = parser.parse_args()
+    program = args.program.resolve(strict=True)
+    rules = args.rules or list(CASES)
+    if not rules or len(set(rules)) != len(rules) or not set(rules) <= CASES.keys():
+        parser.error("select distinct, registered semantic rules")
+    for rule in rules:
+        check(program, rule)
+    print("Semantic replay passed: " + ", ".join(rules))
+
+
+if __name__ == "__main__":
+    main()

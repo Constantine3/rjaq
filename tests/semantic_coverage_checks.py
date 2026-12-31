@@ -1,0 +1,366 @@
+"""Offline checks for the semantic registry, real Git snapshots and final core stage."""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import semantic_coverage as sc
+from semantic_mutations import MATCH, MUTANTS, rejected, validate
+
+RULES = [{"id": key, "reference": "Table 5"} for key in sorted(sc.REQUIRED)]
+for rule in RULES:
+    if rule["id"] in ("jq.identity", "jq.empty"):
+        name = rule["id"].split(".")[1]
+        rule["proof"] = dict(file="src/eval.rt", function="eval_leaf", clause=name,
+                             model=dict(file=sc.MODEL, name=name), test=sc.LEAVES[rule["id"]][1],
+                             counterexample=rule["id"])
+
+MANIFEST = dict(schema=1, source=sc.SOURCE, rules=RULES)
+SOURCES = {
+    "src/main.rt": b"mod eval;",
+    "src/eval.rt": """
+fn run_cli() {
+    let root = Env { runtime, parent: None, binding: Binding::Root, };
+    match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {}
+}
+fn eval() { match expr { Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)), } }
+fn eval_leaf()
+    ensures identity { expr.now ≡ types.parser-Expr.Id → F-FnMut.post emit.old input result emit.new }
+    ensures empty { expr.now ≡ types.parser-Expr.Empty → result ≡ Ok tt × emit.new ≡ emit.old }
+{ n }
+#[test] fn identity_preserves_input_and_signal() { run_cli(); assert_eq!(eval_leaf(1), 1); }
+#[test] fn empty_skips_the_consumer() { run_cli(); assert_eq!(eval_leaf(0), 0); }
+""".encode(),
+}
+
+MODEL = """
+abbrev pub identity : A → Stream A
+identity x = emit x ∷ []
+abbrev pub empty : A → Stream A
+empty x = []
+"""
+BRIDGE = """
+pub mod Semantics
+from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as jaq_empty
+from Rattle.rjaq.crate.needs use eval-eval_leaf-returns-clause-identity-goal,
+    eval-eval_leaf-returns-clause-empty-goal
+pub eval-eval_leaf-returns-clause-identity {𝓁} : eval-eval_leaf-returns-clause-identity-goal {𝓁}
+eval-eval_leaf-returns-clause-identity it =
+    let observed : Delivers g.F-FnMut.post it.args.emit.old it.if-matches.value it.args.emit.new
+        (jaq_identity it.args.input) = grind_qf in observed
+pub eval-eval_leaf-returns-clause-empty {𝓁} : eval-eval_leaf-returns-clause-empty-goal {𝓁}
+eval-eval_leaf-returns-clause-empty it = let observed : Delivers g.F-FnMut.post it.args.emit.old
+    it.if-matches.value it.args.emit.new (jaq_empty it.args.input) = grind_qf in observed.lower
+"""
+REPLAY = b"""import subprocess, sys
+CASES = {"jq.identity": [(".", b"1", b"1")], "jq.empty": [("empty", b"0", b"")]}
+for key in sys.argv[2:]:
+    for query, data, out in CASES[key]:
+        result = subprocess.run([sys.argv[1], "-c", query], input=data, capture_output=True, check=True)
+        if result.stdout != out or result.stderr:
+            raise SystemExit(2)
+print("Semantic replay passed: " + ", ".join(sys.argv[2:]))
+"""
+
+
+def data(manifest=MANIFEST):
+    return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
+            sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
+                           b'print("jq.identity/swallowed-error")\n'
+                           b'print("jq.empty/extra-output")\n'),
+            sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode()}
+
+
+def first(doc):
+    return next(r for r in doc["rules"] if r["id"] == "jq.identity")
+
+
+class Bindings(unittest.TestCase):
+    def test_zero_partial_and_proof(self):
+        for kind, count in [(None, 0), ("partial", 0), ("proof", 2)]:
+            doc = deepcopy(MANIFEST)
+            for row in doc["rules"]:
+                if "proof" in row:
+                    binding = row.pop("proof")
+                    if kind:
+                        row[kind] = binding
+            rules = sc.inventory(data(doc), SOURCES)
+            self.assertEqual((sc.count(rules), len(rules)), (count, 13))
+
+    def test_inventory_is_not_an_attestation(self):
+        for change in [
+            lambda doc: doc.update(schema=True), lambda doc: doc.update(source="other"),
+            lambda doc: doc["rules"].pop(), lambda doc: doc["rules"].append(doc["rules"][0]),
+            lambda doc: first(doc).update(status="proved"), lambda doc: first(doc).update(proof=None),
+            lambda doc: first(doc)["proof"].update(function="dispatch"),
+            lambda doc: first(doc)["proof"].update(clause="empty"),
+            lambda doc: first(doc)["proof"]["model"].update(file=sc.BRIDGE),
+            lambda doc: first(doc)["proof"]["model"].update(name="empty"),
+            lambda doc: first(doc)["proof"].update(test="eval::missing"),
+            lambda doc: first(doc)["proof"].update(counterexample="jq.empty"),
+        ]:
+            doc = deepcopy(MANIFEST)
+            change(doc)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                sc.inventory(data(doc), SOURCES)
+        swapped = deepcopy(MANIFEST)
+        leaf, empty = [r for r in swapped["rules"] if r.get("proof")]
+        leaf["proof"], empty["proof"] = empty["proof"], leaf["proof"]
+        for row in (leaf, empty):
+            row["proof"]["counterexample"] = row["id"]
+        with self.assertRaises(ValueError):
+            sc.inventory(data(swapped), SOURCES)
+        duplicate = data()
+        duplicate[sc.RULES] = duplicate[sc.RULES].replace(b'"schema":', b'"schema": 1, "schema":')
+        with self.assertRaisesRegex(ValueError, "duplicate key"):
+            sc.inventory(duplicate, SOURCES)
+
+    def test_actual_declarations_and_replay(self):
+        for path, old, new in [
+            ("src/eval.rt", "fn eval_leaf", "#[cfg(test)] fn eval_leaf"),
+            ("src/eval.rt", "=> eval_leaf(", "=> ignore("),
+            ("src/eval.rt", "fn eval() {", "fn dead() { eval_leaf(); } fn eval() { return Ok(());"),
+            ("src/eval.rt", "Expr::Id | Expr::Empty", "Expr::Empty"),
+            ("src/eval.rt", "match eval(expr", "match other(expr"),
+            ("src/eval.rt", "match eval(expr", "return Ok(None); match eval(expr"),
+            ("src/eval.rt", "emit(v)),", "Ok(())),"),
+            ("src/eval.rt", "=> eval_leaf(expr, input", "=> eval_leaf(expr, other"),
+            ("src/eval.rt", "ensures identity", "ensures other"),
+            ("src/eval.rt", "F-FnMut.post emit.old input result emit.new", "result ≡ result"),
+            ("src/eval.rt", "assert_eq!(eval_leaf(1), 1)", 'assert!("eval_leaf(1)" != "")'),
+            ("src/eval.rt", "#[test] fn identity", "#[cfg(not(test))] #[test] fn identity"),
+            (sc.BRIDGE, "pub mod Semantics", "-- pub mod Semantics"),
+            (sc.BRIDGE, "identity as jaq_identity", "other as jaq_identity"),
+            (sc.BRIDGE, "jaq_identity it.args.input", "other it.args.n -- jaq_identity"),
+            (sc.BRIDGE, "identity-goal {𝓁}", "empty-goal {𝓁}"),
+            (sc.MODEL, "identity x =", "-- identity x ="),
+            (sc.MODEL, "empty x =", "from Rattle.rjaq.crate.needs use production\nempty x ="),
+            (sc.REPLAY, '"jq.identity":', '"jq.identity": [], "jq.identity":'),
+            (sc.REPLAY, '"jq.identity":', '"jq.comma":'),
+            (sc.REPLAY, '[(".", b"1", b"1")]', "[]"),
+            (sc.REPLAY, '(".", b"1", b"1")', '(".", "1", "1")'),
+        ]:
+            aux, src = data(), dict(SOURCES)
+            files = src if path in src else aux
+            self.assertIn(old.encode(), files[path])
+            files[path] = files[path].replace(old.encode(), new.encode())
+            with self.subTest(path=path, old=old), self.assertRaises(ValueError):
+                sc.inventory(aux, src)
+
+    def test_retention_includes_status_diagnostics_and_all_equations(self):
+        witness = b'(".", b"bad", b"", "-c", 5, b"error")'
+        plain = b'(".", b"1", b"1")'
+        both = data()
+        both[sc.REPLAY] = REPLAY.replace(plain, plain + b", " + witness)
+        old = sc.inventory(both, SOURCES)
+        for edited in (REPLAY, both[sc.REPLAY].replace(b", 5,", b", 4,"),
+                       both[sc.REPLAY].replace(b"error", b"fault")):
+            with self.assertRaisesRegex(ValueError, "lost regression evidence"):
+                sc.compare(old, sc.inventory({**both, sc.REPLAY: edited}, SOURCES))
+        spec = ["abbrev pub pipe : A", "pipe [] g = []", "pipe (x :: xs) g = append x xs"]
+        _, body = sc.definition(spec, "pipe", r" .*: .+", equations=True)
+        self.assertEqual(body.splitlines(), spec[1:])
+
+    def test_retention_uses_ids_and_evidence(self):
+        old = sc.inventory(data(), SOURCES)
+        sc.compare(None, old)
+        sc.compare(None, None)
+        with self.assertRaisesRegex(ValueError, "removed"):
+            sc.compare(old, None)
+        for change in [
+            lambda d: first(d).pop("proof"),
+            lambda d: first(d).update(reference="Other table"),
+            lambda d: first(d).update(partial=first(d).pop("proof")),
+            lambda d: d["rules"].append(dict(id="jq.next", reference="Table 6")),
+        ]:
+            doc = deepcopy(MANIFEST)
+            change(doc)
+            with self.assertRaises(ValueError):
+                sc.compare(old, sc.inventory(data(doc), SOURCES))
+        for path, before, after in [
+            (sc.REPLAY, b'b"1"', b'b"2"'),
+            (sc.MODEL, b"identity : A", b"identity : B"),
+        ]:
+            changed = data()
+            changed[path] = changed[path].replace(before, after)
+            with self.assertRaises(ValueError):
+                sc.compare(old, sc.inventory(changed, SOURCES))
+
+
+class Controls(unittest.TestCase):
+    def test_duplicating_a_fault_cannot_replace_another(self):
+        validate(MUTANTS)
+        name, label, change = MUTANTS[0]
+        for duplicate in ((name, label, MATCH + " "), (name, "swallowed-error", change),
+                          (name, "unchanged", MATCH)):
+            with self.assertRaises(ValueError):
+                validate([MUTANTS[0], duplicate])
+
+    def test_rejection_must_be_at_the_checked_obligation(self):
+        bridge = ("eval-eval_leaf-returns-clause-identity g it matched =\n"
+                  "    grind_qf\n"
+                  "eval-eval_leaf-returns-clause-empty g it matched =\n"
+                  "    grind_qf\n")
+        failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"
+        rejected("identity", bridge, 1, failure)
+        for status, output in [
+            (0, failure), (2, failure), (-9, failure),
+            (1, failure.replace(":2:", ":4:")),
+            (1, failure.replace("Lib.antt", "Semantics.antt")),
+            (1, failure.replace("`grind_qf` finds no proof", "unknown field")),
+            (1, failure + failure),
+        ]:
+            with self.subTest(status=status, output=output), self.assertRaises(ValueError):
+                rejected("identity", bridge, status, output)
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+        for who in ("AUTHOR", "COMMITTER"):
+            self.env[f"GIT_{who}_NAME"] = "fixture"
+            self.env[f"GIT_{who}_EMAIL"] = "fixture@example.invalid"
+        for name, content in {**data(), **SOURCES}.items():
+            self.put(name, content)
+
+    def put(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(content)
+        return path
+
+    def test_checked_and_verified_are_separate(self):
+        for script in ("semantic_coverage", "contract_coverage", "native_loss"):
+            name = f"scripts/{script}.py"
+            shutil.copy(ROOT / name, self.root / name)
+
+        def run(*args, fail=False):
+            result = subprocess.run([sys.executable, "-B", "scripts/semantic_coverage.py", *args],
+                                    cwd=self.root, env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, int(fail), result)
+            if fail or "--core" not in args:
+                self.assertNotIn("Verified semantic", result.stdout)
+            return result.stdout
+
+        self.assertIn("Semantic candidates: 2/13", run("--check"))
+        self.assertEqual(sorted(json.loads(run("--json"))["candidates"]), ["jq.empty", "jq.identity"])
+        core = ("--core", "./bazel-bin/rjaq")
+        tool = b'#!/bin/sh\nif [ "$2" != empty ]; then cat; fi\n'
+        for binary in ("rjaq", "rjaq_test_harness"):
+            self.put("bazel-bin/" + binary, tool).chmod(0o755)
+            self.put("bazel-bin/" + binary + ".verdict", tool)
+        tests = b"0000000000000001 rjaq::eval::identity_preserves_input_and_signal\n0000000000000002 rjaq::eval::empty_skips_the_consumer\n"
+        self.put("bazel-bin/rjaq.tests.test-list", tests)
+        log = b"ok rjaq::eval::identity_preserves_input_and_signal\nok rjaq::eval::empty_skips_the_consumer\n2 passed, 0 failed\n"
+        self.put("bazel-testlogs/rjaq_test/test.log", log)
+        self.assertIn("Verified semantic rules: 2/13", run(*core))
+        for file, bad in [
+            ("bazel-bin/rjaq.verdict", b"wrong"),
+            ("bazel-bin/rjaq_test_harness.verdict", b"wrong"),
+            ("bazel-bin/rjaq.tests.test-list", tests.partition(b"\n")[2]),
+            ("bazel-testlogs/rjaq_test/test.log", log.partition(b"\n")[2]),
+            (sc.REPLAY, REPLAY.replace(b'b"1", b"1"', b'b"1", b"0"')),
+            (sc.REPLAY, REPLAY.replace(b"Semantic replay passed", b"only a subset")),
+            (sc.MUTATIONS, b"raise SystemExit(3)"),
+            (sc.MUTATIONS, b"pass"),
+            (sc.MUTATIONS, data()[sc.MUTATIONS].replace(b"swallowed-error", b"missing-input")),
+        ]:
+            path = self.root / file
+            original = path.read_bytes()
+            path.write_bytes(bad)
+            with self.subTest(file=file):
+                run(*core, fail=True)
+            path.write_bytes(original)
+        (self.root / sc.RULES).unlink()
+        run("--check", fail=True)
+
+    def test_actual_pr_and_standalone_queue_trees(self):
+        from retention_checks import History
+
+        history = History()
+        history.setUp()
+        self.addCleanup(history.doCleanups)
+
+        def tree(doc):
+            history.git("read-tree", history.base)
+            for name, content in {**data(doc), **SOURCES}.items():
+                history.git("update-index", "--add", "--cacheinfo", f"100644,{history.blob(content)},{name}")
+            return history.git("write-tree")
+
+        pending = deepcopy(MANIFEST)
+        first(pending).pop("proof")
+        without = tree(pending)
+        full = tree(MANIFEST)
+        history.base = history.commit(without, "old")
+        tip = history.commit(full, "proof", history.base)
+        merged = history.commit(full, "test", history.base, tip)
+        self.assertIn("1/13 -> 2/13", history.event(history.base, tip, merged).stdout)
+        # The final tree matches the base but has lost a proof supplied by
+        # the first reviewed member. Comparing only the PR base would pass.
+        revert = history.commit(without, "drop", tip)
+        batch = history.batch({661: tip, 663: revert})
+        failure = history.event(**batch, depth=2, fails=True)
+        self.assertIn("queue member #661 semantic", failure.stderr)
+        self.assertIn("lost proof binding", failure.stderr)
+        bad = history.commit(without, "bad test merge", tip, merged)
+        self.assertIn("PR semantic", history.event(tip, merged, bad, fails=True).stderr)
+
+    def test_push_checks_committed_trees_and_bootstrap(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, env=self.env, text=True).strip()
+
+        def revision(*parents):
+            git("add", "-A")
+            return git("commit-tree", git("write-tree"), "-m", "fixture",
+                       *(a for p in parents for a in ("-p", p)))
+
+        def compare(base, tip, lost=False):
+            git("update-ref", "HEAD", tip)
+            path = Path(self.root.parent, self.root.name + "-event.json")
+            self.addCleanup(path.unlink, missing_ok=True)
+            path.write_text(json.dumps({"before": base, "after": tip}))
+            summary = path.with_suffix(".summary")
+            self.addCleanup(summary.unlink, missing_ok=True)
+            env = dict(self.env, GITHUB_EVENT_NAME="push", GITHUB_EVENT_PATH=str(path), GITHUB_SHA=tip,
+                       GITHUB_STEP_SUMMARY=str(summary))
+            run = subprocess.run([sys.executable, "-B", ROOT / "scripts/contract_delta.py", "--ci"],
+                                 cwd=self.root, env=env, text=True, capture_output=True)
+            self.assertEqual(run.returncode, int(lost), run)
+            if not lost:
+                self.assertIn("Semantic candidates against", summary.read_text())
+                self.assertIn("0/13 -> 2/13", summary.read_text())
+            return run.stderr + run.stdout
+
+        git("init", "--quiet")
+        (self.root / sc.RULES).unlink()
+        (self.root / sc.REPLAY).unlink()
+        (self.root / sc.MUTATIONS).unlink()
+        old = revision()
+        self.put(sc.RULES, data()[sc.RULES])
+        self.put(sc.REPLAY, REPLAY)
+        self.put(sc.MUTATIONS, data()[sc.MUTATIONS])
+        first_tree = revision(old)
+        self.assertIn("0/13 -> 2/13 (0.00% -> 15.38%, +2 rules, +15.38 percentage points)",
+                      compare(old, first_tree))
+        lost = deepcopy(MANIFEST)
+        first(lost).pop("proof")
+        path = self.put(sc.RULES, data(lost)[sc.RULES])
+        bad = revision(first_tree)
+        path.write_bytes(data()[sc.RULES])
+        self.assertIn("lost proof binding", compare(first_tree, bad, True))
+        path.unlink()
+        self.assertIn("missing", compare(first_tree, revision(first_tree), True))
+        path.symlink_to("other")
+        self.assertIn("regular semantic", compare(first_tree, revision(first_tree), True))
+
+
+if __name__ == "__main__":
+    unittest.main()

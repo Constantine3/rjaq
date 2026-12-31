@@ -1,0 +1,122 @@
+# Checking jq semantics with AnTT
+
+English | [简体中文](semantics.zh-CN.md)
+
+What should `empty, .` produce for the input `null`? The first filter emits nothing.
+The second emits the original value once. A single null result and no results are observably different.
+
+```sh
+printf 'null\n' | rjaq -c '[empty, .]'
+# [null]
+```
+
+## Scope and sources
+
+[Workstream #812](https://github.com/Constantine3/rjaq/issues/812) checks rjaq against
+[Michael Färber’s specification](https://arxiv.org/pdf/2403.20132v2).
+It describes a subset of jq. Sections 3 and 4 lower filters and define evaluation,
+section 5 covers updates, and section 6 distinguishes the small executable reference
+ujq from the optimized jaq interpreter. We use
+[the corresponding source](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861)
+and [the earlier formalization](https://arxiv.org/pdf/2302.10576v1) to locate derived rules.
+The AnTT proofs here concern rjaq. No verification of the complete jq or jaq implementation follows.
+
+We start after parsing and name resolution. The reference observes an input, a lexical environment
+and an ordered stream of successes, errors or control transfers. A terminal consumer can stop early.
+The CLI exposes the prefix before its first unhandled failure. Keep that boundary separate from
+intermediate streams. Extended binary values, module loading, text formatting, external I/O
+and operating system scheduling are outside these language rules.
+
+## Choosing evidence
+
+| Source | How to use it |
+| --- | --- |
+| [Formal specification](https://arxiv.org/pdf/2403.20132v2) and [first draft](https://arxiv.org/pdf/2403.20132v1) | Use the revised definitions for the inventory. Compare older lowering and update rules when tracking a change. Count each obligation once. |
+| [Earlier denotational semantics](https://arxiv.org/pdf/2302.10576v1) | Check capture avoidance in Table 2, filter equations in Table 3, binding elimination in Lemma 3.2 and the earlier update model in Table 4. Recheck every assumption against the revised semantics. |
+| [ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq) | Trace lowering, evaluation and library definitions on the supported subset. Its front end shares jaq’s parser. Agreement cannot independently validate parsing. |
+| [jaq manual](https://gedenkt.at/jaq/manual/), [implementation and tests](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-core) | Check the optimized interpreter’s documented differences, operation order, folds and paths. Keep the [upstream replay](../tests/upstream/README.md) tied to its pinned source. |
+| [jq manual](https://jqlang.org/manual/v1.8/) and [test corpus](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/tests/jq.test) | Compare compatibility against the C implementation. Use the [pinned binaries](../scripts/test-stable.sh) for executable checks. Record disagreements explicitly. |
+
+For example, on `[10,20]`, `7 as $x | .[(0,1)] | . + $x` yields `17,27`.
+The expansion `7 as $x | (0,1) as $i | .[$i] | . + $x` preserves both results.
+Reusing `$x` for the index captures the outer reference and yields `10,21`.
+All three interpreters exhibited this difference. Proving the general law requires freshness,
+a context satisfying Lemma 3.2 and a stated domain for errors and paths.
+
+## Fixed rule inventory
+
+The [inventory](../scripts/semantic-rules.json) counts 10 language rules and 3 implementation
+refinements. A refinement compares an execution strategy with the specified evaluation on
+its stated domain. The paper makes no claims about rjaq’s scheduler.
+
+| Rule | Observable obligation | Work |
+| --- | --- | --- |
+| `jq.identity` | Emit the original input exactly once. | [#815](https://github.com/Constantine3/rjaq/issues/815) |
+| `jq.empty` | Emit nothing, including on null input. | [#816](https://github.com/Constantine3/rjaq/issues/816) |
+| `jq.comma` | Concatenate left then right on the same input. | [#817](https://github.com/Constantine3/rjaq/issues/817) |
+| `jq.pipe` | Feed only successes to the next filter and flatten in order. | [#818](https://github.com/Constantine3/rjaq/issues/818) |
+| `jq.select` | Keep the input for each truthy outcome of the predicate. | [#819](https://github.com/Constantine3/rjaq/issues/819) |
+| `jq.map` | Iterate, apply the filter and collect the result stream. | [#820](https://github.com/Constantine3/rjaq/issues/820) |
+| `jq.reduce` | Respect accumulator branches, binding order and empty updates. | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.update` | Distinguish path-based and pathless updates, deletion and overlap. | [#825](https://github.com/Constantine3/rjaq/issues/825) |
+| `jq.recursion` | Preserve lexical bindings under a stated termination or finite-prefix condition. | [#826](https://github.com/Constantine3/rjaq/issues/826) |
+| `jq.catch` | Preserve the successful prefix and distinguish evaluation errors from control transfers. | [#827](https://github.com/Constantine3/rjaq/issues/827) |
+| `rjaq.stream` | Preserve results and first failure across records. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.planner` | Prove eligibility and equivalence of the selected fast path. | [#823](https://github.com/Constantine3/rjaq/issues/823) |
+| `rjaq.parallel` | Preserve ordered commits and resume exactly once after fallback. | [#824](https://github.com/Constantine3/rjaq/issues/824) |
+
+The [reference definitions](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq)
+derive `empty`, `select` and `map`. rjaq has direct evaluator cases and optimized calls.
+An implementation of an update can visit values in a different order from a path collector.
+A proof for ordinary evaluation gives no credit for updates, a planner shortcut or a worker.
+
+## First production proofs
+
+The initial coverage is 2/13 (15.38%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
+The two leaf rules work for any payload. This includes a borrowed value with nested data.
+No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
+
+In the [evaluator](../src/eval.rt), the first arm sends already resolved `Expr::Id` and `Expr::Empty`
+to `eval_leaf`. The [proofs](../proofs/Lib.antt) interpret the reference stream with `Delivers`.
+For `.`, a singleton success corresponds to one consumer transition on the entire original input,
+including its return signal and final state. For `empty`, the empty stream corresponds to success
+and unchanged consumer state. Both rules ignore the lexical environment.
+The proof boundary is the leaf function. Native tests count actual calls, check input identity
+and exercise the outer dispatch. External effects hidden from the consumer contract remain outside the proof.
+
+Some related operations differ across interpreters. For example, on a null input
+`(1,2) + (10,20)` produced `11,21,12,22` in both rjaq and jaq. The order in jq was `11,12,21,22`.
+For `[1,2] | .[] |= (.,.)`, rjaq and jaq produced `[1,1,2,2]` and jq produced `[1,2]`.
+These observations cannot certify the corresponding rules.
+
+## Verification boundary
+
+A rule earns one point only when a checked AnTT proof relates its real production path
+to the whole reference rule, with a native test, a CLI regression and a faulty implementation
+rejected at the intended obligation. Review each assumption and the counterexample.
+A model alone, a clause count, passing examples and partial results earn no points.
+The [function contract inventory](https://github.com/Constantine3/rjaq/issues/547) has its own denominator.
+
+```sh
+python3 scripts/semantic_coverage.py --check
+python3 tests/semantic_coverage_checks.py
+python3 tests/semantic_replay.py ./bazel-bin/rjaq
+```
+
+`checks` reports candidates. It compares the actual test merge with its base and each independent
+queue member, or a push with its first parent. Review inventory changes in both languages.
+Keep existing IDs, source references, guarantees, bindings, counterexamples and the coverage floor.
+A new rule needs a precise scope, a reference and an issue before it joins the denominator.
+
+`core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
+[Negative controls](../tests/semantic_mutations.py) compile three faults in a temporary copy.
+Skipping the input and swallowing a consumer error must each fail the identity proof.
+An extra emission must fail the empty proof. A compiler error or an unrelated rejection fails CI.
+The final semantic count requires all controls. Release verification repeats these checks.
+After [setup](development.md#build), run the same local stages with the following commands.
+
+```sh
+./scripts/ci.sh check
+./scripts/ci.sh core
+```

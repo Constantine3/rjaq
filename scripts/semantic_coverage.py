@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Check reviewed semantic bindings offline. Only the final core stage runs the candidate."""
+import argparse
+import ast
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import contract_coverage as rt
+import native_loss
+
+ROOT = Path(__file__).resolve().parents[1]
+RULES = "scripts/semantic-rules.json"
+MODEL = "proofs/Semantics.antt"
+BRIDGE = "proofs/Lib.antt"
+REPLAY = "tests/semantic_replay.py"
+MUTATIONS = "tests/semantic_mutations.py"
+CONTROLS = {
+    "jq.identity": ("missing-input", "swallowed-error"),
+    "jq.empty": ("extra-output",),
+}
+INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
+SOURCE = "https://arxiv.org/pdf/2403.20132v2"
+# Initial scope. The parent comparison also protects every subsequent addition.
+REQUIRED = set("""
+jq.identity jq.empty jq.comma jq.pipe jq.select jq.map jq.reduce jq.update jq.recursion jq.catch
+rjaq.stream rjaq.planner rjaq.parallel
+""".split())
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def unique(pairs):
+    data = {}
+    for key, value in pairs:
+        require(key not in data, f"duplicate key {key!r}")
+        data[key] = value
+    return data
+
+
+def cases(source):
+    # Read reviewed examples as data. Never import or run code from a Git snapshot.
+    try:
+        tree = ast.parse(source)
+        assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == "CASES" for t in node.targets)]
+        require(len(assignments) == 1 and isinstance(assignments[0].value, ast.Dict),
+                f"{REPLAY} needs one literal CASES dictionary")
+        table = assignments[0].value
+        result = unique((ast.literal_eval(k), ast.literal_eval(v)) for k, v in zip(table.keys, table.values))
+    except (SyntaxError, TypeError) as error:
+        raise ValueError(f"invalid {REPLAY}: {error}") from error
+    for name, rows in result.items():
+        require(isinstance(rows, list) and rows and all(
+            isinstance(r, tuple) and len(r) in (3, 6) and isinstance(r[0], str) and r[0].strip()
+            and isinstance(r[1], bytes) and isinstance(r[2], bytes)
+            and (len(r) == 3 or (r[3] in ("-c", "-ec") and type(r[4]) is int
+                                and 0 <= r[4] < 256 and isinstance(r[5], bytes))) for r in rows),
+            f"{name} needs explicit query, input and output bytes")
+    return result
+
+
+def calls(items, name):
+    for i, token in enumerate(items):
+        if isinstance(token, tuple):
+            if i and items[i - 1] == name and token[0] == "(":
+                return True
+            if calls(token[1:-1], name):
+                return True
+    return False
+
+
+def blocks(source):
+    # Follow the project's top-level AnTT layout. A comment or an occurrence
+    # in an unrelated theorem cannot supply an import, definition or proof.
+    text = re.sub(r"--[^\n]*", "", source.decode())
+    require("{-" not in text and '"' not in text, "unsupported AnTT block comment or literal")
+    return [" ".join(b.split()) for b in re.split(r"\n(?=\S)", text) if b.strip()]
+
+
+def definition(items, name, signature, *, equations=False):
+    headers = [b for b in items if re.fullmatch(r"(?:abbrev )?pub " + re.escape(name) + signature, b)]
+    bodies = [b for b in items if b.startswith(name + " ") and " = " in b]
+    require(len(headers) == 1 and bodies and (equations or len(bodies) == 1),
+            f"missing or ambiguous AnTT definition {name}")
+    return headers[0], "\n".join(bodies)
+
+
+# The two initial rules share a function. Their names alone cannot distinguish
+# a swapped branch, a dummy consumer or a proof of the other equation.
+LEAVES = {
+    "jq.identity": ("identity", "eval::identity_preserves_input_and_signal", ".",
+                    "{ expr.now ≡ types.parser-Expr.Id → F-FnMut.post emit.old input result emit.new }",
+                    r"identity (\w+) = emit \1 ∷ \[\]"),
+    "jq.empty": ("empty", "eval::empty_skips_the_consumer", "empty",
+                 "{ expr.now ≡ types.parser-Expr.Empty → result ≡ Ok tt × emit.new ≡ emit.old }",
+                 r"empty \w+ = \[\]"),
+}
+
+
+def check_leaf(key, binding, declarations, test, clause, equation, proof, examples):
+    symbol, native, query, guarantee, model = LEAVES[key]
+    path = "src/eval.rt"
+    require(binding["file"] == path and binding["function"] == "eval_leaf"
+            and binding["clause"] == binding["model"]["name"] == symbol
+            and test.module + "::" + test.test == "rjaq::" + native and calls(test.body, "run_cli"),
+            f"{key} needs its own production clause, model and evaluator test")
+    require(clause == rt.tokens(guarantee)[0] and re.fullmatch(model, equation),
+            f"{key} does not match the reviewed equation")
+    # Demand the direct return from the live match arm. A helper elsewhere,
+    # an unused call or a call after an early return cannot satisfy this.
+    arm = tuple(rt.tokens("Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)),"))
+    _, body = declarations[path, "eval"]
+    require(len(body) == 5 and body[1:3] == ("match", "expr") and body[3][1:1 + len(arm)] == arm,
+            f"{key} bypasses production dispatch")
+    _, run = declarations[path, "run_cli"]
+    dispatch = tuple(rt.tokens("match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output))"))
+    setup = tuple(rt.tokens("let root = Env { runtime, parent: None, binding: Binding::Root, };"))
+    require(run[1:-2] == setup + dispatch, f"{key} bypasses run_cli dispatch")
+    observation = ("let observed : Delivers g.F-FnMut.post it.args.emit.old it.if-matches.value "
+                   f"it.args.emit.new (jaq_{symbol} it.args.input) = ")
+    require(observation in proof and proof.endswith(" in observed" + (".lower" if symbol == "empty" else "")),
+            f"{key} must return its stream observation")
+    require(any(q == query and source.strip() and output == (source if query == "." else b"")
+                for q, source, output, *extra in examples if not extra), f"{key} needs a direct CLI witness")
+
+
+def proof_binding(key, binding, declarations, native, model, bridge, examples):
+    require(isinstance(binding, dict) and set(binding) ==
+            {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
+    path, name, clause = (binding[k] for k in ("file", "function", "clause"))
+    require((path, name) in declarations, f"missing production function {path}:{name}")
+    declaration, _ = declarations[path, name]
+    matches = [declaration[i + 2] for i, word in enumerate(declaration)
+               if word == "ensures" and declaration[i + 1] == clause]
+    require(len(matches) == 1 and "result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"),
+            f"missing named production postcondition {name}.{clause}")
+    require(any(calls(body, name) for key, (_, body) in declarations.items()
+                if key[0] == path and key[1] != name), f"no production call to {name}")
+
+    require(isinstance(binding["test"], str), f"invalid native test for {name}")
+    test = binding["test"].removeprefix("rjaq::")
+    item = native.get(tuple(("rjaq::" + test).rsplit("::", 1)))
+    require(item and item.calls and calls(item.body, name), f"missing native check of {name} in {test}")
+
+    spec = binding["model"]
+    require(isinstance(spec, dict) and set(spec) == {"file", "name"} and spec["file"] == MODEL
+            and isinstance(spec["name"], str) and spec["name"].isidentifier(), "invalid independent model binding")
+    symbol = spec["name"]
+    reference = definition(model, symbol, r" .*: .+", equations=True)
+    # The crate prefix is implicit. The generated goal and its public proof
+    # must name this production function and this specific postcondition.
+    module = path.removeprefix("src/").removesuffix(".rt").replace("/", "-")
+    target = ("" if module == "main" else module + "-") + name + "-returns-clause-" + clause
+    _, proof = definition(bridge, target, r" (?:\{[^}]*\} )?: (?:⦃.+⦄ → )?" + re.escape(target) + r"-goal(?: .*)?")
+    aliases = []
+    for line in bridge:
+        if re.fullmatch(r"from (?:Rattle\.rjaq\.crate\.(?:proofs\.)?)?[Ss]emantics use .+", line):
+            for entry in line.split(" use ")[1].split(","):
+                if match := re.fullmatch(re.escape(symbol) + r"(?: as (\w+))?", entry.strip()):
+                    aliases.append(match[1] or symbol)
+    require(any(b in ("pub mod Semantics", "mod Semantics") for b in bridge),
+            f"{BRIDGE} must declare the independent Semantics module")
+    require(any(b.startswith("from Rattle.rjaq.crate.needs use ") and target + "-goal" in
+                b.split(" use ")[1].replace(",", " ").split() for b in bridge),
+            f"{target} must import its generated obligation")
+    require(len(aliases) == 1 and re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])",
+                                           proof.split(" = ", 1)[1]),
+            f"{target} must use the imported model {symbol}")
+    require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
+    if key in LEAVES:
+        check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
+    return matches[0], reference, item.calls
+
+
+@dataclass
+class Rule:
+    reference: str
+    binding: dict | None = None
+    full: bool = False
+    evidence: tuple = ()
+    examples: tuple = ()
+
+
+def inventory(data, sources):
+    doc = json.loads(data[RULES], object_pairs_hook=unique)
+    require(isinstance(doc, dict) and set(doc) == {"schema", "source", "rules"}
+            and type(doc["schema"]) is int and doc["schema"] == 1 and doc["source"] == SOURCE
+            and isinstance(doc["rules"], list), f"invalid schema or source in {RULES}")
+    rules = {}
+    for row in doc["rules"]:
+        require(isinstance(row, dict) and set(row) - {"id", "reference"} in (set(), {"proof"}, {"partial"}),
+                f"unexpected semantic rule fields: {row!r}")
+        key, ref = row["id"], row["reference"]
+        require(re.fullmatch(r"(jq|rjaq)\.[a-z][a-z0-9._-]*", key) and key not in rules,
+                f"duplicate or invalid rule ID {key!r}")
+        require(isinstance(ref, str) and ref.strip(), f"{key} needs a source reference")
+        rule = rules[key] = Rule(ref)
+        if "proof" in row or "partial" in row:
+            rule.full = "proof" in row
+            rule.binding = row["proof" if rule.full else "partial"]
+            require(isinstance(rule.binding, dict) and rule.binding.get("counterexample") == key,
+                    f"{key} needs its own counterexample")
+    require(REQUIRED <= rules.keys(), f"missing initial rules {sorted(REQUIRED - rules.keys())}")
+
+    require(data.get(MUTATIONS, b"").strip(), f"missing {MUTATIONS}")
+    examples = cases(data[REPLAY])
+    require(examples and examples.keys() <= rules.keys(), "missing or unregistered semantic cases")
+    declarations = {}
+    rt.inventory_sources(sources, declarations=declarations)
+    native = native_loss.inventory(sources)
+    model, bridge = blocks(data[MODEL]), blocks(data[BRIDGE])
+    require(not any("Rattle.rjaq" in line or "RattleGenerated" in line for line in model),
+            "model must be independent of production definitions")
+    targets = set()
+    for key, rule in rules.items():
+        rule.examples = tuple(examples.get(key, ()))
+        if rule.binding is None:
+            continue
+        binding = rule.binding
+        require(rule.examples, f"{key} missing CLI counterexample")
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples)
+        target = (binding["file"], binding["function"], binding["clause"])
+        require(target not in targets, f"{key} reuses the same production postcondition")
+        targets.add(target)
+    return rules
+
+
+def count(rules):
+    return sum(rule.full for rule in rules.values())
+
+
+def compare(before, after):
+    if before is None and after is None:
+        return
+    require(after is not None, f"removed {RULES}")
+    previous = before or {}
+    old_total = len(previous) or len(after)
+    old_count, new_count = count(previous), count(after)
+    old_share, new_share = old_count / old_total, new_count / len(after)
+    change = (f"{old_count}/{old_total} -> {new_count}/{len(after)} "
+              f"({old_share:.2%} -> {new_share:.2%}, {new_count - old_count:+d} rules, "
+              f"{(new_share - old_share) * 100:+.2f} percentage points)")
+    print("Semantic candidates: " + change, flush=True)
+    if before is None:
+        return change
+    for key, old in before.items():
+        require(key in after, f"removed semantic rule {key}")
+        new = after[key]
+        require(old.reference == new.reference, f"{key} changed source reference")
+        if old.binding:
+            require(new.binding == old.binding and (new.full or not old.full), f"{key} lost proof binding")
+            require(new.evidence[:2] == old.evidence[:2], f"{key} changed clause or model")
+            require(old.evidence[2] <= new.evidence[2] and set(old.examples) <= set(new.examples),
+                    f"{key} lost regression evidence")
+    require(count(after) * len(before) >= count(before) * len(after), "semantic coverage decreased")
+    return change
+
+
+def checkout(root):
+    def read(name):
+        path = root / name
+        require(path.resolve() == path and path.is_file(), f"expected regular file {name}")
+        return path.read_bytes()
+
+    data = {name: read(name) for name in INPUTS}
+    sources = {path.relative_to(root).as_posix(): read(path.relative_to(root))
+               for path in (root / "src").rglob("*.rt")}
+    return inventory(data, sources)
+
+
+def replay(root, program, rules):
+    # setup.sh and bazel test build both proof-checked verdicts. --check-native
+    # has already matched every inventory entry to this run's complete test log.
+    def verdict(binary):
+        data = binary.read_bytes()
+        require(data and data == binary.with_suffix(".verdict").read_bytes(), f"{binary} verdict mismatch")
+        return data
+
+    require(program.absolute() == root / "bazel-bin/rjaq", "expected the built CLI")
+    expected = verdict(program)
+    verdict(root / "bazel-bin/rjaq_test_harness")
+    tests = (root / "bazel-bin/rjaq.tests.test-list").read_text().splitlines()
+    passed = (root / "bazel-testlogs/rjaq_test/test.log").read_text().splitlines()
+    ids = []
+    for key, rule in rules.items():
+        if rule.binding:
+            test = "rjaq::" + rule.binding["test"].removeprefix("rjaq::")
+            require(any(re.fullmatch("[0-9a-f]{16} " + re.escape(test), line) for line in tests)
+                    and sum(line.split() == ["ok", test] for line in passed) == 1,
+                    f"{key} missing passed native test {test}")
+        if rule.examples:
+            ids.append(key)
+    if ids:
+        run = subprocess.run([sys.executable, root / REPLAY, program, *ids], check=True, stdout=subprocess.PIPE)
+        require(run.stdout.decode().splitlines() == ["Semantic replay passed: " + ", ".join(ids)],
+                "incomplete semantic replay")
+    require(verdict(program) == expected, "CLI changed during semantic replay")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="check candidate declarations without Git")
+    mode.add_argument("--json", action="store_true", help="list candidate rules and their scope")
+    mode.add_argument("--core", type=Path, metavar="PROGRAM", help="final stage of ci.sh core or verify")
+    args = parser.parse_args()
+    try:
+        rules = checkout(ROOT)
+        candidates = [k for k, r in rules.items() if r.full]
+        partial = [k for k, r in rules.items() if r.binding and not r.full]
+        if args.json:
+            print(json.dumps(dict(source=SOURCE, rules=list(rules), candidates=candidates, partial=partial)))
+            return
+        label = "Semantic candidates"
+        if args.core:
+            replay(ROOT, args.core, rules)
+            controls = subprocess.run([sys.executable, ROOT / MUTATIONS], check=True,
+                                      text=True, stdout=subprocess.PIPE)
+            rejected = controls.stdout.splitlines()
+            expected = [f"{rule}/{case}" for rule in candidates for case in CONTROLS[rule]]
+            require(all(CONTROLS[rule] for rule in candidates) and sorted(rejected) == sorted(expected),
+                    "missing, duplicate or unexpected AnTT negative control")
+            print("Rejected AnTT controls: " + ", ".join(rejected), file=sys.stderr)
+            label = "Verified semantic rules"
+        print(f"{label}: {len(candidates)}/{len(rules)} ({len(candidates) / len(rules):.2%}). "
+              f"Partial evidence excluded: {len(partial)}.")
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
+            RecursionError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Semantic coverage failed: {error}")
+
+
+if __name__ == "__main__":
+    main()

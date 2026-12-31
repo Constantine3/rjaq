@@ -1,0 +1,110 @@
+# 用 AnTT 核验 jq 语义
+
+[English](semantics.md) | 简体中文
+
+对输入 `null` 执行 `empty, .` 应产生什么结果？第一个过滤器不发出任何结果。
+第二个过滤器原样发出一次输入。可以观察到单个空值和没有结果的差别。
+
+```sh
+printf 'null\n' | rjaq -c '[empty, .]'
+# [null]
+```
+
+## 范围与依据
+
+[专项 #812](https://github.com/Constantine3/rjaq/issues/812) 依据
+[Michael Färber 的规范](https://arxiv.org/pdf/2403.20132v2)核验 rjaq。
+论文给出 jq 子集的语义。第 3 和第 4 节介绍过滤器转换和求值，
+第 5 节讨论更新，第 6 节区分可执行参考实现 ujq 和优化的 jaq 解释器。
+派生规则可查阅[对应源码](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861)
+和[早期形式化论文](https://arxiv.org/pdf/2302.10576v1)。
+本项目中的 AnTT 证明针对 rjaq，不能据此认为整个 jq 或 jaq 实现已获验证。
+
+从解析和名称解析完成处开始，参考模型观察输入、词法环境以及由成功值、错误或控制转移组成的有序结果流。
+消费端可以提前停止。命令行会显示首个未处理错误之前的结果前缀，须区分这一边界和中间结果流。
+扩展二进制值、模块加载、文本格式化、外部读写和操作系统调度均不属于这些语言规则的范围。
+
+## 如何选用证据
+
+| 来源 | 用途 |
+| --- | --- |
+| [形式化规范修订稿](https://arxiv.org/pdf/2403.20132v2)与[初稿](https://arxiv.org/pdf/2403.20132v1) | 清单以修订稿定义为准，追踪差异时对照旧版转换与更新规则。相同证明义务只计一次。 |
+| [早期指称语义](https://arxiv.org/pdf/2302.10576v1) | 核对表 2 的避捕获替换、表 3 的过滤器等式、引理 3.2 的绑定消去与表 4 的早期更新模型。逐项按修订稿复核前提。 |
+| [ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq) | 对受支持的子集追踪转换、求值与库定义。它与 jaq 共用解析器，一致的结果无法独立验证解析过程。 |
+| [jaq 手册](https://gedenkt.at/jaq/manual/)、[实现与测试](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-core) | 核对优化解释器记录的行为差异、运算顺序、折叠和路径。[上游回放](../tests/upstream/README.zh-CN.md)始终使用固定源码。 |
+| [jq 手册](https://jqlang.org/manual/v1.8/)与[测试集](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/tests/jq.test) | 对照 C 实现核验兼容性。可执行检查使用[固定的二进制程序](../scripts/test-stable.sh)，明确记录分歧。 |
+
+例如，输入为 `[10,20]` 时，`7 as $x | .[(0,1)] | . + $x` 依次产生 `17,27`。
+展开为 `7 as $x | (0,1) as $i | .[$i] | . + $x` 会保留两个结果。
+若复用 `$x` 绑定索引，就会捕获原本指向外层的引用，结果变为 `10,21`。
+三个解释器均表现出这一差异。证明一般规律还需使用全新变量名、满足引理 3.2 的上下文，并明确错误和路径的适用范围。
+
+## 固定规则清单
+
+[清单](../scripts/semantic-rules.json)包括 10 条语言规则与 3 项执行路径等价性验证。
+后者在明确的适用范围内对照执行策略和规范求值。论文没有对 rjaq 调度器作出保证。
+
+| 规则 | 可观察的要求 | 任务 |
+| --- | --- | --- |
+| `jq.identity` | 原样发出一次输入。 | [#815](https://github.com/Constantine3/rjaq/issues/815) |
+| `jq.empty` | 不发出结果，输入为空值时也一样。 | [#816](https://github.com/Constantine3/rjaq/issues/816) |
+| `jq.comma` | 左右两侧使用相同输入，先左后右拼接。 | [#817](https://github.com/Constantine3/rjaq/issues/817) |
+| `jq.pipe` | 只向下一个过滤器传递成功值，按顺序展开结果。 | [#818](https://github.com/Constantine3/rjaq/issues/818) |
+| `jq.select` | 谓词每产生一次真值就保留一次原始输入。 | [#819](https://github.com/Constantine3/rjaq/issues/819) |
+| `jq.map` | 迭代并执行过滤器，收集结果流。 | [#820](https://github.com/Constantine3/rjaq/issues/820) |
+| `jq.reduce` | 保持累加器分支、绑定顺序和空更新的语义。 | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.update` | 区分基于路径和无路径的更新、删除和重叠行为。 | [#825](https://github.com/Constantine3/rjaq/issues/825) |
+| `jq.recursion` | 明确终止或有限前缀条件，保持词法绑定。 | [#826](https://github.com/Constantine3/rjaq/issues/826) |
+| `jq.catch` | 保留成功前缀，区分求值错误和控制转移。 | [#827](https://github.com/Constantine3/rjaq/issues/827) |
+| `rjaq.stream` | 跨记录保留结果和首个失败。 | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.planner` | 证明选中快速路径的适用条件与求值等价性。 | [#823](https://github.com/Constantine3/rjaq/issues/823) |
+| `rjaq.parallel` | 按序提交，回退后只接续一次。 | [#824](https://github.com/Constantine3/rjaq/issues/824) |
+
+[参考定义](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq)
+给出 `empty`、`select` 和 `map` 的派生方式。rjaq 使用直接求值分支和优化调用。
+更新操作的值访问顺序可能与收集路径后更新不同。普通求值证明不计入更新、规划优化或多核执行的覆盖率。
+
+## 首批生产证明
+
+初始覆盖率为 2/13（15.38%）。[AnTT 模型](../proofs/Semantics.antt)定义有限 JSON 树、绑定栈及有序结果。
+数值和字符串采用抽象表示，对象按顺序存储字段并假定键唯一。
+两条叶节点规则适用于任意载荷，包括借用的嵌套值。不能据此推断解析、数值精度或 rjaq 二进制扩展的语义已获证明。
+
+[求值器](../src/eval.rt)的首个分支将已解析的 `Expr::Id` 和 `Expr::Empty` 交给 `eval_leaf`。
+[证明](../proofs/Lib.antt)用 `Delivers` 解释参考结果流。
+对于 `.`，单个成功值对应消费者以完整原始输入进行一次状态转换，涵盖返回信号和最终状态。
+对于 `empty`，空流对应成功返回且消费者状态不变。两条规则均忽略词法环境。
+证明边界是叶节点函数。原生测试统计实际调用次数、核对输入是否为同一对象并经过外层分派。
+消费者合约无法观察的外部副作用仍在证明范围之外。
+
+部分相关操作在不同解释器上有差别。例如，以空值为输入，
+`(1,2) + (10,20)` 在 rjaq 与 jaq 上依次产生 `11,21,12,22`，在 jq 上产生 `11,12,21,22`。
+对 `[1,2] | .[] |= (.,.)`，rjaq 与 jaq 输出 `[1,1,2,2]`，jq 输出 `[1,2]`。
+这些观察结果不能证明对应规则。
+
+## 验证边界
+
+只有通过 AnTT 核验的证明将真实生产路径与整条参考规则对应，且有原生测试、命令行回归以及被目标证明义务拒绝的错误实现，才计入一条。
+评审时逐项核对前提和反例。单独建模、合约条款数量、示例通过及部分证明均不计分。
+[函数合约清单](https://github.com/Constantine3/rjaq/issues/547)单独统计，分母独立。
+
+```sh
+python3 scripts/semantic_coverage.py --check
+python3 tests/semantic_coverage_checks.py
+python3 tests/semantic_replay.py ./bazel-bin/rjaq
+```
+
+`checks` 报告候选值。实际试合结果需与基线和队列中每个成员单独试合的结果比较，主线推送则与第一父提交比较。
+变更清单时须审阅双语说明，保留既有编号、规范出处、保证、绑定、反例和覆盖率下限。
+新规则需明确范围、参考依据和跟踪任务，再计入分母。
+
+`core` 核对两份 Rattle 裁决、原生测试结果和[真实命令行示例](../tests/semantic_replay.py)。
+[反例检查](../tests/semantic_mutations.py)在临时副本中编译三种错误实现。
+漏发输入和吞掉消费者错误都必须令恒等规则的证明失败，多发结果必须令空流规则的证明失败。
+编译错误或无关的证明失败会使 CI 失败。反例检查全部通过后才报告最终语义覆盖率。发布验证会重跑这些检查。
+[准备环境](development.zh-CN.md#构建)后，可用下列命令在本地执行相同阶段。
+
+```sh
+./scripts/ci.sh check
+./scripts/ci.sh core
+```

@@ -34,6 +34,7 @@
     "docs/releasing.md",
     "docs/roadmap.md",
     "docs/scripting.md",
+    "docs/semantics.md",
     "docs/stable-comparison.md",
     "docs/translation-glossary.md",
     "tests/jsonl_order.md",
