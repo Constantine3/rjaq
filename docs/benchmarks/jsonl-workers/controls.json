@@ -1,0 +1,907 @@
+{
+  "seed": 307,
+  "rows": 32768,
+  "cpus": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14
+  ],
+  "environment": {
+    "PATH": "/usr/bin:/bin",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC",
+    "NO_COLOR": "1",
+    "USER": "bench",
+    "POLARS_MAX_THREADS": "8",
+    "OMP_NUM_THREADS": "8",
+    "GOMAXPROCS": "8",
+    "RAYON_NUM_THREADS": "8",
+    "QSV_NO_NEWS": "1",
+    "QSV_NO_UPDATE": "1",
+    "OPENBLAS_NUM_THREADS": "1"
+  },
+  "python": "3.13.5",
+  "kernel": "5.4.119-19.0009.40",
+  "hardware": {
+    "model": "AMD EPYC 7K83 64-Core Processor",
+    "cpu_socket_core": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        4,
+        0,
+        2
+      ],
+      [
+        6,
+        0,
+        3
+      ],
+      [
+        8,
+        0,
+        4
+      ],
+      [
+        10,
+        0,
+        5
+      ],
+      [
+        12,
+        0,
+        6
+      ],
+      [
+        14,
+        0,
+        7
+      ]
+    ]
+  },
+  "executable_sha256": {
+    "before": "9f6d5b689c63b6a12617d940a9b90f6da5582a65ba170cf851898c24d6e33894",
+    "dasel": "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001",
+    "dsq": "178486b82817c5821f9946eb1510beae526b66c2b474da4376deff6a0428bb13",
+    "duckdb": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+    "fq": "c62928ba3387b2b6b172231659fb76248b89f4591a007f479fc9794133ba0acd",
+    "fx": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+    "gojq": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+    "internal": "133a09e7a9f59141356cc90c528ee460bf0633891e92091a5364b2f7c55d93cf",
+    "jaq": "c25be2fcb9085bc584ecd48c938546e3c3dbd2a5d2fef44bb4138c5d93482a79",
+    "jdx": "5aa1ace2906a5d808c7fa0347156dc671c79709bb97e31faf55ae2bec0f694af",
+    "jello": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+    "jg": "4128e481e3a2c22789e3cd65cb75dd243b4c9566b7e64a6d805ef67c6184fcff",
+    "jj": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+    "jp": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+    "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+    "jql": "22d94f90d4e57763ec71fee594c96140bda13eb6d2b50885ed23878aaf7b3a4b",
+    "jsift": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+    "loader": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+    "logq": "f8d6e96478974bbeb9d3f5a59392cd61f510aced82fadfc2ddd5ade86359521c",
+    "mlr": "75a8c12c035d869ee0450e0e5571eabe5a41392144fd24beb977c4f9f24a91e0",
+    "polars": "8291c1b91b0e6d641ce38ed6baacd42c5cfcf051b5a6af05bcdb016c5b331814",
+    "public": "fb4f5049196fe235b1f6ab82ae379dcbb71f2f9aaa652016192add8f792ed8b6",
+    "python": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+    "qj": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+    "qq": "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf",
+    "qsv": "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a",
+    "sjq": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+    "sq": "04358a94052191823a570747ba7c53f8b6e23807770f529ef40c58693e7ad35f",
+    "stable": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+    "super": "5f5f1b0d521e4573c50f25553c4a7058c19e2e7ceb4950751b934b52613278e7",
+    "time": "8f691f006f1e922e59889531a641409df3652f95095bf492191dfac1c61c57ab",
+    "tq": "8c8451aabb4df679893c6e29115406b1c9a9868003b30ec6b9b7e73439b3af1b",
+    "trdsql": "642cdbab1fbee3a2b7dc68d757c095464e094c2a4a30b57bac0a2111e206a8b8",
+    "yq": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+    "zq": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50"
+  },
+  "inputs": {
+    "grow.jsonl": {
+      "bytes": 30,
+      "sha256": "f48071d5d53ff879caa9f7a14ab5648abd9f16d98f2812b6616c66fe5d17bc5e"
+    },
+    "rows.jsonl": {
+      "bytes": 2512598,
+      "sha256": "72df65de08bb060e16e0551356851f9f23a606efed3eb96fec3b7099829b6cb7"
+    }
+  },
+  "outputs": {
+    "field": {
+      "bytes": 88790,
+      "sha256": "60c7af40527617e569d9a9670b17b222fa1a5e79fc732775133bcf65f56089bd"
+    },
+    "select": {
+      "bytes": 2774,
+      "sha256": "65a53903e9091b5846a8cbe9a2b6984a63f61872b19b0ebe639ef4792fb63e19"
+    },
+    "multiple": {
+      "bytes": 177580,
+      "sha256": "9cf17e7ac2eac73e6c53d5a1854c9378a0ed8b4e9b230e22b2fd4e29fd422d02"
+    },
+    "input": {
+      "bytes": 1256811,
+      "sha256": "6b612b7be9f7f30e547cce4b2624b786cfc17c65c65bb40761127543ef13c633"
+    },
+    "repeat": {
+      "bytes": 1048588,
+      "sha256": "d704cad1338bb86d6965c03dd1cbbfec9f013041de436ef82037a0b9f838f7b3"
+    },
+    "length": {
+      "bytes": 12,
+      "sha256": "c3ba4480c63d03da07832634460c27b5479a55eb39307bd22636cefd9313d2be"
+    }
+  },
+  "controls": [
+    {
+      "case": "field",
+      "workers": 1,
+      "started": 1,
+      "joined": 1,
+      "active": 1,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 1,
+      "reply_capacity": 1344,
+      "full": 512,
+      "resumed": false
+    },
+    {
+      "case": "select",
+      "workers": 1,
+      "started": 1,
+      "joined": 1,
+      "active": 1,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 1,
+      "reply_capacity": 42,
+      "full": 512,
+      "resumed": false
+    },
+    {
+      "case": "multiple",
+      "workers": 1,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "input",
+      "workers": 1,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "repeat",
+      "workers": 1,
+      "started": 1,
+      "joined": 1,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 15,
+      "full": 1,
+      "resumed": true
+    },
+    {
+      "case": "length",
+      "workers": 1,
+      "started": 1,
+      "joined": 1,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 21,
+      "full": 1,
+      "resumed": true
+    },
+    {
+      "case": "field",
+      "workers": 2,
+      "started": 2,
+      "joined": 2,
+      "active": 2,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 2,
+      "reply_capacity": 1344,
+      "full": 511,
+      "resumed": false
+    },
+    {
+      "case": "select",
+      "workers": 2,
+      "started": 2,
+      "joined": 2,
+      "active": 2,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 2,
+      "reply_capacity": 42,
+      "full": 511,
+      "resumed": false
+    },
+    {
+      "case": "multiple",
+      "workers": 2,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "input",
+      "workers": 2,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "repeat",
+      "workers": 2,
+      "started": 2,
+      "joined": 2,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 15,
+      "full": 0,
+      "resumed": true
+    },
+    {
+      "case": "length",
+      "workers": 2,
+      "started": 2,
+      "joined": 2,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 21,
+      "full": 0,
+      "resumed": true
+    },
+    {
+      "case": "field",
+      "workers": 4,
+      "started": 4,
+      "joined": 4,
+      "active": 4,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 4,
+      "reply_capacity": 1344,
+      "full": 509,
+      "resumed": false
+    },
+    {
+      "case": "select",
+      "workers": 4,
+      "started": 4,
+      "joined": 4,
+      "active": 4,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 4,
+      "reply_capacity": 42,
+      "full": 509,
+      "resumed": false
+    },
+    {
+      "case": "multiple",
+      "workers": 4,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "input",
+      "workers": 4,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "repeat",
+      "workers": 4,
+      "started": 4,
+      "joined": 4,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 15,
+      "full": 0,
+      "resumed": true
+    },
+    {
+      "case": "length",
+      "workers": 4,
+      "started": 4,
+      "joined": 4,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 21,
+      "full": 0,
+      "resumed": true
+    },
+    {
+      "case": "field",
+      "workers": 8,
+      "started": 8,
+      "joined": 8,
+      "active": 8,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 8,
+      "reply_capacity": 1344,
+      "full": 505,
+      "resumed": false
+    },
+    {
+      "case": "select",
+      "workers": 8,
+      "started": 8,
+      "joined": 8,
+      "active": 8,
+      "scheduled": 32768,
+      "evaluated": 32768,
+      "committed": 32768,
+      "offset": 2512597,
+      "slots": 8,
+      "reply_capacity": 42,
+      "full": 505,
+      "resumed": false
+    },
+    {
+      "case": "multiple",
+      "workers": 8,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "input",
+      "workers": 8,
+      "started": 0,
+      "joined": 0,
+      "active": 0,
+      "scheduled": 0,
+      "evaluated": 0,
+      "committed": 0,
+      "offset": 0,
+      "slots": 0,
+      "reply_capacity": 0,
+      "full": 0,
+      "resumed": false
+    },
+    {
+      "case": "repeat",
+      "workers": 8,
+      "started": 8,
+      "joined": 8,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 15,
+      "full": 0,
+      "resumed": true
+    },
+    {
+      "case": "length",
+      "workers": 8,
+      "started": 8,
+      "joined": 8,
+      "active": 1,
+      "scheduled": 3,
+      "evaluated": 2,
+      "committed": 1,
+      "offset": 7,
+      "slots": 1,
+      "reply_capacity": 21,
+      "full": 0,
+      "resumed": true
+    }
+  ],
+  "file_effects": {
+    "matched": [
+      "stable",
+      "before",
+      "public",
+      "serial",
+      "run-1",
+      "run-2",
+      "run-4",
+      "run-8",
+      "late-1",
+      "late-2",
+      "late-4",
+      "late-8"
+    ],
+    "observations": [
+      {
+        "case": "field",
+        "argv": [
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "1\nfalse\nnull\nnull\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "status_input",
+        "argv": [
+          "-e",
+          "input",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "{\n  \"n\": false,\n  \"ok\": true\n}\n{}\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "input",
+        "argv": [
+          "input",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "{\n  \"n\": false,\n  \"ok\": true\n}\n{}\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "exit",
+        "argv": [
+          "-e",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 1,
+        "stdout": "1\nfalse\nnull\nnull\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "inplace",
+        "argv": [
+          "-i",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "1\nfalse\nnull\nnull\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "named",
+        "argv": [
+          "-o",
+          "dest.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "1\nfalse\nnull\nnull\n",
+            "mode": "0o600"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "overwrite",
+        "argv": [
+          "-o",
+          "rows.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "1\nfalse\nnull\nnull\n",
+            "mode": "0o600"
+          }
+        }
+      },
+      {
+        "case": "alias_inplace",
+        "argv": [
+          "-i",
+          "-o",
+          "./rows.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 2,
+        "stdout": "",
+        "stderr": "Error: --output ./rows.jsonl conflicts with --in-place input rows.jsonl\n",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "diagnostic",
+        "argv": [
+          "--json-errors",
+          "-i",
+          "-o",
+          "./rows.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 2,
+        "stdout": "",
+        "stderr": "{\"kind\":\"diagnostic\",\"file\":\"./rows.jsonl\",\"category\":\"usage\",\"message\":\"--output ./rows.jsonl conflicts with --in-place input rows.jsonl\",\"status\":2}\n",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "separate",
+        "argv": [
+          "-ie",
+          "-o",
+          "dest.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 1,
+        "stdout": "",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "",
+            "mode": "0o600"
+          },
+          "rows.jsonl": {
+            "data": "1\nfalse\nnull\nnull\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "expansion",
+        "argv": [
+          "-c",
+          ".n,.n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 0,
+        "stdout": "1\n1\nfalse\nfalse\nnull\nnull\nnull\nnull\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "tail",
+        "argv": [
+          "-ec",
+          "select(.ok) | .n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+        "status": 1,
+        "stdout": "1\nfalse\n",
+        "stderr": "",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1,\"ok\":true}\n{\"n\":false,\"ok\":true}\n{}\n{}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "bad",
+        "argv": [
+          "--json-errors",
+          "-c",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1}\n{\"n\":2}\n{\"n\":3,\"a\":]}\n",
+        "status": 5,
+        "stdout": "1\n2\n",
+        "stderr": "{\"kind\":\"diagnostic\",\"line\":3,\"byte\":11,\"file\":\"rows.jsonl\",\"category\":\"input\",\"message\":\"input starting at line 3: expected JSON value at byte 11\",\"status\":5,\"code\":\"invalid_input\"}\n",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1}\n{\"n\":2}\n{\"n\":3,\"a\":]}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "errors",
+        "argv": [
+          "--json-errors",
+          "-c",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1}\n4\n8\n{\"n\":7}\n",
+        "status": 5,
+        "stdout": "1\n",
+        "stderr": "{\"kind\":\"diagnostic\",\"file\":\"rows.jsonl\",\"category\":\"evaluation\",\"message\":\"cannot index 4 with \\\"n\\\"\",\"status\":5}\n",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1}\n4\n8\n{\"n\":7}\n",
+            "mode": "0o644"
+          }
+        }
+      },
+      {
+        "case": "bad_dest",
+        "argv": [
+          "--json-errors",
+          "-o",
+          "dest.jsonl",
+          ".n",
+          "rows.jsonl"
+        ],
+        "source": "{\"n\":1}\n{\"n\":2}\n{\"n\":3,\"a\":]}\n",
+        "status": 5,
+        "stdout": "",
+        "stderr": "{\"kind\":\"diagnostic\",\"line\":3,\"byte\":11,\"file\":\"rows.jsonl\",\"category\":\"input\",\"message\":\"input starting at line 3: expected JSON value at byte 11\",\"status\":5,\"code\":\"invalid_input\"}\n",
+        "files": {
+          "dest.jsonl": {
+            "data": "original\n",
+            "mode": "0o644"
+          },
+          "rows.jsonl": {
+            "data": "{\"n\":1}\n{\"n\":2}\n{\"n\":3,\"a\":]}\n",
+            "mode": "0o644"
+          }
+        }
+      }
+    ]
+  },
+  "tools": [
+    "stable",
+    "before",
+    "public",
+    "serial",
+    "w1",
+    "w2",
+    "w4",
+    "w8",
+    "jq",
+    "jaq",
+    "gojq",
+    "qj",
+    "sjq",
+    "zq",
+    "qq",
+    "tq",
+    "fq",
+    "yq",
+    "fx",
+    "jello",
+    "mlr",
+    "polars",
+    "duckdb",
+    "qsv",
+    "dsq",
+    "sq",
+    "trdsql",
+    "logq",
+    "jsift",
+    "super",
+    "jg",
+    "jdx",
+    "jql",
+    "jp",
+    "jj",
+    "dasel"
+  ]
+}

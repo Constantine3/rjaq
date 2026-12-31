@@ -149,8 +149,35 @@ impl Buffer {
     }
 }
 
-pub(crate) fn disk(e: io::Error) -> Failure {
-    Failure::coded(2, "spill_io_error", format!("group spill: {}", e))
+pub(crate) fn disk(e: io::Error) -> Failure
+    ensures status { result.status ≡ pos 2 }
+    ensures coded {
+        (code : _) × result.code ≡ Some code ×
+        code.now ≡ [ 115, 112, 105, 108, 108, 95, 105, 111, 95, 101, 114, 114, 111, 114 ]
+    }
+    ensures message {
+        (text : _) × result.message ≡ [ 103, 114, 111, 117, 112, 32, 115, 112, 105, 108, 108, 58, 32 ] ++ text
+    }
+{
+    let mut message = e.to_string();
+    message.insert_str(0, "group spill: ");
+    Failure::coded(2, "spill_io_error", message)
+}
+
+#[test]
+#[unconfined]
+fn spill_errors_keep_the_io_detail() {
+    for error in [
+        io::Error::from(io::ErrorKind::PermissionDenied),
+        io::Error::other("雪"),
+        io::Error::other(""),
+    ] {
+        let expected = format!("group spill: {}", error);
+        let failure = disk(error);
+        assert_eq!(failure.status, 2);
+        assert_eq!(failure.code, Some("spill_io_error"));
+        assert_eq!(failure.message, expected);
+    }
 }
 
 // Create exclusively and unlink before writing any data. Even a failed

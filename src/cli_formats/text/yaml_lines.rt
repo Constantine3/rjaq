@@ -3,6 +3,10 @@
 use super::{colon, delimiter, explicit_key, horizontal, item, Scan};
 use crate::json::{self, Value};
 
+ghost { from Rattle.core.specs.Text.Str.Pattern use EndIs, StripsAll };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from native.List use drop };
+
 fn uncomment(s: &str) -> &str {
     delimiter(s, b'#', false)
         .map(|(head, _)| head)
@@ -314,11 +318,33 @@ fn plain_root(lines: &[&str]) -> Result<String, String> {
 }
 
 // Tabs can separate properties, but cannot supply missing indentation.
-fn inside_entry(raw: &str, parent: usize) -> Result<bool, String> {
+#[total]
+fn inside_entry(raw: &str, parent: usize) -> Result<bool, String>
+    ensures indentation {
+        (content : List ℕ) × StripsAll (EndIs IsFirst λ c. c ≡ 32) drop raw.now content ×
+        let spaces = length raw.now - length content in
+        let no_tab = (c : ℕ) (tail : List ℕ) → IsFirst content c tail → c ≢ 9 in
+        (result ≡ Ok true ↔ parent < spaces) × (result ≡ Ok false ↔ (spaces ≤ parent × no_tab))
+    }
+{
     let content = raw.trim_start_matches(' ');
     if raw.len().saturating_sub(content.len()) > parent { return Ok(true); }
     if content.starts_with('\t') { return Err("invalid YAML indentation".to_string()); }
     Ok(false)
+}
+
+#[test]
+fn spaces_determine_entry_membership_before_tabs() {
+    for (raw, parent, inside) in [
+        ("", 0, false), ("x", 0, false), ("  x", 2, false), ("  x", 3, false),
+        ("   x", 2, true), ("   \ttext", 2, true), (" \t", 0, true),
+        ("\u{2003}\t", 0, false), ("  ", usize::MAX, false),
+    ] {
+        assert_eq!(inside_entry(raw, parent), Ok(inside));
+    }
+    for (raw, parent) in [("\tx", 0), (" \tx", 2), ("  \tx", 2), (" \t", usize::MAX)] {
+        assert_eq!(inside_entry(raw, parent), Err("invalid YAML indentation".to_string()));
+    }
 }
 
 // A property-only line belongs to the node that follows it. Keep the

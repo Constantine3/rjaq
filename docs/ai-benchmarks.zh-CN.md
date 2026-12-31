@@ -468,6 +468,20 @@
 
 ## [跳过宽大的 CSV 和 TSV 字段](benchmark-history/delimited-projection.zh-CN.md#跳过宽大的-csv-和-tsv-字段)
 
+## 按序输出的 JSONL 工作线程计时
+
+2026-12-31，内部测试程序用 `.n` 处理 32,768 条记录，四个工作线程的耗时
+从串行的 43.56 毫秒降至 32.49 毫秒。首条完整结果的延迟从 1.80 毫秒增至
+2.25 毫秒，峰值 RSS 从 2.75 MiB 增至 3.13 MiB。筛选少数记录时，
+耗时也从 20.58 毫秒增至 23.53 毫秒。以上中位数包含启动开销。
+公开的命令行程序仍按串行方式执行。
+
+[回放指南](../tests/jsonl_order.zh-CN.md)末尾的“内部 JSONL 工作线程”一节
+给出了两个开发构建和正式版的完整结果。可核对[构建与工具调研](benchmarks/jsonl-workers/evidence.json)、
+[工作线程活动](benchmarks/jsonl-workers/controls.json)、
+[兼容性探测](benchmarks/jsonl-workers/probes.jsonl)和
+[全部六轮测量](benchmarks/jsonl-workers/samples.jsonl)。
+
 ## [对比长日志内存和落盘](benchmark-history/paired-builds.zh-CN.md#对比长日志内存和落盘)
 
 ## [统计 CSV 和 TSV 记录的字节数](benchmark-history/delimited-projection.zh-CN.md#统计-csv-和-tsv-记录的字节数)

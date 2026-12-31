@@ -14,6 +14,9 @@
   在[三键样例](docs/ai-benchmarks.zh-CN.md#为条件计数留出分组空间)中，
   把预算从 343 字节增至 344 字节后仍能得到相同结果。缩减缓冲区可能带来额外的内存分配。
 
+- 公开命令行程序仍串行处理 JSONL。与[内部工作线程测试](docs/ai-benchmarks.zh-CN.md#按序输出的-jsonl-工作线程计时)
+  共用校验流程后，Linux x86-64 开发构建增大了 4,792 字节。
+
 ## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
 
 - 在 Linux 上，环境变量的名称或值含有无效的 UTF-8 字节时，rjaq 启动时不再

@@ -15,6 +15,10 @@ where you can download the binaries and checksums. Dates are in UTC.
   raising the budget from 343 to 344 bytes now preserves the result.
   Shrinking a buffer can incur an extra allocation.
 
+- The public CLI keeps serial JSONL execution. Its Linux x86-64 development
+  build grew by 4,792 bytes while sharing validation with the
+  [internal worker tests](docs/ai-benchmarks.md#timing-ordered-jsonl-workers).
+
 ## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
 
 - On Linux, rjaq no longer aborts at startup if an environment variable

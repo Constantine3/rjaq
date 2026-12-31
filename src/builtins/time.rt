@@ -59,17 +59,74 @@ fn micros_of(seconds: i64) -> Result<i64, String>
     seconds.checked_mul(SECOND).ok_or_else(invalid)
 }
 
-fn field_width(width: usize, code: usize) -> Result<usize, String> {
+// Date::format and parse check is_ascii_digit before calling. Keep
+// the checked arithmetic specified even for codes outside that range.
+fn field_width(width: usize, code: usize) -> Result<usize, String>
+    ensures width_limit {
+        let next = width * 10 + (code - 48) in
+        (n : ℕ) → result ≡ Ok n ↔ 48 ≤ code × next ≤ 255 × n ≡ next
+    }
+{
     let digit = code.checked_sub('0' as usize).ok_or_else(invalid)?;
     let n = width.checked_mul(10).and_then(|x| x.checked_add(digit)).ok_or_else(invalid)?;
     if n > 255 {return Err(invalid());}
     Ok(n)
 }
 
-fn named_field<'a>(names: &[&'a str], i: i64, short: bool) -> Result<&'a str, String> {
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from native.List use take };
+
+fn named_field<'a>(names: &[&'a str], i: i64, short: bool) -> Result<&'a str, String>
+    ensures lookup {
+        (s : _) → result ≡ Ok s → pos 0 ≤ℤ i × i <ℤ pos (length names.now)
+    }
+    ensures full {
+        (j : ℕ) → i ≡ pos j → j < length names.now → short ≡ false →
+        (name : _) → HasAt names.now j name → result ≡ Ok name
+    }
+    ensures prefix {
+        (j : ℕ) → i ≡ pos j → short ≡ true → (name : _) → HasAt names.now j name →
+        (s : _) → result ≡ Ok s → IsBoundary name.now 3 × s.now ≡ take 3 name.now
+    }
+    ensures available {
+        (j : ℕ) → i ≡ pos j → j < length names.now → short ≡ true →
+        (name : _) → HasAt names.now j name → IsBoundary name.now 3 →
+        (e : _) → result ≢ Err e
+    }
+{
     let i = usize::try_from(i).map_err(|_| invalid())?;
     let full = *names.get(i).ok_or_else(invalid)?;
     if short { full.get(..3).ok_or_else(invalid) } else { Ok(full) }
+}
+
+#[test]
+#[unconfined]
+fn format_and_parse_check_widths_and_name_boundaries() {
+    assert_eq!(field_width(25, '4' as usize).unwrap(), 254);
+    assert_eq!(field_width(25, '5' as usize).unwrap(), 255);
+    assert!(field_width(25, '6' as usize).is_err());
+    assert!(field_width(0, '/' as usize).is_err());
+    assert!(field_width(usize::MAX, '0' as usize).is_err());
+    assert!(field_width(usize::MAX / 10, '6' as usize).is_err());
+    // The helper checks arithmetic. Only its callers check for digits.
+    assert_eq!(field_width(0, ':' as usize).unwrap(), 10);
+
+    let names = ["July", "é", "abé", "aé!"];
+    assert!(named_field(&names, -1, false).is_err());
+    assert!(named_field(&names, 4, true).is_err());
+    assert_eq!(named_field(&names, 0, false).unwrap(), "July");
+    assert_eq!(named_field(&names, 0, true).unwrap(), "Jul");
+    assert!(named_field(&names, 1, true).is_err());
+    assert!(named_field(&names, 2, true).is_err());
+    assert_eq!(named_field(&names, 2, false).unwrap(), "abé");
+    assert_eq!(named_field(&names, 3, true).unwrap(), "aé");
+
+    let epoch = Date::at(0).unwrap();
+    assert!(matches!(epoch.format("%255Y", 0, "UTC", "UTC"), Ok(Str(s)) if s.len() == 255));
+    assert!(epoch.format("%256Y", 0, "UTC", "UTC").is_err());
+    assert!(parse("1970-01-01", "%255Y-%m-%d").is_ok());
+    assert!(parse("1970-01-01", "%256Y-%m-%d").is_err());
 }
 
 fn invalid() -> String {
@@ -436,12 +493,29 @@ struct Cursor<'a> {
     pos: usize,
 }
 
+ghost { use Rattle.core.specs.Sequences.Slice as Bytes };
+ghost { use native.List as Prefix };
+ghost { from std.List use foldl };
+
 impl Cursor<'_> {
-    fn peek(&self) -> Option<u8> {
+    #[total]
+    fn peek(&self) -> Option<u8>
+        ensures byte {
+            Bytes.Gets (self.now.pos < length self.now.s.now) (Bytes.HasAt self.now.s.now self.now.pos) result
+        }
+    {
         self.s.get(self.pos).copied()
     }
 
-    fn take(&mut self, c: u8) -> bool {
+    #[total]
+    fn take(&mut self, c: u8) -> bool
+        ensures input { self.new.s ≡ self.old.s }
+        ensures matched {
+            result ≡ true ↔ self.old.pos < length self.old.s.now × Bytes.HasAt self.old.s.now self.old.pos c
+        }
+        ensures consumed { result ≡ true → self.new.pos ≡ self.old.pos + 1 }
+        ensures unchanged { result ≡ false → self.new.pos ≡ self.old.pos }
+    {
         if self.peek() != Some(c) {
             return false;
         }
@@ -449,7 +523,34 @@ impl Cursor<'_> {
         true
     }
 
-    fn digits(&mut self, min: usize, max: usize) -> Result<i64, String> {
+    // The decimal fold counts exactly the consumed prefix, including
+    // leading zeros. An insufficient prefix stays consumed. A digit
+    // that would overflow the accumulator remains at the cursor.
+    fn digits(&mut self, min: usize, max: usize) -> Result<i64, String>
+        ensures input { self.new.s ≡ self.old.s }
+        ensures width { self.old.pos ≤ self.new.pos × self.new.pos ≤ self.old.pos + max }
+        ensures ascii {
+            (j : ℕ) → self.old.pos ≤ j → j < self.new.pos →
+            j < length self.old.s.now × ((d : ℕ) → Bytes.HasAt self.old.s.now j d → 48 ≤ d × d ≤ 57)
+        }
+        ensures value {
+            let digits = Prefix.take (self.new.pos - self.old.pos) (Prefix.drop self.old.pos self.old.s.now) in
+            let n = foldl (λ v d. v * 10 + (d - 48)) 0 digits in
+            n ≤ 9223372036854775807 × ((v : ℤ) → result ≡ Ok v → self.old.pos + min ≤ self.new.pos × v ≡ pos n)
+        }
+        ensures stop {
+            self.new.pos < self.old.pos + max → self.new.pos < length self.old.s.now →
+            (d : ℕ) → Bytes.HasAt self.old.s.now self.new.pos d → 48 ≤ d → d ≤ 57 →
+            let digits = Prefix.take (self.new.pos - self.old.pos) (Prefix.drop self.old.pos self.old.s.now) in
+            let n = foldl (λ v c. v * 10 + (c - 48)) 0 digits in
+            9223372036854775807 < n * 10 + (d - 48) × ((v : ℤ) → result ≢ Ok v)
+        }
+        ensures overflow {
+            (e : _) → result ≡ Err e → self.old.pos + min ≤ self.new.pos →
+            self.new.pos < self.old.pos + max × self.new.pos < length self.old.s.now ×
+            ((d : ℕ) → Bytes.HasAt self.old.s.now self.new.pos d → 48 ≤ d × d ≤ 57)
+        }
+    {
         let begin = self.pos;
         let mut value = 0i64;
         while self.pos.saturating_sub(begin) < max {
@@ -547,6 +648,36 @@ impl Cursor<'_> {
         }
         Ok(sign * (hour * 3600 + minute * 60 + second))
     }
+}
+
+#[test]
+fn time_cursor_stops_before_a_mismatch_or_an_overflow() {
+    let mut empty = Cursor { s: b"", pos: 0 };
+    assert!(empty.peek().is_none() && !empty.take(b'0'));
+    assert_eq!(empty.digits(0, 0).unwrap(), 0);
+    assert!(empty.digits(1, 0).is_err() && empty.pos == 0);
+
+    let mut cur = Cursor { s: b"+0079!", pos: 0 };
+    assert!(cur.peek() == Some(b'+') && !cur.take(b'-') && cur.pos == 0);
+    assert!(cur.take(b'+') && cur.pos == 1);
+    assert_eq!(cur.digits(0, 0).unwrap(), 0);
+    assert_eq!(cur.digits(1, 3).unwrap(), 7);
+    assert!(cur.pos == 4 && cur.peek() == Some(b'9'));
+    assert!(cur.digits(2, 1).is_err() && cur.pos == 5);
+    assert!(cur.digits(1, 2).is_err() && cur.peek() == Some(b'!'));
+
+    let mut short = Cursor { s: b"1", pos: 0 };
+    assert!(short.read(2).is_err() && short.pos == 1);
+    let mut unicode = Cursor { s: "١".as_bytes(), pos: 0 };
+    assert!(unicode.digits(1, 1).is_err() && unicode.pos == 0);
+
+    let mut last = Cursor { s: b"9223372036854775807", pos: 0 };
+    assert_eq!(last.digits(1, 20).unwrap(), i64::MAX);
+    assert!(last.pos == 19 && last.peek().is_none());
+    let mut add = Cursor { s: b"9223372036854775808", pos: 0 };
+    assert!(add.digits(1, 20).is_err() && add.pos == 18 && add.peek() == Some(b'8'));
+    let mut mul = Cursor { s: b"92233720368547758070", pos: 0 };
+    assert!(mul.digits(1, 20).is_err() && mul.pos == 19 && mul.peek() == Some(b'0'));
 }
 
 // ISO timestamps require an offset. Named-zone annotations do not override it.

@@ -37,8 +37,60 @@ pub(crate) enum Input<'e> {
 }
 
 impl Plan<'_> {
-    // Describe the chosen reader without exposing the expression or its bindings.
-    pub(crate) fn strategy(&self) -> &'static str {
+    // Describe only the chosen reader. Each Regular clause leaves the batch bit free.
+    #[total]
+    pub(crate) fn strategy(&self) -> &'static str
+        ensures delimited {
+            (query : _) →
+            self.now ≡ types.planner-Plan.Delimited query →
+            result.now ≡ [ 114, 101, 99, 111, 114, 100, 115 ]
+        }
+        ensures direct {
+            (fields : _) → (select : _) →
+            self.now ≡ types.planner-Plan.Direct fields select →
+            result.now ≡ [ 100, 105, 114, 101, 99, 116 ]
+        }
+        ensures aggregate {
+            (keys : _) → (plan : _) → (tail : _) → (group_limits : _) →
+            self.now ≡ types.planner-Plan.Aggregate keys plan tail group_limits →
+            result.now ≡ [ 97, 103, 103, 114, 101, 103, 97, 116, 101 ]
+        }
+        ensures summary {
+            (node : _) →
+            self.now ≡ types.planner-Plan.Summary node →
+            result.now ≡ [ 115, 117, 109, 109, 97, 114, 121 ]
+        }
+        // projected-events
+        ensures projected {
+            (events : _) →
+            self.now ≡ types.planner-Plan.PlannedEvents events →
+            result.now ≡ [ 112, 114, 111, 106, 101, 99, 116, 101, 100, 45, 101, 118, 101, 110, 116, 115 ]
+        }
+        ensures records {
+            (input : _) → (batch : _) →
+            self.now ≡ types.planner-Plan.Regular input batch →
+            input ≡ types.planner-Input.Records →
+            result.now ≡ [ 114, 101, 99, 111, 114, 100, 115 ]
+        }
+        ensures path {
+            (input : _) → (keys : _) → (batch : _) →
+            self.now ≡ types.planner-Plan.Regular input batch →
+            input ≡ types.planner-Input.Path keys →
+            result.now ≡ [ 112, 97, 116, 104 ]
+        }
+        ensures fields {
+            (input : _) → (names : _) → (test : _) → (batch : _) →
+            self.now ≡ types.planner-Plan.Regular input batch →
+            input ≡ types.planner-Input.Fields names test →
+            result.now ≡ [ 102, 105, 101, 108, 100, 115 ]
+        }
+        ensures events {
+            (input : _) → (batch : _) →
+            self.now ≡ types.planner-Plan.Regular input batch →
+            input ≡ types.planner-Input.Events →
+            result.now ≡ [ 101, 118, 101, 110, 116, 115 ]
+        }
+    {
         match self {
             Self::Direct { .. } => "direct",
             Self::Aggregate { .. } => "aggregate",
@@ -68,7 +120,50 @@ pub(crate) struct Rejection {
 }
 
 impl Rejection {
-    pub(crate) fn message(&self) -> &str {
+    #[total]
+    pub(crate) fn message(&self) -> &str
+        ensures format {
+            (msg : _) →
+            self.now.reason ≡ types.planner-Reason.Format msg →
+            result.now ≡ msg
+        }
+        // --seq requires JSON or raw input
+        ensures sequence {
+            self.now.reason ≡ types.planner-Reason.SequenceFormat →
+            result.now ≡ [ 45, 45, 115, 101, 113, 32, 114, 101, 113, 117, 105, 114, 101, 115, 32, 74,
+                83, 79, 78, 32, 111, 114, 32, 114, 97, 119, 32, 105, 110, 112, 117, 116 ]
+        }
+        // --max-row-bytes requires CSV or TSV input
+        ensures row {
+            self.now.reason ≡ types.planner-Reason.RowFormat →
+            result.now ≡ [ 45, 45, 109, 97, 120, 45, 114, 111, 119, 45, 98, 121, 116, 101, 115, 32,
+                114, 101, 113, 117, 105, 114, 101, 115, 32, 67, 83, 86, 32, 111, 114, 32, 84, 83, 86,
+                32, 105, 110, 112, 117, 116 ]
+        }
+        // --stream requires JSON input
+        ensures stream {
+            self.now.reason ≡ types.planner-Reason.StreamFormat →
+            result.now ≡ [ 45, 45, 115, 116, 114, 101, 97, 109, 32, 114, 101, 113, 117, 105, 114, 101,
+                115, 32, 74, 83, 79, 78, 32, 105, 110, 112, 117, 116 ]
+        }
+        // --max-group-bytes requires -s and a streamable JSON group or distinct count
+        ensures bytes {
+            self.now.reason ≡ types.planner-Reason.UnsupportedLimit types.planner-mode-Limit.Bytes →
+            result.now ≡ [ 45, 45, 109, 97, 120, 45, 103, 114, 111, 117, 112, 45, 98, 121, 116, 101,
+                115, 32, 114, 101, 113, 117, 105, 114, 101, 115, 32, 45, 115, 32, 97, 110, 100, 32, 97,
+                32, 115, 116, 114, 101, 97, 109, 97, 98, 108, 101, 32, 74, 83, 79, 78, 32, 103, 114,
+                111, 117, 112, 32, 111, 114, 32, 100, 105, 115, 116, 105, 110, 99, 116, 32, 99, 111,
+                117, 110, 116 ]
+        }
+        // --max-groups requires -s and a streamable JSON group or distinct count
+        ensures groups {
+            self.now.reason ≡ types.planner-Reason.UnsupportedLimit types.planner-mode-Limit.Groups →
+            result.now ≡ [ 45, 45, 109, 97, 120, 45, 103, 114, 111, 117, 112, 115, 32, 114, 101, 113,
+                117, 105, 114, 101, 115, 32, 45, 115, 32, 97, 110, 100, 32, 97, 32, 115, 116, 114, 101,
+                97, 109, 97, 98, 108, 101, 32, 74, 83, 79, 78, 32, 103, 114, 111, 117, 112, 32, 111,
+                114, 32, 100, 105, 115, 116, 105, 110, 99, 116, 32, 99, 111, 117, 110, 116 ]
+        }
+    {
         match &self.reason {
             Reason::Format(message) => message,
             Reason::SequenceFormat => "--seq requires JSON or raw input",
@@ -209,7 +304,7 @@ fn mandatory_path(expr: &Expr) -> Option<Vec<Value>> {
 }
 
 // Keep the existing object-only rule for narrowing an ordinary pipeline.
-fn object_path(expr: &Expr) -> Option<Vec<Value>> {
+pub(crate) fn object_path(expr: &Expr) -> Option<Vec<Value>> {
     mandatory_path(expr).filter(|keys| keys.iter().all(|k| matches!(k, Value::Str(_))))
 }
 

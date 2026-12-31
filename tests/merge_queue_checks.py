@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ci_jobs
 import merge_queue as queue
+from changelog_merge_checks import EN, ZH, RECORD, FIRST, SECOND, THIRD, snapshot
 
 
 def connection(*values):
@@ -60,6 +61,7 @@ class Queue(unittest.TestCase):
             ],
         }
         self.writes = []
+        self.pushes = []
         self.ancestor = self.commit("first", "draft\n", self.base)
         self.a = self.commit("first", "one\n", self.ancestor)
         self.b = self.commit("second", "two\n", self.base)
@@ -128,6 +130,8 @@ class Queue(unittest.TestCase):
 
     def transport(self, argv, **kwargs):
         if argv[0] == "git":
+            if "push" in argv:
+                self.pushes.append(argv)
             return self.real_output(argv, **kwargs)
         self.assertEqual(argv[:4], ["gh", "api", "--hostname", "github.com"])
         path = argv[4].removeprefix("repos/" + queue.REPO + "/")
@@ -169,9 +173,10 @@ class Queue(unittest.TestCase):
         self.assertIn(path, self.responses)
         return self.responses[path]
 
-    def execute(self, command="stage", *, apply=False):
+    def execute(self, command="stage", *, apply=False, preview=False, confirmation=None):
         head = self.printed if command == "recover" else self.batch
         args = SimpleNamespace(command=command, apply=apply, base=self.base, pr=90, head=head,
+                               preview_paired=preview, confirm_paired=confirmation,
                                members=[f"{n}@{h}" for n, h in self.members.items()])
         self.output = StringIO()
         with redirect_stdout(self.output):
@@ -179,6 +184,10 @@ class Queue(unittest.TestCase):
                 queue.run(args)
             else:
                 argv = ["merge_queue.py", command, "--base", self.base, *args.members]
+                if preview:
+                    argv.append("--preview-paired")
+                if confirmation is not None:
+                    argv += ["--confirm-paired", confirmation]
                 if command == "land":
                     argv += ["--pr", "90", "--head", self.batch]
                 elif command == "recover":
@@ -212,7 +221,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.git("ls-tree", "-r", "--name-only", self.batch).splitlines(),
                          ["first", "second", "src/main.rt"])
 
-    def lose_response(self, command, recorded):
+    def lose_response(self, command, recorded, confirmation=None):
         api = self.api
 
         def timeout(path, **kwargs):
@@ -226,14 +235,14 @@ class Queue(unittest.TestCase):
             raise TimeoutError("lost create response")
 
         with patch.object(self, "api", timeout), self.assertRaises(TimeoutError):
-            self.execute(command, apply=True)
+            self.execute(command, apply=True, confirmation=confirmation)
         self.assertEqual(len(self.writes), 1)
         path, body = self.writes.pop()
         self.assertEqual((path, body["method"]), ("pulls", "POST"))
         return path, body
 
-    def interrupt_stage(self, recorded=False):
-        request = self.lose_response("stage", recorded)
+    def interrupt_stage(self, recorded=False, confirmation=None):
+        request = self.lose_response("stage", recorded, confirmation)
         prefix = f"Created {self.branch} at "
         # Recovery always takes the first printed SHA, even if the branch moves later.
         self.printed, = (line[len(prefix):] for line in self.output.getvalue().splitlines()
@@ -773,6 +782,290 @@ class Queue(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "parents or tree"):
             queue.compose(self.repo, self.base, self.members, altered)
         self.assertEqual(len(self.writes), 1)
+
+    def note_tree(self, parent, *notes, extra=None):
+        # Build an independent expected tree without checking out any member files.
+        self.git("read-tree", parent)
+        for name, (mode, data) in (snapshot(*notes) | (extra or {})).items():
+            oid = subprocess.check_output(["git", "hash-object", "-w", "--stdin"],
+                                          input=data, cwd=self.repo).decode().strip()
+            self.git("update-index", "--add", "--cacheinfo", mode, oid, name)
+        return self.git("write-tree")
+
+    def note(self, parent, *notes, extra=None):
+        tree = self.note_tree(parent, *notes, extra=extra)
+        return self.git("commit-tree", tree, "-p", parent, "-m", "Notes")
+
+    def notes_base(self):
+        # The trusted checkout supplies both language link targets.
+        for name, (_, data) in snapshot().items():
+            (self.repo / name).write_bytes(data)
+        return self.note(self.base)
+
+    def select(self, base, members):
+        self.base, self.members = base, members
+        self.branch = queue.branch_name(base, members)
+        self.git("update-ref", "refs/heads/main", base)
+        self.data["defaultBranchRef"]["target"]["oid"] = base
+        self.push["head_sha"] = base
+        for job in self.push_jobs:
+            job["head_sha"] = base
+        self.responses[f"actions/workflows/71/runs?event=push&branch=main&head_sha={base}&per_page=2"] = self.runs
+        for n, head in members.items():
+            self.install(n, head, issues(41, 42))
+
+    def preview(self, command="stage"):
+        writes = len(self.pushes), len(self.writes)
+        self.execute(command, preview=True)
+        self.assertEqual((len(self.pushes), len(self.writes)), writes)
+        prefix = f"Paired confirmation for {self.base} "
+        digest, = (line[len(prefix):] for line in self.output.getvalue().splitlines() if line.startswith(prefix))
+        self.assertRegex(digest, "^[0-9a-f]{64}$")
+        return digest
+
+    def stopped(self, reason, command="stage", **options):
+        before = self.git("show-ref"), len(self.pushes), len(self.writes)
+        with self.assertRaisesRegex(ValueError, reason):
+            self.execute(command, apply=True, **options)
+        self.assertEqual((self.git("show-ref"), len(self.pushes), len(self.writes)), before)
+
+    def check_four(self, order):
+        notes = {11: FIRST, 22: SECOND, 33: THIRD, 44: ("- Fourth.\n", "- 第四项。\n")}
+
+        def shared(numbers):
+            # Git must preserve independent edits in the same file at every step.
+            rows = [f"line {i}\n" for i in range(20)]
+            for n in numbers:
+                rows[n // 11 * 4] = f"member {n}\n"
+            files = {"dir/shared": ("100644", "".join(rows).encode())}
+            if 22 in numbers:
+                files["tabs\tand\nlines"] = ("100755", b"\0binary\r\n")
+            return files
+
+        base = self.note(self.notes_base(), extra=shared([]))
+        heads, expected = {}, {}
+        for i, n in enumerate(order):
+            heads[n] = self.note(base, notes[n], extra=shared([n]))
+            entries = [notes[number] for number in reversed(order[:i+1])]
+            expected[n] = self.note_tree(base, *entries, extra=shared(order[:i+1]))
+        self.select(base, heads)
+        self.stopped("conflict")
+        self.stopped("cannot write", preview=True)
+        observed, compose = [], queue.compose
+
+        def record(*args, **kwargs):
+            result = compose(*args, **kwargs)
+            observed.append(result)
+            return result
+
+        with patch.object(queue, "compose", record):
+            digest = self.preview()
+            preview = self.output.getvalue()
+            for name in (EN, ZH):
+                self.assertEqual(preview.count(f"--- a/{name}\n+++ b/{name}\n"), 3)
+            for entry in notes.values():
+                for language in entry:
+                    self.assertIn("+" + language.splitlines()[0], preview)
+            for n, tree in expected.items():
+                self.assertIn(f"#{n} {heads[n]} -> {tree}", preview)
+                if n != order[0]:
+                    self.assertIn(f"#{n} candidate tree {tree}", preview)
+                    for name in (EN, ZH, RECORD):
+                        self.assertIn(self.git("rev-parse", f"{tree}:{name}") + " " + name, preview)
+            os.environ["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:01Z"
+            request = self.interrupt_stage(confirmation=digest)
+            self.assertNotEqual(observed[0][0], self.printed)
+            self.assertEqual(len(self.pushes), 1)
+            os.environ["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:02Z"
+            self.assertEqual(self.preview("recover"), digest)
+            self.execute("recover", apply=True, confirmation=digest)
+            self.assertEqual(self.writes, [request])
+            self.assertEqual(self.batch, self.printed)
+            os.environ["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:03Z"
+            self.assertEqual(self.preview("land"), digest)
+            self.execute("land", apply=True, confirmation=digest)
+        self.assertEqual(observed[0][1], expected)
+        self.assertEqual(observed[1:], [(self.printed, expected)] * 5)
+        self.assertEqual([path for path, _ in self.writes], ["pulls", "pulls/90/merge"])
+        self.assertEqual(len(self.pushes), 1)
+        tip = self.printed
+        for n in reversed(order):
+            parent = self.git("rev-parse", tip + "^1")
+            self.assertEqual(self.git("show", "-s", "--format=%P %T", tip), f"{parent} {heads[n]} {expected[n]}")
+            tip = parent
+        self.assertEqual(tip, base)
+
+    def test_paired_four_members(self):
+        self.check_four([11, 22, 33, 44])
+
+    def test_paired_four_members_reversed(self):
+        self.check_four([44, 33, 22, 11])
+
+    def test_same_proposal_can_hide_a_conflict_with_main(self):
+        old = self.notes_base()
+        main_note = ("- Already on main.\n", "- 已在主线上。\n")
+        earlier = self.note(old, main_note)
+        base = self.commit("unrelated", "main\n", earlier)
+        first = self.note(base, FIRST, main_note)
+        current = self.note(base, SECOND, main_note)
+        behind = self.note(earlier, SECOND, main_note)
+        conflicting = self.note(old, SECOND)
+        expected = self.note_tree(base, SECOND, FIRST, main_note)
+        for head in (current, behind, conflicting):
+            # Composing directly after A hides B's own conflict in the last history.
+            self.assertEqual(queue.merge_step(self.repo, first, head, paired=True), expected)
+            self.select(base, {11: first, 22: head})
+            self.data["pr22"]["mergeStateStatus"] = "CLEAN" if head == current else "BEHIND"
+            older = dict(number=22, head=dict(sha=head), base=dict(ref="main", sha=old))
+            for references in ([], [older]):
+                with self.subTest(head=head, references=references):
+                    self.responses["actions/runs/1022"]["pull_requests"] = references
+                    self.stopped("conflict")
+                    if head == conflicting:
+                        self.refuse_before_proposal(22)
+                    else:
+                        self.preview()
+                        self.assertIn(f"#22 candidate tree {expected}", self.output.getvalue())
+        # Even an eligible A+B conflict must wait until C has passed its own check.
+        self.select(base, {11: first, 22: current, 33: self.note(old, THIRD)})
+        self.refuse_before_proposal(33)
+
+    def refuse_before_proposal(self, number):
+        reason = f"#{number} conflicts with main"
+        with patch.object(queue.changelog_merge, "propose") as propose:
+            with self.assertRaisesRegex(SystemExit, reason):
+                self.execute(preview=True)
+            self.stopped(reason, confirmation="0" * 64)
+            propose.assert_not_called()
+        self.assertFalse(self.writes or self.pushes)
+
+    def test_clean_preview_never_needs_the_resolver(self):
+        with patch.object(queue.changelog_merge, "propose") as propose:
+            self.execute()
+            clean = [line for line in self.output.getvalue().splitlines() if line.startswith("#")]
+            digest = self.preview()
+            self.assertEqual(len(clean), len(self.members))
+            self.assertEqual([line for line in self.output.getvalue().splitlines() if line.startswith("#")], clean)
+            argv = ["merge_queue.py", "stage", "--apply", "--confirm-paired", digest, "--base", self.base,
+                    *[f"{n}@{head}" for n, head in self.members.items()]]
+            with patch.object(sys, "argv", argv), redirect_stdout(StringIO()):
+                queue.main()
+            self.assertEqual(len(self.pushes), 1)
+            self.assertEqual([path for path, _ in self.writes], ["pulls"])
+            propose.assert_not_called()
+
+    def test_paired_requires_the_exact_conflicts_and_reviewed_inputs(self):
+        base = self.notes_base()
+        baseline = "scripts/contract-baseline.tsv"
+        first = self.note(base, FIRST, extra={baseline: ("100644", b"first\n")})
+        controls = [
+            ("three paired", {baseline: ("100644", b"second\n")}),
+            ("three paired", {ZH: snapshot()[ZH]}),
+            ("three paired|regular file", {EN: ("120000", b"link")}),
+            ("changed file mode", {ZH: ("100755", snapshot(SECOND)[ZH][1])}),
+            ("stale review", {RECORD: snapshot(THIRD)[RECORD]}),
+            ("workflow", {".github/workflows/ci.yml": ("100644", b"other\n")}),
+        ]
+        for reason, extra in controls:
+            with self.subTest(reason=reason, path=next(iter(extra))):
+                self.select(base, {11: first, 22: self.note(base, SECOND, extra=extra)})
+                self.stopped(reason, confirmation="0" * 64)
+
+        one = self.commit("one", "one\n", base)
+        two = self.commit("two", "two\n", base)
+        common = self.git("merge-tree", "--write-tree", one, two)
+        left = self.git("commit-tree", self.note_tree(common, FIRST), "-p", one, "-p", two, "-m", "Left")
+        right = self.git("commit-tree", self.note_tree(common, SECOND), "-p", two, "-p", one, "-m", "Right")
+        self.assertEqual(set(self.git("merge-base", "--all", left, right).split()), {one, two})
+        self.select(base, {11: left, 22: right})
+        self.stopped("one merge base", confirmation="0" * 64)
+
+    def test_paired_confirmation_binds_base_order_numbers_heads_and_all_trees(self):
+        base = self.notes_base()
+        a, b = self.note(base, FIRST), self.note(base, SECOND)
+        self.select(base, {11: a, 22: b})
+        digest = self.preview()
+        with self.assertRaisesRegex(SystemExit, "with --apply"):
+            self.execute(confirmation=digest)
+        self.stopped("conflict")
+        self.stopped("confirmation differs", confirmation="")
+        trees = {11: self.note_tree(base, FIRST), 22: self.note_tree(base, SECOND, FIRST)}
+        self.assertEqual(queue.paired_confirmation(base, self.members, trees), digest)
+        for n in trees:
+            changed = {**trees, n: "f" * 40}
+            stale = queue.paired_confirmation(base, self.members, changed)
+            self.stopped("confirmation differs", confirmation=stale)
+        # Replace only a commit's identity, retaining its exact tree.
+        new_main = self.git("commit-tree", base + "^{tree}", "-p", base, "-m", "New main")
+        new_b = self.git("commit-tree", b + "^{tree}", "-p", b, "-m", "New B")
+        for main, members in [(new_main, {11: a, 22: b}), (base, {22: b, 11: a}),
+                              (base, {11: a, 22: new_b}), (base, {11: a, 33: b})]:
+            with self.subTest(main=main, members=members):
+                self.select(main, members)
+                self.stopped("confirmation differs", confirmation=digest)
+
+    def test_paired_recovery_and_landing_reject_tampered_history(self):
+        base = self.notes_base()
+        a, b = self.note(base, FIRST), self.note(base, SECOND)
+        self.select(base, {11: a, 22: b})
+        digest = self.preview()
+        self.interrupt_stage(confirmation=digest)
+        first = self.git("rev-parse", self.printed + "^1")
+        final = self.git("rev-parse", self.printed + "^{tree}")
+        other = self.git("commit-tree", b + "^{tree}", "-p", b, "-m", "Same tree")
+        wrong = self.git("commit-tree", base + "^{tree}", "-p", base, "-p", a, "-m", "Wrong first tree")
+        for command in ("recover", "land"):
+            if command == "land":
+                self.execute("recover", apply=True, confirmation=digest)
+            self.stopped("conflict", command)
+            self.stopped("confirmation differs", command, confirmation="0" * 64)
+            for tree, left, right in [(final, first, other), (final, wrong, b), (a + "^{tree}", first, b)]:
+                tip = self.git("commit-tree", tree, "-p", left, "-p", right, "-m", "Tampered")
+                self.git("update-ref", "refs/heads/" + self.branch, tip)
+                if command == "recover":
+                    self.stopped("changed queue branch", command, confirmation=digest)
+                else:
+                    self.install(90, tip, issues(41, 42))
+                    merge = self.git("commit-tree", tree, "-p", base, "-p", tip, "-m", "Test merge")
+                    self.git("update-ref", "refs/pull/90/merge", merge)
+                with patch.object(self, "printed", tip), patch.object(self, "batch", tip):
+                    self.stopped("parents or tree differ", command, confirmation=digest)
+            self.git("update-ref", "refs/heads/" + self.branch, self.printed)
+
+    def test_paired_still_checks_jobs_and_reviews_after_composition(self):
+        base = self.notes_base()
+        # These member scripts must never replace the trusted resolver or guard.
+        scripts = {f"scripts/{name}.py": ("100644", b"raise AssertionError('member code ran')\n")
+                   for name in ("changelog_merge", "check-dialect")}
+        self.select(base, {11: self.note(base, FIRST, extra=scripts), 22: self.note(base, SECOND)})
+        digest = self.preview()
+        compose = queue.compose
+        for command, number in (("stage", 11), ("recover", 22), ("land", 90)):
+            if command == "recover":
+                self.interrupt_stage(confirmation=digest)
+            elif command == "land":
+                self.execute("recover", apply=True, confirmation=digest)
+            job = self.responses[f"actions/runs/{1000+number}/jobs?filter=latest&per_page=100"]["jobs"][1]
+            commit = self.data[f"pr{number}"]["commits"]["nodes"][0]["commit"]
+            context = commit["statusCheckRollup"]["contexts"]["nodes"][1]
+            pr = self.data["pr11"]
+
+            def change(*args, **kwargs):
+                result = compose(*args, **kwargs)
+                if event == "failure":
+                    job["conclusion"] = "failure"
+                elif event == "replacement":
+                    job["id"] += 1
+                    context["databaseId"] = job["id"]
+                else:
+                    pr["latestOpinionatedReviews"] = connection(dict(state="CHANGES_REQUESTED"))
+                return result
+
+            for event, reason in [("failure", "invalid core job"), ("replacement", "checks or closing issues changed"),
+                                  ("objection", "needs changes")]:
+                with self.subTest(command=command, event=event), patch.dict(pr), patch.dict(job), \
+                        patch.dict(context), patch.object(queue, "compose", change):
+                    self.stopped(reason, command, confirmation=digest)
 
 
 if __name__ == "__main__":

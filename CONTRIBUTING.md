@@ -311,6 +311,37 @@ closed or merged PR, multiple matches or an uncertain result stops the write.
 Recovery never changes branches, merges or retries a write. If the response
 is lost again, repeat the preview.
 
+A conflict normally stops the queue. For competing additions at the top
+of both pending changelogs, the owner can request a separate preview.
+
+```sh
+python3 scripts/merge_queue.py stage --preview-paired --base "$BASE" "$N@$A" "$M@$B"
+```
+
+The queue first tests each approved head alone against `BASE`. Update any
+PR that conflicts with `main` before trying again. To combine members, the
+queue can resolve conflicts only if Git finds a single merge base and
+exactly three ordinary files in conflict, namely
+`CHANGELOG.md`, `CHANGELOG.zh-CN.md` and `CHANGELOG.i18n.json`. The trusted
+resolver checks the existing reviews and prepends the new member's bullets
+in both languages. It keeps Git's other clean merges, takes no replacement
+files and runs no member code.
+
+At each affected step, compare the meaning of the two diffs and check the
+three blob IDs and the full tree ID. Set `DIGEST` to the displayed SHA-256
+only after reviewing the base, ordered PRs, approved heads and every
+intermediate tree.
+
+```sh
+python3 scripts/merge_queue.py stage --apply --confirm-paired "$DIGEST" --base "$BASE" "$N@$A" "$M@$B"
+```
+
+For `recover` and `land`, add `--preview-paired` to the commands above.
+Check the digest again, then replace that flag with
+`--apply --confirm-paired "$DIGEST"` to write. Each command rebuilds the
+trees. Temporary commit times may differ. Recovery and landing still
+require the exact pushed tip and both parents at each step.
+
 Review the next group while the current group runs. A member that is
 behind `main` can keep its approved head if it merges cleanly and passes
 its checks. Resolve conflicts or changed dependencies before staging.
