@@ -467,6 +467,7 @@
     }
   },
   "sha256": {
+    "BUILD.bazel": "a0511d3ddda9616d227083b5d2c2856761ecdf918d5e8349cf28b38018358917",
     "docs/benchmarks/jsonl-threads/manifest.json": "7f5431a9cb9c3abafd1be1433c923111b6e9deada0b754c3a382e4523155fcad",
     "docs/benchmarks/jsonl-threads/samples.jsonl": "c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d",
     "docs/benchmarks/latency-2026-12-31/manifest.json": "85dba8bddd845043e80121a0460d58dd860d47451c7930b39e133631ce63a3bc",
@@ -483,6 +484,7 @@
     "scripts/semantic_coverage.py": "a82823b0b22339d0fabd4e45eaff88fa2b24a5c4380c8213e23bde0d52dc526f",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/semantic_mutations.py": "bea01dcc1030d3057a397e63527be9dfc88e8d4875c003d3705019657e660285",
     "tests/semantic_replay.py": "64ec3b72d2cf5c68ab767c535c9cee931677dd3e367469b380f149e6f670c6cd"
   }

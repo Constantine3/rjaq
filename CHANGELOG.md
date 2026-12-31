@@ -10,6 +10,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- On Linux x86-64, `rjaq --version` and small queries now start with a
+  256 MiB [address space or data segment limit](docs/guide.md#start-under-a-process-memory-limit)
+  applied separately. Rattle's generic tables have 192 MiB of space, down
+  from 256 MiB. Filling the tables can still terminate the process.
+
 - The [working paper](paper/paper.md) connects the AnTT proofs with
   executable examples and reports the costs of ordered workers. Release
   rehearsals now produce reproducible English and Chinese PDFs for download.
