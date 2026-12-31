@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-Semantic coverage is 4/13 (30.77%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 5/13 (38.46%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -129,6 +129,38 @@ native regressions. The separate comma and pipe branches in [`machine::run`](../
 are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
 and effects outside the consumer state.
 
+## Serial execution and continuation
+
+For `rjaq.stream` we consider one finite JSON source on the regular `records` path
+without `--slurp`, `--null-input` or planner shortcuts.
+Each input event supplies one record or an input diagnostic. The [reference](../proofs/Semantics.antt)
+expands each record to its ordered, finite result stream and a failed read to a single fault.
+Observation stops at the first fault. The output consists of all preceding values, including
+those from a failing record. A record with no results leaves the last status unchanged.
+Under `-e` the initial status is 4, a final false or null gives 1 and any other last value gives 0.
+
+[`Program::execute_stream`](../src/main.rt) passes `Runtime::next_input` and a visitor calling
+`Program::apply` to `serial_records`. The [contract](../specs/Lib.antt) assumes a correctly
+positioned reader, record-local filters that realize their event streams and successful writes.
+In particular, a filter cannot consume further input. The [loop invariant](../proofs/Invariants.antt)
+advances by a successful read and application. Its [proof](../proofs/Lib.antt) splits the source
+into a committed prefix and a remaining suffix. `serial-resume` composes the two `Run Record`
+observations. `record-prefix` recovers the exact trace and the failure returned by the callback.
+The CLI tests also check the file, category and input coordinates added by diagnostic reporting.
+`fresh-suffix` accounts for the separate status 4 used when starting the suffix and the
+merge by `file_exit_status`.
+
+For `.v, .v[]` on `{"v":[6,1]}`, `{"v":4}` and `[1,]`, the CLI emits `[6,1]`, `6`, `1` and `4` before
+the evaluation error. Swapping the last two inputs leaves just the first three outputs and
+reports invalid input on line 2 at byte 3. Both commands exit 5. File and stdin regressions
+check exact bytes, diagnostic context and exit status.
+
+The theorem concerns the returning loop. It assumes the callbacks' behavior and excludes
+parsing, formatting, external effects, unhandled jumps, explicit halts and nontermination.
+[Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) and
+[worker ordering and handoff](https://github.com/Constantine3/rjaq/issues/824) remain separate.
+Correct placement of the reader at the first uncommitted record is a premise.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path
@@ -149,10 +181,14 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile six faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile seven faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
+For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
+the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
+from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
+Only this rejected variant runs as an unverified temporary binary for the negative comparison.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

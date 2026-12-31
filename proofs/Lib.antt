@@ -82,6 +82,10 @@ from RattleGenerated.Prelude use Err, ◌⊎◌
 from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
 from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
 from Rattle.rjaq.crate.needs use eval-pipe_step-returns-clause-dispatch-goal
+from Rattle.rjaq.specs use Delivers as Replies, first as firstError, output as values, status as statusOf, events
+from Rattle.rjaq.crate.proofs.Semantics use serial as serialTrace, serial-append
+from Rattle.rjaq.crate.needs use serial_records-returns-clause-stream-goal, serial_records-records-preserved-goal
+from std.Path use ap, ◌∙◌
 from Rattle.rjaq.crate.proofs.Semantics use pipe as jaq_pipe, pipe-prefix
 
 from Rattle.rjaq.crate.needs use
@@ -770,3 +774,235 @@ eval-pipe_step-returns-clause-dispatch g it =
                 it.match-item.value it.args.next.new)
             (λ s step. step) [] it.args.next.new it.match-item.value
             (tail-empty (Packet g.F-FnMut.post) it.args.next.new it.match-item.value))
+
+-- Embed the CLI's successful writes and original diagnostics in the IR.
+-- Unhandled jumps are outside the serial subset.
+mod _ {A E : Type 0} where
+  emissions : List (Result A E) → Stream (Result A E)
+  emissions [] = []
+  emissions (Ok v ∷ xs) = emit (Ok v) ∷ emissions xs
+  emissions (Err e ∷ xs) = fault (Err e) ∷ emissions xs
+
+  signal : Result ⊤ E → Result ⊤ (Outcome (Result A E))
+  signal (Ok tt) = Ok tt
+  signal (Err e) = Err (fault (Err e))
+
+  signal-exact : (r s : Result ⊤ E) → signal r ≡ signal s → r ≡ s
+  unfolding signal
+  signal-exact (Ok _) (Ok _) p = refl
+  signal-exact (Ok tt) (Err e) p = grind_qf
+  signal-exact (Err e) (Ok tt) p = grind_qf
+  signal-exact (Err e) (Err d) p = grind_qf
+
+  -- A trace records values and the first unhandled fault. Project only
+  -- the writes to compute stdout and the last emitted status.
+  written : Stream (Result A E) → List A
+  written [] = []
+  written (emit (Ok v) ∷ xs) = v ∷ written xs
+  written (emit (Err _) ∷ xs) = written xs
+  written (fault _ ∷ xs) = written xs
+  written (jump _ ∷ xs) = written xs
+
+  written-append : (xs ys : Stream (Result A E)) →
+      written (xs ++ ys) ≡ written xs ++ written ys
+  unfolding written
+  written-append [] ys = refl
+  written-append (emit (Ok v) ∷ xs) ys = rw (written-append xs ys) refl
+  written-append (emit (Err _) ∷ xs) ys = written-append xs ys
+  written-append (fault _ ∷ xs) ys = written-append xs ys
+  written-append (jump _ ∷ xs) ys = written-append xs ys
+
+mod _ {A : Type 0} where
+  last-emitted : (A → ℕ) → ℕ → List A → ℕ
+  last-emitted score prior [] = prior
+  last-emitted score prior (v ∷ xs) = last-emitted score (score v) xs
+
+  last-append : (score : A → ℕ) → (prior : ℕ) → (xs ys : List A) →
+      last-emitted score prior (xs ++ ys) ≡ last-emitted score (last-emitted score prior xs) ys
+  unfolding last-emitted
+  last-append score prior [] ys = refl
+  last-append score prior (v ∷ xs) ys = last-append score (score v) xs ys
+
+mod _ {A E : Type 0} where
+  exact-signal : (xs : List (Result A E)) → Verdict (emissions xs) ≡ signal (firstError xs)
+  unfolding emissions signal
+  exact-signal [] = refl
+  exact-signal (Ok _ ∷ xs) = exact-signal xs
+  exact-signal (Err _ ∷ xs) = refl
+
+  exact-writes : (xs : List (Result A E)) → written (observe (emissions xs)) ≡ values xs
+  unfolding emissions written
+  exact-writes [] = refl
+  exact-writes (Ok _ ∷ xs) = rw (exact-writes xs) refl
+  exact-writes (Err _ ∷ xs) = refl
+
+  exact-status : (score : A → ℕ) → (prior : ℕ) → (xs : List (Result A E)) →
+      last-emitted score prior (values xs) ≡ statusOf score prior xs
+  unfolding last-emitted
+  exact-status score prior [] = refl
+  exact-status score prior (Ok v ∷ xs) = exact-status score (score v) xs
+  exact-status score prior (Err _ ∷ xs) = refl
+
+  abbrev SerialRun : (A → ℕ) → Stream (Result A E) → (List A × ℕ) →
+      Result ⊤ E → (List A × ℕ) → Type 0
+  SerialRun score xs before result after =
+      (seen : Stream (Result A E)) × Run Record xs [] (signal result) seen ×
+      after.0 ≡ before.0 ++ written seen × after.1 ≡ last-emitted score before.1 (written seen)
+
+  record-local : (score : A → ℕ) → (xs : List (Result A E)) →
+      {before after : List A × ℕ} {result : Result ⊤ E} →
+      Replies score xs before result after → SerialRun score (emissions xs) before result after
+  record-local score xs {before} (answer, out, code) =
+      (observe (emissions xs),
+       rw (answer, sym (exact-signal xs)) (record-run (emissions xs) []),
+       rw (exact-writes xs) out,
+       rw (exact-writes xs, exact-status score before.1 xs) code)
+
+  serial-result : (score : A → ℕ) → (xs : List (Result A E)) →
+      {before after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score (emissions xs) before result after → Replies score xs before result after
+  serial-result score xs {before} {after} {result} (seen, run, out, code) =
+      let (answer, trace) = record-prefix (emissions xs) run in
+      let same = ap written trace ∙ exact-writes xs in
+      (signal-exact result (firstError xs) (answer ∙ exact-signal xs),
+       rw (sym same) out,
+       rw (sym (exact-status score before.1 xs), sym same) code)
+
+  -- Prefix the second recording with exactly the events of the first one.
+  follow : (score : A → ℕ) → (xs ys : Stream (Result A E)) →
+      {before middle after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score xs before (Ok tt) middle → SerialRun score ys middle result after →
+      SerialRun score (xs ++ ys) before result after
+  unfolding signal
+  follow score xs ys {before} (left, run, out, code) (right, next, more, final) =
+      let (answer, trace) = record-prefix ys next in
+      let resume : Run Record ys left _ (left ++ right) =
+            rw (answer, trace) (record-run ys left) in
+      (left ++ right, run-append-pass Record xs ys run resume,
+       rw (written-append left right, sym (append_assoc before.0 (written left) (written right)), sym out) more,
+       rw (written-append left right, last-append score before.1 (written left) (written right), sym code) final)
+
+  failed : (score : A → ℕ) → (xs ys : Stream (Result A E)) →
+      {before after : List A × ℕ} {e : E} →
+      SerialRun score xs before (Err e) after → SerialRun score (xs ++ ys) before (Err e) after
+  unfolding signal
+  failed score xs ys (seen, run, out, code) =
+      (seen, run-append-stop Record xs ys run, out, code)
+
+  idle : (score : A → ℕ) (before : List A × ℕ) → SerialRun score [] before (Ok tt) before
+  unfolding signal written last-emitted
+  idle score before = ([], record { lower = (refl, refl) }, sym (append-nil before.0), refl)
+
+  emissions-append : (xs ys : List (Result A E)) →
+      emissions (xs ++ ys) ≡ emissions xs ++ emissions ys
+  unfolding emissions
+  emissions-append [] ys = refl
+  emissions-append (Ok _ ∷ xs) ys = rw (emissions-append xs ys) refl
+  emissions-append (Err _ ∷ xs) ys = rw (emissions-append xs ys) refl
+
+-- The reader's suffix is a hypothesis. A successful committed prefix
+-- followed by that suffix has the same complete observation, including
+-- the last status and the first failure (even mid-record).
+mod _ {A T E : Type 0} (meaning : T → List (Result A E)) where
+  expand : Result T E → Stream (Result A E)
+  expand (Ok v) = emissions (meaning v)
+  expand (Err e) = fault (Err e) ∷ []
+
+  serial-events : (xs : List (Result T E)) →
+      serialTrace expand xs ≡ emissions (events meaning xs)
+  unfolding expand emissions
+  serial-events [] = refl
+  serial-events (Ok v ∷ xs) =
+      rw (serial-events xs, emissions-append (meaning v) (events meaning xs)) refl
+  serial-events (Err e ∷ xs) = rw (serial-events xs) refl
+
+  serial-resume : (score : A → ℕ) (done rest : List (Result T E)) →
+      {before middle after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score (serialTrace expand done) before (Ok tt) middle →
+      SerialRun score (serialTrace expand rest) middle result after →
+      SerialRun score (serialTrace expand (done ++ rest)) before result after
+  serial-resume score done rest prefix suffix =
+      rw (serial-append expand done rest)
+          (follow score (serialTrace expand done) (serialTrace expand rest) prefix suffix)
+
+-- execute_stream initializes a fresh suffix to 4. file_exit_status keeps
+-- the previous status precisely in that case. A successful suffix with
+-- no writes must therefore have the same effect as an inline continuation.
+mod _ {A T E : Type 0} (meaning : T → List (Result A E))
+    (score : A → ℕ) (emitted : (v : A) → score v ≢ 4) where
+  nonempty : (v : A) (xs : List A) → last-emitted score (score v) xs ≢ 4
+  unfolding last-emitted
+  nonempty v [] = emitted v
+  nonempty v (x ∷ xs) = nonempty x xs
+
+  merge-status : (prior combined : ℕ) (xs : List A) →
+      (last-emitted score 4 xs ≡ 4 → combined ≡ prior) →
+      (last-emitted score 4 xs ≢ 4 → combined ≡ last-emitted score 4 xs) →
+      combined ≡ last-emitted score prior xs
+  unfolding last-emitted
+  merge-status prior combined [] empty any = empty refl
+  merge-status prior combined (x ∷ xs) empty any = any (nonempty x xs)
+
+  fresh-suffix : (done rest : List (Result T E)) →
+      {before middle tail : List A × ℕ} {combined : ℕ} →
+      SerialRun score (serialTrace (expand meaning) done) before (Ok tt) middle →
+      SerialRun score (serialTrace (expand meaning) rest) ([], 4) (Ok tt) tail →
+      (tail.1 ≡ 4 → combined ≡ middle.1) → (tail.1 ≢ 4 → combined ≡ tail.1) →
+      SerialRun score (serialTrace (expand meaning) (done ++ rest)) before (Ok tt)
+        (middle.0 ++ tail.0, combined)
+  fresh-suffix done rest {before} {middle} {tail} {combined} head (seen, run, out, code) empty any =
+      let exact : tail.1 ≡ last-emitted score 4 tail.0 = rw out code in
+      serial-resume meaning score done rest head
+        (seen, run, rw out refl, rw (sym out)
+            (merge-status middle.1 combined tail.0 (rw (sym exact) empty) (rw (sym exact) any)))
+
+pub serial_records-records-preserved {𝓁} : serial_records-records-preserved-goal {𝓁}
+serial_records-records-preserved g it P init step =
+    step it.records.read _ it.records.apply _ it.in-Some.field-0
+        (it.records.invariant P init step) (grind_qf) (grind_qf)
+
+pub serial_records-returns-clause-stream {𝓁} : serial_records-returns-clause-stream-goal {𝓁}
+unfolding expand emissions
+serial_records-returns-clause-stream g it A meaning score remaining view rows start next visit =
+    let P : g.R.Value → g.F.Value → Type 0 = λ r h.
+          (done : List (Result g.T.Value g.E.Value)) × (rest : List (Result g.T.Value g.E.Value)) ×
+          rows ≡ done ++ rest × remaining r rest ×
+          SerialRun score (serialTrace (expand meaning) done) (view it.args.apply.old) (Ok tt) (view h) in
+    let initial : P it.args.read.old it.args.apply.old =
+          ([], rows, refl, start, idle score (view it.args.apply.old)) in
+    let (done, rest, parts, ready, prefix) = it.records.invariant P initial
+          (λ r s h k v prior read applied.
+            let (xs, ys, split, cursor, head) = prior in
+            let (tail, place, positioned) = next r s ys (Ok (some v)) cursor read in
+            let local = record-local score (meaning v) (visit h k v (Ok tt) applied) in
+            (xs ++ (Ok v ∷ []), tail,
+             rw (append_assoc xs (Ok v ∷ []) tail, sym place) split, positioned,
+             serial-resume meaning score xs (Ok v ∷ []) head
+                (rw (append-nil (emissions (meaning v))) local))) in
+    let observed : SerialRun score (serialTrace (expand meaning) rows)
+          (view it.args.apply.old) it.after-records.value (view it.args.apply.new) =
+          elim it.after-records.branch [
+          | inl way ↦
+              let v = way.in-Some.field-0 in
+              let e = way.in-Err.field-0 in
+              let (ys, place, _) = next it.records.read it.args.read.new rest (Ok (some v)) ready (grind_qf) in
+              let local = record-local score (meaning v)
+                  (visit it.records.apply it.args.apply.new v (Err e) (grind_qf)) in
+              rw (parts, place, way.value-is)
+                 (serial-resume meaning score done (Ok v ∷ ys) prefix
+                    (failed score (emissions (meaning v)) (serialTrace (expand meaning) ys) local))
+          | inr end ↦ elim end [
+            | inl eof ↦
+                let empty = next it.records.read it.args.read.new rest (Ok none) ready (grind_qf) in
+                rw (parts, empty, append-nil done, eof.value-is, it.end-apply, eof.apply-is) prefix
+            | inr bad ↦
+                let e = bad.in-Err-read.field-0 in
+                let (ys, place) = next it.records.read it.args.read.new rest (Err e) ready (grind_qf) in
+                let here = view it.records.apply in
+                rw (parts, place, bad.value-is, it.end-apply, bad.apply-is)
+                  (serial-resume meaning score done (Err e ∷ ys) prefix
+                    (failed score (emissions (Err e ∷ [])) (serialTrace (expand meaning) ys)
+                      (record-local score (Err e ∷ []) (refl, sym (append-nil here.0), refl))))
+          ]
+          ] in
+    serial-result score (events meaning rows) (rw (sym (serial-events meaning rows)) observed)

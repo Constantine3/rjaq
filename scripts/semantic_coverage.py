@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = "scripts/semantic-rules.json"
 MODEL = "proofs/Semantics.antt"
 BRIDGE = "proofs/Lib.antt"
+SPECS = "specs/Lib.antt"
 REPLAY = "tests/semantic_replay.py"
 MUTATIONS = "tests/semantic_mutations.py"
 CONTROLS = {
@@ -23,8 +24,9 @@ CONTROLS = {
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
+    "rjaq.stream": ("replayed-record",),
 }
-INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
+INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
 # Initial scope. The parent comparison also protects every subsequent addition.
 REQUIRED = set("""
@@ -262,7 +264,79 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                 "jq.pipe needs multiple distinct left results and ordered right results")
 
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples):
+def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs):
+    guarantee = """
+        {
+            (A : Type 0) (meaning : T → List (Result A E)) (score : A → ℕ)
+            (remaining : R → List (Result T E) → Type 0) (view : F → List A × ℕ)
+            (rows : List (Result T E)) → remaining read.old rows →
+            ((r s : R) (xs : List (Result T E)) (x : Result (Option T) E) →
+                remaining r xs → R-FnMut.post r tt x s → specs.Next remaining xs x s) →
+            ((h k : F) (v : T) (y : Result ⊤ E) →
+                F-FnMut.post h (record { now = v }) y k →
+                specs.Delivers score (meaning v) (view h) y (view k)) →
+            specs.Delivers score (specs.events meaning rows) (view apply.old) result (view apply.new)
+        }
+    """
+    require(binding["file"] == "src/main.rt" and binding["function"] == "serial_records"
+            and binding["clause"] == "stream" and binding["model"]["name"] == "serial"
+            and clause == rt.tokens(guarantee)[0], "rjaq.stream needs the serial production contract")
+    require(test.module == "rjaq::tests" and test.test == "serial_records_preserve_prefix_and_first_failure"
+            and calls(test.body, "process"), "rjaq.stream needs a native regression through Program")
+    # The contract covers the whole loop. Check the surrounding CLI dispatch
+    # separately, including error propagation and the returned status.
+    _, body = declarations["src/main.rt", "impl Program::execute_stream"]
+    dispatch = tuple(rt.tokens("""
+        let mut run = |sink: &mut dyn Write| {
+            if opts.null_input {
+                self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
+            } else {
+                serial_records(&mut |()| runtime.next_input(), &mut |value| {
+                    let mut expr = &self.expr;
+                    if let Some((test, tail)) = &predicate {
+                        match test.accepts(value) {
+                            Ok(false) => return Ok(()),
+                            Ok(true) => expr = tail,
+                            Err(_) => {}
+                        }
+                    }
+                    self.apply(expr, &runtime, value, sink, status, batch).map(|_| ())
+                })?;
+            }
+            Ok(status.last)
+        };
+        if batch { run(&mut io::BufWriter::new(out)) } else { run(out) }
+    """))
+    require(body[-len(dispatch)-1:-1] == dispatch, "expected serial_records between next_input and apply")
+    require(equation.splitlines() == [
+        "serial expand [] = []",
+        "serial expand (x ∷ xs) = expand x ++ serial expand xs",
+    ], "expected ordered expansion of all input events")
+    require("it.records.invariant P initial" in proof
+            and "SerialRun score (serialTrace (expand meaning) rows)" in proof
+            and "serial-resume meaning score done" in proof
+            and "serial-result score (events meaning rows)" in proof
+            and "serial_records-records-preserved g it P init step =" in " ".join(bridge)
+            and has_local_theorem(bridge,
+                "serial-result : (score : A → ℕ) → (xs : List (Result A E)) → "
+                "{before after : List A × ℕ} {result : Result ⊤ E} → "
+                "SerialRun score (emissions xs) before result after → Replies score xs before result after"),
+            "expected the actual loop, successful prefix, continuation and first failure")
+    require(("(., .) | .", b"1\n2\n3\n", b"1\n1\n2\n2\n3\n3\n", "-ec", 0, b"") in examples
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"input"' in r[5]
+                    for r in examples)
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"evaluation"' in r[5]
+                    for r in examples), "rjaq.stream needs ordered bytes and both first-failure cases")
+    # These definitions are part of the generated postcondition. Include
+    # every equation in the same parent comparison as the independent model.
+    require("Delivers score xs before result after = result ≡ first xs × "
+            "after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs" in specs,
+            "missing observable serial result")
+    return tuple(definition(specs, name, r" .*: .+", equations=True)
+                 for name in ("Next", "events", "first", "output", "status", "Delivers"))
+
+
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -312,6 +386,9 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
+    if key == "rjaq.stream":
+        reference += check_stream(binding, declarations, item, matches[0], reference[1],
+                                  proof, examples, bridge, blocks(data[SPECS]))
     return matches[0], reference, item.calls
 
 
@@ -361,7 +438,7 @@ def inventory(data, sources):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
-        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples)
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

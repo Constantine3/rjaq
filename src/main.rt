@@ -145,6 +145,39 @@ impl InputFile<'_> {
     }
 }
 
+// Read once, apply at most once, and advance only after both succeeded.
+// The caller supplies a positioned reader and record-local evaluation.
+#[inline]
+fn serial_records<level l, T: Drop, E: Drop,
+          R: FnMut(()) -> Result<Option<T>, E> + std::marker::Unconditional,
+          F: FnMut(&T) -> Result<(), E> + std::marker::Unconditional>(
+    read: &mut R, apply: &mut F,
+) -> Result<(), E>
+    where l >= 1, logic l
+    ensures stream {
+        (A : Type 0) (meaning : T → List (Result A E)) (score : A → ℕ)
+        (remaining : R → List (Result T E) → Type 0) (view : F → List A × ℕ)
+        (rows : List (Result T E)) → remaining read.old rows →
+        ((r s : R) (xs : List (Result T E)) (x : Result (Option T) E) →
+            remaining r xs → R-FnMut.post r tt x s → specs.Next remaining xs x s) →
+        ((h k : F) (v : T) (y : Result ⊤ E) →
+            F-FnMut.post h (record { now = v }) y k →
+            specs.Delivers score (meaning v) (view h) y (view k)) →
+        specs.Delivers score (specs.events meaning rows) (view apply.old) result (view apply.new)
+    }
+{
+    'records: loop {
+        match read(()) {
+            Ok(Some(value)) => match apply(&value) {
+                Ok(()) => {}
+                Err(error) => break Err(error),
+            },
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    }
+}
+
 impl Program {
     #[unconfined]
     fn apply(
@@ -410,18 +443,18 @@ impl Program {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
             } else {
-                while let Some(value) = runtime.next_input()? {
+                serial_records(&mut |()| runtime.next_input(), &mut |value| {
                     let mut expr = &self.expr;
                     if let Some((test, tail)) = &predicate {
                         // Keep the original evaluator's diagnostics on type errors.
-                        match test.accepts(&value) {
-                            Ok(false) => continue,
+                        match test.accepts(value) {
+                            Ok(false) => return Ok(()),
                             Ok(true) => expr = tail,
                             Err(_) => {}
                         }
                     }
-                    self.apply(expr, &runtime, &value, sink, status, batch)?;
-                }
+                    self.apply(expr, &runtime, value, sink, status, batch).map(|_| ())
+                })?;
             }
             Ok(status.last)
         };

@@ -1,0 +1,35 @@
+-- Contract vocabulary for one finite source. A failed read has no
+-- application, and a failed application may have written values already.
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌
+
+abbrev pub Next : {R T E : Type 0} → (R → List (Result T E) → Type 0) →
+    List (Result T E) → Result (Option T) E → R → Type 0
+Next remaining xs (Ok None) s = xs ≡ []
+Next remaining xs (Ok (Some v)) s = (ys : _) × xs ≡ Ok v ∷ ys × remaining s ys
+Next remaining xs (Err e) s = (ys : _) × xs ≡ Err e ∷ ys
+
+abbrev pub events : {T A E : Type 0} → (T → List (Result A E)) →
+    List (Result T E) → List (Result A E)
+events meaning [] = []
+events meaning (Ok v ∷ xs) = meaning v ++ events meaning xs
+events meaning (Err e ∷ xs) = Err e ∷ events meaning xs
+
+abbrev pub first : {A E : Type 0} → List (Result A E) → Result ⊤ E
+first [] = Ok tt
+first (Ok _ ∷ xs) = first xs
+first (Err e ∷ _) = Err e
+
+abbrev pub output : {A E : Type 0} → List (Result A E) → List A
+output [] = []
+output (Ok v ∷ xs) = v ∷ output xs
+output (Err _ ∷ _) = []
+
+abbrev pub status : {A E : Type 0} → (A → ℕ) → ℕ → List (Result A E) → ℕ
+status score prior [] = prior
+status score prior (Ok v ∷ xs) = status score (score v) xs
+status score prior (Err _ ∷ _) = prior
+
+abbrev pub Delivers : {A E : Type 0} → (A → ℕ) → List (Result A E) →
+    (List A × ℕ) → Result ⊤ E → (List A × ℕ) → Type 0
+Delivers score xs before result after =
+    result ≡ first xs × after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs
