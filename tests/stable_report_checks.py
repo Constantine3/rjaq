@@ -126,6 +126,49 @@ class DisplayChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Regenerate .*zh-CN.svg"):
             stable_report.comparison(self.data)
 
+    def test_readme_charts_show_only_verified_peak_memory(self):
+        stable_report.comparison(self.data, write=True)
+        check = runpy.run_path(str(ROOT / "scripts/check-readmes.py"))["check_readme_charts"]
+        check()
+        for page, suffix in zip(self.homes, ("", ".zh-CN")):
+            image = Path(f"docs/readme-peak-rss{suffix}.svg")
+            source = page.read_text()
+            embed, = [line for line in source.splitlines() if f"]({image})" in line]
+            svg = ElementTree.parse(image)
+            self.assertIn("峰值常驻内存" if suffix else "Peak RSS", svg.find("{*}title").text)
+            self.assertIn(self.data["date"], svg.find("{*}title").text)
+            self.assertIn("rjaq (3.12 MiB) · fast (6.75 MiB)", svg.find("{*}desc").text)
+            rows = [[node.text for node in row.findall("{*}text")] for row in svg.findall("{*}g")]
+            self.assertEqual(rows, [["rjaq", "3.12"], ["fast", "6.75"]])
+            self.assertNotRegex(image.read_text(), r"21\.25|15\.75|1\.2\.3|mismatch|unsupported")
+            other = "docs/readme-peak-rss.svg" if suffix else "docs/readme-peak-rss.zh-CN.svg"
+            for replacement in ("", f"<!-- {embed} -->", embed + "\n\n" + embed, embed.replace(str(image), other),
+                                embed.replace(str(image), "docs/stable-swe-outcomes-benchmarks.svg")):
+                page.write_text(source.replace(embed, replacement))
+                with self.assertRaisesRegex(ValueError, "must show"):
+                    check()
+                with self.assertRaisesRegex(ValueError, "Regenerate README"):
+                    stable_report.comparison(self.data)
+            page.write_text(source)
+            original = image.read_bytes()
+            image.unlink()
+            with self.assertRaisesRegex(ValueError, "Regenerate docs/readme-peak-rss"):
+                stable_report.comparison(self.data)
+            stable_report.comparison(self.data, write=True)
+            self.assertEqual(image.read_bytes(), original)
+            image.write_bytes(original.replace(b"6.75", b"6.74"))
+            with self.assertRaisesRegex(ValueError, "Regenerate docs/readme-peak-rss"):
+                stable_report.comparison(self.data)
+            image.write_bytes(original)
+
+    def test_review_highlight_when_memory_advantage_disappears(self):
+        group = next(g for g in self.data["groups"] if g["id"] == "swe-outcomes")
+        peer = group["rows"][1]
+        for change in (dict(mib=2), dict(mib=3.124), dict(status="mismatch")):
+            peer.update(change)
+            with self.assertRaisesRegex(ValueError, "Review the README highlight"):
+                stable_report.comparison(self.data, write=True)
+
     def test_distribution_scales_and_threads(self):
         rows = [dict(ranges={"ms": (1, 10000)}), dict(ranges={"ms": (5, 10)})]
         ticks, locate = stable_report.axis(rows, "ms")
@@ -150,9 +193,13 @@ class DisplayChecks(unittest.TestCase):
             stable_report.comparison(None)
         for path in self.homes:
             shutil.copy(ROOT / path, path)
+        stable_report.comparison(self.data, write=True)
         self.data.update(channel="candidate", highlight=None)
         stable_report.comparison(self.data, write=True)
         stable_report.comparison(self.data)
+        self.assertFalse(list(Path("docs").glob("readme-peak-rss*.svg")))
+        for path in self.homes:
+            self.assertNotIn("readme-peak-rss", path.read_text())
         self.assertNotIn("3.12 MiB", self.homes[0].read_text())
         self.assertIn("候选版", Path("docs/stable-comparison.zh-CN.md").read_text())
         self.data["highlight"] = "swe-outcomes"
@@ -214,12 +261,13 @@ class DisplayChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exposes a version"):
                 stable_report.comparison(None, write=True)
             path.write_text(source)
-        render = stable_report.render_chart
-        for end in ("</text>", "</title>", "</desc>"):
-            def broken(*args):
-                return render(*args).replace(end, " 1.2.3" + end)
-            with patch.object(stable_report, "render_chart", broken), self.assertRaisesRegex(ValueError, "version"):
-                stable_report.comparison(self.data, write=True)
+        for name in ("render_chart", "memory_chart"):
+            render = getattr(stable_report, name)
+            for end in ("</text>", "</title>", "</desc>"):
+                def broken(*args):
+                    return render(*args).replace(end, " 1.2.3" + end)
+                with patch.object(stable_report, name, broken), self.assertRaisesRegex(ValueError, "version"):
+                    stable_report.comparison(self.data, write=True)
 
 
 if __name__ == "__main__":
