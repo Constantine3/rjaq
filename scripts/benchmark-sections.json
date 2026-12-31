@@ -728,6 +728,7 @@
     "docs/release-ci.md": ["#choosing-comparison-tools"],
     "docs/roadmap.md": ["#", "@a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap.md"],
     "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"],
+    "paper/paper.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-threads/samples.jsonl", "docs/benchmarks/jsonl-threads/README.md"],
     "tests/jsonl_order.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
   }
 }

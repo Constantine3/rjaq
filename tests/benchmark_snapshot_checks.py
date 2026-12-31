@@ -84,7 +84,13 @@ class Snapshot(unittest.TestCase):
             (Path("docs") / name).write_bytes(b"trials")
         chart = Path("docs/benchmark-latency.zh-CN.svg")
         chart.write_bytes(b"edited")
-        with patch.object(stable_report, "comparison_files", return_value=[(chart, None)]), \
+        Path("paper/figures").mkdir(parents=True)
+        figure = Path("paper/figures/workers.zh-CN.svg")
+        files = dict.fromkeys((*snapshot.paper.PAIRS, snapshot.paper.INDEX, str(figure)), "replacement")
+        for name in files:
+            Path(name).write_bytes(b"original")
+        with patch.object(snapshot.paper, "outputs", return_value=files), \
+                patch.object(stable_report, "comparison_files", return_value=[(chart, None)]), \
                 patch.object(stable_report, "comparison") as render, \
                 patch.object(subprocess, "check_output", side_effect=lambda cmd:
                              b"original" if cmd[-1].endswith(".svg") else Path(cmd[-1][5:]).read_bytes()):
@@ -92,11 +98,21 @@ class Snapshot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Review local changes"):
                 snapshot.retire("v2.0.0")
             chart.write_bytes(b"original")
+            figure.write_bytes(b"local edit")
+            with self.assertRaisesRegex(ValueError, "Review local changes"):
+                snapshot.retire("v2.0.0", preflight=True)
+            figure.unlink()
+            figure.symlink_to(chart.resolve())
+            with self.assertRaisesRegex(ValueError, "Review local changes"):
+                snapshot.retire("v2.0.0")
+            figure.unlink()
+            figure.write_bytes(b"original")
             snapshot.retire("v2.0.0", preflight=True)
             self.assertTrue(manifest.exists())
             render.assert_not_called()
             snapshot.retire("v2.0.0")
             render.assert_called_once_with(None, write=True)
+            self.assertEqual(figure.read_bytes(), b"replacement")
             self.assertFalse(manifest.exists())
 
 

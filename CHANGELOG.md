@@ -10,6 +10,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- The [working paper](paper/paper.md) connects the AnTT proofs with
+  executable examples and reports the costs of ordered workers. Release
+  rehearsals now produce reproducible English and Chinese PDFs for download.
+
 - Request up to eight workers for one regular JSON file with
   [`--threads N`](docs/guide.md#request-workers-for-one-json-file). The default and
   `--threads 1` stay serial. `--explain` describes eligibility without reading the input.

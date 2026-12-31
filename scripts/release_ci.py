@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 MAIN = "refs/remotes/origin/main"
 REPO = "Constantine3/rjaq"
@@ -19,6 +20,7 @@ FROZEN = (".github/workflows", "scripts", "tests", "proofs", "examples", ".gitig
           ".rattle", "out", "bazel-*", ".cargo", "rust-toolchain*")
 MEASUREMENTS = Path("out/release-measurements")
 ARTIFACTS = (ASSET, "SHA256SUMS", "verification.zip", "release.json")
+PAPERS = ("rjaq-paper.pdf", "rjaq-paper.zh-CN.pdf")
 
 
 def require(condition, message):
@@ -149,7 +151,38 @@ def check_builds(release, reports, revision, tag, digest, rattle, compiler):
                 f"{report} differs from the tested binaries")
 
 
-def collect(release, reports, stage, tag, revision, previous, prior):
+def paper_manifest(tag, tree, papers):
+    """The verification archive binds both public filenames to the tested tree."""
+    require(isinstance(papers, dict) and set(papers) == set(PAPERS)
+            and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in papers.values())
+            and len(set(papers.values())) == len(PAPERS), "invalid papers.json digests")
+    return (json.dumps(dict(tag=tag, tree=tree, papers=papers), sort_keys=True) + "\n").encode()
+
+
+def check_paper_archive(archive, tag, tree, papers):
+    expected = paper_manifest(tag, tree, papers)
+    with zipfile.ZipFile(archive) as bundle:
+        require(bundle.namelist().count("papers.json") == 1
+                and bundle.getinfo("papers.json").file_size == len(expected)
+                and bundle.read("papers.json") == expected, "PDFs differ from verification.zip")
+
+
+def paper_receipt(release, stage, tag, tree, published_release):
+    # Only replays of tags predating the manuscript have no paper builder.
+    if published_release is not None and not hasattr(release, "build_papers"):
+        return {}
+    papers = release.build_papers(stage, tag, tree, check=True)
+    require(set(papers) == set(PAPERS) and all(release.sha(stage / name) == papers[name] for name in PAPERS),
+            "wrong release papers")
+    if published_release is not None:
+        for name in PAPERS:
+            rows = [a for a in published_release["assets"] if a["name"] == name]
+            require(len(rows) == 1 and rows[0]["digest"] == "sha256:" + papers[name],
+                    f"published paper differs from replay for {name}")
+    return {"papers": papers}
+
+
+def collect(release, reports, stage, tag, revision, previous, prior, published_release):
     digest = release.check_assets(stage, tag)
     _, rattle, compiler = release.toolchain_info()
     check_builds(release, reports, revision, tag, digest, rattle, compiler)
@@ -166,16 +199,19 @@ def collect(release, reports, stage, tag, revision, previous, prior):
                     rattle=rattle, compiler_sha256=compiler, sha256=digest,
                     verification_sha256=checksum, upgraded_from=previous,
                     installed=installed(release, tag, digest, previous, prior["sha256"]))
+    expected.update(paper_receipt(release, stage, tag, expected["tree"], published_release))
     check_receipt((stage / "release.json").read_bytes(), expected)
     require(git("rev-parse", "HEAD") == revision and not git("status", "--porcelain"),
             "checkout changed during rehearsal")
     output = Path("out/release-ci")
     output.mkdir()
-    for name in ARTIFACTS:
+    artifacts = ARTIFACTS + (PAPERS if "papers" in expected else ())
+    for name in artifacts:
         source = stage / name
         require(source.is_file() and not source.is_symlink(), f"invalid artifact {name}")
         shutil.copy(source, output / name)
     print(json.dumps(expected, indent=2), flush=True)
+    return artifacts
 
 
 def run(*cmd):
@@ -430,14 +466,15 @@ def main(template):
     release.executable(Path("bazel-bin/rjaq"), tag, digest)
     stable_checks(tag)
     benchmark = rehearse(release, template, tag, historical, previous, prior)
-    collect(release, reports, stage, tag, revision, previous, prior)
+    artifacts = collect(release, reports, stage, tag, revision, previous, prior,
+                        published_release if historical else None)
     output = Path("out/release-ci")
     require(benchmark == check_matrix(release, MEASUREMENTS, digest, prior["sha256"],
                                       controller / "scripts/release_bench.py"), "benchmark manifest changed")
     MEASUREMENTS.rename(output / "benchmarks")
     info = dict(source=revision, tree=git("rev-parse", "HEAD^{tree}"), tag=tag, historical=historical,
                 controller=os.environ["RELEASE_CONTROLLER"], benchmarks_sha256=benchmark,
-                files={name: release.sha(output / name) for name in ARTIFACTS})
+                files={name: release.sha(output / name) for name in artifacts})
     (output / "ci.json").write_text(json.dumps(info, indent=2) + "\n")
     print(json.dumps(info, indent=2), flush=True)
 
@@ -447,5 +484,5 @@ if __name__ == "__main__":
     parser.add_argument("--brew-template", type=Path, required=True)
     try:
         main(parser.parse_args().brew_template)
-    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         raise SystemExit(f"Release CI failed: {error}")

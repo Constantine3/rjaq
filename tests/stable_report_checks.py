@@ -98,7 +98,7 @@ class DisplayChecks(unittest.TestCase):
         self.assertEqual(stable_report.survey(data, True), [])
 
     def test_bilingual_entry_points(self):
-        for folder in ("scripts", "docs", "src", "tests", "proofs", "Formula", "examples", ".github"):
+        for folder in ("scripts", "docs", "src", "tests", "proofs", "Formula", "examples", ".github", "paper"):
             shutil.copytree(ROOT / folder, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
             shutil.copy(path, ".")

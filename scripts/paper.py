@@ -1,0 +1,245 @@
+"""Recompute the manuscript's evidence without building a binary or fetching data."""
+import argparse
+import json
+from pathlib import Path
+import re
+from statistics import median
+import sys
+
+import benchmark_history
+import benchmark_latency
+import semantic_coverage as semantics
+from stable_evidence import WORKLOADS, load_comparison, read_json, require, sha
+
+PAIRS = ("paper/paper.md", "paper/paper.zh-CN.md")
+INDEX = "paper/claims.json"
+BIB = "paper/references.bib"
+WORKERS = Path("docs/benchmarks/jsonl-threads")
+METRICS = ("wall_ns", "first_record_ns", "peak_kib")
+CASES = {"field": "字段提取", "sparse": "稀疏筛选", "skew": "首行偏大", "outlier": "中段超长", "strings": "字符串"}
+SOURCES = ("proof", "workers", "stable", "sources")
+
+
+def regular(path):
+    path = Path(path)
+    require(path.resolve() == path.absolute() and path.is_file(), f"Expected a regular file at {path}")
+    return path.read_bytes()
+
+
+def rules():
+    inventory = semantics.checkout(Path.cwd())
+    covered = {}
+    for name, rule in inventory.items():
+        if rule.full:
+            covered[name] = dict(reference=rule.reference, **rule.binding, cases=len(rule.examples),
+                                 controls=list(semantics.CONTROLS[name]))
+    return dict(source=semantics.SOURCE, inventory=list(inventory), bindings=covered,
+                partial=[k for k, r in inventory.items() if r.binding and not r.full])
+
+
+def proof_table(proof, zh):
+    bindings = proof["bindings"]
+    count, total = len(bindings), len(proof["inventory"])
+    rate = f"{count}/{total} ({count / total:.2%})"
+    rows = [f"**具备完整证明绑定的规则占 {rate}。** 每项都需要 `core` 验证，部分绑定不计入分子。"
+            if zh else f"**Rules with complete proof bindings account for {rate}.** "
+            "Each requires `core` verification. Partial bindings are excluded.",
+            "", "| 规则 | 函数 | 后置条件 | 用例 | 对照 |" if zh else
+            "| Rule | Function | Postcondition | Cases | Controls |", "| --- | --- | --- | ---: | ---: |"]
+    for name, item in bindings.items():
+        rows.append(f"| `{name}` | `{item['function']}` | `{item['clause']}` | "
+                    f"{item['cases']} | {len(item['controls'])} |")
+    return "\n".join(rows)
+
+
+def workers():
+    """Take the complete large-file slice from the archived, reviewed raw rows."""
+    inventory = benchmark_history.load_inventory()
+
+    def reviewed(name):
+        path = WORKERS / name
+        raw = regular(path)
+        require(sha(raw) == inventory[str(path)].sha256, f"Unreviewed worker observations in {path}")
+        return raw
+
+    meta = read_json(reviewed("manifest.json"))
+    raw = reviewed("samples.jsonl")
+    require(sha(raw) == meta["sha256"] and meta["samples"] == 5 and meta["warmups"] == 1
+            and set(CASES) == {c for c, v in meta["cases"].items() if v["input"]["rows"] == 32768},
+            "Review the worker experiment design")
+    groups = {(case, mode): {} for case in CASES for mode in ("default", "request")}
+    for line in raw.splitlines():
+        row = dict(zip(meta["columns"], read_json(line), strict=True))
+        key = row["case"], row["program"]
+        if key in groups and row["cpus"] == 4 and row["input"] == "file":
+            trials = groups[key]
+            output = meta["cases"][row["case"]]["output"]
+            require(row["round"] not in trials and row["exit"] == 0 and row["output"] == "complete"
+                    and row["stdout"] == {k: output[k] for k in ("bytes", "sha256")}
+                    and row["stderr"] == {"bytes": 0, "sha256": sha(b"")},
+                    f"Invalid or duplicate worker trial {key}")
+            trials[row["round"]] = [row[m] for m in METRICS]
+    require(all(set(rows) == set(range(6)) for rows in groups.values()), "Missing worker trials")
+    pairs = {}
+    for case in CASES:
+        require(meta["dispatch"][f"{case}/file/4/request"] == 4, f"Check dispatch for {case}")
+        pairs[case] = {mode: [groups[case, mode][i] for i in range(1, 6)] for mode in ("default", "request")}
+    return dict(date=meta["started"][:10], build=meta["identities"]["programs"]["candidate"],
+                input="file", cpus=4, records=32768, columns=list(METRICS), measurements=pairs)
+
+
+def worker_view(study, zh):
+    """Use the same observations and denominator for the table and the vector figure."""
+    suffix = ".zh-CN" if zh else ""
+    alt = "工作线程与串行执行的总耗时、首条结果延迟和内存比值" if zh else (
+        "Worker to serial ratios for elapsed time, first result and memory")
+    md = [f"![{alt}](figures/workers{suffix}.svg)", "",
+          "| 用例 | 总耗时 (ms) | 首条结果 (ms) | 峰值 RSS (KiB) |" if zh else
+          "| Case | Wall (ms) | First result (ms) | Peak RSS (KiB) |", "| --- | ---: | ---: | ---: |"]
+    svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 310" width="1130" height="310">',
+           f'<title>{alt}</title>', '<rect width="1130" height="310" fill="#fff"/>',
+           '<g font-family="Libertinus Serif, Noto Serif SC, serif" fill="#162f48">']
+
+    def text(x, y, value, size=22, anchor="start"):
+        svg.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}">{value}</text>')
+
+    titles = ("总耗时", "首条结果", "峰值 RSS") if zh else ("Elapsed time", "First result", "Peak RSS")
+    for i in range(5):
+        svg.append(f'<path d="M0 {46 + i * 46}h1130" stroke="#d6e0e6"/>')
+    for j, title in enumerate(titles):
+        x = 160 + j * 328
+        text(x + 124, 30, title, 25, "middle")
+        for tick in (0.5, 1, 1.5, 2, 2.5):
+            pos = x + int(114 * (tick - 0.5))
+            stroke = 'stroke="#405b70" stroke-width="2" stroke-dasharray="5 4"' if tick == 1 else 'stroke="#d6e0e6"'
+            svg.append(f'<path d="M{pos} 46v230" {stroke}/>')
+            text(pos, 301, tick, 20, "middle")
+    for i, (case, samples) in enumerate(study["measurements"].items()):
+        y = 69 + i * 46
+        label = CASES[case] if zh else case.capitalize()
+        text(6, y + 7, label)
+        cells = [label]
+        for j in range(len(METRICS)):
+            runs = [trial[j] for trial in samples["request"]]
+            a = median(trial[j] for trial in samples["default"])
+            b = median(runs)
+            cells.append(f"{a / 1e6:.2f} → {b / 1e6:.2f}" if j < 2 else f"{a} → {b}")
+            x = 160 + j * 328
+            for offset, trial in enumerate(runs):
+                require(0.5 <= trial / a <= 2.6, "Expand the worker figure scale")
+                px = x + (trial / a - 0.5) * 114
+                svg.append(f'<circle cx="{px:.2f}" cy="{y + 4 * (offset - 2)}" r="4" fill="#9cb0be"/>')
+            center = x + (b / a - 0.5) * 114
+            color = "#08776b" if b < a else "#9d462a"
+            svg.append(f'<path d="M{center:.2f} {y - 10}l10 10-10 10-10-10z" fill="{color}" stroke="#fff"/>')
+            text(x + 296, y + 7, f"{b / a:.2f}", anchor="end")
+        md.append("| " + " | ".join(cells) + " |")
+    return "\n".join(md), "\n".join(svg + ["</g>", "</svg>", ""])
+
+
+def latency(comparison):
+    if not comparison or comparison["channel"] != "stable":
+        return None
+    run = benchmark_latency.load_latency(comparison)
+    case = WORKLOADS["projection"]
+    require(case["args"][:1] == ["-c"] and len(case["args"]) == 2, "Review the latency experiment")
+    return dict(date=run["date"], directory=run["directory"], runs=benchmark_latency.RUNS,
+                query=case["args"][1], records=case["records"],
+                milliseconds={name: {key: list(benchmark_latency.percentiles(values))
+                                     for key, values in samples.items()}
+                              for name, samples in run["samples"].items()})
+
+
+def stable_text(run, zh):
+    link = "[完整横评](../docs/stable-comparison.zh-CN.md)" if zh else (
+        "[full comparison](../docs/stable-comparison.md)")
+    if not run:
+        return (f"本次修订尚无经核验的稳定版延迟数据。历史测量见{link}。" if zh else
+                f"No verified stable latency sample is active in this revision. See the {link} for context.")
+    values = run["milliseconds"]
+    first, full = ("/".join(f"{v:.3f}" for v in values["rjaq"][k]) for k in ("first", "full"))
+    query = f"`{run['query']}`"
+    records = f"{run['records']:,}"
+    if zh:
+        return (f"{run['date']} 的独立稳定版实验让 {len(values)} 个工具从标准输入读取 {records} 条记录，执行 {query}。"
+                f"每个工具测量 {run['runs']} 次。rjaq 的首条结果和完成时间分别为 {first} ms 和 {full} ms"
+                f"（中位数/第 95 百分位数）。{link}列出每次运行的记录。这组测量无法估算开发构建的加速比。")
+    return (f"On {run['date']} a separate stable-release experiment ran {query} on {records} records from stdin "
+            f"with {len(values)} tools and {run['runs']} measured trials each. For rjaq the first result took "
+            f"{first} ms and completion took {full} ms (median/95th percentile). The {link} includes individual "
+            "runs. This sample cannot estimate a speedup for the development build.")
+
+
+def references():
+    bib = regular(BIB).decode()
+    rows = re.findall(r"^  (author|title|year|url) = \{([^{}]+)\},?$", bib, re.M)
+    require([key for key, _ in rows] == ["author", "title", "year", "url"] * 2
+            and rows[3][1] == semantics.SOURCE and rows[7][1] == "https://arxiv.org/pdf/2302.10576v1",
+            f"Review the references in {BIB}")
+    items = [value for _, value in rows]
+    return "\n".join(f"- {author} ({year}). [{title}]({url})."
+                     for author, title, year, url in zip(*[iter(items)] * 4))
+
+
+def replace(text, blocks):
+    for key, value in blocks.items():
+        start, end = f"<!-- paper:{key} -->", f"<!-- /paper:{key} -->"
+        require(text.count(start) == text.count(end) == 1 and text.index(start) < text.index(end),
+                f"Expected one complete paper block for {key}")
+        left, body = text.split(start)
+        _, right = body.split(end)
+        text = f"{left}{start}\n{value}\n{end}{right}"
+    return text
+
+
+def outputs(comparison):
+    proof, study, stable = rules(), workers(), latency(comparison)
+    files = {BIB, *semantics.INPUTS, *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
+             "src/eval/product.rt", *(item["file"] for item in proof["bindings"].values()),
+             str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}
+    if stable:
+        files.update(benchmark_history.LIVE)
+        files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
+    index = dict(schema=1, semantic_rules=proof, worker_experiment=study, stable_latency=stable,
+                 sha256={name: sha(regular(name)) for name in sorted(files)})
+    result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
+    for suffix, name in zip(("", ".zh-CN"), PAIRS):
+        zh = bool(suffix)
+        table, figure = worker_view(study, zh)
+        text = regular(name).decode()
+        prose = replace(text, dict.fromkeys(SOURCES, ""))
+        for key in proof["bindings"]:
+            require(f"`{key}`" in prose, f"Discuss the production scope of {key} in {name}")
+        result[name] = replace(text, dict(proof=proof_table(proof, zh), workers=table,
+                                          stable=stable_text(stable, zh), sources=references()))
+        result[f"paper/figures/workers{suffix}.svg"] = figure
+    return result
+
+
+def apply_files(files, *, write=False):
+    for name, content in files.items():
+        path = Path(name)
+        require(path.resolve() == path.absolute(), f"Linked paper output {name}")
+        if write:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(content.encode())
+        else:
+            require(regular(path) == content.encode(),
+                    f"Stale {name}. Run python3 scripts/paper.py --write and review both languages")
+
+
+def update(comparison, *, write=False):
+    apply_files(outputs(comparison), write=write)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    try:
+        update(load_comparison(Path.cwd()), write=args.write)
+        print("Paper evidence, tables and figures " + ("updated for review" if args.write else "match"))
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        sys.exit(f"Paper evidence failed: {error}")

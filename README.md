@@ -127,6 +127,6 @@ The default build checks proofs for memory safety, bounds, arithmetic and functi
 See the [development guide](docs/development.md#formal-verification-with-rattle) for the scope of these checks and the
 [jq and jaq compatibility guide](docs/compatibility.md) for differences that may affect your filters.
 
-[Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/Constantine3/rjaq/issues/new/choose) · [Report a security issue privately](SECURITY.md)
+[Working paper](paper/paper.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/Constantine3/rjaq/issues/new/choose) · [Report a security issue privately](SECURITY.md)
 
 [MIT license](LICENSE) · [Third-party license notices](THIRD_PARTY_NOTICES.md)

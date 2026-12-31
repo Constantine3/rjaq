@@ -141,3 +141,23 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 ./scripts/ci.sh check
 ./scripts/ci.sh core
 ```
+
+## 维护论文初稿
+
+[论文初稿](../paper/paper.zh-CN.md)区分模型结论、已核验的生产规则和实验观察。
+新增规则时，在自动生成的区块之外写出规则 ID、前提和尚未覆盖的部分。
+新增实验时，固定输入和可执行文件，保留所有相关结果，链接原始数据，并重新审视摘要和结论。
+[证据索引](../paper/claims.json)将正文与证明源码、回放用例、负向对照、实验归档和当前有效的稳定版测量关联起来。
+这些输入变化后需要重新生成。仅靠离线检查无法证明定理或解读测量结果。
+
+从仓库根目录运行 `python3 scripts/paper.py --write`，逐项对照两份正文、表格、图和[参考文献](../paper/references.bib)。
+复核后运行 `python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`。
+运行 `./scripts/ci.sh check` 离线核验。只有 `core` 中的两份 Rattle 验证结果、原生测试、CLI 回放和负向对照
+都通过后，论文中的规则才算通过验证。
+
+在 Linux x86-64 上运行 `python3 scripts/paper_pdf.py` 生成预览。
+[构建脚本](../scripts/paper_pdf.py)将固定的 [Pandoc](https://github.com/jgm/pandoc/releases)、
+[Typst](https://github.com/typst/typst/releases) 和 [Noto Serif SC](https://github.com/notofonts/noto-cjk)
+文件下载到 `out/paper-tools`。每次使用都会核对 SHA-256 摘要。备好缓存后，可传入 `--offline` 禁止下载。
+检查 `out/paper` 中的两份 PDF。托管的 `core` 会对每份文件构建两次并逐字节比对。
+带标签的正式文件见[发布手册](releasing.zh-CN.md)。
