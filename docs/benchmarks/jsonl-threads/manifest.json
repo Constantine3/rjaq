@@ -1,0 +1,343 @@
+{
+  "started": "2026-12-31T11:15:05.308454+00:00",
+  "seed": 308,
+  "host": {
+    "cpu": "AMD EPYC 7K83 64-Core Processor",
+    "logical": [
+      20,
+      22,
+      24,
+      26,
+      28,
+      30,
+      36,
+      38
+    ],
+    "package_core": [
+      [
+        0,
+        10
+      ],
+      [
+        0,
+        11
+      ],
+      [
+        0,
+        12
+      ],
+      [
+        0,
+        13
+      ],
+      [
+        0,
+        14
+      ],
+      [
+        0,
+        15
+      ],
+      [
+        0,
+        18
+      ],
+      [
+        0,
+        19
+      ]
+    ],
+    "observer": 40,
+    "observer_core": [
+      0,
+      20
+    ],
+    "kernel": "5.4.119-19.0009.40",
+    "arch": "x86_64",
+    "python": "3.13.5"
+  },
+  "identities": {
+    "programs": {
+      "release": {
+        "bytes": 3159976,
+        "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+        "tag": "v0.19.0",
+        "revision": "6b93175074145b2d890e7037ca9c07d5dcbbdc05"
+      },
+      "before": {
+        "bytes": 3169072,
+        "sha256": "1c036dd0c18cd17526f0cf26893dc5cb5958c8659bf33f5864c52317c643c9c7",
+        "commit": "ffc2f03213f39011222f466b38b69fe121472377",
+        "tree": "a5d393c0b9d9f7c87139d54be8ed95f8bdf1d0f1",
+        "verdict": "1c036dd0c18cd17526f0cf26893dc5cb5958c8659bf33f5864c52317c643c9c7"
+      },
+      "candidate": {
+        "bytes": 3391672,
+        "sha256": "2bd487d03621d0278e4a8a89de8237b080628d23342a265f47164b50df67f3c2",
+        "commit": "50b51b5aa83350e8c602c63a996d95ef8b142fca",
+        "tree": "ceff3dfa60147df0f5fad076b77873db3acbf7fc",
+        "verdict": "2bd487d03621d0278e4a8a89de8237b080628d23342a265f47164b50df67f3c2"
+      }
+    },
+    "timer": "8f691f006f1e922e59889531a641409df3652f95095bf492191dfac1c61c57ab",
+    "sources": {
+      "sample.py": "cbe693b6dcf726687d6723f5ea88188cf84dc68d8b3fc5521f6010785e643657",
+      "peers/meter.py": "2c7bed04cf60f28d91fc7d5318898721e6b6b9ccf7f58381173157bd2fb152b8",
+      "peers/cases.py": "75d084855b49a6e31e8039951ba129a45dada85deab794700d6f197e598af087",
+      "scripts/jsonl_first_result.py": "fa8d17377fc82c92fdea8776520905d91eb60b1eb1330bbf96855f476305da91"
+    }
+  },
+  "columns": [
+    "case",
+    "input",
+    "cpus",
+    "program",
+    "round",
+    "position",
+    "exit",
+    "wall_ns",
+    "first_record_ns",
+    "first_byte_ns",
+    "exit_ns",
+    "user_us",
+    "system_us",
+    "peak_kib",
+    "block_in",
+    "block_out",
+    "remaining_bytes",
+    "sent",
+    "stdout",
+    "stderr",
+    "output",
+    "trailing_bytes",
+    "timed_out",
+    "timeout",
+    "memory",
+    "observed_timer"
+  ],
+  "warmups": 1,
+  "samples": 5,
+  "cases": {
+    "field": {
+      "filter": ".n",
+      "input": {
+        "path": "rows.jsonl",
+        "bytes": 2512598,
+        "rows": 32768,
+        "sha256": "72df65de08bb060e16e0551356851f9f23a606efed3eb96fec3b7099829b6cb7"
+      },
+      "output": {
+        "path": "field.out",
+        "bytes": 88790,
+        "rows": 32768,
+        "sha256": "60c7af40527617e569d9a9670b17b222fa1a5e79fc732775133bcf65f56089bd"
+      }
+    },
+    "sparse": {
+      "filter": "select(.ok) | .n",
+      "input": {
+        "path": "rows.jsonl",
+        "bytes": 2512598,
+        "rows": 32768,
+        "sha256": "72df65de08bb060e16e0551356851f9f23a606efed3eb96fec3b7099829b6cb7"
+      },
+      "output": {
+        "path": "sparse.out",
+        "bytes": 2774,
+        "rows": 1024,
+        "sha256": "65a53903e9091b5846a8cbe9a2b6984a63f61872b19b0ebe639ef4792fb63e19"
+      }
+    },
+    "skew": {
+      "filter": ".n",
+      "input": {
+        "path": "skew.jsonl",
+        "bytes": 2905766,
+        "rows": 32768,
+        "sha256": "d8da596f93e03de6b1ba778455c9b2c2a27eb27522eb16f09df0ddba39e769e5"
+      },
+      "output": {
+        "path": "skew.out",
+        "bytes": 88790,
+        "rows": 32768,
+        "sha256": "60c7af40527617e569d9a9670b17b222fa1a5e79fc732775133bcf65f56089bd"
+      }
+    },
+    "outlier": {
+      "filter": ".n",
+      "input": {
+        "path": "outlier.jsonl",
+        "bytes": 3036838,
+        "rows": 32768,
+        "sha256": "42451e74c610c45c9de4786143f80a76b1a87e02b31369d156c29fbf30d1ea71"
+      },
+      "output": {
+        "path": "outlier.out",
+        "bytes": 88790,
+        "rows": 32768,
+        "sha256": "60c7af40527617e569d9a9670b17b222fa1a5e79fc732775133bcf65f56089bd"
+      }
+    },
+    "tiny": {
+      "filter": ".n",
+      "input": {
+        "path": "tiny.jsonl",
+        "bytes": 30,
+        "rows": 3,
+        "sha256": "e49a47403d3f83f21044c5b715a19f2dd24bfd28274c470bb0808859e93b5a29"
+      },
+      "output": {
+        "path": "tiny.out",
+        "bytes": 12,
+        "rows": 3,
+        "sha256": "08912a869ede680640393073297d43e3ad20f872981819b29ffffe1650080631"
+      }
+    },
+    "repeat": {
+      "filter": "\"x\" * .n",
+      "input": {
+        "path": "grow.jsonl",
+        "bytes": 30,
+        "rows": 3,
+        "sha256": "f48071d5d53ff879caa9f7a14ab5648abd9f16d98f2812b6616c66fe5d17bc5e"
+      },
+      "output": {
+        "path": "repeat.out",
+        "bytes": 1048588,
+        "rows": 3,
+        "sha256": "d704cad1338bb86d6965c03dd1cbbfec9f013041de436ef82037a0b9f838f7b3"
+      }
+    },
+    "strings": {
+      "filter": "\"x\" * .n",
+      "input": {
+        "path": "rows.jsonl",
+        "bytes": 2512598,
+        "rows": 32768,
+        "sha256": "72df65de08bb060e16e0551356851f9f23a606efed3eb96fec3b7099829b6cb7"
+      },
+      "output": {
+        "path": "strings.out",
+        "bytes": 622577,
+        "rows": 32768,
+        "sha256": "91af6b8a71eb0a3357f20654104ab53bb8abb132d4751d1afe2f44c26811874a"
+      }
+    }
+  },
+  "dispatch": {
+    "field/pipe/1/request": 0,
+    "field/pipe/1/default": 0,
+    "field/pipe/4/request": 0,
+    "field/pipe/4/default": 0,
+    "strings/pipe/1/default": 0,
+    "strings/pipe/1/request": 0,
+    "repeat/file/2/request": 0,
+    "repeat/file/2/default": 0,
+    "strings/pipe/2/default": 0,
+    "strings/pipe/2/request": 0,
+    "outlier/pipe/8/default": 0,
+    "outlier/pipe/8/request": 0,
+    "strings/pipe/4/request": 0,
+    "strings/pipe/4/default": 0,
+    "field/file/4/default": 0,
+    "field/file/4/request": 4,
+    "tiny/file/2/default": 0,
+    "tiny/file/2/request": 0,
+    "tiny/pipe/2/request": 0,
+    "tiny/pipe/2/default": 0,
+    "skew/file/4/request": 4,
+    "skew/file/4/default": 0,
+    "repeat/pipe/1/default": 0,
+    "repeat/pipe/1/request": 0,
+    "outlier/pipe/1/default": 0,
+    "outlier/pipe/1/request": 0,
+    "tiny/pipe/8/default": 0,
+    "tiny/pipe/8/request": 0,
+    "strings/file/4/request": 4,
+    "strings/file/4/default": 0,
+    "repeat/file/4/default": 0,
+    "repeat/file/4/request": 0,
+    "strings/file/8/default": 0,
+    "strings/file/8/request": 8,
+    "skew/file/1/default": 0,
+    "skew/file/1/request": 0,
+    "skew/pipe/1/default": 0,
+    "skew/pipe/1/request": 0,
+    "repeat/file/1/request": 0,
+    "repeat/file/1/default": 0,
+    "tiny/file/4/request": 0,
+    "tiny/file/4/default": 0,
+    "outlier/file/4/default": 0,
+    "outlier/file/4/request": 4,
+    "field/file/2/request": 2,
+    "field/file/2/default": 0,
+    "repeat/file/8/default": 0,
+    "repeat/file/8/request": 0,
+    "outlier/file/1/request": 0,
+    "outlier/file/1/default": 0,
+    "sparse/pipe/4/default": 0,
+    "sparse/pipe/4/request": 0,
+    "sparse/file/1/default": 0,
+    "sparse/file/1/request": 0,
+    "strings/file/2/default": 0,
+    "strings/file/2/request": 2,
+    "sparse/pipe/2/request": 0,
+    "sparse/pipe/2/default": 0,
+    "sparse/pipe/1/request": 0,
+    "sparse/pipe/1/default": 0,
+    "repeat/pipe/4/request": 0,
+    "repeat/pipe/4/default": 0,
+    "field/file/1/default": 0,
+    "field/file/1/request": 0,
+    "outlier/pipe/4/request": 0,
+    "outlier/pipe/4/default": 0,
+    "sparse/pipe/8/default": 0,
+    "sparse/pipe/8/request": 0,
+    "outlier/pipe/2/request": 0,
+    "outlier/pipe/2/default": 0,
+    "field/file/8/request": 8,
+    "field/file/8/default": 0,
+    "field/pipe/8/request": 0,
+    "field/pipe/8/default": 0,
+    "tiny/pipe/4/default": 0,
+    "tiny/pipe/4/request": 0,
+    "field/pipe/2/request": 0,
+    "field/pipe/2/default": 0,
+    "tiny/file/8/request": 0,
+    "tiny/file/8/default": 0,
+    "sparse/file/4/request": 4,
+    "sparse/file/4/default": 0,
+    "strings/file/1/default": 0,
+    "strings/file/1/request": 0,
+    "skew/pipe/2/request": 0,
+    "skew/pipe/2/default": 0,
+    "repeat/pipe/2/request": 0,
+    "repeat/pipe/2/default": 0,
+    "tiny/pipe/1/request": 0,
+    "tiny/pipe/1/default": 0,
+    "repeat/pipe/8/request": 0,
+    "repeat/pipe/8/default": 0,
+    "skew/file/8/default": 0,
+    "skew/file/8/request": 8,
+    "outlier/file/8/request": 8,
+    "outlier/file/8/default": 0,
+    "strings/pipe/8/request": 0,
+    "strings/pipe/8/default": 0,
+    "skew/file/2/default": 0,
+    "skew/file/2/request": 2,
+    "tiny/file/1/default": 0,
+    "tiny/file/1/request": 0,
+    "skew/pipe/8/request": 0,
+    "skew/pipe/8/default": 0,
+    "skew/pipe/4/default": 0,
+    "skew/pipe/4/request": 0,
+    "outlier/file/2/default": 0,
+    "outlier/file/2/request": 2,
+    "sparse/file/2/default": 0,
+    "sparse/file/2/request": 2,
+    "sparse/file/8/request": 8,
+    "sparse/file/8/default": 0
+  },
+  "sha256": "c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d",
+  "finished": "2026-12-31T11:17:19.489161+00:00"
+}

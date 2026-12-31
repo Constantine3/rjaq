@@ -1,0 +1,54 @@
+[
+  {
+    "path": [],
+    "en": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de",
+    "zh-CN": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]"
+    ],
+    "en": "ec6e93317cf83c85d034680e30acd9c209c94d73197018587b788144b479a142",
+    "zh-CN": "24e50faf5588e145bdc6467d7d492ad25e8c72030cb3f2ca177abdae309a2088"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]",
+      "Identical arguments [1]"
+    ],
+    "en": "c6100837fa7f0595604ec112d5ab55c80bba5e74c4e27099dc62812322a7032b",
+    "zh-CN": "b96a181a9ffa784f906df55990a112593db8bae9ce5d0ebaaed6c74fc199762b"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]",
+      "Explicit worker requests [1]"
+    ],
+    "en": "19ccd2712f27549b673856ef1fb60142f5a64d341606ab1a62ebe2a585a81637",
+    "zh-CN": "029bba822950dee37f4fa0b5e901f2bdbb8a54ca00edc269a9c4caf178ca5c32"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]",
+      "Native queries with a file argument [1]"
+    ],
+    "en": "0d109e753bf29d2b33f688fe1372f62ec57da3b69fcbd60276c139f8fa9d09c1",
+    "zh-CN": "da9ff962237ad5c414e81b10c94cfd6b758051bb3b35c328bf0cbf4b27f3974f"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]",
+      "Native queries with file redirection [1]"
+    ],
+    "en": "02ec2acaebbd48d619507fe12fb045f91bcf33c8ff5d6e0c496029d484499223",
+    "zh-CN": "50feb181f632bfc9bc80c4f8165cae4d25a1f220c70d437475e1f14eff0a246b"
+  },
+  {
+    "path": [
+      "Ordered JSONL commands on files and pipes [1]",
+      "Other tools reviewed [1]"
+    ],
+    "en": "5ca8f0c6b2a5fd34cc08bbf8b17716db19213b5bde3dfa1fa20d5741eb7e2ebe",
+    "zh-CN": "56d8aedc8f245cb0a44f6aeeb968d2968597d892702a369b3462eae52c7ff0a7"
+  }
+]

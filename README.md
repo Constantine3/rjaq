@@ -56,6 +56,8 @@ Extracting `.usage.total_tokens` from 40,000 JSONL records, stable rjaq returned
 
 Try the [sample logs](examples/ai/) from the repository root. The [guide](docs/guide.md#agent-traces-and-model-context-logs) covers live traces and matching results by call ID.
 
+The unreleased candidate adds [`--threads N`](docs/guide.md#request-workers-for-one-json-file) for one JSON or JSONL file. Processing stays serial by default.
+
 ### Did the retry work?
 
 The timeout arrived after the retry succeeded. The [filter](examples/ai/trace-latest.jq) takes the latest status by sequence number for each attempt, then checks the last attempt of each call.

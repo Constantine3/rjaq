@@ -448,6 +448,23 @@ python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli bot
 python3 tests/upgrade.py --before "$previous" --after "$current" --discovery both --case discovery --output replay
 ```
 
+要检查[工作线程选项](guide.zh-CN.md#为单个-json-文件请求工作线程)，将 `stable` 设为已校验的
+0.19.0 发行版路径，`candidate` 设为尚未发布的候选程序路径。两者的 `--version` 输出相同。
+可以直接检查选项总数和清单中是否包含该选项。
+
+```sh
+for exe in "$stable" "$candidate"; do
+  "$exe" --capabilities | "$exe" -c '.options | [length, any(. == "--threads")]'
+done
+# [44,false]
+# [45,true]
+python3 tests/upgrade.py --before "$stable" --after "$candidate" \
+  --agent-cli both --discovery both --output worker-upgrade
+```
+
+预期有 22 项通过，另有一项 `addition`，即新增 `--threads`，没有移除选项。
+使用旧版程序时请省略此选项。清单只表明程序支持该选项，实际是否启用工作线程还取决于输入、过滤器和进程限制。
+
 `--discovery` 与 `--agent-cli` 分别指定。两端均为旧版用 `neither`，只有新版提供清单用
 `after`，两端都有清单用 `both`，检查升级后失去查询功能用 `before`。旧版必须返回已知的
 “未知选项”响应。首次提供清单只记为一项 `addition`。两端都有清单时，新增选项记为新增，

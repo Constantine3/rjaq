@@ -50,6 +50,50 @@ fn compare(request: &mut Request, args: &[&str]) -> (i32, Vec<u8>, String) {
 }
 
 #[test]
+fn public_worker_limit_obeys_both_bounds() {
+    for n in 0..=9 {
+        for cpu in 0..=10 {
+            let request = Request::public(n, Some(cpu));
+            let expected = if (2..=8).contains(&n) && cpu >= 2 { n.min(cpu) } else { 0 };
+            assert_eq!(request.workers, expected);
+            assert_eq!(request.bounded(), expected != 0);
+        }
+        assert_eq!(Request::public(n, None).workers, 0);
+    }
+}
+
+#[test]
+#[unconfined]
+fn public_threshold_and_non_power_of_two_pools_use_the_same_ordered_path() {
+    let rows = b"{\"n\":3}\n".repeat(8192);
+    let path = fixture("threshold", &rows);
+    let args = ["-c", ".n", &path];
+    for count in [3, 5, 6, 7] {
+        for (requested, limit) in [(count, 8), (8, count)] {
+            let mut request = Request::public(requested, Some(limit));
+            request.delay_first = true;
+            let result = compare(&mut request, &args);
+            assert_eq!(result, (0, b"3\n".repeat(8192), String::new()));
+            assert_eq!(request.stats.started, count);
+            assert_eq!(request.stats.active, count);
+            assert!(request.stats.late);
+            assert_eq!(request.stats.committed, 8192);
+            assert!(request.stats.resume.is_none());
+        }
+    }
+    for limit in [None, Some(1)] {
+        let mut request = Request::public(8, limit);
+        compare(&mut request, &args);
+        assert_eq!(request.stats.started, 0);
+    }
+    fs::write(path.as_str(), &rows[..65535]).unwrap();
+    let mut request = Request::public(8, Some(8));
+    compare(&mut request, &args);
+    assert_eq!(request.stats.started, 0);
+    fs::remove_file(path.as_str()).unwrap();
+}
+
+#[test]
 #[unconfined]
 fn checked_modes_precede_expression_and_file_eligibility() {
     for last in [0, 1, 4] {

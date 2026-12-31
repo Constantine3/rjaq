@@ -11,6 +11,16 @@
     "docs/benchmarks/general-0de13da.jsonl",
     "docs/benchmarks/general-planner-9c8e41a.jsonl",
     "docs/benchmarks/general-planner-b414ede.jsonl",
+    "docs/benchmarks/jsonl-threads/peers/controls.json",
+    "docs/benchmarks/jsonl-threads/peers/evidence.json",
+    "docs/benchmarks/jsonl-threads/peers/package-lock.json",
+    "docs/benchmarks/jsonl-threads/peers/package.json",
+    "docs/benchmarks/jsonl-threads/peers/paths.example.json",
+    "docs/benchmarks/jsonl-threads/peers/pilot.json",
+    "docs/benchmarks/jsonl-threads/peers/preflight.json",
+    "docs/benchmarks/jsonl-threads/peers/probes.jsonl",
+    "docs/benchmarks/jsonl-threads/peers/programs.json",
+    "docs/benchmarks/jsonl-threads/peers/samples.jsonl",
     "docs/benchmarks/latency-2026-12-31/manifest.json",
     "docs/benchmarks/latency-2026-12-31/samples.jsonl",
     "docs/benchmarks/v0.10.0.jsonl",
@@ -99,6 +109,7 @@
       "measuring-rjaq-on-ai-logs": "用-ai-日志测量-rjaq-性能",
       "measurement-log": "测量记录",
       "stable-releases": "历史稳定版",
+      "requesting-json-workers": "请求-json-工作线程",
       "timing-ordered-jsonl-workers": "按序输出的-jsonl-工作线程计时"
     },
     "docs/benchmark-history/event-paths.md": {
@@ -517,6 +528,15 @@
       "docs/benchmarks/delimited-projection/extras/escaped.json",
       "@0104ee9fde1be845faf15ed573096ef7bbee6e6e/docs/benchmarks/stable-tools.json"
     ],
+    "requesting-json-workers": [
+      2,
+      "docs/benchmarks/jsonl-threads/manifest.json",
+      "docs/benchmarks/jsonl-threads/samples.jsonl",
+      "docs/benchmarks/jsonl-threads/dispatch.json",
+      "docs/benchmarks/jsonl-threads/upgrade.json",
+      "docs/benchmarks/jsonl-threads/peers/summary.json",
+      "docs/benchmarks/jsonl-threads/peers/invalid.json"
+    ],
     "timing-ordered-jsonl-workers": [
       2,
       "docs/benchmarks/jsonl-workers/evidence.json",
@@ -588,6 +608,7 @@
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#requesting-json-workers",
       "#keeping-space-for-conditional-counts",
       "#timing-ordered-jsonl-workers",
       "#counting-outcomes-under-a-grouping-budget",
@@ -628,6 +649,45 @@
     ],
     "CONTRIBUTING.md": ["#stable-releases", "#choosing-comparison-tools"],
     "README.md": ["#stable-releases"],
+    "docs/benchmarks/jsonl-threads/README.md": [
+      "docs/benchmarks/jsonl-threads/summary.tsv",
+      "docs/benchmarks/jsonl-threads/peers/comparison.md",
+      "docs/benchmarks/jsonl-threads/manifest.json",
+      "docs/benchmarks/jsonl-threads/sample.py",
+      "docs/benchmarks/jsonl-threads/samples.jsonl",
+      "docs/benchmarks/jsonl-threads/dispatch.json",
+      "docs/benchmarks/jsonl-threads/upgrade.json",
+      "docs/benchmarks/jsonl-threads/peers/README.md",
+      "docs/benchmarks/jsonl-threads/manifest.json"
+    ],
+    "docs/benchmarks/jsonl-threads/peers/README.md": [
+      "docs/benchmarks/jsonl-threads/peers/comparison.md",
+      "docs/benchmarks/jsonl-threads/peers/programs.json",
+      "docs/benchmarks/jsonl-threads/peers/evidence.json",
+      "docs/benchmarks/jsonl-threads/peers/summary.json",
+      "docs/benchmarks/jsonl-threads/peers/evidence.json",
+      "docs/benchmarks/jsonl-threads/peers/cases.py",
+      "docs/benchmarks/jsonl-threads/peers/pilot.json",
+      "docs/benchmarks/jsonl-threads/peers/controls.py",
+      "docs/benchmarks/jsonl-threads/peers/controls.json",
+      "docs/benchmarks/jsonl-threads/peers/preflight.json",
+      "docs/benchmarks/jsonl-threads/peers/probes.jsonl",
+      "docs/benchmarks/jsonl-threads/peers/audit.py",
+      "docs/benchmarks/jsonl-threads/peers/invalid.py",
+      "docs/benchmarks/jsonl-threads/peers/invalid.json",
+      "docs/benchmarks/jsonl-threads/peers/commands.py",
+      "docs/benchmarks/jsonl-threads/peers/run.py",
+      "docs/benchmarks/jsonl-threads/peers/samples.jsonl",
+      "docs/benchmarks/jsonl-threads/peers/meter.py",
+      "docs/benchmarks/jsonl-threads/peers/package-lock.json",
+      "docs/benchmarks/jsonl-threads/peers/paths.example.json"
+    ],
+    "docs/benchmarks/jsonl-threads/peers/comparison.md": [
+      "docs/benchmarks/jsonl-threads/peers/README.md",
+      "docs/benchmarks/jsonl-threads/peers/samples.jsonl",
+      "docs/benchmarks/jsonl-threads/peers/summary.json",
+      "docs/benchmarks/jsonl-threads/peers/programs.json"
+    ],
     "docs/benchmarks/repeated-counts/final/report.md": [
       "docs/benchmarks/repeated-counts/final/builds.json",
       "docs/benchmarks/repeated-counts/final/manifest.json",
@@ -657,6 +717,7 @@
     ],
     "docs/guide.md": [
       "#",
+      "#requesting-json-workers",
       "@v0.14.0/docs/guide.md",
       "#fixed-fields-with-defaults",
       "#indexed-paths-with-defaults",
@@ -667,6 +728,6 @@
     "docs/release-ci.md": ["#choosing-comparison-tools"],
     "docs/roadmap.md": ["#", "@a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap.md"],
     "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"],
-    "tests/jsonl_order.md": ["docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
+    "tests/jsonl_order.md": ["docs/benchmarks/jsonl-threads/README.md", "docs/benchmarks/jsonl-threads/peers/comparison.md", "docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
   }
 }

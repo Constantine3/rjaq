@@ -11,25 +11,43 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+# Select the live function and named obligation independently of a diagnostic.
+TARGETS = {
+    "identity": ("eval_leaf", "identity"),
+    "empty": ("eval_leaf", "empty"),
+    "comma": ("eval_comma", "comma"),
+    "pipe": ("pipe_step", "dispatch"),
+}
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
+COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
 MUTANTS = [
-    ("identity", "missing-input", MATCH.replace("Expr::Id", "Expr::Literal(_)")),
-    ("identity", "swallowed-error", MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
-    ("empty", "extra-output", MATCH.replace("Expr::Id", "Expr::Id | Expr::Empty")),
+    ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
+    ("empty", "extra-output", MATCH, MATCH.replace("Expr::Id", "Expr::Id | Expr::Empty")),
+    ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),
+    ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
+    ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
 ]
 
 
-def validate(controls):
-    labels = {label for _, label, _ in controls}
-    replacements = {change for _, _, change in controls}
-    if not controls or len(labels) != len(controls) or len(replacements) != len(controls) or MATCH in replacements:
+def validate(controls, original):
+    edits = {}
+    for _, label, before, after in controls:
+        if not before or original.count(before) != 1:
+            raise ValueError(f"review {label} against the current evaluator")
+        edits[label] = original.replace(before, after)
+    # Overlapping snippets can produce the same implementation.
+    if (not edits or len(edits) != len(controls) or original in edits.values()
+            or len(set(edits.values())) != len(edits)):
         raise ValueError("each negative control needs a distinct ID and a different implementation")
+    return edits
 
 
 def rejected(kind, bridge, exit_code, diagnosis):
     # An unrelated type error, broken toolchain or timeout is an infrastructure
     # failure. Require the solver diagnostic within this public proof body.
-    name = f"eval-eval_leaf-returns-clause-{kind}"
+    function, clause = TARGETS[kind]
+    name = f"eval-{function}-returns-clause-{clause}"
     lines = bridge.splitlines()
     start, = [i for i, line in enumerate(lines) if line.startswith(name + " ")]
     end = next((i for i in range(start + 1, len(lines))
@@ -55,25 +73,30 @@ def run(work):
     source = project / "src/eval.rt"
     original = source.read_text()
     bridge = (project / "proofs/Lib.antt").read_text()
-    if original.count(MATCH) != 1:
-        raise ValueError("review the identity and empty controls against the new evaluator")
     compiler = ["../rattle+/rattle", "bodies", "--threads", "2", "--crate-name", "rjaq"]
     for option, extension in (("--interface", "rti"), ("--codegen-interface", "rtc")):
         for dep in ("core", "std"):
             compiler.extend([option, f"../rattle+/library/{dep}/{dep}.{extension}"])
     compiler.extend(["--output", "rjaq.rtb", "--export-output", "rjaq.rtg", "src/main.rt"])
     env = dict(os.environ, RATTLE_DEV_STATE=str(work / "state"), LC_ALL="C.UTF-8")
-    validate(MUTANTS)
-    for kind, label, replacement in [("control", "original", MATCH), *MUTANTS]:
-        source.write_text(original.replace(MATCH, replacement))
+    edits = validate(MUTANTS, original)
+
+    # Check the unmodified function before each group of isolated edits.
+    def trial(function, text):
+        source.write_text(text)
         subprocess.run(compiler, cwd=project, check=True, env=env, timeout=180)
-        result = subprocess.run(["bash", "rjaq.dev", "--only", "eval-eval_leaf"],
-                                cwd=project, env=env, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=600)
-        if kind == "control":
-            if result.returncode or "rjaq passes its trial" not in result.stdout:
-                raise ValueError(f"unchanged semantic trial failed\n{result.stdout[:1200]}")
-        else:
+        return subprocess.run(["bash", "rjaq.dev", "--only", "eval-" + function],
+                              cwd=project, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=600)
+
+    for function in dict.fromkeys(TARGETS[k][0] for k, *_ in MUTANTS):
+        result = trial(function, original)
+        if result.returncode or "rjaq passes its trial" not in result.stdout:
+            raise ValueError(f"unchanged {function} trial failed\n{result.stdout[:1200]}")
+        for kind, label, _, _ in MUTANTS:
+            if TARGETS[kind][0] != function:
+                continue
+            result = trial(function, edits[label])
             rejected(kind, bridge, result.returncode, result.stdout)
             print(f"jq.{kind}/{label}", flush=True)
 

@@ -239,6 +239,17 @@ check that rejected queries leave stdin unread. Static eligibility cannot
 predict peak RSS, available disk space or the result on arbitrary data.
 [Streaming tests](../tests/streaming.py) cover output, diagnostics and recovery.
 
+For the unreleased candidate, the [worker count contract](../src/parallel/dispatch.rt)
+proves that requests outside 2 through 8 or fewer than 2 available CPUs give
+zero workers. Otherwise it returns the smaller count. The proof assumes the
+supplied counts. Runtime checks can still select serial execution.
+The [coordinator](../src/parallel.rt) limits each worker to one outstanding
+batch of at most 64 records. It uses a 512 KiB input window and divides a
+separate 512 KiB reply budget among workers. Copies, parsed values, stacks
+and serial fallback can raise RSS above these budgets. [Native tests](../src/parallel/tests.rt)
+exercise delayed replies and ordered commit. The [CLI replay](../tests/jsonl_order.md)
+checks actual thread starts, failure handling and output order.
+
 ### Limits of the proofs
 
 The guarantees depend on [Rattle’s assumptions and known limitations](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md),

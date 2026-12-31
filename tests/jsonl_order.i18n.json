@@ -8,8 +8,16 @@
     "path": [
       "Ordered JSONL output and the first error [1]"
     ],
-    "en": "c13596c0016c3572c1d390e2f70469682e23a36657cf379b8294a6ef9609339f",
-    "zh-CN": "6e5892ded68da8debe25ab95dff19a9b369427424d65a40b04cb721158af1e76"
+    "en": "3fd2c3ed782def0b374787d80662fea139ba8801a479028cc8d44214ddcc7a7c",
+    "zh-CN": "ad8f3af6f2ad981d88a457195bf5865c85e6584eccd795175298c7a6b875a9fe"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Verify the candidate CLI [1]"
+    ],
+    "en": "25b2725ed95af622aabd20e3d60d692ea186d76ceae606689daeb38e76300985",
+    "zh-CN": "3dfc90a82c53346d39e53512c966b425af4299f527924faf845875eabdc94bb8"
   },
   {
     "path": [
@@ -32,8 +40,8 @@
       "Ordered JSONL output and the first error [1]",
       "Internal JSONL workers on 2026-12-31 [1]"
     ],
-    "en": "de7c61fc57405b4cbe60c3e52d38aaf70940570bd8de2fa50a2b878d604692dd",
-    "zh-CN": "5678273375d7b782a7ec1808072af16bfb3d79f4670199a842c8e7d1428ed1c2"
+    "en": "9d72d1c0f0379b21d69e9dce56c34617598581bca36c26393f07d4b2a5e4740b",
+    "zh-CN": "3190affa6db1abec6efa710ef1b92fc7d9ea77c296e7ef2e244405181d76e635"
   },
   {
     "path": [

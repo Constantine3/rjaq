@@ -34,11 +34,33 @@
     },
     {
       "id": "jq.comma",
-      "reference": "§4.1, Table 5"
+      "reference": "§4.1, Table 5",
+      "proof": {
+        "file": "src/eval.rt",
+        "function": "eval_comma",
+        "clause": "comma",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "comma"
+        },
+        "test": "eval::comma_preserves_input_order_and_stop",
+        "counterexample": "jq.comma"
+      }
     },
     {
       "id": "jq.pipe",
-      "reference": "§4.1, Table 5"
+      "reference": "§4.1, Table 5",
+      "proof": {
+        "file": "src/eval.rt",
+        "function": "pipe_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "pipe"
+        },
+        "test": "eval::pipe_forwards_values_and_signals_in_order",
+        "counterexample": "jq.pipe"
+      }
     },
     {
       "id": "jq.select",

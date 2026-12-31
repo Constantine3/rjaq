@@ -206,7 +206,6 @@ ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 impl Printer {
     // Fixed-size formatting configuration for an owned worker copy. A custom
     // palette may contain arbitrary environment strings.
-    #[cfg(test)]
     #[total]
     pub(crate) fn worker_safe(&self) -> bool
         ensures bounded { result ≡ true ↔ length self.now.colors ≡ 0 × length self.now.indent ≤ 32 }

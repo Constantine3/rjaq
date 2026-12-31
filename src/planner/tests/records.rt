@@ -81,7 +81,7 @@ fn a_shadowed_call_can_change_independence_without_changing_explain() {
         let p = program(code, &mut opts);
         assert!(classify(&p.expr, "json", &opts) == expected);
         let Ok(file) = p.plan_file("<stdin>", &opts) else { panic!("plan"); };
-        assert_eq!(file.describe().as_str(),
+        assert_eq!(file.describe(None).as_str(),
             r#"{"file":"<stdin>","format":"json","plan":"records","streaming":true,"group_limits":false,"max_groups":null,"max_group_bytes":null,"spill_allowed":false}"#);
     }
 }
