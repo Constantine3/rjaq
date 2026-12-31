@@ -476,6 +476,22 @@ English table and copies the archived values to the Chinese tables. Run
 
 ## [Skipping wide CSV and TSV fields](benchmark-history/delimited-projection.md#skipping-wide-csv-and-tsv-fields)
 
+## Timing ordered JSONL workers
+
+On 2026-12-31, the internal test adapter processed 32,768 records with
+`.n` in 32.49 ms with four workers, down from 43.56 ms in serial mode.
+The first complete result took 2.25 ms instead of 1.80 ms. Peak RSS rose
+from 2.75 to 3.13 MiB. Sparse selection also took longer, from 20.58 to
+23.53 ms. These medians include startup. The public CLI still runs serially.
+
+See “Internal JSONL workers” at the end of the [replay guide](../tests/jsonl_order.md)
+for the complete results, including both development builds and the
+stable release. Check the
+[builds and tool survey](benchmarks/jsonl-workers/evidence.json),
+[worker activity](benchmarks/jsonl-workers/controls.json),
+[compatibility probes](benchmarks/jsonl-workers/probes.jsonl) and
+[all six rounds](benchmarks/jsonl-workers/samples.jsonl).
+
 ## [Comparing long log memory and spill](benchmark-history/paired-builds.md#comparing-long-log-memory-and-spill)
 
 ## [Counting bytes in CSV and TSV records](benchmark-history/delimited-projection.md#counting-bytes-in-csv-and-tsv-records)

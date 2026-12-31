@@ -45,9 +45,27 @@ impl From<String> for Signal {
         Signal::Diagnostic((5, s), Origin::Evaluation)
     }
 }
-fn argument(args: &[Expr], i: usize) -> Result<&Expr, Signal> {
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+
+fn argument(args: &[Expr], i: usize) -> Result<&Expr, Signal>
+    ensures found {
+        (v : _) → result ≡ Ok v ↔ i < length args.now × HasAt args.now i v.now
+    }
+    ensures missing { (e : _) → result ≡ Err e → length args.now ≤ i }
+{
     args.get(i)
         .ok_or_else(|| Signal::from(format!("missing filter argument {}", i)))
+}
+
+#[test]
+fn filter_argument_positions() {
+    let args = [Expr::Id, Expr::Literal(Value::Int(23))];
+    assert!(matches!(argument(&args, 0), Ok(Expr::Id)));
+    assert!(matches!(argument(&args, 1), Ok(Expr::Literal(Value::Int(23)))));
+    for (filters, i) in [(&args[..], args.len()), (&args[..], usize::MAX), (&[][..], 0)] {
+        assert!(matches!(argument(filters, i), Err(Signal::Diagnostic((5, s), Origin::Evaluation))
+            if s == format!("missing filter argument {}", i)));
+    }
 }
 
 type Flow = Result<(), Signal>;

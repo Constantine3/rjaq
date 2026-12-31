@@ -24,7 +24,60 @@
       "Ordered JSONL output and the first error [1]",
       "Record independence on 2026-12-29 [1]"
     ],
-    "en": "ba8f5517a7258f1a490b9473653c2a992dc4fc3520e7e74584880443d5bdced8",
-    "zh-CN": "a74e6852be94a2cf5f9dd9e0ba96a956f812738d45bb9da85d8225f3ad037504"
+    "en": "4cc2c245952ffa6bcd6218cbf580af86061e63adbda5146ba43de61a6c50ff6d",
+    "zh-CN": "f578c74d01cb21fc950302cece1e8e87f96f68d376adbe18b63057320081a8a0"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]"
+    ],
+    "en": "de7c61fc57405b4cbe60c3e52d38aaf70940570bd8de2fa50a2b878d604692dd",
+    "zh-CN": "5678273375d7b782a7ec1808072af16bfb3d79f4670199a842c8e7d1428ed1c2"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]",
+      "Ordering and memory [1]"
+    ],
+    "en": "baa6b146bf1357585d6ba2757f0b44c6fcd028b252cab32ea28ccaf1a1b54234",
+    "zh-CN": "a2d046baa3eb1145ddcbf90241b1c09f95c9b272769cb742ab15b34e60734a33"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]",
+      "Reproduce the internal call [1]"
+    ],
+    "en": "e51829fddaff8f7c0826084dbbad4c93bed9ddf6ff60c157fc0d0c7516d63813",
+    "zh-CN": "c4f3e8b091181fbb4c9829a3560ac419e5463f495099364edae876f2d0ae7e5d"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]",
+      "Measure regular files [1]"
+    ],
+    "en": "792737a2de122facb5a00886c3f782323a052def66af1650c22d2914ad1f261b",
+    "zh-CN": "84d6792d97bbb05e46fcaa5198a0bd949c8e6c5e4491d69697ed4cdbb2862f3f"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]",
+      "Development results [1]"
+    ],
+    "en": "8fa9f98abf93508ddb41c1387fa69560b9c89f9432db63e6a4563aacf32352b2",
+    "zh-CN": "696f27a9ef7e8fd3ba4859ff85d8cbe5ce56bfcc76851ce0aca6c7d9ac876196"
+  },
+  {
+    "path": [
+      "Ordered JSONL output and the first error [1]",
+      "Internal JSONL workers on 2026-12-31 [1]",
+      "Peer results [1]"
+    ],
+    "en": "e007a7cf7ac665d398002d1351de8d9c57e7427f271597c47d4dc69d8bd5bb23",
+    "zh-CN": "416d9c36e0513fb092ac9936ad70a5bec79676fc2d27755358f911f410727b2d"
   }
 ]
