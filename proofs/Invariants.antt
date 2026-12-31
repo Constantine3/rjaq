@@ -4,8 +4,25 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.rjaq.crate.given use json-integer_prefix-given
 from RattleIntegers.Integer use pos
 from Prim.Native.Nat use ◌≤◌, ◌-◌
+from Rattle.rjaq.crate.given use builtins-time-impl-Cursor-digits-given
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌
+from native.List use take
+from std.List use foldl
+from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use length, drop
 from std.Path use ◌≡◌
+
+abbrev pub builtins-time-impl-Cursor-digits {𝓁} : builtins-time-impl-Cursor-digits-given {𝓁, _}
+builtins-time-impl-Cursor-digits = record {
+  loop-self = λ now.
+    let at = now.self.old.pos in
+    let bytes = now.self.old.s.now in
+    let digits = take (at - now.begin) (drop now.begin bytes) in
+    now.begin ≤ at × at ≤ now.begin + now.max ×
+    ((j : ℕ) → now.begin ≤ j → j < at →
+        j < length bytes × ((d : ℕ) → HasAt bytes j d → 48 ≤ d × d ≤ 57)) ×
+    now.value ≡ pos (foldl (λ v d. v * 10 + (d - 48)) 0 digits);
+}
 
 -- The unconsumed suffix starts after the optional sign and shrinks
 -- one byte at a time. Before the first digit the accumulator is zero.

@@ -4,8 +4,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌-◌
+from Rattle.rjaq.crate.needs use builtins-time-impl-Cursor-digits-loop-self-preserved-goal
+from Prim.Native.Nat use ◌+◌, ◌*◌
+from native.List use drop as skip, take, take-suc, get_or-drop, get_elem?-eq-get_or, lengths
+from std.List use foldl-append, [], ◌∷◌
 from native.List use drop-drop, length
 from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
+
+-- A successful checked operation appends the byte at the cursor to the
+-- decimal prefix. The position changes only after both checks succeed.
+pub builtins-time-impl-Cursor-digits-loop-self-preserved {𝓁} : builtins-time-impl-Cursor-digits-loop-self-preserved-goal {𝓁}
+builtins-time-impl-Cursor-digits-loop-self-preserved known =
+  let bytes = known.args.self.old.s.now in
+  let start = known.args.self.old.pos in
+  let at = known.loop-self.self-pos in
+  let count = at - start in
+  let rest = skip start bytes in
+  let d = known.in-Some.field-0 in
+  (grind, grind,
+    (λ j lo hi. grind (known.loop-self.invariant.2 j lo)),
+    grind (lengths, get_elem?-eq-get_or bytes 0 {n = at}, get_or-drop start bytes count 0,
+      take-suc rest count 0, foldl-append (λ v c. v * 10 + (c - 48)) 0 (take count rest) (d ∷ [])))
 
 -- Advancing the suffix by one drops one more byte from the input.
 pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
