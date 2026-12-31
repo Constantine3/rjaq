@@ -698,23 +698,40 @@ def check_community(work, check):
             check(1, name)
             shutil.copy(ROOT / name, work / name)
 
-    policy = "[安全政策](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md)"
+    notice = "**Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**"
+    for name in (".github/PULL_REQUEST_TEMPLATE.md", ".github/ISSUE_TEMPLATE/bug.yml",
+                 ".github/ISSUE_TEMPLATE/compatibility.yml", ".github/ISSUE_TEMPLATE/feature.yml",
+                 ".github/ISSUE_TEMPLATE/performance.yml"):
+        page = work / name
+        original = page.read_text()
+        assert original.count(notice) == 1
+        for change in (f"<!-- {notice} -->", "**Use English only for titles and descriptions.**",
+                       notice + "\n        Answer once in either language.", notice + "\n        可用中文回复。"):
+            page.write_text(original.replace(notice, change))
+            check(1, f"{name} must ")
+        page.write_text(original)
+
+    policy = "[policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md)"
     for name, old, new in (
         (".github/ISSUE_TEMPLATE/feature.yml", policy, f"<!-- {policy} -->"),
         ("SECURITY.md", '<a name="安全问题报告"></a>', ""),
         ("CODE_OF_CONDUCT.md", '<a name="rjaq-社区行为准则"></a>', ""),
         (".github/PULL_REQUEST_TEMPLATE.md", "CONTRIBUTING.zh-CN.md", "missing.md"),
-        (".github/ISSUE_TEMPLATE/feature.yml", "[安全政策]", "`[安全政策]`"),
+        (".github/ISSUE_TEMPLATE/feature.yml", "[policy in Simplified Chinese]", "`[policy in Simplified Chinese]`"),
         ("CODE_OF_CONDUCT.zh-CN.md", "[English](CODE_OF_CONDUCT.md)", "<!-- [English](CODE_OF_CONDUCT.md) -->"),
         (".github/PULL_REQUEST_TEMPLATE.md", "/blob/main/.github/", "/pull/"),
         (".github/PULL_REQUEST_TEMPLATE.zh-CN.md", "SECURITY.zh-CN.md", "SECURITY.md"),
         ("SECURITY.md", "/security/advisories/new", "/issues/new"),
         ("SECURITY.zh-CN.md", "/security/advisories/new", "/issues/new"),
         (".github/ISSUE_TEMPLATE/config.yml", "/security/advisories/new", "/issues/new"),
+        (".github/ISSUE_TEMPLATE/config.yml", "Report a security issue privately", "私下报告安全问题"),
+        (".github/ISSUE_TEMPLATE/feature.yml", "roadmap.zh-CN.md", "missing.zh-CN.md"),
+        (".github/ISSUE_TEMPLATE/feature.yml", "    attributes:", "    comments:"),
         (".github/ISSUE_TEMPLATE/bug.yml", "SECURITY.zh-CN.md", "SECURITY.md"),
     ):
         page = work / name
         original = page.read_text()
+        assert old in original, (name, old)
         page.write_text(original.replace(old, new))
         check(1, name)
         page.write_text(original)
@@ -775,12 +792,12 @@ def check_compatibility(work, check):
         shutil.copy(ROOT / name, work / name)
 
     form = ".github/ISSUE_TEMPLATE/compatibility.yml"
-    translated = "[已知差异](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.zh-CN.md)"
+    translated = "[guide in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.zh-CN.md)"
     for name, old, new, message in (
         (form, translated, f"`{translated}`", form),
         (form, "compatibility.zh-CN.md", "compatibility.md", form),
         (form, translated, f"<!-- {translated} -->", form),
-        (form, "[已知差异]", "[known differences]", form),
+        (form, "[guide in Simplified Chinese]", "[known differences]", form),
         (form, "[known differences]", "[]", form),
         (form, "[known differences]", "[<!-- hidden -->]", form),
         ("docs/compatibility.zh-CN.md", "../tests/upstream/README.zh-CN.md", "../tests/upstream/README.md",
@@ -797,7 +814,7 @@ def check_compatibility(work, check):
 
     page = work / form
     original = page.read_text()
-    hidden = original.replace(translated, "已知差异")
+    hidden = original.replace(translated, "known differences")
     page.write_text(hidden.replace("\n  - type: input", f"\n  # {translated}\n  - type: input", 1))
     check(1, form)
     page.write_text(original)

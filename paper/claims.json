@@ -483,6 +483,7 @@
     }
   },
   "sha256": {
+    "BUILD.bazel": "a0511d3ddda9616d227083b5d2c2856761ecdf918d5e8349cf28b38018358917",
     "docs/benchmarks/jsonl-threads/manifest.json": "7f5431a9cb9c3abafd1be1433c923111b6e9deada0b754c3a382e4523155fcad",
     "docs/benchmarks/jsonl-threads/samples.jsonl": "c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d",
     "docs/benchmarks/latency-2026-12-31/manifest.json": "85dba8bddd845043e80121a0460d58dd860d47451c7930b39e133631ce63a3bc",
@@ -496,12 +497,13 @@
     "proofs/Semantics.antt": "92616ff7f400231e22b071562882eed73db319b6c6ed1d4546f69ca5bde8c69c",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
     "scripts/semantic-rules.json": "b85819b47967866972bcaa70d0f2dd3c18d55d0a43b5febdcfd80303b7fcd8ae",
-    "scripts/semantic_coverage.py": "2ebfd2cd26019ec1bb08cc4aef9a1d9d1635bc722b9a1664ae60d6b9b5fd8071",
+    "scripts/semantic_coverage.py": "d3afeaeebaeba16367f1127695ffe8a5c173a86ce7c244e526d59bd1f7386b46",
     "specs/Lib.antt": "ecbfdc4dd690f1a450c08c077ec7300d90dfc0467bcc68261362f46995f22053",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
     "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
     "src/main.rt": "85f1d1b95b22ed1efe9038b95e78a37466d58fb81c8eb03416196dbdd808724e",
+    "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/semantic_mutations.py": "49284a66d18b6a5307b512fe7f217c4a3d93ddd5cafb5a6a9657c4457bf75a66",
     "tests/semantic_replay.py": "9eeb9b599e4db7317e4b10a86a8025061cdafb74502efde1971383285d72dc0c"
   }

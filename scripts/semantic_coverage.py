@@ -338,6 +338,23 @@ def check_stream(binding, declarations, test, clause, equation, proof, examples,
             and any(b.startswith("hidden-eof = ") and "trace-complete hidden-read hidden-visit" in b
                     and "trace.7 Bool duplicate truth-score" in b for b in bridge),
             "expected a checked two-record instance on unchanged read and visit states")
+    # These two independent lemmas are not dependencies of the EOF witness.
+    # Keep their statements checked even after refreshing the paper digests.
+    require("hidden-failure : (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) × "
+            "trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 × "
+            "Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [])) "
+            "([], 4) (Err 37) (true ∷ true ∷ false ∷ [], 1)" in bridge
+            and any(b.startswith("hidden-failure = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool partial truth-score" in b for b in bridge),
+            "expected the prefix and first error of a failed visit")
+    require(has_local_theorem(bridge,
+            "fresh-suffix : (done rest : List (Result T E)) → {before middle tail : List A × ℕ} "
+            "{combined : ℕ} → SerialRun score (serialTrace (expand meaning) done) before (Ok tt) middle → "
+            "SerialRun score (serialTrace (expand meaning) rest) ([], 4) (Ok tt) tail → "
+            "(tail.1 ≡ 4 → combined ≡ middle.1) → (tail.1 ≢ 4 → combined ≡ tail.1) → "
+            "SerialRun score (serialTrace (expand meaning) (done ++ rest)) before (Ok tt) "
+            "(middle.0 ++ tail.0, combined)"),
+            "expected status preservation across a fresh suffix")
     require(("(., .) | .", b"true\nfalse\n", b"true\ntrue\nfalse\nfalse\n", "-ec", 1, b"") in examples
             and ("if . == 0 then empty else . end", b"2\nfalse\n0\n0\n", b"2\nfalse\n", "-ec", 1, b"")
             in examples, "expected successive visits and last status across an empty tail")

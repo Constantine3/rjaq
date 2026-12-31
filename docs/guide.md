@@ -273,6 +273,23 @@ and prints the five IDs in order.
 Workers can increase time and memory use. Check the [measurements](ai-benchmarks.md#requesting-json-workers)
 before enabling them for a workload.
 
+### Start under a process memory limit
+
+On Linux x86-64 the candidate reserves 192 MiB of virtual address space for
+Rattle's generic type and method tables. The default 256 MiB reservation
+could prevent Linux from loading even `rjaq --version`.
+
+The [startup tests](../tests/agent_cli.py) set the soft limit for address
+space (`RLIMIT_AS`) or the data segment (`RLIMIT_DATA`) to 256 MiB, one at a
+time. The remaining 64 MiB must cover other memory counted by that limit.
+The tests check `--version`, a small JSON query, a structured input error and
+serial execution of a `--threads 2` request. These checks establish no minimum
+for other jobs. Resident memory and container quotas are separate measures.
+
+With too little space, Linux can still fail to load the program before it can
+print a diagnostic. Exhausting the smaller table or running out of memory
+during execution can also terminate the process.
+
 ### Check which filters are available
 
 Use `builtins` to query this executable before choosing a filter.

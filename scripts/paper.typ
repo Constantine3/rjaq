@@ -2,11 +2,11 @@
 #let zh = sys.inputs.lang == "zh"
 #let author = if zh { "rjaq 项目贡献者" } else { "rjaq contributors" }
 #set document(title: sys.inputs.title, author: author)
-#set page(paper: "a4", margin: (x: 28mm, top: 26mm, bottom: 27mm),
+#set page(paper: "a4", margin: (x: 26mm, top: 24mm, bottom: 25mm),
           numbering: "1", number-align: center)
 #set text(font: ("New Computer Modern", "Noto Serif SC"), lang: sys.inputs.lang,
           size: 11pt)
-#set par(justify: true, leading: if zh { 0.75em } else { 0.56em }, spacing: 0.85em)
+#set par(justify: true, leading: if zh { 0.75em } else { 0.53em }, spacing: 0.78em)
 #show link: set text(fill: rgb("#173c67"))
 
 #show title: it => block(width: 100%, above: 0pt, below: 0.9em,
