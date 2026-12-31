@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-Semantic coverage is 4/13 (30.77%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 5/13 (38.46%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -129,6 +129,36 @@ native regressions. The separate comma and pipe branches in [`machine::run`](../
 are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
 and effects outside the consumer state.
 
+## Handling the first error
+
+For ordinary `try f catch g`, [Table 3](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/syntax.md#L151)
+uses a fresh label to end the body after the handler. The [per-result rule](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L127-L134)
+leaves successes and jumps alone. In [`try-lowering`](../proofs/Semantics.antt), a private marker
+after the handler is distinct from every user label. Removing that marker and the suffix yields
+`tryCatch`. Empty success skips the handler. The first body error preserves earlier output and
+substitutes the handler stream, which may itself be empty or fail.
+
+The [production branch](../src/eval/product.rt) evaluates the body with `eval`.
+`try_emit` records a rejected output and returns the consumer's signal.
+The signal type is a parameter, so even two errors with identical integer
+tags must remain distinct. `catch_step` passes an explicit error
+value unchanged, or the message of a diagnostic, to the handler adapter. Generic `catch_value`
+moves the explicit value to the handler and invokes `catch_message` only for a diagnostic.
+The latter preserves all message bytes in a string. A body `Break(k)` returns the same label ID with no
+handler call. Consumer failures, stops, output failures and halts pass through unchanged.
+The handler runs through `each` and can deliver several results or a signal.
+
+[`run-catch`](../proofs/Lib.antt) assumes the recursive body and the selected handler
+realize their finite streams in the same environment. It composes the successful prefix
+with that invocation and preserves the final consumer state and signal. The generic proof
+keeps the entire explicit payload through the last move to the handler. A concrete value
+comparison alone would erase some payloads to tags. The source check pins both adapters,
+and native and CLI tests distinguish objects and arrays with the same tag. The proof excludes
+effects outside the observation, divergence, [lexical lookup and the optional rewrite](https://github.com/Constantine3/rjaq/issues/854).
+
+For `label $out | ((try (1,break $out,2) catch 9),3)`, rjaq and the pinned jaq emit only
+`1`. The pinned jq emits `1,9,3`. Swallowing the jump would emit `1,3` and still exit 0.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path
@@ -149,10 +179,11 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile six faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile seven faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
+Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

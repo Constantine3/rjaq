@@ -29,10 +29,10 @@ enum Origin {
 }
 
 #[derive(Clone, Drop)]
-enum Signal {
+enum Signal<V: Drop = Value> {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
     // but printed as plain text if they reach the command line.
-    Error(Value),
+    Error(V),
     Diagnostic(Failure, Origin),
     Break(usize),
     Stop(usize),

@@ -83,6 +83,22 @@
           "dropped-result",
           "dropped-signal"
         ]
+      },
+      "jq.catch": {
+        "reference": "§3.3 and §4.1, Tables 3 and 5",
+        "file": "src/eval/product.rt",
+        "function": "catch_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "tryCatch"
+        },
+        "test": "eval::product::catch_preserves_prefix_handler_input_and_stop",
+        "counterexample": "jq.catch",
+        "cases": 16,
+        "controls": [
+          "swallowed-break"
+        ]
       }
     },
     "partial": []
@@ -477,16 +493,16 @@
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
     "proofs/Invariants.antt": "61868dfd5ae1d71c90bb32a5cf64c515b7c3d7d2fe699dda8b4b4f1c4ddce000",
-    "proofs/Lib.antt": "179646176d7df7a0d1a69a83c48b90b13b324d51f88e9e8bb9b0b942c5436855",
-    "proofs/Semantics.antt": "613b9835089e2c6d5fcb8201ea2b38defd6fb7adc64f124ee9fad97d49f4d314",
+    "proofs/Lib.antt": "7c929a4a57ad72a3657522211eb03537bf19cf456a00d49ae608ce2aee707615",
+    "proofs/Semantics.antt": "783ee9c51bc9b03f5177280a6a2c2bc8be8f3951b0cde881a80929e1a934db28",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "763793708120c99fbe1088427e3179a8172e351ef189fc2679dd9a2af761de18",
-    "scripts/semantic_coverage.py": "a82823b0b22339d0fabd4e45eaff88fa2b24a5c4380c8213e23bde0d52dc526f",
-    "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
-    "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "scripts/semantic-rules.json": "41c4152876bd919c1605dc368a2ea3684e14886b9100b7ca7c401bba750e4883",
+    "scripts/semantic_coverage.py": "154f5bd98d32e804e1c04f4537b33258dd1a29709be930cbce778bf1e7c63a95",
+    "src/eval.rt": "dc19492ff65f8cfef23ffcb3285146e85f73ecab5f3ce16f0299c794a73361e9",
+    "src/eval/product.rt": "8250fa1bed77576b1414a66a1c7d6e10c3bdc1a7de38cd7cf80348cba093f20a",
     "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/semantic_mutations.py": "bea01dcc1030d3057a397e63527be9dfc88e8d4875c003d3705019657e660285",
-    "tests/semantic_replay.py": "64ec3b72d2cf5c68ab767c535c9cee931677dd3e367469b380f149e6f670c6cd"
+    "tests/semantic_mutations.py": "01353e8ea116597f520c2caac456eee3e09d2be2e93e075be0f527459d6a3595",
+    "tests/semantic_replay.py": "f4cac5a32009489393a904ab9db78da172200928e8ac37c4f0bce23589fa5841"
   }
 }

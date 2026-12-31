@@ -23,6 +23,7 @@ CONTROLS = {
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
+    "jq.catch": ("swallowed-break",),
 }
 INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
@@ -59,10 +60,11 @@ def cases(source):
     except (SyntaxError, TypeError) as error:
         raise ValueError(f"invalid {REPLAY}: {error}") from error
     for name, rows in result.items():
+        options = ("-c", "-ec", "-nc") if name == "jq.catch" else ("-c", "-ec")
         require(isinstance(rows, list) and rows and all(
             isinstance(r, tuple) and len(r) in (3, 6) and isinstance(r[0], str) and r[0].strip()
             and isinstance(r[1], bytes) and isinstance(r[2], bytes)
-            and (len(r) == 3 or (r[3] in ("-c", "-ec") and type(r[4]) is int
+            and (len(r) == 3 or (r[3] in options and type(r[4]) is int
                                 and 0 <= r[4] < 256 and isinstance(r[5], bytes))) for r in rows),
             f"{name} needs explicit query, input and output bytes")
     return result
@@ -262,7 +264,144 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                 "jq.pipe needs multiple distinct left results and ordered right results")
 
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples):
+def check_catch(binding, declarations, test, clause, equation, proof, examples, bridge, model, native, sources):
+    path = "src/eval/product.rt"
+    guarantee = """
+        { ((v : _) → downstream ≡ false →
+            (((x : _) × body ≡ Err (types.eval-Signal.Error x) × v ≡ Ok x) ⊎
+                ((d : _) × (origin : _) × body ≡ Err (types.eval-Signal.Diagnostic d origin) × v ≡ Err d.1)) →
+            F-FnMut.post handle.old v result handle.new) ×
+          ((downstream ≡ true ⊎ body ≡ Ok tt ⊎
+            ((k : _) × body ≡ Err (types.eval-Signal.Break k)) ⊎
+            ((k : _) × body ≡ Err (types.eval-Signal.Stop k)) ⊎
+            ((e : _) × body ≡ Err (types.eval-Signal.Output e)) ⊎
+            ((code : _) × body ≡ Err (types.eval-Signal.Halt code))) →
+            result ≡ body × handle.new ≡ handle.old) }
+    """
+    step, _ = declarations[path, "catch_step"]
+    signature = rt.tokens("fn catch_step<T: Drop, F: FnMut(Result<T, String>) -> Result<(), Signal<T>>")
+    require(step[:len(signature)] == signature
+            and binding["file"] == path and binding["function"] == "catch_step"
+            and binding["clause"] == "dispatch" and binding["model"]["name"] == "tryCatch"
+            and clause == rt.tokens(guarantee)[0], "jq.catch needs its own production guarantee")
+    dispatch(declarations, "src/eval.rt", "eval", """
+        Expr::Try(..) | Expr::Label(..) | Expr::Call(..) => {
+            product::each(expr, input, env, &mut |v| emit(v?))
+        }
+    """)
+    dispatch(declarations, path, "each", """
+        Expr::Try(body, catch) => {
+            let mut downstream = false;
+            let result = eval(body, input, env, &mut |v| {
+                try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
+            });
+            catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
+        }
+    """)
+    for name, obligation, spec in [
+        ("try_emit", "sent", """{ F-FnMut.post emit.old value result emit.new ×
+                                  (downstream.new ≡ true ↔ result ≢ Ok tt) }"""),
+        ("catch_value", "payload", """{ ((v : T) → event ≡ Ok v → result ≡ v × make.new ≡ make.old) ×
+                                        ((s : _) → event ≡ Err s → F-FnMut.post make.old s result make.new) }"""),
+        ("catch_message", "message", "{ result ≡ (7, s) }"),
+    ]:
+        header, _ = declarations[path, name]
+        require([header[i + 2] for i, token in enumerate(header)
+                 if token == "ensures" and header[i + 1] == obligation] == rt.tokens(spec),
+                f"jq.catch needs {name}.{obligation}")
+    # A concrete Signal<Value> result can hide a changed integer payload.
+    sender, send = declarations[path, "try_emit"]
+    opaque = rt.tokens("fn try_emit<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E>")
+    require(sender[:len(opaque)] == opaque and send == rt.tokens("""
+        { let result = emit(value); *downstream = result.is_err(); result }
+    """)[0], "jq.catch needs the exact signal from the consumer")
+    # Require the parametric move all the way to each. The concrete Value
+    # model keeps string bytes but collapses all integers to the same tag.
+    adapter, convert = declarations[path, "catch_value"]
+    generic = rt.tokens("fn catch_value<T: Drop, F: FnMut(String) -> T")
+    _, message = declarations[path, "catch_message"]
+    ops = rt.tokens(sources["src/ops.rt"].decode())
+    impl = rt.tokens("impl std::marker::Model for Value")
+    models = [ops[i + len(impl)] for i in range(len(ops)) if ops[i:i + len(impl)] == impl]
+    string = tuple(rt.tokens("ghost Str = { λ s. (7, s) };"))
+    require(len(models) == 1 and any(models[0][i:i + len(string)] == string for i in range(len(models[0])))
+            and adapter[:len(generic)] == generic
+            and convert == rt.tokens("{ match event { Ok(v) => v, Err(s) => make(s), } }")[0]
+            and message == rt.tokens("{ Value::Str(s) }")[0],
+            "jq.catch must pass the same value or the exact diagnostic string")
+
+    require(equation.splitlines() == [
+        "tryCatch [] g = []",
+        "tryCatch (emit x ∷ xs) g = emit x ∷ tryCatch xs g",
+        "tryCatch (fault e ∷ xs) g = g e",
+        "tryCatch (jump k ∷ xs) g = jump k ∷ tryCatch xs g",
+    ] and any("lowered (fault e ∷ xs) g = mark (g e) ++ (none ∷ lowered xs g)" in b
+              and "lowered (jump k ∷ xs) g = some (jump k) ∷ lowered xs g" in b
+              and "scope (none ∷ _) = []" in b and "scope (some x ∷ xs) = x ∷ scope xs" in b
+              and "pub try-lowering : (xs : Stream A) (g : A → Stream A) → "
+                  "scope (lowered xs g) ≡ tryCatch xs g" in b for b in model),
+            "jq.catch needs the private break after the first handler")
+    observation, _, conclusion = proof.rpartition(" in ")
+    require("BodyRun consume xs start it.args.body it.args.downstream it.args.handle.old → "
+            "Run (Escaped consume) (tryCatch xs handler) start it.after-match-body.value it.args.handle.new" in observation
+            and "Cause {𝓁} it.args.body it.args.downstream (some v) →" in observation
+            and "run-catch g.F-FnMut.post handler consume" in observation
+            and "runs step" in observation and "(observed jaq_identity (Token g.F-FnMut.post)" in conclusion
+            and conclusion.endswith("λ pass. (step none pass).lower)")
+            and has_local_theorem(bridge, "run-catch : (xs : Stream (CatchInput V)) (start : H) → "
+                "BodyRun post xs start body flag middle → Run (Escaped post) (tryCatch xs handler) start result last")
+            and any("Sent h v r flag k = post h (emit v) r k × Lift {0, ℓ} (flag ≡ true ↔ r ≢ Ok tt)" in b
+                    and "Sent h v (Ok tt) false next × BodyRun xs next body flag k" in b
+                    and "Sent h v (Err e) flag k × Lift {0, ℓ} (body ≡ Err e)" in b
+                    and "Cause {ℓ} body flag (some e) × k ≡ h" in b
+                    and "post h (jump i) r k ⊎ Lift {0, ℓ} (r ≡ Err (Break {ℓ} V i) × k ≡ h)" in b for b in bridge)
+            and any("visit middle v result last → Run post (handler v) middle result last" in b
+                    and "run-catch (fault e ∷ xs)" in b and "handler-run post (handler e)" in b
+                    and "run-catch (jump i ∷ xs)" in b and "inr (Break {ℓ} V i, inr record" in b for b in bridge),
+            "jq.catch needs the actual consumer, the handler run and a body break without a callback")
+
+    # Both uses of run-catch start by accepting 1. There is no callback
+    # transition for a jump, while the handler emits twice before failing.
+    require("CatchRecord h (emit (Ok n)) r k = r ≡ Ok tt × k ≡ h ++ (n ∷ [])" in bridge
+            and "CatchRecord _ (jump _) _ _ = ⊥" in bridge
+            and "handler-example v = emit v ∷ emit (Ok 18) ∷ fault (Ok 19) ∷ emit (Ok 20) ∷ []" in bridge,
+            "jq.catch needs the recording consumer and failing handler")
+    for name, event, result in [
+        ("catch-break", "jump 31", "[] (Err (Break {0} ℕ 31)) (1 ∷ [])"),
+        ("catch-error", "fault (Ok 17)", "[] (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ [])"),
+    ]:
+        statement = (f"{name} : Run (Escaped CatchRecord) (tryCatch (emit (Ok 1) ∷ {event} ∷ "
+                     f"emit (Ok 2) ∷ []) handler-example) {result}")
+        require(statement in bridge and any(b.startswith(f"{name} = run-catch CatchHandler handler-example CatchRecord ")
+                and "catch-first" in b for b in bridge), f"jq.catch needs the checked {name} instance")
+
+    concrete = native.get(("rjaq::eval::product", "catch_preserves_concrete_payloads_and_handler_failure"))
+    origins = native.get(("rjaq::eval::product", "catch_distinguishes_body_input_from_consumer_diagnostics"))
+    signal_checks = set(native_loss.checks(rt.tokens("""
+        assert!(matches!(result, Err(Signal::Error(Value::Int(17)))));
+        assert!(matches!(result, Err(Signal::Error(Value::Int(23)))));
+    """)))
+    break_checks = set(native_loss.checks(rt.tokens("""
+        assert_eq!(values, vec![1]);
+        assert!(matches!(flow, Err(Signal::Break(31))));
+    """)))
+    require(test.module == "rjaq::eval::product" and test.test == "catch_preserves_prefix_handler_input_and_stop"
+            and signal_checks <= test.calls.keys()
+            and calls(test.body, "each") and concrete and calls(concrete.body, "each")
+            and break_checks <= concrete.calls.keys() and calls(concrete.body, "next_input")
+            and origins and calls(origins.body, "each")
+            and calls(origins.body, "track_input"), "jq.catch needs native callback and diagnostic checks")
+    require(("try empty catch 9", b"", b"", "-nc", 0, b"") in examples
+            and ("label $out | ((try (1,break $out,2) catch 9),3)", b"", b"1\n", "-nc", 0, b"") in examples
+            and ('try (1,error("body"),3) catch (2,error("handler"))',
+                 b"", b"1\n2\n", "-nc", 5, b'Error: "handler"\n') in examples
+            and ("try ((try . catch 9) | error(.)) catch .", b"17\n23\n", b"17\n23\n") in examples
+            and ("try (1,error(.),2) catch .", b'17\n23\n{"n":7}\n{"n":8}\n[1,2]\n[2,1]\n',
+                 b'1\n17\n1\n23\n1\n{"n":7}\n1\n{"n":8}\n1\n[1,2]\n1\n[2,1]\n') in examples,
+            "jq.catch needs exact payloads, a failing handler and an escaping break")
+
+
+def proof_binding(key, binding, declarations, native, model, bridge, examples, sources):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -272,7 +411,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
                if word == "ensures" and declaration[i + 1] == clause]
     # The composition clauses refer to the result inside nested branches.
     # Check their complete token trees against the reviewed guarantees below.
-    require(len(matches) == 1 and (key in COMPOSITIONS or
+    require(len(matches) == 1 and (key in COMPOSITIONS or key == "jq.catch" or
             ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
@@ -312,6 +451,9 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
+    if key == "jq.catch":
+        check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
+                    bridge, model, native, sources)
     return matches[0], reference, item.calls
 
 
@@ -361,7 +503,7 @@ def inventory(data, sources):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
-        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples)
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, sources)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

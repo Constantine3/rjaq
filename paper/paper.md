@@ -114,7 +114,7 @@ for `jq.comma` and `jq.pipe`. The product path dispatches values and signals.
 Ordinary evaluation dispatches values and returns unhandled signals directly.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 4/13 (30.77%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 5/13 (38.46%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -124,6 +124,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
+| `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 <!-- /paper:proof -->
 
 [Main CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) verified the first four rules
@@ -145,6 +146,23 @@ stop       emit(1) fault(19) fault(17)
 The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
+
+### Catching a body error
+
+The `jq.catch` rule composes the per-result semantics in Table 5 with the fresh
+label of Table 3. The [model](../proofs/Semantics.antt) marks the end of the handler
+with a private token. Cutting the stream there preserves the successful prefix and
+skips the rest of the body. For `try (1,error({"n":7}),2) catch (.n,.n+1)`, this
+gives `1,7,8`. An empty body never enters the handler.
+
+Assuming finite body and handler runs, [`catch_step`](../src/eval/product.rt)
+passes the original value or a diagnostic message to the handler. A polymorphic
+adapter preserves the entire explicit value through the last move. The handler
+continues from the prefix. The [proof](../proofs/Lib.antt) treats the consumer
+signal in `try_emit` as opaque, preserving a downstream failure or stop intact. A body jump preserves its label without a
+callback. Replacing that jump by success compiles but fails `dispatch`. On
+`label $out | ((try (1,break $out,2) catch 9),3)` it adds `3` after `1`.
+Label lookup and optional filters remain outside this result.
 
 ### Interpreting coverage
 
