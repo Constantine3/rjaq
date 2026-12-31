@@ -489,3 +489,5 @@
 ## [在输入结束前读取 YAML](benchmark-history/yaml-stream.zh-CN.md#在输入结束前读取-yaml)
 
 ## [受限分组预算下的条件计数](benchmark-history/repeated-counts.zh-CN.md#受限分组预算下的条件计数)
+
+## [为条件计数留出分组空间](benchmark-history/repeated-counts.zh-CN.md#为条件计数留出分组空间)

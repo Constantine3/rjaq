@@ -575,3 +575,299 @@ After one warm-up, five measured rounds vary command order within each case and
 family using seed 617. A failed round, a 120-second timeout or exceeding 4 GiB
 RSS excludes that result. All observations remain available to the
 `audit.py` offline checker.
+
+## Keeping space for conditional counts
+
+With `--no-spill`, the number of unused sort slots could decide whether a
+conditional count succeeded. For three integer keys on Linux x86-64, the
+previous build printed 65 bytes at a budget of 343 bytes and failed
+at 344. The fourth slot cost 72 bytes. The updated build prints the same
+ordered array at every budget from 314 through 386. The grouping buffer
+peaks at 314 bytes throughout.
+
+```sh
+q='group_by(.k)|map({id:.[0].k,n:length,t:(map(select(.ok))|length)})'
+printf '%s\n' '{"k":0}' '{"k":1}' '{"k":2}' |
+  rjaq -cs --no-spill --max-group-bytes 344 --json-errors --group-stats "$q"
+```
+
+```json
+[{"id":0,"n":1,"t":0},{"id":1,"n":1,"t":0},{"id":2,"n":1,"t":0}]
+```
+
+The sorter releases the count index before reduction. For in-memory
+tallies it can then shrink the record vector to the occupied slots.
+If an incoming key competes with spare capacity earlier, it keeps one
+slot for that row and retries only if the allocation got smaller.
+The budget credits the actual change in capacity. The allocator can
+retain space. Writable spill and other payloads keep the existing policy.
+
+**Checking the limits**
+
+The [programs and commands](../benchmarks/tally-slots/programs.json)
+identify the release and both development builds by revision and SHA-256.
+The [boundary log](../benchmarks/tally-slots/boundaries.jsonl) contains
+308 calls per build. Each case ran on stdout and with a pre-existing
+`-o` destination. Each failure left stdout empty and the old file intact.
+
+| Keys | Budgets in bytes | Previous development build | Updated development build |
+| --- | --- | --- | --- |
+| `0,1,2` | 314–386 | Failed at 344–385, peaked at 386 on the last run | All 73 pass, peak 314 |
+| `0,1,2,0,1` | 487, 488 | Failed at 488 | Counts 2, 2, 1 at both limits, peak 458 |
+| `0,1,0,1,0,"x"` | 559, 560, 561 | Passed at 559, failed at 560 and 561 | All three pass, peak 531 |
+| `0,1,2,3,4` | 415, 416, 422 | `spill_disabled`, then two `group_budget_exceeded` errors | Same three errors |
+
+Appending `[1,]` to the three rows produced `invalid_input` on line 4 at
+byte 3 throughout the sweep. No successful call in that log spilled.
+These are charges against the grouping budget. Process RSS includes
+other allocations. The updated executable grew by 4,240 bytes.
+
+**Measurements on 2026-12-31**
+
+We repeated the preceding section’s conditional-count query using
+`group_by(.model)` and `select(.resolved)`. The two-key input (`two`)
+has 2,048 rows. The 34,320 rows of `high` include 1,700 keys, with two
+reappearing after many other groups. The complete SWE-smith trace
+(`public`) has 3,013 rows and 369,037,209 bytes. All three use Boolean
+outcomes. These workloads exercise normal grouping and spill alongside
+the small cases where the fix matters.
+
+The host ran Linux x86-64 on an AMD EPYC 7K83. We restricted each run to
+one or eight physical cores using CPU affinity. Command startup, parsing,
+grouping and writing to a regular file are timed. Input construction and
+output checks are separate. Each round shuffles 112 jobs with a generator
+seeded once at 617. We kept the warm-up and all five measured rounds.
+Cells show the median wall time in ms and median peak RSS in MiB,
+calculated separately. The changes use unrounded medians. Positive
+changes mean longer runs or more memory. Short commands are sensitive to
+machine load. Each run had a 120-second timeout and a 4 GiB RSS limit.
+
+`identical` reads a file on standard input using the same `-c -s` query.
+`native-file` gives rjaq the input path. The other development rows use
+a 65,536-byte grouping budget with statistics (`bounded`), without
+statistics (`stats-off`) or with statistics and `--no-spill` (`disabled`).
+`minimum` and `roomy` use 1,024 and 16,777,216 bytes respectively.
+Both builds exited with status 5 with `spill_disabled` and empty stdout on
+`disabled/high` in every round. We omit timing for that expected failure.
+
+The budget change shows up at the small boundaries. In the timed runs
+both builds charged 2,194 bytes for `two` and 2,244 for `public` with
+`--no-spill`. With spill enabled at the same limit, both charged 65,536
+bytes for `high`, spilled 974,084 bytes and wrote 593,506 more in three
+merge passes.
+
+On one core, `disabled/two` took 8.26% longer, while the median for
+`disabled/public` fell by 16.74%. With eight cores available those
+medians fell by 2.88% and 1.22%. Even the writable `bounded/high` case
+took 8.62% longer on one core and 5.51% longer on eight. The largest
+increase in median peak RSS was 0.070 MiB (`stats-off/public`, one core).
+These five-run medians do not establish a general speedup. The reliable
+gain here is the range of budgets that produce the complete result.
+
+**Development builds on one core**
+
+| Mode | Input | Before | After | Time change | RSS change |
+| --- | --- | --- | --- | --- | --- |
+| identical | two | 3.919 / 2.645 | 3.782 / 2.711 | -3.51% | +0.066 |
+| identical | high | 22.243 / 3.668 | 22.836 / 3.734 | +2.66% | +0.066 |
+| identical | public | 524.648 / 2.590 | 549.323 / 2.652 | +4.70% | +0.062 |
+| native-file | two | 3.823 / 2.629 | 3.681 / 2.629 | -3.73% | 0.000 |
+| native-file | high | 22.244 / 3.656 | 23.228 / 3.660 | +4.42% | +0.004 |
+| native-file | public | 530.340 / 2.637 | 531.676 / 2.641 | +0.25% | +0.004 |
+| bounded | two | 3.672 / 2.527 | 3.701 / 2.527 | +0.80% | 0.000 |
+| bounded | high | 65.509 / 2.887 | 71.154 / 2.895 | +8.62% | +0.008 |
+| bounded | public | 528.370 / 2.586 | 554.211 / 2.590 | +4.89% | +0.004 |
+| stats-off | two | 3.632 / 2.586 | 3.817 / 2.594 | +5.08% | +0.008 |
+| stats-off | high | 66.335 / 2.887 | 66.776 / 2.891 | +0.66% | +0.004 |
+| stats-off | public | 522.956 / 2.582 | 522.767 / 2.652 | -0.04% | +0.070 |
+| disabled | two | 3.748 / 2.590 | 4.058 / 2.586 | +8.26% | -0.004 |
+| disabled | public | 620.849 / 2.586 | 516.901 / 2.586 | -16.74% | 0.000 |
+| minimum | two | 12.256 / 2.590 | 12.196 / 2.535 | -0.49% | -0.055 |
+| roomy | two | 3.601 / 2.621 | 3.910 / 2.688 | +8.61% | +0.066 |
+
+**Development builds on eight cores**
+
+| Mode | Input | Before | After | Time change | RSS change |
+| --- | --- | --- | --- | --- | --- |
+| identical | two | 3.832 / 2.645 | 3.787 / 2.711 | -1.18% | +0.066 |
+| identical | high | 21.257 / 3.672 | 22.378 / 3.676 | +5.27% | +0.004 |
+| identical | public | 501.550 / 2.711 | 499.463 / 2.652 | -0.42% | -0.059 |
+| native-file | two | 3.695 / 2.633 | 3.977 / 2.633 | +7.65% | 0.000 |
+| native-file | high | 21.525 / 3.660 | 22.974 / 3.723 | +6.73% | +0.062 |
+| native-file | public | 512.688 / 2.633 | 502.210 / 2.637 | -2.04% | +0.004 |
+| bounded | two | 3.660 / 2.586 | 3.586 / 2.590 | -2.01% | +0.004 |
+| bounded | high | 61.928 / 2.887 | 65.342 / 2.895 | +5.51% | +0.008 |
+| bounded | public | 506.606 / 2.586 | 498.641 / 2.586 | -1.57% | 0.000 |
+| stats-off | two | 3.642 / 2.590 | 3.828 / 2.527 | +5.09% | -0.062 |
+| stats-off | high | 62.051 / 2.949 | 63.603 / 2.887 | +2.50% | -0.062 |
+| stats-off | public | 524.670 / 2.590 | 500.093 / 2.586 | -4.68% | -0.004 |
+| disabled | two | 3.802 / 2.590 | 3.692 / 2.594 | -2.88% | +0.004 |
+| disabled | public | 504.576 / 2.586 | 498.418 / 2.590 | -1.22% | +0.004 |
+| minimum | two | 11.799 / 2.598 | 12.024 / 2.656 | +1.91% | +0.059 |
+| roomy | two | 3.671 / 2.621 | 3.689 / 2.625 | +0.49% | +0.004 |
+
+**Which commands can count these outcomes?**
+
+We checked the current documentation and releases for this workload on
+2026-12-31. We verified the stable rjaq executable against its release
+and formula. Its rows below are separate from both development builds.
+The [probe environment](../benchmarks/tally-slots/pilot.json) and
+[187 probe runs](../benchmarks/tally-slots/pilot.jsonl) include 35 command
+configurations, counting both builds and the extra DuckDB and tq settings.
+All 27 configurations admitted to timing matched both the Boolean and
+escaped-key examples with their declared framing. Only 16 of 35 matched
+the missing-key example, and 16 matched the truthiness example. On a
+malformed final line, 24 exited nonzero with empty stdout. This last
+check says nothing about their error messages or input locations.
+
+zq returned the wrong totals for `two` and exited 139 for `high` and
+`public`. jsift produced different bytes for all three inputs. The
+conversion in dasel and the projections or lookups in jdx, jg, jj, jp
+and jql did not produce matching grouped counts. We excluded those eight
+commands from the timed rounds.
+
+The [supplementary checks](../benchmarks/tally-slots/extra.json) on 2026-12-31 include 39 untimed
+probes. [Nushell](https://www.nushell.sh/commands/docs/group-by.html)
+matched all four valid examples byte for byte after sorting missing keys
+first. It rejected the malformed tail with empty stdout. We used its native
+query for the comparison.
+
+On Boolean input, [jonq](https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/jonq/generator.py#L94-L148)
+returned zero for every sum and included false values in the field count.
+Its generated jq treated nested `CASE` expressions as field names.
+[flatjsonl](https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336)
+projected one key per row. Neither qualified for timing. We checked four
+more tools from their releases and documentation. jqp expects an
+interactive session and jless supports browsing and search. gron needs
+another program to group rows, and PyYAML leaves the counts to the caller.
+
+**Released tools**
+
+The remaining rows use each project's native query with a file path
+(`native-file`) or a file on standard input (`native-stdin-file`), or
+the same arguments on standard input (`identical`). We checked three
+other output formats separately (`framed`). gojq sorts the fields,
+qsv omits the final newline and dsq wraps its rows. DuckDB ran with
+its default thread setting and with one or eight threads requested.
+The extra tq command raises the token limit to 128 MiB.
+
+A timing appears only when the command produced the expected bytes in
+all six runs for that input and framing. The last three columns summarize the separate checks for missing
+keys, truthy values and rejection with empty stdout. A cross means that
+particular check failed. A valid timing on Boolean data establishes
+equivalence only for that workload and output format.
+
+For each CPU setting, 110 of 112 jobs matched in all six rounds. The
+other two were the expected `disabled/high` errors in the development
+builds. All admitted released commands matched on all three timed inputs.
+The probe failures above are still part of the record.
+
+**Released tools on one core**
+
+| Mode | Command | two | high | public | Missing | Truth | Late |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| identical | jaq | 8.644 / 14.602 | 97.834 / 34.727 | 2860.577 / 791.480 | ✓ | ✓ | ✓ |
+| identical | jq | 9.671 / 3.340 | 132.906 / 23.566 | 3912.064 / 593.598 | ✓ | ✓ | ✓ |
+| identical | qj | 7.272 / 11.168 | 54.290 / 23.129 | 474.051 / 503.121 | ✓ | ✓ | ✓ |
+| identical | rjaq | 3.674 / 2.645 | 22.897 / 3.730 | 574.217 / 2.648 | ✓ | ✓ | ✓ |
+| identical | sjq | 8.752 / 3.719 | 127.296 / 32.500 | 1635.552 / 1422.434 | ✓ | ✓ | × |
+| native-stdin-file | nu | 21.943 / 31.105 | 207.775 / 43.258 | 1507.411 / 31.848 | ✓ | ✓ | ✓ |
+| native-stdin-file | sq | 773.688 / 100.254 | 1061.532 / 99.445 | 6637.789 / 1633.512 | ✓ | × | ✓ |
+| native-file | duckdb | 59.755 / 48.410 | 63.899 / 54.258 | 483.754 / 129.875 | × | × | × |
+| native-file | duckdb-eight | 58.163 / 48.172 | 66.039 / 52.066 | 515.883 / 217.379 | × | × | × |
+| native-file | duckdb-single | 56.060 / 48.469 | 63.991 / 54.273 | 472.061 / 93.875 | × | × | × |
+| native-file | fq | 1859.424 / 49.969 | 45871.234 / 61.082 | 7938.633 / 2962.266 | × | ✓ | ✓ |
+| native-file | fx | 15.329 / 16.738 | 155.643 / 67.266 | 8167.051 / 2932.961 | × | × | ✓ |
+| native-file | jello | 59.685 / 22.535 | 168.835 / 23.086 | 1944.565 / 26.086 | × | × | ✓ |
+| native-file | logq | 4.124 / 6.828 | 11.230 / 6.898 | 1119.164 / 6.750 | × | ✓ | ✓ |
+| native-file | mlr | 36.807 / 33.055 | 183.308 / 81.602 | 5473.566 / 748.246 | × | × | × |
+| native-file | polars | 217.619 / 64.664 | 222.692 / 67.102 | 818.345 / 421.605 | ✓ | × | ✓ |
+| native-file | qq | 18.114 / 30.359 | 130.694 / 64.621 | 31618.505 / 1287.449 | ✓ | ✓ | × |
+| native-file | rjaq | 3.641 / 2.570 | 23.021 / 3.656 | 519.867 / 2.637 | ✓ | ✓ | ✓ |
+| native-file | super | 25.202 / 39.840 | 54.905 / 46.605 | 572.435 / 699.309 | × | × | ✓ |
+| native-file | tq | 19.545 / 20.055 | 92.569 / 40.094 | 1251.469 / 633.934 | ✓ | ✓ | ✓ |
+| native-file | tq-raised | 20.696 / 20.469 | 94.887 / 40.254 | 1287.424 / 632.336 | ✓ | ✓ | ✓ |
+| native-file | trdsql | 11.650 / 12.277 | 72.864 / 18.453 | 4897.850 / 149.844 | × | × | ✓ |
+| native-file | yq | 139.138 / 36.730 | 2791.886 / 405.738 | 8766.974 / 2535.469 | ✓ | ✓ | ✓ |
+| framed | dsq | 44.358 / 51.633 | 210.498 / 74.211 | 55352.559 / 2255.840 | ✓ | × | ✓ |
+| framed | gojq | 9.960 / 7.582 | 131.773 / 35.840 | 3463.933 / 665.914 | ✓ | ✓ | ✓ |
+| framed | qsv | 22.032 / 56.801 | 33.050 / 59.438 | 748.338 / 412.770 | × | × | ✓ |
+
+**Released tools on eight cores**
+
+| Mode | Command | two | high | public | Missing | Truth | Late |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| identical | jaq | 8.847 / 14.805 | 93.331 / 34.754 | 2515.411 / 786.531 | ✓ | ✓ | ✓ |
+| identical | jq | 9.834 / 3.328 | 128.192 / 23.547 | 3612.613 / 593.594 | ✓ | ✓ | ✓ |
+| identical | qj | 7.102 / 11.137 | 52.124 / 23.164 | 431.964 / 503.105 | ✓ | ✓ | ✓ |
+| identical | rjaq | 3.827 / 2.645 | 22.738 / 3.668 | 533.161 / 2.652 | ✓ | ✓ | ✓ |
+| identical | sjq | 8.100 / 3.719 | 115.709 / 32.496 | 1605.108 / 1422.434 | ✓ | ✓ | × |
+| native-stdin-file | nu | 21.710 / 30.922 | 199.810 / 43.191 | 1439.955 / 31.816 | ✓ | ✓ | ✓ |
+| native-stdin-file | sq | 707.913 / 100.508 | 1056.413 / 99.270 | 4848.754 / 1647.848 | ✓ | × | ✓ |
+| native-file | duckdb | 52.136 / 49.785 | 63.316 / 54.402 | 246.886 / 113.211 | × | × | × |
+| native-file | duckdb-eight | 52.097 / 48.480 | 60.378 / 52.586 | 133.499 / 249.426 | × | × | × |
+| native-file | duckdb-single | 52.945 / 48.523 | 59.954 / 54.234 | 401.722 / 93.945 | × | × | × |
+| native-file | fq | 1202.483 / 42.305 | 27692.944 / 50.844 | 7117.250 / 3121.824 | × | ✓ | ✓ |
+| native-file | fx | 13.428 / 16.770 | 123.199 / 64.441 | 5393.666 / 2085.812 | × | × | ✓ |
+| native-file | jello | 57.558 / 22.461 | 160.192 / 23.035 | 1600.216 / 26.102 | × | × | ✓ |
+| native-file | logq | 3.692 / 6.832 | 10.763 / 6.898 | 216.657 / 12.098 | × | ✓ | ✓ |
+| native-file | mlr | 26.166 / 33.336 | 124.871 / 72.867 | 4931.149 / 696.652 | × | × | × |
+| native-file | polars | 204.248 / 68.238 | 203.591 / 72.402 | 346.161 / 486.605 | ✓ | × | ✓ |
+| native-file | qq | 15.858 / 30.914 | 102.294 / 62.266 | 30067.827 / 1288.590 | ✓ | ✓ | × |
+| native-file | rjaq | 3.745 / 2.633 | 22.311 / 3.656 | 492.945 / 2.695 | ✓ | ✓ | ✓ |
+| native-file | super | 22.193 / 40.984 | 39.014 / 49.309 | 512.174 / 764.430 | × | × | ✓ |
+| native-file | tq | 8.583 / 19.984 | 72.862 / 48.031 | 1305.292 / 625.008 | ✓ | ✓ | ✓ |
+| native-file | tq-raised | 8.350 / 20.367 | 71.577 / 46.285 | 1283.977 / 625.598 | ✓ | ✓ | ✓ |
+| native-file | trdsql | 9.694 / 12.785 | 65.569 / 18.711 | 4743.210 / 241.754 | × | × | ✓ |
+| native-file | yq | 94.528 / 33.070 | 1617.576 / 352.848 | 5969.255 / 1942.957 | ✓ | ✓ | ✓ |
+| framed | dsq | 40.504 / 52.203 | 144.830 / 67.832 | 48170.020 / 3046.398 | ✓ | × | ✓ |
+| framed | gojq | 9.542 / 7.852 | 106.632 / 33.191 | 2913.184 / 607.848 | ✓ | ✓ | ✓ |
+| framed | qsv | 23.734 / 61.492 | 30.368 / 66.094 | 171.914 / 468.172 | × | × | ✓ |
+
+**Replay**
+
+The [one-core environment](../benchmarks/tally-slots/single.json) and
+[one-core samples](../benchmarks/tally-slots/single.jsonl), the
+[eight-core environment](../benchmarks/tally-slots/eight.json) and
+[eight-core samples](../benchmarks/tally-slots/eight.jsonl) include every
+warm-up, failure and measured run. From the repository root, check the
+[summaries](../benchmarks/tally-slots/summary.json) offline without
+installing any of the surveyed commands.
+
+```sh
+set -e
+d=docs/benchmarks/tally-slots
+summary=$(mktemp)
+trap 'rm -f "$summary"' EXIT
+python3 -EB "$d/verify.py" > "$summary"
+cmp "$summary" "$d/summary.json"
+```
+
+To take new measurements, build both development commits recorded in
+`programs.json` with the indicated command. Compare both the CLI and test
+harness to their respective `.verdict` files. Fill in a private copy of
+the [path map](../benchmarks/tally-slots/paths.example.json) for all
+programs, loaders and Polars wheels. Use absolute paths. Prepare `TRACES`
+from the pinned public inputs with the conversion command in the preceding
+section. The sampler checks input hashes, tool identities and the selected
+CPU mask. It uses the repository's GNU time invocation at `/usr/bin/time`.
+That path was absent on this host, so an external Python startup hook
+resolved it to the GNU time executable whose SHA-256 appears in each run
+manifest. Use the standard path for the commands below.
+
+Set `PATHS`, `BEFORE`, `AFTER` and `TRACES` to the map, the two CLIs and
+the trace file. Choose a new
+directory as `OUT` and select available CPUs on the same socket. Each
+sampler invocation creates the metadata next to its raw output.
+
+```bash
+set -eu
+d=docs/benchmarks/tally-slots
+mkdir "$OUT"
+cp "$d"/{sample.py,boundaries.py,verify.py,programs.json} "$OUT"
+python3 -EB "$OUT/boundaries.py" "$BEFORE" "$AFTER" "$OUT/boundaries.jsonl"
+python3 -EB "$OUT/sample.py" "$PATHS" "$TRACES" "$OUT/pilot.jsonl" 26 --probes
+python3 -EB "$OUT/sample.py" "$PATHS" "$TRACES" "$OUT/single.jsonl" 0
+python3 -EB "$OUT/sample.py" "$PATHS" "$TRACES" "$OUT/eight.jsonl" 0 2 4 6 8 10 12 14
+python3 -EB "$OUT/verify.py" > "$OUT/summary.json"
+```

@@ -21,6 +21,7 @@ src/aggregate/groups.rt	impl Grouping::summary_flag	0	3	1	7894721d53cd854834a252
 src/aggregate/spill.rt	can_index_count	0	2	1	cc04f4eac1f3de67f77de9b8af03947c2ebd6064189a31df2e62ee81bfb304cd
 src/aggregate/spill.rt	disk	0	3	0	823e379b668945781ffb591d6ad23f96d6f8fc39c2c61720e2e28099a1610cfb
 src/aggregate/spill.rt	fits	0	2	1	76cb12fec7c76d71b8699c2ba266928178ab509d31c16ed0ba9bde930257d168
+src/aggregate/spill.rt	impl Buffer::trim_tallies	0	3	0	82d4d21779d3be3536432c9ac47bee7bf52ba16ca7b80619196aa26b8aac1f2f
 src/aggregate/summary.rt	impl Node::has_folds	0	1	0	d1735b6ab4a7087a79453f6054e8758dd3c3252b003ebf6a076f93f668b1c1dd
 src/aggregate/winner.rt	position	0	2	1	64c0fb583522e6a6093dca014258d0efc5ca80e7904888cce3009d59f62fdee8
 src/bigint/block.rt	add	0	2	1	bb82f7c9505ee739f94a1de9cfbc10533afbe26a0c4edbebf2024e310adfa730
@@ -42,7 +43,10 @@ src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a1
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
 src/builtins.rt	arg	0	2	0	d2412c842ca2f0ad91b499fc623d904aa708df84bda75ce256ca4eb388fab196
 src/builtins.rt	array	0	1	0	415550c836e39ceac059e65a2c6d4c1f1d29f59c457aa0c717ff281d61bb9498
+src/builtins.rt	finite	0	2	0	3f099dacb3e63537338f441c82cf5e6fe547ae4087d2c75f9f6c881b9818a37b
+src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a6a52ae171d25bee
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
+src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
 src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
@@ -109,6 +113,8 @@ src/cli_formats/text/scalar_rules.rt	reject_radix_sign	0	3	1	f6c4c10ab75412b2c06
 src/cli_formats/text/toml_lines.rt	quote_run	0	4	1	8824208f53899830984d6b5891778fa5177c28cfec47e8d94f3e37e4df24481a
 src/cli_formats/text/yaml_lines.rt	inside_entry	0	1	1	f8d24febb9eccbd389294041af6e4538b09be9e2f7d46c6f87c76f5dee247756
 src/cli_formats/text/yaml_stream.rt	starts_next_document	0	5	1	6446411839751474fc317325290b1c4abbbc9feeef19f4f12e0c259f4e7ea28a
+src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::before	0	3	1	cda381d9aafcba1645f4384e688c7a3188fdac3783e45bf1d212e635cb3210ed
+src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::quoted	0	3	1	1a9f6b71e73714f7a3a58ab8a41323ed68f929e3d8ac961fd6d70b37833eb63a
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::require	0	3	1	8ab16967b702dc7ccde416387641731b42221b82a804383c4a003f7e818ef77c
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::take	0	3	1	ee6ac76d22a6af576f8f9ce3964885748f10715bb7b7e162c159bb75a476412e
 src/cli_formats/xml.rt	name_extra	0	1	1	a83745b00a5025b52bf2a39b6b384a6c3aaf25e7cd19ff29f794d039a51322a4
@@ -116,6 +122,7 @@ src/cli_formats/xml.rt	name_start	0	1	1	831e3cdc147e75b32feb4b093ebb1cd7d547d3c0
 src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b63434245418a63992c27
 src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
 src/cli_modules.rt	impl Header < '_ >::advance	0	2	1	d43e7f1af9393f419accd6b1d67dda479a326bf758beb723e1a28cfd61aca4d8
+src/cli_modules.rt	impl Header < '_ >::eat	0	2	0	503ce72fbd659fcfed2b6c063359efefbc1bcc487cd4826fe70f2a9331474856
 src/cli_modules.rt	impl Header < '_ >::location	0	2	1	9d7122e76daeac0c6ccb17a2835e323c996811008c74fa6b3ebdcc4f958f4eab
 src/cli_modules.rt	impl Header < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4cc3d94cebbac7e56adee387e92535
 src/cli_modules.rt	impl Header < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
@@ -189,7 +196,10 @@ src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
 src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc
+src/parser.rt	impl Lexer < '_ >::at	0	2	1	7d2efd933b24449dd3f4c81914f8d13153b6f8b17b91774aacd46e763033dffc
+src/parser.rt	impl Lexer < '_ >::eat	0	2	0	6c15a472526781ee9e3885045bbbeb8c198d344ea4e6cc6b6d94897aafe70dcf
 src/parser.rt	impl Lexer < '_ >::peek	0	1	1	e628daa15e54b28aab07b092235228f158f18411e7d13760f2b3b07f14d43a5c
+src/parser.rt	impl Lexer < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4cc3d94cebbac7e56adee387e92535
 src/parser.rt	impl Lexer < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463

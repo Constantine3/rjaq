@@ -29,10 +29,14 @@ from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
 from Rattle.rjaq.crate.needs use cli_formats-infer-returns-clause-extension-goal
+from Rattle.rjaq.crate.needs use cli_modules-impl-Header-eat-returns-clause-keyword-goal
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 
 from Rattle.rjaq.crate.needs use
+    parser-impl-Lexer-at-returns-clause-matched-goal,
+    parser-impl-Lexer-eat-returns-then-not-at-clause-consumed-goal,
+    parser-impl-Lexer-eat-returns-clause-consumed-goal,
     parser-after_space-returns-then-not-starts_with-clause-forward-goal,
     parser-after_space-returns-then-not-starts_with-clause-invalid-goal,
     parser-after_space-returns-then-not-starts_with-clause-token-goal,
@@ -252,6 +256,27 @@ cli_modules-impl-Header-space-returns-clause-bound it =
     let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
     rw adopted it.after_space-pos.ensures.bound
 
+-- At or beyond EOF there is no byte to test with word.
+pub parser-impl-Lexer-at-returns-clause-matched {𝓁} :
+    parser-impl-Lexer-at-returns-clause-matched-goal {𝓁}
+parser-impl-Lexer-at-returns-clause-matched it =
+    let text = it.args.self.now.text.now in
+    let end = it.args.self.now.pos + length it.args.keyword.now in
+    grind (lengths, get_elem?-eq-none text {n = end})
+
+-- Both branches start at the cursor returned by space.
+pub parser-impl-Lexer-eat-returns-then-not-at-clause-consumed {𝓁} :
+    parser-impl-Lexer-eat-returns-then-not-at-clause-consumed-goal {𝓁}
+parser-impl-Lexer-eat-returns-then-not-at-clause-consumed it =
+    (it.borrow-space.new.pos, it.space.ensures.bound, it.space.ensures.forward,
+     it.space.ensures.invalid, it.space.ensures.token, grind, grind, grind)
+
+pub parser-impl-Lexer-eat-returns-clause-consumed {𝓁} :
+    parser-impl-Lexer-eat-returns-clause-consumed-goal {𝓁}
+parser-impl-Lexer-eat-returns-clause-consumed it =
+    (it.borrow-space.new.pos, it.space.ensures.bound, it.space.ensures.forward,
+     it.space.ensures.invalid, it.space.ensures.token, grind, grind, grind)
+
 -- Supply the actual extension bytes as the witness before checking the dispatch.
 extension_cases : {A B : Type 0} (ext : Option A)
     → (ext ≡ none → B) → ((v : A) → ext ≡ some v → B) → B
@@ -263,6 +288,17 @@ cli_formats-infer-returns-clause-extension it =
     extension_cases it.extension.result
       (λ empty. inl (grind_qf, grind_qf))
       (λ ext found. inr (ext.bytes.now, grind_qf, grind_qf))
+
+-- Use the cursor returned by space and its actual suffix as the witnesses.
+pub cli_modules-impl-Header-eat-returns-clause-keyword {𝓁} :
+    cli_modules-impl-Header-eat-returns-clause-keyword-goal {𝓁}
+cli_modules-impl-Header-eat-returns-clause-keyword it =
+    let suffix = it.rest-rest.result.now in
+    let width = length it.args.term.now in
+    (it.borrow-space.new.pos, suffix,
+     it.space.ensures.bound, it.space.ensures.forward, it.space.ensures.invalid,
+     it.space.ensures.token, grind, grind,
+     grind (lengths, get_elem?-eq-none suffix {n = width}), grind (lengths), grind)
 
 -- Count one start per encoded scalar, irrespective of its byte width.
 count_one : (c : ℕ) (back : List ℕ) → IsScalar c → starts_in (encode c ++ back) ≡ 1 + starts_in back

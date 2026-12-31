@@ -373,21 +373,67 @@ fn type_labels_are_strings_for_every_variant() {
     }
 }
 
-// jaq defines isfinite as isnumber and (isinfinite | not), so it accepts NaN.
-fn infinite(v: &Value) -> bool {
+// The Value model in ops keeps the tags but omits Int, Decimal and Float
+// payloads. Check zero, conversion and floating-point behavior natively.
+fn infinite(v: &Value) -> bool
+    ensures floating { result ≡ true → 5 ≤ v.now.0 × v.now.0 ≤ 6 }
+{
     matches!(v, Float(_) | Decimal(_)) && matches!(number(v), Ok(x) if x.is_infinite())
 }
 
-fn finite(v: &Value) -> bool {
+// jaq defines isfinite as isnumber and (isinfinite | not), so it accepts NaN.
+fn finite(v: &Value) -> bool
+    ensures numeric { result ≡ true → 3 ≤ v.now.0 × v.now.0 ≤ 6 }
+    ensures integer { 3 ≤ v.now.0 → v.now.0 ≤ 4 → result ≡ true }
+{
     type_name(v) == "number" && !infinite(v)
 }
 
-fn normal(v: &Value) -> bool {
+fn normal(v: &Value) -> bool
+    ensures numeric { result ≡ true → 3 ≤ v.now.0 × v.now.0 ≤ 6 }
+    ensures big { v.now.0 ≡ 4 → result ≡ true }
+{
     match v {
         Int(i) => *i != 0,
         Float(_) | Decimal(_) => matches!(number(v), Ok(x) if x != 0.0 && x.is_finite()),
         Big(_) => true,
         _ => false,
+    }
+}
+
+#[test]
+#[unconfined]
+fn numeric_filters_distinguish_infinities_zero_and_nan() {
+    // isinfinite, isfinite, isnormal
+    let nonzero = (false, true, true);
+    let finite_only = (false, true, false);
+    let infinity = (true, false, false);
+    let other = (false, false, false);
+    for (input, (inf, fin, norm)) in [
+        (Int(0), finite_only), (Int(-1), nonzero), (Int(i64::MAX), nonzero),
+        (Big("9223372036854775808".to_string()), nonzero),
+        (Float(0.0), finite_only), (Float(-0.0), finite_only),
+        (Float(f64::from_bits(1)), nonzero), (Float(-1.5), nonzero),
+        (Float(f64::INFINITY), infinity), (Float(f64::NEG_INFINITY), infinity),
+        (Float(f64::NAN), finite_only),
+        (Decimal("-0.0".to_string()), finite_only), (Decimal("0.25".to_string()), nonzero),
+        (Decimal("5e-324".to_string()), nonzero), (Decimal("1e-500".to_string()), finite_only),
+        (Decimal("-1e500".to_string()), infinity), (Decimal("invalid".to_string()), finite_only),
+        (Null, other), (Bool(false), other), (Bool(true), other),
+        (Str("1".to_string()), other), (Bytes(b"1".to_vec()), other), (Raw(vec![255]), other),
+        (Value::array(vec![]), other), (Value::object(vec![]), other),
+        (Value::map(vec![(Int(1), Null)]), other),
+    ] {
+        for (name, expected) in [("isinfinite", inf), ("isfinite", fin), ("isnormal", norm)] {
+            let mut results = Vec::new();
+            call(name, &[], &input, &mut |v| {
+                results.push(v.clone());
+                Ok(())
+            }).unwrap();
+            assert!(matches!(results.as_slice(), [Bool(b)] if *b == expected));
+        }
+        assert_eq!(selects("finites", &input), Some(fin));
+        assert_eq!(selects("normals", &input), Some(norm));
     }
 }
 

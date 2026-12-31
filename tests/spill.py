@@ -409,6 +409,22 @@ def conditional_count_limits(root, query):
         assert stats["output_bytes"] == len(out)
         assert 0 < stats["peak_accumulator_bytes"] <= stats["peak_bytes"] <= stats["limit_bytes"] == limit
         assert not stats["materialized"] and not list(root.iterdir())
+        if "--no-spill" in policy:
+            assert stats["spill_bytes"] == stats["merge_write_bytes"] == stats["merge_passes"] == 0
+
+    # A larger budget can admit a spare sort slot when the last key arrives.
+    three = [dict(k=i) for i in range(3)]
+    for limit in range(314, 387):
+        check(three, [dict(id=i, n=1, t=0) for i in range(3)], limit, "--no-spill")
+    for limit in (487, 488):
+        check([dict(k=i) for i in (0, 1, 2, 0, 1)],
+              [dict(id=i, n=n, t=0) for i, n in enumerate((2, 2, 1))], limit, "--no-spill")
+
+    # At 560 bytes the fifth row reserves seven slots. Drop only the unused
+    # seventh slot so the pending sixth key can own its string.
+    for limit in (559, 560, 561):
+        check([dict(k=i) for i in (0, 1, 0, 1, 0, "x")],
+              [dict(id=i, n=n, t=0) for i, n in ((0, 3), (1, 2), ("x", 1))], limit, "--no-spill")
 
     for n, low, high in [(3, 345, 349), (5, 415, 423), (17, 2287, 2307)]:
         rows = [dict(k=i) for i in range(n)]
@@ -436,14 +452,17 @@ def conditional_count_limits(root, query):
         event = json.loads(result[2])
         assert result[:2] == (status, b"") and event["code"] == code, result
         if code == "invalid_input":
-            assert (event["line"], event["byte"]) == (6, 3)
+            assert (event["line"], event["byte"]) == (data.count(b"\n"), 3)
         assert dest.read_bytes() == b"original\n" and list(root.iterdir()) == [dest]
 
     data = wire(dict(k=i) for i in range(5))
     missing = str(root / "missing")
     reject(data, 71, 5, "group_budget_exceeded")
     reject(data, 415, 5, "spill_disabled", "--no-spill")
-    reject(data, 416, 5, "group_budget_exceeded", "--no-spill")
+    for limit in (416, 422):
+        reject(data, limit, 5, "group_budget_exceeded", "--no-spill")
+    for limit in (314, 343, 344, 385, 386):
+        reject(wire(three) + b'[1,]\n', limit, 5, "invalid_input", "--no-spill")
     reject(data, 416, 5, "group_limit_exceeded", "--max-groups", "2")
     reject(data, 416, 2, "spill_io_error", "--spill-dir", missing)
     # At 415 the sorter spills before reaching the malformed suffix.
