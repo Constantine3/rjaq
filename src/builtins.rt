@@ -408,10 +408,27 @@ fn selects(name: &str, v: &Value) -> Option<bool> {
     })
 }
 
-pub(crate) fn size(n: usize) -> Value {
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
+#[total]
+pub(crate) fn size(n: usize) -> Value
+    ensures fits { n < 2 ^ 63 → result.0 ≡ 3 }
+    ensures large { 2 ^ 63 ≤ n → result ≡ (4, of_natural n) }
+{
     match i64::try_from(n) {
         Ok(i) => Int(i),
         Err(_) => Big(n.to_string()),
+    }
+}
+
+#[test]
+fn size_preserves_the_count_without_allocating_the_collection() {
+    let limit = i64::MAX as usize;
+    for n in [0, 1, limit - 1, limit] {
+        assert!(matches!(size(n), Int(i) if i as i128 == n as i128));
+    }
+    for n in [limit + 1, usize::MAX] {
+        assert!(matches!(size(n), Big(s) if s == n.to_string()));
     }
 }
 
