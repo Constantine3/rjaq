@@ -98,7 +98,8 @@
     "docs/ai-benchmarks.md": {
       "measuring-rjaq-on-ai-logs": "用-ai-日志测量-rjaq-性能",
       "measurement-log": "测量记录",
-      "stable-releases": "历史稳定版"
+      "stable-releases": "历史稳定版",
+      "timing-ordered-jsonl-workers": "按序输出的-jsonl-工作线程计时"
     },
     "docs/benchmark-history/event-paths.md": {
       "signed-components-of-event-paths": "事件路径中的有符号分量",
@@ -515,6 +516,13 @@
       "docs/benchmarks/delimited-projection/extras/escaped.json",
       "@0104ee9fde1be845faf15ed573096ef7bbee6e6e/docs/benchmarks/stable-tools.json"
     ],
+    "timing-ordered-jsonl-workers": [
+      2,
+      "docs/benchmarks/jsonl-workers/evidence.json",
+      "docs/benchmarks/jsonl-workers/controls.json",
+      "docs/benchmarks/jsonl-workers/probes.jsonl",
+      "docs/benchmarks/jsonl-workers/samples.jsonl"
+    ],
     "comparing-long-log-memory-and-spill": [
       2,
       "docs/benchmarks/paired-builds/prior.json",
@@ -565,6 +573,7 @@
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#timing-ordered-jsonl-workers",
       "#counting-outcomes-under-a-grouping-budget",
       "#reading-yaml-before-eof",
       "#skipping-wide-csv-and-tsv-fields",
@@ -641,6 +650,7 @@
     ],
     "docs/release-ci.md": ["#choosing-comparison-tools"],
     "docs/roadmap.md": ["#", "@a2b17535d960bd75c0a0a2071c7fb536d6c69963/docs/roadmap.md"],
-    "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"]
+    "docs/stable-comparison.md": ["docs/benchmarks/latency-2026-12-31/manifest.json", "docs/benchmarks/latency-2026-12-31/samples.jsonl", "#stable-releases", "#measurement-log", "#reproduce-the-comparison"],
+    "tests/jsonl_order.md": ["docs/benchmarks/jsonl-workers/evidence.json", "docs/benchmarks/jsonl-workers/run.py", "docs/benchmarks/jsonl-workers/controls.json", "docs/benchmarks/jsonl-workers/probes.jsonl", "docs/benchmarks/jsonl-workers/samples.jsonl"]
   }
 }
