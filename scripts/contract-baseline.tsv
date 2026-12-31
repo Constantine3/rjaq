@@ -41,7 +41,10 @@ src/bigint/limb.rt	multiply	1	3	1	11c4ca0a714b70a7c7afb62166be9fd2d89329841d0df6
 src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a194a988c356362e7
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
 src/builtins.rt	array	0	1	0	415550c836e39ceac059e65a2c6d4c1f1d29f59c457aa0c717ff281d61bb9498
+src/builtins.rt	finite	0	2	0	3f099dacb3e63537338f441c82cf5e6fe547ae4087d2c75f9f6c881b9818a37b
+src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a6a52ae171d25bee
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
+src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
 src/builtins.rt	type_name	0	6	1	e93947727130aa056cd30d3c646c4f5d79c6efb934a22ac192bc94a0d8dfe25f
 src/builtins.rt	type_value	0	6	1	736256283c5503779933520f18ab0d31d7e00b64d35e76db40027ac06016df0a
