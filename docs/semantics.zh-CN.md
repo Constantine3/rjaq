@@ -159,5 +159,11 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 [构建脚本](../scripts/paper_pdf.py)将固定的 [Pandoc](https://github.com/jgm/pandoc/releases)、
 [Typst](https://github.com/typst/typst/releases) 和 [Noto Serif SC](https://github.com/notofonts/noto-cjk)
 文件下载到 `out/paper-tools`。每次使用都会核对 SHA-256 摘要。备好缓存后，可传入 `--offline` 禁止下载。
-检查 `out/paper` 中的两份 PDF。托管的 `core` 会对每份文件构建两次并逐字节比对。
-带标签的正式文件见[发布手册](releasing.zh-CN.md)。
+[排版模板](../scripts/paper.typ)采用 arXiv 风格的单栏预印本版式。
+两种语言带编号的 `math` 公式块须完全一致。逐条核对正文引文与 BibTeX 记录的版本，
+检查表题是否在表格上方、图注是否在图形下方。
+若分页有变，请逐页复核两版布局，再更新模板中的页数。
+
+检查 `out/paper` 中的两份 PDF。构建脚本以 PDF/A-2u 为目标格式，使用最近一次测量的 UTC 日期
+生成可复现的文件元数据。托管的 `core` 会对每份文件构建两次并逐字节比对。
+带标签的正式文件见[发布手册](releasing.zh-CN.md)。发布流程不会向 arXiv 投稿。

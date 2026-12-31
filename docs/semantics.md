@@ -182,5 +182,12 @@ For a Linux x86-64 preview, run `python3 scripts/paper_pdf.py`. The [builder](..
 downloads pinned [Pandoc](https://github.com/jgm/pandoc/releases), [Typst](https://github.com/typst/typst/releases)
 and [Noto Serif SC](https://github.com/notofonts/noto-cjk) files into `out/paper-tools`.
 It verifies their SHA-256 digests on every use. With this cache, pass `--offline` to prohibit downloads.
-Inspect both PDFs in `out/paper`. Hosted `core` builds each twice and compares the bytes.
-See the [release guide](releasing.md) for the tagged copies.
+The [template](../scripts/paper.typ) uses a single-column arXiv-style preprint layout.
+Keep numbered `math` blocks identical in both languages. Check the in-text citations against
+the BibTeX editions and review the table captions above each table and the figure caption below
+the plot. When pagination changes, inspect every page in both languages before updating the
+page count in the template.
+
+Inspect both PDFs in `out/paper`. The builder targets PDF/A-2u and uses the latest measurement
+day in UTC for reproducible file metadata. Hosted `core` builds each twice and compares the bytes.
+The [release guide](releasing.md) covers the tagged copies. Release builds do not submit to arXiv.

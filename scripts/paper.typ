@@ -1,61 +1,68 @@
-// The renderer supplies the locale, title and release identity as literal strings.
+// The manuscript supplies every equation, caption, citation and measurement.
 #let zh = sys.inputs.lang == "zh"
-#let ink = rgb("#173149")
-#let accent = rgb("#08695d")
-#let fine = rgb("#bed1d7")
-#let muted = rgb("#456071")
-#let divider = 0.6pt + fine
-#set document(title: sys.inputs.title, author: "rjaq contributors", date: none)
-#set text(font: ("Libertinus Serif", "Noto Serif SC"), lang: sys.inputs.lang,
-          size: if zh { 12pt } else { 12.25pt }, fill: rgb("#152831"))
-#set par(justify: true, leading: if zh { 0.82em } else { 0.60em }, spacing: 0.94em)
-#set page(paper: "a4", margin: (x: 24mm, top: 27mm, bottom: 26mm),
-  header-ascent: 32%,
-  header: [
-    #set text(size: 9pt, fill: muted)
-    #text(fill: ink, weight: "bold", size: 13pt)[rjaq]
-    #h(8pt) #if zh [程序语言与系统] else [Programming languages and systems]
-    #h(1fr) #if zh [技术报告 · 中文] else [Technical report · English]
-    #v(-2pt)
-    #line(length: 100%, stroke: divider)
-  ],
-  footer-descent: 32%,
-  footer: [
-    #line(length: 100%, stroke: divider)
-    #v(2pt)
-    #set text(size: 9pt, fill: muted)
+#let author = if zh { "rjaq 项目贡献者" } else { "rjaq contributors" }
+#set document(title: sys.inputs.title, author: author)
+#set page(paper: "a4", margin: (x: 28mm, top: 26mm, bottom: 27mm),
+          numbering: "1", number-align: center)
+#set text(font: ("New Computer Modern", "Noto Serif SC"), lang: sys.inputs.lang,
+          size: 11pt)
+#set par(justify: true, leading: if zh { 0.75em } else { 0.56em }, spacing: 0.85em)
+#show link: set text(fill: rgb("#173c67"))
+
+#show title: it => block(width: 100%, above: 0pt, below: 0.9em,
+  stroke: (top: 1.7pt, bottom: 0.65pt), inset: (y: 0.65em))[
+  #set text(size: if zh { 18pt } else { 20pt }, weight: "bold")
+  #set par(leading: 0.35em, justify: false)
+  #align(center, it.body)
+]
+#title(sys.inputs.title)
+#align(center)[
+  #text(size: 12pt)[#author] \
+  #text(size: 9.5pt)[
+    #if zh [预印本] else [#smallcaps[Preprint]]
+    #h(0.32em) · #h(0.32em)
     #link(sys.inputs.source)[#sys.inputs.edition]
-    #h(1fr) #context counter(page).display("1 / 1", both: true)
-  ])
-#show link: set text(fill: accent)
-#show heading: set text(fill: ink)
-#show heading: set par(justify: false)
-#show heading.where(level: 1): it => block(above: 0pt, below: 1.15em)[
-  #set text(size: if zh { 20pt } else { 24pt }, weight: "bold", fill: ink)
-  #set par(leading: 0.38em)
-  #it.body
-  #v(7pt)
-  #text(size: 11pt, fill: accent, weight: "regular")[
-    #if zh [rjaq 项目贡献者 · 研究初稿] else [rjaq contributors · Working paper]
   ]
 ]
-#let section = counter("section")
-#show heading.where(level: 2): it => block(above: 1.25em, below: 0.8em)[
-  #section.step()
-  #set text(size: 16pt, weight: "bold")
-  #text(fill: accent)[#context section.display("01")] #h(4pt) #it.body
+
+#let abstract(body) = block(width: 100%, inset: (x: 1.9em), above: 1.15em, below: 1.15em)[
+  #align(center)[#strong(if zh [摘#h(0.5em)要] else [#smallcaps[Abstract]])]
+  #set text(size: 0.92em)
+  #set par(leading: if zh { 0.62em } else { 0.5em })
+  #body
 ]
-#show heading.where(level: 3): set text(size: 13.5pt, fill: accent)
-#show raw: set text(font: ("DejaVu Sans Mono", "Noto Serif SC"), size: 1em, fill: ink)
+
+#set heading(numbering: "1.1")
+#show heading: set par(justify: false)
+#show heading: set block(above: 1.2em, below: 0.7em, sticky: true)
+#show heading.where(level: 1): set text(size: 14pt)
+#show heading.where(level: 2): set text(size: 12pt)
+#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): set block(above: 0.75em, below: 0.75em)
 #set raw(theme: none)
-#show raw.where(block: true): it => block(
-  width: 100%, fill: rgb("#f2f6f7"), stroke: (left: 1.6pt + accent),
-  inset: (x: 10pt, y: 7pt), above: 0.8em, below: 0.8em, it)
+#show raw.where(block: false): it => box(it)
+#show raw: set text(font: ("DejaVu Sans Mono", "Noto Serif SC"), size: 0.98em)
+#show raw.where(block: true): set block(inset: (x: 1.25em, y: 0.34em), above: 0.7em, below: 0.7em)
+
 #set image(width: 100%)
-#show table: set text(size: 11.2pt, fill: ink)
-#show table.cell.where(y: 0): strong
-#set table(stroke: none, inset: (x: 11pt, y: 5pt),
-           fill: (_, y) => if y == 0 { rgb("#dcece9") } else if calc.even(y) { rgb("#f0f5f6") })
-#set table.hline(stroke: 0.7pt + accent)
 #show figure: set block(above: 0.9em, below: 0.9em)
-#set list(indent: 0.25em, body-indent: 0.65em, spacing: 0.25em)
+#set figure(gap: 0.6em)
+#show figure.where(kind: table): set figure.caption(position: top)
+#set figure.caption(separator: if zh [　] else [. ])
+#show figure.caption: set text(size: 0.93em)
+#show figure.caption: set par(justify: false, leading: 0.5em)
+#show table: set text(size: 0.95em)
+#show table: it => block(stroke: (top: 0.8pt, bottom: 0.8pt), it)
+#show table.cell.where(y: 0): strong
+#set table(stroke: none, inset: (x: 0.85em, y: 0.4em))
+#set table.hline(stroke: 0.4pt)
+#set enum(numbering: "[1]", body-indent: 0.45em, spacing: 0.4em)
+#show enum: set text(size: 0.86em)
+#show enum: set par(justify: false)
+
+// Recheck both layouts when the paper grows or equations stop rendering as math.
+#context {
+  assert.eq(counter(page).final().first(), 4, message: "Review preprint pagination")
+  assert.eq(query(math.equation.where(block: true)).len(), int(sys.inputs.equations),
+    message: "Missing typeset equation")
+}

@@ -91,12 +91,71 @@ class Evidence(unittest.TestCase):
         for zh in (True, False):
             self.assertNotIn("jq.pipe", paper.proof_table(proof, zh))
 
+    def test_numbered_equations_and_references(self):
+        for path in paper.PAIRS:
+            text = paper.regular(path).decode()
+            self.assertGreaterEqual(paper.equation_count(text), 3)
+            for tag in ("", r"\tag{1}"):
+                with self.assertRaisesRegex(ValueError, "numbered math"):
+                    paper.equation_count(text.replace(r"\tag{2}", tag))
+            with self.assertRaisesRegex(ValueError, "numbered citations"):
+                paper.references(text.replace("[[1]]", "[[2]]"))
+            with self.assertRaisesRegex(ValueError, "numbered citations"):
+                paper.references(text.replace("2403.20132v2", "2403.20132v1"))
+
+
+class Preprint(unittest.TestCase):
+    @staticmethod
+    def blocks(zh):
+        def paragraph(label, body):
+            words = []
+            for word in label.split():
+                words.extend([{"t": "Str", "c": word}, {"t": "Space"}])
+            return {"t": "Para", "c": [{"t": "Strong", "c": words[:-1]}, {"t": "Space"},
+                                       {"t": "Str", "c": body}]}
+
+        return [
+            paragraph("摘要" if zh else "Abstract.", "summary"),
+            paragraph("关键词" if zh else "Keywords.", "jq"),
+            {"t": "Header"},
+            paragraph("表 1" if zh else "Table 1.", "proofs"), {"t": "Table", "c": [[], None]},
+            {"t": "Figure", "c": [[], None, "alt text"]},
+            paragraph("图 1" if zh else "Figure 1.", "ratios"),
+            paragraph("表 2" if zh else "Table 2.", "samples"), {"t": "Table", "c": [[], None]},
+            {"t": "Header"}, {"t": "OrderedList"},
+        ]
+
+    def test_captions_stay_with_their_objects(self):
+        for zh in (False, True):
+            converted = pdf.preprint(self.blocks(zh), zh)
+            objects = [b["c"] for b in converted if b["t"] in ("Table", "Figure")]
+            self.assertEqual([obj[1][1][0]["c"][0]["c"] for obj in objects], ["proofs", "ratios", "samples"])
+            self.assertEqual(objects[1][2], "alt text")
+            for missing in (0, 1, 3, 5, 6, 7, 10):
+                blocks = self.blocks(zh)
+                del blocks[missing]
+                with self.subTest(zh=zh, missing=missing), self.assertRaises(ValueError):
+                    pdf.preprint(blocks, zh)
+            blocks = self.blocks(zh)
+            blocks[3], blocks[7] = blocks[7], blocks[3]
+            with self.assertRaisesRegex(ValueError, "paragraph"):
+                pdf.preprint(blocks, zh)
+
     def test_release_links_do_not_follow_main(self):
         text = paper.regular(paper.PAIRS[0]).decode()
-        with patch.object(subprocess, "check_output", return_value=b'#link("../proofs/Lib.antt")[proof]'):
-            _, typ = pdf.convert("pandoc", text, "https://github.com/Constantine3/rjaq/blob/v1.2.3/paper/")
-        self.assertIn("blob/v1.2.3/proofs/Lib.antt", typ)
-        self.assertNotIn("blob/main/", typ)
+        blocks = self.blocks(False)
+        for link in ("../proofs/Lib.antt", "#conclusion", pdf.REPOSITORY_BLOB + "main/src/eval.rt"):
+            blocks.insert(3, {"t": "Link", "c": [[], [], [link, ""]]})
+        base = pdf.REPOSITORY_BLOB + "v1.2.3/paper/paper.md"
+        with patch.object(subprocess, "check_output", side_effect=[json.dumps({"blocks": blocks}), b"paper"]) as run:
+            pdf.convert("pandoc", text, base)
+        source = run.call_args.kwargs["input"].decode()
+        for path in ("proofs/Lib.antt", "paper/paper.md#conclusion", "src/eval.rt"):
+            self.assertIn("blob/v1.2.3/" + path, source)
+        self.assertNotIn("blob/main/", source)
+        for call in run.call_args_list:
+            self.assertIn("--sandbox", call.args[0])
+            self.assertIn("--fail-if-warnings", call.args[0])
 
 
 class Papers(unittest.TestCase):
@@ -143,6 +202,16 @@ class Papers(unittest.TestCase):
                     zh.symlink_to(en)
                 with self.assertRaisesRegex(ValueError, "regular file"):
                     pdf.build(self.stage, tag, tree, check=True)
+
+    def test_invalid_second_destination_preserves_existing_pair(self):
+        en, zh = (self.stage / name for name in pdf.NAMES)
+        en.write_bytes(b"old")
+        zh.symlink_to(en)
+        with patch.object(pdf, "render", side_effect=[b"en", b"en", b"zh", b"zh"]):
+            with self.assertRaisesRegex(ValueError, "regular paper output"):
+                pdf.build(self.stage)
+        self.assertEqual(en.read_bytes(), b"old")
+        self.assertTrue(zh.is_symlink())
 
     def test_no_partial_pair_or_mixed_versions(self):
         for outputs, why in (([b"en", b"en", b"zh", b"other"], "differs"), ([b"same"] * 4, "distinct")):
