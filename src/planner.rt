@@ -304,7 +304,7 @@ fn mandatory_path(expr: &Expr) -> Option<Vec<Value>> {
 }
 
 // Keep the existing object-only rule for narrowing an ordinary pipeline.
-fn object_path(expr: &Expr) -> Option<Vec<Value>> {
+pub(crate) fn object_path(expr: &Expr) -> Option<Vec<Value>> {
     mandatory_path(expr).filter(|keys| keys.iter().all(|k| matches!(k, Value::Str(_))))
 }
 

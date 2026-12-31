@@ -161,6 +161,7 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
 src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
 src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
+src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
