@@ -169,12 +169,12 @@ def trial(command, source, transport, work, index):
                 stderr=file_sha(error), exit=code, timeout=limit == "timeout", memory_limit=limit == "memory")
 
 
-def execute(header, tools, paths, fixtures, cpus, work):
-    check_inventory(ROOT, header, tools)
+def execute(header, tools, paths, fixtures, cpus, work, *, root=ROOT):
+    check_inventory(root, header, tools)
     check_programs(tools, paths)
     inputs(fixtures)
     commands = {name: prefix(name, spec, paths[name], work) for name, spec in tools.items()}
-    root = polars_root(paths["polars"], work)
+    polars_dir = polars_root(paths["polars"], work)
     check_version(paths["rjaq"]["program"], header["rjaq"]["version"], work)
     randomizer = random.Random(header["seed"])
     rows = []
@@ -189,7 +189,7 @@ def execute(header, tools, paths, fixtures, cpus, work):
             planned[name] = (spec, [])
             if tools[name].get("queries", {}).get(key, {}).get("reason"):
                 continue
-            args = [arg.replace("{input}", source.name).replace("{polars_root}", str(root)) for arg in spec["args"]]
+            args = [arg.replace("{input}", source.name).replace("{polars_root}", str(polars_dir)) for arg in spec["args"]]
             pending[name] = [*commands[name], *args]
         for i in range(RUNS + 1):
             order = list(pending)
@@ -208,8 +208,16 @@ def execute(header, tools, paths, fixtures, cpus, work):
                 print(group, name, summary["status"], flush=True)
     check_programs(tools, paths)
     inputs(fixtures)
-    read_comparison(ROOT, header, tools, rows)
+    read_comparison(root, header, tools, rows)
     return rows
+
+
+def check_host(cpus):
+    topology = [Path(f"/sys/devices/system/cpu/cpu{n}/topology") for n in cpus]
+    require(len(cpus) == 8 and len({((t / "physical_package_id").read_text(), (t / "core_id").read_text())
+                                   for t in topology}) == 8, "select 8 distinct physical cores with taskset")
+    require(platform.system() == "Linux" and platform.machine() == "x86_64"
+            and "AMD EPYC" in Path("/proc/cpuinfo").read_text(), "unexpected comparison host")
 
 
 def main():
@@ -220,11 +228,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
-    topology = [Path(f"/sys/devices/system/cpu/cpu{n}/topology") for n in cpus]
-    require(len(cpus) == 8 and len({((t / "physical_package_id").read_text(), (t / "core_id").read_text())
-                                   for t in topology}) == 8, "select 8 distinct physical cores with taskset")
-    require(platform.system() == "Linux" and platform.machine() == "x86_64"
-            and "AMD EPYC" in Path("/proc/cpuinfo").read_text(), "unexpected comparison host")
+    check_host(cpus)
     header = read_json(args.identity.read_bytes())
     require(set(header) == {"rjaq", "channel", "release"}, "identity fields")
     header.update(schema=1, date=datetime.now(timezone.utc).date().isoformat(), platform="Linux x86-64",

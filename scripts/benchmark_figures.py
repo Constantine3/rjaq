@@ -3,7 +3,7 @@
 import random
 from html import escape as esc
 from itertools import pairwise
-from math import log, log2
+from math import ceil, floor, log, log2, log10
 from statistics import median
 
 from benchmark_latency import RUNS
@@ -104,7 +104,7 @@ def logscale(lo, hi, a, b):
 
 def grid(fig, position, ticks, start, end, vertical=True):
     for v in ticks:
-        x = position(v)
+        x = position(float(v))
         if vertical:
             fig.line(x, start, x, end, GRID, 1.2, "4 5")
             fig.line(x, end, x, end + 7, INK, 1.7)
@@ -115,14 +115,21 @@ def grid(fig, position, ticks, start, end, vertical=True):
             fig.text(start - 15, x + 7, v, 22, TEXT, "end")
 
 
+def axis(values, low, high, ticks):
+    """Keep the original scale whenever it fits and expand both panels for new extremes."""
+    lo, hi = min(low, min(values) * 0.9), max(high, max(values) * 1.1)
+    if (lo, hi) == (low, high):
+        return lo, hi, ticks
+    decades = range(floor(log10(lo)), ceil(log10(hi)))
+    candidates = [m * 10**i for i in decades for m in (1, 2, 5) if lo <= m * 10**i <= hi]
+    return lo, hi, [f"{v:g}" for v in candidates[::ceil(len(candidates) / 7)]]
+
+
 def latency_chart(latency, zh):
     """The two panels show the same runs. Never crop a slow observation."""
     r = latency["samples"]
-    require(
-        all(0.45 <= ms <= 15 for t in CLI for ms in r[t]["first"])
-        and all(3.6 <= ms <= 360 for t in CLI for ms in r[t]["full"]),
-        "Review latency chart axis limits",
-    )
+    xlo, xhi, xticks = axis([ms for t in CLI for ms in r[t]["first"]], 0.45, 15, [0.5, 1, 2, 5, 10])
+    ylo, yhi, yticks = axis([ms for t in CLI for ms in r[t]["full"]], 3.6, 360, [5, 10, 20, 50, 100, 200])
 
     def tr(en, cn):
         return cn if zh else en
@@ -147,8 +154,8 @@ def latency_chart(latency, zh):
     fig.heading(667, 38, "b", tr("Latency distribution and percentiles", "响应延迟分布与分位数"))
     # Equal physical distances represent equal ratios on each axis.
     xl, xr, yt, yb = 103, 600, 83, 450
-    X = logscale(0.45, 15, xl, xr)
-    Y = logscale(3.6, 360, yb, yt)
+    X = logscale(xlo, xhi, xl, xr)
+    Y = logscale(ylo, yhi, yb, yt)
     # Trace the staircase in both directions. Its shape follows the measured
     # medians, including ties, without assuming a particular tool wins.
     frontier = sorted({(X(med[t][0]), Y(med[t][1])) for t in best})
@@ -158,8 +165,8 @@ def latency_chart(latency, zh):
     for current, previous in pairwise(reversed(frontier)):
         shade += f"H{f(current[0])}V{f(previous[1])}"
     fig.path(shade + "Z", "none", 0, "#f0f4f7")
-    grid(fig, X, [0.5, 1, 2, 5, 10], yt, yb)
-    grid(fig, Y, [5, 10, 20, 50, 100, 200], xl, xr, False)
+    grid(fig, X, xticks, yt, yb)
+    grid(fig, Y, yticks, xl, xr, False)
     fig.path(f"M{xl},{yt}V{yb}H{xr}", INK, 2.1)
     fig.path(outline + f"H{xr}", "#8999a7", 1.9, dash="8 5")
     fig.text(30, (yt + yb) / 2, tr("Completion time (ms)", "整批完成时间（ms）"), 24, INK, "middle", rotate=-90)
@@ -183,6 +190,10 @@ def latency_chart(latency, zh):
             fig.dot(X(a_run), Y(b_run), 2.25, c, 0.23)
         fig.marker(x, y, t, 7.5 if t in best else 6)
         dx, dy = nudges[t]
+        if (dx < 0 and x < xl + 84) or (dx > 0 and x > xr - 84):
+            dx = -dx
+        if y + dy < yt + 16 or y + dy > yb - 6:
+            dy = 23 if y < yt + 25 else -16
         fig.text(
             x + dx,
             y + dy,
@@ -198,14 +209,15 @@ def latency_chart(latency, zh):
     tail = max(names, key=lambda t: max(r[t]["first"]))
     outlier = max(range(RUNS), key=lambda i: r[tail]["first"][i])
     xx, yy = X(r[tail]["first"][outlier]), Y(r[tail]["full"][outlier])
-    fig.line(xx - 7, yy - 7, xx - 20, yy - 21, ink(tail), 1.25)
+    direction = 1 if yy < yt + 46 else -1
+    fig.line(xx - 7, yy + direction * 7, xx - 20, yy + direction * 21, ink(tail), 1.25)
     label = tr(f"{tail}, run {outlier + 1}", f"{tail} 第 {outlier + 1} 次")
-    fig.text(xx - 25, yy - 29, label, 20, ink(tail), "end")
+    fig.text(xx - 25, yy + direction * 29, label, 20, ink(tail), "end")
     fig.text(158, 361, tr("Better", "更优"), 22, SOFT)
     fig.path("M187,370L144,410 M145,392L144,410L162,408", SOFT, 2.2)
     # Each observation appears once. Vertical jitter is independent of latency.
     left, right = 749, 1134
-    dx = logscale(0.45, 15, left, right)
+    dx = logscale(xlo, xhi, left, right)
     label_y = 99
     fig.text(668, label_y, tr("Tool", "工具"), 21, SOFT)
     fig.text((left + right) / 2, label_y, tr("First result, 100 runs", "首条响应（100 次）"), 21, SOFT, "middle")
@@ -214,7 +226,7 @@ def latency_chart(latency, zh):
     for xx, header in [(1209, "P50"), (1308, "P95"), (1426, "P50")]:
         fig.text(xx, label_y, header, 21, SOFT, "end")
     fig.line(664, 114, 1428, 114, INK, 1.65)
-    grid(fig, dx, [0.5, 1, 2, 5, 10], 115, yb)
+    grid(fig, dx, xticks, 115, yb)
     rng = random.Random(617)
     for i, t in enumerate(names):
         y = 138 + 48 * i
@@ -267,7 +279,7 @@ def latency_chart(latency, zh):
     return fig.svg()
 
 
-def heat_color(ratio):
+def heat_color(ratio, step=1):
     # One monotone, continuous scale for both panels. Interpolate in log2 space.
     stops = [
         "#123c62",
@@ -282,7 +294,7 @@ def heat_color(ratio):
         "#eff6f6",
         "#f7f9fa",
     ]
-    y = log2(ratio)
+    y = log2(ratio) / step
     require(-1e-8 <= y <= len(stops) - 1, "Color scale out of range")
     i = min(len(stops) - 2, int(y))
     rgb = [
@@ -325,6 +337,12 @@ def workload_rows(data):
 
 def workloads_chart(data, zh):
     rows = workload_rows(data)
+    # Expand the legend in whole powers of two if a new observation exceeds 1024×.
+    step = 1
+    for group in rows.values():
+        for metric in ("ms", "mib"):
+            values = [r[metric] for r in group.values() if r["status"] == "verified"]
+            step = max(step, ceil(log2(max(values) / min(values)) / 10))
 
     def tr(en, cn):
         return cn if zh else en
@@ -382,7 +400,7 @@ def workloads_chart(data, zh):
                     continue
                 v = row[metric]
                 winner = v == low
-                bg, fg = heat_color(v / low)
+                bg, fg = heat_color(v / low, step)
                 fig.group(f"{name} · {a} {b} · {v:.2f} {'ms' if side == 0 else 'MiB'}")
                 fig.rect(x + 1, y + 1, w - 2, h - 2, bg)
                 label = f"{v:.2f}"
@@ -401,7 +419,9 @@ def workloads_chart(data, zh):
     for i in range(11):
         x = x0 + (x1 - x0) * i / 10
         fig.line(x, 506, x, 512, INK, 1.2)
-        fig.text(x, 534, f"{2**i}×", 19, TEXT, "middle")
+        exponent = i * step
+        legend = f"{2**exponent}×" if exponent <= 20 else f"2^{exponent}×"
+        fig.text(x, 534, legend, 19, TEXT, "middle")
     fig.line(12, 552, 1428, 552, GRID, 1.5)
     fig.text(
         13,
