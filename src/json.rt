@@ -349,12 +349,22 @@ fn map_edits_drop_sorted_order_before_replacing_a_key() {
 }
 
 impl Value {
-    pub(crate) fn map(items: Vec<(Value, Value)>) -> Self {
-        Self::Map(Rc::new(MapFields { items, order: Vec::new() }))
+    // The Value model in ops.rt keeps only the variant tag for containers.
+    // Name the shared payload so its contents can be checked before wrapping.
+    #[total]
+    pub(crate) fn map(items: Vec<(Value, Value)>) -> Self
+        ensures variant { result.0 ≡ 12 }
+    {
+        let shared = Rc::new(MapFields { items, order: Vec::new() });
+        Self::Map(shared)
     }
 
-    pub fn object(items: Vec<(String, Value)>) -> Self {
-        Self::Object(Rc::new(Fields::new(items)))
+    #[total]
+    pub fn object(items: Vec<(String, Value)>) -> Self
+        ensures variant { result.0 ≡ 11 }
+    {
+        let shared = Rc::new(Fields::new(items));
+        Self::Object(shared)
     }
 
     // Freshly parsed spill records have no shared descendants yet.
@@ -403,9 +413,55 @@ impl Value {
     }
 
     /// Recursive filters can refer to one subtree in many separate results.
-    pub fn array(items: Vec<Value>) -> Self {
-        Self::Array(Rc::new(items))
+    #[total]
+    pub fn array(items: Vec<Value>) -> Self
+        ensures variant { result.0 ≡ 10 }
+    {
+        let shared = Rc::new(items);
+        Self::Array(shared)
     }
+}
+
+#[test]
+fn container_constructors_keep_their_variants_and_payloads() {
+    use Value::{Array, Bool, Int, Map, Object, Str};
+    assert!(matches!(Value::array(Vec::new()), Array(a) if a.is_empty()));
+    assert!(matches!(Value::object(Vec::new()), Object(o) if o.is_empty() && o.index.is_none()));
+    assert!(matches!(Value::map(Vec::new()), Map(m) if m.is_empty() && m.order.is_empty()));
+
+    let Array(a) = Value::array(vec![Int(7), Bool(true)]) else { panic!("expected array") };
+    assert!(matches!(a.as_slice(), [Int(7), Bool(true)]));
+
+    // The constructor takes existing entries. It does not insert or deduplicate.
+    let Object(o) = Value::object(vec![
+        ("z".to_string(), Int(1)), ("a".to_string(), Int(2)), ("z".to_string(), Int(3)),
+    ]) else { panic!("expected object") };
+    assert!(o.index.is_none());
+    assert!(matches!(o.as_slice(), [(x, Int(1)), (y, Int(2)), (z, Int(3))]
+        if x == "z" && y == "a" && z == "z"));
+    assert!(matches!(o.lookup(&Str("z".to_string())), Some(Int(1))));
+
+    let Map(m) = Value::map(vec![
+        (Int(7), Int(1)), (Str("7".to_string()), Int(2)), (Bool(true), Int(3)),
+    ]) else { panic!("expected map") };
+    assert!(m.order.is_empty());
+    assert!(matches!(m.as_slice(), [(Int(7), Int(1)), (Str(s), Int(2)), (Bool(true), Int(3))] if s == "7"));
+    assert!(matches!(m.lookup(&Int(7)), Some(Int(1))));
+    assert!(matches!(m.lookup(&Str("7".to_string())), Some(Int(2))));
+    assert!(matches!(m.lookup(&Bool(true)), Some(Int(3))));
+}
+
+#[test]
+fn parsed_keys_keep_the_first_position_and_last_value() {
+    use Value::{Int, Map, Object, Str};
+    let mut pos = 0;
+    let text = r#"{"z":1,"a":2,"z":3} {"z":1,7:2,"7":3,7:4}"#;
+    let Some(Object(o)) = parse_next(text, &mut pos).unwrap() else { panic!("expected object") };
+    assert!(matches!(o.as_slice(), [(x, Int(3)), (y, Int(2))] if x == "z" && y == "a"));
+    let Some(Map(m)) = parse_next(text, &mut pos).unwrap() else { panic!("expected map") };
+    assert!(matches!(m.as_slice(), [(Str(x), Int(1)), (Int(7), Int(4)), (Str(y), Int(3))]
+        if x == "z" && y == "7"));
+    assert!(matches!(m.lookup(&Int(7)), Some(Int(4))));
 }
 
 /// The last occurrence wins without changing the iteration order.

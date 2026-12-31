@@ -138,6 +138,9 @@ src/json.rt	impl Fields::edit	0	2	1	86eb5fad49e1efc0b8c0a595eb17a032418319537972
 src/json.rt	impl Fields::new	0	2	1	aba81fb121b61131c2637778d51be3f6db4a6fbeaae29b2fb85fd46401844ad9
 src/json.rt	impl MapFields::edit	0	2	1	3049f292829fe74c66f2bb49e5800388510e902e5c7405136d13f05fcc3278e1
 src/json.rt	impl MapFields::indexed	0	1	1	3f6aaf38af8eb74c582623382950e88fc8fd7d8284b55e073d0b3dea275bc18b
+src/json.rt	impl Value::array	0	1	1	1497afc5a029553733a2997eeec34258022d3f5c5a10e5f631c0a8e7badf86db
+src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061f86fcb664b455c85a8
+src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
