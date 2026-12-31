@@ -5,13 +5,15 @@ English | [简体中文](paper.zh-CN.md)
 **Abstract.** A jq filter can produce no value, many values or a failure after a useful
 prefix. An implementation that streams results to a callback must also respect the point
 at which the callback stops. We give a relational account of this boundary in rjaq,
-a Rattle interpreter. We connect finite streams to production callbacks with AnTT and
-show how a lost error escapes a check of output values alone. We then study ordered
-workers on JSON Lines files. In a controlled comparison, workers shorten elapsed
-time for field extraction and lengthen it for sparse selection. The two workloads
-read identical bytes. Time to first result and peak memory increase in both.
+a jq interpreter written in Rattle. With AnTT we connect finite streams to production
+callbacks and show how a check of output values alone can miss a lost error.
+We then study ordered workers on JSON Lines files. In a controlled comparison,
+workers shorten elapsed time for field extraction and lengthen it for sparse selection.
+The two workloads read identical bytes. Time to first result and peak memory increase in both.
 
-## What must an execution preserve?
+**Keywords.** jq, AnTT, stream semantics, ordered parallelism
+
+## Introduction
 
 Consider a consumer that writes each result immediately. An error in a later record
 cannot retract earlier writes. Even an empty output can hide a difference in behavior.
@@ -29,22 +31,20 @@ preserve the ordered stream, the stop signal and the state at that stop?
 **Q2.** Given the same ordered output on valid inputs, what happens to completion time,
 first-result latency and memory when a user requests workers?
 
-We use [Färber’s revised specification](https://arxiv.org/pdf/2403.20132v2) for a subset of jq.
+We study the jq subset in Färber’s revised specification [[1]](https://arxiv.org/pdf/2403.20132v2).
 The small reference interpreter ujq shares a parser with jaq. Agreement with either has
 limits as an independent check. We start with an already resolved filter. Our evidence
 concerns rjaq. The proof argument addresses Q1 at individual evaluator boundaries.
 The experiment addresses Q2 on an archived development build. Scheduler equivalence
 remains a separate obligation.
 
-### Relation to earlier work
+### Related work
 
-The [earlier denotational account](https://arxiv.org/pdf/2302.10576v1) lists `empty`
+The earlier denotational account [[2]](https://arxiv.org/pdf/2302.10576v1) lists `empty`
 explicitly in Table 3. In the revised account it is a derived filter. We count it
 because rjaq has a distinct evaluator branch whose observable behavior is easy to
 confuse with a single null result. This difference in granularity matters when
 comparing a theorem inventory with a language specification.
-
-<!-- page -->
 
 ## From streams to callbacks
 
@@ -52,25 +52,31 @@ Fix a lexical environment and an input. A filter denotes a finite list of events
 An event carries a value (`emit`), a raised value (`fault`) or a label transfer (`jump`).
 The [model](../proofs/Semantics.antt) represents bindings as a stack. JSON objects
 have ordered fields and unique keys. Numbers and strings are abstract. We omit path provenance.
-We write `++` for concatenation and `::` for prepending an event.
+Equation (1) uses `++` to concatenate streams and `::` to prepend an event.
+The letters $s$ and $t$ denote streams, and $g$ maps a value to a stream.
 
-```text
-identity(v) = [emit(v)]            empty(v) = []
-comma(xs, ys) = xs ++ ys           pipe([], g) = []
-pipe(emit(v)  :: xs, g) = g(v)     ++ pipe(xs, g)
-pipe(fault(e) :: xs, g) = fault(e) :: pipe(xs, g)
-pipe(jump(k)  :: xs, g) = jump(k)  :: pipe(xs, g)
+```math
+\begin{aligned}
+\operatorname{identity}(v)&=[\operatorname{emit}(v)], \qquad \operatorname{empty}(v)=[] \\
+\operatorname{comma}(s,t)&=s\mathbin{+\!+}t,\qquad \operatorname{pipe}([],g)=[] \\
+\operatorname{pipe}(\operatorname{emit}(v)::s,g)&=g(v)\mathbin{+\!+}\operatorname{pipe}(s,g) \\
+\operatorname{pipe}(\operatorname{fault}(e)::s,g)&=\operatorname{fault}(e)::\operatorname{pipe}(s,g) \\
+\operatorname{pipe}(\operatorname{jump}(\ell)::s,g)&=\operatorname{jump}(\ell)::\operatorname{pipe}(s,g)
+\end{aligned}
+\tag{1}
 ```
 
-The event and the consumer’s decision are distinct. Let `P(h,x,r,k)` relate initial
-state `h`, event `x`, return signal `r` and final state `k`. In the following presentation
-of `Run`, intermediate state `m` and stop reason `e` are existential.
+The consumer decides whether to continue after each event. Let $P(h,x,r,k)$ relate
+initial state $h$, event $x$, return signal $r$ and final state $k$. Equation (2)
+defines `Run` by quantifying over the intermediate state $m$ or the stop reason $e$.
 
-```text
-Run(P, [], h, r, k)      iff r = Ok and h = k
-Run(P, x :: xs, h, r, k) iff
-    (P(h,x,Ok,m) and Run(P,xs,m,r,k))
- or (P(h,x,Err(e),k) and r = Err(e))
+```math
+\begin{aligned}
+\operatorname{Run}(P,[],h,r,k)&\iff r=\operatorname{Ok}\land h=k \\
+\operatorname{Run}(P,x::s,h,r,k)&\iff (\exists m.\ P(h,x,\operatorname{Ok},m)\land\operatorname{Run}(P,s,m,r,k))\\
+&\quad\lor (\exists e.\ P(h,x,\operatorname{Err}(e),k)\land r=\operatorname{Err}(e))
+\end{aligned}
+\tag{2}
 ```
 
 ### Conditional refinement
@@ -80,25 +86,24 @@ on the left visit’s decision. A stop fixes both the result and state. On succe
 the right visit starts in the state left by the first, on the original input.
 Concatenating the two runs gives a run on the concatenated stream.
 
-For a pipe, assume ordered left dispatch, a right visit realizing `g(v)` on each
+For a pipe, assume ordered left dispatch, a right visit realizing $g(v)$ on each
 value and unchanged forwarding of signals. Induct on the left stream. The value case
 composes a run on the expansion with the induction hypothesis for the suffix.
 A stopped expansion suppresses the suffix. Each signal case contributes a single
-event. The [bridge](../proofs/Lib.antt) proves the following implication in `run-pipe`.
-Here `D` encodes an event and routes either a value with its right filter or
+event. The [bridge](../proofs/Lib.antt) proves the implication in (3) via `run-pipe`.
+Here $D$ encodes an event and routes either a value with its right filter or
 the original signal to the next callback.
 
-```text
-Run(D, xs, h, r, k)  =>  Run(P, pipe(xs, g), h, r, k)
+```math
+\operatorname{Run}(D,s,h,r,k) \implies \operatorname{Run}(P,\operatorname{pipe}(s,g),h,r,k).
+\tag{3}
 ```
 
 For a consumer that stops on faults and jumps, `run-observe` permits truncation
 through the first such event. `record-prefix` recovers the exact trace for a recording
 consumer. A general consumer may stop on a value or continue past a fault.
 
-<!-- page -->
-
-## Which claims reach production?
+## Proof obligations in the evaluator
 
 The [evaluator](../src/eval.rt) shares a leaf helper for `jq.identity` and `jq.empty`.
 The proof relates a singleton stream to one transition on the original input,
@@ -110,6 +115,8 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 
 <!-- paper:proof -->
 **Rules with complete proof bindings account for 4/13 (30.77%).** Each requires `core` verification. Partial bindings are excluded.
+
+**Table 1.** Production proof bindings, replay cases and negative controls.
 
 | Rule | Function | Postcondition | Cases | Controls |
 | --- | --- | --- | ---: | ---: |
@@ -123,6 +130,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 at [`ec79a04`](https://github.com/Constantine3/rjaq/commit/ec79a04c5da094a73f9bac88837a9df3d0b0a1a0).
 The [CLI replay](../tests/semantic_replay.py) checks bytes and status.
 On input `2`, `(.+1, .+2) | (., . * 10)` yields `3, 30, 4, 40` in order.
+
 A native test goes further. In a product traversal the consumer can observe
 a fault, another fault and then a jump. With label `out` bound to `31`,
 the following trace shows both a continuing consumer and one stopping at
@@ -134,7 +142,7 @@ continue   emit(1) fault(19) fault(17) jump(31) emit(2) fault(19)
 stop       emit(1) fault(19) fault(17)
 ```
 
-The [negative controls](../tests/semantic_mutations.py)
+The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
 
@@ -152,9 +160,7 @@ planner shortcuts, nontermination, parsing and effects outside consumer state.
 They give no theorem about worker scheduling or updates. The [verification notes](../docs/semantics.md)
 describe the separate checks of surrounding dispatch.
 
-<!-- page -->
-
-## What changes with ordered workers?
+## Ordered parallelism on JSON Lines
 
 In the 2026-12-31 experiment we compare the serial default and `--threads 4` on the same development binary.
 On a shared Linux host we pin the process to 4 logical CPUs on distinct physical
@@ -165,6 +171,10 @@ controls remain in the [full study](../docs/benchmarks/jsonl-threads/README.md).
 <!-- paper:workers -->
 ![Worker to serial ratios for elapsed time, first result and memory](figures/workers.svg)
 
+**Figure 1.** Each dot is a worker trial divided by the serial median. Diamonds show ratios of medians. The dashed line marks equality.
+
+**Table 2.** Median measurements by workload, serial → workers.
+
 | Case | Wall (ms) | First result (ms) | Peak RSS (KiB) |
 | --- | ---: | ---: | ---: |
 | Field | 52.01 → 35.34 | 2.73 → 3.22 | 2684 → 3204 |
@@ -174,21 +184,19 @@ controls remain in the [full study](../docs/benchmarks/jsonl-threads/README.md).
 | Strings | 55.05 → 41.01 | 3.35 → 3.77 | 2832 → 3320 |
 <!-- /paper:workers -->
 
-**Figure 1.** Each light dot is one worker run divided by the serial median.
-Diamonds show ratios of medians. The dashed line marks equality. Lower is better on
-all axes. The table gives serial → worker medians. Wall time includes startup and exit.
+Lower values indicate lower costs for all three metrics in Figure 1 and Table 2.
+Wall time includes startup and exit.
 The first result ends at the first complete output line. RSS is peak resident memory.
 
 Field extracts `.n`. Sparse keeps one record in 32 with `select(.ok) | .n`.
 Strings uses `"x" * .n`. Skew enlarges the first row and outlier enlarges a middle
 row beyond the input window. A worker start can precede serial fallback.
+
 In this sample, field extraction finishes sooner with workers while sparse selection
 takes longer. Both delay the first result and consume more memory. Output density
 and computation vary together, so the contrast cannot isolate their individual costs.
 
-<!-- page -->
-
-## External checks and limits
+## External checks and limitations
 
 <!-- paper:stable -->
 On 2026-12-31 a separate stable-release experiment ran `.usage.total_tokens` on 40,000 records from stdin with 7 tools and 100 measured trials each. For rjaq the first result took 0.726/0.794 ms and completion took 57.177/61.525 ms (median/95th percentile). The [full comparison](../docs/stable-comparison.md) includes individual runs. This sample cannot estimate a speedup for the development build.
@@ -206,7 +214,12 @@ The [raw observations](../docs/benchmarks/jsonl-threads/samples.jsonl) include
 output hashes and exit codes. The medians describe this sample. They do not
 establish a portable speedup or a tail-latency bound.
 
-### A testable next obligation
+## Conclusion
+
+A callback can expose a signal even when no value reaches stdout. Accounting for the
+consumer’s state and stop decision lets us check this behavior at selected evaluator
+boundaries. For the measured JSON Lines workloads, earlier completion can come at the
+cost of a later first result and higher peak memory.
 
 Let a serial consumer stop after a prefix. An ordered worker implementation must
 commit the same prefix exactly once, return the same signal and discard speculative
@@ -215,7 +228,7 @@ resumed record must follow the last committed record without a gap or a duplicat
 A proof would need an invariant relating worker offsets, buffered results and the
 committed prefix. A timing experiment cannot provide that invariant.
 
-### Reproduction and references
+## Reproducibility
 
 The [evidence index](claims.json) identifies the proof bindings, binaries and samples.
 Run these commands from the repository root after [setup](../docs/development.md#build).
@@ -229,7 +242,9 @@ python3 scripts/paper.py --check
 ./scripts/ci.sh core
 ```
 
+## References
+
 <!-- paper:sources -->
-- Michael Färber (2024). [A formal specification of the jq language](https://arxiv.org/pdf/2403.20132v2).
-- Michael Färber (2023). [Denotational Semantics and a Fast Interpreter for jq](https://arxiv.org/pdf/2302.10576v1).
+1. Michael Färber (2024). *A formal specification of the jq language*. [arXiv:2403.20132v2](https://arxiv.org/pdf/2403.20132v2).
+2. Michael Färber (2023). *Denotational Semantics and a Fast Interpreter for jq*. [arXiv:2302.10576v1](https://arxiv.org/pdf/2302.10576v1).
 <!-- /paper:sources -->

@@ -2,14 +2,16 @@
 
 [English](paper.md) | 简体中文
 
-**摘要**　jq 过滤器可能没有输出，也可能产生多个值，还可能在给出一段有用的结果后失败。
+**摘要** jq 过滤器可能没有输出，也可能产生多个值，还可能在给出一段有用的结果后失败。
 当解释器通过回调逐个交付结果时，它还必须在回调要求停止的位置停下。
-本文以用 Rattle 编写的解释器 rjaq 为例，用关系描述这条边界。
-我们用 AnTT 将有限结果流与生产代码中的回调联系起来，并说明为何只检查输出值会漏掉错误丢失的问题。
+本文以 Rattle 编写的 jq 解释器 rjaq 为例，用关系刻画这一交互过程。
+我们用 AnTT 将有限结果流与生产代码中的回调联系起来，并说明为何只核对输出值无法发现错误未被传递的问题。
 随后，我们研究了 JSON Lines 文件上的有序并行执行。对照实验中，启用工作线程缩短了字段提取的耗时，
 却延长了稀疏筛选的耗时。两种负载读取完全相同的字节，首条结果都更晚到达，峰值内存也都上升。
 
-## 执行需要保留哪些可观察行为？
+**关键词** jq、AnTT、流语义、有序并行
+
+## 引言
 
 假设消费方每收到一个结果就立即写出。即使后面的记录有错，之前的写入也已经生效。
 即使没有任何输出，行为也可能不同。下面两条命令的标准输出都为空。
@@ -24,43 +26,46 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 由此引出两个问题。**Q1**　在什么前提下，回调执行能保留结果顺序、停止信号和停止时的状态？
 **Q2**　在合法输入上得到相同的有序输出时，用户请求工作线程会怎样影响完成时间、首条结果延迟和内存用量？
 
-本文以 [Färber 修订的规范](https://arxiv.org/pdf/2403.20132v2)为依据，研究其定义的 jq 子集。
+本文研究 Färber 修订的规范 [[1]](https://arxiv.org/pdf/2403.20132v2) 所定义的 jq 子集。
 小型参考解释器 ujq 与 jaq 共用解析器，因而与它们得到相同结果只能提供有限的独立证据。
 我们的起点是已经完成名称解析的过滤器。本文的证据只涉及 rjaq。
 证明在特定求值函数的边界上回答 Q1，实验使用归档的开发构建回答 Q2。调度器的等价性仍需单独证明。
 
-### 与早期工作的关系
+### 相关工作
 
-[早期的指称语义](https://arxiv.org/pdf/2302.10576v1)在表 3 中单列了 `empty`，修订版将它作为派生过滤器。
+早期的指称语义 [[2]](https://arxiv.org/pdf/2302.10576v1) 在表 3 中单列了 `empty`，修订版将它作为派生过滤器。
 本文把它作为一项独立义务，因为 rjaq 为它设置了专门的求值分支，且无输出很容易与输出一个空值混淆。
 比较定理清单与语言规范时，必须考虑这种粒度上的差异。
-
-<!-- page -->
 
 ## 从结果流到回调
 
 固定词法环境和输入后，过滤器的语义是一列有限的事件。
 事件携带普通值（`emit`）、抛出的值（`fault`）或标签跳转（`jump`）。
 [模型](../proofs/Semantics.antt)用栈表示绑定。JSON 对象的字段有序，键互不重复。
-数字和字符串采用抽象表示。模型省略了路径来源。下文用 `++` 表示拼接，用 `::` 表示在流的开头添加一个事件。
+数字和字符串采用抽象表示。模型省略了路径来源。式（1）用 `++` 表示拼接，用 `::` 表示在流的开头添加一个事件。
+其中 $s$ 和 $t$ 表示流，函数 $g$ 把值映射到流。
 
-```text
-identity(v) = [emit(v)]            empty(v) = []
-comma(xs, ys) = xs ++ ys           pipe([], g) = []
-pipe(emit(v)  :: xs, g) = g(v)     ++ pipe(xs, g)
-pipe(fault(e) :: xs, g) = fault(e) :: pipe(xs, g)
-pipe(jump(k)  :: xs, g) = jump(k)  :: pipe(xs, g)
+```math
+\begin{aligned}
+\operatorname{identity}(v)&=[\operatorname{emit}(v)], \qquad \operatorname{empty}(v)=[] \\
+\operatorname{comma}(s,t)&=s\mathbin{+\!+}t,\qquad \operatorname{pipe}([],g)=[] \\
+\operatorname{pipe}(\operatorname{emit}(v)::s,g)&=g(v)\mathbin{+\!+}\operatorname{pipe}(s,g) \\
+\operatorname{pipe}(\operatorname{fault}(e)::s,g)&=\operatorname{fault}(e)::\operatorname{pipe}(s,g) \\
+\operatorname{pipe}(\operatorname{jump}(\ell)::s,g)&=\operatorname{jump}(\ell)::\operatorname{pipe}(s,g)
+\end{aligned}
+\tag{1}
 ```
 
-须区分流中的事件与消费方的返回信号。关系 `P(h,x,r,k)` 描述初始状态 `h`、事件 `x`、
-返回信号 `r` 和最终状态 `k` 之间的联系。在下面的 `Run` 表达式中，
-中间状态 `m` 和停止原因 `e` 使用存在量词。
+消费方在每个事件后决定是否继续。关系 $P(h,x,r,k)$ 描述初始状态 $h$、事件 $x$、返回信号 $r$ 和最终状态 $k$ 之间的联系。
+式（2）定义了 `Run`，其中存在量词分别约束中间状态 $m$ 和停止原因 $e$。
 
-```text
-Run(P, [], h, r, k)      iff r = Ok and h = k
-Run(P, x :: xs, h, r, k) iff
-    (P(h,x,Ok,m) and Run(P,xs,m,r,k))
- or (P(h,x,Err(e),k) and r = Err(e))
+```math
+\begin{aligned}
+\operatorname{Run}(P,[],h,r,k)&\iff r=\operatorname{Ok}\land h=k \\
+\operatorname{Run}(P,x::s,h,r,k)&\iff (\exists m.\ P(h,x,\operatorname{Ok},m)\land\operatorname{Run}(P,s,m,r,k))\\
+&\quad\lor (\exists e.\ P(h,x,\operatorname{Err}(e),k)\land r=\operatorname{Err}(e))
+\end{aligned}
+\tag{2}
 ```
 
 ### 有前提的精化证明
@@ -69,22 +74,21 @@ Run(P, x :: xs, h, r, k) iff
 若停止，返回结果和状态都已经确定。若成功，右侧访问沿用原始输入，从左侧留下的状态开始。
 将两次运行拼起来，就得到了拼接结果流上的一次运行。
 
-对管道，假设左侧按序分发，右侧对每个值实现 `g(v)`，信号原样转发。
+对管道，假设左侧按序分发，右侧对每个值实现 $g(v)$，信号原样转发。
 对左侧结果流做归纳。遇到普通值时，将展开流上的运行与归纳假设给出的后缀运行组合起来。
 若在展开过程中停止，后缀就不再执行。两种信号各自只贡献一个事件。
-[衔接证明](../proofs/Lib.antt)中的 `run-pipe` 证明了下面的单向蕴含关系。
-其中 `D` 将事件编码后分发给下一个回调。如果收到值，就将右侧过滤器和值一起传递。如果收到信号，就原样传递。
+[衔接证明](../proofs/Lib.antt)中的 `run-pipe` 证明了式（3）的单向蕴含关系。
+其中 $D$ 将事件编码后分发给下一个回调。如果收到值，就将右侧过滤器和值一起传递。如果收到信号，就原样传递。
 
-```text
-Run(D, xs, h, r, k)  =>  Run(P, pipe(xs, g), h, r, k)
+```math
+\operatorname{Run}(D,s,h,r,k) \implies \operatorname{Run}(P,\operatorname{pipe}(s,g),h,r,k).
+\tag{3}
 ```
 
 若消费方遇到错误和跳转都停止，`run-observe` 允许把结果流截到第一个此类事件为止，包含该事件。
 对记录事件的消费方，`record-prefix` 给出了精确的轨迹。一般的消费方可能收到普通值就停止，也可能遇到错误后继续。
 
-<!-- page -->
-
-## 哪些结论覆盖了生产代码？
+## 求值器中的证明义务
 
 [求值器](../src/eval.rt)让 `jq.identity` 和 `jq.empty` 共用一个叶节点函数。
 证明将单元素流对应到原始输入上的一次状态迁移，包括返回信号和最终状态。空流对应成功返回且状态不变。
@@ -93,6 +97,8 @@ Run(D, xs, h, r, k)  =>  Run(P, pipe(xs, g), h, r, k)
 
 <!-- paper:proof -->
 **具备完整证明绑定的规则占 4/13 (30.77%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
+
+**表 1** 生产规则的证明绑定、回放用例与负向对照。
 
 | 规则 | 函数 | 后置条件 | 用例 | 对照 |
 | --- | --- | --- | ---: | ---: |
@@ -106,6 +112,7 @@ Run(D, xs, h, r, k)  =>  Run(P, pipe(xs, g), h, r, k)
 [`ec79a04`](https://github.com/Constantine3/rjaq/commit/ec79a04c5da094a73f9bac88837a9df3d0b0a1a0)
 上验证了首批四条规则。[CLI 回放](../tests/semantic_replay.py)检查字节与退出状态。
 输入为 `2` 时，`(.+1, .+2) | (., . * 10)` 依次产生 `3, 30, 4, 40`。
+
 原生测试还检查了更细的行为。在笛卡尔积遍历中，消费方可以连续观察到两个错误，再观察到一次跳转。
 将标签 `out` 绑定到 `31` 后，下面的轨迹分别展示了持续接收事件的消费方和在 `fault(17)` 处停止的消费方。
 后者在恰好三次回调后返回 `Stop(37)`。
@@ -116,7 +123,7 @@ continue   emit(1) fault(19) fault(17) jump(31) emit(2) fault(19)
 stop       emit(1) fault(19) fault(17)
 ```
 
-[负向对照](../tests/semantic_mutations.py)引入了能通过编译的缺陷，例如颠倒分支顺序或吞掉信号。
+表 1 中的[负向对照](../tests/semantic_mutations.py)引入了能通过编译的缺陷，例如颠倒分支顺序或吞掉信号。
 每项都必须在预期的证明义务上失败。
 
 ### 如何解读覆盖率
@@ -129,9 +136,7 @@ stop       emit(1) fault(19) fault(17)
 这些结果尚未覆盖整个递归求值器、栈机、规划器的快速路径、不终止的计算、解析以及消费方状态之外的副作用。
 工作线程调度和更新操作也没有从中得到证明。[验证说明](../docs/semantics.zh-CN.md)介绍了外围分发逻辑的独立检查。
 
-<!-- page -->
-
-## 有序工作线程带来了哪些变化？
+## JSON Lines 上的有序并行
 
 在 2026-12-31 的实验中，我们在同一个开发构建上对比默认串行执行和 `--threads 4`。
 在一台共享 Linux 主机上，将被测进程绑定到分属不同物理核心的 4 个逻辑 CPU，把观察进程绑定到另一个核心。
@@ -140,6 +145,10 @@ stop       emit(1) fault(19) fault(17)
 
 <!-- paper:workers -->
 ![工作线程与串行执行的总耗时、首条结果延迟和内存比值](figures/workers.zh-CN.svg)
+
+**图 1** 圆点表示工作线程单次测量值相对串行中位数的比值，菱形为中位数之比。虚线为等值线。
+
+**表 2** 各用例的中位数，从串行到请求工作线程。
 
 | 用例 | 总耗时 (ms) | 首条结果 (ms) | 峰值 RSS (KiB) |
 | --- | ---: | ---: | ---: |
@@ -150,19 +159,17 @@ stop       emit(1) fault(19) fault(17)
 | 字符串 | 55.05 → 41.01 | 3.35 → 3.77 | 2832 → 3320 |
 <!-- /paper:workers -->
 
-**图 1**　每个浅色圆点表示一次请求工作线程的测量值除以串行中位数。菱形表示两组中位数之比。
-虚线表示两者相等。各指标都是越低越好。表中列出串行 → 请求工作线程的中位数。
+图 1 和表 2 中的三项指标都是越低越好。
 总耗时包括启动和退出。首条结果计时到第一行完整输出为止。RSS 取常驻内存峰值。
 
 字段提取使用 `.n`。稀疏筛选用 `select(.ok) | .n` 每 32 条保留一条。
 字符串用例执行 `"x" * .n`。首行偏大用例加长第一行，中段超长用例将文件中部的一行加长到超出输入窗口。
 即使已经启动工作线程，也可能回退到串行执行。
+
 在这组样本中，工作线程让字段提取更早完成，却使稀疏筛选用时更长。两者的首条结果都更晚到达，内存占用也都上升。
 输出密度和计算量同时发生变化，因此这组对照无法分离两者各自的成本。
 
-<!-- page -->
-
-## 外部对照和局限
+## 外部对照与局限
 
 <!-- paper:stable -->
 2026-12-31 的独立稳定版实验让 7 个工具从标准输入读取 40,000 条记录，执行 `.usage.total_tokens`。每个工具测量 100 次。rjaq 的首条结果和完成时间分别为 0.726/0.794 ms 和 57.177/61.525 ms（中位数/第 95 百分位数）。[完整横评](../docs/stable-comparison.zh-CN.md)列出每次运行的记录。这组测量无法估算开发构建的加速比。
@@ -177,14 +184,18 @@ stop       emit(1) fault(19) fault(17)
 全部测量都纳入统计。[原始记录](../docs/benchmarks/jsonl-threads/samples.jsonl)包含输出摘要和退出码。
 中位数描述这组样本，无法保证在其他机器上也有同样的加速效果，也无法给出尾延迟上界。
 
-### 下一步可检验的证明义务
+## 结论
+
+即使标准输出中没有值，回调也可能收到信号。将消费方的状态和停止决定纳入模型后，
+我们就能在选定的求值函数边界上验证这种行为。对本次测量的 JSON Lines 负载，
+提前完成整个任务可能要付出首条结果更晚到达、峰值内存更高的代价。
 
 假设串行消费方在一个前缀之后停止。有序并行实现必须恰好提交同一个前缀一次，返回相同的信号，
 并丢弃预先算出的后续结果。特别是当超长记录触发回退时，恢复执行的第一条记录必须紧接最后提交的记录，
 不能遗漏或重复。证明需要建立联系工作线程偏移量、已缓冲结果与已提交前缀的不变量。
 计时实验本身无法给出这个不变量。
 
-### 复现和参考文献
+## 复现方法
 
 [证据索引](claims.json)列出了证明绑定、可执行文件和样本。
 完成[构建准备](../docs/development.zh-CN.md#构建)后，从仓库根目录运行以下命令。
@@ -196,7 +207,9 @@ python3 scripts/paper.py --check
 ./scripts/ci.sh core
 ```
 
+## 参考文献
+
 <!-- paper:sources -->
-- Michael Färber (2024). [A formal specification of the jq language](https://arxiv.org/pdf/2403.20132v2).
-- Michael Färber (2023). [Denotational Semantics and a Fast Interpreter for jq](https://arxiv.org/pdf/2302.10576v1).
+1. Michael Färber (2024). *A formal specification of the jq language*. [arXiv:2403.20132v2](https://arxiv.org/pdf/2403.20132v2).
+2. Michael Färber (2023). *Denotational Semantics and a Fast Interpreter for jq*. [arXiv:2302.10576v1](https://arxiv.org/pdf/2302.10576v1).
 <!-- /paper:sources -->

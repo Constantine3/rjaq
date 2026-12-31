@@ -8,6 +8,7 @@ import sys
 
 import benchmark_history
 import benchmark_latency
+import doc_pairs
 import semantic_coverage as semantics
 from stable_evidence import WORKLOADS, load_comparison, read_json, require, sha
 
@@ -44,6 +45,8 @@ def proof_table(proof, zh):
     rows = [f"**具备完整证明绑定的规则占 {rate}。** 每项都需要 `core` 验证，部分绑定不计入分子。"
             if zh else f"**Rules with complete proof bindings account for {rate}.** "
             "Each requires `core` verification. Partial bindings are excluded.",
+            "", "**表 1** 生产规则的证明绑定、回放用例与负向对照。" if zh else
+            "**Table 1.** Production proof bindings, replay cases and negative controls.",
             "", "| 规则 | 函数 | 后置条件 | 用例 | 对照 |" if zh else
             "| Rule | Function | Postcondition | Cases | Controls |", "| --- | --- | --- | ---: | ---: |"]
     for name, item in bindings.items():
@@ -94,7 +97,12 @@ def worker_view(study, zh):
     alt = "工作线程与串行执行的总耗时、首条结果延迟和内存比值" if zh else (
         "Worker to serial ratios for elapsed time, first result and memory")
     md = [f"![{alt}](figures/workers{suffix}.svg)", "",
-          "| 用例 | 总耗时 (ms) | 首条结果 (ms) | 峰值 RSS (KiB) |" if zh else
+          "**图 1** 圆点表示工作线程单次测量值相对串行中位数的比值，菱形为中位数之比。虚线为等值线。"
+          if zh else "**Figure 1.** Each dot is a worker trial divided by the serial median. "
+          "Diamonds show ratios of medians. The dashed line marks equality.",
+          "", "**表 2** 各用例的中位数，从串行到请求工作线程。" if zh else
+          "**Table 2.** Median measurements by workload, serial → workers.",
+          "", "| 用例 | 总耗时 (ms) | 首条结果 (ms) | 峰值 RSS (KiB) |" if zh else
           "| Case | Wall (ms) | First result (ms) | Peak RSS (KiB) |", "| --- | ---: | ---: | ---: |"]
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 310" width="1130" height="310">',
            f'<title>{alt}</title>', '<rect width="1130" height="310" fill="#fff"/>',
@@ -170,15 +178,42 @@ def stable_text(run, zh):
             "runs. This sample cannot estimate a speedup for the development build.")
 
 
-def references():
+def inline_math(name, text):
+    """GitHub can leave an opening dollar after CJK punctuation as literal text."""
+    sections = []
+    for section in doc_pairs.parse_sections(name, text):
+        prose = doc_pairs.visible_text(section.prose)
+        formulas = re.findall(r"(?<!\S)\$(?!\s)([^$\n]+)(?<!\s)\$(?!\w)", prose)
+        require(prose.count("$") == 2 * len(formulas),
+                f"{name} / {section.heading}: separate inline math from surrounding text")
+        sections.append(formulas)
+    return sections
+
+
+def equation_count(text):
+    displays = re.findall(r"^```math\n(.*?)^```$", text, re.M | re.S)
+    require(len(displays) >= 3 and all(re.findall(r"\\tag\{(\d+)\}", formula) == [str(i)]
+                                       for i, formula in enumerate(displays, 1)),
+            "Expected consecutively numbered math blocks")
+    return len(displays)
+
+
+def references(prose):
+    """Keep numbered citations in both languages bound to the reviewed editions."""
     bib = regular(BIB).decode()
-    rows = re.findall(r"^  (author|title|year|url) = \{([^{}]+)\},?$", bib, re.M)
-    require([key for key, _ in rows] == ["author", "title", "year", "url"] * 2
-            and rows[3][1] == semantics.SOURCE and rows[7][1] == "https://arxiv.org/pdf/2302.10576v1",
+    rows = re.findall(r"^  (author|title|year|eprint|url) = \{([^{}]+)\},?$", bib, re.M)
+    require([key for key, _ in rows] == ["author", "title", "year", "eprint", "url"] * 2
+            and rows[4][1] == semantics.SOURCE and rows[9][1] == "https://arxiv.org/pdf/2302.10576v1",
             f"Review the references in {BIB}")
-    items = [value for _, value in rows]
-    return "\n".join(f"- {author} ({year}). [{title}]({url})."
-                     for author, title, year, url in zip(*[iter(items)] * 4))
+    items = iter(value for _, value in rows)
+    citations, entries = set(), []
+    for number, (author, title, year, eprint, url) in enumerate(zip(*[items] * 5), 1):
+        require(url == f"https://arxiv.org/pdf/{eprint}", f"Review the edition of {title}")
+        citations.add((str(number), url))
+        entries.append(f"{number}. {author} ({year}). *{title}*. [arXiv:{eprint}]({url}).")
+    require(set(re.findall(r"\[\[(\d+)\]\]\(([^)]+)\)", prose)) == citations,
+            "Match the numbered citations to the bibliography")
+    return "\n".join(entries)
 
 
 def replace(text, blocks):
@@ -208,11 +243,14 @@ def outputs(comparison):
         table, figure = worker_view(study, zh)
         text = regular(name).decode()
         prose = replace(text, dict.fromkeys(SOURCES, ""))
+        equation_count(prose)
         for key in proof["bindings"]:
             require(f"`{key}`" in prose, f"Discuss the production scope of {key} in {name}")
         result[name] = replace(text, dict(proof=proof_table(proof, zh), workers=table,
-                                          stable=stable_text(stable, zh), sources=references()))
+                                          stable=stable_text(stable, zh), sources=references(prose)))
         result[f"paper/figures/workers{suffix}.svg"] = figure
+    en, zh_cn = (inline_math(name, result[name]) for name in PAIRS)
+    require(en == zh_cn, "Match inline math in the corresponding paper sections")
     return result
 
 
