@@ -48,6 +48,8 @@ src/builtins/encoding.rt	nonzero_padding	0	1	1	ddc5b5118c8167db9603ef26932e5807a
 src/builtins/encoding.rt	octets	1	9	1	03736623f1f6faded9c4860bcb75dbb4be575fb920c52b0c4b2f90f22abe9cba
 src/builtins/encoding.rt	sextets	0	6	1	f3140d63ae9b1c4ab2acddef909927d3809994a1d6a15f9c6e902f87bded0fc6
 src/builtins/encoding.rt	value	0	11	1	8b3cb4096fe01025a713b46d6d9dfa078cece297aba19dde3a98904302c61c1d
+src/builtins/format.rt	bytes	0	2	0	2550243a2bdbdee208e146b8a14f4658e8dd00fbf7e1c77316c7f69d258f496e
+src/builtins/format.rt	to_boolean	0	5	0	53637acf5f577e721d7b233b430582769e5c6090956d4adc594af0041ff1a572
 src/builtins/progress.rt	after	0	6	1	84ee00e45dc027da0d960dea6ef129bf7a3a5fdf81628b5636e0c9adcb754dd2
 src/builtins/regex.rt	impl Parser::eat	0	4	1	5f69cf1546314f7511f28e2daf2578f405b92fcf26017489917e52f102658e29
 src/builtins/regex.rt	impl Parser::peek	0	1	1	40b8160a08ca4f2cf2bd5b2937dc14df3f1e0891951604ef4187e6c45c09ad20
@@ -74,13 +76,16 @@ src/cli_formats/rows.rt	impl RowLimit::charge	0	4	0	1599e3111009fb3ecd3590e524a5
 src/cli_formats/rows.rt	impl RowLimit::new	0	2	1	eca6ca1281124f369ac559dffa704daae95ce37f7fac679e4c006c610356eff5
 src/cli_formats/rows.rt	impl Scan::keep	0	1	1	677d4e8e5e2f648bf28cd24001d79e62146a58dcd8619e3afe03401610983e3b
 src/cli_formats/rows.rt	pending_cr_counts	0	2	1	42b0b04c177bcfec9023f8cb46aa5b50c0234a71869f74e6e01f174f0411c100
+src/cli_formats/text.rt	explicit_key	0	2	1	4ba280625120c293086706d74b4b371b01ea5d797a12776165f4d279fff9440a
 src/cli_formats/text.rt	flow_space	0	1	1	d41cdcd84f891b75b45abe4f243658a97a5f9be4ea9285e248f56961b0888daf
 src/cli_formats/text.rt	horizontal	0	1	1	586160b39a089de45a06a6ec495d18f78f58c91dfb4ec586bfe57f342e28d224
 src/cli_formats/text.rt	item	0	1	1	806616133601d55aaaac109b708458294f7d9ee78f3f694f5e8b39ce8e996285
+src/cli_formats/text.rt	marker	0	1	1	f8dbd62693b0d7147db9335510ed95bf6faf7d8a547c261a83b9cb3309becbc0
 src/cli_formats/text/scalar_rules.rt	extend	0	6	1	85db660924b275afc8efb427591525dc2143827387c7197b312ace96c695dd77
 src/cli_formats/text/scalar_rules.rt	indent	0	7	1	a5d3753d7e617099c327f63b8cb4c6e08a2ee6540e5df18b5bafc9c4faff0387
 src/cli_formats/text/scalar_rules.rt	reject_radix_sign	0	3	1	f6c4c10ab75412b2c06a408324e33fcca79a24c18a5a0843ea2f51c9e0c95cd5
 src/cli_formats/text/toml_lines.rt	quote_run	0	4	1	8824208f53899830984d6b5891778fa5177c28cfec47e8d94f3e37e4df24481a
+src/cli_formats/text/yaml_lines.rt	inside_entry	0	1	1	f8d24febb9eccbd389294041af6e4538b09be9e2f7d46c6f87c76f5dee247756
 src/cli_formats/text/yaml_stream.rt	starts_next_document	0	5	1	6446411839751474fc317325290b1c4abbbc9feeef19f4f12e0c259f4e7ea28a
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::require	0	3	1	8ab16967b702dc7ccde416387641731b42221b82a804383c4a003f7e818ef77c
 src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::take	0	3	1	ee6ac76d22a6af576f8f9ce3964885748f10715bb7b7e162c159bb75a476412e
@@ -104,7 +109,10 @@ src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43
 src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4943300c11c262
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
+src/json.rt	impl < 'a > Embedded < 'a >::new	0	3	0	671e23992b2c797600e45b5b5dff0f5b87247f808f2f9c03a0f46a9d7e63c417
+src/json.rt	impl < R : Read + Drop > Stream < R >::new	0	4	0	be74122879d51f0ac6840792e7df6f07b679eb92edd9921797b071e160babe69
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
+src/json.rt	impl < S : Source > Reader < S >::new	0	7	0	3a0f4bb8f3e92afab79f6f6994451e3eeb92c8e22441f5cb5b65cd4a1b979a66
 src/json.rt	impl < S : Source > Reader < S >::offset	0	2	1	3373e2487a8d7acd79d60f34608445c19753b099402c0e697132c00820b516d1
 src/json.rt	impl Fields::edit	0	2	1	86eb5fad49e1efc0b8c0a595eb17a032418319537972f2dc49bce9ed55989680
 src/json.rt	impl Fields::new	0	2	1	aba81fb121b61131c2637778d51be3f6db4a6fbeaae29b2fb85fd46401844ad9
