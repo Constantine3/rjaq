@@ -113,6 +113,8 @@ src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
+src/planner.rt	impl Plan < '_ >::strategy	0	9	1	e14279b34c19f93b4008c0a4e9960a0bec224e18db6d3359ee2788ae23f0c801
+src/planner.rt	impl Rejection::message	0	6	1	c3e9f22bf031e418b9421c83ada15798132b65241477780dbc8bbf6ba3e252a7
 src/planner/mode.rt	impl Mode::aggregate	0	4	1	9f3492e98865258efc72e8022418388036c7b1fc7d8dc0b6e93ea0c862ae7117
 src/planner/mode.rt	impl Mode::events	0	2	1	9632a19bc482cabcae4c764fe73cbc4571a01f82a7348b340772c1f134168eb8
 src/planner/mode.rt	impl Mode::group_decision	0	7	1	41e9c8a20ce5af1c8faa3b06ce3eebb8662e28c77e97a5ebc0410aabada0bca3
