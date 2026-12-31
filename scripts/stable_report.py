@@ -263,14 +263,22 @@ def latency_embed(suffix, *, homepage=False):
     return f"![{alt}]({path if homepage else path.name})"
 
 
-def latency_links(zh):
-    manifest, raw = benchmark_latency.MANIFEST, benchmark_latency.RAW
-    return (f"[延迟实验条件和程序标识]({manifest}) · [逐次测量记录]({raw})" if zh else
+def latency_links(zh, directory):
+    manifest, raw = f"{directory}/manifest.json", f"{directory}/samples.jsonl"
+    links = (f"[延迟实验条件和程序标识]({manifest}) · [逐次测量记录]({raw})" if zh else
             f"[Latency setup and executables]({manifest}) · [Individual observations]({raw})")
+    if directory != benchmark_latency.LEGACY:
+        survey, changes = f"{directory}/survey.json", f"{directory}/assessment.json"
+        links += (f" · [工具调研]({survey}) · [与上次测量的差异和归档]({changes})" if zh else
+                  f" · [Tool survey]({survey}) · [Changes since the previous run and archive]({changes})")
+    return links
 
 
 def overview(latency, suffix):
     zh = bool(suffix)
+    legacy = latency["directory"] == benchmark_latency.LEGACY
+    difference = ("计时方式、输出去向和 jaq 构建" if legacy else "计时方式和输出去向") if zh else (
+        "timing, output destination and jaq build" if legacy else "timing and output destination")
     return [
         "## 首条响应与整批完成时间" if zh else "## First result and completion",
         (f"**稳定版 · {latency['date']}** · 7 个工具使用相同参数，各运行 100 次。以 rjaq 为例，"
@@ -288,10 +296,10 @@ def overview(latency, suffix):
          "write nothing to stderr and exit successfully. P50 is the median and P95 is the 95th "
          "ordered observation. The dashed line marks the Pareto frontier."),
         ("只绘制 `regular` 组的正式测量。第 0 轮预热和 `pause` 组单独保留。"
-         "两次实验的计时方式、输出去向和 jaq 构建不同，请在各图内比较。" if zh else
+         f"两次实验的{difference}不同，请在各图内比较。" if zh else
          "Only measured `regular` runs appear here. The log also retains round 0 and separate `pause` trials. "
-         "Compare within each figure. The two experiments differ in timing, output destination and jaq build."),
-        latency_links(zh),
+         f"Compare within each figure. The two experiments differ in {difference}."),
+        latency_links(zh, latency["directory"]),
         "## 五项任务的耗时和内存" if zh else "## Time and memory across five workloads",
     ]
 
@@ -366,7 +374,8 @@ def report(data, suffix, latency):
                 parts.extend(["\n".join(table), "</details>"])
         parts.extend(reproduce(zh))
     if not latency:
-        parts.append(("历史延迟实验 · " if zh else "Previous latency study · ") + latency_links(zh))
+        previous = latency_links(zh, benchmark_latency.active_directory())
+        parts.append(("历史延迟实验 · " if zh else "Previous latency study · ") + previous)
     parts.extend(["## 历史数据" if zh else "## Archive",
                   "[历史对比](ai-benchmarks.zh-CN.md#历史稳定版) · "
                   "[原始样本](ai-benchmarks.zh-CN.md#测量记录) · "
