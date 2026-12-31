@@ -483,6 +483,8 @@
     "scripts/semantic_coverage.py": "a82823b0b22339d0fabd4e45eaff88fa2b24a5c4380c8213e23bde0d52dc526f",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "src/json.rt": "9ab9f8e8b04ff6462c0e8676ebcaae026f21fbf4fed172182674e29276f41206",
+    "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
     "tests/semantic_mutations.py": "bea01dcc1030d3057a397e63527be9dfc88e8d4875c003d3705019657e660285",
     "tests/semantic_replay.py": "64ec3b72d2cf5c68ab767c535c9cee931677dd3e367469b380f149e6f670c6cd"
   }

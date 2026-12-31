@@ -18,12 +18,20 @@ mod events;
 pub(crate) use events::Events;
 
 // Both --stream and tostream use the last child's path for a close event.
-pub(crate) fn event(path: &[Value], value: Option<Value>) -> Value {
-    let key = Value::array(path.to_vec());
-    match value {
-        Some(v) => Value::array(vec![key, v]),
-        None => Value::array(vec![key]),
-    }
+pub(crate) fn event(path: &[Value], value: Option<Value>) -> Value
+    ensures array { result.0 ≡ 10 }
+{
+    let parts = path.to_vec();
+    prove! { length parts ≡ length path.now };
+    let key = Value::array(parts);
+    let items = match value {
+        Some(v) => vec![key, v],
+        None => vec![key],
+    };
+    // Verify the slots before the array model forgets its elements.
+    prove! { value ≡ None → (k : _) × items ≡ [ k ] × k.0 ≡ 10 };
+    prove! { (v : _) → value ≡ Some v → (k : _) × items ≡ [ k, v ] × k.0 ≡ 10 };
+    Value::array(items)
 }
 
 #[derive(Clone, Drop)]

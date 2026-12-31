@@ -128,13 +128,16 @@ stop       emit(1) fault(19) fault(17)
 
 ### 如何解读覆盖率
 
-分母来自[项目清单](../scripts/semantic-rules.json)，其中既有选定的语言规则，也有实现精化义务。
-规范的表 5 给出了恒等、逗号和管道的求值规则。
-`empty` 的定义来自[函数库](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1)。
-只有模型定义的规则不计入分子。函数合约清单另用一套统计单位。
+[清单](../scripts/semantic-rules.json)统计语言规则和精化义务。
+恒等、逗号和管道遵循表 5。`empty` 由[函数库](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1)定义。
+只有模型定义的规则不计入分子。函数合约另行统计。
 
-这些结果尚未覆盖整个递归求值器、栈机、规划器的快速路径、不终止的计算、解析以及消费方状态之外的副作用。
-工作线程调度和更新操作也没有从中得到证明。[验证说明](../docs/semantics.zh-CN.md)介绍了外围分发逻辑的独立检查。
+[值为空的叶节点](../src/json.rt)有两个元素，结束事件只有一个。
+丢弃显式空值、颠倒宽度或提前完成需要计算值长度的[投影](../src/json/event_plan.rt)都会违反证明义务。
+我们在模型隐藏元素前核对它们的顺序，并用测试检查完整路径和载荷。
+
+我们单独检查[分发逻辑](../docs/semantics.zh-CN.md)。
+仍待解决的问题包括完整的求值器、栈机、规划器的快速路径、不终止的计算、解析、外部副作用、调度和更新。
 
 ## JSON Lines 上的有序并行
 

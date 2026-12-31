@@ -148,17 +148,17 @@ Each must fail at the intended proof obligation.
 
 ### Interpreting coverage
 
-The denominator comes from the [project inventory](../scripts/semantic-rules.json).
-It mixes selected language rules and implementation refinements. The specification’s
-Table 5 gives evaluation rules for identity, comma and pipe. The definition of
-`empty` comes from [the library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1).
-A model definition alone earns no credit. The function contract inventory uses a
-different unit.
+The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
+Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
+A model alone earns no credit. We count function contracts separately.
 
-These results leave open the recursive evaluator as a whole, the stack machine,
-planner shortcuts, nontermination, parsing and effects outside consumer state.
-They give no theorem about worker scheduling or updates. The [verification notes](../docs/semantics.md)
-describe the separate checks of surrounding dispatch.
+A [null leaf](../src/json.rt) has two slots. A close event has one.
+AnTT rejects a dropped null, reversed width and premature completion of a
+[projection](../src/json/event_plan.rt) requiring value length.
+We check slots before erasure and test exact paths and payloads.
+
+We check [dispatch](../docs/semantics.md) separately. Open problems include the full evaluator,
+stack machine, planner shortcuts, divergence, parsing, external effects, scheduling and updates.
 
 ## Ordered parallelism on JSON Lines
 
