@@ -78,6 +78,7 @@ src/cli_formats/xml.rt	name_extra	0	1	1	a83745b00a5025b52bf2a39b6b384a6c3aaf25e7
 src/cli_formats/xml.rt	name_start	0	1	1	831e3cdc147e75b32feb4b093ebb1cd7d547d3c05fd5f45102ad8c03eaec0db4
 src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b63434245418a63992c27
 src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
+src/cli_modules.rt	impl Header < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/cursor.rt	advance	0	5	1	aa68805fa203465c01f5aca69194c4dee553a70c718e2b45c90ef80da874f621
 src/cursor.rt	deeper	0	3	1	af72955dc284abd94f20533ae3bff061485f5086b0795626c2a62ed2660a7e2a
 src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615a9a63408aefe2bdd0ea1e36f2222dbcc9fe53496
@@ -125,9 +126,11 @@ src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce52
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
+src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
 src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc
 src/parser.rt	impl Lexer < '_ >::peek	0	1	1	e628daa15e54b28aab07b092235228f158f18411e7d13760f2b3b07f14d43a5c
+src/parser.rt	impl Lexer < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
 src/planner/mode.rt	impl Mode::aggregate	0	4	1	9f3492e98865258efc72e8022418388036c7b1fc7d8dc0b6e93ea0c862ae7117
