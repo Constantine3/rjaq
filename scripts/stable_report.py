@@ -313,34 +313,97 @@ def report(data, suffix):
     return "\n\n".join(parts) + "\n"
 
 
+def memory_path(suffix):
+    return Path(f"docs/readme-peak-rss{suffix}.svg")
+
+
+def memory_chart(data, group, rows, zh):
+    """Use a shared zero baseline. The dots keep even subpixel values visible."""
+    title = "峰值常驻内存 (MiB)" if zh else "Peak RSS (MiB)"
+    note = (f"{group['runs']} 次测量的中位数 · 越低越好" if zh else
+            f"Median of {group['runs']} runs · Lower is better")
+    workload = group["title"][zh]
+    values = " · ".join(f'{display_name(row["tool"], zh)} ({row["mib"]:,.2f} MiB)' for row in rows)
+    height = 100 + 46 * len(rows)
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{height}" '
+        f'viewBox="0 0 760 {height}" role="img" aria-labelledby="title desc">',
+        f'<title id="title">{title} · {escape(workload)} · {data["date"]}</title>',
+        f'<desc id="desc">{note} · {escape(values)}</desc>',
+        STYLE,
+        """<style>
+.metric { font-size: 25px; font-weight: 700 }
+.reading { font-size: 22px }
+.stem { stroke: #526a77; stroke-width: 5 }
+.dot { fill: #526a77 }
+.selected .stem { stroke: #a73f1d } .selected .dot { fill: #a73f1d }
+@media (prefers-color-scheme: dark) {
+  .stem { stroke: #a9c8d4 } .dot { fill: #a9c8d4 }
+  .selected .stem { stroke: #ffb18e } .selected .dot { fill: #ffb18e }
+}
+</style>""",
+        f'<rect class="paper" x=".5" y=".5" width="759" height="{height - 1}" rx="14"/>',
+        f'<text x="24" y="39" class="metric">{title}</text>',
+        f'<text x="736" y="38" class="detail" text-anchor="end">{note}</text>',
+        f'<text x="24" y="69" class="detail">{escape(workload)}</text>',
+        f'<text x="736" y="69" class="detail" text-anchor="end">{data["date"]}</text>',
+        '<path class="rule" d="M24 86H736"/>',
+    ]
+    maximum = max(row["mib"] for row in rows)
+    for index, row in enumerate(rows):
+        y = 116 + 46 * index
+        x = 132 + 464 * row["mib"] / maximum
+        selected = row["tool"] == "rjaq"
+        style = "reading focus" if selected else "reading"
+        name = escape(display_name(row["tool"], zh))
+        svg.extend([
+            '<g class="selected">' if selected else "<g>",
+            f'<text x="24" y="{y + 7}" class="tool {style}">{name}</text>',
+            f'<path class="rule" d="M132 {y}H596"/>',
+            f'<path class="stem" d="M132 {y}H{x:.2f}"/>',
+            f'<circle class="dot" cx="{x:.2f}" cy="{y}" r="7"/>',
+            f'<text x="736" y="{y + 7}" class="{style}" text-anchor="end">{row["mib"]:,.2f}</text>',
+            "</g>",
+        ])
+    return "\n".join(svg + ["</svg>", ""])
+
+
 def highlight(data, suffix):
     zh = bool(suffix)
     target = f"docs/stable-comparison{suffix}.md"
-    if not data or not data["highlight"]:
-        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。" if zh else
-                f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
-                "(docs/ai-benchmarks.md#stable-releases).")
+    if not data or (data["channel"] == "candidate" and not data["highlight"]):
+        links = (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。" if zh else
+                 f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
+                 "(docs/ai-benchmarks.md#stable-releases).")
+        return links, None
     group = next((g for g in data["groups"] if g["id"] == data["highlight"]), None)
     if (data["channel"] != "stable" or data["highlight"] != "swe-outcomes" or not group
             or group["mode"] != "same-cli" or group["transport"] != "stdin-file"):
         raise ValueError("Homepage requires a verified stable SWE-smith grouping run")
-    matches = [row for row in group["rows"] if row["tool"] == "rjaq" and row["status"] == "verified"]
-    if len(matches) != 1:
+    rows = sorted((row for row in group["rows"] if row["status"] == "verified"), key=lambda row: row["mib"])
+    if sum(row["tool"] == "rjaq" for row in rows) != 1:
         raise ValueError("Homepage needs one verified rjaq result")
-    mib = f'{matches[0]["mib"]:.2f} MiB'
+    if (len(rows) < 2 or rows[0]["tool"] != "rjaq"
+            or round(rows[0]["mib"], 2) == round(rows[1]["mib"], 2)):
+        raise ValueError("Review the README highlight: no clear peak RSS advantage over verified peers")
+    mib = f'{rows[0]["mib"]:.2f} MiB'
     count = f'{group["records"]:,}'
     size = f'{group["bytes"] / 2**20:.2f} MiB'
     conditions = f'{data["date"]} · {data["platform"]} · {data["cpu"]}'
+    alt = ("相同命令下各工具的峰值常驻内存中位数，越低越好" if zh else
+           "Median peak RSS for tools running the same command, lower is better")
+    chart = f"![{alt}]({memory_path(suffix)})"
+    svg = memory_chart(data, group, rows, zh)
     if zh:
         return (f"稳定版 rjaq 用 `group_by(.model)` 按模型汇总 {count} 条 SWE-smith 执行轨迹（{size}），"
                 f"统计尝试次数和解决的任务数。{group['runs']} 次测量的峰值常驻内存中位数为 **{mib}**。\n\n"
-                f"{conditions} · {data['cores']} 个可用核心 · 文件重定向到标准输入。"
-                f"[完整对比、命令和原始样本]({target})")
+                f"{chart}\n\n{conditions} · {data['cores']} 个可用核心 · 文件重定向到标准输入。"
+                f"[完整对比、命令和原始样本]({target})"), svg
     return (f"Stable rjaq grouped {count} SWE-smith trajectories ({size}) with `group_by(.model)` "
             f"to count attempts and solved tasks by model. Median peak RSS was **{mib}** "
             f"over {group['runs']} measured runs.\n\n"
-            f"{conditions} · {data['cores']} available cores · File redirected to stdin. "
-            f"[Full comparison, commands and samples]({target})")
+            f"{chart}\n\n{conditions} · {data['cores']} available cores · File redirected to stdin. "
+            f"[Full comparison, commands and samples]({target})"), svg
 
 
 def versionless(path, text):
@@ -400,7 +463,9 @@ def home(data, suffix):
     if not sep:
         raise ValueError(f"{path} needs {start} before {end}")
     check_other_claims(path, start)
-    page = before + header + highlight(data, suffix) + sep + after
+    chart_path = memory_path(suffix)
+    content, chart = highlight(data, suffix)
+    page = before + header + content + sep + after
     versionless(path, LINK.sub(r"\2", page))
     # Markdown images and responsive HTML pictures, including the shared banner.
     visible = visible_text(page)
@@ -411,13 +476,14 @@ def home(data, suffix):
             image = Path(name)
             if not image.resolve().is_relative_to(Path.cwd()):
                 raise ValueError(f"{path} links an image outside the checkout")
-            check_svg(image, image.read_text(encoding="utf-8"))
-    return path, page
+            # The generated image might not exist yet on a clean checkout.
+            check_svg(image, chart if image == chart_path and chart else image.read_text(encoding="utf-8"))
+    return {path: page, chart_path: chart}
 
 
 def comparison_files(data):
     for suffix in ("", ".zh-CN"):
-        yield home(data, suffix)
+        yield from home(data, suffix).items()
         page = Path(f"docs/stable-comparison{suffix}.md")
         body = report(data, suffix)
         versionless(page, LINK.sub(r"\2", body))
@@ -435,7 +501,13 @@ def comparison(data, *, write=False):
     if stale:
         raise ValueError(f"Archive stale comparison charts: {sorted(map(str, stale))}")
     for path, expected in outputs.items():
-        if write:
+        if expected is None:
+            # Candidate runs and missing evidence must not leave a stale README chart.
+            if write:
+                path.unlink(missing_ok=True)
+            elif path.exists():
+                raise ValueError(f"Remove stale README chart {path}")
+        elif write:
             path.write_text(expected, encoding="utf-8")
         elif not path.is_file() or path.read_text(encoding="utf-8") != expected:
             raise ValueError(f"Regenerate {path} with python3 scripts/benchmark_charts.py")
