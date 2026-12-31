@@ -1179,7 +1179,7 @@ def offline_steps(work):
         "benchmark_release_checks.py", "benchmark_snapshot_checks.py",
         "changelog_merge_checks.py",
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
-        "contract_checks.py", "peer_build_checks.py", "verify_checks.py",
+        "contract_checks.py", "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
         check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",

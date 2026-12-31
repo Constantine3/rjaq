@@ -5,15 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 
 from contract_coverage import inventory_sources
-
-
-def git(*args):
-    return subprocess.check_output(["git", "--no-replace-objects", *args])
+from retention import ERRORS, compare_pr, fetch_history, files, git
 
 
 def commit(value):
@@ -28,13 +24,9 @@ def merge_bases(sha, parents):
     # object store. Never resolve a moving branch or run code from either side.
     if git("rev-parse", "--is-shallow-repository").strip() == b"false":
         return git("merge-base", "--all", *parents).decode().split()
-    repository = os.environ["GITHUB_REPOSITORY"]
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
-        raise ValueError("invalid event repository")
     with tempfile.TemporaryDirectory() as tmp:
         git("init", "--bare", "--quiet", tmp)
-        git("-C", tmp, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
-            "--filter=tree:0", f"https://github.com/{repository}.git", sha)
+        fetch_history(tmp, sha, "tree:0")
         return git("-C", tmp, "merge-base", "--all", *parents).decode().split()
 
 
@@ -43,7 +35,10 @@ def event_base(event, payload, sha, head, parents):
         raise ValueError("checkout differs from the event commit")
     if event == "pull_request":
         pr = payload["pull_request"]
-        base, tip = (commit(pr[name]["sha"]) for name in ("base", "head"))
+        try:
+            base, tip = (commit(pr[name]["sha"]) for name in ("base", "head"))
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("missing or invalid event PR base or head") from error
         if len(parents) != 2 or parents[1] != tip:
             raise ValueError("test merge parents differ from the event base and PR head")
         if commit(parents[0]) != base:
@@ -66,18 +61,7 @@ def event_base(event, payload, sha, head, parents):
 
 
 def production(revision):
-    # No checkout or imports from the other revision. Read exact tracked bytes,
-    # independent of export attributes, filters and the current working tree.
-    sources = {}
-    for entry in git("ls-tree", "-rz", "--full-tree", revision, "--", "src").split(b"\0"):
-        if not entry or not entry.endswith(b".rt"):
-            continue
-        info, path = entry.split(b"\t", 1)
-        mode, kind, oid = info.split()
-        if mode not in (b"100644", b"100755") or kind != b"blob":
-            raise ValueError(f"expected a regular Rattle file: {path!r}")
-        sources[path.decode()] = git("cat-file", "blob", oid.decode())
-    return inventory_sources(sources)["production"]
+    return inventory_sources(files(revision))["production"]
 
 
 def compare(before, after, summary=None):
@@ -107,14 +91,27 @@ def main():
         if args.ci:
             payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
             parents = git("show", "-s", "--format=%P", head).decode().split()
-            base = event_base(os.environ["GITHUB_EVENT_NAME"], payload, os.environ["GITHUB_SHA"], head, parents)
+            event = os.environ["GITHUB_EVENT_NAME"]
+            base = event_base(event, payload, os.environ["GITHUB_SHA"], head, parents)
+            if event == "pull_request":
+                for parent in parents:
+                    if git("cat-file", "-t", parent).strip() != b"commit":
+                        raise ValueError(f"missing test merge parent {parent}")
         else:
             base = commit(args.base)
             if git("cat-file", "-t", base).strip() != b"commit":
                 raise ValueError("base must be a commit")
         print(f"Production contract comparison: {base} -> {head}", flush=True)
-        compare(production(base), production(head), os.getenv("GITHUB_STEP_SUMMARY") if args.ci else None)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
+        errors = []
+        try:
+            compare(production(base), production(head), os.getenv("GITHUB_STEP_SUMMARY") if args.ci else None)
+        except ERRORS as error:
+            errors.append(str(error))
+        if args.ci and event == "pull_request":
+            errors.extend(compare_pr(payload["pull_request"], base, head))
+        if errors:
+            raise ValueError("\n".join(errors))
+    except ERRORS as error:
         sys.exit(f"Contract comparison failed: {error}")
 
 

@@ -14,6 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import contract_coverage as contracts
 import contract_delta as delta
+from changelog_loss_checks import PLAIN, snapshot
+
+
+def notes(git):
+    # The PR job compares these alongside the production source tree.
+    rows = []
+    for path, data in snapshot(PLAIN).items():
+        oid = git("hash-object", "-w", "--stdin", data=data.decode())
+        rows.append(f"100644 blob {oid}\t{path}\n")
+    return "".join(rows)
 
 
 class Inventory(unittest.TestCase):
@@ -262,11 +272,12 @@ class CoverageChange(unittest.TestCase):
             def revision(source, subject, *parents):
                 blob = git("hash-object", "-w", "--stdin", data=source)
                 src = git("mktree", data=f"100644 blob {blob}\tmain.rt\n")
-                tree = git("mktree", data=f"040000 tree {src}\tsrc\n")
+                tree = git("mktree", data=pages + f"040000 tree {src}\tsrc\n")
                 links = [arg for p in parents for arg in ("-p", p)]
                 return git("commit-tree", tree, *links, "-m", subject)
 
             git("init", "--bare", "--quiet")
+            pages = notes(git)
             plain = "fn a() {}\n"
             proved = "fn a() ensures rule { true } {}\n"
             old = revision(plain, "older")
@@ -297,7 +308,7 @@ class CoverageChange(unittest.TestCase):
                         ref="refs/pull/17/merge", folder=shallow):
                 git("-C", str(folder), "update-ref", "--no-deref", "HEAD", sha)
                 path.write_text(json.dumps({"number": 17, "pull_request": {
-                    "base": {"sha": reported}, "head": {"sha": pr_head},
+                    "base": {"sha": reported}, "head": {"sha": pr_head, "ref": "feature"},
                 }}), encoding="utf-8")
                 run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/contract_delta.py"), "--ci"],
                                      cwd=folder, env=dict(env, GITHUB_SHA=sha, GITHUB_REF=ref),
@@ -335,11 +346,12 @@ class CoverageChange(unittest.TestCase):
                                                input=data, text=True).strip()
 
             git("init", "--bare", "--quiet")
+            pages = notes(git)
 
             def tree(text, mode="100644"):
                 oid = git("hash-object", "-w", "--stdin", data=text)
                 src = git("mktree", data=f"{mode} blob {oid}\tmain.rt\n")
-                return git("mktree", data=f"040000 tree {src}\tsrc\n")
+                return git("mktree", data=pages + f"040000 tree {src}\tsrc\n")
 
             def revision(src, message, *parents):
                 links = [arg for p in parents for arg in ("-p", p)]
@@ -359,7 +371,7 @@ class CoverageChange(unittest.TestCase):
                 sha = revision(candidate, "test merge", base, second)
                 git("update-ref", "HEAD", sha)
                 path.write_text(json.dumps({"pull_request": {
-                    "base": {"sha": first}, "head": {"sha": head},
+                    "base": {"sha": first}, "head": {"sha": head, "ref": "feature"},
                 }}), encoding="utf-8")
                 cmd = [sys.executable, "-B", str(ROOT / "scripts/contract_delta.py"), "--ci"]
                 run = subprocess.run(cmd, cwd=tmp, env=dict(env, GITHUB_SHA=sha),
