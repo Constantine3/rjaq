@@ -5,6 +5,7 @@ use super::Emit;
 use crate::json::{self, Value};
 use std::rc::Rc;
 
+ghost { from Rattle.core.specs.Text.Str.Pattern use IsFirstMatch, NoneStarts, StartsWith };
 ghost { from native.List use drop };
 
 type Object = Vec<(String, Value)>;
@@ -85,6 +86,56 @@ fn xml_delimiter_consumption() {
     }
 }
 
+#[test]
+fn xml_first_terminator() {
+    for (text, end, body, rest) in [
+        ("", "", Some(""), ""),
+        ("雪", "", Some(""), "雪"),
+        ("", "?>", None, ""),
+        ("?>", "?>", Some(""), ""),
+        ("雪?>x?>", "?>", Some("雪"), "x?>"),
+        ("ababa", "aba", Some(""), "ba"),
+        ("雪🌲a🌲", "🌲", Some("雪"), "a🌲"),
+        ("雪--", "-->", None, "雪--"),
+    ] {
+        let mut parser = Parser { text };
+        assert_eq!(parser.before(end).ok(), body);
+        assert_eq!(parser.text, rest);
+    }
+}
+
+#[test]
+fn xml_matching_quotes() {
+    for (text, value, rest) in [
+        ("", None, ""),
+        ("雪'v'", None, "雪'v'"),
+        ("'", None, ""),
+        ("\"雪'", None, "雪'"),
+        ("'雪\"", None, "雪\""),
+        ("''/>", Some(""), "/>"),
+        ("\"\"", Some(""), ""),
+        ("\"雪'🌲\" x=\"y\"", Some("雪'🌲"), " x=\"y\""),
+        ("'a\"b' 'c'", Some("a\"b"), " 'c'"),
+    ] {
+        let mut parser = Parser { text };
+        assert_eq!(parser.quoted().ok(), value);
+        assert_eq!(parser.text, rest);
+    }
+}
+
+#[test]
+fn xml_reader_preserves_quoted_attributes() {
+    let mut nodes = Vec::new();
+    parse(r#"<x a="" b='' c="雪'🌲" d='a"b'/>"#, &mut |v| {
+        nodes.push(json::stringify(v));
+        Ok(())
+    }).unwrap();
+    assert_eq!(nodes, vec![r#"{"t":"x","a":{"a":"","b":"","c":"雪'🌲","d":"a\"b"}}"#.to_string()]);
+    for invalid in [r#"<x a="雪'/>"#, r#"<x a='雪"/>"#] {
+        assert_eq!(parse(invalid, &mut |_| Ok(())), Err("unexpected end of XML".to_string()));
+    }
+}
+
 impl<'a> Parser<'a> {
     #[total]
     fn take(&mut self, prefix: &str) -> bool
@@ -119,10 +170,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn before(&mut self, end: &str) -> Result<&'a str, String> {
-        let pos = self.text.find(end).ok_or("unexpected end of XML")?;
-        let text = &self.text[..pos];
-        self.text = &self.text[pos + end.len()..];
+    // IsFirstMatch splits the input into body, match and remainder.
+    // StartsWith fixes both the length and the bytes of the match.
+    #[total]
+    fn before(&mut self, end: &str) -> Result<&'a str, String>
+        ensures first {
+            (body : _) → result ≡ Ok body →
+            (matched : List ℕ) ×
+            IsFirstMatch (StartsWith end.now) self.old.text.now 0 body.now matched self.new.text.now
+        }
+        ensures absent {
+            (error : _) → result ≡ Err error →
+            NoneStarts (StartsWith end.now) self.old.text.now 0 (length self.old.text.now + 1)
+        }
+        ensures unchanged { (error : _) → result ≡ Err error → self.new.text ≡ self.old.text }
+    {
+        let (text, rest) = self.text.split_once(end).ok_or("unexpected end of XML")?;
+        self.text = rest;
         Ok(text)
     }
 
@@ -143,7 +207,28 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
-    fn quoted(&mut self) -> Result<&'a str, String> {
+    // Only the opening byte (34 for double quotes, 39 for single)
+    // can close a value. A failed search still consumes the opener.
+    #[total]
+    fn quoted(&mut self) -> Result<&'a str, String>
+        ensures delimiter {
+            let q = take 1 self.old.text.now in
+            (q ≡ [ 34 ] ⊎ q ≡ [ 39 ]) → (body : _) → result ≡ Ok body →
+            (matched : List ℕ) ×
+            IsFirstMatch (StartsWith q) (drop 1 self.old.text.now) 0 body.now matched self.new.text.now
+        }
+        ensures unterminated {
+            let q = take 1 self.old.text.now in
+            let rest = drop 1 self.old.text.now in
+            (q ≡ [ 34 ] ⊎ q ≡ [ 39 ]) → (error : _) → result ≡ Err error →
+            NoneStarts (StartsWith q) rest 0 (length rest + 1) × self.new.text.now ≡ rest
+        }
+        ensures no_opener {
+            let q = take 1 self.old.text.now in
+            q ≢ [ 34 ] → q ≢ [ 39 ] →
+            elim result [ Ok _ ↦ ⊥ | Err _ ↦ self.new.text ≡ self.old.text ]
+        }
+    {
         if self.take("\"") {
             self.before("\"")
         } else if self.take("'") {
