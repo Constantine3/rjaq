@@ -264,18 +264,12 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                 "jq.pipe needs multiple distinct left results and ordered right results")
 
 
-def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs):
+def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs, native):
     guarantee = """
         {
-            (A : Type 0) (meaning : T → List (Result A E)) (score : A → ℕ)
-            (remaining : R → List (Result T E) → Type 0) (view : F → List A × ℕ)
-            (rows : List (Result T E)) → remaining read.old rows →
-            ((r s : R) (xs : List (Result T E)) (x : Result (Option T) E) →
-                remaining r xs → R-FnMut.post r tt x s → specs.Next remaining xs x s) →
-            ((h k : F) (v : T) (y : Result ⊤ E) →
-                F-FnMut.post h (record { now = v }) y k →
-                specs.Delivers score (meaning v) (view h) y (view k)) →
-            specs.Delivers score (specs.events meaning rows) (view apply.old) result (view apply.new)
+            specs.Trace (λ r x s. R-FnMut.post r tt x s)
+                (λ h v y k. F-FnMut.post h (record { now = v }) y k)
+                read.old apply.old result read.new apply.new
         }
     """
     require(binding["file"] == "src/main.rt" and binding["function"] == "serial_records"
@@ -312,16 +306,41 @@ def check_stream(binding, declarations, test, clause, equation, proof, examples,
         "serial expand [] = []",
         "serial expand (x ∷ xs) = expand x ++ serial expand xs",
     ], "expected ordered expansion of all input events")
-    require("it.records.invariant P initial" in proof
-            and "SerialRun score (serialTrace (expand meaning) rows)" in proof
-            and "serial-resume meaning score done" in proof
-            and "serial-result score (events meaning rows)" in proof
-            and "serial_records-records-preserved g it P init step =" in " ".join(bridge)
+    preservation = definition(bridge, "serial_records-records-preserved",
+                              r" .*: serial_records-records-preserved-goal .*")[1]
+    require("prefix-step" in preservation and "done v prefix" in preservation
+            and "it.records.invariant" in proof and "let complete = trace-complete" in proof
+            and all("complete " + stop in proof for stop in ("eof", "(read-error", "(visit-error"))
+            and any("serial-result score (events meaning rows)" in b
+                    and "serial-observed meaning score done stop rows placed seen" in b for b in bridge)
+            and any("SerialRun score (serialTrace (expand meaning) rows)" in b
+                    and "serial-resume meaning score (Ok v ∷ []) rest" in b for b in bridge)
             and has_local_theorem(bridge,
                 "serial-result : (score : A → ℕ) → (xs : List (Result A E)) → "
                 "{before after : List A × ℕ} {result : Result ⊤ E} → "
                 "SerialRun score (emissions xs) before result after → Replies score xs before result after"),
             "expected the actual loop, successful prefix, continuation and first failure")
+    # A cursor predicate on the logical closure alone could rule out every
+    # nonempty run. Demand checked successive reads and visits even when
+    # neither callback changes its logical state.
+    shared = native.get(("rjaq::tests", "serial_records_with_shared_state"))
+    require(shared and calls(shared.body, "serial_records") and calls(shared.body, "next_input"),
+            "expected a shared reader regression")
+    witness = next((b for b in bridge if b.startswith("hidden-eof : ")), "")
+    require("hidden-read r _ s = s ≡ r" in bridge and "hidden-visit h _ _ k = k ≡ h" in bridge
+            and witness == (
+                "hidden-eof : (trace : Trace hidden-read hidden-visit tt tt (Ok tt) tt tt) × "
+                "trace.0 ≡ true ∷ false ∷ [] × trace.1 ≡ eof × "
+                "((v : Bool) → emissions (duplicate v) ≡ "
+                "jaq_pipe (jaq_comma (jaq_identity (Ok v)) (jaq_identity (Ok v))) jaq_identity) × "
+                "Replies truth-score (events duplicate (Ok true ∷ Ok false ∷ [])) "
+                "([], 4) (Ok tt) (true ∷ true ∷ false ∷ false ∷ [], 1)")
+            and any(b.startswith("hidden-eof = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool duplicate truth-score" in b for b in bridge),
+            "expected a checked two-record instance on unchanged read and visit states")
+    require(("(., .) | .", b"true\nfalse\n", b"true\ntrue\nfalse\nfalse\n", "-ec", 1, b"") in examples
+            and ("if . == 0 then empty else . end", b"2\nfalse\n0\n0\n", b"2\nfalse\n", "-ec", 1, b"")
+            in examples, "expected successive visits and last status across an empty tail")
     require(("(., .) | .", b"1\n2\n3\n", b"1\n1\n2\n2\n3\n3\n", "-ec", 0, b"") in examples
             and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"input"' in r[5]
                     for r in examples)
@@ -332,8 +351,20 @@ def check_stream(binding, declarations, test, clause, equation, proof, examples,
     require("Delivers score xs before result after = result ≡ first xs × "
             "after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs" in specs,
             "missing observable serial result")
-    return tuple(definition(specs, name, r" .*: .+", equations=True)
-                 for name in ("Next", "events", "first", "output", "status", "Delivers"))
+    stop = [b for b in specs if b.startswith("pub data Stop ")]
+    trace = [b for b in specs if b.startswith("mod _ ") and "abbrev pub Trace :" in b]
+    require(len(stop) == len(trace) == 1
+            and "read r (Ok (Some v)) u × visit h v (Ok tt) j × Prefix vs u j s k" in trace[0]
+            and "read r (Ok (Some v)) s × visit h v (Err e) k" in trace[0]
+            and "Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result"
+            in trace[0]
+            and "Positioned done stop rows → Observed meaning score done stop before after → "
+                "Delivers score (events meaning rows) before result after" in " ".join(specs),
+            "expected ordered read and visit occurrences through EOF or first failure")
+    return (stop[0], trace[0], witness) + tuple(
+        definition(specs, name, r" .*: .+", equations=True)
+        for name in ("events", "first", "output", "status", "Delivers", "answer", "Positioned", "Observed", "Refines")
+    )
 
 
 def proof_binding(key, binding, declarations, native, model, bridge, examples, data):
@@ -378,8 +409,10 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     require(any(b.startswith("from Rattle.rjaq.crate.needs use ") and target + "-goal" in
                 b.split(" use ")[1].replace(",", " ").split() for b in bridge),
             f"{target} must import its generated obligation")
-    require(len(aliases) == 1 and re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])",
-                                           proof.split(" = ", 1)[1]),
+    # The loop uses the independent serial equation through trace-complete
+    # and serial-observed. check_stream verifies those links below.
+    require(len(aliases) == 1 and ((key == "rjaq.stream" and aliases[0] == "serialTrace")
+            or re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])", proof.split(" = ", 1)[1])),
             f"{target} must use the imported model {symbol}")
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
@@ -388,7 +421,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
-                                  proof, examples, bridge, blocks(data[SPECS]))
+                                  proof, examples, bridge, blocks(data[SPECS]), native)
     return matches[0], reference, item.calls
 
 

@@ -107,7 +107,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
-| `rjaq.stream` | `serial_records` | `stream` | 7 | 1 |
+| `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
 [主线 CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) 在
@@ -144,10 +144,10 @@ stop       emit(1) fault(19) fault(17)
 ```
 
 [生产循环](../src/main.rt) `serial_records` 调用 `next_input` 和 `apply`。
-[合约](../specs/Lib.antt)假设读取器已定位到第一条未提交记录，过滤器仅处理当前记录并实现 $M$ 的语义，写出成功。
-每轮成功的迭代将已提交前缀延长一条记录。引理 `serial-resume` 组合该前缀与剩余后缀的 `Run Record` 推导。
-若遇到错误，`record-prefix` 还原回调返回的原始错误和此前所有值，包括出错记录已经产生的值。
-即使单独启动后缀时 `-e` 的初值为 4，没有输出的后缀也保留上一次输出对应的状态。
+[合约](../specs/Lib.antt)将每次成功读取与该值的求值配对，直到文件末尾或首次失败。
+输入位置和输出边界逐次给定。假设 $M$ 逐条求值且写出成功，`serial-resume` 组合前后两段 `Run Record` 推导。
+出错时保留已发出的值，无输出的后缀保留上一次状态。`hidden-eof` 的两个回调始终保持单位状态。
+依次读入 `true`、`false` 并到达文件末尾时，`(., .) | .` 输出 `true true false false`，最终状态为 1。
 
 对 `{"v":[6,1]}`、`{"v":4}`、`[1,]` 执行 `.v, .v[]`，命令行在求值出错前输出 `[6,1]`、`6`、`1` 和 `4`。
 交换后两条输入后，命令行在第 2 行字节位置 3 报告输入错误，没有输出 `4`。两次退出状态均为 5。

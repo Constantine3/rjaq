@@ -123,10 +123,15 @@ printf 'null\n' | rjaq -c '[empty, .]'
 没有结果的记录不改变上次状态。使用 `-e` 时，初值为 4，最后一个值为 false 或 null 时状态为 1，其余为 0。
 
 [`Program::execute_stream`](../src/main.rt) 将 `Runtime::next_input` 和调用 `Program::apply` 的回调交给
-`serial_records`。[合约](../specs/Lib.antt)假定读取器位置正确，过滤器只处理当前记录且实现对应的事件流，
-写出成功。尤其是过滤器不能继续消费输入。[循环不变量](../proofs/Invariants.antt)每次经过成功读取和成功求值才推进。
-[证明](../proofs/Lib.antt)将输入分成已提交的前缀与剩余后缀。`serial-resume` 组合两段 `Run Record` 观察，
-`record-prefix` 还原准确的轨迹和回调返回的原始错误。命令行测试还会核对诊断报告添加的文件、类别与输入位置。
+`serial_records`。[循环不变量](../proofs/Invariants.antt)逐次记录成功读取以及对同一个值的求值。
+[合约](../specs/Lib.antt)还记录到达文件末尾或出错时的最后一次读取，若求值出错，也记录最后一次求值。
+[证明](../proofs/Lib.antt)按调用次序关联输入位置和输出边界。即使共享的 `RefCell` 让闭包的逻辑状态
+始终相同，连续调用也可以产生不同观察。给定正确定位的读取器、逐条求值的过滤器及符合其语义的成功写出，
+`serial-resume` 组合 `Run Record` 观察，`record-prefix` 还原输出前缀和原始错误。额外读取输入的过滤器不在范围内。
+
+受检查的 `hidden-eof` 实例将两个回调的逻辑状态都固定为单位值。依次读入 `true`、`false` 并到达文件末尾时，
+`(., .) | .` 输出 `true true false false`，状态依次为 4、0 和 1。
+`hidden-failure` 保留第二次求值出错前发出的值。命令行测试对标准输入与文件核对字节、状态和诊断位置。
 `fresh-suffix` 说明如何处理单独启动后缀时的初始状态 4，
 以及 `file_exit_status` 合并前后两段状态的规则。
 

@@ -126,7 +126,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
-| `rjaq.stream` | `serial_records` | `stream` | 7 | 1 |
+| `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
 [Main CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) verified the first four rules
@@ -165,13 +165,12 @@ $[\operatorname{fault}(e)]$. Observation stops at the first fault.
 ```
 
 The [production loop](../src/main.rt) `serial_records` calls `next_input` and `apply`.
-Its [contract](../specs/Lib.antt) assumes a reader at the first uncommitted record,
-record-local filters realizing $M$ and successful writes. Each successful iteration
-extends the committed prefix by one record. The lemma `serial-resume` composes the
-`Run Record` derivations of that prefix and the remaining suffix. On failure,
-`record-prefix` recovers the callback’s original error and all preceding values,
-including those from the failing record. A suffix without output leaves the last emitted
-status unchanged even when the suffix starts with its own `-e` status of 4.
+The [contract](../specs/Lib.antt) pairs each read with a visit of that value up to EOF
+or first failure. Source position and output boundaries are assumptions per occurrence.
+Given record-local $M$ and successful writes, `serial-resume` composes the `Run Record`
+prefix and suffix. A failing visit retains its earlier output. An empty suffix preserves
+the last status. In `hidden-eof` both callbacks keep the same unit state. On `true`, `false`
+and EOF, `(., .) | .` emits `true true false false` and ends with status 1.
 
 For `.v, .v[]` on `{"v":[6,1]}`, `{"v":4}` and `[1,]`, the CLI emits `[6,1]`, `6`, `1`
 and `4` before the evaluation error. Reversing the last two inputs gives an input

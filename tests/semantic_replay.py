@@ -56,6 +56,7 @@ CASES = {
         ('label $l | (1, 2, 3) | if . == 2 then break $l else . end', b'0\n', b'1\n'),
     ],
     "rjaq.stream": [
+        ("(., .) | .", b'true\nfalse\n', b'true\ntrue\nfalse\nfalse\n', "-ec", 1, b''),
         ("(., .) | .", b'1\n2\n3\n', b'1\n1\n2\n2\n3\n3\n', "-ec", 0, b''),
         ("if . == 0 then empty else . end", b'2\nfalse\n0\n0\n', b'2\nfalse\n', "-ec", 1, b''),
         ("if . == 0 then empty else . end", b'false\n9\n0\n', b'false\n9\n', "-ec", 0, b''),

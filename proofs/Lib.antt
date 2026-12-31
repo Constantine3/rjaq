@@ -24,7 +24,7 @@ from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
 from Rattle.rjaq.crate.invariants use AtToken
 from native.List use drop, length-drop
 from Prim.Native.Nat use ℕ, ◌≤◌
-from std.Bool use true
+from std.Bool use Bool, true, false
 from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
@@ -83,6 +83,7 @@ from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
 from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
 from Rattle.rjaq.crate.needs use eval-pipe_step-returns-clause-dispatch-goal
 from Rattle.rjaq.specs use Delivers as Replies, first as firstError, output as values, status as statusOf, events
+from Rattle.rjaq.specs use Stop, eof, read-error, visit-error, answer, Positioned, Observed, Refines, Prefix, Last, Trace
 from Rattle.rjaq.crate.proofs.Semantics use serial as serialTrace, serial-append
 from Rattle.rjaq.crate.needs use serial_records-returns-clause-stream-goal, serial_records-records-preserved-goal
 from std.Path use ap, ◌∙◌
@@ -956,53 +957,140 @@ mod _ {A T E : Type 0} (meaning : T → List (Result A E))
         (seen, run, rw out refl, rw (sym out)
             (merge-status middle.1 combined tail.0 (rw (sym exact) empty) (rw (sym exact) any)))
 
+-- Consume the same finite prefix once for input and output. Neither
+-- premise is indexed by the logical value of a callback.
+mod _ {A T E : Type 0} (meaning : T → List (Result A E)) (score : A → ℕ) where
+  serial-observed : (done : List T) (stop : Stop T E) (rows : List (Result T E)) →
+      {before after : List A × ℕ} →
+      Positioned done stop rows → Observed meaning score done stop before after →
+      SerialRun score (serialTrace (expand meaning) rows) before (answer stop) after
+  unfolding expand emissions
+  serial-observed [] eof rows {before} placed seen =
+      rw (placed, seen) (idle score before)
+  serial-observed [] (read-error e) rows {before} (rest, placed) seen =
+      rw (placed, seen)
+         (failed score (emissions (Err e ∷ [])) (serialTrace (expand meaning) rest)
+           (record-local score (Err e ∷ []) (refl, sym (append-nil before.0), refl)))
+  serial-observed [] (visit-error v e) rows (rest, placed) seen =
+      rw placed (failed score (emissions (meaning v)) (serialTrace (expand meaning) rest)
+                   (record-local score (meaning v) seen))
+  serial-observed (v ∷ vs) stop rows (rest, placed, later) (mid, here, more) =
+      rw placed (serial-resume meaning score (Ok v ∷ []) rest
+          (rw (append-nil (emissions (meaning v))) (record-local score (meaning v) here))
+          (serial-observed vs stop rest later more))
+
+mod _ {ℓ} {R F T E : Type 0} (read : R → Result (Option T) E → R → Type ℓ)
+    (visit : F → T → Result ⊤ E → F → Type ℓ) where
+  prefix-step : (done : List T) (v : T) → {r u s : R} {h j k : F} →
+      Prefix read visit done r h u j →
+      read u (Ok (some v)) s → visit j v (Ok tt) k →
+      Prefix read visit (done ++ (v ∷ [])) r h s k
+  prefix-step [] v {r} {u} {s} {h} {j} {k} equal got applied =
+      (s, k, rw (sym equal.lower.0) got, rw (sym equal.lower.1) applied,
+       record { lower = (refl, refl) })
+  prefix-step (x ∷ xs) v (u, j, rx, vx, rest) got applied =
+      (u, j, rx, vx, prefix-step xs v rest got applied)
+
+  trace-complete : (done : List T) (s : R) (k : F) (result : Result ⊤ E) → {r u : R} {h j : F} →
+      Prefix read visit done r h u j → (stop : Stop T E) → Last read visit stop u j s k → result ≡ answer stop →
+      Trace read visit r h result s k
+  trace-complete done s k result {r} {u} {h} {j} prefix stop final returned =
+      (done, stop, u, j, prefix, final, returned,
+       λ A meaning score rows before after placed seen.
+         serial-result score (events meaning rows)
+           (rw (returned, sym (serial-events meaning rows))
+               (serial-observed meaning score done stop rows placed seen)))
+
+-- Both postconditions retain only the shared capture. A proof relating
+-- remaining input or accumulated output to this state would have to use
+-- the same boundary before and after every call.
+abbrev hidden-read : ⊤ → Result (Option Bool) ℕ → ⊤ → Type 0
+hidden-read r _ s = s ≡ r
+
+abbrev hidden-visit : ⊤ → Bool → Result ⊤ ℕ → ⊤ → Type 0
+hidden-visit h _ _ k = k ≡ h
+
+abbrev duplicate : Bool → List (Result Bool ℕ)
+duplicate v = Ok v ∷ Ok v ∷ []
+
+abbrev truth-score : Bool → ℕ
+truth-score true = 0
+truth-score false = 1
+
+one-hidden : Prefix hidden-read hidden-visit (true ∷ []) tt tt tt tt
+one-hidden = prefix-step hidden-read hidden-visit [] true
+    (record { lower = (refl, refl) }) refl refl
+
+-- (., .) | . on true, false, EOF. The same production bridge must
+-- deliver both pairs, in order, and update -e from 4 to 0 to 1.
+hidden-eof :
+    (trace : Trace hidden-read hidden-visit tt tt (Ok tt) tt tt) ×
+    trace.0 ≡ true ∷ false ∷ [] × trace.1 ≡ eof ×
+    ((v : Bool) → emissions (duplicate v) ≡
+        jaq_pipe (jaq_comma (jaq_identity (Ok v)) (jaq_identity (Ok v))) jaq_identity) ×
+    Replies truth-score (events duplicate (Ok true ∷ Ok false ∷ []))
+        ([], 4) (Ok tt) (true ∷ true ∷ false ∷ false ∷ [], 1)
+unfolding trace-complete emissions
+hidden-eof =
+    let prefix = prefix-step hidden-read hidden-visit (true ∷ []) false one-hidden refl refl in
+    let trace = trace-complete hidden-read hidden-visit (true ∷ false ∷ []) tt tt (Ok tt)
+          prefix eof (refl, record { lower = refl }) refl in
+    let placed : Positioned trace.0 trace.1 (Ok true ∷ Ok false ∷ []) =
+          (Ok false ∷ [], refl, ([], refl, refl)) in
+    let seen : Observed duplicate truth-score trace.0 trace.1 ([], 4)
+          (true ∷ true ∷ false ∷ false ∷ [], 1) =
+          ((true ∷ true ∷ [], 0), (refl, refl, refl),
+           ((true ∷ true ∷ false ∷ false ∷ [], 1), (refl, refl, refl), refl)) in
+    (trace, refl, refl, (λ v. refl),
+     trace.7 Bool duplicate truth-score (Ok true ∷ Ok false ∷ [])
+       ([], 4) (true ∷ true ∷ false ∷ false ∷ [], 1) placed seen)
+
+-- The second visit emits once before failing. No further read or visit
+-- contributes, even when another failure is present in the unread tail.
+abbrev partial : Bool → List (Result Bool ℕ)
+partial true = duplicate true
+partial false = Ok false ∷ Err 37 ∷ []
+
+hidden-failure :
+    (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) ×
+    trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 ×
+    Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ []))
+        ([], 4) (Err 37) (true ∷ true ∷ false ∷ [], 1)
+unfolding trace-complete
+hidden-failure =
+    let trace = trace-complete hidden-read hidden-visit (true ∷ []) tt tt (Err 37)
+          one-hidden (visit-error false 37) (refl, refl) refl in
+    let rows : List (Result Bool ℕ) = Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [] in
+    let placed : Positioned trace.0 trace.1 rows =
+          (Ok false ∷ Ok true ∷ Err 53 ∷ [], refl, (Ok true ∷ Err 53 ∷ [], refl)) in
+    let seen : Observed partial truth-score trace.0 trace.1 ([], 4) (true ∷ true ∷ false ∷ [], 1) =
+          ((true ∷ true ∷ [], 0), (refl, refl, refl), (refl, refl, refl)) in
+    (trace, refl, refl, trace.7 Bool partial truth-score rows
+       ([], 4) (true ∷ true ∷ false ∷ [], 1) placed seen)
+
 pub serial_records-records-preserved {𝓁} : serial_records-records-preserved-goal {𝓁}
-serial_records-records-preserved g it P init step =
-    step it.records.read _ it.records.apply _ it.in-Some.field-0
-        (it.records.invariant P init step) (grind_qf) (grind_qf)
+serial_records-records-preserved g it =
+    let (done, prefix) = it.records.invariant in
+    let v = it.in-Some.field-0 in
+    (done ++ (v ∷ []), prefix-step (λ r x s. g.R-FnMut.post r tt x s)
+        (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
+        done v prefix (grind_qf) (grind_qf))
 
 pub serial_records-returns-clause-stream {𝓁} : serial_records-returns-clause-stream-goal {𝓁}
-unfolding expand emissions
-serial_records-returns-clause-stream g it A meaning score remaining view rows start next visit =
-    let P : g.R.Value → g.F.Value → Type 0 = λ r h.
-          (done : List (Result g.T.Value g.E.Value)) × (rest : List (Result g.T.Value g.E.Value)) ×
-          rows ≡ done ++ rest × remaining r rest ×
-          SerialRun score (serialTrace (expand meaning) done) (view it.args.apply.old) (Ok tt) (view h) in
-    let initial : P it.args.read.old it.args.apply.old =
-          ([], rows, refl, start, idle score (view it.args.apply.old)) in
-    let (done, rest, parts, ready, prefix) = it.records.invariant P initial
-          (λ r s h k v prior read applied.
-            let (xs, ys, split, cursor, head) = prior in
-            let (tail, place, positioned) = next r s ys (Ok (some v)) cursor read in
-            let local = record-local score (meaning v) (visit h k v (Ok tt) applied) in
-            (xs ++ (Ok v ∷ []), tail,
-             rw (append_assoc xs (Ok v ∷ []) tail, sym place) split, positioned,
-             serial-resume meaning score xs (Ok v ∷ []) head
-                (rw (append-nil (emissions (meaning v))) local))) in
-    let observed : SerialRun score (serialTrace (expand meaning) rows)
-          (view it.args.apply.old) it.after-records.value (view it.args.apply.new) =
-          elim it.after-records.branch [
-          | inl way ↦
-              let v = way.in-Some.field-0 in
-              let e = way.in-Err.field-0 in
-              let (ys, place, _) = next it.records.read it.args.read.new rest (Ok (some v)) ready (grind_qf) in
-              let local = record-local score (meaning v)
-                  (visit it.records.apply it.args.apply.new v (Err e) (grind_qf)) in
-              rw (parts, place, way.value-is)
-                 (serial-resume meaning score done (Ok v ∷ ys) prefix
-                    (failed score (emissions (meaning v)) (serialTrace (expand meaning) ys) local))
-          | inr end ↦ elim end [
-            | inl eof ↦
-                let empty = next it.records.read it.args.read.new rest (Ok none) ready (grind_qf) in
-                rw (parts, empty, append-nil done, eof.value-is, it.end-apply, eof.apply-is) prefix
-            | inr bad ↦
-                let e = bad.in-Err-read.field-0 in
-                let (ys, place) = next it.records.read it.args.read.new rest (Err e) ready (grind_qf) in
-                let here = view it.records.apply in
-                rw (parts, place, bad.value-is, it.end-apply, bad.apply-is)
-                  (serial-resume meaning score done (Err e ∷ ys) prefix
-                    (failed score (emissions (Err e ∷ [])) (serialTrace (expand meaning) ys)
-                      (record-local score (Err e ∷ []) (refl, sym (append-nil here.0), refl))))
-          ]
-          ] in
-    serial-result score (events meaning rows) (rw (sym (serial-events meaning rows)) observed)
+serial_records-returns-clause-stream g it =
+    let (done, prefix) = it.records.invariant in
+    let complete = trace-complete (λ r x s. g.R-FnMut.post r tt x s)
+        (λ h v y k. g.F-FnMut.post h (record { now = v }) y k) done
+        it.args.read.new it.args.apply.new it.after-records.value prefix in
+    elim it.after-records.branch [
+    | inl way ↦
+        complete (visit-error way.in-Some.field-0 way.in-Err.field-0)
+           (grind_qf, grind_qf) way.value-is
+    | inr end ↦ elim end [
+      | inl finish ↦
+          complete eof (grind_qf, record { lower = grind_qf }) finish.value-is
+      | inr bad ↦
+          complete (read-error bad.in-Err-read.field-0)
+             (grind_qf, record { lower = grind_qf }) bad.value-is
+    ]
+    ]

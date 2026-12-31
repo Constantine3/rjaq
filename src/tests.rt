@@ -65,6 +65,56 @@ fn serial_records_preserve_prefix_and_first_failure() {
 
 #[test]
 #[unconfined]
+fn serial_records_with_shared_state() {
+    use std::cell::{Cell, RefCell};
+    use json::Value::Bool;
+
+    // Neither closure mutates a capture. Both the cursor and the writes
+    // are hidden behind shared references, just as in the proof witness.
+    let mut opts = cli::Options::default();
+    opts.compact = true;
+    for (query, expected, answer) in [
+        ("(., .) | .", "true\ntrue\nfalse\nfalse\n", Ok(())),
+        ("., if . then . else .[] end", "true\ntrue\nfalse\n",
+         Err((5, "cannot use false as iterable (array or object)".to_string()))),
+    ] {
+        let program = crate::Program {
+            expr: crate::parser::parse(query).unwrap(),
+            vars: Vec::new(),
+            printer: crate::output::Printer::new(&opts).unwrap(),
+        };
+        let mut rows = vec![Bool(true), Bool(false)];
+        if answer.is_err() { rows.push(Bool(true)); }
+        let runtime = eval::Runtime::new(Vec::new(), rows);
+        let reads = Cell::new(0usize);
+        let out = RefCell::new(Vec::new());
+        let status = RefCell::new(crate::FileResults::new(None));
+        let visits = RefCell::new(Vec::new());
+        let result = crate::serial_records(&mut |()| {
+            reads.set(reads.get().saturating_add(1));
+            runtime.next_input()
+        }, &mut |value| {
+            let result = program.apply(&program.expr, &runtime, value, &mut *out.borrow_mut(),
+                &mut *status.borrow_mut(), false);
+            visits.borrow_mut().push((reads.get(), status.borrow().last));
+            result.map(|_| ())
+        });
+        assert_eq!(result, answer);
+        assert_eq!(out.borrow().as_slice(), expected.as_bytes());
+        assert_eq!(visits.borrow().as_slice(), &[(1usize, 0), (2, 1)]);
+        assert_eq!(status.borrow().last, 1);
+        if answer.is_err() {
+            assert_eq!(reads.get(), 2);
+            assert!(matches!(runtime.next_input(), Ok(Some(Bool(true)))));
+        } else {
+            assert_eq!(reads.get(), 3);
+        }
+    }
+}
+
+
+#[test]
+#[unconfined]
 fn positioned_serial_suffix_preserves_the_last_actual_result() {
     let mut opts = cli::Options::default();
     opts.compact = true;

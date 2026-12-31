@@ -1,12 +1,6 @@
 -- Contract vocabulary for one finite source. A failed read has no
 -- application, and a failed application may have written values already.
-from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌
-
-abbrev pub Next : {R T E : Type 0} → (R → List (Result T E) → Type 0) →
-    List (Result T E) → Result (Option T) E → R → Type 0
-Next remaining xs (Ok None) s = xs ≡ []
-Next remaining xs (Ok (Some v)) s = (ys : _) × xs ≡ Ok v ∷ ys × remaining s ys
-Next remaining xs (Err e) s = (ys : _) × xs ≡ Err e ∷ ys
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, Lift
 
 abbrev pub events : {T A E : Type 0} → (T → List (Result A E)) →
     List (Result T E) → List (Result A E)
@@ -33,3 +27,57 @@ abbrev pub Delivers : {A E : Type 0} → (A → ℕ) → List (Result A E) →
     (List A × ℕ) → Result ⊤ E → (List A × ℕ) → Type 0
 Delivers score xs before result after =
     result ≡ first xs × after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs
+
+-- A finite trace ends with one final read. Only an evaluation failure
+-- includes a visit at that position. The successful pairs precede it.
+pub data Stop (T E : Type 0) : Type 0 where
+  eof : Stop T E
+  read-error : E → Stop T E
+  visit-error : T → E → Stop T E
+
+abbrev pub answer : {T E : Type 0} → Stop T E → Result ⊤ E
+answer eof = Ok tt
+answer (read-error e) = Err e
+answer (visit-error v e) = Err e
+
+-- Relate occurrences to the correctly positioned input. A failure can
+-- leave an arbitrary, unobserved suffix. EOF requires exact exhaustion.
+abbrev pub Positioned : {T E : Type 0} → List T → Stop T E → List (Result T E) → Type 0
+Positioned [] eof xs = xs ≡ []
+Positioned [] (read-error e) xs = (rest : _) × xs ≡ Err e ∷ rest
+Positioned [] (visit-error v e) xs = (rest : _) × xs ≡ Ok v ∷ rest
+Positioned (v ∷ vs) stop xs = (rest : _) × xs ≡ Ok v ∷ rest × Positioned vs stop rest
+
+-- The output boundaries belong to visit occurrences, not closure states.
+-- A failing visit can still have written a prefix of its own output.
+abbrev pub Observed : {T A E : Type 0} → (T → List (Result A E)) → (A → ℕ) →
+    List T → Stop T E → (List A × ℕ) → (List A × ℕ) → Type 0
+Observed meaning score [] eof before after = after ≡ before
+Observed meaning score [] (read-error e) before after = after ≡ before
+Observed meaning score [] (visit-error v e) before after = Delivers score (meaning v) before (Err e) after
+Observed meaning score (v ∷ vs) stop before after =
+    (mid : _) × Delivers score (meaning v) before (Ok tt) mid × Observed meaning score vs stop mid after
+
+abbrev pub Refines : {T E : Type 0} → List T → Stop T E → Result ⊤ E → Type 1
+Refines {T} {E} done stop result =
+    (A : Type 0) (meaning : T → List (Result A E)) (score : A → ℕ)
+    (rows : List (Result T E)) (before after : List A × ℕ) →
+    Positioned done stop rows → Observed meaning score done stop before after →
+    Delivers score (events meaning rows) before result after
+
+mod _ {ℓ} {R F T E : Type 0} (read : R → Result (Option T) E → R → Type ℓ)
+    (visit : F → T → Result ⊤ E → F → Type ℓ) where
+  abbrev pub Prefix : List T → R → F → R → F → Type ℓ
+  Prefix [] r h s k = Lift {0, ℓ} (s ≡ r × k ≡ h)
+  Prefix (v ∷ vs) r h s k =
+      (u : R) × (j : F) × read r (Ok (Some v)) u × visit h v (Ok tt) j × Prefix vs u j s k
+
+  abbrev pub Last : Stop T E → R → F → R → F → Type ℓ
+  Last eof r h s k = read r (Ok None) s × Lift {0, ℓ} (k ≡ h)
+  Last (read-error e) r h s k = read r (Err e) s × Lift {0, ℓ} (k ≡ h)
+  Last (visit-error v e) r h s k = read r (Ok (Some v)) s × visit h v (Err e) k
+
+  abbrev pub Trace : R → F → Result ⊤ E → R → F → Type (ℓ ⊔ 1)
+  Trace r h result s k =
+      (done : List T) × (stop : Stop T E) × (u : R) × (j : F) ×
+      Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result

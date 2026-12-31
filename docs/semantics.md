@@ -140,13 +140,19 @@ those from a failing record. A record with no results leaves the last status unc
 Under `-e` the initial status is 4, a final false or null gives 1 and any other last value gives 0.
 
 [`Program::execute_stream`](../src/main.rt) passes `Runtime::next_input` and a visitor calling
-`Program::apply` to `serial_records`. The [contract](../specs/Lib.antt) assumes a correctly
-positioned reader, record-local filters that realize their event streams and successful writes.
-In particular, a filter cannot consume further input. The [loop invariant](../proofs/Invariants.antt)
-advances by a successful read and application. Its [proof](../proofs/Lib.antt) splits the source
-into a committed prefix and a remaining suffix. `serial-resume` composes the two `Run Record`
-observations. `record-prefix` recovers the exact trace and the failure returned by the callback.
-The CLI tests also check the file, category and input coordinates added by diagnostic reporting.
+`Program::apply` to `serial_records`. Its [loop invariant](../proofs/Invariants.antt) records
+each successful read and visit of that same value. The [contract](../specs/Lib.antt) adds
+a final read at EOF or failure, including the final visit if evaluation failed.
+The [proof](../proofs/Lib.antt) indexes the source position and output boundaries by call.
+This allows successive calls to have identical logical closure states, as with a shared
+`RefCell`. Given a positioned source and successful writes realizing each record-local
+filter, `serial-resume` composes the `Run Record` observations. `record-prefix` recovers
+the emitted prefix and original error. Filters that read additional input are out of scope.
+
+The checked `hidden-eof` instance keeps both states at unit. On `true`, `false` and EOF,
+`(., .) | .` produces `true true false false` and changes the status from 4 to 0 to 1.
+`hidden-failure` retains a value emitted by the second visit before its error.
+The CLI tests check bytes, status and diagnostic coordinates on stdin and a file.
 `fresh-suffix` accounts for the separate status 4 used when starting the suffix and the
 merge by `file_exit_status`.
 
