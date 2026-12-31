@@ -1,4 +1,4 @@
-"""Render the archived gallery and current bilingual comparison from local evidence."""
+"""Render the archived gallery, full comparison and localized README charts from local evidence."""
 
 from hashlib import sha256
 from html import escape
@@ -252,9 +252,13 @@ def charts():
 
 if __name__ == "__main__":
     from stable_evidence import load_comparison
-    from stable_report import comparison
+    from stable_report import comparison, memory_path
 
-    comparison(load_comparison(Path.cwd()), write=True)
+    data = load_comparison(Path.cwd())
+    comparison(data, write=True)
+    if data and data["channel"] == "stable":
+        for suffix in ("", ".zh-CN"):
+            print(memory_path(suffix))
     localized_tables(write=True)
     for path, chart in charts():
         path.write_text(chart, encoding="utf-8")
