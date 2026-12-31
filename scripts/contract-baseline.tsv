@@ -63,6 +63,9 @@ src/builtins/regex.rt	impl Parser::read	0	4	0	4b7b86099a4592a015831fb688870d6426
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
 src/builtins/time.rt	checked_micros	0	1	0	e985964550d63456e0a501c255b4eaf4f210a56629f62b4ab40a29caf9209113
+src/builtins/time.rt	impl Cursor < '_ >::digits	0	6	0	1111ac7abe2708f9e2fcf4f09dac06c1ca312863c08d16cc4503878be46040ee
+src/builtins/time.rt	impl Cursor < '_ >::peek	0	1	1	e237eea303cc6468ed6121c61105ab345e6abbee57ac29e2af488f8d1a5e917b
+src/builtins/time.rt	impl Cursor < '_ >::take	0	4	1	553c56300109692aa05c94dc7ff7f50c072006ff2c4a4c0ae6658b2de9d867ec
 src/builtins/time.rt	impl Date::ordinal	0	1	0	d5657052d2e70eb6a872020535080c864ca9458fc49746fea841f1d4a7f7c0e1
 src/builtins/time.rt	impl Date::weekday	0	1	0	77dbfb54a4fcc0cddbf92f6c20c5552c1a43c147e42635d063bf4f8a0192d567
 src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9209ebedab41b0dc08174e
