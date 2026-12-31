@@ -22,6 +22,7 @@ CONTROLS = {
     "jq.identity": ("missing-input", "swallowed-error"),
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
+    "jq.pipe": ("dropped-result", "dropped-signal"),
 }
 INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
@@ -141,6 +142,10 @@ COMPOSITIONS = {
           ((err : E) × F-FnMut.post visit.old (left, input) (Err err) visit.new
             × result ≡ Err err) }
     """),
+    "jq.pipe": ("pipe_step", "dispatch", "pipe_forwards_values_and_signals_in_order", """
+        { ((v : _) → item ≡ Ok v → F-FnMut.post next.old (Ok (right, v)) result next.new) ×
+          ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new) }
+    """),
 }
 
 
@@ -185,6 +190,50 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                      f"&mut |(branch, value)| {{ {name}(branch, value, env, emit) }}),")
         require((". + 1, . + 2", b"2\n3\n", b"3\n4\n4\n5\n") in examples,
                 "jq.comma needs distinguishable branches on the same input")
+    elif key == "jq.pipe":
+        require("Run consume (jaq_pipe (Request value signal it.args.item ∷ xs) "
+                "(meaning it.args.right))" in observation
+                and conclusion.startswith("read-route g.F-FnMut.post ")
+                and "(observed (Result (g.R.Value × g.T.Value) " in conclusion
+                and any(" run-pipe : " in line for line in bridge)
+                and any(line.startswith("run-pipe-prefix ") for line in bridge),
+                "jq.pipe needs the dispatch specialization, stream induction and terminal prefix")
+        require(equation.splitlines() == [
+            "pipe [] g = []",
+            "pipe (emit x ∷ xs) g = g x ++ pipe xs g",
+            "pipe (fault e ∷ xs) g = fault e ∷ pipe xs g",
+            "pipe (jump k ∷ xs) g = jump k ∷ pipe xs g",
+        ], "expected ordered bind and signal propagation")
+        dispatch(declarations, "src/eval.rt", "eval", """
+            Expr::Pipe(left, right) => {
+                if let Some(flow) = codepoints(left, right, input, env, &mut |v, tail| match tail {
+                    Some(rest) => eval(rest, v, env, emit),
+                    None => emit(v),
+                }) { return flow; }
+                eval(left, input, env, &mut |v| {
+                    pipe_step(right.as_ref(), Ok(v), &mut |request: Result<(&Expr, &Value), Signal>| {
+                        let (filter, value) = request?;
+                        eval(filter, value, env, emit)
+                    })
+                })
+            }
+        """)
+        dispatch(declarations, "src/eval/product.rt", "each", """
+            Expr::Pipe(l, r) => {
+                if let Some(flow) = codepoints(l, r, input, env, &mut |v, tail| match tail {
+                    Some(rest) => each(rest, v, env, emit),
+                    None => emit(Ok(v)),
+                }) { return flow; }
+                each(l, input, env, &mut |x| {
+                    pipe_step(r.as_ref(), x, &mut |request| match request {
+                        Ok((filter, value)) => each(filter, value, env, emit),
+                        Err(signal) => emit(Err(signal)),
+                    })
+                })
+            }
+        """)
+        require(("(.+1, .+2) | (., . * 10)", b"2\n3\n", b"3\n30\n4\n40\n4\n40\n5\n50\n") in examples,
+                "jq.pipe needs multiple distinct left results and ordered right results")
 
 
 def proof_binding(key, binding, declarations, native, model, bridge, examples):

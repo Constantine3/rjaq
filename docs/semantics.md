@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-Semantic coverage is 3/13 (23.08%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 4/13 (30.77%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -110,6 +110,19 @@ stream in the same environment. The proof composes those runs at the state left 
 preserves the signal and state and skips the second visit. Specializing each operand to a
 single visit recovers the exact callback contract.
 
+For `f | g`, replace each success of `f` with the entire stream of `g` on that value.
+Forward errors and jumps in place. On input `2`, `(.+1, .+2) | (., . * 10)` emits
+`3, 30, 4, 40` in that order. A stop within the first expansion suppresses the rest.
+
+In the ordinary pipe arms, `pipe_step` forwards the actual value with the right filter or
+passes on the signal. Its proof relates one dispatch and an arbitrary remaining stream to
+the model, then recovers the exact request. `run-pipe` composes these steps by induction.
+It assumes that the left stream follows the dispatch relation in order, the right filter realizes
+each expansion and the consumer handles signals as specified. `product::each` passes both
+values and signals to the callback. In `eval` only values reach it. The left call returns an
+unhandled signal directly. `run-pipe-prefix` shows why truncating the left stream through that
+signal preserves the observed run when the consumer stops on errors and jumps.
+
 These proofs cover the composition steps. They assume the recursive calls satisfy their
 stream interpretations. The surrounding match arms are checked by source inspection and
 native regressions. The `codepoints` shortcut, planner paths, nonterminating filters and
@@ -135,9 +148,10 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile four faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile six faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
+Dropping a result or a signal must each fail the pipe dispatch proof.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

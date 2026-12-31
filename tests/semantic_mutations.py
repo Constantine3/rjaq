@@ -16,6 +16,7 @@ TARGETS = {
     "identity": ("eval_leaf", "identity"),
     "empty": ("eval_leaf", "empty"),
     "comma": ("eval_comma", "comma"),
+    "pipe": ("pipe_step", "dispatch"),
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
@@ -24,6 +25,8 @@ MUTANTS = [
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
     ("empty", "extra-output", MATCH, MATCH.replace("Expr::Id", "Expr::Id | Expr::Empty")),
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),
+    ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
+    ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
 ]
 
 

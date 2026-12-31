@@ -39,6 +39,20 @@ CASES = {
         ('., (7, error("right"))', b'2\n3\n', b'2\n7\n', "-c", 5, b'Error: "right"\n'),
         ('label $l | ((., break $l), 99)', b'2\n3\n', b'2\n3\n'),
     ],
+    "jq.pipe": [
+        ("(.+1, .+2) | (., . * 10)", b'2\n3\n', b'3\n30\n4\n40\n4\n40\n5\n50\n'),
+        (".[] | .k", b'[{"k":false},{"k":null},{}]\n', b'false\nnull\nnull\n'),
+        ('empty | error("unreachable")', b'0\n', b''),
+        ('(1, 2) | empty', b'0\n', b'', "-ec", 4, b''),
+        ('(1, 2, 3) | if . == 2 then empty else . end', b'0\n', b'1\n3\n'),
+        ('(7, error("left"), 8) | empty', b'0\n', b'', "-c", 5, b'Error: "left"\n'),
+        ('(7, error("left")) | (., . + 1)', b'0\n1\n', b'7\n8\n', "-c", 5, b'Error: "left"\n'),
+        ('(7, 8, 9) | if . == 8 then error("right") else . end',
+         b'0\n1\n', b'7\n', "-c", 5, b'Error: "right"\n'),
+        ('((1, error("pipe"), 2) | .+1) + 10', b'0\n', b'12\n', "-c", 5, b'Error: "pipe"\n'),
+        ('label $l | (1, break $l, 3) | . + 20', b'0\n', b'21\n'),
+        ('label $l | (1, 2, 3) | if . == 2 then break $l else . end', b'0\n', b'1\n'),
+    ],
 }
 
 

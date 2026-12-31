@@ -49,7 +49,18 @@
     },
     {
       "id": "jq.pipe",
-      "reference": "§4.1, Table 5"
+      "reference": "§4.1, Table 5",
+      "proof": {
+        "file": "src/eval.rt",
+        "function": "pipe_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "pipe"
+        },
+        "test": "eval::pipe_forwards_values_and_signals_in_order",
+        "counterexample": "jq.pipe"
+      }
     },
     {
       "id": "jq.select",

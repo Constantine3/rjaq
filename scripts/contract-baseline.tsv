@@ -134,6 +134,7 @@ src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb2
 src/eval.rt	argument	0	2	0	df2cc0da991d306770377b202eb3b29a2dbb140b20054b2553cd12ee75f8a80e
 src/eval.rt	eval_comma	0	1	1	1bdf2f126182ff960163e18497668c099be735a3f73dd63446c56643e71fd3db
 src/eval.rt	eval_leaf	0	2	1	88dbb92dc593637cfdf005b09787b56e51aea0539c4549d961e36a5b939de5fe
+src/eval.rt	pipe_step	0	1	1	5704571c5427d624ea7632da06b617d099efe8b43f89b40cf9196ae392128e4f
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a

@@ -77,9 +77,11 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
             }) {
                 return flow;
             }
-            each(l, input, env, &mut |x| match x {
-                Ok(v) => each(r, v, env, emit),
-                Err(signal) => emit(Err(signal)),
+            each(l, input, env, &mut |x| {
+                pipe_step(r.as_ref(), x, &mut |request| match request {
+                    Ok((filter, value)) => each(filter, value, env, emit),
+                    Err(signal) => emit(Err(signal)),
+                })
             })
         }
         Expr::Object(pairs) => object(pairs, input, env, Value::object(Vec::new()), emit),

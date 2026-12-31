@@ -174,6 +174,14 @@ class Bindings(unittest.TestCase):
             (sc.BRIDGE, "record-prefix ", "record-disabled "),
             (sc.BRIDGE, "Run consume (jaq_comma ", "Run consume (other "),
             (sc.REPLAY, '". + 1, . + 2"', '". + 2, . + 1"'),
+            ("src/eval.rt", "pipe_step(right.as_ref(), Ok(v)", "pipe_step(right.as_ref(), Ok(input)"),
+            ("src/eval/product.rt", "pipe_step(r.as_ref(), x", "pipe_step(l.as_ref(), x"),
+            (sc.MODEL, "g x ++ pipe xs g", "pipe xs g ++ g x"),
+            (sc.BRIDGE, "(observed (Result ", "(independent (Result "),
+            (sc.BRIDGE, "Run consume (jaq_pipe (Request value signal it.args.item ∷ xs)", "Run consume (jaq_pipe []"),
+            (sc.BRIDGE, "run-pipe :", "unused :"),
+            (sc.BRIDGE, "Run consume (jaq_pipe ", "Run consume (other "),
+            (sc.REPLAY, '"(.+1, .+2) | (., . * 10)"', '"(.+1, .+2) | ."'),
         ]:
             changed, src = inputs.copy(), source.copy()
             target = src if file in source else changed
@@ -237,6 +245,7 @@ class Controls(unittest.TestCase):
     def test_targeted_rejections(self):
         for kind, symbol in [
             ("comma", "eval-eval_comma-returns-clause-comma"),
+            ("pipe", "eval-pipe_step-returns-clause-dispatch"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
             failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"

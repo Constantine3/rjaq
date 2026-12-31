@@ -7,8 +7,8 @@ English | [简体中文](roadmap.zh-CN.md)
 ## Highest priority · jq semantics in AnTT
 
 [Project #812](https://github.com/Constantine3/rjaq/issues/812) checks rjaq against the jq subset formalized by the author of jaq.
-The production proofs cover `.`, `empty` and ordered concatenation.
-[Semantic coverage](semantics.md) is 3/13 (23.08%). The denominator covers 10 language rules and 3 execution strategies.
+The production proofs cover `.`, `empty`, ordered concatenation and pipes.
+[Semantic coverage](semantics.md) is 4/13 (30.77%). The denominator covers 10 language rules and 3 execution strategies.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 
 ## Current release
