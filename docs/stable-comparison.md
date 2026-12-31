@@ -2,9 +2,27 @@
 
 English | [简体中文](stable-comparison.zh-CN.md)
 
+## First result and completion
+
+**Stable release · 2026-12-31** · We ran 7 tools 100 times each with identical arguments. The rjaq command was `rjaq -c .usage.total_tokens < events.jsonl` on 40,000 JSONL records. After one warm-up per tool, each round ran serially in shuffled order with default buffering.
+
+![First result, completion time and first-result latency distribution for seven CLI tools](benchmark-latency.svg)
+
+Timing starts before launch. The reader records the first newline on the output pipe, then drains both streams and waits for exit. Every run must match all output bytes, write nothing to stderr and exit successfully. P50 is the median and P95 is the 95th ordered observation. The dashed line marks the Pareto frontier.
+
+Only measured `regular` runs appear here. The log also retains round 0 and separate `pause` trials. Compare within each figure. The two experiments differ in timing, output destination and jaq build.
+
+[Latency setup and executables](benchmarks/latency-2026-12-31/manifest.json) · [Individual observations](benchmarks/latency-2026-12-31/samples.jsonl)
+
+## Time and memory across five workloads
+
 **Stable release · 2026-12-30** · Linux x86-64 · 8 available cores · AMD EPYC
 
 After one warm-up, we report separate medians for wall time and peak RSS for verified outputs. Compare tools within each group. Identical commands and native equivalents run separately.
+
+Each column uses the same command with a file redirected to stdin. Cells show medians of 5 runs. Underlining marks column minima. Color shows the ratio to each minimum on a log scale. Mismatches and failures remain visible and unranked.
+
+![Elapsed time and peak RSS across five workloads](benchmark-workloads.svg)
 
 [Run details](benchmarks/stable.json) · [Programs and commands](benchmarks/stable-tools.json) · [All samples and failures](benchmarks/stable.jsonl)
 
@@ -105,6 +123,8 @@ rjaq -c -s 'group_by(.model) | map({model:.[0].model,attempts:length,solved:(map
 ```
 
 [Time and memory distribution over 5 runs](stable-swe-outcomes-benchmarks.svg)
+
+[Peak RSS comparison](readme-peak-rss.svg)
 
 | Tool | Wall time (ms) | Peak RSS (MiB) | Outcome |
 |---|---:|---:|---|

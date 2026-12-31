@@ -252,13 +252,14 @@ def charts():
 
 if __name__ == "__main__":
     from stable_evidence import load_comparison
-    from stable_report import comparison, memory_path
+    from stable_report import comparison, figure_path
 
     data = load_comparison(Path.cwd())
     comparison(data, write=True)
     if data and data["channel"] == "stable":
         for suffix in ("", ".zh-CN"):
-            print(memory_path(suffix))
+            for name in ("latency", "workloads"):
+                print(figure_path(name, suffix))
     localized_tables(write=True)
     for path, chart in charts():
         path.write_text(chart, encoding="utf-8")

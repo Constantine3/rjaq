@@ -46,11 +46,11 @@ See the [installation guide](docs/guide.md) for verification, Homebrew trust pro
 
 ## Benchmarks
 
-Stable rjaq grouped 3,013 SWE-smith trajectories (351.94 MiB) with `group_by(.model)` to count attempts and solved tasks by model. Median peak RSS was **2.35 MiB** over 5 measured runs.
+Extracting `.usage.total_tokens` from 40,000 JSONL records, stable rjaq returned the first complete line in **0.73 ms** (median of 100 runs).
 
-![Median peak RSS for tools running the same command, lower is better](docs/readme-peak-rss.svg)
+![First result, completion time and first-result latency distribution for seven CLI tools](docs/benchmark-latency.svg)
 
-2026-12-30 · Linux x86-64 · AMD EPYC · 8 available cores · File redirected to stdin. [Full comparison, commands and samples](docs/stable-comparison.md)
+2026-12-31 · Linux x86-64 · AMD EPYC · 8 logical CPUs · File input, piped output, default buffering. [Full comparison, commands and samples](docs/stable-comparison.md)
 
 ## Agent workflows
 

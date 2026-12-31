@@ -8,8 +8,24 @@
     "path": [
       "Benchmark comparison [1]"
     ],
-    "en": "3006233dd1912f7019f7333ee277e7fb4517868bd48b1f7b18976a6dc8032f61",
-    "zh-CN": "9a837f638e1b9ef5b45d90d85dbcb96a66e652bf0de4cf8d5ddf52b000407f21"
+    "en": "440bb000ee972c5e5ce751be04669c73fd84b73d2132510297396c8d5df43249",
+    "zh-CN": "c3b7fd2652ebe4807e9f534b2e2ed8e462680c08ab0e41be72759c0dc70457d6"
+  },
+  {
+    "path": [
+      "Benchmark comparison [1]",
+      "First result and completion [1]"
+    ],
+    "en": "2971e0e855131ebb355c15e58a958ec3938ecc8644251f5ff1425fac3ad736b6",
+    "zh-CN": "e14665b529560cbdfe9273928cc1e166da8d9f14f8e3ac2cdfc1efa0f5d5a870"
+  },
+  {
+    "path": [
+      "Benchmark comparison [1]",
+      "Time and memory across five workloads [1]"
+    ],
+    "en": "9430b85a9584cc0ff55f26d91ce8e1f5f614d8de4f4ea31a6561568cd96e0c64",
+    "zh-CN": "374f526c0ffb3147c2ba5b7d6a42432bfac6c3a8fcbcd91d8a9e2a7e53721da9"
   },
   {
     "path": [
@@ -24,8 +40,8 @@
       "Benchmark comparison [1]",
       "Group SWE-smith attempts by model [1]"
     ],
-    "en": "d6b426a292de8b964eb4781f7fdd1c016b0d10febfc05573b7485e10a3d19c69",
-    "zh-CN": "db31a8d5d3c4f91eaa25596fd7ff27352bc276e03a44ebd97b8f8567f2e15c97"
+    "en": "563ed0ae2aef7584d5dab5559e001300d3908b053ff988398f31f3b19897087a",
+    "zh-CN": "4505b974398071cea51134c54f6c336c3b3e1a13712e0805b0df52a439faf903"
   },
   {
     "path": [

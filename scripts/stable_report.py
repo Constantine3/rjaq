@@ -3,16 +3,19 @@
 from html import escape, unescape
 from pathlib import Path
 import re
+from statistics import median
 from textwrap import wrap
 from math import ceil, floor, log10
 from xml.etree import ElementTree
 
+import benchmark_latency
 from benchmark_charts import STYLE
+from benchmark_figures import latency_chart, workloads_chart
 from doc_pairs import LINK, link_targets, sections, visible_text
 from stable_evidence import DUCKDB_THREADS, TOOLS, WORKLOADS
 
 
-# All data, including the highlight selector, comes from stable_evidence.
+# Keep the supplemental latency cohort separate from the stable timing groups.
 CHANNEL = {"candidate": ("Release candidate", "候选版"), "stable": ("Stable release", "稳定版")}
 MODE = {"same-cli": ("Same command", "相同命令"), "native": ("Native equivalents", "原生等价查询")}
 INPUT = {"stdin-file": ("File redirected to stdin", "文件重定向到标准输入"),
@@ -249,11 +252,57 @@ def reproduce(zh):
     ]
 
 
-def report(data, suffix):
+def figure_path(name, suffix):
+    return Path(f"docs/benchmark-{name}{suffix}.svg")
+
+
+def latency_embed(suffix, *, homepage=False):
+    path = figure_path("latency", suffix)
+    alt = ("七种命令行工具的首条响应延迟、整批完成时间和首条延迟分布" if suffix else
+           "First result, completion time and first-result latency distribution for seven CLI tools")
+    return f"![{alt}]({path if homepage else path.name})"
+
+
+def latency_links(zh):
+    manifest, raw = benchmark_latency.MANIFEST, benchmark_latency.RAW
+    return (f"[延迟实验条件和程序标识]({manifest}) · [逐次测量记录]({raw})" if zh else
+            f"[Latency setup and executables]({manifest}) · [Individual observations]({raw})")
+
+
+def overview(latency, suffix):
+    zh = bool(suffix)
+    return [
+        "## 首条响应与整批完成时间" if zh else "## First result and completion",
+        (f"**稳定版 · {latency['date']}** · 7 个工具使用相同参数，各运行 100 次。以 rjaq 为例，"
+         "`rjaq -c .usage.total_tokens < events.jsonl`，从 40,000 条 JSONL 记录中提取词元数。"
+         "每个工具先预热一次，每轮随机排序、串行运行，使用默认缓冲。" if zh else
+         f"**Stable release · {latency['date']}** · We ran 7 tools 100 times each with identical arguments. The rjaq command was "
+         "`rjaq -c .usage.total_tokens < events.jsonl` on 40,000 JSONL records. "
+         "After one warm-up per tool, each round ran serially in shuffled order with default buffering."),
+        latency_embed(suffix),
+        ("从启动进程前开始计时，读取端收到输出管道中的第一个换行符时记下首条延迟，"
+         "读完两个输出流并等待进程退出后记下整批耗时。每次都核对完整输出、空标准错误和成功退出码。"
+         "P50 是中位数，P95 取升序第 95 项。虚线表示帕累托前沿。" if zh else
+         "Timing starts before launch. The reader records the first newline on the output pipe, "
+         "then drains both streams and waits for exit. Every run must match all output bytes, "
+         "write nothing to stderr and exit successfully. P50 is the median and P95 is the 95th "
+         "ordered observation. The dashed line marks the Pareto frontier."),
+        ("只绘制 `regular` 组的正式测量。第 0 轮预热和 `pause` 组单独保留。"
+         "两次实验的计时方式、输出去向和 jaq 构建不同，请在各图内比较。" if zh else
+         "Only measured `regular` runs appear here. The log also retains round 0 and separate `pause` trials. "
+         "Compare within each figure. The two experiments differ in timing, output destination and jaq build."),
+        latency_links(zh),
+        "## 五项任务的耗时和内存" if zh else "## Time and memory across five workloads",
+    ]
+
+
+def report(data, suffix, latency):
     zh = bool(suffix)
     parts = ["# 性能对比" if zh else "# Benchmark comparison",
              "[English](stable-comparison.md) | 简体中文" if zh else
              "English | [简体中文](stable-comparison.zh-CN.md)"]
+    if latency:
+        parts.extend(overview(latency, suffix))
     if not data:
         parts.append("当前稳定版还没有经过核验的横评结果。下方归档保留了早期版本的测试条件和原始数据。" if zh else
                      "We have no verified comparison for the current stable release. "
@@ -266,6 +315,15 @@ def report(data, suffix):
                      "相同命令和原生等价查询分开列出，请在各组内比较。" if zh else
                      "After one warm-up, we report separate medians for wall time and peak RSS for verified outputs. "
                      "Compare tools within each group. Identical commands and native equivalents run separately.")
+        if latency:
+            matrix = figure_path("workloads", suffix).name
+            parts.append(("每列使用相同命令，文件重定向到标准输入。单元格显示 5 次测量的中位数。"
+                          "下划线标出各列最小值，颜色按对数刻度表示相对该值的倍数。输出不符或执行失败的结果不参与排名。"
+                          if zh else "Each column uses the same command with a file redirected to stdin. "
+                          "Cells show medians of 5 runs. Underlining marks column minima. Color shows the ratio "
+                          "to each minimum on a log scale. Mismatches and failures remain visible and unranked."))
+            parts.append(f"![五项任务的整批耗时和峰值常驻内存]({matrix})" if zh else
+                         f"![Elapsed time and peak RSS across five workloads]({matrix})")
         parts.append(f'[{"测量条件" if zh else "Run details"}]({data["manifest"]}) · '
                      f'[{"程序和命令" if zh else "Programs and commands"}]({TOOLS}) · '
                      f'[{"全部样本和失败记录" if zh else "All samples and failures"}]({data["raw"]})')
@@ -291,6 +349,10 @@ def report(data, suffix):
                 chart = chart_path(group, suffix).name
                 parts.append(f'[{group["runs"]} 次测量的耗时与内存分布图]({chart})' if zh else
                              f'[Time and memory distribution over {group["runs"]} runs]({chart})')
+                if latency and group["id"] == "swe-outcomes":
+                    # Preserve the previous homepage chart and its public URL.
+                    label = "峰值常驻内存对比" if zh else "Peak RSS comparison"
+                    parts.append(f"[{label}]({memory_path(suffix).name})")
                 table = ["| 工具 | 耗时（ms） | 峰值常驻内存（MiB） | 结果 |" if zh else
                          "| Tool | Wall time (ms) | Peak RSS (MiB) | Outcome |", "|---|---:|---:|---|"]
                 for row in ordered(group["rows"]):
@@ -303,6 +365,8 @@ def report(data, suffix):
                     table.append(f'| {display_name(row["tool"], zh)} | {times} | {detail} |')
                 parts.extend(["\n".join(table), "</details>"])
         parts.extend(reproduce(zh))
+    if not latency:
+        parts.append(("历史延迟实验 · " if zh else "Previous latency study · ") + latency_links(zh))
     parts.extend(["## 历史数据" if zh else "## Archive",
                   "[历史对比](ai-benchmarks.zh-CN.md#历史稳定版) · "
                   "[原始样本](ai-benchmarks.zh-CN.md#测量记录) · "
@@ -368,42 +432,32 @@ def memory_chart(data, group, rows, zh):
     return "\n".join(svg + ["</svg>", ""])
 
 
-def highlight(data, suffix):
-    zh = bool(suffix)
-    target = f"docs/stable-comparison{suffix}.md"
-    if not data or (data["channel"] == "candidate" and not data["highlight"]):
-        links = (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。" if zh else
-                 f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
-                 "(docs/ai-benchmarks.md#stable-releases).")
-        return links, None
-    group = next((g for g in data["groups"] if g["id"] == data["highlight"]), None)
-    if (data["channel"] != "stable" or data["highlight"] != "swe-outcomes" or not group
-            or group["mode"] != "same-cli" or group["transport"] != "stdin-file"):
-        raise ValueError("Homepage requires a verified stable SWE-smith grouping run")
+def grouping_chart(data, zh):
+    group = next(g for g in data["groups"] if g["id"] == "swe-outcomes")
     rows = sorted((row for row in group["rows"] if row["status"] == "verified"), key=lambda row: row["mib"])
-    if sum(row["tool"] == "rjaq" for row in rows) != 1:
-        raise ValueError("Homepage needs one verified rjaq result")
-    if (len(rows) < 2 or rows[0]["tool"] != "rjaq"
-            or round(rows[0]["mib"], 2) == round(rows[1]["mib"], 2)):
-        raise ValueError("Review the README highlight: no clear peak RSS advantage over verified peers")
-    mib = f'{rows[0]["mib"]:.2f} MiB'
-    count = f'{group["records"]:,}'
-    size = f'{group["bytes"] / 2**20:.2f} MiB'
-    conditions = f'{data["date"]} · {data["platform"]} · {data["cpu"]}'
-    alt = ("相同命令下各工具的峰值常驻内存中位数，越低越好" if zh else
-           "Median peak RSS for tools running the same command, lower is better")
-    chart = f"![{alt}]({memory_path(suffix)})"
-    svg = memory_chart(data, group, rows, zh)
-    if zh:
-        return (f"稳定版 rjaq 用 `group_by(.model)` 按模型汇总 {count} 条 SWE-smith 执行轨迹（{size}），"
-                f"统计尝试次数和解决的任务数。{group['runs']} 次测量的峰值常驻内存中位数为 **{mib}**。\n\n"
-                f"{chart}\n\n{conditions} · {data['cores']} 个可用核心 · 文件重定向到标准输入。"
-                f"[完整对比、命令和原始样本]({target})"), svg
-    return (f"Stable rjaq grouped {count} SWE-smith trajectories ({size}) with `group_by(.model)` "
-            f"to count attempts and solved tasks by model. Median peak RSS was **{mib}** "
-            f"over {group['runs']} measured runs.\n\n"
-            f"{chart}\n\n{conditions} · {data['cores']} available cores · File redirected to stdin. "
-            f"[Full comparison, commands and samples]({target})"), svg
+    return memory_chart(data, group, rows, zh)
+
+
+def highlight(data, suffix, latency):
+    target = f"docs/stable-comparison{suffix}.md"
+    if not latency:
+        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。"
+                if suffix else f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
+                "(docs/ai-benchmarks.md#stable-releases).")
+    count = f'{WORKLOADS["projection"]["records"]:,}'
+    first = f'{median(latency["samples"]["rjaq"]["first"]):.2f} ms'
+    runs = benchmark_latency.RUNS
+    chart = latency_embed(suffix, homepage=True)
+    conditions = f'{latency["date"]} · {data["platform"]} · {data["cpu"]}'
+    if suffix:
+        return (f"从 {count} 条 JSONL 记录提取 `.usage.total_tokens` 时，稳定版 rjaq 返回首条完整结果的"
+                f"延迟中位数为 **{first}**（{runs} 次测量）。\n\n{chart}\n\n"
+                f"{conditions} · {data['cores']} 个逻辑 CPU · 文件输入，管道输出，默认缓冲。"
+                f"[完整对比、命令和原始样本]({target})")
+    return (f"Extracting `.usage.total_tokens` from {count} JSONL records, stable rjaq returned the first "
+            f"complete line in **{first}** (median of {runs} runs).\n\n{chart}\n\n"
+            f"{conditions} · {data['cores']} logical CPUs · File input, piped output, default buffering. "
+            f"[Full comparison, commands and samples]({target})")
 
 
 def versionless(path, text):
@@ -451,7 +505,7 @@ def check_other_claims(path, heading):
                 raise ValueError(f"{path} has an unsupported benchmark ranking")
 
 
-def home(data, suffix):
+def home(data, suffix, latency=None):
     path = Path(f"README{suffix}.md")
     source = path.read_text(encoding="utf-8")
     start, end = ("性能对比", "智能体工作流") if suffix else ("Benchmarks", "Agent workflows")
@@ -463,8 +517,9 @@ def home(data, suffix):
     if not sep:
         raise ValueError(f"{path} needs {start} before {end}")
     check_other_claims(path, start)
-    chart_path = memory_path(suffix)
-    content, chart = highlight(data, suffix)
+    chart_path = figure_path("latency", suffix)
+    chart = latency_chart(latency, bool(suffix)) if latency else None
+    content = highlight(data, suffix, latency)
     page = before + header + content + sep + after
     versionless(path, LINK.sub(r"\2", page))
     # Markdown images and responsive HTML pictures, including the shared banner.
@@ -482,10 +537,24 @@ def home(data, suffix):
 
 
 def comparison_files(data):
+    stable = data and data["channel"] == "stable"
+    if data and not stable and data["highlight"] is not None:
+        raise ValueError("Homepage requires verified stable data")
+    latency = benchmark_latency.load_latency(data) if stable else None
     for suffix in ("", ".zh-CN"):
-        yield from home(data, suffix).items()
+        yield from home(data, suffix, latency).items()
+        matrix = figure_path("workloads", suffix)
+        memory = memory_path(suffix)
+        if stable:
+            for path, renderer in ((matrix, workloads_chart), (memory, grouping_chart)):
+                svg = renderer(data, bool(suffix))
+                check_svg(path, svg)
+                yield path, svg
+        else:
+            yield matrix, None
+            yield memory, None
         page = Path(f"docs/stable-comparison{suffix}.md")
-        body = report(data, suffix)
+        body = report(data, suffix, latency)
         versionless(page, LINK.sub(r"\2", body))
         yield page, body
         for group in data["groups"] if data else []:
@@ -502,11 +571,11 @@ def comparison(data, *, write=False):
         raise ValueError(f"Archive stale comparison charts: {sorted(map(str, stale))}")
     for path, expected in outputs.items():
         if expected is None:
-            # Candidate runs and missing evidence must not leave a stale README chart.
+            # Candidate runs and missing evidence must not leave a previous stable chart.
             if write:
                 path.unlink(missing_ok=True)
             elif path.exists():
-                raise ValueError(f"Remove stale README chart {path}")
+                raise ValueError(f"Remove stale comparison chart {path}")
         elif write:
             path.write_text(expected, encoding="utf-8")
         elif not path.is_file() or path.read_text(encoding="utf-8") != expected:

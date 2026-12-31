@@ -2,9 +2,27 @@
 
 [English](stable-comparison.md) | 简体中文
 
+## 首条响应与整批完成时间
+
+**稳定版 · 2026-12-31** · 7 个工具使用相同参数，各运行 100 次。以 rjaq 为例，`rjaq -c .usage.total_tokens < events.jsonl`，从 40,000 条 JSONL 记录中提取词元数。每个工具先预热一次，每轮随机排序、串行运行，使用默认缓冲。
+
+![七种命令行工具的首条响应延迟、整批完成时间和首条延迟分布](benchmark-latency.zh-CN.svg)
+
+从启动进程前开始计时，读取端收到输出管道中的第一个换行符时记下首条延迟，读完两个输出流并等待进程退出后记下整批耗时。每次都核对完整输出、空标准错误和成功退出码。P50 是中位数，P95 取升序第 95 项。虚线表示帕累托前沿。
+
+只绘制 `regular` 组的正式测量。第 0 轮预热和 `pause` 组单独保留。两次实验的计时方式、输出去向和 jaq 构建不同，请在各图内比较。
+
+[延迟实验条件和程序标识](benchmarks/latency-2026-12-31/manifest.json) · [逐次测量记录](benchmarks/latency-2026-12-31/samples.jsonl)
+
+## 五项任务的耗时和内存
+
 **稳定版 · 2026-12-30** · Linux x86-64 · 8 个可用核心 · AMD EPYC
 
 每项先预热一次，耗时和峰值常驻内存分别取中位数。仅统计输出通过校验的工具。相同命令和原生等价查询分开列出，请在各组内比较。
+
+每列使用相同命令，文件重定向到标准输入。单元格显示 5 次测量的中位数。下划线标出各列最小值，颜色按对数刻度表示相对该值的倍数。输出不符或执行失败的结果不参与排名。
+
+![五项任务的整批耗时和峰值常驻内存](benchmark-workloads.zh-CN.svg)
 
 [测量条件](benchmarks/stable.json) · [程序和命令](benchmarks/stable-tools.json) · [全部样本和失败记录](benchmarks/stable.jsonl)
 
@@ -105,6 +123,8 @@ rjaq -c -s 'group_by(.model) | map({model:.[0].model,attempts:length,solved:(map
 ```
 
 [5 次测量的耗时与内存分布图](stable-swe-outcomes-benchmarks.zh-CN.svg)
+
+[峰值常驻内存对比](readme-peak-rss.zh-CN.svg)
 
 | 工具 | 耗时（ms） | 峰值常驻内存（MiB） | 结果 |
 |---|---:|---:|---|

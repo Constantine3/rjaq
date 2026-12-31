@@ -1,0 +1,79 @@
+{
+  "date": "2026-12-31",
+  "base": "bc31d1116e7e998180c3d418e7a081832cc6b3ab",
+  "cpu": "AMD EPYC",
+  "affinity": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14
+  ],
+  "warmup": 1,
+  "seed": 617,
+  "rounds": {
+    "regular": 100,
+    "pause": 5
+  },
+  "tools": {
+    "rjaq": {
+      "version": "0.19.0",
+      "url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+      "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+      "files": {}
+    },
+    "jq": {
+      "version": "jq-1.8.2",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "files": {}
+    },
+    "jaq": {
+      "version": "v3.3.0",
+      "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-gnu",
+      "sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+      "files": {}
+    },
+    "gojq": {
+      "version": "v0.12.21",
+      "url": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "files": {}
+    },
+    "qj": {
+      "version": "v0.3.0",
+      "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+      "files": {
+        "libstdcxx": "7f74fe3a508f7ba823940b16197401f1500d9b3858daafa7296645d779e52de4",
+        "libgcc": "4c9ee976a635286573f14ca2983cc3870c585079861ccba086042ea788682536",
+        "libm": "62f8b41b793a1858b3760c62aa978b57e67cd0a2fa698fd77b684e3cab28dfd8",
+        "libc": "7eb4cc476ece274b0b353331a9e8410c62766b28d773dbe0452dd5976c5e3404",
+        "loader": "b5b4f11e78d71ebb1a72f144c57af7316c958bf1303d5dae528599250fe612f3"
+      }
+    },
+    "sjq": {
+      "version": "v0.4.1",
+      "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "files": {}
+    },
+    "zq": {
+      "version": "v0.2.3",
+      "url": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "files": {}
+    }
+  },
+  "args": [
+    "-c",
+    ".usage.total_tokens"
+  ],
+  "full_input_sha256": "9a86cd300f431c06574f48411f90988ea0145c30608f157dcb600fd5ee7a5ed8",
+  "full_output_sha256": "e31e871aa42eac1034b558cef808226090ed65e6e324e35095ce1dbf2118fbc5",
+  "first_input_sha256": "f0fb6b6c3fce041d19ec4a53e9640616cf55c81dbcdcb10fcf9a13d8bc7fe3ff",
+  "method": "Start clock before launching each executable. Observe the first LF on the stdout pipe. Verify all bytes, empty stderr and successful exit. CPU ms is the process user plus system time. Round 0 is warmup. Pause uses a pipe with one event and keeps stdin open for 300 ms before EOF. No explicit flushing flags."
+}

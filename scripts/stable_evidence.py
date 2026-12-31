@@ -327,7 +327,8 @@ def read_comparison(root, header, tools, rows):
     require(not index, "unexpected comparison rows")
     return dict(date=header["date"], platform=header["platform"], cpu=header["cpu"], cores=header["cores"],
                 channel=header["channel"], groups=groups, manifest=MANIFEST, raw=RAW,
-                highlight="swe-outcomes" if header["channel"] == "stable" else None)
+                cli={name: tools[name] for name in CLI}, cpus=cpus,
+                highlight="projection" if header["channel"] == "stable" else None)
 
 
 def load_comparison(root):

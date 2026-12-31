@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import runpy
@@ -14,8 +15,9 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import benchmark_latency
 import stable_report
-from stable_evidence import TOOLS, read_comparison
+from stable_evidence import CLI, TOOLS, WORKLOADS, read_comparison
 from stable_evidence_checks import fixture as recorded_fixture
 
 
@@ -35,8 +37,17 @@ def fixture():
         data = read_comparison(root, *recorded_fixture(root))
     for row in rows[:2]:
         row["ranges"] = {k: (row[k] / 2, row[k] * 2) for k in ("ms", "mib")}
+    # The five overview columns must use the actual CLI cohort. Keep arbitrary
+    # labels and unsupported tools in the native groups to exercise their tables.
     for group in data["groups"]:
-        group["rows"] = rows
+        if group["id"] in WORKLOADS:
+            group["rows"] = [dict(rows[0]), dict(rows[1], tool="qj")]
+            group["rows"].extend(dict(rows[2], tool=name) for name in CLI if name not in ("rjaq", "qj"))
+        else:
+            group["rows"] = rows
+    header = json.loads((ROOT / "docs" / benchmark_latency.MANIFEST).read_bytes())
+    data["cli"].update({name: tool for name, tool in header["tools"].items() if name != "jaq"})
+    data["cpus"] = header["affinity"]
     return data
 
 
@@ -51,6 +62,10 @@ class DisplayChecks(unittest.TestCase):
         for path in [*self.homes, *ROOT.glob("docs/rjaq-*.svg")]:
             shutil.copy(ROOT / path, "docs" if path.is_absolute() else ".")
         self.data = fixture()
+        Path("scripts").mkdir()
+        shutil.copy(ROOT / "scripts/benchmark-history.tsv", "scripts")
+        source = Path("docs") / benchmark_latency.DIRECTORY
+        shutil.copytree(ROOT / source, source)
 
     def test_same_filter_excludes_native_and_failed_controls(self):
         group = next(g for g in self.data["groups"] if g["id"] == "swe-outcomes")
@@ -97,7 +112,7 @@ class DisplayChecks(unittest.TestCase):
         pictures = list(Path("docs").glob("stable-*-benchmarks*.svg"))
         self.assertEqual(len(pictures), 2 * len(self.data["groups"]))
         for page in self.homes:
-            self.assertIn("3.12 MiB", page.read_text())
+            self.assertIn("0.73 ms", page.read_text())
             self.assertNotIn("21.25", page.read_text())
         for suffix in ("", ".zh-CN"):
             report = Path(f"docs/stable-comparison{suffix}.md").read_text()
@@ -117,7 +132,7 @@ class DisplayChecks(unittest.TestCase):
             self.assertEqual(len(tree.findall(".//{*}circle")), 4)
             self.assertIn("对数" if suffix else "Log scale", tree.find("{*}desc").text)
             self.assertIn("a-very-long-tool-name-with-many-characters", report)
-            self.assertNotIn("![", report)
+            self.assertEqual(report.count("!["), 2)
             self.assertEqual(report.count("<details>"), len(self.data["groups"]))
             self.assertEqual(report.count("</details>"), len(self.data["groups"]))
             self.assertIn(f"]({svg.name})", report)
@@ -126,48 +141,104 @@ class DisplayChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Regenerate .*zh-CN.svg"):
             stable_report.comparison(self.data)
 
-    def test_readme_charts_show_only_verified_peak_memory(self):
+    def test_localized_placements_and_stale_files(self):
         stable_report.comparison(self.data, write=True)
-        check = runpy.run_path(str(ROOT / "scripts/check-readmes.py"))["check_readme_charts"]
+        check = runpy.run_path(str(ROOT / "scripts/check-readmes.py"))["check_overview_charts"]
         check()
         for page, suffix in zip(self.homes, ("", ".zh-CN")):
-            image = Path(f"docs/readme-peak-rss{suffix}.svg")
-            source = page.read_text()
-            embed, = [line for line in source.splitlines() if f"]({image})" in line]
-            svg = ElementTree.parse(image)
-            self.assertIn("峰值常驻内存" if suffix else "Peak RSS", svg.find("{*}title").text)
-            self.assertIn(self.data["date"], svg.find("{*}title").text)
-            self.assertIn("rjaq (3.12 MiB) · fast (6.75 MiB)", svg.find("{*}desc").text)
-            rows = [[node.text for node in row.findall("{*}text")] for row in svg.findall("{*}g")]
-            self.assertEqual(rows, [["rjaq", "3.12"], ["fast", "6.75"]])
-            self.assertNotRegex(image.read_text(), r"21\.25|15\.75|1\.2\.3|mismatch|unsupported")
-            other = "docs/readme-peak-rss.svg" if suffix else "docs/readme-peak-rss.zh-CN.svg"
-            for replacement in ("", f"<!-- {embed} -->", embed + "\n\n" + embed, embed.replace(str(image), other),
-                                embed.replace(str(image), "docs/stable-swe-outcomes-benchmarks.svg")):
-                page.write_text(source.replace(embed, replacement))
-                with self.assertRaisesRegex(ValueError, "must show"):
-                    check()
-                with self.assertRaisesRegex(ValueError, "Regenerate README"):
+            report = Path(f"docs/stable-comparison{suffix}.md")
+            first = Path(f"docs/benchmark-latency{suffix}.svg")
+            second = Path(f"docs/benchmark-workloads{suffix}.svg")
+            self.assertNotIn(second.name, page.read_text())
+            for doc, url in ((page, str(first)), (report, first.name), (report, second.name)):
+                source = doc.read_text()
+                embed, = [line for line in source.splitlines() if f"]({url})" in line]
+                other = url.replace(".zh-CN.svg", ".svg") if suffix else url.replace(".svg", ".zh-CN.svg")
+                for replacement in ("", f"<!-- {embed} -->", f"`{embed}`", f"<details>\n\n{embed}\n</details>",
+                                    embed + "\n\n" + embed, embed.replace(url, other),
+                                    embed.replace(url, "docs/readme-peak-rss.svg")):
+                    doc.write_text(source.replace(embed, replacement))
+                    with self.assertRaisesRegex(ValueError, "must show"):
+                        check()
+                    with self.assertRaisesRegex(ValueError, "Regenerate"):
+                        stable_report.comparison(self.data)
+                doc.write_text(source)
+            for image in (first, second, Path(f"docs/readme-peak-rss{suffix}.svg")):
+                original = image.read_bytes()
+                image.unlink()
+                with self.assertRaisesRegex(ValueError, "Regenerate docs/"):
                     stable_report.comparison(self.data)
-            page.write_text(source)
-            original = image.read_bytes()
-            image.unlink()
-            with self.assertRaisesRegex(ValueError, "Regenerate docs/readme-peak-rss"):
-                stable_report.comparison(self.data)
-            stable_report.comparison(self.data, write=True)
-            self.assertEqual(image.read_bytes(), original)
-            image.write_bytes(original.replace(b"6.75", b"6.74"))
-            with self.assertRaisesRegex(ValueError, "Regenerate docs/readme-peak-rss"):
-                stable_report.comparison(self.data)
-            image.write_bytes(original)
-
-    def test_review_highlight_when_memory_advantage_disappears(self):
-        group = next(g for g in self.data["groups"] if g["id"] == "swe-outcomes")
-        peer = group["rows"][1]
-        for change in (dict(mib=2), dict(mib=3.124), dict(status="mismatch")):
-            peer.update(change)
-            with self.assertRaisesRegex(ValueError, "Review the README highlight"):
                 stable_report.comparison(self.data, write=True)
+                self.assertEqual(image.read_bytes(), original)
+                image.write_bytes(original.replace(b"</title>", b" changed</title>", 1))
+                with self.assertRaisesRegex(ValueError, "Regenerate docs/"):
+                    stable_report.comparison(self.data)
+                image.write_bytes(original)
+
+    def test_plots_cover_all_trials_and_verified_cells(self):
+        stable_report.comparison(self.data, write=True)
+        for suffix in ("", ".zh-CN"):
+            first = ElementTree.parse(f"docs/benchmark-latency{suffix}.svg")
+            dots = first.findall(".//{*}circle")
+            for radius in ("2.25", "2.6"):
+                self.assertEqual(sum(dot.get("r") == radius for dot in dots), 700)
+            labels = [node.text for node in first.findall(".//{*}text")]
+            for value in ("0.73", "0.79", "57.18", "5.14", "12.14"):
+                self.assertIn(value, labels)
+            matrix = ElementTree.parse(f"docs/benchmark-workloads{suffix}.svg")
+            cells = matrix.findall("{*}g")
+            self.assertEqual(len(cells), 5 * 2 * 2)
+            winners = [g.find("{*}text").text for g in cells if g.find("{*}path") is not None]
+            self.assertEqual(winners, ["15.75"] * 5 + ["3.12"] * 5)
+            self.assertNotIn("fast", "".join(matrix.getroot().itertext()))
+            # The previous direct link stays valid in the grouped results.
+            image = Path(f"docs/readme-peak-rss{suffix}.svg")
+            self.assertIn(f"]({image.name})", Path(f"docs/stable-comparison{suffix}.md").read_text())
+            svg = ElementTree.parse(image)
+            self.assertIn("rjaq (3.12 MiB) · qj (6.75 MiB)", svg.find("{*}desc").text)
+            rows = [[node.text for node in row.findall("{*}text")] for row in svg.findall("{*}g")]
+            self.assertEqual(rows, [["rjaq", "3.12"], ["qj", "6.75"]])
+            self.assertNotRegex(image.read_text(), r"21\.25|15\.75|1\.2\.3|mismatch|unsupported")
+
+    def test_latency_rejects_wrong_artifacts_and_tampered_samples(self):
+        manifest = Path("docs") / benchmark_latency.MANIFEST
+        samples = Path("docs") / benchmark_latency.RAW
+        for path in (samples, manifest):
+            raw = path.read_bytes()
+            path.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "Unreviewed latency"):
+                stable_report.comparison(self.data, write=True)
+            path.write_bytes(raw)
+        header = json.loads(manifest.read_bytes())
+        rows = [json.loads(line) for line in samples.read_bytes().splitlines()]
+        for key in ("full_input_sha256", "full_output_sha256", "args", "affinity"):
+            with self.assertRaises(ValueError):
+                benchmark_latency.validate(dict(header, **{key: "wrong"}), rows, self.data)
+        for change in (dict(round=1), dict(exit=1), dict(stderr_bytes=1), dict(stdout_sha256="0" * 64),
+                       dict(verified=False), dict(first_ms=0), dict(elapsed_ms=float("inf"))):
+            with self.assertRaises(ValueError):
+                benchmark_latency.validate(header, [dict(rows[0], **change), *rows[1:]], self.data)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            benchmark_latency.validate(header, rows[:-1], self.data)
+        self.data["cli"]["rjaq"]["sha256"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "differs from stable"):
+            stable_report.comparison(self.data, write=True)
+
+    def test_no_unreviewed_axes_or_mixed_workloads(self):
+        latency = benchmark_latency.load_latency(self.data)
+        latency["samples"]["qj"]["first"][0] = 18
+        with self.assertRaisesRegex(ValueError, "axis limits"):
+            stable_report.latency_chart(latency, False)
+        # A single tool can win both metrics. The boundary must follow it.
+        latency["samples"]["qj"]["first"] = [0.5] * 100
+        chart = ElementTree.fromstring(stable_report.latency_chart(latency, False))
+        boundary, = [p for p in chart.findall("{*}path") if p.get("stroke-dasharray") == "8 5"]
+        self.assertEqual(boundary.get("d").count("H"), 1)
+        group = next(g for g in self.data["groups"] if g["id"] == "projection")
+        for key, invalid in (("cores", 1), ("runs", 3), ("mode", "native"), ("transport", "pipe"),
+                             ("rows", group["rows"][:-1])):
+            with patch.dict(group, {key: invalid}), self.assertRaisesRegex(ValueError, "comparison group"):
+                stable_report.workloads_chart(self.data, True)
 
     def test_distribution_scales_and_threads(self):
         rows = [dict(ranges={"ms": (1, 10000)}), dict(ranges={"ms": (5, 10)})]
@@ -198,11 +269,12 @@ class DisplayChecks(unittest.TestCase):
         stable_report.comparison(self.data, write=True)
         stable_report.comparison(self.data)
         self.assertFalse(list(Path("docs").glob("readme-peak-rss*.svg")))
+        self.assertFalse(list(Path("docs").glob("benchmark-*.svg")))
         for path in self.homes:
-            self.assertNotIn("readme-peak-rss", path.read_text())
-        self.assertNotIn("3.12 MiB", self.homes[0].read_text())
+            self.assertNotIn("benchmark-latency", path.read_text())
+        self.assertNotIn("0.73 ms", self.homes[0].read_text())
         self.assertIn("候选版", Path("docs/stable-comparison.zh-CN.md").read_text())
-        self.data["highlight"] = "swe-outcomes"
+        self.data["highlight"] = "projection"
         with self.assertRaisesRegex(ValueError, "verified stable"):
             stable_report.comparison(self.data)
         with self.assertRaisesRegex(ValueError, "stale comparison"):
@@ -211,8 +283,8 @@ class DisplayChecks(unittest.TestCase):
     def test_same_invention_in_both_languages(self):
         stable_report.comparison(self.data, write=True)
         originals = [page.read_text() for page in self.homes]
-        for old, new in [("3.12 MiB", "6.75 MiB"), ("3,013", "30,013"), ("SWE-smith", "BFCL"),
-                         ("group_by(.model)", "group_by(.id)"), ("AMD EPYC", "AMD EPYC · fastest")]:
+        for old, new in [("0.73 ms", "0.01 ms"), ("40,000", "30,013"), ("JSONL", "BFCL"),
+                         (".usage.total_tokens", ".usage.other"), ("AMD EPYC", "AMD EPYC · fastest")]:
             with self.subTest(change=new):
                 for path, text in zip(self.homes, originals):
                     self.assertIn(old, text)
@@ -223,8 +295,8 @@ class DisplayChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Regenerate README.zh-CN"):
             stable_report.comparison(self.data)
         self.homes[1].write_text(originals[1])
-        next(g for g in self.data["groups"] if g["id"] == "swe-outcomes")["transport"] = "pipe"
-        with self.assertRaisesRegex(ValueError, "verified stable"):
+        next(g for g in self.data["groups"] if g["id"] == "projection")["transport"] = "pipe"
+        with self.assertRaisesRegex(ValueError, "comparison group"):
             stable_report.comparison(self.data, write=True)
 
     def test_claims_outside_the_comparison(self):
@@ -261,7 +333,7 @@ class DisplayChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exposes a version"):
                 stable_report.comparison(None, write=True)
             path.write_text(source)
-        for name in ("render_chart", "memory_chart"):
+        for name in ("render_chart", "memory_chart", "latency_chart", "workloads_chart"):
             render = getattr(stable_report, name)
             for end in ("</text>", "</title>", "</desc>"):
                 def broken(*args):
