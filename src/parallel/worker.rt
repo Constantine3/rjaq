@@ -1,0 +1,142 @@
+//! One mailbox per worker, reused for the lifetime of the file. At most
+//! one batch is in a mailbox, running, or waiting for its ordered commit.
+use super::{query::Query, Resume};
+use crate::output::Printer;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+
+#[derive(Drop)]
+pub(super) struct Batch {
+    pub(super) first: usize,
+    pub(super) rows: Vec<(Vec<u8>, usize)>,
+}
+
+#[derive(Drop)]
+pub(super) struct Reply {
+    pub(super) first: usize,
+    pub(super) records: Vec<(Vec<u8>, i32, usize)>,
+    pub(super) resume: Option<Resume>,
+    pub(super) bytes: usize,
+}
+
+#[derive(Default, Drop)]
+struct Mail {
+    batch: Option<Batch>,
+    result: Option<Reply>,
+    held: bool,
+}
+
+// This bound includes Vec capacity, even when empty or shorter than a
+// conservative preallocation. The mathematical sum may exceed usize::MAX.
+#[total]
+fn fits(used: usize, more: usize, limit: usize) -> bool
+    ensures bound { result ≡ true ↔ used + more ≤ limit }
+{
+    used <= limit && more <= limit - used
+}
+
+#[derive(Drop)]
+pub(super) struct Slot {
+    mail: Mutex<Mail>,
+    changed: Condvar,
+    stop: AtomicBool,
+}
+
+impl Slot {
+    // Register under the mutex. Even a notification between unlocking and
+    // sleeping changes the notice. The caller always rechecks its predicate.
+    fn wait<'a>(&'a self, mail: MutexGuard<'a, Mail>) -> MutexGuard<'a, Mail> {
+        let notice = self.changed.listen();
+        drop(mail);
+        notice.wait();
+        self.mail.lock()
+    }
+
+    fn run(&self, plan: Query<String>, printer: Printer, compact: bool, limit: usize) -> usize {
+        let query = plan.local();
+        let mut worked = 0usize;
+        loop {
+            let mut mail = self.mail.lock();
+            let job = loop {
+                if self.stop.load(Ordering::Acquire) { return worked; }
+                if !mail.held && let Some(job) = mail.batch.take() { break job; }
+                mail = self.wait(mail);
+            };
+            drop(mail);
+            let mut reply = Reply {
+                first: job.first, records: Vec::new(), resume: None, bytes: 0,
+            };
+            for (row, end) in job.rows {
+                if self.stop.load(Ordering::Acquire) { return worked; }
+                worked = worked.saturating_add(1);
+                match query.evaluate(&row, &printer, compact, limit.saturating_sub(reply.bytes)) {
+                    Ok((bytes, last)) => {
+                        if !fits(reply.bytes, bytes.capacity(), limit) {
+                            reply.resume = Some(Resume::Budget);
+                            break;
+                        }
+                        reply.bytes = reply.bytes.saturating_add(bytes.capacity());
+                        reply.records.push((bytes, last, end));
+                    }
+                    Err(reason) => { reply.resume = Some(reason); break; }
+                }
+            }
+
+            let mut mail = self.mail.lock();
+            if self.stop.load(Ordering::Acquire) { return worked; }
+            mail.result = Some(reply);
+            self.changed.notify_all();
+        }
+    }
+
+    pub(super) fn send(&self, batch: Batch, hold: bool) {
+        let mut mail = self.mail.lock();
+        mail.held = hold;
+        mail.batch = Some(batch);
+        self.changed.notify_all();
+    }
+
+    // A delayed first batch cannot start evaluating until the next reply is ready.
+    pub(super) fn wait_ready(&self) -> Option<Resume> {
+        let mut mail = self.mail.lock();
+        loop {
+            if let Some(result) = &mail.result { return result.resume; }
+            mail = self.wait(mail);
+        }
+    }
+
+    pub(super) fn release(&self) {
+        self.mail.lock().held = false;
+        self.changed.notify_all();
+    }
+
+    pub(super) fn receive(&self) -> Reply {
+        let mut mail = self.mail.lock();
+        loop {
+            if let Some(result) = mail.result.take() { return result; }
+            mail = self.wait(mail);
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let _mail = self.mail.lock();
+        self.stop.store(true, Ordering::Release);
+        self.changed.notify_all();
+    }
+}
+
+pub(super) type Worker = (Arc<Slot>, JoinHandle<usize>);
+
+#[unconfined]
+pub(super) fn launch(plan: Query<String>, printer: Printer, compact: bool, limit: usize)
+    -> io::Result<Worker>
+{
+    let slot = Arc::new(Slot {
+        mail: Mutex::new(Mail::default()), changed: Condvar::new(), stop: AtomicBool::new(false),
+    });
+    let task = slot.clone();
+    let handle = thread::Builder::new().spawn(move || task.run(plan, printer, compact, limit))?;
+    Ok((slot, handle))
+}

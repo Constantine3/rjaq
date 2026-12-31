@@ -18,6 +18,10 @@ mod json;
 mod laws;
 mod ops;
 mod output;
+#[cfg(test)]
+mod parallel;
+#[cfg(test)]
+pub use parallel::jsonl_worker_replay;
 mod parser;
 mod planner;
 mod quota;
@@ -251,12 +255,25 @@ impl Program {
         report: &mut Diagnostic,
         status: &mut FileResults<'_>,
     ) -> Result<i32, Failure> {
+        self.execute_stream(json::Stream::new(reader), file, out, report, status)
+    }
+
+    // A JSONL request can hand back an already positioned stream, including
+    // buffered records and a pending transport error. Never reopen the path.
+    #[unconfined]
+    fn execute_stream<R: Read + Drop + 'static>(
+        &self,
+        mut json: json::Stream<R>,
+        file: InputFile<'_>,
+        out: &mut dyn Write,
+        report: &mut Diagnostic,
+        status: &mut FileResults<'_>,
+    ) -> Result<i32, Failure> {
         use planner::{Input, Plan};
         let InputFile { path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
-        let mut json = json::Stream::new(reader);
         if opts.json_errors {
             json.diagnostics = report.input.clone();
         }
@@ -745,7 +762,12 @@ impl<R: Read + Drop + 'static> Records<R> {
 }
 
 #[unconfined]
-fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+fn cli(
+    opts: &Options, report: &mut Diagnostic,
+    evaluate: &mut (dyn FnMut(&Program, &Options, &mut Diagnostic) -> Result<i32, Failure>
+                 + Drop
+                 + std::marker::Unconditional),
+) -> Result<i32, Failure> {
     if opts.capabilities {
         report.category = "io";
         writeln!(io::stdout().lock(), "{}", Options::inventory()).map_err(output_error)?;
@@ -794,7 +816,27 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.max_row_bytes.is_some() {
         program.preflight(opts, report)?;
     }
-    let result = if let Some(path) = &opts.output {
+    // Both the public executor and test adapters use this validation and exit handling.
+    let status = evaluate(&program, opts, report).map_err(|e| {
+        if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
+        e
+    })?;
+    Ok(command_status(opts.exit_status, status))
+}
+
+// On success -e exposes the last emitted status (4 if there was no
+// result). Other invocations return 0 even after a serial resumption.
+#[total]
+fn command_status(exit_status: bool, last: i32) -> i32
+    ensures requested { exit_status ≡ true → result ≡ last }
+    ensures normal { exit_status ≡ false → result ≡ pos 0 }
+{
+    if exit_status { last } else { 0 }
+}
+
+#[unconfined]
+fn serial_files(program: &Program, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+    if let Some(path) = &opts.output {
         report.category = "io";
         report.file = Some(path.clone());
         if opts.in_place && !opts.files.is_empty() {
@@ -810,19 +852,19 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     } else {
         report.category = "evaluation";
         program.files(opts, &mut io::stdout().lock(), report)
-    };
-    let status = result.map_err(|e| {
-        if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
-        e
-    })?;
-    Ok(if opts.exit_status { status } else { 0 })
+    }
 }
 
 #[unconfined]
 fn main() {
     let mut opts = Options::default();
     let mut report = Diagnostic::new();
-    let result = opts.parse().map_err(|e| (2, e)).and_then(|_| cli(&opts, &mut report));
+    let result = opts.parse().map_err(|e| (2, e)).and_then(|_| cli(&opts, &mut report, &mut serial_files));
+    finish(&opts, &report, result);
+}
+
+#[unconfined]
+fn finish(opts: &Options, report: &Diagnostic, result: Result<i32, Failure>) {
     match result {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
