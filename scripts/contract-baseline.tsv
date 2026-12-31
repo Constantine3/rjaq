@@ -123,6 +123,7 @@ src/planner/mode.rt	impl Mode::new	0	7	1	f053a45ea6237f0d022eaafbacb086ca093b0dc
 src/planner/mode.rt	impl Mode::projection	0	2	1	9fad792141113826d1d49fa6beb1e15c4c569ca2011d8269ae2f5497aaaa7dba
 src/planner/mode.rt	impl Mode::rejected_limit	0	5	1	6a5e27ec6d5057d0e9aa81bb3315f56ff2bd8ae51682fbc083ad1d218f062e75
 src/planner/mode.rt	impl Mode::summary	0	2	1	d9a21ff812edb1e96e4b0e9c53f9e602c5352e327a334e8e39ceb2dc2333d9a7
+src/planner/records.rt	builtin	0	1	1	e807b236e7ece01e25b70aaf9ec67b85177f391cec83ce664ca19f2cefe9f126
 src/planner/records.rt	mode_rejection	0	12	1	857a32a622f4714e5dcfe919b20a4b7d27269dfa1950419e809e35cc679b1ebd
 src/quota.rt	step	0	7	1	838ef7ba2e9bdb2a45cd60de63f46cea64a91cfa71c4e6fca11b2fffa9d4d035
 src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8c0107cf37b1e5
