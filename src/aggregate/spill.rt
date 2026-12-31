@@ -117,6 +117,22 @@ impl Buffer {
         true
     }
 
+    // No more rows can arrive during reduction. Make room for the tally
+    // and staged output, crediting only capacity the allocator released.
+    fn trim_tallies(&mut self, budget: Budget<'_>)
+        ensures charge { self.new.used ≤ self.old.used }
+        ensures writable { budget.no_spill ≡ false → self.new ≡ self.old }
+        ensures records { self.new.rows ≡ self.old.rows }
+    {
+        let old = self.rows.capacity();
+        if !budget.no_spill || old == self.rows.len() { return; }
+        if !self.rows.first().is_some_and(|r| matches!(r.row, Payload::Tally(..))) { return; }
+        self.rows.shrink_to_fit();
+        let freed = old.saturating_sub(self.rows.capacity()).saturating_mul(size_of::<Record>());
+        self.used = self.used.saturating_sub(freed);
+        budget.resize(freed, 0);
+    }
+
     fn ordered(mut self) -> Vec<Record> {
         let has_nan = self.rows.iter().any(|r| ops::compare(&r.key, &r.key) != Ordering::Equal);
         self.rows.sort_unstable_by(|a, b| {
@@ -655,6 +671,7 @@ impl Sorter {
         emit: &mut (dyn FnMut(Value, Payload) -> Result<(), Failure> + Drop + std::marker::Unconditional),
     ) -> Result<(), Failure> {
         self.release_counts(budget);
+        self.buffer.trim_tallies(budget);
         let mut runs = self.runs;
         let mut held = self.buffer.used;
         if runs.is_empty() {
@@ -926,6 +943,34 @@ fn counted_prefix_survives_index_release() {
     let result = sorter.reduce(g, b, None, 0, None).unwrap();
     assert_eq!(json::stringify(&result).as_str(), "[402,1,1,1,1,1,1,1,1,1,1,1,1,1]");
     assert_eq!(b.allowance(0), b.limit);
+}
+
+#[test]
+fn tally_reduction_charges_the_allocated_slots_and_key_bytes() {
+    let stats = super::Stats::default();
+    let b = Budget { limit: 1024, dir: "", no_spill: true, stats: &stats, later: false };
+    let mut buffer = Buffer::default();
+    let mut keys = 0usize;
+    for position in 0..3 {
+        let key = Value::Str("key".to_string());
+        let extra = heap(&key);
+        keys = keys.saturating_add(extra);
+        assert!(buffer.claim(extra, b, tally_bytes()));
+        buffer.rows.push(Record { key, row: Payload::Tally(1, 0), position });
+    }
+    let slot = size_of::<Record>();
+    let four = keys.saturating_add(4usize.saturating_mul(slot));
+    assert_eq!(buffer.rows.capacity(), 4);
+    assert_eq!(buffer.used, four);
+    assert_eq!(b.allowance(0), b.limit.saturating_sub(four));
+    buffer.trim_tallies(Budget { no_spill: false, ..b });
+    assert_eq!(buffer.rows.capacity(), 4);
+    assert_eq!(buffer.used, four);
+    buffer.trim_tallies(b);
+    let actual = keys.saturating_add(buffer.rows.capacity().saturating_mul(slot));
+    assert_eq!(buffer.rows.capacity(), 3);
+    assert_eq!(buffer.used, actual);
+    assert_eq!(b.allowance(0), b.limit.saturating_sub(actual));
 }
 
 #[test]
