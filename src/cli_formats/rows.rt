@@ -266,11 +266,22 @@ fn pending_cr_counts(pending: Option<u8>, next: Option<u8>) -> bool
 }
 
 impl RowLimit {
-    pub(crate) fn new(max: usize, log: crate::diagnostics::InputLog) -> Self {
+    #[total]
+    pub(crate) fn new(max: usize, log: crate::diagnostics::InputLog) -> Self
+        ensures allowance { result.max ≡ max × result.left ≡ max }
+        ensures origin { result.first ≡ 1 × result.line ≡ 1 }
+    {
         Self { max, left: max, first: 1, line: 1, log }
     }
 
-    fn charge(&mut self) -> Result<(), cli::Failure> {
+    fn charge(&mut self) -> Result<(), cli::Failure>
+        ensures spend { 0 < self.old.left → result ≡ Ok tt × self.new.left + 1 ≡ self.old.left }
+        ensures exhausted { self.old.left ≡ 0 → result ≢ Ok tt × self.new.left ≡ 0 }
+        ensures status { (failure : _) → result ≡ Err failure → failure.0 ≡ pos 5 }
+        ensures position {
+            self.new.max ≡ self.old.max × self.new.first ≡ self.old.first × self.new.line ≡ self.old.line
+        }
+    {
         // quota::step proves that zero cannot wrap and a positive count
         // accepts exactly one byte, even for a limit of usize::MAX.
         let (left, accept) = crate::quota::step(self.left, false);
@@ -284,7 +295,26 @@ impl RowLimit {
         Ok(())
     }
 
-    fn before(&mut self, row: &Scan, next: Option<u8>) -> Result<(), cli::Failure> {
+    fn before(&mut self, row: &Scan, next: Option<u8>) -> Result<(), cli::Failure>
+        ensures record { self.new.max ≡ self.old.max × self.new.first ≡ self.old.first }
+        ensures line {
+            (next ≢ Some 10 → self.new.line ≡ self.old.line) ×
+            (next ≡ Some 10 → self.old.line < 18446744073709551615 → self.new.line ≡ self.old.line + 1) ×
+            (self.old.line ≡ 18446744073709551615 → self.new.line ≡ self.old.line)
+        }
+        ensures status { (failure : _) → result ≡ Err failure → failure.0 ≡ pos 5 }
+        ensures debit {
+            let spend = λ (cost : ℕ). (result ≡ Ok tt ↔ cost ≤ self.old.left) ×
+                self.new.left ≡ self.old.left - cost in
+            let incoming = λ (prior : ℕ).
+                ((next ≡ None ⊎ ((next ≡ Some 13 ⊎ next ≡ Some 10) ×
+                    (row.now.inside ≡ false ⊎ row.now.pending ≡ Some 34))) → spend prior) ×
+                (next ≢ None → ((next ≢ Some 13 × next ≢ Some 10) ⊎
+                    (row.now.inside ≡ true × row.now.pending ≢ Some 34)) → spend (prior + 1)) in
+            ((row.now.pending ≡ Some 13 × next ≢ Some 10) → incoming 1) ×
+            ((row.now.pending ≢ Some 13 ⊎ next ≡ Some 10) → incoming 0)
+        }
+    {
         if pending_cr_counts(row.pending, next) {
             self.charge()?;
         }
@@ -647,6 +677,51 @@ fn pending_cr_limits_match_for_full_and_projected_rows() {
             }
         }
     }
+}
+
+#[test]
+#[unconfined]
+fn row_limits_preserve_the_first_offending_record_across_refills() {
+    use std::io::{BufReader, Cursor};
+    // The first record spends all five bytes. Its quoted LF and its split
+    // CRLF put the next record on line three with a fresh allowance.
+    for (second, fits) in [
+        ("abcd\r", true), ("abcde\r", false),
+        ("abc\rd", true), ("abcd\re", false),
+        ("\"abc\"\n", true), ("\"abcd\"\n", false),
+    ] {
+        let data = format!("\"a\nb\"\r\n{}", second);
+        for query in [RowQuery::Full, RowQuery::Count, RowQuery::Column(0)] {
+            let mut input = BufReader::with_capacity(1, Cursor::new(data.as_bytes().to_vec()));
+            let mut report = crate::Diagnostic::new();
+            report.input = crate::InputLog::enabled();
+            let mut cap = Some(RowLimit::new(5, report.input.clone()));
+            assert!(query.read("csv", &mut input, &mut cap).unwrap().is_some());
+            let result = query.read("csv", &mut input, &mut cap);
+            if fits {
+                assert!(result.unwrap().is_some());
+                assert_eq!(cap.unwrap().left, 0);
+            } else {
+                let (status, message) = result.err().unwrap();
+                assert_eq!(status, 5);
+                assert!(report.render(status, &message).contains(r#""line":3,"byte":5,"#));
+            }
+        }
+    }
+}
+
+#[test]
+fn exhausted_rows_still_track_embedded_line_breaks_without_wrapping() {
+    let mut row = Scan::default();
+    row.inside = true;
+    let mut cap = RowLimit::new(0, crate::InputLog::default());
+    assert_eq!(cap.before(&row, Some(b'\n')).err().unwrap().0, 5);
+    assert_eq!(cap.line, 2);
+    cap.line = usize::MAX;
+    assert_eq!(cap.before(&row, Some(b'\n')).err().unwrap().0, 5);
+    assert_eq!(cap.line, usize::MAX);
+    assert_eq!(cap.first, 1);
+    assert_eq!(cap.left, 0);
 }
 
 #[test]
