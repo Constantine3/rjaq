@@ -255,6 +255,32 @@ python3 scripts/merge_queue.py recover --base "$BASE" --head "$QUEUE_HEAD" "$N@$
 或结果不确定都会阻止写入。恢复操作不会改动分支、执行合并或自动重试写入。
 如果再次丢失响应，请重新预览。
 
+默认情况下，遇到冲突就会停止。如果多个成员都在两份待发布记录开头添加条目，
+仓库所有者可单独预览。
+
+```sh
+python3 scripts/merge_queue.py stage --preview-paired --base "$BASE" "$N@$A" "$M@$B"
+```
+
+队列先把每个已批准的提交分别与 `BASE` 试合。若有 PR 与 `main` 冲突，
+先更新该 PR 再重试。组合时必须只有一个合并基点，且冲突恰好涉及三个普通文件
+`CHANGELOG.md`、`CHANGELOG.zh-CN.md` 和 `CHANGELOG.i18n.json`。
+可信的合并工具核验已有评审记录，将新成员的双语条目加在最前面，保留 Git
+干净合并的其他内容，拒绝外部替换文件，也不会执行成员代码。
+
+逐步核对每次冲突处理后的双语差异是否语义一致，检查三个文件的对象 ID
+和完整的文件树 ID。核实基点、PR 顺序、获批提交和每一步的文件树后，
+再将输出的 SHA-256 设为 `DIGEST`。
+
+```sh
+python3 scripts/merge_queue.py stage --apply --confirm-paired "$DIGEST" --base "$BASE" "$N@$A" "$M@$B"
+```
+
+执行 `recover` 或 `land` 时，在前面的命令中加上 `--preview-paired`。
+再次核对摘要后，将这一选项换为 `--apply --confirm-paired "$DIGEST"` 执行写入。
+每条命令都会重建文件树，临时提交时间可以不同。恢复与合入仍须精确匹配
+已推送的队列头及每一步的双亲提交。
+
 当前批次运行期间即可评审下一批。如果成员分支落后于 `main`，但能干净合并且
 检查通过，可保留已批准的提交。先处理冲突或依赖变动。单独合入的 PR 等排到
 队首时再将分支同步到 `main`。

@@ -1,0 +1,8 @@
+//! Offline adapter for tests/jsonl_order.py, linked to a --tests build.
+#![dialect(Rattle)]
+#![targets("x86_64-linux")]
+
+#[unconfined]
+fn main() {
+    rjaq::jsonl_worker_replay();
+}
