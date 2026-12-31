@@ -51,6 +51,9 @@ src/builtins/encoding.rt	value	0	11	1	8b3cb4096fe01025a713b46d6d9dfa078cece297ab
 src/builtins/format.rt	bytes	0	2	0	2550243a2bdbdee208e146b8a14f4658e8dd00fbf7e1c77316c7f69d258f496e
 src/builtins/format.rt	to_boolean	0	5	0	53637acf5f577e721d7b233b430582769e5c6090956d4adc594af0041ff1a572
 src/builtins/progress.rt	after	0	6	1	84ee00e45dc027da0d960dea6ef129bf7a3a5fdf81628b5636e0c9adcb754dd2
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::ascii	0	2	1	6065d740dc5f0678d20c04d359a0d082ddb60e16f979b71835bc0d636d5f8ec5
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::get	0	2	1	a14535450688b7f12d1804e9ef08d7c03d002ccaf92470019f3250d947c10a01
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::len	0	2	1	f13c7ef80b25c2b09b0cb0747c5692dcf12ee941ab2b601cb2a1bbf853637ed8
 src/builtins/regex.rt	impl Parser::eat	0	4	1	5f69cf1546314f7511f28e2daf2578f405b92fcf26017489917e52f102658e29
 src/builtins/regex.rt	impl Parser::peek	0	1	1	40b8160a08ca4f2cf2bd5b2937dc14df3f1e0891951604ef4187e6c45c09ad20
 src/builtins/regex.rt	impl Parser::read	0	4	0	4b7b86099a4592a015831fb688870d6426c94a8a02ea065497055104f8ba77bf
