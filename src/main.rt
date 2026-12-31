@@ -476,13 +476,39 @@ fn file_error(path: &str, opts: &Options, report: &mut Diagnostic, (code, e): Fa
     }
 }
 
-fn output_error(e: io::Error) -> Failure {
+// The error-number model loses BrokenPipe. Relate the returned status to
+// the actual ErrorKind observed below in the proof of the status clause.
+fn output_error(e: io::Error) -> Failure
+    ensures status { (code : _) → result.0 ≡ code → code ≡ pos 141 ⊎ code ≡ pos 2 }
+    ensures interrupted { e ≡ 4 → result.0 ≡ pos 2 }
+    ensures missing { e ≡ 2 → result.0 ≡ pos 2 }
+{
     let code = if e.kind() == io::ErrorKind::BrokenPipe { 141 } else { 2 };
     (code, e.to_string())
 }
 
-fn io_error(e: io::Error) -> Failure {
+fn io_error(e: io::Error) -> Failure
+    ensures status { result.0 ≡ pos 2 }
+{
     (2, e.to_string())
+}
+
+#[test]
+#[unconfined]
+fn broken_pipe_only_changes_the_output_status() {
+    for (kind, output) in [
+        (io::ErrorKind::BrokenPipe, 141),
+        (io::ErrorKind::Interrupted, 2),
+        (io::ErrorKind::PermissionDenied, 2),
+        (io::ErrorKind::Other, 2),
+    ] {
+        let error = io::Error::new(kind, "output 雪");
+        let text = error.to_string();
+        assert_eq!(output_error(error), (output, text));
+        let error = io::Error::new(kind, "input 雪");
+        let text = error.to_string();
+        assert_eq!(io_error(error), (2, text));
+    }
 }
 
 // rename replaces a name in a directory. Resolve symlinks and .. in the
