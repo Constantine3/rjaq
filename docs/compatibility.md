@@ -118,6 +118,30 @@ the number of duplicate rows changes. jaq 3.2.0 and older rjaq releases
 can produce a different relative order for these groups. If the order
 matters across implementations, normalize nonstandard keys before grouping.
 
+## Breaking from an update target
+
+```sh
+printf '0\n' | rjaq -c 'label $out | 1, ((break $out) |= 3), 2'
+printf '0\n' | rjaq -c 'label $out | 1, (try ((break $out) |= 3) catch 9), 2'
+```
+
+Both commands print only `1` and exit successfully in the development build
+and jaq 3.2.0. The [update rule](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L529-L545)
+sends control to the matching lexical label. The updater and the `catch`
+handler never run. jq 1.8.2 agrees on the first command but prints
+`1`, `9`, `2` on the second. rjaq 0.19.0 reported an invalid path after
+`1` on the first command (status 5) and printed `1`, `9`, `2` on the second.
+
+A jump in the target of `|=` skips its right-hand side. The jump also works
+in `del` and in assignments such as `=`, `+=` and `//=`, which evaluate
+their right-hand side first.
+
+For a single JSON file, `label $out | ((break $out) |= 3)` produces no
+output. **`-i` empties the input file and `-o` empties the destination**,
+even when `-e` returns 4. To cancel replacement, use an uncaught
+`error("stop")` in place of `break $out`. To keep skipped records unchanged,
+use `if .skip then . else (.v |= . + 1) end`.
+
 ## Scripting options
 
 The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)
