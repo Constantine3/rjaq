@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-The initial coverage is 2/13 (15.38%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 4/13 (30.77%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -89,6 +89,45 @@ Some related operations differ across interpreters. For example, on a null input
 `(1,2) + (10,20)` produced `11,21,12,22` in both rjaq and jaq. The order in jq was `11,12,21,22`.
 For `[1,2] | .[] |= (.,.)`, rjaq and jaq produced `[1,1,2,2]` and jq produced `[1,2]`.
 These observations cannot certify the corresponding rules.
+
+## Combining finite streams
+
+For a fixed input and lexical environment, let each operand denote a finite stream of values,
+errors and jumps. Table 5 gives `f, g` the stream for `f` followed by the stream for `g`,
+both evaluated on the original input. Either stream can be empty. On input `2`,
+`. + 1, . + 2` emits `3` then `4`. With `(., error("left")), 99` the CLI emits `2`
+and reports the error before it reaches `99`.
+
+`Run` relates a stream to a consumer's initial state, return signal and final state.
+A consumer can continue after an intermediate fault or stop even on a value.
+For a consumer that stops on faults and jumps, `run-observe` equates a run on the full stream
+with one on the prefix through the first such signal. `record-prefix` gives the exact ordered
+trace and signal for a recording consumer.
+
+Both `eval` and [`product::each`](../src/eval/product.rt) call `eval_comma`.
+To interpret the generated obligation we assume each recursive visit realizes its operand's
+stream in the same environment. The proof composes those runs at the state left by the first visit. A stop there
+preserves the signal and state and skips the second visit. Specializing each operand to a
+single visit recovers the exact callback contract.
+
+For `f | g`, replace each success of `f` with the entire stream of `g` on that value.
+Forward errors and jumps in place. On input `2`, `(.+1, .+2) | (., . * 10)` emits
+`3, 30, 4, 40` in that order. A stop within the first expansion suppresses the rest.
+
+In the ordinary pipe arms, `pipe_step` forwards the actual value with the right filter or
+passes on the signal. Its proof relates one dispatch and an arbitrary remaining stream to
+the model, then recovers the exact request. `run-pipe` composes these steps by induction.
+It assumes that the left stream follows the dispatch relation in order, the right filter realizes
+each expansion and the consumer handles signals as specified. `product::each` passes both
+values and signals to the callback. In `eval` only values reach it. The left call returns an
+unhandled signal directly. `run-pipe-prefix` shows why truncating the left stream through that
+signal preserves the observed run when the consumer stops on errors and jumps.
+
+These proofs cover the composition steps. They assume the recursive calls satisfy their
+stream interpretations. The surrounding match arms are checked by source inspection and
+native regressions. The separate comma and pipe branches in [`machine::run`](../src/eval/machine.rt)
+are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
+and effects outside the consumer state.
 
 ## Verification boundary
 
@@ -110,9 +149,11 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile three faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile six faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
-An extra emission must fail the empty proof. A compiler error or an unrelated rejection fails CI.
+An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
+Dropping a result or a signal must each fail the pipe dispatch proof.
+A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.
 

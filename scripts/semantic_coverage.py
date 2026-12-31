@@ -21,6 +21,8 @@ MUTATIONS = "tests/semantic_mutations.py"
 CONTROLS = {
     "jq.identity": ("missing-input", "swallowed-error"),
     "jq.empty": ("extra-output",),
+    "jq.comma": ("swapped-branches",),
+    "jq.pipe": ("dropped-result", "dropped-signal"),
 }
 INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
@@ -131,6 +133,135 @@ def check_leaf(key, binding, declarations, test, clause, equation, proof, exampl
                 for q, source, output, *extra in examples if not extra), f"{key} needs a direct CLI witness")
 
 
+# The operands may emit several items, including a fault an intermediate
+# consumer accepts. Check that both evaluator entries use the reviewed step.
+COMPOSITIONS = {
+    "jq.comma": ("eval_comma", "comma", "comma_preserves_input_order_and_stop", """
+        { ((middle : F) × F-FnMut.post visit.old (left, input) (Ok tt) middle
+            × F-FnMut.post middle (right, input) result visit.new) ⊎
+          ((err : E) × F-FnMut.post visit.old (left, input) (Err err) visit.new
+            × result ≡ Err err) }
+    """),
+    "jq.pipe": ("pipe_step", "dispatch", "pipe_forwards_values_and_signals_in_order", """
+        { ((v : _) → item ≡ Ok v → F-FnMut.post next.old (Ok (right, v)) result next.new) ×
+          ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new) }
+    """),
+}
+
+
+def dispatch(declarations, path, name, arm):
+    _, body = declarations[path, name]
+    require(len(body) == 5 and body[1:3] == ("match", "expr"), f"expected direct match in {name}")
+    items = body[3][1:-1]
+    pattern = tuple(rt.tokens(arm))
+    # An earlier arm for the same variant could shadow the reviewed call.
+    places = [i for i, token in enumerate(items) if token == pattern[2]]
+    require(len(places) == 1, f"expected one {name} arm for {pattern[2]}")
+    start = places[0] - 2
+    wildcard = any(token == "=>" and isinstance(items[i - 1], str) and items[i - 2] != "::"
+                   for i, token in enumerate(items[:start]))
+    # A guard can mention the variant inside a macro or a grouped expression.
+    # Its tokens are nested, so the top-level variant count cannot rule it out.
+    guarded = any(t == "if" and items[i - 1] != "=>" for i, t in enumerate(items[:start]))
+    require(not (wildcard or guarded) and items[start:start + len(pattern)] == pattern,
+            f"{name} must dispatch {pattern[2]} to its production step")
+
+
+def has_local_theorem(bridge, statement):
+    # blocks() folds local declarations into the containing AnTT module.
+    # Match the type up to the first equation. Leave the proof to AnTT.
+    name = statement.split()[0]
+    return any(f" {statement} {name} " in block for block in bridge)
+
+
+def check_composition(key, binding, declarations, test, clause, equation, proof, examples, bridge):
+    fn, condition, native, guarantee = COMPOSITIONS[key]
+    symbol = key.removeprefix("jq.")
+    require(binding["file"] == "src/eval.rt" and binding["function"] == fn
+            and binding["clause"] == condition and binding["model"]["name"] == symbol
+            and clause == rt.tokens(guarantee)[0], f"{key} needs its own production guarantee")
+    require(test.module == "rjaq::eval" and test.test == native and calls(test.body, "run_cli"),
+            f"{key} needs a regression through the evaluator")
+    observation, _, conclusion = proof.rpartition(" in ")
+    require("let observed :" in observation and has_local_theorem(bridge,
+            "run-observe : (xs : Stream A) → {start last : H} {result : Result ⊤ E} → "
+            "Run post xs start result last ↔ Run post (observe xs) start result last")
+            and ("record-prefix : {A : Type 0} → (xs : Stream A) → "
+                 "{before after : Stream A} {result : Result ⊤ (Outcome A)} → "
+                 "Run Record xs before result after → "
+                 "result ≡ Verdict xs × after ≡ before ++ observe xs") in bridge
+            and ("record-run : {A : Type 0} → (xs before : Stream A) → "
+                 "Run Record xs before (Verdict xs) (before ++ observe xs)") in bridge,
+            f"{key} must relate the actual consumer to the ordered stream")
+    if key == "jq.comma":
+        require("Run consume (jaq_comma (meaning it.args.left it.args.input) "
+                "(meaning it.args.right it.args.input))" in observation
+                and conclusion.startswith("read-comma g.F-FnMut.post ")
+                and "(observed (g.B.Value × g.T.Value) " in conclusion,
+                "jq.comma must recover the visits from the observed run")
+        require(equation == "comma xs ys = xs ++ ys", "expected ordered concatenation")
+        for path, name, left, right in [("src/eval.rt", "eval", "left", "right"),
+                                        ("src/eval/product.rt", "each", "l", "r")]:
+            dispatch(declarations, path, name,
+                     f"Expr::Comma({left}, {right}) => eval_comma(&**{left}, &**{right}, input, "
+                     f"&mut |(branch, value)| {{ {name}(branch, value, env, emit) }}),")
+        require((". + 1, . + 2", b"2\n3\n", b"3\n4\n4\n5\n") in examples,
+                "jq.comma needs distinguishable branches on the same input")
+    elif key == "jq.pipe":
+        require("Run consume (jaq_pipe (Request value signal it.args.item ∷ xs) "
+                "(meaning it.args.right))" in observation
+                and conclusion.startswith("read-route g.F-FnMut.post ")
+                and "(observed (Result (g.R.Value × g.T.Value) " in conclusion
+                and has_local_theorem(bridge,
+                    "run-pipe : (xs : Stream A) → {start last : H} {answer : Result ⊤ E} → "
+                    "Run (λ h x. Route send right (Encode raised label x) h) xs start answer last → "
+                    "Run post (jaq_pipe xs g) start answer last")
+                and ("run-pipe-prefix {ℓ} : {A H E : Type 0} → "
+                     "(post : H → Outcome A → Result ⊤ E → H → Type ℓ) → "
+                     "((h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥) → "
+                     "((h k : H) (n : ℕ) → post h (jump n) (Ok tt) k → ⊥) → "
+                     "(xs : Stream A) → (g : A → Stream A) → {start last : H} {result : Result ⊤ E} → "
+                     "Run post (jaq_pipe (observe xs) g) start result last ↔ "
+                     "Run post (jaq_pipe xs g) start result last") in bridge,
+                "jq.pipe needs the dispatch specialization, stream induction and terminal prefix")
+        require(equation.splitlines() == [
+            "pipe [] g = []",
+            "pipe (emit x ∷ xs) g = g x ++ pipe xs g",
+            "pipe (fault e ∷ xs) g = fault e ∷ pipe xs g",
+            "pipe (jump k ∷ xs) g = jump k ∷ pipe xs g",
+        ], "expected ordered bind and signal propagation")
+        dispatch(declarations, "src/eval.rt", "eval", """
+            Expr::Pipe(left, right) => {
+                if let Some(flow) = codepoints(left, right, input, env, &mut |v, tail| match tail {
+                    Some(rest) => eval(rest, v, env, emit),
+                    None => emit(v),
+                }) { return flow; }
+                eval(left, input, env, &mut |v| {
+                    pipe_step(right.as_ref(), Ok(v), &mut |request: Result<(&Expr, &Value), Signal>| {
+                        let (filter, value) = request?;
+                        eval(filter, value, env, emit)
+                    })
+                })
+            }
+        """)
+        dispatch(declarations, "src/eval/product.rt", "each", """
+            Expr::Pipe(l, r) => {
+                if let Some(flow) = codepoints(l, r, input, env, &mut |v, tail| match tail {
+                    Some(rest) => each(rest, v, env, emit),
+                    None => emit(Ok(v)),
+                }) { return flow; }
+                each(l, input, env, &mut |x| {
+                    pipe_step(r.as_ref(), x, &mut |request| match request {
+                        Ok((filter, value)) => each(filter, value, env, emit),
+                        Err(signal) => emit(Err(signal)),
+                    })
+                })
+            }
+        """)
+        require(("(.+1, .+2) | (., . * 10)", b"2\n3\n", b"3\n30\n4\n40\n4\n40\n5\n50\n") in examples,
+                "jq.pipe needs multiple distinct left results and ordered right results")
+
+
 def proof_binding(key, binding, declarations, native, model, bridge, examples):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
@@ -139,7 +270,10 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
     declaration, _ = declarations[path, name]
     matches = [declaration[i + 2] for i, word in enumerate(declaration)
                if word == "ensures" and declaration[i + 1] == clause]
-    require(len(matches) == 1 and "result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"),
+    # The composition clauses refer to the result inside nested branches.
+    # Check their complete token trees against the reviewed guarantees below.
+    require(len(matches) == 1 and (key in COMPOSITIONS or
+            ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
                 if key[0] == path and key[1] != name), f"no production call to {name}")
@@ -176,6 +310,8 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
+    if key in COMPOSITIONS:
+        check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
     return matches[0], reference, item.calls
 
 
