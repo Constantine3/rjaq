@@ -3,6 +3,11 @@
 use crate::json::{literal, Value};
 
 use crate::cursor::{deeper, MAX_DEPTH};
+ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from native.List use drop };
+
 type Parsed<T> = Result<T, String>;
 
 #[derive(Clone, Copy, Drop)]
@@ -159,7 +164,16 @@ fn guard(depth: usize) -> Parsed<()>
 
 // Module headers and filter expressions use the same comment rules.
 // An odd number of backslashes continues the comment over LF or CRLF.
-pub(crate) fn after_space(text: &str, pos: usize) -> usize {
+pub(crate) fn after_space(text: &str, pos: usize) -> usize
+    ensures bound { result ≤ length text.now }
+    ensures forward { pos ≤ length text.now → pos ≤ result }
+    ensures invalid { ¬ IsBoundary text.now pos → result ≡ length text.now }
+    ensures token {
+        IsBoundary text.now pos →
+        (c : ℕ) (rest : List ℕ) → IsFirst (drop pos text.now) c rest →
+        is_whitespace c ≢ true → c ≢ 35 → result ≡ pos
+    }
+{
     let mut rest = text.get(pos..).unwrap_or("");
     loop {
         rest = rest.trim_start();
@@ -174,6 +188,40 @@ pub(crate) fn after_space(text: &str, pos: usize) -> usize {
                 break;
             }
         }
+    }
+}
+
+// Byte offsets shared by the lexer and module-header tests.
+#[cfg(test)]
+pub(crate) const SPACE_CASES: [(&str, usize, usize); 18] = [
+    ("", 0, 0),
+    ("雪", 0, 0),
+    ("雪=1", 1, 5),
+    ("x雪", 2, 4),
+    ("x", 2, 1),
+    ("x", usize::MAX, 1),
+    ("a\u{2003}雪", 1, 4),
+    ("a\t\u{2003} ", 1, 6),
+    (" #eof", 0, 5),
+    (" #hi\n.", 0, 5),
+    ("#\r\n.", 0, 3),
+    ("#\\\nskip\n.", 0, 8),
+    ("#\\\\\nnext", 0, 4),
+    ("#\\\r\nskip\r\n.", 0, 10),
+    ("#\\\\\r\nnext", 0, 5),
+    ("#\\\\\\\n#\\\nignored\n.", 0, 16),
+    ("x#\\\nEOF", 1, 7),
+    ("x#\\\\\\\r\nignored\r\n  雪", 1, 18),
+];
+
+#[test]
+fn filter_space_stops_before_the_next_token() {
+    for (text, pos, expected) in SPACE_CASES {
+        assert_eq!(after_space(text, pos), expected);
+        let mut lexer = Lexer { text, pos };
+        lexer.space();
+        assert_eq!(lexer.pos, expected);
+        assert_eq!(lexer.text, text);
     }
 }
 
@@ -224,7 +272,17 @@ impl Lexer<'_> {
             false
         }
     }
-    fn space(&mut self) {
+    fn space(&mut self)
+        ensures input { self.new.text ≡ self.old.text }
+        ensures bound { self.new.pos ≤ length self.old.text.now }
+        ensures forward { self.old.pos ≤ length self.old.text.now → self.old.pos ≤ self.new.pos }
+        ensures invalid { ¬ IsBoundary self.old.text.now self.old.pos → self.new.pos ≡ length self.old.text.now }
+        ensures token {
+            IsBoundary self.old.text.now self.old.pos →
+            (c : ℕ) (rest : List ℕ) → IsFirst (drop self.old.pos self.old.text.now) c rest →
+            is_whitespace c ≢ true → c ≢ 35 → self.new.pos ≡ self.old.pos
+        }
+    {
         self.pos = after_space(self.text, self.pos);
     }
     fn expect(&mut self, b: u8) -> Parsed<()> {

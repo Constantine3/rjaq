@@ -187,7 +187,11 @@ fn signed_offsets_cover_both_ends_without_negating_minimum() {
     }
 }
 
-pub(super) fn sequence(v: &Value) -> bool {
+// Str, Bytes, Raw and Array have consecutive tags in the Value model.
+#[total]
+pub(super) fn sequence(v: &Value) -> bool
+    ensures sequence { result ≡ true ↔ 7 ≤ v.now.0 × v.now.0 ≤ 10 }
+{
     matches!(
         v,
         Value::Array(_) | Value::Bytes(_) | Value::Str(_) | Value::Raw(_)
@@ -316,8 +320,39 @@ pub(super) fn entries(
 }
 
 // bind_indices supplies one key per step, including a placeholder for .[].
-pub(super) fn next_key(keys: &[Value]) -> Result<(&Value, &[Value]), Signal> {
+pub(super) fn next_key(keys: &[Value]) -> Result<(&Value, &[Value]), Signal>
+    ensures missing { keys.now ≡ [] → (error : _) × result ≡ Err error }
+    ensures split {
+        0 < length keys.now → (parts : _) × result ≡ Ok parts × keys.now ≡ parts.0.now ∷ parts.1.now
+    }
+{
     keys.split_first().ok_or_else(|| "missing path index".to_string().into())
+}
+
+#[test]
+fn next_key_consumes_one_index_at_a_time() {
+    let keys = [Value::Str("x".to_string()), Value::Int(-1), Value::Null];
+    assert!(matches!(next_key(&keys),
+        Ok((Value::Str(k), [Value::Int(-1), Value::Null])) if k == "x"));
+    assert!(matches!(next_key(&keys[2..]), Ok((Value::Null, []))));
+    assert!(matches!(next_key(&[]),
+        Err(Signal::Diagnostic((5, message), Origin::Evaluation)) if message == "missing path index"));
+}
+
+#[test]
+fn ranges_require_an_array_or_string_like_value() {
+    for value in [
+        Value::array(vec![]), Value::Bytes(vec![]), Value::Str("雪".to_string()), Value::Raw(vec![255]),
+    ] {
+        assert!(sequence(&value));
+    }
+    for value in [
+        Value::Null, Value::Bool(true), Value::Int(0), Value::Big("1".to_string()),
+        Value::Decimal("1.0".to_string()), Value::Float(0.0), Value::object(vec![]),
+        Value::map(vec![(Value::Int(0), Value::Null)]),
+    ] {
+        assert!(!sequence(&value));
+    }
 }
 
 pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_>) -> Flow {
