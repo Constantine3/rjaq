@@ -65,6 +65,11 @@ from Rattle.rjaq.crate.needs use aggregate-budget-impl-Budget-exceeded-returns-c
 
 from Rattle.rjaq.crate.needs use file_error-returns-clause-prefix-goal
 
+from Rattle.rjaq.crate.needs use
+    json-impl-Value-array-returns-clause-variant-goal,
+    json-impl-Value-map-returns-clause-variant-goal,
+    json-impl-Value-object-returns-clause-variant-goal
+
 -- The number in the Error model only distinguishes NotFound and Interrupted.
 -- Compare the actual return value with the kind read by output_error.
 pub output_error-returns-clause-status {𝓁} : output_error-returns-clause-status-goal {𝓁}
@@ -97,6 +102,25 @@ pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-re
 json-integer_prefix-loop-rest-preserved known =
   let bytes = known.args.bytes.now in
   grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)
+
+-- The outgoing Value tags erase the payload. Check the actual shared
+-- data at construction while the Rc::new result is still available.
+pub json-impl-Value-array-returns-clause-variant {𝓁} : json-impl-Value-array-returns-clause-variant-goal {𝓁}
+json-impl-Value-array-returns-clause-variant it =
+    let kept : it.new-shared.result ≡ it.args.items = grind_qf in
+    grind_qf
+
+pub json-impl-Value-object-returns-clause-variant {𝓁} : json-impl-Value-object-returns-clause-variant-goal {𝓁}
+json-impl-Value-object-returns-clause-variant it =
+    let kept : it.new-shared.result.items ≡ it.args.items = grind_qf in
+    let fresh : it.new-shared.result.index ≡ none = grind_qf in
+    grind_qf
+
+pub json-impl-Value-map-returns-clause-variant {𝓁} : json-impl-Value-map-returns-clause-variant-goal {𝓁}
+json-impl-Value-map-returns-clause-variant it =
+    let kept : it.new-shared.result.items ≡ it.args.items = grind_qf in
+    let fresh : it.new-shared.result.order ≡ [] = grind_qf in
+    grind_qf
 
 -- The empty literal following a format hole appends an empty list of bytes.
 pub aggregate-budget-impl-Budget-exceeded-returns-clause-spill {𝓁} :
