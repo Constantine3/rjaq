@@ -14,7 +14,30 @@ pub(crate) use xml::document_level as xml_document_level;
 
 type Emit<'a> = dyn FnMut(&Value) -> Result<(), String> + Drop + std::marker::Unconditional + 'a;
 
-pub fn infer(path: &str) -> &str {
+ghost { from Rattle.std.specs.System.Path.Parts use IsExtension };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+// Byte spellings in the last extension. Direct codecs are cbor, toml, xml,
+// yaml, logfmt, csv and tsv. The only aliases are yml and xhtml.
+#[total]
+pub fn infer(path: &str) -> &str
+    ensures extension {
+        (IsExtension path.now None × result.now ≡ [ 106, 115, 111, 110 ]) ⊎
+        ((ext : List ℕ) × IsExtension path.now (Some ext) ×
+            let direct = ext ≡ [ 99, 98, 111, 114 ] ⊎
+                         ext ≡ [ 116, 111, 109, 108 ] ⊎
+                         ext ≡ [ 120, 109, 108 ] ⊎
+                         ext ≡ [ 121, 97, 109, 108 ] ⊎
+                         ext ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
+                         ext ≡ [ 99, 115, 118 ] ⊎
+                         ext ≡ [ 116, 115, 118 ] in
+            ((ext ≡ [ 121, 109, 108 ] × result.now ≡ [ 121, 97, 109, 108 ]) ⊎
+             (ext ≡ [ 120, 104, 116, 109, 108 ] × result.now ≡ [ 120, 109, 108 ]) ⊎
+             (direct × result.now ≡ ext) ⊎
+             ((¬ IsUtf8 ext ⊎ (ext ≢ [ 121, 109, 108 ] × ext ≢ [ 120, 104, 116, 109, 108 ] × ¬ direct))
+              × result.now ≡ [ 106, 115, 111, 110 ])))
+    }
+{
     match std::path::RefPath::new(path).extension().and_then(|ext| ext.to_str()) {
         Some("yml") => "yaml",
         Some("xhtml") => "xml",
@@ -31,15 +54,67 @@ fn infer_only_from_a_file_extension() {
     assert_eq!(infer("some.dir/data.yml"), "yaml");
     assert_eq!(infer("data.yaml"), "yaml");
     assert_eq!(infer("data.yaml-stream"), "json");
-    assert!(check_input("yaml-stream").is_ok());
-    assert!(check("yaml-stream").is_err());
+    for (path, expected) in [
+        ("data", "json"), ("data.", "json"), ("data.YML", "json"),
+        ("data.raw", "json"), ("data.raw0", "json"), ("data.xhtml", "xml"),
+        ("data.cbor", "cbor"), ("data.toml", "toml"), ("data.xml", "xml"),
+        ("data.logfmt", "logfmt"), ("data.csv", "csv"), ("data.tsv", "tsv"),
+        ("雪.csv.yml", "yaml"), ("data.xml.csv", "csv"), ("data.yml.raw", "json"),
+    ] {
+        assert_eq!(infer(path), expected);
+    }
 }
 
-pub fn check_input(format: &str) -> Result<(), String> {
+#[test]
+fn explicit_format_names_are_directional() {
+    for format in ["raw", "raw0", "json", "cbor", "toml", "xml", "yaml", "logfmt", "csv", "tsv"] {
+        assert!(check(format).is_ok());
+        assert!(check_input(format).is_ok());
+    }
+    assert!(check_input("yaml-stream").is_ok());
+    assert!(check("yaml-stream").is_err());
+    for format in ["", "yml", "xhtml", "YML", "CSV", ".csv", "raw ", "yaml-streams"] {
+        assert!(check(format).is_err());
+        assert!(check_input(format).is_err());
+    }
+}
+
+#[total]
+pub fn check_input(format: &str) -> Result<(), String>
+    ensures formats {
+        result ≡ Ok tt ↔
+            (format.now ≡ [ 114, 97, 119 ] ⊎
+             format.now ≡ [ 114, 97, 119, 48 ] ⊎
+             format.now ≡ [ 106, 115, 111, 110 ] ⊎
+             format.now ≡ [ 99, 98, 111, 114 ] ⊎
+             format.now ≡ [ 116, 111, 109, 108 ] ⊎
+             format.now ≡ [ 120, 109, 108 ] ⊎
+             format.now ≡ [ 121, 97, 109, 108 ] ⊎
+             format.now ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
+             format.now ≡ [ 99, 115, 118 ] ⊎
+             format.now ≡ [ 116, 115, 118 ] ⊎
+             format.now ≡ [ 121, 97, 109, 108, 45, 115, 116, 114, 101, 97, 109 ])
+    }
+{
     if format == "yaml-stream" { Ok(()) } else { check(format) }
 }
 
-pub fn check(format: &str) -> Result<(), String> {
+#[total]
+pub fn check(format: &str) -> Result<(), String>
+    ensures formats {
+        result ≡ Ok tt ↔
+            (format.now ≡ [ 114, 97, 119 ] ⊎
+             format.now ≡ [ 114, 97, 119, 48 ] ⊎
+             format.now ≡ [ 106, 115, 111, 110 ] ⊎
+             format.now ≡ [ 99, 98, 111, 114 ] ⊎
+             format.now ≡ [ 116, 111, 109, 108 ] ⊎
+             format.now ≡ [ 120, 109, 108 ] ⊎
+             format.now ≡ [ 121, 97, 109, 108 ] ⊎
+             format.now ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
+             format.now ≡ [ 99, 115, 118 ] ⊎
+             format.now ≡ [ 116, 115, 118 ])
+    }
+{
     match format {
         "raw" | "raw0" | "json" | "cbor" | "toml" | "xml" | "yaml" | "logfmt" | "csv" | "tsv" => {
             Ok(())
