@@ -126,7 +126,23 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
     Ok(out.finish())
 }
 
-fn array_item(items: &[Value], index: i64) -> Option<&Value> {
+ghost { from RattleIntegers.Integer use negsuc };
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+
+// A negative index negsuc n is n + 1 positions from the end, even at i64::MIN.
+#[total]
+fn array_item(items: &[Value], index: i64) -> Option<&Value>
+    ensures forward {
+        (n : ℕ) → index ≡ pos n → n < length items.now →
+        (item : _) × result ≡ Some item × HasAt items.now n item.now
+    }
+    ensures backward {
+        (n : ℕ) → index ≡ negsuc n → n + 1 ≤ length items.now →
+        (item : _) × result ≡ Some item × HasAt items.now (length items.now - (n + 1)) item.now
+    }
+    ensures past_end { (n : ℕ) → index ≡ pos n → length items.now ≤ n → result ≡ None }
+    ensures before_start { (n : ℕ) → index ≡ negsuc n → length items.now < n + 1 → result ≡ None }
+{
     let at = crate::index::offset(items.len(), index < 0, index.unsigned_abs() as usize)?;
     items.get(at)
 }
@@ -169,6 +185,26 @@ fn has(input: &Value, key: &Value) -> Result<bool, String> {
 
 fn lookup(input: &Value, key: &Value) -> ResultValue {
     Ok(find(input, key)?.unwrap_or(Null))
+}
+
+#[test]
+fn presence_and_lookup_agree_at_both_array_edges() {
+    let empty = Value::array(vec![]);
+    let data = Value::array(vec![Int(11), Null, Int(33)]);
+    for index in [0, -1, i64::MIN] {
+        assert!(matches!(has(&empty, &Int(index)), Ok(false)));
+        assert!(matches!(lookup(&empty, &Int(index)), Ok(Null)));
+    }
+    for (index, expected) in [(0, 11), (-3, 11), (2, 33), (-1, 33)] {
+        assert!(matches!(has(&data, &Int(index)), Ok(true)));
+        assert!(matches!(lookup(&data, &Int(index)), Ok(Int(n)) if n == expected));
+    }
+    assert!(matches!(has(&data, &Int(1)), Ok(true)));
+    assert!(matches!(lookup(&data, &Int(1)), Ok(Null)));
+    for index in [3, -4, i64::MIN, i64::MAX] {
+        assert!(matches!(has(&data, &Int(index)), Ok(false)));
+        assert!(matches!(lookup(&data, &Int(index)), Ok(Null)));
+    }
 }
 
 // Numbers only contain equal numbers. In particular this is not true
