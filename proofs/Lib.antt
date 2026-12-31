@@ -14,6 +14,10 @@ from std.Bool use true
 from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
+from Rattle.rjaq.crate.needs use cli_formats-infer-returns-clause-extension-goal
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+
 from Rattle.rjaq.crate.needs use
     parser-after_space-returns-then-not-starts_with-clause-forward-goal,
     parser-after_space-returns-then-not-starts_with-clause-invalid-goal,
@@ -22,22 +26,80 @@ from Rattle.rjaq.crate.needs use
     parser-impl-Lexer-space-returns-clause-bound-goal,
     cli_modules-impl-Header-space-returns-clause-bound-goal
 
+from Prim.Native.Nat use bit_and, ◌^◌
+from native.Bits use bit_and-two-pow-sub-one, bit_and_assoc, bit_and-zero, bit_or-add-bit_and
+from Rattle.rjaq.crate.needs use cli_formats-cbor-significand-returns-clause-fraction-goal
+
 from Prim.Native.Nat use ◌-◌
+from Rattle.rjaq.crate.needs use builtins-time-impl-Cursor-digits-loop-self-preserved-goal
+from Prim.Native.Nat use ◌+◌, ◌*◌
+from native.List use drop as skip, take, take-suc, get_or-drop, get_elem?-eq-get_or, lengths
+from std.List use foldl-append
 from native.List use drop-drop, length
 from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
 
+from Rattle.rjaq.crate.needs use output_error-returns-clause-status-goal
+from Rattle.std.types use io-error_kind-ErrorKind as ErrorKind
+from RattleIntegers.Integer use pos
+from std.Logic use ◌↔◌, ◌≢◌
+
 from std.List use append-nil, ◌++◌, [], ◌∷◌
+from Rattle.rjaq.crate.needs use aggregate-spill-disk-returns-clause-message-goal
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.rjaq.crate.needs use aggregate-budget-impl-Budget-exceeded-returns-clause-spill-goal,
+    aggregate-budget-impl-Budget-exceeded-returns-clause-disabled-goal
+
 from Rattle.rjaq.crate.needs use file_error-returns-clause-prefix-goal
+
+-- The number in the Error model only distinguishes NotFound and Interrupted.
+-- Compare the actual return value with the kind read by output_error.
+pub output_error-returns-clause-status {𝓁} : output_error-returns-clause-status-goal {𝓁}
+output_error-returns-clause-status it code returned =
+    let pipe : code ≡ pos 141 ↔ it.kind.result ≡ ErrorKind.BrokenPipe = grind_qf in
+    let other : code ≡ pos 2 ↔ it.kind.result ≢ ErrorKind.BrokenPipe = grind_qf in
+    grind_qf (pipe, other)
 
 pub file_error-returns-clause-prefix {𝓁} : file_error-returns-clause-prefix-goal {𝓁}
 file_error-returns-clause-prefix it plain nonempty =
     grind_qf (append-nil ((it.args.path.now ++ [ 58, 32 ]) ++ it.args.failure.1))
+
+-- A successful checked operation appends the byte at the cursor to the
+-- decimal prefix. The position changes only after both checks succeed.
+pub builtins-time-impl-Cursor-digits-loop-self-preserved {𝓁} : builtins-time-impl-Cursor-digits-loop-self-preserved-goal {𝓁}
+builtins-time-impl-Cursor-digits-loop-self-preserved known =
+  let bytes = known.args.self.old.s.now in
+  let start = known.args.self.old.pos in
+  let at = known.loop-self.self-pos in
+  let count = at - start in
+  let rest = skip start bytes in
+  let d = known.in-Some.field-0 in
+  (grind, grind,
+    (λ j lo hi. grind (known.loop-self.invariant.2 j lo)),
+    grind (lengths, get_elem?-eq-get_or bytes 0 {n = at}, get_or-drop start bytes count 0,
+      take-suc rest count 0, foldl-append (λ v c. v * 10 + (c - 48)) 0 (take count rest) (d ∷ [])))
 
 -- Advancing the suffix by one drops one more byte from the input.
 pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
 json-integer_prefix-loop-rest-preserved known =
   let bytes = known.args.bytes.now in
   grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)
+
+-- The empty literal following a format hole appends an empty list of bytes.
+pub aggregate-budget-impl-Budget-exceeded-returns-clause-spill {𝓁} :
+    aggregate-budget-impl-Budget-exceeded-returns-clause-spill-goal {𝓁}
+aggregate-budget-impl-Budget-exceeded-returns-clause-spill it enabled =
+    grind_qf (append-nil (it.format!display.result.text ++ of_natural it.args.self.limit))
+
+pub aggregate-budget-impl-Budget-exceeded-returns-clause-disabled {𝓁} :
+    aggregate-budget-impl-Budget-exceeded-returns-clause-disabled-goal {𝓁}
+aggregate-budget-impl-Budget-exceeded-returns-clause-disabled it disabled =
+    let base = it.format!display.result.text ++ of_natural it.args.self.limit in
+    let suffix = [ 32, 40, 45, 45, 110, 111, 45, 115, 112, 105, 108, 108, 41 ] in
+    grind_qf (append-nil base, append-nil (base ++ suffix))
+
+-- Use the observed rendering of this error as the suffix, without assuming a locale.
+pub aggregate-spill-disk-returns-clause-message {𝓁} : aggregate-spill-disk-returns-clause-message-goal {𝓁}
+aggregate-spill-disk-returns-clause-message it = (it.to_string-message.result, grind_qf)
 
 -- Each trim step drops a prefix. It cannot remove the first non-space scalar.
 shorter : {matches : Matcher} {whole : List ℕ} (rest : List ℕ)
@@ -91,6 +153,15 @@ parser-after_space-loop-rest-2-init it =
         let original = subst (λ t. IsFirst t ch after) same here in
         other (cc only ((first_once c ch tail after first original).0, hash)))
 
+-- The mask and hidden bit are disjoint, so their OR adds the hidden bit.
+pub cli_formats-cbor-significand-returns-clause-fraction {𝓁} :
+    cli_formats-cbor-significand-returns-clause-fraction-goal {𝓁}
+cli_formats-cbor-significand-returns-clause-fraction known =
+  let bits = known.args.bits in
+  let mask = 2 ^ 52 - 1 in
+  grind_qf (bit_and-two-pow-sub-one 52 bits, bit_and_assoc bits mask (2 ^ 52), bit_and-zero bits,
+      bit_or-add-bit_and (bit_and bits mask) (2 ^ 52))
+
 -- The adapters return the exact cursor produced by the scanner.
 pub parser-impl-Lexer-space-returns-clause-bound {𝓁} :
     parser-impl-Lexer-space-returns-clause-bound-goal {𝓁}
@@ -103,3 +174,15 @@ pub cli_modules-impl-Header-space-returns-clause-bound {𝓁} :
 cli_modules-impl-Header-space-returns-clause-bound it =
     let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
     rw adopted it.after_space-pos.ensures.bound
+
+-- Supply the actual extension bytes as the witness before checking the dispatch.
+extension_cases : {A B : Type 0} (ext : Option A)
+    → (ext ≡ none → B) → ((v : A) → ext ≡ some v → B) → B
+extension_cases none missing _ = missing refl
+extension_cases (some v) _ found = found v refl
+
+pub cli_formats-infer-returns-clause-extension {𝓁} : cli_formats-infer-returns-clause-extension-goal {𝓁}
+cli_formats-infer-returns-clause-extension it =
+    extension_cases it.extension.result
+      (λ empty. inl (grind_qf, grind_qf))
+      (λ ext found. inr (ext.bytes.now, grind_qf, grind_qf))

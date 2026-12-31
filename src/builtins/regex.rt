@@ -848,6 +848,8 @@ struct Subject<'a> {
     raw: Option<(&'a [u8], Vec<usize>)>,
 }
 
+ghost { use Rattle.core.specs.Sequences.Slice as Slice };
+
 impl<'a> Subject<'a> {
     fn new(input: &'a Value) -> Result<Self, String> {
         let Raw(bytes) = input else {
@@ -869,15 +871,39 @@ impl<'a> Subject<'a> {
         })
     }
 
-    fn ascii(&self) -> Option<&str> {
+    // An empty character vector alone does not imply a text view. Empty
+    // Raw input also takes the vector path in len and get.
+    #[total]
+    fn ascii(&self) -> Option<&str>
+        ensures text { length self.now.chars ≡ 0 → result ≡ self.now.text }
+        ensures vector { 0 < length self.now.chars → result ≡ None }
+    {
         if self.chars.is_empty() { self.text } else { None }
     }
 
-    fn len(&self) -> usize {
+    #[total]
+    fn len(&self) -> usize
+        ensures ascii {
+            (s : _) → self.now.text ≡ Some s → length self.now.chars ≡ 0 → result ≡ length s.now
+        }
+        ensures vector {
+            (0 < length self.now.chars ⊎ self.now.text ≡ None) → result ≡ length self.now.chars
+        }
+    {
         self.ascii().map_or(self.chars.len(), |s| s.len())
     }
 
-    fn get(&self, pos: usize) -> Option<char> {
+    #[total]
+    fn get(&self, pos: usize) -> Option<char>
+        ensures ascii {
+            (s : _) → self.now.text ≡ Some s → length self.now.chars ≡ 0 →
+            Slice.Gets (pos < length s.now) (Slice.HasAt s.now pos) result
+        }
+        ensures vector {
+            (0 < length self.now.chars ⊎ self.now.text ≡ None) →
+            Slice.Gets (pos < length self.now.chars) (Slice.HasAt self.now.chars pos) result
+        }
+    {
         match self.ascii() {
             Some(s) => s.as_bytes().get(pos).map(|c| char::from(*c)),
             None => self.chars.get(pos).copied(),
@@ -915,6 +941,32 @@ impl<'a> Subject<'a> {
             .iter()
             .collect()))
     }
+}
+
+#[test]
+fn subject_positions_follow_the_text_or_scalar_view() {
+    for (input, ascii, scalars) in [
+        (Str(String::new()), Some(""), ""),
+        (Str("ab".to_string()), Some("ab"), "ab"),
+        (Str("aé🙂z".to_string()), None, "aé🙂z"),
+        (Raw(Vec::new()), None, ""),
+        (Raw(b"x\xe2\x82Z\xff".to_vec()), None, "x�Z�"),
+    ] {
+        let s = Subject::new(&input).unwrap();
+        assert!(s.ascii() == ascii);
+        assert!(s.len() == scalars.chars().count());
+        for (pos, c) in scalars.chars().enumerate() {
+            assert!(s.get(pos) == Some(c));
+        }
+        assert!(s.get(s.len()).is_none() && s.get(usize::MAX).is_none());
+    }
+
+    // The partial three-byte sequence maps to one replacement scalar.
+    // A capture of that scalar must retain both original bytes.
+    let input = Raw(b"x\xe2\x82Z".to_vec());
+    let s = Subject::new(&input).unwrap();
+    let capture = s.substring(1, 2).unwrap();
+    assert!(format::bytes(&capture).unwrap() == b"\xe2\x82");
 }
 
 fn matches(
