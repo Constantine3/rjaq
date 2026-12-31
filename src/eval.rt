@@ -309,6 +309,93 @@ fn codepoints(
     }
 }
 
+// Each operand receives the same input and lexical context. A branch may
+// deliver zero or many outcomes, or signal that evaluation has stopped.
+#[inline]
+#[total]
+fn eval_comma<B: Copy, T: Copy, E: Drop,
+    F: FnMut((B, T)) -> Result<(), E> + std::marker::Unconditional>(
+    left: B, right: B, input: T, visit: &mut F,
+) -> Result<(), E>
+    ensures comma {
+        ((middle : F) × F-FnMut.post visit.old (left, input) (Ok tt) middle
+            × F-FnMut.post middle (right, input) result visit.new) ⊎
+        ((err : E) × F-FnMut.post visit.old (left, input) (Err err) visit.new
+            × result ≡ Err err)
+    }
+{
+    match visit((left, input)) {
+        Ok(()) => visit((right, input)),
+        Err(err) => Err(err),
+    }
+}
+
+#[test]
+#[unconfined]
+fn comma_preserves_input_order_and_stop() {
+    let mut visits = Vec::new();
+    let stop = eval_comma(1usize, 2usize, (7usize, 9usize), &mut |item| {
+        visits.push(item);
+        if item.0 == 2 { Err(37usize) } else { Ok(()) }
+    });
+    assert_eq!(stop, Err(37));
+    assert_eq!(visits, vec![(1, (7, 9)), (2, (7, 9))]);
+
+    let mut opts = crate::cli::Options::default();
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let input = Value::Int(3);
+    for (source, values, expected) in [
+        ("(.+10, .+11), (.-1, .)", "13\n14\n2\n3\n", Ok(None)),
+        ("empty, .", "3\n", Ok(None)),
+        ("., empty", "3\n", Ok(None)),
+        ("empty, empty", "", Ok(None)),
+        ("(., error(17)), input", "3\n", Err((5, "17".to_string()))),
+        (".+10, (., error(19))", "13\n3\n", Err((5, "19".to_string()))),
+    ] {
+        opts.filter = Some(source.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        assert!(matches!(&expr, Expr::Comma(..)));
+        let mut out = String::new();
+        let status = run_cli(&expr, &input, &runtime, &mut |value| {
+            out.push_str(&stringify(value));
+            out.push('\n');
+            Ok(())
+        });
+        assert_eq!(out.as_str(), values);
+        assert_eq!(status, expected);
+    }
+
+    // A downstream failure also prevents the right branch reading input.
+    opts.filter = Some("., input".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    let status = run_cli(&expr, &input, &runtime, &mut |value| {
+        assert!(core::ptr::eq(value, &input));
+        Err((141, "closed".to_string()))
+    });
+    assert_eq!(status, Err((141, "closed".to_string())));
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+
+    // An intermediate consumer may accept an error and request more.
+    opts.filter = Some("(., error(17)), (., 29)".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let mut events = Vec::new();
+    let status = product::each(&expr, &input, &root, &mut |item| {
+        events.push(match item {
+            Ok(value) => {
+                if core::ptr::eq(value, &input) { 3 }
+                else if matches!(value, Value::Int(29)) { 29 }
+                else { 0 }
+            }
+            Err(Signal::Error(Value::Int(17))) => 17,
+            _ => 0,
+        });
+        Ok(())
+    });
+    assert!(status.is_ok());
+    assert_eq!(events, vec![3, 17, 3, 29]);
+}
+
 // Quantify over the whole input and the consumer's state and signal.
 // Production passes a borrowed Value, without allocating a result list.
 #[inline]
@@ -395,10 +482,9 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
         Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)),
         Expr::Literal(v) => emit(v),
-        Expr::Comma(left, right) => {
-            eval(left, input, env, emit)?;
-            eval(right, input, env, emit)
-        }
+        Expr::Comma(left, right) => eval_comma(&**left, &**right, input, &mut |(branch, value)| {
+            eval(branch, value, env, emit)
+        }),
         Expr::Pipe(left, right) => {
             if let Some(flow) = codepoints(left, right, input, env, &mut |v, tail| match tail {
                 Some(rest) => eval(rest, v, env, emit),

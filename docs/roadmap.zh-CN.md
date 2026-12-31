@@ -7,8 +7,8 @@
 ## 最高优先级 · 用 AnTT 验证 jq 语义
 
 [专项 #812](https://github.com/Constantine3/rjaq/issues/812) 依据 jaq 作者形式化的 jq 子集核验 rjaq。
-首批证明覆盖生产求值器中的 `.` 和 `empty`，接下来验证按序拼接和管道。
-[语义覆盖率](semantics.zh-CN.md)初始为 2/13（15.38%），分母含 10 条语言规则和 3 种执行策略。
+生产求值器的证明覆盖 `.`、`empty` 和按序拼接。
+[语义覆盖率](semantics.zh-CN.md)为 3/13（23.08%），分母含 10 条语言规则和 3 种执行策略。
 CI 仅在 AnTT 与回归检查通过后计入完整的生产证明。[函数合约 #547](https://github.com/Constantine3/rjaq/issues/547) 单独统计。
 
 ## 当前版本

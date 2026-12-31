@@ -77,6 +77,11 @@ from Rattle.rjaq.crate.needs use
 pub mod Semantics
 from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
 from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as jaq_empty, Stream, emit
+from Rattle.rjaq.crate.proofs.Semantics use Outcome, fault, jump, observe
+from RattleGenerated.Prelude use Err, ◌⊎◌
+from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
+from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
+
 from Rattle.rjaq.crate.needs use
     eval-eval_leaf-returns-clause-identity-goal,
     eval-eval_leaf-returns-clause-empty-goal
@@ -413,3 +418,168 @@ index-impl-Endpoint-byte-returns-clause-scalar_cut it =
 
 pub index-impl-Slice-text-returns-clause-cuts {𝓁} : index-impl-Slice-text-returns-clause-cuts-goal {𝓁}
 index-impl-Slice-text-returns-clause-cuts it = grind get_elem?-eq-none
+
+-- Consume a finite stream until the downstream callback first stops. The
+-- callback can handle faults and jumps as data or propagate them as errors.
+abbrev Run {ℓ} : {A H E : Type 0} →
+    (H → Outcome A → Result ⊤ E → H → Type ℓ) → Stream A → H → Result ⊤ E → H → Type ℓ
+Run post [] start result last = Lift {0, ℓ} (result ≡ Ok tt × last ≡ start)
+Run post (x ∷ xs) start result last =
+    ((middle : _) × post start x (Ok tt) middle × Run post xs middle result last) ⊎
+    ((err : _) × post start x (Err err) last × Lift {0, ℓ} (result ≡ Err err))
+
+run-append-pass {ℓ} : {A H E : Type 0} →
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ) → (xs ys : Stream A) →
+    {start middle last : H} {result : Result ⊤ E} →
+    Run post xs start (Ok tt) middle → Run post ys middle result last →
+    Run post (xs ++ ys) start result last
+run-append-pass post [] ys left right = rw (sym left.lower.1) right
+run-append-pass post (x ∷ xs) ys (inl step) right =
+    inl (step.0, step.1, run-append-pass post xs ys step.2 right)
+run-append-pass post (x ∷ xs) ys (inr stop) right = grind_qf (stop.2.lower)
+
+run-append-stop {ℓ} : {A H E : Type 0} →
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ) → (xs ys : Stream A) →
+    {start last : H} {err : E} →
+    Run post xs start (Err err) last → Run post (xs ++ ys) start (Err err) last
+run-append-stop post [] ys left = grind_qf (left.lower.0)
+run-append-stop post (x ∷ xs) ys (inl step) =
+    inl (step.0, step.1, run-append-stop post xs ys step.2)
+run-append-stop post (x ∷ xs) ys (inr stop) = inr stop
+
+-- A terminal consumer stops at each fault and jump. For such a consumer
+-- the prefix through the first exception has exactly the same possible
+-- signals and final states as the full stream. Intermediate consumers
+-- need not satisfy either stop condition.
+mod _ {ℓ} {A H E : Type 0}
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ)
+    (fault-stops : (h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥)
+    (jump-stops : (h k : H) (label : ℕ) → post h (jump label) (Ok tt) k → ⊥) where
+
+  stop-tail : (item : Outcome A) → ((h k : H) → post h item (Ok tt) k → ⊥) →
+      (xs ys : Stream A) → {start last : H} {result : Result ⊤ E} →
+      Run post (item ∷ xs) start result last → Run post (item ∷ ys) start result last
+  stop-tail item stops xs ys (inl step) = absurd (stops _ _ step.1)
+  stop-tail item stops xs ys (inr stop) = inr stop
+
+  run-observe : (xs : Stream A) → {start last : H} {result : Result ⊤ E} →
+      Run post xs start result last ↔ Run post (observe xs) start result last
+  run-observe [] = (λ done. done, λ done. done)
+  run-observe (emit value ∷ xs) =
+      (λ p. elim p [
+          | inl step ↦ inl (step.0, step.1, (run-observe xs).0 step.2)
+          | inr stop ↦ inr stop ],
+       λ p. elim p [
+          | inl step ↦ inl (step.0, step.1, (run-observe xs).1 step.2)
+          | inr stop ↦ inr stop ])
+  run-observe (fault e ∷ xs) =
+      (stop-tail (fault e) (λ h k. fault-stops h k e) xs [],
+       stop-tail (fault e) (λ h k. fault-stops h k e) [] xs)
+  run-observe (jump n ∷ xs) =
+      (stop-tail (jump n) (λ h k. jump-stops h k n) xs [],
+       stop-tail (jump n) (λ h k. jump-stops h k n) [] xs)
+
+-- A concrete external observer records in order and stops on the first
+-- unhandled signal. Its answer carries that very fault or jump.
+abbrev Verdict : {A : Type 0} → Stream A → Result ⊤ (Outcome A)
+Verdict [] = Ok tt
+Verdict (emit _ ∷ xs) = Verdict xs
+Verdict (fault e ∷ _) = Err (fault e)
+Verdict (jump k ∷ _) = Err (jump k)
+
+abbrev Record : {A : Type 0} → Stream A → Outcome A → Result ⊤ (Outcome A) → Stream A → Type 0
+Record before x result after = result ≡ Verdict (x ∷ []) × after ≡ before ++ (x ∷ [])
+
+record-prefix : {A : Type 0} → (xs : Stream A) →
+    {before after : Stream A} {result : Result ⊤ (Outcome A)} →
+    Run Record xs before result after →
+    result ≡ Verdict xs × after ≡ before ++ observe xs
+record-prefix [] {before} run =
+    (run.lower.0, rw (append-nil before) run.lower.1)
+record-prefix (emit v ∷ xs) {before} (inl step) =
+    let tail = record-prefix xs step.2 in
+    (tail.0, rw (sym (append_assoc before (emit v ∷ []) (observe xs)), sym step.1.1) tail.1)
+record-prefix (emit v ∷ xs) (inr stop) = grind_qf (stop.1.0)
+record-prefix (fault e ∷ xs) (inl step) = grind_qf (step.1.0)
+record-prefix (fault e ∷ xs) (inr stop) =
+    (rw stop.2.lower stop.1.0, stop.1.1)
+record-prefix (jump k ∷ xs) (inl step) = grind_qf (step.1.0)
+record-prefix (jump k ∷ xs) (inr stop) =
+    (rw stop.2.lower stop.1.0, stop.1.1)
+
+-- The observer accepts every finite source stream.
+record-run : {A : Type 0} → (xs before : Stream A) →
+    Run Record xs before (Verdict xs) (before ++ observe xs)
+record-run [] before = record { lower = (refl, append-nil before) }
+record-run (emit v ∷ xs) before =
+    inl (before ++ (emit v ∷ []), (refl, refl),
+      rw (sym (append_assoc before (emit v ∷ []) (observe xs)))
+        (record-run xs (before ++ (emit v ∷ []))))
+record-run (fault e ∷ xs) before =
+    inr (fault e, (refl, refl), record { lower = refl })
+record-run (jump k ∷ xs) before =
+    inr (jump k, (refl, refl), record { lower = refl })
+
+-- A singleton observation recovers the precise transition, including the
+-- state after an error. Fault and jump are absent from the singleton trace.
+abbrev Token {ℓ} : {A H E : Type 0} →
+    (H → A → Result ⊤ E → H → Type ℓ) → H → Outcome A → Result ⊤ E → H → Type ℓ
+Token post before (emit value) result after = post before value result after
+Token post _ (fault _) _ _ = Lift {0, ℓ} ⊥
+Token post _ (jump _) _ _ = Lift {0, ℓ} ⊥
+
+run-token {ℓ} : {A H E : Type 0} →
+    (post : H → A → Result ⊤ E → H → Type ℓ) → (value : A) →
+    (before : H) → (result : Result ⊤ E) → (after : H) →
+    post before value result after → Run (Token post) (emit value ∷ []) before result after
+run-token post value before (Ok tt) after step =
+    inl (after, step, record { lower = (refl, refl) })
+run-token post value before (Err err) after step =
+    inr (err, step, record { lower = refl })
+
+token-run {ℓ} : {A H E : Type 0} →
+    (post : H → A → Result ⊤ E → H → Type ℓ) → (value : A) →
+    (before : H) → (result : Result ⊤ E) → (after : H) →
+    Run (Token post) (emit value ∷ []) before result after → post before value result after
+token-run post value before result after (inl step) =
+    rw (step.2.lower.0, step.2.lower.1) step.1
+token-run post value before result after (inr stop) = rw stop.2.lower stop.1
+
+read-comma {ℓ} : {B T H E : Type 0} →
+    (post : H → (B × T) → Result ⊤ E → H → Type ℓ) →
+    (left right : B) → (input : T) → (before : H) → (result : Result ⊤ E) → (after : H) →
+    Run (Token post) (emit (left, input) ∷ emit (right, input) ∷ []) before result after →
+    ((middle : H) × post before (left, input) (Ok tt) middle × post middle (right, input) result after) ⊎
+    ((err : E) × post before (left, input) (Err err) after × result ≡ Err err)
+read-comma post left right input before result after (inl step) =
+    inl (step.0, step.1, token-run post (right, input) step.0 result after step.2)
+read-comma post left right input before result after (inr stop) = inr (stop.0, stop.1, stop.2.lower)
+
+-- Quantify over every interpretation of the two operands and every
+-- consumer of that interpretation. Reading the observation with one token
+-- per operand then recovers the generated postcondition.
+pub eval-eval_comma-returns-clause-comma {𝓁} : eval-eval_comma-returns-clause-comma-goal {𝓁}
+eval-eval_comma-returns-clause-comma g it =
+    let observed : (A : Type 0) →
+            (meaning : g.B.Value → g.T.Value → Stream A) →
+            (consume : g.F.Value → Outcome A → Result ⊤ g.E.Value → g.F.Value → Type 𝓁) →
+            ((b : g.B.Value) → (x : g.T.Value) → (s : g.F.Value) →
+                (r : Result ⊤ g.E.Value) → (t : g.F.Value) →
+                g.F-FnMut.post s (b, x) r t → Run consume (meaning b x) s r t) →
+            Run consume (jaq_comma (meaning it.args.left it.args.input) (meaning it.args.right it.args.input))
+                it.args.visit.old it.match-visit.value it.args.visit.new =
+          λ A meaning consume branch.
+            elim it.match-visit.branch [
+            | inl way ↦
+                run-append-pass consume (meaning it.args.left it.args.input) (meaning it.args.right it.args.input)
+                    (branch it.args.left it.args.input it.args.visit.old (Ok tt) it.borrow-visit.new (grind_qf))
+                    (branch it.args.right it.args.input it.borrow-visit.new it.match-visit.value it.args.visit.new (grind_qf))
+            | inr way ↦
+                rw way.value-is
+                  (run-append-stop consume (meaning it.args.left it.args.input) (meaning it.args.right it.args.input)
+                    (branch it.args.left it.args.input it.args.visit.old (Err way.in-Err.field-0) it.args.visit.new (grind_qf)))
+            ] in
+    read-comma g.F-FnMut.post it.args.left it.args.right it.args.input
+        it.args.visit.old it.match-visit.value it.args.visit.new
+        (observed (g.B.Value × g.T.Value) (λ b x. emit (b, x) ∷ []) (Token g.F-FnMut.post)
+            (λ b x. run-token g.F-FnMut.post (b, x)))

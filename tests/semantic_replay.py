@@ -28,6 +28,17 @@ CASES = {
         ("empty", b'false\n{bad}\n', b'', "-c", 5,
          b'Error: input starting at line 2: expected byte string at byte 2\n'),
     ],
+    "jq.comma": [
+        (". + 1, . + 2", b'2\n3\n', b'3\n4\n4\n5\n'),
+        ("(.+10, .+11), (.-1, .)", b'3\n', b'13\n14\n2\n3\n'),
+        ("empty, .", b'false\n', b'false\n'),
+        ("., empty", b'null\n', b'null\n'),
+        ("empty, empty", b'0\n', b'', "-ec", 4, b''),
+        ("(., .), .", b'{"a":[1]}\n', b'{"a":[1]}\n{"a":[1]}\n{"a":[1]}\n'),
+        ('(., error("left")), 99', b'2\n3\n', b'2\n', "-c", 5, b'Error: "left"\n'),
+        ('., (7, error("right"))', b'2\n3\n', b'2\n7\n', "-c", 5, b'Error: "right"\n'),
+        ('label $l | ((., break $l), 99)', b'2\n3\n', b'2\n3\n'),
+    ],
 }
 
 

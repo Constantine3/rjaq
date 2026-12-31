@@ -40,15 +40,23 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "6cd9308ee73064fe30577e58ba7a1d6679d305b39bae14b6a4056e016940d55b",
-    "zh-CN": "04bd4bb36dcc75855c00037e6c74dc718599fa62377130a3f1931632c5e78376"
+    "en": "2f36524fd02dfa0112e5b2a74a4f4913c21a97735cfd3380331a6d1d4ed74672",
+    "zh-CN": "2ef6ae90f6ac8318502933675aca62f718d2511c3e037d51e28b6ba1e8d74bcb"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Combining finite streams [1]"
+    ],
+    "en": "4a4fd413163e282f9a6eaf2745bc8530541a4713a1e318e208543bf55c504ee2",
+    "zh-CN": "5ca354641f7e7af81929c4e4bdce7abc3a57827d20ec01959f018307ca4770ca"
   },
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "7ff06cdc2b9834e7077c11bfca44a9a29e283778ed6aa3ed3b3d28a96509f342",
-    "zh-CN": "dac2a56ede50d03f357db6df2ff2e83ec21d35db9cc8efa0a373434dae347813"
+    "en": "1d563aaf2383dc5eab012255054902f4eed6c7e453dce860c1021dc07c332cf7",
+    "zh-CN": "d60fd17d03526eda0df188b980f29251ccedec8186f3c219f724c40d2d22b512"
   }
 ]

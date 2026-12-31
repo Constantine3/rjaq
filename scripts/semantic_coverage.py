@@ -21,6 +21,7 @@ MUTATIONS = "tests/semantic_mutations.py"
 CONTROLS = {
     "jq.identity": ("missing-input", "swallowed-error"),
     "jq.empty": ("extra-output",),
+    "jq.comma": ("swapped-branches",),
 }
 INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
@@ -131,6 +132,61 @@ def check_leaf(key, binding, declarations, test, clause, equation, proof, exampl
                 for q, source, output, *extra in examples if not extra), f"{key} needs a direct CLI witness")
 
 
+# The operands may emit several items, including a fault an intermediate
+# consumer accepts. Check that both evaluator entries use the reviewed step.
+COMPOSITIONS = {
+    "jq.comma": ("eval_comma", "comma", "comma_preserves_input_order_and_stop", """
+        { ((middle : F) × F-FnMut.post visit.old (left, input) (Ok tt) middle
+            × F-FnMut.post middle (right, input) result visit.new) ⊎
+          ((err : E) × F-FnMut.post visit.old (left, input) (Err err) visit.new
+            × result ≡ Err err) }
+    """),
+}
+
+
+def dispatch(declarations, path, name, arm):
+    _, body = declarations[path, name]
+    require(len(body) == 5 and body[1:3] == ("match", "expr"), f"expected direct match in {name}")
+    items = body[3][1:-1]
+    pattern = tuple(rt.tokens(arm))
+    # An earlier arm for the same variant could shadow the reviewed call.
+    places = [i for i, token in enumerate(items) if token == pattern[2]]
+    require(len(places) == 1, f"expected one {name} arm for {pattern[2]}")
+    start = places[0] - 2
+    wildcard = any(token == "=>" and isinstance(items[i - 1], str) and items[i - 2] != "::"
+                   for i, token in enumerate(items[:start]))
+    require(not wildcard and items[start:start + len(pattern)] == pattern,
+            f"{name} must dispatch {pattern[2]} to its production step")
+
+
+def check_composition(key, binding, declarations, test, clause, equation, proof, examples, bridge):
+    fn, condition, native, guarantee = COMPOSITIONS[key]
+    symbol = key.removeprefix("jq.")
+    require(binding["file"] == "src/eval.rt" and binding["function"] == fn
+            and binding["clause"] == condition and binding["model"]["name"] == symbol
+            and clause == rt.tokens(guarantee)[0], f"{key} needs its own production guarantee")
+    require(test.module == "rjaq::eval" and test.test == native and calls(test.body, "run_cli"),
+            f"{key} needs a regression through the evaluator")
+    observation, _, conclusion = proof.rpartition(" in ")
+    require("let observed :" in observation and any(" run-observe : " in line for line in bridge)
+            and any(line.startswith("record-prefix ") for line in bridge),
+            f"{key} must relate the actual consumer to the ordered stream")
+    if key == "jq.comma":
+        require("Run consume (jaq_comma (meaning it.args.left it.args.input) "
+                "(meaning it.args.right it.args.input))" in observation
+                and conclusion.startswith("read-comma g.F-FnMut.post ")
+                and "(observed (g.B.Value × g.T.Value) " in conclusion,
+                "jq.comma must recover the visits from the observed run")
+        require(equation == "comma xs ys = xs ++ ys", "expected ordered concatenation")
+        for path, name, left, right in [("src/eval.rt", "eval", "left", "right"),
+                                        ("src/eval/product.rt", "each", "l", "r")]:
+            dispatch(declarations, path, name,
+                     f"Expr::Comma({left}, {right}) => eval_comma(&**{left}, &**{right}, input, "
+                     f"&mut |(branch, value)| {{ {name}(branch, value, env, emit) }}),")
+        require((". + 1, . + 2", b"2\n3\n", b"3\n4\n4\n5\n") in examples,
+                "jq.comma needs distinguishable branches on the same input")
+
+
 def proof_binding(key, binding, declarations, native, model, bridge, examples):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
@@ -139,7 +195,10 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
     declaration, _ = declarations[path, name]
     matches = [declaration[i + 2] for i, word in enumerate(declaration)
                if word == "ensures" and declaration[i + 1] == clause]
-    require(len(matches) == 1 and "result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"),
+    # The composition clauses refer to the result inside nested branches.
+    # Check their complete token trees against the reviewed guarantees below.
+    require(len(matches) == 1 and (key in COMPOSITIONS or
+            ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
                 if key[0] == path and key[1] != name), f"no production call to {name}")
@@ -176,6 +235,8 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
+    if key in COMPOSITIONS:
+        check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
     return matches[0], reference, item.calls
 
 

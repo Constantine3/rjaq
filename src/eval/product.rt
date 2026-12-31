@@ -67,10 +67,9 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         Expr::Id => emit(Ok(input)),
         Expr::Literal(v) => emit(Ok(v)),
         Expr::Empty => Ok(()),
-        Expr::Comma(l, r) => {
-            each(l, input, env, emit)?;
-            each(r, input, env, emit)
-        }
+        Expr::Comma(l, r) => eval_comma(&**l, &**r, input, &mut |(branch, value)| {
+            each(branch, value, env, emit)
+        }),
         Expr::Pipe(l, r) => {
             if let Some(flow) = codepoints(l, r, input, env, &mut |v, tail| match tail {
                 Some(rest) => each(rest, v, env, emit),

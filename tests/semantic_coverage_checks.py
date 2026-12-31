@@ -154,6 +154,35 @@ class Bindings(unittest.TestCase):
             with self.subTest(path=path, old=old), self.assertRaises(ValueError):
                 sc.inventory(aux, src)
 
+    def test_live_compositions(self):
+        # Keep the two-rule historical fixtures. Test the additions against
+        # actual module reachability, proof terms and match arms.
+        source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        rules = sc.inventory(inputs, source)
+        for key in sc.COMPOSITIONS:
+            self.assertTrue(rules[key].full)
+        for file, old, new in [
+            ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
+             "Expr::Comma(..) => Ok(()), Expr::Comma(left, right) => eval_comma"),
+            ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
+             "anything => Ok(()), Expr::Comma(left, right) => eval_comma"),
+            ("src/eval.rt", "eval_comma(&**left, &**right", "eval_comma(&**right, &**left"),
+            ("src/eval/product.rt", "each(branch, value, env, emit)", "each(branch, input, env, emit)"),
+            (sc.MODEL, "comma xs ys = xs ++ ys", "comma xs ys = ys ++ xs"),
+            (sc.BRIDGE, "(observed (g.B.Value", "(independent (g.B.Value"),
+            (sc.BRIDGE, "record-prefix ", "record-disabled "),
+            (sc.BRIDGE, "Run consume (jaq_comma ", "Run consume (other "),
+            (sc.REPLAY, '". + 1, . + 2"', '". + 2, . + 1"'),
+        ]:
+            changed, src = inputs.copy(), source.copy()
+            target = src if file in source else changed
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), target[file])
+                target[file] = target[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(changed, src)
+
     def test_retention_includes_status_diagnostics_and_all_equations(self):
         witness = b'(".", b"bad", b"", "-c", 5, b"error")'
         plain = b'(".", b"1", b"1")'
@@ -196,12 +225,24 @@ class Bindings(unittest.TestCase):
 
 class Controls(unittest.TestCase):
     def test_duplicating_a_fault_cannot_replace_another(self):
-        validate(MUTANTS)
-        name, label, change = MUTANTS[0]
-        for duplicate in ((name, label, MATCH + " "), (name, "swallowed-error", change),
-                          (name, "unchanged", MATCH)):
+        original = (ROOT / "src/eval.rt").read_text()
+        validate(MUTANTS, original)
+        name, label, old, change = MUTANTS[0]
+        for duplicate in ((name, label, old, MATCH + " "), (name, "swallowed-error", old, change),
+                          (name, "unchanged", old, MATCH),
+                          (name, "same-edit", " " + old, " " + change)):
             with self.assertRaises(ValueError):
-                validate([MUTANTS[0], duplicate])
+                validate([MUTANTS[0], duplicate], original)
+
+    def test_targeted_rejections(self):
+        for kind, symbol in [
+            ("comma", "eval-eval_comma-returns-clause-comma"),
+        ]:
+            proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
+            failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"
+            rejected(kind, proof, 1, failure)
+            with self.assertRaises(ValueError):
+                rejected(kind, proof, 1, failure.replace(":2:", ":3:"))
 
     def test_rejection_must_be_at_the_checked_obligation(self):
         bridge = ("eval-eval_leaf-returns-clause-identity g it matched =\n"
