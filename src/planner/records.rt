@@ -177,7 +177,20 @@ fn inspect<'a>(expr: &'a Expr, scope: &mut Scope<'a>) -> Check {
     }
 }
 
-fn builtin(name: &str, arity: usize) -> Check {
+// The string model exposes UTF-8 bytes. Admit a call only at its listed arity.
+#[total]
+fn builtin(name: &str, arity: usize) -> Check
+    ensures admits {
+        result ≡ Ok tt ↔
+        (arity ≡ 0 × (
+            name.now ≡ [ 116, 121, 112, 101 ] ⊎
+            name.now ≡ [ 110, 111, 116 ] ⊎
+            name.now ≡ [ 108, 101, 110, 103, 116, 104 ] ⊎
+            name.now ≡ [ 97, 115, 99, 105, 105, 95, 117, 112, 99, 97, 115, 101 ] ⊎
+            name.now ≡ [ 97, 115, 99, 105, 105, 95, 100, 111, 119, 110, 99, 97, 115, 101 ]
+        )) ⊎ (arity ≡ 1 × name.now ≡ [ 115, 101, 108, 101, 99, 116 ])
+    }
+{
     match (name, arity) {
         ("type" | "not" | "length" | "ascii_upcase" | "ascii_downcase", 0)
         | ("select", 1) => Ok(()),
@@ -191,5 +204,23 @@ fn builtin(name: &str, arity: usize) -> Check {
         ("add" | "group_by" | "INDEX" | "sum", _) => Err(Serial::Accumulation),
         ("range" | "repeat" | "fromjson" | "recurse", _) => Err(Serial::Expansion),
         _ => Err(Serial::UnknownCall),
+    }
+}
+
+#[test]
+fn builtin_admission_depends_on_both_name_and_arity() {
+    for name in ["type", "not", "length", "ascii_upcase", "ascii_downcase", "select"] {
+        for arity in [0, 1, 2, usize::MAX] {
+            let expected = if name == "select" { 1 } else { 0 };
+            assert!(builtin(name, arity).is_ok() == (arity == expected));
+        }
+    }
+    for (name, arity, reason) in [
+        ("input", 0, Serial::Input), ("debug", 1, Serial::Diagnostic),
+        ("halt_error", 0, Serial::Halt), ("env", 0, Serial::Environment),
+        ("range", 2, Serial::Expansion), ("unproved", 0, Serial::UnknownCall),
+        ("Select", 1, Serial::UnknownCall), ("type_", 0, Serial::UnknownCall),
+    ] {
+        assert!(builtin(name, arity) == Err(reason));
     }
 }

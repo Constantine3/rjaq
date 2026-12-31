@@ -46,9 +46,9 @@ See the [installation guide](docs/guide.md) for verification, Homebrew trust pro
 
 ## Benchmarks
 
-Extracting `.usage.total_tokens` from 40,000 JSONL records, stable rjaq returned the first complete line in **0.73 ms** (median of 100 runs).
+Extracting `.usage.total_tokens` from 40,000 JSONL records, stable rjaq returned the first complete line in a median of **0.73 ms** (P95 **0.79 ms** over 100 runs).
 
-![First result, completion time and first-result latency distribution for seven CLI tools](docs/benchmark-latency.svg)
+![Median and P95 times to first result and completion for seven CLI tools](docs/benchmark-latency.svg)
 
 2026-12-31 · Linux x86-64 · AMD EPYC · 8 logical CPUs · File input, piped output, default buffering. [Full comparison, commands and samples](docs/stable-comparison.md)
 

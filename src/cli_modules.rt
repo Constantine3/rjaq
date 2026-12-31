@@ -5,6 +5,11 @@ use crate::json::{self, Value};
 use crate::parser::{self, Definition, Expr, Lookup, Pattern};
 use std::path::PathBuf;
 
+ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from native.List use drop };
+
 type Parsed<T> = Result<T, String>;
 
 // User functions are identified by name and arity. Variables occupy a
@@ -252,20 +257,45 @@ struct Header<'a> {
 }
 
 impl Header<'_> {
-    fn location(&self, module: Option<&str>, pos: usize) -> Location {
+    #[total]
+    fn location(&self, module: Option<&str>, pos: usize) -> Location
+        ensures module_name { result.«module» ≡ elim «module» [ Some path ↦ Some path.now | None ↦ None ] }
+        ensures original_byte { result.byte ≡ Some (min (self.now.pos + pos) (length self.now.text.now)) }
+    {
         // The parser starts after the header and can reach the synthetic "\n." in a module.
         Location {
             module: module.map(|path| path.to_string()),
             byte: Some(crate::cursor::advance(self.pos, pos, self.text.len())),
         }
     }
-    fn advance(&mut self, width: usize) {
+
+    #[total]
+    fn advance(&mut self, width: usize)
+        ensures source { self.new.text ≡ self.old.text }
+        ensures offset { self.new.pos ≡ min (self.old.pos + width) (length self.old.text.now) }
+    {
         self.pos = crate::cursor::advance(self.pos, width, self.text.len());
     }
-    fn rest(&self) -> &str {
+
+    #[total]
+    fn rest(&self) -> &str
+        ensures suffix { IsBoundary self.now.text.now self.now.pos → result.now ≡ drop self.now.pos self.now.text.now }
+        ensures fallback { ¬ IsBoundary self.now.text.now self.now.pos → result.now ≡ [] }
+    {
         self.text.get(self.pos..).unwrap_or("")
     }
-    fn space(&mut self) {
+
+    fn space(&mut self)
+        ensures input { self.new.text ≡ self.old.text }
+        ensures bound { self.new.pos ≤ length self.old.text.now }
+        ensures forward { self.old.pos ≤ length self.old.text.now → self.old.pos ≤ self.new.pos }
+        ensures invalid { ¬ IsBoundary self.old.text.now self.old.pos → self.new.pos ≡ length self.old.text.now }
+        ensures token {
+            IsBoundary self.old.text.now self.old.pos →
+            (c : ℕ) (rest : List ℕ) → IsFirst (drop self.old.pos self.old.text.now) c rest →
+            is_whitespace c ≢ true → c ≢ 35 → self.new.pos ≡ self.old.pos
+        }
+    {
         self.pos = parser::after_space(self.text, self.pos);
     }
     fn eat(&mut self, term: &str) -> bool {
@@ -345,13 +375,48 @@ impl Header<'_> {
 }
 
 #[test]
+fn header_uses_byte_offsets_and_only_slices_on_boundaries() {
+    let mut h = Header { text: "a雪b", pos: 0 };
+    h.advance(1);
+    assert_eq!(h.rest(), "雪b");
+    h.advance(1);
+    assert_eq!(h.pos, 2);
+    assert_eq!(h.rest(), "");
+    h.advance(2);
+    assert_eq!(h.rest(), "b");
+    h.advance(usize::MAX);
+    assert_eq!(h.pos, 5);
+    assert_eq!(h.rest(), "");
+    h.pos = usize::MAX;
+    assert_eq!(h.rest(), "");
+    h.advance(0);
+    assert_eq!(h.pos, 5);
+}
+
+#[test]
+fn header_space_stops_before_the_next_token() {
+    for (text, pos, expected) in parser::SPACE_CASES {
+        let mut header = Header { text, pos };
+        header.space();
+        assert_eq!(header.pos, expected);
+        assert_eq!(header.text, text);
+    }
+}
+
+#[test]
 fn filter_locations_use_original_source_bytes() {
     let mut h = Header { text: "# 雪\nabc", pos: 0 };
     h.space();
-    assert_eq!(h.location(None, 0).byte, Some(6));
-    assert_eq!(h.location(Some("lib.jq"), 2).byte, Some(8));
+    let inline = h.location(None, 0);
+    assert!(inline.module.is_none());
+    assert_eq!(inline.byte, Some(6));
+    let named = h.location(Some("雪.jq"), 2);
+    assert_eq!(named.module, Some("雪.jq".to_string()));
+    assert_eq!(named.byte, Some(8));
     assert_eq!(h.location(None, 3).byte, Some(9));
-    assert_eq!(h.location(Some("lib.jq"), 5).byte, Some(9));
+    let parsed = format!("{}\n.", h.rest());
+    assert_eq!(h.location(Some("lib.jq"), parsed.len() - 1).byte, Some(9));
+    assert_eq!(h.location(Some("lib.jq"), parsed.len()).byte, Some(9));
     assert_eq!(h.location(None, usize::MAX).byte, Some(9));
     let empty = Header { text: "", pos: 0 };
     assert_eq!(empty.location(None, 0).byte, Some(0));

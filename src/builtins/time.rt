@@ -493,12 +493,29 @@ struct Cursor<'a> {
     pos: usize,
 }
 
+ghost { use Rattle.core.specs.Sequences.Slice as Bytes };
+ghost { use native.List as Prefix };
+ghost { from std.List use foldl };
+
 impl Cursor<'_> {
-    fn peek(&self) -> Option<u8> {
+    #[total]
+    fn peek(&self) -> Option<u8>
+        ensures byte {
+            Bytes.Gets (self.now.pos < length self.now.s.now) (Bytes.HasAt self.now.s.now self.now.pos) result
+        }
+    {
         self.s.get(self.pos).copied()
     }
 
-    fn take(&mut self, c: u8) -> bool {
+    #[total]
+    fn take(&mut self, c: u8) -> bool
+        ensures input { self.new.s ≡ self.old.s }
+        ensures matched {
+            result ≡ true ↔ self.old.pos < length self.old.s.now × Bytes.HasAt self.old.s.now self.old.pos c
+        }
+        ensures consumed { result ≡ true → self.new.pos ≡ self.old.pos + 1 }
+        ensures unchanged { result ≡ false → self.new.pos ≡ self.old.pos }
+    {
         if self.peek() != Some(c) {
             return false;
         }
@@ -506,7 +523,34 @@ impl Cursor<'_> {
         true
     }
 
-    fn digits(&mut self, min: usize, max: usize) -> Result<i64, String> {
+    // The decimal fold counts exactly the consumed prefix, including
+    // leading zeros. An insufficient prefix stays consumed. A digit
+    // that would overflow the accumulator remains at the cursor.
+    fn digits(&mut self, min: usize, max: usize) -> Result<i64, String>
+        ensures input { self.new.s ≡ self.old.s }
+        ensures width { self.old.pos ≤ self.new.pos × self.new.pos ≤ self.old.pos + max }
+        ensures ascii {
+            (j : ℕ) → self.old.pos ≤ j → j < self.new.pos →
+            j < length self.old.s.now × ((d : ℕ) → Bytes.HasAt self.old.s.now j d → 48 ≤ d × d ≤ 57)
+        }
+        ensures value {
+            let digits = Prefix.take (self.new.pos - self.old.pos) (Prefix.drop self.old.pos self.old.s.now) in
+            let n = foldl (λ v d. v * 10 + (d - 48)) 0 digits in
+            n ≤ 9223372036854775807 × ((v : ℤ) → result ≡ Ok v → self.old.pos + min ≤ self.new.pos × v ≡ pos n)
+        }
+        ensures stop {
+            self.new.pos < self.old.pos + max → self.new.pos < length self.old.s.now →
+            (d : ℕ) → Bytes.HasAt self.old.s.now self.new.pos d → 48 ≤ d → d ≤ 57 →
+            let digits = Prefix.take (self.new.pos - self.old.pos) (Prefix.drop self.old.pos self.old.s.now) in
+            let n = foldl (λ v c. v * 10 + (c - 48)) 0 digits in
+            9223372036854775807 < n * 10 + (d - 48) × ((v : ℤ) → result ≢ Ok v)
+        }
+        ensures overflow {
+            (e : _) → result ≡ Err e → self.old.pos + min ≤ self.new.pos →
+            self.new.pos < self.old.pos + max × self.new.pos < length self.old.s.now ×
+            ((d : ℕ) → Bytes.HasAt self.old.s.now self.new.pos d → 48 ≤ d × d ≤ 57)
+        }
+    {
         let begin = self.pos;
         let mut value = 0i64;
         while self.pos.saturating_sub(begin) < max {
@@ -604,6 +648,36 @@ impl Cursor<'_> {
         }
         Ok(sign * (hour * 3600 + minute * 60 + second))
     }
+}
+
+#[test]
+fn time_cursor_stops_before_a_mismatch_or_an_overflow() {
+    let mut empty = Cursor { s: b"", pos: 0 };
+    assert!(empty.peek().is_none() && !empty.take(b'0'));
+    assert_eq!(empty.digits(0, 0).unwrap(), 0);
+    assert!(empty.digits(1, 0).is_err() && empty.pos == 0);
+
+    let mut cur = Cursor { s: b"+0079!", pos: 0 };
+    assert!(cur.peek() == Some(b'+') && !cur.take(b'-') && cur.pos == 0);
+    assert!(cur.take(b'+') && cur.pos == 1);
+    assert_eq!(cur.digits(0, 0).unwrap(), 0);
+    assert_eq!(cur.digits(1, 3).unwrap(), 7);
+    assert!(cur.pos == 4 && cur.peek() == Some(b'9'));
+    assert!(cur.digits(2, 1).is_err() && cur.pos == 5);
+    assert!(cur.digits(1, 2).is_err() && cur.peek() == Some(b'!'));
+
+    let mut short = Cursor { s: b"1", pos: 0 };
+    assert!(short.read(2).is_err() && short.pos == 1);
+    let mut unicode = Cursor { s: "١".as_bytes(), pos: 0 };
+    assert!(unicode.digits(1, 1).is_err() && unicode.pos == 0);
+
+    let mut last = Cursor { s: b"9223372036854775807", pos: 0 };
+    assert_eq!(last.digits(1, 20).unwrap(), i64::MAX);
+    assert!(last.pos == 19 && last.peek().is_none());
+    let mut add = Cursor { s: b"9223372036854775808", pos: 0 };
+    assert!(add.digits(1, 20).is_err() && add.pos == 18 && add.peek() == Some(b'8'));
+    let mut mul = Cursor { s: b"92233720368547758070", pos: 0 };
+    assert!(mul.digits(1, 20).is_err() && mul.pos == 19 && mul.peek() == Some(b'0'));
 }
 
 // ISO timestamps require an offset. Named-zone annotations do not override it.

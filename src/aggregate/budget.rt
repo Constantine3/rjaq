@@ -141,6 +141,8 @@ fn buffer_capacity(limit: usize, available: usize) -> usize
     if spare < capped { spare } else { capped }
 }
 
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
 impl Budget<'_> {
     pub(crate) fn allowance(self, held: usize) -> usize {
         allowance(self.limit, self.stats.total.current.get(), held)
@@ -151,20 +153,62 @@ impl Budget<'_> {
         if self.later { self.stats.pipeline.resize(old, new); }
     }
 
-    pub(super) fn downstream(self) -> Self { Self { later: true, ..self } }
+    #[total]
+    pub(super) fn downstream(self) -> Self
+        ensures downstream { result.later ≡ true }
+        ensures limit { result.limit ≡ self.limit }
+        ensures spill { result.no_spill ≡ self.no_spill }
+        ensures directory { result.dir ≡ self.dir }
+        ensures stats { result.stats ≡ self.stats }
+    {
+        Self { later: true, ..self }
+    }
 
     pub(crate) fn charge(self, meter: &Meter, old: usize, new: usize) {
         self.stats.total.resize(old, new);
         meter.resize(old, new);
     }
 
-    pub(crate) fn exceeded(self, what: &str) -> Failure {
+    pub(crate) fn exceeded(self, what: &str) -> Failure
+        ensures status { result.status ≡ pos 5 }
+        ensures coded {
+            (code : _) × result.code ≡ Some code ×
+            code.now ≡ [ 103, 114, 111, 117, 112, 95, 98, 117, 100, 103, 101, 116, 95, 101, 120,
+                         99, 101, 101, 100, 101, 100 ]
+        }
+        ensures spill {
+            self.no_spill ≡ false →
+            result.message ≡
+                ((what.now ++ [ 32, 101, 120, 99, 101, 101, 100, 115, 32, 45, 45, 109, 97, 120, 45,
+                                103, 114, 111, 117, 112, 45, 98, 121, 116, 101, 115, 32 ])
+                 ++ of_natural self.limit)
+        }
+        ensures disabled {
+            self.no_spill ≡ true →
+            result.message ≡
+                ((what.now ++ [ 32, 101, 120, 99, 101, 101, 100, 115, 32, 45, 45, 109, 97, 120, 45,
+                                103, 114, 111, 117, 112, 45, 98, 121, 116, 101, 115, 32 ])
+                 ++ of_natural self.limit) ++ [ 32, 40, 45, 45, 110, 111, 45, 115, 112, 105, 108, 108, 41 ]
+        }
+    {
         let policy = if self.no_spill { " (--no-spill)" } else { "" };
         Failure::coded(5, "group_budget_exceeded",
                        format!("{} exceeds --max-group-bytes {}{}", what, self.limit, policy))
     }
 
-    pub(crate) fn spill_disabled(self, what: &str) -> Failure {
+    pub(crate) fn spill_disabled(self, what: &str) -> Failure
+        ensures status { result.status ≡ pos 5 }
+        ensures coded {
+            (code : _) × result.code ≡ Some code ×
+            code.now ≡ [ 115, 112, 105, 108, 108, 95, 100, 105, 115, 97, 98, 108, 101, 100 ]
+        }
+        ensures message {
+            result.message ≡
+                ((what.now ++ [ 32, 101, 120, 99, 101, 101, 100, 115, 32, 45, 45, 109, 97, 120, 45,
+                                103, 114, 111, 117, 112, 45, 98, 121, 116, 101, 115, 32 ])
+                 ++ of_natural self.limit) ++ [ 32, 40, 45, 45, 110, 111, 45, 115, 112, 105, 108, 108, 41 ]
+        }
+    {
         Failure::coded(5, "spill_disabled",
                        format!("{} exceeds --max-group-bytes {} (--no-spill)", what, self.limit))
     }
@@ -173,6 +217,53 @@ impl Budget<'_> {
     // spare capacity, use direct file I/O instead of an implicit 8 KiB.
     pub(crate) fn io_capacity(self) -> usize {
         buffer_capacity(self.limit, self.allowance(0))
+    }
+}
+
+#[test]
+fn downstream_keeps_the_policy_and_live_meters() {
+    for limit in [0, 1, usize::MAX] {
+        for no_spill in [false, true] {
+            let stats = Stats::default();
+            let first = Budget { limit, dir: "spill", no_spill, stats: &stats, later: false };
+            let second = first.downstream();
+            let third = second.downstream();
+            for stage in [second, third] {
+                assert!(stage.later);
+                assert_eq!(stage.limit, limit);
+                assert_eq!(stage.dir, "spill");
+                assert_eq!(stage.no_spill, no_spill);
+            }
+            second.resize(0, limit);
+            assert_eq!(stats.total.current.get(), limit);
+            assert_eq!(stats.pipeline.current.get(), limit);
+            third.resize(limit, 0);
+            assert_eq!(stats.total.current.get(), 0);
+            assert_eq!(stats.pipeline.current.get(), 0);
+            assert_eq!(stats.total.peak.get(), limit);
+            assert_eq!(stats.pipeline.peak.get(), limit);
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn budget_errors_keep_the_subject_limit_and_policy() {
+    let stats = Stats::default();
+    for limit in [0, 42, usize::MAX] {
+        for no_spill in [false, true] {
+            let budget = Budget { limit, no_spill, dir: ".", stats: &stats, later: false };
+            let ordinary = budget.exceeded("雪");
+            let disabled = budget.spill_disabled("雪");
+            let base = format!("雪 exceeds --max-group-bytes {}", limit);
+            let with_policy = format!("{} (--no-spill)", base);
+            assert_eq!(ordinary.status, 5);
+            assert_eq!(ordinary.code, Some("group_budget_exceeded"));
+            assert_eq!(disabled.status, 5);
+            assert_eq!(disabled.code, Some("spill_disabled"));
+            assert_eq!(disabled.message, with_policy);
+            assert_eq!(ordinary.message, if no_spill { with_policy } else { base });
+        }
     }
 }
 
