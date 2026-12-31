@@ -5,6 +5,11 @@ use crate::json::{self, Value};
 use crate::parser::{self, Definition, Expr, Lookup, Pattern};
 use std::path::PathBuf;
 
+ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Str use IsBoundary };
+ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
+ghost { from native.List use drop };
+
 type Parsed<T> = Result<T, String>;
 
 // User functions are identified by name and arity. Variables occupy a
@@ -251,9 +256,6 @@ struct Header<'a> {
     pos: usize,
 }
 
-ghost { from Rattle.core.specs.Text.Str use IsBoundary };
-ghost { from native.List use drop };
-
 impl Header<'_> {
     #[total]
     fn location(&self, module: Option<&str>, pos: usize) -> Location
@@ -283,7 +285,17 @@ impl Header<'_> {
         self.text.get(self.pos..).unwrap_or("")
     }
 
-    fn space(&mut self) {
+    fn space(&mut self)
+        ensures input { self.new.text ≡ self.old.text }
+        ensures bound { self.new.pos ≤ length self.old.text.now }
+        ensures forward { self.old.pos ≤ length self.old.text.now → self.old.pos ≤ self.new.pos }
+        ensures invalid { ¬ IsBoundary self.old.text.now self.old.pos → self.new.pos ≡ length self.old.text.now }
+        ensures token {
+            IsBoundary self.old.text.now self.old.pos →
+            (c : ℕ) (rest : List ℕ) → IsFirst (drop self.old.pos self.old.text.now) c rest →
+            is_whitespace c ≢ true → c ≢ 35 → self.new.pos ≡ self.old.pos
+        }
+    {
         self.pos = parser::after_space(self.text, self.pos);
     }
     fn eat(&mut self, term: &str) -> bool {
@@ -379,6 +391,16 @@ fn header_uses_byte_offsets_and_only_slices_on_boundaries() {
     assert_eq!(h.rest(), "");
     h.advance(0);
     assert_eq!(h.pos, 5);
+}
+
+#[test]
+fn header_space_stops_before_the_next_token() {
+    for (text, pos, expected) in parser::SPACE_CASES {
+        let mut header = Header { text, pos };
+        header.space();
+        assert_eq!(header.pos, expected);
+        assert_eq!(header.text, text);
+    }
 }
 
 #[test]
