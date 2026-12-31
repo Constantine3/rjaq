@@ -3,6 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import chdir
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 
+import changelog_merge
 from ci_jobs import STEPS, step_names, verify_jobs
 
 REPO = "Constantine3/rjaq"
@@ -282,7 +284,75 @@ def check_source(repo, tree):
         subprocess.run([sys.executable, "-I", "scripts/check-dialect.py"], cwd=root, check=True)
 
 
-def compose(repo, base, selection, staged=None):
+def git_bytes(repo, *args, data=None):
+    return subprocess.check_output(["git", *args], cwd=repo, input=data)
+
+
+def paired_tree(repo, current, head, conflict, number):
+    tree, *paths = conflict.removesuffix("\0").split("\0")
+    names = (*changelog_merge.PAGES, changelog_merge.REVIEW)
+    require(sorted(paths) == sorted(names), f"expected only the three paired changelog conflicts, got {paths!r}")
+    bases = git(repo, "merge-base", "--all", current, head).splitlines()
+    require(len(bases) == 1, "expected exactly one merge base for paired changelogs")
+
+    def snapshot(commit):
+        files = {}
+        for row in git(repo, "ls-tree", commit, "--", *names).splitlines():
+            mode, kind, oid, name = row.split()
+            require(kind == "blob" and mode in ("100644", "100755"), f"{name} must be a regular file")
+            files[name] = mode, git_bytes(repo, "cat-file", "blob", sha(oid))
+        return files
+
+    # Read only Git blobs. Link checks and the resolver use the trusted checkout.
+    base, left, right = map(snapshot, (bases[0], current, head))
+    with chdir(ROOT):
+        files, diff = changelog_merge.propose([base], left, right)
+
+    # Retain Git's clean merges, including subtrees and arbitrary path bytes.
+    # Rebuild only the root tree, without an index, checkout or content filters.
+    entries = {}
+    for row in git_bytes(repo, "ls-tree", "-z", sha(tree)).removesuffix(b"\0").split(b"\0"):
+        meta, name = row.split(b"\t", 1)
+        entries[name] = meta
+    blobs = {}
+    for name in names:
+        mode, data = files[name]
+        prefix = f"{mode} blob ".encode()
+        require(entries.get(name.encode(), b"").startswith(prefix), f"unexpected conflicted entry for {name}")
+        oid = sha(git_bytes(repo, "hash-object", "-w", "--stdin", data=data).decode().strip())
+        entries[name.encode()] = prefix + oid.encode()
+        blobs[name] = oid
+    root = b"".join(meta + b"\t" + name + b"\0" for name, meta in entries.items())
+    candidate = sha(git_bytes(repo, "mktree", "-z", data=root).decode().strip())
+    if number is not None:
+        print(f"#{number} paired changelogs against {bases[0]}")
+        print(diff, end="")
+        for name, oid in blobs.items():
+            print(f"{oid} {name}")
+        print(f"#{number} candidate tree {candidate}")
+    return candidate
+
+
+def merge_step(repo, current, head, *, paired=False, preview=None):
+    """Rebuild a single tree. Pass a PR number as preview to show a proposal."""
+    flags = ("--name-only", "-z", "--no-messages") if paired else ()
+    try:
+        return sha(git(repo, "merge-tree", "--write-tree", *flags, current, head).removesuffix("\0"))
+    except subprocess.CalledProcessError as exc:
+        if not paired or exc.returncode != 1:
+            raise ValueError(f"merge conflict\n{exc.output}") from exc
+        return paired_tree(repo, current, head, exc.output, preview)
+
+
+def compose(repo, base, selection, staged=None, *, paired=False):
+    if paired:
+        # A successful merge after another member can hide a conflict with main.
+        # Check every head independently before making even the first proposal.
+        for number, head in selection.items():
+            try:
+                merge_step(repo, base, head)
+            except ValueError as exc:
+                raise ValueError(f"#{number} conflicts with main, update that PR first") from exc
     current = base
     merges = []
     if staged:
@@ -291,9 +361,9 @@ def compose(repo, base, selection, staged=None):
     results = {}
     for index, (number, head) in enumerate(selection.items()):
         try:
-            tree = sha(git(repo, "merge-tree", "--write-tree", current, head))
-        except subprocess.CalledProcessError as exc:
-            raise ValueError(f"conflict at #{number}\n{exc.output}") from exc
+            tree = merge_step(repo, current, head, paired=paired, preview=number)
+        except ValueError as exc:
+            raise ValueError(f"#{number} {exc}") from exc
         require(tree != git(repo, "rev-parse", f"{current}^{{tree}}"), f"#{number} made no change")
         require(not git(repo, "diff", "--name-only", current, tree, "--", ".github/workflows"),
                 "review and land workflow changes separately")
@@ -309,6 +379,12 @@ def compose(repo, base, selection, staged=None):
         results[number] = tree
         current = commit
     return current, results
+
+
+def paired_confirmation(base, selection, trees):
+    # Temporary merge commits carry timestamps. Review their trees and inputs instead.
+    manifest = [base, list(selection.items()), [trees[n] for n in selection]]
+    return hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
 
 
 def branch_name(base, selection):
@@ -418,6 +494,11 @@ def land(base, batch, tree):
 
 
 def run(args):
+    preview = getattr(args, "preview_paired", False)
+    confirmation = getattr(args, "confirm_paired", None)
+    require(not (preview and args.apply), "--preview-paired cannot write")
+    require(confirmation is None or args.apply, "use --confirm-paired with --apply")
+    paired = preview or confirmation is not None
     base = sha(args.base)
     selection = members(args.members)
     branch = branch_name(base, selection)
@@ -432,13 +513,20 @@ def run(args):
     with tempfile.TemporaryDirectory(prefix="rjaq-queue-") as tmp:
         fetch(tmp, base, selection, batch, recovery)
         staged = args.head if recovery or batch else None
-        head, trees = compose(tmp, base, selection, staged)
+        head, trees = compose(tmp, base, selection, staged, paired=paired)
         for n, tree in trees.items():
             print(f"#{n} {selection[n]} -> {tree}")
         final_tree = trees[next(reversed(trees))]
         if batch:
             require(git(tmp, "show", "-s", "--format=%P %T", "refs/queue/test-merge")
                     == f"{base} {head} {final_tree}", "GitHub test merge differs from the reviewed batch")
+
+        if paired:
+            digest = paired_confirmation(base, selection, trees)
+            if args.apply:
+                require(confirmation == digest, "paired confirmation differs, review a fresh preview")
+            else:
+                print(f"Paired confirmation for {base} {digest}")
 
         def check_history(result):
             return find_staged_pr(tmp, base, selection, branch, head, ready, result)
@@ -480,7 +568,8 @@ def run(args):
         require(pr["head"]["sha"] == head and pr["base"]["sha"] == base, "unexpected batch refs")
         print(pr["html_url"])
         print(f"After reviewing the combined PR, preview with\npython3 scripts/merge_queue.py land "
-              f"--pr {pr['number']} --head {head} --base {base} " + " ".join(args.members))
+              f"--pr {pr['number']} --head {head} --base {base} " + " ".join(args.members)
+              + (" --preview-paired" if paired else ""))
 
 
 def main():
@@ -491,6 +580,9 @@ def main():
         cmd.add_argument("--base", required=True, help="exact current main SHA")
         cmd.add_argument("members", nargs="+", metavar="NUMBER@HEAD", help="ordered, approved PR heads")
         cmd.add_argument("--apply", action="store_true", help="perform the reviewed operation")
+        pairing = cmd.add_mutually_exclusive_group()
+        pairing.add_argument("--preview-paired", action="store_true", help="preview paired changelog conflicts")
+        pairing.add_argument("--confirm-paired", metavar="SHA256", help="apply the reviewed paired trees with --apply")
         if mode == "land":
             cmd.add_argument("--pr", type=int, required=True, help="integration PR number")
         if mode in ("recover", "land"):
