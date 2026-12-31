@@ -57,6 +57,9 @@ src/cli_formats/cbor/digits.rt	decimal	0	6	1	684f7e844d958bbbfccdbb096eee0f610e7
 src/cli_formats/cbor/width.rt	decode	0	7	1	629eb1bf1953b48eec272963354de45b7bd67b8c893ce65484a73169906cdde8
 src/cli_formats/cbor/width.rt	encode	0	7	1	c5d24cdf46433a94265b6d728949df5c228ad31156aa314dcb66a06ac793f2c2
 src/cli_formats/rows.rt	escape	0	9	1	47aa3bb0a51d28fd1f1f7199e6be939a37aba71bacdc8397507fafdaa065accc
+src/cli_formats/rows.rt	impl RowLimit::before	0	4	0	8b30fccef6403e654055e1bb660829cabb08f1dcc7d3694fba9d52a204d8f927
+src/cli_formats/rows.rt	impl RowLimit::charge	0	4	0	1599e3111009fb3ecd3590e524a5183fef447b54daae529347d28eb761779216
+src/cli_formats/rows.rt	impl RowLimit::new	0	2	1	eca6ca1281124f369ac559dffa704daae95ce37f7fac679e4c006c610356eff5
 src/cli_formats/rows.rt	impl Scan::keep	0	1	1	677d4e8e5e2f648bf28cd24001d79e62146a58dcd8619e3afe03401610983e3b
 src/cli_formats/rows.rt	pending_cr_counts	0	2	1	42b0b04c177bcfec9023f8cb46aa5b50c0234a71869f74e6e01f174f0411c100
 src/cli_formats/text.rt	flow_space	0	1	1	d41cdcd84f891b75b45abe4f243658a97a5f9be4ea9285e248f56961b0888daf
