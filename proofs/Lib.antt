@@ -26,6 +26,13 @@ from Prim.Native.Nat use ◌-◌
 from native.List use drop-drop, length
 from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
 
+from std.List use append-nil, ◌++◌, [], ◌∷◌
+from Rattle.rjaq.crate.needs use file_error-returns-clause-prefix-goal
+
+pub file_error-returns-clause-prefix {𝓁} : file_error-returns-clause-prefix-goal {𝓁}
+file_error-returns-clause-prefix it plain nonempty =
+    grind_qf (append-nil ((it.args.path.now ++ [ 58, 32 ]) ++ it.args.failure.1))
+
 -- Advancing the suffix by one drops one more byte from the input.
 pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
 json-integer_prefix-loop-rest-preserved known =
