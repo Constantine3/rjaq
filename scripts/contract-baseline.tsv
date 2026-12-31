@@ -49,6 +49,8 @@ src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
 src/builtins.rt	json_text	0	1	0	33a0257a2edd0eba9cae7ff6038351118525fbda9910484ca2e5c0a922209244
 src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
+src/builtins.rt	selector	0	1	0	16f7378f9e22461f9534b11b137dbf6fc369199182a6ef2eb9bd724383a90092
+src/builtins.rt	selects	0	12	0	337c90d9deb25a89563de0b8d691a76cdde2834925d5ab956426fe3b9849e938
 src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
