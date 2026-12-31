@@ -1183,7 +1183,7 @@ def offline_steps(work):
         check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",
-        "streaming_paths.py", "upstream/test_log.py",
+        "jsonl_first_result_checks.py", "streaming_paths.py", "upstream/test_log.py",
     )
 
 
