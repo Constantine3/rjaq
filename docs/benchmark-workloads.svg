@@ -3,9 +3,9 @@
 <desc id="description">Median wall time and peak RSS by task. Underlined figures are minima.</desc>
 <rect width="1440" height="630" fill="#ffffff"/>
 <text x="12" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(a)</text>
-<text x="58" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Elapsed time (ms)</text>
+<text x="58" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Median elapsed time (ms)</text>
 <text x="753" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(b)</text>
-<text x="799" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Peak resident memory (MiB)</text>
+<text x="799" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="29" font-weight="700" text-anchor="start" fill="#182530">Median peak RSS (MiB)</text>
 <text x="85" y="160" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="700" text-anchor="end" fill="#b04318">rjaq</text>
 <text x="85" y="208" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">gojq</text>
 <text x="85" y="256" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jaq</text>

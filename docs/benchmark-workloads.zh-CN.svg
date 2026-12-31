@@ -3,9 +3,9 @@
 <desc id="description">每项任务的耗时和峰值常驻内存中位数。下划线标注各列最小值。</desc>
 <rect width="1440" height="630" fill="#ffffff"/>
 <text x="12" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(a)</text>
-<text x="58" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="27" font-weight="700" text-anchor="start" fill="#182530">整批耗时（ms）</text>
+<text x="58" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="27" font-weight="700" text-anchor="start" fill="#182530">整批耗时中位数（ms）</text>
 <text x="753" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="30" font-weight="700" text-anchor="start" fill="#182530">(b)</text>
-<text x="799" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="27" font-weight="700" text-anchor="start" fill="#182530">峰值常驻内存（MiB）</text>
+<text x="799" y="39" font-family="Liberation Serif,Times New Roman,Noto Serif CJK SC,serif" font-size="27" font-weight="700" text-anchor="start" fill="#182530">峰值常驻内存中位数（MiB）</text>
 <text x="85" y="160" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="700" text-anchor="end" fill="#b04318">rjaq</text>
 <text x="85" y="208" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">gojq</text>
 <text x="85" y="256" font-family="Liberation Mono,Consolas,monospace" font-size="24" font-weight="400" text-anchor="end" fill="#182530">jaq</text>

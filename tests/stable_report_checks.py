@@ -3,10 +3,12 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+from math import log
 import os
 from pathlib import Path
 import runpy
 import shutil
+from statistics import median
 import sys
 import tempfile
 import unittest
@@ -21,7 +23,7 @@ from stable_evidence import CLI, TOOLS, WORKLOADS, read_comparison
 from stable_evidence_checks import fixture as recorded_fixture
 
 
-def fixture():
+def fixture(directory=benchmark_latency.LEGACY):
     # Display-only data. No published artifact, installer or benchmark is needed.
     rows = [
         dict(tool="rjaq", ms=21.25, mib=3.125, status="verified", detail=["Verified", "已核验"]),
@@ -32,8 +34,8 @@ def fixture():
         dict(tool="excluded", status="excluded", detail=["No executable", "无可用程序"]),
         dict(tool="error", status="failed", detail=["Exit 139", "退出码 139"]),
     ]
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
         data = read_comparison(root, *recorded_fixture(root))
     for row in rows[:2]:
         row["ranges"] = {k: (row[k] / 2, row[k] * 2) for k in ("ms", "mib")}
@@ -45,8 +47,9 @@ def fixture():
             group["rows"].extend(dict(rows[2], tool=name) for name in CLI if name not in ("rjaq", "qj"))
         else:
             group["rows"] = rows
-    header = json.loads((ROOT / "docs" / benchmark_latency.MANIFEST).read_bytes())
-    data["cli"].update({name: tool for name, tool in header["tools"].items() if name != "jaq"})
+    header = json.loads((ROOT / "docs" / directory / "manifest.json").read_bytes())
+    data["cli"].update({name: tool for name, tool in header["tools"].items()
+                        if name != "jaq" or directory != benchmark_latency.LEGACY})
     data["cpus"] = header["affinity"]
     return data
 
@@ -64,7 +67,9 @@ class DisplayChecks(unittest.TestCase):
         self.data = fixture()
         Path("scripts").mkdir()
         shutil.copy(ROOT / "scripts/benchmark-history.tsv", "scripts")
-        source = Path("docs") / benchmark_latency.DIRECTORY
+        # Keep the fixed numeric regression cases on the original, immutable capture.
+        benchmark_latency.ACTIVE.write_text(benchmark_latency.LEGACY + "\n")
+        source = Path("docs") / benchmark_latency.LEGACY
         shutil.copytree(ROOT / source, source)
 
     def test_same_filter_excludes_native_and_failed_controls(self):
@@ -97,6 +102,12 @@ class DisplayChecks(unittest.TestCase):
             shutil.copytree(ROOT / folder, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         for path in [*ROOT.glob("*.md"), *ROOT.glob("*.i18n.json"), ROOT / "LICENSE", ROOT / "BUILD.bazel"]:
             shutil.copy(path, ".")
+        # This integration case uses the checkout's current links and review records.
+        self.data = fixture(benchmark_latency.active_directory())
+        latency = benchmark_latency.load_latency(self.data)
+        timings = latency["samples"]["rjaq"]["first"]
+        reading = median(timings)
+        p95 = sorted(timings)[94]
         for path in Path("docs").glob("stable-*-benchmarks*.svg"):
             path.unlink()
         Path("docs", TOOLS).touch()
@@ -112,8 +123,9 @@ class DisplayChecks(unittest.TestCase):
         pictures = list(Path("docs").glob("stable-*-benchmarks*.svg"))
         self.assertEqual(len(pictures), 2 * len(self.data["groups"]))
         for page in self.homes:
-            self.assertIn("0.73 ms", page.read_text())
-            self.assertNotIn("21.25", page.read_text())
+            self.assertIn(f"**{reading:.2f} ms**", page.read_text())
+            self.assertIn(f"P95{' 为' if 'zh-CN' in page.name else ''} **{p95:.2f} ms**", page.read_text())
+            self.assertNotIn("21.25 MiB", page.read_text())
         for suffix in ("", ".zh-CN"):
             report = Path(f"docs/stable-comparison{suffix}.md").read_text()
             self.assertIn("| fast | 15.75 | 6.75 |", report)
@@ -183,9 +195,16 @@ class DisplayChecks(unittest.TestCase):
             for radius in ("2.25", "2.6"):
                 self.assertEqual(sum(dot.get("r") == radius for dot in dots), 700)
             labels = [node.text for node in first.findall(".//{*}text")]
-            for value in ("0.73", "0.79", "57.18", "5.14", "12.14"):
+            for value in ("0.73", "0.79", "57.18", "61.52", "5.14", "5.45"):
                 self.assertIn(value, labels)
+            self.assertEqual([s for s in labels if s in ("P50", "P95")], ["P50", "P95"] * 2)
+            self.assertNotIn("12.14", labels)
+            self.assertNotRegex(" ".join(first.getroot().itertext()), r"(?i)\brun\s+\d+|第\s*\d+\s*次")
             matrix = ElementTree.parse(f"docs/benchmark-workloads{suffix}.svg")
+            headings = [n.text for n in matrix.findall("{*}text")
+                        if n.text.startswith(("Median ", "整批耗时", "峰值常驻内存"))]
+            self.assertEqual(len(headings), 2)
+            self.assertTrue(all(("中位数" if suffix else "Median") in s for s in headings))
             cells = matrix.findall("{*}g")
             self.assertEqual(len(cells), 5 * 2 * 2)
             winners = [g.find("{*}text").text for g in cells if g.find("{*}path") is not None]
@@ -200,9 +219,44 @@ class DisplayChecks(unittest.TestCase):
             self.assertEqual(rows, [["rjaq", "3.12"], ["qj", "6.75"]])
             self.assertNotRegex(image.read_text(), r"21\.25|15\.75|1\.2\.3|mismatch|unsupported")
 
+    def test_latency_tails_stay_in_both_plots_without_callouts(self):
+        latency = benchmark_latency.load_latency(self.data)
+        # Different runs have the largest first and total times. Neither is a percentile.
+        times = latency["samples"]["qj"]
+        times["first"] = [14.0] + [1.0] * 50 + [2.0] * 44 + [3.0] + [4.0] * 4
+        times["full"] = [30.0] * 50 + [31.0] * 44 + [32.0] + [33.0] * 4 + [204.25]
+        self.assertEqual(benchmark_latency.percentiles(times["first"]), (1.5, 3.0))
+        self.assertEqual(benchmark_latency.percentiles(times["full"]), (30.5, 32.0))
+        with self.assertRaisesRegex(ValueError, "all latency trials"):
+            benchmark_latency.percentiles(times["first"][1:])
+        for zh in (False, True):
+            chart = ElementTree.fromstring(stable_report.latency_chart(latency, zh))
+            groups = [node for node in chart.findall("{*}g") if node.find("{*}title").text.startswith("qj ")]
+            scatter, distribution = groups
+            for group in groups:
+                dots = group.findall("{*}circle")
+                self.assertEqual(len(dots), 100)
+                self.assertGreater(float(dots[0].get("fill-opacity")), 0)
+                self.assertLess(float(dots[0].get("fill-opacity")), float(dots[1].get("fill-opacity")))
+                self.assertEqual(dots[0], max(dots, key=lambda dot: float(dot.get("cx"))))
+            # The late completion must remain paired with the last first-result observation.
+            paired = scatter.findall("{*}circle")
+            self.assertEqual(paired[-1], min(paired, key=lambda dot: float(dot.get("cy"))))
+            labels = [node.text for node in chart.findall(".//{*}text")]
+            self.assertNotIn("14.00", labels)
+            self.assertNotIn("204.25", labels)
+            row = list(chart).index(distribution)
+            self.assertEqual([node.text for node in list(chart)[row + 1:row + 5]],
+                             ["1.50", "3.00", "30.50", "32.00"])
+            _, bar, triangle = distribution.findall("{*}path")
+            for mark, expected in ((bar, 1.5), (triangle, 3.0)):
+                x = float(mark.get("d").split(",")[0][1:])
+                self.assertAlmostEqual(x, 749 + (1066 - 749) * log(expected / 0.45) / log(15.4 / 0.45), places=3)
+
     def test_latency_rejects_wrong_artifacts_and_tampered_samples(self):
-        manifest = Path("docs") / benchmark_latency.MANIFEST
-        samples = Path("docs") / benchmark_latency.RAW
+        root = Path("docs") / benchmark_latency.LEGACY
+        manifest = root / "manifest.json"
+        samples = root / "samples.jsonl"
         for path in (samples, manifest):
             raw = path.read_bytes()
             path.write_bytes(raw + b" ")
@@ -224,17 +278,36 @@ class DisplayChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from stable"):
             stable_report.comparison(self.data, write=True)
 
-    def test_no_unreviewed_axes_or_mixed_workloads(self):
+    def test_axis_expansion_and_mixed_workloads(self):
         latency = benchmark_latency.load_latency(self.data)
         latency["samples"]["qj"]["first"][0] = 18
-        with self.assertRaisesRegex(ValueError, "axis limits"):
-            stable_report.latency_chart(latency, False)
+        latency["samples"]["qj"]["full"][0] = 540
+        latency["samples"]["rjaq"]["first"][1] = 0.2
+        chart = ElementTree.fromstring(stable_report.latency_chart(latency, False))
+        dots = chart.findall(".//{*}circle")
+        for dot in dots:
+            x, y = float(dot.get("cx")), float(dot.get("cy"))
+            if dot.get("r") == "2.6":
+                self.assertTrue(749 <= x <= 1066)
+            else:
+                self.assertTrue(103 <= x <= 600 and 83 <= y <= 450)
+        self.assertNotIn("18.00", [label.text for label in chart.findall(".//{*}text")])
+        for radius, left, right in (("2.25", 103, 600), ("2.6", 749, 1066)):
+            xs = [float(dot.get("cx")) for dot in dots if dot.get("r") == radius]
+            self.assertEqual(len(xs), 700)
+            self.assertAlmostEqual(max(xs), left + (right - left) * log(18 / 0.18) / log(19.8 / 0.18), places=3)
+        latency = benchmark_latency.load_latency(self.data)
         # A single tool can win both metrics. The boundary must follow it.
         latency["samples"]["qj"]["first"] = [0.5] * 100
         chart = ElementTree.fromstring(stable_report.latency_chart(latency, False))
         boundary, = [p for p in chart.findall("{*}path") if p.get("stroke-dasharray") == "8 5"]
         self.assertEqual(boundary.get("d").count("H"), 1)
         group = next(g for g in self.data["groups"] if g["id"] == "projection")
+        group["rows"][1]["mib"] = 4096
+        chart = ElementTree.fromstring(stable_report.workloads_chart(self.data, False))
+        labels = [node.text for node in chart.findall(".//{*}text")]
+        self.assertIn("4096.00", labels)
+        self.assertIn("1048576×", labels)
         for key, invalid in (("cores", 1), ("runs", 3), ("mode", "native"), ("transport", "pipe"),
                              ("rows", group["rows"][:-1])):
             with patch.dict(group, {key: invalid}), self.assertRaisesRegex(ValueError, "comparison group"):
@@ -283,7 +356,7 @@ class DisplayChecks(unittest.TestCase):
     def test_same_invention_in_both_languages(self):
         stable_report.comparison(self.data, write=True)
         originals = [page.read_text() for page in self.homes]
-        for old, new in [("0.73 ms", "0.01 ms"), ("40,000", "30,013"), ("JSONL", "BFCL"),
+        for old, new in [("0.73 ms", "0.01 ms"), ("0.79 ms", "0.01 ms"), ("40,000", "30,013"), ("JSONL", "BFCL"),
                          (".usage.total_tokens", ".usage.other"), ("AMD EPYC", "AMD EPYC · fastest")]:
             with self.subTest(change=new):
                 for path, text in zip(self.homes, originals):

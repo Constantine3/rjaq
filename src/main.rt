@@ -467,12 +467,54 @@ impl Write for Counted<'_> {
     fn flush(&mut self) -> io::Result<()> { self.out.flush() }
 }
 
-fn file_error(path: &str, opts: &Options, report: &mut Diagnostic, (code, e): Failure) -> Failure {
+fn file_error(path: &str, opts: &Options, report: &mut Diagnostic, failure: Failure) -> Failure
+    ensures status { result.0 ≡ failure.0 }
+    ensures json { opts.now.json_errors ≡ true → report.new.file ≡ Some path.now × result.1 ≡ failure.1 }
+    ensures plain { opts.now.json_errors ≡ false → report.new.file ≡ report.old.file }
+    ensures empty { failure.1 ≡ [] → result.1 ≡ [] }
+    ensures prefix { opts.now.json_errors ≡ false → failure.1 ≢ [] → result.1 ≡ (path.now ++ [ 58, 32 ]) ++ failure.1 }
+    ensures category { report.new.category ≡ report.old.category }
+    ensures code { report.new.code ≡ report.old.code }
+    ensures byte { report.new.byte ≡ report.old.byte }
+    ensures log { report.new.input ≡ report.old.input }
+{
+    let (code, e) = failure;
     if opts.json_errors { report.file = Some(path.to_string()); }
     if e.is_empty() || opts.json_errors {
         (code, e)
     } else {
         (code, format!("{}: {}", path, e))
+    }
+}
+
+#[test]
+#[unconfined]
+fn file_error_separates_json_context_from_plain_text() {
+    for json_errors in [false, true] {
+        let mut opts = Options::default();
+        opts.json_errors = json_errors;
+        for (status, path, text, plain) in [
+            (2, "", "", ""),
+            (5, "雪", "", ""),
+            (3, "", "bad", ": bad"),
+            (5, "雪", "雪: é", "雪: 雪: é"),
+        ] {
+            let mut report = Diagnostic::new();
+            report.file = Some("prior".to_string());
+            report.category = "evaluation";
+            report.code = Some("old");
+            report.byte = Some(17);
+            report.input = InputLog::enabled();
+            report.input.record("bad row", None, None);
+            let error = file_error(path, &opts, &mut report, (status, text.to_string()));
+            assert_eq!(error.0, status);
+            assert_eq!(error.1, if json_errors { text } else { plain });
+            assert_eq!(report.file.as_deref(), Some(if json_errors { path } else { "prior" }));
+            assert_eq!(report.category, "evaluation");
+            assert_eq!(report.code, Some("old"));
+            assert_eq!(report.byte, Some(17));
+            assert!(report.input.take().is_some());
+        }
     }
 }
 
