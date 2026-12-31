@@ -35,7 +35,19 @@ fn to_number(v: &Value) -> ResultValue {
     Err(format!("cannot parse {} as number", diagnostic(v)))
 }
 
-fn to_boolean(v: &Value) -> ResultValue {
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+
+// The Value model distinguishes false (1), true (2) and Str (7).
+fn to_boolean(v: &Value) -> ResultValue
+    ensures boolean { 1 ≤ v.now.0 → v.now.0 ≤ 2 → result ≡ Ok v.now }
+    ensures yes { v.now ≡ (7, [ 116, 114, 117, 101 ]) → result ≡ Ok (2, []) }
+    ensures no { v.now ≡ (7, [ 102, 97, 108, 115, 101 ]) → result ≡ Ok (1, []) }
+    ensures spelling {
+        v.now.0 ≡ 7 → text_eq v.now.1 [ 116, 114, 117, 101 ] ≡ false →
+        text_eq v.now.1 [ 102, 97, 108, 115, 101 ] ≡ false → (e : _) × result ≡ Err e
+    }
+    ensures other { v.now.0 ≢ 1 → v.now.0 ≢ 2 → v.now.0 ≢ 7 → (e : _) × result ≡ Err e }
+{
     match v {
         Bool(_) => Ok(v.clone()),
         Str(s) if s.as_str() == "true" => Ok(Bool(true)),
@@ -44,12 +56,44 @@ fn to_boolean(v: &Value) -> ResultValue {
     }
 }
 
-pub(super) fn bytes(v: &Value) -> Result<&[u8], String> {
+pub(super) fn bytes(v: &Value) -> Result<&[u8], String>
+    ensures payload { 7 ≤ v.now.0 → v.now.0 ≤ 9 → (b : _) × result ≡ Ok b × b.now ≡ v.now.1 }
+    ensures other { v.now.0 ≢ 7 → v.now.0 ≢ 8 → v.now.0 ≢ 9 → (e : _) × result ≡ Err e }
+{
     match v {
         Str(s) => Ok(s.as_bytes()),
         Raw(b) | Bytes(b) => Ok(b),
         _ => Err(type_error(v, "string")),
     }
+}
+
+#[test]
+fn boolean_parsing_requires_exact_text_or_a_boolean() {
+    for (text, expected) in [("true", true), ("false", false)] {
+        for input in [Bool(expected), Str(text.to_string())] {
+            assert!(matches!(to_boolean(&input), Ok(Bool(b)) if b == expected));
+        }
+    }
+    for value in [
+        Str("TRUE".to_string()), Str(" true ".to_string()), Str("false\n".to_string()),
+        Raw(b"true".to_vec()), Raw(vec![255]), Bytes(b"false".to_vec()), Null, Int(0),
+    ] {
+        assert!(to_boolean(&value).is_err());
+    }
+    assert!(matches!(apply("toboolean", &[], &Str("TRUE".to_string())),
+        Err(e) if e == "cannot parse \"TRUE\" as boolean"));
+}
+
+#[test]
+fn prefix_and_suffix_use_the_original_bytes() {
+    let text = "雪";
+    assert!(matches!(bytes(&Str(text.to_string())), Ok(b) if b == text.as_bytes()));
+    for value in [Raw(vec![255, 0]), Bytes(vec![255, 0])] {
+        assert!(matches!(bytes(&value), Ok([255, 0])));
+        assert!(matches!(apply("startswith", &[Bytes(vec![255])], &value), Ok(Bool(true))));
+        assert!(matches!(apply("endswith", &[Raw(vec![0])], &value), Ok(Bool(true))));
+    }
+    assert!(matches!(bytes(&Int(0)), Err(e) if e == "cannot use 0 as string"));
 }
 
 fn append_bytes(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {

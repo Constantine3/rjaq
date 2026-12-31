@@ -56,7 +56,17 @@ fn half(bits: u16) -> f64 {
     }
 }
 
-fn signed(n: u64, negative: bool) -> Value {
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural, of_integer };
+
+// The Value model keeps Big's decimal bytes but only the tag for Int.
+#[total]
+fn signed(n: u64, negative: bool) -> Value
+    ensures small { n < 2 ^ 63 → result.0 ≡ 3 }
+    ensures positive { 2 ^ 63 ≤ n → negative ≡ false → result ≡ (4, of_natural n) }
+    ensures negative_big {
+        2 ^ 63 ≤ n → negative ≡ true → result ≡ (4, of_integer (pos 0 -ℤ pos n -ℤ pos 1))
+    }
+{
     if n <= i64::MAX as u64 {
         Value::Int(if negative { !(n as i64) } else { n as i64 })
     } else {
@@ -303,7 +313,10 @@ fn data(out: &mut Vec<u8>, major: u8, bytes: &[u8])
     out.extend_from_slice(bytes);
 }
 
-fn significand(bits: u64) -> u64 {
+#[total]
+fn significand(bits: u64) -> u64
+    ensures fraction { result ≡ bits % (2 ^ 52) + 2 ^ 52 }
+{
     (bits & 0x000f_ffff_ffff_ffff) | (1u64 << 52)
 }
 
@@ -413,6 +426,48 @@ fn write_value(out: &mut Vec<u8>, v: &Value, key: bool) -> Result<(), String> {
 
 pub(super) fn write(out: &mut Vec<u8>, v: &Value) -> Result<(), String> {
     write_value(out, v, false)
+}
+
+#[test]
+fn signed_integers_round_trip_across_the_machine_limit() {
+    let cutoff = i64::MAX as u64;
+    for n in [0, cutoff, cutoff + 1, u64::MAX] {
+        for negative in [false, true] {
+            let expected = if negative { -1i128 - n as i128 } else { n as i128 };
+            let original = signed(n, negative);
+            let mut data = Vec::new();
+            write(&mut data, &original).unwrap();
+            let mut reader = std::io::Cursor::new(data);
+            let decoded = next(&mut reader).unwrap().unwrap();
+            assert!(matches!(next(&mut reader), Ok(None)));
+            for value in [original, decoded] {
+                if n <= cutoff {
+                    assert!(matches!(value, Value::Int(i) if i as i128 == expected));
+                } else {
+                    assert!(matches!(value, Value::Big(s) if s == expected.to_string()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn significand_keeps_the_fraction_for_short_subnormals() {
+    let hidden = 1u64 << 52;
+    for fraction in [0, 1, 0x1234_5678, 0x1234_5679, hidden - 1] {
+        for header in [0u64, 1, 1023, 2046, 2047, 2048, 4095] {
+            assert_eq!(significand((header << 52) | fraction), hidden.checked_add(fraction).unwrap());
+        }
+    }
+    for (exponent, expected) in [(999u64, vec![0xf9, 0, 1]), (874, vec![0xfa, 0, 0, 0, 1])] {
+        let bits = exponent << 52;
+        let mut out = Vec::new();
+        float(&mut out, f64::from_bits(bits));
+        assert_eq!(out, expected);
+        out.clear();
+        float(&mut out, f64::from_bits(bits | 1));
+        assert!(matches!(out.first(), Some(0xfb)));
+    }
 }
 
 #[test]
