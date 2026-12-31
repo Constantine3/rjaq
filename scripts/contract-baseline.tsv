@@ -108,6 +108,9 @@ src/cli_formats/xml.rt	name_extra	0	1	1	a83745b00a5025b52bf2a39b6b384a6c3aaf25e7
 src/cli_formats/xml.rt	name_start	0	1	1	831e3cdc147e75b32feb4b093ebb1cd7d547d3c05fd5f45102ad8c03eaec0db4
 src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b63434245418a63992c27
 src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
+src/cli_modules.rt	impl Header < '_ >::advance	0	2	1	d43e7f1af9393f419accd6b1d67dda479a326bf758beb723e1a28cfd61aca4d8
+src/cli_modules.rt	impl Header < '_ >::location	0	2	1	9d7122e76daeac0c6ccb17a2835e323c996811008c74fa6b3ebdcc4f958f4eab
+src/cli_modules.rt	impl Header < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4cc3d94cebbac7e56adee387e92535
 src/cli_modules.rt	impl Header < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/cursor.rt	advance	0	5	1	aa68805fa203465c01f5aca69194c4dee553a70c718e2b45c90ef80da874f621
 src/cursor.rt	deeper	0	3	1	af72955dc284abd94f20533ae3bff061485f5086b0795626c2a62ed2660a7e2a
