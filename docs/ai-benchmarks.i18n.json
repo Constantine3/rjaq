@@ -796,7 +796,15 @@
       "Measuring rjaq on AI logs [1]",
       "[Counting outcomes under a grouping budget](benchmark-history/repeated-counts.md#counting-outcomes-under-a-grouping-budget) [1]"
     ],
-    "en": "99212928963f32e3dd0dfb8e41d1c81be637a6426dce2c17952eef952e317617",
-    "zh-CN": "bd20043c466b460aa1d1611bf70198a305adc56f526696ce58e115449d827657"
+    "en": "ba405cc52992407755d11732e38f3be50ed62825227a6eac071da96f1949e737",
+    "zh-CN": "bc6935bec1b1dae4773cf4f17a45c4dc5f762403ab18a749ccf1b540b9eec29b"
+  },
+  {
+    "path": [
+      "Measuring rjaq on AI logs [1]",
+      "[Keeping space for conditional counts](benchmark-history/repeated-counts.md#keeping-space-for-conditional-counts) [1]"
+    ],
+    "en": "8eb7fec777d5ba1e2a9254f9c8f5550b2363a88a2d9f2acbca99d0a08eb9bec9",
+    "zh-CN": "867beb733f46e036ca509b601c9ad323ff6bf3ace5d7388068fcfa2bb023864f"
   }
 ]

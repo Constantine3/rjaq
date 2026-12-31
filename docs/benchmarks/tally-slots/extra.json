@@ -1,0 +1,750 @@
+{
+  "observed": "2026-12-31T06:58:03.670271+00:00",
+  "purpose": "Untimed checks for conditional counts on newline-delimited JSON.",
+  "tools": {
+    "nu": {
+      "project": "nushell/nushell",
+      "latest": "https://github.com/nushell/nushell/releases/latest",
+      "release": "https://github.com/nushell/nushell/releases/tag/0.118.0",
+      "tag": "0.118.0",
+      "build": "9d9b5bd62f818f160df11c0e6cea6482fb7459d0",
+      "published_at": "2026-12-19T23:36:30Z",
+      "observed": "2026-12-31T06:52:02.483858+00:00",
+      "documentation": "https://github.com/nushell/nushell/blob/9d9b5bd62f818f160df11c0e6cea6482fb7459d0/README.md",
+      "doc_sha256": "8894a1ff03997ae1e58190fac16fbc6876c1aa8f0ea593fa0dc65e4da20a0939",
+      "doc_blob": "0c9442b6050220c652a5a8a6c3e0d0d4a65f44b6",
+      "current_documentation": {
+        "build": "95959ae3d81eeaa54b761e1140cedce5066b54ac",
+        "observed": "2026-12-31T06:57:04.161068+00:00",
+        "source": "https://github.com/nushell/nushell/blob/95959ae3d81eeaa54b761e1140cedce5066b54ac/README.md",
+        "sha256": "d51c990ae78f25c00cf47250ffbbc6c0609ced3f5752544c0750f3be9b357451"
+      },
+      "other_sources": [
+        {
+          "source": "https://www.nushell.sh/commands/docs/from_json.html",
+          "sha256": "ae18a8f0f5c9e23830368cb30aaca59541f755a66e60567de1950b3df9eb9357",
+          "observed": "2026-12-31T06:52:04.231695+00:00"
+        },
+        {
+          "source": "https://www.nushell.sh/commands/docs/group-by.html",
+          "sha256": "932acd3bfe22b376c1275bc88424d211a7385dcb03a95f278ede2532b3dad0dc",
+          "observed": "2026-12-31T06:52:05.018865+00:00"
+        },
+        {
+          "source": "https://www.nushell.sh/commands/docs/to_json.html",
+          "sha256": "b0ee2f5d40bc75140bd38df5923c9ea1c7affea5f8efa1234f613c15e9a2e6ef",
+          "observed": "2026-12-31T06:52:05.453419+00:00"
+        },
+        {
+          "source": "https://www.nushell.sh/commands/docs/sort-by.html",
+          "sha256": "c600960c84ad254d0463ad27f4703b907f8de7ea660c8260fe393f6664d729d1",
+          "observed": "2026-12-31T06:52:06.672200+00:00"
+        }
+      ],
+      "url": "https://github.com/nushell/nushell/releases/download/0.118.0/nu-0.118.0-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "e092c5e6ce99401850b12cc7e8e7ff642c5f976db13130e2a2add7e4f2b87b56",
+      "archive_bytes": 115858611,
+      "manifest": "https://github.com/nushell/nushell/releases/expanded_assets/0.118.0",
+      "version_command": [
+        "nu",
+        "--version"
+      ],
+      "version_output": "0.118.0",
+      "member": "nu-0.118.0-x86_64-unknown-linux-musl/nu",
+      "sha256": "bd0fb346d82751ac3461dfd5d51e23ca27e629bff68c209c179c7825d9c72c79",
+      "build_id": "dcc9b3ce90aa1cc9b03ba51699706704bbc1bb9f",
+      "checksums": {
+        "url": "https://github.com/nushell/nushell/releases/download/0.118.0/SHA256SUMS",
+        "sha256": "e5003ed22f5c4491b9a732e12d401b3d533044727ce5615d3d44f8a457bc3316"
+      },
+      "scope": "native-stdin-file",
+      "decision": "Measure the strict JSONL query. Sort missing keys first, then sort by model. The four valid controls match exactly. The malformed tail fails with empty stdout."
+    },
+    "jonq": {
+      "project": "duriantaco/jonq",
+      "latest": "https://github.com/duriantaco/jonq/releases/latest",
+      "release": "https://github.com/duriantaco/jonq/releases/tag/v0.3.4",
+      "tag": "v0.3.4",
+      "build": "78f3ff06c48b456d573f589558d34771fd9137f0",
+      "published_at": "2026-04-30T01:08:34Z",
+      "observed": "2026-12-31T06:52:03.224360+00:00",
+      "documentation": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/README.md#L134-L156",
+      "doc_sha256": "27f3b3ce624b12d86b6c11934a8b2464d316f446ea584b9376b473d054672329",
+      "doc_blob": "065a0c249585aae7cfccd4018a628b2c543faf98",
+      "current_documentation": {
+        "build": "0a761a6498ccb5460fd51199eaad126da9b54f9f",
+        "observed": "2026-12-31T06:57:04.359894+00:00",
+        "source": "https://github.com/duriantaco/jonq/blob/0a761a6498ccb5460fd51199eaad126da9b54f9f/README.md",
+        "sha256": "8205e0138e2f702016a6b16b538f9dda66733af89237e6af2d2e8124a227e647"
+      },
+      "other_sources": [
+        {
+          "source": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/jonq/generator.py#L94-L148",
+          "sha256": "8ae70b58744ec067df2a21dcc1fa771c2ff919bf92b2862bdb9b7124df96f290",
+          "observed": "2026-12-31T06:57:09.641264+00:00"
+        }
+      ],
+      "url": "https://github.com/duriantaco/jonq/releases/download/v0.3.4/jonq-0.3.4-py3-none-any.whl",
+      "archive_sha256": "04dea0e0fe2b47587724bcfbc512d3c14a7d52dc55d21f543eb59c22f2aee65d",
+      "archive_bytes": 49202,
+      "manifest": "https://github.com/duriantaco/jonq/releases/expanded_assets/v0.3.4",
+      "version_command": [
+        "jonq",
+        "--version"
+      ],
+      "version_output": "jonq 0.3.4",
+      "pypi": "https://pypi.org/pypi/jonq/0.3.4/json",
+      "launcher": "from pathlib import Path\nimport sys, os\nhome=Path(__file__).resolve().parent\nos.environ['PATH']=str(home)+':/usr/bin:/bin'\nsys.path.insert(0,str(home.parent/'site'))\nfrom jonq.main import entrypoint\nsys.exit(entrypoint())\n",
+      "launcher_sha256": "64c1ff70d0eb0dc1531c8f8ca16ef4bbc6a866d511f7420b27d67834a0bfe550",
+      "prefix": [
+        "python3",
+        "-IBS",
+        "bin/jonq.py"
+      ],
+      "scope": "excluded",
+      "decision": "The jq-backed aggregate returned zero for Boolean sums and counted false values in count(resolved). The generated jq treats nested CASE and int expressions as field names. No verified conditional count."
+    },
+    "flatjsonl": {
+      "project": "vearutop/flatjsonl",
+      "latest": "https://github.com/vearutop/flatjsonl/releases/latest",
+      "release": "https://github.com/vearutop/flatjsonl/releases/tag/v0.10.8",
+      "tag": "v0.10.8",
+      "build": "af23716c5a658284a90333fb240582717eaacb01",
+      "published_at": "2026-12-11T15:30:21Z",
+      "observed": "2026-12-31T06:52:03.260231+00:00",
+      "documentation": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336",
+      "doc_sha256": "1d8bd3386edf8637d09864851e33e5ef80f48b401c990f782ebf245269177e66",
+      "doc_blob": "95cd79912caea5552875a63d5221c0c02e4c3f5c",
+      "current_documentation": {
+        "build": "af23716c5a658284a90333fb240582717eaacb01",
+        "observed": "2026-12-31T06:57:04.120756+00:00",
+        "source": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md",
+        "sha256": "1d8bd3386edf8637d09864851e33e5ef80f48b401c990f782ebf245269177e66"
+      },
+      "url": "https://github.com/vearutop/flatjsonl/releases/download/v0.10.8/linux_amd64.tar.gz",
+      "archive_sha256": "5f215a5e94e4c21e48d4630c72c75fa74cf8846000a635a91dc8d04526d43f21",
+      "archive_bytes": 17731407,
+      "manifest": "https://github.com/vearutop/flatjsonl/releases/expanded_assets/v0.10.8",
+      "version_command": [
+        "flatjsonl",
+        "-version"
+      ],
+      "version_output": "v0.10.8",
+      "member": "flatjsonl",
+      "sha256": "84adb635f68f4775a526ceaca7a9122265feeb0170cec2659dcb44c572298326",
+      "build_id": "a28686893294ac154fa2d2efa8d519ae19f9d64a",
+      "scope": "excluded",
+      "decision": "The native projection returned a model per row and progress text on stderr. Grouping the projection requires another program."
+    }
+  },
+  "source_only": {
+    "jqp": {
+      "project": "noahgorstein/jqp",
+      "latest": "https://github.com/noahgorstein/jqp/releases/latest",
+      "release": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+      "tag": "v0.9.0",
+      "build": "79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e",
+      "published_at": "2026-12-12T04:07:50Z",
+      "observed": "2026-12-31T06:52:04.932140+00:00",
+      "documentation": "https://github.com/noahgorstein/jqp/blob/79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e/README.md#L48-L66",
+      "doc_sha256": "91dfe64317279b3814101df4119d9ec6eef9f191c24ba66cabf7ea744af1573d",
+      "doc_blob": "0281d59ff7c12ac219774ce72374750462c8f924",
+      "current_documentation": {
+        "build": "374ba46615fe6c1d0228a1d3d9c94963b02e033e",
+        "observed": "2026-12-31T06:57:06.013262+00:00",
+        "source": "https://github.com/noahgorstein/jqp/blob/374ba46615fe6c1d0228a1d3d9c94963b02e033e/README.md#L90-L98",
+        "sha256": "064250675256c038ddb36601f3ba44550f76778751f29d8ac3ccbe3966fe6ab3"
+      },
+      "scope": "source-only",
+      "decision": "The release accepts an initial query in its terminal interface. Default-branch printResults still requires the user to quit. No unattended result command was identified."
+    },
+    "jless": {
+      "project": "PaulJuliusMartinez/jless",
+      "latest": "https://github.com/PaulJuliusMartinez/jless/releases/latest",
+      "release": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+      "tag": "v0.9.0",
+      "build": "21dd6100edb47145bb9570931bec29697bcd0d9b",
+      "published_at": "2023-07-17T02:51:34Z",
+      "observed": "2026-12-31T06:52:05.655435+00:00",
+      "documentation": "https://github.com/PaulJuliusMartinez/jless/blob/21dd6100edb47145bb9570931bec29697bcd0d9b/README.md#L3-L22",
+      "doc_sha256": "7aa58189b0911772fab4768387d41fae8339eaf380f2e6c20ef922662afc0a24",
+      "doc_blob": "3099f3b40c838ae4cbd55e1cfd18862fcfc40c3d",
+      "current_documentation": {
+        "build": "e6cdef719c7319020391d6bbf838ab272ce44cf0",
+        "observed": "2026-12-31T06:57:06.079950+00:00",
+        "source": "https://github.com/PaulJuliusMartinez/jless/blob/e6cdef719c7319020391d6bbf838ab272ce44cf0/README.md",
+        "sha256": "3faba8924979b060521467db7908e3470c241bf9193726f3fed4e20e87021b31"
+      },
+      "scope": "source-only",
+      "decision": "The documented viewer navigates and searches JSON. It provides no grouped-count command."
+    },
+    "gron": {
+      "project": "tomnomnom/gron",
+      "latest": "https://github.com/tomnomnom/gron/releases/latest",
+      "release": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+      "tag": "v0.7.1",
+      "build": "badf401da553eb41b7ffde4be6a64809ed0ed846",
+      "published_at": "2022-04-13T14:09:29Z",
+      "observed": "2026-12-31T06:53:23.999650+00:00",
+      "documentation": "https://github.com/tomnomnom/gron/blob/badf401da553eb41b7ffde4be6a64809ed0ed846/main.go#L53-L67",
+      "doc_sha256": "e2b4d509ff776e3bb66544ef41a24889d625b88d404bdeacdfb589c96917f568",
+      "doc_blob": "cde814bcdce93e7c29b9bb5c6775809825b282c6",
+      "current_documentation": {
+        "build": "88a6234ea2d0c487090988182ad9a7cdf6def924",
+        "observed": "2026-12-31T06:57:06.175725+00:00",
+        "source": "https://github.com/tomnomnom/gron/blob/88a6234ea2d0c487090988182ad9a7cdf6def924/main.go",
+        "sha256": "efae326d6896dde43811fb80a9d843d6fc2b9817689ef7a0bccfc74680864cbf"
+      },
+      "scope": "source-only",
+      "decision": "Stream mode flattens JSON to assignments or values. A second program would have to group and count."
+    },
+    "pyyaml": {
+      "project": "yaml/pyyaml",
+      "latest": "https://github.com/yaml/pyyaml/releases/latest",
+      "release": "https://github.com/yaml/pyyaml/releases/tag/6.0.5",
+      "tag": "6.0.5",
+      "build": "49e3d3a50246d84656b8670c10a5256119be9de8",
+      "published_at": "2026-12-15T00:29:26Z",
+      "observed": "2026-12-31T06:52:06.709025+00:00",
+      "documentation": "https://github.com/yaml/pyyaml/blob/49e3d3a50246d84656b8670c10a5256119be9de8/README.md#L1-L25",
+      "doc_sha256": "f51c6018a7778f7ab7f32d750eaed501a178e06e893fc1e4c0b9b32bf90cb45d",
+      "doc_blob": "7d01da248f46eafb3a54aa69d00f9ac071027736",
+      "current_documentation": {
+        "build": "a93e028b5f193cbd80e188f983fa2ff8d30c02f2",
+        "observed": "2026-12-31T06:57:07.890475+00:00",
+        "source": "https://github.com/yaml/pyyaml/blob/a93e028b5f193cbd80e188f983fa2ff8d30c02f2/README.md",
+        "sha256": "a4cf2535f29f3221cb95546aa8acac7d5050b202c66083a3b87a0b63ac15b1e0"
+      },
+      "pypi": "https://pypi.org/project/PyYAML/6.0.5/",
+      "scope": "source-only",
+      "decision": "The documented Python API parses and emits YAML. A caller would have to implement grouping and conditional counting."
+    }
+  },
+  "jonq_runtime": {
+    "jq": {
+      "project": "jqlang/jq",
+      "build": "34f7186b86743a083a589741b6cea95293524108",
+      "tag": "jq-1.8.2",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "observed": "2026-12-31T06:40:39.098615+00:00",
+      "documentation": "https://raw.githubusercontent.com/jqlang/jq/34f7186b86743a083a589741b6cea95293524108/README.md",
+      "doc_sha256": "8d8885652b071a412749c366eb960dd54e76ab3232a98826a14e9a44083df716",
+      "version_output": "jq-1.8.2"
+    },
+    "python": {
+      "version": "3.13.5",
+      "sha256": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+      "build_id": "03d0ec05e708ea98d617d5a1684401553f8f458b"
+    },
+    "orjson": {
+      "url": "https://files.pythonhosted.org/packages/45/46/f8d83189ff5b7b2ff225a58c5908618cc4e86afe09e65d17a30ac68c9da4/orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "name": "orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040",
+      "manifest": "https://pypi.org/pypi/orjson/3.13.0/json",
+      "version": "3.13.0",
+      "bytes": 130370,
+      "member": "orjson/orjson.cpython-313-x86_64-linux-gnu.so",
+      "binary_sha256": "6e99b08269e8b155d8131f0ec290db8f5d491638e8fc05f08cc138aaa6a8baa4",
+      "build_id": "45c762eded2818d12cf950582b0b601595d47f26"
+    },
+    "aiofiles": {
+      "url": "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+      "name": "aiofiles-25.1.0-py3-none-any.whl",
+      "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+      "manifest": "https://pypi.org/pypi/aiofiles/25.1.0/json",
+      "version": "25.1.0",
+      "bytes": 14668
+    }
+  },
+  "inputs": {
+    "boolean": {
+      "input_sha256": "f6eeab214daad9695f6c80c3fe97ec09075c3f22de70978fb22234fc1f6be6b6",
+      "input_bytes": 185,
+      "expected": "[{\"model\":\"a\",\"attempts\":2,\"solved\":1},{\"model\":\"aa\",\"attempts\":1,\"solved\":0},{\"model\":\"z\",\"attempts\":3,\"solved\":1}]\n",
+      "expected_sha256": "2fb72bfc770ab7e8a1ce80155e40c3e1130c1e45206b80f0c1f66bf6dd0e0741",
+      "input": "{\"model\":\"z\",\"resolved\":false}\n{\"model\":\"a\",\"resolved\":true}\n{\"model\":\"z\",\"resolved\":true}\n{\"model\":\"a\",\"resolved\":false}\n{\"model\":\"z\",\"resolved\":false}\n{\"model\":\"aa\",\"resolved\":false}\n"
+    },
+    "escaped": {
+      "input_sha256": "e06c0d386d7b28d58066f3372f850a445b72f5dfee5742b9159edfcb78133b76",
+      "input_bytes": 134,
+      "expected": "[{\"model\":\"a\\nb\",\"attempts\":1,\"solved\":0},{\"model\":\"a\\\"b\",\"attempts\":2,\"solved\":1},{\"model\":\"a\\\\b\",\"attempts\":1,\"solved\":1}]\n",
+      "expected_sha256": "8d85317f3cc4788657f24afd5843235a1585c111466a2f8f8dcfd360fa7a06b1",
+      "input": "{\"model\":\"a\\\"b\",\"resolved\":true}\n{\"model\":\"a\\\\b\",\"resolved\":true}\n{\"model\":\"a\\\"b\",\"resolved\":false}\n{\"model\":\"a\\nb\",\"resolved\":false}\n"
+    },
+    "missing": {
+      "input_sha256": "110c09d860b2ffa377ee0bef3b0a1ef4d013617682034caaf76e7b57b057a282",
+      "input_bytes": 98,
+      "expected": "[{\"model\":null,\"attempts\":2,\"solved\":1},{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":1,\"solved\":0}]\n",
+      "expected_sha256": "de6dca8bb53b3e908681868196e4555f07cf8f04cfd9079789b0703a44214297",
+      "input": "{\"resolved\":true}\n{\"model\":\"z\",\"resolved\":false}\n{\"model\":\"a\",\"resolved\":true}\n{\"resolved\":false}\n"
+    },
+    "truthy": {
+      "input_sha256": "cb7fc4977ca8198a1cebf0422761f0efa8281c32586a2ea85dd82bdadafd5156",
+      "input_bytes": 202,
+      "expected": "[{\"model\":\"x\",\"attempts\":7,\"solved\":5}]\n",
+      "expected_sha256": "f1b7934b7b889f5be42a83b939aa4b3508886e6d865140ab77604ea6b3273bef",
+      "input": "{\"model\":\"x\",\"resolved\":0}\n{\"model\":\"x\",\"resolved\":false}\n{\"model\":\"x\",\"resolved\":null}\n{\"model\":\"x\",\"resolved\":\"\"}\n{\"model\":\"x\",\"resolved\":{}}\n{\"model\":\"x\",\"resolved\":[]}\n{\"model\":\"x\",\"resolved\":true}\n"
+    },
+    "late": {
+      "input_sha256": "0dbe7caa19f3af3d185cefcc5e611975a2c46bb349841fa481975ebacd730fc7",
+      "input_bytes": 62819,
+      "expected": "",
+      "expected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build": "Use fixtures() in cases.py, retaining the malformed final row."
+    }
+  },
+  "method": {
+    "workloads": {
+      "path": "docs/benchmarks/conditional-counts/cases.py",
+      "sha256": "2e258b88f4425a7138c51f82aac18ed82d423b14f50fa2c56bb6742bf1df3c21"
+    },
+    "release_evidence": {
+      "path": "docs/benchmarks/conditional-counts/extra.json",
+      "sha256": "6884cc71894a11f39e8c9a493e9792e025e4f642d95c94c0879a6787cc875f1e"
+    },
+    "source_evidence": {
+      "path": "docs/benchmarks/repeated-counts/survey/source-only.json",
+      "sha256": "45ad5c5575b491a57bf2115a65afde94e1e35db71a401b9ceb1892ee0b549e1e"
+    },
+    "network_filter": {
+      "path": "docs/benchmarks/paired-builds/peers-json/run.py",
+      "sha256": "2d370f2f8ba596bf6cf21ef54f45569d903abbefd288a6e3f78a511891101987"
+    },
+    "environment": {
+      "path": "scripts/stable_trials.py",
+      "sha256": "ea90f0cf161074fa751c189663c6eb100fa161ad37a42429c73558a3866593dc"
+    },
+    "machine": "Linux x86_64",
+    "timeouts_s": 20,
+    "replay": "Use a fresh directory per invocation. Use environment(work) and isolate(). For file mode place input at in.jsonl. For stdin-file redirect a regular file. Install no plugins or profile. For jonq place the jq executable and supplied launcher in bin/, extract the three wheels unchanged into site/, and substitute the prefix for argv[0].",
+    "status": "All 18 archived command/case outputs reproduced, including failures. The four source-only releases and reviewed document blobs are unchanged. The two Nushell queries expose the difference in null ordering.",
+    "diagnostics": "In jonq errors, {tmp} and {nonce} replace ephemeral path components. An initial jonq count-sum probe timed out under the older repeated-counts filter. The paired-builds filter blocks external sockets while supporting local asyncio notifications. All listed probes completed with that filter.",
+    "exact": "Exit zero, expected stdout including LF, and empty stderr. The late case checks rejection and empty stdout separately. Generated jq filters are inspection output only."
+  },
+  "probe_count": 39,
+  "probes": {
+    "nu/conditional-count": {
+      "tool": "nu",
+      "argv": [
+        "nu",
+        "--no-config-file",
+        "--stdin",
+        "--commands",
+        "$in | from json --objects --strict | each {|r| {model: $r.model?, solved: ($r.resolved? != false and $r.resolved? != null)}} | group-by model --to-table | sort-by {|g| $g.model != null} model | each {|g| {model: $g.model, attempts: ($g.items | length), solved: ($g.items | where solved | length)}} | to json --raw"
+      ],
+      "transport": "stdin-file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "[{\"model\":\"a\",\"attempts\":2,\"solved\":1},{\"model\":\"aa\",\"attempts\":1,\"solved\":0},{\"model\":\"z\",\"attempts\":3,\"solved\":1}]\n",
+          "stderr": "",
+          "exact": true
+        },
+        "escaped": {
+          "exit": 0,
+          "stdout": "[{\"model\":\"a\\nb\",\"attempts\":1,\"solved\":0},{\"model\":\"a\\\"b\",\"attempts\":2,\"solved\":1},{\"model\":\"a\\\\b\",\"attempts\":1,\"solved\":1}]\n",
+          "stderr": "",
+          "exact": true
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "[{\"model\":null,\"attempts\":2,\"solved\":1},{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":1,\"solved\":0}]\n",
+          "stderr": "",
+          "exact": true
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "[{\"model\":\"x\",\"attempts\":7,\"solved\":5}]\n",
+          "stderr": "",
+          "exact": true
+        },
+        "late": {
+          "exit": 1,
+          "stdout": "",
+          "stderr": "Error: nu::shell::error\n\n  x Error while parsing JSON text\n   ,-[source:1:7]\n 1 | $in | from json --objects --strict | each {|r| {model: $r.model?, solved: ($r.resolved? != false and $r.resolved? != null)}} | group-by model --to-table | sort-by {|g| $g.model != null} model | each {|g| {model: $g.model, attempts: ($g.items | length), solved: ($g.items | where solved | length)}} | to json --raw\n   :       ^^^^|^^^^\n   :           `-- error parsing JSON text\n   `----\n\nError: nu::shell::outsidespan\n\n  x Error while parsing JSON text\n   ,----\n 1 | {\"unused\":1,}\n   :             |\n   :             `-- trailing comma at line 1 column 13\n   `----\n\n"
+        }
+      }
+    },
+    "flatjsonl/flat-key": {
+      "tool": "flatjsonl",
+      "argv": [
+        "flatjsonl",
+        "-input",
+        "in.jsonl",
+        "-raw",
+        "/dev/stdout",
+        "-get-key",
+        ".model",
+        "-verbosity",
+        "0"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "z\na\nz\na\nz\naa\n",
+          "stderr": "flattening data...\nlines: 6, keys: 1\n",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "\nz\na\n\n",
+          "stderr": "flattening data...\nlines: 4, keys: 1\n",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "x\nx\nx\nx\nx\nx\nx\n",
+          "stderr": "flattening data...\nlines: 7, keys: 1\n",
+          "exact": false
+        }
+      }
+    },
+    "jonq/explain": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(resolved) as solved group by model",
+        "--ndjson",
+        "--jq"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.resolved? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.resolved? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.resolved? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/count-sum": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(resolved) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\",\"attempts\":2,\"solved\":0}\n{\"model\":\"aa\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":3,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "{\"model\":null,\"attempts\":2,\"solved\":0}\n{\"model\":\"a\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "{\"model\":\"x\",\"attempts\":7,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/count-count": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, count(resolved) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\",\"attempts\":2,\"solved\":2}\n{\"model\":\"aa\",\"attempts\":1,\"solved\":1}\n{\"model\":\"z\",\"attempts\":3,\"solved\":3}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "{\"model\":null,\"attempts\":2,\"solved\":2}\n{\"model\":\"a\",\"attempts\":1,\"solved\":1}\n{\"model\":\"z\",\"attempts\":1,\"solved\":1}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "{\"model\":\"x\",\"attempts\":7,\"solved\":6}\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/count-if": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, count(if(resolved)) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): if\nAvailable fields: model, resolved\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): if\nAvailable fields: resolved, model\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): if\nAvailable fields: model, resolved\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/count-where": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, count(*) as solved if resolved = true group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): true\nAvailable fields: model, resolved\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): true\nAvailable fields: resolved, model\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 1,
+          "stdout": "Error: Unknown field(s): true\nAvailable fields: model, resolved\nRun `jonq {tmp}/jonq_ndjson_{nonce}.json` to inspect fields and samples.\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/sum-case when resolved then 1 else 0 end": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(case when resolved then 1 else 0 end) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\",\"attempts\":2,\"solved\":0}\n{\"model\":\"aa\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":3,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "{\"model\":null,\"attempts\":2,\"solved\":0}\n{\"model\":\"a\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "{\"model\":\"x\",\"attempts\":7,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "escaped": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\\nb\",\"attempts\":1,\"solved\":0}\n{\"model\":\"a\\\"b\",\"attempts\":2,\"solved\":0}\n{\"model\":\"a\\\\b\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/explain-sum-case when resolved then 1 else 0 end": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(case when resolved then 1 else 0 end) as solved group by model",
+        "--ndjson",
+        "--jq"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.\"case when resolved then 1 else 0 end\"? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/sum-case when resolved = true then 1 else 0 end": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(case when resolved = true then 1 else 0 end) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\",\"attempts\":2,\"solved\":0}\n{\"model\":\"aa\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":3,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "{\"model\":null,\"attempts\":2,\"solved\":0}\n{\"model\":\"a\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "{\"model\":\"x\",\"attempts\":7,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "escaped": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\\nb\",\"attempts\":1,\"solved\":0}\n{\"model\":\"a\\\"b\",\"attempts\":2,\"solved\":0}\n{\"model\":\"a\\\\b\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/explain-sum-case when resolved = true then 1 else 0 end": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(case when resolved = true then 1 else 0 end) as solved group by model",
+        "--ndjson",
+        "--jq"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.\"case when resolved = true then 1 else 0 end\"? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/sum-int(resolved)": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(int(resolved)) as solved group by model",
+        "--ndjson",
+        "-r"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\",\"attempts\":2,\"solved\":0}\n{\"model\":\"aa\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":3,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "missing": {
+          "exit": 0,
+          "stdout": "{\"model\":null,\"attempts\":2,\"solved\":0}\n{\"model\":\"a\",\"attempts\":1,\"solved\":0}\n{\"model\":\"z\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "truthy": {
+          "exit": 0,
+          "stdout": "{\"model\":\"x\",\"attempts\":7,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        },
+        "escaped": {
+          "exit": 0,
+          "stdout": "{\"model\":\"a\\nb\",\"attempts\":1,\"solved\":0}\n{\"model\":\"a\\\"b\",\"attempts\":2,\"solved\":0}\n{\"model\":\"a\\\\b\",\"attempts\":1,\"solved\":0}\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "jonq/explain-sum-int(resolved)": {
+      "tool": "jonq",
+      "argv": [
+        "jonq",
+        "in.jsonl",
+        "select model, count(*) as attempts, sum(int(resolved)) as solved group by model",
+        "--ndjson",
+        "--jq"
+      ],
+      "transport": "file",
+      "results": {
+        "boolean": {
+          "exit": 0,
+          "stdout": "[ .[] ] | map(select(. != null)) | group_by(.model) | map({ \"model\": .[0].model, \"attempts\": length, \"solved\": (map(.\"int ( resolved )\"? | if type == \"array\" then (map(select(type == \"number\")) | add // []) else select(type == \"number\") end) | flatten | add // 0) })\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    },
+    "nu/sort-by-model-only": {
+      "tool": "nu",
+      "argv": [
+        "nu",
+        "--no-config-file",
+        "--stdin",
+        "--commands",
+        "$in | from json --objects --strict | each {|r| {model: $r.model?, solved: ($r.resolved? != false and $r.resolved? != null)}} | group-by model --to-table | sort-by model | each {|g| {model: $g.model, attempts: ($g.items | length), solved: ($g.items | where solved | length)}} | to json --raw"
+      ],
+      "transport": "stdin-file",
+      "results": {
+        "missing": {
+          "exit": 0,
+          "stdout": "[{\"model\":\"a\",\"attempts\":1,\"solved\":1},{\"model\":\"z\",\"attempts\":1,\"solved\":0},{\"model\":null,\"attempts\":2,\"solved\":1}]\n",
+          "stderr": "",
+          "exact": false
+        }
+      }
+    }
+  }
+}

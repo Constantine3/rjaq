@@ -483,3 +483,5 @@ English table and copies the archived values to the Chinese tables. Run
 ## [Reading YAML before EOF](benchmark-history/yaml-stream.md#reading-yaml-before-eof)
 
 ## [Counting outcomes under a grouping budget](benchmark-history/repeated-counts.md#counting-outcomes-under-a-grouping-budget)
+
+## [Keeping space for conditional counts](benchmark-history/repeated-counts.md#keeping-space-for-conditional-counts)

@@ -1,0 +1,2164 @@
+{
+  "boundaries": {
+    "before": 308,
+    "after": 308
+  },
+  "survey": {
+    "jq": {
+      "observed": "2026-12-31T06:40:39.098615+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "qj": {
+      "observed": "2026-12-31T06:40:38.907556+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "gojq": {
+      "observed": "2026-12-31T06:40:38.577410+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "sorted-fields",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "jaq": {
+      "observed": "2026-12-31T06:42:46.642621+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "sjq": {
+      "observed": "2026-12-31T06:40:40.207885+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "other",
+          "status": 2,
+          "bytes": 88
+        }
+      }
+    },
+    "zq": {
+      "observed": "2026-12-31T06:40:40.809241+00:00",
+      "decision": "whole-array-counts",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 116
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 119
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "other",
+          "status": 5,
+          "bytes": 88
+        }
+      }
+    },
+    "mlr": {
+      "observed": "2026-12-31T06:40:40.820376+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 78
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 10
+        },
+        "late": {
+          "result": "other",
+          "status": 1,
+          "bytes": 88
+        }
+      }
+    },
+    "yq": {
+      "observed": "2026-12-31T06:40:43.051769+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "fx": {
+      "observed": "2026-12-31T06:40:43.048122+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 104
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 43
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "jql": {
+      "observed": "2026-12-31T06:40:44.404791+00:00",
+      "decision": "no-query",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 185
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 134
+        },
+        "missing": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 202
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "dasel": {
+      "observed": "2026-12-31T06:40:44.296980+00:00",
+      "decision": "conversion",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "escaped": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "missing": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "jg": {
+      "observed": "2026-12-31T06:40:44.881203+00:00",
+      "decision": "no-query",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 59
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 50
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 30
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 55
+        },
+        "late": {
+          "result": "other",
+          "status": 2,
+          "bytes": 19797
+        }
+      }
+    },
+    "jj": {
+      "observed": "2026-12-31T06:40:44.767195+00:00",
+      "decision": "no-query",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 187
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 136
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 100
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 204
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 62810
+        }
+      }
+    },
+    "jp": {
+      "observed": "2026-12-31T06:40:46.621653+00:00",
+      "decision": "no-query",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 5
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 5
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 5
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 5
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 5
+        }
+      }
+    },
+    "qq": {
+      "observed": "2026-12-31T06:40:46.239892+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "other",
+          "status": 1,
+          "bytes": 87
+        }
+      }
+    },
+    "fq": {
+      "observed": "2026-12-31T06:40:47.430364+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "error",
+          "status": 5,
+          "bytes": 0
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "duckdb": {
+      "observed": "2026-12-31T06:40:40.904346+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 127
+        }
+      }
+    },
+    "tq": {
+      "observed": "2026-12-31T06:40:46.812159+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "qsv": {
+      "observed": "2026-12-31T06:40:42.728513+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "no-final-lf",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 116
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 124
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 116
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "jello": {
+      "observed": "2026-12-31T06:40:48.004192+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "trdsql": {
+      "observed": "2026-12-31T06:40:48.266181+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "jsift": {
+      "observed": "2026-12-31T06:40:49.267401+00:00",
+      "decision": "boolean-sum",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 19
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 27
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 17
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 6
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 18
+        }
+      }
+    },
+    "dsq": {
+      "observed": "2026-12-31T06:40:49.081377+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "wrapped-rows",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 167
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 180
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 165
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 58
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "super": {
+      "observed": "2026-12-31T06:40:51.024649+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 144
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "logq": {
+      "observed": "2026-12-31T06:40:50.532347+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "jdx": {
+      "observed": "2026-12-31T06:40:50.941171+00:00",
+      "decision": "no-query",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "different",
+          "status": 0,
+          "bytes": 184
+        },
+        "escaped": {
+          "result": "different",
+          "status": 0,
+          "bytes": 133
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 97
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 201
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "sq": {
+      "observed": "2026-12-31T06:42:55.885122+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "different",
+          "status": 0,
+          "bytes": 42
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "rjaq": {
+      "observed": "2026-12-31T06:42:56.624178+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "polars": {
+      "observed": "2026-12-31T06:40:42.643479+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "nu": {
+      "observed": "2026-12-31T06:52:02.483858+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 1,
+          "bytes": 0
+        }
+      }
+    },
+    "before": {
+      "observed": "2026-12-31",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "after": {
+      "observed": "2026-12-31",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    },
+    "duckdb-single": {
+      "observed": "2026-12-31T06:40:40.904346+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 127
+        }
+      }
+    },
+    "duckdb-eight": {
+      "observed": "2026-12-31T06:40:40.904346+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "different",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "error",
+          "status": 1,
+          "bytes": 0
+        },
+        "late": {
+          "result": "other",
+          "status": 0,
+          "bytes": 127
+        }
+      }
+    },
+    "tq-raised": {
+      "observed": "2026-12-31T06:40:46.812159+00:00",
+      "decision": "time-boolean-workloads",
+      "framing": "exact",
+      "probes": {
+        "boolean": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "escaped": {
+          "result": "match",
+          "status": 0,
+          "bytes": 125
+        },
+        "missing": {
+          "result": "match",
+          "status": 0,
+          "bytes": 117
+        },
+        "truthy": {
+          "result": "match",
+          "status": 0,
+          "bytes": 40
+        },
+        "late": {
+          "result": "reject-empty",
+          "status": 5,
+          "bytes": 0
+        }
+      }
+    }
+  },
+  "single": {
+    "bounded/high/after": {
+      "wall_ns": 71154474,
+      "peak_kib": 2964,
+      "peak_bytes": 65536,
+      "spill_bytes": 974084,
+      "merge_write_bytes": 593506,
+      "merge_passes": 3
+    },
+    "bounded/high/before": {
+      "wall_ns": 65509473,
+      "peak_kib": 2956,
+      "peak_bytes": 65536,
+      "spill_bytes": 974084,
+      "merge_write_bytes": 593506,
+      "merge_passes": 3
+    },
+    "bounded/public/after": {
+      "wall_ns": 554210878,
+      "peak_kib": 2652,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/public/before": {
+      "wall_ns": 528369829,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/two/after": {
+      "wall_ns": 3701091,
+      "peak_kib": 2588,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/two/before": {
+      "wall_ns": 3671715,
+      "peak_kib": 2588,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/high/after": {
+      "outcomes": [
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error"
+      ]
+    },
+    "disabled/high/before": {
+      "outcomes": [
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error"
+      ]
+    },
+    "disabled/public/after": {
+      "wall_ns": 516900562,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/public/before": {
+      "wall_ns": 620849137,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/two/after": {
+      "wall_ns": 4058003,
+      "peak_kib": 2648,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/two/before": {
+      "wall_ns": 3748449,
+      "peak_kib": 2652,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "framed/high/dsq": {
+      "wall_ns": 210498337,
+      "peak_kib": 75992
+    },
+    "framed/high/gojq": {
+      "wall_ns": 131772626,
+      "peak_kib": 36700
+    },
+    "framed/high/qsv": {
+      "wall_ns": 33049512,
+      "peak_kib": 60864
+    },
+    "framed/public/dsq": {
+      "wall_ns": 55352559340,
+      "peak_kib": 2309980
+    },
+    "framed/public/gojq": {
+      "wall_ns": 3463933376,
+      "peak_kib": 681896
+    },
+    "framed/public/qsv": {
+      "wall_ns": 748338275,
+      "peak_kib": 422676
+    },
+    "framed/two/dsq": {
+      "wall_ns": 44358198,
+      "peak_kib": 52872
+    },
+    "framed/two/gojq": {
+      "wall_ns": 9960158,
+      "peak_kib": 7764
+    },
+    "framed/two/qsv": {
+      "wall_ns": 22032182,
+      "peak_kib": 58164
+    },
+    "identical/high/after": {
+      "wall_ns": 22835745,
+      "peak_kib": 3824
+    },
+    "identical/high/before": {
+      "wall_ns": 22243261,
+      "peak_kib": 3756
+    },
+    "identical/high/jaq": {
+      "wall_ns": 97833898,
+      "peak_kib": 35560
+    },
+    "identical/high/jq": {
+      "wall_ns": 132906059,
+      "peak_kib": 24132
+    },
+    "identical/high/qj": {
+      "wall_ns": 54289682,
+      "peak_kib": 23684
+    },
+    "identical/high/rjaq": {
+      "wall_ns": 22897272,
+      "peak_kib": 3820
+    },
+    "identical/high/sjq": {
+      "wall_ns": 127296274,
+      "peak_kib": 33280
+    },
+    "identical/public/after": {
+      "wall_ns": 549322818,
+      "peak_kib": 2716
+    },
+    "identical/public/before": {
+      "wall_ns": 524647919,
+      "peak_kib": 2652
+    },
+    "identical/public/jaq": {
+      "wall_ns": 2860576616,
+      "peak_kib": 810476
+    },
+    "identical/public/jq": {
+      "wall_ns": 3912063711,
+      "peak_kib": 607844
+    },
+    "identical/public/qj": {
+      "wall_ns": 474051032,
+      "peak_kib": 515196
+    },
+    "identical/public/rjaq": {
+      "wall_ns": 574217352,
+      "peak_kib": 2712
+    },
+    "identical/public/sjq": {
+      "wall_ns": 1635551701,
+      "peak_kib": 1456572
+    },
+    "identical/two/after": {
+      "wall_ns": 3781682,
+      "peak_kib": 2776
+    },
+    "identical/two/before": {
+      "wall_ns": 3919061,
+      "peak_kib": 2708
+    },
+    "identical/two/jaq": {
+      "wall_ns": 8643528,
+      "peak_kib": 14952
+    },
+    "identical/two/jq": {
+      "wall_ns": 9671022,
+      "peak_kib": 3420
+    },
+    "identical/two/qj": {
+      "wall_ns": 7271835,
+      "peak_kib": 11436
+    },
+    "identical/two/rjaq": {
+      "wall_ns": 3673908,
+      "peak_kib": 2708
+    },
+    "identical/two/sjq": {
+      "wall_ns": 8752123,
+      "peak_kib": 3808
+    },
+    "minimum/two/after": {
+      "wall_ns": 12196159,
+      "peak_kib": 2596,
+      "peak_bytes": 973,
+      "spill_bytes": 29840,
+      "merge_write_bytes": 19600,
+      "merge_passes": 3
+    },
+    "minimum/two/before": {
+      "wall_ns": 12255942,
+      "peak_kib": 2652,
+      "peak_bytes": 973,
+      "spill_bytes": 29840,
+      "merge_write_bytes": 19600,
+      "merge_passes": 3
+    },
+    "native-file/high/after": {
+      "wall_ns": 23227614,
+      "peak_kib": 3748
+    },
+    "native-file/high/before": {
+      "wall_ns": 22243511,
+      "peak_kib": 3744
+    },
+    "native-file/high/duckdb": {
+      "wall_ns": 63898589,
+      "peak_kib": 55560
+    },
+    "native-file/high/duckdb-eight": {
+      "wall_ns": 66038870,
+      "peak_kib": 53316
+    },
+    "native-file/high/duckdb-single": {
+      "wall_ns": 63991043,
+      "peak_kib": 55576
+    },
+    "native-file/high/fq": {
+      "wall_ns": 45871234272,
+      "peak_kib": 62548
+    },
+    "native-file/high/fx": {
+      "wall_ns": 155642530,
+      "peak_kib": 68880
+    },
+    "native-file/high/jello": {
+      "wall_ns": 168835014,
+      "peak_kib": 23640
+    },
+    "native-file/high/logq": {
+      "wall_ns": 11229568,
+      "peak_kib": 7064
+    },
+    "native-file/high/mlr": {
+      "wall_ns": 183307511,
+      "peak_kib": 83560
+    },
+    "native-file/high/polars": {
+      "wall_ns": 222691570,
+      "peak_kib": 68712
+    },
+    "native-file/high/qq": {
+      "wall_ns": 130693952,
+      "peak_kib": 66172
+    },
+    "native-file/high/rjaq": {
+      "wall_ns": 23021487,
+      "peak_kib": 3744
+    },
+    "native-file/high/super": {
+      "wall_ns": 54905293,
+      "peak_kib": 47724
+    },
+    "native-file/high/tq": {
+      "wall_ns": 92568852,
+      "peak_kib": 41056
+    },
+    "native-file/high/tq-raised": {
+      "wall_ns": 94887069,
+      "peak_kib": 41220
+    },
+    "native-file/high/trdsql": {
+      "wall_ns": 72864274,
+      "peak_kib": 18896
+    },
+    "native-file/high/yq": {
+      "wall_ns": 2791886479,
+      "peak_kib": 415476
+    },
+    "native-file/public/after": {
+      "wall_ns": 531675555,
+      "peak_kib": 2704
+    },
+    "native-file/public/before": {
+      "wall_ns": 530339961,
+      "peak_kib": 2700
+    },
+    "native-file/public/duckdb": {
+      "wall_ns": 483753502,
+      "peak_kib": 132992
+    },
+    "native-file/public/duckdb-eight": {
+      "wall_ns": 515882751,
+      "peak_kib": 222596
+    },
+    "native-file/public/duckdb-single": {
+      "wall_ns": 472061124,
+      "peak_kib": 96128
+    },
+    "native-file/public/fq": {
+      "wall_ns": 7938633247,
+      "peak_kib": 3033360
+    },
+    "native-file/public/fx": {
+      "wall_ns": 8167050519,
+      "peak_kib": 3003352
+    },
+    "native-file/public/jello": {
+      "wall_ns": 1944565210,
+      "peak_kib": 26712
+    },
+    "native-file/public/logq": {
+      "wall_ns": 1119163748,
+      "peak_kib": 6912
+    },
+    "native-file/public/mlr": {
+      "wall_ns": 5473566048,
+      "peak_kib": 766204
+    },
+    "native-file/public/polars": {
+      "wall_ns": 818344883,
+      "peak_kib": 431724
+    },
+    "native-file/public/qq": {
+      "wall_ns": 31618505438,
+      "peak_kib": 1318348
+    },
+    "native-file/public/rjaq": {
+      "wall_ns": 519867387,
+      "peak_kib": 2700
+    },
+    "native-file/public/super": {
+      "wall_ns": 572435219,
+      "peak_kib": 716092
+    },
+    "native-file/public/tq": {
+      "wall_ns": 1251468666,
+      "peak_kib": 649148
+    },
+    "native-file/public/tq-raised": {
+      "wall_ns": 1287424381,
+      "peak_kib": 647512
+    },
+    "native-file/public/trdsql": {
+      "wall_ns": 4897849641,
+      "peak_kib": 153440
+    },
+    "native-file/public/yq": {
+      "wall_ns": 8766973646,
+      "peak_kib": 2596320
+    },
+    "native-file/two/after": {
+      "wall_ns": 3680963,
+      "peak_kib": 2692
+    },
+    "native-file/two/before": {
+      "wall_ns": 3823440,
+      "peak_kib": 2692
+    },
+    "native-file/two/duckdb": {
+      "wall_ns": 59754935,
+      "peak_kib": 49572
+    },
+    "native-file/two/duckdb-eight": {
+      "wall_ns": 58163186,
+      "peak_kib": 49328
+    },
+    "native-file/two/duckdb-single": {
+      "wall_ns": 56060328,
+      "peak_kib": 49632
+    },
+    "native-file/two/fq": {
+      "wall_ns": 1859424316,
+      "peak_kib": 51168
+    },
+    "native-file/two/fx": {
+      "wall_ns": 15329070,
+      "peak_kib": 17140
+    },
+    "native-file/two/jello": {
+      "wall_ns": 59684773,
+      "peak_kib": 23076
+    },
+    "native-file/two/logq": {
+      "wall_ns": 4124498,
+      "peak_kib": 6992
+    },
+    "native-file/two/mlr": {
+      "wall_ns": 36806527,
+      "peak_kib": 33848
+    },
+    "native-file/two/polars": {
+      "wall_ns": 217619358,
+      "peak_kib": 66216
+    },
+    "native-file/two/qq": {
+      "wall_ns": 18114084,
+      "peak_kib": 31088
+    },
+    "native-file/two/rjaq": {
+      "wall_ns": 3641387,
+      "peak_kib": 2632
+    },
+    "native-file/two/super": {
+      "wall_ns": 25201612,
+      "peak_kib": 40796
+    },
+    "native-file/two/tq": {
+      "wall_ns": 19544838,
+      "peak_kib": 20536
+    },
+    "native-file/two/tq-raised": {
+      "wall_ns": 20695686,
+      "peak_kib": 20960
+    },
+    "native-file/two/trdsql": {
+      "wall_ns": 11650160,
+      "peak_kib": 12572
+    },
+    "native-file/two/yq": {
+      "wall_ns": 139137695,
+      "peak_kib": 37612
+    },
+    "native-stdin-file/high/nu": {
+      "wall_ns": 207775048,
+      "peak_kib": 44296
+    },
+    "native-stdin-file/high/sq": {
+      "wall_ns": 1061532292,
+      "peak_kib": 101832
+    },
+    "native-stdin-file/public/nu": {
+      "wall_ns": 1507410967,
+      "peak_kib": 32612
+    },
+    "native-stdin-file/public/sq": {
+      "wall_ns": 6637788532,
+      "peak_kib": 1672716
+    },
+    "native-stdin-file/two/nu": {
+      "wall_ns": 21942584,
+      "peak_kib": 31852
+    },
+    "native-stdin-file/two/sq": {
+      "wall_ns": 773687514,
+      "peak_kib": 102660
+    },
+    "roomy/two/after": {
+      "wall_ns": 3910434,
+      "peak_kib": 2752,
+      "peak_bytes": 32914,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "roomy/two/before": {
+      "wall_ns": 3600602,
+      "peak_kib": 2684,
+      "peak_bytes": 32914,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "stats-off/high/after": {
+      "wall_ns": 66775667,
+      "peak_kib": 2960
+    },
+    "stats-off/high/before": {
+      "wall_ns": 66335247,
+      "peak_kib": 2956
+    },
+    "stats-off/public/after": {
+      "wall_ns": 522767177,
+      "peak_kib": 2716
+    },
+    "stats-off/public/before": {
+      "wall_ns": 522956413,
+      "peak_kib": 2644
+    },
+    "stats-off/two/after": {
+      "wall_ns": 3816908,
+      "peak_kib": 2656
+    },
+    "stats-off/two/before": {
+      "wall_ns": 3632381,
+      "peak_kib": 2648
+    }
+  },
+  "eight": {
+    "bounded/high/after": {
+      "wall_ns": 65341801,
+      "peak_kib": 2964,
+      "peak_bytes": 65536,
+      "spill_bytes": 974084,
+      "merge_write_bytes": 593506,
+      "merge_passes": 3
+    },
+    "bounded/high/before": {
+      "wall_ns": 61928259,
+      "peak_kib": 2956,
+      "peak_bytes": 65536,
+      "spill_bytes": 974084,
+      "merge_write_bytes": 593506,
+      "merge_passes": 3
+    },
+    "bounded/public/after": {
+      "wall_ns": 498640783,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/public/before": {
+      "wall_ns": 506606184,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/two/after": {
+      "wall_ns": 3586034,
+      "peak_kib": 2652,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "bounded/two/before": {
+      "wall_ns": 3659502,
+      "peak_kib": 2648,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/high/after": {
+      "outcomes": [
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error"
+      ]
+    },
+    "disabled/high/before": {
+      "outcomes": [
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error",
+        "expected-error"
+      ]
+    },
+    "disabled/public/after": {
+      "wall_ns": 498418455,
+      "peak_kib": 2652,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/public/before": {
+      "wall_ns": 504575741,
+      "peak_kib": 2648,
+      "peak_bytes": 2244,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/two/after": {
+      "wall_ns": 3692274,
+      "peak_kib": 2656,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "disabled/two/before": {
+      "wall_ns": 3801610,
+      "peak_kib": 2652,
+      "peak_bytes": 2194,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "framed/high/dsq": {
+      "wall_ns": 144829715,
+      "peak_kib": 69460
+    },
+    "framed/high/gojq": {
+      "wall_ns": 106632208,
+      "peak_kib": 33988
+    },
+    "framed/high/qsv": {
+      "wall_ns": 30367531,
+      "peak_kib": 67680
+    },
+    "framed/public/dsq": {
+      "wall_ns": 48170020439,
+      "peak_kib": 3119512
+    },
+    "framed/public/gojq": {
+      "wall_ns": 2913183676,
+      "peak_kib": 622436
+    },
+    "framed/public/qsv": {
+      "wall_ns": 171914263,
+      "peak_kib": 479408
+    },
+    "framed/two/dsq": {
+      "wall_ns": 40504401,
+      "peak_kib": 53456
+    },
+    "framed/two/gojq": {
+      "wall_ns": 9542470,
+      "peak_kib": 8040
+    },
+    "framed/two/qsv": {
+      "wall_ns": 23733759,
+      "peak_kib": 62968
+    },
+    "identical/high/after": {
+      "wall_ns": 22377794,
+      "peak_kib": 3764
+    },
+    "identical/high/before": {
+      "wall_ns": 21256702,
+      "peak_kib": 3760
+    },
+    "identical/high/jaq": {
+      "wall_ns": 93331430,
+      "peak_kib": 35588
+    },
+    "identical/high/jq": {
+      "wall_ns": 128191900,
+      "peak_kib": 24112
+    },
+    "identical/high/qj": {
+      "wall_ns": 52124440,
+      "peak_kib": 23720
+    },
+    "identical/high/rjaq": {
+      "wall_ns": 22737912,
+      "peak_kib": 3756
+    },
+    "identical/high/sjq": {
+      "wall_ns": 115708743,
+      "peak_kib": 33276
+    },
+    "identical/public/after": {
+      "wall_ns": 499462861,
+      "peak_kib": 2716
+    },
+    "identical/public/before": {
+      "wall_ns": 501550132,
+      "peak_kib": 2776
+    },
+    "identical/public/jaq": {
+      "wall_ns": 2515411214,
+      "peak_kib": 805408
+    },
+    "identical/public/jq": {
+      "wall_ns": 3612613054,
+      "peak_kib": 607840
+    },
+    "identical/public/qj": {
+      "wall_ns": 431963561,
+      "peak_kib": 515180
+    },
+    "identical/public/rjaq": {
+      "wall_ns": 533160787,
+      "peak_kib": 2716
+    },
+    "identical/public/sjq": {
+      "wall_ns": 1605107586,
+      "peak_kib": 1456572
+    },
+    "identical/two/after": {
+      "wall_ns": 3787144,
+      "peak_kib": 2776
+    },
+    "identical/two/before": {
+      "wall_ns": 3832287,
+      "peak_kib": 2708
+    },
+    "identical/two/jaq": {
+      "wall_ns": 8847223,
+      "peak_kib": 15160
+    },
+    "identical/two/jq": {
+      "wall_ns": 9833969,
+      "peak_kib": 3408
+    },
+    "identical/two/qj": {
+      "wall_ns": 7101965,
+      "peak_kib": 11404
+    },
+    "identical/two/rjaq": {
+      "wall_ns": 3826837,
+      "peak_kib": 2708
+    },
+    "identical/two/sjq": {
+      "wall_ns": 8100135,
+      "peak_kib": 3808
+    },
+    "minimum/two/after": {
+      "wall_ns": 12024375,
+      "peak_kib": 2720,
+      "peak_bytes": 973,
+      "spill_bytes": 29840,
+      "merge_write_bytes": 19600,
+      "merge_passes": 3
+    },
+    "minimum/two/before": {
+      "wall_ns": 11799152,
+      "peak_kib": 2660,
+      "peak_bytes": 973,
+      "spill_bytes": 29840,
+      "merge_write_bytes": 19600,
+      "merge_passes": 3
+    },
+    "native-file/high/after": {
+      "wall_ns": 22973848,
+      "peak_kib": 3812
+    },
+    "native-file/high/before": {
+      "wall_ns": 21524777,
+      "peak_kib": 3748
+    },
+    "native-file/high/duckdb": {
+      "wall_ns": 63316373,
+      "peak_kib": 55708
+    },
+    "native-file/high/duckdb-eight": {
+      "wall_ns": 60377712,
+      "peak_kib": 53848
+    },
+    "native-file/high/duckdb-single": {
+      "wall_ns": 59953630,
+      "peak_kib": 55536
+    },
+    "native-file/high/fq": {
+      "wall_ns": 27692943675,
+      "peak_kib": 52064
+    },
+    "native-file/high/fx": {
+      "wall_ns": 123199319,
+      "peak_kib": 65988
+    },
+    "native-file/high/jello": {
+      "wall_ns": 160192167,
+      "peak_kib": 23588
+    },
+    "native-file/high/logq": {
+      "wall_ns": 10763470,
+      "peak_kib": 7064
+    },
+    "native-file/high/mlr": {
+      "wall_ns": 124870895,
+      "peak_kib": 74616
+    },
+    "native-file/high/polars": {
+      "wall_ns": 203591303,
+      "peak_kib": 74140
+    },
+    "native-file/high/qq": {
+      "wall_ns": 102293608,
+      "peak_kib": 63760
+    },
+    "native-file/high/rjaq": {
+      "wall_ns": 22310918,
+      "peak_kib": 3744
+    },
+    "native-file/high/super": {
+      "wall_ns": 39013546,
+      "peak_kib": 50492
+    },
+    "native-file/high/tq": {
+      "wall_ns": 72861801,
+      "peak_kib": 49184
+    },
+    "native-file/high/tq-raised": {
+      "wall_ns": 71577199,
+      "peak_kib": 47396
+    },
+    "native-file/high/trdsql": {
+      "wall_ns": 65568925,
+      "peak_kib": 19160
+    },
+    "native-file/high/yq": {
+      "wall_ns": 1617576068,
+      "peak_kib": 361316
+    },
+    "native-file/public/after": {
+      "wall_ns": 502209904,
+      "peak_kib": 2700
+    },
+    "native-file/public/before": {
+      "wall_ns": 512688351,
+      "peak_kib": 2696
+    },
+    "native-file/public/duckdb": {
+      "wall_ns": 246885681,
+      "peak_kib": 115928
+    },
+    "native-file/public/duckdb-eight": {
+      "wall_ns": 133499166,
+      "peak_kib": 255412
+    },
+    "native-file/public/duckdb-single": {
+      "wall_ns": 401721606,
+      "peak_kib": 96200
+    },
+    "native-file/public/fq": {
+      "wall_ns": 7117249965,
+      "peak_kib": 3196748
+    },
+    "native-file/public/fx": {
+      "wall_ns": 5393665585,
+      "peak_kib": 2135872
+    },
+    "native-file/public/jello": {
+      "wall_ns": 1600215614,
+      "peak_kib": 26728
+    },
+    "native-file/public/logq": {
+      "wall_ns": 216656850,
+      "peak_kib": 12388
+    },
+    "native-file/public/mlr": {
+      "wall_ns": 4931149023,
+      "peak_kib": 713372
+    },
+    "native-file/public/polars": {
+      "wall_ns": 346161110,
+      "peak_kib": 498284
+    },
+    "native-file/public/qq": {
+      "wall_ns": 30067827358,
+      "peak_kib": 1319516
+    },
+    "native-file/public/rjaq": {
+      "wall_ns": 492945196,
+      "peak_kib": 2760
+    },
+    "native-file/public/super": {
+      "wall_ns": 512173980,
+      "peak_kib": 782776
+    },
+    "native-file/public/tq": {
+      "wall_ns": 1305291937,
+      "peak_kib": 640008
+    },
+    "native-file/public/tq-raised": {
+      "wall_ns": 1283977075,
+      "peak_kib": 640612
+    },
+    "native-file/public/trdsql": {
+      "wall_ns": 4743209830,
+      "peak_kib": 247556
+    },
+    "native-file/public/yq": {
+      "wall_ns": 5969255213,
+      "peak_kib": 1989588
+    },
+    "native-file/two/after": {
+      "wall_ns": 3977471,
+      "peak_kib": 2696
+    },
+    "native-file/two/before": {
+      "wall_ns": 3694899,
+      "peak_kib": 2696
+    },
+    "native-file/two/duckdb": {
+      "wall_ns": 52136317,
+      "peak_kib": 50980
+    },
+    "native-file/two/duckdb-eight": {
+      "wall_ns": 52096998,
+      "peak_kib": 49644
+    },
+    "native-file/two/duckdb-single": {
+      "wall_ns": 52945274,
+      "peak_kib": 49688
+    },
+    "native-file/two/fq": {
+      "wall_ns": 1202483280,
+      "peak_kib": 43320
+    },
+    "native-file/two/fx": {
+      "wall_ns": 13428070,
+      "peak_kib": 17172
+    },
+    "native-file/two/jello": {
+      "wall_ns": 57557858,
+      "peak_kib": 23000
+    },
+    "native-file/two/logq": {
+      "wall_ns": 3691844,
+      "peak_kib": 6996
+    },
+    "native-file/two/mlr": {
+      "wall_ns": 26166438,
+      "peak_kib": 34136
+    },
+    "native-file/two/polars": {
+      "wall_ns": 204248371,
+      "peak_kib": 69876
+    },
+    "native-file/two/qq": {
+      "wall_ns": 15858007,
+      "peak_kib": 31656
+    },
+    "native-file/two/rjaq": {
+      "wall_ns": 3745294,
+      "peak_kib": 2696
+    },
+    "native-file/two/super": {
+      "wall_ns": 22192896,
+      "peak_kib": 41968
+    },
+    "native-file/two/tq": {
+      "wall_ns": 8582753,
+      "peak_kib": 20464
+    },
+    "native-file/two/tq-raised": {
+      "wall_ns": 8350065,
+      "peak_kib": 20856
+    },
+    "native-file/two/trdsql": {
+      "wall_ns": 9694218,
+      "peak_kib": 13092
+    },
+    "native-file/two/yq": {
+      "wall_ns": 94528479,
+      "peak_kib": 33864
+    },
+    "native-stdin-file/high/nu": {
+      "wall_ns": 199810190,
+      "peak_kib": 44228
+    },
+    "native-stdin-file/high/sq": {
+      "wall_ns": 1056413087,
+      "peak_kib": 101652
+    },
+    "native-stdin-file/public/nu": {
+      "wall_ns": 1439954524,
+      "peak_kib": 32580
+    },
+    "native-stdin-file/public/sq": {
+      "wall_ns": 4848753850,
+      "peak_kib": 1687396
+    },
+    "native-stdin-file/two/nu": {
+      "wall_ns": 21710367,
+      "peak_kib": 31664
+    },
+    "native-stdin-file/two/sq": {
+      "wall_ns": 707912506,
+      "peak_kib": 102920
+    },
+    "roomy/two/after": {
+      "wall_ns": 3689188,
+      "peak_kib": 2688,
+      "peak_bytes": 32914,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "roomy/two/before": {
+      "wall_ns": 3671044,
+      "peak_kib": 2684,
+      "peak_bytes": 32914,
+      "spill_bytes": 0,
+      "merge_write_bytes": 0,
+      "merge_passes": 0
+    },
+    "stats-off/high/after": {
+      "wall_ns": 63603263,
+      "peak_kib": 2956
+    },
+    "stats-off/high/before": {
+      "wall_ns": 62050889,
+      "peak_kib": 3020
+    },
+    "stats-off/public/after": {
+      "wall_ns": 500092727,
+      "peak_kib": 2648
+    },
+    "stats-off/public/before": {
+      "wall_ns": 524670424,
+      "peak_kib": 2652
+    },
+    "stats-off/two/after": {
+      "wall_ns": 3827859,
+      "peak_kib": 2588
+    },
+    "stats-off/two/before": {
+      "wall_ns": 3642399,
+      "peak_kib": 2652
+    }
+  }
+}

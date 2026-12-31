@@ -10,6 +10,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- With `--no-spill`, grouped conditional counts can release unused sort
+  slots. In the [three-key example](docs/ai-benchmarks.md#keeping-space-for-conditional-counts),
+  raising the budget from 343 to 344 bytes now preserves the result.
+  Shrinking a buffer can incur an extra allocation.
+
 ## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
 
 - On Linux, rjaq no longer aborts at startup if an environment variable
