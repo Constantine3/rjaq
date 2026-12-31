@@ -26,8 +26,21 @@ from Prim.Native.Nat use ◌-◌
 from native.List use drop-drop, length
 from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
 
+from Rattle.rjaq.crate.needs use output_error-returns-clause-status-goal
+from Rattle.std.types use io-error_kind-ErrorKind as ErrorKind
+from RattleIntegers.Integer use pos
+from std.Logic use ◌↔◌, ◌≢◌
+
 from std.List use append-nil, ◌++◌, [], ◌∷◌
 from Rattle.rjaq.crate.needs use file_error-returns-clause-prefix-goal
+
+-- The number in the Error model only distinguishes NotFound and Interrupted.
+-- Compare the actual return value with the kind read by output_error.
+pub output_error-returns-clause-status {𝓁} : output_error-returns-clause-status-goal {𝓁}
+output_error-returns-clause-status it code returned =
+    let pipe : code ≡ pos 141 ↔ it.kind.result ≡ ErrorKind.BrokenPipe = grind_qf in
+    let other : code ≡ pos 2 ↔ it.kind.result ≢ ErrorKind.BrokenPipe = grind_qf in
+    grind_qf (pipe, other)
 
 pub file_error-returns-clause-prefix {𝓁} : file_error-returns-clause-prefix-goal {𝓁}
 file_error-returns-clause-prefix it plain nonempty =
