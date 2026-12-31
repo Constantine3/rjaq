@@ -1175,13 +1175,15 @@ def offline_steps(work):
         "planner_checks.py", "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
         check_floating_answers,
         "stable_checks.py", "stable_evidence_checks.py", "stable_report_checks.py",
+        "latency_trials_checks.py", "benchmark_guard_checks.py", "refresh_peers_checks.py",
+        "benchmark_release_checks.py", "benchmark_snapshot_checks.py",
         "changelog_merge_checks.py",
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
         "contract_checks.py", "peer_build_checks.py", "verify_checks.py",
         check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",
-        "streaming_paths.py", "upstream/test_log.py",
+        "jsonl_first_result_checks.py", "streaming_paths.py", "upstream/test_log.py",
     )
 
 

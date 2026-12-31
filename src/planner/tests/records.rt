@@ -24,7 +24,7 @@ fn independent_records_are_single_valued_or_empty() {
     for code in [
         ".", "42", "true", ".n // 0", ".n // empty", ".a // .b",
         "select(.ok and .n > 0) | .n + 1", ".name | ascii_upcase | length",
-        "def input: .n; input", "def f(input): input; f(.n)",
+        "def input: .n; select(input)", "def input: .n; input", "def f(input): input; f(.n)",
         "def f: inputs; def f(x): x; f(.n)", "def f: .n; def g: f; def f: inputs; g",
         "def f(g): g; def h: f(.n); h", "def f: input; (def f: .n; f)",
     ] {
@@ -40,6 +40,7 @@ fn effects_stay_serial_even_when_the_reader_can_project() {
     for (code, why) in [
         (".n | input", Serial::Input), (".n // inputs", Serial::Input),
         (".n + input", Serial::Input), (".[input]", Serial::Input),
+        ("select(input)", Serial::Input), ("def select(x): inputs; select(.n)", Serial::Input),
         ("select(input) | .n", Serial::Input), ("[inputs]", Serial::Input),
         ("def f(x): .n; f(input)", Serial::Input),
         ("def f($x): .n; f(input)", Serial::Input),

@@ -75,6 +75,13 @@ tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
+Run the formula step before editing the README or comparison pages. A version
+change retires the previous live figures and keeps the historical links. It
+stops on local edits to generated files. Review both language pairs, then run
+`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md` and
+`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`.
+Leave the last measurement in Git until the next verified comparison archives it.
+
 ## Verify the clean revision
 
 Check that `tag` has the form `vX.Y.Z`. Review and commit the changes after
@@ -194,3 +201,38 @@ from the `verification_sha256` field of `out/$tag/release.json` into the
 release notes. Verify the published binary using the
 [direct download steps](guide.md#direct-download) and check the published
 archive against that checksum.
+
+## Refresh the comparison after publication
+
+The [publication workflow](../.github/workflows/published-benchmarks.yml)
+verifies the latest stable tag, formula and three public downloads. It saves a
+read-only receipt. A scheduled maintainer on the trusted Linux x86-64 host
+also polls GitHub, so a missed event can be recovered. Keep the host online
+with 8 physical AMD EPYC cores, the previous CPU selection, authenticated
+`gh` and a full, clean checkout of `origin/main`. Never run PR code on this host.
+
+Set `state` to a private directory outside the checkout with the verified
+tool and runtime paths in `paths.json` and the public fixtures in
+`public/traces.jsonl` and `public/bfcl.jsonl`. Keep the cache and submission
+receipts between runs. The [worker](../scripts/refresh_benchmarks.py) uses
+the following steps. Each takes `--state "$state"`.
+
+1. Run `python3 scripts/refresh_benchmarks.py scan --state "$state"`. An active
+   comparison needs no work. A passing frozen `release/*` run can be measured
+   privately. Only a fresh download of the published binary can update the pages.
+   Use `--rehearse` with the scan to preview the current release without publishing.
+2. Check the upstream release and README references, digests, loaders and unchanged
+   queries in `out/benchmark-refresh/plan.json`. Run `measure --reviewed PLAN_SHA`
+   using the printed digest. The worker measures five workloads and records 700
+   timed first-result trials separately from warm-ups and paused input.
+3. Review the raw samples and `assessment.json`. Changed conditions, new
+   failures or mismatches stop publication. So does an increase of at least
+   20% in rjaq time or peak RSS when the change also reaches 0.10 ms or
+   0.50 MiB respectively. Keep all results and investigate before retrying.
+4. Run `render --reviewed SAMPLE_SHA`. Compare both READMEs and both comparison
+   pages, the latency and workload figures, and the archived evidence.
+   Run `submit --reviewed SAMPLE_SHA` with the same digest to open one PR.
+5. From a fresh checkout use `resume --tag "$tag"` after an interrupted push
+   or a change to main. A changed patch needs review. After the full
+   `checks` and `core` jobs pass, `land --tag "$tag"` rechecks the public
+   assets and the tested merge tree. Confirm the subsequent main CI run.
