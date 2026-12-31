@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
+
+-- A callback appends one whole item. A signal terminates the current
+-- invocation of the filter, even if it has already emitted some values.
+abbrev pub Pushed : {T : Type 0} → List T → T → List T → Type 0
+Pushed before value after = after ≡ before ++ (value ∷ [])
+
+abbrev pub Contributes : {T E : Type 0} → (ℕ → E) → List (Result T (E ⊎ ℕ)) →
+    List T → Result ⊤ E → List T → Type 0
+Contributes label [] a r b = r ≡ Ok tt × b ≡ a
+Contributes label (Ok v ∷ xs) a r b =
+    (c : _) × Pushed a v c × Contributes label xs c r b
+Contributes label (Err (inl e) ∷ _) a r b = r ≡ Err e × b ≡ a
+Contributes label (Err (inr k) ∷ _) a r b = r ≡ Err (label k) × b ≡ a
+
+abbrev pub mapEvents : {T E : Type 0} → (T → List (Result T (E ⊎ ℕ))) →
+    List T → List (Result T (E ⊎ ℕ))
+mapEvents meaning [] = []
+mapEvents meaning (x ∷ xs) = meaning x ++ mapEvents meaning xs
+
+abbrev pub collect : {T E : Type 0} → (ℕ → E) → List (Result T (E ⊎ ℕ)) →
+    List T → Result (List T) E
+collect label [] a = Ok a
+collect label (Ok v ∷ xs) a = collect label xs (a ++ (v ∷ []))
+collect label (Err (inl e) ∷ _) _ = Err e
+collect label (Err (inr k) ∷ _) _ = Err (label k)
+
+-- A logical closure state can stay unchanged across calls. Index each
+-- occurrence by its actual argument, buffer before and after, and status.
+abbrev pub MapVisit : Type 0 → Type 0 → Type 0
+MapVisit T E = T × List T × Result ⊤ E × List T
+
+abbrev pub MapVisits {ℓ} : {T F E : Type 0} →
+    (F → T → List T → Result ⊤ E → List T → F → Type ℓ) →
+    List T → F → List T → Result ⊤ E → F → List T → List (MapVisit T E) → Type ℓ
+MapVisits post [] f a r g b trace =
+    Lift {0, ℓ} (r ≡ Ok tt × g ≡ f × b ≡ a × trace ≡ [])
+MapVisits post (x ∷ xs) f a r g b trace =
+    ((h : _) × (c : _) × (tail : _) × post f x a (Ok tt) c h ×
+        Lift {0, ℓ} (trace ≡ (x, a, Ok tt, c) ∷ tail) × MapVisits post xs h c r g b tail) ⊎
+    ((e : _) × post f x a (Err e) b g ×
+        Lift {0, ℓ} (trace ≡ (x, a, Err e, b) ∷ [] × r ≡ Err e))
+
+-- Different JSON values can have the same Rattle model. Match each
+-- observed call to its own semantic input and before/after prefix.
+abbrev pub mapView : {V T : Type 0} → (V → T) → List V → List T
+mapView view [] = []
+mapView view (x ∷ xs) = view x ∷ mapView view xs
+
+abbrev pub MapRealizes : {V T E : Type 0} → (V → T) → (ℕ → E) → (V → List (Result V (E ⊎ ℕ))) →
+    List V → List V → List (MapVisit T E) → Type 0
+MapRealizes _ _ _ _ _ [] = ⊤
+MapRealizes _ _ _ [] _ (_ ∷ _) = ⊥
+MapRealizes view label meaning (x ∷ xs) old ((t, a, r, b) ∷ trace) =
+    (next : _) × t ≡ view x × a ≡ mapView view old × b ≡ mapView view next ×
+    Contributes label (meaning x) old r next × MapRealizes view label meaning xs next trace
+
+abbrev pub mapResult : {T E : Type 0} → Result ⊤ E → List T → Result (List T) E
+mapResult (Ok tt) out = Ok out
+mapResult (Err e) _ = Err e
+
+abbrev pub MapPublished {ℓ} : {G T E : Type 0} →
+    (G → List T → Result ⊤ E → G → Type ℓ) →
+    G → List T → Result ⊤ E → Result ⊤ E → G → Type ℓ
+MapPublished publish h out (Ok tt) r k = publish h out r k
+MapPublished publish h out (Err e) r k = Lift {0, ℓ} (r ≡ Err e × k ≡ h)

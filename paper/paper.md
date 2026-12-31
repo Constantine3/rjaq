@@ -113,8 +113,27 @@ Both ordinary and [product](../src/eval/product.rt) paths share the helpers
 for `jq.comma` and `jq.pipe`. The product path dispatches values and signals.
 Ordinary evaluation dispatches values and returns unhandled signals directly.
 
+For `jq.map` on a finite array, the [library definition](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L45)
+expands `map(f)` to `[.[] | f]`. Equation (4) gives the resulting singleton stream.
+The second argument of `gather` prefixes already collected elements and starts as the identity.
+
+```math
+\operatorname{map}(f,xs)=\operatorname{gather}(\operatorname{pipe}(\operatorname{iterate}(xs),f),\operatorname{id})::[].
+\tag{4}
+```
+
+The [array loop](../src/eval/calls.rt) yields an ordered trace of operand calls.
+Assume each occurrence realizes its finite stream through the first signal.
+A checked instance visits two integers with identical logical tags and unchanged
+closure state. One produces nothing, the other two values. Each value occupies
+one slot, including a nested array.
+Exhaustion publishes one array even for zero results. A first error or jump leaves the
+publisher untouched. Object traversal and shortcuts such as array `map(.)` are outside
+this proof. On `[2,1,3]`, `map(if . == 1 then empty else ., [.] end)` yields
+`[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
+
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 4/13 (30.77%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 5/13 (38.46%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -124,6 +143,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
+| `jq.map` | `map_array` | `collection` | 11 | 1 |
 <!-- /paper:proof -->
 
 [Main CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) verified the first four rules
