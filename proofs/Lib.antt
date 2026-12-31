@@ -29,6 +29,7 @@ from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
 from Rattle.rjaq.crate.needs use cli_formats-infer-returns-clause-extension-goal
+from Rattle.rjaq.crate.needs use cli_modules-impl-Header-eat-returns-clause-keyword-goal
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 
@@ -224,6 +225,17 @@ cli_formats-infer-returns-clause-extension it =
     extension_cases it.extension.result
       (λ empty. inl (grind_qf, grind_qf))
       (λ ext found. inr (ext.bytes.now, grind_qf, grind_qf))
+
+-- Use the cursor returned by space and its actual suffix as the witnesses.
+pub cli_modules-impl-Header-eat-returns-clause-keyword {𝓁} :
+    cli_modules-impl-Header-eat-returns-clause-keyword-goal {𝓁}
+cli_modules-impl-Header-eat-returns-clause-keyword it =
+    let suffix = it.rest-rest.result.now in
+    let width = length it.args.term.now in
+    (it.borrow-space.new.pos, suffix,
+     it.space.ensures.bound, it.space.ensures.forward, it.space.ensures.invalid,
+     it.space.ensures.token, grind, grind,
+     grind (lengths, get_elem?-eq-none suffix {n = width}), grind (lengths), grind)
 
 -- Count one start per encoded scalar, irrespective of its byte width.
 count_one : (c : ℕ) (back : List ℕ) → IsScalar c → starts_in (encode c ++ back) ≡ 1 + starts_in back

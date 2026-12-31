@@ -5,10 +5,11 @@ use crate::json::{self, Value};
 use crate::parser::{self, Definition, Expr, Lookup, Pattern};
 use std::path::PathBuf;
 
-ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Char use is_whitespace, is_ascii_alphanumeric };
 ghost { from Rattle.core.specs.Text.Str use IsBoundary };
 ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
-ghost { from native.List use drop };
+ghost { from native.List use drop, take };
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 type Parsed<T> = Result<T, String>;
 
@@ -298,7 +299,26 @@ impl Header<'_> {
     {
         self.pos = parser::after_space(self.text, self.pos);
     }
-    fn eat(&mut self, term: &str) -> bool {
+    fn eat(&mut self, term: &str) -> bool
+        ensures source { self.new.text ≡ self.old.text }
+        ensures keyword {
+            let text = self.old.text.now in
+            let pos = self.old.pos in
+            let size = length term.now in
+            (start : ℕ) × (rest : List ℕ) ×
+            start ≤ length text ×
+            (pos ≤ length text → pos ≤ start) ×
+            (¬ IsBoundary text pos → start ≡ length text) ×
+            (IsBoundary text pos → (c : ℕ) (tail : List ℕ) → IsFirst (drop pos text) c tail →
+                is_whitespace c ≢ true → c ≢ 35 → start ≡ pos) ×
+            (IsBoundary text start → rest ≡ drop start text) ×
+            (¬ IsBoundary text start → rest ≡ []) ×
+            (result ≡ true ↔ take size rest ≡ term.now ×
+                ((b : ℕ) → HasAt rest size b → is_ascii_alphanumeric b ≡ false × b ≢ 95)) ×
+            (result ≡ true → self.new.pos ≡ start + size) ×
+            (result ≡ false → self.new.pos ≡ start)
+        }
+    {
         self.space();
         let rest = self.rest();
         if rest.starts_with(term)
@@ -401,6 +421,30 @@ fn header_space_stops_before_the_next_token() {
         assert_eq!(header.pos, expected);
         assert_eq!(header.text, text);
     }
+}
+
+#[test]
+fn module_directives_consume_only_a_complete_keyword() {
+    let prefix = "# 雪\n \t";
+    for term in ["module", "import", "include", "as"] {
+        for suffix in ["", " ", "\"lib\"", "{}", ";", "雪", "ed", "X", "_", "2"] {
+            let text = format!("{}{}{}", prefix, term, suffix);
+            let mut h = Header { text: &text, pos: 0 };
+            let matched = !matches!(suffix, "ed" | "X" | "_" | "2");
+            assert_eq!(h.eat(term), matched);
+            assert_eq!(h.pos, prefix.len() + if matched { term.len() } else { 0 });
+            assert_eq!(Some(h.rest()), text.get(h.pos..));
+            assert_eq!(h.text, text);
+        }
+    }
+    let mut h = Header { text: " import\"lib\" as2", pos: 0 };
+    assert!(!h.eat("module"));
+    assert_eq!(h.pos, 1);
+    assert!(h.eat("import"));
+    assert_eq!(h.rest(), "\"lib\" as2");
+    h.advance("\"lib\"".len());
+    assert!(!h.eat("as"));
+    assert_eq!(h.rest(), "as2");
 }
 
 #[test]
