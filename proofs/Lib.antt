@@ -26,6 +26,10 @@ from Rattle.rjaq.crate.needs use
     parser-impl-Lexer-space-returns-clause-bound-goal,
     cli_modules-impl-Header-space-returns-clause-bound-goal
 
+from Prim.Native.Nat use bit_and, ◌^◌
+from native.Bits use bit_and-two-pow-sub-one, bit_and_assoc, bit_and-zero, bit_or-add-bit_and
+from Rattle.rjaq.crate.needs use cli_formats-cbor-significand-returns-clause-fraction-goal
+
 from Prim.Native.Nat use ◌-◌
 from Rattle.rjaq.crate.needs use builtins-time-impl-Cursor-digits-loop-self-preserved-goal
 from Prim.Native.Nat use ◌+◌, ◌*◌
@@ -148,6 +152,15 @@ parser-after_space-loop-rest-2-init it =
         let (_, (ch, after, here, hash, _)) = rw it.if-not-starts_with.is at it.starts_with.ensures.value in
         let original = subst (λ t. IsFirst t ch after) same here in
         other (cc only ((first_once c ch tail after first original).0, hash)))
+
+-- The mask and hidden bit are disjoint, so their OR adds the hidden bit.
+pub cli_formats-cbor-significand-returns-clause-fraction {𝓁} :
+    cli_formats-cbor-significand-returns-clause-fraction-goal {𝓁}
+cli_formats-cbor-significand-returns-clause-fraction known =
+  let bits = known.args.bits in
+  let mask = 2 ^ 52 - 1 in
+  grind_qf (bit_and-two-pow-sub-one 52 bits, bit_and_assoc bits mask (2 ^ 52), bit_and-zero bits,
+      bit_or-add-bit_and (bit_and bits mask) (2 ^ 52))
 
 -- The adapters return the exact cursor produced by the scanner.
 pub parser-impl-Lexer-space-returns-clause-bound {𝓁} :

@@ -81,6 +81,8 @@ src/cli_formats.rt	whole_text	0	1	1	48c17734f2db687aa7d0343f2ecf6fa985aa2c734169
 src/cli_formats/cbor.rt	chunk_action	0	3	1	706952f16f685b9f54c4879583b79ec4fe3d3b44d66c2a3877cefcdef89072b5
 src/cli_formats/cbor.rt	data	0	1	0	ad3600ae653cf4d61856aeedb51c10ac8468ebecb81698983e474102b942bfc6
 src/cli_formats/cbor.rt	header	0	1	0	abfc50d0b0204ecb46ce1b19e8f1b1ef9e3504763ff95f9b281b77c19824aa6b
+src/cli_formats/cbor.rt	signed	0	3	1	f56b5f481c2a76c001233ca8441c7240a60af26d9c43ecaf8fcb65952de37dcb
+src/cli_formats/cbor.rt	significand	0	1	1	9a14d12a2b16202c1bc60cf98502b6ee4234ef1497798f17835235a3eb9541f1
 src/cli_formats/cbor/digits.rt	binary	0	4	1	e07600195595f27e601b9f61e6fa3dee8d175bcd763b8215e8f085e0baea12fb
 src/cli_formats/cbor/digits.rt	decimal	0	6	1	684f7e844d958bbbfccdbb096eee0f610e740c79ea7b3f1616d5a8dc3d539725
 src/cli_formats/cbor/width.rt	decode	0	7	1	629eb1bf1953b48eec272963354de45b7bd67b8c893ce65484a73169906cdde8
