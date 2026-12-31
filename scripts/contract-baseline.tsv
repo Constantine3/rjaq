@@ -5,6 +5,8 @@ src/aggregate.rt	impl Plan::sums_array_lengths	0	2	1	a790e6cb05ea2006454ae7d923d
 src/aggregate/budget.rt	allowance	0	4	1	234b09648115cc35ac3812c0c1265953af3146527a0ec3396a29ac7daf87047f
 src/aggregate/budget.rt	buffer_capacity	0	3	1	aeee13e19079852ca3089a42e6c965c25417b2955ff45eaa66689b3ca4f83b01
 src/aggregate/budget.rt	impl Budget < '_ >::downstream	0	5	1	1ad1b5668e11e90ff54e7eaedd297fa4654ff5aa8ce7dfcf385a72ada3d074b8
+src/aggregate/budget.rt	impl Budget < '_ >::exceeded	0	4	0	aecbd01509f9ac47663238b46a001cf825161e3caac2a2c87024d362ad315c22
+src/aggregate/budget.rt	impl Budget < '_ >::spill_disabled	0	3	0	99e5e2083282eeb561d8344e576462aa082815beaed04af5888e44f2a297a4f4
 src/aggregate/budget.rt	update	0	5	1	9271e4b93db1837c1dbabf201b76303931e90abb1e521a04cfd3e29273328411
 src/aggregate/failure.rt	impl Failure::coded	0	3	1	1a7cc132016569b5298cc92a289dc388d5172f3f2edbcf5c64ea3bb04c91339d
 src/aggregate/failure.rt	impl From < & str > for Failure::from	0	0	1	c1358528dd2eeef9795d8d4e644b6d0bca16f0a7512de02e8ace1aa9e4c05385
@@ -17,6 +19,7 @@ src/aggregate/groups.rt	impl Grouping::counts_rows	0	2	1	bd799a34235fed21f099759
 src/aggregate/groups.rt	impl Grouping::direct_count	0	2	1	23e065a32a9af15d20557ba08a5e2e03cbc0ac73314ac91bd4793bcc0faf8299
 src/aggregate/groups.rt	impl Grouping::summary_flag	0	3	1	7894721d53cd854834a25257ed25b5bfcf86728f8ea279e14d11cbb3dcb6d48e
 src/aggregate/spill.rt	can_index_count	0	2	1	cc04f4eac1f3de67f77de9b8af03947c2ebd6064189a31df2e62ee81bfb304cd
+src/aggregate/spill.rt	disk	0	3	0	823e379b668945781ffb591d6ad23f96d6f8fc39c2c61720e2e28099a1610cfb
 src/aggregate/spill.rt	fits	0	2	1	76cb12fec7c76d71b8699c2ba266928178ab509d31c16ed0ba9bde930257d168
 src/aggregate/summary.rt	impl Node::has_folds	0	1	0	d1735b6ab4a7087a79453f6054e8758dd3c3252b003ebf6a076f93f668b1c1dd
 src/aggregate/winner.rt	position	0	2	1	64c0fb583522e6a6093dca014258d0efc5ca80e7904888cce3009d59f62fdee8

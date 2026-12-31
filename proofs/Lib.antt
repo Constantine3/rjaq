@@ -7,6 +7,29 @@ from Prim.Native.Nat use ◌-◌
 from native.List use drop-drop, length
 from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
 
+from Rattle.rjaq.crate.needs use aggregate-spill-disk-returns-clause-message-goal
+from std.List use append-nil, ◌++◌, [], ◌∷◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.rjaq.crate.needs use aggregate-budget-impl-Budget-exceeded-returns-clause-spill-goal,
+    aggregate-budget-impl-Budget-exceeded-returns-clause-disabled-goal
+
+-- The empty literal following a format hole appends an empty list of bytes.
+pub aggregate-budget-impl-Budget-exceeded-returns-clause-spill {𝓁} :
+    aggregate-budget-impl-Budget-exceeded-returns-clause-spill-goal {𝓁}
+aggregate-budget-impl-Budget-exceeded-returns-clause-spill it enabled =
+    grind_qf (append-nil (it.format!display.result.text ++ of_natural it.args.self.limit))
+
+pub aggregate-budget-impl-Budget-exceeded-returns-clause-disabled {𝓁} :
+    aggregate-budget-impl-Budget-exceeded-returns-clause-disabled-goal {𝓁}
+aggregate-budget-impl-Budget-exceeded-returns-clause-disabled it disabled =
+    let base = it.format!display.result.text ++ of_natural it.args.self.limit in
+    let suffix = [ 32, 40, 45, 45, 110, 111, 45, 115, 112, 105, 108, 108, 41 ] in
+    grind_qf (append-nil base, append-nil (base ++ suffix))
+
+-- Use the observed rendering of this error as the suffix, without assuming a locale.
+pub aggregate-spill-disk-returns-clause-message {𝓁} : aggregate-spill-disk-returns-clause-message-goal {𝓁}
+aggregate-spill-disk-returns-clause-message it = (it.to_string-message.result, grind_qf)
+
 -- Advancing the suffix by one drops one more byte from the input.
 pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
 json-integer_prefix-loop-rest-preserved known =
