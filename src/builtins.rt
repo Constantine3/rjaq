@@ -326,9 +326,29 @@ pub(crate) fn size(n: usize) -> Value {
     }
 }
 
-fn arg(args: &[Value], position: usize) -> Result<&Value, String> {
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
+
+fn arg(args: &[Value], position: usize) -> Result<&Value, String>
+    ensures found {
+        (v : _) → result ≡ Ok v ↔ position < length args.now × HasAt args.now position v.now
+    }
+    ensures missing {
+        length args.now ≤ position →
+        result ≡ Err [ 109, 105, 115, 115, 105, 110, 103, 32, 102, 105, 108, 116, 101, 114, 32, 97, 114, 103, 117, 109, 101, 110, 116 ]
+    }
+{
     args.get(position)
         .ok_or_else(|| "missing filter argument".to_string())
+}
+
+#[test]
+fn builtin_argument_positions() {
+    let args = [Int(17), Str("second".to_string())];
+    assert!(matches!(arg(&args, 0), Ok(Int(17))));
+    assert!(matches!(arg(&args, 1), Ok(Str(s)) if s == "second"));
+    for (values, index) in [(&args[..], args.len()), (&args[..], usize::MAX), (&[][..], 0)] {
+        assert!(matches!(arg(values, index), Err(e) if e == "missing filter argument"));
+    }
 }
 
 pub(crate) fn selector(name: &str) -> bool {
