@@ -14,6 +14,12 @@ build scripts and external dependencies.
   Never fall back to the Rust dialect, including through
   `#![dialect(Rust)]` in a file or an inline module.
 
+## GitHub discussions
+
+Use English only for issue and pull request titles, descriptions, comments,
+reviews, replies and follow-ups. This includes task claims and status updates.
+Keep repository documentation in English and Simplified Chinese.
+
 ## Write the READMEs for new users
 
 Keep `README.md` and `README.zh-CN.md` short and focused on what rjaq

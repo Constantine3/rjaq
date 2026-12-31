@@ -906,6 +906,53 @@ class AgentCLI(unittest.TestCase):
                 p = subprocess.run(args, preexec_fn=limit, capture_output=True, timeout=10)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"3\n" * 8192, b""))
 
+    def test_startup_under_process_limits(self):
+        caps = (resource.RLIMIT_AS, resource.RLIMIT_DATA)
+
+        def limits():
+            return [resource.getrlimit(cap) for cap in (*caps, resource.RLIMIT_CORE)]
+
+        before = limits()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "threshold.jsonl"
+            path.write_bytes(b'{"n":3}\n' * 8192)
+            request = ["--threads", "2", "-Mc", ".n", path]
+            # Inherit the control limits (normally unlimited). Lower only one
+            # soft limit per child, never relaxing a tighter limit from the host.
+            cases = [(None, None)] + [(cap, mib) for cap in caps for mib in (256, 280, 310)]
+            for cap, mib in cases:
+                def limit():
+                    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+                    if cap is not None:
+                        soft, hard = resource.getrlimit(cap)
+                        size = mib << 20
+                        if soft == resource.RLIM_INFINITY or soft > size:
+                            resource.setrlimit(cap, (size, hard))
+
+                def invoke(args, data=b""):
+                    p = subprocess.run([self.program, *args], input=data, preexec_fn=limit,
+                                       capture_output=True, timeout=10)
+                    return p.returncode, p.stdout, p.stderr
+
+                with self.subTest(cap=cap, mib=mib):
+                    status, version, stderr = invoke(["--version"])
+                    self.assertEqual((status, stderr), (0, b""))
+                    self.assertRegex(version, rb"^rjaq \d+\.\d+\.\d+\n\Z")
+                    self.assertEqual(invoke(["-c", ".n"], b'{"n":42}\n'), (0, b"42\n", b""))
+                    status, stdout, stderr = invoke(["--json-errors", ".n"], b'{bad}\n')
+                    self.assertEqual((status, stdout), (5, b""))
+                    error = json.loads(stderr)
+                    self.assertEqual((error["kind"], error["code"], error["status"]),
+                                     ("diagnostic", "invalid_input", 5))
+                    if cap is not None:
+                        status, stdout, stderr = invoke(["--explain", *request])
+                        self.assertEqual((status, stderr), (0, b""))
+                        threads = json.loads(stdout)["threads"]
+                        self.assertEqual((threads["requested"], threads["plan"], threads["max_workers"]),
+                                         (2, "serial", 0))
+                    self.assertEqual(invoke(request), (0, b"3\n" * 8192, b""))
+        self.assertEqual(limits(), before)
+
     def test_threads_keep_join_and_json_order_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "tiny.jsonl"

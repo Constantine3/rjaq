@@ -3,6 +3,8 @@ load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
 rattle_binary(
     name = "rjaq",
     const_eval = True,
+    # Leave 64 MiB of a 256 MiB process budget for the rest of the image, stack and heap.
+    table_space = 192 * 1024 * 1024,
     deps = ["@rattle//library/std"],
 )
 

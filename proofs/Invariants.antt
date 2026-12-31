@@ -1,6 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.rjaq.crate.given use serial_records-given
+from Rattle.rjaq.specs use Prefix
+
 from Rattle.rjaq.crate.given use json-integer_prefix-given, parser-after_space-given
 from RattleIntegers.Integer use pos
 from Prim.Native.Nat use ℕ, ◌≤◌, ◌-◌
@@ -63,4 +66,15 @@ parser-after_space = record {
   loop-rest-2 = λ now.
     CursorBounds now.args.text.now now.args.pos now.rest.now ×
     ¬ AtToken now.args.text.now now.args.pos;
+}
+
+-- Every successful iteration adds one read/visit pair in order. The
+-- callback states may be identical across arbitrarily many such pairs.
+abbrev pub serial_records {𝓁} : (g : _) → serial_records-given {𝓁, _} g
+serial_records g = record {
+  records = λ now.
+    (done : List g.T.Value) × Prefix
+      (λ r x s. g.R-FnMut.post r tt x s)
+      (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
+      done now.args.read.old now.args.apply.old now.read.old now.apply.old;
 }
