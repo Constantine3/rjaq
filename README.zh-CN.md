@@ -56,6 +56,8 @@ rjaq --version
 
 在仓库根目录用[示例日志](examples/ai/)试试下面的命令。[使用指南](docs/guide.zh-CN.md#智能体执行轨迹与模型上下文日志)还介绍了如何处理实时轨迹、按调用 ID 匹配工具结果。
 
+尚未发布的候选版新增 [`--threads N`](docs/guide.zh-CN.md#为单个-json-文件请求工作线程)，可用于单个 JSON 或 JSONL 文件。默认仍串行执行。
+
 ### 超时后重试成功了吗？
 
 超时记录比重试成功的记录更晚到达。[过滤器](examples/ai/trace-latest.jq)按序号选出每次尝试的最新状态，再检查每个调用的最后一次尝试。

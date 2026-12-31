@@ -197,6 +197,14 @@ python3 scripts/contract_coverage.py --check
 静态检查无法预测峰值 RSS、可用磁盘空间或任意数据上的求值结果。
 [流式测试](../tests/streaming.py)检查输出、诊断和错误恢复。
 
+尚未发布的候选版中，[工作线程数合约](../src/parallel/dispatch.rt)证明，当请求数不在 2 至 8 的范围内，
+或可用 CPU 少于 2 个时，工作线程数为零，否则取两者中的较小值。证明以传入的计数为前提，
+运行时检查仍可能选择串行执行。
+[协调器](../src/parallel.rt)允许每个工作线程最多有一批尚未提交的记录，每批最多 64 条。
+输入窗口为 512 KiB，另有 512 KiB 回复预算，由各工作线程均分。记录副本、解析后的值、
+线程栈和串行回退都可能使 RSS 超出这些预算。[原生测试](../src/parallel/tests.rt)覆盖延迟返回和按序提交。
+[命令行回放](../tests/jsonl_order.zh-CN.md)检查实际启动的线程数、失败处理和输出顺序。
+
 ### 证明的适用范围
 
 这些保证依赖于 [Rattle 的假设和已知限制](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)，

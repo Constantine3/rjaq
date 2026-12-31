@@ -1,0 +1,282 @@
+{
+  "after": {
+    "agent_cli": true,
+    "discovery": true,
+    "sha256": "2bd487d03621d0278e4a8a89de8237b080628d23342a265f47164b50df67f3c2",
+    "version": "0.19.0"
+  },
+  "before": {
+    "agent_cli": true,
+    "discovery": true,
+    "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+    "version": "0.19.0"
+  },
+  "cases": [
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "exit-false",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "exit-empty",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "raw-nul",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "sequence",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "option-end",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "per-file",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "stage-failure",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "in-place-conflict",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "dotfile",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "explicit-csv",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "explicit-json",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "recovery",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "stream-errors",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "untagged",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "stats-then-error",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "unsupported_group_plan",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "group_limit_exceeded",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "group_budget_exceeded",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "spill_disabled",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "spill_io_error",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "invalid_filter",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [],
+      "id": "explain",
+      "outcome": "pass",
+      "timed_out": [
+        false,
+        false
+      ]
+    },
+    {
+      "after_errors": [],
+      "before_errors": [],
+      "changed": [
+        "inventory"
+      ],
+      "id": "discovery",
+      "inventories": [
+        {
+          "count": 44,
+          "sha256": "9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56"
+        },
+        {
+          "count": 45,
+          "sha256": "3bd0e13a87d20330ad0701e7875da264cd9218ba339c4ad3722587367d84229f"
+        }
+      ],
+      "outcome": "addition",
+      "timed_out": [
+        false,
+        false
+      ]
+    }
+  ],
+  "schema": 3
+}

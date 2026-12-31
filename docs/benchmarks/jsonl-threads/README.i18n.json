@@ -1,0 +1,46 @@
+[
+  {
+    "path": [],
+    "en": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de",
+    "zh-CN": "72892d687a6cf1fe16af26eb98e682f4512df1eed69389c685c4f96efe6122de"
+  },
+  {
+    "path": [
+      "JSON worker requests on the public CLI [1]"
+    ],
+    "en": "fdeedf6f7a6c32fb16ce31e1eec9717ade869f0d8de15774500cd6d30316f65a",
+    "zh-CN": "9321479264e5917758e7b2f541281775b0375f7b3458b20c357d33a93f3416c8"
+  },
+  {
+    "path": [
+      "JSON worker requests on the public CLI [1]",
+      "What changed on four CPUs [1]"
+    ],
+    "en": "a859ea4fc3407fe534f796f06f1e47a9a07967d36c54c592cc00bb6c2ff766ac",
+    "zh-CN": "b52d61f8b8bca3bdc0b42948be67a382d3ed95d53deb11513cdaf57122a502b9"
+  },
+  {
+    "path": [
+      "JSON worker requests on the public CLI [1]",
+      "Varying the CPU set [1]"
+    ],
+    "en": "f2dba0805b35337f34fd37f435f09177c0b0dd0d21711c4cb5f28b75b12389b3",
+    "zh-CN": "8caa9205e9b96f93dc28b35582b88e863bcacc426f4a348d99647f93539071b9"
+  },
+  {
+    "path": [
+      "JSON worker requests on the public CLI [1]",
+      "Reading the evidence [1]"
+    ],
+    "en": "e4246908cbc0792035788a9c235affb96a225b95724aacf04571eea31cbfb7aa",
+    "zh-CN": "5600b31df79cfa9ff3d25dfd200901380a9be88773f6f4fa4b8b37eae7aeb57c"
+  },
+  {
+    "path": [
+      "JSON worker requests on the public CLI [1]",
+      "Verify or repeat [1]"
+    ],
+    "en": "0f38b3f59eb301dd89d600175a4668210fa256a76782e6bfa796c71941fa89f7",
+    "zh-CN": "c0f3a3117d9b4dbcf00e9e4917d393358c7738ac1d68a8226e6aca7f394ab965"
+  }
+]

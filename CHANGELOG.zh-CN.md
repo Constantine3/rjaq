@@ -10,11 +10,16 @@
 
 ## 尚未发布
 
+- 使用 [`--threads N`](docs/guide.zh-CN.md#为单个-json-文件请求工作线程) 可为单个普通 JSON 文件请求最多八个工作线程。
+  省略选项或使用 `--threads 1` 时仍串行执行。`--explain` 无需读取输入即可说明并行条件。
+  启用前请查看[耗时和内存开销](docs/ai-benchmarks.zh-CN.md#请求-json-工作线程)。
+  Linux x86-64 可执行文件增大了 222,600 字节。
+
 - 禁用落盘（`--no-spill`）时，分组条件计数可以释放排序缓冲区的空槽。
   在[三键样例](docs/ai-benchmarks.zh-CN.md#为条件计数留出分组空间)中，
   把预算从 343 字节增至 344 字节后仍能得到相同结果。缩减缓冲区可能带来额外的内存分配。
 
-- 公开命令行程序仍串行处理 JSONL。与[内部工作线程测试](docs/ai-benchmarks.zh-CN.md#按序输出的-jsonl-工作线程计时)
+- 接入公开选项前，命令行程序串行处理 JSONL。与[内部工作线程测试](docs/ai-benchmarks.zh-CN.md#按序输出的-jsonl-工作线程计时)
   共用校验流程后，Linux x86-64 开发构建增大了 4,792 字节。
 
 ## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
