@@ -146,7 +146,10 @@ fn parser_word_accepts_exact_ascii_set() {
     }
 }
 
-fn guard(depth: usize) -> Parsed<()> {
+#[total]
+fn guard(depth: usize) -> Parsed<()>
+    ensures depth_limit { result ≡ Ok tt ↔ depth < 512 }
+{
     if depth >= MAX_DEPTH {
         Err("filter nesting limit exceeded".to_string())
     } else {
@@ -179,20 +182,41 @@ struct Lexer<'a> {
     text: &'a str,
     pos: usize,
 }
+
+ghost { from Rattle.core.specs.Sequences.Slice use Gets, HasAt };
+
 impl Lexer<'_> {
     fn error(&self, message: &str) -> String {
         format!("{} at byte {}", message, self.pos)
     }
-    fn advance(&mut self, width: usize) {
+    #[total]
+    fn advance(&mut self, width: usize)
+        ensures text { self.new.text ≡ self.old.text }
+        ensures exact { self.old.pos + width ≤ length self.old.text.now → self.new.pos ≡ self.old.pos + width }
+        ensures clamp { length self.old.text.now ≤ self.old.pos + width → self.new.pos ≡ length self.old.text.now }
+    {
         self.pos = crate::cursor::advance(self.pos, width, self.text.len());
     }
-    fn peek(&self) -> Option<u8> {
+    #[total]
+    fn peek(&self) -> Option<u8>
+        ensures byte {
+            Gets (self.now.pos < length self.now.text.now) (HasAt self.now.text.now self.now.pos) result
+        }
+    {
         self.text.as_bytes().get(self.pos).copied()
     }
     fn rest(&self) -> &str {
         self.text.get(self.pos..).unwrap_or("")
     }
-    fn take(&mut self, b: u8) -> bool {
+    #[total]
+    fn take(&mut self, b: u8) -> bool
+        ensures text { self.new.text ≡ self.old.text }
+        ensures matched {
+            result ≡ true ↔ self.old.pos < length self.old.text.now × HasAt self.old.text.now self.old.pos b
+        }
+        ensures consumed { result ≡ true → self.new.pos ≡ self.old.pos + 1 }
+        ensures unchanged { result ≡ false → self.new.pos ≡ self.old.pos }
+    {
         if self.peek() == Some(b) {
             self.advance(1);
             true
@@ -751,4 +775,44 @@ pub(crate) fn parse_located(text: &str) -> Result<Expr, (usize, String)> {
         return Err((lex.pos, lex.error("unexpected token after filter")));
     }
     Ok(expr)
+}
+
+#[test]
+#[unconfined]
+fn expression_stops_before_the_depth_limit() {
+    assert!(guard(511).is_ok());
+    assert!(guard(512).is_err());
+    assert!(guard(usize::MAX).is_err());
+    let mut lex = Lexer { text: ". + .", pos: 0 };
+    assert!(lex.expression(0, true, 511).is_err());
+    assert_eq!(lex.pos, 2);
+    let mut lex = Lexer { text: ".", pos: 0 };
+    assert!(lex.expression(0, true, 512).is_err());
+    assert_eq!(lex.pos, 0);
+    assert!(lex.expression(0, true, 511).is_ok());
+}
+
+#[test]
+#[unconfined]
+fn punctuation_consumes_only_a_matching_byte() {
+    let mut lex = Lexer { text: "é]", pos: 1 };
+    assert_eq!(lex.peek(), Some(0xa9));
+    assert_eq!(lex.pos, 1);
+    lex.advance(1);
+    assert!(!lex.take(b','));
+    assert_eq!(lex.pos, 2);
+    assert!(lex.expect(b']').is_ok());
+    assert_eq!(lex.pos, 3);
+    assert_eq!(lex.peek(), None);
+    assert!(!lex.take(b']'));
+    assert_eq!(lex.pos, 3);
+    lex.pos = usize::MAX;
+    assert_eq!(lex.peek(), None);
+    assert!(!lex.take(0));
+    assert_eq!(lex.pos, usize::MAX);
+    lex.advance(usize::MAX);
+    assert_eq!(lex.pos, 3);
+    lex.pos = 1;
+    lex.advance(usize::MAX);
+    assert_eq!(lex.pos, 3);
 }
