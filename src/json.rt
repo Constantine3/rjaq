@@ -486,7 +486,11 @@ pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> 
 pub struct Embedded<'a>(Reader<&'a [u8]>);
 
 impl<'a> Embedded<'a> {
-    pub fn new(text: &'a [u8]) -> Self {
+    pub fn new(text: &'a [u8]) -> Self
+        ensures source { result.field-0.text ≡ text }
+        ensures start { result.field-0.pos ≡ 0 }
+        ensures syntax { result.field-0.syntax ≡ types.json-Syntax.Embedded }
+    {
         Self(Reader::new(text, 0, Syntax::Embedded))
     }
 
@@ -542,6 +546,37 @@ fn diagnostic_offset_saturates_before_rebasing() {
         reader.origin = origin;
         assert_eq!(reader.offset(), expected);
     }
+}
+
+#[test]
+#[unconfined]
+fn reader_constructors_start_at_the_requested_origin() {
+    use std::io::Cursor;
+    let mut fixed = Reader::new("xx42".as_bytes(), 2, Syntax::Input);
+    assert!(fixed.eof && fixed.offset() == 2);
+    assert!(fixed.io_error.is_none() && fixed.error_position.get().is_none());
+    assert!(fixed.prefix.is_empty() && fixed.number_start.is_none());
+    assert!(matches!(fixed.next(false, Keep::All), Ok(Some(Value::Int(42)))));
+    assert!(fixed.offset() == 4);
+
+    let mut empty = Embedded::new(b"");
+    assert!(matches!(empty.read(), Ok(None)));
+    let mut embedded = Embedded::new(b"  ?");
+    assert!(matches!(embedded.read(), Err(e) if e == "byte offset 2: value expected"));
+
+    let stream = |data: &[u8]| Stream::new(BufReader::with_capacity(1, Cursor::new(data.to_vec())));
+    let mut empty = stream(b"");
+    assert!(!empty.reader.eof && matches!(empty.read_path(&[]), Ok(None)));
+    let mut good = stream(b"42");
+    assert!(matches!(good.read_path(&[]), Ok(Some(Value::Int(42)))));
+    assert!(matches!(good.read_path(&[]), Ok(None)));
+    let mut bad = stream(b"  ?");
+    // The Cell model hides its contents. Check the saved position directly.
+    assert!(bad.reader.error_position.get().is_none());
+    assert!(matches!(bad.read_path(&[]), Err((5, e))
+        if e == "input starting at line 1: expected JSON value at byte 2"));
+    assert!(matches!(bad.reader.error_position.get(), Some(Position::Record(1, 2))));
+    assert!(bad.diagnostics.take().is_none());
 }
 
 #[test]
@@ -606,7 +641,12 @@ pub struct Stream<R: Read + Drop> {
 }
 
 impl<R: Read + Drop> Stream<R> {
-    pub fn new(input: BufReader<R>) -> Self {
+    pub fn new(input: BufReader<R>) -> Self
+        ensures source { result.reader.text ≡ input }
+        ensures start { result.reader.pos ≡ 0 }
+        ensures syntax { result.reader.syntax ≡ types.json-Syntax.Input }
+        ensures diagnostics { result.diagnostics.field-0 ≡ None }
+    {
         Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default() }
     }
 
@@ -848,7 +888,15 @@ struct Reader<S: Source> {
 }
 
 impl<S: Source> Reader<S> {
-    fn new(text: S, pos: usize, syntax: Syntax) -> Self {
+    fn new(text: S, pos: usize, syntax: Syntax) -> Self
+        ensures source { result.text ≡ text }
+        ensures position { result.pos ≡ pos }
+        ensures syntax { result.syntax ≡ syntax }
+        ensures eof { result.eof ≡ S-Source.FIXED }
+        ensures bytes { result.base ≡ 0 × result.origin ≡ 0 × result.line_start ≡ 0 }
+        ensures lines { result.line ≡ 1 × result.first ≡ 1 }
+        ensures clear { result.io_error ≡ None × result.number_start ≡ None × result.prefix ≡ [] }
+    {
         Self {
             text,
             pos,
