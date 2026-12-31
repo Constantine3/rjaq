@@ -21,6 +21,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --capabilities        List supported long options as JSON (use alone)
       --check               Validate the query without reading input data or running FILTER
       --explain             Print one JSON plan per input without reading data or running FILTER
+      --threads N           Request 1 to 8 threads for one JSON file (default 1, see --explain)
       --spill-dir DIR       Spill sorted runs here (default TMPDIR or /tmp)
       --no-spill            Fail instead of spilling at --max-group-bytes
       --seq                 Read and write RS-prefixed JSON texts, recover at the next RS
@@ -82,6 +83,7 @@ pub struct Options {
     pub capabilities: bool,
     pub check: bool,
     pub explain: bool,
+    pub threads: Option<usize>,
     pub unbuffered: bool,
     pub ascii: bool,
     pub compact: bool,
@@ -289,6 +291,14 @@ impl Options {
         "run-tests" => self.tests = true,
         "check" => self.check = true,
         "explain" => self.explain = true,
+        "threads" => {
+            let text = argument(args, flag)?;
+            let n = text.parse::<usize>().unwrap_or(0);
+            if n == 0 || n > 8 || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("--threads expects a decimal integer from 1 to 8".to_string());
+            }
+            self.threads = Some(n);
+        },
         "unbuffered" => self.unbuffered = true,
         "no-spill" => self.no_spill = true,
         "seq" => self.seq = true,

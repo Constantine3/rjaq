@@ -14,7 +14,7 @@ python3 tests/jsonl_order.py ./bazel-bin/rjaq --candidate "$adapter" \
 
 最后一条命令使用适配器，在常规 CLI 参数之前接收工作线程数。可重复传入
 `--candidate-arg` 以适配候选程序的接口。参数直接传给程序，不经过 Shell。
-这组测试没有新增并行选项。首条宽记录和相隔较远的错误跨越多个 64 KiB 测试块，
+脚本不会自行添加工作线程选项。首条宽记录和相隔较远的错误跨越多个 64 KiB 测试块，
 用来制造不同的处理量，不假设实际完成顺序。每次调用限时十秒。
 模拟消费者关闭时，在启动前先关闭管道读端。用读取目录触发可重复的 I/O
 错误，以便在 root 身份下也能验证。
@@ -24,6 +24,34 @@ python3 tests/jsonl_order.py ./bazel-bin/rjaq --candidate "$adapter" \
 而 `.v, .v[]` 可以先输出完整的 `4`，再因无法迭代该值而失败。
 反例保持行数和退出码不变，分别改变输出顺序、重复次数、失败前的输出范围
 或最后一个值的完整性。
+
+## 验证候选版 CLI
+
+[工作线程测量](../docs/benchmarks/jsonl-threads/README.zh-CN.md)对比同一候选程序的默认执行与显式请求。
+[同类工具对照表](../docs/benchmarks/jsonl-threads/peers/comparison.zh-CN.md)区分结果一致的情况和错误输入处理上的差异。
+
+要验证尚未发布的[工作线程选项](../docs/guide.zh-CN.md#为单个-json-文件请求工作线程)，
+将已校验的 0.19.0 程序路径赋给 `stable`，将本次候选程序的确切路径赋给 `candidate`。
+`--baseline` 仍用于回放历史版本 0.17.0。对每个请求数都比较全部 90 个用例，
+包括管道输入和首个错误前的输出。
+
+```sh
+python3 tests/jsonl_order.py "$stable" --candidate "$candidate" \
+  --candidate-arg=--threads '--candidate-arg={workers}' --workers 1 2 3 4 5 6 7 8
+```
+
+请在计时之外单独运行[调度测试](jsonl_dispatch.py)，检查线程实际启动和退出的情况。
+需要 Linux、支持故障注入的 `strace`、至少 8 个可用逻辑 CPU，
+并且 `RLIMIT_AS` 和 `RLIMIT_DATA` 的软限制均为无限。
+
+```sh
+python3 tests/jsonl_dispatch.py "$stable" "$candidate" > dispatch.json
+```
+
+测试会在运行前后核对两个程序的摘要，分别调整 CPU 亲和性和请求数，模拟线程启动失败并检查串行回退。
+小文件中 `.n` 的值依次为 `"a"`、`0` 和 `"雪"`。使用 `--to json -j` 或 `-j --to json`
+都输出 `"a"0"雪"`，共 9 字节，无 LF。对照组单用 `--to json` 时输出 12 字节，
+单用 `-j` 时输出 5 字节。这几种情况均按串行处理。
 
 ## 2026-12-26 的观察结果
 
@@ -76,7 +104,7 @@ qq 默认拒绝该输入流，单独使用 `-i jsonl` 时则把输入视为数�
 ## 2026-12-31 的内部 JSONL 工作线程
 
 本次开发验证覆盖 [#307](https://github.com/Constantine3/rjaq/issues/307) 的 A、B、C 三部分。
-完成校验后，公开程序调用 `serial_files`。工作线程模块只在 `#[cfg(test)]` 下编译。
+当时的公开程序完成校验后调用 `serial_files`。工作线程模块当时只在 `#[cfg(test)]` 下编译。
 原生测试和单独的[测试适配器](jsonl_worker_adapter.rt) 通过同一个完成校验的入口请求工作线程。
 公开选项、环境开关、调度策略和版本均未变更。
 

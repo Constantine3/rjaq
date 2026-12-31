@@ -1,9 +1,13 @@
-//! Internal JSONL execution in test builds only.
+//! Opt-in ordered execution for independent JSON records.
 //! Framing and commit run on the caller, while workers own only bounded
 //! byte batches, formatting settings and literal path segments.
+mod dispatch;
 mod query;
 mod worker;
+#[cfg(test)]
 mod tests;
+
+pub(crate) use dispatch::{execute, explain};
 
 use crate::cli::{Failure, Options};
 use crate::json::ranges::{JsonRanges, Step};
@@ -86,8 +90,7 @@ impl Request {
     #[total]
     fn bounded(&self) -> bool
         ensures workers {
-            result ≡ true → self.now.workers ≡ 1 ⊎ self.now.workers ≡ 2 ⊎
-                self.now.workers ≡ 4 ⊎ self.now.workers ≡ 8
+            result ≡ true → 0 < self.now.workers × self.now.workers ≤ 8
         }
         ensures outstanding {
             result ≡ true → 0 < self.now.batch × self.now.batch ≤ 256 ×
@@ -96,12 +99,19 @@ impl Request {
         ensures reservations {
             result ≡ true → self.now.workers ≤ self.now.waiting × self.now.waiting ≤ 4194304
         }
+        ensures admit {
+            0 < self.now.workers → self.now.workers ≤ 8 →
+            0 < self.now.batch → self.now.batch ≤ 256 →
+            0 < self.now.window → self.now.window ≤ 4194304 →
+            self.now.workers ≤ self.now.waiting → self.now.waiting ≤ 4194304 → result ≡ true
+        }
     {
-        matches!(self.workers, 1 | 2 | 4 | 8) && self.batch != 0 && self.batch <= 256
+        self.workers != 0 && self.workers <= 8 && self.batch != 0 && self.batch <= 256
             && self.window != 0 && self.window <= 4 * 1024 * 1024
             && self.waiting >= self.workers && self.waiting <= 4 * 1024 * 1024
     }
 
+    #[cfg(test)]
     #[unconfined]
     fn cli(&mut self, opts: &Options, out: &mut dyn Write, report: &mut Diagnostic) -> Result<i32, Failure> {
         crate::cli(opts, report, &mut |program, opts, report| {
@@ -124,11 +134,8 @@ impl Request {
     fn files(
         &mut self, program: &Program, opts: &Options, out: &mut dyn Write, report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
-        if !matches!(self.decision, Some(Ok(_))) || !self.bounded() || !program.printer.worker_safe() {
-            return program.files(opts, out, report);
-        }
-        let [path] = opts.files.as_slice() else { return program.files(opts, out, report); };
-        let Some(plan) = Query::compile(&program.expr) else { return program.files(opts, out, report); };
+        if !self.bounded() { return program.files(opts, out, report); }
+        let Ok((path, plan)) = self.plan(program, opts) else { return program.files(opts, out, report); };
         let mut results = FileResults::new(None);
         let result = File::open(path).map_err(io_error).and_then(|input| {
             // Inspect this descriptor, never a second open after a path check.
@@ -259,8 +266,9 @@ impl Request {
     }
 }
 
-// External replay links the test crate explicitly. Production builds have
-// no alternate parser, environment switch or worker option.
+// External replay links the test crate explicitly. Its forced counts and
+// scheduling controls are separate from the public request.
+#[cfg(test)]
 #[unconfined]
 pub fn jsonl_worker_replay() {
     let mut args = std::env::args_os();

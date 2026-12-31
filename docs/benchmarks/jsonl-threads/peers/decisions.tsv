@@ -1,0 +1,37 @@
+rjaq	Keep the released CLI as the serial reference.	以正式版 CLI 为串行基准。
+jq	Compare ordered scalars and the prefix before an error.	对照标量顺序和报错前的输出。
+jaq	Check each command using its pinned loader.	用固定的加载器逐项核验。
+gojq	Check an independent evaluator on files and pipes.	用独立求值器核对文件和管道。
+qj	Keep automatic scheduling separate from an explicit request.	区分自动调度与显式请求。
+sjq	Check error handling even on simple paths.	简单路径也要核对错误处理。
+zq	Inspect the pipe prefix separately.	单独核对管道报错前的输出。
+qj-8	Request eight workers and check the order again.	请求八个工作线程，再核对顺序。
+sjq-8	Compare the explicit request with the default on each input.	逐项比较显式请求与默认调用。
+qq	The scanner rejects the long lines. Keep both failures.	扫描器拒绝长行，保留两组失败记录。
+tq	Keep the numeric projections. String multiplication fails.	保留数值投影，字符串乘法报错。
+fq	Decode the JSONL array, then inspect error handling.	解码 JSONL 数组，另查错误处理。
+yq	Require one compact JSON scalar per output line.	每行须输出一个紧凑 JSON 标量。
+fx	Serialize each value in the reducer to preserve quotes.	逐值序列化以保留引号。
+jello	Use the streaming iterator and check skipped records.	用流式迭代器核对跳过的记录。
+mlr	Check JSON quoting in the native record language.	核对原生记录表达式保留的 JSON 引号。
+polars	A mixed column converted the integer to a string.	混合类型列把整数转成了字符串。
+duckdb	Keep the SQL projection and inspect skipped malformed values.	保留 SQL 投影，核查坏行的处理。
+qsv	Exclude the CSV header and pipe read errors.	排除带 CSV 表头的输出和管道读取错误。
+dsq	Exclude the array of objects around the results.	输出是对象数组，排除。
+sq	Check the text column for mixed-type coercion.	核对文本列对混合类型的转换。
+trdsql	Keep integer results. Raw text loses quotes.	保留整数结果，原始文本会丢失引号。
+logq	Keep ordered integers. CSV drops string quotes.	保留有序整数，CSV 会省略字符串引号。
+jsift	Check threaded column selection. TSV drops quotes.	核对并发选列，TSV 会省略引号。
+super	Use an explicit pipe operand. The repeat call fails.	显式传入管道参数。重复字符串的调用报错。
+jg	Check the JSONL path without labels or colors.	核对不带标签和颜色的 JSONL 路径输出。
+jdx	The path returned input objects. The predicate failed.	路径返回原始对象，条件筛选报错。
+jql	Apply the field per line. The predicate expects an array.	逐行选取字段，条件筛选要求数组。
+jp	A single null cannot preserve all records.	只输出一个 null，无法保留所有记录。
+jj	An enclosing array changes the output stream.	外层数组改变了输出格式。
+dasel	Extra blank lines and predicate errors fail the check.	额外空行和筛选错误导致校验失败。
+nu	Print each encoded value with a final newline.	打印每个编码后的值并保留行尾换行。
+jonq	Check the file chunk limit and stdin parser separately.	分别核对文件分块上限和标准输入解析。
+flatjsonl	Keep progress diagnostics and pipe errors visible.	保留进度消息和管道错误。
+ndjson-cli	Use map for scalar results and split for sparse output.	用 map 提取标量，用 split 输出稀疏结果。
+jsonfilter	Test direct key selection on a stream.	核对流式按键取值。
+jora	The mapping removed duplicates and omitted the final LF.	映射去除了重复值，并省略末尾换行。

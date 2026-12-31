@@ -1,0 +1,145 @@
+{
+  "commands": {
+    "jq": [
+      "{bin}/jq"
+    ],
+    "qj": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib",
+      "{bin}/qj"
+    ],
+    "gojq": [
+      "{bin}/gojq"
+    ],
+    "jaq": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib",
+      "{bin}/jaq"
+    ],
+    "sjq": [
+      "{bin}/sjq"
+    ],
+    "zq": [
+      "{bin}/zq"
+    ],
+    "mlr": [
+      "{bin}/mlr"
+    ],
+    "yq": [
+      "{bin}/yq"
+    ],
+    "fx": [
+      "{bin}/fx"
+    ],
+    "jql": [
+      "{bin}/jql"
+    ],
+    "dasel": [
+      "{bin}/dasel"
+    ],
+    "jg": [
+      "{bin}/jg"
+    ],
+    "jj": [
+      "{bin}/jj"
+    ],
+    "jp": [
+      "{bin}/jp"
+    ],
+    "qq": [
+      "{bin}/qq"
+    ],
+    "fq": [
+      "{bin}/fq"
+    ],
+    "duckdb": [
+      "{bin}/duckdb"
+    ],
+    "tq": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib",
+      "{bin}/tq"
+    ],
+    "qsv": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib:{runtime}/extra-lib",
+      "{bin}/qsv"
+    ],
+    "jello": [
+      "{bin}/jello"
+    ],
+    "trdsql": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib",
+      "{bin}/trdsql"
+    ],
+    "jsift": [
+      "{bin}/jsift"
+    ],
+    "dsq": [
+      "{bin}/dsq"
+    ],
+    "super": [
+      "{bin}/super"
+    ],
+    "logq": [
+      "{bin}/logq"
+    ],
+    "jdx": [
+      "{runtime}/lib/ld-linux-x86-64.so.2",
+      "--library-path",
+      "{runtime}/lib:{runtime}/extra-lib",
+      "{bin}/jdx"
+    ],
+    "sq": [
+      "{bin}/sq"
+    ],
+    "rjaq": [
+      "{bin}/rjaq"
+    ],
+    "polars": [
+      "{bin}/python3",
+      "-BIS"
+    ],
+    "nu": [
+      "{bin}/nu"
+    ],
+    "jonq": [
+      "{bin}/python3",
+      "-IBS",
+      "{jonq}/bin/jonq.py"
+    ],
+    "flatjsonl": [
+      "{bin}/flatjsonl"
+    ],
+    "jsonfilter": [
+      "{bin}/node",
+      "{node_modules}/jsonfilter/cli.js"
+    ],
+    "ndjson-cli": [
+      "{bin}/node",
+      "{node_modules}/ndjson-cli/ndjson-map"
+    ],
+    "jora": [
+      "{bin}/node",
+      "{node_modules}/jora-cli/bin/jora"
+    ]
+  },
+  "time": "{bin}/time",
+  "formula": "{repo}/Formula/rjaq.rb",
+  "polars_root": "{polars}",
+  "polars_wheels": [
+    "{wheels}/polars-2.2.0-py3-none-any.whl",
+    "{wheels}/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+  ],
+  "jonq_wheels": [
+    "{wheels}/aiofiles-25.1.0-py3-none-any.whl",
+    "{wheels}/jonq-0.3.4-py3-none-any.whl",
+    "{wheels}/orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+  ]
+}

@@ -476,13 +476,30 @@ English table and copies the archived values to the Chinese tables. Run
 
 ## [Skipping wide CSV and TSV fields](benchmark-history/delimited-projection.md#skipping-wide-csv-and-tsv-fields)
 
+## Requesting JSON workers
+
+On 2026-12-31 we ran the same candidate with and without [`--threads 4`](guide.md#request-workers-for-one-json-file)
+on four logical CPUs. For 32,768 rows of one JSONL file, `.n` took 35.34 ms
+with workers and 52.01 ms by default. The first complete result took 3.22 ms
+with workers and 2.73 ms by default. Peak RSS rose from 2,684 to 3,204 KiB.
+Selecting one row in 32 took longer with workers, 32.40 ms versus 22.57 ms.
+These are medians of five runs after a warm-up. The default stays serial.
+
+See the [replay guide](../tests/jsonl_order.md) for the method and peer comparisons.
+The [builds and fixtures](benchmarks/jsonl-threads/manifest.json) and [raw runs](benchmarks/jsonl-threads/samples.jsonl)
+cover 1, 2, 4 and 8 CPUs with files and pipes. Separate
+[dispatch checks](benchmarks/jsonl-threads/dispatch.json) count actual thread starts.
+The [upgrade report](benchmarks/jsonl-threads/upgrade.json) records the new option.
+Check [peer results](benchmarks/jsonl-threads/peers/summary.json) alongside
+[malformed input](benchmarks/jsonl-threads/peers/invalid.json) before comparing commands.
+
 ## Timing ordered JSONL workers
 
 On 2026-12-31, the internal test adapter processed 32,768 records with
 `.n` in 32.49 ms with four workers, down from 43.56 ms in serial mode.
 The first complete result took 2.25 ms instead of 1.80 ms. Peak RSS rose
 from 2.75 to 3.13 MiB. Sparse selection also took longer, from 20.58 to
-23.53 ms. These medians include startup. The public CLI still runs serially.
+23.53 ms. These medians include startup. The public CLI in that build was serial.
 
 See “Internal JSONL workers” at the end of the [replay guide](../tests/jsonl_order.md)
 for the complete results, including both development builds and the

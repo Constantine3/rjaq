@@ -192,12 +192,19 @@ src/output.rt	impl Printer::colored	0	1	1	19e6a9620dedb5797100f2467714228832cc05
 src/output.rt	impl Printer::document	0	3	0	4dbb6ed8bffcf74caf8a9771429ad3f8028b1982ea74aa882ac747dfc39f5f7c
 src/output.rt	impl Printer::start_style	0	4	0	394b358d2ec1bdeceffb82253df8fa92090816514a6f7b6dfdb4c9e550f7eae9
 src/output.rt	impl Printer::token	0	3	0	3a9e612fbd20bcbdc01ac2fc309f3020549e5575679d4b4c5a26d17ba3523dc1
+src/output.rt	impl Printer::worker_safe	0	1	1	1b3a8159a945cf1d48143c2b2ddd48f060738a0683b4b338816e126a05dd134f
 src/output.rt	impl RecordError::message	0	2	0	7c4e904b1f12204b7ae33c547f6e2406e3bf37bc93ca90dd2e6187c502caa2be
 src/output.rt	nested	0	1	0	f1d0eb2d844a128943259e6bde5c9ee45639739262eb92855fd797456b9c998d
 src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce5279aaa892ddeb0446
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
+src/parallel.rt	advance	0	3	1	144c7bfbb21e9de5cb5f6c0ad90b2f5e9ec20c49b7c7deea6d01c5da0ebc21b2
+src/parallel.rt	impl Request::bounded	0	4	1	d88fb3da6cbdeddaa158b5816b4bbd0cefa00f974cb598ac3497ef01aa269e4a
+src/parallel.rt	impl Request::new	0	3	0	1e592acbd51c72bdf37791ecb80db316f77f412a827490f3f636b6b3a8670d4a
+src/parallel.rt	usable	0	1	1	bf05c138740a16f31f050b8958806b2cc0c531c5e35c8964aea992b5e6235623
+src/parallel/dispatch.rt	workers	0	4	1	34ec6539caa1402d571c6be9eb444912a01ee5e3ad02603ac88b708c3a04e107
+src/parallel/worker.rt	fits	0	1	1	2fc6b9e278335c872e3e23f41a664b3adbab68cea1c2eb17535efa79bc31ec6f
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
 src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc

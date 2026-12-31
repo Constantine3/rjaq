@@ -15,7 +15,7 @@ python3 tests/jsonl_order.py ./bazel-bin/rjaq --candidate "$adapter" \
 
 The last example uses an adapter accepting a count before the ordinary CLI
 arguments. Repeat `--candidate-arg` to match a candidate's interface. Each
-argument is passed directly without a shell. This test adds no worker flag.
+argument is passed directly without a shell. The driver adds no worker flag on its own.
 The wide first row and separated failures span multiple 64 KiB test blocks.
 They create uneven work without promising a specific completion order.
 Each invocation has a ten-second timeout. The closed consumer drops its
@@ -29,6 +29,38 @@ rows must preserve those rows alone. In contrast, `.v, .v[]` can emit
 a complete `4` before iteration fails on that value. The permutation tests
 keep the line count and status while changing order, multiplicity, the
 failure boundary or the completeness of the last value.
+
+## Verify the candidate CLI
+
+The [worker measurements](../docs/benchmarks/jsonl-threads/README.md)
+compare the default with explicit requests on the same candidate. The
+[peer table](../docs/benchmarks/jsonl-threads/peers/comparison.md)
+separates correct results from differences on malformed input.
+
+For the unreleased [worker option](../docs/guide.md#request-workers-for-one-json-file),
+use the verified 0.19.0 executable as `stable` and the exact candidate as `candidate`.
+Keep `--baseline` for the historical 0.17.0 replay. Compare all 90 cases at
+each count, including pipe input and the prefix before the first error.
+
+```sh
+python3 tests/jsonl_order.py "$stable" --candidate "$candidate" \
+  --candidate-arg=--threads '--candidate-arg={workers}' --workers 1 2 3 4 5 6 7 8
+```
+
+To check actual starts and exits, run the [dispatch test](jsonl_dispatch.py)
+separately from timing. It requires Linux, `strace` with fault injection,
+at least 8 available logical CPUs and unlimited soft limits for `RLIMIT_AS`
+and `RLIMIT_DATA`.
+
+```sh
+python3 tests/jsonl_dispatch.py "$stable" "$candidate" > dispatch.json
+```
+
+The test checks both executable digests before and after the run. It varies
+CPU affinity and requests independently, exercises startup failure and verifies
+serial fallback. On the small file with `.n` values `"a"`, `0` and `"雪"`,
+both `--to json -j` and `-j --to json` emit `"a"0"雪"` in 9 bytes with no LF.
+The controls are 12 bytes for `--to json` and 5 bytes for `-j`. All stay serial.
 
 ## Observations on 2026-12-26
 
@@ -92,8 +124,8 @@ by default and treated it as an array with the separate `-i jsonl` option.
 ## Internal JSONL workers on 2026-12-31
 
 This development test covers parts A, B and C of [#307](https://github.com/Constantine3/rjaq/issues/307).
-After validation the public executable calls `serial_files`. The worker
-module is compiled under `#[cfg(test)]` only. Native tests and a separate
+In that build the public executable called `serial_files` after validation.
+The worker module was compiled under `#[cfg(test)]` only. Native tests and a separate
 [test adapter](jsonl_worker_adapter.rt) request workers through that same
 validated entry point. There is no new public option, environment switch,
 dispatch policy or version change.

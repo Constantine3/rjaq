@@ -1,0 +1,1372 @@
+{
+  "date": "2026-12-31",
+  "programs": {
+    "jq": {
+      "project": "jqlang/jq",
+      "build": "34f7186b86743a083a589741b6cea95293524108",
+      "tag": "jq-1.8.2",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+      "observed": "2026-12-31T06:40:39.098615+00:00",
+      "documentation": "https://raw.githubusercontent.com/jqlang/jq/34f7186b86743a083a589741b6cea95293524108/README.md",
+      "doc_sha256": "8d8885652b071a412749c366eb960dd54e76ab3232a98826a14e9a44083df716",
+      "version_output": "jq-1.8.2",
+      "latest_check": {
+        "url": "https://github.com/jqlang/jq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+        "observed_utc": "2026-12-31T10:09:44.882140+00:00"
+      },
+      "blob": "9ef09cc4f2071afadbe0bdb12a93d77ef710a553",
+      "bytes": 2267912,
+      "assets": [
+        {
+          "name": "jq-linux-amd64",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+          "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+          "member": null,
+          "bytes": 2267912
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "qj": {
+      "project": "6/qj",
+      "build": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "tag": "v0.3.0",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+      "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+      "build_id": "7cd17250e025c0e5cf7302f8c01975eef48b2bcf",
+      "observed": "2026-12-31T06:40:38.907556+00:00",
+      "documentation": "https://raw.githubusercontent.com/6/qj/67569d66af8cb337b6c33e65060cd0a55385eac2/README.md",
+      "doc_sha256": "eefd07160092a35156896eb2104d39263be7c01b7d3b37aff26aedddaf79b3a4",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libstdc++.so.6": "46b9c95454a04abcdc3c13454269ea107adc1ce59a03d3110da59461eb512203",
+        "libgcc_s.so.1": "563a8c8af8e942d70d6055b1bdc13c0222a26db5185a5daca76352127357d224",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "version_output": "qj 0.3.0",
+      "latest_check": {
+        "url": "https://github.com/6/qj/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/6/qj/releases/tag/v0.3.0",
+        "observed_utc": "2026-12-31T10:09:44.815566+00:00"
+      },
+      "blob": "059540256ff6b97fd6dc82ba81512223b407d885",
+      "bytes": 3559528,
+      "assets": [
+        {
+          "name": "qj-x86_64-unknown-linux-gnu.tar.gz",
+          "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+          "member": "qj",
+          "bytes": 1524183
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "gojq": {
+      "project": "itchyny/gojq",
+      "build": "d12562d5df5ce08fad7b6389861dd3fd9d50d5db",
+      "tag": "v0.12.21",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.21",
+      "url": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+      "archive_sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+      "sha256": "072f38f0d3bd60972f85e2e464e796210a0fe0626418fcc678a29429c7e70c7e",
+      "build_id": "51c8137f7c123616424c61c83d847ed5f30cc059",
+      "observed": "2026-12-31T06:40:38.577410+00:00",
+      "documentation": "https://raw.githubusercontent.com/itchyny/gojq/d12562d5df5ce08fad7b6389861dd3fd9d50d5db/README.md",
+      "doc_sha256": "719208306fcb1813787dd457868eee041b7190f17407095313fce200ed5b5f92",
+      "version_output": "gojq 0.12.21 (rev: d12562d/go1.27.4)",
+      "latest_check": {
+        "url": "https://github.com/itchyny/gojq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/itchyny/gojq/releases/tag/v0.12.21",
+        "observed_utc": "2026-12-31T10:09:44.865695+00:00"
+      },
+      "blob": "e577ea71dd9a1f7b0527728422d1fc897de577ee",
+      "bytes": 6099104,
+      "assets": [
+        {
+          "name": "gojq_v0.12.21_linux_amd64.tar.gz",
+          "url": "https://github.com/itchyny/gojq/releases/download/v0.12.21/gojq_v0.12.21_linux_amd64.tar.gz",
+          "sha256": "065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f",
+          "member": "gojq_v0.12.21_linux_amd64/gojq",
+          "bytes": 2598302
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jaq": {
+      "project": "01mf02/jaq",
+      "build": "aba8cad2067e7e854a6fc4f1879bb728150e1a0a",
+      "tag": "v3.3.0",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.3.0",
+      "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-gnu",
+      "archive_sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+      "sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+      "build_id": "d002cffe600ef24cdb44dade885bdc68d1231390",
+      "observed": "2026-12-31T06:42:46.642621+00:00",
+      "documentation": "https://raw.githubusercontent.com/01mf02/jaq/aba8cad2067e7e854a6fc4f1879bb728150e1a0a/README.md",
+      "doc_sha256": "d103f04adcd9f2442fd8afa99ce05b58d15a28ae81258306cbe1710690933280",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libgcc_s.so.1": "563a8c8af8e942d70d6055b1bdc13c0222a26db5185a5daca76352127357d224",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "version_output": "jaq 3.3.0",
+      "latest_check": {
+        "url": "https://github.com/01mf02/jaq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/01mf02/jaq/releases/tag/v3.3.0",
+        "observed_utc": "2026-12-31T10:09:44.840350+00:00"
+      },
+      "blob": "33165bfc0617e55bd283c3bd88dcb88559dff823",
+      "bytes": 4463904,
+      "entry_kind": "executable"
+    },
+    "sjq": {
+      "project": "simdjson/sjq",
+      "build": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "tag": "v0.4.1",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+      "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "archive_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25",
+      "observed": "2026-12-31T06:40:40.207885+00:00",
+      "documentation": "https://raw.githubusercontent.com/simdjson/sjq/107f89c40a0b0439dc61b02fdbe211bd62bdc204/README.md",
+      "doc_sha256": "8286bdf3c0c087794b2cee72f2c040f4db30dbd6de16a0882ef4784a9205397d",
+      "version_output": "sjq 0.4.1 (simdjson 5.3.0)",
+      "latest_check": {
+        "url": "https://github.com/simdjson/sjq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+        "observed_utc": "2026-12-31T10:09:45.927345+00:00"
+      },
+      "blob": "aded691fb595302a9397996a17bb1850dca3c436",
+      "bytes": 2392608,
+      "assets": [
+        {
+          "name": "sjq-linux-x86_64.tar.gz",
+          "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+          "sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+          "member": "sjq-linux-x86_64/sjq",
+          "bytes": 1068473
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "zq": {
+      "project": "Enriquefft/zq",
+      "build": "979276c6618148ecebce071527d2daf63f1af2f3",
+      "tag": "v0.2.3",
+      "release": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3",
+      "url": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+      "archive_sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+      "sha256": "54e21236b6943e59c47b13f4b12eadd7fd4b5ae2ea83e49982a750829e0bff50",
+      "build_id": null,
+      "observed": "2026-12-31T06:40:40.809241+00:00",
+      "documentation": "https://raw.githubusercontent.com/Enriquefft/zq/979276c6618148ecebce071527d2daf63f1af2f3/README.md",
+      "doc_sha256": "fdd95a7412cc1ce430f223f4baa1205f0f15dd83a1c8f048f2dd16ed381b25c5",
+      "version_output": "zq 0.2.3",
+      "latest_check": {
+        "url": "https://github.com/Enriquefft/zq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/Enriquefft/zq/releases/tag/v0.2.3",
+        "observed_utc": "2026-12-31T10:09:46.133461+00:00"
+      },
+      "blob": "7daf7e4c470a025f332a1bbed75f0fcfd8b59787",
+      "bytes": 1134352,
+      "assets": [
+        {
+          "name": "zq-0.2.3-linux-amd64.tar.gz",
+          "url": "https://github.com/Enriquefft/zq/releases/download/v0.2.3/zq-0.2.3-linux-amd64.tar.gz",
+          "sha256": "bbea720970c0efd00ab02fce11ae5f091337485c00623c2d278aa2c5e469133b",
+          "member": "zq",
+          "bytes": 495641
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "mlr": {
+      "project": "johnkerl/miller",
+      "build": "be73dcd88b96976f06c21e2a2cd9c0f74b653bd5",
+      "tag": "v6.25.0",
+      "release": "https://github.com/johnkerl/miller/releases/tag/v6.25.0",
+      "url": "https://github.com/johnkerl/miller/releases/download/v6.25.0/miller-6.25.0-linux-amd64.tar.gz",
+      "archive_sha256": "9ae4cf8c3746cbd3c34f80c95dae6c2e28c8d40136cfa089b30a167c0d0d0b04",
+      "sha256": "75a8c12c035d869ee0450e0e5571eabe5a41392144fd24beb977c4f9f24a91e0",
+      "build_id": "77928e845885e6b2e637ace320479c48be03618d",
+      "observed": "2026-12-31T06:40:40.820376+00:00",
+      "documentation": "https://raw.githubusercontent.com/johnkerl/miller/be73dcd88b96976f06c21e2a2cd9c0f74b653bd5/README.md",
+      "doc_sha256": "8b7f28c81a2020203c73dfd7c55d4437e6cb5c338c244ddda8350e25e1b1c765",
+      "version_output": "mlr 6.25.0",
+      "latest_check": {
+        "url": "https://github.com/johnkerl/miller/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/johnkerl/miller/releases/tag/v6.25.0",
+        "observed_utc": "2026-12-31T10:09:46.139557+00:00"
+      },
+      "blob": "455d14a27dde539e2e6a65a14e0c13142eb02823",
+      "bytes": 18206882,
+      "assets": [
+        {
+          "name": "miller-6.25.0-linux-amd64.tar.gz",
+          "url": "https://github.com/johnkerl/miller/releases/download/v6.25.0/miller-6.25.0-linux-amd64.tar.gz",
+          "sha256": "9ae4cf8c3746cbd3c34f80c95dae6c2e28c8d40136cfa089b30a167c0d0d0b04",
+          "member": "miller-6.25.0-linux-amd64/mlr",
+          "bytes": 6318317
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "yq": {
+      "project": "mikefarah/yq",
+      "build": "c445872bc57a912fb752f753abb620fd249f8f09",
+      "tag": "v4.55.1",
+      "release": "https://github.com/mikefarah/yq/releases/tag/v4.55.1",
+      "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz",
+      "archive_sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
+      "sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+      "build_id": "bd02392f2a6150fe022080f7bb4d48c79bc5f10d",
+      "observed": "2026-12-31T06:40:43.051769+00:00",
+      "documentation": "https://raw.githubusercontent.com/mikefarah/yq/c445872bc57a912fb752f753abb620fd249f8f09/README.md",
+      "doc_sha256": "bd661da640a3ce79e3121bd47b4314298dc99342af829dbaa3b726a23ea4c5e6",
+      "version_output": "yq (https://github.com/mikefarah/yq/) version v4.55.1",
+      "latest_check": {
+        "url": "https://github.com/mikefarah/yq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/mikefarah/yq/releases/tag/v4.55.1",
+        "observed_utc": "2026-12-31T10:09:45.906501+00:00"
+      },
+      "blob": "711fa6ac8222475fbfce1b04eb61dc6d05828a20",
+      "bytes": 15515808,
+      "assets": [
+        {
+          "name": "yq_linux_amd64.tar.gz",
+          "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz",
+          "sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
+          "member": "./yq_linux_amd64",
+          "bytes": 6331606
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "fx": {
+      "project": "antonmedv/fx",
+      "build": "0cd57fae925d65f2f488b227d9c141316859e893",
+      "tag": "40.0.2",
+      "release": "https://github.com/antonmedv/fx/releases/tag/40.0.2",
+      "url": "https://github.com/antonmedv/fx/releases/download/40.0.2/fx_linux_amd64",
+      "archive_sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+      "build_id": "4f6e696e78ae091e8548190168ed4d27e14e5284",
+      "observed": "2026-12-31T06:40:43.048122+00:00",
+      "documentation": "https://raw.githubusercontent.com/antonmedv/fx/0cd57fae925d65f2f488b227d9c141316859e893/README.md",
+      "doc_sha256": "1c4e1934539fda93b3b38c7a5b4a3d66a88ed227d113bf9053aac5fd420828bb",
+      "version_output": "40.0.2",
+      "latest_check": {
+        "url": "https://github.com/antonmedv/fx/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/antonmedv/fx/releases/tag/40.0.2",
+        "observed_utc": "2026-12-31T10:09:46.927465+00:00"
+      },
+      "blob": "78ed87104344e23cfde89339970df8fee8cebd6f",
+      "bytes": 22334088,
+      "assets": [
+        {
+          "name": "fx_linux_amd64",
+          "url": "https://github.com/antonmedv/fx/releases/download/40.0.2/fx_linux_amd64",
+          "sha256": "1bafc3685d531a2440cdf14d756d7aa396b1ed401eb51dda90148685e4eba9a8",
+          "member": null,
+          "bytes": 22334088
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jql": {
+      "project": "yamafaktory/jql",
+      "build": "3caa45eda5284864d4639317ccea3273874f03c2",
+      "tag": "jql-v9.0.6",
+      "release": "https://github.com/yamafaktory/jql/releases/tag/jql-v9.0.6",
+      "url": "https://github.com/yamafaktory/jql/releases/download/jql-v9.0.6/jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "1db7b9411afaade0a3233f13779ad547e2336639913af9092a84a2c67691beb1",
+      "sha256": "22d94f90d4e57763ec71fee594c96140bda13eb6d2b50885ed23878aaf7b3a4b",
+      "build_id": null,
+      "observed": "2026-12-31T06:40:44.404791+00:00",
+      "documentation": "https://raw.githubusercontent.com/yamafaktory/jql/3caa45eda5284864d4639317ccea3273874f03c2/README.md",
+      "doc_sha256": "9c838d764df73a54555ceca5d5b4ee92be4e3ed846af876b0d992dd1f1694ada",
+      "version_output": "jql 9.0.6",
+      "latest_check": {
+        "url": "https://github.com/yamafaktory/jql/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/yamafaktory/jql/releases/tag/jql-v9.0.6",
+        "observed_utc": "2026-12-31T10:09:46.971329+00:00"
+      },
+      "blob": "e3899f42ee7263275dd4ac8320c9eb26e070f1fb",
+      "bytes": 1600248,
+      "assets": [
+        {
+          "name": "jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/yamafaktory/jql/releases/download/jql-v9.0.6/jql-v9.0.6-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "1db7b9411afaade0a3233f13779ad547e2336639913af9092a84a2c67691beb1",
+          "member": "jql",
+          "bytes": 681718
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "dasel": {
+      "project": "TomWright/dasel",
+      "build": "10a84d04b959afe5121bdbc172b3e50369370ac7",
+      "tag": "v3.12.1",
+      "release": "https://github.com/TomWright/dasel/releases/tag/v3.12.1",
+      "url": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64.gz",
+      "archive_sha256": "9b33eeb53ec486ce1b62f619ccacb610b97d5faf3328017b7f98b295f5015b98",
+      "sha256": "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001",
+      "build_id": "93d7b8d6d89d30db0ae7580e87ee2ebc47b45638",
+      "observed": "2026-12-31T06:40:44.296980+00:00",
+      "documentation": "https://raw.githubusercontent.com/TomWright/dasel/10a84d04b959afe5121bdbc172b3e50369370ac7/README.md",
+      "doc_sha256": "6d43ed183ec3a533a371deb3086f0b0a846a9e1443a51d261ca46d04d4699107",
+      "version_output": "3.12.1",
+      "latest_check": {
+        "url": "https://github.com/TomWright/dasel/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/TomWright/dasel/releases/tag/v3.12.1",
+        "observed_utc": "2026-12-31T10:09:47.315612+00:00"
+      },
+      "blob": "ed91dc6df6e8cd5b86a79f194ecc8e4c92bdb57a",
+      "bytes": 12894368,
+      "assets": [
+        {
+          "name": "dasel_linux_amd64.gz",
+          "url": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64.gz",
+          "sha256": "9b33eeb53ec486ce1b62f619ccacb610b97d5faf3328017b7f98b295f5015b98",
+          "member": "dasel_linux_amd64",
+          "bytes": 5045056
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jg": {
+      "project": "micahkepe/jsongrep",
+      "build": "28d55ce89546178b281951aac2cb249762cafc92",
+      "tag": "v0.11.0",
+      "release": "https://github.com/micahkepe/jsongrep/releases/tag/v0.11.0",
+      "url": "https://github.com/micahkepe/jsongrep/releases/download/v0.11.0/jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
+      "archive_sha256": "ba3e101db2cad519802c82238aaa6293bf3c8122ac759cf64c9841effbf4edde",
+      "sha256": "4128e481e3a2c22789e3cd65cb75dd243b4c9566b7e64a6d805ef67c6184fcff",
+      "build_id": "eefb5c9925511ab6fd5f265379be2550efd553d7",
+      "observed": "2026-12-31T06:40:44.881203+00:00",
+      "documentation": "https://raw.githubusercontent.com/micahkepe/jsongrep/28d55ce89546178b281951aac2cb249762cafc92/README.md",
+      "doc_sha256": "47c0a9ba33bfd0ce54c1be07066fe425b858495f9cc2c61c3f2adad684b8c932",
+      "version_output": "jg 0.11.0",
+      "latest_check": {
+        "url": "https://github.com/micahkepe/jsongrep/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/micahkepe/jsongrep/releases/tag/v0.11.0",
+        "observed_utc": "2026-12-31T10:09:47.238944+00:00"
+      },
+      "blob": "484bf3ec61746fcc10b443bacf8f622742381f4a",
+      "bytes": 3142624,
+      "assets": [
+        {
+          "name": "jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/micahkepe/jsongrep/releases/download/v0.11.0/jsongrep-0.11.0-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "ba3e101db2cad519802c82238aaa6293bf3c8122ac759cf64c9841effbf4edde",
+          "member": "jsongrep-0.11.0-x86_64-unknown-linux-musl/jg",
+          "bytes": 1458744
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jj": {
+      "project": "tidwall/jj",
+      "build": "edc12d8082f6012a0b3577f3421f18eb42b51a12",
+      "tag": "v1.9.2",
+      "release": "https://github.com/tidwall/jj/releases/tag/v1.9.2",
+      "url": "https://github.com/tidwall/jj/releases/download/v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
+      "archive_sha256": "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
+      "sha256": "6f5c2dbdb7258b7899c210048db9ad382945be574dc308c2da7b9b6d095047bc",
+      "build_id": null,
+      "observed": "2026-12-31T06:40:44.767195+00:00",
+      "documentation": "https://raw.githubusercontent.com/tidwall/jj/edc12d8082f6012a0b3577f3421f18eb42b51a12/README.md",
+      "doc_sha256": "ede173b445fc33e9e55ddf16f67fff833dd28323054e9de0ef9600c2d6f632f6",
+      "version_output": "jj - JSON Stream Editor 1.9.2",
+      "latest_check": {
+        "url": "https://github.com/tidwall/jj/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/tidwall/jj/releases/tag/v1.9.2",
+        "observed_utc": "2026-12-31T10:09:47.959485+00:00"
+      },
+      "blob": "a96a9c78821173880202b36e1c3676109073f830",
+      "bytes": 2742169,
+      "assets": [
+        {
+          "name": "jj-1.9.2-linux-amd64.tar.gz",
+          "url": "https://github.com/tidwall/jj/releases/download/v1.9.2/jj-1.9.2-linux-amd64.tar.gz",
+          "sha256": "839928cd38453e6c5f06220e51e7fe3c5a9c13a72f48787d57ebb0fe1656fb09",
+          "member": "jj-1.9.2-linux-amd64/jj",
+          "bytes": 1596404
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jp": {
+      "project": "jmespath/jp",
+      "build": "1331b6f3cbdbea8820b89eea5b8d1a92148f6b32",
+      "tag": "0.2.1",
+      "release": "https://github.com/jmespath/jp/releases/tag/0.2.1",
+      "url": "https://github.com/jmespath/jp/releases/download/0.2.1/jp-linux-amd64",
+      "archive_sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+      "build_id": null,
+      "observed": "2026-12-31T06:40:46.621653+00:00",
+      "documentation": "https://raw.githubusercontent.com/jmespath/jp/1331b6f3cbdbea8820b89eea5b8d1a92148f6b32/README.md",
+      "doc_sha256": "0663f47b2890e5530621073925cbdd31def2b6b2cd390b4d54728a76b4eccbce",
+      "version_output": "jp version 0.2.1",
+      "latest_check": {
+        "url": "https://github.com/jmespath/jp/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/jmespath/jp/releases/tag/0.2.1",
+        "observed_utc": "2026-12-31T10:09:48.117806+00:00"
+      },
+      "blob": "b1a352d4a3c9473be2fb4f5fd3fdde96939d9f30",
+      "bytes": 4623311,
+      "assets": [
+        {
+          "name": "jp-linux-amd64",
+          "url": "https://github.com/jmespath/jp/releases/download/0.2.1/jp-linux-amd64",
+          "sha256": "f3c5d4cd38a971d9c1666555deb208f080b62708b89d0f5f615e4ae605a0cb8e",
+          "member": null,
+          "bytes": 4623311
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "qq": {
+      "project": "JFryy/qq",
+      "build": "76cb81f8ab5f38f5dd956082369a5abe416d53d5",
+      "tag": "v0.6.0",
+      "release": "https://github.com/JFryy/qq/releases/tag/v0.6.0",
+      "url": "https://github.com/JFryy/qq/releases/download/v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
+      "archive_sha256": "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
+      "sha256": "788a065958bfaf0b7df079644562f22c6614c488ff4582751e35fe0adfbdadbf",
+      "build_id": "e76c68efeff8a886e39622aca27954f6aafdfdd8",
+      "observed": "2026-12-31T06:40:46.239892+00:00",
+      "documentation": "https://raw.githubusercontent.com/JFryy/qq/76cb81f8ab5f38f5dd956082369a5abe416d53d5/README.md",
+      "doc_sha256": "9163262e5191a27cb93c5563e96b7d3d240f839cf638796dbe022ba46e3ba053",
+      "version_output": "qq version v0.6.0",
+      "latest_check": {
+        "url": "https://github.com/JFryy/qq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/JFryy/qq/releases/tag/v0.6.0",
+        "observed_utc": "2026-12-31T10:09:48.327767+00:00"
+      },
+      "blob": "2a6673a9a34f1baf86653499fb16cc1eb9297b05",
+      "bytes": 48398498,
+      "assets": [
+        {
+          "name": "qq-v0.6.0-linux-amd64.tar.gz",
+          "url": "https://github.com/JFryy/qq/releases/download/v0.6.0/qq-v0.6.0-linux-amd64.tar.gz",
+          "sha256": "6581e85234e5faa45dae3772490ec25389d5ed3ae026327b8299423d89e761ef",
+          "member": "qq",
+          "bytes": 14481499
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "fq": {
+      "project": "wader/fq",
+      "build": "6f01e5ba28957801ba6154458c0e89d1eb7e8941",
+      "tag": "v0.18.0",
+      "release": "https://github.com/wader/fq/releases/tag/v0.18.0",
+      "url": "https://github.com/wader/fq/releases/download/v0.18.0/fq_0.18.0_linux_amd64.tar.gz",
+      "archive_sha256": "07d9407c0cde116f6d9244b5d477a4570c917fef33d6e77c46ed58a38bf5e2b3",
+      "sha256": "c62928ba3387b2b6b172231659fb76248b89f4591a007f479fc9794133ba0acd",
+      "build_id": "d3dc59f9c4abfacfc57a85211f7eff7cd5895662",
+      "observed": "2026-12-31T06:40:47.430364+00:00",
+      "documentation": "https://raw.githubusercontent.com/wader/fq/6f01e5ba28957801ba6154458c0e89d1eb7e8941/README.md",
+      "doc_sha256": "e1c44ac55aa73319b4201a64241755164ae3c2139876e17595b24a1c87e6ef96",
+      "version_output": "0.18.0 (linux amd64 go1.27.0)",
+      "latest_check": {
+        "url": "https://github.com/wader/fq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/wader/fq/releases/tag/v0.18.0",
+        "observed_utc": "2026-12-31T10:09:48.423911+00:00"
+      },
+      "blob": "954ae9a14e5614f1b1569f0b90ee8ff1b32c5546",
+      "bytes": 12968096,
+      "assets": [
+        {
+          "name": "fq_0.18.0_linux_amd64.tar.gz",
+          "url": "https://github.com/wader/fq/releases/download/v0.18.0/fq_0.18.0_linux_amd64.tar.gz",
+          "sha256": "07d9407c0cde116f6d9244b5d477a4570c917fef33d6e77c46ed58a38bf5e2b3",
+          "member": "fq",
+          "bytes": 4817183
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "duckdb": {
+      "project": "duckdb/duckdb",
+      "build": "8d78114e90a53823803660bf821f6073ac87da8c",
+      "tag": "v2.0.1",
+      "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+      "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+      "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+      "build_id": "272c506bd0e0d88ebb81aba170da5a21fadf920c",
+      "observed": "2026-12-31T06:40:40.904346+00:00",
+      "documentation": "https://raw.githubusercontent.com/duckdb/duckdb/8d78114e90a53823803660bf821f6073ac87da8c/README.md",
+      "doc_sha256": "907b44f4727089c4475a5f9342e76ed2cdb39cac5619feb4ed9c5c065f5cc559",
+      "version_output": "v2.0.1 (Cyanoptera) 8d78114e90",
+      "latest_check": {
+        "url": "https://github.com/duckdb/duckdb/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+        "observed_utc": "2026-12-31T10:09:49.171652+00:00"
+      },
+      "blob": "62a575f9e8e82d1bbbba89ce140b3803af28fdbe",
+      "bytes": 78117056,
+      "assets": [
+        {
+          "name": "duckdb-cli-linux-amd64.tar.gz",
+          "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+          "sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+          "member": "duckdb",
+          "bytes": 24797496
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "tq": {
+      "project": "commandzero/tq",
+      "build": "214b39945989edcfc3b693b21c27bf6c5fd1f366",
+      "tag": "v0.5.0",
+      "release": "https://github.com/commandzero/tq/releases/tag/v0.5.0",
+      "url": "https://github.com/commandzero/tq/releases/download/v0.5.0/tq-v0.5.0-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "8bdb804c03c49e8d66534b77a9e9b1c45d8bf52b4c5c9a16c0785511e8940421",
+      "sha256": "8c8451aabb4df679893c6e29115406b1c9a9868003b30ec6b9b7e73439b3af1b",
+      "build_id": "b242f12932939eec35083fd5ddfe490eefe61639",
+      "observed": "2026-12-31T06:40:46.812159+00:00",
+      "documentation": "https://raw.githubusercontent.com/commandzero/tq/214b39945989edcfc3b693b21c27bf6c5fd1f366/README.md",
+      "doc_sha256": "cb823551ead8820b18644fdaa7f8c52b0647dc02993e5ba16c1179ac133af7fa",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libgcc_s.so.1": "563a8c8af8e942d70d6055b1bdc13c0222a26db5185a5daca76352127357d224",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "version_output": "tq 0.5.0 (TOON v4.4; jq target 1.8.x; revision unknown)",
+      "latest_check": {
+        "url": "https://github.com/commandzero/tq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/commandzero/tq/releases/tag/v0.5.0",
+        "observed_utc": "2026-12-31T10:09:49.352647+00:00"
+      },
+      "blob": "1929643c1bdf6b0b2f27d38663062027a6c20e17",
+      "bytes": 41341400,
+      "assets": [
+        {
+          "name": "tq-v0.5.0-x86_64-unknown-linux-gnu.tar.gz",
+          "url": "https://github.com/commandzero/tq/releases/download/v0.5.0/tq-v0.5.0-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "8bdb804c03c49e8d66534b77a9e9b1c45d8bf52b4c5c9a16c0785511e8940421",
+          "member": "tq",
+          "bytes": 8918990
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "qsv": {
+      "project": "dathere/qsv",
+      "build": "00998d00c5793f3cc394c6d06f2ee77624e457a1",
+      "tag": "30.0.0",
+      "release": "https://github.com/dathere/qsv/releases/tag/30.0.0",
+      "url": "https://github.com/dathere/qsv/releases/download/30.0.0/qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
+      "archive_sha256": "a726a562d4e39452d01c5db43ec994fdeb4e71d3fe32a9404e18cdb96fa02866",
+      "sha256": "5f4725d5315ca0c8ce9f5c98e2b3205d4259ac5e08d804e6e180a21485d5f40a",
+      "build_id": "dc78244509e64cf48b013862c5c3c1a1b0d8017f",
+      "observed": "2026-12-31T06:40:42.728513+00:00",
+      "documentation": "https://raw.githubusercontent.com/dathere/qsv/00998d00c5793f3cc394c6d06f2ee77624e457a1/README.md",
+      "doc_sha256": "179f2181d9bb9445c00504b6f949c1bfd50f028498e1f86b44aa039de6f6c360",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libssl.so.3": "9aec161fdbc82d3e4280f5084843118939f1f4acc53c98ec963de03cfe812fad",
+        "libcrypto.so.3": "72db1b3de8b7dfbaba4c056135f408da555f9d5e137c82129478e07e769f8070",
+        "libstdc++.so.6": "e7848e32af4932840ba775169041759a2a8dd5a008af360e5c55bce506eebcf4",
+        "libwayland-client.so.0": "a670cef062aecc919539af3b630b23bddb5e901a982851c4c86d2079a49d5b3b",
+        "libgcc_s.so.1": "2bd1552c47799ef67e701e81d4383061fd76059868e446e63560f0dd0d5ec14e",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31",
+        "libffi.so.8": "983e72b7e964f3db43fe8a3dc8b338e731fade6ca38df6867aebb58186aaeb68",
+        "libpthread.so.0": "a5d9d0f1f4b286734d685e711028ca8f4ae096b42252864d97c4506b274d11e3"
+      },
+      "version_output": "qsv 30.0.0-jemalloc+bgthread-apply",
+      "latest_check": {
+        "url": "https://github.com/dathere/qsv/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/dathere/qsv/releases/tag/30.0.0",
+        "observed_utc": "2026-12-31T10:09:49.426349+00:00"
+      },
+      "blob": "a9b471ad6088fe0e583d56276ab039afe45cdf73",
+      "bytes": 203143968,
+      "assets": [
+        {
+          "name": "qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
+          "url": "https://github.com/dathere/qsv/releases/download/30.0.0/qsv-30.0.0-x86_64-unknown-linux-gnu.zip",
+          "sha256": "a726a562d4e39452d01c5db43ec994fdeb4e71d3fe32a9404e18cdb96fa02866",
+          "member": "qsv",
+          "bytes": 449877665
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jello": {
+      "project": "kellyjonbrazil/jello",
+      "build": "a698569c8ef94c3c7f8a815517fd8557163f5d3d",
+      "tag": "v2.2.0",
+      "release": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
+      "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+      "archive_sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+      "sha256": "d8a2c7b3db948a55c5c964eb3b490cf834e943ad1e28eb2cb69047789a9f62e8",
+      "build_id": "5898f0e997aaa0365c870628c9fa10b94a90469e",
+      "observed": "2026-12-31T06:40:48.004192+00:00",
+      "documentation": "https://raw.githubusercontent.com/kellyjonbrazil/jello/8af3970366723eb40408ad823edbf2b893e9617e/README.md",
+      "doc_sha256": "daf50f57dc6cc055a79979113536a7a42e4d519c32e3f7c62914c553cde3b741",
+      "version_output": "jello:  Version: 2.2.0\n        Python Version: 3.14.8",
+      "latest_check": {
+        "url": "https://github.com/kellyjonbrazil/jello/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/kellyjonbrazil/jello/releases/tag/v2.2.0",
+        "observed_utc": "2026-12-31T10:09:49.463920+00:00"
+      },
+      "blob": "2c28b41eeafeb20bb7c86248ff42f890aa79a66e",
+      "bytes": 24538408,
+      "assets": [
+        {
+          "name": "jello-2.2.0-linux-x86_64.tar.gz",
+          "url": "https://github.com/kellyjonbrazil/jello/releases/download/v2.2.0/jello-2.2.0-linux-x86_64.tar.gz",
+          "sha256": "07773e4ed82bd6de8aaf3cc6801660f035d2e64f010c06b6a2dc7b756c7b7ad5",
+          "member": "jello",
+          "bytes": 9551678
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "trdsql": {
+      "project": "noborus/trdsql",
+      "build": "d02cd91adc553408935605f09217b5ade48f766d",
+      "tag": "v1.2.3",
+      "release": "https://github.com/noborus/trdsql/releases/tag/v1.2.3",
+      "url": "https://github.com/noborus/trdsql/releases/download/v1.2.3/trdsql_v1.2.3_linux_amd64.zip",
+      "archive_sha256": "812d1e81f98b6a8b6e7c5f1d8ef8e451d6ea75a14bd8a72c1c2334d7c78d9305",
+      "sha256": "642cdbab1fbee3a2b7dc68d757c095464e094c2a4a30b57bac0a2111e206a8b8",
+      "build_id": "4b03b0dd3c677f7dac64053f557a7aa408dbe9f4",
+      "observed": "2026-12-31T06:40:48.266181+00:00",
+      "documentation": "https://raw.githubusercontent.com/noborus/trdsql/d02cd91adc553408935605f09217b5ade48f766d/README.md",
+      "doc_sha256": "775963f0badd9b200198d15c427a943b5b8c3e9b54396089445c2a15aad9fb5c",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "version_output": "trdsql version v1.2.3",
+      "latest_check": {
+        "url": "https://github.com/noborus/trdsql/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/noborus/trdsql/releases/tag/v1.2.3",
+        "observed_utc": "2026-12-31T10:09:50.225394+00:00"
+      },
+      "blob": "ca05b2406c2924c4f99d8398bda86d04ab8ece7d",
+      "bytes": 17935920,
+      "assets": [
+        {
+          "name": "trdsql_v1.2.3_linux_amd64.zip",
+          "url": "https://github.com/noborus/trdsql/releases/download/v1.2.3/trdsql_v1.2.3_linux_amd64.zip",
+          "sha256": "812d1e81f98b6a8b6e7c5f1d8ef8e451d6ea75a14bd8a72c1c2334d7c78d9305",
+          "member": "trdsql_v1.2.3_linux_amd64/trdsql",
+          "bytes": 10419941
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jsift": {
+      "project": "aikoschurmann/jsift",
+      "build": "e931e21c138b8f6a3597f0dea8c41530d797be09",
+      "tag": "v3.1.0",
+      "release": "https://github.com/aikoschurmann/jsift/releases/tag/v3.1.0",
+      "url": "https://github.com/aikoschurmann/jsift/releases/download/v3.1.0/jsift-linux-amd64",
+      "archive_sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+      "build_id": null,
+      "observed": "2026-12-31T06:40:49.267401+00:00",
+      "documentation": "https://raw.githubusercontent.com/aikoschurmann/jsift/e931e21c138b8f6a3597f0dea8c41530d797be09/README.md",
+      "doc_sha256": "1b292f7b42bc49b765bba62381b967137102da306e2ee10b66a58aea9c97a8bd",
+      "version_output": "jsift v3.1.0",
+      "latest_check": {
+        "url": "https://github.com/aikoschurmann/jsift/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/aikoschurmann/jsift/releases/tag/v3.1.0",
+        "observed_utc": "2026-12-31T10:09:50.618417+00:00"
+      },
+      "blob": "a7fb60aa06a0018a43736074e462127debc98623",
+      "bytes": 5193752,
+      "assets": [
+        {
+          "name": "jsift-linux-amd64",
+          "url": "https://github.com/aikoschurmann/jsift/releases/download/v3.1.0/jsift-linux-amd64",
+          "sha256": "8a92b47b8f0a103577b3527c0dac8576ccdfd3550ab1167112a544659d7705f8",
+          "member": null,
+          "bytes": 5193752
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "dsq": {
+      "project": "multiprocessio/dsq",
+      "build": "0ff1a1218f57fbd81d9dae48e82cbe3f24572b88",
+      "tag": "v0.23.0",
+      "release": "https://github.com/multiprocessio/dsq/releases/tag/v0.23.0",
+      "url": "https://github.com/multiprocessio/dsq/releases/download/v0.23.0/dsq-linux-x64-v0.23.0.zip",
+      "archive_sha256": "dfae1ecd578a4869d75ba815cbbbf3ef962fee60794cada25f50c144d5acccb4",
+      "sha256": "178486b82817c5821f9946eb1510beae526b66c2b474da4376deff6a0428bb13",
+      "build_id": "63eece20f54fdbe0bf2be0443613c591b1726960",
+      "observed": "2026-12-31T06:40:49.081377+00:00",
+      "documentation": "https://raw.githubusercontent.com/multiprocessio/dsq/0ff1a1218f57fbd81d9dae48e82cbe3f24572b88/README.md",
+      "doc_sha256": "875483e697450aea2d5f81846bcf6c4b2c11f845de27dfb63947108e74552d69",
+      "version_output": "dsq v0.23.0",
+      "latest_check": {
+        "url": "https://github.com/multiprocessio/dsq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/multiprocessio/dsq/releases/tag/v0.23.0",
+        "observed_utc": "2026-12-31T10:09:50.547354+00:00"
+      },
+      "blob": "f6731aa16ccbd6341f8eaf535e5c1d083481b4da",
+      "bytes": 67604584,
+      "assets": [
+        {
+          "name": "dsq-linux-x64-v0.23.0.zip",
+          "url": "https://github.com/multiprocessio/dsq/releases/download/v0.23.0/dsq-linux-x64-v0.23.0.zip",
+          "sha256": "dfae1ecd578a4869d75ba815cbbbf3ef962fee60794cada25f50c144d5acccb4",
+          "member": "dsq",
+          "bytes": 21499429
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "super": {
+      "project": "superdb/super",
+      "build": "b57661b49662d9ccc352f0d2940d082e905451ed",
+      "tag": "v0.6.0",
+      "release": "https://github.com/superdb/super/releases/tag/v0.6.0",
+      "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+      "archive_sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+      "sha256": "5f5f1b0d521e4573c50f25553c4a7058c19e2e7ceb4950751b934b52613278e7",
+      "build_id": "aa69901a779bbbf15831581e15cd2d11b974f75c",
+      "observed": "2026-12-31T06:40:51.024649+00:00",
+      "documentation": "https://raw.githubusercontent.com/superdb/super/b57661b49662d9ccc352f0d2940d082e905451ed/README.md",
+      "doc_sha256": "430c81b4848de0a76b055dee802051cb8906962f250bec5f7bcc64fadbf07797",
+      "version_output": "Version: v0.6.0",
+      "latest_check": {
+        "url": "https://github.com/superdb/super/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/superdb/super/releases/tag/v0.6.0",
+        "observed_utc": "2026-12-31T10:09:50.527555+00:00"
+      },
+      "blob": "ec96cc729a47ec673374638e4bb1201370cd393e",
+      "bytes": 58851488,
+      "assets": [
+        {
+          "name": "super-v0.6.0.linux-amd64.tar.gz",
+          "url": "https://github.com/superdb/super/releases/download/v0.6.0/super-v0.6.0.linux-amd64.tar.gz",
+          "sha256": "67d0ffae51a095d0c85bf3cd70ea06cd5656b296463d319df4106c4291b63044",
+          "member": "super",
+          "bytes": 18534875
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "logq": {
+      "project": "MnO2/logq",
+      "build": "c11d15aca9a2c0be70d1106453fc8ded44cc72b1",
+      "tag": "v0.6.1",
+      "release": "https://github.com/MnO2/logq/releases/tag/v0.6.1",
+      "url": "https://github.com/MnO2/logq/releases/download/v0.6.1/logq-x86_64-unknown-linux-musl.tar.xz",
+      "archive_sha256": "ba9c89bf0aa2dc4b0b0d46ea9c04b0e896fdd36176827f873baeebf12f91d14e",
+      "sha256": "f8d6e96478974bbeb9d3f5a59392cd61f510aced82fadfc2ddd5ade86359521c",
+      "build_id": "22a9ee161976c47d5410f2e57856400b306f5bc2",
+      "observed": "2026-12-31T06:40:50.532347+00:00",
+      "documentation": "https://raw.githubusercontent.com/MnO2/logq/c11d15aca9a2c0be70d1106453fc8ded44cc72b1/README.md",
+      "doc_sha256": "79eadf75c4b931b61a82bc48b0b29b7362cf5c8be3ea460dbd9320a0e70279ed",
+      "version_output": "logq 0.6.1",
+      "latest_check": {
+        "url": "https://github.com/MnO2/logq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/MnO2/logq/releases/tag/v0.6.1",
+        "observed_utc": "2026-12-31T10:09:51.307349+00:00"
+      },
+      "blob": "4545ad1c1b23eecdd6f22a4b593cd6e4b72c32ec",
+      "bytes": 13441344,
+      "assets": [
+        {
+          "name": "logq-x86_64-unknown-linux-musl.tar.xz",
+          "url": "https://github.com/MnO2/logq/releases/download/v0.6.1/logq-x86_64-unknown-linux-musl.tar.xz",
+          "sha256": "ba9c89bf0aa2dc4b0b0d46ea9c04b0e896fdd36176827f873baeebf12f91d14e",
+          "member": "logq-x86_64-unknown-linux-musl/logq",
+          "bytes": 3444760
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "jdx": {
+      "project": "eladbash/jdx",
+      "build": "ebe4c3c880c578069e15245acac5920288fbd5dc",
+      "tag": "v0.2.0",
+      "release": "https://github.com/eladbash/jdx/releases/tag/v0.2.0",
+      "url": "https://github.com/eladbash/jdx/releases/download/v0.2.0/jdx-x86_64-unknown-linux-gnu.tar.gz",
+      "archive_sha256": "925b144335410e40d6a35298cb69e349c0da85877a3a0e6359eb4c3d0cd54207",
+      "sha256": "5aa1ace2906a5d808c7fa0347156dc671c79709bb97e31faf55ae2bec0f694af",
+      "build_id": "60a6d4335ccaeeeb1a79b8d09f2fa84bc6c0e977",
+      "observed": "2026-12-31T06:40:50.941171+00:00",
+      "documentation": "https://raw.githubusercontent.com/eladbash/jdx/ebe4c3c880c578069e15245acac5920288fbd5dc/README.md",
+      "doc_sha256": "95df65e6d28baae5e682bb41f0d0cdca415e4b970b289b3e2309b80a56b5a11e",
+      "loader": {
+        "ld-linux-x86-64.so.2": "2cf84eee2bc13bf42d8f2618698b7c5456fc3594f437231f0b9300450a7f2188",
+        "libtdsp_block.so": "c5e5bfccb203dfc37da6bb0ceab4dfeb961a17a3a15918fda57e0c7afe512f1e",
+        "libonion.so": "e38b4782f321f017f0929615a406f9a76aed50973cf9369123d1a369a6f6b19c",
+        "libssl.so.3": "9aec161fdbc82d3e4280f5084843118939f1f4acc53c98ec963de03cfe812fad",
+        "libcrypto.so.3": "72db1b3de8b7dfbaba4c056135f408da555f9d5e137c82129478e07e769f8070",
+        "libgcc_s.so.1": "2bd1552c47799ef67e701e81d4383061fd76059868e446e63560f0dd0d5ec14e",
+        "libm.so.6": "a94be16ccff1cfaf29106dc03aa61e7f9e302178ee19681bd139bc737804b59b",
+        "libc.so.6": "c5d386eb9c9ad0cbb98b4aa80150ed492f772820c96d6d19738a3204a2c04420",
+        "libdl.so.2": "d440219e49822a4db81b9f463cd861dc96fdd21bc287166a47481fd6a70bba31"
+      },
+      "version_output": "jdx 0.2.0",
+      "latest_check": {
+        "url": "https://github.com/eladbash/jdx/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/eladbash/jdx/releases/tag/v0.2.0",
+        "observed_utc": "2026-12-31T10:09:51.582867+00:00"
+      },
+      "blob": "478cf650d710640e772959dd458fa8abcf3be8cb",
+      "bytes": 7244088,
+      "assets": [
+        {
+          "name": "jdx-x86_64-unknown-linux-gnu.tar.gz",
+          "url": "https://github.com/eladbash/jdx/releases/download/v0.2.0/jdx-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "925b144335410e40d6a35298cb69e349c0da85877a3a0e6359eb4c3d0cd54207",
+          "member": "jdx",
+          "bytes": 2672666
+        }
+      ],
+      "entry_kind": "executable"
+    },
+    "sq": {
+      "project": "neilotoole/sq",
+      "build": "33b617f03b86a56ca62fa4171702ea2ac2a13cc0",
+      "tag": "v0.61.0",
+      "release": "https://github.com/neilotoole/sq/releases/tag/v0.61.0",
+      "url": "https://github.com/neilotoole/sq/releases/download/v0.61.0/sq-0.61.0-linux-amd64.tar.gz",
+      "archive_sha256": "d4d0787d4d27fc1edef1c300ddc6c112545aa42b4ca41056e588a1ec8d9680e6",
+      "sha256": "04358a94052191823a570747ba7c53f8b6e23807770f529ef40c58693e7ad35f",
+      "build_id": "6f0990dedd59f1adbba46794cd6b94f8e798e894",
+      "observed": "2026-12-31T06:42:55.885122+00:00",
+      "documentation": "https://raw.githubusercontent.com/neilotoole/sq/33b617f03b86a56ca62fa4171702ea2ac2a13cc0/README.md",
+      "doc_sha256": "0cbd6404b38719df080760653f8cbfdec4ffd7021152238abc2c8cce653630f7",
+      "version_output": "sq v0.61.0",
+      "latest_check": {
+        "url": "https://github.com/neilotoole/sq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/neilotoole/sq/releases/tag/v0.61.0",
+        "observed_utc": "2026-12-31T10:09:51.617741+00:00"
+      },
+      "blob": "3e3fb41cfd165193816ca1b25937ac982d91bcf8",
+      "bytes": 165207456,
+      "member": "sq",
+      "entry_kind": "executable"
+    },
+    "rjaq": {
+      "project": "Constantine3/rjaq",
+      "build": "6b93175074145b2d890e7037ca9c07d5dcbbdc05",
+      "tag": "v0.19.0",
+      "release": "https://github.com/Constantine3/rjaq/releases/tag/v0.19.0",
+      "url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+      "archive_sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+      "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+      "build_id": "8cd1c82b284ad7a6",
+      "observed": "2026-12-31T06:42:56.624178+00:00",
+      "documentation": "https://raw.githubusercontent.com/Constantine3/rjaq/6b93175074145b2d890e7037ca9c07d5dcbbdc05/README.md",
+      "doc_sha256": "bb80d2c266fc9483cf8d781cf4ceefa6e6bf2b984a84835c63b539db31772093",
+      "version_output": "rjaq 0.19.0",
+      "formula": {
+        "path": "Formula/rjaq.rb",
+        "sha256": "bf2ed45d3222162bb75891b4bccd7f9bfd516bbd3851782c781164482badeae8",
+        "checksums_sha256": "3d90eb774ace27df2aadb7986218ff99f2a9edfcb0af7943fc26ba61ff6b7239",
+        "checksums_url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/SHA256SUMS",
+        "revision": "7b2ac61a3d27cb91eefd5c8cdd584465ee3c23a0"
+      },
+      "latest_check": {
+        "url": "https://github.com/Constantine3/rjaq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/Constantine3/rjaq/releases/tag/v0.19.0",
+        "observed_utc": "2026-12-31T10:09:51.613945+00:00"
+      },
+      "blob": "c862ca25b75ba91a899b7d694917dff329ebee33",
+      "bytes": 3159976,
+      "entry_kind": "executable"
+    },
+    "polars": {
+      "project": "pola-rs/polars",
+      "build": "08b2814ce6386c0efe0fea512912353f42a8b7b6",
+      "tag": "py-2.2.0",
+      "release": "https://github.com/pola-rs/polars/releases/tag/py-2.2.0",
+      "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "archive_sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+      "sha256": "8291c1b91b0e6d641ce38ed6baacd42c5cfcf051b5a6af05bcdb016c5b331814",
+      "build_id": "46cee52ae609595b7a12b8c16a5ae99aeea365ee",
+      "observed": "2026-12-31T06:40:42.643479+00:00",
+      "documentation": "https://raw.githubusercontent.com/pola-rs/polars/08b2814ce6386c0efe0fea512912353f42a8b7b6/README.md",
+      "doc_sha256": "8bab4356a6dbd707e456dae150901f26c376bd38ce5094c8237b881173ac5007",
+      "python": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+      "wheels": [
+        "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+        "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f"
+      ],
+      "version_output": "2.2.0",
+      "latest_check": {
+        "url": "https://github.com/pola-rs/polars/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/pola-rs/polars/releases/tag/py-2.2.0",
+        "observed_utc": "2026-12-31T10:09:53.707854+00:00"
+      },
+      "blob": "b868bcab455d882692515ea01d67726a73e84568",
+      "bytes": 171094288,
+      "assets": [
+        {
+          "name": "polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "url": "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9",
+          "member": null,
+          "bytes": 52143061
+        },
+        {
+          "name": "polars-2.2.0-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl",
+          "sha256": "892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f",
+          "member": null,
+          "bytes": 1031193
+        }
+      ],
+      "entry_kind": "native extension"
+    },
+    "nu": {
+      "project": "nushell/nushell",
+      "build": "9d9b5bd62f818f160df11c0e6cea6482fb7459d0",
+      "tag": "0.118.0",
+      "release": "https://github.com/nushell/nushell/releases/tag/0.118.0",
+      "observed": "2026-12-31T06:52:02.483858+00:00",
+      "url": "https://github.com/nushell/nushell/releases/download/0.118.0/nu-0.118.0-x86_64-unknown-linux-musl.tar.gz",
+      "member": "nu-0.118.0-x86_64-unknown-linux-musl/nu",
+      "archive_sha256": "e092c5e6ce99401850b12cc7e8e7ff642c5f976db13130e2a2add7e4f2b87b56",
+      "sha256": "bd0fb346d82751ac3461dfd5d51e23ca27e629bff68c209c179c7825d9c72c79",
+      "build_id": "dcc9b3ce90aa1cc9b03ba51699706704bbc1bb9f",
+      "documentation": "https://raw.githubusercontent.com/nushell/nushell/9d9b5bd62f818f160df11c0e6cea6482fb7459d0/README.md",
+      "doc_sha256": "8894a1ff03997ae1e58190fac16fbc6876c1aa8f0ea593fa0dc65e4da20a0939",
+      "version_output": "0.118.0",
+      "latest_check": {
+        "url": "https://github.com/nushell/nushell/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/nushell/nushell/releases/tag/0.118.0",
+        "observed_utc": "2026-12-31T10:09:52.668673+00:00"
+      },
+      "blob": "0c9442b6050220c652a5a8a6c3e0d0d4a65f44b6",
+      "bytes": 111185128,
+      "entry_kind": "executable"
+    },
+    "jonq": {
+      "project": "duriantaco/jonq",
+      "latest": "https://github.com/duriantaco/jonq/releases/latest",
+      "release": "https://github.com/duriantaco/jonq/releases/tag/v0.3.4",
+      "tag": "v0.3.4",
+      "build": "78f3ff06c48b456d573f589558d34771fd9137f0",
+      "published_at": "2026-04-30T01:08:34Z",
+      "observed": "2026-12-31T06:52:03.224360+00:00",
+      "documentation": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/README.md#L134-L156",
+      "doc_sha256": "27f3b3ce624b12d86b6c11934a8b2464d316f446ea584b9376b473d054672329",
+      "doc_blob": "065a0c249585aae7cfccd4018a628b2c543faf98",
+      "current_documentation": {
+        "build": "0a761a6498ccb5460fd51199eaad126da9b54f9f",
+        "observed": "2026-12-31T06:57:04.359894+00:00",
+        "source": "https://github.com/duriantaco/jonq/blob/0a761a6498ccb5460fd51199eaad126da9b54f9f/README.md",
+        "sha256": "8205e0138e2f702016a6b16b538f9dda66733af89237e6af2d2e8124a227e647"
+      },
+      "other_sources": [
+        {
+          "source": "https://github.com/duriantaco/jonq/blob/78f3ff06c48b456d573f589558d34771fd9137f0/jonq/generator.py#L94-L148",
+          "sha256": "8ae70b58744ec067df2a21dcc1fa771c2ff919bf92b2862bdb9b7124df96f290",
+          "observed": "2026-12-31T06:57:09.641264+00:00"
+        }
+      ],
+      "url": "https://github.com/duriantaco/jonq/releases/download/v0.3.4/jonq-0.3.4-py3-none-any.whl",
+      "archive_sha256": "04dea0e0fe2b47587724bcfbc512d3c14a7d52dc55d21f543eb59c22f2aee65d",
+      "archive_bytes": 49202,
+      "manifest": "https://github.com/duriantaco/jonq/releases/expanded_assets/v0.3.4",
+      "version_command": [
+        "jonq",
+        "--version"
+      ],
+      "version_output": "jonq 0.3.4",
+      "pypi": "https://pypi.org/pypi/jonq/0.3.4/json",
+      "launcher": "from pathlib import Path\nimport sys, os\nhome=Path(__file__).resolve().parent\nos.environ['PATH']=str(home)+':/usr/bin:/bin'\nsys.path.insert(0,str(home.parent/'site'))\nfrom jonq.main import entrypoint\nsys.exit(entrypoint())\n",
+      "launcher_sha256": "64c1ff70d0eb0dc1531c8f8ca16ef4bbc6a866d511f7420b27d67834a0bfe550",
+      "prefix": [
+        "python3",
+        "-IBS",
+        "bin/jonq.py"
+      ],
+      "runtime": {
+        "jq": {
+          "project": "jqlang/jq",
+          "build": "34f7186b86743a083a589741b6cea95293524108",
+          "tag": "jq-1.8.2",
+          "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+          "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+          "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+          "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb",
+          "observed": "2026-12-31T06:40:39.098615+00:00",
+          "documentation": "https://raw.githubusercontent.com/jqlang/jq/34f7186b86743a083a589741b6cea95293524108/README.md",
+          "doc_sha256": "8d8885652b071a412749c366eb960dd54e76ab3232a98826a14e9a44083df716",
+          "version_output": "jq-1.8.2"
+        },
+        "python": {
+          "version": "3.13.5",
+          "sha256": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+          "build_id": "03d0ec05e708ea98d617d5a1684401553f8f458b"
+        },
+        "orjson": {
+          "url": "https://files.pythonhosted.org/packages/45/46/f8d83189ff5b7b2ff225a58c5908618cc4e86afe09e65d17a30ac68c9da4/orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "name": "orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040",
+          "manifest": "https://pypi.org/pypi/orjson/3.13.0/json",
+          "version": "3.13.0",
+          "bytes": 130370,
+          "member": "orjson/orjson.cpython-313-x86_64-linux-gnu.so",
+          "binary_sha256": "6e99b08269e8b155d8131f0ec290db8f5d491638e8fc05f08cc138aaa6a8baa4",
+          "build_id": "45c762eded2818d12cf950582b0b601595d47f26"
+        },
+        "aiofiles": {
+          "url": "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+          "name": "aiofiles-25.1.0-py3-none-any.whl",
+          "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+          "manifest": "https://pypi.org/pypi/aiofiles/25.1.0/json",
+          "version": "25.1.0",
+          "bytes": 14668
+        }
+      },
+      "sha256": "64c1ff70d0eb0dc1531c8f8ca16ef4bbc6a866d511f7420b27d67834a0bfe550",
+      "wheels": [
+        "04dea0e0fe2b47587724bcfbc512d3c14a7d52dc55d21f543eb59c22f2aee65d",
+        "cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040",
+        "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695"
+      ],
+      "latest_check": {
+        "url": "https://github.com/duriantaco/jonq/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/duriantaco/jonq/releases/tag/v0.3.4",
+        "observed_utc": "2026-12-31T10:09:52.738583+00:00"
+      },
+      "blob": "065a0c249585aae7cfccd4018a628b2c543faf98",
+      "bytes": 222,
+      "build_id": null,
+      "member": "Python package and separately recorded launcher",
+      "entry_kind": "script"
+    },
+    "flatjsonl": {
+      "project": "vearutop/flatjsonl",
+      "latest": "https://github.com/vearutop/flatjsonl/releases/latest",
+      "release": "https://github.com/vearutop/flatjsonl/releases/tag/v0.10.8",
+      "tag": "v0.10.8",
+      "build": "af23716c5a658284a90333fb240582717eaacb01",
+      "published_at": "2026-12-11T15:30:21Z",
+      "observed": "2026-12-31T06:52:03.260231+00:00",
+      "documentation": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md#L333-L336",
+      "doc_sha256": "1d8bd3386edf8637d09864851e33e5ef80f48b401c990f782ebf245269177e66",
+      "doc_blob": "95cd79912caea5552875a63d5221c0c02e4c3f5c",
+      "current_documentation": {
+        "build": "af23716c5a658284a90333fb240582717eaacb01",
+        "observed": "2026-12-31T06:57:04.120756+00:00",
+        "source": "https://github.com/vearutop/flatjsonl/blob/af23716c5a658284a90333fb240582717eaacb01/README.md",
+        "sha256": "1d8bd3386edf8637d09864851e33e5ef80f48b401c990f782ebf245269177e66"
+      },
+      "url": "https://github.com/vearutop/flatjsonl/releases/download/v0.10.8/linux_amd64.tar.gz",
+      "archive_sha256": "5f215a5e94e4c21e48d4630c72c75fa74cf8846000a635a91dc8d04526d43f21",
+      "archive_bytes": 17731407,
+      "manifest": "https://github.com/vearutop/flatjsonl/releases/expanded_assets/v0.10.8",
+      "version_command": [
+        "flatjsonl",
+        "-version"
+      ],
+      "version_output": "v0.10.8",
+      "member": "flatjsonl",
+      "sha256": "84adb635f68f4775a526ceaca7a9122265feeb0170cec2659dcb44c572298326",
+      "build_id": "a28686893294ac154fa2d2efa8d519ae19f9d64a",
+      "latest_check": {
+        "url": "https://github.com/vearutop/flatjsonl/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/vearutop/flatjsonl/releases/tag/v0.10.8",
+        "observed_utc": "2026-12-31T10:09:52.750808+00:00"
+      },
+      "blob": "95cd79912caea5552875a63d5221c0c02e4c3f5c",
+      "bytes": 33650067,
+      "entry_kind": "executable"
+    },
+    "jsonfilter": {
+      "tag": "1.1.2",
+      "project": "jsonlines/jsonfilter",
+      "build": "7180dfb6695cb4df7677a807c2fd79724154ce70",
+      "release": "https://registry.npmjs.org/jsonfilter/1.1.2",
+      "latest": "https://registry.npmjs.org/jsonfilter/latest",
+      "observed": "2026-12-31T09:08:51.798916+00:00",
+      "url": "https://registry.npmjs.org/jsonfilter/-/jsonfilter-1.1.2.tgz",
+      "integrity": "sha512-iTsXzY8hmwlPzTw+dsb9Al7hnlGxsWBPDf907Rc10TeuDWRMCTgaZaG6TT6Doy0kp0je3zuEKi7SeFKj+sJsVQ==",
+      "archive_sha256": "61dcaff517e9c0d36e1b52e4269890fd87f8f2b446812209119ed4bd07b38c51",
+      "sha256": "f80e9325ba9242ca8c21a53caf0c1f3af62c60b680388a7a478a76f7e55c1abc",
+      "member": "cli.js",
+      "tree_sha256": "6516f04786572648709f270265b1de639731f6fde482963fbde8512f14cf40b8",
+      "documentation": "https://github.com/jsonlines/jsonfilter/blob/7180dfb6695cb4df7677a807c2fd79724154ce70/readme.md",
+      "doc_sha256": "b206852301fa8ee64aa44007d8901f7f5c1d9f85328e78c34d96e0d21b1c6bf5",
+      "node": {
+        "sha256": "6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd",
+        "build_id": "ebeaf2df364d5eeb7096f0f7722a69eec6efdf3b",
+        "version": "v20.20.2"
+      },
+      "version_output": "1.1.2",
+      "blob": "3313c7866ee4256cae1a00bbc21786913d77488f",
+      "latest_check": {
+        "url": "https://registry.npmjs.org/jsonfilter/latest",
+        "status": "200",
+        "resolved": "https://registry.npmjs.org/jsonfilter/latest",
+        "observed_utc": "2026-12-31T10:09:53.053405+00:00"
+      },
+      "bytes": 343,
+      "build_id": null,
+      "entry_kind": "script"
+    },
+    "ndjson-cli": {
+      "tag": "0.3.1",
+      "project": "mbostock/ndjson-cli",
+      "build": "dcff1be298070fc4df88776442ca200768a4b970",
+      "release": "https://registry.npmjs.org/ndjson-cli/0.3.1",
+      "latest": "https://registry.npmjs.org/ndjson-cli/latest",
+      "observed": "2026-12-31T09:08:51.633677+00:00",
+      "url": "https://registry.npmjs.org/ndjson-cli/-/ndjson-cli-0.3.1.tgz",
+      "integrity": "sha512-WMt3oFipPwmVvuFY2IwSNx+IeeRxZkc3OZEKTugk/FTmBRWcapH9PjtxU3Wap4CPcZ94a3nCnjEX8Ny/SrlZtA==",
+      "archive_sha256": "f32b003d601bd2b3880165b7e0ba0b393f496da1026a198106d592cf2913df0d",
+      "sha256": "f227892499e3d0a4f4b00ab72206aa8188c84edf688167fed127dba6617649e8",
+      "member": "ndjson-map",
+      "tree_sha256": "6516f04786572648709f270265b1de639731f6fde482963fbde8512f14cf40b8",
+      "documentation": "https://github.com/mbostock/ndjson-cli/blob/dcff1be298070fc4df88776442ca200768a4b970/README.md",
+      "doc_sha256": "febe4b17dad0d05cffc6b64631d6590aadeeaa08a229e496b8791374ca0ce6e4",
+      "node": {
+        "sha256": "6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd",
+        "build_id": "ebeaf2df364d5eeb7096f0f7722a69eec6efdf3b",
+        "version": "v20.20.2"
+      },
+      "version_output": "0.3.1",
+      "blob": "bbc1d35b2dd7f39542391e950bbfbc8471c3605a",
+      "latest_check": {
+        "url": "https://registry.npmjs.org/ndjson-cli/latest",
+        "status": "200",
+        "resolved": "https://registry.npmjs.org/ndjson-cli/latest",
+        "observed_utc": "2026-12-31T10:09:52.995954+00:00"
+      },
+      "split_sha256": "0384c2900ab45066bebf9e4505e6a7ab873097fd151c3522d7dc63fe7194105b",
+      "bytes": 1185,
+      "build_id": null
+    },
+    "jora": {
+      "project": "discoveryjs/jora-cli",
+      "build": "ccf8a295750c23256427a0f480b45ec87ed6d429",
+      "tag": "2.2.0",
+      "documentation": "https://github.com/discoveryjs/jora-cli/blob/2fa7b502c9bad4b6f08d63299cadd1f7ad6673ee/README.md",
+      "doc_sha256": "4dd9a4a25f22352ae0bffdf79f092e89639e733e22423e9fed5dd7fa8a97b633",
+      "blob": "e6f8f5568a4618bebd77a20619f07eaffa20b9e9",
+      "latest_check": {
+        "url": "https://registry.npmjs.org/jora-cli/latest",
+        "status": "200",
+        "resolved": "https://registry.npmjs.org/jora-cli/latest",
+        "observed_utc": "2026-12-31T10:09:54.099677+00:00"
+      },
+      "observed": "2026-12-31T10:09:54.099677+00:00",
+      "documentation_revision": "2fa7b502c9bad4b6f08d63299cadd1f7ad6673ee",
+      "release": "https://registry.npmjs.org/jora-cli/2.2.0",
+      "latest": "https://registry.npmjs.org/jora-cli/latest",
+      "url": "https://registry.npmjs.org/jora-cli/-/jora-cli-2.2.0.tgz",
+      "integrity": "sha512-pfyG57Aftq+CBKlGveCbY2pNFfFAcNMLhwZWbqAWROJGneHacaWuhq0GRzT/aiC1LY+Fv12bib4QkddGW+7WsA==",
+      "archive_sha256": "df39e8a0e31bb4f528104677284b7ae30cd0c91ab5906745db0d30d7370c78eb",
+      "sha256": "0b5cd2dfb219e0f112eaae567ade252265eb23201b18f1a068604f89052dd558",
+      "member": "bin/jora",
+      "tree_sha256": "6516f04786572648709f270265b1de639731f6fde482963fbde8512f14cf40b8",
+      "node": {
+        "sha256": "6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd",
+        "build_id": "ebeaf2df364d5eeb7096f0f7722a69eec6efdf3b",
+        "version": "v20.20.2"
+      },
+      "version_output": "2.2.0",
+      "bytes": 317,
+      "build_id": null
+    }
+  },
+  "excluded": {
+    "jqp": {
+      "project": "noahgorstein/jqp",
+      "tag": "v0.9.0",
+      "build": "79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e",
+      "documentation": "https://github.com/noahgorstein/jqp/blob/79214e6ec436ded2eef3eb6cccc36cc0ad54ae0e/README.md#L48-L66",
+      "doc_sha256": "91dfe64317279b3814101df4119d9ec6eef9f191c24ba66cabf7ea744af1573d",
+      "release": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+      "observed": "2026-12-31T06:52:04.932140+00:00",
+      "reason": "Interactive jq editor",
+      "latest_check": {
+        "url": "https://github.com/noahgorstein/jqp/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/noahgorstein/jqp/releases/tag/v0.9.0",
+        "observed_utc": "2026-12-31T10:09:53.850304+00:00"
+      },
+      "blob": "0281d59ff7c12ac219774ce72374750462c8f924"
+    },
+    "jless": {
+      "project": "PaulJuliusMartinez/jless",
+      "tag": "v0.9.0",
+      "build": "21dd6100edb47145bb9570931bec29697bcd0d9b",
+      "documentation": "https://github.com/PaulJuliusMartinez/jless/blob/21dd6100edb47145bb9570931bec29697bcd0d9b/README.md#L3-L22",
+      "doc_sha256": "7aa58189b0911772fab4768387d41fae8339eaf380f2e6c20ef922662afc0a24",
+      "release": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+      "observed": "2026-12-31T06:52:05.655435+00:00",
+      "reason": "Interactive document pager",
+      "latest_check": {
+        "url": "https://github.com/PaulJuliusMartinez/jless/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/PaulJuliusMartinez/jless/releases/tag/v0.9.0",
+        "observed_utc": "2026-12-31T10:09:54.148960+00:00"
+      },
+      "blob": "3099f3b40c838ae4cbd55e1cfd18862fcfc40c3d"
+    },
+    "gron": {
+      "project": "tomnomnom/gron",
+      "tag": "v0.7.1",
+      "build": "badf401da553eb41b7ffde4be6a64809ed0ed846",
+      "documentation": "https://github.com/tomnomnom/gron/blob/badf401da553eb41b7ffde4be6a64809ed0ed846/main.go#L53-L67",
+      "doc_sha256": "e2b4d509ff776e3bb66544ef41a24889d625b88d404bdeacdfb589c96917f568",
+      "release": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+      "observed": "2026-12-31T06:53:23.999650+00:00",
+      "reason": "Emits path assignments and needs a separate selection and reconstruction step",
+      "latest_check": {
+        "url": "https://github.com/tomnomnom/gron/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/tomnomnom/gron/releases/tag/v0.7.1",
+        "observed_utc": "2026-12-31T10:09:54.060726+00:00"
+      },
+      "blob": "cde814bcdce93e7c29b9bb5c6775809825b282c6"
+    },
+    "jsonl-cli": {
+      "project": "Raknaos/jsonl-cli",
+      "release": "https://github.com/Raknaos/jsonl-cli/releases",
+      "documentation": "https://github.com/Raknaos/jsonl-cli",
+      "reason": "No published release in GitHub Releases. Source checkout excluded from stable cohort.",
+      "observed": "2026-12-31",
+      "latest_check": {
+        "url": "https://github.com/Raknaos/jsonl-cli/releases/",
+        "status": "200",
+        "resolved": "https://github.com/Raknaos/jsonl-cli/releases/",
+        "observed_utc": "2026-12-31T10:09:54.359515+00:00"
+      }
+    },
+    "jlif": {
+      "project": "jakobwesthoff/jlif",
+      "build": "35374d3f864bae23f5c724b6ad94fa5e5601e0ac",
+      "tag": "v1.1.1",
+      "documentation": "https://github.com/jakobwesthoff/jlif/blob/35374d3f864bae23f5c724b6ad94fa5e5601e0ac/README.md",
+      "doc_sha256": "033f0360a69e589286af3747f80103e1fab9fa52242f901642df7cbee16ca331",
+      "blob": "93e09ddd09e46ab1d0baffaae3321692665ee65a",
+      "latest_check": {
+        "url": "https://github.com/jakobwesthoff/jlif/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/jakobwesthoff/jlif/releases/tag/v1.1.1",
+        "observed_utc": "2026-12-31T10:09:55.092867+00:00"
+      },
+      "observed": "2026-12-31T10:09:55.092867+00:00",
+      "release": "https://github.com/jakobwesthoff/jlif/releases/tag/v1.1.1",
+      "reason": "Formats or filters whole records. Its examples use jq for field extraction."
+    },
+    "jsrmx": {
+      "project": "VimCommando/jsrmx",
+      "build": "e0ef84b201ccba4158a928dbc2dddcce9a1625bc",
+      "tag": "v0.2.0",
+      "documentation": "https://github.com/VimCommando/jsrmx/blob/e0ef84b201ccba4158a928dbc2dddcce9a1625bc/readme.md",
+      "doc_sha256": "30fd016953da615204405b3a75dae35e7ff717c3f468c1210f01581243454d38",
+      "blob": "4b2758dab342e5aa0722f7335edb7980718545c6",
+      "latest_check": {
+        "url": "https://github.com/VimCommando/jsrmx/releases/latest",
+        "status": "200",
+        "resolved": "https://github.com/VimCommando/jsrmx/releases/tag/v0.2.0",
+        "observed_utc": "2026-12-31T10:09:55.236048+00:00"
+      },
+      "observed": "2026-12-31T10:09:55.236048+00:00",
+      "release": "https://github.com/VimCommando/jsrmx/releases/tag/v0.2.0",
+      "reason": "Splits or merges objects and NDJSON. The object filter keeps the parent key."
+    }
+  },
+  "checked_utc": "2026-12-31T10:17:03.550784+00:00",
+  "docs_checked_utc": "2026-12-31T10:09:48Z",
+  "supplementary": {
+    "jello": {
+      "url": "https://github.com/kellyjonbrazil/jello/blob/a698569c8ef94c3c7f8a815517fd8557163f5d3d/README.md",
+      "blob": "932a739c9a70e9b7153e58edd979bba12d9482fe"
+    },
+    "jsonl-cli": {
+      "url": "https://github.com/Raknaos/jsonl-cli/blob/main/README.md",
+      "blob": "608421d76661be1919931ced25c843e9bb069103"
+    }
+  },
+  "gnu_time": {
+    "sha256": "8f691f006f1e922e59889531a641409df3652f95095bf492191dfac1c61c57ab",
+    "bytes": 27328,
+    "elf_id": "592002b55e3c551b1f95715e0b3fb81287ac31d7"
+  },
+  "prlimit": {
+    "sha256": "a3923429f86d01ae8a595e68a2911b6306c10b54de27740c8c0564a600798257",
+    "bytes": 38440,
+    "elf_id": "c4f9b86a06883d85144d75e854a0fcfccbb7af79"
+  },
+  "python": {
+    "sha256": "3160d2124c4bf6c414e9a88d70059ee883b6058c415fc25249e448c4edf789ea",
+    "bytes": 22384,
+    "elf_id": "03d0ec05e708ea98d617d5a1684401553f8f458b"
+  }
+}

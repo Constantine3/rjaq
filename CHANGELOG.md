@@ -10,12 +10,18 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Request up to eight workers for one regular JSON file with
+  [`--threads N`](docs/guide.md#request-workers-for-one-json-file). The default and
+  `--threads 1` stay serial. `--explain` describes eligibility without reading the input.
+  Check the [timing and memory costs](docs/ai-benchmarks.md#requesting-json-workers)
+  before opting in. The Linux x86-64 executable grew by 222,600 bytes.
+
 - With `--no-spill`, grouped conditional counts can release unused sort
   slots. In the [three-key example](docs/ai-benchmarks.md#keeping-space-for-conditional-counts),
   raising the budget from 343 to 344 bytes now preserves the result.
   Shrinking a buffer can incur an extra allocation.
 
-- The public CLI keeps serial JSONL execution. Its Linux x86-64 development
+- Before this option, the serial Linux x86-64 development
   build grew by 4,792 bytes while sharing validation with the
   [internal worker tests](docs/ai-benchmarks.md#timing-ordered-jsonl-workers).
 

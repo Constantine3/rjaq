@@ -468,13 +468,28 @@
 
 ## [跳过宽大的 CSV 和 TSV 字段](benchmark-history/delimited-projection.zh-CN.md#跳过宽大的-csv-和-tsv-字段)
 
+## 请求 JSON 工作线程
+
+2026-12-31，在四个逻辑 CPU 上用同一个候选程序读取一个包含 32,768 条记录的 JSONL 文件。
+使用 [`--threads 4`](guide.zh-CN.md#为单个-json-文件请求工作线程) 后，`.n` 的耗时从默认的
+52.01 毫秒降至 35.34 毫秒，首条完整结果的延迟从 2.73 毫秒增至 3.22 毫秒，
+峰值 RSS 从 2,684 KiB 增至 3,204 KiB。每 32 条选出一条时，耗时从 22.57 毫秒增至 32.40 毫秒。
+以上均为预热一次后测量五次的中位数。默认仍串行执行。
+
+[回放指南](../tests/jsonl_order.zh-CN.md)给出测量方法和同类工具对比。
+[构建与夹具](benchmarks/jsonl-threads/manifest.json)和[原始记录](benchmarks/jsonl-threads/samples.jsonl)
+涵盖 1、2、4、8 个 CPU 上的文件和管道输入。[调度检查](benchmarks/jsonl-threads/dispatch.json)
+单独统计实际启动的线程数。[升级报告](benchmarks/jsonl-threads/upgrade.json)记录新选项。
+比较命令前，请结合[同类工具的结果](benchmarks/jsonl-threads/peers/summary.json)
+检查[错误输入的处理](benchmarks/jsonl-threads/peers/invalid.json)。
+
 ## 按序输出的 JSONL 工作线程计时
 
 2026-12-31，内部测试程序用 `.n` 处理 32,768 条记录，四个工作线程的耗时
 从串行的 43.56 毫秒降至 32.49 毫秒。首条完整结果的延迟从 1.80 毫秒增至
 2.25 毫秒，峰值 RSS 从 2.75 MiB 增至 3.13 MiB。筛选少数记录时，
 耗时也从 20.58 毫秒增至 23.53 毫秒。以上中位数包含启动开销。
-公开的命令行程序仍按串行方式执行。
+当时的公开命令行程序按串行方式执行。
 
 [回放指南](../tests/jsonl_order.zh-CN.md)末尾的“内部 JSONL 工作线程”一节
 给出了两个开发构建和正式版的完整结果。可核对[构建与工具调研](benchmarks/jsonl-workers/evidence.json)、
