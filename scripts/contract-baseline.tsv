@@ -50,6 +50,9 @@ src/builtins/time.rt	impl Date::ordinal	0	1	0	d5657052d2e70eb6a872020535080c864c
 src/builtins/time.rt	impl Date::weekday	0	1	0	77dbfb54a4fcc0cddbf92f6c20c5552c1a43c147e42635d063bf4f8a0192d567
 src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9209ebedab41b0dc08174e
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
+src/cli_formats.rt	check	0	1	1	d914f5a1f984102c479576bf1e1b6c70c857ffe1224f8e99344377a8355b8a3b
+src/cli_formats.rt	check_input	0	1	1	e4e3c6a6e0cbcdd7add05164c46a95fa4f5b415964759a9ae62c15f9de0290d6
+src/cli_formats.rt	infer	0	1	1	b6b965ab0e570e8934d62486eeec53ade03b04c7dd192b39e8d05497dbab05ef
 src/cli_formats.rt	whole_text	0	1	1	48c17734f2db687aa7d0343f2ecf6fa985aa2c73416923b6d4b70e9fb7439289
 src/cli_formats/cbor.rt	chunk_action	0	3	1	706952f16f685b9f54c4879583b79ec4fe3d3b44d66c2a3877cefcdef89072b5
 src/cli_formats/cbor/digits.rt	binary	0	4	1	e07600195595f27e601b9f61e6fa3dee8d175bcd763b8215e8f085e0baea12fb
