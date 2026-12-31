@@ -160,8 +160,18 @@ def dispatch(declarations, path, name, arm):
     start = places[0] - 2
     wildcard = any(token == "=>" and isinstance(items[i - 1], str) and items[i - 2] != "::"
                    for i, token in enumerate(items[:start]))
-    require(not wildcard and items[start:start + len(pattern)] == pattern,
+    # A guard can mention the variant inside a macro or a grouped expression.
+    # Its tokens are nested, so the top-level variant count cannot rule it out.
+    guarded = any(t == "if" and items[i - 1] != "=>" for i, t in enumerate(items[:start]))
+    require(not (wildcard or guarded) and items[start:start + len(pattern)] == pattern,
             f"{name} must dispatch {pattern[2]} to its production step")
+
+
+def has_local_theorem(bridge, statement):
+    # blocks() folds local declarations into the containing AnTT module.
+    # Match the type up to the first equation. Leave the proof to AnTT.
+    name = statement.split()[0]
+    return any(f" {statement} {name} " in block for block in bridge)
 
 
 def check_composition(key, binding, declarations, test, clause, equation, proof, examples, bridge):
@@ -173,8 +183,15 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
     require(test.module == "rjaq::eval" and test.test == native and calls(test.body, "run_cli"),
             f"{key} needs a regression through the evaluator")
     observation, _, conclusion = proof.rpartition(" in ")
-    require("let observed :" in observation and any(" run-observe : " in line for line in bridge)
-            and any(line.startswith("record-prefix ") for line in bridge),
+    require("let observed :" in observation and has_local_theorem(bridge,
+            "run-observe : (xs : Stream A) → {start last : H} {result : Result ⊤ E} → "
+            "Run post xs start result last ↔ Run post (observe xs) start result last")
+            and ("record-prefix : {A : Type 0} → (xs : Stream A) → "
+                 "{before after : Stream A} {result : Result ⊤ (Outcome A)} → "
+                 "Run Record xs before result after → "
+                 "result ≡ Verdict xs × after ≡ before ++ observe xs") in bridge
+            and ("record-run : {A : Type 0} → (xs before : Stream A) → "
+                 "Run Record xs before (Verdict xs) (before ++ observe xs)") in bridge,
             f"{key} must relate the actual consumer to the ordered stream")
     if key == "jq.comma":
         require("Run consume (jaq_comma (meaning it.args.left it.args.input) "
@@ -195,8 +212,17 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                 "(meaning it.args.right))" in observation
                 and conclusion.startswith("read-route g.F-FnMut.post ")
                 and "(observed (Result (g.R.Value × g.T.Value) " in conclusion
-                and any(" run-pipe : " in line for line in bridge)
-                and any(line.startswith("run-pipe-prefix ") for line in bridge),
+                and has_local_theorem(bridge,
+                    "run-pipe : (xs : Stream A) → {start last : H} {answer : Result ⊤ E} → "
+                    "Run (λ h x. Route send right (Encode raised label x) h) xs start answer last → "
+                    "Run post (jaq_pipe xs g) start answer last")
+                and ("run-pipe-prefix {ℓ} : {A H E : Type 0} → "
+                     "(post : H → Outcome A → Result ⊤ E → H → Type ℓ) → "
+                     "((h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥) → "
+                     "((h k : H) (n : ℕ) → post h (jump n) (Ok tt) k → ⊥) → "
+                     "(xs : Stream A) → (g : A → Stream A) → {start last : H} {result : Result ⊤ E} → "
+                     "Run post (jaq_pipe (observe xs) g) start result last ↔ "
+                     "Run post (jaq_pipe xs g) start result last") in bridge,
                 "jq.pipe needs the dispatch specialization, stream induction and terminal prefix")
         require(equation.splitlines() == [
             "pipe [] g = []",

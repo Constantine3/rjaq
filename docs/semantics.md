@@ -125,8 +125,9 @@ signal preserves the observed run when the consumer stops on errors and jumps.
 
 These proofs cover the composition steps. They assume the recursive calls satisfy their
 stream interpretations. The surrounding match arms are checked by source inspection and
-native regressions. The `codepoints` shortcut, planner paths, nonterminating filters and
-effects outside the consumer state are out of scope.
+native regressions. The separate comma and pipe branches in [`machine::run`](../src/eval/machine.rt)
+are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
+and effects outside the consumer state.
 
 ## Verification boundary
 
