@@ -33,6 +33,9 @@ from std.Logic use inl, inr
 from std.Option use Option, none, some
 
 from Rattle.rjaq.crate.needs use
+    parser-impl-Lexer-at-returns-clause-matched-goal,
+    parser-impl-Lexer-eat-returns-then-not-at-clause-consumed-goal,
+    parser-impl-Lexer-eat-returns-clause-consumed-goal,
     parser-after_space-returns-then-not-starts_with-clause-forward-goal,
     parser-after_space-returns-then-not-starts_with-clause-invalid-goal,
     parser-after_space-returns-then-not-starts_with-clause-token-goal,
@@ -212,6 +215,27 @@ pub cli_modules-impl-Header-space-returns-clause-bound {𝓁} :
 cli_modules-impl-Header-space-returns-clause-bound it =
     let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
     rw adopted it.after_space-pos.ensures.bound
+
+-- At or beyond EOF there is no byte to test with word.
+pub parser-impl-Lexer-at-returns-clause-matched {𝓁} :
+    parser-impl-Lexer-at-returns-clause-matched-goal {𝓁}
+parser-impl-Lexer-at-returns-clause-matched it =
+    let text = it.args.self.now.text.now in
+    let end = it.args.self.now.pos + length it.args.keyword.now in
+    grind (lengths, get_elem?-eq-none text {n = end})
+
+-- Both branches start at the cursor returned by space.
+pub parser-impl-Lexer-eat-returns-then-not-at-clause-consumed {𝓁} :
+    parser-impl-Lexer-eat-returns-then-not-at-clause-consumed-goal {𝓁}
+parser-impl-Lexer-eat-returns-then-not-at-clause-consumed it =
+    (it.borrow-space.new.pos, it.space.ensures.bound, it.space.ensures.forward,
+     it.space.ensures.invalid, it.space.ensures.token, grind, grind, grind)
+
+pub parser-impl-Lexer-eat-returns-clause-consumed {𝓁} :
+    parser-impl-Lexer-eat-returns-clause-consumed-goal {𝓁}
+parser-impl-Lexer-eat-returns-clause-consumed it =
+    (it.borrow-space.new.pos, it.space.ensures.bound, it.space.ensures.forward,
+     it.space.ensures.invalid, it.space.ensures.token, grind, grind, grind)
 
 -- Supply the actual extension bytes as the witness before checking the dispatch.
 extension_cases : {A B : Type 0} (ext : Option A)

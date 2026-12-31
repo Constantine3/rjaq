@@ -3,10 +3,10 @@
 use crate::json::{literal, Value};
 
 use crate::cursor::{deeper, MAX_DEPTH};
-ghost { from Rattle.core.specs.Text.Char use is_whitespace };
+ghost { from Rattle.core.specs.Text.Char use is_ascii_alphanumeric, is_whitespace };
 ghost { from Rattle.core.specs.Text.Str use IsBoundary };
 ghost { from Rattle.core.specs.Text.Utf8 use IsFirst };
-ghost { from native.List use drop };
+ghost { from native.List use drop, take };
 
 type Parsed<T> = Result<T, String>;
 
@@ -253,7 +253,11 @@ impl Lexer<'_> {
     {
         self.text.as_bytes().get(self.pos).copied()
     }
-    fn rest(&self) -> &str {
+    #[total]
+    fn rest(&self) -> &str
+        ensures suffix { IsBoundary self.now.text.now self.now.pos → result.now ≡ drop self.now.pos self.now.text.now }
+        ensures fallback { ¬ IsBoundary self.now.text.now self.now.pos → result.now ≡ [] }
+    {
         self.text.get(self.pos..).unwrap_or("")
     }
     #[total]
@@ -293,7 +297,23 @@ impl Lexer<'_> {
             Err(self.error(&format!("expected '{}'", b as char)))
         }
     }
-    fn at(&self, keyword: &str) -> bool {
+    // Even the fallback from rest has the empty prefix. A following
+    // byte must still pass the boundary check in that case.
+    #[total]
+    fn at(&self, keyword: &str) -> bool
+        ensures matched {
+            let text = self.now.text.now in
+            let at = self.now.pos in
+            let size = length keyword.now in
+            result ≡ true ↔
+            (keyword.now ≡ [] ⊎ IsBoundary text at × take size (drop at text) ≡ keyword.now) ×
+            ((b : ℕ) → HasAt text (at + size) b → is_ascii_alphanumeric b ≡ false × b ≢ 95)
+        }
+        ensures fits {
+            result ≡ true → self.now.pos ≤ length self.now.text.now →
+            self.now.pos + length keyword.now ≤ length self.now.text.now
+        }
+    {
         self.rest().starts_with(keyword)
             && !self
                 .text
@@ -301,7 +321,25 @@ impl Lexer<'_> {
                 .get(self.pos.saturating_add(keyword.len()))
                 .is_some_and(|b| word(*b))
     }
-    fn eat(&mut self, keyword: &str) -> bool {
+    // The witness is the position returned by space on either path.
+    fn eat(&mut self, keyword: &str) -> bool
+        ensures text { self.new.text ≡ self.old.text }
+        ensures consumed {
+            let text = self.old.text.now in
+            let pos = self.old.pos in
+            let size = length keyword.now in
+            (start : ℕ) × start ≤ length text ×
+            (pos ≤ length text → pos ≤ start) ×
+            (¬ IsBoundary text pos → start ≡ length text) ×
+            (IsBoundary text pos → (c : ℕ) (rest : List ℕ) → IsFirst (drop pos text) c rest →
+                is_whitespace c ≢ true → c ≢ 35 → start ≡ pos) ×
+            (result ≡ true ↔
+                (keyword.now ≡ [] ⊎ IsBoundary text start × take size (drop start text) ≡ keyword.now) ×
+                ((b : ℕ) → HasAt text (start + size) b → is_ascii_alphanumeric b ≡ false × b ≢ 95)) ×
+            (result ≡ true → self.new.pos ≡ start + size) ×
+            (result ≡ false → self.new.pos ≡ start)
+        }
+    {
         self.space();
         if !self.at(keyword) {
             return false;
@@ -833,6 +871,64 @@ pub(crate) fn parse_located(text: &str) -> Result<Expr, (usize, String)> {
         return Err((lex.pos, lex.error("unexpected token after filter")));
     }
     Ok(expr)
+}
+
+#[test]
+fn keyword_boundaries_use_the_byte_after_the_prefix() {
+    for (text, pos, rest, matched) in [
+        ("def", 0, "def", true),
+        ("def_x", 0, "def_x", false),
+        ("def7", 0, "def7", false),
+        ("define", 0, "define", false),
+        ("def(", 0, "def(", true),
+        ("def雪", 0, "def雪", true),
+        ("de", 0, "de", false),
+        ("雪def", 3, "def", true),
+        ("雪def", 1, "", false),
+        ("def", 3, "", false),
+        ("def", usize::MAX, "", false),
+    ] {
+        let lex = Lexer { text, pos };
+        assert_eq!(lex.rest(), rest);
+        assert_eq!(lex.at("def"), matched);
+    }
+    let lex = Lexer { text: "def", pos: 0 };
+    assert!(!lex.at(""));
+    let lex = Lexer { text: "雪", pos: 1 };
+    assert!(lex.at(""));
+    let lex = Lexer { text: "def", pos: usize::MAX };
+    assert!(lex.at(""));
+}
+
+#[test]
+fn eating_a_keyword_keeps_the_next_byte() {
+    for (text, pos, matched, end) in [
+        ("def", 0, true, 3),
+        (" # 雪\ndef(", 0, true, 10),
+        (" # 雪\ndef_x", 0, false, 7),
+        (" # 雪\ndef7", 0, false, 7),
+        (" # 雪", 0, false, 6),
+        ("\tother", 0, false, 1),
+        ("雪def", 1, false, 6),
+        ("def", usize::MAX, false, 3),
+    ] {
+        let mut lex = Lexer { text, pos };
+        assert_eq!(lex.eat("def"), matched);
+        assert_eq!(lex.pos, end);
+        assert_eq!(lex.text, text);
+    }
+    let mut lex = Lexer { text: " 雪!", pos: 0 };
+    assert!(lex.eat("雪"));
+    assert_eq!(lex.pos, 4);
+}
+
+#[test]
+#[unconfined]
+fn definitions_leave_keyword_prefixed_calls_intact() {
+    assert!(parse("def def_x: 7; # 雪\n def_x").is_ok());
+    assert!(parse("def def7: 8; def7").is_ok());
+    assert!(parse("def x: 1; # next\n def y: x; y").is_ok());
+    assert!(matches!(parse_located("if true # 雪\n then7 else 9 end"), Err((15, _))));
 }
 
 #[test]
