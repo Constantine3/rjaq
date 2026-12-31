@@ -1,0 +1,68 @@
+{
+  "cpu": "AMD EPYC 7K83 64-Core Processor",
+  "support": {
+    "Formula/rjaq.rb": "bf2ed45d3222162bb75891b4bccd7f9bfd516bbd3851782c781164482badeae8",
+    "scripts/stable_trials.py": "ea90f0cf161074fa751c189663c6eb100fa161ad37a42429c73558a3866593dc",
+    "scripts/stable_evidence.py": "ef2dc77cb47a1a90964fac167cb44db1ae307eb46c96a2f65ad6d2f73d3dff4c",
+    "scripts/release_bench.py": "6010d125de90e802910cbd9843596bd1a4b58fa490c3001b0d0e25aee49fa406",
+    "docs/benchmarks/conditional-counts/cases.py": "2e258b88f4425a7138c51f82aac18ed82d423b14f50fa2c56bb6742bf1df3c21",
+    "docs/benchmarks/repeated-counts/plan.py": "92724b9a1e4cc8d67a71eceab7e0ab008d37b1ff604d29990473a9d125e9f50a"
+  },
+  "gnu_time": "8f691f006f1e922e59889531a641409df3652f95095bf492191dfac1c61c57ab",
+  "start": "2026-12-31T08:14:16.011932+00:00",
+  "end": "2026-12-31T08:36:05.623024+00:00",
+  "system": "Linux",
+  "kernel": "5.4.119-19.0009.40",
+  "arch": "x86_64",
+  "python": "3.13.5",
+  "seed": 617,
+  "cpus": [
+    0
+  ],
+  "jobs": 112,
+  "inputs": {
+    "two": [
+      "7451eb27302e62be45e6b65328edec1870710b8c91fb2320b9beb027c2690991",
+      62805,
+      2048
+    ],
+    "high": [
+      "afd3040245a5b422dd887f507f28038114135ae07e2b85fe8583f7a0f0e58fec",
+      1189706,
+      34320
+    ],
+    "boolean": [
+      "f6eeab214daad9695f6c80c3fe97ec09075c3f22de70978fb22234fc1f6be6b6",
+      185,
+      6
+    ],
+    "truthy": [
+      "cb7fc4977ca8198a1cebf0422761f0efa8281c32586a2ea85dd82bdadafd5156",
+      202,
+      7
+    ],
+    "missing": [
+      "110c09d860b2ffa377ee0bef3b0a1ef4d013617682034caaf76e7b57b057a282",
+      98,
+      4
+    ],
+    "escaped": [
+      "e06c0d386d7b28d58066f3372f850a445b72f5dfee5742b9159edfcb78133b76",
+      134,
+      4
+    ],
+    "public": [
+      "37d3afe6bb6c42ada9a075da7f112692c0d824fe228440edc133370be14b369f",
+      369037209,
+      3013
+    ],
+    "late": [
+      "0dbe7caa19f3af3d185cefcc5e611975a2c46bb349841fa481975ebacd730fc7",
+      62819,
+      2049
+    ]
+  },
+  "samples": "41ea5046709ab12df5cd6b848c27379c835e63a84cf3a7733814ea0aea2aaf8c",
+  "programs": "ef7e4352762b7b5e0a8ddaa7794edcaee88e38ae1af85e9232d5edc88271f379",
+  "sampler": "3313bdf5ba3148a57d73dbcc9125dd0839303d646c8efeb94866f049c192ee37"
+}

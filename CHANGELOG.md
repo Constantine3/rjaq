@@ -10,6 +10,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- With `--no-spill`, grouped conditional counts can release unused sort
+  slots. In the [three-key example](docs/ai-benchmarks.md#keeping-space-for-conditional-counts),
+  raising the budget from 343 to 344 bytes now preserves the result.
+  Shrinking a buffer can incur an extra allocation.
+
 - The public CLI keeps serial JSONL execution. Its Linux x86-64 development
   build grew by 4,792 bytes while sharing validation with the
   [internal worker tests](docs/ai-benchmarks.md#timing-ordered-jsonl-workers).

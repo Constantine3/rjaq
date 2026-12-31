@@ -1,0 +1,124 @@
+{
+  "commands": {
+    "jq": [
+      "/opt/tools/jq"
+    ],
+    "qj": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/qj"
+    ],
+    "gojq": [
+      "/opt/tools/gojq"
+    ],
+    "jaq": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/jaq"
+    ],
+    "sjq": [
+      "/opt/tools/sjq"
+    ],
+    "zq": [
+      "/opt/tools/zq"
+    ],
+    "mlr": [
+      "/opt/tools/mlr"
+    ],
+    "yq": [
+      "/opt/tools/yq"
+    ],
+    "fx": [
+      "/opt/tools/fx"
+    ],
+    "jql": [
+      "/opt/tools/jql"
+    ],
+    "dasel": [
+      "/opt/tools/dasel"
+    ],
+    "jg": [
+      "/opt/tools/jg"
+    ],
+    "jj": [
+      "/opt/tools/jj"
+    ],
+    "jp": [
+      "/opt/tools/jp"
+    ],
+    "qq": [
+      "/opt/tools/qq"
+    ],
+    "fq": [
+      "/opt/tools/fq"
+    ],
+    "duckdb": [
+      "/opt/tools/duckdb"
+    ],
+    "tq": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/tq"
+    ],
+    "qsv": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/qsv"
+    ],
+    "jello": [
+      "/opt/tools/jello"
+    ],
+    "trdsql": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/trdsql"
+    ],
+    "jsift": [
+      "/opt/tools/jsift"
+    ],
+    "dsq": [
+      "/opt/tools/dsq"
+    ],
+    "super": [
+      "/opt/tools/super"
+    ],
+    "logq": [
+      "/opt/tools/logq"
+    ],
+    "jdx": [
+      "/opt/tools/ld-linux-x86-64.so.2",
+      "--library-path",
+      "/opt/tools/lib",
+      "/opt/tools/jdx"
+    ],
+    "sq": [
+      "/opt/tools/sq"
+    ],
+    "rjaq": [
+      "/opt/tools/rjaq"
+    ],
+    "polars": [
+      "/usr/bin/python3",
+      "-BIS"
+    ],
+    "nu": [
+      "/opt/tools/nu"
+    ],
+    "before": [
+      "/opt/tools/before"
+    ],
+    "after": [
+      "/opt/tools/after"
+    ]
+  },
+  "polars_root": "/opt/polars",
+  "polars_wheels": [
+    "/opt/wheels/polars-2.2.0-py3-none-any.whl",
+    "/opt/wheels/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+  ]
+}

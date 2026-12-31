@@ -126,7 +126,8 @@
     },
     "docs/benchmark-history/repeated-counts.md": {
       "counting-repeated-keys-under-a-grouping-budget": "受限分组预算下的重复键计数",
-      "counting-outcomes-under-a-grouping-budget": "受限分组预算下的条件计数"
+      "counting-outcomes-under-a-grouping-budget": "受限分组预算下的条件计数",
+      "keeping-space-for-conditional-counts": "为条件计数留出分组空间"
     },
     "docs/benchmark-history/slurped-lengths.md": {
       "summing-array-lengths-in-wide-records": "宽记录中的数组长度求和"
@@ -567,12 +568,27 @@
       "docs/benchmarks/conditional-counts/eight/summary.json",
       "docs/benchmarks/conditional-counts/builds.json",
       "docs/benchmarks/repeated-counts/paths.example.json"
+    ],
+    "keeping-space-for-conditional-counts": [
+      2,
+      "docs/benchmarks/tally-slots/programs.json",
+      "docs/benchmarks/tally-slots/boundaries.jsonl",
+      "docs/benchmarks/tally-slots/pilot.json",
+      "docs/benchmarks/tally-slots/pilot.jsonl",
+      "docs/benchmarks/tally-slots/extra.json",
+      "docs/benchmarks/tally-slots/single.json",
+      "docs/benchmarks/tally-slots/single.jsonl",
+      "docs/benchmarks/tally-slots/eight.json",
+      "docs/benchmarks/tally-slots/eight.jsonl",
+      "docs/benchmarks/tally-slots/summary.json",
+      "docs/benchmarks/tally-slots/paths.example.json"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#keeping-space-for-conditional-counts",
       "#timing-ordered-jsonl-workers",
       "#counting-outcomes-under-a-grouping-budget",
       "#reading-yaml-before-eof",
