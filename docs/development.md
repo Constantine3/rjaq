@@ -294,6 +294,31 @@ loop bounds, determine which branches or closures run, establish equivalent
 coverage or detect changes inside called helpers. Run
 `python3 tests/native_loss_checks.py` to exercise the offline cases.
 
+For pull requests, `checks` uses the same verified base and checked-out test
+merge as the production comparison. It reads the committed source and
+[changelog](../scripts/changelog_loss.py) blobs without running programs
+from either snapshot. On a `queue/*` PR it verifies each merge's two parents
+and recomputes its tree in order. It also compares every member's clean
+standalone merge on that base with the final test merge. A later member
+can remove a change shared by both heads while leaving the totals unchanged.
+
+For example, `queue member #661 native loss` identifies the member whose
+test or check is missing. Restore it before landing. A definite native loss
+fails the job. Inspect native `review` rows and all changelog findings,
+including `loss`, by path and language. For an intentional rename or
+replacement, give the reviewer the old and new test paths, qualified names,
+body digests and a case-by-case explanation in the PR. An explanation cannot
+clear a failing check. Run `python3 tests/retention_checks.py` to replay
+both queue orders and the repaired histories offline.
+
+A retained entry with fresh digests can still be wrong. For the grouped
+error example with `--max-group-bytes` and `--raw-output0`, check
+`staged_errors` in [the CLI regression](../tests/spill.py). A grouped
+addition error must exit 5 with empty standard output. Changing both
+translations to 2 or reversing the Chinese statement about withholding
+output can escape this comparison. Likewise, an early `continue` can
+bypass assertions still present in the source.
+
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
 adapted integration tests, the REPL and the manual. It also checks all
