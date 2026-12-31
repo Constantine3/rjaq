@@ -1492,6 +1492,39 @@ class AgentCLI(unittest.TestCase):
                     p = run(self.program, [*flags, "-nc", query], data)
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (0, output, b""))
 
+    def test_group_failure_preserves_the_destination_and_reports_the_input(self):
+        data = b"1 2 1\n" * 64
+        query = "group_by(.) | map(length)"
+        flags = ["-cs", "--json-errors", "--group-stats", "--max-group-bytes", "1024", "-o", "old.json"]
+        for rows, args, expr, status, category, code in [
+            (data, ["--no-spill"], query, 5, "evaluation", "spill_disabled"),
+            (data, ["--spill-dir", "missing"], query, 2, "io", "spill_io_error"),
+            (data + b"[1,]", ["--no-spill"], query, 5, "input", "invalid_input"),
+            (data + b"[1,]", ["--spill-dir", "missing"], query, 2, "io", "spill_io_error"),
+            (b'"bad"', [], "group_by(.v) | map(length)", 5, "evaluation", None),
+        ]:
+            with self.subTest(args=args, code=code, bad_tail=rows.endswith(b"]")), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "logs.json").write_bytes(rows)
+                output = Path(tmp, "old.json")
+                output.write_bytes(b"old\n")
+                output.chmod(0o640)
+                p = run(self.program, [*flags, *args, expr, "logs.json"], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout), (status, b""))
+                self.assertEqual(output.read_bytes(), b"old\n")
+                self.assertEqual(output.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(sorted(os.listdir(tmp)), ["logs.json", "old.json"])
+                event = json.loads(p.stderr)
+                self.assertEqual(event["kind"], "diagnostic")
+                self.assertEqual(event["file"], "logs.json")
+                self.assertEqual((event["category"], event["status"]), (category, status))
+                if code is None:
+                    self.assertNotIn("code", event)
+                    self.assertEqual(event["message"], 'cannot index "bad" with "v"')
+                else:
+                    self.assertEqual(event["code"], code)
+                if category == "input":
+                    self.assertEqual((event["line"], event["byte"]), (65, 3))
+
     def test_group_error_codes(self):
         query = "group_by(.) | map(length)"
         budget = ["-cs", "--max-group-bytes", "1024"]

@@ -76,6 +76,7 @@ src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b6
 src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
 src/cursor.rt	advance	0	5	1	aa68805fa203465c01f5aca69194c4dee553a70c718e2b45c90ef80da874f621
 src/cursor.rt	deeper	0	3	1	af72955dc284abd94f20533ae3bff061485f5086b0795626c2a62ed2660a7e2a
+src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615a9a63408aefe2bdd0ea1e36f2222dbcc9fe53496
 src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb27347a18c4330a82987d1cde
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
