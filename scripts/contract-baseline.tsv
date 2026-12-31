@@ -194,7 +194,10 @@ src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
 src/parser.rt	impl Lexer < '_ >::advance	0	3	1	76f8bd6eca8e8a2e44fc15e0adbe536cadfdd327e68fc12b41120d9e0ecca4fc
+src/parser.rt	impl Lexer < '_ >::at	0	2	1	7d2efd933b24449dd3f4c81914f8d13153b6f8b17b91774aacd46e763033dffc
+src/parser.rt	impl Lexer < '_ >::eat	0	2	0	6c15a472526781ee9e3885045bbbeb8c198d344ea4e6cc6b6d94897aafe70dcf
 src/parser.rt	impl Lexer < '_ >::peek	0	1	1	e628daa15e54b28aab07b092235228f158f18411e7d13760f2b3b07f14d43a5c
+src/parser.rt	impl Lexer < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4cc3d94cebbac7e56adee387e92535
 src/parser.rt	impl Lexer < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
