@@ -420,6 +420,12 @@ def conditional_count_limits(root, query):
         check([dict(k=i) for i in (0, 1, 2, 0, 1)],
               [dict(id=i, n=n, t=0) for i, n in enumerate((2, 2, 1))], limit, "--no-spill")
 
+    # At 560 bytes the fifth row reserves seven slots. Drop only the unused
+    # seventh slot so the pending sixth key can own its string.
+    for limit in (559, 560, 561):
+        check([dict(k=i) for i in (0, 1, 0, 1, 0, "x")],
+              [dict(id=i, n=n, t=0) for i, n in ((0, 3), (1, 2), ("x", 1))], limit, "--no-spill")
+
     for n, low, high in [(3, 345, 349), (5, 415, 423), (17, 2287, 2307)]:
         rows = [dict(k=i) for i in range(n)]
         expected = [dict(id=i, n=1, t=0) for i in range(n)]

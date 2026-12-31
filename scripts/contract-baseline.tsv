@@ -18,7 +18,7 @@ src/aggregate/groups.rt	impl Grouping::direct_count	0	2	1	23e065a32a9af15d20557b
 src/aggregate/groups.rt	impl Grouping::summary_flag	0	3	1	7894721d53cd854834a25257ed25b5bfcf86728f8ea279e14d11cbb3dcb6d48e
 src/aggregate/spill.rt	can_index_count	0	2	1	cc04f4eac1f3de67f77de9b8af03947c2ebd6064189a31df2e62ee81bfb304cd
 src/aggregate/spill.rt	fits	0	2	1	76cb12fec7c76d71b8699c2ba266928178ab509d31c16ed0ba9bde930257d168
-src/aggregate/spill.rt	impl Buffer::trim_tallies	0	3	0	5ad6b35c792ce333d8c9f5b1ef3adea3b8139c55ced8be5f65a6cd2a44b569d4
+src/aggregate/spill.rt	impl Buffer::trim_tallies	0	3	0	82d4d21779d3be3536432c9ac47bee7bf52ba16ca7b80619196aa26b8aac1f2f
 src/aggregate/summary.rt	impl Node::has_folds	0	1	0	d1735b6ab4a7087a79453f6054e8758dd3c3252b003ebf6a076f93f668b1c1dd
 src/aggregate/winner.rt	position	0	2	1	64c0fb583522e6a6093dca014258d0efc5ca80e7904888cce3009d59f62fdee8
 src/bigint/block.rt	add	0	2	1	bb82f7c9505ee739f94a1de9cfbc10533afbe26a0c4edbebf2024e310adfa730
