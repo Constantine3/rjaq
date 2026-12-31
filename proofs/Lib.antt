@@ -3,14 +3,110 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌-◌
-from native.List use drop-drop, length
-from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
+from Rattle.core.specs.Text.Str.Pattern use Strips, another, nothing, EndIs, Matcher
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
+from Rattle.rjaq.crate.invariants use AtToken
+from native.List use drop, length-drop
+from Prim.Native.Nat use ℕ, ◌≤◌
+from std.Bool use true
+from std.List use List
+from std.Path use subst, refl, ◌≡◌
 
 from Rattle.rjaq.crate.needs use cli_formats-infer-returns-clause-extension-goal
 from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+
+from Rattle.rjaq.crate.needs use
+    parser-after_space-returns-then-not-starts_with-clause-forward-goal,
+    parser-after_space-returns-then-not-starts_with-clause-invalid-goal,
+    parser-after_space-returns-then-not-starts_with-clause-token-goal,
+    parser-after_space-loop-rest-2-init-goal,
+    parser-impl-Lexer-space-returns-clause-bound-goal,
+    cli_modules-impl-Header-space-returns-clause-bound-goal
+
+from Prim.Native.Nat use ◌-◌
+from native.List use drop-drop, length
+from Rattle.rjaq.crate.needs use json-integer_prefix-loop-rest-preserved-goal
+
+from std.List use append-nil, ◌++◌, [], ◌∷◌
+from Rattle.rjaq.crate.needs use file_error-returns-clause-prefix-goal
+
+pub file_error-returns-clause-prefix {𝓁} : file_error-returns-clause-prefix-goal {𝓁}
+file_error-returns-clause-prefix it plain nonempty =
+    grind_qf (append-nil ((it.args.path.now ++ [ 58, 32 ]) ++ it.args.failure.1))
+
+-- Advancing the suffix by one drops one more byte from the input.
+pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
+json-integer_prefix-loop-rest-preserved known =
+  let bytes = known.args.bytes.now in
+  grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)
+
+-- Each trim step drops a prefix. It cannot remove the first non-space scalar.
+shorter : {matches : Matcher} {whole : List ℕ} (rest : List ℕ)
+    → Strips matches drop whole rest → length rest ≤ length whole
+shorter _ nothing = omega
+shorter _ (another text len earlier _) = omega only (length-drop len text, shorter text earlier)
+
+at_token : {text : List ℕ} {at : ℕ} (rest : List ℕ)
+    → Strips (EndIs IsFirst λ c. is_whitespace c ≡ true) drop (drop at text) rest
+    → AtToken text at → rest ≡ drop at text
+at_token _ nothing _ = refl
+at_token _ (another bytes _ earlier (other, tail, again, passes, _)) token =
+    let (_, c, after, first, fails, _) = token in
+    let same = at_token bytes earlier token in
+    let original = subst (λ t. IsFirst t other tail) same again in
+    absurd (fails (cc only ((first_once c other after tail first original).0, passes)))
+
+-- If a token was already at the cursor, the trim is the identity.
+trim_token : {text whole rest : List ℕ} {at : ℕ}
+    → (AtToken text at → whole ≡ drop at text)
+    → Strips (EndIs IsFirst λ c. is_whitespace c ≡ true) drop whole rest
+    → AtToken text at → rest ≡ drop at text
+trim_token {rest} same trimmed token =
+    at_token rest (rw (same token) at trimmed) token
+
+pub parser-after_space-returns-then-not-starts_with-clause-forward {𝓁} :
+    parser-after_space-returns-then-not-starts_with-clause-forward-goal {𝓁}
+parser-after_space-returns-then-not-starts_with-clause-forward it valid =
+    grind_qf (shorter it.trim_start-rest.result.now it.trim_start-rest.ensures.value.0)
+
+pub parser-after_space-returns-then-not-starts_with-clause-invalid {𝓁} :
+    parser-after_space-returns-then-not-starts_with-clause-invalid-goal {𝓁}
+parser-after_space-returns-then-not-starts_with-clause-invalid it invalid =
+    grind_qf (shorter it.trim_start-rest.result.now it.trim_start-rest.ensures.value.0,
+              it.loop-rest.invariant.0.1 invalid)
+
+pub parser-after_space-returns-then-not-starts_with-clause-token {𝓁} :
+    parser-after_space-returns-then-not-starts_with-clause-token-goal {𝓁}
+parser-after_space-returns-then-not-starts_with-clause-token it valid c tail first plain other =
+    let same = trim_token it.loop-rest.invariant.1 it.trim_start-rest.ensures.value.0
+                          (valid, c, tail, first, plain, other) in
+    grind_qf (same, length-drop it.args.pos it.args.text.now)
+
+pub parser-after_space-loop-rest-2-init {𝓁} : parser-after_space-loop-rest-2-init-goal {𝓁}
+parser-after_space-loop-rest-2-init it =
+    let small = shorter it.trim_start-rest.result.now it.trim_start-rest.ensures.value.0 in
+    ((grind_qf, λ invalid. grind_qf (it.loop-rest.invariant.0.1 invalid)), λ token.
+        let same = trim_token it.loop-rest.invariant.1 it.trim_start-rest.ensures.value.0 token in
+        let (_, c, tail, first, _, other) = token in
+        let (_, (ch, after, here, hash, _)) = rw it.if-not-starts_with.is at it.starts_with.ensures.value in
+        let original = subst (λ t. IsFirst t ch after) same here in
+        other (cc only ((first_once c ch tail after first original).0, hash)))
+
+-- The adapters return the exact cursor produced by the scanner.
+pub parser-impl-Lexer-space-returns-clause-bound {𝓁} :
+    parser-impl-Lexer-space-returns-clause-bound-goal {𝓁}
+parser-impl-Lexer-space-returns-clause-bound it =
+    let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
+    rw adopted it.after_space-pos.ensures.bound
+
+pub cli_modules-impl-Header-space-returns-clause-bound {𝓁} :
+    cli_modules-impl-Header-space-returns-clause-bound-goal {𝓁}
+cli_modules-impl-Header-space-returns-clause-bound it =
+    let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
+    rw adopted it.after_space-pos.ensures.bound
 
 -- Supply the actual extension bytes as the witness before checking the dispatch.
 extension_cases : {A B : Type 0} (ext : Option A)
@@ -23,9 +119,3 @@ cli_formats-infer-returns-clause-extension it =
     extension_cases it.extension.result
       (λ empty. inl (grind_qf, grind_qf))
       (λ ext found. inr (ext.bytes.now, grind_qf, grind_qf))
-
--- Advancing the suffix by one drops one more byte from the input.
-pub json-integer_prefix-loop-rest-preserved {𝓁} : json-integer_prefix-loop-rest-preserved-goal {𝓁}
-json-integer_prefix-loop-rest-preserved known =
-  let bytes = known.args.bytes.now in
-  grind_qf (drop-drop 1 (length bytes - length known.loop-rest.rest.now) bytes)

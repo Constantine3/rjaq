@@ -59,6 +59,13 @@ tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
+请先更新配方，再编辑 README 和横评专页。切换版本时会撤下上一版的实测图，
+保留历史数据链接。若生成的文件有本地改动，脚本会停止。
+核对这两组中英文页面后，运行
+`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md` 和
+`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`。
+上一轮测量保留在 Git 历史中，下一次横评通过核验时归档。
+
 ## 验证干净的候选提交
 
 确认 `tag` 的格式为 `vX.Y.Z`。核对改动，完成方言与文档检查后提交。
@@ -151,3 +158,35 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 将 `out/$tag/release.json` 中 `verification_sha256` 字段记录的压缩包 SHA-256
 校验值写入发布说明。按[直接下载步骤](guide.zh-CN.md#直接下载)验证线上程序，
 并用该校验值核对已发布的压缩包。
+
+## 发布后刷新横评
+
+[发布后工作流](../.github/workflows/published-benchmarks.yml)
+核对最新稳定版标签、配方和三个公开下载文件，保存只读核验记录。
+受信任的 Linux x86-64 主机还会定期查询 GitHub，补上错过的事件。
+保持主机在线，使用 8 个 AMD EPYC 物理核心，沿用上次选定的 CPU，
+准备好已登录的 `gh` 和从 `origin/main` 完整检出的干净工作区。
+不要在这台主机上运行 PR 中的代码。
+
+将 `state` 设为工作区外的私有目录。在 `paths.json` 中保存核验过的工具和运行库路径，
+公开输入放在 `public/traces.jsonl` 和 `public/bfcl.jsonl`。
+保留缓存及提交记录，供下次运行使用。
+[执行脚本](../scripts/refresh_benchmarks.py)的各步骤都要传入 `--state "$state"`。
+
+1. 运行 `python3 scripts/refresh_benchmarks.py scan --state "$state"`。
+   已有当期横评时无需重复测量。通过验证的 `release/*` 冻结候选版可在本地预跑。
+   只有重新下载公开发布的程序并实测后，才能更新页面。
+   扫描时可加 `--rehearse` 预览当前版本，演练结果不能发布。
+2. 核对 `out/benchmark-refresh/plan.json` 中的上游发布和 README 引用、摘要、
+   加载器以及查询是否保持不变。用输出的摘要运行 `measure --reviewed PLAN_SHA`。
+   脚本测量五项任务，另行记录 700 次首条结果计时，预热和暂停输入单独统计。
+3. 核对原始样本和 `assessment.json`。测试条件变化、新增失败或输出不符都会阻止发布。
+   若 rjaq 耗时或峰值常驻内存增加至少 20%，且分别达到 0.10 ms 或 0.50 MiB 的增量，
+   也会暂停发布。保留全部结果，查明原因后再重试。
+4. 运行 `render --reviewed SAMPLE_SHA`。核对双语 README 和横评专页、
+   延迟图与任务对比图，以及归档数据。
+   用同一摘要运行 `submit --reviewed SAMPLE_SHA` 创建一个 PR。
+5. 推送中断或主线有更新时，在新检出的工作区运行 `resume --tag "$tag"`。
+   补丁有变化时需复核。完整的 `checks` 和 `core` 通过后，
+   `land --tag "$tag"` 会再次核对公开产物和试合通过的文件树。
+   合入后确认主线 CI 通过。

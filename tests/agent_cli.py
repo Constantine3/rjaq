@@ -1492,6 +1492,39 @@ class AgentCLI(unittest.TestCase):
                     p = run(self.program, [*flags, "-nc", query], data)
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (0, output, b""))
 
+    def test_group_failure_preserves_the_destination_and_reports_the_input(self):
+        data = b"1 2 1\n" * 64
+        query = "group_by(.) | map(length)"
+        flags = ["-cs", "--json-errors", "--group-stats", "--max-group-bytes", "1024", "-o", "old.json"]
+        for rows, args, expr, status, category, code in [
+            (data, ["--no-spill"], query, 5, "evaluation", "spill_disabled"),
+            (data, ["--spill-dir", "missing"], query, 2, "io", "spill_io_error"),
+            (data + b"[1,]", ["--no-spill"], query, 5, "input", "invalid_input"),
+            (data + b"[1,]", ["--spill-dir", "missing"], query, 2, "io", "spill_io_error"),
+            (b'"bad"', [], "group_by(.v) | map(length)", 5, "evaluation", None),
+        ]:
+            with self.subTest(args=args, code=code, bad_tail=rows.endswith(b"]")), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "logs.json").write_bytes(rows)
+                output = Path(tmp, "old.json")
+                output.write_bytes(b"old\n")
+                output.chmod(0o640)
+                p = run(self.program, [*flags, *args, expr, "logs.json"], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout), (status, b""))
+                self.assertEqual(output.read_bytes(), b"old\n")
+                self.assertEqual(output.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(sorted(os.listdir(tmp)), ["logs.json", "old.json"])
+                event = json.loads(p.stderr)
+                self.assertEqual(event["kind"], "diagnostic")
+                self.assertEqual(event["file"], "logs.json")
+                self.assertEqual((event["category"], event["status"]), (category, status))
+                if code is None:
+                    self.assertNotIn("code", event)
+                    self.assertEqual(event["message"], 'cannot index "bad" with "v"')
+                else:
+                    self.assertEqual(event["code"], code)
+                if category == "input":
+                    self.assertEqual((event["line"], event["byte"]), (65, 3))
+
     def test_group_error_codes(self):
         query = "group_by(.) | map(length)"
         budget = ["-cs", "--max-group-bytes", "1024"]
@@ -1588,6 +1621,46 @@ class AgentCLI(unittest.TestCase):
             short = run(self.program, [*flags, str(unit - 1), *policy, query], b"1")
             self.assertEqual((short.returncode, short.stdout), (5, b""))
             self.assertEqual(json.loads(short.stderr)["code"], "group_budget_exceeded")
+
+    def test_downstream_group_uses_the_shared_budget(self):
+        first = "group_by(.id) | map(.[0].x)"
+        both = first + " | group_by(.) | map(length)"
+        flags = ["-cs", "--json-errors", "--group-stats", "--max-group-bytes"]
+        data = "".join('{"id":%d,"x":%d}\n' % (i, i % 3) for i in range(8))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "logs.json").write_text(data)
+            for limit, policy, query, status, expected in [
+                (1024, ["--no-spill"], first, 0, b"[0,1,2,0,1,2,0,1]\n"),
+                (1024, ["--no-spill"], both, 5, b""),
+                (1024, ["--spill-dir", "missing"], both, 2, b""),
+                (1024, ["--spill-dir", "."], both, 0, b"[3,3,2]\n"),
+                (4096, ["--no-spill"], both, 0, b"[3,3,2]\n"),
+            ]:
+                with self.subTest(limit=limit, policy=policy, query=query):
+                    p = run(self.program, [*flags, str(limit), *policy, query, "logs.json"], cwd=tmp)
+                    self.assertEqual((p.returncode, p.stdout), (status, expected))
+                    self.assertEqual(os.listdir(tmp), ["logs.json"])
+                    event = json.loads(p.stderr)
+                    self.assertEqual(event["file"], "logs.json")
+                    if status:
+                        reason = ("io", "spill_io_error") if status == 2 else ("evaluation", "spill_disabled")
+                        self.assertEqual((event["kind"], event["status"]), ("diagnostic", status))
+                        self.assertEqual((event["category"], event["code"]), reason)
+                        continue
+                    self.assertEqual(event["kind"], "group-stats")
+                    self.assertEqual(event["group_count"], 8)
+                    self.assertEqual(event["output_rows"], 1)
+                    self.assertEqual(event["output_bytes"], len(expected))
+                    self.assertEqual(event["limit_bytes"], limit)
+                    self.assertLessEqual(event["peak_bytes"], limit)
+                    if query == both:
+                        self.assertGreater(event["peak_pipeline_bytes"], 0)
+                    else:
+                        self.assertEqual(event["peak_pipeline_bytes"], 0)
+                    if policy == ["--spill-dir", "."]:
+                        self.assertGreater(event["spill_bytes"], 0)
+                    else:
+                        self.assertEqual(event["spill_bytes"], 0)
 
     def test_nested_group_remaining_budget(self):
         query = "group_by(.k) | map({key:.[0].k, items: (group_by(.s)|map(.[0].n))}) | .[]"
