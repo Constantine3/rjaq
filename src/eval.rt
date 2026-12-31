@@ -546,22 +546,30 @@ fn pipe_stops_at_the_consumers_first_signal() {
     assert_eq!(status, Err((141, "closed".to_string())));
     assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
 
-    // Intermediate consumers can accept errors and breaks and ask for more.
+    // An intermediate consumer may accept evaluation errors and continue.
+    // An executed break returns to its label without a callback or suffix.
     let root = Env { runtime: &runtime, parent: None, binding: Binding::Label("out", 31) };
     let expr = crate::parser::parse("(1,error(17),break $out,2) | (., error(19))").unwrap();
-    let mut events = Vec::new();
-    let status = product::each(&expr, &Value::Null, &root, &mut |item| {
-        events.push(match item {
-            Ok(Value::Int(n)) => *n,
-            Err(Signal::Error(Value::Int(17))) => -17,
-            Err(Signal::Error(Value::Int(19))) => -19,
-            Err(Signal::Break(31)) => 31,
-            _ => 0,
+    let faults = crate::parser::parse("(1,error(17),2) | (., error(19))").unwrap();
+    for (body, jumps) in [(&expr, true), (&faults, false)] {
+        let mut events = Vec::new();
+        let status = product::each(body, &Value::Null, &root, &mut |item| {
+            events.push(match item {
+                Ok(Value::Int(n)) => *n,
+                Err(Signal::Error(Value::Int(17))) => -17,
+                Err(Signal::Error(Value::Int(19))) => -19,
+                _ => panic!("unexpected pipe item"),
+            });
+            Ok(())
         });
-        Ok(())
-    });
-    assert!(status.is_ok());
-    assert_eq!(events, vec![1, -19, -17, 31, 2, -19]);
+        if jumps {
+            assert!(matches!(status, Err(Signal::Break(31))));
+            assert_eq!(events, vec![1, -19, -17]);
+        } else {
+            assert!(status.is_ok());
+            assert_eq!(events, vec![1, -19, -17, 2, -19]);
+        }
+    }
 
     let mut count = 0usize;
     let stop = product::each(&expr, &Value::Null, &root, &mut |item| {
@@ -693,8 +701,8 @@ fn object(
             Some(_) => break,
             None => paths::select(input, key, false, &mut save),
         };
-        // A failed read unwinds here too. Only product items can wait
-        // for a later field, and the first such item takes precedence.
+        // A failed read, halt or jump unwinds here just as in each.
+        // Only evaluation errors can wait for a later field.
         match status {
             Err(_) => product::finish_stream(status, false, &mut |signal| {
                 if pending.is_none() { pending = Some(signal); }

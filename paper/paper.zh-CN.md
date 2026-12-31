@@ -113,14 +113,13 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 上验证了首批四条规则。[CLI 回放](../tests/semantic_replay.py)检查字节与退出状态。
 输入为 `2` 时，`(.+1, .+2) | (., . * 10)` 依次产生 `3, 30, 4, 40`。
 
-原生测试还检查了更细的行为。在笛卡尔积遍历中，消费方可以连续观察到两个错误，再观察到一次跳转。
-将标签 `out` 绑定到 `31` 后，下面的轨迹分别展示了持续接收事件的消费方和在 `fault(17)` 处停止的消费方。
-后者在恰好三次回调后返回 `Stop(37)`。
+原生测试中，两种消费方都收到三次回调。若消费方接收两个错误后继续，遍历会向标签 `out` 返回 `Break(31)`。
+若消费方在 `fault(17)` 处停止，跳转就不会执行。去掉跳转后，持续接收的消费方还会收到 `emit(2)` 和 `fault(19)`。
 
 ```text
 (1,error(17),break $out,2) | (.,error(19))
-continue   emit(1) fault(19) fault(17) jump(31) emit(2) fault(19)
-stop       emit(1) fault(19) fault(17)
+continue   emit(1) fault(19) fault(17)  -> Break(31)
+stop       emit(1) fault(19) fault(17)  -> Stop(37)
 ```
 
 表 1 中的[负向对照](../tests/semantic_mutations.py)引入了能通过编译的缺陷，例如颠倒分支顺序或吞掉信号。
@@ -141,8 +140,8 @@ stop       emit(1) fault(19) fault(17)
 改为返回非法路径错误仍可通过编译，但无法满足 AnTT 的 `transfer` 证明义务。
 [原生测试](../src/tests.rt)覆盖外围分发逻辑，并检查是否跳过更新函数。这一情形不增加已证明的规则数。
 
-读取失败时，[`finish_stream`](../src/eval/product.rt) 保留原信号和回调状态。
-删除该分支仍能编译，但不满足 `input` 子句。[命令行测试](../tests/flags.py)检查错误位置和文件编辑。
+读取失败、中止或跳转时，[`finish_stream`](../src/eval/product.rt) 保留原信号和回调状态。
+漏掉任一情况都会违反对应子句。[命令行测试](../tests/flags.py)检查错误位置和文件编辑。
 这项证明不增加完整规则数。
 
 ## JSON Lines 上的有序并行

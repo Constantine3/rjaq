@@ -118,9 +118,11 @@ In the ordinary pipe arms, `pipe_step` forwards the actual value with the right 
 passes on the signal. Its proof relates one dispatch and an arbitrary remaining stream to
 the model, then recovers the exact request. `run-pipe` composes these steps by induction.
 It assumes that the left stream follows the dispatch relation in order, the right filter realizes
-each expansion and the consumer handles signals as specified. `product::each` passes both
-values and signals to the callback. In `eval` only values reach it. The left call returns an
-unhandled signal directly. `run-pipe-prefix` shows why truncating the left stream through that
+each expansion and the consumer handles signals as specified. A callback in `product::each`
+can accept an evaluation error and continue. A lexical jump returned through
+`finish_stream` bypasses that callback and unwinds to its label. In `eval` only values
+reach the callback. The left call returns an unhandled signal directly.
+`run-pipe-prefix` shows why truncating the left stream through that
 signal preserves the observed run when the consumer stops on errors and jumps.
 
 These proofs cover the composition steps. They assume the recursive calls satisfy their

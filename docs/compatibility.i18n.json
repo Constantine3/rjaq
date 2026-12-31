@@ -91,8 +91,17 @@
       "Compatibility with jq and jaq [1]",
       "Failed reads in products [1]"
     ],
-    "en": "09c6bf1b17499de8394ca186a7a2c3889cfa8d3d03c9eecf89f572f2168839d2",
-    "zh-CN": "589e2bb5948dad06e7d161a491478862195be7378ca936c26d95a3f79c6990c7"
+    "en": "5f55db594410e3cd8ca805ef770a23ca02a2ebe699530420e93a08b5d4ad6fae",
+    "zh-CN": "641c7748414a5bf20cef081d235af0a7536cbd8d9e53d67bdb9e9e01be4bbd58"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "Failed reads in products [1]",
+      "Halts and jumps before a partner [1]"
+    ],
+    "en": "65f7c855fcc6165e7d6d5c53052790e5e514b59706d94ff332ae927a55b4b921",
+    "zh-CN": "b66b715fd4ce161f6cdf2407d50079ebf8b437e402d9ab5cd811cd51ef28665e"
   },
   {
     "path": [

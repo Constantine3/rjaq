@@ -1,6 +1,6 @@
 //! Arithmetic, comparisons, object fields and interpolation combine streams
 //! of results. An evaluation error may need a partner. A failed input
-//! read must reach a handler or unwind even without a partner.
+//! read, a jump or a halt unwinds immediately.
 use super::*;
 
 pub(super) type Item<'a> =
@@ -31,9 +31,9 @@ fn stream(
     finish_stream(result, downstream, &mut |signal| emit(Err(signal)))
 }
 
-// Input is consumed before a partner runs. Keep a failed read on the
-// return path, including its original position. An enclosing try may
-// still catch it. Do not offer the consumer its own failure as an item.
+// A failed read can reach an enclosing try. A halt or lexical jump
+// ends this branch before another operand can read or fail. Only the
+// producer's own evaluation errors need a partner.
 #[inline]
 #[total]
 pub(super) fn finish_stream<F: FnMut(Signal) -> Flow + std::marker::Unconditional>(
@@ -58,16 +58,21 @@ pub(super) fn finish_stream<F: FnMut(Signal) -> Flow + std::marker::Unconditiona
         ((v : _) → outcome ≡ Err (types.eval-Signal.Error v) →
             F-FnMut.post send.old (types.eval-Signal.Error v) result send.new) ×
         ((e : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) →
-            F-FnMut.post send.old (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) result send.new) ×
-        ((id : ℕ) → outcome ≡ Err (types.eval-Signal.Break id) →
-            F-FnMut.post send.old (types.eval-Signal.Break id) result send.new) ×
-        ((code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
-            F-FnMut.post send.old (types.eval-Signal.Halt code) result send.new)
+            F-FnMut.post send.old (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) result send.new)
+    }
+    ensures jump {
+        (id : ℕ) → outcome ≡ Err (types.eval-Signal.Break id) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures halt {
+        (code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
+        result ≡ outcome × send.new ≡ send.old
     }
 {
     match outcome {
         Err(Signal::Diagnostic(_, Origin::Input(_))) => outcome,
         Err(Signal::Stop(_) | Signal::Output(_)) => outcome,
+        Err(Signal::Break(_) | Signal::Halt(_)) => outcome,
         Err(signal) if !downstream => send(signal),
         _ => outcome,
     }
@@ -97,6 +102,30 @@ fn stream_preserves_a_failed_read_after_a_prefix() {
             assert_eq!(seen, vec![71]);
             assert!(matches!(result, Err(Signal::Diagnostic((code, msg), Origin::Input(detail)))
                 if code == status && msg == "read" && detail.is_some() == structured));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn stream_propagates_control_before_the_next_partner() {
+    for transfer in [Signal::Break(41), Signal::Halt(0), Signal::Halt(-7)] {
+        let mut prefix = Vec::new();
+        let result = forward(&mut |item| {
+            match item {
+                Ok(Value::Int(n)) => prefix.push(*n),
+                _ => panic!("unexpected product item"),
+            }
+            Ok(())
+        }, &mut |out| {
+            out(&Value::Int(71))?;
+            Err(transfer.clone())
+        });
+        assert_eq!(prefix, vec![71]);
+        match (transfer, result) {
+            (Signal::Break(expected), Err(Signal::Break(id))) => assert_eq!(expected, id),
+            (Signal::Halt(expected), Err(Signal::Halt(code))) => assert_eq!(expected, code),
+            _ => panic!("lost control transfer"),
         }
     }
 }

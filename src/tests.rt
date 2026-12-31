@@ -2365,7 +2365,11 @@ fn errors_need_a_partner_in_a_cartesian_product() {
     }
     check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["L"]"#]);
     check(r#"[try ((1,2)+(1,2) | error(7)) catch .]"#, "null", &["[7]"]);
-    check(r#"[label $end | ((break $end) + empty),42]"#, "null", &["[42]"]);
+    // A jump takes effect when it runs, even without a partner.
+    check(r#"[label $end | ((break $end) + empty),42]"#, "null", &["[]"]);
+    check(r#"[label $end | {a:[break $end],b:empty},42]"#, "null", &["[]"]);
+    check(r#"[(label $end | ((break $end) + empty)),42]"#, "null", &["[42]"]);
+    check(r#"[label $end | (empty + (break $end)),42]"#, "null", &["[42]"]);
 }
 
 #[test]

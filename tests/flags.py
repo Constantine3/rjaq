@@ -134,6 +134,60 @@ class Flags(unittest.TestCase):
         error = json.loads(p.stderr)
         self.assertEqual((error["code"], error["line"], error["byte"]), ("invalid_input", 1, 1))
 
+    def test_product_transfer_precedes_the_next_operand(self):
+        for op in ["(break $o) + input", "{a:[break $o],b:[input]}"]:
+            label = "label $o | 11, (try (" + op + ") catch 8),42"
+            self.check(["-nce", label], b"{", b"11\n")
+            # The first record is still available outside this label.
+            self.check(["-nce", "(" + label + "),input"], b"7\n8\n", b"11\n7\n")
+            # Without -n the outer loop eventually attempts the read.
+            p = subprocess.run([self.program, "--json-errors", "-ce", label],
+                               input=b"{}\n{", capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout), (5, b"11\n"))
+            error = json.loads(p.stderr)
+            self.assertEqual((error["code"], error["line"], error["byte"]), ("invalid_input", 2, 1))
+
+        self.check(["-nce", "label $o | 11, ((break $o) + empty),42"], expected=b"11\n")
+        self.check(["-nce", "11, (halt + empty),42"], expected=b"11\n")
+        self.check(["-nce", "11, (empty + halt),42"], expected=b"11\n42\n")
+        for op in ["input + halt", "{a:[input],b:[halt]}"]:
+            self.check(["-nce", f"try ({op}) catch 99"], b"{", b"99\n")
+            self.check(["-nce", f"try ({op}) catch 99"], b"7\n", b"")
+
+    def test_product_halt_discards_staged_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst, new = root / "in", root / "out", root / "new"
+            dst.write_bytes(b"keep\n")
+            for record in [b"{}", b"{}\n7\n", b"{}\n{"]:
+                src.write_bytes(record)
+                for query, status, stderr in [
+                    ("try (halt + input) catch 99", 0, b""),
+                    ("try {a:[halt],b:[input]} catch 99", 0, b""),
+                    ("(halt_error(7) + input)?", 7, b"{}"),
+                    ("7,(halt + empty),42", 0, b""),
+                ]:
+                    for options in ([], ["--json-errors"]):
+                        for edit in [["-i"], ["-o", dst], ["-o", new]]:
+                            with self.subTest(record=record, query=query, options=options, edit=edit):
+                                p = subprocess.run([self.program, *options, "-ce", *edit, query, src],
+                                                   capture_output=True, timeout=10)
+                                self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
+                                self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()},
+                                                 {"in": record, "out": b"keep\n"})
+
+            # A jump can commit a shorter output. Moving the suffix
+            # outside the label keeps it in the replacement.
+            for query, status, expected in [
+                ("label $o | ((break $o) + empty),42", 4, b""),
+                ("(label $o | ((break $o) + empty)),42", 0, b"42\n"),
+            ]:
+                for target, edit in [(src, ["-i"]), (dst, ["-o", dst])]:
+                    src.write_bytes(b"10\n")
+                    dst.write_bytes(b"keep\n")
+                    self.check(["-ce", *edit, query, src], status=status, quiet=True)
+                    self.assertEqual(target.read_bytes(), expected)
+
     def test_failed_product_read_aborts_edits(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

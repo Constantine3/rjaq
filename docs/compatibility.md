@@ -165,6 +165,11 @@ input yields no value. With `-n`, `first(7,input)` leaves the first
 record unread. If a later iteration of the outer input loop discovers
 a bad record, earlier output may already include `42`.
 
+These examples cover reads returned through the product stream and
+single-valued fields of an object with literal keys. They make no guarantee
+about a key prepared before iteration, such as `.a[input]` (see
+[#881](https://github.com/Constantine3/rjaq/issues/881)).
+
 **An uncaught failed read cancels the edit.** With the first two filters,
 `-i` leaves the source intact and `-o` neither replaces nor creates a file.
 Earlier output may remain on stdout. Catching the failure permits an edit,
@@ -172,6 +177,31 @@ so the third filter can replace the file with `99`. Use a catch only if
 the replacement is intentional. Returning `false` or no output from the
 handler can still write `false` or an empty file before `-e` returns
 1 or 4.
+
+### Halts and jumps before a partner
+
+```sh
+rjaq -nce '11, (halt + empty),42'
+rjaq -nce 'label $o | 11, ((break $o) + empty),42'
+printf '7\n8\n' | rjaq -nce '(label $o | 11, ((break $o) + input),42),input'
+```
+
+The first two commands print only `11`. The third prints `11` and `7`.
+rjaq 0.19.0, jq 1.8.2 and jaq 3.2.0 also printed `42` in the first two
+examples and consumed `7` in the third, printing `11` and `8`. In rjaq a
+halt or jump now takes effect as soon as it runs. No partner has to exist.
+An empty left side can still skip the right side entirely. In
+`try (halt + input) catch 99` the read never runs. In
+`try (input + halt) catch 99` a failed read reaches the handler first.
+After a jump the outer input loop can still encounter an unread bad record.
+
+**A halt discards the edit, even at status 0.** A jump ends only the
+matching label. On one file containing `10`,
+`label $o | ((break $o) + empty),42` used to write `42`. It now empties
+the file with `-i` or the destination with `-o`, even at `-e` status 4.
+To keep the final output, move it outside the label as in
+`(label $o | ((break $o) + empty)),42`. To cancel the replacement,
+use an uncaught error.
 
 ## Scripting options
 

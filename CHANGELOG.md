@@ -15,6 +15,10 @@ where you can download the binaries and checksums. Dates are in UTC.
   Previously `(input + empty),42` could replace a file with `42` after a
   malformed record. An explicit `try` can still catch the failure and
   allow replacement. Earlier stdout stays visible.
+- A halt or lexical jump in the product stream takes effect before the next
+  operand, even without a partner. A halt cancels the edit. A jump can
+  leave [an empty replacement](docs/compatibility.md#halts-and-jumps-before-a-partner).
+  Move any required final output outside the label.
 
 - On Linux x86-64, `rjaq --version` and small queries now start with a
   256 MiB [address space or data segment limit](docs/guide.md#start-under-a-process-memory-limit)

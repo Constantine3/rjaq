@@ -131,15 +131,15 @@ at [`ec79a04`](https://github.com/Constantine3/rjaq/commit/ec79a04c5da094a73f9ba
 The [CLI replay](../tests/semantic_replay.py) checks bytes and status.
 On input `2`, `(.+1, .+2) | (., . * 10)` yields `3, 30, 4, 40` in order.
 
-A native test goes further. In a product traversal the consumer can observe
-a fault, another fault and then a jump. With label `out` bound to `31`,
-the following trace shows both a continuing consumer and one stopping at
-`fault(17)`. The latter returns `Stop(37)` after exactly three callbacks.
+In a native test both consumers receive three callbacks. If the consumer
+accepts both faults, the traversal returns `Break(31)` to label `out`.
+If it stops on `fault(17)`, the jump never runs. Without the jump,
+a continuing consumer also receives `emit(2)` and `fault(19)`.
 
 ```text
 (1,error(17),break $out,2) | (.,error(19))
-continue   emit(1) fault(19) fault(17) jump(31) emit(2) fault(19)
-stop       emit(1) fault(19) fault(17)
+continue   emit(1) fault(19) fault(17)  -> Break(31)
+stop       emit(1) fault(19) fault(17)  -> Stop(37)
 ```
 
 The [negative controls](../tests/semantic_mutations.py) in Table 1
@@ -166,8 +166,8 @@ Substituting an invalid path error compiles but fails the AnTT `transfer` obliga
 [Native tests](../src/tests.rt) check the surrounding dispatch and skipped updater.
 This case adds no rule to the count.
 
-On failed reads, [`finish_stream`](../src/eval/product.rt) preserves the signal
-and callback state. Dropping that arm compiles but violates `input`.
+On a failed read, halt or jump, [`finish_stream`](../src/eval/product.rt)
+preserves the signal and callback state. Omitting each case fails its clause.
 [CLI tests](../tests/flags.py) check locations and file edits. No full rule is added.
 
 ## Ordered parallelism on JSON Lines
