@@ -33,6 +33,9 @@ src/bigint/limb.rt	digit	0	4	1	225ad8d70f7a93b1b88f5e79fc70d3879ef8f090349838d86
 src/bigint/limb.rt	multiply	1	3	1	11c4ca0a714b70a7c7afb62166be9fd2d89329841d0df6a74f40721c11313142
 src/bigint/limb.rt	split	0	5	1	0619dd49f20d626570ba95c5cdbde042ec4cc0b5407b5d1a194a988c356362e7
 src/bigint/limb.rt	subtract	1	3	1	1dd996a34e6258e263ecf84460a68d3f450c71c93c1f0f5ae90e39838fc41338
+src/builtins.rt	array	0	1	0	415550c836e39ceac059e65a2c6d4c1f1d29f59c457aa0c717ff281d61bb9498
+src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
+src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
 src/builtins/calendar.rt	days	0	5	1	b31312b50afbfb3c0c87f6f51bd5a02eab36cf0859bf399bcf0cf83c6dcf0e45
 src/builtins/calendar.rt	split	0	5	1	70b1a5704e668f9789772ffaa0c437496516bfa61ad6801314067887523a7f98
 src/builtins/calendar.rt	start	0	5	1	4001f742d35a6995aa5925dc8a0546fe0f5d0f947d0540e7b9dd2beba1ddf3b0
