@@ -14,6 +14,10 @@ from std.Bool use true
 from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
+from Rattle.rjaq.crate.needs use cli_formats-infer-returns-clause-extension-goal
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+
 from Rattle.rjaq.crate.needs use
     parser-after_space-returns-then-not-starts_with-clause-forward-goal,
     parser-after_space-returns-then-not-starts_with-clause-invalid-goal,
@@ -116,3 +120,15 @@ pub cli_modules-impl-Header-space-returns-clause-bound {𝓁} :
 cli_modules-impl-Header-space-returns-clause-bound it =
     let adopted : it.args.self.new.pos ≡ it.after_space-pos.result = grind_qf in
     rw adopted it.after_space-pos.ensures.bound
+
+-- Supply the actual extension bytes as the witness before checking the dispatch.
+extension_cases : {A B : Type 0} (ext : Option A)
+    → (ext ≡ none → B) → ((v : A) → ext ≡ some v → B) → B
+extension_cases none missing _ = missing refl
+extension_cases (some v) _ found = found v refl
+
+pub cli_formats-infer-returns-clause-extension {𝓁} : cli_formats-infer-returns-clause-extension-goal {𝓁}
+cli_formats-infer-returns-clause-extension it =
+    extension_cases it.extension.result
+      (λ empty. inl (grind_qf, grind_qf))
+      (λ ext found. inr (ext.bytes.now, grind_qf, grind_qf))
