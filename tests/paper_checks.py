@@ -65,7 +65,8 @@ class Evidence(unittest.TestCase):
                 altered[paper.PAIRS[1]] = altered[paper.PAIRS[1]].replace("$g$", "$G$")
                 with self.assertRaisesRegex(ValueError, "Match inline math"):
                     paper.outputs(None)
-                for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt"):
+                for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt",
+                             "src/eval/update.rt"):
                     altered = snapshot.copy()
                     altered[path] = original(path).decode() + "\n"
                     with self.assertRaisesRegex(ValueError, "Stale paper/claims.json"):

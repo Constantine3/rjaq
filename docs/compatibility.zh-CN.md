@@ -98,6 +98,28 @@ printf '%s\n' "<p title='say \"hi\"'/>" | jaq --from xml --to xml .
 流式汇总与普通求值器的结果也能保持一致。jaq 3.2.0 和较早的 rjaq 正式版可能给出不同的组间顺序。
 如果需要在不同实现间保持顺序一致，请在分组前将非标准键规范化。
 
+## 从更新目标跳出
+
+```sh
+printf '0\n' | rjaq -c 'label $out | 1, ((break $out) |= 3), 2'
+printf '0\n' | rjaq -c 'label $out | 1, (try ((break $out) |= 3) catch 9), 2'
+```
+
+在开发版和 jaq 3.2.0 中，两条命令都只输出 `1` 并正常退出。
+按[更新规则](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L529-L545)，
+控制流跳转到词法作用域中匹配的标签，右侧更新表达式和 `catch` 分支都不会执行。
+jq 1.8.2 的第一条命令结果相同，第二条依次输出 `1`、`9`、`2`。
+rjaq 0.19.0 执行第一条命令时在输出 `1` 后报告非法路径（退出码 5），
+第二条依次输出 `1`、`9`、`2`。
+
+在 `|=` 左侧跳出会跳过右侧更新表达式。`del` 和赋值表达式的目标也支持跳出。
+`=`、`+=` 和 `//=` 等赋值操作会先求右侧的值。
+
+处理单个 JSON 文件时，`label $out | ((break $out) |= 3)` 不产生输出。
+**`-i` 会清空输入文件，`-o` 会清空目标文件**，即使 `-e` 返回 4 也会完成替换。
+如需取消替换，用未捕获的 `error("stop")` 代替 `break $out`。
+如需保留跳过的记录值，用 `if .skip then . else (.v |= . + 1) end`。
+
 ## 脚本调用选项
 
 [命令行用例](../tests/agent_cli.py)将 [rjaq 0.15.0](guide.zh-CN.md#构建)
