@@ -15,6 +15,12 @@ where you can download the binaries and checksums. Dates are in UTC.
   applied separately. Rattle's generic tables have 192 MiB of space, down
   from 256 MiB. Filling the tables can still terminate the process.
 
+- A [`break` on the left of `|=`](docs/compatibility.md#breaking-from-an-update-target)
+  now keeps earlier output, skips the updater and exits the matching label.
+  As in jaq 3.2.0, `try` lets the jump pass through.
+  If the jump leaves no output for a single JSON file, `-i` or `-o` can
+  empty the target even when `-e` returns 4.
+
 - The [working paper](paper/paper.md) connects the AnTT proofs with
   executable examples and reports the costs of ordered workers. Release
   rehearsals now produce reproducible English and Chinese PDFs for download.

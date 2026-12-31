@@ -170,9 +170,18 @@ def check_development_links(pairs):
                 raise ValueError(f"docs/guide{suffix}.md#{fragment} must link to {target}")
 
 
+def check_discussion_template(path, source, intro=None):
+    # Match the opening line that contributors actually see, including the follow-up rule.
+    notice = "**Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**"
+    if intro is not None and not intro.startswith(notice + "\n"):
+        raise ValueError(f"{path} must open with the English-only discussion rule")
+    if re.search(r"[\u3400-\u9fff]|either language|English or (?:Simplified )?Chinese", source, re.I):
+        raise ValueError(f"{path} must use English only")
+
+
 def check_community():
     """Check GitHub's default files as well as the links used in the PR editor."""
-    from doc_pairs import anchors, sections
+    from doc_pairs import anchors, sections, switch_label
 
     blob = REPOSITORY_BLOB + "main/"
     private = "https://github.com/Constantine3/rjaq/security/advisories/new"
@@ -181,10 +190,13 @@ def check_community():
             raise ValueError(f"{page} must retain #{fragment}")
     for stem in ("CODE_OF_CONDUCT", "SECURITY", ".github/PULL_REQUEST_TEMPLATE"):
         template = stem.startswith(".github/")
-        for suffix, label, other in ((".md", "简体中文", ".zh-CN.md"), (".zh-CN.md", "English", ".md")):
+        for suffix, other in ((".md", ".zh-CN.md"), (".zh-CN.md", ".md")):
             path = Path(stem + suffix)
+            label = switch_label(path.as_posix())
             source = path.read_text(encoding="utf-8")
             text = visible_text(source)
+            if template and suffix == ".md":
+                check_discussion_template(path, source, source)
             if template:
                 # Authors also see raw URLs in HTML comments in the PR editor.
                 for comment in re.findall(r"<!--(.*?)-->", source, re.S):
@@ -203,11 +215,17 @@ def check_community():
 
     forms = Path(".github/ISSUE_TEMPLATE")
     config = forms / "config.yml"
-    if not re.search(rf"^\s*url: {re.escape(private)}$", config.read_text(encoding="utf-8"), re.M):
+    source = config.read_text(encoding="utf-8")
+    check_discussion_template(config, source)
+    if not re.search(rf"^\s*url: {re.escape(private)}$", source, re.M):
         raise ValueError(f"{config} must link to {private}")
     for name in ("bug", "compatibility", "feature", "performance"):
-        path = forms / f"{name}.yml"
-        check_form_links(path, blob + "SECURITY")
+        pages = ["SECURITY"]
+        if name == "feature":
+            pages.append("docs/roadmap")
+        if name == "compatibility":
+            pages.append("docs/compatibility")
+        check_form_links(forms / f"{name}.yml", [blob + page for page in pages])
 
 
 def sample_figures(row):
@@ -291,18 +309,21 @@ def check_charts(measured, measurements):
     return gallery
 
 
-def check_form_links(form, base):
+def check_form_links(form, bases):
     text = form.read_text(encoding="utf-8")
-    intro = text.partition("  - type: markdown")[2].partition("\n  - type: ")[0]
-    # Only the indented literal value is Markdown. A YAML comment outside it cannot supply a link.
-    value = intro.partition("\n      value: |\n")[2]
+    # Only the first Markdown field's literal value is the contributor-facing introduction.
+    header = "\nbody:\n  - type: markdown\n    attributes:\n      value: |\n"
+    value = text.partition(header)[2]
     markdown = re.split(r"(?m)^ {0,7}\S", value, maxsplit=1)[0]
-    links = [(label, url) for kind, label, url in link_targets(visible_text(markdown))
-             if not kind and url.startswith(base)]
-    if ([url for _, url in links] != [base + ".md", base + ".zh-CN.md"]
-            or any(not re.search(r"\w", label) or bool(re.search(r"[\u4e00-\u9fff]", label)) != url.endswith(".zh-CN.md")
-                   for label, url in links)):
-        raise ValueError(f"{form} must link each language to its own {base} page")
+    check_discussion_template(form, text, markdown.removeprefix(" " * 8))
+    links = [(label, url) for kind, label, url in link_targets(visible_text(markdown)) if not kind]
+    for base in bases:
+        localized = [(label, url) for label, url in links if url.startswith(base)]
+        if ([url for _, url in localized] != [base + ".md", base + ".zh-CN.md"]
+                or any(not re.search(r"\w", label)
+                       or label.endswith(" in Simplified Chinese") != url.endswith(".zh-CN.md")
+                       for label, url in localized)):
+            raise ValueError(f"{form} must link each language to its own {base} page")
 
 
 def check_notices(sections):
@@ -321,8 +342,6 @@ def main(refresh=None):
         pairs = paired_sections(report_pending=True)
         check_development_links(pairs)
         check_notices(pairs["THIRD_PARTY_NOTICES"])
-        check_form_links(Path(".github/ISSUE_TEMPLATE/compatibility.yml"),
-                         REPOSITORY_BLOB + "main/docs/compatibility")
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         success = False

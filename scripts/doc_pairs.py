@@ -184,10 +184,17 @@ def discover(report_pending):
     return {name: list(sections(name)) for name in sorted(paths)}, pairs
 
 
+def switch_label(source):
+    # Only the default PR template is copied into an English-only discussion.
+    if source == ".github/PULL_REQUEST_TEMPLATE.md":
+        return "Simplified Chinese reference"
+    return "English" if source.endswith(".zh-CN.md") else "简体中文"
+
+
 def resolve(source, target, label, pairs, destinations):
     """Validate a real target before normalizing its locale or fragment."""
     if (source in pairs and source in (".github/PULL_REQUEST_TEMPLATE.md", ".github/PULL_REQUEST_TEMPLATE.zh-CN.md")
-            and label == ("English" if source.endswith(".zh-CN.md") else "简体中文")):
+            and label == switch_label(source)):
         expected = REPOSITORY_BLOB + "main/" + pairs[source]
         if target != expected:
             raise ValueError(f"{source} -> {target} must switch to {expected}")
@@ -230,7 +237,7 @@ def resolve(source, target, label, pairs, destinations):
             fragment = destinations[name][fragment]
     if source in pairs:
         chinese = source.endswith(".zh-CN.md")
-        if label == ("English" if chinese else "简体中文"):
+        if label == switch_label(source):
             if name != pairs[source] or url.fragment or url.query:
                 raise ValueError(f"{error} must switch to {pairs[source]}")
             return "language switch"
@@ -353,7 +360,7 @@ def check_pairs(pages, pairs):
         body = "\n".join(s.prose.partition("\n")[2] if s.level else s.prose for s in items)
         body = DEFINITION.sub("", COMMENT.sub("", body))
         body = re.sub(r"<[^>]*>", "", LINK.sub(r"\2", body))
-        if not re.search(r"[^\W\d_]", re.sub(r"English|简体中文", "", body)):
+        if not re.search(r"[^\W\d_]", re.sub(r"English|简体中文|Simplified Chinese reference", "", body)):
             raise ValueError(f"{path} is an empty documentation placeholder")
         checked[path] = [facts(section, path, pairs, destinations) for section in items]
         if path in pairs and not any(("", "language switch") in row["links"] for row in checked[path]):

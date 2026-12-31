@@ -1,6 +1,6 @@
-[English](https://github.com/Constantine3/rjaq/blob/main/.github/PULL_REQUEST_TEMPLATE.md) | 简体中文
+**标题、正文、评论、评审、回复和后续跟进一律使用英文。**
 
-中英文任选其一，只需填写一次。
+本页仅供中文读者参考。提交时请填写英文模板 [English](https://github.com/Constantine3/rjaq/blob/main/.github/PULL_REQUEST_TEMPLATE.md)。
 请使用模拟数据，移除私有提示词、凭据、标识符和本地路径。
 疑似安全问题请按[安全政策](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md)私下报告。
 

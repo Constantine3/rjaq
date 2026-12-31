@@ -230,8 +230,8 @@ def replace(text, blocks):
 def outputs(comparison):
     proof, study, stable = rules(), workers(), latency(comparison)
     files = {BIB, *semantics.INPUTS, *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
-             "src/eval/product.rt",
-             "BUILD.bazel", "tests/agent_cli.py", *(item["file"] for item in proof["bindings"].values()),
+             "src/eval/product.rt", "src/eval/update.rt", "BUILD.bazel", "tests/agent_cli.py",
+             *(item["file"] for item in proof["bindings"].values()),
              str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}
     if stable:
         files.update(benchmark_history.LIVE)

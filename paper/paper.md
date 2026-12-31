@@ -157,8 +157,14 @@ different unit.
 
 These results leave open the recursive evaluator as a whole, the stack machine,
 planner shortcuts, nontermination, parsing and effects outside consumer state.
-They give no theorem about worker scheduling or updates. The [verification notes](../docs/semantics.md)
+Worker scheduling and the full update rule remain open. The [verification notes](../docs/semantics.md)
 describe the separate checks of surrounding dispatch.
+
+For the `break` case of Table 7, [`target_exit`](../src/eval/update.rt) passes the target name
+to the lexical lookup. Assuming it resolves to `k`, the result is `Err(Break k)`.
+Substituting an invalid path error compiles but fails the AnTT `transfer` obligation.
+[Native tests](../src/tests.rt) check the surrounding dispatch and skipped updater.
+This case adds no rule to the count.
 
 ## Ordered parallelism on JSON Lines
 

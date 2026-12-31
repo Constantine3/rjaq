@@ -2561,6 +2561,34 @@ class Flags(unittest.TestCase):
                 self.check(["-rje", "-i", query, a, b], status=status, quiet=status != 5)
                 self.assertEqual((a.read_bytes(), b.read_bytes()), (b"false", data))
 
+    def test_update_target_break_skips_the_updater(self):
+        query = "(label $o | 1, ((break $o) |= input), 2), input"
+        self.check(["-nce", query], b"4\n5\n", b"1\n4\n")
+        query = "(label $o | 1, ((break $o) = input), 2), input"
+        self.check(["-nce", query], b"4\n5\n", b"1\n5\n")
+        query = "if .skip then . else (.v |= . + 1) end"
+        self.check(["-ce", query], b'{"skip":true,"v":0}\n{"v":1}\n',
+                   b'{"skip":true,"v":0}\n{"v":2}\n')
+
+    def test_update_target_break_and_file_replacement(self):
+        for flags, target in [(["-ice"], "in.json"), (["-ce", "-o", "out.json"], "out.json")]:
+            for expr, status, stderr in [
+                ("break $out", 4, b""),
+                ('error("stop")', 5, b'Error: in.json: "stop"\n'),
+            ]:
+                with self.subTest(flags=flags, expr=expr), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    files = {"in.json": b"0\n", "out.json": b"9\n"}
+                    for name, data in files.items():
+                        (root / name).write_bytes(data)
+                    query = f"label $out | (({expr}) |= 3)"
+                    p = subprocess.run([self.program, *flags, query, "in.json"], cwd=root,
+                                       input=b"", capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
+                    if status == 4:
+                        files[target] = b""
+                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, files)
+
     def test_exit_status_with_file_replacement(self):
         def check(args, status, expected):
             p = subprocess.run([self.program, *args], input=b"", capture_output=True, timeout=10)

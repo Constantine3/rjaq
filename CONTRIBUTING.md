@@ -8,6 +8,10 @@ You can help by reducing a failing query, testing a release, translating an
 example or changing the interpreter. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 Submit only work you have permission to share under the [MIT license](LICENSE).
 
+Use English only for issue and pull request titles and descriptions, task claims,
+comments, reviews, replies and follow-ups. Keep the English and Simplified Chinese
+documentation in sync.
+
 ## Find an open task
 
 Browse [good first issue](https://github.com/Constantine3/rjaq/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
@@ -272,7 +276,7 @@ Look for both `checks` and `core` on the latest revision. Runs on other
 pull requests, pushes to `main` and manual runs proceed independently.
 
 Open a focused pull request against `main`. Fill in the
-[pull request template](.github/PULL_REQUEST_TEMPLATE.md) once in either language.
+[pull request template](.github/PULL_REQUEST_TEMPLATE.md) in English.
 Link related issues and explain what changes for users. List the commands
 you ran, results and untested cases. Highlight changes in output, errors
 or resource use. If you update the patch during review, rerun the affected

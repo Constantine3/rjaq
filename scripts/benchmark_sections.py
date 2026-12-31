@@ -9,7 +9,7 @@ languages, after resolving each actual URL. Keep repeated and shared links.
 import json
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from benchmark_history import DIRECTORY, LIVE, load_inventory
 import doc_pairs as docs
@@ -70,10 +70,11 @@ def check_editor(localized):
     text = re.split(r"(?m)^ {0,7}\S", description, maxsplit=1)[0]
     # A complete fenced example cannot stand in for a rendered link.
     text = re.sub(r"(?ms)^ {8,11}(`{3,}|~{3,}).*?(?:^ {8,11}\1[ \t]*$|\Z)", "", text)
-    links = [(bool(re.search(r"[\u4e00-\u9fff]", label)), url)
+    links = [(label.endswith(" in Simplified Chinese"), url)
              for kind, label, url in docs.link_targets(docs.visible_text(text))
              if not kind and re.search(r"\w", label)]
-    expect(f"{FORM} comparisons", [(False, SURVEY), (True, localized)], links)
+    # The English form links to the translated heading using an encoded fragment.
+    expect(f"{FORM} comparisons", [(False, SURVEY), (True, quote(localized, safe=":/#"))], links)
 
 
 def targets(source, section, pairs, destinations, history):

@@ -66,7 +66,7 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Match inline math"):
                     paper.outputs(None)
                 for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt",
-                             "BUILD.bazel", "tests/agent_cli.py"):
+                             "src/eval/update.rt", "BUILD.bazel", "tests/agent_cli.py"):
                     altered = snapshot.copy()
                     altered[path] = original(path).decode() + "\n"
                     with self.assertRaisesRegex(ValueError, "Stale paper/claims.json"):
