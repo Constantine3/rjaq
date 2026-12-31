@@ -8,6 +8,7 @@ import sys
 
 import benchmark_history
 import benchmark_latency
+import doc_pairs
 import semantic_coverage as semantics
 from stable_evidence import WORKLOADS, load_comparison, read_json, require, sha
 
@@ -177,6 +178,18 @@ def stable_text(run, zh):
             "runs. This sample cannot estimate a speedup for the development build.")
 
 
+def inline_math(name, text):
+    """GitHub can leave an opening dollar after CJK punctuation as literal text."""
+    sections = []
+    for section in doc_pairs.parse_sections(name, text):
+        prose = doc_pairs.visible_text(section.prose)
+        formulas = re.findall(r"(?<!\S)\$(?!\s)([^$\n]+)(?<!\s)\$(?!\w)", prose)
+        require(prose.count("$") == 2 * len(formulas),
+                f"{name} / {section.heading}: separate inline math from surrounding text")
+        sections.append(formulas)
+    return sections
+
+
 def equation_count(text):
     displays = re.findall(r"^```math\n(.*?)^```$", text, re.M | re.S)
     require(len(displays) >= 3 and all(re.findall(r"\\tag\{(\d+)\}", formula) == [str(i)]
@@ -236,6 +249,8 @@ def outputs(comparison):
         result[name] = replace(text, dict(proof=proof_table(proof, zh), workers=table,
                                           stable=stable_text(stable, zh), sources=references(prose)))
         result[f"paper/figures/workers{suffix}.svg"] = figure
+    en, zh_cn = (inline_math(name, result[name]) for name in PAIRS)
+    require(en == zh_cn, "Match inline math in the corresponding paper sections")
     return result
 
 

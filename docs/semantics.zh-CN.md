@@ -160,7 +160,8 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 [Typst](https://github.com/typst/typst/releases) 和 [Noto Serif SC](https://github.com/notofonts/noto-cjk)
 文件下载到 `out/paper-tools`。每次使用都会核对 SHA-256 摘要。备好缓存后，可传入 `--offline` 禁止下载。
 [排版模板](../scripts/paper.typ)采用 arXiv 风格的单栏预印本版式。
-两种语言带编号的 `math` 公式块须完全一致。逐条核对正文引文与 BibTeX 记录的版本，
+两种语言带编号的 `math` 公式块及行内公式须完全一致。
+行内公式前要留空格，便于 GitHub 识别起始符号。逐条核对正文引文与 BibTeX 记录的版本，
 检查表题是否在表格上方、图注是否在图形下方。
 若分页有变，请逐页复核两版布局，再更新模板中的页数。
 

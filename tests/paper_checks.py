@@ -61,6 +61,10 @@ class Evidence(unittest.TestCase):
                         altered[path] = altered[path].replace(change, "")
                         with self.subTest(path=path, change=change), self.assertRaisesRegex(ValueError, diagnostic):
                             paper.outputs(None)
+                altered = snapshot.copy()
+                altered[paper.PAIRS[1]] = altered[paper.PAIRS[1]].replace("$g$", "$G$")
+                with self.assertRaisesRegex(ValueError, "Match inline math"):
+                    paper.outputs(None)
                 for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt"):
                     altered = snapshot.copy()
                     altered[path] = original(path).decode() + "\n"
@@ -90,6 +94,13 @@ class Evidence(unittest.TestCase):
         self.assertNotIn("jq.pipe", proof["bindings"])
         for zh in (True, False):
             self.assertNotIn("jq.pipe", paper.proof_table(proof, zh))
+
+    def test_inline_math_keeps_github_delimiters_and_ignores_examples(self):
+        text = "流，函数 $g$ 把值映射到流。`$x`\n\n```text\nbreak $out\n```\n"
+        self.assertEqual(paper.inline_math("paper", text), [["g"]])
+        for bad in ("流，$g$ 把值映射到流。", "函数 $g", "函数 $ g$。"):
+            with self.assertRaisesRegex(ValueError, "separate inline math"):
+                paper.inline_math("paper", bad)
 
     def test_numbered_equations_and_references(self):
         for path in paper.PAIRS:

@@ -183,7 +183,8 @@ downloads pinned [Pandoc](https://github.com/jgm/pandoc/releases), [Typst](https
 and [Noto Serif SC](https://github.com/notofonts/noto-cjk) files into `out/paper-tools`.
 It verifies their SHA-256 digests on every use. With this cache, pass `--offline` to prohibit downloads.
 The [template](../scripts/paper.typ) uses a single-column arXiv-style preprint layout.
-Keep numbered `math` blocks identical in both languages. Check the in-text citations against
+Keep numbered `math` blocks and inline formulas identical in both languages. Leave a space
+before inline math so GitHub recognizes the opening delimiter. Check the in-text citations against
 the BibTeX editions and review the table captions above each table and the figure caption below
 the plot. When pagination changes, inspect every page in both languages before updating the
 page count in the template.
