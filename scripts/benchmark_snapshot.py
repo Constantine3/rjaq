@@ -9,6 +9,7 @@ import tempfile
 import benchmark_guard
 import benchmark_history
 import benchmark_latency
+import paper
 from benchmark_samples import encode, write
 from benchmark_sections import MAP
 from release_ci import git
@@ -16,7 +17,7 @@ from stable_evidence import MANIFEST, RAW, RUN_LOCK, TOOLS, load_comparison, pee
 
 DOCS = Path("docs")
 REPORT = "docs/stable-comparison.md"
-PAIRS = (("README.md", "README.zh-CN.md"), (REPORT, "docs/stable-comparison.zh-CN.md"))
+PAIRS = (("README.md", "README.zh-CN.md"), (REPORT, "docs/stable-comparison.zh-CN.md"), paper.PAIRS)
 INPUTS = (MANIFEST, RAW, TOOLS)
 LOCK = Path("scripts/stable-peers.sha256")
 
@@ -168,7 +169,8 @@ def retire(tag, *, preflight=False):
     from stable_report import comparison_files
 
     outputs = dict(comparison_files(None))
-    for path in [*generated, *outputs]:
+    manuscript = paper.outputs(None)
+    for path in [*generated, *outputs, *map(Path, manuscript)]:
         if path in outputs and outputs[path] is None and not path.exists() and not path.is_symlink():
             continue
         require(not path.is_symlink() and
@@ -179,3 +181,4 @@ def retire(tag, *, preflight=False):
     for path in generated:
         path.unlink()
     comparison(None, write=True)
+    paper.apply_files(manuscript, write=True)

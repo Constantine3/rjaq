@@ -56,7 +56,15 @@
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "04eb2d91baea228e9b5aa1b73f8b70b6f9303ff05b719a947732356135a91038",
-    "zh-CN": "1638508278f5762631389c741b9f09c8ef0011c6044a6e0522360127a2ec1e3d"
+    "en": "d178aca66e2c8835717dca1220c5cde312d5f406fd03166d5ceb85903a611853",
+    "zh-CN": "131e3482ef6224cdaccd7c02f2299835c2b773ccfc401cf7932fb81d56a69f47"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Maintain the working paper [1]"
+    ],
+    "en": "6c34ef0473f1fcac52477376645d8dbe3cc8c227118364158ad94ad47272def3",
+    "zh-CN": "d9c9dc26fa03931690c9edcb6ca1fcdc955544c1f71f8ad81cd024616aeb1f65"
   }
 ]

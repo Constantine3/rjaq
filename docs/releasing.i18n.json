@@ -32,8 +32,8 @@
       "Linux release rehearsal [1]",
       "Prepare the candidate [1]"
     ],
-    "en": "612987bee59d686a4ecb44f2fe5bb2a9f4ce3bd3583bd2351a180359db3c3f81",
-    "zh-CN": "d81988295ab6fb42aeb9bb4bdc52befd599151dcc28b71fab7bac3a1360ae384"
+    "en": "d4cec98119a0f6793b63fb79978ee7ebae355c707d6f3ccadbba79132c9fec93",
+    "zh-CN": "9c6385a2e9a57f15c909fb0abf7afba4a47f59f4f18f8b9da63f16eaa5d6ab43"
   },
   {
     "path": [
@@ -56,8 +56,8 @@
       "Linux release rehearsal [1]",
       "Reproduce the build and test installation [1]"
     ],
-    "en": "a02a1b3a79527cf7a24d9c58d007600124e514a50f9ba465a55e08b918103205",
-    "zh-CN": "004126b2f3257b5286171dfdcf174e1edd973add03585f0cdd513b62ff1fcefb"
+    "en": "1649700d95aa4549a2b39adef85668c28e0108dc1c845d4f10def62ef2891e96",
+    "zh-CN": "bc19c1a2eb1a442d511a252b70ff67a28d0765592c664f46a7b29e22cffe734b"
   },
   {
     "path": [
@@ -72,15 +72,15 @@
       "Linux release rehearsal [1]",
       "Publish and verify the downloads [1]"
     ],
-    "en": "efab488f2729cb473f33d42975f42c9505a36c1227a0ce31e6aa83ce8937c49f",
-    "zh-CN": "ed64e1edfad36ba97b4c2fe8424f7b964f28bfa222dab02ce4830c43630f3dab"
+    "en": "c8428e7e42aa377feddb67bc4a570867da41b487198f2e1f33afa60cfca16ec2",
+    "zh-CN": "cde857636d3e9409ae4df1f7e76b1824614b8d3a5d372d2270dc6f81087cab2e"
   },
   {
     "path": [
       "Linux release rehearsal [1]",
       "Refresh the comparison after publication [1]"
     ],
-    "en": "61793004bc2ecb831629e647abcce531a1ce742d5dc4fcc21ae27d5056f8b20f",
-    "zh-CN": "c693de092d85138b8d59474de2dd3aebe96261010ffc2f37c4eff49c62592f89"
+    "en": "f84efb31443ef0eb5ea49627436e6b6365e2a99d7eb301c6753b153ca4626459",
+    "zh-CN": "d3a41ac7d815022b01b3394c6d3cc46c320969d48ef262019deae6d382c3489a"
   }
 ]

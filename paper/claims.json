@@ -1,0 +1,489 @@
+{
+  "schema": 1,
+  "semantic_rules": {
+    "source": "https://arxiv.org/pdf/2403.20132v2",
+    "inventory": [
+      "jq.identity",
+      "jq.empty",
+      "jq.comma",
+      "jq.pipe",
+      "jq.select",
+      "jq.map",
+      "jq.reduce",
+      "jq.update",
+      "jq.recursion",
+      "jq.catch",
+      "rjaq.stream",
+      "rjaq.planner",
+      "rjaq.parallel"
+    ],
+    "bindings": {
+      "jq.identity": {
+        "reference": "§4.1, Table 5",
+        "file": "src/eval.rt",
+        "function": "eval_leaf",
+        "clause": "identity",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "identity"
+        },
+        "test": "eval::identity_preserves_input_and_signal",
+        "counterexample": "jq.identity",
+        "cases": 7,
+        "controls": [
+          "missing-input",
+          "swallowed-error"
+        ]
+      },
+      "jq.empty": {
+        "reference": "§3.5, Example 8 and note 7, §4.1, Table 5, ujq/defs.jq line 1",
+        "file": "src/eval.rt",
+        "function": "eval_leaf",
+        "clause": "empty",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "empty"
+        },
+        "test": "eval::empty_skips_the_consumer",
+        "counterexample": "jq.empty",
+        "cases": 7,
+        "controls": [
+          "extra-output"
+        ]
+      },
+      "jq.comma": {
+        "reference": "§4.1, Table 5",
+        "file": "src/eval.rt",
+        "function": "eval_comma",
+        "clause": "comma",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "comma"
+        },
+        "test": "eval::comma_preserves_input_order_and_stop",
+        "counterexample": "jq.comma",
+        "cases": 9,
+        "controls": [
+          "swapped-branches"
+        ]
+      },
+      "jq.pipe": {
+        "reference": "§4.1, Table 5",
+        "file": "src/eval.rt",
+        "function": "pipe_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "pipe"
+        },
+        "test": "eval::pipe_forwards_values_and_signals_in_order",
+        "counterexample": "jq.pipe",
+        "cases": 11,
+        "controls": [
+          "dropped-result",
+          "dropped-signal"
+        ]
+      }
+    },
+    "partial": []
+  },
+  "worker_experiment": {
+    "date": "2026-12-31",
+    "build": {
+      "bytes": 3391672,
+      "sha256": "2bd487d03621d0278e4a8a89de8237b080628d23342a265f47164b50df67f3c2",
+      "commit": "50b51b5aa83350e8c602c63a996d95ef8b142fca",
+      "tree": "ceff3dfa60147df0f5fad076b77873db3acbf7fc",
+      "verdict": "2bd487d03621d0278e4a8a89de8237b080628d23342a265f47164b50df67f3c2"
+    },
+    "input": "file",
+    "cpus": 4,
+    "records": 32768,
+    "columns": [
+      "wall_ns",
+      "first_record_ns",
+      "peak_kib"
+    ],
+    "measurements": {
+      "field": {
+        "default": [
+          [
+            52010634,
+            2641375,
+            2748
+          ],
+          [
+            48767334,
+            2525817,
+            2556
+          ],
+          [
+            49813956,
+            2732786,
+            2684
+          ],
+          [
+            70647502,
+            3044533,
+            2560
+          ],
+          [
+            77271668,
+            3481998,
+            2752
+          ]
+        ],
+        "request": [
+          [
+            34466530,
+            2948983,
+            3268
+          ],
+          [
+            35298339,
+            2949445,
+            3200
+          ],
+          [
+            35670439,
+            3496766,
+            3140
+          ],
+          [
+            40320476,
+            6633052,
+            3204
+          ],
+          [
+            35341510,
+            3217811,
+            3332
+          ]
+        ]
+      },
+      "sparse": {
+        "default": [
+          [
+            21591574,
+            2464622,
+            2480
+          ],
+          [
+            21845562,
+            2263944,
+            2416
+          ],
+          [
+            35620154,
+            3463943,
+            2616
+          ],
+          [
+            22571699,
+            2749307,
+            2612
+          ],
+          [
+            24421274,
+            2884904,
+            2608
+          ]
+        ],
+        "request": [
+          [
+            23744138,
+            2692490,
+            3208
+          ],
+          [
+            23991734,
+            2782480,
+            3336
+          ],
+          [
+            44500459,
+            3986328,
+            3220
+          ],
+          [
+            32398477,
+            3902800,
+            3224
+          ],
+          [
+            42034696,
+            2956389,
+            3272
+          ]
+        ]
+      },
+      "skew": {
+        "default": [
+          [
+            51941022,
+            2638138,
+            2692
+          ],
+          [
+            50071700,
+            2939506,
+            2756
+          ],
+          [
+            50624773,
+            3083788,
+            2692
+          ],
+          [
+            52882164,
+            3610400,
+            2628
+          ],
+          [
+            48914732,
+            2802468,
+            2564
+          ]
+        ],
+        "request": [
+          [
+            34899197,
+            3471588,
+            4108
+          ],
+          [
+            38231894,
+            3364056,
+            3984
+          ],
+          [
+            81515260,
+            3486797,
+            4056
+          ],
+          [
+            60431883,
+            7366654,
+            4116
+          ],
+          [
+            34207243,
+            3461509,
+            4048
+          ]
+        ]
+      },
+      "outlier": {
+        "default": [
+          [
+            49318062,
+            2408356,
+            2692
+          ],
+          [
+            49926317,
+            2734821,
+            2752
+          ],
+          [
+            73877566,
+            3347354,
+            2688
+          ],
+          [
+            55290320,
+            3567669,
+            2752
+          ],
+          [
+            74216964,
+            3320293,
+            2756
+          ]
+        ],
+        "request": [
+          [
+            43340013,
+            2740070,
+            3492
+          ],
+          [
+            47230450,
+            3229152,
+            3556
+          ],
+          [
+            57862564,
+            3473772,
+            3492
+          ],
+          [
+            68718871,
+            4425665,
+            3548
+          ],
+          [
+            65532729,
+            4110421,
+            3420
+          ]
+        ]
+      },
+      "strings": {
+        "default": [
+          [
+            52543486,
+            2622568,
+            2832
+          ],
+          [
+            54038813,
+            2566093,
+            2832
+          ],
+          [
+            57803132,
+            3395625,
+            2832
+          ],
+          [
+            55052873,
+            3352985,
+            2832
+          ],
+          [
+            64175032,
+            3813201,
+            2836
+          ]
+        ],
+        "request": [
+          [
+            36617051,
+            3168817,
+            3372
+          ],
+          [
+            36354977,
+            2905120,
+            3308
+          ],
+          [
+            53056793,
+            4080214,
+            3308
+          ],
+          [
+            41007621,
+            3766092,
+            3380
+          ],
+          [
+            77493595,
+            6387249,
+            3320
+          ]
+        ]
+      }
+    }
+  },
+  "stable_latency": {
+    "date": "2026-12-31",
+    "directory": "benchmarks/latency-2026-12-31",
+    "runs": 100,
+    "query": ".usage.total_tokens",
+    "records": 40000,
+    "milliseconds": {
+      "rjaq": {
+        "first": [
+          0.7262605,
+          0.793954
+        ],
+        "full": [
+          57.176824499999995,
+          61.524795
+        ]
+      },
+      "jq": {
+        "first": [
+          3.7247595000000002,
+          3.851592
+        ],
+        "full": [
+          110.933048,
+          113.406327
+        ]
+      },
+      "jaq": {
+        "first": [
+          1.7639545,
+          1.861181
+        ],
+        "full": [
+          114.0522545,
+          123.076419
+        ]
+      },
+      "gojq": {
+        "first": [
+          1.496864,
+          1.625888
+        ],
+        "full": [
+          221.7979415,
+          231.895331
+        ]
+      },
+      "qj": {
+        "first": [
+          2.9206955,
+          3.206514
+        ],
+        "full": [
+          5.1418800000000005,
+          5.452458
+        ]
+      },
+      "sjq": {
+        "first": [
+          8.165809,
+          8.584175
+        ],
+        "full": [
+          8.600679,
+          9.039615
+        ]
+      },
+      "zq": {
+        "first": [
+          4.421124,
+          4.781823
+        ],
+        "full": [
+          10.793314,
+          11.324389
+        ]
+      }
+    }
+  },
+  "sha256": {
+    "docs/benchmarks/jsonl-threads/manifest.json": "7f5431a9cb9c3abafd1be1433c923111b6e9deada0b754c3a382e4523155fcad",
+    "docs/benchmarks/jsonl-threads/samples.jsonl": "c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d",
+    "docs/benchmarks/latency-2026-12-31/manifest.json": "85dba8bddd845043e80121a0460d58dd860d47451c7930b39e133631ce63a3bc",
+    "docs/benchmarks/latency-2026-12-31/samples.jsonl": "cda67bfef49df21006e6867f6940668155e528449d8f357e21dba67680fdbbec",
+    "docs/benchmarks/stable-tools.json": "4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b",
+    "docs/benchmarks/stable.json": "3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae",
+    "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
+    "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
+    "proofs/Invariants.antt": "61868dfd5ae1d71c90bb32a5cf64c515b7c3d7d2fe699dda8b4b4f1c4ddce000",
+    "proofs/Lib.antt": "179646176d7df7a0d1a69a83c48b90b13b324d51f88e9e8bb9b0b942c5436855",
+    "proofs/Semantics.antt": "613b9835089e2c6d5fcb8201ea2b38defd6fb7adc64f124ee9fad97d49f4d314",
+    "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
+    "scripts/semantic-rules.json": "763793708120c99fbe1088427e3179a8172e351ef189fc2679dd9a2af761de18",
+    "scripts/semantic_coverage.py": "a82823b0b22339d0fabd4e45eaff88fa2b24a5c4380c8213e23bde0d52dc526f",
+    "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
+    "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "tests/semantic_mutations.py": "bea01dcc1030d3057a397e63527be9dfc88e8d4875c003d3705019657e660285",
+    "tests/semantic_replay.py": "64ec3b72d2cf5c68ab767c535c9cee931677dd3e367469b380f149e6f670c6cd"
+  }
+}

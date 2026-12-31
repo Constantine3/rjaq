@@ -173,7 +173,7 @@ def check_changes():
                               r"(?:previous/stable(?:-tools)?\.jsonl?|manifest\.json|samples\.jsonl|"
                               r"survey\.json|assessment\.json)", name) for name in allowed),
             "Unexpected archive paths")
-    allowed.update(("scripts/benchmark-history.tsv", "scripts/benchmark-sections.json",
+    allowed.update((snapshot.paper.INDEX, "scripts/benchmark-history.tsv", "scripts/benchmark-sections.json",
                     "scripts/stable-peers.sha256", "scripts/active-latency.txt"))
     for pair in snapshot.PAIRS:
         allowed.update(pair)

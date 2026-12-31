@@ -40,6 +40,7 @@
     "docs/semantics.md",
     "docs/stable-comparison.md",
     "docs/translation-glossary.md",
+    "paper/paper.md",
     "tests/jsonl_order.md",
     "tests/upstream/README.md"
   ],

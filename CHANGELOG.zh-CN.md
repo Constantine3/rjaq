@@ -10,6 +10,9 @@
 
 ## 尚未发布
 
+- [论文初稿](paper/paper.zh-CN.md)用可执行示例说明 AnTT 证明的范围，并报告有序并行执行的开销。
+  现在发布演练会生成可重复构建的中英文 PDF，供读者下载。
+
 - 使用 [`--threads N`](docs/guide.zh-CN.md#为单个-json-文件请求工作线程) 可为单个普通 JSON 文件请求最多八个工作线程。
   省略选项或使用 `--threads 1` 时仍串行执行。`--explain` 无需读取输入即可说明并行条件。
   启用前请查看[耗时和内存开销](docs/ai-benchmarks.zh-CN.md#请求-json-工作线程)。

@@ -59,11 +59,12 @@ tag=v$(./bazel-bin/rjaq --version | cut -d' ' -f2)
 python3 scripts/release.py formula "$tag"
 ```
 
-请先更新配方，再编辑 README 和横评专页。切换版本时会撤下上一版的实测图，
+请先更新配方，再编辑 README、横评专页和论文。切换版本时会撤下上一版的实测图和论文中的稳定版延迟结论，
 保留历史数据链接。若生成的文件有本地改动，脚本会停止。
-核对这两组中英文页面后，运行
-`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md` 和
-`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`。
+核对这三组中英文页面后，运行
+`python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md`、
+`python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md` 和
+`python3 scripts/check-readmes.py --refresh paper/paper.md paper/paper.zh-CN.md`。
 上一轮测量保留在 Git 历史中，下一次横评通过核验时归档。
 
 ## 验证干净的候选提交
@@ -123,6 +124,12 @@ unzip -p out/ci/verification.zip upgrade.json | cmp - out/ci/upgrade.json
 都传入 `--previous-binary "$BEFORE"`。两条 Homebrew 路径都会运行配方测试并核对安装的程序。
 构建记录 `out/$tag/release.json` 包含受测源码树、Rattle 提交和校验值。
 
+`verify` 会把中英文[论文](../paper/paper.zh-CN.md)各构建两次，把发布标签、源码树及各文件名对应的摘要封存到
+`verification.zip` 内的 `papers.json`。`dry-run` 会重建 PDF 并与这些摘要比对。
+文内仓库链接指向发布标签，页脚显示受测源码树摘要前缀。
+检查 `out/$tag` 中的 `rjaq-paper.pdf` 和 `rjaq-paper.zh-CN.pdf`。
+`papers` 字段记录两份文件的 SHA-256 摘要。保留 `out/paper-tools` 中的[工具缓存](semantics.zh-CN.md#维护论文初稿)，供离线重建。
+
 ## 重跑安装检查
 
 若只想重跑安装检查，使用同一份干净的源码、暂存的二进制文件和 `SHA256SUMS`。
@@ -154,15 +161,18 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 `verification.zip` 摘要外，还会对照上一版标签及其配方、预期用例以及各版本的
 选项数量和摘要，核验 `out/$tag/release.json` 中的 `upgraded_from` 和按序记录的
 `installed` 阶段（`direct`、`fresh`、`upgrade-before` 与 `upgrade-after`）。
-检查通过后，从暂存目录发布 `rjaq-linux-x86_64`、校验文件 `SHA256SUMS` 和 `verification.zip`。
+同时重建两份 PDF，逐字节对照暂存文件并核验 `papers` 中的摘要。
+检查通过后，从暂存目录发布 `rjaq-linux-x86_64`、校验文件 `SHA256SUMS`、
+`verification.zip`、`rjaq-paper.pdf` 和 `rjaq-paper.zh-CN.pdf`。
 将 `out/$tag/release.json` 中 `verification_sha256` 字段记录的压缩包 SHA-256
 校验值写入发布说明。按[直接下载步骤](guide.zh-CN.md#直接下载)验证线上程序，
-并用该校验值核对已发布的压缩包。
+并用该校验值核对已发布的压缩包。将下载的两份 PDF 与暂存文件比对。
 
 ## 发布后刷新横评
 
 [发布后工作流](../.github/workflows/published-benchmarks.yml)
-核对最新稳定版标签、配方和三个公开下载文件，保存只读核验记录。
+核对最新稳定版标签、配方和五个公开下载文件，保存只读核验记录。还会对照下载的压缩包内的 `papers.json` 核验 PDF。
+引入论文前的标签沿用三个下载文件。
 受信任的 Linux x86-64 主机还会定期查询 GitHub，补上错过的事件。
 保持主机在线，使用 8 个 AMD EPYC 物理核心，沿用上次选定的 CPU，
 准备好已登录的 `gh` 和从 `origin/main` 完整检出的干净工作区。
@@ -183,7 +193,7 @@ python3 scripts/release.py installed "$tag" --brew-template /path/to/linuxbrew -
 3. 核对原始样本和 `assessment.json`。测试条件变化、新增失败或输出不符都会阻止发布。
    若 rjaq 耗时或峰值常驻内存增加至少 20%，且分别达到 0.10 ms 或 0.50 MiB 的增量，
    也会暂停发布。保留全部结果，查明原因后再重试。
-4. 运行 `render --reviewed SAMPLE_SHA`。核对双语 README 和横评专页、
+4. 运行 `render --reviewed SAMPLE_SHA`。核对双语 README、横评专页和论文、
    延迟图与任务对比图，以及归档数据。
    用同一摘要运行 `submit --reviewed SAMPLE_SHA` 创建一个 PR。
 5. 推送中断或主线有更新时，在新检出的工作区运行 `resume --tag "$tag"`。
