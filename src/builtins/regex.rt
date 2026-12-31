@@ -120,18 +120,42 @@ fn error(reason: &str) -> String {
     format!("invalid regex: {}", reason)
 }
 
+ghost { from Rattle.core.specs.Sequences.Slice use Gets, HasAt };
+
+// The pattern is already split into Unicode scalars. Each successful
+// read or eat consumes one slot, regardless of the scalar's UTF-8 width.
 impl Parser {
-    fn peek(&self) -> Option<char> {
+    #[total]
+    fn peek(&self) -> Option<char>
+        ensures scalar {
+            Gets (self.now.pos < length self.now.chars) (HasAt self.now.chars self.now.pos) result
+        }
+    {
         self.chars.get(self.pos).copied()
     }
-    fn read(&mut self) -> Result<char, String> {
+    fn read(&mut self) -> Result<char, String>
+        ensures pattern { self.new.chars ≡ self.old.chars }
+        ensures scalar {
+            (c : _) → result ≡ Ok c ↔ self.old.pos < length self.old.chars × HasAt self.old.chars self.old.pos c
+        }
+        ensures consumed { self.old.pos < length self.old.chars → self.new.pos ≡ self.old.pos + 1 }
+        ensures end { length self.old.chars ≤ self.old.pos → self.new.pos ≡ self.old.pos }
+    {
         let c = self
             .peek()
             .ok_or_else(|| error("unexpected end of pattern"))?;
         self.pos = self.pos.saturating_add(1);
         Ok(c)
     }
-    fn eat(&mut self, c: char) -> bool {
+    #[total]
+    fn eat(&mut self, c: char) -> bool
+        ensures pattern { self.new.chars ≡ self.old.chars }
+        ensures matched {
+            result ≡ true ↔ self.old.pos < length self.old.chars × HasAt self.old.chars self.old.pos c
+        }
+        ensures consumed { result ≡ true → self.new.pos ≡ self.old.pos + 1 }
+        ensures unchanged { result ≡ false → self.new.pos ≡ self.old.pos }
+    {
         if self.peek() == Some(c) {
             self.pos = self.pos.saturating_add(1);
             true
@@ -569,6 +593,37 @@ impl Parser {
         }
         Ok(Pattern::Choice(alternatives))
     }
+}
+
+#[test]
+fn pattern_cursor_counts_scalars_and_preserves_errors() {
+    let parser = |pattern: &str| Parser {
+        chars: pattern.chars().collect(),
+        pos: 0,
+        names: vec![None],
+        flags: String::new(),
+    };
+    let mut empty = parser("");
+    assert!(empty.peek().is_none() && !empty.eat('|'));
+    assert!(matches!(empty.read(), Err(e) if e == "invalid regex: unexpected end of pattern"));
+    assert!(empty.pos == 0);
+
+    let mut p = parser("é||🙂");
+    assert!(p.peek() == Some('é') && p.pos == 0);
+    assert!(!p.eat('|') && p.pos == 0);
+    assert!(p.read() == Ok('é') && p.pos == 1);
+    assert!(p.eat('|') && p.pos == 2);
+    assert!(p.eat('|') && p.pos == 3);
+    assert!(p.eat('🙂') && p.pos == 4);
+    assert!(p.read().is_err() && p.pos == 4);
+
+    let mut group = parser("(é");
+    assert!(matches!(group.expr(0), Err(e) if e == "invalid regex: found open group without closing ')'"));
+    assert!(group.pos == 2);
+    let mut escape = parser("é\\");
+    assert!(matches!(escape.expr(0), Err(e)
+        if e == "invalid regex: saw start of escape sequence, but saw end of pattern before it finished"));
+    assert!(escape.pos == 2);
 }
 
 #[derive(Drop)]

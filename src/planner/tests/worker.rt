@@ -4,7 +4,8 @@ use crate::cli::{Failure, Options};
 use crate::parser::{parse, Expr, Lookup, Step};
 use crate::planner::records::{classify, Local};
 use crate::{output, Diagnostic, FileResults, Program, Value};
-use std::io::{BufReader, Cursor};
+use std::io::{self, BufReader, Cursor, Read, Write};
+use std::sync::{Arc, Barrier};
 use std::thread;
 
 type Reply = (Vec<u8>, Option<Failure>);
@@ -73,5 +74,83 @@ fn fixed_path_survives_a_joined_worker() {
         let (out, failure) = compare(code, &[row]);
         assert!(out.is_empty());
         assert!(matches!(failure, Some((5, _))));
+    }
+}
+
+const WORKERS: usize = 4;
+type Exit = (usize, thread::ThreadId, Option<Reply>);
+
+#[unconfined]
+fn launch(slot: usize, ready: Arc<Barrier>, fail: bool)
+    -> io::Result<(io::PipeWriter, thread::JoinHandle<Exit>)>
+{
+    if fail { return Err(io::Error::other("injected launch failure")); }
+    let (mut wait, wake) = io::pipe()?;
+    let handle = thread::Builder::new().spawn(move || {
+        ready.wait();
+        let mut signal = [0u8];
+        wait.read_exact(&mut signal).expect("worker was not woken");
+        assert_eq!(signal, [1]);
+        let mut batch = Vec::new();
+        wait.read_to_end(&mut batch).unwrap();
+        let reply = if batch.is_empty() { None }
+            else { Some(run(parse(".n").unwrap(), vec![batch])) };
+        (slot, thread::current().id(), reply)
+    })?;
+    Ok((wake, handle))
+}
+
+#[unconfined]
+fn start_workers(fail_at: Option<usize>, input: &mut Vec<u8>) -> (Option<io::Error>, Vec<Exit>) {
+    let ready = Arc::new(Barrier::new(2));
+    let mut workers = Vec::new();
+    let mut error = None;
+    for slot in 0..WORKERS {
+        match launch(slot, ready.clone(), fail_at == Some(slot)) {
+            Ok(worker) => workers.push(worker),
+            Err(e) => { error = Some(e); break; }
+        }
+        // Each worker reaches the empty pipe before the next launch attempt.
+        ready.wait();
+    }
+
+    let mut joined = Vec::new();
+    for (slot, (mut wake, handle)) in workers.into_iter().enumerate() {
+        wake.write_all(&[1]).unwrap();
+        if error.is_none() && slot == 0 {
+            wake.write_all(input).unwrap();
+            input.clear();
+        }
+        // Without the wake byte the reader sees EOF, even if it hasn't blocked yet.
+        drop(wake);
+        joined.push(handle.join());
+    }
+    (error, joined)
+}
+
+#[test]
+#[unconfined]
+fn startup_joins_every_waiter_before_serial_retry() {
+    let rows = b"{\"n\":1}\n{\"n\":2}\n";
+    for fail_at in [Some(0usize), Some(1), Some(3), None] {
+        let mut input = rows.to_vec();
+        let (error, joined) = start_workers(fail_at, &mut input);
+        assert_eq!(error.is_some(), fail_at.is_some());
+        assert_eq!(joined.len(), fail_at.unwrap_or(WORKERS));
+        for (slot, (worker, id, reply)) in joined.into_iter().enumerate() {
+            assert_eq!(worker, slot);
+            assert_ne!(id, thread::current().id());
+            if fail_at.is_none() && slot == 0 {
+                assert_eq!(reply, Some((b"1\n2\n".to_vec(), None)));
+            } else {
+                assert_eq!(reply, None);
+            }
+        }
+        if fail_at.is_some() {
+            assert_eq!(input, rows.to_vec());
+            assert_eq!(run(parse(".n").unwrap(), vec![input]), (b"1\n2\n".to_vec(), None));
+        } else {
+            assert!(input.is_empty());
+        }
     }
 }

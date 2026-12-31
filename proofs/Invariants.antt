@@ -1,11 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.rjaq.crate.given use json-integer_prefix-given
+from Rattle.rjaq.crate.given use json-integer_prefix-given, parser-after_space-given
 from RattleIntegers.Integer use pos
-from Prim.Native.Nat use ◌≤◌, ◌-◌
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌-◌
 from native.List use length, drop
 from std.Path use ◌≡◌
+
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from std.Bool use true
+from std.List use List
+from std.Logic use ◌≢◌
 
 -- The unconsumed suffix starts after the optional sign and shrinks
 -- one byte at a time. Before the first digit the accumulator is zero.
@@ -16,4 +23,26 @@ json-integer_prefix = record {
     drop (length now.bytes.now - length now.rest.now) now.bytes.now ≡ now.rest.now ×
     (length now.rest.now ≡ length now.digits.now → now.rest.now ≡ now.digits.now × now.n ≡ pos 0);
   loop-rest-measure = λ now. length now.rest;
+}
+
+-- Both loops may only shorten the initial suffix. On an invalid cut it is empty.
+abbrev pub CursorBounds : List ℕ → ℕ → List ℕ → Type 0
+CursorBounds text at rest =
+  length rest ≤ length text - at × (¬ IsBoundary text at → length rest ≡ 0)
+
+-- A non-space scalar other than '#' pins the outer loop to the original
+-- suffix and makes the inner comment loop unreachable.
+abbrev pub AtToken : List ℕ → ℕ → Type 0
+AtToken text at =
+  IsBoundary text at × (c : ℕ) × (rest : List ℕ) × IsFirst (drop at text) c rest
+  × (is_whitespace c ≢ true) × (c ≢ 35)
+
+abbrev pub parser-after_space {𝓁} : parser-after_space-given {𝓁, _}
+parser-after_space = record {
+  loop-rest = λ now.
+    CursorBounds now.args.text.now now.args.pos now.rest.now ×
+    (AtToken now.args.text.now now.args.pos → now.rest.now ≡ drop now.args.pos now.args.text.now);
+  loop-rest-2 = λ now.
+    CursorBounds now.args.text.now now.args.pos now.rest.now ×
+    ¬ AtToken now.args.text.now now.args.pos;
 }
