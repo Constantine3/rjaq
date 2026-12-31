@@ -32,8 +32,8 @@
       "Linux release rehearsal [1]",
       "Prepare the candidate [1]"
     ],
-    "en": "05a67992c65250361d44e28d427d0c6a540dd774486aa94ec3c0cb44119e17d6",
-    "zh-CN": "d1401a74cf2bf9ef490d264a145e632c990c04d600c689c44f467d3f17a989dd"
+    "en": "612987bee59d686a4ecb44f2fe5bb2a9f4ce3bd3583bd2351a180359db3c3f81",
+    "zh-CN": "d81988295ab6fb42aeb9bb4bdc52befd599151dcc28b71fab7bac3a1360ae384"
   },
   {
     "path": [
@@ -72,7 +72,15 @@
       "Linux release rehearsal [1]",
       "Publish and verify the downloads [1]"
     ],
-    "en": "8fe5b2ce92fb99e9c76a9915001fd8be26a5187f33645288f1388e1eabc09e2b",
-    "zh-CN": "41775f24c14bfa5007954db7dcc0b73d6ba18ca69515f7a4dfc30dd9c0d02326"
+    "en": "efab488f2729cb473f33d42975f42c9505a36c1227a0ce31e6aa83ce8937c49f",
+    "zh-CN": "ed64e1edfad36ba97b4c2fe8424f7b964f28bfa222dab02ce4830c43630f3dab"
+  },
+  {
+    "path": [
+      "Linux release rehearsal [1]",
+      "Refresh the comparison after publication [1]"
+    ],
+    "en": "61793004bc2ecb831629e647abcce531a1ce742d5dc4fcc21ae27d5056f8b20f",
+    "zh-CN": "c693de092d85138b8d59474de2dd3aebe96261010ffc2f37c4eff49c62592f89"
   }
 ]
