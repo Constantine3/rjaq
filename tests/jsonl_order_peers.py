@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 import jsonl_inventory as inventory
-from jsonl_order import MODES, Result, cases, compare, invoke
+from jsonl_order import MODES, Result, cases, checked_invoke, compare
 
 
 def arguments(name, case, mode, source):
@@ -57,8 +57,9 @@ def main():
                     if index is None:
                         raise AssertionError(f"{key}: expected unsupported mode")
                     status, out, err = evidence["results"][index]
-                    actual = invoke([program, *flags], case, source, root, key=(case.name, source, mode),
-                                    tool=args.name, prefix=[program], calls=calls)
+                    actual = checked_invoke([program, *flags], case, source, root,
+                                            key=(case.name, source, mode), tool=args.name,
+                                            prefix=[program], calls=calls)
                     compare(key, Result(status, out.encode(), err.encode()), actual)
     inventory.exact("peer invocations", expected, ("/".join(key) for key in calls))
     inventory.exact("unsupported cells", evidence["observations"].keys() - expected, unsupported)

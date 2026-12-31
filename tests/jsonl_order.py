@@ -111,8 +111,7 @@ def cases():
     yield Case("closed", ".v", b'{"v":1}\n' * 4096, b"", closed=True)
 
 
-def invoke(args, case, source, root, *, key, tool, prefix, calls):
-    inventory.check_invocation(key, tool, prefix, args, case, source)
+def _run(args, case, source, root):
     data = case.data if source == "<stdin>" else b""
     inventory.check_input(case, source, root, data)
     sink = subprocess.PIPE
@@ -126,6 +125,18 @@ def invoke(args, case, source, root, *, key, tool, prefix, calls):
     finally:
         if case.closed:
             os.close(sink)
+    return result
+
+
+def invoke(args, case, source, root):
+    """Run one command wrapped by the worker dispatch tracer."""
+    result = _run(args, case, source, root)
+    return Result(result.returncode, result.stdout or b"", result.stderr)
+
+
+def checked_invoke(args, case, source, root, *, key, tool, prefix, calls):
+    inventory.check_invocation(key, tool, prefix, args, case, source)
+    result = _run(args, case, source, root)
     inventory.check_invocation(key, tool, prefix, result.args, case, source)
     calls.append(key)
     return Result(result.returncode, result.stdout or b"", result.stderr)
@@ -170,8 +181,8 @@ def replay(command, root, reference=None):
                 args = [*command, *MODES[mode], "-c", case.query]
                 if source != "<stdin>":
                     args.append(source)
-                actual = invoke(args, case, source, root, key=key, tool="serial",
-                                prefix=command, calls=calls)
+                actual = checked_invoke(args, case, source, root, key=key, tool="serial",
+                                        prefix=command, calls=calls)
                 compare(key, case.expected(source, mode), actual)
                 if reference is not None:
                     compare(key, reference[key], actual)

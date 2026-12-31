@@ -79,13 +79,29 @@ class ReplayInventory(unittest.TestCase):
             with self.subTest(driver=driver.__name__), self.assertRaisesRegex(AssertionError, message):
                 driver()
 
+    def test_dispatch_tracer_can_invoke_a_single_cell(self):
+        case = next(c for c in self.fixtures if c.name == "keys")
+        source = "rows.jsonl"
+        (self.root / source).write_bytes(case.data)
+        expected = case.expected(source, "exit")
+        args = ["strace", "-f", "candidate", "--threads", "2", "-e", "-c", case.query, source]
+        with self.run_stub(iter([(case, source, expected)])) as run:
+            self.assertEqual(serial.invoke(args, case, source, self.root), expected)
+            self.assertEqual(run.call_args.args[0], args)
+
+        (self.root / source).write_bytes(b"")
+        with patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(AssertionError, "wrong file bytes"):
+                serial.invoke(args, case, source, self.root)
+            run.assert_not_called()
+
     def test_full_and_limited_columns(self):
         self.assertEqual(90, self.standalone())
         for name, count in [("jq", 90), ("yq", 44), ("jj", 22)]:
             self.assertEqual(count, self.peer(name))
 
     def test_equal_output_cannot_hide_an_ordinary_invocation_in_exit_mode(self):
-        original = serial.invoke
+        original = serial.checked_invoke
         row = self.data["observations"]
         self.assertEqual(row["keys/rows.jsonl/ordinary"][:3], row["keys/rows.jsonl/exit"][:3])
 
@@ -94,7 +110,8 @@ class ReplayInventory(unittest.TestCase):
                 args.remove("-e")
             return original(args, *rest, **kwargs)
 
-        with patch.object(serial, "invoke", drop_exit), patch.object(peers, "invoke", drop_exit):
+        with patch.object(serial, "checked_invoke", drop_exit), \
+                patch.object(peers, "checked_invoke", drop_exit):
             self.both_reject("wrong invocation")
 
     def test_empty_input_cannot_replace_whitespace(self):
