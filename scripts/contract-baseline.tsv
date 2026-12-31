@@ -43,6 +43,9 @@ src/builtins/encoding.rt	octets	1	9	1	03736623f1f6faded9c4860bcb75dbb4be575fb920
 src/builtins/encoding.rt	sextets	0	6	1	f3140d63ae9b1c4ab2acddef909927d3809994a1d6a15f9c6e902f87bded0fc6
 src/builtins/encoding.rt	value	0	11	1	8b3cb4096fe01025a713b46d6d9dfa078cece297aba19dde3a98904302c61c1d
 src/builtins/progress.rt	after	0	6	1	84ee00e45dc027da0d960dea6ef129bf7a3a5fdf81628b5636e0c9adcb754dd2
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::ascii	0	2	1	6065d740dc5f0678d20c04d359a0d082ddb60e16f979b71835bc0d636d5f8ec5
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::get	0	2	1	a14535450688b7f12d1804e9ef08d7c03d002ccaf92470019f3250d947c10a01
+src/builtins/regex.rt	impl < 'a > Subject < 'a >::len	0	2	1	f13c7ef80b25c2b09b0cb0747c5692dcf12ee941ab2b601cb2a1bbf853637ed8
 src/builtins/regex.rt	word_edges	0	4	1	1a8fcf7b50c0b6b872c48d5d7df9e36dd4557232593fd10f8955e906410d6b0f
 src/builtins/special.rt	is_subnormal	0	2	1	c58229f718b9f43c09cac08aeb2b2c5ab0c11391fab8b1c3ad91cc21fc323bf2
 src/builtins/time.rt	checked_micros	0	1	0	e985964550d63456e0a501c255b4eaf4f210a56629f62b4ab40a29caf9209113
