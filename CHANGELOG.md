@@ -10,6 +10,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- A [`break` on the left of `|=`](docs/compatibility.md#breaking-from-an-update-target)
+  now keeps earlier output, skips the updater and exits the matching label.
+  As in jaq 3.2.0, `try` lets the jump pass through.
+
 - The [working paper](paper/paper.md) connects the AnTT proofs with
   executable examples and reports the costs of ordered workers. Release
   rehearsals now produce reproducible English and Chinese PDFs for download.

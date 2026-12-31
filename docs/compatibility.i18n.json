@@ -81,6 +81,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Breaking from an update target [1]"
+    ],
+    "en": "dd9353b5b2f573dd4b5346f57df457f6a6c07c1361d7ec83605cb604cac7c6d3",
+    "zh-CN": "8d246ba1b2955d48bb1828d8e3f967af602ec78e8d2d41a2e60aceff4b1b91e2"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Scripting options [1]"
     ],
     "en": "7a1ded2f0113d2df58f898e936066638e0a2df2b6f511506fa029e369bfaca13",
