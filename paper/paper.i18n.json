@@ -57,6 +57,15 @@
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Proof obligations in the evaluator [1]",
+      "Destructuring before the body runs [1]"
+    ],
+    "en": "540d0f8fb9400f50a596c6eb33cbd1ec2a4dc8983efcb6d5d10c318b814d493f",
+    "zh-CN": "7a77ba43bdd9e62b483810f8f595be29ad1ecfdbcad94fa35e5ab94e71b6252b"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
       "Interpreting coverage [1]"
     ],
     "en": "b1daedf8a3878f7665adf3ee56f851d3211b32d75d13985699ddd9d2f6ef1182",

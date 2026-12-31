@@ -146,6 +146,30 @@ The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
 
+### Destructuring before the body runs
+
+In `((. as [$a] | $a) + empty),42` on `10`, the array pattern fails before
+the body runs. Returning that error directly bypasses the product, which has
+no partner for it. The [CLI test](../tests/flags.py) now gets `42`. With `1`
+in place of `empty`, the error surfaces once.
+
+Given the body’s return flag, AnTT checks that [`finish_binding`](../src/eval/product.rt)
+delivers the pattern’s own error to the consumer and preserves the resulting
+state and status. A body failure or control transfer passes through unchanged.
+Replacing `emit(Err(signal))` with `Err(signal)` compiles but fails the
+`producer` obligation. This local contract gives no credit for the full
+pattern or product rule.
+
+The native test feeds `73, 75` to `([3],10,[11],[input]) as [$a] | $a`.
+Starting at 7, the consumer doubles its state and adds each value, using
+−10 for the indexing fault. A stopping consumer leaves the first input
+unread. A continuing one reaches `input` only after emitting `11`.
+
+```text
+continue   3, -10, 11, 73    Ok         state 191    next 75
+stop       3, -10            Stop(37)   state  24    next 73
+```
+
 ### Interpreting coverage
 
 The denominator comes from the [project inventory](../scripts/semantic-rules.json).

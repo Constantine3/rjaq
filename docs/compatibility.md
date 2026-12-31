@@ -107,6 +107,33 @@ for this input keeps the value intact without decoding or re-encoding any
 entity. rjaq does this and only escapes embedded double quotes as
 `&quot;` when a constructed value contains both kinds of quotation mark.
 
+## Destructuring in a product
+
+```sh
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),42'
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),error("END")'
+printf '1\n2\n4\n' | rjaq -nce '10 | ((. as [$a] | $a) + (input|empty)),input'
+```
+
+The array pattern fails on `10`. The right operand supplies no partner
+for that failure, so the development build continues. Like jq 1.8.2 and
+jaq 3.2.0, it prints `42` (status 0), reports `END` first (status 5), or
+prints `2` (status 0), respectively. In the third command the right side
+reads `1` before producing no output. rjaq 0.19.0 stopped at the indexing
+error in all three cases. Replacing `empty` with `1` in the first command
+still reports that error once.
+
+A direct transfer to a lexical label keeps its previous behavior in rjaq.
+
+```sh
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
+```
+
+Both the dynamic key in the first command and the body in the second
+jump to `$out`. rjaq prints only `11`. jq 1.8.2 and jaq 3.2.0 print
+`11` and `99` in both examples. All three tools exit successfully.
+
 ## Grouping nonstandard numeric keys
 
 Standard JSON does not include `NaN`. In XJON, `NaN` compares unequal to

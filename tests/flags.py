@@ -98,6 +98,37 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "[{x:" + score + ",k:(input // empty)},[inputs]]"],
                    b"null 2 4", b'[{"x":3,"k":2},[4]]\n')
 
+    def test_product_partner_decides_whether_a_binding_error_surfaces(self):
+        for left in [".", "select(.bad,true)", "(if (.bad,true) then . else empty end)"]:
+            product = f"(({left} as [$a] | $a) + empty)"
+            self.check(["-ce", product + ",42"], b"10\n", b"42\n")
+            with self.subTest(left=left):
+                result = subprocess.run([self.program, "-ce", product + ',error("END")'],
+                                        input=b"10\n", capture_output=True, timeout=10)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 (b"", b'Error: "END"\n', 5))
+
+        paired = "((. as [$a] | $a) + 1),42"
+        result = subprocess.run([self.program, "-ce", paired], input=b"10\n",
+                                capture_output=True, timeout=10)
+        self.assertEqual((result.stdout, result.stderr, result.returncode),
+                         (b"", b"Error: cannot index 10 with 0\n", 5))
+        self.check(["-ce", "(.[0] + empty),42"], b"10\n", b"42\n")
+        self.check(["-nce", "10 | ((. as [$a] | $a) + (input|empty)),input"],
+                   b"1\n2\n4\n", b"2\n")
+
+        self.check(["-ce", '((. as {(error("key")):$a} | $a) + empty),42'], b"10\n", b"42\n")
+
+    def test_product_binding_preserves_lexical_exits(self):
+        for left in [
+            ". as {(break $out):$a} | $a",
+            ". as $a | try break $out catch empty",
+            "[0] as [$a] | try break $out catch empty",
+        ]:
+            for right in ["1", "empty"]:
+                query = f"label $out | 11, (({left}) + {right}), 99"
+                self.check(["-ce", query], b"10\n", b"11\n")
+
     def test_unpaired_errors_preserve_input_order(self):
         for left in [
             '(error("L"),input)',

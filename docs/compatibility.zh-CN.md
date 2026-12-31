@@ -90,6 +90,31 @@ printf '%s\n' "<p title='say \"hi\"'/>" | jaq --from xml --to xml .
 就能完整保留原值，无需解码或重新编码任何实体。rjaq 采用这种做法，
 只有在构造出的值同时包含两种引号时，才会将其中的双引号转义为 `&quot;`。
 
+## 笛卡尔积中的解构
+
+```sh
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),42'
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),error("END")'
+printf '1\n2\n4\n' | rjaq -nce '10 | ((. as [$a] | $a) + (input|empty)),input'
+```
+
+数组模式无法解构 `10`。右侧没有结果与该错误配对，开发版因此继续求值。
+与 jq 1.8.2 和 jaq 3.2.0 一样，三条命令分别输出 `42`（退出码 0）、
+首先报告 `END`（退出码 5）、输出 `2`（退出码 0）。第三条命令的右侧
+先读取 `1` 再放弃输出。rjaq 0.19.0 在这三种情况下都会因下标错误而停止。
+将第一条命令中的 `empty` 换成 `1`，仍会报告一次该错误。
+
+直接跳到词法标签时，rjaq 保留原有行为。
+
+```sh
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
+```
+
+第一条命令的动态键和第二条命令的绑定体都会跳到 `$out`。两条命令中，
+rjaq 都只输出 `11`，而 jq 1.8.2 和 jaq 3.2.0 都依次输出 `11`、`99`。
+三个工具均正常退出。
+
 ## 按非标准数值键分组
 
 标准 JSON 不包含 `NaN`。在 XJON 中，`NaN` 与自身不相等，即使它位于数组或对象中也是如此。
