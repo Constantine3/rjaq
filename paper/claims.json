@@ -116,6 +116,38 @@
           "stale-accumulator"
         ]
       },
+      "jq.update": {
+        "reference": "§5, Tables 6 and 7",
+        "file": "src/eval/update.rt",
+        "function": "edit_slot",
+        "clause": "pathless",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "update"
+        },
+        "test": "eval::update::fixed_edits_compose_on_the_current_array",
+        "counterexample": "jq.update",
+        "cases": 15,
+        "controls": [
+          "shifted-deletion"
+        ]
+      },
+      "jq.recursion": {
+        "reference": "§4.1 and §4.2, Table 5",
+        "file": "src/eval/machine.rt",
+        "function": "restart",
+        "clause": "lexical",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "recursion"
+        },
+        "test": "eval::machine::recursive_calls_restore_definition_scope",
+        "counterexample": "jq.recursion",
+        "cases": 15,
+        "controls": [
+          "stale-locals"
+        ]
+      },
       "jq.catch": {
         "reference": "§3.3 and §4.1, Tables 3 and 5",
         "file": "src/eval/product.rt",
@@ -573,21 +605,22 @@
     "docs/benchmarks/stable.json": "3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae",
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
-    "proofs/Invariants.antt": "f8525439638979a41b1ddc4a49c453c24904e071eb7f86742f0251ae5067e8fd",
-    "proofs/Lib.antt": "a966f5bce8a41d4ec6c16c565833113ebd6669952c8eb9e4ed3804f54e1520b9",
-    "proofs/Semantics.antt": "d3716e6b6c802e46583097fa7fbe75db4ed008806ee2af9c34b6b9b77db02f80",
+    "proofs/Invariants.antt": "6a5d6094846f8ecf3bac7e888a03e7a72c7934f54d8a04809f10276595b8128f",
+    "proofs/Lib.antt": "414f60f1306b8dac392f738d0547d81cdb044c55601db7cdb94eaf71612d5269",
+    "proofs/Semantics.antt": "4f4b6414f2b51385cc5cac05e99f1bcf33d870ed092f602e2166624bfd9b0f56",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "ac42ca24028439d5a95c5c7e2497ad35e5359e3992e44cff800234b9b884a76b",
-    "scripts/semantic_coverage.py": "7f8edc41b9ccd19ae6cb1668ca25cc25abd2686435c02eae9adeacd7446ff344",
-    "specs/Lib.antt": "a2faef2ea40cbef2438b9a10bca5e9eae0edcc5e29e288f12bc12712008c6510",
+    "scripts/semantic-rules.json": "aae4962db6bc8a7c74501fffdf6a4652322d92bd89d4eaf2fb26decb451310a2",
+    "scripts/semantic_coverage.py": "3231042b29a6cd6bb7fa6c0932f8978e06b56e683086a8da17e5037eb34891e9",
+    "specs/Lib.antt": "872818ace727a169fdb0f525be22c023e3216102e1bb5707ac2d0111b6cae03f",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "1a2496a24a83767a0f20c8618a0236bc6cf5f270d22b4f86690db88f1b2e32ea",
-    "src/eval/calls.rt": "07e2697cf720dda58250a445f446759415b4c3ab7bd463f4b70e88b4419c51a8",
+    "src/eval/calls.rt": "f44e63d7174f90bec2846f28d486716bc0e3ed3b50d63c3bb2b5c6788f50ce81",
     "src/eval/fold.rt": "b414c0c56512379085a6372c3f69700f5af1df0c5e1e53c99de1fa43b345a409",
     "src/eval/fold/tests.rt": "883a4c1367f4551c4abb25344010f857c237e5fd1da63d51007947737a02bac7",
+    "src/eval/machine.rt": "c599b284e791c1b932d1e17f2002fcf479cd14e5c0352646a3ecd15d38f1e483",
     "src/eval/paths.rt": "959378d7232a860abba4806dee95beaba2d420959dbbf685dfe6b2caa6e39268",
     "src/eval/product.rt": "756e947df5465e238c9055778fd7d91f4fdfa5d2a0d05c8979b8bf72bdc10da5",
-    "src/eval/update.rt": "2dd8f19369e325ae0750ff7a6001a33ba9d36e395c848e730396eca94a636da1",
+    "src/eval/update.rt": "7a4918f84cd03ec594db3e27ef313a7724b57591a2fa5d07e59e6d019bf9a7e5",
     "src/json.rt": "01692ff591ba4338ab92e46cce80c229aaf83139a1d0151ddf57e47f009dc5ac",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
     "src/json/ranges.rt": "a02371248ff199c2c4ce843ae54b020dd31af4f1b42f6466f45a12d55749e862",
@@ -606,7 +639,7 @@
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/flags.py": "11ec4f33b37324d556e7a4b3a3af720a4cf74255d0f2eaea54fe6dc3ce6d40ab",
-    "tests/semantic_mutations.py": "f63307f9611116db09223ee8bffd991a344e7c4657603be52aecdad491d64085",
-    "tests/semantic_replay.py": "35f272a00db3764af1afa9ec89b43212513920383077c9fbf3bec77f28a4682f"
+    "tests/semantic_mutations.py": "9789f9833cc1f63af01ffb0ac3934645b7aac6ebafe5e83003ebcfb6ee91ef9b",
+    "tests/semantic_replay.py": "41006e452e51512d661615305accff879528c862bbc08447154d3ff27088f66f"
   }
 }

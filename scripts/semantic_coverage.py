@@ -26,6 +26,8 @@ CONTROLS = {
     "jq.pipe": ("dropped-result", "dropped-signal"),
     "jq.map": ("extra-flatten",),
     "jq.reduce": ("stale-accumulator",),
+    "jq.update": ("shifted-deletion",),
+    "jq.recursion": ("stale-locals",),
     "jq.catch": ("swallowed-break",),
     "rjaq.stream": ("replayed-record",),
     "rjaq.planner": ("sibling-default", "lost-match"),
@@ -173,9 +175,9 @@ COMPOSITIONS = {
 }
 
 
-def dispatch(declarations, path, name, arm):
+def dispatch(declarations, path, name, arm, *, subject="expr"):
     _, body = declarations[path, name]
-    require(len(body) == 5 and body[1:3] == ("match", "expr"), f"expected direct match in {name}")
+    require(len(body) == 5 and body[1:3] == ("match", subject), f"expected direct match in {name}")
     items = body[3][1:-1]
     pattern = tuple(rt.tokens(arm))
     # An earlier arm for the same variant could shadow the reviewed call.
@@ -632,6 +634,175 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
             "jq.catch needs exact payloads, a failing handler and an escaping break")
 
 
+def check_recursion_witnesses(bridge):
+    closure = [b for b in bridge if b.startswith("recursion-closure ")]
+    require(len(closure) == 2 and closure[0].startswith("recursion-closure : ")
+            and "Captured key name defs outer selected scope parent → "
+            "FrameTrace (body selected) (finish scope parent) (prefix scope parent) n out → " in closure[0]
+            and closure[0].endswith("out ≡ recursion (body selected) "
+                "(λ d. finish (before ++ (selected ∷ [])) outer d []) "
+                "(λ k d. prefix (before ++ (selected ∷ [])) outer k d []) n")
+            and "frame-unfold (body selected)" in closure[1],
+            "jq.recursion needs unfolding in the original definition environment")
+    statement, term = witness(bridge, "recursion-capture")
+    require(statement ==
+            "FrameTrace (1 ∷ []) lexical-base silent-call 2 (emit 1 ∷ []) × "
+            "recursion (1 ∷ []) (λ d. lexical-base d []) (λ k d. silent-call k d []) 2 ≡ emit 1 ∷ [] × "
+            "lexical-base (1 ∷ []) (2 ∷ []) ≡ emit 2 ∷ [] × lexical-base (3 ∷ []) [] ≡ emit 3 ∷ []"
+            and term.startswith("(frame-fold (1 ∷ []) lexical-base silent-call 2 ")
+            and "lexical-base captured locals = readSlot 0 (locals ++ captured) 0" in bridge,
+            "jq.recursion needs distinct lexical, stale and dynamic bindings")
+    statement, term = witness(bridge, "recursion-order")
+    require(statement ==
+            "FrameTrace (7 ∷ []) lexical-base counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) × "
+            "recursion (7 ∷ []) (λ d. lexical-base d []) (λ k d. counted-call k d []) 0 ≡ emit 7 ∷ []"
+            and term.startswith("(frame-fold (7 ∷ []) lexical-base counted-call 2 "),
+            "jq.recursion needs ordered nonempty prefixes and rank zero")
+
+
+def check_recursion_dispatch(declarations):
+    # Follow the actual definition frame through the two evaluator entries.
+    for path, fn in (("src/eval.rt", "eval"), ("src/eval/product.rt", "each")):
+        dispatch(declarations, path, fn,
+                 f"Expr::Def(defs, body) => {fn}(body, input, &env.push(Binding::Functions(defs)), emit),")
+    dispatch(declarations, "src/eval.rt", "eval", """
+        Expr::Call(..) => { product::each(expr, input, env, &mut |v| emit(v?)) }
+    """)
+    branch = dispatch(declarations, "src/eval/product.rt", "each", "Expr::Call(name, args) =>")[0]
+    entry = tuple(rt.tokens("""
+        match calls::resolve(name, args.len(), env) {
+            Some(calls::Resolved::Argument(body, ctx)) => return each(body, input, ctx, emit),
+            Some(calls::Resolved::Function(def, ctx)) => {
+                return calls::bind_args(&def.args, args, input, env, &ctx, &mut |context| {
+                    let bound = match context {
+                        Ok(scope) => scope,
+                        Err(signal) => return emit(Err(signal)),
+                    };
+                    if def.args.iter().all(|a| a.starts_with('$')) {
+                        return machine::run(def, input, bound, emit);
+                    }
+                    each(&def.body, input, bound, emit)
+                });
+            }
+            None => {}
+        }
+    """))
+    require(branch[1:1 + len(entry)] == entry, "jq.recursion must enter the definition environment")
+    bind = declarations["src/eval/calls.rt", "bind_args"][1]
+    nullary = tuple(rt.tokens("let Some((param, more)) = names.split_first() else { return body(Ok(ctx)); };"))
+    require(bind[1:1 + len(nullary)] == nullary, "jq.recursion must preserve the nullary lexical scope")
+    resolve = declarations["src/eval/calls.rt", "resolve"][1]
+    require(resolve == rt.tokens("""
+        {
+            let mut scope = Some(env);
+            while let Some(frame) = scope {
+                match &frame.binding {
+                    Binding::Argument(n, body, ctx) if name == *n && arity == 0 => {
+                        return Some(Resolved::Argument(body, ctx));
+                    }
+                    Binding::Functions(defs) => {
+                        if let Some((def, prefix, parent)) = definition(defs, name, arity, frame.parent) {
+                            let ctx = parent?.push(Binding::Functions(prefix));
+                            return Some(Resolved::Function(def, ctx));
+                        }
+                    }
+                    _ => {}
+                }
+                scope = frame.parent;
+            }
+            None
+        }
+    """)[0], "jq.recursion needs the exact prefix and parent from lexical lookup")
+    # Restrict the check to the loop entry and the self-call branch. Other
+    # expressions and the general interpreter fallback are outside the proof.
+    run = declarations["src/eval/machine.rt", "run"][1]
+    start = tuple(rt.tokens("""
+        let pure = if single(&def.body, Some(def)) { Some(def) } else { None };
+        let mut stack = vec![(&def.body, None::<Value>, Vec::new())];
+        while let Some((mut e, mut owned, mut locals)) = stack.pop()
+    """))
+    require(run[1:1 + len(start)] == start, "jq.recursion needs an initial empty frame")
+    loop = run[1 + len(start)]
+    require(loop[1:-2] == ("loop",) and loop[-2][1:-2] ==
+            tuple(rt.tokens("let v = owned.as_ref().unwrap_or(input); match e")),
+            "jq.recursion needs direct machine dispatch")
+    arms = loop[-2][-2]
+    require(arms.count("Call") == 1 and "_" in arms and arms.index("Call") < arms.index("_"),
+            "jq.recursion needs a unique machine call")
+    index = arms.index("Call")
+    require(arms[index - 2:index + 3] == tuple(rt.tokens("Expr::Call(name, args) =>")),
+            "jq.recursion needs an unguarded call")
+    call = arms[index + 3]
+    restart = tuple(rt.tokens("""
+        let mut inner = None;
+        for (i, scope) in locals.iter().enumerate().rev() {
+            if let Local::Functions(ds) = scope {
+                if let Some((d, prefix, depth)) = calls::definition(ds, name.as_str(), args.len(), i) {
+                    inner = Some((depth, prefix, d));
+                    break;
+                }
+            }
+        }
+        if let Some((i, ds, d)) = inner {
+            if args.is_empty() {
+                locals.truncate(i);
+                locals.push(Local::Functions(ds));
+                e = &d.body;
+                continue;
+            }
+        } else if calls::signature_matches(def, name.as_str(), args.len())
+            && args.iter().all(|x| single(x, if locals.is_empty() { pure } else { None }))
+        {
+            let mut bound = Vec::new();
+            for (arg, param) in args.iter().zip(def.args.iter()) {
+                let var = param.strip_prefix('$').ok_or_else(|| "expected value parameter".to_string())?;
+                bound.push(Local::Variable(var, one(arg, v, &locals, env)?));
+            }
+            e = restart(&mut locals, bound, &def.body);
+            continue;
+        }
+    """))
+    require(call[1:1 + len(restart)] == restart,
+            "jq.recursion must replace locals on the resolved self-call")
+
+
+def check_recursion(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
+    guarantee = """
+        { result ≡ body × locals.new ≡ bound ×
+          ((A : Type 0) (finish : D → List T → List A) (prefix : ℕ → D → List T → List A)
+            (n : ℕ) (tail : List A) → bound ≡ [] →
+            specs.FrameTrace body finish prefix 0 (finish result locals.new) ×
+            (specs.FrameTrace body finish prefix n tail →
+                specs.FrameTrace body finish prefix (n + 1) (prefix n result locals.new ++ tail))) }
+    """
+    require(binding["file"] == "src/eval/machine.rt" and binding["function"] == "restart"
+            and binding["clause"] == "lexical" and binding["model"]["name"] == "recursion"
+            and clause == rt.tokens(guarantee)[0], "jq.recursion needs its decreasing frame contract")
+    require(test.module == "rjaq::eval::machine" and test.test == "recursive_calls_restore_definition_scope"
+            and calls(test.body, "run_cli"), "jq.recursion needs direct and CLI regressions")
+    check_recursion_dispatch(declarations)
+    require(equation == "recursion lexical base step zero = base lexical\n"
+            "recursion lexical base step (suc n) = step n lexical ++ recursion lexical base step n"
+            and "frame-unfold it.args.body finish prefix n tail visits" in proof
+            and "frame-fold it.args.body finish prefix (natSucc n)" in proof
+            and "reset ∙ empty" in proof, "jq.recursion needs both directions of the unfolding at the reset")
+    _, lookup = definition(bridge, "eval-calls-definition-returns-clause-lexical", r" .*: .+")
+    require("Captured defSymbol want it.args.defs.now it.args.parent entry.0.now entry.1.now entry.2" in lookup
+            and "no-shadow want later absent" in lookup and "no-export want after clear" in lookup,
+            "jq.recursion must exclude later declarations")
+    check_recursion_witnesses(bridge)
+    require(("1 as $x | def f: if . == 0 then $x else 2 as $x | . - 1 | f end; 3 as $x | f",
+             b"2\n", b"1\n") in examples
+            and ("7 as $x | def f: if . == 0 then $x else ., (9 as $x | . - 1 | f) end; 8 as $x | f",
+                 b"2\n0\n", b"2\n1\n7\n7\n") in examples
+            and ("def k: 1; def f: if . == 0 then k else . - 1 | f end; def k: 2; f", b"2\n", b"1\n") in examples,
+            "jq.recursion needs capture, shadowing and ordered CLI witnesses")
+    return (tuple(definition(model, name, r" .*: .+", equations=True)
+                  for name in ("Captured", "Shadows", "readSlot", "lookup"))
+            + tuple(definition(specs, name, r" .*: .+", equations=True)
+                    for name in ("defSymbol", "DefinitionHit", "FrameTrace", "exports", "Visible")))
+
+
 def check_map(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
     path = "src/eval/calls.rt"
     guarantee = """
@@ -727,6 +898,164 @@ def check_map(binding, declarations, test, clause, equation, proof, examples, br
             + tuple(definition(specs, name, r" .*: .+", equations=True)
                     for name in ("Pushed", "Contributes", "mapEvents", "collect", "MapVisit", "MapVisits",
                                  "mapView", "MapRealizes", "mapResult", "MapPublished")))
+
+
+UPDATE_PATH = "src/eval/update.rt"
+UPDATE_WITNESSES = (
+    ("edit-forward", "0 ∷ 1", "erase-slot", "20 ∷ 40", 10, 30),
+    ("edit-reverse", "1 ∷ 0", "erase-slot", "30 ∷ 40", 20, 10),
+    ("edit-repeat", "0 ∷ 0", "erase-slot", "30 ∷ 40", 10, 20),
+    ("edit-replace", "0 ∷ 0", "increment-slot", "12 ∷ 20 ∷ 30 ∷ 40", 10, 11),
+)
+
+
+def check_update_witnesses(bridge):
+    require("edit-input = 10 ∷ 20 ∷ 30 ∷ 40 ∷ []" in bridge
+            and "erase-slot _ = firstChoice []" in bridge
+            and "increment-slot x = firstChoice (natSucc x ∷ 0 ∷ [])" in bridge
+            and "EditExample keys choose final = EditTrace edit-input keys choose final × "
+                "update edit-input keys choose ≡ some final" in bridge,
+            "jq.update needs concrete indexed edits and their model results")
+    erasure, term = witness(bridge, "edit-erasure")
+    require(erasure == "int-tag 0 ≡ int-tag 1 × editView int-tag (choose-edit 0) ≡ none × "
+            "editView int-tag (choose-edit 1) ≡ some (int-tag 2) × "
+            "EditTrace (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit (2 ∷ 2 ∷ []) × "
+            "update (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit ≡ some (2 ∷ 2 ∷ [])"
+            and "(0, refl, (1, refl, refl))" in term and "trace-update" in term,
+            "jq.update needs distinct choices for identical projected values")
+    for name, keys, operation, result, left, right in UPDATE_WITNESSES:
+        args = f"({keys} ∷ []) {operation} ({result} ∷ [])"
+        require(witness(bridge, name) == (
+            f"EditExample {args}",
+            f"edit-example {args} ({left}, refl, ({right}, refl, refl))",
+        ), f"jq.update needs the visits and exact final array for {name}")
+
+
+def check_update_route(declarations):
+    # Bind the fixed-index arm to the checked step, including its continuation.
+    path = UPDATE_PATH
+    dispatch(declarations, "src/eval.rt", "eval",
+             "Expr::Update(kind, place, rhs) => update::assign(*kind, place, rhs, input, env, emit),")
+    edit = declarations[path, "edit_slot"][0]
+    capture = declarations[path, "first_result"][0]
+    require(edit.count("requires") == 1 and edit[-5:-3] == rt.tokens("requires { index < length items }")
+            and "requires" not in capture and capture[-3:] ==
+                rt.tokens("ensures capture { slot.new ≡ Some value × result ≡ Err stop }"),
+            "jq.update needs all in-bounds slots and an exact first-result capture")
+    assign = declarations[path, "assign"][1]
+    update = tuple(rt.tokens("if matches!(kind, Assign::Update)"))
+    special = tuple(rt.tokens('if let Expr::Call(name, args) = place && name == "getpath" &&'))
+    fallback = tuple(rt.tokens("return apply(place, input, env, &mut |v, out| eval(rhs, v, env, out), emit, );"))
+    require(assign[1:5] == update and assign[5][1:1 + len(special)] == special
+            and assign[5][-1 - len(fallback):-1] == fallback and assign[5].count(";") == 1
+            and assign[5][-2 - len(fallback)][0] == "{"
+            and sum(isinstance(t, tuple) and t[0] == "{" for t in assign[5][1:-1]) == 1,
+            "jq.update needs the actual |= assignment and its RHS")
+    dispatch(declarations, path, "apply", "Expr::Id => change(input, emit),", subject="place")
+    dispatch(declarations, path, "apply", """
+        Expr::Comma(l, r) => apply(l, input, env, change, &mut |v| {
+            pipe_step(r.as_ref(), Ok(v), &mut |request: Result<(&Expr, &Value), Signal>| {
+                let (right, current) = request?;
+                apply(right, current, env, change, emit)
+            })
+        }),
+    """, subject="place")
+    dispatch(declarations, path, "apply", """
+        Expr::Path(base, path) => {
+            let fixed = paths::prepare(base, path, input, env)?;
+            apply(base, input, env, &mut |child, out| {
+                let mut current = None;
+                paths::bind_indices(path, input, env, &fixed, &mut |keys| {
+                    let old = current.take();
+                    steps(path, keys, old.as_ref().unwrap_or(child), env, change, &mut |y| {
+                        current = Some(y.clone());
+                        Ok(())
+                    })
+                })?;
+                out(current.as_ref().unwrap_or(child))
+            }, emit)
+        }
+    """, subject="place")
+    steps = declarations[path, "steps"][1]
+    prefix = tuple(rt.tokens("""
+        let Some((step, rest)) = path.split_first() else { return change(v, emit); };
+        let (key, tail) = paths::next_key(keys)?;
+        let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, tail, x, env, change, out);
+        if step.range && !paths::sequence(v)
+    """))
+    suffix = tuple(rt.tokens("""
+        if matches!(step.lookup, Lookup::Each) { each(v, step.optional, env, &mut descend, emit) }
+        else { indexed(v, key, step.optional, env, &mut descend, emit) }
+    """))
+    require(steps[1:1 + len(prefix)] == prefix and steps[2 + len(prefix):-1] == suffix,
+            "jq.update needs indexed descent into the current value")
+    indexed = declarations[path, "indexed"][1]
+    slot = tuple(rt.tokens("""
+        (Value::Array(xs), Value::Int(i)) => {
+            if let Some(j) = paths::offset(xs.len(), *i) {
+                let out = xs.to_vec();
+                if j >= out.len() { return Err("index out of bounds".to_string().into()); }
+                let out = edit_slot(out, j, &mut |v| first(v, env, change))?;
+                return emit(&Value::array(out));
+            }
+        }
+    """))
+    require(indexed[1:3] == tuple(rt.tokens("match (v, k)")) and indexed[3][1:1 + len(slot)] == slot,
+            "jq.update must publish exactly the checked edit or propagate the signal")
+    require(declarations[path, "first"][1] == rt.tokens("""{
+        let mut value = None;
+        let id = env.id()?;
+        let r = change(v, &mut |x| first_result(&mut value, x.clone(), Signal::Stop(id)));
+        calls::stopped(r, id)?;
+        Ok(value)
+    }""")[0] and declarations["src/eval/calls.rt", "stopped"][1] == rt.tokens("""{
+        match result { Err(Signal::Stop(n)) if id == n => Ok(()), other => other, }
+    }""")[0], "jq.update must stop on the first result and preserve unrelated signals")
+
+
+def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs):
+    guarantee = """{
+        (current : T) × (choice : Result (Option T) E) × HasAt items index current ×
+        F-FnMut.post visit.old (record { now = current }) choice visit.new ×
+        result ≡ specs.slotResult items index choice ×
+        ((V : Type 0) (view : V → T) (xs : List V) (x : V) (choose : V → Option V) →
+            items ≡ specs.mapView view xs → HasAt xs index x →
+            choice ≡ Ok (specs.editView view (choose x)) →
+            current ≡ view x ×
+            (next : List V) × next ≡ specs.applySlot xs index (choose x) ×
+            result ≡ Ok (specs.mapView view next) ×
+            ((rest : List ℕ) (final : List V) → specs.EditTrace next rest choose final →
+                specs.EditTrace xs (index ∷ rest) choose final))
+    }"""
+    require(binding["file"] == UPDATE_PATH and binding["function"] == "edit_slot"
+            and binding["clause"] == "pathless" and binding["model"]["name"] == "update"
+            and clause == rt.tokens(guarantee)[0], "jq.update needs the pathless edit contract")
+    require(test.module == "rjaq::eval::update" and test.test == "fixed_edits_compose_on_the_current_array"
+            and calls(test.body, "run_cli"), "jq.update needs a native regression through the evaluator")
+    check_update_route(declarations)
+    check_update_witnesses(bridge)
+    require("let complete : update xs (i ∷ rest) choose ≡ some final" in proof
+            and "trace-update next rest choose final tail" in proof
+            and proof.endswith("update-trace xs (i ∷ rest) choose final complete))")
+            and "view-at view xs i x selected" in proof and "view-slot view xs i x (choose x) selected" in proof
+            and has_local_theorem(bridge, "trace-update : (xs : List T) (keys : List ℕ) "
+                                  "(choose : T → Option T) (final : List T) → "
+                                  "EditTrace xs keys choose final → update xs keys choose ≡ some final")
+            and has_local_theorem(bridge, "update-trace : (xs : List T) (keys : List ℕ) "
+                                  "(choose : T → Option T) (final : List T) → "
+                                  "update xs keys choose ≡ some final → EditTrace xs keys choose final")
+            and any(b.startswith("eval-update-first_result-returns-clause-capture g it = ")
+                    and "it.args.slot.new ≡ firstChoice (it.args.value ∷ [])" in b for b in bridge),
+            "jq.update needs both directions of the trace proof and first-result capture")
+    require(all((query, b"[10,20,30,40]\n", out) in examples for query, out in [
+        ("(.[0],.[1]) |= empty", b"[20,40]\n"), ("(.[1],.[0]) |= empty", b"[30,40]\n"),
+        ("(.[0],.[0]) |= empty", b"[30,40]\n"), ("(.[0],.[0]) |= .+1", b"[12,20,30,40]\n"),
+    ]) and ("(.[0],.[0]) |= if . == 0 then empty else .+1 end", b"[0,1,2]\n", b"[2,2]\n") in examples,
+            "jq.update needs ordered deletion, repeated deletion and repeated replacement")
+    return (tuple(definition(model, name, r" .*: .+", equations=True)
+                  for name in ("editAt", "replaceHead", "firstChoice"))
+            + tuple(definition(specs, name, r" .*: .+", equations=True)
+                    for name in ("mapView", "editView", "applySlot", "slotResult", "EditTrace")))
 
 
 def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs, native):
@@ -1129,9 +1458,15 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                                proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.reduce":
         reference += check_reduce(binding, declarations, item, matches[0], reference[1], proof, examples, bridge, model)
+    if key == "jq.recursion":
+        reference += check_recursion(binding, declarations, item, matches[0], reference[1],
+                                     proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
                     bridge, model, native, sources)
+    if key == "jq.update":
+        reference += check_update(binding, declarations, item, matches[0], proof, examples,
+                                  bridge, model, blocks(data[SPECS]))
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)

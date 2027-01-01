@@ -115,7 +115,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 被拒绝的错误实现多展开一层，得到长度相同的 `[2,2,3,3]`。
 
 <!-- paper:proof -->
-**具备完整证明绑定的规则占 10/13 (76.92%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
+**具备完整证明绑定的规则占 12/13 (92.31%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
 
 **表 1** 生产规则的证明绑定、回放用例与负向对照。
 
@@ -127,6 +127,8 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
 | `jq.map` | `map_array` | `collection` | 11 | 1 |
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
+| `jq.update` | `edit_slot` | `pathless` | 15 | 1 |
+| `jq.recursion` | `restart` | `lexical` | 15 | 1 |
 | `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 | `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
@@ -175,6 +177,19 @@ stop       emit(1) fault(19) fault(17)
 在[混合分支用例](../tests/semantic_replay.py)中，错误的累加值将 `3` 和 `-1` 改成 `2` 和 `-2`，
 退出状态仍为 0。AnTT 在 `reduce_turn` 处拒绝该变异。
 
+### 可终止的自身调用
+
+对于 `jq.recursion`，将表 5 的不动点限定到已解析的零参数过滤器。
+[查找](../src/eval/calls.rt)选择名称和参数个数匹配的最后一个定义，保留父环境和截至该定义的可见前缀。
+假设词法环境固定且存在递减度量。剩余调用次数为 `0` 时，主体返回终止结果流。
+剩余 `n + 1` 次时，先发出有限的成功前缀，再接上剩余 `n` 次的自身调用所产生的结果流。
+
+每次这样调用时，[栈机](../src/eval/machine.rt)都会恢复原来的主体并清空局部变量。
+给定前缀和终止结果流，归纳证明轨迹方程在两个方向都成立。
+输入 `2` 时，[回放](../tests/semantic_replay.py)区分定义时的 `1`、旧局部变量 `2` 和调用方的 `3`。
+保留旧局部变量的变异可以编译，输出 `2`，但无法通过 `lexical`。适配器和度量递减另有测试。
+该定理不覆盖相互递归、回退求值或任意程序的终止性。
+
 ### 捕获主体错误
 
 `jq.catch` 将表 5 的逐项语义与表 3 的新标签结合。[模型](../proofs/Semantics.antt)用私有标记表示处理器结束。
@@ -187,6 +202,21 @@ stop       emit(1) fault(19) fault(17)
 主体跳转保留标签且不触发回调。将跳转改为成功可以编译，但会违反 `dispatch`。
 执行 `label $out | ((try (1,break $out,2) catch 9),3)` 时，变体在 `1` 后多输出 `3`。
 标签查找和可选过滤器仍在结论之外。
+
+### 重复更新
+
+对 `jq.update`，表 7 在当前值上依次应用以逗号连接的更新。
+假设数组下标固定且每次访问时都有效，确定性的更新函数给出首个值或空流。
+[`edit_slot`](../src/eval/update.rt) 合约将所选元素上的回调关联到替换或删除操作。
+归纳证明表明[向量轨迹](../specs/Lib.antt)和[结构模型](../proofs/Semantics.antt)给出相同的最终数组。
+右侧选择器会收到上一步的结果。证明将每次回调与各自语义选择的投影相匹配。
+在 `edit-erasure` 中，`0` 和 `1` 的类型标签相同，却分别触发删除和替换。
+我们另外检查分派及停止信号的传播。
+
+对 `[10,20,30,40]`，`(.[0],.[1]) |= empty` 访问 `10` 和 `30`，返回 `[20,40]`。
+[通过编译的变异](../tests/semantic_mutations.py)删掉前一项，返回 `[30,40]`。
+两者都以 0 退出且输出长度相同。只有正确的编辑满足 `pathless`。
+[回放](../tests/semantic_replay.py)还覆盖逆序、重复删除和重复替换。动态选择器和一般的递归更新仍有待证明。
 
 ### 串行执行与接续
 

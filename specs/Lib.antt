@@ -1,5 +1,5 @@
 from native.Bool use eqb
-from native.List use length
+from native.List use length, get_elem?, take, drop, set
 from Rattle.rjaq.types use parser-Definition as ScopeDef, parser-Definition::make as Definition,
     parser-Expr as ScopeExpr, parser-Expr::Var as ReadVar,
     parser-Pattern::Var as Single, Id, Empty, Literal, Bind, Label as LabelExpr,
@@ -280,3 +280,42 @@ Drains limit write commit number (row ∷ rows) prior w c result x y =
       (((e : _) × Lift {0, ℓ} (result ≡ Err e × x ≡ mid) × commit c number row.2 (Err e) y) ⊎
         ((after : _) × commit c number row.2 (Ok tt) after ×
            Drains limit write commit (min (number + 1) limit) rows next mid after result x y)))
+
+-- Low-level vector operations. Only an existing slot can be edited.
+abbrev pub applySlot : {T : Type 0} → List T → ℕ → Option T → List T
+applySlot xs i None = take i xs ++ drop (suc i) xs
+applySlot xs i (Some y) = set xs i y
+
+abbrev pub slotResult : {T E : Type 0} → List T → ℕ → Result (Option T) E → Result (List T) E
+slotResult xs i (Ok choice) = Ok (applySlot xs i choice)
+slotResult _ _ (Err e) = Err e
+
+abbrev pub editView : {V T : Type 0} → (V → T) → Option V → Option T
+editView view None = None
+editView view (Some y) = Some (view y)
+
+-- Every next index belongs to the preceding result. The updater is
+-- observed only through its first result or an empty result stream.
+abbrev pub EditTrace : {T : Type 0} → List T → List ℕ → (T → Option T) → List T → Type 0
+EditTrace xs [] choose final = xs ≡ final
+EditTrace xs (i ∷ rest) choose final =
+    (x : _) × get_elem? xs i ≡ Some x × EditTrace (applySlot xs i (choose x)) rest choose final
+
+-- Exact signature and context of a selected lexical definition.
+abbrev pub defSymbol : {V : Type 0} → ScopeDef V → ScopeSymbol
+defSymbol (Definition name args _) = signature name (length args)
+
+abbrev pub DefinitionHit : {V : Type 0} → ScopeSymbol → List (ScopeDef V) →
+    ScopeDef V → List (ScopeDef V) → Type 0
+DefinitionHit want defs d prefix =
+    (before later : _) × prefix ≡ before ++ (d ∷ []) × defs ≡ prefix ++ later ×
+    defSymbol d ≡ want × (Visible want (exports later) → ⊥)
+
+-- A finite trace of a resolved, nullary tail recursion. finish and prefix
+-- observe a selected body and the machine's local stack in the fixed
+-- definition environment. The next call has strictly smaller rank.
+abbrev pub FrameTrace : {D T A : Type 0} → D → (D → List T → List A) →
+    (ℕ → D → List T → List A) → ℕ → List A → Type 0
+FrameTrace body finish prefix zero out = out ≡ finish body []
+FrameTrace body finish prefix (suc n) out =
+    (tail : _) × out ≡ prefix n body [] ++ tail × FrameTrace body finish prefix n tail

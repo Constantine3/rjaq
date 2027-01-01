@@ -136,7 +136,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 `[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 10/13 (76.92%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 12/13 (92.31%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -148,6 +148,8 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
 | `jq.map` | `map_array` | `collection` | 11 | 1 |
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
+| `jq.update` | `edit_slot` | `pathless` | 15 | 1 |
+| `jq.recursion` | `restart` | `lexical` | 15 | 1 |
 | `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 | `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
@@ -201,6 +203,21 @@ fallbacks are outside this proof. On the [mixed branch case](../tests/semantic_r
 the wrong accumulator changes `3` and `-1` to `2` and `-2` without changing exit status 0.
 AnTT rejects that change in `reduce_turn`.
 
+### Terminating self-calls
+
+For `jq.recursion`, specialize the fixed point in Table 5 to a resolved nullary filter.
+[Lookup](../src/eval/calls.rt) selects the last matching name and arity, preserving the parent
+and the visible prefix through that declaration. Assume a fixed lexical environment and
+a decreasing rank. At rank `0` the body returns its terminal stream. At rank `n + 1`
+it emits a finite successful prefix followed by the stream of its self-call at rank `n`.
+
+The [machine](../src/eval/machine.rt) restores the original body and clears the locals on
+each such call. Given the prefix and terminal streams, induction proves the trace equation
+in both directions. On input `2`, the [replay](../tests/semantic_replay.py) distinguishes
+the definition’s `1` from a stale local `2` and the caller’s `3`. The stale-local variant
+compiles and emits `2` but fails `lexical`. The adapters and rank decrease are tested separately.
+The theorem excludes mutual recursion, fallback evaluation and arbitrary termination.
+
 ### Catching a body error
 
 The `jq.catch` rule composes the per-result semantics in Table 5 with the fresh
@@ -218,6 +235,24 @@ opaque signal in `try_emit`. A body jump keeps its label without a callback.
 Replacing that jump by success compiles but fails `dispatch`. On
 `label $out | ((try (1,break $out,2) catch 9),3)` it adds `3` after `1`.
 Label lookup and optional filters remain outside this result.
+
+### Repeated updates
+
+For `jq.update`, Table 7 composes comma-separated updates on the current value.
+Assume fixed array indices valid at each visit and a deterministic updater that
+returns a first value or an empty stream. The [`edit_slot`](../src/eval/update.rt)
+contract relates a callback on the selected element to replacement or deletion.
+By induction, the [vector trace](../specs/Lib.antt) and the [structural model](../proofs/Semantics.antt)
+agree on the final array. The right selector receives the previous result.
+The proof matches each callback to its own projected semantic choice. In `edit-erasure`,
+`0` and `1` have identical tags but trigger deletion and replacement respectively.
+We check dispatch and stop propagation separately.
+
+On `[10,20,30,40]`, `(.[0],.[1]) |= empty` visits `10` and `30` and returns `[20,40]`.
+A [compiling mutant](../tests/semantic_mutations.py) deletes the preceding slot and returns `[30,40]`.
+Both exit 0 with equal output lengths. Only the correct edit satisfies `pathless`.
+[Replays](../tests/semantic_replay.py) also cover reversed order, repeated deletion and replacement.
+Dynamic selectors and general recursive updates remain open.
 
 ### Serial execution and continuation
 

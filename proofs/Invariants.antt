@@ -6,6 +6,9 @@ from Rattle.rjaq.crate.given use validate-visible-given, validate-declare-given,
 from Rattle.rjaq.specs use Visible, symbol, symbols, formals, hosts, exports, FragmentArgs, ClosedArgs
 from std.Logic use ◌↔◌
 
+from Rattle.rjaq.crate.given use eval-calls-definition-given
+from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden
+from Rattle.rjaq.specs use signature
 from Rattle.rjaq.crate.given use eval-local_lookup-given
 from Rattle.rjaq.specs use Searched
 from RattleGenerated.Prelude use Option, Some, None
@@ -186,4 +189,14 @@ parallel-drain g = record {
     (answer : Result ℤ g.E.Value) (out : g.W.Value) (ack : g.C.Value) →
     step now.number now.rest.now now.last now.write.old now.commit.old answer out ack →
     step now.args.first now.args.rows.now now.args.prior now.args.write.old now.args.commit.old answer out ack;
+}
+
+abbrev pub eval-calls-definition {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    (g : _) → eval-calls-definition-given {𝓁, _} g
+eval-calls-definition g = record {
+  search = λ now.
+    (later : _) × now.args.defs.now ≡ now.prefix.now ++ later ×
+    ¬ Visible (signature now.args.name.now now.args.arity) (exports later);
 }

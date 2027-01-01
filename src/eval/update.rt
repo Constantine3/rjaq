@@ -2,6 +2,7 @@
 //! over an array can expand or remove elements, whereas an indexed update
 //! keeps the first replacement and deletes the slot for an empty result.
 use super::*;
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 type Change<'a> = dyn Fn(&Value, &mut Emit<'_>) -> Flow + Drop + std::marker::Unconditional + 'a;
 
@@ -60,13 +61,19 @@ pub(super) fn assign_value(
     )
 }
 
+// Save the first result and ask this producer to stop with its own ID.
+#[inline]
+fn first_result<T: Drop, E: Drop>(slot: &mut Option<T>, value: T, stop: E) -> Result<(), E>
+    ensures capture { slot.new ≡ Some value × result ≡ Err stop }
+{
+    *slot = Some(value);
+    Err(stop)
+}
+
 fn first(v: &Value, env: &Env, change: &Change<'_>) -> Result<Option<Value>, Signal> {
     let mut value = None;
     let id = env.id()?;
-    let r = change(v, &mut |x| {
-        value = Some(x.clone());
-        Err(Signal::Stop(id))
-    });
+    let r = change(v, &mut |x| first_result(&mut value, x.clone(), Signal::Stop(id)));
     calls::stopped(r, id)?;
     Ok(value)
 }
@@ -101,6 +108,43 @@ fn each(v: &Value, optional: bool, env: &Env, change: &Change<'_>, emit: &mut Em
     }
 }
 
+// A fixed index selects a slot in the current array. The first result
+// replaces it, an empty result removes it and a signal discards the edit.
+#[inline]
+fn edit_slot<level l, T: Drop, E: Drop,
+    F: FnMut(&T) -> Result<Option<T>, E> + std::marker::Unconditional>(
+    mut items: Vec<T>, index: usize, visit: &mut F,
+) -> Result<Vec<T>, E>
+    where l >= 1, logic l
+    requires { index < length items }
+    ensures pathless {
+        (current : T) × (choice : Result (Option T) E) × HasAt items index current ×
+        F-FnMut.post visit.old (record { now = current }) choice visit.new ×
+        result ≡ specs.slotResult items index choice ×
+        ((V : Type 0) (view : V → T) (xs : List V) (x : V) (choose : V → Option V) →
+            items ≡ specs.mapView view xs → HasAt xs index x →
+            choice ≡ Ok (specs.editView view (choose x)) →
+            current ≡ view x ×
+            (next : List V) × next ≡ specs.applySlot xs index (choose x) ×
+            result ≡ Ok (specs.mapView view next) ×
+            ((rest : List ℕ) (final : List V) → specs.EditTrace next rest choose final →
+                specs.EditTrace xs (index ∷ rest) choose final))
+    }
+{
+    let choice = visit(&items[index]);
+    match choice {
+        Err(signal) => Err(signal),
+        Ok(Some(value)) => {
+            items[index] = value;
+            Ok(items)
+        }
+        Ok(None) => {
+            items.remove(index);
+            Ok(items)
+        }
+    }
+}
+
 #[unconfined]
 fn indexed(
     v: &Value,
@@ -113,16 +157,11 @@ fn indexed(
     match (v, k) {
         (Value::Array(xs), Value::Int(i)) => {
             if let Some(j) = paths::offset(xs.len(), *i) {
-                let mut out = xs.to_vec();
+                let out = xs.to_vec();
                 if j >= out.len() {
                     return Err("index out of bounds".to_string().into());
                 }
-                match first(&out[j], env, change)? {
-                    Some(y) => out[j] = y,
-                    None => {
-                        out.remove(j);
-                    }
-                }
+                let out = edit_slot(out, j, &mut |v| first(v, env, change))?;
                 return emit(&Value::array(out));
             }
         }
@@ -339,7 +378,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         Expr::Id => change(input, emit),
         Expr::Empty => emit(input),
         Expr::Comma(l, r) => apply(l, input, env, change, &mut |v| {
-            apply(r, v, env, change, emit)
+            // The right update receives each new root, including deletions.
+            pipe_step(r.as_ref(), Ok(v), &mut |request: Result<(&Expr, &Value), Signal>| {
+                let (right, current) = request?;
+                apply(right, current, env, change, emit)
+            })
         }),
         Expr::Pipe(l, r) => apply(
             l,
@@ -488,6 +531,76 @@ fn target_exit<F: Fn(&str) -> Option<usize> + std::marker::Unconditional>(
         },
         _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
     }
+}
+
+#[test]
+#[unconfined]
+fn fixed_edits_compose_on_the_current_array() {
+    // Preserve the tokens at the two visited slots independently of the
+    // integer tags used by the Value model.
+    let mut seen = Vec::new();
+    let mut remove = |x: &usize| {
+        seen.push(*x);
+        Ok::<Option<usize>, usize>(None)
+    };
+    let first = edit_slot(vec![10usize, 20, 30, 40], 0, &mut remove).unwrap();
+    assert_eq!(first, vec![20, 30, 40]);
+    let second = edit_slot(first, 1, &mut remove).unwrap();
+    assert_eq!(second, vec![20, 40]);
+    assert_eq!(seen, vec![10, 30]);
+
+    let mut keep = |x: &usize| Ok::<Option<usize>, usize>(Some(x.saturating_add(1)));
+    let one = edit_slot(vec![10usize, 20], 0, &mut keep).unwrap();
+    let two = edit_slot(one, 0, &mut keep).unwrap();
+    assert_eq!(two, vec![12, 20]);
+    let failed = edit_slot(two, 1, &mut |x| Err(*x));
+    assert_eq!(failed, Err(20usize));
+
+    for (query, expected) in [
+        ("(.[0],.[1]) |= empty", "[20,40]"),
+        ("(.[1],.[0]) |= empty", "[30,40]"),
+        ("(.[0],.[0]) |= empty", "[30,40]"),
+        ("(.[0],.[0]) |= .+1", "[12,20,30,40]"),
+        ("(.[0],.[0]) |= (.+1,input)", "[12,20,30,40]"),
+        ("(.[0],.[1]) |= if . == 10 then empty else .+1 end", "[20,31,40]"),
+        ("(.[0],.[0]) |= if . == 10 then empty else .+1 end", "[21,30,40]"),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let input = crate::cli::single("[10,20,30,40]").unwrap();
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+        let mut values = Vec::new();
+        let status = run_cli(&expr, &input, &runtime, &mut |v| {
+            values.push(stringify(v));
+            Ok(())
+        });
+        assert_eq!(status, Ok(None));
+        assert_eq!(values, vec![expected.to_string()]);
+        assert_eq!(stringify(&input), "[10,20,30,40]");
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn failed_second_edit_never_publishes_the_first_root() {
+    let mut opts = crate::cli::Options::default();
+    opts.filter = Some(r#"(.[0],.[0]) |= if . == 10 then empty else error("stop") end"#.to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    let input = crate::cli::single("[10,20,30,40]").unwrap();
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let status = run_cli(&expr, &input, &runtime, &mut |_| panic!("published an intermediate root"));
+    assert_eq!(status, Err((5, r#""stop""#.to_string())));
+    assert_eq!(stringify(&input), "[10,20,30,40]");
+
+    opts.filter = Some("(.[0],.[1]) |= empty".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    let status = run_cli(&expr, &input, &runtime, &mut |v| {
+        assert_eq!(stringify(v), "[20,40]");
+        Err((141, "closed".to_string()))
+    });
+    assert_eq!(status, Err((141, "closed".to_string())));
 }
 
 #[test]

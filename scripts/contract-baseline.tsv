@@ -147,12 +147,15 @@ src/eval.rt	field_pair	0	1	1	e2023a0d4f2422573c2c30654d5517e67ab6f99d114822ff568
 src/eval.rt	local_lookup	0	1	0	8c32305f841b4cbd8861b247c24984b2161f8f63fd55c068ed5e9b72fbdf6c8d
 src/eval.rt	pipe_step	0	1	1	5704571c5427d624ea7632da06b617d099efe8b43f89b40cf9196ae392128e4f
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
+src/eval/calls.rt	definition	0	1	0	52a4fc64ad37495a52a28c1ddd0eec4660ae29fd60dc4ddd177b2781cd59c28b
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
 src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0ebf278b078c1a114cd
 src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
 src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
+src/eval/calls.rt	signature_matches	0	1	0	637ca0ff2e19cd52883c400367ed88f22a52d8f2ae72b617bd7e4c04b2cea3e9
 src/eval/fold.rt	reduce_turn	0	1	1	079842532b99d3e980f526ef9ba46c6b019ace79dc664d2270ecb43cd6ca7176
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
+src/eval/machine.rt	restart	0	1	0	0dcba0bc514927f4b3066a7d49d51750e85106a152fd905b5f88eebf141e0a30
 src/eval/paths.rt	key_result	0	2	1	d17b0f3d244f0546cb8cb68df6ea112d092052a508c43c4bc244245766d655a0
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
@@ -165,6 +168,8 @@ src/eval/product.rt	finish_label	0	3	0	2605db0e591292c5f4edf9bf11faf63e122fefa6c
 src/eval/product.rt	finish_pair	0	3	1	a4c75cd081b0d2ee27bf2af2ad1bdf2fe8e4c2f2748f6e03c02c0f80094dfe21
 src/eval/product.rt	finish_stream	0	7	1	0e7930253a3dedb315724d342c0db9067d71071904098a5e2b01840801558cf9
 src/eval/product.rt	try_emit	0	1	1	4bace75d77a7af2f5da62caa966788ab867a4cb34a87bf3fe15be612088cd955
+src/eval/update.rt	edit_slot	1	1	0	4be7a0c6f1dc0674bc8d806e9d2e71dc7a91b6df93a7fb2ead1c06083e0fce6a
+src/eval/update.rt	first_result	0	1	0	ec97435ca4d1519203447513e6a5ae76553538cc2bf4c5b2f7ca66a840c7bfe0
 src/eval/update.rt	target_exit	0	1	0	f85e324d81b88a59032a751fd8b0f8d8bea06ec0059a95fb514c9777df5c6f4d
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f

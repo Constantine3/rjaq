@@ -7,10 +7,12 @@ English | [简体中文](roadmap.zh-CN.md)
 ## Highest priority · jq semantics in AnTT
 
 [Project #812](https://github.com/Constantine3/rjaq/issues/812) checks rjaq against the jq subset formalized by the author of jaq.
-The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays, branching replay of finite `reduce`, and ordinary `try … catch`.
-Execution proofs cover serial reads of finite JSON input, fixed-field projection with a constant default,
-and ordered worker results with a serial handoff under explicit framing and delivery assumptions.
-[Semantic coverage](semantics.md) is 10/13 (76.92%). The denominator covers 10 language rules and 3 execution strategies.
+The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
+branching replay of finite `reduce`, updates at fixed nonnegative array indices,
+terminating nullary self-calls in tail position and ordinary `try … catch`.
+The execution proofs cover serial evaluation on finite JSON input, single-field projection
+with a constant default and ordered worker publication with serial fallback.
+[Semantic coverage](semantics.md) is 12/13 (92.31%). The denominator covers 10 language rules and 3 execution strategies.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 
 ## Current release

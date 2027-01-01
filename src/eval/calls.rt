@@ -107,6 +107,58 @@ pub(super) enum Resolved<'a> {
     Function(&'a Definition, Env<'a>),
 }
 
+#[inline]
+pub(super) fn signature_matches(def: &Definition, name: &str, arity: usize) -> bool
+    ensures matches { result ≡ true ↔ specs.defSymbol def.now ≡ specs.signature name.now arity }
+{
+    def.name.as_str() == name && def.args.len() == arity
+}
+
+// Later declarations shadow earlier ones with the same name and arity.
+// Capture only through the selected declaration, including itself.
+#[inline]
+pub(super) fn definition<'a, P: Drop>(
+    defs: &'a [Definition], name: &str, arity: usize, parent: P,
+) -> Option<(&'a Definition, &'a [Definition], P)>
+    ensures lexical {
+        (result ≡ None → ¬ specs.Visible (specs.signature name.now arity) (specs.exports defs.now)) ×
+        ((hit : _) → result ≡ Some hit → hit.2 ≡ parent ×
+            specs.DefinitionHit (specs.signature name.now arity) defs.now hit.0.now hit.1.now)
+    }
+{
+    let mut prefix = defs;
+    'search: loop {
+        match prefix.split_last() {
+            None => break None,
+            Some((def, rest)) => {
+                if signature_matches(def, name, arity) {
+                    break Some((def, prefix, parent));
+                }
+                prefix = rest;
+            }
+        }
+    }
+}
+
+#[test]
+fn definition_keeps_the_matching_prefix() {
+    let defs = [
+        Definition { name: "f".to_string(), args: vec![], body: Expr::Empty },
+        Definition { name: "f".to_string(), args: vec![], body: Expr::Id },
+        Definition { name: "f".to_string(), args: vec!["$x".to_string()], body: Expr::Empty },
+        Definition { name: "g".to_string(), args: vec![], body: Expr::Empty },
+    ];
+    let (selected, visible, parent) = definition(&defs, "f", 0, 37usize).unwrap();
+    assert!(matches!(selected.body, Expr::Id));
+    assert_eq!(visible.len(), 2);
+    assert_eq!(parent, 37);
+    let (_, overloaded, _) = definition(&defs, "f", 1, ()).unwrap();
+    assert_eq!(overloaded.len(), 3);
+    assert!(definition(&defs, "f", 2, ()).is_none());
+    assert!(definition(&defs, "absent", 0, ()).is_none());
+    assert!(definition(&[], "f", 0, ()).is_none());
+}
+
 pub(super) fn resolve<'a>(name: &str, arity: usize, env: &'a Env<'a>) -> Option<Resolved<'a>> {
     let mut scope = Some(env);
     while let Some(frame) = scope {
@@ -115,11 +167,9 @@ pub(super) fn resolve<'a>(name: &str, arity: usize, env: &'a Env<'a>) -> Option<
                 return Some(Resolved::Argument(body, ctx));
             }
             Binding::Functions(defs) => {
-                for (i, def) in defs.iter().enumerate().rev() {
-                    if def.name.as_str() == name && def.args.len() == arity {
-                        let ctx = frame.parent?.push(Binding::Functions(defs.get(..=i)?));
-                        return Some(Resolved::Function(def, ctx));
-                    }
+                if let Some((def, prefix, parent)) = definition(defs, name, arity, frame.parent) {
+                    let ctx = parent?.push(Binding::Functions(prefix));
+                    return Some(Resolved::Function(def, ctx));
                 }
             }
             _ => {}

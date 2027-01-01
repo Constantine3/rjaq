@@ -89,6 +89,10 @@ from Rattle.rjaq.crate.needs use planner-constant_default-returns-clause-indepen
 from Rattle.rjaq.types use parser-Expr as PathExpr
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
 from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+
+from Rattle.rjaq.crate.proofs.Semantics use recursion, Captured, Shadows
+from Rattle.rjaq.crate.needs use eval-machine-restart-returns-clause-lexical-goal
+from Rattle.rjaq.specs use FrameTrace
 from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
 from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as jaq_empty, Stream, emit
 from Rattle.rjaq.crate.proofs.Semantics use Outcome, fault, jump, observe
@@ -101,7 +105,16 @@ from Rattle.rjaq.crate.needs use eval-constructor-returns-clause-one-goal,
     eval-field_pair-returns-clause-order-goal, json-object_key-returns-clause-split-goal,
     json-write_slot-returns-clause-order-goal
 
+from Rattle.rjaq.crate.needs use eval-update-edit_slot-returns-clause-pathless-goal,
+    eval-update-first_result-returns-clause-capture-goal
+from Rattle.rjaq.crate.proofs.Semantics use update, editAt, firstChoice, replaceHead
+from Rattle.rjaq.specs use EditTrace, applySlot, slotResult, editView
 from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
+from Rattle.rjaq.crate.needs use eval-calls-signature_matches-returns-clause-matches-goal,
+    eval-calls-definition-search-init-goal, eval-calls-definition-search-preserved-goal,
+    eval-calls-definition-returns-clause-lexical-goal
+from Rattle.rjaq.types use parser-Definition as RecDef, parser-Definition::make as RecEntry
+from Rattle.rjaq.specs use defSymbol, Visible, exports
 from Rattle.rjaq.crate.needs use eval-local_lookup-frames-preserved-goal,
     eval-local_lookup-returns-clause-nearest-goal
 from Rattle.rjaq.specs use Searched
@@ -2779,3 +2792,261 @@ pub json-ranges-impl-Read-for-Window-R-read-returns-then-head-end {𝓁} : ⦃th
 json-ranges-impl-Read-for-Window-R-read-returns-then-head-end generics known =
     let word = known.args.self.old in
     grind_qf (length-drop word.head (take word.end word.bytes), length-take word.end word.bytes)
+
+-- Bridge the structural, pathless definition to vector operations.
+-- The same argument covers a first replacement and a deletion.
+mod _ {T : Type 0} where
+  slot-front : (xs : List T) (choice : Option T) (x : T) →
+      applySlot (x ∷ xs) 0 choice ≡ replaceHead xs choice
+  slot-front xs none x = refl
+  slot-front xs (some y) x = refl
+
+  slot-skip : (xs : List T) (i : ℕ) (choice : Option T) (x : T) →
+      applySlot (x ∷ xs) (natSucc i) choice ≡ x ∷ applySlot xs i choice
+  slot-skip xs i none x = refl
+  slot-skip xs i (some y) x = refl
+
+  slot-selected : (xs : List T) (i : ℕ) (choose : T → Option T) (x : T) → HasAt xs i x →
+      editAt xs i choose ≡ some (applySlot xs i (choose x))
+  slot-selected [] i choose x at = grind_qf
+  slot-selected (y ∷ ys) natZero choose x at =
+      let equal : x ≡ y = grind_qf in
+      rw (slot-front ys (choose x) y, equal) refl
+  slot-selected (y ∷ ys) (natSucc i) choose x at =
+      rw (slot-selected ys i choose x at, slot-skip ys i (choose x) y) refl
+
+  slot-exists : (xs : List T) (i : ℕ) (choose : T → Option T) →
+      (editAt xs i choose ≡ none) ⊎ ((x : T) × HasAt xs i x)
+  slot-exists [] i choose = inl refl
+  slot-exists (x ∷ xs) natZero choose = inr (x, refl)
+  slot-exists (x ∷ xs) (natSucc i) choose =
+      elim (slot-exists xs i choose) [ inl absent ↦ inl (rw absent refl) | inr hit ↦ inr hit ]
+
+  trace-update : (xs : List T) (keys : List ℕ) (choose : T → Option T) (final : List T) →
+      EditTrace xs keys choose final → update xs keys choose ≡ some final
+  trace-update xs [] choose final eq = rw eq refl
+  trace-update xs (i ∷ rest) choose final (x, at, tail) =
+      rw (slot-selected xs i choose x at) (trace-update (applySlot xs i (choose x)) rest choose final tail)
+
+  update-trace : (xs : List T) (keys : List ℕ) (choose : T → Option T) (final : List T) →
+      update xs keys choose ≡ some final → EditTrace xs keys choose final
+  update-trace xs [] choose final eq = grind_qf
+  update-trace xs (i ∷ rest) choose final eq =
+      elim (slot-exists xs i choose) [
+        | inl absent ↦ grind_qf
+        | inr hit ↦
+          let (x, at) = hit in
+          let step : update xs (i ∷ rest) choose ≡ update (applySlot xs i (choose x)) rest choose =
+              rw (slot-selected xs i choose x at) refl in
+          (x, at, update-trace (applySlot xs i (choose x)) rest choose final (sym step ∙ eq))
+      ]
+
+-- Project a semantic slot and its edit separately. Equal runtime tags
+-- do not require the respective source values to take the same branch.
+mod _ {V T : Type 0} (view : V → T) where
+  view-at : (xs : List V) (i : ℕ) (x : V) → HasAt xs i x → HasAt (mapView view xs) i (view x)
+  view-at [] i x at = grind_qf
+  view-at (y ∷ ys) natZero x at = grind_qf
+  view-at (y ∷ ys) (natSucc i) x at = view-at ys i x at
+
+  view-slot : (xs : List V) (i : ℕ) (x : V) (choice : Option V) → HasAt xs i x →
+      applySlot (mapView view xs) i (editView view choice) ≡ mapView view (applySlot xs i choice)
+  view-slot [] i x choice at = grind_qf
+  view-slot (y ∷ ys) natZero x none at = refl
+  view-slot (y ∷ ys) natZero x (some z) at = refl
+  view-slot (y ∷ ys) (natSucc i) x choice at =
+      rw (slot-skip (mapView view ys) i (editView view choice) (view y),
+          slot-skip ys i choice y, view-slot ys i x choice at) refl
+
+pub eval-update-edit_slot-returns-clause-pathless {𝓁} : eval-update-edit_slot-returns-clause-pathless-goal {𝓁}
+eval-update-edit_slot-returns-clause-pathless g it =
+    let items = it.args.items in
+    let i = it.args.index in
+    let current = it.element-value.value in
+    let r = it.visit-choice.result in
+    let at : HasAt items i current = grind_qf in
+    let actual : it.match-choice.value ≡ slotResult items i r = grind_qf in
+    (current, r, at, grind_qf, actual, λ V view xs x choose seen selected supplied.
+        let observed : HasAt items i (view x) = rw seen (view-at view xs i x selected) in
+        let next = applySlot xs i (choose x) in
+        let saved : it.match-choice.value ≡ Ok (mapView view next) =
+            rw (actual, seen, supplied, view-slot view xs i x (choose x) selected) refl in
+        (grind_qf, next, refl, saved, λ rest final tail.
+            let complete : update xs (i ∷ rest) choose ≡ some final =
+                rw (slot-selected xs i choose x selected) (trace-update next rest choose final tail) in
+            update-trace xs (i ∷ rest) choose final complete))
+
+pub eval-update-first_result-returns-clause-capture {𝓁} : eval-update-first_result-returns-clause-capture-goal {𝓁}
+eval-update-first_result-returns-clause-capture g it =
+    let saved : it.args.slot.new ≡ firstChoice (it.args.value ∷ []) = grind_qf in
+    (saved, grind_qf)
+
+-- Witnesses identify the visited values, not just the two indices.
+-- Both right-hand sides below are successful and finite.
+abbrev edit-input : List ℕ
+edit-input = 10 ∷ 20 ∷ 30 ∷ 40 ∷ []
+
+abbrev erase-slot : ℕ → Option ℕ
+erase-slot _ = firstChoice []
+
+abbrev increment-slot : ℕ → Option ℕ
+increment-slot x = firstChoice (natSucc x ∷ 0 ∷ [])
+
+abbrev EditExample : List ℕ → (ℕ → Option ℕ) → List ℕ → Type 0
+EditExample keys choose final =
+    EditTrace edit-input keys choose final × update edit-input keys choose ≡ some final
+
+edit-example : (keys : List ℕ) (choose : ℕ → Option ℕ) (final : List ℕ) →
+    EditTrace edit-input keys choose final → EditExample keys choose final
+edit-example keys choose final trace = (trace, trace-update edit-input keys choose final trace)
+
+edit-forward : EditExample (0 ∷ 1 ∷ []) erase-slot (20 ∷ 40 ∷ [])
+edit-forward = edit-example (0 ∷ 1 ∷ []) erase-slot (20 ∷ 40 ∷ []) (10, refl, (30, refl, refl))
+
+edit-reverse : EditExample (1 ∷ 0 ∷ []) erase-slot (30 ∷ 40 ∷ [])
+edit-reverse = edit-example (1 ∷ 0 ∷ []) erase-slot (30 ∷ 40 ∷ []) (20, refl, (10, refl, refl))
+
+edit-repeat : EditExample (0 ∷ 0 ∷ []) erase-slot (30 ∷ 40 ∷ [])
+edit-repeat = edit-example (0 ∷ 0 ∷ []) erase-slot (30 ∷ 40 ∷ []) (10, refl, (20, refl, refl))
+
+edit-replace : EditExample (0 ∷ 0 ∷ []) increment-slot (12 ∷ 20 ∷ 30 ∷ 40 ∷ [])
+edit-replace = edit-example (0 ∷ 0 ∷ []) increment-slot (12 ∷ 20 ∷ 30 ∷ 40 ∷ []) (10, refl, (11, refl, refl))
+
+-- The two visits have identical integer tags. The semantic values still
+-- choose different actions: delete zero, then replace one with two.
+abbrev choose-edit : ℕ → Option ℕ
+choose-edit natZero = none
+choose-edit (natSucc n) = some (natSucc (natSucc n))
+
+edit-erasure : int-tag 0 ≡ int-tag 1 ×
+    editView int-tag (choose-edit 0) ≡ none × editView int-tag (choose-edit 1) ≡ some (int-tag 2) ×
+    EditTrace (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit (2 ∷ 2 ∷ []) ×
+    update (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit ≡ some (2 ∷ 2 ∷ [])
+edit-erasure =
+    let trace : EditTrace (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit (2 ∷ 2 ∷ []) =
+        (0, refl, (1, refl, refl)) in
+    (refl, refl, refl, trace, trace-update (0 ∷ 1 ∷ 2 ∷ []) (0 ∷ 0 ∷ []) choose-edit (2 ∷ 2 ∷ []) trace)
+
+pub eval-calls-signature_matches-returns-clause-matches {𝓁} : eval-calls-signature_matches-returns-clause-matches-goal {𝓁}
+eval-calls-signature_matches-returns-clause-matches it =
+    grind_qf (text_eq-eq it.fields_of-def.name it.args.name.now)
+
+-- Search from the end of a definition block, retaining the prefix
+-- through the selected definition and excluding every later match.
+absent-definition : {V : Type 0} (want : ScopeSymbol) (d : RecDef V) (later : List (RecDef V)) →
+    (defSymbol d ≡ want → ⊥) → (Visible want (exports later) → ⊥) →
+    Visible want (exports (d ∷ later)) → ⊥
+absent-definition want (RecEntry name args body) later miss rest seen =
+    elim seen [ inl hit ↦ miss hit | inr more ↦ rest more ]
+
+pub eval-calls-definition-search-init {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-calls-definition-search-init-goal {𝓁}
+eval-calls-definition-search-init g it = ([], sym (append-nil it.args.defs.now), λ impossible. impossible)
+
+pub eval-calls-definition-search-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-calls-definition-search-preserved-goal {𝓁}
+eval-calls-definition-search-preserved g it =
+    let (later, split, absent) = it.search.invariant in
+    let d = it.in-Some.field-0.0.now in
+    let rest = it.in-Some.field-0.1.now in
+    (d ∷ later, grind_qf (append_assoc rest (d ∷ []) later),
+        absent-definition (signature it.args.name.now it.args.arity) d later (λ hit. grind_qf) absent)
+
+-- The production search excludes exactly the symbols that could shadow
+-- the capture in the independent definition model.
+no-shadow : {V : Type 0} (want : ScopeSymbol) (ds : List (RecDef V)) →
+    (Visible want (exports ds) → ⊥) → Shadows defSymbol want ds → ⊥
+no-shadow want [] miss shadow = shadow
+no-shadow want (RecEntry name args body ∷ ds) miss shadow =
+    elim shadow [ inl found ↦ miss (inl found) | inr more ↦ no-shadow want ds (λ hit. miss (inr hit)) more ]
+
+no-export : {V : Type 0} (want : ScopeSymbol) (ds : List (RecDef V)) →
+    (Shadows defSymbol want ds → ⊥) → Visible want (exports ds) → ⊥
+no-export want [] miss found = found
+no-export want (RecEntry name args body ∷ ds) miss found =
+    elim found [ inl hit ↦ miss (inl hit) | inr more ↦ no-export want ds (λ hit. miss (inr hit)) more ]
+
+pub eval-calls-definition-returns-clause-lexical {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-calls-definition-returns-clause-lexical-goal {𝓁}
+eval-calls-definition-returns-clause-lexical g it =
+    let (later, split, absent) = it.search.invariant in
+    elim it.after-search.branch [
+      | inl end ↦ (λ miss. grind (lengths), λ hit found. grind_qf)
+      | inr hit ↦ (λ miss. grind_qf, λ entry found.
+          let want = signature it.args.name.now it.args.arity in
+          let captured : Captured defSymbol want it.args.defs.now it.args.parent entry.0.now entry.1.now entry.2 =
+              (hit.in-Some.field-0.1.now, later, grind_qf, grind_qf, grind_qf, no-shadow want later absent, grind_qf) in
+          let (before, after, same, visible, original, clear, outer) = captured in
+          (outer, (before, after, visible, original, same, no-export want after clear)))
+    ]
+
+-- Each activation is interpreted at the lexical closure. The caller can
+-- have an arbitrary local stack. A zero-argument call must discard it.
+mod _ {D T A : Type 0} (body : D) (finish : D → List T → List A)
+    (prefix : ℕ → D → List T → List A) where
+  frame-unfold : (n : ℕ) (out : List A) → FrameTrace body finish prefix n out →
+      out ≡ recursion body (λ d. finish d []) (λ k d. prefix k d []) n
+  frame-unfold natZero out base = base
+  frame-unfold (natSucc n) out (tail, order, visits) =
+      order ∙ ap (λ xs. prefix n body [] ++ xs) (frame-unfold n tail visits)
+
+  frame-fold : (n : ℕ) (out : List A) →
+      out ≡ recursion body (λ d. finish d []) (λ k d. prefix k d []) n →
+      FrameTrace body finish prefix n out
+  frame-fold natZero out base = base
+  frame-fold (natSucc n) out step =
+      let tail = recursion body (λ d. finish d []) (λ k d. prefix k d []) n in
+      (tail, step, frame-fold n tail refl)
+
+-- Compose lookup and unfolding. A trace under the returned frame has
+-- exactly the stream obtained by closing the body over the definition
+-- prefix and its original parent, independently of any caller frames.
+recursion-closure : {D K P B T A : Type 0} (key : D → K) (name : K) (defs : List D)
+    (outer : P) (selected : D) (scope : List D) (parent : P) (body : D → B)
+    (finish : List D → P → B → List T → List A) (prefix : List D → P → ℕ → B → List T → List A)
+    (n : ℕ) (out : List A) → Captured key name defs outer selected scope parent →
+    FrameTrace (body selected) (finish scope parent) (prefix scope parent) n out →
+    (before later : _) × key selected ≡ name × defs ≡ (before ++ (selected ∷ [])) ++ later ×
+        (Shadows key name later → ⊥) × out ≡ recursion (body selected)
+            (λ d. finish (before ++ (selected ∷ [])) outer d [])
+            (λ k d. prefix (before ++ (selected ∷ [])) outer k d []) n
+recursion-closure key name defs outer selected scope parent body finish prefix n out capture visits =
+    let (before, later, hit, visible, split, clear, original) = capture in
+    (before, later, hit, rw (sym visible) split, clear, rw (sym visible, sym original)
+        (frame-unfold (body selected) (finish scope parent) (prefix scope parent) n out visits))
+
+pub eval-machine-restart-returns-clause-lexical {𝓁} : eval-machine-restart-returns-clause-lexical-goal {𝓁}
+eval-machine-restart-returns-clause-lexical g it =
+    let reset : it.args.locals.new ≡ it.args.bound = grind_qf in
+    (refl, reset, λ A finish prefix n tail empty.
+        let fresh = reset ∙ empty in
+        (rw (fresh) refl, λ visits.
+            let remainder : tail ≡ recursion it.args.body (λ d. finish d []) (λ k d. prefix k d []) n =
+                frame-unfold it.args.body finish prefix n tail visits in
+            let rank : n + 1 ≡ natSucc n = grind_qf in
+            rw rank (frame-fold it.args.body finish prefix (natSucc n) (prefix n it.args.body it.args.locals.new ++ tail)
+              (rw (fresh, remainder) refl))))
+
+abbrev lexical-base : List ℕ → List ℕ → Stream ℕ
+lexical-base captured locals = readSlot 0 (locals ++ captured) 0
+
+abbrev silent-call : ℕ → List ℕ → List ℕ → Stream ℕ
+silent-call _ _ _ = []
+
+recursion-capture : FrameTrace (1 ∷ []) lexical-base silent-call 2 (emit 1 ∷ []) ×
+    recursion (1 ∷ []) (λ d. lexical-base d []) (λ k d. silent-call k d []) 2 ≡ emit 1 ∷ [] ×
+    lexical-base (1 ∷ []) (2 ∷ []) ≡ emit 2 ∷ [] × lexical-base (3 ∷ []) [] ≡ emit 3 ∷ []
+recursion-capture = (frame-fold (1 ∷ []) lexical-base silent-call 2 (emit 1 ∷ []) refl, refl, refl, refl)
+
+abbrev counted-call : ℕ → List ℕ → List ℕ → Stream ℕ
+counted-call n _ _ = emit (natSucc n) ∷ []
+
+recursion-order : FrameTrace (7 ∷ []) lexical-base counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) ×
+    recursion (7 ∷ []) (λ d. lexical-base d []) (λ k d. counted-call k d []) 0 ≡ emit 7 ∷ []
+recursion-order = (frame-fold (7 ∷ []) lexical-base counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) refl, refl)
