@@ -195,6 +195,11 @@ They cover 11 names. The guarantees for `finites` and `normals` concern only som
 AnTT rejects losing `arrays` on a null probe or dropping maps from `iterables`.
 These contracts give no credit for `select(f)`.
 
+A [null leaf](../src/json.rt) has two slots. A close event has one.
+AnTT rejects a dropped null, reversed width and premature completion of a
+[projection](../src/json/event_plan.rt) requiring value length.
+We check slots before erasure and test exact paths and payloads.
+
 We check [dispatch](../docs/semantics.md) separately. The full evaluator, stack machine,
 planner shortcuts, divergence, parsing, effects outside consumer state,
 worker scheduling and the full update rule remain open.

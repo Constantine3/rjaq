@@ -153,6 +153,7 @@ src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca5
 src/index.rt	impl Slice::text	0	6	1	e5046aca7e1f9f4cf6f85593d07d3f06c51830fe6581701bf4430c44cd04e310
 src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4943300c11c262
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
+src/json.rt	event	0	1	0	cdd4d832fa2ca13bc86d36202f32a38aa9c3e81f0abce78fb4983d87d01f9135
 src/json.rt	impl < 'a > Embedded < 'a >::new	0	3	0	671e23992b2c797600e45b5b5dff0f5b87247f808f2f9c03a0f46a9d7e63c417
 src/json.rt	impl < R : Read + Drop > Stream < R >::new	0	4	0	be74122879d51f0ac6840792e7df6f07b679eb92edd9921797b071e160babe69
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
@@ -169,6 +170,7 @@ src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
+src/json/event_plan.rt	impl EventPlan::output	0	6	0	989c738a26e4d079e656a8ad8dc23812e33acb60ac536c62b50ab31966c06f47
 src/json/events.rt	impl Events::new	0	6	1	003e44f1a6ba7693131b61e1f71226d59fa22eb7c2ed8e76b1a469d4e3b2a29a
 src/json/events.rt	impl Events::planned	0	5	1	2724d134141db9a42904dabeee39ea8213441b4f0ad1a454ae9113289bfe51d8
 src/json/events.rt	impl Events::recovering	0	1	1	584f509ae017911bc6ef9eb22492aea8066c1ae66f8cb2c361915fc338a04339
