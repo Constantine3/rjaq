@@ -2,7 +2,7 @@
 from pathlib import Path
 from datetime import datetime,timezone
 from statistics import median
-import argparse,json,os,sys,tempfile,platform
+import argparse,os,sys,tempfile
 import run as R
 import read
 

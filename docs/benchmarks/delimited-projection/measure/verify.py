@@ -4,7 +4,7 @@ import random
 from hashlib import sha256
 from pathlib import Path
 from itertools import product
-import argparse, os, subprocess, tempfile
+import argparse, subprocess, tempfile
 
 
 def digest(blob):
