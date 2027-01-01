@@ -68,6 +68,7 @@ class Evidence(unittest.TestCase):
                 for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt",
                              "src/eval/update.rt", "src/eval/paths.rt", "src/builtins.rt",
                              "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
+                             "src/validate.rt", "src/tests.rt",
                              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py"):
                     altered = snapshot.copy()
                     altered[path] = original(path).decode() + "\n"

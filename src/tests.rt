@@ -292,6 +292,27 @@ fn check(code: &str, input: &str, want: &[&str]) {
 
 #[test]
 #[unconfined]
+fn static_names_use_the_enclosing_context_before_input() {
+    check("1 as $x | label $x | $x, break $x, 3", "null", &["1"]);
+    check("def f(g): g; def f: 42; f(f)", "null", &["42"]);
+    check("def f($x; g): $x, g; f(1; 2)", "null", &["1", "2"]);
+    for (code, error) in [
+        ("label $x | $x", "undefined variable: $x"),
+        ("1 as $x | break $x", "undefined label: $x"),
+        ("$x as $x | $x", "undefined variable: $x"),
+        ("(1 as $x | $x),$x", "undefined variable: $x"),
+        ("def f: .; f(1)", "undefined filter: f/1"),
+        ("def f(g): g; g", "undefined filter: g/0"),
+        ("def f($x): $x; $x", "undefined variable: $x"),
+        ("def f: g; def g: .; f", "undefined filter: g/0"),
+    ] {
+        // The malformed input must never replace the scope diagnostic.
+        assert_eq!(run(code, "{").unwrap_err(), error);
+    }
+}
+
+#[test]
+#[unconfined]
 fn jq_builtin_discovery_is_independent_of_lexical_scope() {
     // jq 1.8.2 tests/jq.test, lines 2157–2171. Check the negative
     // arity without relying on uppercase stream membership.

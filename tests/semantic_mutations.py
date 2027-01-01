@@ -21,8 +21,16 @@ TARGETS = {
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
+    "scope": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
+    "scope2": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
+    "binding": ("src/eval.rt", "eval-local_lookup", "returns-clause-nearest"),
+    "binding2": ("src/eval.rt", "eval-bind_step", "returns-clause-scoped"),
 }
 LOCAL = {
+    "binding2",
+    "binding",
+    "scope2",
+    "scope",
     "prepared",
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
@@ -44,6 +52,18 @@ MUTANTS = [
     ("prepared", "deferred-key-read",
      "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
      "=> Ok(Err(Signal::Diagnostic(d, Origin::Input(log)))),"),
+    ("scope", "ignored-arity",
+     "(Name::Filter(a, i), Name::Filter(b, j)) => *a == *b && *i == *j,",
+     "(Name::Filter(a, _), Name::Filter(b, _)) => *a == *b,"),
+    ("scope2", "mixed-namespaces",
+     "(Name::Label(a), Name::Label(b)) => *a == *b,",
+     "(Name::Label(a), Name::Label(b)) | (Name::Var(a), Name::Label(b)) => *a == *b,"),
+    ("binding", "lost-nearest",
+     "if key == name { break Some(value); }",
+     "if key == name { break Some(value).filter(|_| false); }"),
+    ("binding2", "bound-as-input",
+     "Ok(value) => next(Ok(((context, input), value))),",
+     "Ok(value) => next(Ok(((context, value), value))),"),
 ]
 
 

@@ -64,6 +64,32 @@ printf 'null\n' | rjaq -c '[empty, .]'
 给出 `empty`、`select` 和 `map` 的派生方式。rjaq 使用直接求值分支和优化调用。
 更新操作的值访问顺序可能与收集路径后更新不同。普通求值证明不计入更新、规划优化或多核执行的覆盖率。
 
+## 读取输入前的静态作用域
+
+[第 3.4 节和附录 B](https://arxiv.org/pdf/2403.20132v2)给出
+[自由符号](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/wf.md)的定义。
+在不含模块且已完成名称解析的片段中，[`check`](../src/validate.rt) 以宿主提供的变量为初始作用域。
+[命令行](../src/cli.rt)提供 `$ARGS`、`$ENV` 及 `--arg`、`--argjson`、
+`--rawfile`、`--slurpfile` 指定的名称。过滤器的初始上下文包含
+[`eval::accepts`](../src/eval/calls.rt) 接受的签名，包括[值、数学和外部格式过滤器](../src/builtins.rt)。
+证明以注册表的实际答复为前提。
+
+[`Closed`](../specs/Lib.antt) 分开检查变量和跳转标签。
+对恒等、空结果、字面量、变量、跳转、标签、单变量绑定、逗号和管道组成的表达式，
+`check` 和 `visit` 成功当且仅当没有自由符号。在 `f as $x | g` 中，
+`f` 使用原来的上下文，`g` 使用扩展后的上下文。每次 `visit` 成功返回时都恢复完整的入口栈，
+包括原有顺序和重复项。提前出错时不要求恢复。
+
+局部过滤器有单独的[证明](../proofs/Lib.antt)。每条定义的主体能看到自身签名和形参，后续表达式只能看到签名。
+`check_call` 同时匹配名称与参数个数，未匹配时才查询注册表。局部匹配成功且实参属于上述片段时，
+`visit` 在调用方上下文中检查实参。这些证明不覆盖模块加载、解构语义、运行时查找和递归。
+
+输入 `null` 时，`1 as $x | label $x | $x, break $x, 3` 输出 `1`，
+`def f(g): g; def f: 42; f(f)` 输出 `42`。[命令行测试](../tests/flags.py)保持标准输入打开且不写入字节。
+`1 as $x | break $x` 和 `def f: .; f(1)` 均以状态码 3 退出，标准输出为空。
+把变量当作标签或忽略参数个数都能通过编译，但会违反 `same_symbol` 的 `symbol` 证明义务。
+[#836](https://github.com/Constantine3/rjaq/issues/836) 在 10 个函数上增加 17 条子句，其中有 5 个新增辅助函数。规则计分不变。
+
 ## 首批生产证明
 
 语义覆盖率为 7/13（53.85%）。[AnTT 模型](../proofs/Semantics.antt)定义有限 JSON 树、绑定栈及有序结果。
@@ -113,6 +139,37 @@ printf 'null\n' | rjaq -c '[empty, .]'
 外围匹配分支由源码检查和原生回归覆盖。[`machine::run`](../src/eval/machine.rt)
 中单独处理拼接和管道的分支、`codepoints` 快速路径、规划优化、不终止的过滤器及
 消费者状态以外的副作用均不在证明范围内。
+
+## 单变量的查找与绑定
+
+[#837](https://github.com/Constantine3/rjaq/issues/837) 对应的
+[表 5 规则](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L61-L72)
+采用词法绑定。[模型](../proofs/Semantics.antt)从最新的变量帧开始编号。
+输入为 `null` 时，`1 as $x | $x as $y | ((2 as $x | [$x,$y]),$x)` 依次输出 `[2,1]` 和 `1`。
+内层同名变量遮蔽外层变量，兄弟分支仍使用原有环境。
+
+[`Env::variable`](../src/eval.rt) 沿父链向 `local_lookup` 提供变量帧。
+`nearest` 子句记录每次读取，直到首次匹配或读完。
+[`nearest-index`](../proofs/Lib.antt) 证明，无论未读后缀中有哪些帧，即使有另一个同名绑定，
+命中的值也与 `lookup` 在已解析栈下标处的结果一致。
+`eval` 的 `Expr::Var` 分支与 [`product::each`](../src/eval/product.rt) 的 `atom` 快捷路径都使用这项查找。
+
+对于 `f as $x | g`，两个 `Expr::Bind` 分支都在外层作用域中运行来源。
+`bind_step` 的 `scoped` 子句区分原输入和绑定值，原样传递来源发出的信号。
+成功时，`bind_in` 为绑定体压入一个 `Pattern::Var` 帧。
+`run-bind` 在有限流上把这些步骤组合成 `bindAs`。
+在 `eval` 路径上，`run-bind-eval` 允许来源直接返回第一个未处理的信号。
+当消费者在错误和跳转处停止时，只需处理截至该信号的前缀。
+输入为 `10` 时，`((1,error("E"),2) as $x | . + $x) + 0` 进入笛卡尔积路径。
+持续接收的原生消费者依次观察到 `11`、错误和 `12`。CLI 输出 `11` 后以状态码 `5` 退出。
+消费者要求停止时，剩余事件不会再执行。
+
+证明假设名称的作用域合法、帧读取忠实反映父链、递归调用实现了各操作数的结果流。
+[源码检查](../tests/semantic_coverage_checks.py)核对适配器的接线。
+[CLI 回归](../tests/flags.py)与原生测试检查可能共用模型标签的具体载荷。
+丢弃命中结果或用绑定值替代原输入的变异都必须能编译，并在各自的子句上失败。
+本项新增两份生产函数合约，不改变首批 13 条规则的计分。
+导入、宿主变量、单变量以外的模式、过滤器实参、递归执行、折叠与更新另行核验。
 
 ## 收集有限数组的结果
 

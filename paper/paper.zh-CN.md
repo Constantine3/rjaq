@@ -148,6 +148,19 @@ stop       emit(1) fault(19) fault(17)
 表 1 中的[负向对照](../tests/semantic_mutations.py)引入了能通过编译的缺陷，例如颠倒分支顺序或吞掉信号。
 每项都必须在预期的证明义务上失败。
 
+### 单变量绑定
+
+按 [[1]](https://arxiv.org/pdf/2403.20132v2) 的表 5，`f as $x | g` 在原输入上运行绑定体。
+[查找循环](../src/eval.rt)记录读取的变量帧。假设帧按词法顺序提供，
+即使更早的帧中有同名变量，[`nearest-index`](../proofs/Lib.antt) 仍能确定首次命中的栈下标。
+假设各操作数的运行有限，`run-bind` 为每个成功值扩展环境，并按序转发错误和跳转。
+帧适配器和具体载荷的正确性仍是前提，由源码检查与原生测试核对。
+
+在 `[10,20]` 上，[CLI 用例](../tests/flags.py) `(0,1) as $x | [., $x]` 依次输出
+`[[10,20],0]` 和 `[[10,20],1]`。改用绑定值作输入后，结果变为 `[0,0]` 和 `[1,1]`。
+两次执行的退出码都是 `0`。该变异在 `scoped` 子句上失败。
+这项补充核验不改变首批 13 项清单。
+
 ### 捕获主体错误
 
 `jq.catch` 将表 5 的逐项语义与表 3 的新标签结合。[模型](../proofs/Semantics.antt)用私有标记表示处理器结束。
@@ -196,6 +209,12 @@ stop       emit(1) fault(19) fault(17)
 [清单](../scripts/semantic-rules.json)统计语言规则和精化义务。
 恒等、逗号和管道遵循表 5。`empty` 由[函数库](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1)定义。
 只有模型定义的规则不计入分子。函数合约另行统计。
+
+[静态检查器](../src/validate.rt)单独验证[附录 B](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/wf.md)中的条件。
+对已完成名称解析的 [`Fragment`](../specs/Lib.antt)，`visit` 接受表达式当且仅当它相对于入口上下文闭合。
+在 `$x as $x | $x` 中，来源仍需外层绑定。成功时恢复原栈，提前出错时可能保留扩展。
+局部过滤器检查以注册表答复为前提。把变量当作标签或忽略参数个数都会违反 `same_symbol` 的 `symbol` 子句。
+静态验证结果不增加规则计分。
 
 [选择器](../src/builtins.rt)合约区分已知名称未命中和未知名称。
 合约覆盖 11 个名称，对 `finites` 和 `normals` 的保证仅涉及部分类型标签。

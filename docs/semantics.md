@@ -70,6 +70,35 @@ derive `empty`, `select` and `map`. rjaq has direct evaluator cases and optimize
 An implementation of an update can visit values in a different order from a path collector.
 A proof for ordinary evaluation gives no credit for updates, a planner shortcut or a worker.
 
+## Static scope before input
+
+[Section 3.4 and Appendix B](https://arxiv.org/pdf/2403.20132v2) describe
+[free symbols](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/wf.md).
+After module-free resolution, [`check`](../src/validate.rt) starts with the supplied variables.
+The [CLI](../src/cli.rt) supplies `$ARGS`, `$ENV` and names from `--arg`, `--argjson`,
+`--rawfile` and `--slurpfile`. For filters the initial context includes the signatures
+accepted by [`eval::accepts`](../src/eval/calls.rt), including [value, math and external format
+filters](../src/builtins.rt). We take the registry response as given.
+
+[`Closed`](../specs/Lib.antt) checks variables and label targets in distinct namespaces.
+For identity, empty, literals, variables, breaks, labels, single-variable bindings, comma and
+pipe, `check` and `visit` succeed exactly when no symbol is free. In `f as $x | g`,
+`f` sees the old context and `g` sees the extension. Every successful `visit` restores
+the entire entry stack, including order and duplicates. An early error need not restore it.
+
+Separate [proofs](../proofs/Lib.antt) cover local filters. Each definition sees its own
+signature and parameters. Only the signatures reach the continuation. `check_call` compares
+both name and argument count and consults the registry on a miss. For a local match,
+`visit` checks arguments in the caller's context when they belong to the fragment above.
+These obligations exclude module loading, destructuring semantics, runtime lookup and recursion.
+
+On `null`, `1 as $x | label $x | $x, break $x, 3` emits `1` and
+`def f(g): g; def f: 42; f(f)` emits `42`. The [CLI tests](../tests/flags.py) keep stdin open
+without sending bytes. `1 as $x | break $x` and `def f: .; f(1)` exit 3 with empty stdout.
+Accepting a variable as a label or ignoring arity compiles but violates `same_symbol`'s
+`symbol` obligation. [#836](https://github.com/Constantine3/rjaq/issues/836) adds 17 clauses
+on 10 functions, including 5 new helpers. It adds no rule credit.
+
 ## First production proofs
 
 Semantic coverage is 7/13 (53.85%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
@@ -128,6 +157,39 @@ stream interpretations. The surrounding match arms are checked by source inspect
 native regressions. The separate comma and pipe branches in [`machine::run`](../src/eval/machine.rt)
 are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
 and effects outside the consumer state.
+
+## Looking up and binding one variable
+
+For [#837](https://github.com/Constantine3/rjaq/issues/837), the
+[Table 5 rules](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L61-L72)
+use a lexical binding. The [model](../proofs/Semantics.antt) numbers variable frames from the
+newest. On `null`, `1 as $x | $x as $y | ((2 as $x | [$x,$y]),$x)` produces `[2,1]` and `1`.
+The inner name shadows the outer one, while the sibling sees the original environment.
+
+[`Env::variable`](../src/eval.rt) supplies variable frames to `local_lookup` in parent order.
+Its `nearest` clause records each read through the first matching name or exhaustion.
+[`nearest-index`](../proofs/Lib.antt) shows that the hit agrees with `lookup` at the resolved
+slot for any unread suffix. This includes another binding of the same name.
+`Expr::Var` in `eval` and the `atom` shortcut in [`product::each`](../src/eval/product.rt)
+both use that lookup.
+
+For `f as $x | g`, both `Expr::Bind` branches run the source in the outer scope.
+The `scoped` clause of `bind_step` keeps the original input separate from the bound value
+and passes producer signals through. On success, `bind_in` pushes one `Pattern::Var`
+frame for the body. `run-bind` composes the steps into `bindAs` for finite streams.
+For `eval`, `run-bind-eval` allows the source to return its first unhandled signal
+directly. The prefix through that signal suffices when the consumer stops on faults and jumps.
+On input `10`, `((1,error("E"),2) as $x | . + $x) + 0` takes the product path.
+A continuing native consumer observes `11`, the fault and `12`. The CLI writes `11`
+and exits with status `5`. A consumer stop skips the remaining events.
+
+The proof assumes well-scoped names, a faithful frame reader and recursive calls that realize
+their operand streams. [Source checks](../tests/semantic_coverage_checks.py) pin the adapters.
+[CLI regressions](../tests/flags.py) and native tests check concrete payloads that can share
+a model tag. Losing a hit or substituting the bound value for the original input must compile
+and fail the corresponding clause. This adds two production contracts outside the initial
+13 rules. Imports, host variables, patterns beyond a single name, filter arguments, recursive
+execution, folds and updates remain separate.
 
 ## Collecting a finite array
 

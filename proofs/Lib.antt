@@ -80,6 +80,14 @@ from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as j
 from Rattle.rjaq.crate.proofs.Semantics use Outcome, fault, jump, observe
 from RattleGenerated.Prelude use Err, ◌⊎◌
 from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
+from Rattle.rjaq.crate.needs use eval-local_lookup-frames-preserved-goal,
+    eval-local_lookup-returns-clause-nearest-goal
+from Rattle.rjaq.specs use Searched
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.rjaq.crate.proofs.Semantics use frameValues, Resolves, lookup as stackLookup, bindAs, Filter, readSlot, read-hit, bind-sibling, commaFilter
+from Rattle.rjaq.crate.needs use eval-bind_step-returns-clause-scoped-goal
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_cmp_itself, same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use nat_cmp
 from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
 from Rattle.rjaq.crate.needs use eval-calls-map_array-returns-clause-collection-goal,
     eval-calls-map_array-rows-preserved-goal,
@@ -114,6 +122,32 @@ from RattleGenerated.Prelude use Result, Ok, ⊤, Lift
 from Rattle.rjaq.crate.needs use
     builtins-as_string-returns-clause-encoded-goal,
     builtins-json_text-returns-clause-encoded-goal
+
+from native.List use take-append_of_le
+from Rattle.rjaq.types use validate-Name as ScopeName, parser-Expr-list-view-back
+from Rattle.rjaq.specs use ScopeSymbol, signature, destination, variable, symbol, symbols
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.rjaq.crate.needs use
+    validate-check-hosts-preserved-goal,
+    validate-check-returns-clause-closed-goal,
+    validate-declare-parts-init-goal,
+    validate-declare-parts-preserved-goal,
+    validate-declare-returns-clause-prefix-goal,
+    validate-define-prove-goal,
+    validate-parameters-params-init-goal,
+    validate-parameters-params-preserved-goal,
+    validate-parameters-returns-clause-context-goal,
+    validate-same_symbol-returns-clause-symbol-goal,
+    validate-visit-loop-d-init-goal,
+    validate-visit-loop-d-preserved-goal,
+    validate-visit-prove-goal,
+    validate-visit-returns-clause-closed-goal,
+    validate-visit-returns-clause-local_call-goal,
+    validate-visit-returns-clause-restored-goal,
+    validate-visit-returns-in_err-check_call-clause-local_call-goal,
+    validate-visit-returns-in_err-visit-2-clause-local_call-goal,
+    validate-visit-returns-in_err-visit-8-clause-closed-goal,
+    validate-visit-returns-in_err-visit-clause-closed-goal
 
 from Rattle.rjaq.crate.needs use eval-paths-key_result-returns-clause-dispatch-goal
 
@@ -1595,3 +1629,305 @@ catch-error = run-catch CatchHandler handler-example CatchRecord (Err (Explicit 
     (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ []) (λ v _ step. step) error-finish
     (emit (Ok 1) ∷ fault (Ok 17) ∷ emit (Ok 2) ∷ []) []
     (inl (1 ∷ [], catch-first, record { lower = ((refl, inl (17, refl, refl)), refl) }))
+
+-- Spellings compare by all UTF-8 bytes. The reference symbol keeps its
+-- namespace and, for a filter, arity even when those bytes coincide.
+abbrev spelling : ScopeSymbol → List ℕ
+spelling (variable n) = n
+spelling (destination n) = n
+spelling (signature n _) = n
+
+pub validate-same_symbol-returns-clause-symbol {𝓁} : validate-same_symbol-returns-clause-symbol-goal {𝓁}
+validate-same_symbol-returns-clause-symbol known =
+    grind_qf (text_eq-eq (spelling (symbol known.args.entry.now)) (spelling (symbol known.args.want.now)))
+
+symbols-snoc : (ctx : List ScopeName) (x : ScopeName) →
+    symbols (ctx ++ (x ∷ [])) ≡ symbols ctx ++ (symbol x ∷ [])
+symbols-snoc [] x = refl
+symbols-snoc (a ∷ ctx) x = ap (λ tail. symbol a ∷ tail) (symbols-snoc ctx x)
+
+pub validate-declare-parts-init {𝓁} : validate-declare-parts-init-goal {𝓁}
+validate-declare-parts-init known = take-length known.args.scope.old
+
+pub validate-declare-returns-clause-prefix {𝓁} : validate-declare-returns-clause-prefix-goal {𝓁}
+validate-declare-returns-clause-prefix known = grind (take_left, take-length)
+
+pub validate-visit-loop-d-init {𝓁} : validate-visit-loop-d-init-goal {𝓁}
+validate-visit-loop-d-init known = grind (take-length)
+
+pub validate-declare-parts-preserved {𝓁} : validate-declare-parts-preserved-goal {𝓁}
+validate-declare-parts-preserved known = grind (take-take, lengths)
+
+pub validate-visit-loop-d-preserved {𝓁} : validate-visit-loop-d-preserved-goal {𝓁}
+validate-visit-loop-d-preserved known = grind (lengths, take-append_of_le, symbols-snoc, append_assoc)
+
+pub validate-visit-returns-clause-restored {𝓁} : validate-visit-returns-clause-restored-goal {𝓁}
+validate-visit-returns-clause-restored known = grind (take_left, take-length)
+
+-- Label body and single-variable binding body errors use the extended context.
+pub validate-visit-returns-in_err-visit-clause-closed {𝓁} :
+    validate-visit-returns-in_err-visit-clause-closed-goal {𝓁}
+validate-visit-returns-in_err-visit-clause-closed known = grind (symbols-snoc)
+
+pub validate-visit-returns-in_err-visit-8-clause-closed {𝓁} :
+    validate-visit-returns-in_err-visit-8-clause-closed-goal {𝓁}
+validate-visit-returns-in_err-visit-8-clause-closed known = grind (symbols-snoc)
+
+pub validate-visit-returns-clause-closed {𝓁} : validate-visit-returns-clause-closed-goal {𝓁}
+validate-visit-returns-clause-closed known = grind (symbols-snoc)
+
+pub validate-parameters-params-init {𝓁} : validate-parameters-params-init-goal {𝓁}
+validate-parameters-params-init known = grind (take-length)
+
+pub validate-parameters-params-preserved {𝓁} : validate-parameters-params-preserved-goal {𝓁}
+validate-parameters-params-preserved known = grind (symbols-snoc, append_assoc, take-append_of_le, lengths)
+
+pub validate-parameters-returns-clause-context {𝓁} : validate-parameters-returns-clause-context-goal {𝓁}
+validate-parameters-returns-clause-context known = grind (append-nil)
+
+pub validate-define-prove {𝓁} : validate-define-prove-goal {𝓁}
+validate-define-prove known = grind (symbols-snoc, append_assoc)
+
+pub validate-check-hosts-preserved {𝓁} : validate-check-hosts-preserved-goal {𝓁}
+validate-check-hosts-preserved known = grind (symbols-snoc, append_assoc)
+
+pub validate-check-returns-clause-closed {𝓁} : validate-check-returns-clause-closed-goal {𝓁}
+validate-check-returns-clause-closed known = grind (append-nil)
+
+pub validate-visit-prove {𝓁} : validate-visit-prove-goal {𝓁}
+validate-visit-prove known = grind (append-nil)
+
+-- Relate the recursive AST child list to the actual argument slice.
+pub validate-visit-returns-in_err-check_call-clause-local_call {𝓁} :
+    validate-visit-returns-in_err-check_call-clause-local_call-goal {𝓁}
+validate-visit-returns-in_err-check_call-clause-local_call known = grind (parser-Expr-list-view-back)
+
+pub validate-visit-returns-in_err-visit-2-clause-local_call {𝓁} :
+    validate-visit-returns-in_err-visit-2-clause-local_call-goal {𝓁}
+validate-visit-returns-in_err-visit-2-clause-local_call known = grind (parser-Expr-list-view-back)
+
+pub validate-visit-returns-clause-local_call {𝓁} : validate-visit-returns-clause-local_call-goal {𝓁}
+validate-visit-returns-clause-local_call known = grind (parser-Expr-list-view-back)
+
+-- The suffix need not be read. The same index selects the first hit in
+-- every extension of the observed prefix, even if the name recurs there.
+mod _ {ℓ} {H T : Type 0}
+    (read : H → List ℕ → T → H → Type ℓ) (end : H → H → Type ℓ)
+    (name : List ℕ) where
+  nearest-index : (h : H) (seen : List (List ℕ × T)) (r : Option T) (k : H) →
+      Searched read end name h seen r k →
+      (v : T) → r ≡ some v → (i : ℕ) ×
+      ((tail : List (List ℕ × T)) → Resolves name (seen ++ tail) i ×
+          stackLookup (frameValues (seen ++ tail)) i ≡ some v)
+  nearest-index h [] r k scan v hit = absurd (grind_qf (scan.1.lower))
+  nearest-index h ((key, x) ∷ xs) r k (inl got) v hit =
+      (natZero, λ tail. (got.1.lower.0, ap some (grind_qf (got.1.lower.2))))
+  nearest-index h ((key, x) ∷ xs) r k (inr more) v hit =
+      let (i, found) = nearest-index more.0 xs r k more.3 v hit in
+      (natSucc i, λ tail. ((more.2.lower, (found tail).0), (found tail).1))
+
+resolved-at : {T : Type 0} (name : List ℕ) (seen : List (List ℕ × T)) (i : ℕ) (v : T) →
+    Resolves name seen i → stackLookup (frameValues seen) i ≡ some v → HasAt seen i (name, v)
+resolved-at name [] i v missing at = absurd missing
+resolved-at name ((key, x) ∷ xs) natZero v same at = grind_qf
+resolved-at name ((key, x) ∷ xs) (natSucc i) v outer at = resolved-at name xs i v outer.1 at
+
+pub eval-local_lookup-frames-preserved {𝓁} : eval-local_lookup-frames-preserved-goal {𝓁}
+eval-local_lookup-frames-preserved g it =
+    let (done, prefix) = it.frames.invariant in
+    let key = it.in-Some.field-0.0.now in
+    let v = it.in-Some.field-0.1 in
+    (done ++ ((key, v) ∷ []), λ tail r k rest.
+        rw (append_assoc done ((key, v) ∷ []) tail)
+            (prefix ((key, v) ∷ tail) r k
+                (inr (it.borrow-read.new, grind_qf,
+                    record { lower = λ equal. grind_qf (list_cmp_itself nat_cmp key (λ x. grind_qf)) }, rest))))
+
+pub eval-local_lookup-returns-clause-nearest {𝓁} : eval-local_lookup-returns-clause-nearest-goal {𝓁}
+eval-local_lookup-returns-clause-nearest g it =
+    let (done, prefix) = it.frames.invariant in
+    let read : g.F.Value → List ℕ → g.T.Value → g.F.Value → Type _ =
+          λ h key v k. g.F-FnMut.post h tt (some (record { now = key }, v)) k in
+    let end : g.F.Value → g.F.Value → Type _ = λ h k. g.F-FnMut.post h tt none k in
+    let finish : (seen : List (List ℕ × g.T.Value)) →
+          Searched read end it.args.name.now it.args.read.old seen it.after-frames.value it.args.read.new →
+          (v : g.T.Value) → it.after-frames.value ≡ some v →
+          (i : ℕ) × HasAt seen i (it.args.name.now, v) =
+        λ seen scan v hit.
+          let (i, found) = nearest-index read end it.args.name.now it.args.read.old seen
+              it.after-frames.value it.args.read.new scan v hit in
+          let full = found [] in
+          (i, rw (sym (append-nil seen))
+              (resolved-at it.args.name.now (seen ++ []) i v full.0 full.1)) in
+    elim it.after-frames.branch [
+      | inl way ↦
+          let scan = prefix [] it.after-frames.value it.args.read.new
+              (grind_qf, record { lower = grind_qf }) in
+          (done ++ [], scan, finish (done ++ []) scan)
+      | inr way ↦
+          let key = way.in-Some.field-0.0.now in
+          let v = way.in-Some.field-0.1 in
+          let tail = (key, v) ∷ [] in
+          let scan = prefix tail it.after-frames.value it.args.read.new
+              (inl (grind_qf, record { lower =
+                  (same_if_list_cmp nat_cmp key it.args.name.now grind_qf (λ x y eq. grind_qf),
+                   refl, grind_qf) })) in
+          (done ++ tail, scan, finish (done ++ tail) scan)
+    ]
+
+-- In both evaluators the packet carries the same pattern, parent and
+-- body, together with the *original* input. It adds one fresh head
+-- per success. No extension is reused for the next source event.
+mod _ {ℓ} {C A S H E : Type 0}
+    (context : C) (input : A) (env : List A) (source body : Filter A)
+    (raised : A → S) (label : ℕ → S)
+    (send : H → Result ((C × A) × A) S → Result ⊤ E → H → Type ℓ)
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ)
+    (success : (h k : H) (r : Result ⊤ E) (v : A) →
+        send h (Ok ((context, input), v)) r k → Run post (body (v ∷ env) input) h r k)
+    (failure : (h k : H) (r : Result ⊤ E) (v : A) →
+        send h (Err (raised v)) r k → post h (fault v) r k)
+    (transfer : (h k : H) (r : Result ⊤ E) (n : ℕ) →
+        send h (Err (label n)) r k → post h (jump n) r k) where
+
+  run-bind : {start last : H} {answer : Result ⊤ E} →
+      Run (λ h event. Route send (context, input) (Encode raised label event) h)
+          (source env input) start answer last →
+      Run post (bindAs source body env input) start answer last
+  run-bind = run-pipe (context, input) raised label send post
+      (λ v. body (v ∷ env) input) success failure transfer (source env input)
+
+-- Ordinary eval only invokes bind_step for successes. An upstream
+-- exception unwinds directly without visiting the body. Project it into
+-- the same consumer relation without assuming a call to the dispatcher.
+abbrev EvalBinding {ℓ} : {C A H S E : Type 0} →
+    (H → Result ((C × A) × A) S → Result ⊤ E → H → Type ℓ) →
+    (H → Outcome A → Result ⊤ E → H → Type ℓ) →
+    H → Result ((C × A) × A) (A ⊎ ℕ) → Result ⊤ E → H → Type ℓ
+EvalBinding send post h (Ok packet) r k = send h (Ok packet) r k
+EvalBinding send post h (Err signal) r k = post h (Raised signal) r k
+
+mod _ {ℓ} {C A H S E : Type 0}
+    (context : C) (input : A) (env : List A) (source body : Filter A)
+    (send : H → Result ((C × A) × A) S → Result ⊤ E → H → Type ℓ)
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ)
+    (success : (h k : H) (r : Result ⊤ E) (v : A) →
+        send h (Ok ((context, input), v)) r k → Run post (body (v ∷ env) input) h r k)
+    (failed : (h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥)
+    (broke : (h k : H) (n : ℕ) → post h (jump n) (Ok tt) k → ⊥) where
+
+  run-bind-eval : {start last : H} {answer : Result ⊤ E} →
+      Run (λ h event. Route (EvalBinding send post) (context, input) (Encode inl inr event) h)
+          (observe (source env input)) start answer last →
+      Run post (bindAs source body env input) start answer last
+  run-bind-eval {start} {last} {answer} visits =
+      (run-pipe-prefix post failed broke (source env input) (λ v. body (v ∷ env) input)
+          {start = start} {last = last} {result = answer}).0
+        (run-bind context input env (λ _ _. observe (source env input)) body
+            inl inr (EvalBinding send post) post success
+            (λ _ _ _ _ step. step) (λ _ _ _ _ step. step) visits)
+
+-- Relate one production request to the semantic body and arbitrary
+-- remaining source. Read back the actual packet with the slot-zero
+-- filter. The bound value and input can have different interpretations
+-- even if the Rattle model gives both the same tag.
+pub eval-bind_step-returns-clause-scoped {𝓁} : eval-bind_step-returns-clause-scoped-goal {𝓁}
+eval-bind_step-returns-clause-scoped g it =
+    let right : g.C.Value × g.T.Value = (it.args.context, it.args.input) in
+    let observed : (A : Type 0) → (input value : g.T.Value → A) → (signal : g.S.Value → A ⊎ ℕ) →
+            (env : List A) → (body : g.C.Value → Filter A) →
+            (consume : g.F.Value → Outcome A → Result ⊤ g.E.Value → g.F.Value → Type 𝓁) →
+            ((v : g.T.Value) →
+                g.F-FnMut.post it.args.next.old (Ok (right, v)) it.match-item.value it.args.next.new →
+                Run consume (body it.args.context (value v ∷ env) (input it.args.input))
+                    it.args.next.old it.match-item.value it.args.next.new) →
+            ((s : g.S.Value) →
+                g.F-FnMut.post it.args.next.old (Err s) it.match-item.value it.args.next.new →
+                consume it.args.next.old (Raised (signal s)) it.match-item.value it.args.next.new) →
+            (xs : Stream A) → (last : g.F.Value) → (answer : Result ⊤ g.E.Value) →
+            Tail consume (jaq_pipe xs (λ v. body it.args.context (v ∷ env) (input it.args.input)))
+                it.args.next.new it.match-item.value answer last →
+            Run consume (bindAs (λ _ _. Request value signal it.args.item ∷ xs)
+                (body it.args.context) env (input it.args.input))
+                it.args.next.old answer last =
+          λ A input value signal env body consume.
+            route-pipe g.F-FnMut.post right it.args.item it.args.next.old it.args.next.new
+                it.match-item.value (grind_qf) value signal
+                (λ v. body it.args.context (v ∷ env) (input it.args.input)) consume in
+    read-route g.F-FnMut.post right it.args.item it.args.next.old it.args.next.new it.match-item.value
+        (observed (Result ((g.C.Value × g.T.Value) × g.T.Value) g.S.Value)
+            (λ x. Ok (right, x)) (λ v. Ok (right, v)) (λ s. inl (Err s)) [] (λ _. readSlot 0)
+            (Packet g.F-FnMut.post)
+            (λ v. run-token g.F-FnMut.post (Ok (right, v)) it.args.next.old
+                it.match-item.value it.args.next.new)
+            (λ s step. step) [] it.args.next.new it.match-item.value
+            (tail-empty (Packet g.F-FnMut.post) it.args.next.new it.match-item.value))
+
+-- Two reads can have the same closure state. A later duplicate is
+-- invisible. The hit still selects slot one of the entire concrete stack.
+abbrev local-read : ⊤ → List ℕ → ℕ → ⊤ → Type 0
+local-read h k v j = (k ≡ (121 ∷ []) × v ≡ 2) ⊎ (k ≡ (120 ∷ []) × v ≡ 1)
+
+lookup-shadow : (i : ℕ) ×
+    Resolves {K = List ℕ} {A = ℕ} (120 ∷ []) (((121 ∷ []), 2) ∷ ((120 ∷ []), 1) ∷ ((120 ∷ []), 3) ∷ []) i ×
+    readSlot {A = ℕ} i (2 ∷ 1 ∷ 3 ∷ []) 10 ≡ emit 1 ∷ []
+lookup-shadow =
+    let seen : List (List ℕ × ℕ) = ((121 ∷ []), 2) ∷ ((120 ∷ []), 1) ∷ [] in
+    let (i, hit) = nearest-index local-read (λ _ _. ⊥) (120 ∷ []) tt seen (some 1) tt
+          (inr (tt, inl (refl, refl), record { lower = grind_qf },
+              inl (inr (refl, refl), record { lower = (refl, refl, refl) }))) 1 refl in
+    let full = hit (((120 ∷ []), 3) ∷ []) in
+    (i, full.0, read-hit i (2 ∷ 1 ∷ 3 ∷ []) 1 10 full.1)
+
+binding-restores : commaFilter {A = ℕ} (bindAs (λ _ _. jaq_identity 2) (readSlot 0))
+    (readSlot 0) (1 ∷ []) 10 ≡ emit 2 ∷ emit 1 ∷ []
+binding-restores = bind-sibling {A = ℕ} 2 (readSlot 0) (readSlot 0) (1 ∷ []) 10
+
+-- A continuing consumer records the two successes on the original
+-- input, even across a fault and a jump. No body runs on either signal.
+abbrev bind-events : Filter ℕ
+bind-events _ _ = emit 1 ∷ fault 17 ∷ jump 31 ∷ emit 2 ∷ []
+
+abbrev bind-body : Filter ℕ
+bind-body env input = emit input ∷ readSlot 0 env input
+
+abbrev bind-record : Stream ℕ → Outcome ℕ → Result ⊤ ℕ → Stream ℕ → Type 0
+bind-record h event r k = r ≡ Ok tt × k ≡ h ++ (event ∷ [])
+
+abbrev bind-send : Stream ℕ → Result ((⊤ × ℕ) × ℕ) (ℕ ⊎ ℕ) → Result ⊤ ℕ → Stream ℕ → Type 0
+bind-send h (Ok ((_, input), v)) r k =
+    r ≡ Ok tt × k ≡ (h ++ (emit input ∷ [])) ++ (emit v ∷ [])
+bind-send h (Err (inl e)) r k = bind-record h (fault e) r k
+bind-send h (Err (inr n)) r k = bind-record h (jump n) r k
+
+bind-hit : (h : Stream ℕ) (v : ℕ) →
+    Route bind-send (tt, 10) (Ok v) h (Ok tt) ((h ++ (emit 10 ∷ [])) ++ (emit v ∷ []))
+bind-hit h v = (λ x eq. (refl, grind_qf), λ _ bad. absurd (grind_qf))
+
+bind-signal : (h : Stream ℕ) (s : ℕ ⊎ ℕ) →
+    Route bind-send (tt, 10) (Err s) h (Ok tt) (h ++ (Raised s ∷ []))
+bind-signal h s =
+    (λ _ bad. absurd (grind_qf), λ t eq.
+        let same : t ≡ s = grind_qf in rw same (elim s as (λ event. bind-send h (Err event) (Ok tt) (h ++ (Raised event ∷ []))) [
+          | inl _ ↦ (refl, refl)
+          | inr _ ↦ (refl, refl)
+        ]))
+
+bind-continues :
+    Run bind-record (bindAs bind-events bind-body [] 10) [] (Ok tt)
+        (emit 10 ∷ emit 1 ∷ fault 17 ∷ jump 31 ∷ emit 10 ∷ emit 2 ∷ [])
+bind-continues =
+    let first : Stream ℕ = emit 10 ∷ emit 1 ∷ [] in
+    let failed = first ++ (fault 17 ∷ []) in
+    let jumped = failed ++ (jump 31 ∷ []) in
+    let last = jumped ++ (emit 10 ∷ emit 2 ∷ []) in
+    run-bind tt 10 [] bind-events bind-body inl inr bind-send bind-record
+        (λ h k r v step.
+          inl (h ++ (emit 10 ∷ []), (refl, refl),
+            inl (k, (refl, step.1), record { lower = (step.0, refl) })))
+        (λ _ _ _ _ step. step) (λ _ _ _ _ step. step)
+        {start = []} {last = last} {answer = Ok tt}
+        (inl (first, bind-hit [] 1,
+          inl (failed, bind-signal first (inl 17),
+            inl (jumped, bind-signal failed (inr 31),
+              inl (last, bind-hit jumped 2, record { lower = (refl, refl) })))))

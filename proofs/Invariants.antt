@@ -1,6 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.rjaq.crate.given use validate-visible-given, validate-declare-given,
+    validate-check_keys-given, validate-visit-given, validate-parameters-given, validate-check-given
+from Rattle.rjaq.specs use Visible, symbol, symbols, formals, hosts, exports, FragmentArgs, ClosedArgs
+from std.Logic use ◌↔◌
+
+from Rattle.rjaq.crate.given use eval-local_lookup-given
+from Rattle.rjaq.specs use Searched
+from RattleGenerated.Prelude use Option, Some, None
+
 from Rattle.rjaq.crate.given use eval-calls-map_array-given
 from RattleGenerated.Prelude use [], ◌++◌, Result, ⊤
 from Rattle.rjaq.specs use MapVisit, MapVisits
@@ -93,4 +102,60 @@ serial_records g = record {
       (λ r x s. g.R-FnMut.post r tt x s)
       (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
       done now.args.read.old now.args.apply.old now.read.old now.apply.old;
+}
+
+abbrev pub validate-visible {𝓁} : validate-visible-given {𝓁, _}
+validate-visible = record {
+  names = λ now. Visible (symbol now.want) (symbols now.scope.now) ↔
+    Visible (symbol now.want) (symbols now.names-iterator);
+}
+
+abbrev pub validate-check_keys {𝓁} : validate-check_keys-given {𝓁, _}
+validate-check_keys = record {
+  keys = λ now. now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-declare {𝓁} : validate-declare-given {𝓁, _}
+validate-declare = record {
+  parts = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-visit {𝓁} : validate-visit-given {𝓁, _}
+validate-visit = record {
+  loop-a = λ now.
+    let ctx = symbols now.args.scope.old in
+    now.scope.old ≡ now.args.scope.old ×
+      (FragmentArgs now.args-2.now → FragmentArgs now.a-iterator ×
+        (ClosedArgs ctx now.args-2.now ↔ ClosedArgs ctx now.a-iterator));
+  loop-d = λ now. take now.depth now.scope.old ≡ now.args.scope.old ×
+    symbols now.scope.old ++ exports now.d-iterator ≡
+      symbols now.args.scope.old ++ exports now.defs.now;
+  loop-body = λ now. now.scope.old ≡ now.scope-initial.old;
+  loop-x = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-k = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-cond = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-step = λ now. now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-parameters {𝓁} : validate-parameters-given {𝓁, _}
+validate-parameters = record {
+  params = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old ×
+    symbols now.scope.old ++ formals now.params-iterator ≡
+      symbols now.args.scope.old ++ formals now.args.args.now;
+}
+
+abbrev pub validate-check {𝓁} : validate-check-given {𝓁, _}
+validate-check = record {
+  hosts = λ now. symbols now.scope ++ hosts now.hosts-iterator ≡ hosts now.vars.now;
+}
+
+abbrev pub eval-local_lookup {𝓁} : (g : _) → eval-local_lookup-given {𝓁, _} g
+eval-local_lookup g = record {
+  frames = λ now.
+    (done : List (List ℕ × g.T.Value)) ×
+    ((tail : List (List ℕ × g.T.Value)) (r : Option g.T.Value) (k : g.F.Value) →
+      Searched (λ h key v j. g.F-FnMut.post h tt (Some (record { now = key }, v)) j)
+          (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.read.old tail r k →
+      Searched (λ h key v j. g.F-FnMut.post h tt (Some (record { now = key }, v)) j)
+          (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.args.read.old (done ++ tail) r k);
 }

@@ -75,6 +75,10 @@ def data(manifest=MANIFEST):
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
                            b'print("local.prepared/deferred-key-read")\n'
+                           b'print("local.scope/ignored-arity")\n'
+                           b'print("local.scope2/mixed-namespaces")\n'
+                           b'print("local.binding/lost-nearest")\n'
+                           b'print("local.binding2/bound-as-input")\n'
                            b'print("jq.empty/extra-output")\n'),
             sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
@@ -273,6 +277,82 @@ class Bindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
 
+    def test_local_binding_witnesses(self):
+        bridge = sc.blocks((ROOT / sc.BRIDGE).read_bytes())
+        for name, proof, expected in (
+            ("lookup-shadow", "nearest-index", "≡ emit 1 ∷ []"),
+            ("binding-restores", "bind-sibling", "≡ emit 2 ∷ emit 1 ∷ []"),
+            ("bind-continues", "run-bind", "(emit 10 ∷ emit 1 ∷ fault 17 ∷ jump 31 ∷ emit 10 ∷ emit 2 ∷ [])"),
+        ):
+            with self.subTest(name=name):
+                statement, term = sc.witness(bridge, name)
+                self.assertTrue(statement.endswith(expected))
+                self.assertIn(proof, term)
+        self.assertTrue(any("run-bind-eval : " in block and "run-pipe-prefix " in block
+                            for block in bridge))
+
+    def test_local_binding_adapters(self):
+        # The recursive Env references are outside the AnTT model. Check the
+        # actual producer of frames and both consumers of the dispatch packet
+        # independently of the 13 scored entries.
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        declarations = {}
+        sc.rt.inventory_sources(sources, declarations=declarations)
+        path, product = "src/eval.rt", "src/eval/product.rt"
+        local = "impl < 'a > Env < 'a >::"
+        prefix = tuple(sc.rt.tokens("""
+            let mut scope = Some(self);
+            let mut imports = None;
+            let found = local_lookup(name, &mut |()| next_variable(&mut scope, name, &mut imports));
+            if found.is_some() { return found; }
+        """))
+        self.assertEqual(declarations[path, local + "variable"][1][1:1 + len(prefix)], prefix)
+        self.assertEqual(declarations[path, "next_variable"][1], sc.rt.tokens("""
+            {
+                while let Some(frame) = *scope {
+                    *scope = frame.parent;
+                    match &frame.binding {
+                        Binding::Variable(n, v) => return Some((*n, *v)),
+                        Binding::Imports(vars) if name != "#input_filename" => {
+                            *imports = Some(*vars);
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
+                None
+            }
+        """)[0])
+        self.assertEqual(declarations[path, local + "push"][1], sc.rt.tokens(
+            "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0])
+        self.assertEqual(declarations[path, "bind"][1], sc.rt.tokens(
+            "{ bind_in(pat, v, env, env, body) }")[0])
+        _, branch = declarations[path, "bind_in"]
+        self.assertEqual(branch[1:3], ("match", "pat"))
+        first_arm = tuple(sc.rt.tokens("Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),"))
+        self.assertEqual(branch[3][1:1 + len(first_arm)], first_arm)
+        var = sc.dispatch(declarations, path, "eval", "Expr::Var(name) => match env.variable(name)")
+        found = tuple(sc.rt.tokens("Some(v) => emit(v),"))
+        self.assertEqual(var[0][1:1 + len(found)], found)
+        sc.dispatch(declarations, product, "atom", "Expr::Var(name) => env.variable(name),")
+        sc.dispatch(declarations, path, "eval", """
+            Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
+                bind_step((pat, env, body.as_ref()), input, Ok(v), &mut |request: Result<_, Signal>| {
+                    let (((pattern, outer, filter), original), value) = request?;
+                    bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, emit))
+                })
+            }),
+        """)
+        sc.dispatch(declarations, product, "each", """
+            Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
+                bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value)) =>
+                        bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
+                    Err(signal) => emit(Err(signal)),
+                })
+            }),
+        """)
+
     def test_catch_witnesses(self):
         self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
             ("body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
@@ -426,6 +506,10 @@ class Controls(unittest.TestCase):
             ("catch", "eval-product-catch_step-returns-clause-dispatch"),
             ("map", "eval-calls-map_result-returns-clause-one"),
             ("prepared", "eval-paths-key_result-returns-clause-dispatch"),
+            ("scope", "validate-same_symbol-returns-clause-symbol"),
+            ("scope2", "validate-same_symbol-returns-clause-symbol"),
+            ("binding", "eval-local_lookup-returns-clause-nearest"),
+            ("binding2", "eval-bind_step-returns-clause-scoped"),
             ("stream", "serial_records-records-preserved"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"

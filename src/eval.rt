@@ -90,6 +90,50 @@ struct Env<'a> {
     binding: Binding<'a>,
 }
 
+// Search only the local frames supplied by the environment. The reader
+// stops at imports and skips non-variable frames. A hit never reads its tail.
+#[inline]
+fn local_lookup<'a, level l, T: Drop,
+    F: FnMut(()) -> Option<(&'a str, T)> + std::marker::Unconditional>(
+    name: &str, read: &mut F,
+) -> Option<T>
+    where l >= 1, logic l
+    ensures nearest {
+        (seen : List (List ℕ × T)) ×
+        specs.Searched (λ h key v k. F-FnMut.post h tt (Some (record { now = key }, v)) k)
+            (λ h k. F-FnMut.post h tt None k) name.now read.old seen result read.new ×
+        ((v : T) → result ≡ Some v → (i : ℕ) × HasAt seen i (name.now, v))
+    }
+{
+    'frames: loop {
+        match read(()) {
+            None => break None,
+            Some((key, value)) => {
+                if key == name { break Some(value); }
+            }
+        }
+    }
+}
+
+// Stop at the first import boundary unless looking for the special
+// input name. Only a miss can consult those bindings.
+fn next_variable<'a>(
+    scope: &mut Option<&'a Env<'a>>, name: &str, imports: &mut Option<&'a [(String, Value)]>,
+) -> Option<(&'a str, &'a Value)> {
+    while let Some(frame) = *scope {
+        *scope = frame.parent;
+        match &frame.binding {
+            Binding::Variable(n, v) => return Some((*n, *v)),
+            Binding::Imports(vars) if name != "#input_filename" => {
+                *imports = Some(*vars);
+                return None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl<'a> Env<'a> {
     // Keep the status and location on the signal. A catch discards both,
     // even if another error has the same text.
@@ -118,15 +162,11 @@ impl<'a> Env<'a> {
 
     fn variable(&self, name: &str) -> Option<&Value> {
         let mut scope = Some(self);
-        while let Some(frame) = scope {
-            match &frame.binding {
-                Binding::Variable(n, v) if *n == name => return Some(*v),
-                Binding::Imports(vars) if name != "#input_filename" => {
-                    return vars.iter().rev().find(|(n, _)| n == name).map(|(_, value)| value);
-                }
-                _ => {}
-            }
-            scope = frame.parent;
+        let mut imports = None;
+        let found = local_lookup(name, &mut |()| next_variable(&mut scope, name, &mut imports));
+        if found.is_some() { return found; }
+        if let Some(vars) = imports {
+            return vars.iter().rev().find(|(n, _)| n == name).map(|(_, value)| value);
         }
         for (n, v) in self.runtime.vars.iter().rev() {
             if n.as_str() == name {
@@ -575,6 +615,120 @@ fn pipe_stops_at_the_consumers_first_signal() {
     assert_eq!(count, 3);
 }
 
+// Keep the original input next to the lexical context. Only the value
+// from the producer is bound. A producer signal bypasses the body.
+#[inline]
+#[total]
+fn bind_step<C: Drop, T: Copy, S: Drop, E: Drop,
+    F: FnMut(Result<((C, T), T), S>) -> Result<(), E> + std::marker::Unconditional>(
+    context: C, input: T, item: Result<T, S>, next: &mut F,
+) -> Result<(), E>
+    ensures scoped {
+        ((v : _) → item ≡ Ok v → F-FnMut.post next.old (Ok ((context, input), v)) result next.new) ×
+        ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new)
+    }
+{
+    match item {
+        Ok(value) => next(Ok(((context, input), value))),
+        Err(signal) => next(Err(signal)),
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_lookup_stops_at_the_nearest_frame() {
+    let mut reads = 0usize;
+    let found = local_lookup("x", &mut |()| {
+        reads = reads.saturating_add(1);
+        match reads {
+            1 => Some(("xy", 1usize)),
+            2 => Some(("x", 2usize)),
+            _ => panic!("read past the nearest binding"),
+        }
+    });
+    assert_eq!(found, Some(2));
+    assert_eq!(reads, 2);
+
+    // Distinct integers project to the same Value tag. Check the exact
+    // borrowed values, including a name in another namespace.
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let a = Value::Int(1);
+    let b = Value::Int(2);
+    let outer = root.push(Binding::Variable("x", &a));
+    let label = outer.push(Binding::Label("x", 31));
+    let inner = label.push(Binding::Variable("x", &b));
+    assert!(core::ptr::eq(inner.variable("x").unwrap(), &b));
+    assert!(core::ptr::eq(label.variable("x").unwrap(), &a));
+    assert!(core::ptr::eq(outer.variable("x").unwrap(), &a));
+    assert!(root.variable("x").is_none());
+    let isolated = inner.push(Binding::Imports(&[]));
+    assert!(isolated.variable("x").is_none());
+
+    let expr = crate::parser::parse("1 as $x | $x as $y | ((2 as $x | [$x,$y]),$x)").unwrap();
+    let mut outputs = Vec::new();
+    assert!(eval(&expr, &Value::Null, &root, &mut |v| {
+        outputs.push(stringify(v));
+        Ok(())
+    }).is_ok());
+    assert_eq!(outputs, vec!["[2,1]".to_string(), "1".to_string()]);
+}
+
+#[test]
+#[unconfined]
+fn binding_preserves_input_and_cancels_source() {
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let input = Value::Int(10);
+    let expr = crate::parser::parse("1 as $x | (($x,2) as $x | (.,$x)), $x").unwrap();
+    let mut outputs = Vec::new();
+    assert!(eval(&expr, &input, &env, &mut |v| {
+        if let Value::Int(n) = v {
+            if *n == 10 { assert!(core::ptr::eq(v, &input)); }
+            outputs.push(*n);
+        }
+        Ok(())
+    }).is_ok());
+    assert_eq!(outputs, vec![10, 1, 10, 2, 1]);
+    let empty = crate::parser::parse("empty as $x | input").unwrap();
+    assert!(eval(&empty, &input, &env, &mut |_| panic!("ran an empty binding")).is_ok());
+    let expr = crate::parser::parse("(1,input) as $x | .").unwrap();
+    let stopped = eval(&expr, &input, &env, &mut |v| {
+        assert!(core::ptr::eq(v, &input));
+        Err(Signal::Stop(37))
+    });
+    assert!(matches!(stopped, Err(Signal::Stop(37))));
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn binding_product_can_resume_or_stop_at_a_fault() {
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let expr = crate::parser::parse(r#"((1,error("E"),2) as $x | . + $x) + 0"#).unwrap();
+    for stop in [0usize, 1, 2] {
+        let mut output = Vec::new();
+        let flow = product::each(&expr, &Value::Int(10), &env, &mut |item| {
+            output.push(match item {
+                Ok(Value::Int(n)) => *n,
+                Err(Signal::Error(Value::Str(s))) if s == "E" => -1,
+                _ => panic!("unexpected binding event"),
+            });
+            if output.len() == stop { return Err(Signal::Stop(37)); }
+            Ok(())
+        });
+        if stop == 0 {
+            assert!(flow.is_ok());
+            assert_eq!(output, vec![11, -1, 12]);
+        } else {
+            assert!(matches!(flow, Err(Signal::Stop(37))));
+            if stop == 1 { assert_eq!(output, vec![11]); }
+            else { assert_eq!(output, vec![11, -1]); }
+        }
+    }
+}
+
 #[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
@@ -623,7 +777,10 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             None => Err(format!("undefined variable: ${}", name).into()),
         },
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
-            bind(pat, v, env, &mut |ctx| eval(body, input, ctx, emit))
+            bind_step((pat, env, body.as_ref()), input, Ok(v), &mut |request: Result<_, Signal>| {
+                let (((pattern, outer, filter), original), value) = request?;
+                bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, emit))
+            })
         }),
         Expr::Def(defs, body) => eval(body, input, &env.push(Binding::Functions(defs)), emit),
         Expr::Break(name) => match env.label(name) {

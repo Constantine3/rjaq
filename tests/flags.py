@@ -25,6 +25,33 @@ class Flags(unittest.TestCase):
             if status in (2, 3, 5):
                 self.assertTrue(process.stderr)
 
+    def test_single_variable_binding_uses_the_outer_input_and_scope(self):
+        for query, data, expected in [
+            ("(0,1) as $x | [., $x]", b"[10,20]\n", b"[[10,20],0]\n[[10,20],1]\n"),
+            ("1 as $x | ((2 as $x | $x), $x)", b"null\n", b"2\n1\n"),
+            ("1 as $x | $x as $y | ((2 as $x | [$x,$y]),$x)", b"null\n", b"[2,1]\n1\n"),
+            ("1 as $x | (($x,2) as $x | (.,$x)), $x", b"10\n", b"10\n1\n10\n2\n1\n"),
+            ("((1,2) as $x | (., . + $x)) + 0", b"10\n", b"10\n11\n10\n12\n"),
+            ("empty as $x | error(99)", b"10\n", b""),
+            ("(empty as $x | error(99)) + 0", b"10\n", b""),
+            ("label $out | ((1,break $out,2) as $x | . + $x)", b"10\n", b"11\n"),
+            ("label $out | (((1,break $out,2) as $x | . + $x) + 0)", b"10\n", b"11\n"),
+            ("first((1,input) as $x | . + $x), input", b"10\n73\n", b"11\n73\n"),
+        ]:
+            self.check(["-c", query], data, expected)
+
+    def test_single_variable_binding_preserves_the_first_fault(self):
+        for query in [
+            '(1,error("E"),2) as $x | . + $x',
+            '((1,error("E"),2) as $x | . + $x) + 0',
+            '(1,2) as $x | (.+$x,error("E"))',
+        ]:
+            with self.subTest(query=query):
+                result = subprocess.run([self.program, "-c", query], input=b"10\n",
+                                        capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (5, b"11\n", b'Error: "E"\n'))
+
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
              'catch .,[inputs]]')
@@ -2408,6 +2435,32 @@ class Flags(unittest.TestCase):
         self.check(["--stream", "-c", "."], b'[1,]\n2', b"[[0],1]\n", status=5)
         self.check(["--stream-errors", "-nc", "inputs | select(.[0] | type == \"string\")"],
                    b'{"a":1}\n[1e]\n2', b'["Invalid numeric literal at line 2, column 4",[0]]\n')
+
+    def test_static_scope_before_input(self):
+        self.check(["-c", "1 as $x | label $x | $x, break $x, 3"], b"null", b"1\n")
+        self.check(["-c", "def f(g): g; def f: 42; f(f)"], b"null", b"42\n")
+        self.check(["-c", "--argjson", "x", "4", "$x as $x | $x, $ARGS.named.x"], b"null", b"4\n4\n")
+        for query, diagnostic in [
+            ("label $x | $x", b"undefined variable: $x"),
+            ("1 as $x | break $x", b"undefined label: $x"),
+            ("$x as $x | $x", b"undefined variable: $x"),
+            ("(1 as $x | $x),$x", b"undefined variable: $x"),
+            ("def f: .; f(1)", b"undefined filter: f/1"),
+            ("def f(g): g; g", b"undefined filter: g/0"),
+            ("def f($x): $x; $x", b"undefined variable: $x"),
+        ]:
+            # Wait with the writer open. A read of even one byte would block.
+            with self.subTest(query=query), subprocess.Popen(
+                [self.program, "-c", query], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as proc:
+                try:
+                    self.assertEqual(proc.wait(timeout=5), 3)
+                    self.assertEqual(proc.stdout.read(), b"")
+                    self.assertIn(diagnostic, proc.stderr.read())
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
 
     def test_json_stream_can_stop_with_stdin_open(self):
         for flag, data, expected in [
