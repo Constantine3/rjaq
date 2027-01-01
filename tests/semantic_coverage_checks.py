@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import semantic_coverage as sc
-from semantic_mutations import MATCH, MUTANTS, rejected, validate
+from semantic_mutations import MATCH, MUTANTS, TARGETS, rejected, validate
 
 RULES = [{"id": key, "reference": "Table 5"} for key in sorted(sc.REQUIRED)]
 for rule in RULES:
@@ -75,7 +75,7 @@ def data(manifest=MANIFEST):
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
                            b'print("jq.empty/extra-output")\n'),
-            sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode()}
+            sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
 
 def first(doc):
@@ -160,9 +160,30 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in sc.COMPOSITIONS:
+        for key in (*sc.COMPOSITIONS, "rjaq.stream"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
+            ("src/main.rt", "runtime.next_input(), &mut |value|", "Ok(None), &mut |value|"),
+            ("src/main.rt", "self.apply(expr, &runtime, value, sink", "self.apply(expr, &runtime, &Value::Null, sink"),
+            ("src/main.rt", "specs.Trace (λ r x s.", "specs.Trace (λ r x other."),
+            ("src/tests.rt", "serial_records_with_shared_state", "unrelated_with_shared_state"),
+            (sc.SPECS, "visit h v (Ok tt) j", "visit h v (Ok tt) h"),
+            (sc.SPECS, "visit h v (Err e) k", "visit h v (Err e) h"),
+            (sc.SPECS, "Refines done stop result", "Refines [] stop result"),
+            (sc.SPECS, "Observed meaning score done stop before after", "⊥"),
+            (sc.BRIDGE, "hidden-eof", "unrelated-eof"),
+            (sc.BRIDGE, "hidden-failure", "unrelated-failure"),
+            (sc.BRIDGE, "trace.7 Bool partial truth-score", "unused Bool partial truth-score"),
+            (sc.BRIDGE, "fresh-suffix", "unrelated-suffix"),
+            (sc.BRIDGE, "tail.1 ≡ 4 → combined ≡ middle.1", "tail.1 ≡ 4 → combined ≡ 4"),
+            (sc.BRIDGE, "serial-observed meaning score done stop rows", "unrelated mean score done stop rows"),
+            (sc.REPLAY, r"true\ntrue\nfalse\nfalse\n", r"true\ntrue\ntrue\ntrue\n"),
+            (sc.REPLAY, r"2\nfalse\n0\n0\n", r"2\nfalse\n"),
+            (sc.SPECS, "result ≡ first xs", "result ≡ result"),
+            (sc.MODEL, "expand x ++ serial expand xs", "serial expand xs ++ expand x"),
+            (sc.BRIDGE, "let complete = trace-complete", "let complete = other"),
+            (sc.BRIDGE, "serial-resume meaning score (Ok v ∷ [])", "unused meaning score (Ok v ∷ [])"),
+            (sc.REPLAY, r"1\n1\n2\n2\n3\n3\n", r"1\n1\n1\n1\n3\n3\n"),
             ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
              "Expr::Comma(..) => Ok(()), Expr::Comma(left, right) => eval_comma"),
             ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
@@ -203,6 +224,14 @@ class Bindings(unittest.TestCase):
                 target[file] = target[file].replace(old.encode(), new.encode())
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
+
+    def test_serial_contract_dependencies_are_compared(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        previous = sc.inventory(inputs, sources)
+        inputs[sc.SPECS] = inputs[sc.SPECS].replace(b"status score prior [] = prior", b"status score prior [] = 4")
+        with self.assertRaisesRegex(ValueError, "changed clause or model"):
+            sc.compare(previous, sc.inventory(inputs, sources))
 
     def test_retention_includes_status_diagnostics_and_all_equations(self):
         witness = b'(".", b"bad", b"", "-c", 5, b"error")'
@@ -246,19 +275,20 @@ class Bindings(unittest.TestCase):
 
 class Controls(unittest.TestCase):
     def test_duplicating_a_fault_cannot_replace_another(self):
-        original = (ROOT / "src/eval.rt").read_text()
-        validate(MUTANTS, original)
+        sources = {path: (ROOT / path).read_text() for path, _, _ in TARGETS.values()}
+        validate(MUTANTS, sources)
         name, label, old, change = MUTANTS[0]
         for duplicate in ((name, label, old, MATCH + " "), (name, "swallowed-error", old, change),
                           (name, "unchanged", old, MATCH),
                           (name, "same-edit", " " + old, " " + change)):
             with self.assertRaises(ValueError):
-                validate([MUTANTS[0], duplicate], original)
+                validate([MUTANTS[0], duplicate], sources)
 
     def test_targeted_rejections(self):
         for kind, symbol in [
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
+            ("stream", "serial_records-records-preserved"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
             failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"

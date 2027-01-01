@@ -83,6 +83,22 @@
           "dropped-result",
           "dropped-signal"
         ]
+      },
+      "rjaq.stream": {
+        "reference": "Refinement of §4, serial input",
+        "file": "src/main.rt",
+        "function": "serial_records",
+        "clause": "stream",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "serial"
+        },
+        "test": "tests::serial_records_preserve_prefix_and_first_failure",
+        "counterexample": "rjaq.stream",
+        "cases": 8,
+        "controls": [
+          "replayed-record"
+        ]
       }
     },
     "partial": []
@@ -467,6 +483,7 @@
     }
   },
   "sha256": {
+    "BUILD.bazel": "a0511d3ddda9616d227083b5d2c2856761ecdf918d5e8349cf28b38018358917",
     "docs/benchmarks/jsonl-threads/manifest.json": "7f5431a9cb9c3abafd1be1433c923111b6e9deada0b754c3a382e4523155fcad",
     "docs/benchmarks/jsonl-threads/samples.jsonl": "c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d",
     "docs/benchmarks/latency-2026-12-31/manifest.json": "85dba8bddd845043e80121a0460d58dd860d47451c7930b39e133631ce63a3bc",
@@ -475,17 +492,22 @@
     "docs/benchmarks/stable.json": "3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae",
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
-    "proofs/Invariants.antt": "61868dfd5ae1d71c90bb32a5cf64c515b7c3d7d2fe699dda8b4b4f1c4ddce000",
-    "proofs/Lib.antt": "179646176d7df7a0d1a69a83c48b90b13b324d51f88e9e8bb9b0b942c5436855",
-    "proofs/Semantics.antt": "613b9835089e2c6d5fcb8201ea2b38defd6fb7adc64f124ee9fad97d49f4d314",
+    "proofs/Invariants.antt": "7b4f189fb4bb8ebf4d15ad201c0227b124f0146ef0305014b2726bdaece26763",
+    "proofs/Lib.antt": "8703eaabc864a14266f59b098967557dfe1db99a9aceddc0b7c6ad7eba01fda1",
+    "proofs/Semantics.antt": "92616ff7f400231e22b071562882eed73db319b6c6ed1d4546f69ca5bde8c69c",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "763793708120c99fbe1088427e3179a8172e351ef189fc2679dd9a2af761de18",
-    "scripts/semantic_coverage.py": "a82823b0b22339d0fabd4e45eaff88fa2b24a5c4380c8213e23bde0d52dc526f",
+    "scripts/semantic-rules.json": "b85819b47967866972bcaa70d0f2dd3c18d55d0a43b5febdcfd80303b7fcd8ae",
+    "scripts/semantic_coverage.py": "d3afeaeebaeba16367f1127695ffe8a5c173a86ce7c244e526d59bd1f7386b46",
+    "specs/Lib.antt": "ecbfdc4dd690f1a450c08c077ec7300d90dfc0467bcc68261362f46995f22053",
+    "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
     "src/json.rt": "9ab9f8e8b04ff6462c0e8676ebcaae026f21fbf4fed172182674e29276f41206",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
-    "tests/semantic_mutations.py": "bea01dcc1030d3057a397e63527be9dfc88e8d4875c003d3705019657e660285",
-    "tests/semantic_replay.py": "64ec3b72d2cf5c68ab767c535c9cee931677dd3e367469b380f149e6f670c6cd"
+    "src/main.rt": "85f1d1b95b22ed1efe9038b95e78a37466d58fb81c8eb03416196dbdd808724e",
+    "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
+    "tests/semantic_mutations.py": "49284a66d18b6a5307b512fe7f217c4a3d93ddd5cafb5a6a9657c4457bf75a66",
+    "tests/semantic_replay.py": "9eeb9b599e4db7317e4b10a86a8025061cdafb74502efde1971383285d72dc0c"
   }
 }

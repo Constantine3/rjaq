@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = "scripts/semantic-rules.json"
 MODEL = "proofs/Semantics.antt"
 BRIDGE = "proofs/Lib.antt"
+SPECS = "specs/Lib.antt"
 REPLAY = "tests/semantic_replay.py"
 MUTATIONS = "tests/semantic_mutations.py"
 CONTROLS = {
@@ -23,8 +24,9 @@ CONTROLS = {
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
+    "rjaq.stream": ("replayed-record",),
 }
-INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
+INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
 # Initial scope. The parent comparison also protects every subsequent addition.
 REQUIRED = set("""
@@ -262,7 +264,127 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
                 "jq.pipe needs multiple distinct left results and ordered right results")
 
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples):
+def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs, native):
+    guarantee = """
+        {
+            specs.Trace (λ r x s. R-FnMut.post r tt x s)
+                (λ h v y k. F-FnMut.post h (record { now = v }) y k)
+                read.old apply.old result read.new apply.new
+        }
+    """
+    require(binding["file"] == "src/main.rt" and binding["function"] == "serial_records"
+            and binding["clause"] == "stream" and binding["model"]["name"] == "serial"
+            and clause == rt.tokens(guarantee)[0], "rjaq.stream needs the serial production contract")
+    require(test.module == "rjaq::tests" and test.test == "serial_records_preserve_prefix_and_first_failure"
+            and calls(test.body, "process"), "rjaq.stream needs a native regression through Program")
+    # The contract covers the whole loop. Check the surrounding CLI dispatch
+    # separately, including error propagation and the returned status.
+    _, body = declarations["src/main.rt", "impl Program::execute_stream"]
+    dispatch = tuple(rt.tokens("""
+        let mut run = |sink: &mut dyn Write| {
+            if opts.null_input {
+                self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
+            } else {
+                serial_records(&mut |()| runtime.next_input(), &mut |value| {
+                    let mut expr = &self.expr;
+                    if let Some((test, tail)) = &predicate {
+                        match test.accepts(value) {
+                            Ok(false) => return Ok(()),
+                            Ok(true) => expr = tail,
+                            Err(_) => {}
+                        }
+                    }
+                    self.apply(expr, &runtime, value, sink, status, batch).map(|_| ())
+                })?;
+            }
+            Ok(status.last)
+        };
+        if batch { run(&mut io::BufWriter::new(out)) } else { run(out) }
+    """))
+    require(body[-len(dispatch)-1:-1] == dispatch, "expected serial_records between next_input and apply")
+    require(equation.splitlines() == [
+        "serial expand [] = []",
+        "serial expand (x ∷ xs) = expand x ++ serial expand xs",
+    ], "expected ordered expansion of all input events")
+    preservation = definition(bridge, "serial_records-records-preserved",
+                              r" .*: serial_records-records-preserved-goal .*")[1]
+    require("prefix-step" in preservation and "done v prefix" in preservation
+            and "it.records.invariant" in proof and "let complete = trace-complete" in proof
+            and all("complete " + stop in proof for stop in ("eof", "(read-error", "(visit-error"))
+            and any("serial-result score (events meaning rows)" in b
+                    and "serial-observed meaning score done stop rows placed seen" in b for b in bridge)
+            and any("SerialRun score (serialTrace (expand meaning) rows)" in b
+                    and "serial-resume meaning score (Ok v ∷ []) rest" in b for b in bridge)
+            and has_local_theorem(bridge,
+                "serial-result : (score : A → ℕ) → (xs : List (Result A E)) → "
+                "{before after : List A × ℕ} {result : Result ⊤ E} → "
+                "SerialRun score (emissions xs) before result after → Replies score xs before result after"),
+            "expected the actual loop, successful prefix, continuation and first failure")
+    # A cursor predicate on the logical closure alone could rule out every
+    # nonempty run. Demand checked successive reads and visits even when
+    # neither callback changes its logical state.
+    shared = native.get(("rjaq::tests", "serial_records_with_shared_state"))
+    require(shared and calls(shared.body, "serial_records") and calls(shared.body, "next_input"),
+            "expected a shared reader regression")
+    witness = next((b for b in bridge if b.startswith("hidden-eof : ")), "")
+    require("hidden-read r _ s = s ≡ r" in bridge and "hidden-visit h _ _ k = k ≡ h" in bridge
+            and witness == (
+                "hidden-eof : (trace : Trace hidden-read hidden-visit tt tt (Ok tt) tt tt) × "
+                "trace.0 ≡ true ∷ false ∷ [] × trace.1 ≡ eof × "
+                "((v : Bool) → emissions (duplicate v) ≡ "
+                "jaq_pipe (jaq_comma (jaq_identity (Ok v)) (jaq_identity (Ok v))) jaq_identity) × "
+                "Replies truth-score (events duplicate (Ok true ∷ Ok false ∷ [])) "
+                "([], 4) (Ok tt) (true ∷ true ∷ false ∷ false ∷ [], 1)")
+            and any(b.startswith("hidden-eof = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool duplicate truth-score" in b for b in bridge),
+            "expected a checked two-record instance on unchanged read and visit states")
+    # These two independent lemmas are not dependencies of the EOF witness.
+    # Keep their statements checked even after refreshing the paper digests.
+    require("hidden-failure : (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) × "
+            "trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 × "
+            "Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [])) "
+            "([], 4) (Err 37) (true ∷ true ∷ false ∷ [], 1)" in bridge
+            and any(b.startswith("hidden-failure = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool partial truth-score" in b for b in bridge),
+            "expected the prefix and first error of a failed visit")
+    require(has_local_theorem(bridge,
+            "fresh-suffix : (done rest : List (Result T E)) → {before middle tail : List A × ℕ} "
+            "{combined : ℕ} → SerialRun score (serialTrace (expand meaning) done) before (Ok tt) middle → "
+            "SerialRun score (serialTrace (expand meaning) rest) ([], 4) (Ok tt) tail → "
+            "(tail.1 ≡ 4 → combined ≡ middle.1) → (tail.1 ≢ 4 → combined ≡ tail.1) → "
+            "SerialRun score (serialTrace (expand meaning) (done ++ rest)) before (Ok tt) "
+            "(middle.0 ++ tail.0, combined)"),
+            "expected status preservation across a fresh suffix")
+    require(("(., .) | .", b"true\nfalse\n", b"true\ntrue\nfalse\nfalse\n", "-ec", 1, b"") in examples
+            and ("if . == 0 then empty else . end", b"2\nfalse\n0\n0\n", b"2\nfalse\n", "-ec", 1, b"")
+            in examples, "expected successive visits and last status across an empty tail")
+    require(("(., .) | .", b"1\n2\n3\n", b"1\n1\n2\n2\n3\n3\n", "-ec", 0, b"") in examples
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"input"' in r[5]
+                    for r in examples)
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"evaluation"' in r[5]
+                    for r in examples), "rjaq.stream needs ordered bytes and both first-failure cases")
+    # These definitions are part of the generated postcondition. Include
+    # every equation in the same parent comparison as the independent model.
+    require("Delivers score xs before result after = result ≡ first xs × "
+            "after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs" in specs,
+            "missing observable serial result")
+    stop = [b for b in specs if b.startswith("pub data Stop ")]
+    trace = [b for b in specs if b.startswith("mod _ ") and "abbrev pub Trace :" in b]
+    require(len(stop) == len(trace) == 1
+            and "read r (Ok (Some v)) u × visit h v (Ok tt) j × Prefix vs u j s k" in trace[0]
+            and "read r (Ok (Some v)) s × visit h v (Err e) k" in trace[0]
+            and "Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result"
+            in trace[0]
+            and "Positioned done stop rows → Observed meaning score done stop before after → "
+                "Delivers score (events meaning rows) before result after" in " ".join(specs),
+            "expected ordered read and visit occurrences through EOF or first failure")
+    return (stop[0], trace[0], witness) + tuple(
+        definition(specs, name, r" .*: .+", equations=True)
+        for name in ("events", "first", "output", "status", "Delivers", "answer", "Positioned", "Observed", "Refines")
+    )
+
+
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -304,14 +426,19 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples):
     require(any(b.startswith("from Rattle.rjaq.crate.needs use ") and target + "-goal" in
                 b.split(" use ")[1].replace(",", " ").split() for b in bridge),
             f"{target} must import its generated obligation")
-    require(len(aliases) == 1 and re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])",
-                                           proof.split(" = ", 1)[1]),
+    # The loop uses the independent serial equation through trace-complete
+    # and serial-observed. check_stream verifies those links below.
+    require(len(aliases) == 1 and ((key == "rjaq.stream" and aliases[0] == "serialTrace")
+            or re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])", proof.split(" = ", 1)[1])),
             f"{target} must use the imported model {symbol}")
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
+    if key == "rjaq.stream":
+        reference += check_stream(binding, declarations, item, matches[0], reference[1],
+                                  proof, examples, bridge, blocks(data[SPECS]), native)
     return matches[0], reference, item.calls
 
 
@@ -361,7 +488,7 @@ def inventory(data, sources):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
-        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples)
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

@@ -49,6 +49,8 @@ src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
 src/builtins.rt	json_text	0	1	0	33a0257a2edd0eba9cae7ff6038351118525fbda9910484ca2e5c0a922209244
 src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
+src/builtins.rt	selector	0	1	0	16f7378f9e22461f9534b11b137dbf6fc369199182a6ef2eb9bd724383a90092
+src/builtins.rt	selects	0	12	0	337c90d9deb25a89563de0b8d691a76cdde2834925d5ab956426fe3b9849e938
 src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
@@ -144,6 +146,7 @@ src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c1598
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
 src/eval/paths.rt	sequence	0	1	1	acc6a6c6cf4a36dc82384a9d437e170a231cb8dd886cf33cb981f8e4af8fe0c3
 src/eval/paths.rt	string_like	0	4	1	09bf8e12f8e77e9fc7d4bc6252a777e61c3f63994cbe53eee2ffa87530e7777c
+src/eval/update.rt	target_exit	0	1	0	f85e324d81b88a59032a751fd8b0f8d8bea06ec0059a95fb514c9777df5c6f4d
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
 src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca549314e9f1d92d96ddbf43
@@ -182,6 +185,7 @@ src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f648
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
 src/main.rt	output_error	0	3	0	ce633718c6f00810cccae1e721e835ce6337ec6fd4defaff8dde42b509b77edc
+src/main.rt	serial_records	0	1	0	57642eee413586bd2927fdfef1d9b29446e6d93588bbe7d73aba7c38d2dd111e
 src/ops.rt	integer128	0	4	1	667059d208e566c7ff63fcc1732219502fd83e0963632c75e440cb0b24cd3553
 src/ops.rt	is_object	0	1	1	052f253fc6f76f03b28fc1f64ea741a653333dbe3558932738f9d1d79f8f878f
 src/ops.rt	prefer_order	0	3	1	4898950e874973da52479322c033160cf3b62109e4b263083ba192a64b29d6ec

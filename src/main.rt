@@ -145,6 +145,34 @@ impl InputFile<'_> {
     }
 }
 
+// Each occurrence in the trace pairs one successful read with one
+// application of that value. Even shared callbacks can advance their
+// private cursors without changing their logical state.
+#[inline]
+fn serial_records<level l, T: Drop, E: Drop,
+          R: FnMut(()) -> Result<Option<T>, E> + std::marker::Unconditional,
+          F: FnMut(&T) -> Result<(), E> + std::marker::Unconditional>(
+    read: &mut R, apply: &mut F,
+) -> Result<(), E>
+    where l >= 1, logic l
+    ensures stream {
+        specs.Trace (λ r x s. R-FnMut.post r tt x s)
+            (λ h v y k. F-FnMut.post h (record { now = v }) y k)
+            read.old apply.old result read.new apply.new
+    }
+{
+    'records: loop {
+        match read(()) {
+            Ok(Some(value)) => match apply(&value) {
+                Ok(()) => {}
+                Err(error) => break Err(error),
+            },
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    }
+}
+
 impl Program {
     #[unconfined]
     fn apply(
@@ -410,18 +438,18 @@ impl Program {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
             } else {
-                while let Some(value) = runtime.next_input()? {
+                serial_records(&mut |()| runtime.next_input(), &mut |value| {
                     let mut expr = &self.expr;
                     if let Some((test, tail)) = &predicate {
                         // Keep the original evaluator's diagnostics on type errors.
-                        match test.accepts(&value) {
-                            Ok(false) => continue,
+                        match test.accepts(value) {
+                            Ok(false) => return Ok(()),
                             Ok(true) => expr = tail,
                             Err(_) => {}
                         }
                     }
-                    self.apply(expr, &runtime, &value, sink, status, batch)?;
-                }
+                    self.apply(expr, &runtime, value, sink, status, batch).map(|_| ())
+                })?;
             }
             Ok(status.last)
         };

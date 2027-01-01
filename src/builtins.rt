@@ -489,7 +489,73 @@ fn numeric_filters_distinguish_infinities_zero_and_nan() {
     }
 }
 
-fn selects(name: &str, v: &Value) -> Option<bool> {
+ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
+
+// Selector names are UTF-8 byte lists. A recognized name can reject the
+// value. For finites and normals only the existing numeric bounds survive
+// the Value model, which erases most numeric payloads.
+fn selects(name: &str, v: &Value) -> Option<bool>
+    ensures unknown {
+        result ≡ None ↔
+        text_eq name.now [ 118, 97, 108, 117, 101, 115 ] ≡ false ×
+        text_eq name.now [ 110, 117, 108, 108, 115 ] ≡ false ×
+        text_eq name.now [ 98, 111, 111, 108, 101, 97, 110, 115 ] ≡ false ×
+        text_eq name.now [ 110, 117, 109, 98, 101, 114, 115 ] ≡ false ×
+        text_eq name.now [ 102, 105, 110, 105, 116, 101, 115 ] ≡ false ×
+        text_eq name.now [ 110, 111, 114, 109, 97, 108, 115 ] ≡ false ×
+        text_eq name.now [ 115, 116, 114, 105, 110, 103, 115 ] ≡ false ×
+        text_eq name.now [ 97, 114, 114, 97, 121, 115 ] ≡ false ×
+        text_eq name.now [ 111, 98, 106, 101, 99, 116, 115 ] ≡ false ×
+        text_eq name.now [ 105, 116, 101, 114, 97, 98, 108, 101, 115 ] ≡ false ×
+        text_eq name.now [ 115, 99, 97, 108, 97, 114, 115 ] ≡ false
+    }
+    ensures values {
+        name.now ≡ [ 118, 97, 108, 117, 101, 115 ] →
+        (result ≡ Some true ↔ v.now.0 ≢ 0)
+    }
+    ensures nulls {
+        name.now ≡ [ 110, 117, 108, 108, 115 ] →
+        (result ≡ Some true ↔ v.now.0 ≡ 0)
+    }
+    ensures booleans {
+        name.now ≡ [ 98, 111, 111, 108, 101, 97, 110, 115 ] →
+        (result ≡ Some true ↔ 1 ≤ v.now.0 × v.now.0 ≤ 2)
+    }
+    ensures numbers {
+        name.now ≡ [ 110, 117, 109, 98, 101, 114, 115 ] →
+        (result ≡ Some true ↔ 3 ≤ v.now.0 × v.now.0 ≤ 6)
+    }
+    ensures finites {
+        name.now ≡ [ 102, 105, 110, 105, 116, 101, 115 ] →
+        (result ≡ Some true → 3 ≤ v.now.0 × v.now.0 ≤ 6) ×
+        (3 ≤ v.now.0 → v.now.0 ≤ 4 → result ≡ Some true)
+    }
+    ensures normals {
+        name.now ≡ [ 110, 111, 114, 109, 97, 108, 115 ] →
+        (result ≡ Some true → 3 ≤ v.now.0 × v.now.0 ≤ 6) ×
+        (v.now.0 ≡ 4 → result ≡ Some true)
+    }
+    ensures strings {
+        name.now ≡ [ 115, 116, 114, 105, 110, 103, 115 ] →
+        (result ≡ Some true ↔ 7 ≤ v.now.0 × v.now.0 ≤ 9)
+    }
+    ensures arrays {
+        name.now ≡ [ 97, 114, 114, 97, 121, 115 ] →
+        (result ≡ Some true ↔ v.now.0 ≡ 10)
+    }
+    ensures objects {
+        name.now ≡ [ 111, 98, 106, 101, 99, 116, 115 ] →
+        (result ≡ Some true ↔ 11 ≤ v.now.0)
+    }
+    ensures iterables {
+        name.now ≡ [ 105, 116, 101, 114, 97, 98, 108, 101, 115 ] →
+        (result ≡ Some true ↔ 10 ≤ v.now.0)
+    }
+    ensures scalars {
+        name.now ≡ [ 115, 99, 97, 108, 97, 114, 115 ] →
+        (result ≡ Some true ↔ v.now.0 < 10)
+    }
+{
     Some(match name {
         "values" => !matches!(v, Null),
         "nulls" => matches!(v, Null),
@@ -555,8 +621,73 @@ fn builtin_argument_positions() {
     }
 }
 
-pub(crate) fn selector(name: &str) -> bool {
+pub(crate) fn selector(name: &str) -> bool
+    ensures unknown {
+        result ≡ false ↔
+        text_eq name.now [ 118, 97, 108, 117, 101, 115 ] ≡ false ×
+        text_eq name.now [ 110, 117, 108, 108, 115 ] ≡ false ×
+        text_eq name.now [ 98, 111, 111, 108, 101, 97, 110, 115 ] ≡ false ×
+        text_eq name.now [ 110, 117, 109, 98, 101, 114, 115 ] ≡ false ×
+        text_eq name.now [ 102, 105, 110, 105, 116, 101, 115 ] ≡ false ×
+        text_eq name.now [ 110, 111, 114, 109, 97, 108, 115 ] ≡ false ×
+        text_eq name.now [ 115, 116, 114, 105, 110, 103, 115 ] ≡ false ×
+        text_eq name.now [ 97, 114, 114, 97, 121, 115 ] ≡ false ×
+        text_eq name.now [ 111, 98, 106, 101, 99, 116, 115 ] ≡ false ×
+        text_eq name.now [ 105, 116, 101, 114, 97, 98, 108, 101, 115 ] ≡ false ×
+        text_eq name.now [ 115, 99, 97, 108, 97, 114, 115 ] ≡ false
+    }
+{
     selects(name, &Null).is_some()
+}
+
+#[test]
+#[unconfined]
+fn selector_dispatch_keeps_known_misses_distinct_from_unknown_names() {
+    let names = [
+        "values", "nulls", "booleans", "numbers", "finites", "normals",
+        "strings", "arrays", "objects", "iterables", "scalars",
+    ];
+    let flag = &["values", "booleans", "scalars"][..];
+    let number = &["values", "numbers", "finites", "normals", "scalars"][..];
+    let text = &["values", "strings", "scalars"][..];
+    let object = &["values", "objects", "iterables"][..];
+    for (input, expected) in [
+        (Null, &["nulls", "scalars"][..]),
+        (Bool(false), flag), (Bool(true), flag),
+        (Int(1), number), (Big("9223372036854775808".to_string()), number),
+        (Decimal("1.5".to_string()), number), (Float(1.25), number),
+        (Int(0), &["values", "numbers", "finites", "scalars"][..]),
+        (Float(f64::INFINITY), &["values", "numbers", "scalars"][..]),
+        (Str("1".to_string()), text), (Bytes(vec![49]), text), (Raw(vec![255]), text),
+        (Value::array(vec![Int(2)]), &["values", "arrays", "iterables"][..]),
+        (Value::object(vec![]), object), (Value::map(vec![(Int(1), Null)]), object),
+    ] {
+        for name in names {
+            let keep = expected.contains(&name);
+            assert!(selector(name));
+            assert_eq!(selects(name, &input), Some(keep));
+            let mut out = Vec::new();
+            call(name, &[], &input, &mut |v| {
+                out.push(v.clone());
+                Ok(())
+            }).unwrap();
+            let Some(Ok(Array(mapped))) = map_simple(name, std::slice::from_ref(&input)) else {
+                panic!("missed selector");
+            };
+            for items in [out.as_slice(), mapped.as_slice()] {
+                if keep {
+                    assert!(matches!(items, [v] if ops::compare(v, &input) == std::cmp::Ordering::Equal));
+                } else {
+                    assert!(items.is_empty());
+                }
+            }
+        }
+        for name in ["", "value", "Values", "numbers ", "select", "未定义"] {
+            assert!(!selector(name));
+            assert!(selects(name, &input).is_none());
+            assert!(map_simple(name, std::slice::from_ref(&input)).is_none());
+        }
+    }
 }
 
 // These calls operate on a single value without consulting the environment.

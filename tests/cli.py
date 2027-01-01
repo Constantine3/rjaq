@@ -135,6 +135,22 @@ class Compatibility(CLI):
                      "length(0)", "def f($x): .; $x", "def f(a): $a; f(1)"):
             self.check(["-c", expr], "", [], 3)
 
+    def test_update_target_break(self):
+        for query in (
+            "label $out | 1, ((break $out) |= 3), 2",
+            "label $out | 1, (label $inner | ((break $out) |= 3), 4), 2",
+            "label $out | 1, ((. | break $out) |= 3), 2",
+            'label $out | 1, ((break $out) |= error("never")), 2',
+            "label $out | 1, (try ((break $out) |= 3) catch 9), 2",
+            "label $out | 1, (. |= break $out), 2",
+        ):
+            self.check(["-c", query], "0\n", "1\n")
+        self.check(["-c", "label $out | 1, (label $out | ((break $out) |= 3), 4), 2"], "0\n", "1\n2\n")
+        self.check(["-c", "1, (try (42 |= 3) catch 9), 2"], "0\n", "1\n9\n2\n")
+        self.check(["-c", "1, ((break $missing) |= 3), 2"], "0\n", "", 3)
+        self.check(["-c", "1, (42 |= 3), 2"], "0\n", "1\n", 5)
+        self.check(["-c", '1, (. |= error("updater")), 2'], "0\n", "1\n", 5)
+
     def test_paths(self):
         self.check(["-c", ".[].name"], '[{"name":"Alice"},{"name":"Bob"}]',
                    ["Alice", "Bob"])
@@ -171,6 +187,12 @@ class Compatibility(CLI):
         self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
         self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
+
+    def test_selector_dispatch(self):
+        data = "[null,false,2,[],{}]\n"
+        query = "[map(values),map(arrays),map(iterables),map(scalars),[.[] | numbers]]"
+        self.check(["-c", query], data, "[[false,2,[],{}],[[]],[[],{}],[null,false,2],[2]]\n")
+        self.check(["-c", "path(.[] | numbers)"], data, "[2]\n")
 
     def test_with_entries_uses_builtin_map(self):
         self.check(["-c", "def map(f): []; with_entries(.value += 1)"], '{"a":1}', [{"a": 2}])
