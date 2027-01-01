@@ -33,7 +33,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(studies["queue"]["issues"]), 14)
         self.assertEqual(studies["queue"]["stdout_or_exit"], studies["queue"]["also_match_jaq"])
         for group, exact, changed, messages in (("probe", 15, 8, 6), ("queue", 41, 16, 6),
-                                                ("record", 4, 10, 14)):
+                                                ("record", 4, 10, 14), ("effect", 3, 21, 4)):
             rows = studies[group]
             self.assertEqual((rows["exact"], len(rows["stdout_or_exit"]), len(rows["stderr_only"])),
                              (exact, changed, messages))

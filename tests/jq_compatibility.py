@@ -13,7 +13,7 @@ import semantic_replay
 DATA = Path(__file__).resolve().parent / "jq"
 PINS = DATA.parents[1] / "scripts/stable.sha256"
 CHANNELS = ("exit", "stdout", "stderr")
-STUDIES = ("model", "probe", "queue", "record")
+STUDIES = ("model", "probe", "queue", "record", "effect")
 ENV = dict(PATH="/usr/bin:/bin", TZ="UTC", LC_ALL="C.UTF-8", PAGER="less", NO_COLOR="1")
 # This program would produce 3,000,000,003 bytes on the baseline. Only compile it.
 COMPILE_ONLY = "jq.test:1641"
@@ -31,6 +31,8 @@ def family(name):
         return "queue"
     if name.startswith("probe.record/"):
         return "record"
+    if name.startswith("probe.effect/"):
+        return "effect"
     return "probe" if name.startswith("probe.") else "model"
 
 

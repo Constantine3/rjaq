@@ -62,7 +62,7 @@ def jq_results():
     study = json.loads(regular("tests/jq/audit.json"))
     oracle = {row[0]: row[4] for row in map(json.loads, regular("tests/jq/cases.jsonl").splitlines())}
     studies = {}
-    for group, size in (("model", 163), ("probe", 29), ("queue", 63), ("record", 28)):
+    for group, size in (("model", 163), ("probe", 29), ("queue", 63), ("record", 28), ("effect", 28)):
         rows = study[group]
         require(len(rows) == size and rows.keys() <= oracle.keys(), f"Missing archived jq cases for {group}")
         studies[group] = summarize_jq(study, rows, oracle)

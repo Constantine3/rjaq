@@ -957,6 +957,63 @@
         "probe.record/controls/parse/-ec",
         "probe.record/controls/halt-7/-ec"
       ]
+    },
+    "effect": {
+      "date": "2027-01-01",
+      "revision": "43548f8156a33e3f6aeb2f5c0246f36a741450a5",
+      "sha256": {
+        "rjaq": "565ba4691926aabeedcdcda5ce4ddb9b00bdea51e1eca58ff984743bec43eef0",
+        "jaq": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+        "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+      },
+      "cases": 28,
+      "exact": 3,
+      "stdout_or_exit": [
+        "probe.effect/minus",
+        "probe.effect/repeated",
+        "probe.effect/next-left",
+        "probe.effect/next-right",
+        "probe.effect/select-left",
+        "probe.effect/select-right",
+        "probe.effect/if-left",
+        "probe.effect/if-right",
+        "probe.effect/duplicates-builtin",
+        "probe.effect/duplicates-if",
+        "probe.effect/bad-left",
+        "probe.effect/bad-right",
+        "probe.effect/stop-right",
+        "probe.effect/outer-left",
+        "probe.effect/outer-right",
+        "probe.effect/handler-left",
+        "probe.effect/handler-right",
+        "probe.effect/selector-left",
+        "probe.effect/selector-right",
+        "probe.effect/key-left",
+        "probe.effect/pattern-left"
+      ],
+      "also_match_jaq": [
+        "probe.effect/minus",
+        "probe.effect/repeated",
+        "probe.effect/next-left",
+        "probe.effect/next-right",
+        "probe.effect/select-left",
+        "probe.effect/select-right",
+        "probe.effect/if-left",
+        "probe.effect/if-right",
+        "probe.effect/duplicates-builtin",
+        "probe.effect/duplicates-if",
+        "probe.effect/bad-right",
+        "probe.effect/stop-right",
+        "probe.effect/outer-right",
+        "probe.effect/handler-right",
+        "probe.effect/selector-right"
+      ],
+      "stderr_only": [
+        "probe.effect/stop-left",
+        "probe.effect/object-left",
+        "probe.effect/object-right",
+        "probe.effect/index"
+      ]
     }
   },
   "sha256": {
@@ -1005,11 +1062,11 @@
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/flags.py": "5722d0c50ae6a73c5991d028e8e3e3cdc738e863838d5ee418a867b53cfa8fac",
-    "tests/jq/audit.json": "b27a7c32154f9e6d02c11b4f6d3537801dcd85327a8973bec893acbbbf668def",
-    "tests/jq/cases.jsonl": "ae2893762d2969199ff4dc948c56549e33ef886614a4fdcac728511452666b2e",
-    "tests/jq/gaps.jsonl": "b40aab0259aa3bdc3849b9e559c1b8eb7593411b80c2ba8a6f42773430fbcdb8",
+    "tests/jq/audit.json": "6117bd4fc5ea0678ca1dcec61ec95e4ee5f3bf287d8312358bea1d508031f88a",
+    "tests/jq/cases.jsonl": "d8d6f1d52ada8ad14a64f5a24d542ff2b91ee79247740be1522ccc8e0496c359",
+    "tests/jq/gaps.jsonl": "1369881107502c6eccba240f1192fc53eb216d3e8f344c1476928d8128c868c6",
     "tests/jq/modules.json": "e950c2964008ed53a105e8f9aee024256242aaf608ebf9c6c24a2da8beaef6f7",
-    "tests/jq_compatibility.py": "bca6ba853dcdcd58b1efce16d248ee3e344d23c479b97fc6f4979a6486dd3ab3",
+    "tests/jq_compatibility.py": "242a720de972b8cb9481946ef64ba9c072edea49f6bb95e1cb957ac8bc52bf9a",
     "tests/jq_source.py": "bef302fa6d96c501b1005718d01941d8f65ba608b064ee63cc714390b847d670",
     "tests/semantic_mutations.py": "b648024c9fd74686772658921009a2ee694d4f166787dcf9330c6cc2f0492fe0",
     "tests/semantic_replay.py": "b6cb34c685d5d13e55f792f6f4a9983daaa7ada39ec8cb247c5825b4204aad55"

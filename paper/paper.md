@@ -451,13 +451,13 @@ and exits 0. The corrected [CLI](../tests/flags.py) exits 5 with no output.
 File preservation is tested separately. This contract adds no rule to Table 1.
 
 For products, [`finish_stream`, `finish_pair` and `finish_label`](../src/eval/product.rt)
-check three local decisions. Given the consumer flag, a failed read
-stays off the item stream. It can carry a pending halt or jump. A matching
-label restores the diagnostic. Dropping the failure compiles but violates
-`input`. Consuming both the jump and the failure violates `read`.
-[`failed_read`](../src/eval.rt) identifies failures that cannot wait behind
-buffered values. [Tests](../tests/flags.py) check the flags and file edits.
-No full rule is added.
+use the consumer flag to track a failed read, which can carry a halt or jump.
+A matching label restores the diagnostic. Dropping the failure violates `input`.
+Consuming both events violates `read`. [`failed_read`](../src/eval.rt) protects
+failures from buffering. [Tests](../tests/flags.py) cover flags and file edits.
+These contracts give no full rule and leave open whether to read. With `-nc`
+and an unfinished `{`, jq skips the read in `(input + empty),42` and emits `42`.
+rjaq reads and fails. For `(empty + input),42` the outcomes reverse.
 
 ## Ordered parallelism on JSON Lines
 

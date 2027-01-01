@@ -59,6 +59,24 @@ class Compatibility(unittest.TestCase):
                             ("parse/-c", [5, "1\n"]), ("halt-7/-c", [7, "1\n"])):
             self.assertEqual(cases[f"probe.record/controls/{key}"][3][:2], result)
 
+    def test_when_a_product_actually_attempts_a_read(self):
+        cases, _ = replay.load()
+
+        def result(key):
+            return cases[f"probe.effect/{key}"][3]
+
+        self.assertEqual(result("minus"), [0, "1\n3\n", ""])
+        self.assertEqual(result("minus"), result("minus-right"))
+        self.assertNotEqual(result("minus"), result("minus-left"))
+        self.assertEqual(result("bad-left"), [0, "42\n", ""])
+        self.assertEqual(result("bad-right")[:2], [5, ""])
+        for key in ("outer-left", "object-right"):
+            self.assertEqual(result(key)[:2], [5, "42\n"])
+        for key in ("outer-right", "object-left", "index"):
+            self.assertEqual(result(key)[:2], [5, ""])
+        self.assertEqual(result("duplicates-builtin"), [0, "2\n", ""])
+        self.assertEqual(result("duplicates-if"), result("duplicates-builtin"))
+
     def test_changed_or_missing_cases(self):
         data = self.root / "jq"
         shutil.copytree(replay.DATA, data)

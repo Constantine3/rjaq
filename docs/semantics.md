@@ -68,6 +68,24 @@ product probes, pending proof tasks and the outer record loop.
   `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
   Test the right operand, effects and early stops before proposing a replacement.
 
+The 28 `probe.effect/` cases distinguish **whether a read is attempted** from
+**how its failure propagates**. With `-nc` and records `1`, `2`, `3`,
+`(input - input),input` prints `1,3` in jq and `-1,3` in rjaq. Even
+`(select(true,true) + (input|empty)),input` and its expansion agree with each
+other while both print `3` in rjaq and `2` in jq. Review the
+[binary operands](../src/eval/product.rt) before changing the predicate.
+
+On an unfinished `{` with `-nc`, jq skips the read in `(input + empty),42`
+and prints `42` with status 0. It reads and fails with status 5 for
+`(empty + input),42`. Main does the reverse. With `-ce` and bytes `{}\n{`,
+the outer loop can reach the malformed input too. Both tools now exit 5
+in both cases but disagree on the output prefix. Keep the local failure
+contracts for attempted reads. Check objects and indices separately.
+For `({a:input,b:empty}),42` on the latter input and `empty[input],42`
+with `-nce` on `[1,]`, both tools exit 5 without output.
+The [existing rjaq tests](../tests/flags.py) describe the current behavior.
+Revise conflicting expectations with the implementation and retain the file checks.
+
 In 63 examples from 14 other proof tasks, 41 matched, 6 differed only on
 stderr and 16 differed on stdout or status. All 16 agreed with jaq on those
 two channels. The [queue rows](../tests/jq/audit.json) use
