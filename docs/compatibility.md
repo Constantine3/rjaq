@@ -107,6 +107,62 @@ for this input keeps the value intact without decoding or re-encoding any
 entity. rjaq does this and only escapes embedded double quotes as
 `&quot;` when a constructed value contains both kinds of quotation mark.
 
+## Destructuring in a product
+
+```sh
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),42'
+printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),error("END")'
+printf '1\n2\n4\n' | rjaq -nce '10 | ((. as [$a] | $a) + (input|empty)),input'
+```
+
+The array pattern fails on `10`. The right operand supplies no partner
+for that failure, so the development build continues. Like jq 1.8.2 and
+jaq 3.2.0, it prints `42` (status 0), reports `END` first (status 5), or
+prints `2` (status 0), respectively. In the third command the right side
+reads `1` before producing no output. rjaq 0.19.0 stopped at the indexing
+error in all three cases. Replacing `empty` with `1` in the first command
+still reports that error once.
+
+Check scripts that catch an indexing error before editing files. On a single
+JSON file containing `10`, `try ((. as [$a] | $a) + empty) catch 9` used to
+print `9`. The empty partner now leaves no error for the handler. The filter
+succeeds with no output, so `-i` or `-o` can replace the target with an empty
+file even when `-e` returns 4. In this example, move the product into the
+body to make the pattern fail before the product starts.
+
+```sh
+printf '10\n' | rjaq -ce 'try (. as [$a] | ($a + empty)) catch 9'
+```
+
+This prints `9` and exits 0. An uncaught read failure in a dynamic
+key aborts the edit. For `((. as {(input):$a} | $a) + empty),42` on
+`{}\n{`, the second record is malformed. The CLI reports line 2, byte 1,
+exits 5 and leaves the destination untouched. A read error from the
+operating system retains status 2.
+
+An unpaired pattern error can also expose a later read. On `10\n{`,
+`(((.,input) as [$a] | $a) + empty),42` continues past the pattern error
+on `10` and reaches `input`. The incomplete record stops the edit before
+`42`. An enclosing `try` can catch the read failure and permit replacement.
+
+The right operand can consume a record even when a handler catches
+the pattern error. With `-nce` and records `101` and `102`,
+`10 | (try ((. as [$a] | $a) + input) catch 9),input` prints `9` then `102`.
+The right side has already read `101` when the handler runs. In this example,
+`10 | (try (. as [$a] | ($a + input)) catch 9),input` keeps the old output
+of `9` then `101`.
+
+A direct transfer to a lexical label keeps its previous behavior in rjaq.
+
+```sh
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
+printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
+```
+
+Both the dynamic key in the first command and the body in the second
+jump to `$out`. rjaq prints only `11`. jq 1.8.2 and jaq 3.2.0 print
+`11` and `99` in both examples. All three tools exit successfully.
+
 ## Grouping nonstandard numeric keys
 
 Standard JSON does not include `NaN`. In XJON, `NaN` compares unequal to

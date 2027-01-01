@@ -429,6 +429,16 @@ class Bindings(unittest.TestCase):
         sc.dispatch(declarations, product, "each", """
             Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
                 bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value))
+                        if matches!(pattern, Pattern::Parts(_)) => {
+                        let mut downstream = false;
+                        let outcome = bind(pattern, value, outer, &mut |ctx| {
+                            let status = each(filter, original, ctx, emit);
+                            downstream = status.is_err();
+                            status
+                        });
+                        finish_binding(outcome, downstream, &mut |event| emit(event))
+                    }
                     Ok((((pattern, outer, filter), original), value)) =>
                         bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
                     Err(signal) => emit(Err(signal)),

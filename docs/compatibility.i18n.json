@@ -73,6 +73,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Destructuring in a product [1]"
+    ],
+    "en": "403f67ea783ecc9b34d1c82b2e931dbbacc454d39b4de4afd1250957c2aec14d",
+    "zh-CN": "d70c81ca18e5435342f1181e191c4f55647e542f330441b70243a5d569065b58"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Grouping nonstandard numeric keys [1]"
     ],
     "en": "f85113b949bd6ac61e08fc14b7d66c9a1a163d9dc418350d37ab4af0dd973d01",

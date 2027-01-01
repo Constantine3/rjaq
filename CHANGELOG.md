@@ -10,6 +10,15 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- A [destructuring error in a product](docs/compatibility.md#destructuring-in-a-product)
+  now waits for a matching result on the right. On `10`, `((. as [$a] | $a) + empty),42`
+  prints `42` and succeeds. An empty right side may still consume input.
+  On the same input, `try ((. as [$a] | $a) + empty) catch 9` now emits
+  nothing. A successful `-i` or `-o` edit can empty the file even with
+  `-e` status 4. To retain the old `9` here, use
+  `try (. as [$a] | ($a + empty)) catch 9`. An uncaught failed read cancels
+  the edit, including a read from the next generator item.
+
 - An uncaught [failed read in a product](docs/compatibility.md#failed-reads-in-products)
   now cancels `-i` and `-o` even when the other operand is empty.
   Previously `(input + empty),42` could replace a file with `42` after a

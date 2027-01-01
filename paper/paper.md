@@ -327,6 +327,30 @@ Admitting identity on the right compiles but fails `independent`. The mutant emi
 [CLI replays](../tests/semantic_replay.py) verify the plans with `--explain` and compare
 bytes against forced `records` execution.
 
+### Destructuring before the body runs
+
+In `((. as [$a] | $a) + empty),42` on `10`, the array pattern fails before
+the body runs. Returning that error directly bypasses the product, which has
+no partner for it. The [CLI test](../tests/flags.py) now gets `42`. With `1`
+in place of `empty`, the error surfaces once.
+
+Given the body’s return flag, AnTT checks that [`finish_binding`](../src/eval/product.rt)
+delivers explicit and evaluation errors to the consumer. Failed reads, body failures
+and control transfers pass through unchanged. Returning the pattern error directly
+fails `producer`. Dispatching all diagnostics compiles but fails `input` and can
+silence a malformed read from a dynamic key with an empty partner.
+This local contract gives no credit for the full pattern or product rule.
+
+The native test feeds `73, 75` to `([3],10,[11],[input]) as [$a] | $a`.
+Starting at 7, the consumer doubles its state and adds each value, using
+−10 for the indexing fault. A stopping consumer leaves the first input
+unread. A continuing one reaches `input` only after emitting `11`.
+
+```text
+continue   3, -10, 11, 73    Ok         state 191    next 75
+stop       3, -10            Stop(37)   state  24    next 73
+```
+
 ### Interpreting coverage
 
 The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
