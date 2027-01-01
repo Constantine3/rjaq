@@ -322,6 +322,23 @@
       }
     }
   },
+  "ujq_comparison": {
+    "date": "2027-01-01",
+    "manual": 26,
+    "additional": 12,
+    "differing_traces": [
+      41,
+      42,
+      45,
+      51,
+      "division",
+      "prefix",
+      "protected",
+      "fault",
+      "conditional",
+      "order"
+    ]
+  },
   "worker_experiment": {
     "date": "2026-12-31",
     "build": {
@@ -719,6 +736,7 @@
     "scripts/printed_rules.py": "2a802e0413346b94fa9fa856cc12fc6f0ed89156ea06a2c9e552b59823253d81",
     "scripts/semantic-rules.json": "aae4962db6bc8a7c74501fffdf6a4652322d92bd89d4eaf2fb26decb451310a2",
     "scripts/semantic_coverage.py": "cd85bedd88e1b53f7ecac50f36d89bc16d44938cd9312fa3b07fb7004d384d36",
+    "scripts/ujq_replay.py": "41ae143a735ed8161aa2e1a7ed537d084ef0ca5261610459d34e4517c5f0ab91",
     "specs/Lib.antt": "872818ace727a169fdb0f525be22c023e3216102e1bb5707ac2d0111b6cae03f",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "4a433af30690dad6f2aa60cae8e060abff73dadf50b03d86bd73ab91834db424",
@@ -748,6 +766,8 @@
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/flags.py": "5722d0c50ae6a73c5991d028e8e3e3cdc738e863838d5ee418a867b53cfa8fac",
     "tests/semantic_mutations.py": "b648024c9fd74686772658921009a2ee694d4f166787dcf9330c6cc2f0492fe0",
-    "tests/semantic_replay.py": "b6cb34c685d5d13e55f792f6f4a9983daaa7ada39ec8cb247c5825b4204aad55"
+    "tests/semantic_replay.py": "b6cb34c685d5d13e55f792f6f4a9983daaa7ada39ec8cb247c5825b4204aad55",
+    "tests/upstream/ujq-tools.json": "1c2fe14b183e65dcd2a4c58467fd68019d335a59fba2e898e131b29bc6d0301f",
+    "tests/upstream/ujq.jsonl": "fcea3d73bf9d66300f5ce27ccd1edfccd629851eae0b26d4eb25fa3e3a6b96c7"
   }
 }

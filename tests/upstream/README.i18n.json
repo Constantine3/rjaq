@@ -22,6 +22,23 @@
   {
     "path": [
       "Run jaq integration tests through rjaq [1]",
+      "Comparing ujq with the command-line tools [1]"
+    ],
+    "en": "9487810b28882f1f6c55667fa3a1546e04c42f64d505fd842570dcbfe7c33373",
+    "zh-CN": "62ce301874584a720fdfca2e73365fc2afdd42b92ea97d59dcd355bdd32d18a7"
+  },
+  {
+    "path": [
+      "Run jaq integration tests through rjaq [1]",
+      "Comparing ujq with the command-line tools [1]",
+      "Replaying with local executables [1]"
+    ],
+    "en": "7685d2e43110eabde2d33cc587dc08c0ac741c380ac068e09590d6164a510e81",
+    "zh-CN": "959edebaad751e3c6faa76354fbd4b9c7725c435599e89168b2cb5db6f072b26"
+  },
+  {
+    "path": [
+      "Run jaq integration tests through rjaq [1]",
       "Original Makefile [1]"
     ],
     "en": "e515884f04504eea54fcd5cda8dbec85b441d0d7766c44fb02d9e149031d993a",

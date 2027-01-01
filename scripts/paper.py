@@ -11,6 +11,7 @@ import benchmark_latency
 import doc_pairs
 import printed_rules
 import semantic_coverage as semantics
+import ujq_replay
 from stable_evidence import WORKLOADS, load_comparison, read_json, require, sha
 
 PAIRS = ("paper/paper.md", "paper/paper.zh-CN.md")
@@ -38,6 +39,14 @@ def rules():
     proof = dict(source=semantics.SOURCE, inventory=list(inventory), bindings=covered,
                  partial=[k for k, r in inventory.items() if r.binding and not r.full])
     return proof, printed
+
+
+def reference_cases():
+    pins, rows = ujq_replay.check()
+    differing = [row["case"] for row in rows
+                 if any(value != row["results"]["stable"] for value in row["results"].values())]
+    return dict(date=pins["observed"], manual=sum(type(row["case"]) is int for row in rows),
+                additional=len(ujq_replay.EXTRA), differing_traces=differing)
 
 
 def proof_table(proof, zh):
@@ -232,6 +241,7 @@ def replace(text, blocks):
 def outputs(comparison):
     (proof, printed), study, stable = rules(), workers(), latency(comparison)
     files = {BIB, *semantics.INPUTS, printed_rules.MANIFEST, printed_rules.CHECKER,
+             ujq_replay.TOOLS, ujq_replay.RAW, "scripts/ujq_replay.py",
              *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
              "src/eval/product.rt", "src/eval/update.rt", "src/eval/paths.rt",
              "src/builtins.rt", "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
@@ -247,7 +257,7 @@ def outputs(comparison):
         files.update(benchmark_history.LIVE)
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
     index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
-                 worker_experiment=study, stable_latency=stable,
+                 ujq_comparison=reference_cases(), worker_experiment=study, stable_latency=stable,
                  sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):

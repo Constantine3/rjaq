@@ -54,6 +54,70 @@ standard output and error as the upstream checker does, and requires a
 successful exit. Shell examples run with a 1 GiB address space limit per
 process because two examples stream unbounded input from `yes`.
 
+## Comparing ujq with the command-line tools
+
+Run `python3 scripts/ujq_replay.py` to check the [recorded traces](ujq.jsonl)
+and [identities](ujq-tools.json) offline. On 2027-01-01 we replayed 26 of the
+579 examples above and 12 small probes on Linux x86-64. The five controls were
+stable rjaq, the development snapshot linked from [#860](https://github.com/Constantine3/rjaq/issues/860),
+the main snapshot at the time of the run, jq and jaq. The rjaq builds report
+the same version. Their revisions and executable hashes distinguish them.
+
+Each control receives `null` followed by LF on stdin and runs `-c FILTER`.
+[ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq)
+starts at null. We prepend its library, run its pinned jaq parser, then pass the
+AST to the Haskell evaluator. This shares a parser with jaq and cannot establish
+parser independence. The parser revision, manual revision and released jaq are
+three separate pins. We compare status, stdout and stderr in that order. Empty
+output differs from a single null. A CLI prefix cannot reveal every internal event.
+
+The 38 filters produced 37 distinct ASTs. Cases 80 and 81, `(1, error, 2)?`
+and `try (1, error, 2)`, give the lowering pass the same input.
+All six programs had identical traces on 28 cases. For example, manual case 84
+emits `1,3,2,3` in order and nested labels in case 152 leave `1,2,4`.
+The ten other cases retain the following differences.
+
+| Cases | Observation |
+| --- | --- |
+| 41, 42 | This ujq library lacks the symbols `null` and `tobytes`. The initial null input is still available through `.`. jq also rejects `tobytes`. |
+| 45 | ujq returns null for index `-1` on `[1,2,3]`. The controls return `3`. |
+| 51, `division` | ujq reports an error for a bounded slice and for string division. Its value operations cover a smaller domain. |
+| `prefix`, `fault`, `conditional` | The successful prefixes agree. ujq prints the quoted error on stdout and exits 1. The controls diagnose on stderr and exit 5. jq uses a different diagnostic. |
+| `protected` | With `try break $o catch 9`, jq prints `1,9,2`. The others transfer control to the label and print only `1`. |
+| `order` | For `[(1,2) + (10,20)]`, jq prints `[11,12,21,22]`. The others print `[11,21,12,22]`. |
+
+Manual case numbers start at 1. Named probes isolate a construct or
+pair two spellings, including `select` and its conditional. The rule IDs identify
+what to inspect. Agreement adds no proof credit. [Section 6 and Appendix C](https://arxiv.org/pdf/2403.20132v2#page=21)
+describe the reference and its limits. Table 10 repeats part of Table 5. We use
+a tiny update from the family in Table 8 without timing it. We leave the other
+553 manual cases unclassified. This comparison excludes module loading, external
+I/O, multiple input records and the rest of the extended value formats.
+
+### Replaying with local executables
+
+For a live replay, generate `manual.tests` as above. Place the five binaries
+in `$BINS` under the names in the identity file. Use the recorded release
+assets. For each pinned rjaq source checkout run `./scripts/setup.sh` and
+`cmp bazel-bin/rjaq bazel-bin/rjaq.verdict` before copying the executable.
+With the recorded toolchains, run the following from the repository root.
+Only this optional rebuild needs the reference sources and their dependencies.
+
+```sh
+git clone https://github.com/01mf02/jq-lang-spec "$SPEC"
+git -C "$SPEC" checkout --detach 3fb46fd9803f924efae5fb1c37a1853edb2cc861
+git -C "$SPEC" submodule update --init jaq
+(cd "$SPEC/jaq/jaq-core" && cargo build --locked --example parse)
+(cd "$SPEC/ujq" && ghc -dynamic -W -O Main.hs)
+python3 scripts/ujq_replay.py --replay "$SPEC" "$BINS" out/upstream/manual.tests
+```
+
+The replay checks source revisions, the manual digest, every executable hash,
+each parser output and all traces. Debug and dynamic library paths can change the
+local parser and evaluator hashes. Use `--rebuilt` only for these local builds.
+It reports their new hashes, still requires the five original controls and leaves
+the reviewed records untouched.
+
 ## Original Makefile
 
 Use `--docs` to exercise the complete upstream documentation build with the

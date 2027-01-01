@@ -138,7 +138,8 @@ def render(kit, name, zh, tag, tree):
     title, body = convert(kit / "pandoc", manuscript, source)
     # Use the latest measurement day as the reproducible PDF/A metadata epoch.
     evidence = json.loads(paper.regular(paper.INDEX))
-    day = max(item["date"] for item in (evidence["worker_experiment"], evidence["stable_latency"]) if item)
+    day = max(evidence[key]["date"] for key in ("worker_experiment", "stable_latency", "ujq_comparison")
+              if evidence[key])
     epoch = int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
     with tempfile.TemporaryDirectory(dir=kit) as directory:
         work = Path(directory)
