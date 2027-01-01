@@ -28,6 +28,9 @@ CONTROLS = {
     "jq.reduce": ("stale-accumulator",),
     "jq.catch": ("swallowed-break",),
     "rjaq.stream": ("replayed-record",),
+    "rjaq.planner": ("sibling-default", "lost-match"),
+
+    "rjaq.parallel": ("newer-reply-first",),
 }
 # A local obligation can reject a production fault without establishing
 # a full rule. Keep its evidence out of both semantic coverage counts.
@@ -846,6 +849,229 @@ def check_stream(binding, declarations, test, clause, equation, proof, examples,
     )
 
 
+def check_planner(binding, declarations, test, clause, equation, proof, examples, bridge, model, sources, replay):
+    """The default classifier alone cannot establish a reader refinement."""
+    path = "src/planner.rt"
+    guarantee = """{ result ≡ true ↔ (right.now ≡ types.parser-Expr.Empty ⊎
+        ((v : _) × right.now ≡ types.parser-Expr.Literal v × v.0 < 10)) }"""
+    require(binding["file"] == path and binding["function"] == "constant_default"
+            and binding["clause"] == "independent" and clause == rt.tokens(guarantee)[0]
+            and binding["model"]["name"] == "constantDefault"
+            and equation == "constantDefault nil literal scalar right = "
+                "right ≡ nil ⊎ ((v : _) × right ≡ literal v × scalar v)"
+            and "constantDefault PathExpr.Empty PathExpr.Literal (λ v. v.0 < 10) it.args.right.now" in proof,
+            "rjaq.planner needs the exact constant-default classification")
+
+    def contains(items, code):
+        needle = tuple(rt.tokens(code))
+
+        def visit(group):
+            return (any(group[i:i+len(needle)] == needle for i in range(len(group) - len(needle) + 1))
+                    or any(visit(t) for t in group if isinstance(t, tuple)))
+        return visit(tuple(items))
+
+    # Keep the generated contract at choose itself, the mandatory path
+    # restriction and the dispatch to the already checked serial loop.
+    decision, choose = declarations[path, "choose"]
+    _, project = declarations[path, "projection"]
+    require(contains(decision, """ensures path_default {
+        (left right : _) → (input : _) → (keys : _) → (batch : _) →
+        expr.now ≡ types.parser-Expr.Alt left right →
+        result ≡ Ok (types.planner-Plan.Regular input batch) →
+        input ≡ types.planner-Input.Path keys →
+        format.now ≡ [ 106, 115, 111, 110 ] × opts.now.seq ≡ false × opts.now.stream ≡ false ×
+        opts.now.null_input ≡ false × opts.now.slurp ≡ false × opts.now.max_groups ≡ None ×
+        opts.now.max_group_bytes ≡ None × (right ≡ types.parser-Expr.Empty ⊎
+        ((v : _) × right ≡ types.parser-Expr.Literal v × v.0 < 10)) }""")
+            and contains(choose, """None => match projection(expr) {
+                Some(keys) => Input::Path(keys), None => Input::Records, }""")
+            and contains(project, """if let Expr::Alt(left, right) = expr {
+                if !constant_default(right) { return None; } return mandatory_path(left); }""")
+            and calls(declarations[path, "mandatory_path"][1], "single_keys")
+            and contains(declarations["src/planner/view.rt", "single_keys"][1],
+                         "if steps.iter().any(|step| step.optional) { return None; }"),
+            "expected only mandatory paths and independent defaults in JSON projection")
+    _, execute = declarations["src/main.rt", "impl Program::execute_stream"]
+    _, read = declarations["src/main.rt", "impl < R : Read + Drop + 'static > Records < R >::read"]
+    _, child = declarations["src/json.rt", "impl < 'a > Keep < 'a >::child"]
+    _, obj = declarations["src/json.rt", "impl < S : Source > Reader < S >::object"]
+    require(contains(execute, "Input::Path(keys) => (RecordMode::Records(keys), None),")
+            and contains(read, "RecordMode::Records(path) => self.reader.read_path(path),")
+            and contains(declarations["src/json.rt", "impl < R : Read + Drop > Stream < R >::read_path"][1],
+                         "self.read_selected(Keep::path(path, None))")
+            and contains(child, """Self::Path(Value::Str(name), rest, sink) => {
+                if retain_path_key(key, name, matched) { Keep::path(rest, sink.as_deref_mut()) }
+                else { Keep::Skip } }""")
+            and contains(obj, """let child = keep.child(&key, matched);
+                let retain = !matches!(child, Keep::Skip); let value = self.value(depth, child)?;"""),
+            "expected the path reader to apply its proved key decision and validate skipped fields")
+
+    # A proof of hits alone allows the reader to retain unrelated keys.
+    # Check the scan premise as well, including plain misses and decoded names.
+    key_contract = declarations["src/json.rt", "retain_path_key"][0]
+    require("requires" not in key_contract and key_contract[-3:] == rt.tokens("""ensures selected {
+        (decoded : _) →
+        ((key.now ≡ (7, decoded) × (matched ≡ true → decoded ≡ name.now)) ⊎
+         (key.now ≡ (0, []) × decoded ≢ name.now)) →
+        (result ≡ true ↔ decoded ≡ name.now)
+    }"""), "expected the exact path-key decision for matches, misses and decoded names")
+    selected = definition(bridge, "json-retain_path_key-returns-clause-selected",
+                          r" .*: .+json-retain_path_key-returns-clause-selected-goal .*")[1]
+    statement, term = witness(bridge, "path-failure")
+    require("Chosen name decoded it.if-matches.value" in selected and "same_if_list_eq" in selected
+            and any("trace-complete viewed-read viewed-visit" in b and "lifted.7" in b for b in bridge)
+            and any("project-default wanted matches exact" in b and "viewed-refines view read visit trace" in b
+                    and "path-events rows (gate.0 accepted) masks" in b
+                    and "refines A path-eval score (projected-rows rows) before after placed seen" in b
+                    for b in bridge)
+            and "trace.0 ≡ true ∷ true ∷ [] × trace.1 ≡ read-error 37" in statement
+            and "Replies truth-score (events path-example path-source) ([], 4) (Err 37) (true ∷ false ∷ [], 1)"
+                in statement and "path-refines true" in term and "path-source masks truth-score" in term,
+            "expected projection through a nonempty, occurrence-indexed serial trace")
+    reference = tuple(definition(model, name, r" .*: .+", equations=True)
+                      for name in ("Chosen", "Members", "Mask", "retain", "fieldValue", "withDefault", "fieldDefault"))
+    require("Chosen wanted key retained = retained ≡ true ↔ key ≡ wanted" in reference[0]
+            and any("retained-field wanted matches exact row mask" in b
+                    and "fallback-stable accepted row" in b for b in model), "expected independent field lookup")
+    native = rt.tokens(sources["src/planner/tests/reference.rt"].decode())
+    require(test.module == "rjaq::planner::tests::reference" and test.test == "field_default_preserves_records"
+            and calls(test.body, "plan_file") and calls(test.body, "check")
+            and contains(native, "plan: Plan::Regular { input: Input::Records, batch: false },")
+            and contains(native, "let control = execute(&program, ordinary, data);"),
+            "expected native plan checks against the same program forced to records")
+    runs = [n for n in ast.parse(replay).body if isinstance(n, ast.FunctionDef) and n.name == "planner_runs"]
+    require(len(runs) == 1 and sum(isinstance(n, ast.YieldFrom) for n in ast.walk(runs[0])) == 2
+            and b'def ordinary: .; ordinary | ({query})' in replay
+            and b'stream_runs(program, option, control, data, "records")' in replay
+            and b'results = planner_runs(program, option, query, source)' in replay
+            and b'json.loads(explain.stdout)["plan"] != plan' in replay
+            and (".k // .", b'{"k":false,"sibling":42}\n', b'{"k":false,"sibling":42}\n',
+                 "-ec", 0, b"") in examples
+            and {r[4] for r in examples if r[0] == ".k // empty" and len(r) == 6} >= {0, 4, 5}
+            and any(r[0] == ".k // false" and r[2:] == (b"0\nfalse\n", "-ec", 1, b"") for r in examples)
+            and any(r[2:5] == (b"17\n", "-ec", 5) and b'"line":2,"byte":14' in r[5] for r in examples),
+            "expected planned and forced-serial replays including fallback, empty output, prefix and first fault")
+    return reference
+
+def check_parallel(binding, declarations, test, clause, equation, proof, examples, bridge, specs, replay, ranges_source):
+    path = "src/parallel.rt"
+    require((binding["file"], binding["function"], binding["clause"], binding["model"]["name"]) ==
+            (path, "take_oldest", "order", "ordered") and clause == rt.tokens("""
+        { result ≡ ring.old.oldest × ring.new.oldest < count × ring.new.pending + 1 ≡ ring.old.pending ×
+          specs.slots count ring.old.oldest ring.old.pending ≡
+              result ∷ specs.slots count ring.new.oldest ring.new.pending ×
+          ((reply : ℕ → List ℕ) (suffix : List ℕ) →
+              foldr (λ i rest. reply i ++ rest) suffix (specs.slots count ring.old.oldest ring.old.pending) ≡
+              reply result ++ foldr (λ i rest. reply i ++ rest) suffix
+                  (specs.slots count ring.new.oldest ring.new.pending)) }
+        """)[0], "expected the oldest live slot and its entire ordered tail")
+    require(equation.splitlines() == ["ordered batch [] suffix = suffix",
+            "ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix"]
+            and "ordered reply queue suffix ≡ reply first.oldest ++ ordered reply rest suffix" in proof
+            and "deliver-front _ first.oldest it.args.count" in proof, "expected FIFO refinement of the actual returned slot")
+    require(test.module == "rjaq::parallel::tests"
+            and test.test == "ordered_publication_stops_at_the_first_uncommitted_record"
+            and all(calls(test.body, name) for name in ("reserve_slot", "public", "compare"))
+            and all(name in rt.scope_name(test.body) for name in ("started", "active", "joined", "later_error")),
+            "expected held first and competing second worker diagnostics")
+
+    # Keep the proved decisions on the public path. Check nested closure
+    # arguments as tokens, including the write, commit and serial reader.
+    def chain(file, name, *steps):
+        require((file, name) in declarations, f"missing production function {file}:{name}")
+        body = rt.scope_name(declarations[file, name][1])
+        previous = -1
+        for step in steps:
+            needle = rt.scope_name(rt.tokens(step))
+            require(body.count(needle) == 1 and body.index(needle) > previous,
+                    f"check ordered dispatch in {name}: {step}")
+            previous = body.index(needle)
+
+    chain("src/parallel/dispatch.rt", "execute", "Request::public(requested, cpu_limit())",
+          "request.classify(program, opts)", "request.files(program, opts, &mut std::io::stdout().lock(), report)")
+    chain(path, "impl Request::files", "self.run(&mut ranges, &plan, program, opts.compact, out)?",
+          """finish(last, self.stats.resume, ranges, |ranges| {
+              program.execute_stream(ranges.into_serial(), file, out, report, &mut results)
+          })""")
+    chain(path, "impl Request::run", "self.coordinate(ranges, &pool, out)", "slot.stop()", "handle.join()")
+    # A reply must preserve its source offsets and stop on the first
+    # outstanding row, even when serial and parallel output happen to match.
+    chain("src/parallel/worker.rt", "impl Slot::run", "first: job.first", "for (row, end) in job.rows",
+          "query.evaluate(&row, &printer, compact, limit.saturating_sub(reply.bytes))",
+          "if !fits(reply.bytes, bytes.capacity(), limit) { reply.resume = Some(Resume::Budget); break; }",
+          "reply.records.push((bytes, last, end))", "Err(reason) => { reply.resume = Some(reason); break; }",
+          "mail.result = Some(reply)")
+    chain(path, "impl Request::coordinate", "let mut ring = Ring { oldest: 0, pending: 0 }",
+          "batch.first = r.number", "batch.rows.push((bytes.to_vec(), r.end))",
+          "Step::Serial => { end = true; self.stats.resume = Some(Resume::Window); break; }",
+          "let index = reserve_slot(&mut ring, pool.len())", "pool[index].0.send",
+          "let index = take_oldest(&mut ring, pool.len())", "let Some((slot, _)) = pool.get(index)",
+          "let reply = slot.receive()",
+          """last = drain(reply.first, &reply.records, last, &mut |bytes| {
+                out.write_all(bytes).and_then(|_| out.flush()).map_err(output_error)
+             }, &mut |(number, offset)| {
+                if !ranges.commit(number) { return Err((5, "out of order JSON range".to_string())); }
+                self.stats.committed = number;
+                self.stats.offset = offset;
+                Ok(())
+             })?;""", "if !retire(&mut ring, &mut self.stats.resume, reply.resume) { return Ok(last); }")
+    chain(path, "drain", "if *status != 4 { write(bytes)?; last = *status; }",
+          "commit((number, *offset))?", "number = number.saturating_add(1)", "rest = tail")
+    chain(path, "finish", "if resume.is_none() { return Ok(prior); }", "let tail = run(ranges)?",
+          "Ok(file_exit_status(prior, tail))")
+    # Compare supporting production guarantees and trace definitions against
+    # the merge parents as well as the primary FIFO obligation.
+    supporting = []
+    ranges = "impl < R : Read + Drop > JsonRanges < R >::"
+    for file, name, terms in [
+        (path, "reserve_slot", ("append",)), (path, "retire", ("go", "keep", "discard")),
+        (path, "drain", ("prefix",)), (path, "finish", ("complete", "once")),
+        ("src/json/ranges.rt", ranges + "new", ("initial",)),
+        ("src/json/ranges.rt", ranges + "next", ("stable", "stopped", "numbered")),
+        ("src/json/ranges.rt", ranges + "commit", ("suffix", "refused", "ordered", "empty", "position")),
+        ("src/json/ranges.rt", ranges + "into_serial", ("retained", "position")),
+        ("src/main.rt", "file_exit_status", ("empty", "emitted")),
+    ]:
+        header = declarations[file, name][0]
+        clauses = [(header[i+1], header[i+2]) for i, t in enumerate(header) if t == "ensures"]
+        require(tuple(label for label, _ in clauses) == terms, f"missing ordered guarantees in {name}")
+        supporting.append(tuple(clauses))
+    window = [group[group.index("read_gives") + 2] for group in rt.tokens(ranges_source.decode())
+              if isinstance(group, tuple) and "read_gives" in group]
+    require(len(window) == 1 and all(rt.scope_name(rt.tokens(fragment)) in rt.scope_name(window[0])
+            for fragment in ("let held = drop before.head (take before.end before.bytes)",
+                             "after.head ≡ before.head + n", "new ≡ take (length old) held ++ drop (length held) old",
+                             "result ≡ Err e × after.failure ≡ None × after.input ≡ before.input")),
+            "expected ordered readback of retained worker bytes and transport errors")
+    supporting.append(window[0])
+    drain = definition(specs, "Drains", r" .*: .+", equations=True)
+    require("commit c number row.2 (Ok tt) after" in drain[1]
+            and "Drains limit write commit (min (number + 1) limit) rows next mid after result x y" in drain[1]
+            and "write w row.0 (Ok tt) mid" in drain[1]
+            and "specs . Drains" in rt.scope_name(declarations[path, "drain"][0]),
+            "expected the successful and failed drain occurrences")
+    handoff = next((b for b in bridge if " parallel-handoff : " in b), "")
+    require(all(part in handoff for part in (
+        "publish-serial score encode write commit meaning limit at n rows done before room local actual",
+        "exact-cut parse at rows done bytes framed", "retained-suffix meaning score encode at rows done local bytes",
+        "fresh-suffix meaning score emitted done rest prefix suffix empty any",
+        "serial-resume meaning score done rest prefix", "before (Err e) (mid.0 ++ tail.0,"))
+        and any("commit c n row.2 (Ok tt) d × Published (n + 1) rows" in b for b in bridge)
+        and any(b.startswith("short-handoff : ") and "(Err 37) (true ∷ false ∷ [], 1)" in b
+                and "(Ok tt) (true ∷ [], 0)" in b for b in bridge)
+        and any(b.startswith("short-handoff tail = ") and "parallel-handoff byte-result" in b
+                and "short-drain" in b for b in bridge), "expected byte, status and first-failure handoff")
+    require(all(any(needle in row[1] for row in examples) for needle in
+                (b'4\n8\n', b'[1,]', b'1048576', b'@window@', b'"ok":false'))
+            and all(needle in replay for needle in
+                (b'data = data.replace(b"@window@", b"x" * 524288)',
+                 b"for workers, tasks in ((1, 1), (2, 3))", b"/proc/{child.pid}/task", b"live != tasks",
+                 b'elif rule == "rjaq.parallel":\n            results = parallel_runs(program, option, query, source)')),
+            "expected real worker and forced serial replays across all handoff cases")
+    return tuple(supporting) + (drain, definition(specs, "slots", r" .*: .+", equations=True),
+                                definition(specs, "successor", r" .*: .+", equations=True))
+
+
 def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
@@ -909,6 +1135,14 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)
+    if key == "rjaq.planner":
+        reference += check_planner(binding, declarations, item, matches[0], reference[1], proof, examples,
+                                   bridge, model, sources, data[REPLAY])
+
+    if key == "rjaq.parallel":
+        reference += check_parallel(binding, declarations, item, matches[0], reference[1],
+                                    proof, examples, bridge, blocks(data[SPECS]), data[REPLAY],
+                                    sources["src/json/ranges.rt"])
     return matches[0], reference, item.calls
 
 
@@ -962,6 +1196,8 @@ def inventory(data, sources):
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)
+    if rules["rjaq.planner"].full:
+        require(rules["rjaq.stream"].full, "rjaq.planner requires the checked serial loop")
     return rules
 
 

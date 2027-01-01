@@ -883,6 +883,27 @@ enum Keep<'a> {
     Skip,
 }
 
+// Matched records the plain-key scan. Escaped or split names fall
+// back to comparison of the decoded key.
+#[inline]
+#[total]
+fn retain_path_key(key: &Value, name: &str, matched: bool) -> bool
+    ensures selected {
+        (decoded : _) →
+        ((key.now ≡ (7, decoded) × (matched ≡ true → decoded ≡ name.now)) ⊎
+         (key.now ≡ (0, []) × decoded ≢ name.now)) →
+        (result ≡ true ↔ decoded ≡ name.now)
+    }
+{
+    if matches!(key, Value::Null) {
+        false
+    } else if matched {
+        true
+    } else {
+        crate::ops::string_key(key, name)
+    }
+}
+
 impl<'a> Keep<'a> {
     fn node(node: &'a mut Node) -> Self {
         node.reset();
@@ -927,7 +948,7 @@ impl<'a> Keep<'a> {
     fn child(&mut self, key: &Value, matched: bool) -> Keep<'_> {
         match self {
             // The in-buffer key scan already ruled out these fields.
-            Self::Fields(_) | Self::Path(Value::Str(_), _, _) if matches!(key, Value::Null) => Keep::Skip,
+            Self::Fields(_) if matches!(key, Value::Null) => Keep::Skip,
             Self::Project(children) => {
                 match children.iter().find(|(s, _)| crate::ops::string_key(key, s)) {
                     Some((_, Node::Branch(sub))) => Keep::Project(sub),
@@ -950,7 +971,7 @@ impl<'a> Keep<'a> {
                 }
             }
             Self::Path(Value::Str(name), rest, sink) => {
-                if matched || crate::ops::string_key(key, name) {
+                if retain_path_key(key, name, matched) {
                     Keep::path(rest, sink.as_deref_mut())
                 } else {
                     Keep::Skip

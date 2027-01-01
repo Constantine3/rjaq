@@ -94,6 +94,21 @@ def first(doc):
 
 
 class Bindings(unittest.TestCase):
+    def test_published_semantic_rates(self):
+        rules = sc.checkout(ROOT)
+        count, total = sc.count(rules), len(rules)
+        rate = f"{count}/{total} ({count / total:.2%})"
+        for name, label in [
+            ("roadmap.md", "[Semantic coverage](semantics.md) is "),
+            ("roadmap.zh-CN.md", "[语义覆盖率](semantics.zh-CN.md)为 "),
+            ("semantics.md", "Semantic coverage is "),
+            ("semantics.zh-CN.md", "语义覆盖率为 "),
+        ]:
+            with self.subTest(document=name):
+                doc = (ROOT / "docs" / name).read_text(encoding="utf-8")
+                self.assertEqual(doc.count(label), 1)
+                self.assertIn(label + rate, doc.replace("（", " (").replace("）", ")"))
+
     def test_zero_partial_and_proof(self):
         for kind, count in [(None, 0), ("partial", 0), ("proof", 2)]:
             doc = deepcopy(MANIFEST)
@@ -197,9 +212,26 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream"):
+        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream", "rjaq.planner", "rjaq.parallel"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
+            ("src/planner.rt", "ensures path_default", "ensures ignored"),
+            ("src/planner.rt", "if !constant_default(right)", "if false"),
+            ("src/planner.rt", "Some(keys) => Input::Path(keys)", "Some(_) => Input::Records"),
+            ("src/planner/view.rt", "any(|step| step.optional)", "any(|_| false)"),
+            ("src/main.rt", "RecordMode::Records(keys), None", "RecordMode::Records(Vec::new()), None"),
+            ("src/json.rt", "if retain_path_key(key, name, matched)", "if matched"),
+            ("src/json.rt", "(result ≡ true ↔ decoded ≡ name.now)", "(decoded ≡ name.now → result ≡ true)"),
+            ("src/json.rt", "matched ≡ true → decoded ≡ name.now", "decoded ≡ name.now"),
+            ("src/json.rt", "ensures selected {", "requires { matched ≡ true } ensures selected {"),
+            ("src/planner/tests/reference.rt", "let control = execute(&program, ordinary, data)",
+             "let control = result.clone()"),
+            (sc.MODEL, "retained ≡ true ↔ key ≡ wanted", "retained ≡ true ↔ retained ≡ true"),
+            (sc.BRIDGE, "trace-complete viewed-read viewed-visit", "other viewed-read viewed-visit"),
+            (sc.BRIDGE, "path-events rows (gate.0 accepted) masks", "unused rows (gate.0 accepted) masks"),
+            (sc.BRIDGE, "trace.0 ≡ true ∷ true ∷ []", "trace.0 ≡ []"),
+            (sc.REPLAY, 'control, data, "records"', 'control, data, plan'),
+            (sc.REPLAY, 'b\'17\\n\', "-ec", 5,', 'b\'\', "-ec", 5,'),
             ("src/eval/product.rt", "match calls::resolve(name, args.len(), env)", "match None"),
             ("src/eval/product.rt", "_ => forward(emit, &mut |out| calls::builtin(",
              '("map", _) => Ok(()), _ => forward(emit, &mut |out| calls::builtin('),
@@ -397,6 +429,48 @@ class Bindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
 
+    def test_ordered_worker_chain(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        path = "src/parallel.rt"
+        for file, old, new in [
+            ("src/parallel/worker.rt", "first: job.first", "first: 1"),
+            ("src/parallel/worker.rt", "reply.resume = Some(Resume::Budget)", "reply.resume = None"),
+            ("src/parallel/worker.rt", "reply.records.push((bytes, last, end))", "reply.records.push((bytes, last, 0))"),
+            ("src/parallel/worker.rt", "reply.resume = Some(reason); break;", "reply.resume = Some(reason); continue;"),
+            (path, "Step::Serial => { end = true; self.stats.resume = Some(Resume::Window);",
+             "Step::Serial => { end = true; self.stats.resume = None;"),
+            (path, "pool.get(index)", "pool.get(0)"),
+            (path, "out.write_all(bytes)", "out.write_all(&[])"),
+            (path, "ranges.commit(number)", "ranges.commit(1)"),
+            (path, "if *status != 4", "if *status == 4"),
+            (path, "reply.first, &reply.records", "1, &reply.records"),
+            (path, "retire(&mut ring, &mut self.stats.resume, reply.resume)",
+             "retire(&mut ring, &mut self.stats.resume, None)"),
+            (path, "finish(last, self.stats.resume", "finish(4, self.stats.resume"),
+            (path, "ranges.into_serial()", "other.into_serial()"),
+            ("src/json/ranges.rt", "after.head ≡ before.head + n", "after.head ≡ before.end"),
+            ("src/json/ranges.rt", "ensures numbered {", "ensures other {"),
+            ("src/json/ranges.rt", "ensures suffix {", "ensures other {"),
+            ("src/parallel/tests.rt", "request.stats.later_error", "request.stats.resume"),
+            (sc.SPECS, "commit c number row.2 (Ok tt)", "commit c 0 row.2 (Ok tt)"),
+            (sc.MODEL, "batch i ++ ordered batch rest suffix", "ordered batch rest suffix ++ batch i"),
+            (sc.BRIDGE, "commit c n row.2 (Ok tt) d", "commit c 1 row.2 (Ok tt) d"),
+            (sc.BRIDGE, "let cut = exact-cut parse", "let cut = other parse"),
+            (sc.BRIDGE, "let actual = parallel-handoff byte-result", "let actual = other byte-result"),
+            (sc.REPLAY, "live != tasks", "live < 1"),
+            (sc.REPLAY, "((1, 1), (2, 3))", "((1, 1), (1, 1))"),
+            (sc.REPLAY, "@window@", "short"),
+            (sc.REPLAY, 'b"x" * 524288', 'b"x" * 1'),
+        ]:
+            data, src = inputs.copy(), sources.copy()
+            changed = src if file in src else data
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), changed[file])
+                changed[file] = changed[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(data, src)
+
     def test_catch_witnesses(self):
         self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
             ("body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
@@ -562,6 +636,10 @@ class Controls(unittest.TestCase):
             ("object_key", "json-object_key-returns-clause-split"),
             ("write_slot", "json-write_slot-returns-clause-order"),
             ("stream", "serial_records-records-preserved"),
+            ("planner", "planner-constant_default-returns-clause-independent"),
+            ("path-key", "json-retain_path_key-returns-clause-selected"),
+
+            ("parallel", "parallel-take_oldest-returns-clause-order"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
             failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"

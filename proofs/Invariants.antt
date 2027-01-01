@@ -10,6 +10,8 @@ from Rattle.rjaq.crate.given use eval-local_lookup-given
 from Rattle.rjaq.specs use Searched
 from RattleGenerated.Prelude use Option, Some, None
 
+from Rattle.std.contracts use string-String-read-Hidden, collections-vec_deque-VecDeque-read-Hidden
+from Rattle.rjaq.crate.given use parallel-impl-Request-coordinate-given
 from Rattle.rjaq.crate.given use eval-calls-map_array-given
 from RattleGenerated.Prelude use [], ◌++◌, Result, ⊤
 from Rattle.rjaq.specs use MapVisit, MapVisits
@@ -17,7 +19,11 @@ from Rattle.rjaq.crate.given use serial_records-given
 from Rattle.rjaq.specs use Prefix
 
 from Rattle.rjaq.crate.given use json-integer_prefix-given, parser-after_space-given
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use pos, ℤ
+from Prim.Native.Nat use ◌^◌
+from RattleGenerated.Prelude use usize_bits
+from Rattle.rjaq.crate.given use parallel-drain-given
+from Rattle.rjaq.specs use Drains, WorkerRows
 from Prim.Native.Nat use ℕ, ◌≤◌, ◌-◌
 from native.List use length, drop
 from std.Path use ◌≡◌
@@ -158,4 +164,26 @@ eval-local_lookup g = record {
           (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.read.old tail r k →
       Searched (λ h key v j. g.F-FnMut.post h tt (Some (record { now = key }, v)) j)
           (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.args.read.old (done ++ tail) r k);
+}
+
+abbrev pub parallel-impl-Request-coordinate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → (generics : _) → parallel-impl-Request-coordinate-given {𝓁, _} generics
+parallel-impl-Request-coordinate generics = record {
+  service = λ now. now.ring.pending ≤ length now.pool.now ×
+      (0 < length now.pool.now → now.ring.oldest < length now.pool.now);
+  submissions = λ now. now.ring.pending ≤ length now.pool.now ×
+      (0 < length now.pool.now → now.ring.oldest < length now.pool.now);
+  loop-ranges = λ _. ⊤;
+}
+
+abbrev pub parallel-drain {𝓁} : (g : _) → parallel-drain-given {𝓁, _} g
+parallel-drain g = record {
+  publish = λ now.
+    let step : ℕ → WorkerRows → ℤ → g.W.Value → g.C.Value → Result ℤ g.E.Value →
+          g.W.Value → g.C.Value → Type _ =
+          Drains (2 ^ usize_bits - 1)
+             (λ w bytes r x. g.W-FnMut.post w (record { now = bytes }) r x)
+             (λ c i end r x. g.C-FnMut.post c (i, end) r x) in
+    (answer : Result ℤ g.E.Value) (out : g.W.Value) (ack : g.C.Value) →
+    step now.number now.rest.now now.last now.write.old now.commit.old answer out ack →
+    step now.args.first now.args.rows.now now.args.prior now.args.write.old now.args.commit.old answer out ack;
 }

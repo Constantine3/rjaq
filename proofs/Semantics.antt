@@ -5,6 +5,7 @@ from Prim.Native.Nat use ℕ, zero, suc
 from std.Option use Option, some, none
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Path use ◌≡◌, refl, ap, ◌∙◌, sym, fun_ext
+from std.Logic use ◌⊎◌, ◌↔◌, inl, inr
 from std.Bool use Bool, true, false
 
 -- Specialize the success and error payloads to the same value type.
@@ -336,3 +337,87 @@ fieldProduct (k ∷ ks) rows = fieldRow k (rows k) ++ fieldProduct ks rows
 abbrev pub obj1 : {N S : Type 0} → Json N S → Json N S → Json N S → Outcome (Json N S)
 obj1 (string k) v _ = emit (object (field k v noFields))
 obj1 _ _ bad = fault bad
+
+-- Only a resolved empty or a scalar literal in the right arm of //
+-- is a constant default. An identity there can inspect any sibling.
+
+abbrev pub constantDefault : {F A : Type 0} →
+    F → (A → F) → (A → Type 0) → F → Type 0
+constantDefault nil literal scalar right =
+    right ≡ nil ⊎ ((v : _) × right ≡ literal v × scalar v)
+
+abbrev pub Chosen : {K : Type 0} → K → K → Bool → Type 0
+Chosen wanted key retained = retained ≡ true ↔ key ≡ wanted
+
+-- A finite object in lookup order. The final bit is an observation of
+-- the reader, ignored by the full-record reference. Key equality is a
+-- separate input, specified independently of that bit.
+abbrev pub Members : Type 0 → Type 0 → Type 0
+Members K A = List (K × A × Bool)
+
+abbrev pub Mask : {K A : Type 0} → K → Members K A → Type 0
+Mask wanted [] = Unit {0}
+Mask wanted ((key, _, kept) ∷ rest) = Chosen wanted key kept × Mask wanted rest
+
+abbrev pub retain : {K A : Type 0} → Members K A → Members K A
+retain [] = []
+retain ((key, v, true) ∷ rest) = (key, v, true) ∷ retain rest
+retain ((_, _, false) ∷ rest) = retain rest
+
+abbrev pub fieldValue : {K A : Type 0} → (K → Bool) → Members K A → Option A
+fieldValue matches [] = none
+fieldValue matches ((key, v, _) ∷ rest) =
+    elim (matches key) [ true ↦ some v | false ↦ fieldValue matches rest ]
+
+abbrev pub withDefault : {A : Type 0} → (A → Bool) → Option A → Option A → Option A
+withDefault truth none fallback = fallback
+withDefault truth (some v) fallback = elim (truth v) [ true ↦ some v | false ↦ fallback ]
+
+no-hit : (b : Bool) → (b ≡ true → false ≡ true) → b ≡ false
+no-hit true contra = sym (contra refl)
+no-hit false _ = refl
+
+mod _ {K A : Type 0} (wanted : K) (matches : K → Bool)
+    (exact : (key : K) → Chosen wanted key (matches key)) where
+
+  pub retained-field : (row : Members K A) → Mask wanted row →
+      fieldValue matches (retain row) ≡ fieldValue matches row
+  retained-field [] _ = refl
+  retained-field ((key, v, true) ∷ rest) (here, tail) =
+      rw ((exact key).1 (here.0 refl)) refl
+  retained-field ((key, v, false) ∷ rest) (here, tail) =
+      let miss = no-hit (matches key) (λ hit. here.1 ((exact key).0 hit)) in
+      rw miss (retained-field rest tail)
+
+-- Interpret only this resolved right operand. The payload of a fixed
+-- literal belongs to this occurrence, independent of the input record.
+abbrev pub fieldDefault : {K A : Type 0} → (K → Bool) → (A → Bool) →
+    (Members K A → Option A) → Members K A → Option A
+fieldDefault matches truth fallback row =
+    withDefault truth (fieldValue matches row) (fallback row)
+
+mod _ {K A F V : Type 0} (wanted : K) (matches : K → Bool)
+    (exact : (key : K) → Chosen wanted key (matches key))
+    (nil : F) (literal : V → F) (scalar : V → Type 0) (right : F)
+    (truth : A → Bool) (fallback : Members K A → Option A)
+    (omits : right ≡ nil → (row : Members K A) → fallback row ≡ none)
+    (fixed : (v : V) → right ≡ literal v → scalar v →
+        (a : A) × ((row : Members K A) → fallback row ≡ some a)) where
+
+  fallback-stable : constantDefault nil literal scalar right → (row : Members K A) →
+      fallback (retain row) ≡ fallback row
+  fallback-stable (inl absent) row = omits absent (retain row) ∙ sym (omits absent row)
+  fallback-stable (inr (v, same, allowed)) row =
+      let (_, gives) = fixed v same allowed in gives (retain row) ∙ sym (gives row)
+
+  pub project-default : constantDefault nil literal scalar right → (row : Members K A) →
+      Mask wanted row → fieldDefault matches truth fallback (retain row) ≡ fieldDefault matches truth fallback row
+  project-default accepted row mask =
+      rw (retained-field wanted matches exact row mask, fallback-stable accepted row) refl
+
+-- Ordered workers are a refinement of serial evaluation. A live slot is
+-- observed only at the front. A failed or bounded reply leaves its first
+-- unfinished input and every later speculation to one serial suffix.
+abbrev pub ordered : {A : Type 0} → (ℕ → List A) → List ℕ → List A → List A
+ordered batch [] suffix = suffix
+ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix

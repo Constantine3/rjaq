@@ -136,11 +136,33 @@
     },
     {
       "id": "rjaq.planner",
-      "reference": "Refinement of §4, planner"
+      "reference": "Refinement of §4, planner",
+      "proof": {
+        "file": "src/planner.rt",
+        "function": "constant_default",
+        "clause": "independent",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "constantDefault"
+        },
+        "test": "planner::tests::reference::field_default_preserves_records",
+        "counterexample": "rjaq.planner"
+      }
     },
     {
       "id": "rjaq.parallel",
-      "reference": "Refinement of §4, ordered workers"
+      "reference": "Refinement of §4, ordered workers",
+      "proof": {
+        "file": "src/parallel.rt",
+        "function": "take_oldest",
+        "clause": "order",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "ordered"
+        },
+        "test": "parallel::tests::ordered_publication_stops_at_the_first_uncommitted_record",
+        "counterexample": "rjaq.parallel"
+      }
     }
   ]
 }

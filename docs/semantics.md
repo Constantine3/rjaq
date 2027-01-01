@@ -101,7 +101,7 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 
 ## First production proofs
 
-Semantic coverage is 8/13 (61.54%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 10/13 (76.92%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -367,9 +367,69 @@ check exact bytes, diagnostic context and exit status.
 
 The theorem concerns the returning loop. It assumes the callbacks' behavior and excludes
 parsing, formatting, external effects, unhandled jumps, explicit halts and nontermination.
-[Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) and
-[worker ordering and handoff](https://github.com/Constantine3/rjaq/issues/824) remain separate.
-Correct placement of the reader at the first uncommitted record is a premise.
+[Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) is a separate obligation.
+The serial theorem assumes that the reader starts at the first uncommitted record.
+
+## Ordered publication and fallback
+
+For [`rjaq.parallel`](https://github.com/Constantine3/rjaq/issues/824), consider one finite regular
+JSON Lines file accepted by [public dispatch](../src/parallel/dispatch.rt). Assume ordered framing,
+representable counters, a valid retained window and faithful mailboxes. Each successful worker record
+must match serial evaluation with zero or one result, including the encoded bytes and internal status.
+We assume successful writes and flushes. The proof excludes parsing, encoding, thread progress,
+kernel I/O and the implementation of synchronization.
+
+In the [coordinator](../src/parallel.rt), `reserve_slot` appends a batch. The `order` clause of
+`take_oldest` removes only the front slot from the live sequence. The coordinator waits for it
+before calling `drain`. Each successful write precedes the numbered release. An empty result
+releases its row and preserves the prior status. On an incomplete reply, `retire` clears the
+speculative tail. A framing stop can still drain earlier complete replies.
+
+The [range contracts](../src/json/ranges.rt) advance the retained head by the difference of
+successive committed byte ends, including intervening separators. Buffered reads precede a
+pending transport error. `into_serial` restores that window, line and byte position. After the
+workers join, `finish` passes ownership once to the serial continuation on fallback.
+In the [proof](../proofs/Lib.antt), `parallel-handoff` derives the reader cut from one local
+framing step per release. It uses `fresh-suffix` and `serial-resume` to preserve the last status
+on success and any output before the first failure. With unchanged callback states,
+`short-handoff` checks an empty suffix and a suffix emitting once before error 37 beats error 53.
+That partial failing visit is a serial model instance. Public worker queries exclude expansion.
+
+The [native regression](../src/parallel/tests.rt) holds the first worker until the next one fails.
+The [CLI replay](../tests/semantic_replay.py) compares `--threads 1` and `--threads 2` on each file.
+It checks 1 and 3 live tasks in Linux procfs before draining a 4096-byte pipe. The 2110 prefix rows
+produce 4220 bytes, keeping the coordinator and workers alive. Cases include a silent tail,
+competing errors, invalid input, reply exhaustion and input-window exhaustion. Full verification
+requires at least 2 available CPUs, worker startup and unlimited address-space and data limits.
+Offline checks need none of these host conditions.
+
+## Projecting one field with a default
+
+`rjaq.planner` covers one existing [planner](../src/planner.rt) and [execution](../src/main.rt) path.
+Take one finite stream of ordinary JSON objects with unique string keys. The resolved left operand
+reads a single mandatory fixed field of the root. The `path_default` clause of `choose` requires
+JSON without sequences, stream events, null input, slurping or group limits when it selects
+`Input::Path` for a default expression. Here `constant_default` accepts only resolved `empty` or a
+scalar literal. Both `.k // empty` and `.k // false` use `path`. The fallback in `.k // .` may need
+siblings and the field in `.k? // empty` is optional. Both use `records`.
+
+The [reader](../src/json.rt) calls `retain_path_key` for matched, rejected and decoded keys.
+Assuming accurate scanning and decoding, the reader retains exactly the requested key and reads
+its entire value. The [reference](../proofs/Semantics.antt) looks up the key in the full object
+independently of the reader's retention bits. `project-default` proves that discarding the other
+fields preserves the lookup and the fallback on a missing, null or false value.
+In the [proof](../proofs/Lib.antt), `path-refines` relates serial reads and visits by occurrence,
+even when distinct records share a logical tag. Given equally positioned readers with the same
+read errors, record-local evaluation and successful writes, both executions preserve order, first
+failure, committed prefix and last-result status. In `path-failure` the prefix `true false` leaves
+last-result status 1 at the failed read. Parsing, fixed-path extraction, other shortcuts and
+parallel execution are outside the theorem.
+
+The [native control](../src/planner/tests/reference.rt) forces whole records on the same program.
+[CLI replays](../tests/semantic_replay.py) confirm both plans with `--explain` and check bytes,
+status and diagnostics on stdin and files. Malformed syntax in a skipped sibling leaves `17`,
+reports line 2 at byte 14 and exits 5. A separate evaluation error on a non-object record
+exercises a case outside the object-stream theorem.
 
 ## Verification boundary
 
@@ -391,7 +451,7 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile ten faults for the counted rules in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile faulty variants in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
@@ -403,7 +463,9 @@ from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
 A separate local control, `local.prepared/deferred-key-read`, stores an input
 failure instead of returning it from [`key_result`](../src/eval/paths.rt).
 It must fail `dispatch` and earns no semantic rule credit.
-CI runs the rejected accumulator, jump and record replay variants as unverified temporary binaries for CLI comparisons.
+Accepting a sibling-dependent default must fail `independent`. Dropping a matched key must fail `selected`.
+Returning the next slot early must fail the `order` clause of `take_oldest`.
+The CLI comparisons use unverified temporary binaries for the rejected accumulator, jump, record replay and unsafe default.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.
