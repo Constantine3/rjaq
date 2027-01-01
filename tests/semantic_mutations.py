@@ -27,6 +27,7 @@ TARGETS = {
     "update": ("src/eval/update.rt", "eval-update-edit_slot", "returns-clause-pathless"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
     "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
+    "computed": ("src/eval/paths.rt", "eval-paths-index_step", "returns-clause-indexed"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
     "scope": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
     "scope2": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
@@ -40,6 +41,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "computed",
     "protected",
     "write_slot",
     "object_key",
@@ -81,6 +83,8 @@ MUTANTS = [
     ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
     ("update", "shifted-deletion", "items.remove(index);", "items.remove(index.saturating_sub(1));"),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
+    ("computed", "key-as-input", "    pipe_step(input, item, next)",
+     "    let wrong = match &item { Ok(key) => *key, Err(_) => input };\n    pipe_step(wrong, item, next)"),
     ("prepared", "deferred-key-read",
      "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
      "=> Ok(Err(Signal::Diagnostic(d, Origin::Input(log)))),"),
@@ -218,6 +222,15 @@ def replayed_record(project, env):
             raise ValueError(f"missing committed-record replay on {name}: {result}")
 
 
+def key_as_input(project, env):
+    build_rejected(project, env, "key-as-input")
+    for query in ("7 as $x | .[(0,1)] | . + $x", "7 as $x | (0,1) as $i | .[$i] | . + $x"):
+        run = subprocess.run(["./key-as-input", "-c", query], cwd=project, env=env, input=b"[10,20]\n",
+                             capture_output=True, timeout=10)
+        if (run.returncode, run.stdout, run.stderr) != (5, b"", b"Error: cannot index 0 with 0\n"):
+            raise ValueError(f"expected the key to replace the original input for {query!r}: {run}")
+
+
 def lost_sibling(project, env):
     from semantic_replay import stream_runs
 
@@ -278,6 +291,8 @@ def run(work):
                 replayed_record(project, env)
             elif kind == "update":
                 shifted_deletion(project, env)
+            elif kind == "computed":
+                key_as_input(project, env)
             elif kind == "planner":
                 lost_sibling(project, env)
             namespace = "local" if kind in LOCAL else ("jq" if path.startswith("src/eval") else "rjaq")

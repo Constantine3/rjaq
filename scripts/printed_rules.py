@@ -26,6 +26,7 @@ SOURCES = {
 # Only these correspondences have production checks. Derived filters,
 # helpers and restricted first-error lowering cannot supply another row.
 DIRECT = {
+    "lemma.index": "computedIndex",
     "eval.identity": "jq.identity",
     "eval.comma": "jq.comma",
     "eval.pipe": "jq.pipe",
@@ -34,6 +35,9 @@ DIRECT = {
 BIND_TESTS = ("eval::binding_preserves_input_and_cancels_source",
               "eval::binding_product_can_resume_or_stop_at_a_fault")
 BIND_CONTROL = "local.binding2/bound-as-input"
+INDEX_TESTS = ("eval::paths::computed_indices_preserve_scope_and_cancel_later_keys",
+               "eval::paths::computed_indices_forward_faults_and_jumps_in_order")
+INDEX_CONTROL = "local.computed/key-as-input"
 
 
 def source_digest(section):
@@ -94,8 +98,9 @@ class Review:
     examples: tuple
 
     def additional_replays(self):
-        item = self.evidence["eval.bind"]
-        return dict(extra_tests=item["tests"], extra_cases=[item["replay"]])
+        extra = [self.evidence[k] for k in ("eval.bind", "lemma.index") if k in self.evidence]
+        return dict(extra_tests=[t for item in extra for t in item["tests"]],
+                    extra_cases=[item["replay"] for item in extra])
 
     def report(self, *, verified=False):
         label = "Verified printed correspondences" if verified else "Printed candidates"
@@ -129,11 +134,12 @@ def controls(raw, evidence):
                                                  for t in variants.elts), "expected literal mutation rows")
     labels = [(ast.literal_eval(t.elts[0]), ast.literal_eval(t.elts[1])) for t in variants.elts]
     for row, item in evidence.items():
+        module = item["file"].removeprefix("src/").removesuffix(".rt").replace("/", "-")
         for control in item["controls"]:
             key, _, label = control.partition("/")
             namespace, _, kind = key.partition(".")
             require((kind in local) == (namespace == "local") and labels.count((kind, label)) == 1
-                    and paths.get(kind) == (item["file"], "eval-" + item["function"],
+                    and paths.get(kind) == (item["file"], module + "-" + item["function"],
                                             "returns-clause-" + item["clause"]),
                     f"{row} missing or misdirected control {control}")
 
@@ -247,6 +253,121 @@ def binding(declarations, native, model, bridge, examples, *, previous=False):
                 replay="eval.bind", cases=len(examples), controls=[BIND_CONTROL])
 
 
+def computed_index(declarations, native, model, bridge, examples, *, previous=False):
+    path = "src/eval/paths.rt"
+    header, body = declarations[path, "index_step"]
+    contract = rt.tokens("""
+        ensures indexed {
+            ((k : _) → item ≡ Ok k → F-FnMut.post next.old (Ok (input, k)) result next.new) ×
+            ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new)
+        }
+    """)
+    require(header[-len(contract):] == contract and body == rt.tokens("{ pipe_step(input, item, next) }")[0]
+            and declarations[path, "computed"][1] == rt.tokens("""
+                { product::each(key, input, env, &mut |item| {
+                    index_step(input, key_result(item)?, &mut |request| next(request))
+                }) }
+            """)[0], "lemma.index needs a single key traversal on the original input")
+
+    # Check the first branch of each live arm. The remaining path walker
+    # handles ranges, optional access, other bases and longer paths.
+    guard = """
+        if matches!(base.as_ref(), Expr::Id)
+            && let [Step { lookup: Lookup::Index(key), range: false, optional: false }] = steps.as_slice()
+    """
+    for module, function, condition, branch in [
+        ("src/eval.rt", "eval", "", """
+            { return paths::computed(key, input, env, &mut |request| {
+                let (original, index) = request?;
+                paths::select(original, index, false, emit)
+            }); }
+        """),
+        ("src/eval/product.rt", "each", "if steps.iter().any(|s| matches!(s.lookup, Lookup::Index(_)))", """
+            { return paths::computed(key, input, env, &mut |request| match request {
+                Ok((original, index)) => forward(emit, &mut |out| paths::select(original, index, false, out)),
+                Err(signal) => emit(Err(signal)),
+            }); }
+        """),
+    ]:
+        tail = sc.dispatch(declarations, module, function, f"Expr::Path(base, steps) {condition} =>")
+        prefix = tuple(rt.tokens(guard + branch))
+        require(tail and tail[0][0] == "{" and tail[0][1:1 + len(prefix)] == prefix,
+                f"lemma.index needs the identity-base index in {function}")
+        if function == "each":
+            fallback = tuple(rt.tokens("_ => forward(emit, &mut |out| eval(expr, input, env, out)),"))
+            require(tail[1:] == fallback and "Var" not in declarations[module, function][1][3][1:-1],
+                    "lemma.index needs product variable keys to reach eval")
+
+    # eval.bind checks frame installation. A variable key takes the ordinary
+    # lookup through the fallback of product::each.
+    variable = sc.dispatch(declarations, "src/eval.rt", "eval", "Expr::Var(name) => match env.variable(name)")
+    hit = tuple(rt.tokens("Some(v) => emit(v),"))
+    lookup = tuple(rt.tokens("""
+        let mut scope = Some(self);
+        let mut imports = None;
+        let found = local_lookup(name, &mut |()| next_variable(&mut scope, name, &mut imports));
+        if found.is_some() { return found; }
+    """))
+    require(variable[0][1:1 + len(hit)] == hit
+            and declarations["src/eval.rt", "impl < 'a > Env < 'a >::variable"][1][1:1 + len(lookup)] == lookup,
+            "lemma.index needs the bound key from the nearest frame")
+
+    _, equation = sc.definition(model, "computedIndex",
+                                r" : \{A : Type 0\} → \(A → A → Stream A\) → Filter A → Filter A")
+    target = "eval-paths-index_step-returns-clause-indexed"
+    _, proof = sc.definition(bridge, target, r" \{𝓁\} : " + target + r"-goal \{𝓁\}")
+    require(equation == "computedIndex access keys env input = pipe (keys env input) (access input)"
+            and any("pub index-extract : " in b and "bindAs keys (computedIndex access (readSlot 0))" in b
+                    and "pub index-context : " in b and "under (key ∷ env) selected ≡ after env selected" in b
+                    and "pipe-assoc (keys env input) (access input)" in b for b in model)
+            and any("index-runs : " in b and "index-extract access keys env input" in b
+                    and "run-index : " in b and "run-pipe input raised label send post (access input)" in b
+                    for b in bridge)
+            and any("index-agrees : " in b and "run-unique (computedIndex access keys env input)" in b
+                    and "r ≡ s × u ≡ v" in b for b in bridge)
+            and "Run post (bindAs (λ _ _. Request value signal it.args.item ∷ xs) "
+                "(computedIndex access (readSlot 0)) env (base it.args.input))" in proof
+            and "route-pipe g.F-FnMut.post it.args.input it.args.item" in proof
+            and "in read-route g.F-FnMut.post it.args.input it.args.item" in proof
+            and "(observed (Result (g.T.Value × g.T.Value) g.S.Value)" in proof
+            and "(index-runs access (λ _ _. Request value signal it.args.item ∷ xs)" in proof,
+            "lemma.index needs the fresh binding law, ordered dispatch and exact callback")
+    for name, output, step in [
+        ("index-ordered", "emit jsonNull ∷ fault (string 17) ∷ jump 31 ∷ emit (number 20)", "index-extract "),
+        ("index-scope", "(readSlot 1)) (number 7 ∷ [])", "index-outer "),
+        ("index-prefix", "(Err (fault (string 17)))", "run-index "),
+    ]:
+        statement, term = sc.witness(bridge, name)
+        require(output in statement and step in term, f"lemma.index needs {name}")
+
+    for name, call, checks in [
+        (INDEX_TESTS[0], "eval", """
+            assert_eq!(results, vec![17, 27]);
+            assert!(matches!(stopped, Err(Signal::Stop(37))));
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+        """),
+        (INDEX_TESTS[1], "each", """
+            assert_eq!(events, vec![10, 0, -17, 31, -5, 20]);
+            assert!(matches!(flow, Err(Signal::Stop(37))));
+            assert_eq!(Some(events.as_slice()), expected.get(..stop));
+        """),
+    ]:
+        test = native.get(tuple(("rjaq::" + name).rsplit("::", 1)))
+        require(test and sc.calls(test.body, call) and set(native_loss.checks(rt.tokens(checks))) <= test.calls.keys(),
+                f"lemma.index missing concrete native trace {name}")
+    data = b"[10,20]\n"
+    require({("7 as $x | .[(0,1)] | . + $x", data, b"17\n27\n"),
+             ("7 as $x | (0,1) as $i | .[$i] | . + $x", data, b"17\n27\n"),
+             ("7 as $x | (0,1) as $x | .[$x] | . + $x", data, b"10\n21\n"),
+             ("[(0,1)]", data, b"[0,1]\n"), ("(0,1) as $x | [$x]", data, b"[0]\n[1]\n"),
+             ('.[(0,error("K"),1)]', data, b"10\n", "-c", 5, b'Error: "K"\n'),
+             ('(0,error("K"),1) as $i | .[$i]', data, b"10\n", "-c", 5, b'Error: "K"\n')} <= set(examples),
+            "lemma.index needs both spellings, capture, failure and collection boundaries")
+    require(INDEX_CONTROL in sc.LOCAL_CONTROLS, "lemma.index missing key-as-input control")
+    return dict(file=path, function="index_step", clause="indexed", model="computedIndex", tests=list(INDEX_TESTS),
+                replay="lemma.index", cases=len(examples), controls=[INDEX_CONTROL])
+
+
 def review(data, sources, rules, *, previous=False):
     sections = parse(data[MANIFEST])
     for zh, page in enumerate(PAGES):
@@ -255,16 +376,23 @@ def review(data, sources, rules, *, previous=False):
         require([line for line in lines if line.startswith(prefix)] == [summary(sections, zh)],
                 f"stale printed counts in {page}")
     direct = {r["id"]: r for s in sections for r in s["rows"] if r["status"] == "direct"}
-    require(direct.keys() == DIRECT.keys(), "missing reviewed printed correspondence")
+    # The original register predates the first Lemma 3.2 proof. Require
+    # the new row on every current tree and retain old evidence by ID.
+    expected = set(DIRECT)
+    declarations = {}
+    rt.inventory_sources(sources, declarations=declarations)
+    if previous and ("src/eval/paths.rt", "index_step") not in declarations and b"computedIndex" not in data[sc.MODEL]:
+        expected.remove("lemma.index")
+    require(direct.keys() == expected, "missing reviewed printed correspondence")
     extra = sc.cases(data[sc.REPLAY], "PRINTED_CASES")
-    require(set(extra) == {"eval.bind"}, "expected exactly the printed binding replays")
+    separate = {"eval.bind": binding, "lemma.index": computed_index}
+    require(set(extra) == separate.keys() & expected, "missing or unregistered printed replays")
+    native = native_loss.inventory(sources)
+    model, bridge = sc.blocks(data[sc.MODEL]), sc.blocks(data[sc.BRIDGE])
     evidence = {}
     for key, row in direct.items():
-        if key == "eval.bind":
-            declarations = {}
-            rt.inventory_sources(sources, declarations=declarations)
-            item = binding(declarations, native_loss.inventory(sources), sc.blocks(data[sc.MODEL]),
-                           sc.blocks(data[sc.BRIDGE]), extra[key], previous=previous)
+        if key in separate:
+            item = separate[key](declarations, native, model, bridge, extra[key], previous=previous)
         else:
             # The initial checker has already validated the precise equation,
             # live arm, generated proof and concrete witnesses for these IDs.
@@ -278,7 +406,7 @@ def review(data, sources, rules, *, previous=False):
                         controls=[f"{reference}/{label}" for label in sc.CONTROLS[reference]])
         evidence[key] = dict(**item, premises=row["premises"], signals=row["signals"])
     controls(data[sc.MUTATIONS], evidence)
-    return Review(sections, evidence, tuple(extra["eval.bind"]))
+    return Review(sections, evidence, tuple((key, case) for key, cases in extra.items() for case in cases))
 
 
 def checkout(root):
@@ -306,7 +434,7 @@ def compare(before, after):
                             f"{name} changed production evidence")
                 if old["status"] == "partial":
                     require(new["status"] != "open", f"{name} lost partial evidence")
-        require(set(before.examples) <= set(after.examples), "eval.bind lost CLI evidence")
+        require(set(before.examples) <= set(after.examples), "printed correspondence lost CLI evidence")
         previous = counts(before.sections)
     changes = []
     for s, (n, total) in zip(after.sections, counts(after.sections).values(), strict=True):

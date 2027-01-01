@@ -35,8 +35,9 @@ CONTROLS = {
     "rjaq.parallel": ("newer-reply-first",),
 }
 # A local obligation can reject a production fault without establishing
-# a full rule. Keep its evidence out of both semantic coverage counts.
+# a full rule. Only a separate correspondence can earn printed credit.
 LOCAL_CONTROLS = (
+    "local.computed/key-as-input",
     "local.protected/bypassed-product",
     "local.write_slot/first-value-wins",
     "local.object_key/big-key-coercion",

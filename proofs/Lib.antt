@@ -121,6 +121,8 @@ from Rattle.rjaq.specs use Searched
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.rjaq.crate.proofs.Semantics use frameValues, Resolves, lookup as stackLookup, bindAs, Filter, readSlot, read-hit, bind-sibling, commaFilter
 from Rattle.rjaq.crate.needs use eval-bind_step-returns-clause-scoped-goal
+from Rattle.rjaq.crate.proofs.Semantics use computedIndex, index-extract, index-outer, compose, null as jsonNull
+from Rattle.rjaq.crate.needs use eval-paths-index_step-returns-clause-indexed-goal
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_cmp_itself, same_if_list_cmp
 from Rattle.core.specs.Traits.Cmp use nat_cmp
 from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
@@ -1962,6 +1964,144 @@ eval-bind_step-returns-clause-scoped g it =
                 it.match-item.value it.args.next.new)
             (λ s step. step) [] it.args.next.new it.match-item.value
             (tail-empty (Packet g.F-FnMut.post) it.args.next.new it.match-item.value))
+
+-- The direct traversal and the fresh binding have the same consumer
+-- relation, including any state at which the caller rejects an item.
+mod _ {ℓ} {A H E : Type 0} (access : A → A → Stream A)
+    (keys : Filter A) (env : Env A) (input : A)
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ) where
+
+  index-runs : {start last : H} {answer : Result ⊤ E} →
+      Run post (computedIndex access keys env input) start answer last ↔
+      Run post (bindAs keys (computedIndex access (readSlot 0)) env input) start answer last
+  index-runs = rw (index-extract access keys env input) (λ p. p, λ p. p)
+
+  run-index : {S : Type 0} (raised : A → S) (label : ℕ → S)
+      (send : H → Result (A × A) S → Result ⊤ E → H → Type ℓ) →
+      ((h k : H) (r : Result ⊤ E) (v : A) →
+          send h (Ok (input, v)) r k → Run post (access input v) h r k) →
+      ((h k : H) (r : Result ⊤ E) (v : A) → send h (Err (raised v)) r k → post h (fault v) r k) →
+      ((h k : H) (r : Result ⊤ E) (n : ℕ) → send h (Err (label n)) r k → post h (jump n) r k) →
+      {start last : H} {answer : Result ⊤ E} →
+      Run (λ h event. Route send input (Encode raised label event) h) (keys env input) start answer last →
+      Run post (computedIndex access keys env input) start answer last
+  run-index raised label send hit fail transfer =
+      run-pipe input raised label send post (access input) hit fail transfer (keys env input)
+
+-- Interpret the exact call on each key as the head of the expansion.
+-- The singleton packet interpretation recovers the concrete postcondition.
+pub eval-paths-index_step-returns-clause-indexed {𝓁} : eval-paths-index_step-returns-clause-indexed-goal {𝓁}
+eval-paths-index_step-returns-clause-indexed g it =
+    let r = it.pipe_step.result in
+    let observed : (A : Type 0) → (base value : g.T.Value → A) → (signal : g.S.Value → A ⊎ ℕ) →
+            (access : A → A → Stream A) → (env : Env A) →
+            (post : g.F.Value → Outcome A → Result ⊤ g.E.Value → g.F.Value → Type 𝓁) →
+            ((v : g.T.Value) →
+                g.F-FnMut.post it.args.next.old (Ok (it.args.input, v)) r it.args.next.new →
+                Run post (access (base it.args.input) (value v)) it.args.next.old r it.args.next.new) →
+            ((s : g.S.Value) → g.F-FnMut.post it.args.next.old (Err s) r it.args.next.new →
+                post it.args.next.old (Raised (signal s)) r it.args.next.new) →
+            (xs : Stream A) → (last : g.F.Value) → (answer : Result ⊤ g.E.Value) →
+            Tail post (jaq_pipe xs (access (base it.args.input))) it.args.next.new r answer last →
+            Run post (bindAs (λ _ _. Request value signal it.args.item ∷ xs)
+                (computedIndex access (readSlot 0)) env (base it.args.input)) it.args.next.old answer last =
+          λ A base value signal access env post hit fail xs last answer tail.
+            (index-runs access (λ _ _. Request value signal it.args.item ∷ xs) env (base it.args.input) post).0
+              (route-pipe g.F-FnMut.post it.args.input it.args.item it.args.next.old it.args.next.new
+                  r (grind_qf) value signal (access (base it.args.input)) post hit fail xs last answer tail) in
+    let packet : g.T.Value → Result (g.T.Value × g.T.Value) g.S.Value = λ k. Ok (it.args.input, k) in
+    let signal : g.S.Value → Result (g.T.Value × g.T.Value) g.S.Value ⊎ ℕ = λ s. inl (Err s) in
+    let post = Packet g.F-FnMut.post in
+    read-route g.F-FnMut.post it.args.input it.args.item it.args.next.old it.args.next.new r
+        ((index-runs (λ _. jaq_identity) (λ _ _. Request packet signal it.args.item ∷ [])
+            [] (packet it.args.input) post).1
+          (observed (Result (g.T.Value × g.T.Value) g.S.Value) packet packet signal (λ _. jaq_identity) [] post
+              (λ k. run-token g.F-FnMut.post (packet k) it.args.next.old r it.args.next.new)
+              (λ s step. step) [] it.args.next.new r (tail-empty post it.args.next.new r)))
+
+-- The consumer state must include everything that can change its
+-- decision. No determinism or totality is required of rejected tails.
+mod _ {ℓ} {A H E : Type 0}
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ)
+    (det : (h : H) (event : Outcome A) (r s : Result ⊤ E) (u v : H) →
+        post h event r u → post h event s v → r ≡ s × u ≡ v) where
+
+  run-unique : (xs : Stream A) → {h u v : H} {r s : Result ⊤ E} →
+      Run post xs h r u → Run post xs h s v → r ≡ s × u ≡ v
+  run-unique [] left right = grind_qf (left.lower, right.lower)
+  run-unique (x ∷ xs) {h} (inl left) (inl right) =
+      let same = det h x (Ok tt) (Ok tt) left.0 right.0 left.1 right.1 in
+      run-unique xs left.2 (rw same.1 right.2)
+  run-unique (x ∷ xs) {h} (inl left) (inr right) =
+      absurd (grind_qf ((det h x _ _ _ _ left.1 right.1).0))
+  run-unique (x ∷ xs) {h} (inr left) (inl right) =
+      absurd (grind_qf ((det h x _ _ _ _ left.1 right.1).0))
+  run-unique (x ∷ xs) {h} (inr left) (inr right) =
+      grind_qf (det h x _ _ _ _ left.1 right.1, left.2.lower, right.2.lower)
+
+  -- run-index produces the first run. The existing run-bind and
+  -- run-bind-eval produce the second, including the terminal prefix.
+  index-agrees : (access : A → A → Stream A) (keys : Filter A) (env : Env A) (input : A) →
+      {h u v : H} {r s : Result ⊤ E} →
+      Run post (computedIndex access keys env input) h r u →
+      Run post (bindAs keys (computedIndex access (readSlot 0)) env input) h s v →
+      r ≡ s × u ≡ v
+  index-agrees access keys env input direct expanded =
+      run-unique (computedIndex access keys env input) direct
+          ((index-runs access keys env input post).1 expanded)
+
+-- A concrete access interpretation for the witness only. Nonnegative
+-- offsets past the array give null. An invalid key faults.
+abbrev IndexValue : Type 0
+IndexValue = Json ℕ ℕ
+
+abbrev at-offset : Elements ℕ ℕ → ℕ → IndexValue
+at-offset noElements _ = jsonNull
+at-offset (element v _) natZero = v
+at-offset (element _ rest) (natSucc i) = at-offset rest i
+
+abbrev cell : IndexValue → IndexValue → Stream IndexValue
+cell (array xs) (number i) = jaq_identity (at-offset xs i)
+cell _ k = fault k ∷ []
+
+abbrev sample-array : IndexValue
+sample-array = array (element (number 10) (element (number 20) noElements))
+
+abbrev sample-keys : Filter IndexValue
+sample-keys _ _ = emit (number 0) ∷ emit (number 2) ∷ fault (string 17) ∷ jump 31 ∷ emit (number 1) ∷ []
+
+index-ordered : bindAs sample-keys (computedIndex cell (readSlot 0)) [] sample-array ≡
+    emit (number 10) ∷ emit jsonNull ∷ fault (string 17) ∷ jump 31 ∷ emit (number 20) ∷ []
+index-ordered = sym (index-extract cell sample-keys [] sample-array)
+
+-- Moving a read of the enclosing binding under the new one shifts
+-- slot zero. This would select the keys themselves without the shift.
+index-scope : bindAs sample-keys
+    (compose (computedIndex cell (readSlot 0)) (readSlot 1)) (number 7 ∷ []) sample-array ≡
+    emit (number 7) ∷ emit (number 7) ∷ fault (string 17) ∷ jump 31 ∷ emit (number 7) ∷ []
+index-scope = sym (index-outer cell sample-keys 0 (number 7 ∷ []) sample-array)
+
+abbrev index-send : Stream IndexValue → Result (IndexValue × IndexValue) (IndexValue ⊎ ℕ) →
+    Result ⊤ (Outcome IndexValue) → Stream IndexValue → Type 0
+index-send h (Ok (base, key)) = Run Record (cell base key) h
+index-send h (Err s) = Record h (Raised s)
+
+index-prefix : Run Record (computedIndex cell sample-keys [] sample-array) []
+    (Err (fault (string 17))) (emit (number 10) ∷ emit jsonNull ∷ fault (string 17) ∷ [])
+index-prefix =
+    let first : Stream IndexValue = emit (number 10) ∷ [] in
+    let second = first ++ (emit jsonNull ∷ []) in
+    let last = second ++ (fault (string 17) ∷ []) in
+    run-index cell sample-keys [] sample-array Record inl inr index-send
+        (λ _ _ _ _ step. step) (λ _ _ _ _ step. step) (λ _ _ _ _ step. step)
+        {start = []} {last = last} {answer = Err (fault (string 17))}
+        (inl (first, (λ k eq. rw (let same : k ≡ number 0 = grind_qf in same) (inl (first, (refl, refl), record { lower = (refl, refl) })),
+                       λ _ bad. absurd (grind_qf)),
+          inl (second, (λ k eq. rw (let same : k ≡ number 2 = grind_qf in same) (inl (second, (refl, refl), record { lower = (refl, refl) })),
+                          λ _ bad. absurd (grind_qf)),
+            inr (fault (string 17), (λ _ bad. absurd (grind_qf),
+                 λ s eq. let same : s ≡ inl (string 17) = grind_qf in rw same (refl, refl)),
+                 record { lower = refl }))))
 
 -- Two reads can have the same closure state. A later duplicate is
 -- invisible. The hit still selects slot one of the entire concrete stack.

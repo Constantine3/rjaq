@@ -215,6 +215,32 @@ CASES = {
 
 # Direct printed correspondences outside the initial rule inventory.
 PRINTED_CASES = {
+    "lemma.index": [
+        ("7 as $x | .[(0,1)] | . + $x", b"[10,20]\n", b"17\n27\n"),
+        ("7 as $x | (0,1) as $i | .[$i] | . + $x", b"[10,20]\n", b"17\n27\n"),
+        ("7 as $x | (0,1) as $x | .[$x] | . + $x", b"[10,20]\n", b"10\n21\n"),
+        (".[(1,0,1,8,-1)]", b"[10,20]\n", b"20\n10\n20\nnull\n20\n"),
+        ("(1,0,1,8,-1) as $i | .[$i]", b"[10,20]\n", b"20\n10\n20\nnull\n20\n"),
+        ('.[("b","absent","a")]', b'{"a":1,"b":2}\n', b"2\nnull\n1\n"),
+        ('("b","absent","a") as $i | .[$i]', b'{"a":1,"b":2}\n', b"2\nnull\n1\n"),
+        (".[empty]", b"[10,20]\n", b""),
+        ("empty as $i | .[$i]", b"[10,20]\n", b""),
+        (".[.key]", b'{"key":"k","k":4}\n', b"4\n"),
+        (".key as $i | .[$i]", b'{"key":"k","k":4}\n', b"4\n"),
+        ('.[(0,error("K"),1)]', b"[10,20]\n", b"10\n", "-c", 5, b'Error: "K"\n'),
+        ('(0,error("K"),1) as $i | .[$i]', b"[10,20]\n", b"10\n", "-c", 5, b'Error: "K"\n'),
+        (".[(0,true,1)]", b"[10,20]\n", b"10\n", "-c", 5, b"Error: cannot index [10,20] with true\n"),
+        ("(0,true,1) as $i | .[$i]", b"[10,20]\n", b"10\n", "-c", 5, b"Error: cannot index [10,20] with true\n"),
+        ("label $o | .[(0,break $o,1)]", b"[10,20]\n", b"10\n"),
+        ("label $o | (0,break $o,1) as $i | .[$i]", b"[10,20]\n", b"10\n"),
+        ('first(.[(0,error("late"))])', b"[10,20]\n", b"10\n"),
+        ('first((0,error("late")) as $i | .[$i])', b"[10,20]\n", b"10\n"),
+        ('(.[(0,error("K"),1)] + empty),42', b"[10,20]\n", b"42\n"),
+        ('(((0,error("K"),1) as $i | .[$i]) + empty),42', b"[10,20]\n", b"42\n"),
+        ('((0,error("K"),1) as $i | (.[$i] + empty)),42', b"[10,20]\n", b"", "-c", 5, b'Error: "K"\n'),
+        ("[(0,1)]", b"[10,20]\n", b"[0,1]\n"),
+        ("(0,1) as $x | [$x]", b"[10,20]\n", b"[0]\n[1]\n"),
+    ],
     "eval.bind": [
         ("(1,2) as $x | [.,$x]", b"10\n", b"[10,1]\n[10,2]\n"),
         ("1 as $x | (($x,2) as $x | (.,$x)), $x", b"10\n", b"10\n1\n10\n2\n1\n"),

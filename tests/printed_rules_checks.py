@@ -25,10 +25,13 @@ class PrintedRules(unittest.TestCase):
 
     def test_counts_by_source(self):
         groups = self.report.sections
-        self.assertEqual(printed.counts(groups), dict(lemma=(0, 9), eval=(4, 25), law=(0, 7), update=(0, 14)))
+        self.assertEqual(printed.counts(groups), dict(lemma=(1, 9), eval=(4, 25), law=(0, 7), update=(0, 14)))
         self.assertEqual(groups[-1]["rows"][-1]["id"], "update.other")
-        self.assertEqual(set(self.report.evidence), {"eval.identity", "eval.comma", "eval.pipe", "eval.bind"})
+        self.assertEqual(set(self.report.evidence),
+                         {"eval.identity", "eval.comma", "eval.pipe", "eval.bind", "lemma.index"})
         self.assertNotIn("eval.bind", self.rules)
+        self.assertNotIn("lemma.index", self.rules)
+        self.assertEqual(self.report.evidence["lemma.index"]["controls"], ["local.computed/key-as-input"])
         self.assertEqual(self.report.evidence["eval.bind"]["controls"], ["local.binding2/bound-as-input"])
         for flag in ["--check", "--json"]:
             run = subprocess.run([sys.executable, "scripts/semantic_coverage.py", flag],
@@ -59,6 +62,7 @@ class PrintedRules(unittest.TestCase):
                 with self.subTest(index=index, row=changed["sections"][index]["rows"][0]), self.assertRaises(ValueError):
                     printed.parse(json.dumps(changed))
         for change in [
+            lambda s: s[0]["rows"][7].update(proof="bindAs"),
             lambda s: s[1]["rows"][1].update(proof="jq.comma"),
             lambda s: s[1]["rows"][11].pop("premises"),
             lambda s: s[1]["rows"][12].update(signals=""),
@@ -91,6 +95,9 @@ class PrintedRules(unittest.TestCase):
         for edit in [
             lambda r: r.sections[1]["rows"][14].update(signals="always continue"),
             lambda r: r.sections[1]["rows"][15].update(status="open"),
+            lambda r: r.sections[0]["rows"][7].update(status="open"),
+            lambda r: r.evidence["lemma.index"].update(model="bindAs"),
+            lambda r: r.evidence["lemma.index"]["tests"].pop(),
             lambda r: r.evidence["eval.bind"].update(clause="other"),
             lambda r: r.evidence["eval.bind"]["controls"].clear(),
             lambda r: r.evidence["eval.bind"]["tests"].pop(),
@@ -101,7 +108,7 @@ class PrintedRules(unittest.TestCase):
             with self.assertRaises(ValueError):
                 printed.compare(old, changed)
 
-    def test_live_binding_path_and_evidence(self):
+    def test_live_paths_and_evidence(self):
         for file, before, after in [
             ("src/eval.rt", "((context, input), value)", "((context, value), value)"),
             ("src/eval.rt", "((context, input), v)) result next.new", "((context, v), v)) result next.new"),
@@ -110,6 +117,24 @@ class PrintedRules(unittest.TestCase):
             ("src/eval/product.rt", "bind_step((pat, env, body.as_ref()), input, item,", "other(input, item,"),
             ("src/eval/product.rt", "if matches!(pattern, Pattern::Parts(_)) =>",
              "if matches!(pattern, Pattern::Var(_)) =>"),
+            ("src/eval/paths.rt", "pipe_step(input, item, next)", "other(input, item, next)"),
+            ("src/eval/paths.rt", "Ok (input, k)) result", "Ok (k, k)) result"),
+            ("src/eval/paths.rt", "index_step(input, key_result(item)?", "index_step(input, item"),
+            ("src/eval/paths.rt", "vec![10, 0, -17, 31, -5, 20]", "vec![10, 0, -17]"),
+            ("src/eval.rt", "paths::select(original, index, false, emit)", "paths::select(index, index, false, emit)"),
+            ("src/eval/product.rt", "paths::select(original, index, false, out)", "emit(Ok(index))"),
+            ("src/eval.rt", "Some(v) => emit(v),", "Some(v) => emit(input),"),
+            (sc.MODEL, "pipe (keys env input) (access input)", "keys env input"),
+            (sc.MODEL, "under (key ∷ env) selected ≡ after env selected", "key ≡ key"),
+            (sc.BRIDGE, "route-pipe g.F-FnMut.post it.args.input", "other it.args.input"),
+            (sc.BRIDGE, "index-agrees :", "missing :"),
+            (sc.BRIDGE, "index-prefix :", "missing :"),
+            (sc.BRIDGE, "index-ordered :", "missing :"),
+            (sc.BRIDGE, "index-scope :", "missing :"),
+            (sc.REPLAY, "10\\n21\\n", "17\\n27\\n"),
+            (sc.REPLAY, "(0,1) as $x | [$x]", "[(0,1)]"),
+            (sc.MUTATIONS, "key-as-input", "other"),
+            (sc.MUTATIONS, "eval-paths-index_step", "eval-paths-key_result"),
             (sc.MODEL, "g (x ∷ env) input)", "g (x ∷ env) x)"),
             (sc.BRIDGE, "Run consume (bindAs (λ _ _. Request", "Run consume (other (λ _ _. Request"),
             (sc.BRIDGE, "run-bind = run-pipe", "run-bind = other"),
@@ -136,16 +161,17 @@ class PrintedRules(unittest.TestCase):
         for name in (program, program.with_name("rjaq_test_harness")):
             name.write_bytes(b"fixture")
             name.with_suffix(".verdict").write_bytes(b"fixture")
-        tests = [r.binding["test"] for r in self.rules.values() if r.binding] + list(printed.BIND_TESTS)
+        tests = [r.binding["test"] for r in self.rules.values() if r.binding]
+        tests.extend(printed.BIND_TESTS + printed.INDEX_TESTS)
         listing = program.with_name("rjaq.tests.test-list")
         listing.write_text("".join(f"0000000000000001 rjaq::{t}\n" for t in tests))
         log = root / "bazel-testlogs/rjaq_test/test.log"
         log.parent.mkdir(parents=True)
         passed = "".join(f"ok rjaq::{t}\n" for t in tests)
-        cases = [k for k, r in self.rules.items() if r.examples] + ["eval.bind"]
+        cases = [k for k, r in self.rules.items() if r.examples] + ["eval.bind", "lemma.index"]
         labels = [f"{k}/{c}" for k, r in self.rules.items() if r.full for c in sc.CONTROLS[k]]
         labels.extend(sc.LOCAL_CONTROLS)
-        for fail in ["", "verdict", "trace", "replay", "control", "changed", "harness"]:
+        for fail in ["", "verdict", "trace", "index trace", "replay", "control", "index control", "changed", "harness"]:
             def run(argv, **kwargs):
                 if argv[1] == root / sc.REPLAY:
                     self.assertEqual(argv[3:], cases)
@@ -157,10 +183,12 @@ class PrintedRules(unittest.TestCase):
                         program.write_bytes(b"other")
                     if fail == "harness":
                         program.with_name("rjaq_test_harness").write_bytes(b"other")
-                    output = "\n".join(k for k in labels if fail != "control" or k != printed.BIND_CONTROL)
+                    missing = {"control": printed.BIND_CONTROL, "index control": printed.INDEX_CONTROL}.get(fail)
+                    output = "\n".join(k for k in labels if k != missing)
                 return subprocess.CompletedProcess(argv, 0, stdout=output)
             program.write_bytes(b"wrong" if fail == "verdict" else b"fixture")
-            log.write_text(passed.replace(printed.BIND_TESTS[-1], "other") if fail == "trace" else passed)
+            skip = {"trace": printed.BIND_TESTS[-1], "index trace": printed.INDEX_TESTS[0]}.get(fail)
+            log.write_text(passed.replace(skip, "other") if skip else passed)
             out = StringIO()
             with (self.subTest(failure=fail), patch.object(sc, "ROOT", root),
                   patch.object(printed, "checkout", return_value=(self.rules, self.report)),
@@ -202,6 +230,7 @@ class PrintedRules(unittest.TestCase):
         tip = history.commit(full, "printed rows", history.base)
         merge = history.commit(full, "test merge", history.base, tip)
         log = history.event(history.base, tip, merge, depth=2).stdout
+        self.assertIn("Printed candidates for Lemma 3.2: untracked -> 1/9.", log)
         self.assertIn("Printed candidates for Table 5: untracked -> 4/25.", log)
         self.assertNotIn("Verified printed", log)
         # Compare the real merge, even when its head is good. The old base

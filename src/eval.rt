@@ -795,6 +795,14 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             constructor(&array, &mut |x| emit(x))
         }
         Expr::Path(base, steps) => {
+            if matches!(base.as_ref(), Expr::Id)
+                && let [Step { lookup: Lookup::Index(key), range: false, optional: false }] = steps.as_slice()
+            {
+                return paths::computed(key, input, env, &mut |request| {
+                    let (original, index) = request?;
+                    paths::select(original, index, false, emit)
+                });
+            }
             let fixed = paths::prepare(base, steps, input, env)?;
             eval(base, input, env, &mut |v| {
                 paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
