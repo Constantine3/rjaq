@@ -40,12 +40,12 @@ and operating system scheduling are outside these language rules.
 For example, on `[10,20]`, `7 as $x | .[(0,1)] | . + $x` yields `17,27`.
 The expansion `7 as $x | (0,1) as $i | .[$i] | . + $x` preserves both results.
 Reusing `$x` for the index captures the outer reference and yields `10,21`.
-All three interpreters exhibited this difference. Proving the general law requires freshness,
-a context satisfying Lemma 3.2 and a stated domain for errors and paths.
+rjaq, jaq and jq exhibited this difference. The [index proof](#extracting-a-computed-index)
+explains the freshness requirement and the limits of the transformation.
 
 ## Printed rules and laws
 
-Candidates for direct correspondence cover 0/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
+Candidates for direct correspondence cover 1/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
 
 The [source register](../scripts/printed-rules.json) follows the nine contexts in
 [Lemma 3.2](https://arxiv.org/pdf/2302.10576v1#page=6), each evaluation row of
@@ -56,7 +56,7 @@ operators on one line counts once. The last update row covers all other targets.
 The [checker](../scripts/printed_rules.py) pins each source and the ordered
 triples of stable ID, meaning and issue. A proof change keeps that projection intact.
 
-The four direct candidates are identity, comma, pipe and single-variable binding.
+The four Table 5 candidates are identity, comma, pipe and single-variable binding.
 The latter three assume finite, faithful child visits. A product can continue
 past a fault or jump. Truncating the observed stream at the first such event
 requires a consumer that rejects it. The first-error lowering of `try` leaves
@@ -225,6 +225,57 @@ a model tag. Losing a hit or substituting the bound value for the original input
 and fail the corresponding clause. This adds two production contracts outside the initial
 13 rules. Imports, host variables, patterns beyond a single name, filter arguments, recursive
 execution, folds and updates remain separate.
+
+## Extracting a computed index
+
+For [#838](https://github.com/Constantine3/rjaq/issues/838), take an ordinary `.[f]` with one
+computed key and the identity base. [Lemma 3.2](https://arxiv.org/pdf/2302.10576v1#page=6)
+requires one outer traversal of the key stream, in order. The [revised lowering](https://arxiv.org/pdf/2403.20132v2#page=9)
+saves the original input, runs the key there and uses a fresh variable in the position.
+Here the saved input is also the value being indexed. We observe values, errors and
+jumps, erasing paths. We assume the same access operator on both sides.
+
+In the [model](../proofs/Semantics.antt), `computedIndex` applies that operator to the
+original input and each successful key. In `f as $i | .[$i]`, reading slot zero gives
+one key. The left identity of `pipe` removes this singleton traversal in `index-extract`.
+Both forms run `f` once in the outer environment. To move a continuation under the
+binding, `index-context` requires the same stream for every selected value in the
+extended environment. In `index-outer`, each old slot shifts by one.
+
+Both [eval](../src/eval.rt) and [product::each](../src/eval/product.rt) call
+[`computed`](../src/eval/paths.rt). After `key_result` handles read failures,
+`index_step` uses the checked pipe dispatch to pass the original input and key to
+`select` or forward the signal without indexing. Its `indexed` proof recovers the
+exact callback from the expansion. [`run-index` and `run-bind`](../proofs/Lib.antt)
+assume faithful finite child visits, lexical lookup and access. A product consumer
+can accept a fault or jump and continue. For ordinary binding, `run-bind-eval`
+allows truncation only when the consumer rejects both. With a deterministic consumer,
+`index-agrees` gives the same return signal and final state, including early stop.
+
+On `[10,20]`, a missing offset yields `null`. Both `.[(0,true,1)]` and
+`(0,true,1) as $i | .[$i]` emit `10` before the invalid key fails.
+The [compiling mutation](../tests/semantic_mutations.py) replaces the input with its key.
+It fails `indexed` and tries to index `0` with `0` in the example yielding `17,27`.
+The [replays](../tests/semantic_replay.py) also bound the context. `[(0,1)]` emits
+one array, while `(0,1) as $x | [$x]` emits two. An empty product partner suppresses
+the error in `(.[(0,error("K"),1)] + empty),42` and the expansion with the binding
+inside the left operand. Moving `+ empty` inside the binding exposes `"K"` first.
+
+In the 2027-01-01 replay, rjaq, jaq and jq agreed on output and status for all
+24 cases. With [ujq](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/IR.hs#L46-L59)
+we prepended the single JSON input as a literal followed by a pipe and grouped the filter.
+Every direct and expanded pair still agreed within ujq. On `[10,20]` the
+[access operator](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/Val.hs#L92-L98)
+returns `null` for index `-1`, where the other three return `20`. Its
+[arithmetic lowering](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/IR.hs#L98-L102)
+binds the left operand first, so the empty-partner pair reports `"K"` instead of
+printing `42`. Its [driver](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/Main.hs#L22-L31)
+prints errors on stdout and exits 1. rjaq sends these errors to stderr and exits 5.
+The shared jaq parser limits this comparison to evaluation.
+
+This adds one Lemma 3.2 context. One of the two new functions adds one postcondition.
+The initial 13 rules and Tables 5–7 keep their counts. The claim excludes effectful
+sources, optional access, ranges, longer paths, updates and planner shortcuts.
 
 ## Constructing values
 

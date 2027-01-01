@@ -178,17 +178,22 @@ Each must fail at the intended proof obligation.
 
 ### Single-variable binding
 
-In Table 5 of [[1]](https://arxiv.org/pdf/2403.20132v2), `f as $x | g` runs the body
-on the original input. The [lookup loop](../src/eval.rt) records the frames it reads.
-Given the lexical order, [`nearest-index`](../proofs/Lib.antt) identifies the first
-matching slot even when an older frame repeats the name. Assuming finite operand runs,
-`run-bind` extends the environment for each success and forwards faults and jumps in order.
-The frame adapter and concrete payloads remain assumptions checked by source and native tests.
+In Table 5 of [[1]](https://arxiv.org/pdf/2403.20132v2), `f as $x | g` keeps the original
+input. Given lexical [frame reads](../src/eval.rt), [`nearest-index`](../proofs/Lib.antt)
+finds the first match even with duplicates. For faithful finite visits, `run-bind`
+extends the environment per success and forwards faults and jumps in order.
+Native tests check the frame adapter and payloads. On `[10,20]`,
+[`(0,1) as $x | [., $x]`](../tests/flags.py) emits `[[10,20],0]` and `[[10,20],1]`.
+Using the bound value emits `[0,0]` and `[1,1]`, still exits 0 and fails `scoped`.
 
-On `[10,20]`, the [CLI case](../tests/flags.py) `(0,1) as $x | [., $x]` emits
-`[[10,20],0]` and `[[10,20],1]`. Passing the bound value as input emits `[0,0]`
-and `[1,1]` instead. Both executions exit `0`. The mutation fails `scoped`.
-This supplemental check leaves the initial 13-rule inventory unchanged.
+For fresh `$i`, [`index-extract`](../proofs/Semantics.antt) equates `.[f]` with `f as $i | .[$i]`
+by Lemma 3.2 of [[2]](https://arxiv.org/pdf/2302.10576v1). Given one ordered traversal
+of the finite keys and identical access, `index-agrees` preserves a deterministic
+consumer’s stop and state. In the [replay](../tests/semantic_replay.py), adding an
+outer `$x` of `7` yields `17,27`. Capturing it yields `10,21`. Indexing the key itself
+fails `indexed`. Across [24 cases](../docs/semantics.md#extracting-a-computed-index),
+ujq preserves each pair’s result but differs from rjaq on `-1` and unpaired errors.
+Collection and updates lie outside this law.
 
 ### Reducing a finite stream
 
@@ -364,7 +369,7 @@ Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02
 A model alone earns no credit. We count function contracts separately.
 
 <!-- paper:printed -->
-Candidates for direct correspondence cover 0/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
+Candidates for direct correspondence cover 1/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
 <!-- /paper:printed -->
 
 The [printed rows](../scripts/printed-rules.json) include the final catch-all

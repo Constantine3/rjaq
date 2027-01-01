@@ -24,16 +24,16 @@
       "Checking jq semantics with AnTT [1]",
       "Choosing evidence [1]"
     ],
-    "en": "ae2f5e93f0d12ac980b6faea51407fa80edf8a41f2d70e0392d9ee3635a42e57",
-    "zh-CN": "3729a8d81695dc2af97c7bad0ffdfd4c1db33653b1b2d0a34d9525e0c6073fc4"
+    "en": "9fcd08d0c17fce865aaf032034f1825614ef912f0c217f624f54da903855166c",
+    "zh-CN": "12e83c11c7dffd9c7ab1f15bf362f1b96eb9d19922b9083bf51a82d36ca7a5fd"
   },
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
       "Printed rules and laws [1]"
     ],
-    "en": "b76f55aa1044e84fc9ad600730872e49e79a59f362baa3ecdf954e1400d5af88",
-    "zh-CN": "3c3ded8f72302a45481d159d64c389df0cbd898390739f7abf79df3055468346"
+    "en": "3cc206d5869309c0c26ed86f866a9504cc3fda92a062b1c8a41075937b104861",
+    "zh-CN": "01f0c3ab10e1ecc8dbc3c7f3aca9fedc7316b5f2fd9c390254624e7ddc8346fc"
   },
   {
     "path": [
@@ -74,6 +74,14 @@
     ],
     "en": "24f11362d60de82726e10b62a5d11da94cc65c9ec8977b4fc519f7d8bf557d5d",
     "zh-CN": "b1028c5caaee0039dc6785cc65ab00b01512dc5c4c54c39759c97685b2315134"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Extracting a computed index [1]"
+    ],
+    "en": "a4e61344b57f7d1c1e9362749be4112dbb803c9e12cee8253f9cde4eb795e7bb",
+    "zh-CN": "361094abe34d7629d2821abb5f23819681ebcc7fc33190b049f9f4e32db8bb4b"
   },
   {
     "path": [

@@ -156,6 +156,7 @@ src/eval/calls.rt	signature_matches	0	1	0	637ca0ff2e19cd52883c400367ed88f22a52d8
 src/eval/fold.rt	reduce_turn	0	1	1	079842532b99d3e980f526ef9ba46c6b019ace79dc664d2270ecb43cd6ca7176
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
 src/eval/machine.rt	restart	0	1	0	0dcba0bc514927f4b3066a7d49d51750e85106a152fd905b5f88eebf141e0a30
+src/eval/paths.rt	index_step	0	1	1	bc9efa7c0b7f317300fbc3f580ddb44d36ed3efc3d3f79cf07cf101f5fff6b20
 src/eval/paths.rt	key_result	0	2	1	d17b0f3d244f0546cb8cb68df6ea112d092052a508c43c4bc244245766d655a0
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08

@@ -291,6 +291,36 @@ pub read-hit : {A : Type 0} (i : ℕ) (env : Env A) (x input : A) →
     lookup env i ≡ some x → readSlot i env input ≡ identity x
 read-hit i env x input hit = rw hit refl
 
+-- arXiv:2302.10576v1, Lemma 3.2, worked index case. Both operands
+-- of access are explicit. The access operator can miss or fail. Only
+-- successes of the key filter reach it, in order on the fixed input.
+abbrev pub computedIndex : {A : Type 0} → (A → A → Stream A) → Filter A → Filter A
+computedIndex access keys env input = pipe (keys env input) (access input)
+
+mod _ {A : Type 0} (access : A → A → Stream A) (keys : Filter A) where
+  pub index-extract : (env : Env A) (input : A) →
+      computedIndex access keys env input ≡
+      bindAs keys (computedIndex access (readSlot 0)) env input
+  index-extract env input =
+      sym (ap (pipe (keys env input)) (fun_ext (λ key. pipe-left key (access input))))
+
+  -- A continuation moved under the binder must still see all old slots.
+  -- In particular readSlot (suc i) under the binder agrees with readSlot i.
+  pub index-context : (after under : Filter A) (env : Env A) (input : A) →
+      ((key selected : A) → under (key ∷ env) selected ≡ after env selected) →
+      compose (computedIndex access keys) after env input ≡
+      bindAs keys (compose (computedIndex access (readSlot 0)) under) env input
+  index-context after under env input fresh =
+      pipe-assoc (keys env input) (access input) (after env) ∙
+      ap (pipe (keys env input)) (fun_ext (λ key.
+          ap (λ ys. pipe ys (after env)) (sym (pipe-left key (access input))) ∙
+          ap (pipe (pipe (identity key) (access input))) (sym (fun_ext (fresh key)))))
+
+  pub index-outer : (i : ℕ) (env : Env A) (input : A) →
+      compose (computedIndex access keys) (readSlot i) env input ≡
+      bindAs keys (compose (computedIndex access (readSlot 0)) (readSlot (suc i))) env input
+  index-outer i env input = index-context (readSlot i) (readSlot (suc i)) env input (λ _ _. refl)
+
 -- Table 5 takes the current input as its seed. For the surface form
 -- with a separate initializer, evaluate it and the generator in the same
 -- environment on the same input. Only the step sees the fresh binding.

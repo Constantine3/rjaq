@@ -74,6 +74,7 @@ def data(manifest=MANIFEST):
     return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
+                           b'print("local.computed/key-as-input")\n'
                            b'print("local.prepared/deferred-key-read")\n'
                            b'print("local.protected/bypassed-product")\n'
                            b'print("local.scope/ignored-arity")\n'
@@ -766,6 +767,7 @@ class Controls(unittest.TestCase):
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),
             ("catch", "eval-product-catch_step-returns-clause-dispatch"),
             ("map", "eval-calls-map_result-returns-clause-one"),
+            ("computed", "eval-paths-index_step-returns-clause-indexed"),
             ("prepared", "eval-paths-key_result-returns-clause-dispatch"),
             ("scope", "validate-same_symbol-returns-clause-symbol"),
             ("scope2", "validate-same_symbol-returns-clause-symbol"),

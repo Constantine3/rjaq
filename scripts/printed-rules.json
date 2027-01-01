@@ -13,7 +13,12 @@
         {"id": "lemma.and", "issue": 850, "meaning": "Extract the first conjunct", "status": "open"},
         {"id": "lemma.or", "issue": 850, "meaning": "Extract the first disjunct", "status": "open"},
         {"id": "lemma.if", "issue": 850, "meaning": "Extract the condition", "status": "open"},
-        {"id": "lemma.index", "issue": 838, "meaning": "Extract a computed index", "status": "open"},
+        {
+          "id": "lemma.index", "issue": 838, "meaning": "Extract a computed index", "status": "direct",
+          "proof": "computedIndex",
+          "premises": "One ordinary identity-base index, a finite faithful key stream, fresh binding and the same access operator on the original input. A moved continuation must ignore the new slot.",
+          "signals": "Forward key faults and jumps in order. Observe the same stop and state for a deterministic consumer. A truncated key stream requires rejection of faults and jumps."
+        },
         {"id": "lemma.initializer", "issue": 853, "meaning": "Extract a fold initializer", "status": "open"}
       ]
     },

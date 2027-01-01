@@ -863,6 +863,14 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
             fold::run(*project, values, pat, args, input, env, out)
         }),
         Expr::Path(base, steps) if steps.iter().any(|s| matches!(s.lookup, Lookup::Index(_))) => {
+            if matches!(base.as_ref(), Expr::Id)
+                && let [Step { lookup: Lookup::Index(key), range: false, optional: false }] = steps.as_slice()
+            {
+                return paths::computed(key, input, env, &mut |request| match request {
+                    Ok((original, index)) => forward(emit, &mut |out| paths::select(original, index, false, out)),
+                    Err(signal) => emit(Err(signal)),
+                });
+            }
             let fixed = paths::prepare(base, steps, input, env)?;
             each(base, input, env, &mut |item| match item {
                 Err(signal) => emit(Err(signal)),
