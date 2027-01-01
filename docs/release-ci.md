@@ -34,7 +34,8 @@ run start. Wait for that exact commit to pass before accepting a candidate.
 
 Target a small fix PR at `release/*` and add native regression tests under `src/`.
 Do not merge later `main` changes into the branch. Keep workflows, scripts,
-external tests, examples, build inputs and Homebrew install and test logic frozen.
+external tests, examples, build inputs (including `proofs/` and `specs/`)
+and Homebrew install and test logic frozen.
 A change to the gate needs review on `main` and a fresh candidate.
 Bring accepted fixes back through a separate PR to `main`.
 

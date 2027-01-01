@@ -40,8 +40,8 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "ddd07cc477cc7831638ac5f94b584f247482bc6937a6b05eb97cb092d863598e",
-    "zh-CN": "6b5a2cb400ffad15f785a95d0ea1253aad04073f87c4ca02af7a19e3eff5a6e3"
+    "en": "5be7027b26b16748135ba7ff1376fd6aa7ba5a92c4fc3061f0970dfd70ce5d77",
+    "zh-CN": "76176fdbaf750de660f836345ef4417607d755d8a1bff7e0c445a05f4e74ed3b"
   },
   {
     "path": [
@@ -50,6 +50,14 @@
     ],
     "en": "552473f388248c2f27e4572874b3062bf94ea553bdbdf5515a11a67fcbcb29ff",
     "zh-CN": "3ae0bc8fde992dcffdabaaa1b9af0fa6d6dfe7b84f862481e526e48fafdae398"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Collecting a finite array [1]"
+    ],
+    "en": "9ccbbb8ea0167ead480deeb879dcd6a58562e05e09596e6f30614684c968df99",
+    "zh-CN": "3ddb2c4f72909ae8e5ea864fb77b7bfce6c30c4176d15d8989a3d55c8d94d291"
   },
   {
     "path": [
@@ -64,8 +72,8 @@
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "2e4a66aa7b221b4e5873c74eb5a1f2cad4d16cbf04c55e08287058a6b44de3ca",
-    "zh-CN": "d3966b346f955fa0cafec4feb488784c76c63d6474a6485956d8edc28fe01bac"
+    "en": "874cecfe8be4efeea4b64092eeae868fec02d6f2d8d8e034b0eecce3fc0fb4c6",
+    "zh-CN": "dcb82986309f489041e563fa888e0924e940b5683e82f9d8b0bfa7d648b66d2f"
   },
   {
     "path": [

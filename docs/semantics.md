@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-Semantic coverage is 5/13 (38.46%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 6/13 (46.15%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -128,6 +128,50 @@ stream interpretations. The surrounding match arms are checked by source inspect
 native regressions. The separate comma and pipe branches in [`machine::run`](../src/eval/machine.rt)
 are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
 and effects outside the consumer state.
+
+## Collecting a finite array
+
+On `[2,1,3]`, let `f` be `if . == 1 then empty else ., [.] end`. The
+[definition of map](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L45)
+gives `map(f) = [.[] | f]`. Both return `[2,[2],3,[3]]`. Flattening each emitted
+array one level further gives `[2,2,3,3]` with the same length and exit status.
+
+The [builtin](../src/eval/calls.rt) receives the call after lexical lookup.
+For an array that misses the shortcuts, `map_array` visits the slice in order.
+The proof records each visit's argument, buffer before and after, and status
+in an ordered trace. It needs no runtime log. The loop invariant appends a visit
+on success. The first error or jump ends the trace without calling the publisher.
+Only exhaustion calls it once, even for `[]`, and returns its signal.
+
+Assume each recursive `eval` in this trace realizes its finite stream in the same
+environment through the first signal. [`Contributes`](../specs/Lib.antt) applies
+to that occurrence. Each success calls `map_result`, whose `Pushed` clause requires
+one whole element after the old buffer. Generic `map_push` moves it unchanged.
+[`map-denotes`](../proofs/Lib.antt) composes `iterate`, `pipe` and `gather` for
+arbitrary JSON trees. Replaying the trace preserves this singleton answer.
+We use the model’s number and string parameters as disjoint tags for opaque
+values and failures to recover the exact semantic result. The semantic stream keeps each jump label `k`.
+The production interpretation maps it to `Break(k)`.
+
+The [logical model](../src/ops.rt) maps all machine integers to `(3, [])`.
+`MapRealizes` relates each semantic input and buffer to its projection, even
+when successive calls have identical tags and the closure state stays fixed.
+The checked example visits 0 and 1 with unchanged unit state. The first visit
+emits nothing and the second emits twice. The semantic result is `[4,5]`.
+The publication trace records one array of two integer tags. Native and CLI
+tests check the concrete order, which the tags alone cannot distinguish.
+Two other instances append 6 and stop without publishing a partial array.
+In these examples a fault and a jump carrying the same number project to the
+same status. Before projection, `map-first-error` requires the singleton
+`fault (string 17)` and `map-first-jump` requires the singleton `jump 23`.
+Swapping either constructor while keeping its number fails the proof.
+
+Native and CLI regressions check shadowing, object traversal and array `map(.)`.
+The proof assumes that the callback wiring, cloning and final JSON wrapping
+preserve payloads hidden by the model.
+It excludes name resolution, object and mixed-key traversal, `map_simple`, projections
+(including array `map(.)`), membership, optimized selection, planner paths and effects
+outside the modeled state. General array construction and path provenance are separate rules.
 
 ## Serial execution and continuation
 
@@ -187,10 +231,11 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile seven faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile eight faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
+Flattening array values one level too far must fail the map callback’s append clause.
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
 from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.

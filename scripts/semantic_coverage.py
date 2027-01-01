@@ -24,6 +24,7 @@ CONTROLS = {
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
+    "jq.map": ("extra-flatten",),
     "rjaq.stream": ("replayed-record",),
 }
 INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
@@ -167,6 +168,46 @@ def dispatch(declarations, path, name, arm):
     guarded = any(t == "if" and items[i - 1] != "=>" for i, t in enumerate(items[:start]))
     require(not (wildcard or guarded) and items[start:start + len(pattern)] == pattern,
             f"{name} must dispatch {pattern[2]} to its production step")
+    return items[start + len(pattern):]
+
+
+def witness(bridge, name):
+    # blocks() has removed comments and normalized each top-level declaration.
+    # The statement and its single proof must belong to the same example.
+    parts = [b for b in bridge if b.startswith(name + " ")]
+    require(len(parts) == 2 and parts[0].startswith(name + " : ") and parts[1].startswith(name + " = "),
+            f"missing or ambiguous witness {name}")
+    return parts[0].removeprefix(name + " : "), parts[1].removeprefix(name + " = ")
+
+
+def check_map_witnesses(bridge):
+    # The identity projection sends both constructors to the same number.
+    # Check the stream before that projection and the first error after it.
+    require([b for b in bridge if b.startswith("map-example-filter ")] == [
+        "map-example-filter natZero = []",
+        "map-example-filter (natSucc natZero) = Ok 4 ∷ Ok 5 ∷ []",
+        "map-example-filter (natSucc (natSucc natZero)) = Ok 6 ∷ Err (inl 17) ∷ []",
+        "map-example-filter _ = Ok 6 ∷ Err (inr 23) ∷ []",
+    ], "jq.map needs distinct fault and jump inputs")
+    statement, term = witness(bridge, "map-nonempty")
+    require(statement == "MapExample (0 ∷ 1 ∷ []) (map-example-prefix []) (4 ∷ 5 ∷ []) (Ok tt) "
+            "(tags (4 ∷ 5 ∷ []) ∷ []) × collect (λ k. k) (mapEvents map-example-filter (0 ∷ 1 ∷ [])) [] "
+            "≡ Ok (4 ∷ 5 ∷ [])" and term.startswith("(map-example (0 ∷ 1 ∷ []) "),
+            "jq.map needs the concrete order of the nonempty example")
+    for name, first, later, code, event in [
+        ("map-first-error", 2, 3, 17, "fault (string 17)"),
+        ("map-first-jump", 3, 2, 23, "jump 23"),
+    ]:
+        xs = f"(0 ∷ 1 ∷ {first} ∷ {later} ∷ [])"
+        statement, term = witness(bridge, name)
+        expected = (
+            f"MapExample {xs} (map-example-prefix ((int-tag {first}, tags (4 ∷ 5 ∷ []), Err {code}, "
+            f"tags (4 ∷ 5 ∷ 6 ∷ [])) ∷ [])) (4 ∷ 5 ∷ 6 ∷ []) (Err {code}) [] × "
+            f"collect (λ k. k) (mapEvents map-example-filter {xs}) [] ≡ Err {code} × "
+            f"mapArray (operand map-example-filter) (mapItems number string {xs} noElements) ≡ {event} ∷ []"
+        )
+        require(statement == expected and term.startswith(f"(map-example {xs} _ (4 ∷ 5 ∷ 6 ∷ []) _ [] "),
+                f"jq.map needs the exact stream and result of {name}")
 
 
 def has_local_theorem(bridge, statement):
@@ -262,6 +303,103 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
         """)
         require(("(.+1, .+2) | (., . * 10)", b"2\n3\n", b"3\n30\n4\n40\n4\n40\n5\n50\n") in examples,
                 "jq.pipe needs multiple distinct left results and ordered right results")
+
+
+def check_map(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
+    path = "src/eval/calls.rt"
+    guarantee = """
+        {
+            (trace : List (specs.MapVisit T E)) × (out : List T) × (status : Result ⊤ E) ×
+            specs.MapVisits (λ f x a r b g.
+                F-FnMut.post f (record { now = x }, record { old = a; new = b }) r g)
+                items.now visit.old [] status visit.new out trace ×
+            ((V : Type 0) (view : V → T) (label : ℕ → E) (meaning : V → List (Result V (E ⊎ ℕ)))
+                (xs : List V) → items.now ≡ specs.mapView view xs →
+                specs.MapRealizes view label meaning xs [] trace →
+                (ys : List V) × out ≡ specs.mapView view ys ×
+                    specs.collect label (specs.mapEvents meaning xs) [] ≡ specs.mapResult status ys) ×
+            specs.MapPublished G-FnMut.post publish.old out status result publish.new
+        }
+    """
+    require(binding["file"] == path and binding["function"] == "map_array"
+            and binding["clause"] == "collection" and binding["model"]["name"] == "mapArray"
+            and clause == rt.tokens(guarantee)[0], "jq.map needs its ordered collection contract")
+    require(test.module == "rjaq::eval::calls" and test.test == "map_collects_whole_values_before_publication"
+            and calls(test.body, "run_cli"), "jq.map needs a native regression through the resolved builtin")
+
+    # The specialization starts after lexical resolution and array shortcuts.
+    # Preserve the actual operand, clone, callback and publication at this boundary.
+    dispatch(declarations, "src/eval.rt", "eval", """
+        Expr::Call(..) => { product::each(expr, input, env, &mut |v| emit(v?)) }
+    """)
+    branch = dispatch(declarations, "src/eval/product.rt", "each", "Expr::Call(name, args) =>")[0]
+    lookup = tuple(rt.tokens("match calls::resolve(name, args.len(), env)"))
+    forward = tuple(rt.tokens("_ => forward(emit, &mut |out| calls::builtin(name, args, input, env, out)),"))
+    require(branch[1:1 + len(lookup)] == lookup and calls(branch[1 + len(lookup)], "bind_args")
+            and branch[-2][-len(forward)-1:-1] == forward
+            and not any(isinstance(t, tuple) and '"map"' in t for t in branch[-2]),
+            "jq.map needs lexical lookup before builtins")
+    _, builtin = declarations[path, "builtin"]
+    arm = tuple(rt.tokens('("map", 1) => map(argument(args, 0)?, input, env, emit),'))
+    arms = builtin[3]
+    places = [i for i, t in enumerate(arms) if isinstance(t, tuple) and '"map"' in t]
+    require(builtin[1:3] == tuple(rt.tokens("match (name, args.len())")) and len(places) == 1
+            and arms[places[0]:places[0] + len(arm)] == arm
+            and all(isinstance(arms[i - 1], tuple) and arms[i - 1][1].startswith('"')
+                    for i, t in enumerate(arms[:places[0]]) if t == "=>"),
+            "expected the one-argument map builtin")
+    _, body = declarations[path, "map"]
+    array = tuple(rt.tokens("if let Value::Array(items) = input"))
+    fallback = tuple(rt.tokens("""
+        return map_array(items, &mut |(item, out)| {
+            eval(filter, item, env, &mut |value| map_result(out, value.clone()))
+        }, &mut |out| emit(&Value::array(out)));
+    """))
+    require(any(body[i - len(array):i] == array and isinstance(t, tuple)
+                and t[-len(fallback)-1:-1] == fallback for i, t in enumerate(body)),
+            "jq.map needs the array fallback and one publication")
+    for name, contract, action in [
+        ("map_push", "ensures whole { specs.Pushed out.old value out.new }", "{ out.push(value); }"),
+        ("map_result", "ensures one { specs.Pushed out.old value out.new × result ≡ Ok tt }",
+         "{ map_push(out, value); Ok(()) }"),
+    ]:
+        declaration, body = declarations[path, name]
+        require(declaration[-3:] == rt.tokens(contract) and body == rt.tokens(action)[0],
+                "jq.map needs one whole value per callback")
+    require(equation == "mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []"
+            and "Pushed before value after = after ≡ before ++ (value ∷ [])" in specs
+            and "mapEvents meaning (x ∷ xs) = meaning x ++ mapEvents meaning xs" in specs,
+            "expected the finite map expansion and whole-value append")
+    require("mapArray (operand meaning) (mapItems number string xs noElements)" in proof
+            and "map-denotes number string label meaning (operand meaning)" in proof
+            and "let (trace, prefix) = it.rows.invariant" in proof
+            and "map-exact post items it.args.visit.old it.args.visit.new" in proof
+            and any(b.startswith("map-exact post ") and "replay-map post view label meaning xs" in b
+                    and "answer-exact label observed" in b for b in bridge)
+            and any(" replay-map : " in b and "continue-map label (meaning x)" in b
+                    and "stop-map label (meaning x)" in b for b in bridge)
+            and has_local_theorem(bridge,
+                "map-denotes : (label : ℕ → E) (meaning : T → List (Result T (E ⊎ ℕ))) "
+                "(f : Json N S → Stream (Json N S)) → ((x : T) → f (value x) ≡ mapStream (meaning x)) → "
+                "(xs : List T) → MapAnswer label (mapArray f (mapItems xs noElements)) "
+                "(collect label (mapEvents meaning xs) []) unfolding mapItems"),
+            "jq.map must derive the observable result for the whole loop")
+    require("int-tag _ = (3, [])" in bridge and "same-visitor f _ _ _ _ g = g ≡ f" in bridge
+            and any(b.startswith("map-example xs ") and "map-exact same-visitor" in b for b in bridge),
+            "jq.map needs checked occurrences with an unchanged visitor and equal model tags")
+    check_map_witnesses(bridge)
+    require(("map(if . == 1 then empty else ., [.] end)", b"[2,1,3]\n", b"[2,[2],3,[3]]\n") in examples
+            and ("map(if . == 0 then empty else 4,5 end)", b"[0,1]\n", b"[4,5]\n") in examples
+            and ("map(empty)", b"[]\n[1,2]\n", b"[]\n[]\n") in examples
+            and ('def map(f): [17]; map(error("shadowed"))', b"[1,2]\n", b"[17]\n") in examples
+            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'Error: "first"\n')
+                    for row in examples)
+            and any("break $l" in row[0] and row[2:] == (b"", "-ec", 4, b"") for row in examples),
+            "jq.map needs whole nested values, empty collection and both first signals")
+    return (tuple(definition(model, name, r" .*: .+", equations=True) for name in ("iterate", "gather"))
+            + tuple(definition(specs, name, r" .*: .+", equations=True)
+                    for name in ("Pushed", "Contributes", "mapEvents", "collect", "MapVisit", "MapVisits",
+                                 "mapView", "MapRealizes", "mapResult", "MapPublished")))
 
 
 def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs, native):
@@ -394,7 +532,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                if word == "ensures" and declaration[i + 1] == clause]
     # The composition clauses refer to the result inside nested branches.
     # Check their complete token trees against the reviewed guarantees below.
-    require(len(matches) == 1 and (key in COMPOSITIONS or
+    require(len(matches) == 1 and (key in COMPOSITIONS or key == "jq.map" or
             ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
@@ -436,6 +574,9 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
+    if key == "jq.map":
+        reference += check_map(binding, declarations, item, matches[0], reference[1],
+                               proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)

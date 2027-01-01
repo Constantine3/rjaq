@@ -96,8 +96,26 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 原生测试核对实际调用次数及输入的对象标识。普通求值和[笛卡尔积求值](../src/eval/product.rt)共用
 `jq.comma` 和 `jq.pipe` 的组合函数。后者在管道中既分发值也分发信号，普通求值只分发值，直接返回未处理的信号。
 
+对于有限数组上的 `jq.map`，[函数库的定义](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L45)
+将 `map(f)` 展开为 `[.[] | f]`。式（4）给出所得的单项结果流。
+`gather` 的第二个参数负责在结果前添加已收集的元素，初值为恒等函数。
+
+```math
+\operatorname{map}(f,xs)=\operatorname{gather}(\operatorname{pipe}(\operatorname{iterate}(xs),f),\operatorname{id})::[].
+\tag{4}
+```
+
+[数组循环](../src/eval/calls.rt)在证明中给出按序调用操作数的轨迹。
+假设轨迹中的每次调用实现对应的有限结果流，直至首个信号。
+已验证的实例依次访问两个标签相同的整数，闭包状态不变，前者没有输出，后者输出两个值。
+标签无法区分具体整数，原生测试与命令行回归核对它们的顺序。
+每个值只占一个位置，嵌套数组也如此。遍历结束时只输出一个可能为空的数组，遇到错误或跳转则不输出。
+两个实例在投影前核对信号种类，避免投影抹去两者的区别。对象遍历和数组上 `map(.)` 等快速路径在证明范围外。
+输入 `[2,1,3]` 时，`map(if . == 1 then empty else ., [.] end)` 得到 `[2,[2],3,[3]]`。
+被拒绝的错误实现多展开一层，得到长度相同的 `[2,2,3,3]`。
+
 <!-- paper:proof -->
-**具备完整证明绑定的规则占 5/13 (38.46%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
+**具备完整证明绑定的规则占 6/13 (46.15%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
 
 **表 1** 生产规则的证明绑定、回放用例与负向对照。
 
@@ -107,6 +125,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
+| `jq.map` | `map_array` | `collection` | 11 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
@@ -132,7 +151,7 @@ stop       emit(1) fault(19) fault(17)
 
 `rjaq.stream` 是对规范 [[1]](https://arxiv.org/pdf/2403.20132v2) 第 4 节的精化。
 它将流模型用于单个有限 JSON 源，限于 `records` 路径，不使用 `--slurp`、`--null-input` 或快捷路径。
-在式（4）中，函数 $M(x)$ 将输入事件 $x$ 展开为相应记录的有限结果流。若遇读取错误 $e$ 则展开为 $[\operatorname{fault}(e)]$。
+在式（5）中，函数 $M(x)$ 将输入事件 $x$ 展开为相应记录的有限结果流。若遇读取错误 $e$ 则展开为 $[\operatorname{fault}(e)]$。
 观察在首个错误处停止。
 
 ```math
@@ -140,7 +159,7 @@ stop       emit(1) fault(19) fault(17)
 \operatorname{serial}([])&=[] \\
 \operatorname{serial}(x::s)&=M(x)\mathbin{+\!+}\operatorname{serial}(s)
 \end{aligned}
-\tag{4}
+\tag{5}
 ```
 
 [生产循环](../src/main.rt) `serial_records` 调用 `next_input` 和 `apply`。

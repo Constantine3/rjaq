@@ -17,12 +17,15 @@ TARGETS = {
     "empty": ("src/eval.rt", "eval-eval_leaf", "returns-clause-empty"),
     "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
     "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
+    "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
 COMMITTED = "Ok(()) => {}\n                Err(error) => break Err(error),"
 REPLAY = "if read(()).ok().flatten().is_some() { let _ = apply(&value); }"
+PUSH = "map_push(out, value);"
+FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
@@ -30,6 +33,7 @@ MUTANTS = [
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),
     ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
     ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
+    ("map", "extra-flatten", PUSH, FLATTEN),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
 ]
 

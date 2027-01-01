@@ -115,8 +115,28 @@ Both ordinary and [product](../src/eval/product.rt) paths share the helpers
 for `jq.comma` and `jq.pipe`. The product path dispatches values and signals.
 Ordinary evaluation dispatches values and returns unhandled signals directly.
 
+For `jq.map` on a finite array, the [library definition](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L45)
+expands `map(f)` to `[.[] | f]`. Equation (4) gives the resulting singleton stream.
+The second argument of `gather` prefixes already collected elements and starts as the identity.
+
+```math
+\operatorname{map}(f,xs)=\operatorname{gather}(\operatorname{pipe}(\operatorname{iterate}(xs),f),\operatorname{id})::[].
+\tag{4}
+```
+
+The [array loop](../src/eval/calls.rt) yields an ordered trace of operand calls.
+Assume each occurrence realizes its finite stream through the first signal.
+A checked instance visits two integers with identical logical tags and unchanged
+closure state. The first emits nothing and the second emits twice. The tags cannot
+distinguish the integers. Native and CLI tests check their concrete order.
+Each value occupies one slot, even a nested array. Exhaustion publishes one
+possibly empty array. A fault or jump prevents publication. Two witnesses check
+the signal kind before projection can erase it. The proof excludes objects
+and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty else ., [.] end)` yields
+`[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
+
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 5/13 (38.46%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 6/13 (46.15%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -126,6 +146,7 @@ Ordinary evaluation dispatches values and returns unhandled signals directly.
 | `jq.empty` | `eval_leaf` | `empty` | 7 | 1 |
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
+| `jq.map` | `map_array` | `collection` | 11 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
@@ -153,7 +174,7 @@ Each must fail at the intended proof obligation.
 
 The `rjaq.stream` refinement extends the stream model in §4 of [[1]](https://arxiv.org/pdf/2403.20132v2)
 to one finite JSON source on the `records` path without `--slurp`, `--null-input` or shortcuts.
-In (4), $M(x)$ expands an input event $x$ to a record’s finite result stream or, for a read failure $e$, to
+In (5), $M(x)$ expands an input event $x$ to a record’s finite result stream or, for a read failure $e$, to
 $[\operatorname{fault}(e)]$. Observation stops at the first fault.
 
 ```math
@@ -161,7 +182,7 @@ $[\operatorname{fault}(e)]$. Observation stops at the first fault.
 \operatorname{serial}([])&=[] \\
 \operatorname{serial}(x::s)&=M(x)\mathbin{+\!+}\operatorname{serial}(s)
 \end{aligned}
-\tag{4}
+\tag{5}
 ```
 
 The [production loop](../src/main.rt) `serial_records` calls `next_input` and `apply`.
