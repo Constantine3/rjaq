@@ -279,6 +279,82 @@ class Flags(unittest.TestCase):
         self.check(["-c", "[.[input,1],[inputs]]"], b"[10,20,30]\n0\n1\n2\n",
                    b"[10,20,[1,2]]\n")
 
+    def test_prepared_key_order_and_catches(self):
+        for query, output in [
+            ("empty[input],[inputs]", b"[1]\n"),
+            ("empty[input|.x],[inputs]", b"[1]\n"),
+            ("(.a[input|.x] + empty),[inputs]", b"[1]\n"),
+            ("empty[inputs],[inputs]", b"[0,1]\n"),
+            ("empty[input][input],[inputs]", b"[]\n"),
+            ("def input: 4; empty[input],[inputs]", b"[0,1]\n"),
+            ("first(7,empty[input]),[inputs]", b"7\n[0,1]\n"),
+        ]:
+            self.check(["-nc", query], b"0 1", output)
+        self.check(["-nce", "empty[input]"], status=4, quiet=True)
+        self.check(["-nce", "empty[input],42"], expected=b"42\n")
+        # Only a catch around the read or the path can suppress the error.
+        for query, output in [
+            ("empty[input?],42", b"42\n"),
+            ("(empty[input])?,42", b"42\n"),
+            ("try empty[input] catch [.,[inputs]]",
+             b'["input starting at line 1: expected JSON value at byte 3",[]]\n'),
+            ("first(7,empty[input])", b"7\n"),
+        ]:
+            self.check(["--json-errors", "-nce", query], b"[1,]", output)
+        self.check_sum_errors('try empty[input] catch error("later")',
+                              [(b"[1,]", '"later"', {})])
+
+    def test_dynamic_key_read_failure_preserves_files(self):
+        # Each case runs on stdout and on three disposable staging paths.
+        # A directory on Linux raises a real read error with no InputLog.
+        cases = [
+            ("-nce", b"[1,]", query, prefix, 1, 3) for query, prefix in [
+                ("7,empty[input],42", b"7\n"),
+                ("empty[input|.x],42", b""),
+                ("empty[input]?", b""),
+                ("path(empty[input]),42", b""),
+                ("(empty[input] |= .),42", b""),
+                ('empty[input][input],error("later")', b""),
+            ]
+        ]
+        cases += [("-ce", b"{}\n{", f"({path} + empty),42", b"", 2, 1)
+                  for path in (".a[input]", ".a[first(inputs)]", ".[input]")]
+        cases.append(("-nce", b"0\n{", "empty[input|.x][input],42", b"", 2, 1))
+        cases.append(("-nce", None, "7,empty[input],42", b"7\n", None, None))
+        for mode, data, query, prefix, line, byte in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src, dst = root / "in.json", root / "old.json"
+                if data is None:
+                    src.mkdir()
+                    message = "Is a directory (os error 21)"
+                    report = dict(status=2, category="io")
+                else:
+                    src.write_bytes(data)
+                    src.chmod(0o640)
+                    message = f"input starting at line {line}: expected JSON value at byte {byte}"
+                    report = dict(status=5, category="input", code="invalid_input", line=line, byte=byte)
+                dst.write_bytes(b"keep\n")
+                dst.chmod(0o604)
+                report.update(kind="diagnostic", file=str(src), message=message)
+
+                def snapshot():
+                    return {p.name: (p.stat().st_ino, p.stat().st_mode, None if p.is_dir() else p.read_bytes())
+                            for p in root.iterdir()}
+
+                before = snapshot()
+                for edit in ([], ["-i"], ["-o", dst], ["-o", root / "new.json"]):
+                    for flags in ([], ["--json-errors"]):
+                        with self.subTest(query=query, data=data, edit=edit, flags=flags):
+                            p = subprocess.run([self.program, mode, *flags, *edit, query, src],
+                                               input=b"", capture_output=True, timeout=10)
+                            self.assertEqual(snapshot(), before)
+                            self.assertEqual((p.returncode, p.stdout), (report["status"], b"" if edit else prefix))
+                            if flags:
+                                self.assertEqual(json.loads(p.stderr), report)
+                            else:
+                                self.assertEqual(p.stderr, f"Error: {src}: {message}\n".encode())
+
     def test_replacement_branches_read_input_depth_first(self):
         data = b'"1" "2" "3" "4" "5" "6"'
         for rhs in ["(input,input)", "(input,input) | .", "limit(2;inputs)", "def f: input,input; f"]:

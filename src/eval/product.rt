@@ -428,7 +428,7 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
             fold::run(*project, values, pat, args, input, env, out)
         }),
         Expr::Path(base, steps) if steps.iter().any(|s| matches!(s.lookup, Lookup::Index(_))) => {
-            let fixed = paths::prepare(base, steps, input, env);
+            let fixed = paths::prepare(base, steps, input, env)?;
             each(base, input, env, &mut |item| match item {
                 Err(signal) => emit(Err(signal)),
                 Ok(v) => paths::indices(steps, input, env, &fixed, &mut |keys| match keys {

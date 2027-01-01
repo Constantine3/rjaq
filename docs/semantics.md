@@ -265,7 +265,7 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile nine faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile nine faults for the counted rules in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
@@ -274,7 +274,10 @@ Swallowing a jump must fail the catch dispatch proof. The CLI also checks the ex
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
 from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
-Only the rejected jump and replay variants run as unverified temporary binaries for the CLI comparisons.
+A separate local control, `local.prepared/deferred-key-read`, stores an input
+failure instead of returning it from [`key_result`](../src/eval/paths.rt).
+It must fail `dispatch` and earns no semantic rule credit.
+For CLI comparisons, CI runs only the rejected jump and replay variants as unverified temporary binaries.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.
