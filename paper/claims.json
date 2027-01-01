@@ -99,6 +99,22 @@
         "controls": [
           "extra-flatten"
         ]
+      },
+      "rjaq.stream": {
+        "reference": "Refinement of §4, serial input",
+        "file": "src/main.rt",
+        "function": "serial_records",
+        "clause": "stream",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "serial"
+        },
+        "test": "tests::serial_records_preserve_prefix_and_first_failure",
+        "counterexample": "rjaq.stream",
+        "cases": 8,
+        "controls": [
+          "replayed-record"
+        ]
       }
     },
     "partial": []
@@ -492,19 +508,23 @@
     "docs/benchmarks/stable.json": "3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae",
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
-    "proofs/Invariants.antt": "b0c68d3e90fb10c175051ebff8f16de9a7e17368029c075869474087ed000eae",
-    "proofs/Lib.antt": "7ffa31d3bd2f612860fe2521bf9a60988898aaace5a4b9c7e90d8c95c7da6add",
-    "proofs/Semantics.antt": "87f74d3fa56ce1694b13fc38596af7ad0211ec2575eda884c172f2fb7578fb19",
+    "proofs/Invariants.antt": "043c0ce2d67818b81015cee40de5ed6b1638ff307bb7966c4be53e243460411a",
+    "proofs/Lib.antt": "16549a70c9145725d816a8aa79b68c27419451daccf0c952b06c16c3d601d369",
+    "proofs/Semantics.antt": "aa3313b15b9ba06eda1b474beb39a0feaa904c8b2eeec34f2b5a113180a6a4ea",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "8bfa9d7eca7ae12e7e119cadec840bf54270723dac53b622bc77e12dc97e9857",
-    "scripts/semantic_coverage.py": "8940aaa7791c3ff2eac02c4d330e1ac103b31896fa2756476cb1ec988e5efd86",
-    "specs/Lib.antt": "b792e74354214782e750044c187fc900961996f2d1ba4bea50548ca51571e8e5",
+    "scripts/semantic-rules.json": "390cc38dc639385fa54857ca55d09f4ff85564aff19598ca0db6badfa2eaa67b",
+    "scripts/semantic_coverage.py": "68df45bf4b2f9adf72c4410dfa4335b00d4aea33243919a52efdd5fc4421d041",
+    "specs/Lib.antt": "4a5c86ab8b56ab7cd12fda55ae41e44fdb92f571fa4960499d21afa842dae5a7",
+    "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/calls.rt": "07e2697cf720dda58250a445f446759415b4c3ab7bd463f4b70e88b4419c51a8",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
     "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
+    "src/json.rt": "9ab9f8e8b04ff6462c0e8676ebcaae026f21fbf4fed172182674e29276f41206",
+    "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
+    "src/main.rt": "85f1d1b95b22ed1efe9038b95e78a37466d58fb81c8eb03416196dbdd808724e",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/semantic_mutations.py": "e0ff7711fb4a76e4da2009ea2af49dd7e61b9885539cb15643f75a1d0f6d9061",
-    "tests/semantic_replay.py": "7bef4396083aebf3db5eafb61f730affdc4138999fe1f729fea92a94fef8687f"
+    "tests/semantic_mutations.py": "c85a6215cecbe114a439c1d20b89e887fd621227631f62b2e43a43a0f986864f",
+    "tests/semantic_replay.py": "9a7fbdec98aeeb8dd01e90c4dbcb8c2d18e92d67f22c5ef44cd53cf156dc8550"
   }
 }

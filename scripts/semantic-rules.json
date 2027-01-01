@@ -99,7 +99,18 @@
     },
     {
       "id": "rjaq.stream",
-      "reference": "Refinement of §4, serial input"
+      "reference": "Refinement of §4, serial input",
+      "proof": {
+        "file": "src/main.rt",
+        "function": "serial_records",
+        "clause": "stream",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "serial"
+        },
+        "test": "tests::serial_records_preserve_prefix_and_first_failure",
+        "counterexample": "rjaq.stream"
+      }
     },
     {
       "id": "rjaq.planner",

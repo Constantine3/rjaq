@@ -4,6 +4,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.rjaq.crate.given use eval-calls-map_array-given
 from RattleGenerated.Prelude use [], ◌++◌, Result, ⊤
 from Rattle.rjaq.specs use MapVisit, MapVisits
+from Rattle.rjaq.crate.given use serial_records-given
+from Rattle.rjaq.specs use Prefix
 
 from Rattle.rjaq.crate.given use json-integer_prefix-given, parser-after_space-given
 from RattleIntegers.Integer use pos
@@ -80,4 +82,15 @@ eval-calls-map_array g = record {
         (tail : List (MapVisit g.T.Value g.E.Value)) →
         MapVisits step now.rest.now now.visit.old now.out status last out tail →
         MapVisits step now.args.items.now now.args.visit.old [] status last out (trace ++ tail));
+}
+
+-- Every successful iteration adds one read/visit pair in order. The
+-- callback states may be identical across arbitrarily many such pairs.
+abbrev pub serial_records {𝓁} : (g : _) → serial_records-given {𝓁, _} g
+serial_records g = record {
+  records = λ now.
+    (done : List g.T.Value) × Prefix
+      (λ r x s. g.R-FnMut.post r tt x s)
+      (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
+      done now.args.read.old now.args.apply.old now.read.old now.apply.old;
 }

@@ -218,3 +218,15 @@ mod _ {Number Text : Type 0} where
 
   pub map-identity : (xs : Elements Number Text) → mapArray identity xs ≡ identity (array xs)
   map-identity xs = rw (pipe-right (iterate xs), gather-iterate xs (λ tail. tail)) refl
+
+-- A finite serial source consists of input events. A read failure denotes
+-- its own singleton fault. The observer, not this expansion, stops at it.
+abbrev pub serial : {I A : Type 0} → (I → Stream A) → List I → Stream A
+serial expand [] = []
+serial expand (x ∷ xs) = expand x ++ serial expand xs
+
+pub serial-append : {I A : Type 0} → (expand : I → Stream A) → (xs ys : List I) →
+    serial expand (xs ++ ys) ≡ serial expand xs ++ serial expand ys
+serial-append expand [] ys = refl
+serial-append expand (x ∷ xs) ys =
+    rw (serial-append expand xs ys, append_assoc (expand x) (serial expand xs) (serial expand ys)) refl

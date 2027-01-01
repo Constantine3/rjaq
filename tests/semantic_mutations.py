@@ -18,9 +18,12 @@ TARGETS = {
     "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
     "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
     "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
+    "stream": ("src/main.rt", "serial_records", "records-preserved"),
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
+COMMITTED = "Ok(()) => {}\n                Err(error) => break Err(error),"
+REPLAY = "if read(()).ok().flatten().is_some() { let _ = apply(&value); }"
 PUSH = "map_push(out, value);"
 FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
 MUTANTS = [
@@ -31,6 +34,7 @@ MUTANTS = [
     ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
     ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
     ("map", "extra-flatten", PUSH, FLATTEN),
+    ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
 ]
 
 
@@ -62,6 +66,24 @@ def rejected(kind, bridge, exit_code, diagnosis):
             and "`grind_qf` finds no proof" in diagnosis and len(locations) == 1
             and start < int(locations[0]) <= end):
         raise ValueError(f"expected rejection inside {name} (exit {exit_code})\n{diagnosis[:1200]}")
+
+
+def replayed_record(project, env):
+    # Only the rejected mutant gets a disposable executable. Its compiled
+    # bodies must also demonstrate the claimed fault on both input paths.
+    from semantic_replay import stream_runs
+
+    rattle = "../rattle+/rattle"
+    library = ROOT / "bazel-bin/external/rattle+/library"
+    bodies = [library / dep / f"{dep}.rtb" for dep in ("core", "os", "access", "global", "alloc", "heap", "std")]
+    subprocess.run([rattle, "object", "--crate-name", "rjaq", "--threads", "2", "-O3", "--whole-program",
+                    "--output", "mutant.rts", "rjaq.rtb", *bodies], cwd=project, env=env, timeout=300, check=True)
+    subprocess.run([rattle, "link", "--unproved", "--crate-name", "rjaq", "--output", "mutant", "mutant.rts"],
+                   cwd=project, env=env, timeout=60, check=True)
+    for name, result in stream_runs(project / "mutant", "-ec", "(., .) | .", b"1\n2\n3\n"):
+        # The original also has six lines and status zero. Only the bytes differ.
+        if (result.returncode, result.stdout, result.stderr) != (0, b"1\n1\n1\n1\n3\n3\n", b""):
+            raise ValueError(f"missing committed-record replay on {name}: {result}")
 
 
 def run(work):
@@ -102,6 +124,8 @@ def run(work):
                 continue
             result = trial(path, function, edits[label])
             rejected(kind, bridge, result.returncode, result.stdout)
+            if kind == "stream":
+                replayed_record(project, env)
             namespace = "jq" if path.startswith("src/eval") else "rjaq"
             print(f"{namespace}.{kind}/{label}", flush=True)
         (project / path).write_text(sources[path])
