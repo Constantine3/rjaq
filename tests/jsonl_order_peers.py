@@ -2,11 +2,11 @@
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import tempfile
 
-from jsonl_order import MODES, Result, cases, compare, invoke
+import jsonl_inventory as inventory
+from jsonl_order import MODES, Result, cases, checked_invoke, compare
 
 
 def arguments(name, case, mode, source):
@@ -23,7 +23,7 @@ def arguments(name, case, mode, source):
 
 
 def main():
-    evidence = json.loads(Path(__file__).with_name("jsonl_order.json").read_text(encoding="utf-8"))
+    evidence = inventory.evidence()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", choices=evidence["columns"])
     parser.add_argument("program", type=Path)
@@ -34,14 +34,17 @@ def main():
         parser.error(f"unexpected executable hash {digest}")
 
     column = evidence["columns"].index(args.name)
-    checked = 0
+    fixtures = list(cases())
+    inventory.check_cases(fixtures, MODES, evidence)
+    expected = {key for key, row in evidence["observations"].items() if row[column] is not None}
+    calls = []
+    unsupported = []
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "unreadable.jsonl").mkdir()
-        for case in cases():
+        for case in fixtures:
             if case.path == "rows.jsonl":
                 (root / case.path).write_bytes(case.data)
-            compare(case.name, evidence["input_sha256"][case.name], hashlib.sha256(case.data).hexdigest())
             for source in case.sources():
                 for mode in MODES:
                     key = "/".join((case.name, source, mode))
@@ -49,12 +52,18 @@ def main():
                     flags = arguments(args.name, case, mode, source)
                     if flags is None:
                         compare(key, None, index)
+                        unsupported.append(key)
                         continue
+                    if index is None:
+                        raise AssertionError(f"{key}: expected unsupported mode")
                     status, out, err = evidence["results"][index]
-                    actual = invoke([program, *flags], case, source, root)
+                    actual = checked_invoke([program, *flags], case, source, root,
+                                            key=(case.name, source, mode), tool=args.name,
+                                            prefix=[program], calls=calls)
                     compare(key, Result(status, out.encode(), err.encode()), actual)
-                    checked += 1
-    print(f"{args.name} reproduced {checked} observations")
+    inventory.exact("peer invocations", expected, ("/".join(key) for key in calls))
+    inventory.exact("unsupported cells", evidence["observations"].keys() - expected, unsupported)
+    print(f"{args.name} reproduced {len(calls)} observations")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from typing import Optional
 
+import jsonl_inventory as inventory
+
 
 BLOCK = 64 * 1024
 PUBLIC = "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335"
@@ -109,8 +111,9 @@ def cases():
     yield Case("closed", ".v", b'{"v":1}\n' * 4096, b"", closed=True)
 
 
-def invoke(args, case, source, root):
+def _run(args, case, source, root):
     data = case.data if source == "<stdin>" else b""
+    inventory.check_input(case, source, root, data)
     sink = subprocess.PIPE
     if case.closed:
         # Close the consumer before exec so there is no reader/writer race.
@@ -122,6 +125,20 @@ def invoke(args, case, source, root):
     finally:
         if case.closed:
             os.close(sink)
+    return result
+
+
+def invoke(args, case, source, root):
+    """Run one command wrapped by the worker dispatch tracer."""
+    result = _run(args, case, source, root)
+    return Result(result.returncode, result.stdout or b"", result.stderr)
+
+
+def checked_invoke(args, case, source, root, *, key, tool, prefix, calls):
+    inventory.check_invocation(key, tool, prefix, args, case, source)
+    result = _run(args, case, source, root)
+    inventory.check_invocation(key, tool, prefix, result.args, case, source)
+    calls.append(key)
     return Result(result.returncode, result.stdout or b"", result.stderr)
 
 
@@ -149,8 +166,13 @@ def check_oracle():
 
 
 def replay(command, root, reference=None):
+    fixtures = list(cases())
+    inventory.check_cases(fixtures, MODES, inventory.evidence())
+    if reference is not None:
+        inventory.exact("reference", inventory.EXPECTED, reference)
     results = {}
-    for case in cases():
+    calls = []
+    for case in fixtures:
         if case.path == "rows.jsonl":
             (root / case.path).write_bytes(case.data)
         for source in case.sources():
@@ -159,11 +181,13 @@ def replay(command, root, reference=None):
                 args = [*command, *MODES[mode], "-c", case.query]
                 if source != "<stdin>":
                     args.append(source)
-                actual = invoke(args, case, source, root)
+                actual = checked_invoke(args, case, source, root, key=key, tool="serial",
+                                        prefix=command, calls=calls)
                 compare(key, case.expected(source, mode), actual)
                 if reference is not None:
                     compare(key, reference[key], actual)
                 results[key] = actual
+    inventory.exact("serial invocations", inventory.EXPECTED, calls)
     return results
 
 
