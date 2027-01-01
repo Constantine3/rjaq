@@ -136,7 +136,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 `[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 6/13 (46.15%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 7/13 (53.85%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -147,6 +147,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
 | `jq.map` | `map_array` | `collection` | 11 | 1 |
+| `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
@@ -169,6 +170,24 @@ stop       emit(1) fault(19) fault(17)
 The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
+
+### Catching a body error
+
+The `jq.catch` rule composes the per-result semantics in Table 5 with the fresh
+label of Table 3. The [model](../proofs/Semantics.antt) marks the end of the handler
+with a private token. Cutting the stream there preserves the successful prefix and
+skips the rest of the body. For `try (1,error({"n":7}),2) catch (.n,.n+1)`, this
+gives `1,7,8`. An empty body never enters the handler.
+
+Assuming finite body and handler runs, [`catch_step`](../src/eval/product.rt)
+passes the original value or a diagnostic message to the handler. A polymorphic
+adapter preserves the entire explicit value through the last move. The handler
+continues from the prefix. A checked success emits only `1` and skips the handler.
+The [proof](../proofs/Lib.antt) preserves any downstream failure or stop as an
+opaque signal in `try_emit`. A body jump keeps its label without a callback.
+Replacing that jump by success compiles but fails `dispatch`. On
+`label $out | ((try (1,break $out,2) catch 9),3)` it adds `3` after `1`.
+Label lookup and optional filters remain outside this result.
 
 ### Serial execution and continuation
 

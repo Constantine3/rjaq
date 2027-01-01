@@ -100,6 +100,22 @@
           "extra-flatten"
         ]
       },
+      "jq.catch": {
+        "reference": "§3.3 and §4.1, Tables 3 and 5",
+        "file": "src/eval/product.rt",
+        "function": "catch_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "tryCatch"
+        },
+        "test": "eval::product::catch_preserves_prefix_handler_input_and_stop",
+        "counterexample": "jq.catch",
+        "cases": 16,
+        "controls": [
+          "swallowed-break"
+        ]
+      },
       "rjaq.stream": {
         "reference": "Refinement of §4, serial input",
         "file": "src/main.rt",
@@ -509,22 +525,23 @@
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
     "proofs/Invariants.antt": "043c0ce2d67818b81015cee40de5ed6b1638ff307bb7966c4be53e243460411a",
-    "proofs/Lib.antt": "16549a70c9145725d816a8aa79b68c27419451daccf0c952b06c16c3d601d369",
-    "proofs/Semantics.antt": "aa3313b15b9ba06eda1b474beb39a0feaa904c8b2eeec34f2b5a113180a6a4ea",
+    "proofs/Lib.antt": "730015f1a8e8758a3177c25113802dc78debbdf0d790084528c52cc008cf0527",
+    "proofs/Semantics.antt": "3cb1278ce07d7ad4e6083f929cc18edc30bc47bc927df7c1bdd6a1d7903cb0d9",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "390cc38dc639385fa54857ca55d09f4ff85564aff19598ca0db6badfa2eaa67b",
-    "scripts/semantic_coverage.py": "68df45bf4b2f9adf72c4410dfa4335b00d4aea33243919a52efdd5fc4421d041",
+    "scripts/semantic-rules.json": "3f1f1d485b7e92cb84b44ad1c7e45c3b33e769e2bc808b34db5d745cb65dbf08",
+    "scripts/semantic_coverage.py": "f250e437cca418225009768e5f0d8f65d618c81cf0905ffc0436a3ead8ab6afe",
     "specs/Lib.antt": "4a5c86ab8b56ab7cd12fda55ae41e44fdb92f571fa4960499d21afa842dae5a7",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
-    "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
+    "src/eval.rt": "dc19492ff65f8cfef23ffcb3285146e85f73ecab5f3ce16f0299c794a73361e9",
     "src/eval/calls.rt": "07e2697cf720dda58250a445f446759415b4c3ab7bd463f4b70e88b4419c51a8",
-    "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
+    "src/eval/product.rt": "8250fa1bed77576b1414a66a1c7d6e10c3bdc1a7de38cd7cf80348cba093f20a",
     "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
     "src/json.rt": "9ab9f8e8b04ff6462c0e8676ebcaae026f21fbf4fed172182674e29276f41206",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
     "src/main.rt": "85f1d1b95b22ed1efe9038b95e78a37466d58fb81c8eb03416196dbdd808724e",
+    "src/ops.rt": "5b2a59dbd4f17cec977b91ce3e0f7ed0e2612a8781e2d98e07face9fd63135cf",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/semantic_mutations.py": "c85a6215cecbe114a439c1d20b89e887fd621227631f62b2e43a43a0f986864f",
-    "tests/semantic_replay.py": "9a7fbdec98aeeb8dd01e90c4dbcb8c2d18e92d67f22c5ef44cd53cf156dc8550"
+    "tests/semantic_mutations.py": "1cc08d1f5a774e88fd5657a7c624c83d1ef67d1d8fcc1cd86ad55255e0a19e29",
+    "tests/semantic_replay.py": "c08cf0991af20b6ab5fa0f5e3bc19939640a99a5317c243ac7c4ad2269b5565f"
   }
 }

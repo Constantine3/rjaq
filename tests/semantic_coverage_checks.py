@@ -272,6 +272,72 @@ class Bindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
 
+    def test_catch_witnesses(self):
+        self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
+            ("body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
+            ("catch-success = run-catch", "catch-success = unrelated"),
+            ("catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) false",
+             "catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) true"),
+        ])
+
+    def test_live_catch(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        catch = sc.inventory(inputs, sources)["jq.catch"]
+        self.assertTrue(catch.full)
+        self.assertGreaterEqual(len(catch.examples), 13)
+        product = "src/eval/product.rt"
+        sender = """fn try_emit<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    value: T, downstream: &mut bool, emit: &mut F,
+) -> Result<(), E>"""
+        for file, old, new in [
+            ("src/eval.rt", "Expr::Try(..) | Expr::Label", "Expr::Try(..) if true => Ok(()), Expr::Label"),
+            (product, "Expr::Try(body, catch) => {", "Expr::Try(..) => Ok(()), Expr::Try(body, catch) => {"),
+            (product, sender, sender.replace("E: Drop, ", "").replace("Result<(), E>", "Flow")),
+            (product, "let result = emit(value);", "let result = emit(value).or(Ok(()));"),
+            (product, "assert!(matches!(result, Err(Signal::Error(Value::Int(17)))))", "assert!(result.is_err())"),
+            (product, "try_emit(v, &mut downstream", "try_emit(input, &mut downstream"),
+            (product, "catch_step(result, downstream,", "catch_step(result, false,"),
+            (product, "each(catch, &catch_value(v, &mut catch_message)", "each(catch, input"),
+            (product, "downstream.new ≡ true ↔ result ≢ Ok tt", "downstream.new ≡ true"),
+            (product, "result ≡ v × make.new ≡ make.old", "result ≡ v"),
+            (product, "F-FnMut.post make.old s result make.new", "make.new ≡ make.old"),
+            (product, "ensures message { result ≡ (7, s) }", "ensures message { result ≡ (7, []) }"),
+            # No extra concrete transformation may sit between the checked move and the handler.
+            (product, "each(catch, &catch_value(v, &mut catch_message), env, emit)",
+             "{ let mut x = catch_value(v, &mut catch_message); if let Value::Int(n) = &mut x { *n = 17; } "
+             "each(catch, &x, env, emit) }"),
+            ("src/ops.rt", "ghost Str = { λ s. (7, s) }", "ghost Str = { λ s. (7, []) }"),
+            (product, "result ≡ body × handle.new ≡ handle.old", "result ≡ body"),
+            (product, "assert!(matches!(flow, Err(Signal::Break(31))))", "assert!(flow.is_err())"),
+            (product, "fn catch_preserves_concrete_payloads", "fn missing_payloads"),
+            (product, "fn catch_distinguishes_body_input", "fn missing_diagnostics"),
+            (sc.MODEL, "tryCatch (fault e ∷ xs) g = g e", "tryCatch (fault e ∷ xs) g = g e ++ tryCatch xs g"),
+            (sc.MODEL, "mark (g e) ++ (none ∷ lowered xs g)", "mark (g e) ++ lowered xs g"),
+            (sc.MODEL, "pub try-lowering :", "pub unused :"),
+            (sc.BRIDGE, "Sent h v (Ok tt) false next × BodyRun xs next body flag k", "⊥"),
+            (sc.BRIDGE, "run-catch g.F-FnMut.post", "unused g.F-FnMut.post"),
+            (sc.BRIDGE, "(observed jaq_identity (Token", "(unused jaq_identity (Token"),
+            (sc.BRIDGE, "handler-run post (handler e)", "handler-run post []"),
+            (sc.BRIDGE, "inr (Break {ℓ} V i, inr record", "inr (Break {ℓ} V i, inl record"),
+            (sc.BRIDGE, "CatchRecord _ (jump _) _ _ = ⊥", "CatchRecord _ (jump _) _ _ = ⊤"),
+            (sc.BRIDGE, "body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
+            (sc.BRIDGE, "catch-success : Run", "uncounted : Run"),
+            (sc.BRIDGE, "catch-break = run-catch", "catch-break = unrelated"),
+            (sc.BRIDGE, "catch-error : Run", "uncounted : Run"),
+            (sc.BRIDGE, "1 ∷ 17 ∷ 18 ∷ []", "1 ∷ 18 ∷ 17 ∷ []"),
+            (sc.REPLAY, "try (1,break $out,2) catch 9", "try (1,break $out,2) catch empty"),
+            (sc.REPLAY, "try ((try . catch 9) | error(.)) catch .", "try . catch ."),
+            (sc.REPLAY, "try (1,error(.),2) catch .", "try (1,error(.),2) catch 17"),
+        ]:
+            changed, src = inputs.copy(), sources.copy()
+            target = src if file in sources else changed
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), target[file])
+                target[file] = target[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(changed, src)
+
     def test_map_contract_dependencies_are_compared(self):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
@@ -348,6 +414,7 @@ class Controls(unittest.TestCase):
         for kind, symbol in [
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
+            ("catch", "eval-product-catch_step-returns-clause-dispatch"),
             ("map", "eval-calls-map_result-returns-clause-one"),
             ("stream", "serial_records-records-preserved"),
         ]:

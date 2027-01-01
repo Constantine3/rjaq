@@ -137,6 +137,37 @@ tryCatch (emit x ∷ xs) g = emit x ∷ tryCatch xs g
 tryCatch (fault e ∷ xs) g = g e
 tryCatch (jump k ∷ xs) g = jump k ∷ tryCatch xs g
 
+-- Table 5 replaces each fault with the handler stream. Table 3 appends
+-- a fresh break after that stream, then scopes a label over the result.
+-- Use none for that private break, so no existing jump can capture it.
+mod _ {A : Type 0} where
+  abbrev mark : Stream A → List (Option (Outcome A))
+  mark [] = []
+  mark (x ∷ xs) = some x ∷ mark xs
+
+  abbrev lowered : Stream A → (A → Stream A) → List (Option (Outcome A))
+  lowered [] g = []
+  lowered (emit x ∷ xs) g = some (emit x) ∷ lowered xs g
+  lowered (jump k ∷ xs) g = some (jump k) ∷ lowered xs g
+  lowered (fault e ∷ xs) g = mark (g e) ++ (none ∷ lowered xs g)
+
+  abbrev scope : List (Option (Outcome A)) → Stream A
+  scope [] = []
+  scope (none ∷ _) = []
+  scope (some x ∷ xs) = x ∷ scope xs
+
+  through-handler : (ys : Stream A) (zs : List (Option (Outcome A))) →
+      scope (mark ys ++ (none ∷ zs)) ≡ ys
+  through-handler [] zs = refl
+  through-handler (y ∷ ys) zs = rw (through-handler ys zs) refl
+
+  pub try-lowering : (xs : Stream A) (g : A → Stream A) →
+      scope (lowered xs g) ≡ tryCatch xs g
+  try-lowering [] g = refl
+  try-lowering (emit x ∷ xs) g = rw (try-lowering xs g) refl
+  try-lowering (jump k ∷ xs) g = rw (try-lowering xs g) refl
+  try-lowering (fault e ∷ xs) g = through-handler (g e) (lowered xs g)
+
 -- §4.4 reduce with one evaluated seed, a finite generator and an
 -- arbitrary update stream. Each successful branch gets the same suffix.
 abbrev pub reduce : {A : Type 0} → (A → A → Stream A) → Stream A → A → Stream A

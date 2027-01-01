@@ -115,7 +115,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 被拒绝的错误实现多展开一层，得到长度相同的 `[2,2,3,3]`。
 
 <!-- paper:proof -->
-**具备完整证明绑定的规则占 6/13 (46.15%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
+**具备完整证明绑定的规则占 7/13 (53.85%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
 
 **表 1** 生产规则的证明绑定、回放用例与负向对照。
 
@@ -126,6 +126,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
 | `jq.map` | `map_array` | `collection` | 11 | 1 |
+| `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
 
@@ -146,6 +147,19 @@ stop       emit(1) fault(19) fault(17)
 
 表 1 中的[负向对照](../tests/semantic_mutations.py)引入了能通过编译的缺陷，例如颠倒分支顺序或吞掉信号。
 每项都必须在预期的证明义务上失败。
+
+### 捕获主体错误
+
+`jq.catch` 将表 5 的逐项语义与表 3 的新标签结合。[模型](../proofs/Semantics.antt)用私有标记表示处理器结束。
+在此截断结果流会保留成功前缀并跳过主体的剩余部分。
+例如，`try (1,error({"n":7}),2) catch (.n,.n+1)` 输出 `1,7,8`。空主体不会进入处理器。
+
+假设主体和处理器的执行有限，[`catch_step`](../src/eval/product.rt) 将显式错误的原值或诊断消息传给处理器，
+泛型适配函数在传入处理器时仍保留显式错误的完整载荷。处理器接续成功前缀。已验证的成功实例仅输出 `1`，不调用处理器。
+[证明](../proofs/Lib.antt)将 `try_emit` 中的消费方信号视为不透明值，原样保留下游的失败或停止信号。
+主体跳转保留标签且不触发回调。将跳转改为成功可以编译，但会违反 `dispatch`。
+执行 `label $out | ((try (1,break $out,2) catch 9),3)` 时，变体在 `1` 后多输出 `3`。
+标签查找和可选过滤器仍在结论之外。
 
 ### 串行执行与接续
 

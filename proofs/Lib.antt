@@ -102,6 +102,13 @@ from Rattle.rjaq.crate.needs use
     eval-eval_leaf-returns-clause-identity-goal,
     eval-eval_leaf-returns-clause-empty-goal
 
+from Rattle.rjaq.crate.proofs.Semantics use tryCatch
+from Rattle.rjaq.crate.needs use eval-product-catch_step-returns-clause-dispatch-goal
+from Rattle.rjaq.contracts use
+    eval-Signal-Value as CatchSignal,
+    eval-Signal-make-Error as Explicit, eval-Signal-make-Diagnostic as Diagnostic,
+    eval-Signal-make-Break as Break, eval-Signal-make-Stop as StopSignal,
+    eval-Signal-make-Output as Output, eval-Signal-make-Halt as Halt
 from RattleGenerated.Prelude use Result, Ok, ⊤, Lift
 
 from Rattle.rjaq.crate.needs use
@@ -1402,3 +1409,180 @@ serial_records-returns-clause-stream g it =
              (grind_qf, record { lower = grind_qf }) bad.value-is
     ]
     ]
+
+-- The payload of an explicit error is an arbitrary type. Diagnostics
+-- keep the message bytes until catch_value constructs the JSON string.
+abbrev CatchInput : Type 0 → Type 0
+CatchInput V = Result V (List ℕ)
+
+abbrev Cause {𝓁} : {V : Type 0} → Result ⊤ (CatchSignal V) → Bool → Option (CatchInput V) → Type 0
+Cause {V} r downstream (some v) =
+    downstream ≡ false × (((x : V) × r ≡ Err (Explicit {𝓁} V x) × v ≡ Ok x) ⊎
+        ((d : _) × (origin : _) × r ≡ Err (Diagnostic {𝓁} V d origin) × v ≡ Err d.1))
+Cause {V} r downstream none =
+    downstream ≡ true ⊎ r ≡ Ok tt ⊎
+    ((k : _) × r ≡ Err (Break {𝓁} V k)) ⊎ ((k : _) × r ≡ Err (StopSignal {𝓁} V k)) ⊎
+    ((e : _) × r ≡ Err (Output {𝓁} V e)) ⊎ ((code : _) × r ≡ Err (Halt {𝓁} V code))
+
+abbrev Finish {ℓ} : {A H E : Type 0} →
+    (H → A → Result ⊤ E → H → Type ℓ) → Result ⊤ E → Option A → H → Result ⊤ E → H → Type ℓ
+Finish visit body (some v) middle result after = visit middle v result after
+Finish visit body none middle result after = Lift {0, ℓ} (result ≡ body × after ≡ middle)
+
+-- The body uses eval, which unwinds a jump directly. A handler uses each
+-- and may pass an event to the consumer. Run can record either transition
+-- at a jump. Only the former has no callback and preserves the state.
+mod _ {ℓ} {V H : Type 0}
+    (post : H → Outcome (CatchInput V) → Result ⊤ (CatchSignal V) → H → Type ℓ) where
+  abbrev Escaped : H → Outcome (CatchInput V) → Result ⊤ (CatchSignal V) → H → Type ℓ
+  Escaped h (emit x) r k = post h (emit x) r k
+  Escaped h (fault e) r k = post h (fault e) r k
+  Escaped h (jump i) r k =
+      post h (jump i) r k ⊎ Lift {0, ℓ} (r ≡ Err (Break {ℓ} V i) × k ≡ h)
+
+  event-step : (x : Outcome (CatchInput V)) → {h k : H} {r : Result ⊤ (CatchSignal V)} →
+      post h x r k → Escaped h x r k
+  event-step (emit _) step = step
+  event-step (fault _) step = step
+  event-step (jump _) step = inl step
+
+  handler-run : (xs : Stream (CatchInput V)) → {h k : H} {r : Result ⊤ (CatchSignal V)} →
+      Run post xs h r k → Run Escaped xs h r k
+  handler-run [] done = done
+  handler-run (x ∷ xs) (inl step) =
+      inl (step.0, event-step x step.1, handler-run xs step.2)
+  handler-run (x ∷ xs) (inr stop) = inr (stop.0, event-step x stop.1, stop.2)
+
+  -- Match try_emit.sent on actual consumer transitions. On success the
+  -- rest of the body starts with a clear flag. A stop sets the final flag.
+  abbrev Sent : H → CatchInput V → Result ⊤ (CatchSignal V) → Bool → H → Type ℓ
+  Sent h v r flag k = post h (emit v) r k × Lift {0, ℓ} (flag ≡ true ↔ r ≢ Ok tt)
+
+  abbrev BodyRun : Stream (CatchInput V) → H → Result ⊤ (CatchSignal V) → Bool → H → Type ℓ
+  BodyRun [] h body flag k = Lift {0, ℓ} (body ≡ Ok tt × flag ≡ false × k ≡ h)
+  BodyRun (emit v ∷ xs) h body flag k =
+      ((next : _) × Sent h v (Ok tt) false next × BodyRun xs next body flag k) ⊎
+      ((e : _) × Sent h v (Err e) flag k × Lift {0, ℓ} (body ≡ Err e))
+  BodyRun (fault e ∷ xs) h body flag k =
+      Lift {0, ℓ} (Cause {ℓ} body flag (some e) × k ≡ h)
+  BodyRun (jump i ∷ xs) h body flag k =
+      Lift {0, ℓ} (body ≡ Err (Break {ℓ} V i) × flag ≡ false × k ≡ h)
+
+
+mod _ {ℓ} {V H : Type 0}
+    (visit : H → CatchInput V → Result ⊤ (CatchSignal V) → H → Type ℓ)
+    (handler : CatchInput V → Stream (CatchInput V))
+    (post : H → Outcome (CatchInput V) → Result ⊤ (CatchSignal V) → H → Type ℓ)
+    (body : Result ⊤ (CatchSignal V)) (flag : Bool) (middle : H)
+    (result : Result ⊤ (CatchSignal V)) (last : H)
+    (runs : (v : CatchInput V) → Cause {ℓ} body flag (some v) →
+        visit middle v result last → Run post (handler v) middle result last)
+    (finish : (choice : Option (CatchInput V)) → Cause {ℓ} body flag choice →
+        Finish visit body choice middle result last) where
+
+  run-catch : (xs : Stream (CatchInput V)) (start : H) → BodyRun post xs start body flag middle →
+      Run (Escaped post) (tryCatch xs handler) start result last
+  run-catch [] h done =
+      let pass = (finish none (inr (inl done.lower.0))).lower in
+      record { lower = (grind_qf (pass.0, done.lower.0), grind_qf (pass.1, done.lower.2)) }
+  run-catch (emit v ∷ xs) h (inl step) =
+      inl (step.0, step.1.0, run-catch xs step.0 step.2)
+  run-catch (emit v ∷ xs) h (inr stop) =
+      let set : flag ≡ true = stop.1.1.lower.1 (grind_qf) in
+      let pass = (finish none (inl set)).lower in
+      rw pass.1 (inr (stop.0, stop.1.0, record { lower = grind_qf (pass.0, stop.2.lower) }))
+  run-catch (fault e ∷ xs) h raised =
+      rw (sym raised.lower.1) (handler-run post (handler e)
+        (runs e raised.lower.0 (finish (some e) raised.lower.0)))
+  run-catch (jump i ∷ xs) h stop =
+      let pass = (finish none (inr (inr (inl (i, stop.lower.0))))).lower in
+      inr (Break {ℓ} V i, inr record { lower = (refl, grind_qf (pass.1, stop.lower.2)) },
+           record { lower = grind_qf (pass.0, stop.lower.0) })
+
+pub eval-product-catch_step-returns-clause-dispatch {𝓁} :
+    ⦃str : string-String-read-Hidden {𝓁}⦄ ⦃map : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-product-catch_step-returns-clause-dispatch-goal {𝓁}
+eval-product-catch_step-returns-clause-dispatch g it =
+    let step : (choice : Option (CatchInput g.T.Value)) → Cause {𝓁} it.args.body it.args.downstream choice →
+          Finish g.F-FnMut.post it.args.body choice it.args.handle.old it.after-match-body.value it.args.handle.new =
+        λ choice. elim choice as (λ opt. Cause {𝓁} it.args.body it.args.downstream opt →
+            Finish g.F-FnMut.post it.args.body opt it.args.handle.old it.after-match-body.value it.args.handle.new) [
+          | some v ↦ λ hit. grind_qf
+          | none ↦ λ pass. record { lower = grind_qf }
+        ] in
+    let observed : (handler : CatchInput g.T.Value → Stream (CatchInput g.T.Value)) →
+          (consume : g.F.Value → Outcome (CatchInput g.T.Value) → Result ⊤ (CatchSignal g.T.Value) → g.F.Value → Type 𝓁) →
+          ((v : CatchInput g.T.Value) → Cause {𝓁} it.args.body it.args.downstream (some v) →
+              g.F-FnMut.post it.args.handle.old v it.after-match-body.value it.args.handle.new →
+              Run consume (handler v) it.args.handle.old it.after-match-body.value it.args.handle.new) →
+          (xs : Stream (CatchInput g.T.Value)) → (start : g.F.Value) →
+          BodyRun consume xs start it.args.body it.args.downstream it.args.handle.old →
+          Run (Escaped consume) (tryCatch xs handler) start it.after-match-body.value it.args.handle.new =
+        λ handler consume runs.
+            run-catch g.F-FnMut.post handler consume it.args.body it.args.downstream it.args.handle.old
+                it.after-match-body.value it.args.handle.new runs step in
+    (λ v origin hit. token-run g.F-FnMut.post v it.args.handle.old it.after-match-body.value it.args.handle.new
+        (observed jaq_identity (Token g.F-FnMut.post)
+            (λ x _. run-token g.F-FnMut.post x it.args.handle.old it.after-match-body.value it.args.handle.new) (fault v ∷ []) it.args.handle.old
+            (record { lower = ((origin, hit), refl) })),
+     λ pass. (step none pass).lower)
+
+-- Record each emitted value in order. This consumer has no transition
+-- for a jump, so the body break must unwind without a callback.
+abbrev CatchRecord : List ℕ → Outcome (CatchInput ℕ) → Result ⊤ (CatchSignal ℕ) → List ℕ → Type 0
+CatchRecord h (emit (Ok n)) r k = r ≡ Ok tt × k ≡ h ++ (n ∷ [])
+CatchRecord h (fault (Ok n)) r k = r ≡ Err (Explicit {0} ℕ n) × k ≡ h
+CatchRecord _ (jump _) _ _ = ⊥
+CatchRecord _ _ _ _ = ⊥
+
+abbrev handler-example : CatchInput ℕ → Stream (CatchInput ℕ)
+handler-example v = emit v ∷ emit (Ok 18) ∷ fault (Ok 19) ∷ emit (Ok 20) ∷ []
+
+abbrev CatchHandler : List ℕ → CatchInput ℕ → Result ⊤ (CatchSignal ℕ) → List ℕ → Type 0
+CatchHandler h v r k = Run CatchRecord (handler-example v) h r k
+
+catch-first : Sent CatchRecord [] (Ok 1) (Ok tt) false (1 ∷ [])
+catch-first = ((refl, refl), record { lower = ((λ x. grind_qf), (λ x. grind_qf)) })
+
+-- A successful emit reaches the empty body tail with a clear flag.
+-- The handler would add output and fail, so the final state excludes it.
+success-finish : (c : Option (CatchInput ℕ)) → Cause {0} (Ok tt) false c →
+    Finish CatchHandler (Ok tt) c (1 ∷ []) (Ok tt) (1 ∷ [])
+success-finish none _ = record { lower = (refl, refl) }
+success-finish (some v) bad = grind_qf (bad.1)
+
+catch-success : Run (Escaped CatchRecord) (tryCatch (emit (Ok 1) ∷ []) handler-example)
+    [] (Ok tt) (1 ∷ [])
+catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) false (1 ∷ [])
+    (Ok tt) (1 ∷ []) (λ v _ step. step) success-finish
+    (emit (Ok 1) ∷ []) []
+    (inl (1 ∷ [], catch-first, record { lower = (refl, refl, refl) }))
+
+break-finish : (c : Option (CatchInput ℕ)) → Cause {0} (Err (Break {0} ℕ 31)) false c →
+    Finish CatchHandler (Err (Break {0} ℕ 31)) c (1 ∷ []) (Err (Break {0} ℕ 31)) (1 ∷ [])
+break-finish none _ = record { lower = (refl, refl) }
+break-finish (some v) bad = grind_qf (bad.1)
+
+catch-break : Run (Escaped CatchRecord) (tryCatch (emit (Ok 1) ∷ jump 31 ∷ emit (Ok 2) ∷ []) handler-example)
+    [] (Err (Break {0} ℕ 31)) (1 ∷ [])
+catch-break = run-catch CatchHandler handler-example CatchRecord (Err (Break {0} ℕ 31)) false (1 ∷ [])
+    (Err (Break {0} ℕ 31)) (1 ∷ []) (λ v _ step. step) break-finish
+    (emit (Ok 1) ∷ jump 31 ∷ emit (Ok 2) ∷ []) []
+    (inl (1 ∷ [], catch-first, record { lower = (refl, refl, refl) }))
+
+-- The handler sees 17, emits twice, then raises its own error 19.
+error-finish : (c : Option (CatchInput ℕ)) → Cause {0} (Err (Explicit {0} ℕ 17)) false c →
+    Finish CatchHandler (Err (Explicit {0} ℕ 17)) c (1 ∷ []) (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ [])
+error-finish none bad = grind_qf
+error-finish (some v) hit =
+    let input : v ≡ Ok 17 = grind_qf (hit.1) in
+    rw input (inl (1 ∷ 17 ∷ [], (refl, refl), inl (1 ∷ 17 ∷ 18 ∷ [], (refl, refl),
+      inr (Explicit {0} ℕ 19, (refl, refl), record { lower = refl }))))
+
+catch-error : Run (Escaped CatchRecord)
+    (tryCatch (emit (Ok 1) ∷ fault (Ok 17) ∷ emit (Ok 2) ∷ []) handler-example)
+    [] (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ [])
+catch-error = run-catch CatchHandler handler-example CatchRecord (Err (Explicit {0} ℕ 17)) false (1 ∷ [])
+    (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ []) (λ v _ step. step) error-finish
+    (emit (Ok 1) ∷ fault (Ok 17) ∷ emit (Ok 2) ∷ []) []
+    (inl (1 ∷ [], catch-first, record { lower = ((refl, inl (17, refl, refl)), refl) }))

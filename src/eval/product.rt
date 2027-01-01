@@ -35,6 +35,249 @@ fn stream(
     }
 }
 
+// An error raised by the consumer of a successful value does not belong
+// to the body. Keep the signal opaque so two errors with the same
+// logical value tag cannot be substituted for each other.
+#[inline]
+#[total]
+fn try_emit<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    value: T, downstream: &mut bool, emit: &mut F,
+) -> Result<(), E>
+    ensures sent {
+        F-FnMut.post emit.old value result emit.new ×
+        (downstream.new ≡ true ↔ result ≢ Ok tt)
+    }
+{
+    let result = emit(value);
+    *downstream = result.is_err();
+    result
+}
+
+#[inline]
+#[total]
+fn catch_message(s: String) -> Value
+    ensures message { result ≡ (7, s) }
+{
+    Value::Str(s)
+}
+
+// Keep explicit errors polymorphic through the last move to the handler.
+// Only a diagnostic needs the message constructor.
+#[inline]
+#[total]
+fn catch_value<T: Drop, F: FnMut(String) -> T + std::marker::Unconditional>(
+    event: Result<T, String>, make: &mut F,
+) -> T
+    ensures payload {
+        ((v : T) → event ≡ Ok v → result ≡ v × make.new ≡ make.old) ×
+        ((s : _) → event ≡ Err s → F-FnMut.post make.old s result make.new)
+    }
+{
+    match event {
+        Ok(v) => v,
+        Err(s) => make(s),
+    }
+}
+
+#[inline]
+fn catch_step<T: Drop, F: FnMut(Result<T, String>) -> Result<(), Signal<T>> + std::marker::Unconditional>(
+    body: Result<(), Signal<T>>, downstream: bool, handle: &mut F,
+) -> Result<(), Signal<T>>
+    ensures dispatch {
+        ((v : _) → downstream ≡ false →
+            (((x : _) × body ≡ Err (types.eval-Signal.Error x) × v ≡ Ok x) ⊎
+                ((d : _) × (origin : _) × body ≡ Err (types.eval-Signal.Diagnostic d origin) × v ≡ Err d.1)) →
+            F-FnMut.post handle.old v result handle.new) ×
+        ((downstream ≡ true ⊎ body ≡ Ok tt ⊎
+            ((k : _) × body ≡ Err (types.eval-Signal.Break k)) ⊎
+            ((k : _) × body ≡ Err (types.eval-Signal.Stop k)) ⊎
+            ((e : _) × body ≡ Err (types.eval-Signal.Output e)) ⊎
+            ((code : _) × body ≡ Err (types.eval-Signal.Halt code))) →
+        result ≡ body × handle.new ≡ handle.old)
+    }
+{
+    match body {
+        Err(Signal::Error(v)) if !downstream => handle(Ok(v)),
+        Err(Signal::Diagnostic((_, s), _)) if !downstream => handle(Err(s)),
+        _ => body,
+    }
+}
+
+#[test]
+#[unconfined]
+fn catch_preserves_prefix_handler_input_and_stop() {
+    let mut messages = Vec::new();
+    for (event, expected) in [(Ok(17), 17), (Ok(23), 23), (Err("read failed".to_string()), 29)] {
+        let result = catch_value(event, &mut |s| {
+            messages.push(s);
+            29
+        });
+        assert_eq!(result, expected);
+    }
+    assert_eq!(messages, vec!["read failed".to_string()]);
+
+    // The resolver passes the message alone for a diagnostic. A stopped
+    // consumer may report the same diagnostic, which must escape unchanged.
+    for downstream in [false, true] {
+        let mut calls = Vec::new();
+        let signal = Signal::Diagnostic((5, "body".to_string()), Origin::Evaluation);
+        let result = catch_step(Err(signal), downstream, &mut |v| {
+            calls.push(stringify(&catch_value(v, &mut catch_message)));
+            Err(Signal::Stop(47))
+        });
+        if downstream {
+            assert!(calls.is_empty());
+            assert!(matches!(result, Err(Signal::Diagnostic((5, s), Origin::Evaluation)) if s == "body"));
+        } else {
+            assert_eq!(calls, vec!["\"body\"".to_string()]);
+            assert!(matches!(result, Err(Signal::Stop(47))));
+        }
+    }
+
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Label("out", 31) };
+    let body = crate::parser::parse("try (1, error(17), input) catch (., .+1, error(19), 20)").unwrap();
+    for stop in [false, true] {
+        let mut events = Vec::new();
+        let flow = each(&body, &Value::Null, &env, &mut |event| {
+            match event {
+                Ok(Value::Int(n)) => events.push(*n),
+                Err(Signal::Error(Value::Int(19))) => {
+                    events.push(-19);
+                    if stop { return Err(Signal::Stop(37)); }
+                }
+                _ => panic!("unexpected handler event"),
+            }
+            Ok(())
+        });
+        if stop {
+            assert_eq!(events, vec![1, 17, 18, -19]);
+            assert!(matches!(flow, Err(Signal::Stop(37))));
+        } else {
+            assert_eq!(events, vec![1, 17, 18, -19, 20]);
+            assert!(flow.is_ok());
+        }
+    }
+
+    let body = crate::parser::parse("try (1, input) catch 9").unwrap();
+    // The two explicit consumer errors have the same Value model.
+    for mode in 0..5 {
+        let mut calls = Vec::new();
+        let result = each(&body, &Value::Null, &env, &mut |item| {
+            calls.push(stringify(item?));
+            Err(match mode {
+                0 => Signal::Error(Value::Int(23)),
+                1 => Signal::Stop(41),
+                2 => Signal::Output((141, "closed".to_string())),
+                3 => Signal::Error(Value::Int(17)),
+                _ => Signal::Break(43),
+            })
+        });
+        assert_eq!(calls, vec!["1".to_string()]);
+        match mode {
+            0 => assert!(matches!(result, Err(Signal::Error(Value::Int(23))))),
+            1 => assert!(matches!(result, Err(Signal::Stop(41)))),
+            2 => assert!(matches!(result, Err(Signal::Output((141, s))) if s == "closed")),
+            3 => assert!(matches!(result, Err(Signal::Error(Value::Int(17))))),
+            _ => assert!(matches!(result, Err(Signal::Break(43)))),
+        }
+    }
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn catch_preserves_concrete_payloads_and_handler_failure() {
+    // Exercise the visitor with distinct payloads that share a JSON tag.
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Label("out", 31) };
+    for (query, expected) in [
+        ("try empty catch input", ""),
+        ("try (1, error(17), input) catch .", "1\n17\n"),
+        ("try (1, error(23), input) catch .", "1\n23\n"),
+        (r#"try error({"n":[7,8]}) catch ."#, "{\"n\":[7,8]}\n"),
+        (r#"try error({"n":[8,7]}) catch ."#, "{\"n\":[8,7]}\n"),
+        ("try (1, error(17), input) catch empty", "1\n"),
+        ("try (1, (0 | .a), input) catch .", "1\n\"cannot index 0 with \\\"a\\\"\"\n"),
+    ] {
+        let body = crate::parser::parse(query).unwrap();
+        let mut trace = String::new();
+        let flow = each(&body, &Value::Null, &env, &mut |item| {
+            let Ok(value) = item else { panic!("unexpected callback signal") };
+            trace.push_str(&stringify(value));
+            trace.push('\n');
+            Ok(())
+        });
+        assert!(flow.is_ok());
+        assert_eq!(trace.as_str(), expected);
+    }
+
+    let body = crate::parser::parse("try (1, error(17), input) catch (., .+1, error(19), input)").unwrap();
+    let mut values = Vec::new();
+    let flow = each(&body, &Value::Null, &env, &mut |item| {
+        let Value::Int(n) = item? else { panic!("unexpected handler value") };
+        values.push(*n);
+        Ok(())
+    });
+    assert_eq!(values, vec![1, 17, 18]);
+    assert!(matches!(flow, Err(Signal::Error(Value::Int(19)))));
+
+    // A body break returns directly. Even a single emit(Err(Break(31)))
+    // would be an extra callback, so reject it before inspecting the result.
+    let body = crate::parser::parse("try (1, break $out, input) catch 9").unwrap();
+    let mut values = Vec::new();
+    let flow = each(&body, &Value::Null, &env, &mut |item| {
+        let Ok(Value::Int(n)) = item else { panic!("body break reached consumer") };
+        values.push(*n);
+        Ok(())
+    });
+    assert_eq!(values, vec![1]);
+    assert!(matches!(flow, Err(Signal::Break(31))));
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn catch_distinguishes_body_input_from_consumer_diagnostics() {
+    let mut runtime = Runtime::reader(Vec::new(), Box::new(|| Err((5, "read failed".to_string()))));
+    runtime.input_log = crate::diagnostics::InputLog::enabled();
+    runtime.track_input();
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let body = crate::parser::parse("try (1, input, 2) catch (type, .)").unwrap();
+    let mut values = Vec::new();
+    let flow = each(&body, &Value::Null, &env, &mut |item| {
+        values.push(stringify(item?));
+        Ok(())
+    });
+    assert!(flow.is_ok());
+    assert_eq!(values, vec!["1".to_string(), "\"string\"".to_string(), "\"read failed\"".to_string()]);
+    assert!(runtime.input_log.take().is_none());
+    assert!(matches!(runtime.next_input(), Ok(None)));
+
+    // The same diagnostic raised downstream must retain its code and origin.
+    let body = crate::parser::parse("try (1, 2) catch 9").unwrap();
+    for input in [false, true] {
+        let mut values = Vec::new();
+        let flow = each(&body, &Value::Null, &env, &mut |item| {
+            let Ok(Value::Int(n)) = item else { panic!("unexpected diagnostic callback") };
+            values.push(*n);
+            let origin = if input {
+                runtime.input_log.record("read failed", None, None);
+                Origin::Input(runtime.input_log.take())
+            } else {
+                Origin::Evaluation
+            };
+            Err(Signal::Diagnostic((5, "read failed".to_string()), origin))
+        });
+        assert_eq!(values, vec![1]);
+        if input {
+            assert!(matches!(flow, Err(Signal::Diagnostic((5, s), Origin::Input(Some(_)))) if s == "read failed"));
+        } else {
+            assert!(matches!(flow, Err(Signal::Diagnostic((5, s), Origin::Evaluation)) if s == "read failed"));
+        }
+    }
+}
+
 // These expressions neither consume input nor introduce a second branch.
 fn atom<'a>(expr: &'a Expr, input: &'a Value, env: &'a Env) -> Option<&'a Value> {
     match expr {
@@ -130,15 +373,9 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         Expr::Try(body, catch) => {
             let mut downstream = false;
             let result = eval(body, input, env, &mut |v| {
-                let status = emit(Ok(v));
-                downstream = status.is_err();
-                status
+                try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
             });
-            match result {
-                Err(Signal::Error(v)) if !downstream => each(catch, &v, env, emit),
-                Err(Signal::Diagnostic((_, s), _)) if !downstream => each(catch, &Value::Str(s), env, emit),
-                _ => result,
-            }
+            catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
         }
         Expr::Label(name, body) => {
             let id = env.id()?;
