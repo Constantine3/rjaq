@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import semantic_coverage as sc
-from semantic_mutations import MATCH, MUTANTS, rejected, validate
+from semantic_mutations import MATCH, MUTANTS, TARGETS, rejected, validate
 
 RULES = [{"id": key, "reference": "Table 5"} for key in sorted(sc.REQUIRED)]
 for rule in RULES:
@@ -74,8 +74,19 @@ def data(manifest=MANIFEST):
     return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
+                           b'print("local.prepared/deferred-key-read")\n'
+                           b'print("local.scope/ignored-arity")\n'
+                           b'print("local.scope2/mixed-namespaces")\n'
+                           b'print("local.binding/lost-nearest")\n'
+                           b'print("local.binding2/bound-as-input")\n'
+                           b'print("local.constructor/missing-constructor")\n'
+                           b'print("local.array_push/last-only")\n'
+                           b'print("local.array_collect/partial-array")\n'
+                           b'print("local.field_pair/reversed-field")\n'
+                           b'print("local.object_key/big-key-coercion")\n'
+                           b'print("local.write_slot/first-value-wins")\n'
                            b'print("jq.empty/extra-output")\n'),
-            sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode()}
+            sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
 
 def first(doc):
@@ -83,6 +94,21 @@ def first(doc):
 
 
 class Bindings(unittest.TestCase):
+    def test_published_semantic_rates(self):
+        rules = sc.checkout(ROOT)
+        count, total = sc.count(rules), len(rules)
+        rate = f"{count}/{total} ({count / total:.2%})"
+        for name, label in [
+            ("roadmap.md", "[Semantic coverage](semantics.md) is "),
+            ("roadmap.zh-CN.md", "[语义覆盖率](semantics.zh-CN.md)为 "),
+            ("semantics.md", "Semantic coverage is "),
+            ("semantics.zh-CN.md", "语义覆盖率为 "),
+        ]:
+            with self.subTest(document=name):
+                doc = (ROOT / "docs" / name).read_text(encoding="utf-8")
+                self.assertEqual(doc.count(label), 1)
+                self.assertIn(label + rate, doc.replace("（", " (").replace("）", ")"))
+
     def test_zero_partial_and_proof(self):
         for kind, count in [(None, 0), ("partial", 0), ("proof", 2)]:
             doc = deepcopy(MANIFEST)
@@ -154,15 +180,100 @@ class Bindings(unittest.TestCase):
             with self.subTest(path=path, old=old), self.assertRaises(ValueError):
                 sc.inventory(aux, src)
 
+    def check_witness_edits(self, check, names, edits):
+        # Parse the live bridge once. The inventory tests also exercise the
+        # production call sites, without rescanning every .rt file per edit.
+        bridge = sc.blocks((ROOT / sc.BRIDGE).read_bytes())
+        check(bridge)
+        for name in names:
+            for i, block in enumerate(bridge):
+                if block.startswith(name + " "):
+                    for copies in (0, 2):
+                        with self.subTest(name=name, part=block[:32], copies=copies), self.assertRaises(ValueError):
+                            check(bridge[:i] + [block] * copies + bridge[i + 1:])
+        for old, new in edits:
+            with self.subTest(old=old):
+                self.assertEqual(sum(b.count(old) for b in bridge), 1)
+                with self.assertRaises(ValueError):
+                    check([b.replace(old, new) for b in bridge])
+
+    def test_map_witnesses(self):
+        self.check_witness_edits(sc.check_map_witnesses, ("map-nonempty", "map-first-error", "map-first-jump"), [
+            ("≡ Ok (4 ∷ 5 ∷ [])", "≡ Ok (5 ∷ 4 ∷ [])"),
+            ("Ok 6 ∷ Err (inl 17)", "Ok 6 ∷ Err (inr 17)"),
+            ("Ok 6 ∷ Err (inr 23)", "Ok 6 ∷ Err (inl 23)"),
+            ("≡ fault (string 17) ∷ []", "≡ jump 17 ∷ []"),
+            ("≡ jump 23 ∷ []", "≡ fault (string 23) ∷ []"),
+        ])
+
     def test_live_compositions(self):
         # Keep the two-rule historical fixtures. Test the additions against
         # actual module reachability, proof terms and match arms.
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in sc.COMPOSITIONS:
+        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream", "rjaq.planner", "rjaq.parallel"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
+            ("src/planner.rt", "ensures path_default", "ensures ignored"),
+            ("src/planner.rt", "if !constant_default(right)", "if false"),
+            ("src/planner.rt", "Some(keys) => Input::Path(keys)", "Some(_) => Input::Records"),
+            ("src/planner/view.rt", "any(|step| step.optional)", "any(|_| false)"),
+            ("src/main.rt", "RecordMode::Records(keys), None", "RecordMode::Records(Vec::new()), None"),
+            ("src/json.rt", "if retain_path_key(key, name, matched)", "if matched"),
+            ("src/json.rt", "(result ≡ true ↔ decoded ≡ name.now)", "(decoded ≡ name.now → result ≡ true)"),
+            ("src/json.rt", "matched ≡ true → decoded ≡ name.now", "decoded ≡ name.now"),
+            ("src/json.rt", "ensures selected {", "requires { matched ≡ true } ensures selected {"),
+            ("src/planner/tests/reference.rt", "let control = execute(&program, ordinary, data)",
+             "let control = result.clone()"),
+            (sc.MODEL, "retained ≡ true ↔ key ≡ wanted", "retained ≡ true ↔ retained ≡ true"),
+            (sc.BRIDGE, "trace-complete viewed-read viewed-visit", "other viewed-read viewed-visit"),
+            (sc.BRIDGE, "path-events rows (gate.0 accepted) masks", "unused rows (gate.0 accepted) masks"),
+            (sc.BRIDGE, "trace.0 ≡ true ∷ true ∷ []", "trace.0 ≡ []"),
+            (sc.REPLAY, 'control, data, "records"', 'control, data, plan'),
+            (sc.REPLAY, 'b\'17\\n\', "-ec", 5,', 'b\'\', "-ec", 5,'),
+            ("src/eval/product.rt", "match calls::resolve(name, args.len(), env)", "match None"),
+            ("src/eval/product.rt", "_ => forward(emit, &mut |out| calls::builtin(",
+             '("map", _) => Ok(()), _ => forward(emit, &mut |out| calls::builtin('),
+            ("src/eval/calls.rt", '("map", 1) => map(', '("unused", 1) => map('),
+            ("src/eval/calls.rt", '("map", 1) => map(', '(_, 1) => Ok(()), ("map", 1) => map('),
+            ("src/eval/calls.rt", "return map_array(items,", "return map_array(&[],"),
+            ("src/eval/calls.rt", "map_result(out, value.clone())", "map_result(out, item.clone())"),
+            ("src/eval/calls.rt", "map_push(out, value);", "map_push(out, Value::Null);"),
+            ("src/eval/calls.rt", "specs.mapEvents meaning xs", "specs.mapEvents meaning []"),
+            (sc.SPECS, "after ≡ before ++ (value ∷ [])", "after ≡ before"),
+            (sc.MODEL, "gather (pipe (iterate xs) f)", "gather (iterate xs)"),
+            (sc.BRIDGE, "let (trace, prefix) = it.rows.invariant", "let (trace, prefix) = other"),
+            (sc.BRIDGE, "stop-map label (meaning x)", "unused label (meaning x)"),
+            (sc.BRIDGE, "map-exact same-visitor", "unused same-visitor"),
+            (sc.BRIDGE, "int-tag _ = (3, [])", "int-tag n = (3, n ∷ [])"),
+            (sc.BRIDGE, "Ok 6 ∷ Err (inl 17)", "Ok 6 ∷ Err (inr 17)"),
+            (sc.BRIDGE, "Ok 6 ∷ Err (inr 23)", "Ok 6 ∷ Err (inl 23)"),
+            (sc.BRIDGE, "map-first-error : MapExample", "unused : MapExample"),
+            (sc.BRIDGE, "map-first-jump : MapExample", "unused : MapExample"),
+            (sc.BRIDGE, "map-nonempty : MapExample", "unused : MapExample"),
+            (sc.REPLAY, "[2,[2],3,[3]]", "[2,2,3,3]"),
+            ("src/main.rt", "runtime.next_input(), &mut |value|", "Ok(None), &mut |value|"),
+            ("src/main.rt", "self.apply(expr, &runtime, value, sink", "self.apply(expr, &runtime, &Value::Null, sink"),
+            ("src/main.rt", "specs.Trace (λ r x s.", "specs.Trace (λ r x other."),
+            ("src/tests.rt", "serial_records_with_shared_state", "unrelated_with_shared_state"),
+            (sc.SPECS, "visit h v (Ok tt) j", "visit h v (Ok tt) h"),
+            (sc.SPECS, "visit h v (Err e) k", "visit h v (Err e) h"),
+            (sc.SPECS, "Refines done stop result", "Refines [] stop result"),
+            (sc.SPECS, "Observed meaning score done stop before after", "⊥"),
+            (sc.BRIDGE, "hidden-eof", "unrelated-eof"),
+            (sc.BRIDGE, "hidden-failure", "unrelated-failure"),
+            (sc.BRIDGE, "trace.7 Bool partial truth-score", "unused Bool partial truth-score"),
+            (sc.BRIDGE, "fresh-suffix", "unrelated-suffix"),
+            (sc.BRIDGE, "tail.1 ≡ 4 → combined ≡ middle.1", "tail.1 ≡ 4 → combined ≡ 4"),
+            (sc.BRIDGE, "serial-observed meaning score done stop rows", "unrelated mean score done stop rows"),
+            (sc.REPLAY, r"true\ntrue\nfalse\nfalse\n", r"true\ntrue\ntrue\ntrue\n"),
+            (sc.REPLAY, r"2\nfalse\n0\n0\n", r"2\nfalse\n"),
+            (sc.SPECS, "result ≡ first xs", "result ≡ result"),
+            (sc.MODEL, "expand x ++ serial expand xs", "serial expand xs ++ expand x"),
+            (sc.BRIDGE, "let complete = trace-complete", "let complete = other"),
+            (sc.BRIDGE, "serial-resume meaning score (Ok v ∷ [])", "unused meaning score (Ok v ∷ [])"),
+            (sc.REPLAY, r"1\n1\n2\n2\n3\n3\n", r"1\n1\n1\n1\n3\n3\n"),
             ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
              "Expr::Comma(..) => Ok(()), Expr::Comma(left, right) => eval_comma"),
             ("src/eval.rt", "Expr::Comma(left, right) => eval_comma",
@@ -203,6 +314,249 @@ class Bindings(unittest.TestCase):
                 target[file] = target[file].replace(old.encode(), new.encode())
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
+
+    def test_local_binding_witnesses(self):
+        bridge = sc.blocks((ROOT / sc.BRIDGE).read_bytes())
+        for name, proof, expected in (
+            ("lookup-shadow", "nearest-index", "≡ emit 1 ∷ []"),
+            ("binding-restores", "bind-sibling", "≡ emit 2 ∷ emit 1 ∷ []"),
+            ("bind-continues", "run-bind", "(emit 10 ∷ emit 1 ∷ fault 17 ∷ jump 31 ∷ emit 10 ∷ emit 2 ∷ [])"),
+        ):
+            with self.subTest(name=name):
+                statement, term = sc.witness(bridge, name)
+                self.assertTrue(statement.endswith(expected))
+                self.assertIn(proof, term)
+        self.assertTrue(any("run-bind-eval : " in block and "run-pipe-prefix " in block
+                            for block in bridge))
+
+    def test_local_binding_adapters(self):
+        # The recursive Env references are outside the AnTT model. Check the
+        # actual producer of frames and both consumers of the dispatch packet
+        # independently of the 13 scored entries.
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        declarations = {}
+        sc.rt.inventory_sources(sources, declarations=declarations)
+        path, product = "src/eval.rt", "src/eval/product.rt"
+        local = "impl < 'a > Env < 'a >::"
+        prefix = tuple(sc.rt.tokens("""
+            let mut scope = Some(self);
+            let mut imports = None;
+            let found = local_lookup(name, &mut |()| next_variable(&mut scope, name, &mut imports));
+            if found.is_some() { return found; }
+        """))
+        self.assertEqual(declarations[path, local + "variable"][1][1:1 + len(prefix)], prefix)
+        self.assertEqual(declarations[path, "next_variable"][1], sc.rt.tokens("""
+            {
+                while let Some(frame) = *scope {
+                    *scope = frame.parent;
+                    match &frame.binding {
+                        Binding::Variable(n, v) => return Some((*n, *v)),
+                        Binding::Imports(vars) if name != "#input_filename" => {
+                            *imports = Some(*vars);
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
+                None
+            }
+        """)[0])
+        self.assertEqual(declarations[path, local + "push"][1], sc.rt.tokens(
+            "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0])
+        self.assertEqual(declarations[path, "bind"][1], sc.rt.tokens(
+            "{ bind_in(pat, v, env, env, body) }")[0])
+        _, branch = declarations[path, "bind_in"]
+        self.assertEqual(branch[1:3], ("match", "pat"))
+        first_arm = tuple(sc.rt.tokens("Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),"))
+        self.assertEqual(branch[3][1:1 + len(first_arm)], first_arm)
+        var = sc.dispatch(declarations, path, "eval", "Expr::Var(name) => match env.variable(name)")
+        found = tuple(sc.rt.tokens("Some(v) => emit(v),"))
+        self.assertEqual(var[0][1:1 + len(found)], found)
+        sc.dispatch(declarations, product, "atom", "Expr::Var(name) => env.variable(name),")
+        sc.dispatch(declarations, path, "eval", """
+            Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
+                bind_step((pat, env, body.as_ref()), input, Ok(v), &mut |request: Result<_, Signal>| {
+                    let (((pattern, outer, filter), original), value) = request?;
+                    bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, emit))
+                })
+            }),
+        """)
+        sc.dispatch(declarations, product, "each", """
+            Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
+                bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value)) =>
+                        bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
+                    Err(signal) => emit(Err(signal)),
+                })
+            }),
+        """)
+
+    def test_live_reduce(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        row = sc.inventory(inputs, sources)["jq.reduce"]
+        self.assertTrue(row.full)
+        self.assertGreaterEqual(len(row.examples), 18)
+        path = "src/eval/fold.rt"
+        for file, old, new in [
+            ("src/eval.rt", "fold::run(*each, values", "fold::run(true, values"),
+            ("src/eval/product.rt", "fold::run(*project, values", "fold::run(false, values"),
+            (path, "types.eval-fold-Progress.Tail y", "types.eval-fold-Progress.Tail state"),
+            (path, "return eval(init, input, env,", "return eval(init, &Value::Null, env,"),
+            (path, "reduce_turn(row, state,", "reduce_turn(row, Value::Null,"),
+            (path, "Progress::Tail(x) => state = x", "Progress::Tail(x) => state = Value::Null"),
+            (path, "direct(fold, values, at, pat, x.clone()", "direct(fold, values, 0, pat, x.clone()"),
+            (path, "if !self.each {", "if self.each {"),
+            (sc.MODEL, "pipe (step x acc)", "pipe (step acc x)"),
+            (sc.MODEL, "initial env input", "initial [] input"),
+            (sc.BRIDGE, "observed x (Ok (some y))", "other x (Ok (some y))"),
+            (sc.BRIDGE, "(before after : S)", "(before after : g.F.Value)"),
+            (sc.BRIDGE, "response before r after", "response it.args.visit.old r it.args.visit.new"),
+            (sc.BRIDGE, "next ≡ at + 1 × response", "next ≡ at × response"),
+            (sc.BRIDGE, "observe-turn (AdvanceVisit (Ok none))", "unrelated (AdvanceVisit (Ok none))"),
+            (sc.BRIDGE, "observe-turn (AdvanceVisit (Ok (some tt)))", "unrelated (AdvanceVisit (Ok (some tt)))"),
+            (sc.REPLAY, 'reduce (2,error("unused"))', "reduce (2,3)"),
+            (sc.REPLAY, 'then .+$x else ((.+$x,empty)|.)', 'then . else ((.+$x,empty)|.)'),
+            (sc.BRIDGE, "fold-fault = reduce-prefix", "fold-fault = unused"),
+            (sc.BRIDGE, "fold-stop = run-reduce", "fold-stop = unrelated"),
+            (sc.REPLAY, r"b'3\n-1\n'", r"b'2\n-2\n'"),
+        ]:
+            changed, src = inputs.copy(), sources.copy()
+            target = src if file in sources else changed
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), target[file])
+                target[file] = target[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(changed, src)
+
+    def test_ordered_worker_chain(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        path = "src/parallel.rt"
+        for file, old, new in [
+            ("src/parallel/worker.rt", "first: job.first", "first: 1"),
+            ("src/parallel/worker.rt", "reply.resume = Some(Resume::Budget)", "reply.resume = None"),
+            ("src/parallel/worker.rt", "reply.records.push((bytes, last, end))", "reply.records.push((bytes, last, 0))"),
+            ("src/parallel/worker.rt", "reply.resume = Some(reason); break;", "reply.resume = Some(reason); continue;"),
+            (path, "Step::Serial => { end = true; self.stats.resume = Some(Resume::Window);",
+             "Step::Serial => { end = true; self.stats.resume = None;"),
+            (path, "pool.get(index)", "pool.get(0)"),
+            (path, "out.write_all(bytes)", "out.write_all(&[])"),
+            (path, "ranges.commit(number)", "ranges.commit(1)"),
+            (path, "if *status != 4", "if *status == 4"),
+            (path, "reply.first, &reply.records", "1, &reply.records"),
+            (path, "retire(&mut ring, &mut self.stats.resume, reply.resume)",
+             "retire(&mut ring, &mut self.stats.resume, None)"),
+            (path, "finish(last, self.stats.resume", "finish(4, self.stats.resume"),
+            (path, "ranges.into_serial()", "other.into_serial()"),
+            ("src/json/ranges.rt", "after.head ≡ before.head + n", "after.head ≡ before.end"),
+            ("src/json/ranges.rt", "ensures numbered {", "ensures other {"),
+            ("src/json/ranges.rt", "ensures suffix {", "ensures other {"),
+            ("src/parallel/tests.rt", "request.stats.later_error", "request.stats.resume"),
+            (sc.SPECS, "commit c number row.2 (Ok tt)", "commit c 0 row.2 (Ok tt)"),
+            (sc.MODEL, "batch i ++ ordered batch rest suffix", "ordered batch rest suffix ++ batch i"),
+            (sc.BRIDGE, "commit c n row.2 (Ok tt) d", "commit c 1 row.2 (Ok tt) d"),
+            (sc.BRIDGE, "let cut = exact-cut parse", "let cut = other parse"),
+            (sc.BRIDGE, "let actual = parallel-handoff byte-result", "let actual = other byte-result"),
+            (sc.REPLAY, "live != tasks", "live < 1"),
+            (sc.REPLAY, "((1, 1), (2, 3))", "((1, 1), (1, 1))"),
+            (sc.REPLAY, "@window@", "short"),
+            (sc.REPLAY, 'b"x" * 524288', 'b"x" * 1'),
+        ]:
+            data, src = inputs.copy(), sources.copy()
+            changed = src if file in src else data
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), changed[file])
+                changed[file] = changed[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(data, src)
+
+    def test_catch_witnesses(self):
+        self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
+            ("body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
+            ("catch-success = run-catch", "catch-success = unrelated"),
+            ("catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) false",
+             "catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) true"),
+        ])
+
+    def test_live_catch(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        catch = sc.inventory(inputs, sources)["jq.catch"]
+        self.assertTrue(catch.full)
+        self.assertGreaterEqual(len(catch.examples), 13)
+        product = "src/eval/product.rt"
+        sender = """fn try_emit<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    value: T, downstream: &mut bool, emit: &mut F,
+) -> Result<(), E>"""
+        for file, old, new in [
+            ("src/eval.rt", "Expr::Try(..) | Expr::Label", "Expr::Try(..) if true => Ok(()), Expr::Label"),
+            (product, "Expr::Try(body, catch) => {", "Expr::Try(..) => Ok(()), Expr::Try(body, catch) => {"),
+            (product, sender, sender.replace("E: Drop, ", "").replace("Result<(), E>", "Flow")),
+            (product, "let result = emit(value);", "let result = emit(value).or(Ok(()));"),
+            (product, "assert!(matches!(result, Err(Signal::Error(Value::Int(17)))))", "assert!(result.is_err())"),
+            (product, "try_emit(v, &mut downstream", "try_emit(input, &mut downstream"),
+            (product, "catch_step(result, downstream,", "catch_step(result, false,"),
+            (product, "each(catch, &catch_value(v, &mut catch_message)", "each(catch, input"),
+            (product, "downstream.new ≡ true ↔ result ≢ Ok tt", "downstream.new ≡ true"),
+            (product, "result ≡ v × make.new ≡ make.old", "result ≡ v"),
+            (product, "F-FnMut.post make.old s result make.new", "make.new ≡ make.old"),
+            (product, "ensures message { result ≡ (7, s) }", "ensures message { result ≡ (7, []) }"),
+            # No extra concrete transformation may sit between the checked move and the handler.
+            (product, "each(catch, &catch_value(v, &mut catch_message), env, emit)",
+             "{ let mut x = catch_value(v, &mut catch_message); if let Value::Int(n) = &mut x { *n = 17; } "
+             "each(catch, &x, env, emit) }"),
+            ("src/ops.rt", "ghost Str = { λ s. (7, s) }", "ghost Str = { λ s. (7, []) }"),
+            (product, "result ≡ body × handle.new ≡ handle.old", "result ≡ body"),
+            (product, "assert!(matches!(flow, Err(Signal::Break(31))))", "assert!(flow.is_err())"),
+            (product, "fn catch_preserves_concrete_payloads", "fn missing_payloads"),
+            (product, "fn catch_distinguishes_body_input", "fn missing_diagnostics"),
+            (sc.MODEL, "tryCatch (fault e ∷ xs) g = g e", "tryCatch (fault e ∷ xs) g = g e ++ tryCatch xs g"),
+            (sc.MODEL, "mark (g e) ++ (none ∷ lowered xs g)", "mark (g e) ++ lowered xs g"),
+            (sc.MODEL, "pub try-lowering :", "pub unused :"),
+            (sc.BRIDGE, "Sent h v (Ok tt) false next × BodyRun xs next body flag k", "⊥"),
+            (sc.BRIDGE, "run-catch g.F-FnMut.post", "unused g.F-FnMut.post"),
+            (sc.BRIDGE, "(observed jaq_identity (Token", "(unused jaq_identity (Token"),
+            (sc.BRIDGE, "handler-run post (handler e)", "handler-run post []"),
+            (sc.BRIDGE, "inr (Break {ℓ} V i, inr record", "inr (Break {ℓ} V i, inl record"),
+            (sc.BRIDGE, "CatchRecord _ (jump _) _ _ = ⊥", "CatchRecord _ (jump _) _ _ = ⊤"),
+            (sc.BRIDGE, "body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
+            (sc.BRIDGE, "catch-success : Run", "uncounted : Run"),
+            (sc.BRIDGE, "catch-break = run-catch", "catch-break = unrelated"),
+            (sc.BRIDGE, "catch-error : Run", "uncounted : Run"),
+            (sc.BRIDGE, "1 ∷ 17 ∷ 18 ∷ []", "1 ∷ 18 ∷ 17 ∷ []"),
+            (sc.REPLAY, "try (1,break $out,2) catch 9", "try (1,break $out,2) catch empty"),
+            (sc.REPLAY, "try ((try . catch 9) | error(.)) catch .", "try . catch ."),
+            (sc.REPLAY, "try (1,error(.),2) catch .", "try (1,error(.),2) catch 17"),
+        ]:
+            changed, src = inputs.copy(), sources.copy()
+            target = src if file in sources else changed
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), target[file])
+                target[file] = target[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(changed, src)
+
+    def test_map_contract_dependencies_are_compared(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        previous = sc.inventory(inputs, sources)
+        for old, new in [
+            ("collect label [] a = Ok a", "collect label [] a = Ok []"),
+            ("Contributes label (meaning x) old r next", "⊤"),
+            ("r ≡ Err e × k ≡ h", "r ≡ Err e × k ≡ k"),
+        ]:
+            altered = inputs[sc.SPECS].replace(old.encode(), new.encode())
+            with self.subTest(edit=old), self.assertRaisesRegex(ValueError, "changed clause or model"):
+                sc.compare(previous, sc.inventory({**inputs, sc.SPECS: altered}, sources))
+
+    def test_serial_contract_dependencies_are_compared(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        previous = sc.inventory(inputs, sources)
+        inputs[sc.SPECS] = inputs[sc.SPECS].replace(b"status score prior [] = prior", b"status score prior [] = 4")
+        with self.assertRaisesRegex(ValueError, "changed clause or model"):
+            sc.compare(previous, sc.inventory(inputs, sources))
 
     def test_retention_includes_status_diagnostics_and_all_equations(self):
         witness = b'(".", b"bad", b"", "-c", 5, b"error")'
@@ -245,26 +599,70 @@ class Bindings(unittest.TestCase):
 
 
 class Controls(unittest.TestCase):
+    def test_local_controls_have_no_rule_credit(self):
+        from semantic_mutations import LOCAL
+
+        actual = [f"local.{kind}/{label}" for kind, label, _, _ in MUTANTS if kind in LOCAL]
+        self.assertCountEqual(actual, sc.LOCAL_CONTROLS)
+        self.assertIn("local.prepared/deferred-key-read", actual)
+        self.assertTrue(all(f"jq.{kind}" not in sc.CONTROLS for kind in LOCAL))
+
     def test_duplicating_a_fault_cannot_replace_another(self):
-        original = (ROOT / "src/eval.rt").read_text()
-        validate(MUTANTS, original)
+        sources = {path: (ROOT / path).read_text() for path, _, _ in TARGETS.values()}
+        validate(MUTANTS, sources)
         name, label, old, change = MUTANTS[0]
         for duplicate in ((name, label, old, MATCH + " "), (name, "swallowed-error", old, change),
                           (name, "unchanged", old, MATCH),
                           (name, "same-edit", " " + old, " " + change)):
             with self.assertRaises(ValueError):
-                validate([MUTANTS[0], duplicate], original)
+                validate([MUTANTS[0], duplicate], sources)
 
     def test_targeted_rejections(self):
         for kind, symbol in [
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
+            ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),
+            ("catch", "eval-product-catch_step-returns-clause-dispatch"),
+            ("map", "eval-calls-map_result-returns-clause-one"),
+            ("prepared", "eval-paths-key_result-returns-clause-dispatch"),
+            ("scope", "validate-same_symbol-returns-clause-symbol"),
+            ("scope2", "validate-same_symbol-returns-clause-symbol"),
+            ("binding", "eval-local_lookup-returns-clause-nearest"),
+            ("binding2", "eval-bind_step-returns-clause-scoped"),
+            ("constructor", "eval-constructor-returns-clause-one"),
+            ("array_push", "eval-array_push-returns-clause-one"),
+            ("array_collect", "eval-array_collect-returns-clause-collection"),
+            ("field_pair", "eval-field_pair-returns-clause-order"),
+            ("object_key", "json-object_key-returns-clause-split"),
+            ("write_slot", "json-write_slot-returns-clause-order"),
+            ("stream", "serial_records-records-preserved"),
+            ("planner", "planner-constant_default-returns-clause-independent"),
+            ("path-key", "json-retain_path_key-returns-clause-selected"),
+
+            ("parallel", "parallel-take_oldest-returns-clause-order"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
             failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"
             rejected(kind, proof, 1, failure)
             with self.assertRaises(ValueError):
                 rejected(kind, proof, 1, failure.replace(":2:", ":3:"))
+
+    def test_counterexample_requires_one_error_at_the_expected_goal(self):
+        proof = "eval-eval_leaf-returns-clause-identity g it =\n    grind_qf\nother x = grind_qf\n"
+        failure = ("error: change the statement, or bring in a hypothesis that rules out the values shown "
+                   "— `grind_qf`: the goal does not follow.\n    --> proofs/Lib.antt:2:5\n")
+        rejected("identity", proof, 1, failure)
+        for output in [
+            failure.replace("Lib.antt", "Semantics.antt"),
+            failure.replace(":2:", ":3:"),
+            failure.replace("the goal does not follow.", "unrelated error"),
+            failure.replace("`grind_qf`", "`grind`"),
+            failure.replace("error: ", "error: unknown field\n"),
+            failure + "error: unknown field\n",
+            failure + "  --> src/eval.rt:1:1\n",
+        ]:
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                rejected("identity", proof, 1, output)
 
     def test_rejection_must_be_at_the_checked_obligation(self):
         bridge = ("eval-eval_leaf-returns-clause-identity g it matched =\n"
@@ -334,6 +732,7 @@ class Dispatch(unittest.TestCase):
             (sc.REPLAY, REPLAY.replace(b"Semantic replay passed", b"only a subset")),
             (sc.MUTATIONS, b"raise SystemExit(3)"),
             (sc.MUTATIONS, b"pass"),
+            (sc.MUTATIONS, data()[sc.MUTATIONS].replace(b"local.prepared/", b"jq.prepared/")),
             (sc.MUTATIONS, data()[sc.MUTATIONS].replace(b"swallowed-error", b"missing-input")),
         ]:
             path = self.root / file

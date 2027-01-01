@@ -158,6 +158,8 @@ impl Test {
     }
 }
 
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
 impl EventPlan {
     #[total]
     pub(super) fn all() -> Self
@@ -224,15 +226,73 @@ impl EventPlan {
         }
     }
 
-    pub(super) fn output(&self, path: &[Value], value: Option<Value>) -> Output {
+    pub(super) fn output(&self, path: &[Value], value: Option<Value>) -> Output
+        ensures arrays {
+            (self.now.pick ≡ types.json-event_plan-Pick.Event ⊎ self.now.pick ≡ types.json-event_plan-Pick.Path) →
+            (v : _) × result ≡ types.json-event_plan-Output.Ready v × v.0 ≡ 10
+        }
+        ensures width {
+            self.now.pick ≡ types.json-event_plan-Pick.Width →
+            result ≡ types.json-event_plan-Output.Ready (3, [])
+        }
+        ensures depth {
+            self.now.pick ≡ types.json-event_plan-Pick.Depth → length path.now < 2 ^ 63 →
+            (v : _) × result ≡ types.json-event_plan-Output.Ready v × v.0 ≡ 3
+        }
+        ensures large {
+            self.now.pick ≡ types.json-event_plan-Pick.Depth → 2 ^ 63 ≤ length path.now →
+            result ≡ types.json-event_plan-Output.Ready (4, of_natural (length path.now))
+        }
+        ensures value {
+            self.now.pick ≡ types.json-event_plan-Pick.Value →
+            result ≡ types.json-event_plan-Output.Ready (elim value [ None ↦ (0, []) | Some v ↦ v ])
+        }
+        ensures length {
+            self.now.pick ≡ types.json-event_plan-Pick.Length →
+            result ≡ types.json-event_plan-Output.Measure (elim value [ None ↦ (0, []) | Some v ↦ v ])
+        }
+    {
         Output::Ready(match self.pick {
             Pick::Event => super::event(path, value),
             Pick::Path => Value::array(path.to_vec()),
             Pick::Depth => builtins::size(path.len()),
-            Pick::Width => Value::Int(if value.is_some() { 2 } else { 1 }),
+            Pick::Width => {
+                let width = if value.is_some() { 2 } else { 1 };
+                prove! { value ≡ None → width ≡ pos 1 };
+                prove! { value ≢ None → width ≡ pos 2 };
+                Value::Int(width)
+            }
             Pick::Value => value.unwrap_or(Value::Null),
             Pick::Length => return Output::Measure(value.unwrap_or(Value::Null)),
         })
+    }
+}
+
+#[test]
+fn event_projections_keep_explicit_null_and_measure_only_length() {
+    for (path, key, depth) in [
+        (vec![], "[]", "0"),
+        (vec![Value::Str("a".to_string()), Value::Int(3)], r#"["a",3]"#, "2"),
+    ] {
+        for (value, suffix, payload, width) in [
+            (None, "", "null", "1"),
+            (Some(Value::Null), ",null", "null", "2"),
+            (Some(Value::Str("雪".to_string())), r#","雪""#, r#""雪""#, "2"),
+            (Some(Value::array(vec![Value::Int(7)])), ",[7]", "[7]", "2"),
+        ] {
+            let event = format!("[{}{}]", key, suffix);
+            for (pick, expected) in [
+                (Pick::Event, event.as_str()), (Pick::Path, key), (Pick::Depth, depth),
+                (Pick::Width, width), (Pick::Value, payload), (Pick::Length, payload),
+            ] {
+                let plan = EventPlan { test: Test::All, pick };
+                let item = match plan.output(&path, value.clone()) {
+                    Output::Ready(v) => { assert!(!matches!(pick, Pick::Length)); v }
+                    Output::Measure(v) => { assert!(matches!(pick, Pick::Length)); v }
+                };
+                assert_eq!(super::stringify(&item).as_str(), expected);
+            }
+        }
     }
 }
 

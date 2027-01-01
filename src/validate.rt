@@ -2,6 +2,7 @@
 //! for a definition includes itself and all preceding definitions.
 use crate::json::Value;
 use crate::parser::{Expr, Lookup, Pattern};
+ghost { from native.List use take };
 
 #[derive(Drop)]
 enum Name<'a> {
@@ -12,23 +13,55 @@ enum Name<'a> {
 
 type Checked = Result<(), String>;
 
-pub fn check(expr: &Expr, vars: &[(String, Value)]) -> Checked {
+pub fn check(expr: &Expr, vars: &[(String, Value)]) -> Checked
+    ensures closed {
+        specs.Fragment expr.now → (result ≡ Ok tt ↔ specs.Closed (specs.hosts vars.now) expr.now)
+    }
+{
     let mut scope = Vec::new();
-    for (name, _) in vars {
+    'hosts: for (name, _) in vars {
         scope.push(Name::Var(name));
     }
     visit(expr, &mut scope)
 }
 
-fn bind<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
+// Collect all declarations only after every pattern key has passed in the
+// caller's context. The pattern walker extends the stack monotonically.
+fn declare<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>)
+    ensures prefix { take (length scope.old) scope.new ≡ scope.old }
+    ensures variable {
+        (n : _) → pat.now ≡ types.parser-Pattern::Var n →
+        scope.new ≡ scope.old ++ [ types.validate-Name.Var (record { now = n }) ]
+    }
+{
+    match pat {
+        Pattern::Var(n) => scope.push(Name::Var(n)),
+        Pattern::Parts(items) => {
+            'parts: for (_, part) in items {
+                declare(part, scope);
+            }
+        }
+    }
+}
+
+fn bind<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked
+    ensures prefix { result ≡ Ok tt → take (length scope.old) scope.new ≡ scope.old }
+    ensures variable {
+        (n : _) → pat.now ≡ types.parser-Pattern::Var n →
+        result ≡ Ok tt × scope.new ≡ scope.old ++ [ types.validate-Name.Var (record { now = n }) ]
+    }
+{
     check_keys(pat, scope)?;
-    pat.variables(&mut |name| scope.push(Name::Var(name)));
+    declare(pat, scope);
     Ok(())
 }
 
-fn check_keys<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
+fn check_keys<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked
+    ensures restored { result ≡ Ok tt → scope.new ≡ scope.old }
+    ensures variable { (n : _) → pat.now ≡ types.parser-Pattern::Var n → result ≡ Ok tt }
+{
     if let Pattern::Parts(items) = pat {
-        for (key, part) in items {
+        'keys: for (key, part) in items {
             visit(key, scope)?;
             check_keys(part, scope)?;
         }
@@ -36,25 +69,103 @@ fn check_keys<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked {
     Ok(())
 }
 
-fn check_call(name: &str, arity: usize, scope: &[Name<'_>]) -> Checked {
-    if scope.iter().any(|x| matches!(x, Name::Filter(v, a) if *v == name && *a == arity))
-        || crate::eval::accepts(name, arity)
-    {
+fn same_symbol(entry: &Name<'_>, want: &Name<'_>) -> bool
+    ensures symbol { result ≡ true ↔ specs.symbol entry.now ≡ specs.symbol want.now }
+{
+    match (entry, want) {
+        (Name::Var(a), Name::Var(b)) | (Name::Label(a), Name::Label(b)) => *a == *b,
+        (Name::Filter(a, i), Name::Filter(b, j)) => *a == *b && *i == *j,
+        _ => false,
+    }
+}
+
+fn visible(scope: &[Name<'_>], want: Name<'_>) -> bool
+    ensures found { result ≡ true ↔ specs.Visible (specs.symbol want) (specs.symbols scope.now) }
+{
+    'names: for entry in scope {
+        if same_symbol(entry, &want) {
+            return true;
+        }
+    }
+    false
+}
+
+// The registry is an external input to the static model. A local match
+// short-circuits the lookup, including on overloaded names.
+fn check_call<F: Fn((&str, usize)) -> bool + std::marker::Unconditional>(
+    name: &str, args: &[Expr], scope: &[Name<'_>], builtin: &F,
+) -> Checked
+    ensures resolution {
+        (specs.Visible (specs.signature name.now (length args.now)) (specs.symbols scope.now) × result ≡ Ok tt) ⊎
+        (¬ specs.Visible (specs.signature name.now (length args.now)) (specs.symbols scope.now) ×
+            (b : _) × F-Fn.post builtin.now (name, length args.now) b × (result ≡ Ok tt ↔ b ≡ true))
+    }
+{
+    let arity = args.len();
+    if visible(scope, Name::Filter(name, arity)) || builtin((name, arity)) {
         Ok(())
     } else {
         Err(format!("undefined filter: {}/{}", name, arity))
     }
 }
 
-fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
+fn parameters<'a>(args: &'a [String], scope: &mut Vec<Name<'a>>)
+    ensures prefix { take (length scope.old) scope.new ≡ scope.old }
+    ensures context {
+        specs.symbols scope.new ≡ specs.symbols scope.old ++ specs.formals args.now
+    }
+{
+    'params: for a in args {
+        if let Some(n) = a.strip_prefix("$") {
+            scope.push(Name::Var(n));
+        } else {
+            scope.push(Name::Filter(a, 0));
+        }
+    }
+}
+
+// The function is visible in its own definition and the rest of the
+// block. Its parameters are visible only during the body visit.
+fn define<'a>(
+    name: &'a str, formals: &'a [String], body: &'a Expr, scope: &mut Vec<Name<'a>>,
+) -> Checked
+    ensures exported {
+        result ≡ Ok tt → scope.new ≡ scope.old ++
+            [ types.validate-Name.Filter name (length formals.now) ]
+    }
+    ensures body {
+        specs.Fragment body.now →
+        (result ≡ Ok tt ↔ specs.Closed
+            (specs.local (specs.symbols scope.old) name.now formals.now) body.now)
+    }
+{
+    scope.push(Name::Filter(name, formals.len()));
+    let outer = scope.len();
+    parameters(formals, scope);
+    prove! { specs.symbols scope.old ≡ specs.local (specs.symbols args.scope.old) name.now formals.now };
+    visit(body, scope)?;
+    scope.truncate(outer);
+    Ok(())
+}
+
+fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked
+    ensures restored { result ≡ Ok tt → scope.new ≡ scope.old }
+    ensures closed {
+        specs.Fragment expr.now →
+        (result ≡ Ok tt ↔ specs.Closed (specs.symbols scope.old) expr.now)
+    }
+    ensures local_call {
+        (n : _) (children : _) → expr.now ≡ types.parser-Expr.Call n children →
+        let xs = types.parser-Expr-list-view _ children in
+        specs.Visible (specs.signature n (length xs)) (specs.symbols scope.old) →
+        specs.FragmentArgs xs → (result ≡ Ok tt ↔ specs.ClosedArgs (specs.symbols scope.old) xs)
+    }
+{
     let depth = scope.len();
     match expr {
         Expr::Id | Expr::Empty | Expr::Literal(_) => {}
         Expr::Var(n) => {
-            if !scope
-                .iter()
-                .any(|x| matches!(x,Name::Var(v) if *v==n.as_str()))
-            {
+            if !visible(scope, Name::Var(n)) {
                 return Err(format!("undefined variable: ${}", n));
             }
         }
@@ -63,33 +174,21 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
             visit(body, scope)?;
         }
         Expr::Break(n) => {
-            if !scope
-                .iter()
-                .any(|x| matches!(x,Name::Label(v) if *v==n.as_str()))
-            {
+            if !visible(scope, Name::Label(n)) {
                 return Err(format!("undefined label: ${}", n));
             }
         }
         Expr::Call(n, args) => {
-            check_call(n, args.len(), scope)?;
+            check_call(n, args, scope, &|(name, arity)| crate::eval::accepts(name, arity))?;
             for a in args {
                 visit(a, scope)?;
             }
         }
         Expr::Def(defs, body) => {
             for d in defs {
-                scope.push(Name::Filter(&d.name, d.args.len()));
-                let outer = scope.len();
-                for a in &d.args {
-                    if let Some(n) = a.strip_prefix('$') {
-                        scope.push(Name::Var(n));
-                    } else {
-                        scope.push(Name::Filter(a, 0));
-                    }
-                }
-                visit(&d.body, scope)?;
-                scope.truncate(outer);
+                define(&d.name, &d.args, &d.body, scope)?;
             }
+            prove! { specs.symbols scope.old ≡ specs.symbols args.scope.old ++ specs.exports defs.now };
             visit(body, scope)?;
         }
         Expr::Fold(_, source, pat, args) => {
@@ -119,7 +218,7 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
         Expr::Neg(x) | Expr::Collect(x) => visit(x, scope)?,
         Expr::Interpolate(format, xs) => {
             if let Some(format) = format {
-                check_call(&format.name, 0, scope)?;
+                check_call(&format.name, &[], scope, &|(name, arity)| crate::eval::accepts(name, arity))?;
             }
             for x in xs {
                 visit(x, scope)?;
@@ -151,4 +250,34 @@ fn visit<'a>(expr: &'a Expr, scope: &mut Vec<Name<'a>>) -> Checked {
     }
     scope.truncate(depth);
     Ok(())
+}
+
+#[test]
+fn successful_visit_restores_the_whole_outer_scope() {
+    for code in [
+        "1 as $x | label $x | $x, break $x, 3",
+        "def f(g): g; def f: 42; f(f)",
+        "def f($x; g): $x, g; f(1; 2)",
+        "def f: f; .",
+        "[$outer] as [$x] | $x",
+        "reduce .[] as $x (0; . + $x)",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let mut scope = vec![Name::Var("outer"), Name::Label("outer"), Name::Filter("outer", 2)];
+        assert_eq!(visit(&expr, &mut scope), Ok(()));
+        assert_eq!(scope.len(), 3);
+        assert!(same_symbol(&scope[0], &Name::Var("outer")));
+        assert!(same_symbol(&scope[1], &Name::Label("outer")));
+        assert!(same_symbol(&scope[2], &Name::Filter("outer", 2)));
+    }
+}
+
+#[test]
+fn call_resolution_keeps_kind_arity_and_lazy_registry_lookup() {
+    let scope = [Name::Var("f"), Name::Label("f"), Name::Filter("f", 1)];
+    assert_eq!(check_call("f", &[Expr::Id], &scope, &|_| panic!("unexpected fallback")), Ok(()));
+    let registry = |(name, arity): (&str, usize)| name == "f" && arity == 2;
+    assert_eq!(check_call("f", &[], &scope, &registry), Err("undefined filter: f/0".to_string()));
+    assert_eq!(check_call("f", &[Expr::Id, Expr::Id], &scope, &registry), Ok(()));
+    assert_eq!(check_call("g", &[Expr::Id], &scope, &registry), Err("undefined filter: g/1".to_string()));
 }

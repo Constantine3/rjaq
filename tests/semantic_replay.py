@@ -1,8 +1,12 @@
 """Exercise the semantic rules on the verdict-checked CLI without a peer binary."""
 import argparse
+import json
 import os
 from pathlib import Path
+import selectors
 import subprocess
+import sys
+import tempfile
 
 
 # Each case fixes the query, input and output. The optional last three fields
@@ -53,14 +57,180 @@ CASES = {
         ('label $l | (1, break $l, 3) | . + 20', b'0\n', b'21\n'),
         ('label $l | (1, 2, 3) | if . == 2 then break $l else . end', b'0\n', b'1\n'),
     ],
+    "jq.map": [
+        ("map(if . == 1 then empty else ., [.] end)", b'[2,1,3]\n', b'[2,[2],3,[3]]\n'),
+        ("map(if . == 0 then empty else 4,5 end)", b'[0,1]\n', b'[4,5]\n'),
+        ("[.[] | (if . == 1 then empty else ., [.] end)]", b'[2,1,3]\n', b'[2,[2],3,[3]]\n'),
+        ("map(if . == 1 then empty else ., [.] end) | flatten(1)", b'[2,1,3]\n', b'[2,2,3,3]\n'),
+        ("map(., [.])", b'[]\n[[],[1,2]]\n', b'[]\n[[],[[]],[1,2],[[1,2]]]\n'),
+        ("map(empty)", b'[]\n[1,2]\n', b'[]\n[]\n'),
+        ('map(if . == 2 then (., error("first")) elif . == 3 then error("later") else . end)',
+         b'[1,2,3]\n', b'', "-c", 5, b'Error: "first"\n'),
+        ('label $l | (map(if . == 2 then (., break $l) elif . == 3 then error("later") else . end), 99)',
+         b'[1,2,3]\n', b'', "-ec", 4, b''),
+        ('def map(f): [17]; map(error("shadowed"))', b'[1,2]\n', b'[17]\n'),
+        ("map(.)", b'[1,[2],false]\n', b'[1,[2],false]\n'),
+        ("map(., [.])", b'{"z":2,"a":1}\n', b'[2,[2],1,[1]]\n'),
+    ],
+    "jq.reduce": [
+        ('reduce empty as $x (7; error("dead"))', b'null\n', b'7\n'),
+        ('reduce (1,2) as $x (empty; error("dead"))', b'null\n', b''),
+        ('reduce (1,2) as $x (0; empty)', b'null\n', b''),
+        ('7 as $x | ((reduce (2,3) as $x ($x; 10*. + $x)), $x)', b'null\n', b'723\n7\n'),
+        ('reduce (1,2) as $x (0; .+$x, .-$x)', b'null\n', b'3\n-1\n1\n-3\n'),
+        ('first(reduce (1,2) as $x (0; .+$x, error($x)))', b'null\n', b'3\n'),
+        ('reduce (1,error("source")) as $x (0; .+$x)', b'null\n', b'', '-c', 5, b'Error: "source"\n'),
+        ('reduce (1,2) as $x (0; .+$x, error($x))', b'null\n', b'3\n', '-c', 5, b'Error: 2\n'),
+        # Force the branching replay arm even when the selected first
+        # update is silent. Its unread suffix must not surface a fault.
+        ('reduce (2,error("unused")) as $x (7; if $x==2 then empty else ((.+$x,.-$x)|.) end)',
+         b'null\n', b''),
+        ('reduce (2,3) as $x (7; if $x==2 then .+$x else ((.+$x,empty)|.) end)', b'null\n', b'12\n'),
+        # The single-result first turn must hand its new state to a branching turn.
+        ('reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)', b'null\n', b'3\n-1\n'),
+        ('reduce (1,2) as $x (0; ((.+$x, .-$x)|.))', b'null\n', b'3\n-1\n1\n-3\n'),
+        ('reduce (1,2) as $x (0; ((.+$x, error($x))|.))', b'null\n', b'3\n', '-c', 5, b'Error: 2\n'),
+        ('first(reduce (1,2) as $x (0; ((.+$x, error($x))|.)))', b'null\n', b'3\n'),
+        ('reduce (1,error("source")) as $x (0; ((.+$x, .-$x)|.))',
+         b'null\n', b'', '-c', 5, b'Error: "source"\n'),
+        ('reduce (0,1) as $x (3; if $x==0 then ((0,1,2)|.) elif .==0 then empty '
+         'elif .==1 then (4,5) else (6,error(17),7) end)', b'null\n', b'4\n5\n6\n', '-c', 5, b'Error: 17\n'),
+        ('reduce (.a,.b) as $x ((.c,.d); ((.+$x, .-$x)|.))',
+         b'{"a":1,"b":2,"c":3,"d":4}\n', b'6\n2\n4\n0\n7\n3\n5\n1\n'),
+        ('label $l | (reduce (1,2) as $x (0; ((.+$x, break $l)|.)),9)', b'null\n', b'3\n'),
+    ],
+    "jq.catch": [
+        ("try empty catch 9", b'', b'', "-nc", 0, b''),
+        ('try (1,error({"n":7}),2) catch (.n,.n+1)', b'', b'1\n7\n8\n', "-nc", 0, b''),
+        ("try (1,(0 | .a),2) catch type", b'', b'1\n"string"\n', "-nc", 0, b''),
+        ('try (1,error("bad"),2) catch empty', b'', b'1\n', "-nc", 0, b''),
+        ("label $out | ((try (1,break $out,2) catch 9),3)", b'', b'1\n', "-nc", 0, b''),
+        ('first((try (1,2) catch 9),error("late"))', b'', b'1\n', "-nc", 0, b''),
+        ('try (1,error("body"),3) catch (2,error("handler"))',
+         b'', b'1\n2\n', "-nc", 5, b'Error: "handler"\n'),
+        ('(try (1,2) catch 9) | if .==2 then error("down") else . end',
+         b'', b'1\n', "-nc", 5, b'Error: "down"\n'),
+        ("try ((try . catch 9) | error(.)) catch .", b"17\n23\n", b"17\n23\n"),
+        ("try (1,error(.),2) catch .", b'17\n23\n{"n":7}\n{"n":8}\n[1,2]\n[2,1]\n',
+         b'1\n17\n1\n23\n1\n{"n":7}\n1\n{"n":8}\n1\n[1,2]\n1\n[2,1]\n'),
+        ("try (1,(0 | .a),2) catch .", b'', b'1\n"cannot index 0 with \\"a\\""\n', "-nc", 0, b''),
+        ("try (1,input,2) catch (type,.)", b'[1,]\n',
+         b'1\n"string"\n"input starting at line 1: expected JSON value at byte 3"\n', "-nc", 0, b''),
+        ("(try (1,2) catch 9) | if .==2 then .a else . end",
+         b'', b'1\n', "-nc", 5, b'Error: cannot index 2 with "a"\n'),
+        ("try (1,error(17),2) catch (.,.+1,error(19),20)", b'', b'1\n17\n18\n', "-nc", 5, b'Error: 19\n'),
+        ("try (1,error(17),input) catch (.,input)", b'73\n75\n', b'1\n17\n73\n', "-nc", 0, b''),
+        ("label $out | ((try (1,error(17),2) catch (.,break $out,9)),3)", b'', b'1\n17\n', "-nc", 0, b''),
+    ],
+    "rjaq.planner": [
+        (".k // empty", b'{"k":2,"lost":77}\n{"\\u006b":{"k":null,"left":false},"ignore":4}\n'
+         b'{"k":false}\n{"k":null}\n{}\n', b'2\n{"k":null,"left":false}\n', "-ec", 0, b''),
+        (".k // empty", b'{"k":null}\n{"k":false}\n{}\n', b'', "-ec", 4, b''),
+        (".k // false", b'{"k":0}\n{}\n', b'0\nfalse\n', "-ec", 1, b''),
+        (".k // .", b'{"k":false,"sibling":42}\n', b'{"k":false,"sibling":42}\n', "-ec", 0, b''),
+        (".k? // empty", b'{"k":3}\n7\n', b'3\n', "-ec", 0, b''),
+        (".k // empty", b'{"k":17}\n{"k":9,"s":[1,]}\n{"k":3}\n', b'17\n', "-ec", 5,
+         b'{"kind":"diagnostic","line":2,"byte":14,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2: expected JSON value at byte 14",'
+         b'"status":5,"code":"invalid_input"}\n'),
+        (".k // false", b'{"k":17}\n7\n{"s":[1,]}\n', b'17\n', "-ec", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot index 7 with \\"k\\"","status":5}\n'),
+    ],
+    "rjaq.stream": [
+        ("(., .) | .", b'true\nfalse\n', b'true\ntrue\nfalse\nfalse\n', "-ec", 1, b''),
+        ("(., .) | .", b'1\n2\n3\n', b'1\n1\n2\n2\n3\n3\n', "-ec", 0, b''),
+        ("if . == 0 then empty else . end", b'2\nfalse\n0\n0\n', b'2\nfalse\n', "-ec", 1, b''),
+        ("if . == 0 then empty else . end", b'false\n9\n0\n', b'false\n9\n', "-ec", 0, b''),
+        ("empty", b'1\n2\n', b'', "-ec", 4, b''),
+        ("(., .) | .", b'', b'', "-ec", 4, b''),
+        (".v, .v[]", b'{"v":[6,1]}\n{"v":4}\n[1,]\n', b'[6,1]\n6\n1\n4\n', "-ec", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot use 4 as iterable (array or object)","status":5}\n'),
+        (".v, .v[]", b'{"v":[6,1]}\n[1,]\n{"v":4}\n', b'[6,1]\n6\n1\n', "-ec", 5,
+         b'{"kind":"diagnostic","line":2,"byte":3,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2: expected JSON value at byte 3",'
+         b'"status":5,"code":"invalid_input"}\n'),
+    ],
+    "rjaq.parallel": [
+        ("select(.ok) | .n", b'{"ok":true,"n":false}\n{"ok":false}\n', b'false\n'),
+        ('.n', b'{"n":3}\n4\n8\n', b'3\n', "-c", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot index 4 with \\"n\\"","status":5}\n'),
+        ('.n', b'{"n":3}\n[1,]\n4\n', b'3\n', "-c", 5,
+         b'{"kind":"diagnostic","line":2112,"byte":3,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2112: expected JSON value at byte 3",'
+         b'"status":5,"code":"invalid_input"}\n'),
+        ('("x" * .n) | length', b'{"n":2}\n{"n":1048576}\n{"n":3}\n', b'2\n1048576\n3\n'),
+        ('.n', b'{"n":3}\n{"n":7,"pad":"@window@"}\n{"n":8}\n', b'3\n7\n8\n'),
+    ],
 }
 
 
-def run(program, options, query, data):
+def run(program, options, query, data, files=(), cwd=None):
     return subprocess.run(
-        [program, *options, query], input=data, capture_output=True, timeout=10,
+        [program, *options, query, *files], input=data, capture_output=True, timeout=10, cwd=cwd,
         env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
     )
+
+
+def stream_runs(program, option, query, data, plan="records"):
+    # A different reader can preserve the bytes while bypassing the path under test.
+    with tempfile.TemporaryDirectory() as root:
+        filename = "rows.jsonl"
+        (Path(root) / filename).write_bytes(data)
+        for name, files, stdin in (("<stdin>", (), data), (filename, (filename,), b"")):
+            flags = [option, "--json-errors"]
+            explain = run(program, ["--explain", *flags], query, stdin, files, root)
+            if explain.returncode or explain.stderr or json.loads(explain.stdout)["plan"] != plan:
+                raise ValueError(f"expected {plan} for {query!r} on {name}: {explain}")
+            yield name, run(program, flags, query, stdin, files, root)
+
+
+def planner_runs(program, option, query, data):
+    plan = "path" if query in (".k // empty", ".k // false") else "records"
+    yield from stream_runs(program, option, query, data, plan)
+    # The identity definition inhibits planner shortcuts without changing the filter.
+    control = f"def ordinary: .; ordinary | ({query})"
+    yield from stream_runs(program, option, control, data, "records")
+
+def parallel_runs(program, option, query, data):
+    # A public dispatch decision does not prove a successful launch.
+    # Before consuming any stdout, hold the coordinator on a full pipe.
+    # 2110 prefix rows produce 4220 bytes. Errors at 2112 and 2113 lie in
+    # distinct 64-row batches. The input-window case grows only its pad.
+    if sys.platform != "linux":
+        raise ValueError("ordered worker verification requires Linux procfs")
+    import fcntl
+    prefix = b'{"n":1,"ok":true}\n' * 2110
+    output = b'1\n' * 2110
+    filename = "rows.jsonl"
+    with tempfile.TemporaryDirectory() as root:
+        data = data.replace(b"@window@", b"x" * 524288)
+        (Path(root) / filename).write_bytes((prefix + data).ljust(65536, b" "))
+        for workers, tasks in ((1, 1), (2, 3)):
+            command = [program, "--threads", str(workers), "--json-errors", option, query, filename]
+            with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, pipesize=4096,
+                                  env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"}) as child:
+                try:
+                    if fcntl.fcntl(child.stdout, fcntl.F_GETPIPE_SZ) >= len(output):
+                        raise ValueError("worker witness needs a pipe smaller than the prefix")
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(child.stdout, selectors.EVENT_READ)
+                        if not ready.select(timeout=10):
+                            raise ValueError(f"no output for {command!r}")
+                    live = len(list(Path(f"/proc/{child.pid}/task").iterdir()))
+                    stdout, stderr = child.communicate(timeout=10)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                if live != tasks or not stdout.startswith(output):
+                    raise ValueError(f"{command!r}: expected prefix with {tasks} live tasks, got {live}. "
+                                     "Check procfs, CPU affinity, memory limits and worker launch.")
+                yield filename, subprocess.CompletedProcess(
+                    command, child.returncode, stdout[len(output):], stderr)
 
 
 def check(program, rule):
@@ -69,10 +239,19 @@ def check(program, rule):
         raise ValueError(f"{rule} has no replay cases")
     for query, source, expected, *overrides in cases:
         option, code, errors = overrides or ("-c", 0, b"")
-        result = run(program, [option], query, source)
-        if (result.returncode, result.stdout, result.stderr) != (code, expected, errors):
-            raise ValueError(f"{rule} failed {option} {query!r} on {source!r}, got "
-                             f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
+        if rule == "rjaq.planner":
+            results = planner_runs(program, option, query, source)
+        elif rule == "rjaq.parallel":
+            results = parallel_runs(program, option, query, source)
+        elif rule == "rjaq.stream":
+            results = stream_runs(program, option, query, source)
+        else:
+            results = [("<stdin>", run(program, [option], query, source))]
+        for name, result in results:
+            diagnostic = errors.replace(b"<stdin>", name.encode())
+            if (result.returncode, result.stdout, result.stderr) != (code, expected, diagnostic):
+                raise ValueError(f"{rule} failed {option} {query!r} on {name} {source!r}, got "
+                                 f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
 
 
 def main():

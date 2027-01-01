@@ -1,0 +1,282 @@
+from native.Bool use eqb
+from native.List use length
+from Rattle.rjaq.types use parser-Definition as ScopeDef, parser-Definition::make as Definition,
+    parser-Expr as ScopeExpr, parser-Expr::Var as ReadVar,
+    parser-Pattern::Var as Single, Id, Empty, Literal, Bind, Label as LabelExpr,
+    Break, Comma, Pipe
+from Rattle.rjaq.types use validate-Name as Name, Var as StaticVar, Label as StaticLabel, Filter as StaticFilter
+
+from RattleIntegers.Integer use pos, ℤ
+from Prim.Native.Nat use min, ◌+◌
+from std.Logic use ◌≢◌
+from Prim.Native.Nat use zero, suc
+from native.Bool use ltb
+from std.Bool use true, false
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
+
+-- A callback appends one whole item. A signal terminates the current
+-- invocation of the filter, even if it has already emitted some values.
+abbrev pub Pushed : {T : Type 0} → List T → T → List T → Type 0
+Pushed before value after = after ≡ before ++ (value ∷ [])
+
+abbrev pub Contributes : {T E : Type 0} → (ℕ → E) → List (Result T (E ⊎ ℕ)) →
+    List T → Result ⊤ E → List T → Type 0
+Contributes label [] a r b = r ≡ Ok tt × b ≡ a
+Contributes label (Ok v ∷ xs) a r b =
+    (c : _) × Pushed a v c × Contributes label xs c r b
+Contributes label (Err (inl e) ∷ _) a r b = r ≡ Err e × b ≡ a
+Contributes label (Err (inr k) ∷ _) a r b = r ≡ Err (label k) × b ≡ a
+
+abbrev pub mapEvents : {T E : Type 0} → (T → List (Result T (E ⊎ ℕ))) →
+    List T → List (Result T (E ⊎ ℕ))
+mapEvents meaning [] = []
+mapEvents meaning (x ∷ xs) = meaning x ++ mapEvents meaning xs
+
+abbrev pub collect : {T E : Type 0} → (ℕ → E) → List (Result T (E ⊎ ℕ)) →
+    List T → Result (List T) E
+collect label [] a = Ok a
+collect label (Ok v ∷ xs) a = collect label xs (a ++ (v ∷ []))
+collect label (Err (inl e) ∷ _) _ = Err e
+collect label (Err (inr k) ∷ _) _ = Err (label k)
+
+-- A logical closure state can stay unchanged across calls. Index each
+-- occurrence by its actual argument, buffer before and after, and status.
+abbrev pub MapVisit : Type 0 → Type 0 → Type 0
+MapVisit T E = T × List T × Result ⊤ E × List T
+
+abbrev pub MapVisits {ℓ} : {T F E : Type 0} →
+    (F → T → List T → Result ⊤ E → List T → F → Type ℓ) →
+    List T → F → List T → Result ⊤ E → F → List T → List (MapVisit T E) → Type ℓ
+MapVisits post [] f a r g b trace =
+    Lift {0, ℓ} (r ≡ Ok tt × g ≡ f × b ≡ a × trace ≡ [])
+MapVisits post (x ∷ xs) f a r g b trace =
+    ((h : _) × (c : _) × (tail : _) × post f x a (Ok tt) c h ×
+        Lift {0, ℓ} (trace ≡ (x, a, Ok tt, c) ∷ tail) × MapVisits post xs h c r g b tail) ⊎
+    ((e : _) × post f x a (Err e) b g ×
+        Lift {0, ℓ} (trace ≡ (x, a, Err e, b) ∷ [] × r ≡ Err e))
+
+-- Different JSON values can have the same Rattle model. Match each
+-- observed call to its own semantic input and before/after prefix.
+abbrev pub mapView : {V T : Type 0} → (V → T) → List V → List T
+mapView view [] = []
+mapView view (x ∷ xs) = view x ∷ mapView view xs
+
+abbrev pub MapRealizes : {V T E : Type 0} → (V → T) → (ℕ → E) → (V → List (Result V (E ⊎ ℕ))) →
+    List V → List V → List (MapVisit T E) → Type 0
+MapRealizes _ _ _ _ _ [] = ⊤
+MapRealizes _ _ _ [] _ (_ ∷ _) = ⊥
+MapRealizes view label meaning (x ∷ xs) old ((t, a, r, b) ∷ trace) =
+    (next : _) × t ≡ view x × a ≡ mapView view old × b ≡ mapView view next ×
+    Contributes label (meaning x) old r next × MapRealizes view label meaning xs next trace
+
+abbrev pub mapResult : {T E : Type 0} → Result ⊤ E → List T → Result (List T) E
+mapResult (Ok tt) out = Ok out
+mapResult (Err e) _ = Err e
+
+abbrev pub MapPublished {ℓ} : {G T E : Type 0} →
+    (G → List T → Result ⊤ E → G → Type ℓ) →
+    G → List T → Result ⊤ E → Result ⊤ E → G → Type ℓ
+MapPublished publish h out (Ok tt) r k = publish h out r k
+MapPublished publish h out (Err e) r k = Lift {0, ℓ} (r ≡ Err e × k ≡ h)
+
+-- Contract vocabulary for one finite source. A failed read has no
+-- application, and a failed application may have written values already.
+abbrev pub events : {T A E : Type 0} → (T → List (Result A E)) →
+    List (Result T E) → List (Result A E)
+events meaning [] = []
+events meaning (Ok v ∷ xs) = meaning v ++ events meaning xs
+events meaning (Err e ∷ xs) = Err e ∷ events meaning xs
+
+abbrev pub first : {A E : Type 0} → List (Result A E) → Result ⊤ E
+first [] = Ok tt
+first (Ok _ ∷ xs) = first xs
+first (Err e ∷ _) = Err e
+
+abbrev pub output : {A E : Type 0} → List (Result A E) → List A
+output [] = []
+output (Ok v ∷ xs) = v ∷ output xs
+output (Err _ ∷ _) = []
+
+abbrev pub status : {A E : Type 0} → (A → ℕ) → ℕ → List (Result A E) → ℕ
+status score prior [] = prior
+status score prior (Ok v ∷ xs) = status score (score v) xs
+status score prior (Err _ ∷ _) = prior
+
+abbrev pub Delivers : {A E : Type 0} → (A → ℕ) → List (Result A E) →
+    (List A × ℕ) → Result ⊤ E → (List A × ℕ) → Type 0
+Delivers score xs before result after =
+    result ≡ first xs × after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs
+
+-- A finite trace ends with one final read. Only an evaluation failure
+-- includes a visit at that position. The successful pairs precede it.
+pub data Stop (T E : Type 0) : Type 0 where
+  eof : Stop T E
+  read-error : E → Stop T E
+  visit-error : T → E → Stop T E
+
+abbrev pub answer : {T E : Type 0} → Stop T E → Result ⊤ E
+answer eof = Ok tt
+answer (read-error e) = Err e
+answer (visit-error v e) = Err e
+
+-- Relate occurrences to the correctly positioned input. A failure can
+-- leave an arbitrary, unobserved suffix. EOF requires exact exhaustion.
+abbrev pub Positioned : {T E : Type 0} → List T → Stop T E → List (Result T E) → Type 0
+Positioned [] eof xs = xs ≡ []
+Positioned [] (read-error e) xs = (rest : _) × xs ≡ Err e ∷ rest
+Positioned [] (visit-error v e) xs = (rest : _) × xs ≡ Ok v ∷ rest
+Positioned (v ∷ vs) stop xs = (rest : _) × xs ≡ Ok v ∷ rest × Positioned vs stop rest
+
+-- The output boundaries belong to visit occurrences, not closure states.
+-- A failing visit can still have written a prefix of its own output.
+abbrev pub Observed : {T A E : Type 0} → (T → List (Result A E)) → (A → ℕ) →
+    List T → Stop T E → (List A × ℕ) → (List A × ℕ) → Type 0
+Observed meaning score [] eof before after = after ≡ before
+Observed meaning score [] (read-error e) before after = after ≡ before
+Observed meaning score [] (visit-error v e) before after = Delivers score (meaning v) before (Err e) after
+Observed meaning score (v ∷ vs) stop before after =
+    (mid : _) × Delivers score (meaning v) before (Ok tt) mid × Observed meaning score vs stop mid after
+
+abbrev pub Refines : {T E : Type 0} → List T → Stop T E → Result ⊤ E → Type 1
+Refines {T} {E} done stop result =
+    (A : Type 0) (meaning : T → List (Result A E)) (score : A → ℕ)
+    (rows : List (Result T E)) (before after : List A × ℕ) →
+    Positioned done stop rows → Observed meaning score done stop before after →
+    Delivers score (events meaning rows) before result after
+
+mod _ {ℓ} {R F T E : Type 0} (read : R → Result (Option T) E → R → Type ℓ)
+    (visit : F → T → Result ⊤ E → F → Type ℓ) where
+  abbrev pub Prefix : List T → R → F → R → F → Type ℓ
+  Prefix [] r h s k = Lift {0, ℓ} (s ≡ r × k ≡ h)
+  Prefix (v ∷ vs) r h s k =
+      (u : R) × (j : F) × read r (Ok (Some v)) u × visit h v (Ok tt) j × Prefix vs u j s k
+
+  abbrev pub Last : Stop T E → R → F → R → F → Type ℓ
+  Last eof r h s k = read r (Ok None) s × Lift {0, ℓ} (k ≡ h)
+  Last (read-error e) r h s k = read r (Err e) s × Lift {0, ℓ} (k ≡ h)
+  Last (visit-error v e) r h s k = read r (Ok (Some v)) s × visit h v (Err e) k
+
+  abbrev pub Trace : R → F → Result ⊤ E → R → F → Type (ℓ ⊔ 1)
+  Trace r h result s k =
+      (done : List T) × (stop : Stop T E) × (u : R) × (j : F) ×
+      Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result
+
+-- An occurrence is bound if its whole symbol belongs to the context.
+abbrev pub Visible : {S : Type 0} → S → List S → Type 0
+Visible x [] = ⊥
+Visible x (s ∷ ss) = s ≡ x ⊎ Visible x ss
+
+-- Free symbols of the resolved fragment use distinct namespaces.
+pub data ScopeSymbol : Type 0 where
+  variable : List ℕ → ScopeSymbol
+  destination : List ℕ → ScopeSymbol
+  signature : List ℕ → ℕ → ScopeSymbol
+
+abbrev pub symbol : Name → ScopeSymbol
+symbol (StaticVar n) = variable n.now
+symbol (StaticLabel n) = destination n.now
+symbol (StaticFilter n arity) = signature n.now arity
+
+abbrev pub symbols : List Name → List ScopeSymbol
+symbols [] = []
+symbols (s ∷ ss) = symbol s ∷ symbols ss
+
+-- A reference has no free symbol relative to the incoming context.
+-- Membership ignores order and duplicate declarations, but the saved
+-- context must be returned with its complete ordering and multiplicity.
+abbrev pub Fragment : {V : Type 0} → ScopeExpr V → Type 0
+Fragment Id = ⊤
+Fragment Empty = ⊤
+Fragment (Literal _) = ⊤
+Fragment (ReadVar _) = ⊤
+Fragment (Break _) = ⊤
+Fragment (LabelExpr _ g) = Fragment g
+Fragment (Bind f (Single _) g) = Fragment f × Fragment g
+Fragment (Comma f g) = Fragment f × Fragment g
+Fragment (Pipe f g) = Fragment f × Fragment g
+Fragment _ = ⊥
+
+abbrev pub Closed : {V : Type 0} → List ScopeSymbol → ScopeExpr V → Type 0
+Closed ctx (ReadVar n) = Visible (variable n) ctx
+Closed ctx (Break n) = Visible (destination n) ctx
+Closed ctx (LabelExpr n g) = Closed (ctx ++ (destination n ∷ [])) g
+Closed ctx (Bind f (Single n) g) = Closed ctx f × Closed (ctx ++ (variable n ∷ [])) g
+Closed ctx (Comma f g) = Closed ctx f × Closed ctx g
+Closed ctx (Pipe f g) = Closed ctx f × Closed ctx g
+Closed _ Id = ⊤
+Closed _ Empty = ⊤
+Closed _ (Literal _) = ⊤
+Closed _ _ = ⊥
+
+-- Formal names use the parser's leading dollar byte for value parameters.
+-- A filter parameter has arity zero regardless of the owner's arity.
+abbrev pub formal : List ℕ → ScopeSymbol
+formal (c ∷ n) = elim (eqb c 36) [ true ↦ variable n | false ↦ signature (c ∷ n) 0 ]
+formal [] = signature [] 0
+
+abbrev pub formals : List (List ℕ) → List ScopeSymbol
+formals [] = []
+formals (n ∷ ns) = formal n ∷ formals ns
+
+abbrev pub local : List ScopeSymbol → List ℕ → List (List ℕ) → List ScopeSymbol
+local ctx name args = ctx ++ (signature name (length args) ∷ formals args)
+
+-- The host supplies variables only. A completed local block exports each
+-- signature to its continuation, in declaration order, without formals.
+abbrev pub hosts : {V : Type 0} → List (List ℕ × V) → List ScopeSymbol
+hosts [] = []
+hosts (pair ∷ rest) = variable pair.0 ∷ hosts rest
+
+abbrev pub exports : {V : Type 0} → List (ScopeDef V) → List ScopeSymbol
+exports [] = []
+exports (Definition name args _ ∷ rest) = signature name (length args) ∷ exports rest
+
+-- Check actual arguments in the caller's scope, without the callee's
+-- formals. The call signature itself is resolved against the registry
+-- only if no local signature matches.
+abbrev pub FragmentArgs : {V : Type 0} → List (ScopeExpr V) → Type 0
+FragmentArgs [] = ⊤
+FragmentArgs (a ∷ rest) = Fragment a × FragmentArgs rest
+
+abbrev pub ClosedArgs : {V : Type 0} → List ScopeSymbol → List (ScopeExpr V) → Type 0
+ClosedArgs ctx [] = ⊤
+ClosedArgs ctx (a ∷ rest) = Closed ctx a × ClosedArgs ctx rest
+
+-- Record only the frames actually checked. The callback may have a
+-- constant logical state, so record the result of each individual read.
+abbrev pub Searched {ℓ} : {H T : Type 0} →
+    (H → List ℕ → T → H → Type ℓ) → (H → H → Type ℓ) →
+    List ℕ → H → List (List ℕ × T) → Option T → H → Type ℓ
+Searched read end name h [] r k = end h k × Lift {0, ℓ} (r ≡ None)
+Searched read end name h ((key, v) ∷ xs) r k =
+    (read h key v k × Lift {0, ℓ} (key ≡ name × xs ≡ [] × r ≡ Some v)) ⊎
+    ((m : _) × read h key v m × Lift {0, ℓ} (key ≡ name → ⊥) × Searched read end name m xs r k)
+
+-- Physical slots in oldest-first order. The live interval never exceeds
+-- the pool, including the worker whose result is taking longest.
+abbrev pub successor : ℕ → ℕ → ℕ
+successor count first = elim (ltb (suc first) count) [ true ↦ suc first | false ↦ zero ]
+
+abbrev pub slots : ℕ → ℕ → ℕ → List ℕ
+slots count first zero = []
+slots count first (suc n) = first ∷ slots count (successor count first) n
+
+-- The writer and the release operation may keep the same logical state.
+-- Describe every occurrence, including an unsuccessful write or release.
+abbrev pub WorkerRows : Type 0
+WorkerRows = List (List ℕ × ℤ × ℕ)
+
+abbrev pub Drains {ℓ} : {W C E : Type 0} → ℕ →
+    (W → List ℕ → Result ⊤ E → W → Type ℓ) →
+    (C → ℕ → ℕ → Result ⊤ E → C → Type ℓ) →
+    ℕ → WorkerRows → ℤ → W → C → Result ℤ E → W → C → Type ℓ
+Drains limit write commit number [] prior w c result x y =
+    Lift {0, ℓ} (result ≡ Ok prior × x ≡ w × y ≡ c)
+Drains limit write commit number (row ∷ rows) prior w c result x y =
+    ((e : _) × Lift {0, ℓ} (row.1 ≢ pos 4 × result ≡ Err e × y ≡ c) × write w row.0 (Err e) x) ⊎
+    ((mid : _) × (next : _) ×
+      (Lift {0, ℓ} (row.1 ≡ pos 4 × mid ≡ w × next ≡ prior) ⊎
+        (Lift {0, ℓ} (row.1 ≢ pos 4 × next ≡ row.1) × write w row.0 (Ok tt) mid)) ×
+      (((e : _) × Lift {0, ℓ} (result ≡ Err e × x ≡ mid) × commit c number row.2 (Err e) y) ⊎
+        ((after : _) × commit c number row.2 (Ok tt) after ×
+           Drains limit write commit (min (number + 1) limit) rows next mid after result x y)))

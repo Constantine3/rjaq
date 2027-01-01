@@ -89,19 +89,18 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
-      "Failed reads in products [1]"
+      "Reading a dynamic key [1]"
     ],
-    "en": "5f55db594410e3cd8ca805ef770a23ca02a2ebe699530420e93a08b5d4ad6fae",
-    "zh-CN": "641c7748414a5bf20cef081d235af0a7536cbd8d9e53d67bdb9e9e01be4bbd58"
+    "en": "16782edaf45a32e1f16b9d270fead42f7038df240df6ff567d0476cbcc8e3768",
+    "zh-CN": "24727e87a24c464420372fec05983932eab5899ea78ac5fc02c3340617c9f1c7"
   },
   {
     "path": [
       "Compatibility with jq and jaq [1]",
-      "Failed reads in products [1]",
-      "Halts and jumps before a partner [1]"
+      "Failed reads in products [1]"
     ],
-    "en": "65f7c855fcc6165e7d6d5c53052790e5e514b59706d94ff332ae927a55b4b921",
-    "zh-CN": "b66b715fd4ce161f6cdf2407d50079ebf8b437e402d9ab5cd811cd51ef28665e"
+    "en": "1ea9ba68f2047b83280b352c31934924b633f0d29062babbe5bc296a025257be",
+    "zh-CN": "92d67c5e8c66116ac0d14bcacad888d868ea5878a39c77f23cf966bce1c890bd"
   },
   {
     "path": [

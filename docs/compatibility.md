@@ -142,6 +142,27 @@ even when `-e` returns 4. To cancel replacement, use an uncaught
 `error("stop")` in place of `break $out`. To keep skipped records unchanged,
 use `if .skip then . else (.v |= . + 1) end`.
 
+## Reading a dynamic key
+
+```sh
+printf '[1,]' | rjaq --json-errors -nce 'empty[input],42'
+printf '{}\n{' | rjaq --json-errors -ce '(.a[input] + empty),42'
+```
+
+Earlier builds printed `42` and exited 0. The development build reports
+`invalid_input` and exits 5 at line 1, byte 3 and line 2, byte 1 respectively.
+Reading a directory on Linux fails with status 2. In these cases
+stdout retains earlier output. For a single JSON file, `-i` keeps the source
+and `-o` leaves the destination unchanged or absent.
+
+A single-valued key can read before the base yields. On `0 1` with `-nc`,
+`empty[input|.x],[inputs]` still yields `[1]` because the lookup error waits
+for a selection. The multi-valued `empty[inputs],[inputs]` yields `[0,1]`.
+To cancel replacement on read failure, let the error escape. A catch such
+as `try empty[input] catch empty` can still replace a file with empty output.
+`empty[input]?` makes the lookup optional and leaves the read error uncaught.
+See also [failed reads in products](#failed-reads-in-products).
+
 ## Failed reads in products
 
 ```sh
@@ -150,58 +171,59 @@ printf '{}\n{' | rjaq -ce '7,(inputs + empty),42'
 printf '{}\n{' | rjaq -ce 'try (input + empty) catch 99'
 ```
 
-The first command prints nothing. The second prints only `7`. Both reach
+The first command prints nothing. The second prints only `7`. Both read
 the incomplete record inside the filter, report line 2, byte 1 and exit 5.
-With `--json-errors` the code is `invalid_input`. An I/O failure during
-the read keeps status 2. The third command catches the failure and prints
-`99`. In rjaq 0.19.0 the first two commands also printed `42`, and the
-third produced no output. With no partner for the failed read, the product
-could lose the error.
+With `--json-errors` the code is `invalid_input`. An I/O failure keeps
+status 2. The third command catches the failure and prints `99`.
+In rjaq 0.19.0 the first two commands also printed `42`, and the third
+produced no output. An empty partner could hide the read failure.
 
-An evaluation error still needs a partner. For example, `error("E") + empty`
-produces no output. In `error("E") + input` a successful read exposes
-`"E"`, but a failed read now reports the input failure itself. End of
-input yields no value. With `-n`, `first(7,input)` leaves the first
-record unread. If a later iteration of the outer input loop discovers
-a bad record, earlier output may already include `42`.
+The same rule applies to reads in object fields and string interpolation.
+An evaluation error still needs a partner. In `error("E") + input`, a
+successful read exposes `"E"`, a failed read reports the input failure,
+and end of input produces no output. In `(empty + input),42` the filter
+never reads. The outer loop can report bad input after printing `42`.
+With `-n`, `first(7,input)` leaves the first record unread.
 
-These examples cover reads returned through the product stream and
-single-valued fields of an object with literal keys. They make no guarantee
-about a key prepared before iteration, such as `.a[input]` (see
-[#881](https://github.com/Constantine3/rjaq/issues/881)).
-
-**An uncaught failed read cancels the edit.** With the first two filters,
-`-i` leaves the source intact and `-o` neither replaces nor creates a file.
-Earlier output may remain on stdout. Catching the failure permits an edit,
-so the third filter can replace the file with `99`. Use a catch only if
-the replacement is intentional. Returning `false` or no output from the
-handler can still write `false` or an empty file before `-e` returns
-1 or 4.
-
-### Halts and jumps before a partner
+A pending `halt` or `break` can still disappear with an empty partner.
+For example, `(halt + empty),42` prints `42`. In `try (halt + input) catch 99`,
+a value or a failed read lets the earlier `halt` cancel the edit.
+This also covers a failed read in `.a[input]`. In `try (input + halt) catch 99`
+a read failure comes first and the handler can write `99`.
 
 ```sh
-rjaq -nce '11, (halt + empty),42'
-rjaq -nce 'label $o | 11, ((break $o) + empty),42'
-printf '7\n8\n' | rjaq -nce '(label $o | 11, ((break $o) + input),42),input'
+printf '{' | rjaq -nce 'label $o | 11, (try ((break $o) + input) catch 8),42'
+printf '10\n20\n30\n' | rjaq -nce '(label $o | (break $o) + input),input'
 ```
 
-The first two commands print only `11`. The third prints `11` and `7`.
-rjaq 0.19.0, jq 1.8.2 and jaq 3.2.0 also printed `42` in the first two
-examples and consumed `7` in the third, printing `11` and `8`. In rjaq a
-halt or jump now takes effect as soon as it runs. No partner has to exist.
-An empty left side can still skip the right side entirely. In
-`try (halt + input) catch 99` the read never runs. In
-`try (input + halt) catch 99` a failed read reaches the handler first.
-After a jump the outer input loop can still encounter an unread bad record.
+In the first command the jump carries the failed read to its label.
+Only `11` reaches stdout. The command reports line 1, byte 1 and exits 5.
+An explicit handler outside the label can catch that failure. In rjaq
+0.19.0 the jump could hide the failure and commit just the prefix.
+The second command still consumes `10` and prints `20`. A malformed
+second record fails on the last `input` and cancels the edit.
 
-**A halt discards the edit, even at status 0.** A jump ends only the
-matching label. On one file containing `10`,
-`label $o | ((break $o) + empty),42` used to write `42`. It now empties
-the file with `-i` or the destination with `-o`, even at `-e` status 4.
-To keep the final output, move it outside the label as in
-`(label $o | ((break $o) + empty)),42`. To cancel the replacement,
-use an uncaught error.
+Order matters. In `error("cancel") + (break $o)` the left error wins.
+In `error("cancel") + ((break $o) + input)` a failed read can reach the
+label before the outer product gets a partner. A successful read still
+exposes `"cancel"`. A read that has already failed while buffering an
+update, a fold branch or a path source also survives a consumer stopping
+at `first`.
+
+With `-nce` on a single malformed record, the buffered source in
+`path(foreach ((1,input)|.) as $x (.;empty)),42` has already attempted
+the read. It exits 5 with no output. Even with `(.;.)`, the buffered
+`[]` stays unpublished. Removing `|.` from the first example makes
+`(1,input)` incremental. The empty step stops it before the read, so
+the filter prints `42` and leaves the record unread.
+
+**An uncaught read failure in these products cancels the edit.** With
+the first two filters, `-i` keeps the source and `-o` neither replaces
+nor creates a file. Earlier stdout stays visible. A handler that returns
+`false` or no output can write `false` or an empty file before `-e`
+returns 1 or 4. This includes `(input + empty)?`, which catches the
+failure and produces no output. Use a handler only if you intend to
+commit its result.
 
 ## Scripting options
 

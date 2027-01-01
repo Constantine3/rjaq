@@ -1,8 +1,29 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.rjaq.crate.given use validate-visible-given, validate-declare-given,
+    validate-check_keys-given, validate-visit-given, validate-parameters-given, validate-check-given
+from Rattle.rjaq.specs use Visible, symbol, symbols, formals, hosts, exports, FragmentArgs, ClosedArgs
+from std.Logic use ◌↔◌
+
+from Rattle.rjaq.crate.given use eval-local_lookup-given
+from Rattle.rjaq.specs use Searched
+from RattleGenerated.Prelude use Option, Some, None
+
+from Rattle.std.contracts use string-String-read-Hidden, collections-vec_deque-VecDeque-read-Hidden
+from Rattle.rjaq.crate.given use parallel-impl-Request-coordinate-given
+from Rattle.rjaq.crate.given use eval-calls-map_array-given
+from RattleGenerated.Prelude use [], ◌++◌, Result, ⊤
+from Rattle.rjaq.specs use MapVisit, MapVisits
+from Rattle.rjaq.crate.given use serial_records-given
+from Rattle.rjaq.specs use Prefix
+
 from Rattle.rjaq.crate.given use json-integer_prefix-given, parser-after_space-given
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use pos, ℤ
+from Prim.Native.Nat use ◌^◌
+from RattleGenerated.Prelude use usize_bits
+from Rattle.rjaq.crate.given use parallel-drain-given
+from Rattle.rjaq.specs use Drains, WorkerRows
 from Prim.Native.Nat use ℕ, ◌≤◌, ◌-◌
 from native.List use length, drop
 from std.Path use ◌≡◌
@@ -63,4 +84,106 @@ parser-after_space = record {
   loop-rest-2 = λ now.
     CursorBounds now.args.text.now now.args.pos now.rest.now ×
     ¬ AtToken now.args.text.now now.args.pos;
+}
+
+abbrev pub eval-calls-map_array {𝓁} : (g : _) → eval-calls-map_array-given {𝓁, _} g
+eval-calls-map_array g = record {
+  rows = λ now.
+    let step : g.F.Value → g.T.Value → List g.T.Value → Result ⊤ g.E.Value →
+        List g.T.Value → g.F.Value → Type _ = λ f x a r b h.
+        g.F-FnMut.post f (record { now = x }, record { old = a; new = b }) r h in
+    (trace : List (MapVisit g.T.Value g.E.Value)) ×
+    ((status : Result ⊤ g.E.Value) (last : g.F.Value) (out : List g.T.Value)
+        (tail : List (MapVisit g.T.Value g.E.Value)) →
+        MapVisits step now.rest.now now.visit.old now.out status last out tail →
+        MapVisits step now.args.items.now now.args.visit.old [] status last out (trace ++ tail));
+}
+
+-- Every successful iteration adds one read/visit pair in order. The
+-- callback states may be identical across arbitrarily many such pairs.
+abbrev pub serial_records {𝓁} : (g : _) → serial_records-given {𝓁, _} g
+serial_records g = record {
+  records = λ now.
+    (done : List g.T.Value) × Prefix
+      (λ r x s. g.R-FnMut.post r tt x s)
+      (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
+      done now.args.read.old now.args.apply.old now.read.old now.apply.old;
+}
+
+abbrev pub validate-visible {𝓁} : validate-visible-given {𝓁, _}
+validate-visible = record {
+  names = λ now. Visible (symbol now.want) (symbols now.scope.now) ↔
+    Visible (symbol now.want) (symbols now.names-iterator);
+}
+
+abbrev pub validate-check_keys {𝓁} : validate-check_keys-given {𝓁, _}
+validate-check_keys = record {
+  keys = λ now. now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-declare {𝓁} : validate-declare-given {𝓁, _}
+validate-declare = record {
+  parts = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-visit {𝓁} : validate-visit-given {𝓁, _}
+validate-visit = record {
+  loop-a = λ now.
+    let ctx = symbols now.args.scope.old in
+    now.scope.old ≡ now.args.scope.old ×
+      (FragmentArgs now.args-2.now → FragmentArgs now.a-iterator ×
+        (ClosedArgs ctx now.args-2.now ↔ ClosedArgs ctx now.a-iterator));
+  loop-d = λ now. take now.depth now.scope.old ≡ now.args.scope.old ×
+    symbols now.scope.old ++ exports now.d-iterator ≡
+      symbols now.args.scope.old ++ exports now.defs.now;
+  loop-body = λ now. now.scope.old ≡ now.scope-initial.old;
+  loop-x = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-k = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-cond = λ now. now.scope.old ≡ now.args.scope.old;
+  loop-step = λ now. now.scope.old ≡ now.args.scope.old;
+}
+
+abbrev pub validate-parameters {𝓁} : validate-parameters-given {𝓁, _}
+validate-parameters = record {
+  params = λ now. take (length now.args.scope.old) now.scope.old ≡ now.args.scope.old ×
+    symbols now.scope.old ++ formals now.params-iterator ≡
+      symbols now.args.scope.old ++ formals now.args.args.now;
+}
+
+abbrev pub validate-check {𝓁} : validate-check-given {𝓁, _}
+validate-check = record {
+  hosts = λ now. symbols now.scope ++ hosts now.hosts-iterator ≡ hosts now.vars.now;
+}
+
+abbrev pub eval-local_lookup {𝓁} : (g : _) → eval-local_lookup-given {𝓁, _} g
+eval-local_lookup g = record {
+  frames = λ now.
+    (done : List (List ℕ × g.T.Value)) ×
+    ((tail : List (List ℕ × g.T.Value)) (r : Option g.T.Value) (k : g.F.Value) →
+      Searched (λ h key v j. g.F-FnMut.post h tt (Some (record { now = key }, v)) j)
+          (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.read.old tail r k →
+      Searched (λ h key v j. g.F-FnMut.post h tt (Some (record { now = key }, v)) j)
+          (λ h j. g.F-FnMut.post h tt None j) now.args.name.now now.args.read.old (done ++ tail) r k);
+}
+
+abbrev pub parallel-impl-Request-coordinate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → (generics : _) → parallel-impl-Request-coordinate-given {𝓁, _} generics
+parallel-impl-Request-coordinate generics = record {
+  service = λ now. now.ring.pending ≤ length now.pool.now ×
+      (0 < length now.pool.now → now.ring.oldest < length now.pool.now);
+  submissions = λ now. now.ring.pending ≤ length now.pool.now ×
+      (0 < length now.pool.now → now.ring.oldest < length now.pool.now);
+  loop-ranges = λ _. ⊤;
+}
+
+abbrev pub parallel-drain {𝓁} : (g : _) → parallel-drain-given {𝓁, _} g
+parallel-drain g = record {
+  publish = λ now.
+    let step : ℕ → WorkerRows → ℤ → g.W.Value → g.C.Value → Result ℤ g.E.Value →
+          g.W.Value → g.C.Value → Type _ =
+          Drains (2 ^ usize_bits - 1)
+             (λ w bytes r x. g.W-FnMut.post w (record { now = bytes }) r x)
+             (λ c i end r x. g.C-FnMut.post c (i, end) r x) in
+    (answer : Result ℤ g.E.Value) (out : g.W.Value) (ack : g.C.Value) →
+    step now.number now.rest.now now.last now.write.old now.commit.old answer out ack →
+    step now.args.first now.args.rows.now now.args.prior now.args.write.old now.args.commit.old answer out ack;
 }

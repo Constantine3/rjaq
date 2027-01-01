@@ -1,4 +1,4 @@
-"""Require compilable evaluator faults to fail their own AnTT obligations.
+"""Require compilable production faults to fail their own AnTT obligations.
 
 Run after the ordinary Rattle build. The trial here is an extra negative control.
 It cannot issue a verdict or substitute for either full theorem check.
@@ -13,13 +13,51 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
-    "identity": ("eval_leaf", "identity"),
-    "empty": ("eval_leaf", "empty"),
-    "comma": ("eval_comma", "comma"),
-    "pipe": ("pipe_step", "dispatch"),
+    "planner": ("src/planner.rt", "planner-constant_default", "returns-clause-independent"),
+    "path-key": ("src/json.rt", "json-retain_path_key", "returns-clause-selected"),
+    "identity": ("src/eval.rt", "eval-eval_leaf", "returns-clause-identity"),
+    "empty": ("src/eval.rt", "eval-eval_leaf", "returns-clause-empty"),
+    "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
+    "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
+    "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
+    "reduce": ("src/eval/fold.rt", "eval-fold-reduce_turn", "returns-clause-advance"),
+    "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
+    "stream": ("src/main.rt", "serial_records", "records-preserved"),
+    "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
+    "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
+    "scope": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
+    "scope2": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
+    "binding": ("src/eval.rt", "eval-local_lookup", "returns-clause-nearest"),
+    "binding2": ("src/eval.rt", "eval-bind_step", "returns-clause-scoped"),
+    "constructor": ("src/eval.rt", "eval-constructor", "returns-clause-one"),
+    "array_push": ("src/eval.rt", "eval-array_push", "returns-clause-one"),
+    "array_collect": ("src/eval.rt", "eval-array_collect", "returns-clause-collection"),
+    "field_pair": ("src/eval.rt", "eval-field_pair", "returns-clause-order"),
+    "object_key": ("src/json.rt", "json-object_key", "returns-clause-split"),
+    "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
+}
+LOCAL = {
+    "write_slot",
+    "object_key",
+    "field_pair",
+    "array_collect",
+    "array_push",
+    "constructor",
+    "binding2",
+    "binding",
+    "scope2",
+    "scope",
+    "prepared",
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
+COMMITTED = "Ok(()) => {}\n                Err(error) => break Err(error),"
+REPLAY = "if read(()).ok().flatten().is_some() { let _ = apply(&value); }"
+PUSH = "map_push(out, value);"
+FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
+CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
+MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
+RELEASE = "ring.pending -= 1;\n    slot"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
@@ -27,17 +65,59 @@ MUTANTS = [
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),
     ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
     ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
+    ("map", "extra-flatten", PUSH, FLATTEN),
+    ("reduce", "stale-accumulator", "Ok(Some(next)) => Ok(Progress::Tail(next)),",
+     "Ok(Some(_)) => Ok(Progress::Tail(state)),"),
+    ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
+    ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
+    ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
+    ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
+    ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
+    ("prepared", "deferred-key-read",
+     "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
+     "=> Ok(Err(Signal::Diagnostic(d, Origin::Input(log)))),"),
+    ("scope", "ignored-arity",
+     "(Name::Filter(a, i), Name::Filter(b, j)) => *a == *b && *i == *j,",
+     "(Name::Filter(a, _), Name::Filter(b, _)) => *a == *b,"),
+    ("scope2", "mixed-namespaces",
+     "(Name::Label(a), Name::Label(b)) => *a == *b,",
+     "(Name::Label(a), Name::Label(b)) | (Name::Var(a), Name::Label(b)) => *a == *b,"),
+    ("binding", "lost-nearest",
+     "if key == name { break Some(value); }",
+     "if key == name { break Some(value).filter(|_| false); }"),
+    ("binding2", "bound-as-input",
+     "Ok(value) => next(Ok(((context, input), value))),",
+     "Ok(value) => next(Ok(((context, value), value))),"),
+    ("constructor", "missing-constructor",
+     "\n    emit(value)\n}",
+     "\n    Ok(())\n}"),
+    ("array_push", "last-only",
+     "    items.push(item);\n    Ok(())",
+     "    items.clear();\n    items.push(item);\n    Ok(())"),
+    ("array_collect", "partial-array",
+     "Ok(()) => Ok(items),\n        Err(signal) => Err(signal),",
+     "Ok(()) => Ok(items),\n        Err(_) => Ok(items),"),
+    ("field_pair", "reversed-field",
+     "(Ok(k), Ok(v)) => Ok((k, v)),",
+     "(Ok(k), Ok(v)) => Ok((v, k)),"),
+    ("object_key", "big-key-coercion",
+     "Value::Str(name) => Ok(name),\n        other => Err(other),",
+     "Value::Str(name) => Ok(name),\n        Value::Big(name) => Ok(name),\n        other => Err(other),"),
+    ("write_slot", "first-value-wins",
+     "if let Some(field) = items.get_mut(pos) {\n        field.1 = value;",
+     "if let Some(_) = items.get_mut(pos) {"),
 ]
 
 
-def validate(controls, original):
+def validate(controls, sources):
     edits = {}
-    for _, label, before, after in controls:
+    for kind, label, before, after in controls:
+        original = sources[TARGETS[kind][0]]
         if not before or original.count(before) != 1:
-            raise ValueError(f"review {label} against the current evaluator")
+            raise ValueError(f"review {label} against the current source")
         edits[label] = original.replace(before, after)
     # Overlapping snippets can produce the same implementation.
-    if (not edits or len(edits) != len(controls) or original in edits.values()
+    if (not edits or len(edits) != len(controls) or set(sources.values()) & set(edits.values())
             or len(set(edits.values())) != len(edits)):
         raise ValueError("each negative control needs a distinct ID and a different implementation")
     return edits
@@ -46,17 +126,71 @@ def validate(controls, original):
 def rejected(kind, bridge, exit_code, diagnosis):
     # An unrelated type error, broken toolchain or timeout is an infrastructure
     # failure. Require the solver diagnostic within this public proof body.
-    function, clause = TARGETS[kind]
-    name = f"eval-{function}-returns-clause-{clause}"
+    _, function, obligation = TARGETS[kind]
+    name = f"{function}-{obligation}"
     lines = bridge.splitlines()
     start, = [i for i, line in enumerate(lines) if line.startswith(name + " ")]
     end = next((i for i in range(start + 1, len(lines))
                 if lines[i] and not lines[i][0].isspace()), len(lines))
-    locations = re.findall(r"(?m)^\s*--> proofs/Lib\.antt:(\d+):\d+\s*$", diagnosis)
-    if not (exit_code == 1 and diagnosis.count("error:") == 1
-            and "`grind_qf` finds no proof" in diagnosis and len(locations) == 1
-            and start < int(locations[0]) <= end):
+    # A solver may return an explicit countermodel or report no proof.
+    # Match the diagnostic itself, never an excerpt of source code below it.
+    solver = re.search(
+        r"(?m)^error: (?:[^\n]* — )?`grind_qf`(?: finds no proof(?:, but the goal may hold)?"
+        r"|: the goal does not follow\.)\n[ \t]*--> proofs/Lib\.antt:(\d+):\d+[ \t]*$", diagnosis,
+    )
+    if not (exit_code == 1 and diagnosis.count("error:") == 1 and solver
+            and len(re.findall(r"(?m)^[ \t]*--> ", diagnosis)) == 1
+            and start < int(solver[1]) <= end):
         raise ValueError(f"expected rejection inside {name} (exit {exit_code})\n{diagnosis[:1200]}")
+
+
+def build_rejected(project, env, binary):
+    # Execute selected rejected variants only in the temporary project.
+    rattle = "../rattle+/rattle"
+    library = ROOT / "bazel-bin/external/rattle+/library"
+    bodies = [library / dep / f"{dep}.rtb" for dep in ("core", "os", "access", "global", "alloc", "heap", "std")]
+    subprocess.run([rattle, "object", "--crate-name", "rjaq", "--threads", "2", "-O3", "--whole-program",
+                    "--output", binary + ".rts", "rjaq.rtb", *bodies], cwd=project, env=env, timeout=300, check=True)
+    subprocess.run([rattle, "link", "--unproved", "--crate-name", "rjaq", "--output", binary, binary + ".rts"],
+                   cwd=project, env=env, timeout=60, check=True)
+
+
+def stale_accumulator(project, env):
+    build_rejected(project, env, "reduce-mutant")
+    query = "reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)"
+    result = subprocess.run([project / "reduce-mutant", "-c", query], input=b"null\n", capture_output=True,
+                            cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (0, b"2\n-2\n", b""):
+        raise ValueError(f"the next row did not receive the stale accumulator: {result}")
+
+
+def swallowed_break(project, env):
+    build_rejected(project, env, "jump-mutant")
+    query = "label $out | ((try (1,break $out,2) catch 9),3)"
+    result = subprocess.run([project / "jump-mutant", "-nc", query], input=b"", capture_output=True,
+                            cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (0, b"1\n3\n", b""):
+        raise ValueError(f"expected the swallowed break to expose 3: {result}")
+
+
+def replayed_record(project, env):
+    from semantic_replay import stream_runs
+
+    build_rejected(project, env, "stream-mutant")
+    for name, result in stream_runs(project / "stream-mutant", "-ec", "(., .) | .", b"1\n2\n3\n"):
+        # The original also has six lines and status zero. Only the bytes differ.
+        if (result.returncode, result.stdout, result.stderr) != (0, b"1\n1\n1\n1\n3\n3\n", b""):
+            raise ValueError(f"missing committed-record replay on {name}: {result}")
+
+
+def lost_sibling(project, env):
+    from semantic_replay import stream_runs
+
+    build_rejected(project, env, "planner-mutant")
+    source = b'{"k":false,"sibling":42}\n'
+    for name, result in stream_runs(project / "planner-mutant", "-ec", ".k // .", source, "path"):
+        if (result.returncode, result.stdout, result.stderr) != (0, b'{"k":false}\n', b""):
+            raise ValueError(f"missing dropped sibling on {name}: {result}")
 
 
 def run(work):
@@ -67,11 +201,10 @@ def run(work):
         (work / dep.name).symlink_to(dep)
     project = work / "project"
     project.mkdir()
-    for name in ("src", "proofs"):
+    for name in ("src", "proofs", "specs"):
         shutil.copytree(ROOT / name, project / name)
     shutil.copyfile(driver, project / "rjaq.dev")
-    source = project / "src/eval.rt"
-    original = source.read_text()
+    sources = {name: (project / name).read_text() for name, _, _ in TARGETS.values()}
     bridge = (project / "proofs/Lib.antt").read_text()
     compiler = ["../rattle+/rattle", "bodies", "--threads", "2", "--crate-name", "rjaq"]
     for option, extension in (("--interface", "rti"), ("--codegen-interface", "rtc")):
@@ -79,26 +212,37 @@ def run(work):
             compiler.extend([option, f"../rattle+/library/{dep}/{dep}.{extension}"])
     compiler.extend(["--output", "rjaq.rtb", "--export-output", "rjaq.rtg", "src/main.rt"])
     env = dict(os.environ, RATTLE_DEV_STATE=str(work / "state"), LC_ALL="C.UTF-8")
-    edits = validate(MUTANTS, original)
+    edits = validate(MUTANTS, sources)
 
     # Check the unmodified function before each group of isolated edits.
-    def trial(function, text):
-        source.write_text(text)
+    def trial(path, function, text):
+        (project / path).write_text(text)
         subprocess.run(compiler, cwd=project, check=True, env=env, timeout=180)
-        return subprocess.run(["bash", "rjaq.dev", "--only", "eval-" + function],
+        return subprocess.run(["bash", "rjaq.dev", "--only", function],
                               cwd=project, env=env, text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=600)
 
-    for function in dict.fromkeys(TARGETS[k][0] for k, *_ in MUTANTS):
-        result = trial(function, original)
+    for path, function in dict.fromkeys(TARGETS[k][:2] for k, *_ in MUTANTS):
+        result = trial(path, function, sources[path])
         if result.returncode or "rjaq passes its trial" not in result.stdout:
             raise ValueError(f"unchanged {function} trial failed\n{result.stdout[:1200]}")
         for kind, label, _, _ in MUTANTS:
-            if TARGETS[kind][0] != function:
+            if TARGETS[kind][:2] != (path, function):
                 continue
-            result = trial(function, edits[label])
+            result = trial(path, function, edits[label])
             rejected(kind, bridge, result.returncode, result.stdout)
-            print(f"jq.{kind}/{label}", flush=True)
+            if kind == "reduce":
+                stale_accumulator(project, env)
+            elif kind == "catch":
+                swallowed_break(project, env)
+            elif kind == "stream":
+                replayed_record(project, env)
+            elif kind == "planner":
+                lost_sibling(project, env)
+            namespace = "local" if kind in LOCAL else ("jq" if path.startswith("src/eval") else "rjaq")
+            rule = "planner" if kind == "path-key" else kind
+            print(f"{namespace}.{rule}/{label}", flush=True)
+        (project / path).write_text(sources[path])
 
 
 if __name__ == "__main__":

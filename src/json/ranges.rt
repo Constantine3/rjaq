@@ -3,6 +3,8 @@
 use super::{Keep, Reader, Source, Stream, Syntax};
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read};
+ghost { from native.List use drop, take };
+ghost { from Prim.Native.Nat use min };
 
 #[derive(Clone, Copy, Drop)]
 pub(crate) struct JsonRange {
@@ -80,6 +82,19 @@ impl<R: Read + Drop> Source for Window<R> {
 // Used only after handing the window to Stream. A read must never skip
 // outstanding ranges or read past a pending transport error.
 impl<R: Read + Drop> Read for Window<R> {
+    ghost read_gives = {
+        λ before old new result after.
+            (0 < length old → before.head < before.end → before.end ≤ length before.bytes →
+              let held = drop before.head (take before.end before.bytes) in
+              let n = min (length held) (length old) in
+              result ≡ Ok n × 0 < n × after.head ≡ before.head + n ×
+              after.head ≤ before.end × after.bytes ≡ before.bytes × after.end ≡ before.end ×
+              after.input ≡ before.input × after.failure ≡ before.failure ×
+              new ≡ take (length old) held ++ drop (length held) old) ×
+            ((e : _) → 0 < length old → before.end ≤ before.head → before.failure ≡ Some e →
+              result ≡ Err e × after.failure ≡ None × after.input ≡ before.input)
+    };
+
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() { return Ok(0); }
         if self.head < self.end {
@@ -119,7 +134,12 @@ pub(crate) struct JsonRanges<R: Read + Drop> {
 }
 
 impl<R: Read + Drop> JsonRanges<R> {
-    pub(crate) fn new(input: R, max_bytes: usize, max_count: usize) -> Self {
+    pub(crate) fn new(input: R, max_bytes: usize, max_count: usize) -> Self
+        ensures initial {
+            result.pending ≡ [] × result.committed.number ≡ 0 × result.committed.end ≡ 0 ×
+            result.reader.text.head ≡ 0 × result.reader.text.end ≡ 0
+        }
+    {
         let mut bytes = Vec::new();
         if max_count != 0 && bytes.try_reserve_exact(max_bytes).is_ok() {
             bytes.resize(max_bytes, 0);
@@ -135,7 +155,20 @@ impl<R: Read + Drop> JsonRanges<R> {
         }
     }
 
-    pub(crate) fn next(&mut self) -> Step {
+    pub(crate) fn next(&mut self) -> Step
+        ensures stable { self.new.committed ≡ self.old.committed }
+        ensures stopped {
+            result ≡ types.json-ranges-Step.Full ⊎ result ≡ types.json-ranges-Step.Serial ⊎
+                result ≡ types.json-ranges-Step.End → self.new.pending ≡ self.old.pending
+        }
+        ensures numbered {
+            (r : _) → result ≡ types.json-ranges-Step.Ready r →
+            self.new.pending ≡ self.old.pending ++ [ r ] ×
+            r.number ≡ min (self.old.committed.number + length self.old.pending + 1) (2 ^ usize_bits - 1) ×
+            self.old.committed.end ≤ r.start × r.start < r.end ×
+            r.end ≤ self.old.committed.end + (self.new.reader.text.end - self.new.reader.text.head)
+        }
+    {
         let r = &mut self.reader;
         if r.text.serial { return Step::Serial; }
         if !has_slot(self.pending.len(), self.max_count) { return Step::Full; }
@@ -171,7 +204,31 @@ impl<R: Read + Drop> JsonRanges<R> {
     }
 
     // Only ordered output releases the bytes, including preceding separators.
-    pub(crate) fn commit(&mut self, number: usize) -> bool {
+    pub(crate) fn commit(&mut self, number: usize) -> bool
+        ensures suffix {
+            result ≡ true → self.old.committed.end ≤ self.new.committed.end →
+            self.old.reader.text.head + (self.new.committed.end - self.old.committed.end) < 2 ^ usize_bits →
+            drop self.new.reader.text.head (take self.new.reader.text.end self.new.reader.text.bytes) ≡
+            drop (self.new.committed.end - self.old.committed.end)
+                (drop self.old.reader.text.head (take self.old.reader.text.end self.old.reader.text.bytes))
+        }
+        ensures refused { result ≡ false → self.new ≡ self.old }
+        ensures ordered {
+            (first : _) (rest : _) → self.old.pending ≡ first ∷ rest →
+            (result ≡ true ↔ first.number ≡ number) ×
+            (result ≡ true → self.new.committed ≡ first × self.new.pending ≡ rest)
+        }
+        ensures empty { self.old.pending ≡ [] → result ≡ false }
+        ensures position {
+            result ≡ true → self.old.committed.end ≤ self.new.committed.end →
+            self.old.reader.text.head + (self.new.committed.end - self.old.committed.end) < 2 ^ usize_bits →
+            self.new.reader.text.head ≡ self.old.reader.text.head + (self.new.committed.end - self.old.committed.end) ×
+            self.new.reader.text.end ≡ self.old.reader.text.end ×
+            self.new.reader.text.bytes ≡ self.old.reader.text.bytes ×
+            self.new.reader.text.input ≡ self.old.reader.text.input ×
+            self.new.reader.text.failure ≡ self.old.reader.text.failure
+        }
+    {
         let Some(&first) = self.pending.front() else { return false; };
         if first.number != number { return false; }
         let w = &mut self.reader.text;
@@ -181,7 +238,16 @@ impl<R: Read + Drop> JsonRanges<R> {
         true
     }
 
-    pub(crate) fn into_serial(self) -> Stream<Window<R>> {
+    pub(crate) fn into_serial(self) -> Stream<Window<R>>
+        ensures retained {
+            result.reader.text.inner ≡ self.reader.text ×
+            result.reader.text.unread ≡ [] × result.reader.text.behind ≡ []
+        }
+        ensures position {
+            result.reader.pos ≡ 0 × result.reader.base ≡ self.committed.end ×
+            result.reader.line ≡ self.committed.line × result.reader.line_start ≡ self.committed.line_start
+        }
+    {
         let mut stream = Stream::new(BufReader::new(self.reader.text));
         stream.reader.base = self.committed.end;
         stream.reader.line = self.committed.line;

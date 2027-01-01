@@ -68,11 +68,33 @@
     },
     {
       "id": "jq.map",
-      "reference": "§4.1, Table 5, ujq/defs.jq line 45"
+      "reference": "§4.1, Table 5, ujq/defs.jq line 45",
+      "proof": {
+        "file": "src/eval/calls.rt",
+        "function": "map_array",
+        "clause": "collection",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "mapArray"
+        },
+        "test": "eval::calls::map_collects_whole_values_before_publication",
+        "counterexample": "jq.map"
+      }
     },
     {
       "id": "jq.reduce",
-      "reference": "§4.4, Table 5"
+      "reference": "§4.4, Table 5",
+      "proof": {
+        "file": "src/eval/fold.rt",
+        "function": "reduce_turn",
+        "clause": "advance",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "reduce"
+        },
+        "test": "eval::fold::tests::reduce_advances_the_current_branch",
+        "counterexample": "jq.reduce"
+      }
     },
     {
       "id": "jq.update",
@@ -84,19 +106,63 @@
     },
     {
       "id": "jq.catch",
-      "reference": "§3.3 and §4.1, Tables 3 and 5"
+      "reference": "§3.3 and §4.1, Tables 3 and 5",
+      "proof": {
+        "file": "src/eval/product.rt",
+        "function": "catch_step",
+        "clause": "dispatch",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "tryCatch"
+        },
+        "test": "eval::product::catch_preserves_prefix_handler_input_and_stop",
+        "counterexample": "jq.catch"
+      }
     },
     {
       "id": "rjaq.stream",
-      "reference": "Refinement of §4, serial input"
+      "reference": "Refinement of §4, serial input",
+      "proof": {
+        "file": "src/main.rt",
+        "function": "serial_records",
+        "clause": "stream",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "serial"
+        },
+        "test": "tests::serial_records_preserve_prefix_and_first_failure",
+        "counterexample": "rjaq.stream"
+      }
     },
     {
       "id": "rjaq.planner",
-      "reference": "Refinement of §4, planner"
+      "reference": "Refinement of §4, planner",
+      "proof": {
+        "file": "src/planner.rt",
+        "function": "constant_default",
+        "clause": "independent",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "constantDefault"
+        },
+        "test": "planner::tests::reference::field_default_preserves_records",
+        "counterexample": "rjaq.planner"
+      }
     },
     {
       "id": "rjaq.parallel",
-      "reference": "Refinement of §4, ordered workers"
+      "reference": "Refinement of §4, ordered workers",
+      "proof": {
+        "file": "src/parallel.rt",
+        "function": "take_oldest",
+        "clause": "order",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "ordered"
+        },
+        "test": "parallel::tests::ordered_publication_stops_at_the_first_uncommitted_record",
+        "counterexample": "rjaq.parallel"
+      }
     }
   ]
 }

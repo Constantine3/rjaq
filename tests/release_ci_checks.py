@@ -2,7 +2,9 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -16,6 +18,37 @@ SHA, BASE, HEAD = "a" * 40, "b" * 40, "c" * 40
 TAG, OLD = "v0.18.0", "v0.17.0"
 DIGEST, PRIOR = "d" * 64, "e" * 64
 REF = "refs/heads/release/0.18.0"
+
+
+def spec_changes():
+    """Compare a specification edit, addition and rename against the same release base."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", tmp, *args], env=env, text=True).rstrip("\n")
+
+        git("init", "--quiet", "--object-format=sha1")
+        formula = Path(tmp, "Formula/rjaq.rb")
+        formula.parent.mkdir()
+        formula.write_text('  version "0.18.0"\n')
+        spec = Path(tmp, "specs/Lib.antt")
+        spec.parent.mkdir()
+        spec.write_text("original\n")
+        git("add", ".")
+        base = git("write-tree")
+        spec.write_text("edited\n")
+        git("add", ".")
+        yield git, base, git("write-tree")
+        spec.write_text("original\n")
+        extra = spec.with_name("Extra.antt")
+        extra.write_text("added\n")
+        git("add", ".")
+        yield git, base, git("write-tree")
+        extra.unlink()
+        spec.rename(Path(tmp, "moved.antt"))
+        git("add", "-A")
+        yield git, base, git("write-tree")
 
 
 class Events(unittest.TestCase):
@@ -58,6 +91,16 @@ class Events(unittest.TestCase):
             git.side_effect = answers
             with self.subTest(ref=ref, answers=answers), self.assertRaises(ValueError):
                 ci.target("pull_request", ref, SHA, self.pr, "")
+
+    def test_frozen_spec_changes(self):
+        for git, base, candidate in spec_changes():
+            # Only the fork point is synthetic. Git evaluates the actual pathspecs.
+            def command(*args):
+                return base if args[0] == "merge-base" else git(*args)
+
+            with self.subTest(candidate=candidate), patch.object(ci, "git", command):
+                with self.assertRaisesRegex(ValueError, r"release checks changed .*\nspecs/"):
+                    ci.freeze(base, candidate, TAG)
 
     @patch.object(ci, "git")
     def test_freeze(self, git):

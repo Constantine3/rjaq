@@ -249,6 +249,7 @@ impl States {
             });
             match result {
                 Err(Signal::Stop(_) | Signal::Output(_)) => return result,
+                Err(error) if failed_read(&error) => return Err(error),
                 Err(error) => {
                     self.pending = Some(error);
                     break;
@@ -351,7 +352,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         Expr::Path(base, path) => {
             // Resolve the base once. Each selected child receives all of the
             // index combinations, even if the first edit changes a selector.
-            let fixed = paths::prepare(base, path, input, env);
+            let fixed = paths::prepare(base, path, input, env)?;
             apply(base, input, env, &mut |child, out| {
                 let mut current = None;
                 paths::bind_indices(path, input, env, &fixed, &mut |keys| {

@@ -32,8 +32,9 @@ python3 scripts/release_branch.py cut "release/$VERSION" --sha "$CANDIDATE" --pr
 
 将小范围修复 PR 提交到 `release/*`，在 `src/` 下补充原生回归测试。
 不要把后续 `main` 的改动合入冻结分支。冻结工作流、脚本、外部测试、示例、
-构建输入和 Homebrew 的安装及测试逻辑。如果需要调整校验流程，先在 `main`
-评审，再准备新候选。已接受的修复通过另一个 PR 带回 `main`。
+构建输入（包括 `proofs/` 和 `specs/`）和 Homebrew 的安装及测试逻辑。
+如果需要调整校验流程，先在 `main` 评审，再准备新候选。
+已接受的修复通过另一个 PR 带回 `main`。
 
 每次更新都必须解决全部讨论，并在最新基线上通过 GitHub Actions 的
 `checks`、`core` 和 `release`。禁止强制推送和删除。
