@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -2676,7 +2677,11 @@ class LongLogChecks(unittest.TestCase):
                             break
                         time.sleep(.02)
                     self.assertTrue(started.exists())
-                    child = int(started.read_text())
+                    # The CLI runs below GNU time. Bind to this process before
+                    # cancellation, while it is still running and owns its PID.
+                    cli_fd = os.pidfd_open(int(started.read_text()))
+                    self.addCleanup(os.close, cli_fd)
+                    self.assertFalse(select.select([cli_fd], [], [], 0)[0], "CLI exited before cancellation")
                     proc.terminate()
                     out, error = proc.communicate(timeout=5)
                     self.assertNotEqual(proc.returncode, 0)
@@ -2685,11 +2690,9 @@ class LongLogChecks(unittest.TestCase):
                 finally:
                     if proc.poll() is None:
                         proc.kill()
-            status = Path("/proc") / str(child) / "stat"
-            try:
-                self.assertEqual(status.read_text().split()[2], "Z")
-            except FileNotFoundError:
-                pass
+            # The wrapper can exit first. Require the CLI itself to exit well
+            # before its 30-second sleep ends, whether or not it has been reaped.
+            self.assertTrue(select.select([cli_fd], [], [], 5)[0], "long-log CLI survived cancellation")
             self.assertEqual(set(root.iterdir()), {program, started})
 
     def test_unrounded_receipts(self):
