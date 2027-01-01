@@ -1,3 +1,11 @@
+from native.Bool use eqb
+from std.Bool use true, false
+from native.List use length
+from Rattle.rjaq.types use parser-Definition as ScopeDef, parser-Definition::make as Definition,
+    parser-Expr as ScopeExpr, parser-Expr::Var as ReadVar,
+    parser-Pattern::Var as Single, Id, Empty, Literal, Bind, Label as LabelExpr,
+    Break, Comma, Pipe
+from Rattle.rjaq.types use validate-Name as Name, Var as StaticVar, Label as StaticLabel, Filter as StaticFilter
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
 
 -- A callback appends one whole item. A signal terminates the current
@@ -146,3 +154,94 @@ mod _ {ℓ} {R F T E : Type 0} (read : R → Result (Option T) E → R → Type 
   Trace r h result s k =
       (done : List T) × (stop : Stop T E) × (u : R) × (j : F) ×
       Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result
+
+-- An occurrence is bound if its whole symbol belongs to the context.
+abbrev pub Visible : {S : Type 0} → S → List S → Type 0
+Visible x [] = ⊥
+Visible x (s ∷ ss) = s ≡ x ⊎ Visible x ss
+
+-- Free symbols of the resolved fragment use distinct namespaces.
+pub data ScopeSymbol : Type 0 where
+  variable : List ℕ → ScopeSymbol
+  destination : List ℕ → ScopeSymbol
+  signature : List ℕ → ℕ → ScopeSymbol
+
+abbrev pub symbol : Name → ScopeSymbol
+symbol (StaticVar n) = variable n.now
+symbol (StaticLabel n) = destination n.now
+symbol (StaticFilter n arity) = signature n.now arity
+
+abbrev pub symbols : List Name → List ScopeSymbol
+symbols [] = []
+symbols (s ∷ ss) = symbol s ∷ symbols ss
+
+-- A reference has no free symbol relative to the incoming context.
+-- Membership ignores order and duplicate declarations, but the saved
+-- context must be returned with its complete ordering and multiplicity.
+abbrev pub Fragment : {V : Type 0} → ScopeExpr V → Type 0
+Fragment Id = ⊤
+Fragment Empty = ⊤
+Fragment (Literal _) = ⊤
+Fragment (ReadVar _) = ⊤
+Fragment (Break _) = ⊤
+Fragment (LabelExpr _ g) = Fragment g
+Fragment (Bind f (Single _) g) = Fragment f × Fragment g
+Fragment (Comma f g) = Fragment f × Fragment g
+Fragment (Pipe f g) = Fragment f × Fragment g
+Fragment _ = ⊥
+
+abbrev pub Closed : {V : Type 0} → List ScopeSymbol → ScopeExpr V → Type 0
+Closed ctx (ReadVar n) = Visible (variable n) ctx
+Closed ctx (Break n) = Visible (destination n) ctx
+Closed ctx (LabelExpr n g) = Closed (ctx ++ (destination n ∷ [])) g
+Closed ctx (Bind f (Single n) g) = Closed ctx f × Closed (ctx ++ (variable n ∷ [])) g
+Closed ctx (Comma f g) = Closed ctx f × Closed ctx g
+Closed ctx (Pipe f g) = Closed ctx f × Closed ctx g
+Closed _ Id = ⊤
+Closed _ Empty = ⊤
+Closed _ (Literal _) = ⊤
+Closed _ _ = ⊥
+
+-- Formal names use the parser's leading dollar byte for value parameters.
+-- A filter parameter has arity zero regardless of the owner's arity.
+abbrev pub formal : List ℕ → ScopeSymbol
+formal (c ∷ n) = elim (eqb c 36) [ true ↦ variable n | false ↦ signature (c ∷ n) 0 ]
+formal [] = signature [] 0
+
+abbrev pub formals : List (List ℕ) → List ScopeSymbol
+formals [] = []
+formals (n ∷ ns) = formal n ∷ formals ns
+
+abbrev pub local : List ScopeSymbol → List ℕ → List (List ℕ) → List ScopeSymbol
+local ctx name args = ctx ++ (signature name (length args) ∷ formals args)
+
+-- The host supplies variables only. A completed local block exports each
+-- signature to its continuation, in declaration order, without formals.
+abbrev pub hosts : {V : Type 0} → List (List ℕ × V) → List ScopeSymbol
+hosts [] = []
+hosts (pair ∷ rest) = variable pair.0 ∷ hosts rest
+
+abbrev pub exports : {V : Type 0} → List (ScopeDef V) → List ScopeSymbol
+exports [] = []
+exports (Definition name args _ ∷ rest) = signature name (length args) ∷ exports rest
+
+-- Check actual arguments in the caller's scope, without the callee's
+-- formals. The call signature itself is resolved against the registry
+-- only if no local signature matches.
+abbrev pub FragmentArgs : {V : Type 0} → List (ScopeExpr V) → Type 0
+FragmentArgs [] = ⊤
+FragmentArgs (a ∷ rest) = Fragment a × FragmentArgs rest
+
+abbrev pub ClosedArgs : {V : Type 0} → List ScopeSymbol → List (ScopeExpr V) → Type 0
+ClosedArgs ctx [] = ⊤
+ClosedArgs ctx (a ∷ rest) = Closed ctx a × ClosedArgs ctx rest
+
+-- Record only the frames actually checked. The callback may have a
+-- constant logical state, so record the result of each individual read.
+abbrev pub Searched {ℓ} : {H T : Type 0} →
+    (H → List ℕ → T → H → Type ℓ) → (H → H → Type ℓ) →
+    List ℕ → H → List (List ℕ × T) → Option T → H → Type ℓ
+Searched read end name h [] r k = end h k × Lift {0, ℓ} (r ≡ None)
+Searched read end name h ((key, v) ∷ xs) r k =
+    (read h key v k × Lift {0, ℓ} (key ≡ name × xs ≡ [] × r ≡ Some v)) ⊎
+    ((m : _) × read h key v m × Lift {0, ℓ} (key ≡ name → ⊥) × Searched read end name m xs r k)

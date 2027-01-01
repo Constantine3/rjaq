@@ -232,6 +232,7 @@ def outputs(comparison):
     files = {BIB, *semantics.INPUTS, *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
              "src/eval/product.rt", "src/eval/update.rt", "src/eval/paths.rt",
              "src/builtins.rt", "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
+             "src/validate.rt", "src/tests.rt",
              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py",
              *(item["file"] for item in proof["bindings"].values()),
              str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}

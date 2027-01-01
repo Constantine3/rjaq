@@ -38,6 +38,14 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Static scope before input [1]"
+    ],
+    "en": "ee09cc89e74c1530bd05aa7c4afa0c474138d7e25b22be73cdd814099241f3e9",
+    "zh-CN": "2f6bd70712754827d5b7c928933f2aa2adb1bd871aab85273cdbb8cf8c90754f"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
     "en": "79ba5433566eceef958f274cb563e7186b235b0d57b9cb59deb8d4375ec02a91",
@@ -50,6 +58,14 @@
     ],
     "en": "552473f388248c2f27e4572874b3062bf94ea553bdbdf5515a11a67fcbcb29ff",
     "zh-CN": "3ae0bc8fde992dcffdabaaa1b9af0fa6d6dfe7b84f862481e526e48fafdae398"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Looking up and binding one variable [1]"
+    ],
+    "en": "24f11362d60de82726e10b62a5d11da94cc65c9ec8977b4fc519f7d8bf557d5d",
+    "zh-CN": "b1028c5caaee0039dc6785cc65ab00b01512dc5c4c54c39759c97685b2315134"
   },
   {
     "path": [

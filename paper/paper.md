@@ -171,6 +171,20 @@ The [negative controls](../tests/semantic_mutations.py) in Table 1
 introduce compilable faults such as reversing branches and swallowing a signal.
 Each must fail at the intended proof obligation.
 
+### Single-variable binding
+
+In Table 5 of [[1]](https://arxiv.org/pdf/2403.20132v2), `f as $x | g` runs the body
+on the original input. The [lookup loop](../src/eval.rt) records the frames it reads.
+Given the lexical order, [`nearest-index`](../proofs/Lib.antt) identifies the first
+matching slot even when an older frame repeats the name. Assuming finite operand runs,
+`run-bind` extends the environment for each success and forwards faults and jumps in order.
+The frame adapter and concrete payloads remain assumptions checked by source and native tests.
+
+On `[10,20]`, the [CLI case](../tests/flags.py) `(0,1) as $x | [., $x]` emits
+`[[10,20],0]` and `[[10,20],1]`. Passing the bound value as input emits `[0,0]`
+and `[1,1]` instead. Both executions exit `0`. The mutation fails `scoped`.
+This supplemental check leaves the initial 13-rule inventory unchanged.
+
 ### Catching a body error
 
 The `jq.catch` rule composes the per-result semantics in Table 5 with the fresh
@@ -229,6 +243,14 @@ remain separate obligations.
 The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
 Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
 A model alone earns no credit. We count function contracts separately.
+
+The [static validator](../src/validate.rt) checks a separate condition from
+[Appendix B](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/wf.md).
+On the resolved [`Fragment`](../specs/Lib.antt), `visit` accepts exactly the expressions
+closed in the incoming context. In `$x as $x | $x` the source still needs an outer binding.
+Success restores the original stack. Errors may leave it extended.
+Local filter checks assume the registry's response. Both admitting a variable as a label
+and ignoring arity violate `same_symbol`'s `symbol` clause. These static results add no rule credit.
 
 The [selector](../src/builtins.rt) contracts distinguish misses from unknown names.
 They cover 11 names. The guarantees for `finites` and `normals` concern only some type tags.

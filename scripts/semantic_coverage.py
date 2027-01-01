@@ -31,6 +31,10 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Keep its evidence out of both semantic coverage counts.
 LOCAL_CONTROLS = (
+    "local.binding2/bound-as-input",
+    "local.binding/lost-nearest",
+    "local.scope2/mixed-namespaces",
+    "local.scope/ignored-arity",
     "local.prepared/deferred-key-read",
 )
 INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")

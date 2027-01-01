@@ -57,6 +57,15 @@
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Proof obligations in the evaluator [1]",
+      "Single-variable binding [1]"
+    ],
+    "en": "00aa74100c21b53e109e929467b5675698eb3fb94889b408c19cbe6d64b75392",
+    "zh-CN": "1592839a7fe08114f9dbb4702b38a493ee76f8888155e4e42ef10b55574e6d74"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
       "Catching a body error [1]"
     ],
     "en": "b5a0b1ecd5bdcd138323e896cd5f274e26a27834b30b8cec580691a6e516ea31",
@@ -77,8 +86,8 @@
       "Proof obligations in the evaluator [1]",
       "Interpreting coverage [1]"
     ],
-    "en": "98ad3c016693f5754c85b3962a36f18ae85c4c4e34667c8900f9a9c10b576d70",
-    "zh-CN": "2843767983d88afb50d691c4bdfc995cc79c397cb71867d8702b8409ffc02f2b"
+    "en": "8682290df6db67c909e176635d5a69c469e5e11a2fac0e5bbc0cb52703dea5bb",
+    "zh-CN": "4dfbd5401cebe790302957d9b9bf25b3a40babad331c32227f1e379f92de9c03"
   },
   {
     "path": [

@@ -261,3 +261,31 @@ pub serial-append : {I A : Type 0} → (expand : I → Stream A) → (xs ys : Li
 serial-append expand [] ys = refl
 serial-append expand (x ∷ xs) ys =
     rw (serial-append expand xs ys, append_assoc (expand x) (serial expand xs) (serial expand ys)) refl
+
+-- Resolve a name by walking only the variable frames, newest first.
+-- This is independent of the representation of a name and of a value.
+abbrev pub frameValues : {K A : Type 0} → List (K × A) → Env A
+frameValues [] = []
+frameValues ((_, v) ∷ xs) = v ∷ frameValues xs
+
+abbrev pub Resolves : {K A : Type 0} → K → List (K × A) → ℕ → Type 0
+Resolves _ [] _ = ⊥
+Resolves name ((key, _) ∷ _) zero = key ≡ name
+Resolves name ((key, _) ∷ xs) (suc i) = (key ≡ name → ⊥) × Resolves name xs i
+
+-- A sibling's environment is the outer one. Only the body receives the
+-- extra slot. The outer input is passed on, even for a different value.
+pub bind-sibling : {A : Type 0} (x : A) (g h : Filter A) (env : Env A) (input : A) →
+    commaFilter (bindAs (λ _ _. identity x) g) h env input ≡
+    comma (g (x ∷ env) input) (h env input)
+bind-sibling x g h env input =
+    ap (λ ys. comma ys (h env input)) (pipe-left x (λ v. g (v ∷ env) input))
+
+-- Only a resolved slot is used in the correspondence. There is no claim
+-- about a parser error, a host variable or an unbound name.
+abbrev pub readSlot : {A : Type 0} → ℕ → Filter A
+readSlot i env _ = elim (lookup env i) [ some v ↦ identity v | none ↦ [] ]
+
+pub read-hit : {A : Type 0} (i : ℕ) (env : Env A) (x input : A) →
+    lookup env i ≡ some x → readSlot i env input ≡ identity x
+read-hit i env x input hit = rw hit refl

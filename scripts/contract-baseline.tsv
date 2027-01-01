@@ -136,8 +136,10 @@ src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615
 src/diagnostics.rt	impl Diagnostic::new	0	5	0	a24f2850528e20de3c597a097b5404848aa1c702004ce28333fee767918f1d7e
 src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb27347a18c4330a82987d1cde
 src/eval.rt	argument	0	2	0	df2cc0da991d306770377b202eb3b29a2dbb140b20054b2553cd12ee75f8a80e
+src/eval.rt	bind_step	0	1	1	bfcbd0f1f46ce810b063befa56e64927a7a6233e87ca4ab919289f03d75acfe9
 src/eval.rt	eval_comma	0	1	1	1bdf2f126182ff960163e18497668c099be735a3f73dd63446c56643e71fd3db
 src/eval.rt	eval_leaf	0	2	1	88dbb92dc593637cfdf005b09787b56e51aea0539c4549d961e36a5b939de5fe
+src/eval.rt	local_lookup	0	1	0	8c32305f841b4cbd8861b247c24984b2161f8f63fd55c068ed5e9b72fbdf6c8d
 src/eval.rt	pipe_step	0	1	1	5704571c5427d624ea7632da06b617d099efe8b43f89b40cf9196ae392128e4f
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
@@ -245,6 +247,16 @@ src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8
 src/unicode.rt	extend	0	6	1	6524d8a6902481f6308090236976e69d160603600d7c021e9d44c9b681623f84
 src/unicode.rt	hex_digit	0	8	1	519d1835b6175f8cd5fb6b61212b9e53450b0e5148e78c00576ded495dc30ab2
 src/unicode.rt	is_high	0	3	1	e5c6a8cac297b5d4d5e9aad5f59ecff5583e9c87be54f632c7c01a3c1f1f6e6c
+src/validate.rt	bind	0	2	0	a05dd5cd9522d95fcd10ea63db0361fd79535dbafbe4c5c99727a1715827fdca
+src/validate.rt	check	0	1	0	9af3366b306ab41f5159e551b79c1a06e8da82a35c43d6d3874f34a4ee46a655
+src/validate.rt	check_call	0	1	0	7352e6b91c9ae595ba52f4ac5e2c9a819177c6e3a63eb3475219cd5c4287c603
+src/validate.rt	check_keys	0	2	0	072871a033aabfa95f429f7e48fabb9ad0a23a206e8ea331949f963e666e3ede
+src/validate.rt	declare	0	2	0	efcfee3fda8c9fc80779cb23d39de03531e6d935ca93170fc4e71452d4a6486e
+src/validate.rt	define	0	2	0	b209e941229cd4506db28c65c6ef5fbc734a4dba4ef6635d70a510149ce7b853
+src/validate.rt	parameters	0	2	0	09cf05ab2fe99bec8c57d8e1ac4fdc0ac47f6a0d2b7833ecb8b96912aad69d94
+src/validate.rt	same_symbol	0	1	0	e6d8c50fa1a1f0db7631989d6e6cca717ce786f5cf2b0c64468bbed7304b5b09
+src/validate.rt	visible	0	1	0	d5abb3694a6fd96e3dd0302752dfe32333d7ac3cd7565b0b4d1f3034e45feb8b
+src/validate.rt	visit	0	3	0	3f5e893d358a94aba70ccbc1ded26e4b9eb55cf7ae6b8504133d1dfcc97445ee
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Add				3015e52085b817fc1693dce441caf5fb7bd88efabb542e536b75473bf1d40adb
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost AddOrZero				8bf3dd06a13fc25a1ccad3a2240be2d971ed964234fc33dc7791925c701af0e3
 src/aggregate.rt	impl std :: marker :: Model for Kind::ghost Best				c530fbfa0d5b35e96b91f4145ae9a6ca3402faabe1a8cf245c92bedb900149ab

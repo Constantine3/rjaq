@@ -353,9 +353,12 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                 })
             })
         }
-        Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| match item {
-            Ok(v) => bind(pat, v, env, &mut |ctx| each(body, input, ctx, emit)),
-            Err(signal) => emit(Err(signal)),
+        Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
+            bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                Ok((((pattern, outer, filter), original), value)) =>
+                    bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
+                Err(signal) => emit(Err(signal)),
+            })
         }),
         Expr::Def(defs, body) => each(body, input, &env.push(Binding::Functions(defs)), emit),
         Expr::If(cases, other) => condition(cases, other, input, env, emit),
