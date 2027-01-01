@@ -184,6 +184,7 @@ src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
 src/json.rt	object_key	0	1	1	c379d6cd80678dc5002dd1f337ddf247544a6e56d7bda3bde7a2ba3c94c4bc97
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
+src/json.rt	retain_path_key	0	1	1	050f46c19fe865af64efe4e14d637eb6a19dfca6a5273e318fbd4756ef4522fc
 src/json.rt	write_slot	0	1	0	f0361fb2c8000de1bd04d143fc334814b07961f0d8398c0d049f665cdc6b7a69
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
@@ -196,6 +197,10 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::sequence	0	1	1	dca
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1	55ea06fa9aecee550539ebe274abbd4b113acb4bae3b93da264e12b07305541c
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
 src/json/ranges.rt	has_slot	0	1	1	f067f536c0cea77066da2c4834bb3db9b0c2aefb20620059aa9d2eab03c586d1
+src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::commit	0	5	0	01879dac0f72459c4ade7d181b50fc4fd02988be36b315c27b8e112ee87ebe6a
+src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::into_serial	0	2	0	3618bd55d5f3a25144c15b00f447ec270cd7606f8d7bc86d1cca2dc8445d620e
+src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::new	0	1	0	200d193a3ed4fec54d44402771b4625d379485518d26b8383897dff8b2895f91
+src/json/ranges.rt	impl < R : Read + Drop > JsonRanges < R >::next	0	3	0	1632e433c6f42c80ee485eda7f2564daff6980418ad459316e200e7808295d4b
 src/json/ranges.rt	retained	0	3	1	20d55836c9f697b47a4ff73f8684301d5670d773bbdf932c6a1554bf21e2b010
 src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
@@ -223,8 +228,13 @@ src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
 src/parallel.rt	advance	0	3	1	144c7bfbb21e9de5cb5f6c0ad90b2f5e9ec20c49b7c7deea6d01c5da0ebc21b2
+src/parallel.rt	drain	0	1	0	d30a2c148e392f55ad1db12cd8696570a1ca0bbc4e5da0232f139984d658f3ae
+src/parallel.rt	finish	0	2	0	366779c4f499bf1f51024fe7f7c27f9e79afc0b3f15a838b9f4f945f825139ad
 src/parallel.rt	impl Request::bounded	0	4	1	d88fb3da6cbdeddaa158b5816b4bbd0cefa00f974cb598ac3497ef01aa269e4a
 src/parallel.rt	impl Request::new	0	3	0	1e592acbd51c72bdf37791ecb80db316f77f412a827490f3f636b6b3a8670d4a
+src/parallel.rt	reserve_slot	1	1	0	f77c96ef94f2d76deb28ed4ac23b8ad09999d3bf6e87fa62d1692180af8b5e4b
+src/parallel.rt	retire	0	3	0	1acb020749fe0ee42aab6b8a2fbf862fd7a903f99187cff7dc15e3864a1af9f8
+src/parallel.rt	take_oldest	1	1	0	68fbc60f5af75d20ad57d22069c52b3ba3b233daa7db539feb25b757709d5334
 src/parallel.rt	usable	0	1	1	bf05c138740a16f31f050b8958806b2cc0c531c5e35c8964aea992b5e6235623
 src/parallel/dispatch.rt	workers	0	4	1	34ec6539caa1402d571c6be9eb444912a01ee5e3ad02603ac88b708c3a04e107
 src/parallel/worker.rt	fits	0	1	1	2fc6b9e278335c872e3e23f41a664b3adbab68cea1c2eb17535efa79bc31ec6f
@@ -238,8 +248,11 @@ src/parser.rt	impl Lexer < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4c
 src/parser.rt	impl Lexer < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
+src/planner.rt	choose	0	1	0	f198631993a0b1ca8e41e0a327cbc392a043a6644dfdd516ad2238e2bf3a9c5a
+src/planner.rt	constant_default	0	1	1	958bd91f65fb974646c9e9eb969336f8af616303bc070e26e5a88cbeccf1c56e
 src/planner.rt	impl Plan < '_ >::strategy	0	9	1	e14279b34c19f93b4008c0a4e9960a0bec224e18db6d3359ee2788ae23f0c801
 src/planner.rt	impl Rejection::message	0	6	1	c3e9f22bf031e418b9421c83ada15798132b65241477780dbc8bbf6ba3e252a7
+src/planner.rt	projection	0	1	0	fe0f1663fd37e43537ca9800346534cef8286dcb3353dc8f760c39aaf2784b19
 src/planner/mode.rt	impl Mode::aggregate	0	4	1	9f3492e98865258efc72e8022418388036c7b1fc7d8dc0b6e93ea0c862ae7117
 src/planner/mode.rt	impl Mode::events	0	2	1	9632a19bc482cabcae4c764fe73cbc4571a01f82a7348b340772c1f134168eb8
 src/planner/mode.rt	impl Mode::group_decision	0	7	1	41e9c8a20ce5af1c8faa3b06ce3eebb8662e28c77e97a5ebc0410aabada0bca3
@@ -288,6 +301,7 @@ src/bigint/block.rt	impl std :: marker :: Model for Digit::ghost Digit				440528
 src/bigint/block.rt	impl std :: marker :: Model for Digit::ghost Value				1991138bc448547872d78388a55cdb5a9f7df56aaa5821b8501c7b662101b5a8
 src/bigint/block.rt	struct Block::ghost bounded				4108928744d899effae6096cbee0fee8740a4d58ae2444d6dec3371c41df4415
 src/bigint/block.rt	struct Digit::ghost decimal				01c067b13695bc0a90e8306dc0a941201a4ff6d9e1c4e1dff6cbec73feae523f
+src/json/ranges.rt	impl < R : Read + Drop > Read for Window < R >::ghost read_gives				c060d8ac3fd349bca7aec3e63e21a2a5dc28f5af59afe2ce5a66a61bcbc36dbb
 src/ops.rt	impl std :: marker :: Model for Value::ghost Array				c7aa03eca45ebd738b305b6fef6d7b5842c6e2fdde2c8d4a8b65ea0459eeac52
 src/ops.rt	impl std :: marker :: Model for Value::ghost Big				0077e8d9ef952d2b1aa27dd647bcd3e6b23f48edfb70afa3973bea1ec439d292
 src/ops.rt	impl std :: marker :: Model for Value::ghost Bool				91eb71da41397cd2f8b2e1338edf2c6602b7e7b04e9ec26d069cc8dbbda1dc81

@@ -48,8 +48,8 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "3cc2fa83f0c4898c77c15896d5d209e051bb39a9d1ec1cede2ac03b74a4cb157",
-    "zh-CN": "1e2baaf3298bd4e17fc528a98d4229bf4d9d69859b22e915d41deb332c2a876c"
+    "en": "7a9d2875d61c90dfc173ab6a4f1ce4d4c5911549895fb7f6f02a25764a755954",
+    "zh-CN": "361d1422cc6d80c7d4bb1c378bb4d6b7ac08bacf52f15c8848041957f49ac97e"
   },
   {
     "path": [
@@ -104,16 +104,32 @@
       "Checking jq semantics with AnTT [1]",
       "Serial execution and continuation [1]"
     ],
-    "en": "e9d281afff63a87545bf0dd2a9cc0e3cc5812bac2f5b9474d56411f1b6187c77",
-    "zh-CN": "2cb69ba4422579c3b47c7f4d4b51fc8696c661f0bd6439ab60ed5bc8b578c162"
+    "en": "30d86219a805cc4fc67e6e2208fd885d5ac36821b1dd009afbd9840244c05b12",
+    "zh-CN": "758edde9e62e6283b2350296d6c04096a3f2dbb6022115e62521856e1a13e7ec"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Ordered publication and fallback [1]"
+    ],
+    "en": "73c8b1c838b8fa4b8d70d3f8100ef5034f88878ddefeb2b6b3c02e9593988b56",
+    "zh-CN": "5dd479d357e827cedcd1212cda523c04b18ed434b0ff86129964b6741c0599f3"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Projecting one field with a default [1]"
+    ],
+    "en": "307197b499d7d199aa7e14ccdb3cb0bf0335a5389a12bf6cbb50860085b12df8",
+    "zh-CN": "0bd72b4fedc85e7cf2dd31f5ab39786c58b1284d17ef67af2f9012286c0292c9"
   },
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "997863956d5960874e9fb2467d2557fa9a67c45b47d4d9040c0b39cbf7f5d1cd",
-    "zh-CN": "322497e640782e77cf69a6a0c7543e421d95c2b17ad8b6904aafea75f27d2835"
+    "en": "1fffd5cfe3ef4abc932d79fa68daa9d1ffa2bf7315c00c0c3b3c6968ca55bf3f",
+    "zh-CN": "67f3a2737cc0b9e8674d0e292cf9623d77bd3c924c098fed07ddfb0311923f5a"
   },
   {
     "path": [

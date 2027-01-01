@@ -7,8 +7,10 @@
 ## 最高优先级 · 用 AnTT 验证 jq 语义
 
 [专项 #812](https://github.com/Constantine3/rjaq/issues/812) 依据 jaq 作者形式化的 jq 子集核验 rjaq。
-生产证明覆盖 `.`、`empty`、按序拼接、管道、有限数组上的 `map`、有限 `reduce` 的分支回放、普通的 `try … catch` 和有限 JSON 输入的串行执行。
-[语义覆盖率](semantics.zh-CN.md)为 8/13（61.54%），分母含 10 条语言规则和 3 种执行策略。
+生产证明覆盖 `.`、`empty`、按序拼接、管道、有限数组上的 `map`、有限 `reduce` 的分支回放、普通的 `try … catch`。
+执行证明覆盖有限 JSON 输入的串行读取、带常量默认值的固定字段投影，
+以及在明确的分帧与交付前提下按序提交工作线程结果并接续串行执行。
+[语义覆盖率](semantics.zh-CN.md)为 10/13（76.92%），分母含 10 条语言规则和 3 种执行策略。
 CI 仅在 AnTT 与回归检查通过后计入完整的生产证明。[函数合约 #547](https://github.com/Constantine3/rjaq/issues/547) 单独统计。
 
 ## 当前版本

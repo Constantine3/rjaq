@@ -1,11 +1,17 @@
 from native.Bool use eqb
-from std.Bool use true, false
 from native.List use length
 from Rattle.rjaq.types use parser-Definition as ScopeDef, parser-Definition::make as Definition,
     parser-Expr as ScopeExpr, parser-Expr::Var as ReadVar,
     parser-Pattern::Var as Single, Id, Empty, Literal, Bind, Label as LabelExpr,
     Break, Comma, Pipe
 from Rattle.rjaq.types use validate-Name as Name, Var as StaticVar, Label as StaticLabel, Filter as StaticFilter
+
+from RattleIntegers.Integer use pos, ℤ
+from Prim.Native.Nat use min, ◌+◌
+from std.Logic use ◌≢◌
+from Prim.Native.Nat use zero, suc
+from native.Bool use ltb
+from std.Bool use true, false
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
 
 -- A callback appends one whole item. A signal terminates the current
@@ -245,3 +251,32 @@ Searched read end name h [] r k = end h k × Lift {0, ℓ} (r ≡ None)
 Searched read end name h ((key, v) ∷ xs) r k =
     (read h key v k × Lift {0, ℓ} (key ≡ name × xs ≡ [] × r ≡ Some v)) ⊎
     ((m : _) × read h key v m × Lift {0, ℓ} (key ≡ name → ⊥) × Searched read end name m xs r k)
+
+-- Physical slots in oldest-first order. The live interval never exceeds
+-- the pool, including the worker whose result is taking longest.
+abbrev pub successor : ℕ → ℕ → ℕ
+successor count first = elim (ltb (suc first) count) [ true ↦ suc first | false ↦ zero ]
+
+abbrev pub slots : ℕ → ℕ → ℕ → List ℕ
+slots count first zero = []
+slots count first (suc n) = first ∷ slots count (successor count first) n
+
+-- The writer and the release operation may keep the same logical state.
+-- Describe every occurrence, including an unsuccessful write or release.
+abbrev pub WorkerRows : Type 0
+WorkerRows = List (List ℕ × ℤ × ℕ)
+
+abbrev pub Drains {ℓ} : {W C E : Type 0} → ℕ →
+    (W → List ℕ → Result ⊤ E → W → Type ℓ) →
+    (C → ℕ → ℕ → Result ⊤ E → C → Type ℓ) →
+    ℕ → WorkerRows → ℤ → W → C → Result ℤ E → W → C → Type ℓ
+Drains limit write commit number [] prior w c result x y =
+    Lift {0, ℓ} (result ≡ Ok prior × x ≡ w × y ≡ c)
+Drains limit write commit number (row ∷ rows) prior w c result x y =
+    ((e : _) × Lift {0, ℓ} (row.1 ≢ pos 4 × result ≡ Err e × y ≡ c) × write w row.0 (Err e) x) ⊎
+    ((mid : _) × (next : _) ×
+      (Lift {0, ℓ} (row.1 ≡ pos 4 × mid ≡ w × next ≡ prior) ⊎
+        (Lift {0, ℓ} (row.1 ≢ pos 4 × next ≡ row.1) × write w row.0 (Ok tt) mid)) ×
+      (((e : _) × Lift {0, ℓ} (result ≡ Err e × x ≡ mid) × commit c number row.2 (Err e) y) ⊎
+        ((after : _) × commit c number row.2 (Ok tt) after ×
+           Drains limit write commit (min (number + 1) limit) rows next mid after result x y)))

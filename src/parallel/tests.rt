@@ -400,3 +400,58 @@ fn empty_tail_and_unusable_descriptors_stay_serial() {
     assert_eq!(request.stats.started, 0);
     fs::remove_file(path.as_str()).unwrap();
 }
+
+#[test]
+#[unconfined]
+fn ordered_publication_stops_at_the_first_uncommitted_record() {
+    let mut ring = super::Ring { oldest: 2, pending: 0 };
+    assert_eq!(super::reserve_slot(&mut ring, 3), 2);
+    assert_eq!(super::reserve_slot(&mut ring, 3), 0);
+    assert_eq!(super::take_oldest(&mut ring, 3), 2);
+    assert_eq!(super::take_oldest(&mut ring, 3), 0);
+    assert_eq!(ring.pending, 0);
+
+    // Record 64 fails in the oldest reply. The second worker must
+    // actually fail on 65 before the first worker is allowed to run.
+    let mut rows = b"{\"n\":3}\n".repeat(63);
+    rows.extend_from_slice(b"4\n8\n{\"n\":5}\n");
+    rows.resize(65536, b' ');
+    let path = fixture("ordered-public", &rows);
+    let mut request = Request::public(2, Some(2));
+    request.delay_first = true;
+    let (status, out, error) = compare(&mut request, &["--json-errors", "-c", ".n", &path]);
+    assert_eq!((status, out), (5, b"3\n".repeat(63)));
+    assert!(error.contains("cannot index 4") && !error.contains("cannot index 8"));
+    assert_eq!((request.stats.started, request.stats.active, request.stats.joined), (2, 2, 2));
+    assert!(request.stats.late && request.stats.later_error == Some(Resume::Evaluation));
+    assert_eq!((request.stats.committed, request.stats.offset), (63, 503));
+
+    let silent = compare(&mut request, &["-c", "empty", &path]);
+    assert_eq!(silent, (0, Vec::new(), String::new()));
+    assert_eq!((request.stats.active, request.stats.committed), (2, 66));
+    assert!(request.stats.resume.is_none());
+    fs::remove_file(path.as_str()).unwrap();
+}
+
+#[test]
+fn release_follows_success_and_skips_only_silent_writes() {
+    let rows = [(b"false\n".to_vec(), 1, 5), (Vec::new(), 4, 7), (b"8\n".to_vec(), 0, 9)];
+    let mut releases = Vec::new();
+    let mut writes = Vec::new();
+    let status = super::drain(7, &rows, 4, &mut |bytes| {
+        writes.push(bytes.to_vec());
+        if bytes == b"8\n" { return Err(141); }
+        Ok(())
+    }, &mut |point| { releases.push(point); Ok(()) });
+    assert_eq!(status, Err(141));
+    assert_eq!(writes, vec![b"false\n".to_vec(), b"8\n".to_vec()]);
+    assert_eq!(releases, vec![(7, 5), (8, 7)]);
+    let mut resumes = Vec::new();
+    let reply = super::drain(7, &rows[..2], 4, &mut |_| Ok(()), &mut |_| Ok::<(), i32>(()));
+    assert_eq!(reply, Ok(1));
+    let result = super::finish(1, Some(Resume::Budget), 7, |offset| {
+        resumes.push(offset);
+        Ok::<i32, i32>(4)
+    });
+    assert_eq!((result, resumes), (Ok(1), vec![7]));
+}

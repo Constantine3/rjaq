@@ -13,6 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "planner": ("src/planner.rt", "planner-constant_default", "returns-clause-independent"),
+    "path-key": ("src/json.rt", "json-retain_path_key", "returns-clause-selected"),
     "identity": ("src/eval.rt", "eval-eval_leaf", "returns-clause-identity"),
     "empty": ("src/eval.rt", "eval-eval_leaf", "returns-clause-empty"),
     "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
@@ -21,6 +23,7 @@ TARGETS = {
     "reduce": ("src/eval/fold.rt", "eval-fold-reduce_turn", "returns-clause-advance"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
+    "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
     "scope": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
     "scope2": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
@@ -52,6 +55,9 @@ COMMITTED = "Ok(()) => {}\n                Err(error) => break Err(error),"
 REPLAY = "if read(()).ok().flatten().is_some() { let _ = apply(&value); }"
 PUSH = "map_push(out, value);"
 FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
+CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
+MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
+RELEASE = "ring.pending -= 1;\n    slot"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
@@ -63,6 +69,9 @@ MUTANTS = [
     ("reduce", "stale-accumulator", "Ok(Some(next)) => Ok(Progress::Tail(next)),",
      "Ok(Some(_)) => Ok(Progress::Tail(state)),"),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
+    ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
+    ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
+    ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
     ("prepared", "deferred-key-read",
      "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
@@ -174,6 +183,16 @@ def replayed_record(project, env):
             raise ValueError(f"missing committed-record replay on {name}: {result}")
 
 
+def lost_sibling(project, env):
+    from semantic_replay import stream_runs
+
+    build_rejected(project, env, "planner-mutant")
+    source = b'{"k":false,"sibling":42}\n'
+    for name, result in stream_runs(project / "planner-mutant", "-ec", ".k // .", source, "path"):
+        if (result.returncode, result.stdout, result.stderr) != (0, b'{"k":false}\n', b""):
+            raise ValueError(f"missing dropped sibling on {name}: {result}")
+
+
 def run(work):
     # Use Bazel's pinned driver, logic and standard library interfaces. Avoid
     # writing to the checkout, its runfiles or the developer's proof cache.
@@ -218,8 +237,11 @@ def run(work):
                 swallowed_break(project, env)
             elif kind == "stream":
                 replayed_record(project, env)
+            elif kind == "planner":
+                lost_sibling(project, env)
             namespace = "local" if kind in LOCAL else ("jq" if path.startswith("src/eval") else "rjaq")
-            print(f"{namespace}.{kind}/{label}", flush=True)
+            rule = "planner" if kind == "path-key" else kind
+            print(f"{namespace}.{rule}/{label}", flush=True)
         (project / path).write_text(sources[path])
 
 

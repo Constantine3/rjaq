@@ -3,7 +3,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import selectors
 import subprocess
+import sys
 import tempfile
 
 
@@ -120,6 +122,21 @@ CASES = {
         ("try (1,error(17),input) catch (.,input)", b'73\n75\n', b'1\n17\n73\n', "-nc", 0, b''),
         ("label $out | ((try (1,error(17),2) catch (.,break $out,9)),3)", b'', b'1\n17\n', "-nc", 0, b''),
     ],
+    "rjaq.planner": [
+        (".k // empty", b'{"k":2,"lost":77}\n{"\\u006b":{"k":null,"left":false},"ignore":4}\n'
+         b'{"k":false}\n{"k":null}\n{}\n', b'2\n{"k":null,"left":false}\n', "-ec", 0, b''),
+        (".k // empty", b'{"k":null}\n{"k":false}\n{}\n', b'', "-ec", 4, b''),
+        (".k // false", b'{"k":0}\n{}\n', b'0\nfalse\n', "-ec", 1, b''),
+        (".k // .", b'{"k":false,"sibling":42}\n', b'{"k":false,"sibling":42}\n', "-ec", 0, b''),
+        (".k? // empty", b'{"k":3}\n7\n', b'3\n', "-ec", 0, b''),
+        (".k // empty", b'{"k":17}\n{"k":9,"s":[1,]}\n{"k":3}\n', b'17\n', "-ec", 5,
+         b'{"kind":"diagnostic","line":2,"byte":14,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2: expected JSON value at byte 14",'
+         b'"status":5,"code":"invalid_input"}\n'),
+        (".k // false", b'{"k":17}\n7\n{"s":[1,]}\n', b'17\n', "-ec", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot index 7 with \\"k\\"","status":5}\n'),
+    ],
     "rjaq.stream": [
         ("(., .) | .", b'true\nfalse\n', b'true\ntrue\nfalse\nfalse\n', "-ec", 1, b''),
         ("(., .) | .", b'1\n2\n3\n', b'1\n1\n2\n2\n3\n3\n', "-ec", 0, b''),
@@ -135,6 +152,18 @@ CASES = {
          b'"message":"input starting at line 2: expected JSON value at byte 3",'
          b'"status":5,"code":"invalid_input"}\n'),
     ],
+    "rjaq.parallel": [
+        ("select(.ok) | .n", b'{"ok":true,"n":false}\n{"ok":false}\n', b'false\n'),
+        ('.n', b'{"n":3}\n4\n8\n', b'3\n', "-c", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot index 4 with \\"n\\"","status":5}\n'),
+        ('.n', b'{"n":3}\n[1,]\n4\n', b'3\n', "-c", 5,
+         b'{"kind":"diagnostic","line":2112,"byte":3,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2112: expected JSON value at byte 3",'
+         b'"status":5,"code":"invalid_input"}\n'),
+        ('("x" * .n) | length', b'{"n":2}\n{"n":1048576}\n{"n":3}\n', b'2\n1048576\n3\n'),
+        ('.n', b'{"n":3}\n{"n":7,"pad":"@window@"}\n{"n":8}\n', b'3\n7\n8\n'),
+    ],
 }
 
 
@@ -145,18 +174,63 @@ def run(program, options, query, data, files=(), cwd=None):
     )
 
 
-def stream_runs(program, option, query, data):
-    # Exercise both readers on the regular records path. A planner shortcut
-    # could preserve these bytes while bypassing the loop under test.
+def stream_runs(program, option, query, data, plan="records"):
+    # A different reader can preserve the bytes while bypassing the path under test.
     with tempfile.TemporaryDirectory() as root:
         filename = "rows.jsonl"
         (Path(root) / filename).write_bytes(data)
         for name, files, stdin in (("<stdin>", (), data), (filename, (filename,), b"")):
             flags = [option, "--json-errors"]
             explain = run(program, ["--explain", *flags], query, stdin, files, root)
-            if explain.returncode or explain.stderr or json.loads(explain.stdout)["plan"] != "records":
-                raise ValueError(f"expected records for {query!r} on {name}: {explain}")
+            if explain.returncode or explain.stderr or json.loads(explain.stdout)["plan"] != plan:
+                raise ValueError(f"expected {plan} for {query!r} on {name}: {explain}")
             yield name, run(program, flags, query, stdin, files, root)
+
+
+def planner_runs(program, option, query, data):
+    plan = "path" if query in (".k // empty", ".k // false") else "records"
+    yield from stream_runs(program, option, query, data, plan)
+    # The identity definition inhibits planner shortcuts without changing the filter.
+    control = f"def ordinary: .; ordinary | ({query})"
+    yield from stream_runs(program, option, control, data, "records")
+
+def parallel_runs(program, option, query, data):
+    # A public dispatch decision does not prove a successful launch.
+    # Before consuming any stdout, hold the coordinator on a full pipe.
+    # 2110 prefix rows produce 4220 bytes. Errors at 2112 and 2113 lie in
+    # distinct 64-row batches. The input-window case grows only its pad.
+    if sys.platform != "linux":
+        raise ValueError("ordered worker verification requires Linux procfs")
+    import fcntl
+    prefix = b'{"n":1,"ok":true}\n' * 2110
+    output = b'1\n' * 2110
+    filename = "rows.jsonl"
+    with tempfile.TemporaryDirectory() as root:
+        data = data.replace(b"@window@", b"x" * 524288)
+        (Path(root) / filename).write_bytes((prefix + data).ljust(65536, b" "))
+        for workers, tasks in ((1, 1), (2, 3)):
+            command = [program, "--threads", str(workers), "--json-errors", option, query, filename]
+            with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, pipesize=4096,
+                                  env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"}) as child:
+                try:
+                    if fcntl.fcntl(child.stdout, fcntl.F_GETPIPE_SZ) >= len(output):
+                        raise ValueError("worker witness needs a pipe smaller than the prefix")
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(child.stdout, selectors.EVENT_READ)
+                        if not ready.select(timeout=10):
+                            raise ValueError(f"no output for {command!r}")
+                    live = len(list(Path(f"/proc/{child.pid}/task").iterdir()))
+                    stdout, stderr = child.communicate(timeout=10)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                if live != tasks or not stdout.startswith(output):
+                    raise ValueError(f"{command!r}: expected prefix with {tasks} live tasks, got {live}. "
+                                     "Check procfs, CPU affinity, memory limits and worker launch.")
+                yield filename, subprocess.CompletedProcess(
+                    command, child.returncode, stdout[len(output):], stderr)
 
 
 def check(program, rule):
@@ -165,8 +239,14 @@ def check(program, rule):
         raise ValueError(f"{rule} has no replay cases")
     for query, source, expected, *overrides in cases:
         option, code, errors = overrides or ("-c", 0, b"")
-        results = (stream_runs(program, option, query, source) if rule == "rjaq.stream" else
-                   [("<stdin>", run(program, [option], query, source))])
+        if rule == "rjaq.planner":
+            results = planner_runs(program, option, query, source)
+        elif rule == "rjaq.parallel":
+            results = parallel_runs(program, option, query, source)
+        elif rule == "rjaq.stream":
+            results = stream_runs(program, option, query, source)
+        else:
+            results = [("<stdin>", run(program, [option], query, source))]
         for name, result in results:
             diagnostic = errors.replace(b"<stdin>", name.encode())
             if (result.returncode, result.stdout, result.stderr) != (code, expected, diagnostic):

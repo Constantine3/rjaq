@@ -178,7 +178,18 @@ impl Rejection {
 
 pub(crate) fn choose<'e>(
     expr: &'e Expr, vars: &Bindings, format: &str, opts: &Options,
-) -> Result<Plan<'e>, Rejection> {
+) -> Result<Plan<'e>, Rejection>
+    ensures path_default {
+        (left right : _) → (input : _) → (keys : _) → (batch : _) →
+        expr.now ≡ types.parser-Expr.Alt left right →
+        result ≡ Ok (types.planner-Plan.Regular input batch) →
+        input ≡ types.planner-Input.Path keys →
+        format.now ≡ [ 106, 115, 111, 110 ] × opts.now.seq ≡ false × opts.now.stream ≡ false ×
+        opts.now.null_input ≡ false × opts.now.slurp ≡ false × opts.now.max_groups ≡ None ×
+        opts.now.max_group_bytes ≡ None × (right ≡ types.parser-Expr.Empty ⊎
+         ((v : _) × right ≡ types.parser-Expr.Literal v × v.0 < 10))
+    }
+{
     cli_formats::check_input(format).map_err(|e| Rejection { reason: Reason::Format(e), category: "io" })?;
     if opts.max_row_bytes.is_some() && !matches!(format, "csv" | "tsv") {
         return Err(Rejection { reason: Reason::RowFormat, category: "usage" });
@@ -253,7 +264,10 @@ pub(crate) fn choose<'e>(
         "json" if opts.seq || opts.stream => Input::Events,
         _ if project => match projected {
             Some(fields) => fields,
-            None => projection(expr).map_or(Input::Records, Input::Path),
+            None => match projection(expr) {
+                Some(keys) => Input::Path(keys),
+                None => Input::Records,
+            },
         },
         "raw" | "raw0" => Input::Records,
         _ if opts.stream => return Err(Rejection { reason: Reason::StreamFormat, category: "usage" }),
@@ -308,15 +322,33 @@ pub(crate) fn object_path(expr: &Expr) -> Option<Vec<Value>> {
     mandatory_path(expr).filter(|keys| keys.iter().all(|k| matches!(k, Value::Str(_))))
 }
 
-fn projection(expr: &Expr) -> Option<Vec<Value>> {
+#[total]
+fn constant_default(right: &Expr) -> bool
+    ensures independent {
+        result ≡ true ↔
+        (right.now ≡ types.parser-Expr.Empty ⊎
+         ((v : _) × right.now ≡ types.parser-Expr.Literal v × v.0 < 10))
+    }
+{
+    match right {
+        Expr::Empty => true,
+        Expr::Literal(v) => !matches!(v, Value::Array(_) | Value::Object(_) | Value::Map(_)),
+        _ => false,
+    }
+}
+
+fn projection(expr: &Expr) -> Option<Vec<Value>>
+    ensures default_safe {
+        (left right : _) → (keys : _) → expr.now ≡ types.parser-Expr.Alt left right →
+        result ≡ Some keys →
+        (right ≡ types.parser-Expr.Empty ⊎
+         ((v : _) × right ≡ types.parser-Expr.Literal v × v.0 < 10))
+    }
+{
     // The right side of // sees the original record. Only a scalar literal
     // or the resolved builtin empty can ignore every sibling on a miss.
     if let Expr::Alt(left, right) = expr {
-        match right.as_ref() {
-            Expr::Empty => (),
-            Expr::Literal(v) if !matches!(v, Value::Array(_) | Value::Object(_) | Value::Map(_)) => (),
-            _ => return None,
-        }
+        if !constant_default(right) { return None; }
         // The path reader retains a selected array item in a one-entry map.
         // No other lookup can observe that representation on either branch.
         return mandatory_path(left);

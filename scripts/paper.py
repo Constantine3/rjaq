@@ -234,6 +234,9 @@ def outputs(comparison):
              "src/builtins.rt", "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
              "src/eval/fold/tests.rt",
              "src/validate.rt", "src/tests.rt",
+             "src/planner/view.rt", "src/planner/mode.rt", "src/planner/tests/reference.rt",
+             "src/json/ranges.rt", "src/parallel/dispatch.rt", "src/parallel/worker.rt",
+             "src/parallel/query.rt", "src/parallel/tests.rt",
              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py",
              *(item["file"] for item in proof["bindings"].values()),
              str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}

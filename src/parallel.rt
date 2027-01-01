@@ -17,6 +17,7 @@ use query::Query;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use worker::{Batch, Worker};
+ghost { from std.List use foldr };
 
 #[derive(Clone, Copy, Drop, PartialEq)]
 enum Resume {
@@ -73,6 +74,121 @@ fn advance(index: usize, count: usize) -> usize
     ensures inside { 0 < count → result < count }
 {
     if index < count && index + 1 < count { index + 1 } else { 0 }
+}
+
+// A slot remains unavailable while the coordinator waits for its reply.
+// No other thread may reserve a slot or publish a result.
+#[derive(Drop)]
+struct Ring {
+    oldest: usize,
+    pending: usize,
+}
+
+#[inline]
+fn reserve_slot(ring: &mut Ring, count: usize) -> usize
+    requires available { ring.old.oldest < count × ring.old.pending < count }
+    ensures append {
+        result < count × ring.new.oldest ≡ ring.old.oldest × ring.new.pending ≡ ring.old.pending + 1 ×
+        specs.slots count ring.new.oldest ring.new.pending ≡
+            specs.slots count ring.old.oldest ring.old.pending ++ [ result ]
+    }
+{
+    // Split at the wrap point. The unwrapped logical sum need not fit.
+    let room = count - ring.oldest;
+    let index = if ring.pending < room { ring.oldest + ring.pending } else { ring.pending - room };
+    ring.pending += 1;
+    index
+}
+
+#[inline]
+fn take_oldest(ring: &mut Ring, count: usize) -> usize
+    requires live { ring.old.oldest < count × 0 < ring.old.pending × ring.old.pending ≤ count }
+    ensures order {
+        result ≡ ring.old.oldest × ring.new.oldest < count × ring.new.pending + 1 ≡ ring.old.pending ×
+        specs.slots count ring.old.oldest ring.old.pending ≡
+            result ∷ specs.slots count ring.new.oldest ring.new.pending ×
+        ((reply : ℕ → List ℕ) (suffix : List ℕ) →
+            foldr (λ i rest. reply i ++ rest) suffix (specs.slots count ring.old.oldest ring.old.pending) ≡
+            reply result ++ foldr (λ i rest. reply i ++ rest) suffix
+                (specs.slots count ring.new.oldest ring.new.pending))
+    }
+{
+    let slot = ring.oldest;
+    ring.oldest = advance(slot, count);
+    ring.pending -= 1;
+    slot
+}
+
+// A bounded or failed reply invalidates the entire speculative tail.
+// A prior framing stop still permits draining earlier successful replies.
+#[inline]
+fn retire(ring: &mut Ring, resume: &mut Option<Resume>, reason: Option<Resume>) -> bool
+    ensures go { result ≡ true ↔ reason ≡ None }
+    ensures keep { result ≡ true → ring.new ≡ ring.old × resume.new ≡ resume.old }
+    ensures discard {
+        result ≡ false → resume.new ≡ reason × ring.new.pending ≡ 0 ×
+        ((count : ℕ) (reply : ℕ → List ℕ) (suffix : List ℕ) →
+            foldr (λ i rest. reply i ++ rest) suffix
+                (specs.slots count ring.new.oldest ring.new.pending) ≡ suffix)
+    }
+{
+    if reason.is_none() { return true; }
+    *resume = reason;
+    ring.pending = 0;
+    false
+}
+
+// Replay a single ordered reply. A zero-output row commits its input but
+// leaves the status intact. No row is released before the write and flush.
+#[inline]
+fn drain<level l, E: Drop,
+    W: FnMut(&[u8]) -> Result<(), E> + std::marker::Unconditional,
+    C: FnMut((usize, usize)) -> Result<(), E> + std::marker::Unconditional>(
+    first: usize, rows: &[(Vec<u8>, i32, usize)], prior: i32, write: &mut W, commit: &mut C,
+) -> Result<i32, E>
+    where l >= 1, logic l
+    ensures prefix {
+        specs.Drains (2 ^ usize_bits - 1)
+            (λ w bytes r x. W-FnMut.post w (record { now = bytes }) r x)
+            (λ c i end r x. C-FnMut.post c (i, end) r x)
+            first rows.now prior write.old commit.old result write.new commit.new
+    }
+{
+    let mut last = prior;
+    let mut number = first;
+    let mut rest = rows;
+    'publish: while let Some(((bytes, status, offset), tail)) = rest.split_first() {
+        if *status != 4 {
+            write(bytes)?;
+            last = *status;
+        }
+        commit((number, *offset))?;
+        number = number.saturating_add(1);
+        rest = tail;
+    }
+    Ok(last)
+}
+
+// Ownership of the whole window passes to one serial invocation on
+// resumption. An empty suffix keeps the prefix's status, including 4.
+#[inline]
+fn finish<level l, T: Drop, E: Drop,
+    F: FnOnce(T) -> Result<i32, E> + Drop + std::marker::Unconditional>(
+    prior: i32, resume: Option<Resume>, ranges: T, run: F,
+) -> Result<i32, E>
+    where l >= 1, logic l
+    ensures complete { resume ≡ None → result ≡ Ok prior }
+    ensures once {
+        resume ≢ None →
+        (tail : _) × F-FnOnce.post run ranges tail ×
+        (((e : _) → tail ≡ Err e → result ≡ Err e) ×
+         (tail ≡ Ok (pos 4) → result ≡ Ok prior) ×
+         ((n : _) → tail ≡ Ok n → n ≢ pos 4 → result ≡ Ok n))
+    }
+{
+    if resume.is_none() { return Ok(prior); }
+    let tail = run(ranges)?;
+    Ok(file_exit_status(prior, tail))
 }
 
 impl Request {
@@ -150,11 +266,11 @@ impl Request {
             let count = self.workers.saturating_mul(self.batch);
             let mut ranges = JsonRanges::new(input, self.window, count);
             let last = self.run(&mut ranges, &plan, program, opts.compact, out)?;
-            if self.stats.resume.is_none() { return Ok(last); }
-            // Only the serial evaluator may materialize an oversized value.
-            // Every worker and pending reply has already been released.
-            let tail = program.execute_stream(ranges.into_serial(), file, out, report, &mut results)?;
-            Ok(file_exit_status(last, tail))
+            // Release all workers and speculative replies before evaluating
+            // any oversized value on the original descriptor.
+            finish(last, self.stats.resume, ranges, |ranges| {
+                program.execute_stream(ranges.into_serial(), file, out, report, &mut results)
+            })
         });
         result.map_err(|e| results.error(Some(path), opts, report, e))
     }
@@ -197,13 +313,12 @@ impl Request {
     fn coordinate<R: Read + Drop>(
         &mut self, ranges: &mut JsonRanges<R>, pool: &[Worker], out: &mut dyn Write,
     ) -> Result<i32, Failure> {
-        let mut oldest = 0usize;
-        let mut pending = 0usize;
+        let mut ring = Ring { oldest: 0, pending: 0 };
         let mut end = false;
         let mut first = true;
         let mut last = 4;
-        loop {
-            while !end && pending < pool.len() {
+        'service: loop {
+            'submissions: while !end && ring.pending < pool.len() {
                 let mut batch = Batch { first: 0, rows: Vec::new() };
                 for _ in 0..self.batch {
                     match ranges.next() {
@@ -221,15 +336,16 @@ impl Request {
                     }
                 }
                 if batch.rows.is_empty() { break; }
-                let index = oldest.saturating_add(pending) % pool.len();
+                let index = reserve_slot(&mut ring, pool.len());
                 self.stats.scheduled = self.stats.scheduled.saturating_add(batch.rows.len());
-                pool[index].0.send(batch, first && pending == 0 && self.delay_first);
-                pending += 1;
-                self.stats.peak_slots = self.stats.peak_slots.max(pending);
+                pool[index].0.send(batch, first && ring.pending == 1 && self.delay_first);
+                self.stats.peak_slots = self.stats.peak_slots.max(ring.pending);
             }
+            let pending = ring.pending;
             if pending == 0 { return Ok(last); }
             if pending == pool.len() { self.stats.full = self.stats.full.saturating_add(1); }
-            let Some((slot, _)) = pool.get(oldest) else {
+            let index = take_oldest(&mut ring, pool.len());
+            let Some((slot, _)) = pool.get(index) else {
                 self.stats.resume = Some(Resume::Window);
                 return Ok(last);
             };
@@ -243,25 +359,18 @@ impl Request {
             first = false;
             let reply = slot.receive();
             self.stats.peak_reply = self.stats.peak_reply.max(reply.bytes);
-            let mut number = reply.first;
-            for (bytes, status, offset) in reply.records {
-                if status != 4 {
-                    out.write_all(&bytes).and_then(|_| out.flush()).map_err(output_error)?;
-                    last = status;
-                }
-                // The sole release point, after successful writes and flush.
+            last = drain(reply.first, &reply.records, last, &mut |bytes| {
+                out.write_all(bytes).and_then(|_| out.flush()).map_err(output_error)
+            }, &mut |(number, offset)| {
                 if !ranges.commit(number) { return Err((5, "out of order JSON range".to_string())); }
                 self.stats.committed = number;
                 self.stats.offset = offset;
-                number = number.saturating_add(1);
-            }
-            if let Some(reason) = reply.resume {
+                Ok(())
+            })?;
+            if !retire(&mut ring, &mut self.stats.resume, reply.resume) {
                 // The serial reader decides the exact error at this position.
-                self.stats.resume = Some(reason);
                 return Ok(last);
             }
-            oldest = advance(oldest, pool.len());
-            pending -= 1;
         }
     }
 }

@@ -115,7 +115,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 被拒绝的错误实现多展开一层，得到长度相同的 `[2,2,3,3]`。
 
 <!-- paper:proof -->
-**具备完整证明绑定的规则占 8/13 (61.54%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
+**具备完整证明绑定的规则占 10/13 (76.92%)。** 每项都需要 `core` 验证，部分绑定不计入分子。
 
 **表 1** 生产规则的证明绑定、回放用例与负向对照。
 
@@ -129,6 +129,8 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
 | `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
+| `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
+| `rjaq.parallel` | `take_oldest` | `order` | 5 | 1 |
 <!-- /paper:proof -->
 
 [主线 CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) 在
@@ -213,8 +215,40 @@ stop       emit(1) fault(19) fault(17)
 变异实现读取第二条记录后再次对第一条求值，无法通过循环不变量保持义务 `serial_records-records-preserved`。
 对 `1`、`2`、`3` 执行 `(., .) | .`，两种实现都输出六行且以状态码 0 退出。
 标准输入和普通文件上的逐字节比较都能区分 `1 1 2 2 3 3` 和 `1 1 1 1 3 3`。
-[规划判定](https://github.com/Constantine3/rjaq/issues/823)和
-[工作线程的提交顺序与交接位置](https://github.com/Constantine3/rjaq/issues/824)仍需单独验证。
+[规划判定](https://github.com/Constantine3/rjaq/issues/823)是独立的证明义务。
+
+### 有序提交
+
+[`rjaq.parallel`](https://github.com/Constantine3/rjaq/issues/824)要求每条已完成记录产生零个或一个结果，
+输出、编码和状态与串行求值一致。假设记录划分正确、计数不溢出、邮箱按约定传递消息且写出成功。
+[协调器](../src/parallel.rt)用 `take_oldest` 移除队首槽位。改为取下一槽位会违反 `order`。
+协调器等到队首回复后，`drain` 在提交输出后按序释放记录，也释放无输出的记录。
+若回复不完整，后续推测结果全部丢弃。
+
+[每次释放](../src/json/ranges.rt)按相邻结束偏移之差推进保留窗口起点。
+给定每条记录的局部划分，`parallel-handoff` 推导出串行接续位置。
+工作线程退出后，如需回退，`finish` 将窗口移交一次。
+已检查的 `short-handoff` 实例覆盖空后缀，以及串行求值先输出、再由错误 37 终止并屏蔽错误 53 的情况。
+[命令行对照](../tests/semantic_replay.py)在背压下观察 `--threads 1` 和 `--threads 2`
+分别启动 1 和 3 个活动任务，再比较字节、诊断和状态。
+
+### 带默认值的字段投影
+
+`rjaq.planner` 将式（5）用于单个有限的常规 JSON 对象流。设键为唯一的字符串，左操作数访问一个必需的固定根字段。
+[规划器](../src/planner.rt)的 `choose` 证明选中 `Input::Path` 的默认表达式满足投影模式的条件，
+右侧是已解析的 `empty` 或标量字面量。`.k // empty` 与 `.k // false` 都符合条件。
+[读取器](../src/json.rt)对每个成员给出保留决定。假定扫描和解码正确，`retain_path_key` 恰好选出目标键。
+[模型](../proofs/Semantics.antt)独立查找完整对象，`project-default` 证明删去其他成员后命中和默认结果不变。
+
+[证明](../proofs/Lib.antt)中的 `path-refines` 将每次读取与求值对应到投影后的记录，再用式（5）还原整条记录的结果。
+假定定位、读取错误相同，逐条求值且写出成功，则保持输出顺序、原始首错、已提交前缀和最后结果状态。
+`path-failure` 中两条记录的逻辑标签相同，读错前依次输出 `true`、`false`，最后结果状态为 1。
+该结论不含解析、固定路径提取和其他规划分支。
+
+对输入 `{"k":false,"sibling":42}`，`.k // .` 必须读取完整记录。
+允许右侧使用恒等过滤器的变异能编译，但无法通过 `independent`。
+该变异只输出 `{"k":false}`，两种执行都以状态码 0 退出。丢弃已匹配键的变异无法通过 `selected`。
+[命令行回放](../tests/semantic_replay.py)用 `--explain` 核实计划，再逐字节对照强制使用 `records` 的执行。
 
 ### 如何解读覆盖率
 
@@ -244,8 +278,8 @@ stop       emit(1) fault(19) fault(17)
 丢弃显式空值、颠倒宽度或提前完成需要计算值长度的[投影](../src/json/event_plan.rt)都会违反证明义务。
 我们在模型隐藏元素前核对它们的顺序，并用测试检查完整路径和载荷。
 
-我们单独检查[分发逻辑](../docs/semantics.zh-CN.md)。整个求值器、栈机、规划器的快速路径、不终止的计算、解析、
-消费方状态之外的副作用、工作线程调度和完整的更新规则仍有待证明。
+我们单独检查[分发逻辑](../docs/semantics.zh-CN.md)。整个求值器、栈机、规划器的其他快速路径、不终止的计算、解析、
+消费方状态之外的副作用、邮箱同步、调度公平性和完整的更新规则仍有待证明。
 
 在表 7 的 `break` 情形中，[`target_exit`](../src/eval/update.rt) 将目标中的标签名交给词法查找函数。
 假设查找得到标识符 `k`，返回值就是 `Err(Break k)`。
@@ -318,10 +352,9 @@ stop       emit(1) fault(19) fault(17)
 就能保留有序前缀和首个错误。对本次测量的 JSON Lines 负载，
 提前完成整个任务可能要付出首条结果更晚到达、峰值内存更高的代价。
 
-假设串行消费方在一个前缀之后停止。有序并行实现必须恰好提交同一个前缀一次，返回相同的信号，
-并丢弃预先算出的后续结果。特别是当超长记录触发回退时，恢复执行的第一条记录必须紧接最后提交的记录，
-不能遗漏或重复。要证明读取器位置满足前提，需要建立联系工作线程偏移量、已缓冲结果与已提交前缀的不变量。
-计时实验本身无法给出这个不变量。
+对于逐条独立求值的有限文件，按序释放不变量将工作线程的偏移量与已提交的精确前缀联系起来。
+这一关系解释了回复或输入窗口达到上限时，如何在接续执行中避免丢失或重复记录。
+计时实验单独考察这一策略的成本。
 
 ## 复现方法
 

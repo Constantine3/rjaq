@@ -136,7 +136,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 `[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 8/13 (61.54%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 10/13 (76.92%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -150,6 +150,8 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
 | `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
+| `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
+| `rjaq.parallel` | `take_oldest` | `order` | 5 | 1 |
 <!-- /paper:proof -->
 
 [Main CI](https://github.com/Constantine3/rjaq/actions/runs/52970841733) verified the first four rules
@@ -248,9 +250,47 @@ A mutant reads the second record and applies the first again. It fails the loop
 preservation obligation `serial_records-records-preserved`. For `(., .) | .`
 on `1`, `2` and `3`, both runs print six lines and exit 0. Byte comparisons on stdin
 and a regular file distinguish `1 1 2 2 3 3` from `1 1 1 1 3 3`.
-[Plan eligibility](https://github.com/Constantine3/rjaq/issues/823) and
-[worker ordering and handoff](https://github.com/Constantine3/rjaq/issues/824)
-remain separate obligations.
+[Plan eligibility](https://github.com/Constantine3/rjaq/issues/823) is a separate obligation.
+
+### Ordered publication
+
+For [`rjaq.parallel`](https://github.com/Constantine3/rjaq/issues/824), each completed record must
+agree with serial evaluation on zero or one output, its encoding and status. Assume valid framing,
+bounded counters, faithful mailboxes and successful writes. In the [coordinator](../src/parallel.rt),
+`take_oldest` removes the oldest live slot. Choosing its successor fails `order`.
+The coordinator waits for that reply. `drain` releases consecutive records after publication,
+including silent records. An incomplete reply discards all later speculation.
+
+Each [release](../src/json/ranges.rt) advances the retained head by the difference between successive
+end offsets. Given one local framing step per record, `parallel-handoff` derives the serial cut.
+After the workers join, `finish` transfers the window once on fallback.
+The checked `short-handoff` instance covers an empty suffix and a serial visit emitting before
+error 37 suppresses error 53. [CLI controls](../tests/semantic_replay.py) observe 1 and 3 live tasks
+under backpressure with `--threads 1` and `--threads 2`, then compare bytes, diagnostics and status.
+
+### Projecting a field with a default
+
+For `rjaq.planner`, specialize (5) to a finite stream of ordinary JSON objects with unique
+string keys. The left operand reads one mandatory fixed field at the root. In the
+[planner](../src/planner.rt), `choose` proves that selecting `Input::Path` for a default
+expression requires a valid projection mode and a resolved `empty` or scalar literal on the
+right. This includes `.k // empty` and `.k // false`. The [reader](../src/json.rt) makes one
+retention decision per member. Given correct scanning and decoding, `retain_path_key` selects
+exactly the requested key. The [model](../proofs/Semantics.antt) independently queries the full
+object. By `project-default`, removing other members preserves both hits and fallback results.
+
+The [proof](../proofs/Lib.antt) of `path-refines` indexes each read and visit by the projected
+record, then recovers the whole-record result by (5). Given the same positions and read errors,
+record-local evaluation and successful writes, order, original first failure, committed prefix
+and last-result status agree. In `path-failure`, two records have the same logical tag yet
+emit `true` then `false` before a read error, leaving last-result status 1. The theorem
+excludes parsing, fixed-path extraction and other planning decisions.
+
+On `{"k":false,"sibling":42}`, the filter `.k // .` needs the entire record.
+Admitting identity on the right compiles but fails `independent`. The mutant emits only
+`{"k":false}`. Both runs exit 0. Dropping a matched key fails `selected`.
+[CLI replays](../tests/semantic_replay.py) verify the plans with `--explain` and compare
+bytes against forced `records` execution.
 
 ### Interpreting coverage
 
@@ -286,8 +326,8 @@ AnTT rejects a dropped null, reversed width and premature completion of a
 We check slots before erasure and test exact paths and payloads.
 
 We check [dispatch](../docs/semantics.md) separately. The full evaluator, stack machine,
-planner shortcuts, divergence, parsing, effects outside consumer state,
-worker scheduling and the full update rule remain open.
+other planner shortcuts, divergence, parsing, effects outside consumer state,
+mailbox synchronization, scheduling fairness and the full update rule remain open.
 
 For the `break` case of Table 7, [`target_exit`](../src/eval/update.rt) passes the target name
 to the lexical lookup. Assuming it resolves to `k`, the result is `Err(Break k)`.
@@ -372,12 +412,10 @@ preserve the ordered prefix and first error when writes succeed. For the measure
 Lines workloads, earlier completion can come at the cost of a later first result and
 higher peak memory.
 
-Let a serial consumer stop after a prefix. An ordered worker implementation must
-commit the same prefix exactly once, return the same signal and discard speculative
-later results. In particular, if an oversized record forces fallback, the first
-resumed record must follow the last committed record without a gap or a duplicate.
-Discharging the reader-position assumption requires an invariant relating worker
-offsets, buffered results and the committed prefix. A timing experiment cannot provide that invariant.
+For finite record-local files, the ordered release invariant relates worker offsets
+to the exact committed prefix. It explains why a bounded reply or input window
+can hand off without losing or repeating a record. The timing experiment addresses
+the cost of this strategy independently.
 
 ## Reproducibility
 
