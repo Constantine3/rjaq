@@ -421,3 +421,45 @@ mod _ {K A F V : Type 0} (wanted : K) (matches : K → Bool)
 abbrev pub ordered : {A : Type 0} → (ℕ → List A) → List ℕ → List A → List A
 ordered batch [] suffix = suffix
 ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix
+
+-- §5.3, Table 7. For a successful indexed update, a stream contributes
+-- its first value or no value. An absent index is outside this fragment.
+abbrev pub firstChoice : {A : Type 0} → List A → Option A
+firstChoice [] = none
+firstChoice (x ∷ _) = some x
+
+abbrev pub replaceHead : {A : Type 0} → List A → Option A → List A
+replaceHead xs none = xs
+replaceHead xs (some y) = y ∷ xs
+
+abbrev pub editAt : {A : Type 0} → List A → ℕ → (A → Option A) → Option (List A)
+editAt [] _ _ = none
+editAt (x ∷ xs) zero choose = some (replaceHead xs (choose x))
+editAt (x ∷ xs) (suc i) choose = elim (editAt xs i choose) [
+    none ↦ none | some ys ↦ some (x ∷ ys) ]
+
+-- Comma composes updates. Every index is interpreted in the new array,
+-- even when two consecutive selectors have the very same index.
+abbrev pub update : {A : Type 0} → List A → List ℕ → (A → Option A) → Option (List A)
+update xs [] _ = some xs
+update xs (i ∷ rest) choose = elim (editAt xs i choose) [
+    none ↦ none | some ys ↦ update ys rest choose ]
+
+-- A definition captures the prefix ending in itself and the outer
+-- environment. Any later binding of the same symbol would shadow it.
+abbrev pub Shadows : {D K : Type 0} → (D → K) → K → List D → Type 0
+Shadows key name [] = ⊥
+Shadows key name (d ∷ ds) = key d ≡ name ⊎ Shadows key name ds
+
+abbrev pub Captured : {D K P : Type 0} → (D → K) → K → List D → P → D → List D → P → Type 0
+Captured key name defs outer selected prefix parent =
+    (before later : _) × key selected ≡ name × prefix ≡ before ++ (selected ∷ []) ×
+    defs ≡ prefix ++ later × (Shadows key name later → ⊥) × parent ≡ outer
+
+-- Table 5, def and call. One resolved nullary filter under its original
+-- lexical closure. At rank suc n a successful finite prefix precedes the
+-- one self-call of rank n. Rank zero evaluates the terminal filter.
+-- A can be an Outcome, keeping faults and jumps in the terminal stream.
+abbrev pub recursion : {S A : Type 0} → S → (S → List A) → (ℕ → S → List A) → ℕ → List A
+recursion lexical base step zero = base lexical
+recursion lexical base step (suc n) = step n lexical ++ recursion lexical base step n

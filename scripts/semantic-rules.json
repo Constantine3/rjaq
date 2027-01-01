@@ -98,11 +98,33 @@
     },
     {
       "id": "jq.update",
-      "reference": "§5, Tables 6 and 7"
+      "reference": "§5, Tables 6 and 7",
+      "proof": {
+        "file": "src/eval/update.rt",
+        "function": "edit_slot",
+        "clause": "pathless",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "update"
+        },
+        "test": "eval::update::fixed_edits_compose_on_the_current_array",
+        "counterexample": "jq.update"
+      }
     },
     {
       "id": "jq.recursion",
-      "reference": "§4.1 and §4.2, Table 5"
+      "reference": "§4.1 and §4.2, Table 5",
+      "proof": {
+        "file": "src/eval/machine.rt",
+        "function": "restart",
+        "clause": "lexical",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "recursion"
+        },
+        "test": "eval::machine::recursive_calls_restore_definition_scope",
+        "counterexample": "jq.recursion"
+      }
     },
     {
       "id": "jq.catch",

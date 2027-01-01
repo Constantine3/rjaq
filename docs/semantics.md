@@ -101,7 +101,13 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 
 ## First production proofs
 
-Semantic coverage is 10/13 (76.92%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
+branching replay of finite `reduce`, updates at fixed nonnegative array indices,
+terminating nullary self-calls in tail position and ordinary `try … catch`.
+The execution proofs cover serial evaluation on finite JSON input, single-field projection
+with a constant default and ordered worker publication with serial fallback.
+
+Semantic coverage is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -220,6 +226,36 @@ Six additional [controls](../tests/semantic_mutations.py) omit a result, keep on
 publish a partial array, reverse a pair, coerce a large integer key to text or keep a stale value.
 Each must compile and fail its own obligation. They leave the 13-rule inventory unchanged.
 
+## Unfolding a lexical self-call
+
+For `jq.recursion` the [definition and call rules in Table 5](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/semantics.md#L80-L81)
+use the bindings at the definition. The example decrements the input from `2` to `0`.
+
+```sh
+echo 2 | rjaq -c '1 as $x | def f: if . == 0 then $x else 2 as $x | . - 1 | f end; 3 as $x | f'
+```
+
+rjaq, jaq and jq print `1` and exit `0`. Keeping the previous call’s local would print `2`.
+Reading the caller’s binding would print `3`.
+
+The [model](../proofs/Semantics.antt) restricts `recursion` to a resolved nullary filter.
+Rank `0` evaluates a finite terminal stream. At rank `n + 1` the body produces a finite,
+possibly empty prefix of successes, then calls itself once at rank `n` in the same lexical environment.
+The prefix precedes every result of that call. This assumes a decreasing rank for the given input.
+
+[Definition lookup](../src/eval/calls.rt) searches a block from the end by name and arity.
+`Captured` keeps its parent and the prefix through the selected definition, excluding later matches.
+The [machine](../src/eval/machine.rt) checks nested definitions before a self-call.
+`restart` selects the original body and replaces the entire local stack with the fresh arguments.
+For no arguments the stack is empty. Induction on rank relates `FrameTrace` in both directions to
+the independent stream equation. The [`recursion-closure` theorem](../proofs/Lib.antt) combines
+lookup and unfolding under the original parent and the prefix through the selected declaration.
+The proof assumes the prefix and terminal computations realize their streams in that environment.
+
+The [source checks](../scripts/semantic_coverage.py) follow the parent chain, [dispatch](../src/eval/product.rt)
+and argument binding into the machine. These adapters and the actual input decrease are tested separately.
+The proof excludes general argument evaluation, mutual or branching recursion, divergence and fallback evaluation.
+
 ## Collecting a finite array
 
 On `[2,1,3]`, let `f` be `if . == 1 then empty else ., [.] end`. The
@@ -332,6 +368,42 @@ effects outside the observation, divergence, [lexical lookup and the optional re
 
 For `label $out | ((try (1,break $out,2) catch 9),3)`, rjaq and the pinned jaq emit only
 `1`. The pinned jq emits `1,9,3`. Swallowing the jump would emit `1,3` and still exit 0.
+
+## Updating the current array
+
+[Rule `jq.update`](https://github.com/Constantine3/rjaq/issues/825) covers a finite comma sequence of
+fixed nonnegative array indices, each valid when visited. A path-based implementation can collect
+locations on the original input. Section 5.3, Table 7 instead applies each selector to the preceding
+result. The [index operation](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/json.md#L86-L96)
+keeps the first replacement or deletes the slot for an empty stream. Repeated indices are allowed.
+
+On `[10,20,30,40]`, the [CLI replays](../tests/semantic_replay.py) give the following results.
+These four cases all exit 0 without diagnostics. The peer runs are observations.
+
+| Filter | Visited by rjaq | rjaq and jaq | jq |
+| --- | --- | --- | --- |
+| `(.[0],.[1]) \|= empty` | `10,30` | `[20,40]` | `[30,40]` |
+| `(.[1],.[0]) \|= empty` | `20,10` | `[30,40]` | `[30,40]` |
+| `(.[0],.[0]) \|= empty` | `10,20` | `[30,40]` | `[20,30,40]` |
+| `(.[0],.[0]) \|= .+1` | `10,11` | `[12,20,30,40]` | `[12,20,30,40]` |
+
+[`eval`](../src/eval.rt) dispatches `|=` to [`assign`](../src/eval/update.rt). In `apply`,
+`pipe_step` forwards each new root to the right side. `steps` reaches `indexed`, which
+resolves the current offset and calls `edit_slot`. Its callback runs `first`.
+`first_result` saves one value and issues the matching stop. The slot contract binds the selected
+value and callback states, the exact vector edit or propagated signal, and the remaining edits.
+The [proof](../proofs/Lib.antt) relates the vector [`EditTrace`](../specs/Lib.antt) in both directions
+to the independent structural [`update`](../proofs/Semantics.antt). The second edit sees the first
+result even when the first deletion moved every later element. The four witnesses check the
+visited values before projection. `edit-erasure` uses `[0,1,2]` with the repeated index `0`.
+The tags for `0` and `1` coincide. The first decision deletes and the second replaces, yielding
+`[2,2]`. Each supplied decision must match the corresponding semantic input under projection.
+Native and CLI tests check actual integers and nested payloads.
+
+The sequence proof assumes a successful updater determined by the current value, with a first result
+or a finite empty stream, and a producer that obeys a stop. Tests and source checks cover dispatch,
+the surrounding callback plumbing, failure and output. Parsing, out-of-bounds behavior, arbitrary
+selector expressions, slices, objects, external state and recursive updates remain outside this rule.
 
 ## Serial execution and continuation
 
@@ -456,6 +528,7 @@ Skipping the input and swallowing a consumer error must each fail the identity p
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
 Flattening array values one level too far must fail the map callback’s append clause.
+Keeping stale locals must fail `eval-machine-restart-returns-clause-lexical`. The faulty CLI emits `2`.
 Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
@@ -465,7 +538,8 @@ failure instead of returning it from [`key_result`](../src/eval/paths.rt).
 It must fail `dispatch` and earns no semantic rule credit.
 Accepting a sibling-dependent default must fail `independent`. Dropping a matched key must fail `selected`.
 Returning the next slot early must fail the `order` clause of `take_oldest`.
-The CLI comparisons use unverified temporary binaries for the rejected accumulator, jump, record replay and unsafe default.
+The `shifted-deletion` control removes the preceding slot when possible and must fail `pathless`.
+The CLI comparisons use unverified temporary binaries for the rejected accumulator, stale locals, jump, record replay, unsafe default and shifted deletion.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

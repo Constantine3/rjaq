@@ -6,7 +6,7 @@
           numbering: "1", number-align: center)
 #set text(font: ("New Computer Modern", "Noto Serif SC"), lang: sys.inputs.lang,
           size: 11pt)
-#set par(justify: true, leading: if zh { 0.75em } else { 0.53em }, spacing: 0.78em)
+#set par(justify: true, leading: if zh { 0.75em } else { 0.58em }, spacing: 0.78em)
 #show link: set text(fill: rgb("#173c67"))
 
 #show title: it => block(width: 100%, above: 0pt, below: 0.9em,
@@ -62,7 +62,7 @@
 
 // Recheck both layouts when the paper grows or equations stop rendering as math.
 #context {
-  assert.eq(counter(page).final().first(), 7, message: "Review preprint pagination")
+  assert.eq(counter(page).final().first(), if zh { 7 } else { 8 }, message: "Review preprint pagination")
   assert.eq(query(math.equation.where(block: true)).len(), int(sys.inputs.equations),
     message: "Missing typeset equation")
 }

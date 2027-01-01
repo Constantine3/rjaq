@@ -21,7 +21,9 @@ TARGETS = {
     "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
     "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
     "reduce": ("src/eval/fold.rt", "eval-fold-reduce_turn", "returns-clause-advance"),
+    "recursion": ("src/eval/machine.rt", "eval-machine-restart", "returns-clause-lexical"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
+    "update": ("src/eval/update.rt", "eval-update-edit_slot", "returns-clause-pathless"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
     "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
@@ -68,10 +70,12 @@ MUTANTS = [
     ("map", "extra-flatten", PUSH, FLATTEN),
     ("reduce", "stale-accumulator", "Ok(Some(next)) => Ok(Progress::Tail(next)),",
      "Ok(Some(_)) => Ok(Progress::Tail(state)),"),
+    ("recursion", "stale-locals", "*locals = bound;", "if !bound.is_empty() { *locals = bound; }"),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
     ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
     ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
     ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
+    ("update", "shifted-deletion", "items.remove(index);", "items.remove(index.saturating_sub(1));"),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
     ("prepared", "deferred-key-read",
      "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
@@ -164,6 +168,15 @@ def stale_accumulator(project, env):
         raise ValueError(f"the next row did not receive the stale accumulator: {result}")
 
 
+def stale_locals(project, env):
+    build_rejected(project, env, "recursion-mutant")
+    query = "1 as $x | def f: if . == 0 then $x else 2 as $x | . - 1 | f end; 3 as $x | f"
+    result = subprocess.run([project / "recursion-mutant", "-c", query], input=b"2\n", capture_output=True,
+                            cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (0, b"2\n", b""):
+        raise ValueError(f"expected the leaked local to expose 2: {result}")
+
+
 def swallowed_break(project, env):
     build_rejected(project, env, "jump-mutant")
     query = "label $out | ((try (1,break $out,2) catch 9),3)"
@@ -171,6 +184,15 @@ def swallowed_break(project, env):
                             cwd=project, env=env, timeout=10)
     if (result.returncode, result.stdout, result.stderr) != (0, b"1\n3\n", b""):
         raise ValueError(f"expected the swallowed break to expose 3: {result}")
+
+
+def shifted_deletion(project, env):
+    # Both implementations succeed and emit one array of the same length.
+    build_rejected(project, env, "update-mutant")
+    result = subprocess.run([project / "update-mutant", "-c", "(.[0],.[1]) |= empty"],
+                            input=b"[10,20,30,40]\n", capture_output=True, cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (0, b"[30,40]\n", b""):
+        raise ValueError(f"expected the shifted edit to delete the previous slot: {result}")
 
 
 def replayed_record(project, env):
@@ -233,10 +255,14 @@ def run(work):
             rejected(kind, bridge, result.returncode, result.stdout)
             if kind == "reduce":
                 stale_accumulator(project, env)
+            elif kind == "recursion":
+                stale_locals(project, env)
             elif kind == "catch":
                 swallowed_break(project, env)
             elif kind == "stream":
                 replayed_record(project, env)
+            elif kind == "update":
+                shifted_deletion(project, env)
             elif kind == "planner":
                 lost_sibling(project, env)
             namespace = "local" if kind in LOCAL else ("jq" if path.startswith("src/eval") else "rjaq")

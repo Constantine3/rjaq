@@ -48,8 +48,8 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "7a9d2875d61c90dfc173ab6a4f1ce4d4c5911549895fb7f6f02a25764a755954",
-    "zh-CN": "361d1422cc6d80c7d4bb1c378bb4d6b7ac08bacf52f15c8848041957f49ac97e"
+    "en": "056b6bb567a0b3096658b5aab66ddcd169e6fe2bf174c57dc0caa563fa1dce90",
+    "zh-CN": "aa6007dd8a1e6ba43279514b6daecbf2f8cce09d1e748655ce3ada64b28f1a2d"
   },
   {
     "path": [
@@ -78,6 +78,14 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Unfolding a lexical self-call [1]"
+    ],
+    "en": "b91483eb7e8fbf9031ff7d7f51c590415fc77f147c1cb8be677e0ca49245d2ac",
+    "zh-CN": "d22a67d15203b70a6ae05604071e0f180fae76fb9103174228b51e3a9cb6f2e2"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "Collecting a finite array [1]"
     ],
     "en": "9ccbbb8ea0167ead480deeb879dcd6a58562e05e09596e6f30614684c968df99",
@@ -98,6 +106,14 @@
     ],
     "en": "5132aaab9af2ef5e77d91a5e8f0f380e6ea5aee8f36ac7f4e1cac1ca7752b371",
     "zh-CN": "7dc898695caf983a8a339c1c6299e495ed3db8bfe7ec6761f282754965ea82de"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Updating the current array [1]"
+    ],
+    "en": "25cf70ead2cf5b64edcabd4ff22750b08d019194f2f441562acf9f0e20751ceb",
+    "zh-CN": "d1dbe9265c6bdb7fda634f93a7af89aa1c076ca3ca4fe596ea5ecd6b0effd472"
   },
   {
     "path": [
@@ -128,8 +144,8 @@
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "1fffd5cfe3ef4abc932d79fa68daa9d1ffa2bf7315c00c0c3b3c6968ca55bf3f",
-    "zh-CN": "67f3a2737cc0b9e8674d0e292cf9623d77bd3c924c098fed07ddfb0311923f5a"
+    "en": "f99a1ed5e321ee4492480f1be4418cf1cc1ecb5f6196abaafd470a7c7edc594c",
+    "zh-CN": "89f4c2d3bc4b3ff91ab0a392a44be39d33fad44254490807c07062786df1f42b"
   },
   {
     "path": [
