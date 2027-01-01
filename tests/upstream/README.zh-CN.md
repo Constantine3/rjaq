@@ -47,6 +47,62 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 并要求命令成功退出。由于有两个示例会持续读取 `yes` 生成的无界输入，
 运行 shell 示例时每个进程的地址空间上限为 1 GiB。
 
+## 用 ujq 与命令行工具对照
+
+运行 `python3 scripts/ujq_replay.py` 即可离线核对[原始记录](ujq.jsonl)和[工具身份](ujq-tools.json)。
+2027-01-01，我们在 Linux x86-64 上复跑了上述 579 个示例中的 26 个，并补充了 12 个小用例。
+五个对照程序为 rjaq 稳定版、[#860](https://github.com/Constantine3/rjaq/issues/860) 所引的开发快照、
+复跑时的主线快照、jq 和 jaq。三个 rjaq 程序报告相同的版本号，可用提交和可执行文件摘要区分。
+
+语法和行为的兼容目标以[官方 jq](https://jqlang.org/manual/v1.8/) 为准。ujq 用于研究模型。
+若其他程序一致却与 jq 不同，保留反例，先核对 jq 行为，再确定证明义务或更改默认行为。
+
+每个对照程序通过标准输入接收 `null` 和一个换行符，并运行 `-c FILTER`。
+[ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq)
+的初始输入是 null。我们在过滤器前拼接它的库，调用它固定的 jaq 解析器，再把语法树交给 Haskell 求值器。
+由于和 jaq 共享解析器，这项对照无法独立验证解析。解析器、手册语料和已发布的 jaq 分别固定。
+每条记录按顺序比较退出码、标准输出和标准错误。无输出与输出一个 null 有区别。
+仅凭命令行输出前缀无法观察所有内部事件。
+
+38 个过滤器生成了 37 棵不同的语法树。第 80、81 例分别为 `(1, error, 2)?`
+和 `try (1, error, 2)`，传给后续转换步骤的语法树相同。
+六个程序在 28 个用例上的记录完全一致。例如，手册第 84 例依次输出 `1,3,2,3`，
+第 152 例的嵌套标签留下 `1,2,4`。其余十例保留了下列差异。
+
+| 用例 | 观察结果 |
+| --- | --- |
+| 41、42 | 这份 ujq 库缺少 `null` 和 `tobytes` 符号，仍可用 `.` 读取初始输入 null。jq 也拒绝 `tobytes`。 |
+| 45 | 用 `-1` 访问 `[1,2,3]`，ujq 返回 null，五个对照程序返回 `3`。 |
+| 51、`division` | ujq 对指定上下界的切片和字符串除法报错，其值运算支持的范围较小。 |
+| `prefix`、`fault`、`conditional` | 成功前缀一致。ujq 把带引号的错误写到标准输出并以 1 退出。对照程序把诊断写到标准错误并以 5 退出，jq 的诊断文本不同。 |
+| `protected` | 遇到 `try break $o catch 9`，jq 输出 `1,9,2`，其余程序把控制权交给标签，只输出 `1`。 |
+| `order` | 运行 `[(1,2) + (10,20)]`，jq 输出 `[11,12,21,22]`，其余程序输出 `[11,21,12,22]`。 |
+
+数字编号表示从 1 开始的手册用例。具名用例单独检查一个构造或对照两种写法，包括 `select` 和条件展开。
+规则编号标明需要审查的对象。结果一致不增加证明计数。[第 6 节和附录 C](https://arxiv.org/pdf/2403.20132v2#page=21)
+说明了参考实现的范围。表 10 摘自表 5。这里从表 8 的工作负载中取一个小规模更新示例，不计时。
+其余 553 个手册用例未分类。本次对照排除了模块加载、外部 I/O、多条输入记录和其余扩展值格式。
+
+### 用本地可执行文件复跑
+
+要实际运行对照，先按上文生成 `manual.tests`，再按身份文件中的名称把五个程序放在 `$BINS` 下。
+已发布的工具使用记录中的发布资产。对于两个固定的 rjaq 源码快照，分别在对应工作树中运行
+`./scripts/setup.sh` 和 `cmp bazel-bin/rjaq bazel-bin/rjaq.verdict`，然后复制可执行文件。
+使用记录中的工具链，从仓库根目录运行下列命令。仅这个可选的重建步骤需要参考源码及其依赖。
+
+```sh
+git clone https://github.com/01mf02/jq-lang-spec "$SPEC"
+git -C "$SPEC" checkout --detach 3fb46fd9803f924efae5fb1c37a1853edb2cc861
+git -C "$SPEC" submodule update --init jaq
+(cd "$SPEC/jaq/jaq-core" && cargo build --locked --example parse)
+(cd "$SPEC/ujq" && ghc -dynamic -W -O Main.hs)
+python3 scripts/ujq_replay.py --replay "$SPEC" "$BINS" out/upstream/manual.tests
+```
+
+复跑时会检查源码提交、手册摘要、每个可执行文件的摘要、每次解析的结果和所有运行记录。
+调试路径和动态库路径可能影响本地解析器与求值器的摘要。仅对这两项本地构建使用 `--rebuilt`。
+该选项会报告新摘要，仍要求使用原有的五个对照程序，并保留已复核的原始记录。
+
 ## 原版 Makefile
 
 用 `--docs` 让待测程序参与上游文档的完整构建。这需要 GNU Make、sed、标准 Unix 工具和

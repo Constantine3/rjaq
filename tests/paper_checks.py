@@ -183,6 +183,16 @@ class Papers(unittest.TestCase):
         self.enterContext(patch.object(pdf, "load_comparison"))
         self.enterContext(patch.object(paper, "update"))
 
+    def test_latest_dated_study_sets_the_pdf_epoch(self):
+        evidence = {"schema": 1, "worker_experiment": {"date": "1970-01-02"},
+                    "stable_latency": None, "sha256": {}, "comparison": {"date": "1970-01-03"}}
+        self.assertEqual(pdf.measurement_epoch(evidence), 172800)
+        evidence["stable_latency"] = {"date": "1970-01-04"}
+        self.assertEqual(pdf.measurement_epoch(evidence), 259200)
+        evidence["comparison"] = {"date": "invalid"}
+        with self.assertRaises(ValueError):
+            pdf.measurement_epoch(evidence)
+
     def test_pinned_cache(self):
         url = "https://example.invalid/typst"
         target = self.stage / "typst"

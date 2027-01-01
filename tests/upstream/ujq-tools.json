@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "observed": "2027-01-01",
+  "platform": "x86_64-unknown-linux-gnu",
+  "paper": "https://arxiv.org/pdf/2403.20132v2",
+  "reference": {
+    "url": "https://github.com/01mf02/jq-lang-spec",
+    "revision": "3fb46fd9803f924efae5fb1c37a1853edb2cc861",
+    "ujq_tree": "2edfa27672d3f7e3ec8afb8871fb612fa13316bb",
+    "defs_sha256": "7b7b1002f8368e4ee1abdfba284d6cdec7b65a6a505b9b8328ca156de5977b37",
+    "parser_revision": "80a0dc0223324749fcf6ad4cef1f6732a00bfeaa",
+    "lock_sha256": "90880e729c1049b088e3d5d5d1a68dd6e50a8fd97c64b3f57e57af7541fbdd39",
+    "ghc": "9.4.8",
+    "ghc_archive": "https://downloads.haskell.org/ghc/9.4.8/ghc-9.4.8-x86_64-fedora33-linux.tar.xz",
+    "ghc_archive_sha256": "cc90dc1969af7e1d45b2c086602cea6cc92c2a770913a8c0e28570ca855ece5a",
+    "rustc": "1.101.0 (4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25)",
+    "cargo": "1.101.0 (6b5fa4792 2026-12-16)",
+    "build": [
+      "cd jaq/jaq-core && cargo build --locked --example parse",
+      "cd ujq && ghc -dynamic -W -O Main.hs"
+    ],
+    "parse_sha256": "9b2ac308ef2b60a8fcc8d2994b8916a005e176947f1a76cb555f8c75786ba0af",
+    "ujq_sha256": "8331198041e530fbeb658715e79f673b5fc3cb3a46424affab646e0794951e26"
+  },
+  "corpus": {
+    "url": "https://github.com/01mf02/jaq",
+    "revision": "6ff4cef8c8ed6ad4bcf6684771e5776786896cfc",
+    "suite": "docs/jq-tests.jq",
+    "cases": 579,
+    "sha256": "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90"
+  },
+  "rjaq_build": {
+    "command": "./scripts/setup.sh",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+    "compared_with_verdict": [
+      "development",
+      "main"
+    ]
+  },
+  "cli": {
+    "stable": {
+      "tag": "v0.19.0",
+      "revision": "6b93175074145b2d890e7037ca9c07d5dcbbdc05",
+      "url": "https://github.com/Constantine3/rjaq/releases/download/v0.19.0/rjaq-linux-x86_64",
+      "formula_sha256": "bf2ed45d3222162bb75891b4bccd7f9bfd516bbd3851782c781164482badeae8",
+      "sha256": "649d7c5bd804411583295a50d10bdac29aca4d632bfb7d2eb65a86ddd3ded4b5",
+      "version": "rjaq 0.19.0"
+    },
+    "development": {
+      "revision": "ffc2f03213f39011222f466b38b69fe121472377",
+      "tree": "a5d393c0b9d9f7c87139d54be8ed95f8bdf1d0f1",
+      "sha256": "1c036dd0c18cd17526f0cf26893dc5cb5958c8659bf33f5864c52317c643c9c7",
+      "version": "rjaq 0.19.0"
+    },
+    "main": {
+      "revision": "536b03514b561311959ae4e358d7f9476ff39c49",
+      "tree": "8d503b2979cf2238029acbca05fff2d5b165ce4d",
+      "sha256": "e121da384c40b43f97cd8897cedfb98be50f1771318ce9446c9dd7f6efbae468",
+      "version": "rjaq 0.19.0"
+    },
+    "jq": {
+      "tag": "jq-1.8.2",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "revision": "34f7186b86743a083a589741b6cea95293524108",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "version": "jq-1.8.2"
+    },
+    "jaq": {
+      "tag": "v3.2.0",
+      "url": "https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-gnu",
+      "revision": "0ee33bbcf44aed00c91748071e5031e8a5410339",
+      "sha256": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "version": "jaq 3.2.0"
+    }
+  }
+}

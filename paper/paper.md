@@ -475,6 +475,15 @@ and computation vary together, so the contrast cannot isolate their individual c
 
 ## External checks and limitations
 
+We [replayed](../tests/upstream/README.md) 26 jaq manual examples and 12 probes on
+2027-01-01. ujq, jq, jaq and three rjaq builds agreed on stdout, stderr and
+status in 28 cases. Of the 10 differences, two illustrate why jq decides
+compatibility. For `[(1,2) + (10,20)]` and `label $o | 1, (try break $o catch 9), 2`,
+jq gave `[11,12,21,22]` and `1,9,2`. The other five gave `[11,21,12,22]` and
+`1`. All emitted `7,8` for `(7, error("left")) | (., . + 1)`, then ujq quoted the
+error on stdout and exited 1. The others used stderr and exited 5.
+ujq shares jaq’s parser and simplifies value operations. This comparison adds no proof.
+
 <!-- paper:stable -->
 On 2026-12-31 a separate stable-release experiment ran `.usage.total_tokens` on 40,000 records from stdin with 7 tools and 100 measured trials each. For rjaq the first result took 0.726/0.794 ms and completion took 57.177/61.525 ms (median/95th percentile). The [full comparison](../docs/stable-comparison.md) includes individual runs. This sample cannot estimate a speedup for the development build.
 <!-- /paper:stable -->
