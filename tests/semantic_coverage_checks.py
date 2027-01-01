@@ -75,6 +75,7 @@ def data(manifest=MANIFEST):
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
                            b'print("local.prepared/deferred-key-read")\n'
+                           b'print("local.protected/bypassed-product")\n'
                            b'print("local.scope/ignored-arity")\n'
                            b'print("local.scope2/mixed-namespaces")\n'
                            b'print("local.binding/lost-nearest")\n'
@@ -429,6 +430,16 @@ class Bindings(unittest.TestCase):
         sc.dispatch(declarations, product, "each", """
             Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
                 bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value))
+                        if matches!(pattern, Pattern::Parts(_)) => {
+                        let mut downstream = false;
+                        let outcome = bind(pattern, value, outer, &mut |ctx| {
+                            let status = each(filter, original, ctx, emit);
+                            downstream = status.is_err();
+                            status
+                        });
+                        finish_binding(outcome, downstream, &mut |event| emit(event))
+                    }
                     Ok((((pattern, outer, filter), original), value)) =>
                         bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
                     Err(signal) => emit(Err(signal)),
@@ -524,6 +535,25 @@ class Bindings(unittest.TestCase):
              "catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) true"),
         ])
 
+    def test_terminal_jump_only_in_pre_fix_parent(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        path = "src/eval/product.rt"
+        product = sources[path].decode()
+        start = product.index("let result = each(body, input, env, &mut |item| match item {")
+        end = product.index("catch_step(result, downstream,", start)
+        product = product[:start] + """let result = eval(body, input, env, &mut |v| {
+                try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
+            });
+            """ + product[end:]
+        sources[path] = product.encode()
+        with self.assertRaises(ValueError):
+            sc.inventory(inputs, sources, previous=True)
+        sources[path] = product.replace("fn try_signal<", "fn other<").encode()
+        self.assertTrue(sc.inventory(inputs, sources, previous=True)["jq.catch"].full)
+        with self.assertRaises(ValueError):
+            sc.inventory(inputs, sources)
+
     def test_live_catch(self):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
@@ -541,6 +571,17 @@ class Bindings(unittest.TestCase):
             (product, "let result = emit(value);", "let result = emit(value).or(Ok(()));"),
             (product, "assert!(matches!(result, Err(Signal::Error(Value::Int(17)))))", "assert!(result.is_err())"),
             (product, "try_emit(v, &mut downstream", "try_emit(input, &mut downstream"),
+            (product, "try_signal(s, &mut downstream", "skip_signal(s, &mut downstream"),
+            (product, "try_emit(id, downstream, jump)", "Err(Signal::Break(id))"),
+            (product, "F-FnMut.post jump.old id result jump.new", "jump.new ≡ jump.old"),
+            (product, "assert_eq!(trace, vec![1, -31, 73]);", "assert!(!trace.is_empty());"),
+            (sc.BRIDGE, "JumpSent g.F-FnMut.post", "JumpSent other"),
+            (sc.BRIDGE, "JumpRecord reply h (jump i) r k = r ≡ reply × k ≡ h ++ (i ∷ [])",
+             "JumpRecord reply h (jump i) r k = r ≡ reply × k ≡ h"),
+            (sc.BRIDGE, "inl (step.0, inl step.1.0, run-catch", "inl (step.0, inl step.1.0, other"),
+            (sc.BRIDGE, "catch-reject : Run", "missing-reject : Run"),
+            (sc.BRIDGE, "catch-continue : Run", "missing-continue : Run"),
+            (sc.REPLAY, "try (input,break $o,input) catch 9", "try (input,break $o) catch 9"),
             (product, "catch_step(result, downstream,", "catch_step(result, false,"),
             (product, "each(catch, &catch_value(v, &mut catch_message)", "each(catch, input"),
             (product, "downstream.new ≡ true ↔ result ≢ Ok tt", "downstream.new ≡ true"),

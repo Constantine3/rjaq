@@ -82,7 +82,7 @@ def compare(before, after, summary=None):
         raise ValueError("postcondition coverage decreased. Review new functions and lost guarantees.")
 
 
-def semantic_snapshot(revision, repo):
+def semantic_snapshot(revision, repo, *, previous=False):
     data = files(revision, repo, paths=semantic.INPUTS + printed.INPUTS)
     if semantic.RULES not in data:
         # Old trees and synthetic histories predate the entire inventory.
@@ -91,18 +91,18 @@ def semantic_snapshot(revision, repo):
             raise ValueError(f"{revision} missing {semantic.RULES}")
         return None, None
     sources = files(revision, repo)
-    rules = semantic.inventory(data, sources)
+    rules = semantic.inventory(data, sources, previous=previous)
     if printed.MANIFEST not in data:
         if printed.CHECKER in data or b"PRINTED_CASES" in data[semantic.REPLAY]:
             raise ValueError(f"{revision} missing {printed.MANIFEST}")
         return rules, None
     if printed.CHECKER not in data:
         raise ValueError(f"{revision} missing {printed.CHECKER}")
-    return rules, printed.review(data, sources, rules)
+    return rules, printed.review(data, sources, rules, previous=previous)
 
 
 def semantic_delta(base, head, repo=None):
-    before, previous_rows = semantic_snapshot(base, repo)
+    before, previous_rows = semantic_snapshot(base, repo, previous=True)
     after, current_rows = semantic_snapshot(head, repo)
     change = semantic.compare(before, after)
     rows = printed.compare(previous_rows, current_rows)

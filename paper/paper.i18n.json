@@ -50,8 +50,8 @@
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Proof obligations in the evaluator [1]"
     ],
-    "en": "768a99e900717d08f978d20e6e90c8c1667038d53613be55981360fcf71cf2ed",
-    "zh-CN": "add662b64ac4dff69870a44ed75fe9b0cd0f23315199f75d1093ee0dc5582677"
+    "en": "74c8d3768a5c290d353307f02b350f08e4872bbe3b0241a45c7e6f5d85a554ea",
+    "zh-CN": "b3db68ea943dd3f16f8d16680c5612c8a423e790c42854391af0971b2e03db49"
   },
   {
     "path": [
@@ -86,8 +86,8 @@
       "Proof obligations in the evaluator [1]",
       "Catching a body error [1]"
     ],
-    "en": "b5a0b1ecd5bdcd138323e896cd5f274e26a27834b30b8cec580691a6e516ea31",
-    "zh-CN": "c2e7a366276353ae03af302d7825271d180d7842e93589e47873d282bdf64a55"
+    "en": "9af20af797419c92c397c0925b87a6f99b905c14945d2e936930f39108555ecf",
+    "zh-CN": "71bd2040f2e0c39510854e40d6423f36a1dbca06efe09bb6317fbd958a328916"
   },
   {
     "path": [
@@ -124,6 +124,15 @@
     ],
     "en": "2f101fd40e55546f30ce10ee51ee8ed5df782611391c79d947109cf5988ad4a3",
     "zh-CN": "a3665e2277d108fa4e274022660ef9e603c3dbfcbf82c55fbd54136d434981c9"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Destructuring before the body runs [1]"
+    ],
+    "en": "0cc70920997a9caf7870c0ee770cd6d94e259fab9fca720ca38b30239cadaf08",
+    "zh-CN": "c2af5d4f57303d254e2e1b95d5d8e6b1be4fe79a0a884de75afe6fe4e9b8ff11"
   },
   {
     "path": [

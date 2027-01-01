@@ -138,7 +138,7 @@ def controls(raw, evidence):
                     f"{row} missing or misdirected control {control}")
 
 
-def binding(declarations, native, model, bridge, examples):
+def binding(declarations, native, model, bridge, examples, *, previous=False):
     # The printed binding row is independent of the 13 initial IDs. Inspect
     # the whole route, including the original input and the lexical frame.
     path = "src/eval.rt"
@@ -163,9 +163,25 @@ def binding(declarations, native, model, bridge, examples):
             })
         }),
     """)
-    sc.dispatch(declarations, "src/eval/product.rt", "each", """
+    # A prior tree can predate separate destructuring. Only allow the
+    # reviewed guard for parts before the single-variable request.
+    product = "src/eval/product.rt"
+    parts = """
+                Ok((((pattern, outer, filter), original), value))
+                    if matches!(pattern, Pattern::Parts(_)) => {
+                    let mut downstream = false;
+                    let outcome = bind(pattern, value, outer, &mut |ctx| {
+                        let status = each(filter, original, ctx, emit);
+                        downstream = status.is_err();
+                        status
+                    });
+                    finish_binding(outcome, downstream, &mut |event| emit(event))
+                }
+    """ if not previous or (product, "finish_binding") in declarations else ""
+    sc.dispatch(declarations, product, "each", """
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
             bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+    """ + parts + """
                 Ok((((pattern, outer, filter), original), value)) =>
                     bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
                 Err(signal) => emit(Err(signal)),
@@ -231,7 +247,7 @@ def binding(declarations, native, model, bridge, examples):
                 replay="eval.bind", cases=len(examples), controls=[BIND_CONTROL])
 
 
-def review(data, sources, rules):
+def review(data, sources, rules, *, previous=False):
     sections = parse(data[MANIFEST])
     for zh, page in enumerate(PAGES):
         lines = data[page].decode().splitlines()
@@ -248,7 +264,7 @@ def review(data, sources, rules):
             declarations = {}
             rt.inventory_sources(sources, declarations=declarations)
             item = binding(declarations, native_loss.inventory(sources), sc.blocks(data[sc.MODEL]),
-                           sc.blocks(data[sc.BRIDGE]), extra[key])
+                           sc.blocks(data[sc.BRIDGE]), extra[key], previous=previous)
         else:
             # The initial checker has already validated the precise equation,
             # live arm, generated proof and concrete witnesses for these IDs.

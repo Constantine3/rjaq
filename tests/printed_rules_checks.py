@@ -108,6 +108,8 @@ class PrintedRules(unittest.TestCase):
             ("src/eval.rt", "eval(filter, original, ctx, emit)", "eval(filter, value, ctx, emit)"),
             ("src/eval.rt", "assert_eq!(outputs, vec![10, 1, 10, 2, 1])", "assert!(!outputs.is_empty())"),
             ("src/eval/product.rt", "bind_step((pat, env, body.as_ref()), input, item,", "other(input, item,"),
+            ("src/eval/product.rt", "if matches!(pattern, Pattern::Parts(_)) =>",
+             "if matches!(pattern, Pattern::Var(_)) =>"),
             (sc.MODEL, "g (x ∷ env) input)", "g (x ∷ env) x)"),
             (sc.BRIDGE, "Run consume (bindAs (λ _ _. Request", "Run consume (other (λ _ _. Request"),
             (sc.BRIDGE, "run-bind = run-pipe", "run-bind = other"),

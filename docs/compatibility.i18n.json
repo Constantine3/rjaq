@@ -73,6 +73,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Destructuring in a product [1]"
+    ],
+    "en": "bd172aa5406099a3507908747df1e6ebd7d88d0c4054c920bad5ed196aa654d0",
+    "zh-CN": "c7d46366a7c9eae2bb09b3aab6c379d810a7c2ce123ee8ef6f6dcc688e5d684e"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Grouping nonstandard numeric keys [1]"
     ],
     "en": "f85113b949bd6ac61e08fc14b7d66c9a1a163d9dc418350d37ab4af0dd973d01",
@@ -101,6 +109,14 @@
     ],
     "en": "1ea9ba68f2047b83280b352c31934924b633f0d29062babbe5bc296a025257be",
     "zh-CN": "92d67c5e8c66116ac0d14bcacad888d868ea5878a39c77f23cf966bce1c890bd"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "Breaking inside try [1]"
+    ],
+    "en": "b4c1b927a35e988a02005e65fac8e6ddd06f27eedf9e6ed571dd4f23e69be248",
+    "zh-CN": "78a39dc2af9881e7c6f604c83cd03f82417fe4dd296bd2e4a118dcdc399c0735"
   },
   {
     "path": [

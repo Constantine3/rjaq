@@ -225,6 +225,71 @@ class Flags(unittest.TestCase):
         self.check(["-nce", f"(try ({body}) catch 19),43"], b"{", b"11\n19\n43\n")
         self.check(["-nce", f"(try ({body}) catch 19),43"], b"7\n", b"11\n43\n")
 
+    def test_protected_product_jump(self):
+        for jump in ["break $o", "try break $o catch 9"]:
+            for op in [f"({jump}) + empty", f"{{({jump}):empty}}",
+                       f"{{a:({jump}),b:empty}}", rf'"\({jump})\(empty)"']:
+                self.check(["-ce", f"label $o | ({op}),42"], b"10\n", b"42\n")
+            # The left jump wins over a real partner. A right jump must
+            # not displace an earlier fault, even inside another try.
+            self.check(["-ce", f'label $o | 11, (({jump}) + error("Y")),42'], b"10\n", b"11\n")
+            self.check(["-ce", f'label $o | (try (error("E") + ({jump})) catch .),42'],
+                       b"10\n", b'"E"\n42\n')
+            self.check(["-ce", f"label $o | 11, (label $o | 22, (({jump}) + 1),33),42"],
+                       b"10\n", b"11\n22\n42\n")
+            # The right side consumes one input per attempted pairing.
+            self.check(["-nce", f"label $o | ((({jump}),input) + (input|empty)),input"],
+                       b"1\n2\n3\n4\n", b"4\n")
+        self.check(["-nce", "label $o | ((try (input,break $o,input) catch 9) + empty),input"],
+                   b"1\n2\n3\n", b"3\n")
+        self.check(["-nce", "(label $o | ((try break $o catch 9) + input),42),input"],
+                   b"1\n2\n", b"2\n")
+        # This jump comes from the consumer of 1, not the protected body.
+        self.check(["-nce", "(label $o | ((try (1,input) catch 9) | break $o),42),input"],
+                   b"7\n8\n", b"7\n")
+        self.check(["-nce", "label $o | first(try (1,break $o,input) catch 9),input"],
+                   b"7\n8\n", b"1\n7\n")
+
+    def test_protected_jump_file_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst = root / "in.json", root / "out.json"
+
+            def check(query, data, stdout, status=0, error=b"", *, commit=True):
+                for flags, target in [([], None), (["-i"], src), (["-o", dst], dst)]:
+                    with self.subTest(query=query, flags=flags):
+                        src.write_bytes(data)
+                        dst.write_bytes(b"[-1]\n")
+                        before = {p: (p.stat().st_ino, p.read_bytes()) for p in root.iterdir()}
+                        p = subprocess.run([self.program, "-ce", *flags, query, src.name], cwd=root,
+                                           capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                         (status, b"" if target else stdout, error))
+                        self.assertEqual(set(root.iterdir()), set(before))
+                        for path, original in before.items():
+                            if commit and path == target:
+                                self.assertEqual(path.read_bytes(), stdout)
+                            else:
+                                self.assertEqual((path.stat().st_ino, path.read_bytes()), original)
+
+            for prefix in ['select(error("E"),true)', '(if (error("E"),true) then . else empty end)']:
+                for jump in ["break $out", "try break $out catch empty"]:
+                    query = f"label $out | (({prefix} | {jump}) + "
+                    check(query + "empty),42", b"10\n", b"42\n")
+                    check(query + "1),42", b"10\n", b"", 5, b'Error: in.json: "E"\n', commit=False)
+
+            for jump in ["break $out", "try break $out catch 9"]:
+                body = f"label $out | 11, (({jump}) + input),42"
+                check(body, b"10\n7\n", b"11\n")
+                check(body, b"10\n{", b"11\n", 5,
+                      b"Error: in.json: input starting at line 2: expected JSON value at byte 1\n",
+                      commit=False)
+                check(f"try ({body}) catch 19", b"10\n{", b"11\n19\n")
+                check(f"label $out | 11, (halt + ({jump})),42", b"10\n", b"11\n", commit=False)
+            check("label $o | 11, ((try (break $o,halt) catch 9) + empty),42",
+                  b"10\n", b"11\n", commit=False)
+            check("label $o | first(try (1,break $o) catch 9),42", b"10\n", b"1\n42\n")
+
     def test_buffered_reads_and_lazy_sources(self):
         # Dropping the pipe leaves the comma source incremental. The
         # empty continuation never asks for its second value.
@@ -384,6 +449,8 @@ class Flags(unittest.TestCase):
                         ("label $o | limit(1; (break $o) + input) + empty,42", b""),
                         ("label $o | (break $o) + input", b""),
                         ("label $o | 11,(try ((break $o)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11,(try ((try break $o catch 9)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11, ((try break $o catch 9) + .a[input]),42", b"11\n"),
                         ("label $o | 11, ((break $o) + .a[input]),42", b"11\n"),
                         ('label $o | error("cancel") + ((break $o) + input)', b""),
                         ('label $o | try {a:[error("cancel")],b:[break $o],c:input} catch 99', b""),
@@ -422,6 +489,150 @@ class Flags(unittest.TestCase):
                 self.check(["-ce", "-o", dst, query, src],
                            status=status, quiet=True)
                 self.assertEqual(dst.read_bytes(), expected)
+
+    def test_product_partner_decides_whether_a_binding_error_surfaces(self):
+        for left in [".", "select(.bad,true)", "(if (.bad,true) then . else empty end)"]:
+            product = f"(({left} as [$a] | $a) + empty)"
+            self.check(["-ce", product + ",42"], b"10\n", b"42\n")
+            with self.subTest(left=left):
+                result = subprocess.run([self.program, "-ce", product + ',error("END")'],
+                                        input=b"10\n", capture_output=True, timeout=10)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 (b"", b'Error: "END"\n', 5))
+
+        paired = "((. as [$a] | $a) + 1),42"
+        result = subprocess.run([self.program, "-ce", paired], input=b"10\n",
+                                capture_output=True, timeout=10)
+        self.assertEqual((result.stdout, result.stderr, result.returncode),
+                         (b"", b"Error: cannot index 10 with 0\n", 5))
+        self.check(["-ce", "(.[0] + empty),42"], b"10\n", b"42\n")
+        self.check(["-nce", "10 | ((. as [$a] | $a) + (input|empty)),input"],
+                   b"1\n2\n4\n", b"2\n")
+
+        self.check(["-ce", '((. as {(error("key")):$a} | $a) + empty),42'], b"10\n", b"42\n")
+
+    def check_binding_files(self, query, data, output, status=0, *, flags=(), error=b"", commit=True):
+        # Check all files, including an unrelated destination and any staging leftovers.
+        for target, options in [
+            (None, []),
+            ("in.json", ["-i"]),
+            ("out.json", ["-o", "out.json"]),
+            ("new.json", ["-o", "new.json"]),
+        ]:
+            args = [*flags, "-ce", *options, query, "in.json"]
+            with self.subTest(args=args, data=data), tempfile.TemporaryDirectory() as tmp:
+                files = {"in.json": data, "out.json": b"[-1]\n"}
+                for name, content in files.items():
+                    Path(tmp, name).write_bytes(content)
+                def snapshot():
+                    return {p.name: (p.stat().st_mode, p.stat().st_ino) for p in Path(tmp).iterdir()}
+                before = snapshot()
+                result = subprocess.run([self.program, *args], cwd=tmp, input=b"",
+                                        capture_output=True, timeout=10)
+                # An empty result under -e still commits a successful edit.
+                if target and commit:
+                    files[target] = output
+                else:
+                    self.assertEqual(snapshot(), before)
+                actual = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+                self.assertEqual((result.returncode, result.stdout, result.stderr, actual),
+                                 (status, b"" if target else output, error, files))
+
+    def check_binding_read_failure(self, query, flags, data, line, prefix=b""):
+        message = f"input starting at line {line}: expected JSON value at byte 1"
+        report = dict(kind="diagnostic", line=line, byte=1, file="in.json", category="input",
+                      message=message, status=5, code="invalid_input")
+        error = json.dumps(report, separators=(",", ":")) if flags else "Error: in.json: " + message
+        self.check_binding_files(query, data, prefix, 5, flags=flags,
+                                 error=(error + "\n").encode(), commit=False)
+
+    def check_binding_directory(self, query, flags):
+        # A read failure has a different diagnostic and exit status from malformed data.
+        with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([self.program, *flags, "-nce", query, "."], cwd=tmp,
+                                    input=b"", capture_output=True, timeout=10)
+            message = "Is a directory (os error 21)"
+            report = dict(kind="diagnostic", file=".", category="io", message=message, status=2)
+            error = json.dumps(report, separators=(",", ":")) if flags else "Error: .: " + message
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (2, b"", (error + "\n").encode()))
+
+    def test_product_binding_reaches_a_later_read(self):
+        # The bad pattern has no partner. Execution continues to the
+        # second generator item, which must not lose a failed read.
+        product = "(((.,input) as [$a] | $a) + empty)"
+        bad = b"10\n{"
+        for flags in [[], ["--json-errors"]]:
+            for query in [
+                product + ",42", product, "(((.,inputs) as [$a] | $a) + empty),42",
+                "(((.,[7]) as [$a] | input) + empty),42",
+                "((. as [$a] | $a) + input),42",
+                "((. as [$a] | $a) + (input + empty)),42",
+            ]:
+                self.check_binding_read_failure(query, flags, bad, 2)
+            self.check_binding_read_failure("7," + product + ",42", flags, bad, 2, b"7\n")
+            self.check_binding_directory("10 | (" + product + ",42)", flags)
+            self.check_binding_files("try " + product + " catch 9", bad, b"9\n", flags=flags)
+            self.check_binding_files(product + ",42", b"10\n[3]\n", b"42\n", flags=flags)
+
+    def test_product_dynamic_key_preserves_input_failures(self):
+        query = "((. as {(input):$a} | $a) + empty),42"
+        good = b'{"x":8}\n"x"\n'
+        bad = b"{}\n{"
+        for flags in [[], ["--json-errors"]]:
+            self.check_binding_files(query, good, b"42\n", flags=flags)
+            self.check_binding_read_failure(query, flags, bad, 2)
+            self.check_binding_read_failure(query, flags, good + bad, 4, b"42\n")
+            self.check_binding_directory(query, flags)
+
+        self.check(["-ce", "(. as {(input):$a} | $a) + 1"], good, b"9\n")
+        self.check(["-ce", "try ((. as {(input):$a} | $a) + empty) catch 9"], bad, b"9\n")
+        self.check(["-ce", 'try ((. as {(error("key")):$a} | $a) + 1) catch .'], b"10\n", b'"key"\n')
+
+    def test_product_binding_error_and_control_order(self):
+        for right in ["(break $out)", "halt", "halt(4)"]:
+            query = f"((. as [$a] | $a) + {right})"
+            self.check_binding_files("label $out | " + query + ",42", b"10\n", b"", 5,
+                                     error=b"Error: in.json: cannot index 10 with 0\n", commit=False)
+            self.check_binding_files("label $out | (try " + query + " catch 9),42",
+                                     b"10\n", b"9\n42\n")
+        # A key that fails before any pairing keeps the attempted read.
+        query = "label $out | ((. as {((break $out) + input):$a} | $a) + empty),42"
+        for flags in [[], ["--json-errors"]]:
+            self.check_binding_read_failure(query, flags, b"{}\n{", 2)
+
+    def test_product_binding_catch_migration(self):
+        self.check_binding_files("try ((. as [$a] | $a) + empty) catch 9", b"10\n", b"", 4)
+        self.check_binding_files("try (. as [$a] | ($a + empty)) catch 9", b"10\n", b"9\n")
+
+        rows = b"101\n102\n"
+        self.check_binding_files("10 | (try ((. as [$a] | $a) + input) catch 9),input",
+                                 rows, b"9\n102\n", flags=("-n",))
+        self.check_binding_files("10 | (try (. as [$a] | ($a + input)) catch 9),input",
+                                 rows, b"9\n101\n", flags=("-n",))
+
+    def test_product_binding_preserves_lexical_exits(self):
+        # Preparing a key can still unwind before any body is entered.
+        for right in ["1", "empty"]:
+            query = f"label $out | 11, ((. as {{(break $out):$a}} | $a) + {right}), 99"
+            self.check_binding_files(query, b"10\n", b"11\n")
+
+        for binding in [". as $a", "[0] as [$a]"]:
+            for jump in ["break $out", "try break $out catch empty"]:
+                left = f"{binding} | {jump}"
+                for right, expected in [("1", b"11\n"), ("empty", b"11\n99\n")]:
+                    query = f"label $out | 11, (({left}) + {right}), 99"
+                    self.check_binding_files(query, b"10\n", expected)
+                for flags in [[], ["--json-errors"]]:
+                    query = f"label $out | 11, (({left}) + input), 99"
+                    self.check_binding_read_failure(query, flags, b"10\n{", 2, b"11\n")
+
+        # The first pattern fails. The second succeeds and its protected
+        # jump also has no partner. A later failed read must cancel the edit.
+        left = "(.,[0],input) as [$a] | try break $out catch empty"
+        query = f"label $out | 11, (({left}) + empty), 99"
+        self.check_binding_files(query, b"10\n[1]\n", b"11\n99\n")
+        self.check_binding_read_failure(query, ["--json-errors"], b"10\n{", 2, b"11\n")
 
     def test_unpaired_errors_preserve_input_order(self):
         for left in [
