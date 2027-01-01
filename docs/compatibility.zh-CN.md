@@ -129,16 +129,17 @@ printf '10\n' | rjaq -ce 'try (. as [$a] | ($a + empty)) catch 9'
 `10 | (try (. as [$a] | ($a + input)) catch 9),input` 保留原先的输出顺序，
 先输出 `9`，再输出 `101`。
 
-直接跳到词法标签时，rjaq 保留原有行为。
+解构时，跳转的位置会影响结果。
 
 ```sh
 printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
 printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
 ```
 
-第一条命令的动态键和第二条命令的绑定体都会跳到 `$out`。两条命令中，
-rjaq 都只输出 `11`，而 jq 1.8.2 和 jaq 3.2.0 都依次输出 `11`、`99`。
-三个工具均正常退出。
+第一条命令在准备动态键时直接跳到 `$out`，rjaq 仍只输出 `11`。
+第二条命令绑定成功，[从 `try` 中跳出](#从-try-中跳出)时没有配对结果，
+因此 rjaq 现在依次输出 `11`、`99`。两条命令中，jq 1.8.2 和 jaq 3.2.0
+都依次输出 `11`、`99`。三个工具均正常退出。
 
 ## 按非标准数值键分组
 
@@ -242,6 +243,23 @@ printf '10\n20\n30\n' | rjaq -nce '(label $o | (break $o) + input),input'
 如果处理分支返回 `false` 或没有输出，即使 `-e` 最终返回 1 或 4，
 程序仍可能先写入 `false` 或清空文件。`(input + empty)?` 也会捕获错误且没有输出。
 只有确实希望写入处理结果时才捕获错误。
+
+## 从 try 中跳出
+
+```sh
+printf '10\n' | rjaq -ce 'label $o | ((try break $o catch 9) + empty),42'
+printf '10\n' | rjaq -ce 'label $o | 11, ((try break $o catch 9) + 1),42'
+printf '10\n20\n' | rjaq -nce '(label $o | (try break $o catch 9) + input),input'
+```
+
+第一条命令输出 `42`，退出码为 0。跳转没有配对结果，求值继续。
+rjaq 0.19.0 此时没有输出，退出码为 4，`-i` 或 `-o` 可能写入空文件。
+第二条命令仍只输出 `11`，配对后的跳转到达对应的标签。
+两次跳转都不调用处理器。去掉 `try` 和 `catch 9` 也会得到相同结果。
+
+第三条命令在配对时消耗 `10`，随后输出 `20`。此处的读取错误现在可能暴露出来。
+[文件替换规则](#组合结果时的读取失败)保持不变。未捕获的读取错误会取消替换，
+成功但没有输出的过滤器仍可写入空文件。
 
 ## 脚本调用选项
 

@@ -152,16 +152,18 @@ The right side has already read `101` when the handler runs. In this example,
 `10 | (try (. as [$a] | ($a + input)) catch 9),input` keeps the old output
 of `9` then `101`.
 
-A direct transfer to a lexical label keeps its previous behavior in rjaq.
+The location of a jump matters during destructuring.
 
 ```sh
 printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
 printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
 ```
 
-Both the dynamic key in the first command and the body in the second
-jump to `$out`. rjaq prints only `11`. jq 1.8.2 and jaq 3.2.0 print
-`11` and `99` in both examples. All three tools exit successfully.
+The first command jumps directly to `$out` while preparing the dynamic
+key. rjaq still prints only `11`. In the second command the binding
+succeeds. The [jump inside `try`](#breaking-inside-try) has no partner,
+so rjaq now prints `11` and `99`. jq 1.8.2 and jaq 3.2.0 print `11` and
+`99` in both examples. All three tools exit successfully.
 
 ## Grouping nonstandard numeric keys
 
@@ -280,6 +282,25 @@ nor creates a file. Earlier stdout stays visible. A handler that returns
 returns 1 or 4. This includes `(input + empty)?`, which catches the
 failure and produces no output. Use a handler only if you intend to
 commit its result.
+
+## Breaking inside try
+
+```sh
+printf '10\n' | rjaq -ce 'label $o | ((try break $o catch 9) + empty),42'
+printf '10\n' | rjaq -ce 'label $o | 11, ((try break $o catch 9) + 1),42'
+printf '10\n20\n' | rjaq -nce '(label $o | (try break $o catch 9) + input),input'
+```
+
+The first command prints `42` and exits 0. With no partner for the jump,
+evaluation continues. In rjaq 0.19.0 it exited 4 without output and
+`-i` or `-o` could write an empty file. The second command still prints
+only `11`. The paired jump reaches its label. Neither jump invokes the
+handler. Removing `try` and `catch 9` gives the same results.
+
+The third command consumes `10` while pairing and prints `20`. A failed
+read can now surface there. The [file replacement rules](#failed-reads-in-products)
+still apply. An uncaught read failure cancels replacement, and a successful
+filter with no output can still write an empty file.
 
 ## Scripting options
 

@@ -37,6 +37,7 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Keep its evidence out of both semantic coverage counts.
 LOCAL_CONTROLS = (
+    "local.protected/bypassed-product",
     "local.write_slot/first-value-wins",
     "local.object_key/big-key-coercion",
     "local.field_pair/reversed-field",
@@ -504,7 +505,75 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
     return (form,)
 
 
-def check_catch(binding, declarations, test, clause, equation, proof, examples, bridge, model, native, sources):
+def check_protected_jump(declarations, bridge, native, examples):
+    path = "src/eval/product.rt"
+    dispatch(declarations, path, "each", """
+        Expr::Try(body, catch) => {
+            let mut downstream = false;
+            let result = each(body, input, env, &mut |item| match item {
+                Ok(v) => try_emit(v, &mut downstream, &mut |x| emit(Ok(x))),
+                Err(s) => try_signal(s, &mut downstream, &mut |id| emit(Err(Signal::Break(id)))),
+            });
+            catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
+        }
+    """)
+    require((path, "try_signal") in declarations, "missing protected jump dispatch")
+    header, body = declarations[path, "try_signal"]
+    require(header == rt.tokens("""
+        fn try_signal<T: Drop, F: FnMut(usize) -> Result<(), Signal<T>> + std::marker::Unconditional>(
+            signal: Signal<T>, downstream: &mut bool, jump: &mut F,
+        ) -> Result<(), Signal<T>>
+            ensures dispatch {
+                ((id : ℕ) → signal ≡ types.eval-Signal.Break id →
+                    F-FnMut.post jump.old id result jump.new × (downstream.new ≡ true ↔ result ≢ Ok tt)) ×
+                (((id : ℕ) → signal ≢ types.eval-Signal.Break id) →
+                    result ≡ Err signal × downstream.new ≡ downstream.old × jump.new ≡ jump.old)
+            }
+    """) and body == rt.tokens("""{
+        match signal {
+            Signal::Break(id) => try_emit(id, downstream, jump),
+            other => Err(other),
+        }
+    }""")[0], "jq.catch needs the original label and the consumer's state")
+    target = "eval-product-try_signal-returns-clause-dispatch"
+    _, proof = definition(bridge, target, r" \{𝓁\} : .*" + target + r"-goal \{𝓁\}")
+    require("JumpSent g.F-FnMut.post it.args.jump.old i it.match-signal.value "
+            "it.args.downstream.new it.args.jump.new" in proof
+            and "((sent i hit).0, (sent i hit).1.lower)" in proof
+            and "JumpSent send h i r flag k = send h i r k × Lift {0, ℓ} (flag ≡ true ↔ r ≢ Ok tt)" in bridge
+            and "JumpRecord reply h (jump i) r k = r ≡ reply × k ≡ h ++ (i ∷ [])" in bridge
+            and "JumpRecord reply h x r k = CatchRecord h x r k" in bridge
+            and any("JumpSent (λ s j. post s (jump j)) h i (Ok tt) false next × BodyRun xs next body flag k" in b
+                    and "JumpSent (λ s j. post s (jump j)) h i (Err e) flag k" in b for b in bridge)
+            and any("run-catch (jump i ∷ xs) h (inr (inl step)) = "
+                    "inl (step.0, inl step.1.0, run-catch xs step.0 step.2)" in b
+                    and "run-catch (jump i ∷ xs) h (inr (inr stop))" in b
+                    and "inr (stop.0, inl stop.1.0" in b for b in bridge),
+            "jq.catch needs the checked jump transition and both continuations")
+    for name, reply, state in [("catch-continue", "(Ok tt)", "(31 ∷ 73 ∷ [])"),
+                               ("catch-reject", "(Err (Break {0} ℕ 47))", "(31 ∷ [])")]:
+        statement, term = witness(bridge, name)
+        require(statement == f"Run (Escaped (JumpRecord {reply})) "
+                f"(tryCatch (jump 31 ∷ emit (Ok 73) ∷ []) handler-example) [] {reply} {state}"
+                and "run-catch (JumpHandler" in term and "(jump 31 ∷ emit (Ok 73) ∷ []) []" in term,
+                f"jq.catch needs {name} with the reviewed consumer state")
+    trace = native.get(("rjaq::eval::product", "protected_jump_keeps_the_label_and_consumer_state"))
+    checks = native_loss.checks(rt.tokens("""
+        assert_eq!(trace, vec![1, -31, 73]);
+        assert_eq!(trace, vec![1, -31]);
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(75)))));
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    """))
+    require(trace and calls(trace.body, "each") and set(checks) <= trace.calls.keys()
+            and ("label $o | ((try (input,break $o,input) catch 9) + empty),input",
+                 b"1\n2\n3\n", b"3\n", "-nc", 0, b"") in examples
+            and ('label $out | (((if (error("E"),true) then . else empty end) | try break $out catch empty) + empty),42',
+                 b"10\n", b"42\n", "-ec", 0, b"") in examples,
+            "jq.catch needs the native jump traces and protected product replays")
+
+
+def check_catch(binding, declarations, test, clause, equation, proof, examples, bridge, model, native, sources,
+                *, previous=False):
     path = "src/eval/product.rt"
     guarantee = """
         { ((v : _) → downstream ≡ false →
@@ -529,15 +598,20 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
             product::each(expr, input, env, &mut |v| emit(v?))
         }
     """)
-    dispatch(declarations, path, "each", """
-        Expr::Try(body, catch) => {
-            let mut downstream = false;
-            let result = eval(body, input, env, &mut |v| {
-                try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
-            });
-            catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
-        }
-    """)
+    legacy = previous and (path, "try_signal") not in declarations
+    if legacy:
+        # Compare the pre-fix parent with its own checked terminal jump.
+        dispatch(declarations, path, "each", """
+            Expr::Try(body, catch) => {
+                let mut downstream = false;
+                let result = eval(body, input, env, &mut |v| {
+                    try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
+                });
+                catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
+            }
+        """)
+    else:
+        check_protected_jump(declarations, bridge, native, examples)
     for name, obligation, spec in [
         ("try_emit", "sent", """{ F-FnMut.post emit.old value result emit.new ×
                                   (downstream.new ≡ true ↔ result ≢ Ok tt) }"""),
@@ -600,8 +674,8 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
                     and "run-catch (jump i ∷ xs)" in b and "inr (Break {ℓ} V i, inr record" in b for b in bridge),
             "jq.catch needs the actual consumer, the handler run and a body break without a callback")
 
-    # All uses of run-catch start by accepting 1. There is no callback
-    # transition for a jump, while the handler emits twice before failing.
+    # CatchRecord has no callback transition for a jump. JumpRecord adds
+    # that transition and retains the same observations for other events.
     require("CatchRecord h (emit (Ok n)) r k = r ≡ Ok tt × k ≡ h ++ (n ∷ [])" in bridge
             and "CatchRecord _ (jump _) _ _ = ⊥" in bridge
             and "handler-example v = emit v ∷ emit (Ok 18) ∷ fault (Ok 19) ∷ emit (Ok 20) ∷ []" in bridge,
@@ -621,6 +695,7 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
     require(test.module == "rjaq::eval::product" and test.test == "catch_preserves_prefix_handler_input_and_stop"
             and signal_checks <= test.calls.keys()
             and calls(test.body, "each") and concrete and calls(concrete.body, "each")
+            and (legacy or calls(concrete.body, "eval"))
             and break_checks <= concrete.calls.keys() and calls(concrete.body, "next_input")
             and origins and calls(origins.body, "each")
             and calls(origins.body, "track_input"), "jq.catch needs native callback and diagnostic checks")
@@ -1401,7 +1476,7 @@ def check_parallel(binding, declarations, test, clause, equation, proof, example
                                 definition(specs, "successor", r" .*: .+", equations=True))
 
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources):
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources, *, previous=False):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -1463,7 +1538,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                                      proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
-                    bridge, model, native, sources)
+                    bridge, model, native, sources, previous=previous)
     if key == "jq.update":
         reference += check_update(binding, declarations, item, matches[0], proof, examples,
                                   bridge, model, blocks(data[SPECS]))
@@ -1490,7 +1565,7 @@ class Rule:
     examples: tuple = ()
 
 
-def inventory(data, sources):
+def inventory(data, sources, *, previous=False):
     doc = json.loads(data[RULES], object_pairs_hook=unique)
     require(isinstance(doc, dict) and set(doc) == {"schema", "source", "rules"}
             and type(doc["schema"]) is int and doc["schema"] == 1 and doc["source"] == SOURCE
@@ -1527,7 +1602,8 @@ def inventory(data, sources):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
-        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources)
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources,
+                                      previous=previous)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

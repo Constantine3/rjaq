@@ -344,19 +344,29 @@ after the handler is distinct from every user label. Removing that marker and th
 `tryCatch`. Empty success skips the handler. The first body error preserves earlier output and
 substitutes the handler stream, which may itself be empty or fail.
 
-The [production branch](../src/eval/product.rt) evaluates the body with `eval`.
+The [production branch](../src/eval/product.rt) evaluates the body with `each`.
 `try_emit` records a rejected output and returns the consumer's signal.
 The signal type is a parameter, so even two errors with identical integer
 tags must remain distinct. `catch_step` passes an explicit error
 value unchanged, or the message of a diagnostic, to the handler adapter. Generic `catch_value`
 moves the explicit value to the handler and invokes `catch_message` only for a diagnostic.
-The latter preserves all message bytes in a string. A body `Break(k)` returns the same label ID with no
-handler call. Consumer failures, stops, output failures and halts pass through unchanged.
+The latter preserves all message bytes in a string.
+Consumer failures, stops, output failures and halts pass through unchanged.
 The handler runs through `each` and can deliver several results or a signal.
+
+`try_signal` forwards a body jump to the consumer with its exact label ID.
+Ordinary `eval` unwinds immediately. A product may accept the jump when
+it finds no partner and resume the body after any reads used to look for
+one. A consumer rejection ends the body with the consumer's own signal.
+Neither case sends the jump to the handler.
 
 [`run-catch`](../proofs/Lib.antt) assumes the recursive body and the selected handler
 realize their finite streams in the same environment. It composes the successful prefix
 with that invocation and preserves the final consumer state and signal.
+The `JumpSent` premise uses the callback postcondition and rejection flag
+from `try_signal`. On jump 31 followed by value 73, `catch-continue` records
+both events. In `catch-reject` the consumer records only 31 and returns
+jump 47. A direct unwind without a callback still preserves the old state.
 The `catch-success` example accepts 1 and reaches the empty body tail with
 `flag ≡ false`. Invoking the handler would add output and fail. The proof
 requires success and a final state containing only 1. Inverting the flag
@@ -530,6 +540,8 @@ Dropping a result or a signal must each fail the pipe dispatch proof.
 Flattening array values one level too far must fail the map callback’s append clause.
 Keeping stale locals must fail `eval-machine-restart-returns-clause-lexical`. The faulty CLI emits `2`.
 Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
+Bypassing the consumer in `local.protected/bypassed-product` must fail
+`try_signal` at `dispatch`. This local control adds no rule.
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
 from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
@@ -539,7 +551,8 @@ It must fail `dispatch` and earns no semantic rule credit.
 Accepting a sibling-dependent default must fail `independent`. Dropping a matched key must fail `selected`.
 Returning the next slot early must fail the `order` clause of `take_oldest`.
 The `shifted-deletion` control removes the preceding slot when possible and must fail `pathless`.
-The CLI comparisons use unverified temporary binaries for the rejected accumulator, stale locals, jump, record replay, unsafe default and shifted deletion.
+The CLI comparisons use unverified temporary binaries for the rejected accumulator, stale locals,
+swallowed jump, bypassed product, record replay, unsafe default and shifted deletion.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

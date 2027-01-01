@@ -23,6 +23,7 @@ TARGETS = {
     "reduce": ("src/eval/fold.rt", "eval-fold-reduce_turn", "returns-clause-advance"),
     "recursion": ("src/eval/machine.rt", "eval-machine-restart", "returns-clause-lexical"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
+    "protected": ("src/eval/product.rt", "eval-product-try_signal", "returns-clause-dispatch"),
     "update": ("src/eval/update.rt", "eval-update-edit_slot", "returns-clause-pathless"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
     "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
@@ -39,6 +40,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "protected",
     "write_slot",
     "object_key",
     "field_pair",
@@ -72,6 +74,8 @@ MUTANTS = [
      "Ok(Some(_)) => Ok(Progress::Tail(state)),"),
     ("recursion", "stale-locals", "*locals = bound;", "if !bound.is_empty() { *locals = bound; }"),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
+    ("protected", "bypassed-product", "Signal::Break(id) => try_emit(id, downstream, jump),",
+     "Signal::Break(id) => { *downstream = true; Err(Signal::Break(id)) }"),
     ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
     ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
     ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
@@ -186,6 +190,15 @@ def swallowed_break(project, env):
         raise ValueError(f"expected the swallowed break to expose 3: {result}")
 
 
+def bypassed_product(project, env):
+    build_rejected(project, env, "protected-mutant")
+    query = "label $o | ((try break $o catch 9) + empty),42"
+    result = subprocess.run([project / "protected-mutant", "-ce", query], input=b"10\n", capture_output=True,
+                            cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (4, b"", b""):
+        raise ValueError(f"expected the bypassed product to lose 42: {result}")
+
+
 def shifted_deletion(project, env):
     # Both implementations succeed and emit one array of the same length.
     build_rejected(project, env, "update-mutant")
@@ -259,6 +272,8 @@ def run(work):
                 stale_locals(project, env)
             elif kind == "catch":
                 swallowed_break(project, env)
+            elif kind == "protected":
+                bypassed_product(project, env)
             elif kind == "stream":
                 replayed_record(project, env)
             elif kind == "update":
