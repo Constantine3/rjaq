@@ -257,7 +257,8 @@ def outputs(comparison):
         files.update(benchmark_history.LIVE)
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
     index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
-                 ujq_comparison=reference_cases(), worker_experiment=study, stable_latency=stable,
+                 ujq_comparison=reference_cases(),
+                 worker_experiment=study, stable_latency=stable,
                  sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):

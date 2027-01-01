@@ -54,6 +54,9 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 五个对照程序为 rjaq 稳定版、[#860](https://github.com/Constantine3/rjaq/issues/860) 所引的开发快照、
 复跑时的主线快照、jq 和 jaq。三个 rjaq 程序报告相同的版本号，可用提交和可执行文件摘要区分。
 
+语法和行为的兼容目标以[官方 jq](https://jqlang.org/manual/v1.8/) 为准。ujq 用于研究模型。
+若其他程序一致却与 jq 不同，保留反例，先核对 jq 行为，再确定证明义务或更改默认行为。
+
 每个对照程序通过标准输入接收 `null` 和一个换行符，并运行 `-c FILTER`。
 [ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq)
 的初始输入是 null。我们在过滤器前拼接它的库，调用它固定的 jaq 解析器，再把语法树交给 Haskell 求值器。

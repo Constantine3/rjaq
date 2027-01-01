@@ -63,6 +63,11 @@ stable rjaq, the development snapshot linked from [#860](https://github.com/Cons
 the main snapshot at the time of the run, jq and jaq. The rjaq builds report
 the same version. Their revisions and executable hashes distinguish them.
 
+Official [jq](https://jqlang.org/manual/v1.8/) sets the compatibility target for
+syntax and behavior. Use ujq to study the model. If the other programs agree
+against jq, preserve the counterexample and check the jq behavior before
+choosing a proof obligation or changing a default.
+
 Each control receives `null` followed by LF on stdin and runs `-c FILTER`.
 [ujq](https://github.com/01mf02/jq-lang-spec/tree/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq)
 starts at null. We prepend its library, run its pinned jaq parser, then pass the
