@@ -136,7 +136,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 `[2,[2],3,[3]]`. The rejected extra flattening yields `[2,2,3,3]` at the same length.
 
 <!-- paper:proof -->
-**Rules with complete proof bindings account for 7/13 (53.85%).** Each requires `core` verification. Partial bindings are excluded.
+**Rules with complete proof bindings account for 8/13 (61.54%).** Each requires `core` verification. Partial bindings are excluded.
 
 **Table 1.** Production proof bindings, replay cases and negative controls.
 
@@ -147,6 +147,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 | `jq.comma` | `eval_comma` | `comma` | 9 | 1 |
 | `jq.pipe` | `pipe_step` | `dispatch` | 11 | 2 |
 | `jq.map` | `map_array` | `collection` | 11 | 1 |
+| `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
 | `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 <!-- /paper:proof -->
@@ -184,6 +185,19 @@ On `[10,20]`, the [CLI case](../tests/flags.py) `(0,1) as $x | [., $x]` emits
 `[[10,20],0]` and `[[10,20],1]`. Passing the bound value as input emits `[0,0]`
 and `[1,1]` instead. Both executions exit `0`. The mutation fails `scoped`.
 This supplemental check leaves the initial 13-rule inventory unchanged.
+
+### Reducing a finite stream
+
+For `jq.reduce` we follow §4.4 of [[1]](https://arxiv.org/pdf/2403.20132v2).
+Each initializer result starts on the same finite generator. The [trace](../proofs/Lib.antt)
+passes a row as a fresh binding and the current accumulator as input. Induction on rows
+and ordered successor streams proves that a branch emits its final state only on exhaustion.
+An empty update drops that branch. A consumer stop skips the remaining siblings.
+The [replay dispatcher](../src/eval/fold.rt) assumes faithful operand callbacks, a single
+variable and correct cursor and single-result decisions. The pending and depth-limited
+fallbacks are outside this proof. On the [mixed branch case](../tests/semantic_replay.py),
+the wrong accumulator changes `3` and `-1` to `2` and `-2` without changing exit status 0.
+AnTT rejects that change in `reduce_turn`.
 
 ### Catching a body error
 
@@ -251,6 +265,15 @@ closed in the incoming context. In `$x as $x | $x` the source still needs an out
 Success restores the original stack. Errors may leave it extended.
 Local filter checks assume the registry's response. Both admitting a variable as a label
 and ignoring arity violate `same_symbol`'s `symbol` clause. These static results add no rule credit.
+
+The [constructor proofs](../src/eval.rt) add no rule to Table 1. A fresh literal or empty container
+makes one callback and the model assigns no input path. For finite ordered callback traces,
+`array_collect` refines `gather` by induction. A faulty collector turns `[(1,error("bad"),2)]`
+into a successful `[1]`. The actual CLI emits nothing and exits 5.
+For `{("a","b"):(1,2)}` we assume key-major enumeration, prove the next pair and
+[replay](../tests/flags.py) all four outputs. Given a correct lookup, the [slot update](../src/json.rt)
+keeps the first position and the last value. Non-string map keys extend the JSON model.
+Six compiling [controls](../tests/semantic_mutations.py) test these local obligations.
 
 The [selector](../src/builtins.rt) contracts distinguish misses from unknown names.
 They cover 11 names. The guarantees for `finites` and `normals` concern only some type tags.

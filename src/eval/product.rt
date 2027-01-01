@@ -308,7 +308,7 @@ fn computed(value: Result<Value, String>, emit: &mut Item<'_>) -> Flow {
 pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -> Flow {
     match expr {
         Expr::Id => emit(Ok(input)),
-        Expr::Literal(v) => emit(Ok(v)),
+        Expr::Literal(v) => constructor(Ok(v), &mut |x| emit(x)),
         Expr::Empty => Ok(()),
         Expr::Comma(l, r) => eval_comma(&**l, &**r, input, &mut |(branch, value)| {
             each(branch, value, env, emit)

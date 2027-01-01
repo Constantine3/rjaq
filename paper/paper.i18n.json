@@ -50,8 +50,8 @@
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Proof obligations in the evaluator [1]"
     ],
-    "en": "aacbc61a823ea5fc1291f0dbf94f4484426f4119d536a77647aad197d707eee4",
-    "zh-CN": "83bccce1df0580d34d36274cd693bd41b56219221450a42955cd9d0def045e91"
+    "en": "8b2ded8df83635d45673c440a8767148f2c133e31535f55574dbb174388b3a15",
+    "zh-CN": "7082c56857b43dc1b3cd21b4ecf32026bb9043bd37a3405bd08db5e0ff93f3a7"
   },
   {
     "path": [
@@ -61,6 +61,15 @@
     ],
     "en": "00aa74100c21b53e109e929467b5675698eb3fb94889b408c19cbe6d64b75392",
     "zh-CN": "1592839a7fe08114f9dbb4702b38a493ee76f8888155e4e42ef10b55574e6d74"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Reducing a finite stream [1]"
+    ],
+    "en": "5d9c2e92561c28926dda8af1fcf7004ffcb1e6e99dfaf31c26e5fb23b9453125",
+    "zh-CN": "51e766aa75e1812767797b21a98ef26fd1d8f5950e8c54ba5b4cc50123eb2adf"
   },
   {
     "path": [
@@ -86,8 +95,8 @@
       "Proof obligations in the evaluator [1]",
       "Interpreting coverage [1]"
     ],
-    "en": "8682290df6db67c909e176635d5a69c469e5e11a2fac0e5bbc0cb52703dea5bb",
-    "zh-CN": "4dfbd5401cebe790302957d9b9bf25b3a40babad331c32227f1e379f92de9c03"
+    "en": "54b21a289cae144caf630728760bd7987976e1e6f372873869d460bc3cc4688a",
+    "zh-CN": "3a0d41441550d7700c46b25ec70ce9a4146c0928f15ad9433ab6823cced326d9"
   },
   {
     "path": [

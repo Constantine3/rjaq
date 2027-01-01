@@ -136,9 +136,13 @@ src/diagnostics.rt	impl Diagnostic::group_failure	0	7	1	d173344179f7d8111b530615
 src/diagnostics.rt	impl Diagnostic::new	0	5	0	a24f2850528e20de3c597a097b5404848aa1c702004ce28333fee767918f1d7e
 src/diagnostics.rt	should_append	0	1	1	11de47b4841e0c82d06c6dba23ee6873bed445cb27347a18c4330a82987d1cde
 src/eval.rt	argument	0	2	0	df2cc0da991d306770377b202eb3b29a2dbb140b20054b2553cd12ee75f8a80e
+src/eval.rt	array_collect	0	1	0	2530f88cb4398bcd27689a01537a3f8b9561996015840c72042ca21ebbb5cf99
+src/eval.rt	array_push	0	1	0	daf0b5264e2d64f4ec65d69cfeb0789dfc5a8398fcad6d1c0a2bd89f0d6635ea
 src/eval.rt	bind_step	0	1	1	bfcbd0f1f46ce810b063befa56e64927a7a6233e87ca4ab919289f03d75acfe9
+src/eval.rt	constructor	0	1	1	b7b7867bf58de0fca247359fe3d757e203a77462358cfce5f38a3846d965d3dc
 src/eval.rt	eval_comma	0	1	1	1bdf2f126182ff960163e18497668c099be735a3f73dd63446c56643e71fd3db
 src/eval.rt	eval_leaf	0	2	1	88dbb92dc593637cfdf005b09787b56e51aea0539c4549d961e36a5b939de5fe
+src/eval.rt	field_pair	0	1	1	e2023a0d4f2422573c2c30654d5517e67ab6f99d114822ff5681825e055a80af
 src/eval.rt	local_lookup	0	1	0	8c32305f841b4cbd8861b247c24984b2161f8f63fd55c068ed5e9b72fbdf6c8d
 src/eval.rt	pipe_step	0	1	1	5704571c5427d624ea7632da06b617d099efe8b43f89b40cf9196ae392128e4f
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
@@ -146,6 +150,7 @@ src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c
 src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0ebf278b078c1a114cd
 src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
 src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
+src/eval/fold.rt	reduce_turn	0	1	1	079842532b99d3e980f526ef9ba46c6b019ace79dc664d2270ecb43cd6ca7176
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
 src/eval/paths.rt	key_result	0	1	1	44847d9eaa81269e8333441c49fb837fb64d64f991f8801677ce6e3b234ddeb2
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
@@ -177,7 +182,9 @@ src/json.rt	impl Value::array	0	1	1	1497afc5a029553733a2997eeec34258022d3f5c5a10
 src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061f86fcb664b455c85a8
 src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
+src/json.rt	object_key	0	1	1	c379d6cd80678dc5002dd1f337ddf247544a6e56d7bda3bde7a2ba3c94c4bc97
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
+src/json.rt	write_slot	0	1	0	f0361fb2c8000de1bd04d143fc334814b07961f0d8398c0d049f665cdc6b7a69
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
 src/json/event_plan.rt	impl EventPlan::output	0	6	0	989c738a26e4d079e656a8ad8dc23812e33acb60ac536c62b50ab31966c06f47

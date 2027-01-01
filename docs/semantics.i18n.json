@@ -48,8 +48,8 @@
       "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "79ba5433566eceef958f274cb563e7186b235b0d57b9cb59deb8d4375ec02a91",
-    "zh-CN": "4d29a88d6fb2df5048c77693e47ad240dfa4bc59b0994a25241bb0429acaabfd"
+    "en": "3cc2fa83f0c4898c77c15896d5d209e051bb39a9d1ec1cede2ac03b74a4cb157",
+    "zh-CN": "1e2baaf3298bd4e17fc528a98d4229bf4d9d69859b22e915d41deb332c2a876c"
   },
   {
     "path": [
@@ -70,10 +70,26 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Constructing values [1]"
+    ],
+    "en": "ea3457c5fa8f2d64e0247f788bfbdc53a08491eb631e5bd9ef4ba8e099400ea0",
+    "zh-CN": "7d3b9db22c0a1288bd1261150a9b83aa7104d2147ea0386a7a1ef9eb07d19a51"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "Collecting a finite array [1]"
     ],
     "en": "9ccbbb8ea0167ead480deeb879dcd6a58562e05e09596e6f30614684c968df99",
     "zh-CN": "3ddb2c4f72909ae8e5ea864fb77b7bfce6c30c4176d15d8989a3d55c8d94d291"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Reducing a finite stream [1]"
+    ],
+    "en": "a30e83401dcef6c527df2041bc9bd5d18984e9cc20eb40a54536565a379fa1b0",
+    "zh-CN": "aeaf23cdffdee5fb437bffc9fb4753bf45b22863863c96ce8cb3a9b6c230164a"
   },
   {
     "path": [
@@ -96,8 +112,8 @@
       "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "440aed94eee6e61a953b8f2f6910e03bbf6d53e25f65ccbae6a200ac3989b4a2",
-    "zh-CN": "5638626e79649c85ca6e6d9a1226ba4c95076b639027217642885d6fbb3a6e1d"
+    "en": "997863956d5960874e9fb2467d2557fa9a67c45b47d4d9040c0b39cbf7f5d1cd",
+    "zh-CN": "322497e640782e77cf69a6a0c7543e421d95c2b17ad8b6904aafea75f27d2835"
   },
   {
     "path": [

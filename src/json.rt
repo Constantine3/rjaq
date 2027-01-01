@@ -9,7 +9,8 @@ use crate::aggregate::Node;
 use crate::diagnostics::{InputLog, Position};
 use crate::cursor::{deeper, MAX_DEPTH};
 
-ghost { from native.List use get_elem?, drop };
+ghost { from native.List use get_elem?, drop, set };
+ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
@@ -286,16 +287,32 @@ impl Fields {
         }
         let index = self.index.get_or_insert_with(|| Self::positions(&self.items));
         if Rc::strong_count(index) > 1 && let Some(&i) = index.get(&key)
-            && let Some(field) = self.items.get_mut(i)
+            && i < self.items.len()
         {
-            field.1 = value;
+            write_slot(&mut self.items, i, key, value);
             return;
         }
         let pos = *Rc::make_mut(index).entry(key.clone()).or_insert(self.items.len());
-        if let Some(field) = self.items.get_mut(pos) {
-            field.1 = value;
-        } else {
-            self.items.push((key, value));
+        write_slot(&mut self.items, pos, key, value);
+    }
+}
+
+#[test]
+fn duplicate_slots_are_stable_before_and_after_indexing() {
+    use Value::Int;
+    for n in [2usize, 31, 32, 33] {
+        let mut fields = Fields::new(Vec::new());
+        for i in 0..n {
+            fields.insert(i.to_string(), Int(4));
+        }
+        let original = fields.clone();
+        fields.insert("1".to_string(), Int(7));
+        fields.insert("1".to_string(), Int(9));
+        assert_eq!(fields.len(), n);
+        assert!(matches!(fields.get(1), Some((name, Int(9))) if name == "1"));
+        assert!(matches!(original.get(1), Some((name, Int(4))) if name == "1"));
+        for (i, (name, _)) in fields.iter().enumerate() {
+            assert_eq!(name.as_str(), i.to_string().as_str());
         }
     }
 }
@@ -472,24 +489,54 @@ fn parsed_keys_keep_the_first_position_and_last_value() {
     assert!(matches!(m.lookup(&Int(7)), Some(Int(4))));
 }
 
+// The caller supplies the matching position, or the length on a miss.
+// Opaque keys and values retain their full identity before JSON encoding.
+#[inline]
+fn write_slot<K: Drop, V: Drop>(items: &mut Vec<(K, V)>, pos: usize, key: K, value: V)
+    ensures order {
+        (length items.old ≤ pos → items.new ≡ items.old ++ ((key, value) ∷ [])) ×
+        ((prev : _) → pos < length items.old → HasAt items.old pos prev →
+            items.new ≡ set items.old pos (prev.0, value))
+    }
+{
+    if let Some(field) = items.get_mut(pos) {
+        field.1 = value;
+    } else {
+        items.push((key, value));
+    }
+}
+
 /// The last occurrence wins without changing the iteration order.
 pub fn put(obj: &mut Vec<(String, Value)>, key: String, value: Value) {
-    for (name, old) in obj.iter_mut() {
-        if name.as_str() == key.as_str() {
-            *old = value;
-            return;
-        }
+    let pos = obj.iter().position(|(k, _)| k.as_str() == key.as_str()).unwrap_or(obj.len());
+    write_slot(obj, pos, key, value);
+}
+
+// Err carries the original non-text key into the map extension.
+#[inline]
+#[total]
+fn object_key(key: Value) -> Result<String, Value>
+    ensures split {
+        (key.0 ≡ 7 → result ≡ Ok key.1) ×
+        (key.0 ≢ 7 → result ≡ Err key)
     }
-    obj.push((key, value));
+{
+    match key {
+        Value::Str(name) => Ok(name),
+        other => Err(other),
+    }
 }
 
 /// Promote objects to general maps only when a key is not a text string.
-pub fn insert(obj: &mut Value, key: Value, value: Value) {
+pub fn insert(obj: &mut Value, mut key: Value, value: Value) {
     if let Value::Object(fields) = obj {
-        if let Value::Str(name) = key {
-            Rc::make_mut(fields).insert(name, value);
-            return;
-        }
+        key = match object_key(key) {
+            Ok(name) => {
+                Rc::make_mut(fields).insert(name, value);
+                return;
+            }
+            Err(other) => other,
+        };
         let mut map = Vec::new();
         for (name, old) in std::mem::take(Rc::make_mut(fields).edit()) {
             map.push((Value::Str(name), old));
