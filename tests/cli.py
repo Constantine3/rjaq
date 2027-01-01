@@ -188,6 +188,12 @@ class Compatibility(CLI):
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
         self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
 
+    def test_selector_dispatch(self):
+        data = "[null,false,2,[],{}]\n"
+        query = "[map(values),map(arrays),map(iterables),map(scalars),[.[] | numbers]]"
+        self.check(["-c", query], data, "[[false,2,[],{}],[[]],[[],{}],[null,false,2],[2]]\n")
+        self.check(["-c", "path(.[] | numbers)"], data, "[2]\n")
+
     def test_with_entries_uses_builtin_map(self):
         self.check(["-c", "def map(f): []; with_entries(.value += 1)"], '{"a":1}', [{"a": 2}])
         self.check(["-c", "def map(f): []; with_entries(.value |= map(.))"],

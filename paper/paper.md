@@ -186,17 +186,18 @@ remain separate obligations.
 
 ### Interpreting coverage
 
-The denominator comes from the [project inventory](../scripts/semantic-rules.json).
-It mixes selected language rules and implementation refinements. The specification’s
-Table 5 gives evaluation rules for identity, comma and pipe. The definition of
-`empty` comes from [the library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1).
-A model definition alone earns no credit. The function contract inventory uses a
-different unit.
+The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
+Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
+A model alone earns no credit. We count function contracts separately.
 
-These results leave open the recursive evaluator as a whole, the stack machine,
-planner shortcuts, nontermination, parsing and effects outside consumer state.
-Worker scheduling and the full update rule remain open. The [verification notes](../docs/semantics.md)
-describe the separate checks of surrounding dispatch.
+The [selector](../src/builtins.rt) contracts distinguish misses from unknown names.
+They cover 11 names. The guarantees for `finites` and `normals` concern only some type tags.
+AnTT rejects losing `arrays` on a null probe or dropping maps from `iterables`.
+These contracts give no credit for `select(f)`.
+
+We check [dispatch](../docs/semantics.md) separately. The full evaluator, stack machine,
+planner shortcuts, divergence, parsing, effects outside consumer state,
+worker scheduling and the full update rule remain open.
 
 For the `break` case of Table 7, [`target_exit`](../src/eval/update.rt) passes the target name
 to the lexical lookup. Assuming it resolves to `k`, the result is `Err(Break k)`.

@@ -499,6 +499,7 @@
     "scripts/semantic-rules.json": "b85819b47967866972bcaa70d0f2dd3c18d55d0a43b5febdcfd80303b7fcd8ae",
     "scripts/semantic_coverage.py": "d3afeaeebaeba16367f1127695ffe8a5c173a86ce7c244e526d59bd1f7386b46",
     "specs/Lib.antt": "ecbfdc4dd690f1a450c08c077ec7300d90dfc0467bcc68261362f46995f22053",
+    "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "b6868fd2f441191381e4d05e56afe5c99429a85dc17bb0a62972114724f06dc9",
     "src/eval/product.rt": "6322fe009a6ffe11bf1b7def94e1b10b1dc256c74743399d295f36a4bbb2c2d6",
     "src/eval/update.rt": "fcd375e1b52b2e11afbbf2348c40206b2dfe2b8d4a8482da030a164da5f2f2a2",
