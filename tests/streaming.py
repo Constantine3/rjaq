@@ -372,6 +372,12 @@ MESSAGE_COUNTS = 'select(length == 2 and .[0][0] == "messages" and .[0][-1] == "
 
 def event_cases():
     yield from subtree_cases()
+    # One explicit null and its parent close share a path. Projecting
+    # the full event must retain the difference even when .[1] is null.
+    for query in ("select(length == 1 or length == 2)", ".[0]", ".[0] | length",
+                  "length", ".[1]", ".[1] | length"):
+        for mode in ("--stream", "--stream-errors"):
+            yield query, b'null {"a":[{"b":null}]}', mode
     data = [b'{} [] null 0 -1.5 "str"', b'{"t":"a","t":"\\uD83D\\uDE00","a":[{},[],4]}',
             b'{"t":"' + b'x'*8183 + '雪'.encode() + b'\\n' + b'\\u263a'*3000 + b'"}',
             b'"' + b'x'*8190 + b'\xe2\x82\xac\xff\xf0\x9f"', b'{"t":true,"v":false}',

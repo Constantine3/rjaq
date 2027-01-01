@@ -49,6 +49,8 @@ src/builtins.rt	infinite	0	1	0	345bb8f03efdf9a5d03c28f3bf7d5837441579ed0e39c967a
 src/builtins.rt	integer	0	1	0	682dd5362997cc7ce5795c8ec4cb5f4b64098c99e174fb08a987e85d22c7522e
 src/builtins.rt	json_text	0	1	0	33a0257a2edd0eba9cae7ff6038351118525fbda9910484ca2e5c0a922209244
 src/builtins.rt	normal	0	2	0	19b7bdb998097f352ad5cf7977e73941840f9212f64bbd9e381cf2b0fec5b62c
+src/builtins.rt	selector	0	1	0	16f7378f9e22461f9534b11b137dbf6fc369199182a6ef2eb9bd724383a90092
+src/builtins.rt	selects	0	12	0	337c90d9deb25a89563de0b8d691a76cdde2834925d5ab956426fe3b9849e938
 src/builtins.rt	size	0	2	1	76453ef27e967bda247fd97afe5def07daaea62342c0fc41ec149dd013e4c814
 src/builtins.rt	string	0	3	1	35658160140705614a76b38ef36b115f5d0fe5d3c7908debc54a78e03a7ad52e
 src/builtins.rt	text	0	4	0	667ecac17eb3e2d7ec019a7d6befbf1c619ea6a35568efb65028ec7dca40da9b
@@ -139,6 +141,9 @@ src/eval.rt	eval_leaf	0	2	1	88dbb92dc593637cfdf005b09787b56e51aea0539c4549d961e3
 src/eval.rt	pipe_step	0	1	1	5704571c5427d624ea7632da06b617d099efe8b43f89b40cf9196ae392128e4f
 src/eval.rt	truthy	0	1	1	5eec94f33858f01df2080f0373619751e024c9f1f29de64c6dff2ac8497ba2cc
 src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c4c6ca89c6514b011daa
+src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0ebf278b078c1a114cd
+src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
+src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
@@ -155,6 +160,7 @@ src/index.rt	impl Slice::range	0	5	1	f7b7fa41f2e7ab89e949cc656b14eec230307b17ca5
 src/index.rt	impl Slice::text	0	6	1	e5046aca7e1f9f4cf6f85593d07d3f06c51830fe6581701bf4430c44cd04e310
 src/index.rt	increment	0	4	1	442c4b976d3ab3b132bebe336cb8c0a381b972e420c83b1dee4943300c11c262
 src/index.rt	offset	0	6	1	438754759e1ad05aba334916ff1a66839adf649d5d9bd9f8396f6882d76c317a
+src/json.rt	event	0	1	0	cdd4d832fa2ca13bc86d36202f32a38aa9c3e81f0abce78fb4983d87d01f9135
 src/json.rt	impl < 'a > Embedded < 'a >::new	0	3	0	671e23992b2c797600e45b5b5dff0f5b87247f808f2f9c03a0f46a9d7e63c417
 src/json.rt	impl < R : Read + Drop > Stream < R >::new	0	4	0	be74122879d51f0ac6840792e7df6f07b679eb92edd9921797b071e160babe69
 src/json.rt	impl < S : Source > Reader < S >::embedded	0	1	1	d47926cc7186e81c279845412ca5d5312e058058f65515ec5b28cbfed799ff06
@@ -171,6 +177,7 @@ src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
+src/json/event_plan.rt	impl EventPlan::output	0	6	0	989c738a26e4d079e656a8ad8dc23812e33acb60ac536c62b50ab31966c06f47
 src/json/events.rt	impl Events::new	0	6	1	003e44f1a6ba7693131b61e1f71226d59fa22eb7c2ed8e76b1a469d4e3b2a29a
 src/json/events.rt	impl Events::planned	0	5	1	2724d134141db9a42904dabeee39ea8213441b4f0ad1a454ae9113289bfe51d8
 src/json/events.rt	impl Events::recovering	0	1	1	584f509ae017911bc6ef9eb22492aea8066c1ae66f8cb2c361915fc338a04339
@@ -185,6 +192,7 @@ src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f648
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
 src/main.rt	output_error	0	3	0	ce633718c6f00810cccae1e721e835ce6337ec6fd4defaff8dde42b509b77edc
+src/main.rt	serial_records	0	1	0	57642eee413586bd2927fdfef1d9b29446e6d93588bbe7d73aba7c38d2dd111e
 src/ops.rt	integer128	0	4	1	667059d208e566c7ff63fcc1732219502fd83e0963632c75e440cb0b24cd3553
 src/ops.rt	is_object	0	1	1	052f253fc6f76f03b28fc1f64ea741a653333dbe3558932738f9d1d79f8f878f
 src/ops.rt	prefer_order	0	3	1	4898950e874973da52479322c033160cf3b62109e4b263083ba192a64b29d6ec

@@ -222,24 +222,26 @@ mod _ {Number Text : Type 0} where
   abbrev pub select : Filter (Json Number Text) → Filter (Json Number Text)
   select predicate env input = pipe (predicate env input) (keep input)
 
-  abbrev pub iterate : Elements Number Text → Stream (Json Number Text)
-  iterate noElements = []
-  iterate (element x xs) = emit x ∷ iterate xs
+abbrev pub iterate : {Number Text : Type 0} → Elements Number Text → Stream (Json Number Text)
+iterate noElements = []
+iterate (element x xs) = emit x ∷ iterate xs
 
-  -- Array construction preserves order and returns the first exception.
-  -- The continuation prefixes the elements already seen.
-  abbrev pub gather : Stream (Json Number Text) →
-    (Elements Number Text → Elements Number Text) → Outcome (Json Number Text)
-  gather [] front = emit (array (front noElements))
-  gather (emit x ∷ xs) front = gather xs (λ tail. front (element x tail))
-  gather (fault e ∷ xs) _ = fault e
-  gather (jump k ∷ xs) _ = jump k
+-- Array construction preserves order and returns the first exception.
+-- The continuation prefixes the elements already seen.
+abbrev pub gather : {Number Text : Type 0} → Stream (Json Number Text) →
+  (Elements Number Text → Elements Number Text) → Outcome (Json Number Text)
+gather [] front = emit (array (front noElements))
+gather (emit x ∷ xs) front = gather xs (λ tail. front (element x tail))
+gather (fault e ∷ xs) _ = fault e
+gather (jump k ∷ xs) _ = jump k
 
-  -- map(f) = [.[] | f] on arrays. This fragment does not define object iteration.
-  abbrev pub mapArray : (Json Number Text → Stream (Json Number Text)) →
-    Elements Number Text → Stream (Json Number Text)
-  mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []
+-- map(f) = [.[] | f] on arrays (ujq/defs.jq, line 45).
+-- Object traversal is outside this rule.
+abbrev pub mapArray : {Number Text : Type 0} → (Json Number Text → Stream (Json Number Text)) →
+  Elements Number Text → Stream (Json Number Text)
+mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []
 
+mod _ {Number Text : Type 0} where
   pub gather-iterate : (xs : Elements Number Text) (front : Elements Number Text → Elements Number Text) →
     gather (iterate xs) front ≡ emit (array (front xs))
   gather-iterate noElements _ = refl
@@ -247,3 +249,15 @@ mod _ {Number Text : Type 0} where
 
   pub map-identity : (xs : Elements Number Text) → mapArray identity xs ≡ identity (array xs)
   map-identity xs = rw (pipe-right (iterate xs), gather-iterate xs (λ tail. tail)) refl
+
+-- A finite serial source consists of input events. A read failure denotes
+-- its own singleton fault. The observer, not this expansion, stops at it.
+abbrev pub serial : {I A : Type 0} → (I → Stream A) → List I → Stream A
+serial expand [] = []
+serial expand (x ∷ xs) = expand x ++ serial expand xs
+
+pub serial-append : {I A : Type 0} → (expand : I → Stream A) → (xs ys : List I) →
+    serial expand (xs ++ ys) ≡ serial expand xs ++ serial expand ys
+serial-append expand [] ys = refl
+serial-append expand (x ∷ xs) ys =
+    rw (serial-append expand xs ys, append_assoc (expand x) (serial expand xs) (serial expand ys)) refl

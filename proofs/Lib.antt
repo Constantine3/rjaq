@@ -24,7 +24,7 @@ from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
 from Rattle.rjaq.crate.invariants use AtToken
 from native.List use drop, length-drop
 from Prim.Native.Nat use ℕ, ◌≤◌
-from std.Bool use true
+from std.Bool use Bool, true, false
 from std.List use List
 from std.Path use subst, refl, ◌≡◌
 
@@ -81,7 +81,21 @@ from Rattle.rjaq.crate.proofs.Semantics use Outcome, fault, jump, observe
 from RattleGenerated.Prelude use Err, ◌⊎◌
 from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
 from Rattle.rjaq.crate.proofs.Semantics use comma as jaq_comma
+from Rattle.rjaq.crate.needs use eval-calls-map_array-returns-clause-collection-goal,
+    eval-calls-map_array-rows-preserved-goal,
+    eval-calls-map_result-returns-clause-one-goal
+from Rattle.rjaq.crate.proofs.Semantics use Json, number, string, array, Elements, element, noElements,
+    iterate, gather, mapArray
+from Rattle.rjaq.specs use Contributes, mapEvents, collect, MapVisit, MapVisits, MapRealizes,
+    mapResult, MapPublished, mapView
+from Prim.Native.Nat use zero as natZero, suc as natSucc
+from std.Path use fun_ext, ap, ◌∙◌
+
 from Rattle.rjaq.crate.needs use eval-pipe_step-returns-clause-dispatch-goal
+from Rattle.rjaq.specs use Delivers as Replies, first as firstError, output as values, status as statusOf, events
+from Rattle.rjaq.specs use Stop, eof, read-error, visit-error, answer, Positioned, Observed, Refines, Prefix, Last, Trace
+from Rattle.rjaq.crate.proofs.Semantics use serial as serialTrace, serial-append
+from Rattle.rjaq.crate.needs use serial_records-returns-clause-stream-goal, serial_records-records-preserved-goal
 from Rattle.rjaq.crate.proofs.Semantics use pipe as jaq_pipe, pipe-prefix
 
 from Rattle.rjaq.crate.needs use
@@ -93,9 +107,8 @@ from Rattle.rjaq.crate.needs use eval-product-catch_step-returns-clause-dispatch
 from Rattle.rjaq.contracts use
     eval-Signal-Value as CatchSignal,
     eval-Signal-make-Error as Explicit, eval-Signal-make-Diagnostic as Diagnostic,
-    eval-Signal-make-Break as Break, eval-Signal-make-Stop as Stop,
+    eval-Signal-make-Break as Break, eval-Signal-make-Stop as StopSignal,
     eval-Signal-make-Output as Output, eval-Signal-make-Halt as Halt
-from std.Bool use Bool, false
 from RattleGenerated.Prelude use Result, Ok, ⊤, Lift
 
 from Rattle.rjaq.crate.needs use
@@ -779,6 +792,624 @@ eval-pipe_step-returns-clause-dispatch g it =
             (λ s step. step) [] it.args.next.new it.match-item.value
             (tail-empty (Packet g.F-FnMut.post) it.args.next.new it.match-item.value))
 
+pub eval-calls-map_result-returns-clause-one {𝓁} : eval-calls-map_result-returns-clause-one-goal {𝓁}
+eval-calls-map_result-returns-clause-one it = grind_qf
+
+-- A value can denote any JSON tree. Using the identity interpretation for
+-- JSON values therefore includes arrays and objects at every depth.
+mod _ {T E N S : Type 0} (value : T → Json N S) (failure : E → Json N S) where
+  mapItems : List T → Elements N S → Elements N S
+  mapItems [] rest = rest
+  mapItems (x ∷ xs) rest = element (value x) (mapItems xs rest)
+
+  snoc-item : (xs : List T) (v : T) (rest : Elements N S) →
+      mapItems (xs ++ (v ∷ [])) rest ≡ mapItems xs (element (value v) rest)
+  unfolding mapItems
+  snoc-item [] v rest = refl
+  snoc-item (x ∷ xs) v rest = rw (snoc-item xs v rest) refl
+
+  mapStream : List (Result T (E ⊎ ℕ)) → Stream (Json N S)
+  mapStream [] = []
+  mapStream (Ok v ∷ xs) = emit (value v) ∷ mapStream xs
+  mapStream (Err (inl e) ∷ xs) = fault (failure e) ∷ mapStream xs
+  mapStream (Err (inr k) ∷ xs) = jump k ∷ mapStream xs
+
+  stream-append : (xs ys : List (Result T (E ⊎ ℕ))) →
+      mapStream (xs ++ ys) ≡ mapStream xs ++ mapStream ys
+  unfolding mapStream
+  stream-append [] ys = refl
+  stream-append (Ok v ∷ xs) ys = rw (stream-append xs ys) refl
+  stream-append (Err (inl e) ∷ xs) ys = rw (stream-append xs ys) refl
+  stream-append (Err (inr k) ∷ xs) ys = rw (stream-append xs ys) refl
+
+  expand-map : (meaning : T → List (Result T (E ⊎ ℕ))) (f : Json N S → Stream (Json N S)) →
+      ((x : T) → f (value x) ≡ mapStream (meaning x)) → (xs : List T) →
+      jaq_pipe (iterate (mapItems xs noElements)) f ≡ mapStream (mapEvents meaning xs)
+  unfolding mapStream mapItems
+  expand-map meaning f local [] = refl
+  expand-map meaning f local (x ∷ xs) =
+      rw (local x, expand-map meaning f local xs, stream-append (meaning x) (mapEvents meaning xs)) refl
+
+  -- Relate the entire singleton stream, preserving each nested payload.
+  MapAnswer : (ℕ → E) → Stream (Json N S) → Result (List T) E → Type 0
+  MapAnswer _ ys (Ok out) = ys ≡ emit (array (mapItems out noElements)) ∷ []
+  MapAnswer label ys (Err e) =
+      (ys ≡ fault (failure e) ∷ []) ⊎ ((k : ℕ) × ys ≡ jump k ∷ [] × e ≡ label k)
+
+  gather-answer : (label : ℕ → E) (xs : List (Result T (E ⊎ ℕ))) (a : List T) →
+      MapAnswer label (gather (mapStream xs) (mapItems a) ∷ []) (collect label xs a)
+  unfolding mapStream mapItems MapAnswer
+  gather-answer label [] a = refl
+  gather-answer label (Ok v ∷ xs) a =
+      rw (sym (fun_ext (snoc-item a v))) (gather-answer label xs (a ++ (v ∷ [])))
+  gather-answer label (Err (inl e) ∷ xs) a = inl refl
+  gather-answer label (Err (inr k) ∷ xs) a = inr (k, refl, refl)
+
+  map-denotes : (label : ℕ → E) (meaning : T → List (Result T (E ⊎ ℕ)))
+      (f : Json N S → Stream (Json N S)) → ((x : T) → f (value x) ≡ mapStream (meaning x)) →
+      (xs : List T) → MapAnswer label (mapArray f (mapItems xs noElements))
+          (collect label (mapEvents meaning xs) [])
+  unfolding mapItems
+  map-denotes label meaning f local xs =
+      rw (expand-map meaning f local xs) (gather-answer label (mapEvents meaning xs) [])
+
+-- Recover the exact low-level result using disjoint injections for
+-- opaque values and failures. The model still gives jumps their own tag.
+mod _ {T E : Type 0} where
+  operand : (T → List (Result T (E ⊎ ℕ))) → Json T E → Stream (Json T E)
+  operand meaning (number v) = mapStream number string (meaning v)
+  operand _ _ = []
+
+  items-exact : (xs ys : List T) →
+      mapItems {S = E} number string xs noElements ≡ mapItems number string ys noElements → xs ≡ ys
+  unfolding mapItems
+  items-exact [] [] eq = refl
+  items-exact (x ∷ xs) [] eq = grind_qf
+  items-exact [] (y ∷ ys) eq = grind_qf
+  items-exact (x ∷ xs) (y ∷ ys) eq = grind_qf (items-exact xs ys (grind_qf))
+
+  answer-exact : (label : ℕ → E) (xs : Stream (Json T E)) (r s : Result (List T) E) →
+      MapAnswer number string label xs r → MapAnswer number string label xs s → r ≡ s
+  unfolding MapAnswer
+  answer-exact label xs (Ok a) (Ok b) x y = grind_qf (items-exact a b (grind_qf))
+  answer-exact label xs (Ok a) (Err e) x (inl y) = grind_qf
+  answer-exact label xs (Ok a) (Err e) x (inr y) = grind_qf
+  answer-exact label xs (Err e) (Ok b) (inl x) y = grind_qf
+  answer-exact label xs (Err e) (Ok b) (inr x) y = grind_qf
+  answer-exact label xs (Err e) (Err d) (inl x) (inl y) = grind_qf
+  answer-exact label xs (Err e) (Err d) (inl x) (inr y) = grind_qf
+  answer-exact label xs (Err e) (Err d) (inr x) (inl y) = grind_qf
+  answer-exact label xs (Err e) (Err d) (inr x) (inr y) = grind_qf
+
+  continue-map : (label : ℕ → E) (xs ys : List (Result T (E ⊎ ℕ))) (a b : List T) →
+      Contributes label xs a (Ok tt) b →
+      collect label (xs ++ ys) a ≡ collect label ys b
+  continue-map label [] ys a b p = rw p.1 refl
+  continue-map label (Ok x ∷ xs) ys a b (c, push, tail) =
+      rw (sym push) (continue-map label xs ys c b tail)
+  continue-map label (Err (inl e) ∷ xs) ys a b p = grind_qf
+  continue-map label (Err (inr k) ∷ xs) ys a b p = grind_qf
+
+  stop-map : (label : ℕ → E) (xs ys : List (Result T (E ⊎ ℕ))) (a b : List T) (e : E) →
+      Contributes label xs a (Err e) b →
+      collect label (xs ++ ys) a ≡ Err e
+  stop-map label [] ys a b e p = grind_qf
+  stop-map label (Ok x ∷ xs) ys a b e (c, push, tail) =
+      rw (sym push) (stop-map label xs ys c b e tail)
+  stop-map label (Err (inl d) ∷ xs) ys a b e p = grind_qf
+  stop-map label (Err (inr k) ∷ xs) ys a b e p = grind_qf
+
+-- Interpret just the occurrences in the returned trace. The closure
+-- state and even the logical input can coincide on successive calls.
+mod _ {ℓ} {V T F E : Type 0}
+    (post : F → T → List T → Result ⊤ E → List T → F → Type ℓ)
+    (view : V → T) (label : ℕ → E) (meaning : V → List (Result V (E ⊎ ℕ))) where
+  replay-map : (xs : List V) (f : F) (a : List V) (r : Result ⊤ E)
+      (g : F) (b : List T) (trace : List (MapVisit T E)) →
+      MapVisits post (mapView view xs) f (mapView view a) r g b trace →
+      MapRealizes view label meaning xs a trace → (observed : Stream (Json V E)) →
+      MapAnswer number string label observed (collect label (mapEvents meaning xs) a) →
+      (ys : List V) × b ≡ mapView view ys × MapAnswer number string label observed (mapResult r ys)
+  replay-map [] f a r g b trace done local observed before =
+      (a, done.lower.2, rw done.lower.0 before)
+  replay-map (x ∷ xs) f a r g b trace (inl step) local observed before =
+      let (h, c, tail, _, next, more) = step in
+      let (out, _, _, seen, row, rest) =
+          subst (MapRealizes view label meaning (x ∷ xs) a) next.lower local in
+      replay-map xs h out r g b tail (rw (sym seen) more) rest observed
+        (rw (sym (continue-map label (meaning x) (mapEvents meaning xs) a out row)) before)
+  replay-map (x ∷ xs) f a r g b trace (inr stop) local observed before =
+      let (e, _, next) = stop in
+      let (out, _, _, seen, row, _) =
+          subst (MapRealizes view label meaning (x ∷ xs) a) next.lower.0 local in
+      (out, seen, rw (next.lower.1, sym (stop-map label (meaning x) (mapEvents meaning xs) a out e row)) before)
+
+-- This same implication is applied at the generated postcondition
+-- and at each concrete, unchanged-state witness below.
+map-exact {ℓ} : {T F E : Type 0} →
+    (post : F → T → List T → Result ⊤ E → List T → F → Type ℓ)
+    (items : List T) (f g : F) (trace : List (MapVisit T E)) (out : List T) (status : Result ⊤ E) →
+    MapVisits post items f [] status g out trace →
+    (V : Type 0) (view : V → T) (label : ℕ → E) (meaning : V → List (Result V (E ⊎ ℕ)))
+    (xs : List V) → items ≡ mapView view xs → MapRealizes view label meaning xs [] trace →
+    (observed : Stream (Json V E)) → MapAnswer number string label observed
+        (collect label (mapEvents meaning xs) []) →
+    (ys : List V) × out ≡ mapView view ys × collect label (mapEvents meaning xs) [] ≡ mapResult status ys
+map-exact post items f g trace out status visits V view label meaning xs inputs local observed start =
+    let (ys, seen, final) = replay-map post view label meaning xs f [] status g out trace
+        (rw (sym inputs) visits) local observed start in
+    (ys, seen, answer-exact label observed (collect label (mapEvents meaning xs) [])
+        (mapResult status ys) start final)
+
+pub eval-calls-map_array-rows-preserved {𝓁} : eval-calls-map_array-rows-preserved-goal {𝓁}
+eval-calls-map_array-rows-preserved g it =
+    let pair = it.in-Some.field-0 in
+    let rest : it.rows.rest.now ≡ pair.0.now ∷ pair.1.now = grind_qf in
+    let (trace, prefix) = it.rows.invariant in
+    let call : MapVisit g.T.Value g.E.Value =
+        (pair.0.now, it.rows.out, Ok tt, it.borrow-visit-in-Some.new) in
+    (trace ++ (call ∷ []), λ r h b tail more.
+        rw (append_assoc trace (call ∷ []) tail)
+          (prefix r h b (call ∷ tail)
+            (rw rest (inl (it.borrow-visit.new, it.borrow-visit-in-Some.new, tail,
+              grind_qf, record { lower = refl }, more)))))
+
+pub eval-calls-map_array-returns-clause-collection {𝓁} : eval-calls-map_array-returns-clause-collection-goal {𝓁}
+unfolding mapItems operand
+eval-calls-map_array-returns-clause-collection g it =
+    let items = it.args.items.now in
+    let post : g.F.Value → g.T.Value → List g.T.Value → Result ⊤ g.E.Value →
+        List g.T.Value → g.F.Value → Type _ = λ f x a r b h.
+        g.F-FnMut.post f (record { now = x }, record { old = a; new = b }) r h in
+    let conclude : (trace : List (MapVisit g.T.Value g.E.Value)) (out : List g.T.Value)
+        (status : Result ⊤ g.E.Value) →
+        MapVisits post items it.args.visit.old [] status it.args.visit.new out trace →
+        (V : Type 0) (view : V → g.T.Value) (label : ℕ → g.E.Value)
+        (meaning : V → List (Result V (g.E.Value ⊎ ℕ))) (xs : List V) →
+        items ≡ mapView view xs → MapRealizes view label meaning xs [] trace →
+        (ys : List V) × out ≡ mapView view ys × collect label (mapEvents meaning xs) [] ≡ mapResult status ys =
+      λ trace out status visits V view label meaning xs inputs local.
+        let observed = mapArray (operand meaning) (mapItems number string xs noElements) in
+        let start = map-denotes number string label meaning (operand meaning) (λ x. refl) xs in
+        map-exact post items it.args.visit.old it.args.visit.new trace out status visits
+          V view label meaning xs inputs local observed start in
+    let (trace, prefix) = it.rows.invariant in
+    elim it.after-rows.branch [
+      | inl way ↦
+          let empty : it.rows.rest.now ≡ [] = grind_qf in
+          let visits = prefix (Ok tt) it.args.visit.new it.rows.out []
+              (rw empty (record { lower = (refl, it.end-visit ∙ way.visit-is, refl, refl) })) in
+          (trace ++ [], it.rows.out, Ok tt, visits, conclude _ _ _ visits, grind_qf)
+      | inr way ↦
+          let pair = way.in-Some.field-0 in
+          let rest : it.rows.rest.now ≡ pair.0.now ∷ pair.1.now = grind_qf in
+          let e = way.in-Err.field-0 in
+          let call : MapVisit g.T.Value g.E.Value =
+              (pair.0.now, it.rows.out, Err e, it.after-rows.out) in
+          let visits = prefix (Err e) it.args.visit.new it.after-rows.out (call ∷ [])
+              (rw rest (inr (e, rw (it.end-visit, way.visit-is, way.out-is, sym way.in-Err.is) grind_qf,
+                record { lower = (refl, refl) }))) in
+          (trace ++ (call ∷ []), it.after-rows.out, Err e, visits, conclude _ _ _ visits,
+              record { lower = (way.value-is, way.end-publish) })
+    ]
+
+-- The visitor's capture stays at tt. The two integer arguments even
+-- have the same Value model (see src/ops.rt). Only the occurrence and
+-- its before/after buffer distinguish the empty and two-result calls.
+abbrev IntModel : Type 0
+IntModel = ℕ × List ℕ
+abbrev int-tag : ℕ → IntModel
+int-tag _ = (3, [])
+abbrev tags : List ℕ → List IntModel
+tags = mapView int-tag
+
+abbrev same-visitor : ⊤ → IntModel → List IntModel → Result ⊤ ℕ → List IntModel → ⊤ → Type 0
+same-visitor f _ _ _ _ g = g ≡ f
+
+abbrev record-array : List (List IntModel) → List IntModel → Result ⊤ ℕ → List (List IntModel) → Type 0
+record-array h out r k = r ≡ Ok tt × k ≡ h ++ (out ∷ [])
+
+abbrev map-example-filter : ℕ → List (Result ℕ (ℕ ⊎ ℕ))
+map-example-filter natZero = []
+map-example-filter (natSucc natZero) = Ok 4 ∷ Ok 5 ∷ []
+map-example-filter (natSucc (natSucc natZero)) = Ok 6 ∷ Err (inl 17) ∷ []
+map-example-filter _ = Ok 6 ∷ Err (inr 23) ∷ []
+
+abbrev map-example-prefix : List (MapVisit IntModel ℕ) → List (MapVisit IntModel ℕ)
+map-example-prefix tail =
+    (int-tag 0, [], Ok tt, []) ∷ (int-tag 1, [], Ok tt, tags (4 ∷ 5 ∷ [])) ∷ tail
+
+-- The recording closure sees only projected values. The final equality
+-- in map-nonempty checks the ordered semantic result separately.
+abbrev MapExample : List ℕ → List (MapVisit IntModel ℕ) → List ℕ → Result ⊤ ℕ → List (List IntModel) → Type 0
+MapExample xs trace out status published =
+    MapVisits same-visitor (tags xs) tt [] status tt (tags out) trace ×
+    MapRealizes int-tag (λ k. k) map-example-filter xs [] trace ×
+    MapPublished record-array [] (tags out) status status published ×
+    ((ys : List ℕ) × tags out ≡ tags ys ×
+        collect (λ k. k) (mapEvents map-example-filter xs) [] ≡ mapResult status ys)
+
+map-example : (xs : List ℕ) (trace : List (MapVisit IntModel ℕ)) (out : List ℕ)
+    (status : Result ⊤ ℕ) (published : List (List IntModel)) →
+    MapVisits same-visitor (tags xs) tt [] status tt (tags out) trace →
+    MapRealizes int-tag (λ k. k) map-example-filter xs [] trace →
+    MapPublished record-array [] (tags out) status status published →
+    MapExample xs trace out status published
+unfolding mapItems operand
+map-example xs trace out status published visits local sent =
+    (visits, local, sent, map-exact same-visitor (tags xs) tt tt trace (tags out) status visits
+      ℕ int-tag (λ k. k) map-example-filter xs refl local
+      (mapArray (operand map-example-filter) (mapItems number string xs noElements))
+      (map-denotes number string (λ k. k) map-example-filter (operand map-example-filter) (λ x. refl) xs))
+
+map-nonempty : MapExample (0 ∷ 1 ∷ []) (map-example-prefix []) (4 ∷ 5 ∷ []) (Ok tt) (tags (4 ∷ 5 ∷ []) ∷ []) ×
+    collect (λ k. k) (mapEvents map-example-filter (0 ∷ 1 ∷ [])) [] ≡ Ok (4 ∷ 5 ∷ [])
+map-nonempty =
+    (map-example (0 ∷ 1 ∷ []) _ (4 ∷ 5 ∷ []) _ (tags (4 ∷ 5 ∷ []) ∷ [])
+      (inl (tt, [], _, refl, record { lower = refl },
+        inl (tt, tags (4 ∷ 5 ∷ []), [], refl, record { lower = refl },
+          record { lower = (refl, refl, refl, refl) })))
+      ([], refl, refl, refl, (refl, refl),
+        (4 ∷ 5 ∷ [], refl, refl, refl, (4 ∷ [], refl, (4 ∷ 5 ∷ [], refl, (refl, refl))), tt))
+      (refl, refl), refl)
+
+-- Both exceptional cases stage a third value. The first signal wins,
+-- the later input is never visited, and no partial array is recorded.
+-- The identity label projection erases the distinction between a fault
+-- and a jump carrying the same number. Check the stream before projection.
+map-first-error : MapExample (0 ∷ 1 ∷ 2 ∷ 3 ∷ [])
+    (map-example-prefix ((int-tag 2, tags (4 ∷ 5 ∷ []), Err 17, tags (4 ∷ 5 ∷ 6 ∷ [])) ∷ []))
+    (4 ∷ 5 ∷ 6 ∷ []) (Err 17) [] ×
+    collect (λ k. k) (mapEvents map-example-filter (0 ∷ 1 ∷ 2 ∷ 3 ∷ [])) [] ≡ Err 17 ×
+    mapArray (operand map-example-filter) (mapItems number string (0 ∷ 1 ∷ 2 ∷ 3 ∷ []) noElements) ≡
+        fault (string 17) ∷ []
+unfolding mapItems operand mapStream
+map-first-error =
+    (map-example (0 ∷ 1 ∷ 2 ∷ 3 ∷ []) _ (4 ∷ 5 ∷ 6 ∷ []) _ []
+      (inl (tt, [], _, refl, record { lower = refl },
+        inl (tt, tags (4 ∷ 5 ∷ []), _, refl, record { lower = refl },
+          inr (17, refl, record { lower = (refl, refl) }))))
+      ([], refl, refl, refl, (refl, refl),
+        (4 ∷ 5 ∷ [], refl, refl, refl, (4 ∷ [], refl, (4 ∷ 5 ∷ [], refl, (refl, refl))),
+          (4 ∷ 5 ∷ 6 ∷ [], refl, refl, refl, (4 ∷ 5 ∷ 6 ∷ [], refl, (refl, refl)), tt)))
+      (record { lower = (refl, refl) }), refl, refl)
+
+map-first-jump : MapExample (0 ∷ 1 ∷ 3 ∷ 2 ∷ [])
+    (map-example-prefix ((int-tag 3, tags (4 ∷ 5 ∷ []), Err 23, tags (4 ∷ 5 ∷ 6 ∷ [])) ∷ []))
+    (4 ∷ 5 ∷ 6 ∷ []) (Err 23) [] ×
+    collect (λ k. k) (mapEvents map-example-filter (0 ∷ 1 ∷ 3 ∷ 2 ∷ [])) [] ≡ Err 23 ×
+    mapArray (operand map-example-filter) (mapItems number string (0 ∷ 1 ∷ 3 ∷ 2 ∷ []) noElements) ≡
+        jump 23 ∷ []
+unfolding mapItems operand mapStream
+map-first-jump =
+    (map-example (0 ∷ 1 ∷ 3 ∷ 2 ∷ []) _ (4 ∷ 5 ∷ 6 ∷ []) _ []
+      (inl (tt, [], _, refl, record { lower = refl },
+        inl (tt, tags (4 ∷ 5 ∷ []), _, refl, record { lower = refl },
+          inr (23, refl, record { lower = (refl, refl) }))))
+      ([], refl, refl, refl, (refl, refl),
+        (4 ∷ 5 ∷ [], refl, refl, refl, (4 ∷ [], refl, (4 ∷ 5 ∷ [], refl, (refl, refl))),
+          (4 ∷ 5 ∷ 6 ∷ [], refl, refl, refl, (4 ∷ 5 ∷ 6 ∷ [], refl, (refl, refl)), tt)))
+      (record { lower = (refl, refl) }), refl, refl)
+
+-- Embed the CLI's successful writes and original diagnostics in the IR.
+-- Unhandled jumps are outside the serial subset.
+mod _ {A E : Type 0} where
+  emissions : List (Result A E) → Stream (Result A E)
+  emissions [] = []
+  emissions (Ok v ∷ xs) = emit (Ok v) ∷ emissions xs
+  emissions (Err e ∷ xs) = fault (Err e) ∷ emissions xs
+
+  signal : Result ⊤ E → Result ⊤ (Outcome (Result A E))
+  signal (Ok tt) = Ok tt
+  signal (Err e) = Err (fault (Err e))
+
+  signal-exact : (r s : Result ⊤ E) → signal r ≡ signal s → r ≡ s
+  unfolding signal
+  signal-exact (Ok _) (Ok _) p = refl
+  signal-exact (Ok tt) (Err e) p = grind_qf
+  signal-exact (Err e) (Ok tt) p = grind_qf
+  signal-exact (Err e) (Err d) p = grind_qf
+
+  -- A trace records values and the first unhandled fault. Project only
+  -- the writes to compute stdout and the last emitted status.
+  written : Stream (Result A E) → List A
+  written [] = []
+  written (emit (Ok v) ∷ xs) = v ∷ written xs
+  written (emit (Err _) ∷ xs) = written xs
+  written (fault _ ∷ xs) = written xs
+  written (jump _ ∷ xs) = written xs
+
+  written-append : (xs ys : Stream (Result A E)) →
+      written (xs ++ ys) ≡ written xs ++ written ys
+  unfolding written
+  written-append [] ys = refl
+  written-append (emit (Ok v) ∷ xs) ys = rw (written-append xs ys) refl
+  written-append (emit (Err _) ∷ xs) ys = written-append xs ys
+  written-append (fault _ ∷ xs) ys = written-append xs ys
+  written-append (jump _ ∷ xs) ys = written-append xs ys
+
+mod _ {A : Type 0} where
+  last-emitted : (A → ℕ) → ℕ → List A → ℕ
+  last-emitted score prior [] = prior
+  last-emitted score prior (v ∷ xs) = last-emitted score (score v) xs
+
+  last-append : (score : A → ℕ) → (prior : ℕ) → (xs ys : List A) →
+      last-emitted score prior (xs ++ ys) ≡ last-emitted score (last-emitted score prior xs) ys
+  unfolding last-emitted
+  last-append score prior [] ys = refl
+  last-append score prior (v ∷ xs) ys = last-append score (score v) xs ys
+
+mod _ {A E : Type 0} where
+  exact-signal : (xs : List (Result A E)) → Verdict (emissions xs) ≡ signal (firstError xs)
+  unfolding emissions signal
+  exact-signal [] = refl
+  exact-signal (Ok _ ∷ xs) = exact-signal xs
+  exact-signal (Err _ ∷ xs) = refl
+
+  exact-writes : (xs : List (Result A E)) → written (observe (emissions xs)) ≡ values xs
+  unfolding emissions written
+  exact-writes [] = refl
+  exact-writes (Ok _ ∷ xs) = rw (exact-writes xs) refl
+  exact-writes (Err _ ∷ xs) = refl
+
+  exact-status : (score : A → ℕ) → (prior : ℕ) → (xs : List (Result A E)) →
+      last-emitted score prior (values xs) ≡ statusOf score prior xs
+  unfolding last-emitted
+  exact-status score prior [] = refl
+  exact-status score prior (Ok v ∷ xs) = exact-status score (score v) xs
+  exact-status score prior (Err _ ∷ xs) = refl
+
+  abbrev SerialRun : (A → ℕ) → Stream (Result A E) → (List A × ℕ) →
+      Result ⊤ E → (List A × ℕ) → Type 0
+  SerialRun score xs before result after =
+      (seen : Stream (Result A E)) × Run Record xs [] (signal result) seen ×
+      after.0 ≡ before.0 ++ written seen × after.1 ≡ last-emitted score before.1 (written seen)
+
+  record-local : (score : A → ℕ) → (xs : List (Result A E)) →
+      {before after : List A × ℕ} {result : Result ⊤ E} →
+      Replies score xs before result after → SerialRun score (emissions xs) before result after
+  record-local score xs {before} (answer, out, code) =
+      (observe (emissions xs),
+       rw (answer, sym (exact-signal xs)) (record-run (emissions xs) []),
+       rw (exact-writes xs) out,
+       rw (exact-writes xs, exact-status score before.1 xs) code)
+
+  serial-result : (score : A → ℕ) → (xs : List (Result A E)) →
+      {before after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score (emissions xs) before result after → Replies score xs before result after
+  serial-result score xs {before} {after} {result} (seen, run, out, code) =
+      let (answer, trace) = record-prefix (emissions xs) run in
+      let same = ap written trace ∙ exact-writes xs in
+      (signal-exact result (firstError xs) (answer ∙ exact-signal xs),
+       rw (sym same) out,
+       rw (sym (exact-status score before.1 xs), sym same) code)
+
+  -- Prefix the second recording with exactly the events of the first one.
+  follow : (score : A → ℕ) → (xs ys : Stream (Result A E)) →
+      {before middle after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score xs before (Ok tt) middle → SerialRun score ys middle result after →
+      SerialRun score (xs ++ ys) before result after
+  unfolding signal
+  follow score xs ys {before} (left, run, out, code) (right, next, more, final) =
+      let (answer, trace) = record-prefix ys next in
+      let resume : Run Record ys left _ (left ++ right) =
+            rw (answer, trace) (record-run ys left) in
+      (left ++ right, run-append-pass Record xs ys run resume,
+       rw (written-append left right, sym (append_assoc before.0 (written left) (written right)), sym out) more,
+       rw (written-append left right, last-append score before.1 (written left) (written right), sym code) final)
+
+  failed : (score : A → ℕ) → (xs ys : Stream (Result A E)) →
+      {before after : List A × ℕ} {e : E} →
+      SerialRun score xs before (Err e) after → SerialRun score (xs ++ ys) before (Err e) after
+  unfolding signal
+  failed score xs ys (seen, run, out, code) =
+      (seen, run-append-stop Record xs ys run, out, code)
+
+  idle : (score : A → ℕ) (before : List A × ℕ) → SerialRun score [] before (Ok tt) before
+  unfolding signal written last-emitted
+  idle score before = ([], record { lower = (refl, refl) }, sym (append-nil before.0), refl)
+
+  emissions-append : (xs ys : List (Result A E)) →
+      emissions (xs ++ ys) ≡ emissions xs ++ emissions ys
+  unfolding emissions
+  emissions-append [] ys = refl
+  emissions-append (Ok _ ∷ xs) ys = rw (emissions-append xs ys) refl
+  emissions-append (Err _ ∷ xs) ys = rw (emissions-append xs ys) refl
+
+-- The reader's suffix is a hypothesis. A successful committed prefix
+-- followed by that suffix has the same complete observation, including
+-- the last status and the first failure (even mid-record).
+mod _ {A T E : Type 0} (meaning : T → List (Result A E)) where
+  expand : Result T E → Stream (Result A E)
+  expand (Ok v) = emissions (meaning v)
+  expand (Err e) = fault (Err e) ∷ []
+
+  serial-events : (xs : List (Result T E)) →
+      serialTrace expand xs ≡ emissions (events meaning xs)
+  unfolding expand emissions
+  serial-events [] = refl
+  serial-events (Ok v ∷ xs) =
+      rw (serial-events xs, emissions-append (meaning v) (events meaning xs)) refl
+  serial-events (Err e ∷ xs) = rw (serial-events xs) refl
+
+  serial-resume : (score : A → ℕ) (done rest : List (Result T E)) →
+      {before middle after : List A × ℕ} {result : Result ⊤ E} →
+      SerialRun score (serialTrace expand done) before (Ok tt) middle →
+      SerialRun score (serialTrace expand rest) middle result after →
+      SerialRun score (serialTrace expand (done ++ rest)) before result after
+  serial-resume score done rest prefix suffix =
+      rw (serial-append expand done rest)
+          (follow score (serialTrace expand done) (serialTrace expand rest) prefix suffix)
+
+-- execute_stream initializes a fresh suffix to 4. file_exit_status keeps
+-- the previous status precisely in that case. A successful suffix with
+-- no writes must therefore have the same effect as an inline continuation.
+mod _ {A T E : Type 0} (meaning : T → List (Result A E))
+    (score : A → ℕ) (emitted : (v : A) → score v ≢ 4) where
+  nonempty : (v : A) (xs : List A) → last-emitted score (score v) xs ≢ 4
+  unfolding last-emitted
+  nonempty v [] = emitted v
+  nonempty v (x ∷ xs) = nonempty x xs
+
+  merge-status : (prior combined : ℕ) (xs : List A) →
+      (last-emitted score 4 xs ≡ 4 → combined ≡ prior) →
+      (last-emitted score 4 xs ≢ 4 → combined ≡ last-emitted score 4 xs) →
+      combined ≡ last-emitted score prior xs
+  unfolding last-emitted
+  merge-status prior combined [] empty any = empty refl
+  merge-status prior combined (x ∷ xs) empty any = any (nonempty x xs)
+
+  fresh-suffix : (done rest : List (Result T E)) →
+      {before middle tail : List A × ℕ} {combined : ℕ} →
+      SerialRun score (serialTrace (expand meaning) done) before (Ok tt) middle →
+      SerialRun score (serialTrace (expand meaning) rest) ([], 4) (Ok tt) tail →
+      (tail.1 ≡ 4 → combined ≡ middle.1) → (tail.1 ≢ 4 → combined ≡ tail.1) →
+      SerialRun score (serialTrace (expand meaning) (done ++ rest)) before (Ok tt)
+        (middle.0 ++ tail.0, combined)
+  fresh-suffix done rest {before} {middle} {tail} {combined} head (seen, run, out, code) empty any =
+      let exact : tail.1 ≡ last-emitted score 4 tail.0 = rw out code in
+      serial-resume meaning score done rest head
+        (seen, run, rw out refl, rw (sym out)
+            (merge-status middle.1 combined tail.0 (rw (sym exact) empty) (rw (sym exact) any)))
+
+-- Consume the same finite prefix once for input and output. Neither
+-- premise is indexed by the logical value of a callback.
+mod _ {A T E : Type 0} (meaning : T → List (Result A E)) (score : A → ℕ) where
+  serial-observed : (done : List T) (stop : Stop T E) (rows : List (Result T E)) →
+      {before after : List A × ℕ} →
+      Positioned done stop rows → Observed meaning score done stop before after →
+      SerialRun score (serialTrace (expand meaning) rows) before (answer stop) after
+  unfolding expand emissions
+  serial-observed [] eof rows {before} placed seen =
+      rw (placed, seen) (idle score before)
+  serial-observed [] (read-error e) rows {before} (rest, placed) seen =
+      rw (placed, seen)
+         (failed score (emissions (Err e ∷ [])) (serialTrace (expand meaning) rest)
+           (record-local score (Err e ∷ []) (refl, sym (append-nil before.0), refl)))
+  serial-observed [] (visit-error v e) rows (rest, placed) seen =
+      rw placed (failed score (emissions (meaning v)) (serialTrace (expand meaning) rest)
+                   (record-local score (meaning v) seen))
+  serial-observed (v ∷ vs) stop rows (rest, placed, later) (mid, here, more) =
+      rw placed (serial-resume meaning score (Ok v ∷ []) rest
+          (rw (append-nil (emissions (meaning v))) (record-local score (meaning v) here))
+          (serial-observed vs stop rest later more))
+
+mod _ {ℓ} {R F T E : Type 0} (read : R → Result (Option T) E → R → Type ℓ)
+    (visit : F → T → Result ⊤ E → F → Type ℓ) where
+  prefix-step : (done : List T) (v : T) → {r u s : R} {h j k : F} →
+      Prefix read visit done r h u j →
+      read u (Ok (some v)) s → visit j v (Ok tt) k →
+      Prefix read visit (done ++ (v ∷ [])) r h s k
+  prefix-step [] v {r} {u} {s} {h} {j} {k} equal got applied =
+      (s, k, rw (sym equal.lower.0) got, rw (sym equal.lower.1) applied,
+       record { lower = (refl, refl) })
+  prefix-step (x ∷ xs) v (u, j, rx, vx, rest) got applied =
+      (u, j, rx, vx, prefix-step xs v rest got applied)
+
+  trace-complete : (done : List T) (s : R) (k : F) (result : Result ⊤ E) → {r u : R} {h j : F} →
+      Prefix read visit done r h u j → (stop : Stop T E) → Last read visit stop u j s k → result ≡ answer stop →
+      Trace read visit r h result s k
+  trace-complete done s k result {r} {u} {h} {j} prefix stop final returned =
+      (done, stop, u, j, prefix, final, returned,
+       λ A meaning score rows before after placed seen.
+         serial-result score (events meaning rows)
+           (rw (returned, sym (serial-events meaning rows))
+               (serial-observed meaning score done stop rows placed seen)))
+
+-- Both postconditions retain only the shared capture. A proof relating
+-- remaining input or accumulated output to this state would have to use
+-- the same boundary before and after every call.
+abbrev hidden-read : ⊤ → Result (Option Bool) ℕ → ⊤ → Type 0
+hidden-read r _ s = s ≡ r
+
+abbrev hidden-visit : ⊤ → Bool → Result ⊤ ℕ → ⊤ → Type 0
+hidden-visit h _ _ k = k ≡ h
+
+abbrev duplicate : Bool → List (Result Bool ℕ)
+duplicate v = Ok v ∷ Ok v ∷ []
+
+abbrev truth-score : Bool → ℕ
+truth-score true = 0
+truth-score false = 1
+
+one-hidden : Prefix hidden-read hidden-visit (true ∷ []) tt tt tt tt
+one-hidden = prefix-step hidden-read hidden-visit [] true
+    (record { lower = (refl, refl) }) refl refl
+
+-- (., .) | . on true, false, EOF. The same production bridge must
+-- deliver both pairs, in order, and update -e from 4 to 0 to 1.
+hidden-eof :
+    (trace : Trace hidden-read hidden-visit tt tt (Ok tt) tt tt) ×
+    trace.0 ≡ true ∷ false ∷ [] × trace.1 ≡ eof ×
+    ((v : Bool) → emissions (duplicate v) ≡
+        jaq_pipe (jaq_comma (jaq_identity (Ok v)) (jaq_identity (Ok v))) jaq_identity) ×
+    Replies truth-score (events duplicate (Ok true ∷ Ok false ∷ []))
+        ([], 4) (Ok tt) (true ∷ true ∷ false ∷ false ∷ [], 1)
+unfolding trace-complete emissions
+hidden-eof =
+    let prefix = prefix-step hidden-read hidden-visit (true ∷ []) false one-hidden refl refl in
+    let trace = trace-complete hidden-read hidden-visit (true ∷ false ∷ []) tt tt (Ok tt)
+          prefix eof (refl, record { lower = refl }) refl in
+    let placed : Positioned trace.0 trace.1 (Ok true ∷ Ok false ∷ []) =
+          (Ok false ∷ [], refl, ([], refl, refl)) in
+    let seen : Observed duplicate truth-score trace.0 trace.1 ([], 4)
+          (true ∷ true ∷ false ∷ false ∷ [], 1) =
+          ((true ∷ true ∷ [], 0), (refl, refl, refl),
+           ((true ∷ true ∷ false ∷ false ∷ [], 1), (refl, refl, refl), refl)) in
+    (trace, refl, refl, (λ v. refl),
+     trace.7 Bool duplicate truth-score (Ok true ∷ Ok false ∷ [])
+       ([], 4) (true ∷ true ∷ false ∷ false ∷ [], 1) placed seen)
+
+-- The second visit emits once before failing. No further read or visit
+-- contributes, even when another failure is present in the unread tail.
+abbrev partial : Bool → List (Result Bool ℕ)
+partial true = duplicate true
+partial false = Ok false ∷ Err 37 ∷ []
+
+hidden-failure :
+    (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) ×
+    trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 ×
+    Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ []))
+        ([], 4) (Err 37) (true ∷ true ∷ false ∷ [], 1)
+unfolding trace-complete
+hidden-failure =
+    let trace = trace-complete hidden-read hidden-visit (true ∷ []) tt tt (Err 37)
+          one-hidden (visit-error false 37) (refl, refl) refl in
+    let rows : List (Result Bool ℕ) = Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [] in
+    let placed : Positioned trace.0 trace.1 rows =
+          (Ok false ∷ Ok true ∷ Err 53 ∷ [], refl, (Ok true ∷ Err 53 ∷ [], refl)) in
+    let seen : Observed partial truth-score trace.0 trace.1 ([], 4) (true ∷ true ∷ false ∷ [], 1) =
+          ((true ∷ true ∷ [], 0), (refl, refl, refl), (refl, refl, refl)) in
+    (trace, refl, refl, trace.7 Bool partial truth-score rows
+       ([], 4) (true ∷ true ∷ false ∷ [], 1) placed seen)
+
+pub serial_records-records-preserved {𝓁} : serial_records-records-preserved-goal {𝓁}
+serial_records-records-preserved g it =
+    let (done, prefix) = it.records.invariant in
+    let v = it.in-Some.field-0 in
+    (done ++ (v ∷ []), prefix-step (λ r x s. g.R-FnMut.post r tt x s)
+        (λ h v y k. g.F-FnMut.post h (record { now = v }) y k)
+        done v prefix (grind_qf) (grind_qf))
+
+pub serial_records-returns-clause-stream {𝓁} : serial_records-returns-clause-stream-goal {𝓁}
+serial_records-returns-clause-stream g it =
+    let (done, prefix) = it.records.invariant in
+    let complete = trace-complete (λ r x s. g.R-FnMut.post r tt x s)
+        (λ h v y k. g.F-FnMut.post h (record { now = v }) y k) done
+        it.args.read.new it.args.apply.new it.after-records.value prefix in
+    elim it.after-records.branch [
+    | inl way ↦
+        complete (visit-error way.in-Some.field-0 way.in-Err.field-0)
+           (grind_qf, grind_qf) way.value-is
+    | inr end ↦ elim end [
+      | inl finish ↦
+          complete eof (grind_qf, record { lower = grind_qf }) finish.value-is
+      | inr bad ↦
+          complete (read-error bad.in-Err-read.field-0)
+             (grind_qf, record { lower = grind_qf }) bad.value-is
+    ]
+    ]
+
 -- The payload of an explicit error is an arbitrary type. Diagnostics
 -- keep the message bytes until catch_value constructs the JSON string.
 abbrev CatchInput : Type 0 → Type 0
@@ -790,7 +1421,7 @@ Cause {V} r downstream (some v) =
         ((d : _) × (origin : _) × r ≡ Err (Diagnostic {𝓁} V d origin) × v ≡ Err d.1))
 Cause {V} r downstream none =
     downstream ≡ true ⊎ r ≡ Ok tt ⊎
-    ((k : _) × r ≡ Err (Break {𝓁} V k)) ⊎ ((k : _) × r ≡ Err (Stop {𝓁} V k)) ⊎
+    ((k : _) × r ≡ Err (Break {𝓁} V k)) ⊎ ((k : _) × r ≡ Err (StopSignal {𝓁} V k)) ⊎
     ((e : _) × r ≡ Err (Output {𝓁} V e)) ⊎ ((code : _) × r ≡ Err (Halt {𝓁} V code))
 
 abbrev Finish {ℓ} : {A H E : Type 0} →
@@ -912,6 +1543,20 @@ CatchHandler h v r k = Run CatchRecord (handler-example v) h r k
 
 catch-first : Sent CatchRecord [] (Ok 1) (Ok tt) false (1 ∷ [])
 catch-first = ((refl, refl), record { lower = ((λ x. grind_qf), (λ x. grind_qf)) })
+
+-- A successful emit reaches the empty body tail with a clear flag.
+-- The handler would add output and fail, so the final state excludes it.
+success-finish : (c : Option (CatchInput ℕ)) → Cause {0} (Ok tt) false c →
+    Finish CatchHandler (Ok tt) c (1 ∷ []) (Ok tt) (1 ∷ [])
+success-finish none _ = record { lower = (refl, refl) }
+success-finish (some v) bad = grind_qf (bad.1)
+
+catch-success : Run (Escaped CatchRecord) (tryCatch (emit (Ok 1) ∷ []) handler-example)
+    [] (Ok tt) (1 ∷ [])
+catch-success = run-catch CatchHandler handler-example CatchRecord (Ok tt) false (1 ∷ [])
+    (Ok tt) (1 ∷ []) (λ v _ step. step) success-finish
+    (emit (Ok 1) ∷ []) []
+    (inl (1 ∷ [], catch-first, record { lower = (refl, refl, refl) }))
 
 break-finish : (c : Option (CatchInput ℕ)) → Cause {0} (Err (Break {0} ℕ 31)) false c →
     Finish CatchHandler (Err (Break {0} ℕ 31)) c (1 ∷ []) (Err (Break {0} ℕ 31)) (1 ∷ [])

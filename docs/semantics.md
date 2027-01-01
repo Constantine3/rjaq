@@ -72,7 +72,7 @@ A proof for ordinary evaluation gives no credit for updates, a planner shortcut 
 
 ## First production proofs
 
-Semantic coverage is 5/13 (38.46%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 7/13 (53.85%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -129,6 +129,50 @@ native regressions. The separate comma and pipe branches in [`machine::run`](../
 are outside these proofs, as are the `codepoints` shortcut, planner paths, nonterminating filters
 and effects outside the consumer state.
 
+## Collecting a finite array
+
+On `[2,1,3]`, let `f` be `if . == 1 then empty else ., [.] end`. The
+[definition of map](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L45)
+gives `map(f) = [.[] | f]`. Both return `[2,[2],3,[3]]`. Flattening each emitted
+array one level further gives `[2,2,3,3]` with the same length and exit status.
+
+The [builtin](../src/eval/calls.rt) receives the call after lexical lookup.
+For an array that misses the shortcuts, `map_array` visits the slice in order.
+The proof records each visit's argument, buffer before and after, and status
+in an ordered trace. It needs no runtime log. The loop invariant appends a visit
+on success. The first error or jump ends the trace without calling the publisher.
+Only exhaustion calls it once, even for `[]`, and returns its signal.
+
+Assume each recursive `eval` in this trace realizes its finite stream in the same
+environment through the first signal. [`Contributes`](../specs/Lib.antt) applies
+to that occurrence. Each success calls `map_result`, whose `Pushed` clause requires
+one whole element after the old buffer. Generic `map_push` moves it unchanged.
+[`map-denotes`](../proofs/Lib.antt) composes `iterate`, `pipe` and `gather` for
+arbitrary JSON trees. Replaying the trace preserves this singleton answer.
+We use the model’s number and string parameters as disjoint tags for opaque
+values and failures to recover the exact semantic result. The semantic stream keeps each jump label `k`.
+The production interpretation maps it to `Break(k)`.
+
+The [logical model](../src/ops.rt) maps all machine integers to `(3, [])`.
+`MapRealizes` relates each semantic input and buffer to its projection, even
+when successive calls have identical tags and the closure state stays fixed.
+The checked example visits 0 and 1 with unchanged unit state. The first visit
+emits nothing and the second emits twice. The semantic result is `[4,5]`.
+The publication trace records one array of two integer tags. Native and CLI
+tests check the concrete order, which the tags alone cannot distinguish.
+Two other instances append 6 and stop without publishing a partial array.
+In these examples a fault and a jump carrying the same number project to the
+same status. Before projection, `map-first-error` requires the singleton
+`fault (string 17)` and `map-first-jump` requires the singleton `jump 23`.
+Swapping either constructor while keeping its number fails the proof.
+
+Native and CLI regressions check shadowing, object traversal and array `map(.)`.
+The proof assumes that the callback wiring, cloning and final JSON wrapping
+preserve payloads hidden by the model.
+It excludes name resolution, object and mixed-key traversal, `map_simple`, projections
+(including array `map(.)`), membership, optimized selection, planner paths and effects
+outside the modeled state. General array construction and path provenance are separate rules.
+
 ## Handling the first error
 
 For ordinary `try f catch g`, [Table 3](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/syntax.md#L151)
@@ -150,14 +194,56 @@ The handler runs through `each` and can deliver several results or a signal.
 
 [`run-catch`](../proofs/Lib.antt) assumes the recursive body and the selected handler
 realize their finite streams in the same environment. It composes the successful prefix
-with that invocation and preserves the final consumer state and signal. The generic proof
-keeps the entire explicit payload through the last move to the handler. A concrete value
+with that invocation and preserves the final consumer state and signal.
+The `catch-success` example accepts 1 and reaches the empty body tail with
+`flag ≡ false`. Invoking the handler would add output and fail. The proof
+requires success and a final state containing only 1. Inverting the flag
+in the empty-tail equation breaks this witness. The generic proof keeps
+the entire explicit payload through the last move to the handler. A concrete value
 comparison alone would erase some payloads to tags. The source check pins both adapters,
 and native and CLI tests distinguish objects and arrays with the same tag. The proof excludes
 effects outside the observation, divergence, [lexical lookup and the optional rewrite](https://github.com/Constantine3/rjaq/issues/854).
 
 For `label $out | ((try (1,break $out,2) catch 9),3)`, rjaq and the pinned jaq emit only
 `1`. The pinned jq emits `1,9,3`. Swallowing the jump would emit `1,3` and still exit 0.
+
+## Serial execution and continuation
+
+For `rjaq.stream` we consider one finite JSON source on the regular `records` path
+without `--slurp`, `--null-input` or planner shortcuts.
+Each input event supplies one record or an input diagnostic. The [reference](../proofs/Semantics.antt)
+expands each record to its ordered, finite result stream and a failed read to a single fault.
+Observation stops at the first fault. The output consists of all preceding values, including
+those from a failing record. A record with no results leaves the last status unchanged.
+Under `-e` the initial status is 4, a final false or null gives 1 and any other last value gives 0.
+
+[`Program::execute_stream`](../src/main.rt) passes `Runtime::next_input` and a visitor calling
+`Program::apply` to `serial_records`. Its [loop invariant](../proofs/Invariants.antt) records
+each successful read and visit of that same value. The [contract](../specs/Lib.antt) adds
+a final read at EOF or failure, including the final visit if evaluation failed.
+The [proof](../proofs/Lib.antt) indexes the source position and output boundaries by call.
+This allows successive calls to have identical logical closure states, as with a shared
+`RefCell`. Given a positioned source and successful writes realizing each record-local
+filter, `serial-resume` composes the `Run Record` observations. `record-prefix` recovers
+the emitted prefix and original error. Filters that read additional input are out of scope.
+
+The checked `hidden-eof` instance keeps both states at unit. On `true`, `false` and EOF,
+`(., .) | .` produces `true true false false` and changes the status from 4 to 0 to 1.
+`hidden-failure` retains a value emitted by the second visit before its error.
+The CLI tests check bytes, status and diagnostic coordinates on stdin and a file.
+`fresh-suffix` accounts for the separate status 4 used when starting the suffix and the
+merge by `file_exit_status`.
+
+For `.v, .v[]` on `{"v":[6,1]}`, `{"v":4}` and `[1,]`, the CLI emits `[6,1]`, `6`, `1` and `4` before
+the evaluation error. Swapping the last two inputs leaves just the first three outputs and
+reports invalid input on line 2 at byte 3. Both commands exit 5. File and stdin regressions
+check exact bytes, diagnostic context and exit status.
+
+The theorem concerns the returning loop. It assumes the callbacks' behavior and excludes
+parsing, formatting, external effects, unhandled jumps, explicit halts and nontermination.
+[Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) and
+[worker ordering and handoff](https://github.com/Constantine3/rjaq/issues/824) remain separate.
+Correct placement of the reader at the first uncommitted record is a premise.
 
 ## Verification boundary
 
@@ -179,11 +265,16 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile seven faults in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile nine faults in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
+Flattening array values one level too far must fail the map callback’s append clause.
 Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
+For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
+the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
+from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
+Only the rejected jump and replay variants run as unverified temporary binaries for the CLI comparisons.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

@@ -1,8 +1,10 @@
 """Exercise the semantic rules on the verdict-checked CLI without a peer binary."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 # Each case fixes the query, input and output. The optional last three fields
@@ -53,6 +55,21 @@ CASES = {
         ('label $l | (1, break $l, 3) | . + 20', b'0\n', b'21\n'),
         ('label $l | (1, 2, 3) | if . == 2 then break $l else . end', b'0\n', b'1\n'),
     ],
+    "jq.map": [
+        ("map(if . == 1 then empty else ., [.] end)", b'[2,1,3]\n', b'[2,[2],3,[3]]\n'),
+        ("map(if . == 0 then empty else 4,5 end)", b'[0,1]\n', b'[4,5]\n'),
+        ("[.[] | (if . == 1 then empty else ., [.] end)]", b'[2,1,3]\n', b'[2,[2],3,[3]]\n'),
+        ("map(if . == 1 then empty else ., [.] end) | flatten(1)", b'[2,1,3]\n', b'[2,2,3,3]\n'),
+        ("map(., [.])", b'[]\n[[],[1,2]]\n', b'[]\n[[],[[]],[1,2],[[1,2]]]\n'),
+        ("map(empty)", b'[]\n[1,2]\n', b'[]\n[]\n'),
+        ('map(if . == 2 then (., error("first")) elif . == 3 then error("later") else . end)',
+         b'[1,2,3]\n', b'', "-c", 5, b'Error: "first"\n'),
+        ('label $l | (map(if . == 2 then (., break $l) elif . == 3 then error("later") else . end), 99)',
+         b'[1,2,3]\n', b'', "-ec", 4, b''),
+        ('def map(f): [17]; map(error("shadowed"))', b'[1,2]\n', b'[17]\n'),
+        ("map(.)", b'[1,[2],false]\n', b'[1,[2],false]\n'),
+        ("map(., [.])", b'{"z":2,"a":1}\n', b'[2,[2],1,[1]]\n'),
+    ],
     "jq.catch": [
         ("try empty catch 9", b'', b'', "-nc", 0, b''),
         ('try (1,error({"n":7}),2) catch (.n,.n+1)', b'', b'1\n7\n8\n', "-nc", 0, b''),
@@ -76,14 +93,43 @@ CASES = {
         ("try (1,error(17),input) catch (.,input)", b'73\n75\n', b'1\n17\n73\n', "-nc", 0, b''),
         ("label $out | ((try (1,error(17),2) catch (.,break $out,9)),3)", b'', b'1\n17\n', "-nc", 0, b''),
     ],
+    "rjaq.stream": [
+        ("(., .) | .", b'true\nfalse\n', b'true\ntrue\nfalse\nfalse\n', "-ec", 1, b''),
+        ("(., .) | .", b'1\n2\n3\n', b'1\n1\n2\n2\n3\n3\n', "-ec", 0, b''),
+        ("if . == 0 then empty else . end", b'2\nfalse\n0\n0\n', b'2\nfalse\n', "-ec", 1, b''),
+        ("if . == 0 then empty else . end", b'false\n9\n0\n', b'false\n9\n', "-ec", 0, b''),
+        ("empty", b'1\n2\n', b'', "-ec", 4, b''),
+        ("(., .) | .", b'', b'', "-ec", 4, b''),
+        (".v, .v[]", b'{"v":[6,1]}\n{"v":4}\n[1,]\n', b'[6,1]\n6\n1\n4\n', "-ec", 5,
+         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
+         b'"message":"cannot use 4 as iterable (array or object)","status":5}\n'),
+        (".v, .v[]", b'{"v":[6,1]}\n[1,]\n{"v":4}\n', b'[6,1]\n6\n1\n', "-ec", 5,
+         b'{"kind":"diagnostic","line":2,"byte":3,"file":"<stdin>","category":"input",'
+         b'"message":"input starting at line 2: expected JSON value at byte 3",'
+         b'"status":5,"code":"invalid_input"}\n'),
+    ],
 }
 
 
-def run(program, options, query, data):
+def run(program, options, query, data, files=(), cwd=None):
     return subprocess.run(
-        [program, *options, query], input=data, capture_output=True, timeout=10,
+        [program, *options, query, *files], input=data, capture_output=True, timeout=10, cwd=cwd,
         env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
     )
+
+
+def stream_runs(program, option, query, data):
+    # Exercise both readers on the regular records path. A planner shortcut
+    # could preserve these bytes while bypassing the loop under test.
+    with tempfile.TemporaryDirectory() as root:
+        filename = "rows.jsonl"
+        (Path(root) / filename).write_bytes(data)
+        for name, files, stdin in (("<stdin>", (), data), (filename, (filename,), b"")):
+            flags = [option, "--json-errors"]
+            explain = run(program, ["--explain", *flags], query, stdin, files, root)
+            if explain.returncode or explain.stderr or json.loads(explain.stdout)["plan"] != "records":
+                raise ValueError(f"expected records for {query!r} on {name}: {explain}")
+            yield name, run(program, flags, query, stdin, files, root)
 
 
 def check(program, rule):
@@ -92,10 +138,13 @@ def check(program, rule):
         raise ValueError(f"{rule} has no replay cases")
     for query, source, expected, *overrides in cases:
         option, code, errors = overrides or ("-c", 0, b"")
-        result = run(program, [option], query, source)
-        if (result.returncode, result.stdout, result.stderr) != (code, expected, errors):
-            raise ValueError(f"{rule} failed {option} {query!r} on {source!r}, got "
-                             f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
+        results = (stream_runs(program, option, query, source) if rule == "rjaq.stream" else
+                   [("<stdin>", run(program, [option], query, source))])
+        for name, result in results:
+            diagnostic = errors.replace(b"<stdin>", name.encode())
+            if (result.returncode, result.stdout, result.stderr) != (code, expected, diagnostic):
+                raise ValueError(f"{rule} failed {option} {query!r} on {name} {source!r}, got "
+                                 f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
 
 
 def main():

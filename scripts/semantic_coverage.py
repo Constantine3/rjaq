@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = "scripts/semantic-rules.json"
 MODEL = "proofs/Semantics.antt"
 BRIDGE = "proofs/Lib.antt"
+SPECS = "specs/Lib.antt"
 REPLAY = "tests/semantic_replay.py"
 MUTATIONS = "tests/semantic_mutations.py"
 CONTROLS = {
@@ -23,9 +24,11 @@ CONTROLS = {
     "jq.empty": ("extra-output",),
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
+    "jq.map": ("extra-flatten",),
     "jq.catch": ("swallowed-break",),
+    "rjaq.stream": ("replayed-record",),
 }
-INPUTS = (RULES, MODEL, BRIDGE, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
+INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
 # Initial scope. The parent comparison also protects every subsequent addition.
 REQUIRED = set("""
@@ -167,6 +170,46 @@ def dispatch(declarations, path, name, arm):
     guarded = any(t == "if" and items[i - 1] != "=>" for i, t in enumerate(items[:start]))
     require(not (wildcard or guarded) and items[start:start + len(pattern)] == pattern,
             f"{name} must dispatch {pattern[2]} to its production step")
+    return items[start + len(pattern):]
+
+
+def witness(bridge, name):
+    # blocks() has removed comments and normalized each top-level declaration.
+    # The statement and its single proof must belong to the same example.
+    parts = [b for b in bridge if b.startswith(name + " ")]
+    require(len(parts) == 2 and parts[0].startswith(name + " : ") and parts[1].startswith(name + " = "),
+            f"missing or ambiguous witness {name}")
+    return parts[0].removeprefix(name + " : "), parts[1].removeprefix(name + " = ")
+
+
+def check_map_witnesses(bridge):
+    # The identity projection sends both constructors to the same number.
+    # Check the stream before that projection and the first error after it.
+    require([b for b in bridge if b.startswith("map-example-filter ")] == [
+        "map-example-filter natZero = []",
+        "map-example-filter (natSucc natZero) = Ok 4 ∷ Ok 5 ∷ []",
+        "map-example-filter (natSucc (natSucc natZero)) = Ok 6 ∷ Err (inl 17) ∷ []",
+        "map-example-filter _ = Ok 6 ∷ Err (inr 23) ∷ []",
+    ], "jq.map needs distinct fault and jump inputs")
+    statement, term = witness(bridge, "map-nonempty")
+    require(statement == "MapExample (0 ∷ 1 ∷ []) (map-example-prefix []) (4 ∷ 5 ∷ []) (Ok tt) "
+            "(tags (4 ∷ 5 ∷ []) ∷ []) × collect (λ k. k) (mapEvents map-example-filter (0 ∷ 1 ∷ [])) [] "
+            "≡ Ok (4 ∷ 5 ∷ [])" and term.startswith("(map-example (0 ∷ 1 ∷ []) "),
+            "jq.map needs the concrete order of the nonempty example")
+    for name, first, later, code, event in [
+        ("map-first-error", 2, 3, 17, "fault (string 17)"),
+        ("map-first-jump", 3, 2, 23, "jump 23"),
+    ]:
+        xs = f"(0 ∷ 1 ∷ {first} ∷ {later} ∷ [])"
+        statement, term = witness(bridge, name)
+        expected = (
+            f"MapExample {xs} (map-example-prefix ((int-tag {first}, tags (4 ∷ 5 ∷ []), Err {code}, "
+            f"tags (4 ∷ 5 ∷ 6 ∷ [])) ∷ [])) (4 ∷ 5 ∷ 6 ∷ []) (Err {code}) [] × "
+            f"collect (λ k. k) (mapEvents map-example-filter {xs}) [] ≡ Err {code} × "
+            f"mapArray (operand map-example-filter) (mapItems number string {xs} noElements) ≡ {event} ∷ []"
+        )
+        require(statement == expected and term.startswith(f"(map-example {xs} _ (4 ∷ 5 ∷ 6 ∷ []) _ [] "),
+                f"jq.map needs the exact stream and result of {name}")
 
 
 def has_local_theorem(bridge, statement):
@@ -262,6 +305,27 @@ def check_composition(key, binding, declarations, test, clause, equation, proof,
         """)
         require(("(.+1, .+2) | (., . * 10)", b"2\n3\n", b"3\n30\n4\n40\n4\n40\n5\n50\n") in examples,
                 "jq.pipe needs multiple distinct left results and ordered right results")
+
+
+def check_catch_witnesses(bridge):
+    # The success case reaches the empty tail. Error and jump stop before it.
+    tail = "BodyRun [] h body flag k = Lift {0, ℓ} (body ≡ Ok tt × flag ≡ false × k ≡ h)"
+    require(sum(b.count("BodyRun [] h body flag k =") for b in bridge) == 1
+            and any(tail + " BodyRun (emit v ∷ xs)" in b for b in bridge),
+            "jq.catch needs a successful empty tail with a clear flag")
+    for name, rest, body, result in [
+        ("catch-success", "[]", "(Ok tt)", "(Ok tt) (1 ∷ [])"),
+        ("catch-break", "jump 31 ∷ emit (Ok 2) ∷ []", "(Err (Break {0} ℕ 31))",
+         "(Err (Break {0} ℕ 31)) (1 ∷ [])"),
+        ("catch-error", "fault (Ok 17) ∷ emit (Ok 2) ∷ []", "(Err (Explicit {0} ℕ 17))",
+         "(Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ [])"),
+    ]:
+        xs = f"(emit (Ok 1) ∷ {rest})"
+        statement, term = witness(bridge, name)
+        require(statement == f"Run (Escaped CatchRecord) (tryCatch {xs} handler-example) [] {result}"
+                and term.startswith(f"run-catch CatchHandler handler-example CatchRecord {body} false (1 ∷ []) {result} ")
+                and f"{xs} [] (inl (1 ∷ [], catch-first, " in term,
+                f"jq.catch needs the checked {name} instance")
 
 
 def check_catch(binding, declarations, test, clause, equation, proof, examples, bridge, model, native, sources):
@@ -360,20 +424,13 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
                     and "run-catch (jump i ∷ xs)" in b and "inr (Break {ℓ} V i, inr record" in b for b in bridge),
             "jq.catch needs the actual consumer, the handler run and a body break without a callback")
 
-    # Both uses of run-catch start by accepting 1. There is no callback
+    # All uses of run-catch start by accepting 1. There is no callback
     # transition for a jump, while the handler emits twice before failing.
     require("CatchRecord h (emit (Ok n)) r k = r ≡ Ok tt × k ≡ h ++ (n ∷ [])" in bridge
             and "CatchRecord _ (jump _) _ _ = ⊥" in bridge
             and "handler-example v = emit v ∷ emit (Ok 18) ∷ fault (Ok 19) ∷ emit (Ok 20) ∷ []" in bridge,
             "jq.catch needs the recording consumer and failing handler")
-    for name, event, result in [
-        ("catch-break", "jump 31", "[] (Err (Break {0} ℕ 31)) (1 ∷ [])"),
-        ("catch-error", "fault (Ok 17)", "[] (Err (Explicit {0} ℕ 19)) (1 ∷ 17 ∷ 18 ∷ [])"),
-    ]:
-        statement = (f"{name} : Run (Escaped CatchRecord) (tryCatch (emit (Ok 1) ∷ {event} ∷ "
-                     f"emit (Ok 2) ∷ []) handler-example) {result}")
-        require(statement in bridge and any(b.startswith(f"{name} = run-catch CatchHandler handler-example CatchRecord ")
-                and "catch-first" in b for b in bridge), f"jq.catch needs the checked {name} instance")
+    check_catch_witnesses(bridge)
 
     concrete = native.get(("rjaq::eval::product", "catch_preserves_concrete_payloads_and_handler_failure"))
     origins = native.get(("rjaq::eval::product", "catch_distinguishes_body_input_from_consumer_diagnostics"))
@@ -401,7 +458,224 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
             "jq.catch needs exact payloads, a failing handler and an escaping break")
 
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples, sources):
+def check_map(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
+    path = "src/eval/calls.rt"
+    guarantee = """
+        {
+            (trace : List (specs.MapVisit T E)) × (out : List T) × (status : Result ⊤ E) ×
+            specs.MapVisits (λ f x a r b g.
+                F-FnMut.post f (record { now = x }, record { old = a; new = b }) r g)
+                items.now visit.old [] status visit.new out trace ×
+            ((V : Type 0) (view : V → T) (label : ℕ → E) (meaning : V → List (Result V (E ⊎ ℕ)))
+                (xs : List V) → items.now ≡ specs.mapView view xs →
+                specs.MapRealizes view label meaning xs [] trace →
+                (ys : List V) × out ≡ specs.mapView view ys ×
+                    specs.collect label (specs.mapEvents meaning xs) [] ≡ specs.mapResult status ys) ×
+            specs.MapPublished G-FnMut.post publish.old out status result publish.new
+        }
+    """
+    require(binding["file"] == path and binding["function"] == "map_array"
+            and binding["clause"] == "collection" and binding["model"]["name"] == "mapArray"
+            and clause == rt.tokens(guarantee)[0], "jq.map needs its ordered collection contract")
+    require(test.module == "rjaq::eval::calls" and test.test == "map_collects_whole_values_before_publication"
+            and calls(test.body, "run_cli"), "jq.map needs a native regression through the resolved builtin")
+
+    # The specialization starts after lexical resolution and array shortcuts.
+    # Preserve the actual operand, clone, callback and publication at this boundary.
+    dispatch(declarations, "src/eval.rt", "eval", """
+        Expr::Call(..) => { product::each(expr, input, env, &mut |v| emit(v?)) }
+    """)
+    branch = dispatch(declarations, "src/eval/product.rt", "each", "Expr::Call(name, args) =>")[0]
+    lookup = tuple(rt.tokens("match calls::resolve(name, args.len(), env)"))
+    forward = tuple(rt.tokens("_ => forward(emit, &mut |out| calls::builtin(name, args, input, env, out)),"))
+    require(branch[1:1 + len(lookup)] == lookup and calls(branch[1 + len(lookup)], "bind_args")
+            and branch[-2][-len(forward)-1:-1] == forward
+            and not any(isinstance(t, tuple) and '"map"' in t for t in branch[-2]),
+            "jq.map needs lexical lookup before builtins")
+    _, builtin = declarations[path, "builtin"]
+    arm = tuple(rt.tokens('("map", 1) => map(argument(args, 0)?, input, env, emit),'))
+    arms = builtin[3]
+    places = [i for i, t in enumerate(arms) if isinstance(t, tuple) and '"map"' in t]
+    require(builtin[1:3] == tuple(rt.tokens("match (name, args.len())")) and len(places) == 1
+            and arms[places[0]:places[0] + len(arm)] == arm
+            and all(isinstance(arms[i - 1], tuple) and arms[i - 1][1].startswith('"')
+                    for i, t in enumerate(arms[:places[0]]) if t == "=>"),
+            "expected the one-argument map builtin")
+    _, body = declarations[path, "map"]
+    array = tuple(rt.tokens("if let Value::Array(items) = input"))
+    fallback = tuple(rt.tokens("""
+        return map_array(items, &mut |(item, out)| {
+            eval(filter, item, env, &mut |value| map_result(out, value.clone()))
+        }, &mut |out| emit(&Value::array(out)));
+    """))
+    require(any(body[i - len(array):i] == array and isinstance(t, tuple)
+                and t[-len(fallback)-1:-1] == fallback for i, t in enumerate(body)),
+            "jq.map needs the array fallback and one publication")
+    for name, contract, action in [
+        ("map_push", "ensures whole { specs.Pushed out.old value out.new }", "{ out.push(value); }"),
+        ("map_result", "ensures one { specs.Pushed out.old value out.new × result ≡ Ok tt }",
+         "{ map_push(out, value); Ok(()) }"),
+    ]:
+        declaration, body = declarations[path, name]
+        require(declaration[-3:] == rt.tokens(contract) and body == rt.tokens(action)[0],
+                "jq.map needs one whole value per callback")
+    require(equation == "mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []"
+            and "Pushed before value after = after ≡ before ++ (value ∷ [])" in specs
+            and "mapEvents meaning (x ∷ xs) = meaning x ++ mapEvents meaning xs" in specs,
+            "expected the finite map expansion and whole-value append")
+    require("mapArray (operand meaning) (mapItems number string xs noElements)" in proof
+            and "map-denotes number string label meaning (operand meaning)" in proof
+            and "let (trace, prefix) = it.rows.invariant" in proof
+            and "map-exact post items it.args.visit.old it.args.visit.new" in proof
+            and any(b.startswith("map-exact post ") and "replay-map post view label meaning xs" in b
+                    and "answer-exact label observed" in b for b in bridge)
+            and any(" replay-map : " in b and "continue-map label (meaning x)" in b
+                    and "stop-map label (meaning x)" in b for b in bridge)
+            and has_local_theorem(bridge,
+                "map-denotes : (label : ℕ → E) (meaning : T → List (Result T (E ⊎ ℕ))) "
+                "(f : Json N S → Stream (Json N S)) → ((x : T) → f (value x) ≡ mapStream (meaning x)) → "
+                "(xs : List T) → MapAnswer label (mapArray f (mapItems xs noElements)) "
+                "(collect label (mapEvents meaning xs) []) unfolding mapItems"),
+            "jq.map must derive the observable result for the whole loop")
+    require("int-tag _ = (3, [])" in bridge and "same-visitor f _ _ _ _ g = g ≡ f" in bridge
+            and any(b.startswith("map-example xs ") and "map-exact same-visitor" in b for b in bridge),
+            "jq.map needs checked occurrences with an unchanged visitor and equal model tags")
+    check_map_witnesses(bridge)
+    require(("map(if . == 1 then empty else ., [.] end)", b"[2,1,3]\n", b"[2,[2],3,[3]]\n") in examples
+            and ("map(if . == 0 then empty else 4,5 end)", b"[0,1]\n", b"[4,5]\n") in examples
+            and ("map(empty)", b"[]\n[1,2]\n", b"[]\n[]\n") in examples
+            and ('def map(f): [17]; map(error("shadowed"))', b"[1,2]\n", b"[17]\n") in examples
+            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'Error: "first"\n')
+                    for row in examples)
+            and any("break $l" in row[0] and row[2:] == (b"", "-ec", 4, b"") for row in examples),
+            "jq.map needs whole nested values, empty collection and both first signals")
+    return (tuple(definition(model, name, r" .*: .+", equations=True) for name in ("iterate", "gather"))
+            + tuple(definition(specs, name, r" .*: .+", equations=True)
+                    for name in ("Pushed", "Contributes", "mapEvents", "collect", "MapVisit", "MapVisits",
+                                 "mapView", "MapRealizes", "mapResult", "MapPublished")))
+
+
+def check_stream(binding, declarations, test, clause, equation, proof, examples, bridge, specs, native):
+    guarantee = """
+        {
+            specs.Trace (λ r x s. R-FnMut.post r tt x s)
+                (λ h v y k. F-FnMut.post h (record { now = v }) y k)
+                read.old apply.old result read.new apply.new
+        }
+    """
+    require(binding["file"] == "src/main.rt" and binding["function"] == "serial_records"
+            and binding["clause"] == "stream" and binding["model"]["name"] == "serial"
+            and clause == rt.tokens(guarantee)[0], "rjaq.stream needs the serial production contract")
+    require(test.module == "rjaq::tests" and test.test == "serial_records_preserve_prefix_and_first_failure"
+            and calls(test.body, "process"), "rjaq.stream needs a native regression through Program")
+    # The contract covers the whole loop. Check the surrounding CLI dispatch
+    # separately, including error propagation and the returned status.
+    _, body = declarations["src/main.rt", "impl Program::execute_stream"]
+    dispatch = tuple(rt.tokens("""
+        let mut run = |sink: &mut dyn Write| {
+            if opts.null_input {
+                self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
+            } else {
+                serial_records(&mut |()| runtime.next_input(), &mut |value| {
+                    let mut expr = &self.expr;
+                    if let Some((test, tail)) = &predicate {
+                        match test.accepts(value) {
+                            Ok(false) => return Ok(()),
+                            Ok(true) => expr = tail,
+                            Err(_) => {}
+                        }
+                    }
+                    self.apply(expr, &runtime, value, sink, status, batch).map(|_| ())
+                })?;
+            }
+            Ok(status.last)
+        };
+        if batch { run(&mut io::BufWriter::new(out)) } else { run(out) }
+    """))
+    require(body[-len(dispatch)-1:-1] == dispatch, "expected serial_records between next_input and apply")
+    require(equation.splitlines() == [
+        "serial expand [] = []",
+        "serial expand (x ∷ xs) = expand x ++ serial expand xs",
+    ], "expected ordered expansion of all input events")
+    preservation = definition(bridge, "serial_records-records-preserved",
+                              r" .*: serial_records-records-preserved-goal .*")[1]
+    require("prefix-step" in preservation and "done v prefix" in preservation
+            and "it.records.invariant" in proof and "let complete = trace-complete" in proof
+            and all("complete " + stop in proof for stop in ("eof", "(read-error", "(visit-error"))
+            and any("serial-result score (events meaning rows)" in b
+                    and "serial-observed meaning score done stop rows placed seen" in b for b in bridge)
+            and any("SerialRun score (serialTrace (expand meaning) rows)" in b
+                    and "serial-resume meaning score (Ok v ∷ []) rest" in b for b in bridge)
+            and has_local_theorem(bridge,
+                "serial-result : (score : A → ℕ) → (xs : List (Result A E)) → "
+                "{before after : List A × ℕ} {result : Result ⊤ E} → "
+                "SerialRun score (emissions xs) before result after → Replies score xs before result after"),
+            "expected the actual loop, successful prefix, continuation and first failure")
+    # A cursor predicate on the logical closure alone could rule out every
+    # nonempty run. Demand checked successive reads and visits even when
+    # neither callback changes its logical state.
+    shared = native.get(("rjaq::tests", "serial_records_with_shared_state"))
+    require(shared and calls(shared.body, "serial_records") and calls(shared.body, "next_input"),
+            "expected a shared reader regression")
+    witness = next((b for b in bridge if b.startswith("hidden-eof : ")), "")
+    require("hidden-read r _ s = s ≡ r" in bridge and "hidden-visit h _ _ k = k ≡ h" in bridge
+            and witness == (
+                "hidden-eof : (trace : Trace hidden-read hidden-visit tt tt (Ok tt) tt tt) × "
+                "trace.0 ≡ true ∷ false ∷ [] × trace.1 ≡ eof × "
+                "((v : Bool) → emissions (duplicate v) ≡ "
+                "jaq_pipe (jaq_comma (jaq_identity (Ok v)) (jaq_identity (Ok v))) jaq_identity) × "
+                "Replies truth-score (events duplicate (Ok true ∷ Ok false ∷ [])) "
+                "([], 4) (Ok tt) (true ∷ true ∷ false ∷ false ∷ [], 1)")
+            and any(b.startswith("hidden-eof = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool duplicate truth-score" in b for b in bridge),
+            "expected a checked two-record instance on unchanged read and visit states")
+    # These two independent lemmas are not dependencies of the EOF witness.
+    # Keep their statements checked even after refreshing the paper digests.
+    require("hidden-failure : (trace : Trace hidden-read hidden-visit tt tt (Err 37) tt tt) × "
+            "trace.0 ≡ true ∷ [] × trace.1 ≡ visit-error false 37 × "
+            "Replies truth-score (events partial (Ok true ∷ Ok false ∷ Ok true ∷ Err 53 ∷ [])) "
+            "([], 4) (Err 37) (true ∷ true ∷ false ∷ [], 1)" in bridge
+            and any(b.startswith("hidden-failure = ") and "trace-complete hidden-read hidden-visit" in b
+                    and "trace.7 Bool partial truth-score" in b for b in bridge),
+            "expected the prefix and first error of a failed visit")
+    require(has_local_theorem(bridge,
+            "fresh-suffix : (done rest : List (Result T E)) → {before middle tail : List A × ℕ} "
+            "{combined : ℕ} → SerialRun score (serialTrace (expand meaning) done) before (Ok tt) middle → "
+            "SerialRun score (serialTrace (expand meaning) rest) ([], 4) (Ok tt) tail → "
+            "(tail.1 ≡ 4 → combined ≡ middle.1) → (tail.1 ≢ 4 → combined ≡ tail.1) → "
+            "SerialRun score (serialTrace (expand meaning) (done ++ rest)) before (Ok tt) "
+            "(middle.0 ++ tail.0, combined)"),
+            "expected status preservation across a fresh suffix")
+    require(("(., .) | .", b"true\nfalse\n", b"true\ntrue\nfalse\nfalse\n", "-ec", 1, b"") in examples
+            and ("if . == 0 then empty else . end", b"2\nfalse\n0\n0\n", b"2\nfalse\n", "-ec", 1, b"")
+            in examples, "expected successive visits and last status across an empty tail")
+    require(("(., .) | .", b"1\n2\n3\n", b"1\n1\n2\n2\n3\n3\n", "-ec", 0, b"") in examples
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"input"' in r[5]
+                    for r in examples)
+            and any(r[0] == ".v, .v[]" and len(r) == 6 and r[4] == 5 and b'"category":"evaluation"' in r[5]
+                    for r in examples), "rjaq.stream needs ordered bytes and both first-failure cases")
+    # These definitions are part of the generated postcondition. Include
+    # every equation in the same parent comparison as the independent model.
+    require("Delivers score xs before result after = result ≡ first xs × "
+            "after.0 ≡ before.0 ++ output xs × after.1 ≡ status score before.1 xs" in specs,
+            "missing observable serial result")
+    stop = [b for b in specs if b.startswith("pub data Stop ")]
+    trace = [b for b in specs if b.startswith("mod _ ") and "abbrev pub Trace :" in b]
+    require(len(stop) == len(trace) == 1
+            and "read r (Ok (Some v)) u × visit h v (Ok tt) j × Prefix vs u j s k" in trace[0]
+            and "read r (Ok (Some v)) s × visit h v (Err e) k" in trace[0]
+            and "Prefix done r h u j × Last stop u j s k × result ≡ answer stop × Refines done stop result"
+            in trace[0]
+            and "Positioned done stop rows → Observed meaning score done stop before after → "
+                "Delivers score (events meaning rows) before result after" in " ".join(specs),
+            "expected ordered read and visit occurrences through EOF or first failure")
+    return (stop[0], trace[0], witness) + tuple(
+        definition(specs, name, r" .*: .+", equations=True)
+        for name in ("events", "first", "output", "status", "Delivers", "answer", "Positioned", "Observed", "Refines")
+    )
+
+
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -411,7 +685,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, s
                if word == "ensures" and declaration[i + 1] == clause]
     # The composition clauses refer to the result inside nested branches.
     # Check their complete token trees against the reviewed guarantees below.
-    require(len(matches) == 1 and (key in COMPOSITIONS or key == "jq.catch" or
+    require(len(matches) == 1 and (key in COMPOSITIONS or key in ("jq.map", "jq.catch") or
             ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
@@ -443,17 +717,25 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, s
     require(any(b.startswith("from Rattle.rjaq.crate.needs use ") and target + "-goal" in
                 b.split(" use ")[1].replace(",", " ").split() for b in bridge),
             f"{target} must import its generated obligation")
-    require(len(aliases) == 1 and re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])",
-                                           proof.split(" = ", 1)[1]),
+    # The loop uses the independent serial equation through trace-complete
+    # and serial-observed. check_stream verifies those links below.
+    require(len(aliases) == 1 and ((key == "rjaq.stream" and aliases[0] == "serialTrace")
+            or re.search(r"(?<![\w-])" + re.escape(aliases[0]) + r"(?![\w-])", proof.split(" = ", 1)[1])),
             f"{target} must use the imported model {symbol}")
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
+    if key == "jq.map":
+        reference += check_map(binding, declarations, item, matches[0], reference[1],
+                               proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
                     bridge, model, native, sources)
+    if key == "rjaq.stream":
+        reference += check_stream(binding, declarations, item, matches[0], reference[1],
+                                  proof, examples, bridge, blocks(data[SPECS]), native)
     return matches[0], reference, item.calls
 
 
@@ -503,7 +785,7 @@ def inventory(data, sources):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
-        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, sources)
+        rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

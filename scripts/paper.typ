@@ -62,7 +62,7 @@
 
 // Recheck both layouts when the paper grows or equations stop rendering as math.
 #context {
-  assert.eq(counter(page).final().first(), 5, message: "Review preprint pagination")
+  assert.eq(counter(page).final().first(), 6, message: "Review preprint pagination")
   assert.eq(query(math.equation.where(block: true)).len(), int(sys.inputs.equations),
     message: "Missing typeset equation")
 }

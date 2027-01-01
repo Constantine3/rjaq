@@ -17,10 +17,16 @@ TARGETS = {
     "empty": ("src/eval.rt", "eval-eval_leaf", "returns-clause-empty"),
     "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
     "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
+    "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
+    "stream": ("src/main.rt", "serial_records", "records-preserved"),
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
+COMMITTED = "Ok(()) => {}\n                Err(error) => break Err(error),"
+REPLAY = "if read(()).ok().flatten().is_some() { let _ = apply(&value); }"
+PUSH = "map_push(out, value);"
+FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
@@ -28,7 +34,9 @@ MUTANTS = [
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),
     ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
     ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
+    ("map", "extra-flatten", PUSH, FLATTEN),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
+    ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
 ]
 
 
@@ -62,21 +70,34 @@ def rejected(kind, bridge, exit_code, diagnosis):
         raise ValueError(f"expected rejection inside {name} (exit {exit_code})\n{diagnosis[:1200]}")
 
 
-def swallowed_break(project, env):
-    # Only the rejected mutant gets a disposable executable. Its compiled
-    # bodies must let the enclosing label continue after the lost break.
+def build_rejected(project, env, binary):
+    # Execute only the two rejected variants in the temporary project.
     rattle = "../rattle+/rattle"
     library = ROOT / "bazel-bin/external/rattle+/library"
     bodies = [library / dep / f"{dep}.rtb" for dep in ("core", "os", "access", "global", "alloc", "heap", "std")]
     subprocess.run([rattle, "object", "--crate-name", "rjaq", "--threads", "2", "-O3", "--whole-program",
-                    "--output", "mutant.rts", "rjaq.rtb", *bodies], cwd=project, env=env, timeout=300, check=True)
-    subprocess.run([rattle, "link", "--unproved", "--crate-name", "rjaq", "--output", "mutant", "mutant.rts"],
+                    "--output", binary + ".rts", "rjaq.rtb", *bodies], cwd=project, env=env, timeout=300, check=True)
+    subprocess.run([rattle, "link", "--unproved", "--crate-name", "rjaq", "--output", binary, binary + ".rts"],
                    cwd=project, env=env, timeout=60, check=True)
+
+
+def swallowed_break(project, env):
+    build_rejected(project, env, "jump-mutant")
     query = "label $out | ((try (1,break $out,2) catch 9),3)"
-    result = subprocess.run([project / "mutant", "-nc", query], input=b"", capture_output=True,
+    result = subprocess.run([project / "jump-mutant", "-nc", query], input=b"", capture_output=True,
                             cwd=project, env=env, timeout=10)
     if (result.returncode, result.stdout, result.stderr) != (0, b"1\n3\n", b""):
         raise ValueError(f"expected the swallowed break to expose 3: {result}")
+
+
+def replayed_record(project, env):
+    from semantic_replay import stream_runs
+
+    build_rejected(project, env, "stream-mutant")
+    for name, result in stream_runs(project / "stream-mutant", "-ec", "(., .) | .", b"1\n2\n3\n"):
+        # The original also has six lines and status zero. Only the bytes differ.
+        if (result.returncode, result.stdout, result.stderr) != (0, b"1\n1\n1\n1\n3\n3\n", b""):
+            raise ValueError(f"missing committed-record replay on {name}: {result}")
 
 
 def run(work):
@@ -87,7 +108,7 @@ def run(work):
         (work / dep.name).symlink_to(dep)
     project = work / "project"
     project.mkdir()
-    for name in ("src", "proofs"):
+    for name in ("src", "proofs", "specs"):
         shutil.copytree(ROOT / name, project / name)
     shutil.copyfile(driver, project / "rjaq.dev")
     sources = {name: (project / name).read_text() for name, _, _ in TARGETS.values()}
@@ -119,7 +140,10 @@ def run(work):
             rejected(kind, bridge, result.returncode, result.stdout)
             if kind == "catch":
                 swallowed_break(project, env)
-            print(f"jq.{kind}/{label}", flush=True)
+            elif kind == "stream":
+                replayed_record(project, env)
+            namespace = "jq" if path.startswith("src/eval") else "rjaq"
+            print(f"{namespace}.{kind}/{label}", flush=True)
         (project / path).write_text(sources[path])
 
 
