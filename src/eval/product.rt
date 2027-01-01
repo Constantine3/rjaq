@@ -1,6 +1,6 @@
 //! Arithmetic, comparisons, object fields and interpolation combine streams
-//! of results. A failure on the left only surfaces if it has a partner on
-//! the right. The consumer may itself fail or stop the product at any time.
+//! of results. An evaluation error may need a partner. A failed input
+//! read must reach a handler or unwind even without a partner.
 use super::*;
 
 pub(super) type Item<'a> =
@@ -28,11 +28,217 @@ fn stream(
         downstream = status.is_err();
         status
     });
-    match result {
-        Err(Signal::Stop(_) | Signal::Output(_)) => result,
-        Err(signal) if !downstream => emit(Err(signal)),
-        _ => result,
+    finish_stream(result, downstream, &mut |signal| emit(Err(signal)))
+}
+
+// Input is consumed before a partner runs. Keep a failed read on the
+// return path, including its original position. An enclosing try may
+// still catch it. Do not offer the consumer its own failure as an item.
+#[inline]
+#[total]
+pub(super) fn finish_stream<F: FnMut(Signal) -> Flow + std::marker::Unconditional>(
+    outcome: Flow, downstream: bool, send: &mut F,
+) -> Flow
+    ensures input {
+        (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) →
+        result ≡ outcome × send.new ≡ send.old
     }
+    ensures consumer { downstream ≡ true → result ≡ outcome × send.new ≡ send.old }
+    ensures complete { outcome ≡ Ok tt → result ≡ outcome × send.new ≡ send.old }
+    ensures stop {
+        (id : ℕ) → outcome ≡ Err (types.eval-Signal.Stop id) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures output {
+        (e : _) → outcome ≡ Err (types.eval-Signal.Output e) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures unwinding {
+        (t : _) (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.ReadTransfer t e source) →
+        result ≡ outcome × send.new ≡ send.old
+    }
+    ensures producer {
+        downstream ≡ false →
+        ((v : _) → outcome ≡ Err (types.eval-Signal.Error v) →
+            F-FnMut.post send.old (types.eval-Signal.Error v) result send.new) ×
+        ((e : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) →
+            F-FnMut.post send.old (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) result send.new) ×
+        ((id : ℕ) → outcome ≡ Err (types.eval-Signal.Break id) →
+            F-FnMut.post send.old (types.eval-Signal.Break id) result send.new) ×
+        ((code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
+            F-FnMut.post send.old (types.eval-Signal.Halt code) result send.new)
+    }
+{
+    match outcome {
+        Err(Signal::Diagnostic(_, Origin::Input(_))) => outcome,
+        Err(Signal::Stop(_) | Signal::Output(_) | Signal::ReadTransfer(..)) => outcome,
+        Err(signal) if !downstream => send(signal),
+        _ => outcome,
+    }
+}
+
+#[test]
+#[unconfined]
+fn stream_preserves_a_failed_read_after_a_prefix() {
+    use crate::diagnostics::{InputLog, Position};
+    for status in [2, 5] {
+        let log = InputLog::enabled();
+        log.record("read", Some(Position::Record(3, 1)), None);
+        for source in [None, log.take()] {
+            let structured = source.is_some();
+            let failure = Signal::Diagnostic((status, "read".to_string()), Origin::Input(source));
+            let mut seen = Vec::new();
+            let result = forward(&mut |item| {
+                match item {
+                    Ok(Value::Int(n)) => seen.push(*n),
+                    _ => panic!("unexpected product item"),
+                }
+                Ok(())
+            }, &mut |out| {
+                out(&Value::Int(71))?;
+                Err(failure.clone())
+            });
+            assert_eq!(seen, vec![71]);
+            assert!(matches!(result, Err(Signal::Diagnostic((code, msg), Origin::Input(detail)))
+                if code == status && msg == "read" && detail.is_some() == structured));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn stream_sends_only_the_producers_own_items() {
+    for reject in [false, true] {
+        let mut calls = Vec::new();
+        let result = forward(&mut |item| {
+            calls.push(matches!(item, Err(Signal::Diagnostic((5, s), Origin::Evaluation)) if s == "read"));
+            if reject { Err(Signal::Stop(23)) } else { Ok(()) }
+        }, &mut |_| Err(Signal::from("read".to_string())));
+        assert_eq!(calls, vec![true]);
+        assert!(if reject { matches!(result, Err(Signal::Stop(23))) } else { result.is_ok() });
+    }
+    let mut calls = Vec::new();
+    let result = forward(&mut |item| {
+        calls.push(item.is_ok());
+        Err(Signal::Break(41))
+    }, &mut |out| out(&Value::Null));
+    assert_eq!(calls, vec![true]);
+    assert!(matches!(result, Err(Signal::Break(41))));
+}
+
+// An actual partner exposes the first signal. When the partner fails
+// to read, distinguish that failure from EOF and a consumer rejection.
+#[unconfined]
+pub(super) fn partners(
+    first: &Signal,
+    emit: &mut Item<'_>,
+    run: &mut (dyn FnMut(&mut Item<'_>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    let mut downstream = false;
+    let result = run(&mut |_| {
+        let status = emit(Err(first.clone()));
+        downstream = status.is_err();
+        status
+    });
+    finish_pair(first, downstream, result)
+}
+
+// A failed read can carry an earlier jump or halt out before this
+// product offers an item to any enclosing product.
+#[inline]
+#[total]
+pub(super) fn finish_pair(first: &Signal, downstream: bool, outcome: Flow) -> Flow
+    ensures consumer { downstream ≡ true → result ≡ outcome }
+    ensures ordinary {
+        ((e : _) (source : _) → outcome ≢ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source))) →
+        result ≡ outcome
+    }
+    ensures read {
+        downstream ≡ false → (e : _) (source : _) →
+        outcome ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) →
+        ((id : ℕ) → first.now ≡ types.eval-Signal.Break id →
+            result ≡ Err (types.eval-Signal.ReadTransfer (types.eval-Transfer.Break id) e source)) ×
+        ((code : _) → first.now ≡ types.eval-Signal.Halt code →
+            result ≡ Err (types.eval-Signal.ReadTransfer (types.eval-Transfer.Halt code) e source)) ×
+        (((id : ℕ) → first.now ≢ types.eval-Signal.Break id) →
+            ((code : _) → first.now ≢ types.eval-Signal.Halt code) → result ≡ outcome)
+    }
+{
+    if !downstream && let Err(Signal::Diagnostic(e, Origin::Input(source))) = outcome {
+        let transfer = match first {
+            Signal::Break(id) => Transfer::Break(*id),
+            Signal::Halt(code) => Transfer::Halt(*code),
+            _ => return Err(Signal::Diagnostic(e, Origin::Input(source))),
+        };
+        return Err(Signal::ReadTransfer(transfer, e, source));
+    }
+    outcome
+}
+
+// An inner handler does not own a read carried by a jump. Restore the
+// diagnostic when the jump reaches its label, before a file can commit.
+#[inline]
+pub(super) fn finish_label(id: usize, body: Flow) -> Flow
+    ensures jump { body ≡ Err (types.eval-Signal.Break id) → result ≡ Ok tt }
+    ensures read {
+        (e : _) (source : _) → body ≡ Err (types.eval-Signal.ReadTransfer (types.eval-Transfer.Break id) e source) →
+        result ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source))
+    }
+    ensures pass {
+        body ≢ Err (types.eval-Signal.Break id) →
+        ((e : _) (source : _) → body ≢ Err (types.eval-Signal.ReadTransfer (types.eval-Transfer.Break id) e source)) →
+        result ≡ body
+    }
+{
+    match body {
+        Err(Signal::Break(n)) if n == id => Ok(()),
+        Err(Signal::ReadTransfer(Transfer::Break(n), e, source)) if n == id => {
+            Err(Signal::Diagnostic(e, Origin::Input(source)))
+        }
+        other => other,
+    }
+}
+
+#[test]
+#[unconfined]
+fn pairing_keeps_the_read_until_the_matching_label() {
+    use crate::diagnostics::{InputLog, Position};
+    let log = InputLog::enabled();
+    log.record("read", Some(Position::Record(3, 1)), None);
+    let read = Signal::Diagnostic((5, "read".to_string()), Origin::Input(log.take()));
+    let jump = Signal::Break(31);
+    let mut calls = Vec::new();
+    let body = partners(&jump, &mut |_| {
+        calls.push(1);
+        Ok(())
+    }, &mut |_| Err(read.clone()));
+    assert!(calls.is_empty());
+    let body = finish_label(37, body);
+    assert!(matches!(&body, Err(Signal::ReadTransfer(Transfer::Break(31), _, _))));
+    let body = catch_step(body, false, &mut |_| {
+        calls.push(2);
+        Ok(())
+    });
+    assert!(calls.is_empty());
+    let status = finish_label(31, body);
+    assert!(matches!(&status, Err(Signal::Diagnostic((5, s), Origin::Input(Some(_)))) if s == "read"));
+    let handled = catch_step(status, false, &mut |event| {
+        assert!(matches!(event, Err(s) if s == "read"));
+        calls.push(3);
+        Ok(())
+    });
+    assert!(handled.is_ok());
+    assert_eq!(calls, vec![3]);
+
+    // The same diagnostic from the consumer must stay a diagnostic.
+    let status = partners(&jump, &mut |item| {
+        assert!(matches!(item, Err(Signal::Break(31))));
+        Err(read.clone())
+    }, &mut |out| out(Ok(&Value::Null)));
+    assert!(matches!(status, Err(Signal::Diagnostic((5, s), Origin::Input(Some(_)))) if s == "read"));
+    let halt = finish_pair(&Signal::Halt(7), false, Err(read));
+    assert!(matches!(finish_label(31, halt),
+        Err(Signal::ReadTransfer(Transfer::Halt(7), (5, s), Some(_))) if s == "read"));
 }
 
 // An error raised by the consumer of a successful value does not belong
@@ -94,6 +300,10 @@ fn catch_step<T: Drop, F: FnMut(Result<T, String>) -> Result<(), Signal<T>> + st
             ((e : _) × body ≡ Err (types.eval-Signal.Output e)) ⊎
             ((code : _) × body ≡ Err (types.eval-Signal.Halt code))) →
         result ≡ body × handle.new ≡ handle.old)
+    }
+    ensures unwinding {
+        (t : _) (e : _) (source : _) → body ≡ Err (types.eval-Signal.ReadTransfer t e source) →
+        result ≡ body × handle.new ≡ handle.old
     }
 {
     match body {
@@ -345,12 +555,12 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                     Err(signal) => emit(Err(signal)),
                 });
             }
-            each(l, input, env, &mut |x| {
-                each(r, input, env, &mut |y| match (&x, y) {
-                    (Ok(a), Ok(b)) => computed(ops::binary(*op, a, b), emit),
-                    (Err(signal), _) => emit(Err(signal.clone())),
-                    (_, Err(signal)) => emit(Err(signal)),
-                })
+            each(l, input, env, &mut |x| match x {
+                Ok(a) => each(r, input, env, &mut |y| match y {
+                    Ok(b) => computed(ops::binary(*op, a, b), emit),
+                    Err(signal) => emit(Err(signal)),
+                }),
+                Err(first) => partners(&first, emit, &mut |out| each(r, input, env, out)),
             })
         }
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
@@ -383,13 +593,11 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         Expr::Label(name, body) => {
             let id = env.id()?;
             let ctx = env.push(Binding::Label(name, id));
-            match each(body, input, &ctx, &mut |v| match v {
+            let result = each(body, input, &ctx, &mut |v| match v {
                 Err(Signal::Break(n)) if n == id => Err(Signal::Break(n)),
                 _ => emit(v),
-            }) {
-                Err(Signal::Break(n)) if id == n => Ok(()),
-                result => result,
-            }
+            });
+            finish_label(id, result)
         }
         Expr::Call(name, args) => {
             match calls::resolve(name, args.len(), env) {

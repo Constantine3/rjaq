@@ -80,8 +80,13 @@ fn key_result<T: Drop, V: Drop>(key: Result<T, Signal<V>>) -> Result<Result<T, S
             ((e : _) × key ≡ Err (types.eval-Signal.Output e)) ⊎
             ((code : _) × key ≡ Err (types.eval-Signal.Halt code))) → result ≡ Ok key)
     }
+    ensures unwinding {
+        (t : _) (e : _) (source : _) → key ≡ Err (types.eval-Signal.ReadTransfer t e source) →
+        result ≡ Err (types.eval-Signal.ReadTransfer t e source)
+    }
 {
     match key {
+        Err(signal @ Signal::ReadTransfer(..)) => Err(signal),
         Err(Signal::Diagnostic(d, Origin::Input(log))) => Err(Signal::Diagnostic(d, Origin::Input(log))),
         _ => Ok(key),
     }
@@ -607,10 +612,8 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }
         Expr::Label(name, body) => {
             let id = env.id()?;
-            match trace(body, input, &env.push(Binding::Label(name, id)), p, emit) {
-                Err(Signal::Break(n)) if n == id => Ok(()),
-                other => other,
-            }
+            let result = trace(body, input, &env.push(Binding::Label(name, id)), p, emit);
+            product::finish_label(id, result)
         }
         Expr::Break(_) => eval(expr, input, env, &mut |_| Ok(())),
         Expr::Try(body, catch) => {

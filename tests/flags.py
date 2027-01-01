@@ -162,6 +162,267 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "[{x:" + score + ",k:(input // empty)},[inputs]]"],
                    b"null 2 4", b'[{"x":3,"k":2},[4]]\n')
 
+    def test_products_keep_attempted_reads(self):
+        bad = b"{}\n{"
+        msg = b"input starting at line 2: expected JSON value at byte 1"
+        for op in [
+            "input + empty", "inputs + empty", "select(input) + empty",
+            "(if input then . else empty end) + empty",
+            "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
+            "1 + (input + empty)",
+            # A literal-key prefix evaluates single fields without each.
+            "{a:[input],b:empty}", "({a:[inputs]} + empty)",
+            "{a:([1] | map(input)),b:empty}", "{a:(10 | .[0]),b:[input],c:empty}",
+        ]:
+            with self.subTest(op=op):
+                result = subprocess.run([self.program, "-ce", f"({op}),42"],
+                                        input=bad, capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (5, b"", b"Error: " + msg + b"\n"))
+        # The filter never attempts the read. The next outer iteration
+        # sees the malformed record after the first output is committed.
+        self.check(["-ce", "(empty + input),42"], bad, b"42\n", 5)
+        self.check(["-ce", "try (input + empty) catch ."], bad, b'"' + msg + b'"\n')
+        self.check(["-ce", "(input + empty),42"], b"{}\n", b"42\n")
+        self.check(["-nce", "(input + empty),input"], b"1\n2\n", b"2\n")
+        self.check(["-nce", "first(7,input)"], b"{", b"7\n")
+        self.check(["-nce", "first(7,input),input"], b"8\n", b"7\n8\n")
+        self.check(["-nce", '(error("E") + empty),42'], b"", b"42\n")
+        self.check(["-nce", 'try (error("E") + input) catch .'], b"1\n", b'"E"\n')
+
+    def test_product_ends_before_the_second_partner(self):
+        q = '(try (error("E") + (7,input)) catch 99),input'
+        self.check(["-nce", q], b"7\n8\n", b"99\n7\n")
+        # The read belongs to the consumer. Its failure must bypass the
+        # producer's handler and retain its location on the first record.
+        p = subprocess.run([self.program, "--json-errors", "-nce", "(try 1 catch 99) + input"],
+                           input=b"{", capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        error = json.loads(p.stderr)
+        self.assertEqual((error["code"], error["line"], error["byte"]), ("invalid_input", 1, 1))
+
+    def test_product_transfer_needs_a_partner(self):
+        for op in ["(break $o) + input", "{a:[break $o],b:[input]}"]:
+            label = "label $o | 11, (try (" + op + ") catch 8),42"
+            self.check(["-nce", label], b"{", b"11\n", 5)
+            self.check(["-ce", label], b"{}\n{", b"11\n", 5)
+            self.check(["-nce", "(" + label + "),input"], b"7\n8\n", b"11\n8\n")
+
+        for op in ["(break $o) + empty", "halt + empty", "empty + halt", "halt + input"]:
+            self.check(["-nce", "label $o | 11, (" + op + "),42"], b"", b"11\n42\n")
+        self.check(["-nce", 'label $o | 11, ((break $o) + error("cancel")),42'], b"", b"11\n")
+        for op in ["input + halt", "{a:[input],b:[halt]}"]:
+            self.check(["-nce", f"try ({op}) catch 99"], b"{", b"99\n")
+            self.check(["-nce", f"try ({op}) catch 99"], b"7\n", b"")
+
+        nested = 'label $o | error("cancel") + ((break $o) + input)'
+        self.check(["-nce", "(try (" + nested + ") catch .),input"], b'0\n1\n', b'"cancel"\n1\n')
+        self.check(["-nce", "(try (halt + empty[input]) catch 99),input"], b"0\n1\n", b"1\n")
+        self.check(["-nce", "(halt + (input[0])[0]) + (stderr | empty)"], b"{", b"")
+
+    def test_product_label_restores_the_original_failure(self):
+        body = "label $o | 11, (try ((break $o) + input) catch 8),42"
+        self.check(["-nce", f"(try ({body}) catch 19),43"], b"{", b"11\n19\n43\n")
+        self.check(["-nce", f"(try ({body}) catch 19),43"], b"7\n", b"11\n43\n")
+
+    def test_buffered_reads_and_lazy_sources(self):
+        # Dropping the pipe leaves the comma source incremental. The
+        # empty continuation never asks for its second value.
+        for query in [
+            "path(foreach (1,input) as $x (.;empty)),42",
+            "path(reduce (1,input) as $x (.;empty)),42",
+            "((foreach (1,input) as $x (.;.)) |= empty),42",
+            "path(foreach ((1,input)|.) as $x (empty;.)),42",
+        ]:
+            self.check(["-nce", query], b"{", b"42\n")
+            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n5\n")
+        # The buffered forms have read once by the time the continuation
+        # discards the first result.
+        for query in [
+            "path(foreach ((1,input)|.) as $x (.;empty)),42",
+            "path(reduce ((1,input)|.) as $x (.;empty)),42",
+            "((foreach ((1,input)|.) as $x (.;.)) |= empty),42",
+        ]:
+            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n6\n")
+        # first can stop after a buffered value. An ordinary error can
+        # wait behind that value. A failed read has already consumed input.
+        for query, expected in [
+            ('first(((1//2) as $x | .) |= (1,error("later"))),42', b"1\n42\n"),
+            ('first(path(foreach ((1,error("later"))|.) as $x (.;.))),42', b"[]\n42\n"),
+        ]:
+            self.check(["-nce", query], expected=expected)
+
+        for query in [
+            "first(reduce 1 as $x (.;(1,input)|.))",
+            "first(foreach (1//2) as $x (.;(1,input)|.))",
+        ]:
+            # The first result is visible before the read.
+            self.check(["-nce", query + ",42"], b"{", b"1\n42\n")
+            self.check(["-nce", query + ",input"], b"5\n6\n", b"1\n5\n")
+        # With a buffered update, a second read sees the next record.
+        query = "first(reduce (1//2) as $x (.;(1,input)|.)),input"
+        self.check(["-nce", query], b"5\n6\n", b"1\n6\n")
+        self.check(["-nce", 'first(reduce (1//2) as $x (.;(1,error("later"))|.)),42'],
+                   expected=b"1\n42\n")
+
+    def test_product_transfer_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst = root / "in", root / "out"
+
+            def snapshot():
+                return {p.name: (p.read_bytes(), p.stat().st_mode, p.stat().st_ino) for p in root.iterdir()}
+
+            def run(query, flags, edit):
+                return subprocess.run([self.program, *options, flags, *edit, query, src],
+                                      capture_output=True, timeout=10)
+
+            for options in ([], ["--json-errors"]):
+                new = root / ("new-json" if options else "new-plain")
+                for edit in (["-i"], ["-o", dst], ["-o", new]):
+                    dst.write_bytes(b"keep\n")
+                    for record in [b"{}\n7\n", b"{}\n{"]:
+                        src.write_bytes(record)
+                        before = snapshot()
+                        for query, status, stderr in [
+                            ("try (halt + input) catch 99", 0, b""),
+                            ("try {a:[halt],b:[input]} catch 99", 0, b""),
+                            ("try (halt + .a[input]) catch 99", 0, b""),
+                            ("try (halt + .[input]) catch 99", 0, b""),
+                            ("def f(x): x; try (halt + f(input)) catch 99", 0, b""),
+                            ("(halt_error(7) + input)?", 7, b"{}"),
+                            ("(halt_error(7) + .a[input])?", 7, b"{}"),
+                        ]:
+                            with self.subTest(record=record, query=query, options=options, edit=edit):
+                                p = run(query, "-ce", edit)
+                                self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
+                                self.assertEqual(snapshot(), before)
+
+                    src.write_bytes(b"{}\n{")
+                    before = snapshot()
+                    for query in [
+                        "try (halt + empty[input]) catch 99",
+                        'try {a:[error("cancel")],b:[halt],c:input} catch 99',
+                    ]:
+                        p = run(query, "-ce", edit)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                        self.assertEqual(snapshot(), before)
+
+                    src.write_bytes(b"10\n")
+                    before = snapshot()
+                    for query, control in [
+                        ('label $o | error("cancel") + (break $o)', 'error("cancel")'),
+                        ('11,(label $o | error("cancel") + (break $o))', 'error("cancel")'),
+                        ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
+                        (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
+                    ]:
+                        error = run(control, "-c", [])
+                        self.assertEqual(error.returncode, 5)
+                        self.assertTrue(error.stderr)
+                        for flags in ["-c", "-ce"]:
+                            with self.subTest(query=query, options=options, flags=flags, edit=edit):
+                                p = run(query, flags, edit)
+                                self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", error.stderr))
+                                self.assertEqual(snapshot(), before)
+
+                    # The first read consumes 10. The second one must either
+                    # report the malformed record or supply the replacement.
+                    query = "(label $o | (break $o) + input),input"
+                    src.write_bytes(b"10\n{")
+                    before = snapshot()
+                    error = run("input", "-ce", [])
+                    self.assertEqual(error.returncode, 5)
+                    if options:
+                        d = json.loads(error.stderr)
+                        self.assertEqual((d["code"], d["line"], d["byte"]), ("invalid_input", 2, 1))
+                    p = run(query, "-nce", edit)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", error.stderr))
+                    self.assertEqual(snapshot(), before)
+                    src.write_bytes(b"10\n20\n30\n")
+                    p = run(query, "-nce", edit)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                    self.assertEqual((src if edit == ["-i"] else edit[1]).read_bytes(), b"20\n")
+
+    def test_failed_product_read_aborts_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst, new = root / "in", root / "out", root / "new"
+            src.write_bytes(b"{}\n{")
+            dst.write_bytes(b"keep\n")
+            src.chmod(0o640)
+            dst.chmod(0o644)
+
+            def snapshot():
+                return {p.name: (p.read_bytes(), p.stat().st_mode, p.stat().st_ino) for p in root.iterdir()}
+
+            before = snapshot()
+            for file, flags, status in [(src, "-ce", 5), (root, "-nce", 2)]:
+                for options in ([], ["--json-errors"]):
+                    def run(query, edit):
+                        argv = [self.program, *options, flags, *edit, query, file]
+                        return subprocess.run(argv, capture_output=True, timeout=10)
+
+                    control = run("input", [])
+                    self.assertEqual((control.returncode, control.stdout), (status, b""))
+                    self.assertTrue(control.stderr)
+                    if options:
+                        diagnostic = json.loads(control.stderr)
+                        self.assertEqual((diagnostic["file"], diagnostic["status"]), (str(file), status))
+                        if status == 5:
+                            self.assertEqual((diagnostic["code"], diagnostic["line"], diagnostic["byte"]),
+                                             ("invalid_input", 2, 1))
+                        else:
+                            self.assertEqual(diagnostic["category"], "io")
+                    edits = [[], ["-o", dst], ["-o", new]]
+                    if file == src:
+                        edits.append(["-i"])
+                    for query, prefix in [
+                        ("(input + empty),42", b""), ("7,(inputs + empty),42", b"7\n"),
+                        ("(input + empty),false", b""), ("inputs + empty", b""),
+                        ("{a:[input],b:empty},42", b""),
+                        ("label $o | {a:[break $o],b:[input],c:empty},42", b""),
+                        ("label $o | limit(1; (break $o) + input) + empty,42", b""),
+                        ("label $o | (break $o) + input", b""),
+                        ("label $o | 11,(try ((break $o)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11, ((break $o) + .a[input]),42", b"11\n"),
+                        ('label $o | error("cancel") + ((break $o) + input)', b""),
+                        ('label $o | try {a:[error("cancel")],b:[break $o],c:input} catch 99', b""),
+                        ("first(((1//2) as $x | .) |= (1,(label $i | (break $i)+input))),input", b""),
+                        ("first(path(foreach ((1,input)|.) as $x (.;.))),input", b""),
+                        ("label $o | first(((1//2) as $x | .) |= (1,(break $o)+input)),42", b""),
+                        ("label $o | first(path(foreach ((1,(break $o)+input)|.) as $x (.;.))),42", b""),
+                        ("7,path(foreach ((1,input)|.) as $x (.;.)),42", b"7\n"),
+                        ("path(foreach ((1,input)|.) as $x (.;empty)),42", b""),
+                        ("path(reduce ((1,input)|.) as $x (.;empty)),42", b""),
+                        ("((foreach ((1,input)|.) as $x (.;.)) |= empty),42", b""),
+                        ("path(foreach ((1,input)|.) as $x (.;.)),42", b""),
+                        ("first(reduce (1//2) as $x (.;(1,input)|.)),42", b""),
+                        ("(label $o | reduce ((1,2)//3) as $x "
+                         "(.;if $x==1 then ((1,input)|.) else break $o end)),42", b""),
+                        ("label $o | first(reduce (1//2) as $x (.;(1,(break $o)+input)|.)),42", b""),
+                        ("first(foreach (1//2) as $x (.;(1,2,input)|.;if .==2 then . else empty end)),42", b""),
+                        ("first(([1] as [$x] | .) |= (1,input)),input", b""),
+                        ("first((if (1//2) then . else empty end) |= (1,input)),input", b""),
+                    ]:
+                        for edit in edits:
+                            with self.subTest(file=file, options=options, query=query, edit=edit):
+                                p = run(query, edit)
+                                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                                 (status, b"" if edit else prefix, control.stderr))
+                                self.assertEqual(snapshot(), before)
+
+            # An explicit handler can make the edit successful, even if
+            # -e later reports an empty result.
+            for query, expected, status in [
+                ("try (input + empty) catch 99", b"99\n", 0),
+                ("try (input + empty) catch false", b"false\n", 1),
+                ("try (input + empty) catch empty", b"", 4),
+                ("(input + empty)?", b"", 4),
+            ]:
+                self.check(["-ce", "-o", dst, query, src],
+                           status=status, quiet=True)
+                self.assertEqual(dst.read_bytes(), expected)
+
     def test_unpaired_errors_preserve_input_order(self):
         for left in [
             '(error("L"),input)',

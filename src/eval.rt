@@ -28,6 +28,14 @@ enum Origin {
     Input(Option<Box<crate::diagnostics::InputError>>),
 }
 
+// A failed read can meet a control transfer before a product emits
+// anything. A handler inside the target label cannot consume the jump.
+#[derive(Clone, Drop)]
+enum Transfer {
+    Break(usize),
+    Halt(i32),
+}
+
 #[derive(Clone, Drop)]
 enum Signal<V: Drop = Value> {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
@@ -35,9 +43,24 @@ enum Signal<V: Drop = Value> {
     Error(V),
     Diagnostic(Failure, Origin),
     Break(usize),
+    ReadTransfer(Transfer, Failure, Option<Box<crate::diagnostics::InputError>>),
     Stop(usize),
     Output(Failure),
     Halt(i32),
+}
+
+// Buffered values can outlive their producer. A consumer stopping
+// after a prefix must not hide a read that has already failed.
+#[inline]
+#[total]
+fn failed_read(signal: &Signal) -> bool
+    ensures immediate {
+        result ≡ true ↔
+        (((e : _) × (source : _) × signal.now ≡ types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) ⊎
+         ((t : _) × (e : _) × (source : _) × signal.now ≡ types.eval-Signal.ReadTransfer t e source))
+    }
+{
+    matches!(signal, Signal::Diagnostic(_, Origin::Input(_)) | Signal::ReadTransfer(..))
 }
 
 impl From<String> for Signal {
@@ -261,7 +284,7 @@ pub fn run_cli(
     };
     match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
         Ok(()) => Ok(None),
-        Err(Signal::Halt(code)) => Ok(Some(code)),
+        Err(Signal::Halt(code) | Signal::ReadTransfer(Transfer::Halt(code), ..)) => Ok(Some(code)),
         Err(Signal::Diagnostic(failure, Origin::Input(Some(error)))) => {
             runtime.input_log.restore(error);
             Err(failure)
@@ -1000,6 +1023,10 @@ fn object(
     let mut obj = obj;
     let mut pairs = pairs;
     let mut pending = None;
+    // The first error wins if every field has a partner. A failed read
+    // reaches the nearest waiting jump or halt first, just as it does
+    // when the remaining fields are evaluated recursively.
+    let mut nearest = None;
     while let Some(((Expr::Literal(key), value), more)) = pairs.split_first() {
         let mut field = None;
         let mut save = |v: &Value| {
@@ -1011,12 +1038,22 @@ fn object(
             Some(_) => break,
             None => paths::select(input, key, false, &mut save),
         };
-        // A failed field still needs a partner from every later field.
-        // Keep the first failure while consuming the rest of this prefix.
+        // Single fields bypass the product stream. An ordinary error
+        // needs every partner, but an attempted read can fail here.
         match status {
-            Err(Signal::Stop(_) | Signal::Output(_)) => return status,
+            Err(Signal::Diagnostic(_, Origin::Input(_))) => {
+                return match nearest.as_ref().or(pending.as_ref()) {
+                    Some(first) => product::finish_pair(first, false, status),
+                    None => status,
+                };
+            }
+            Err(Signal::Stop(_) | Signal::Output(_) | Signal::ReadTransfer(..)) => return status,
             Err(signal) => {
-                if pending.is_none() { pending = Some(signal); }
+                if pending.is_none() {
+                    pending = Some(signal);
+                } else if matches!(signal, Signal::Break(_) | Signal::Halt(_)) {
+                    nearest = Some(signal);
+                }
             }
             Ok(()) => {
                 let Some(v) = field else { return Ok(()); };
@@ -1026,22 +1063,30 @@ fn object(
         pairs = more;
     }
     if let Some(signal) = pending {
+        if let Some(last) = nearest {
+            return pending_field(last, pairs, input, env, &mut |_| emit(Err(signal.clone())));
+        }
         return pending_field(signal, pairs, input, env, emit);
     }
     let Some(((key, value), more)) = pairs.split_first() else {
         return constructor(Ok(&obj), &mut |x| emit(x));
     };
     product::each(key, input, env, &mut |k| {
+        let mut downstream = false;
         let mut insert = |v: Result<&Value, Signal>| {
             let (name, value) = match field_pair(k.clone(), v) {
                 Ok(pair) => pair,
-                Err(signal) => return pending_field(signal, more, input, env, emit),
+                Err(signal) => {
+                    let result = pending_field(signal, more, input, env, emit);
+                    downstream = result.is_err();
+                    return result;
+                }
             };
             let mut out = obj.clone();
             json::insert(&mut out, name.clone(), value.clone());
             object(more, input, env, out, emit)
         };
-        match value {
+        let result = match value {
             Some(expr) => product::each(expr, input, env, &mut insert),
             // Computed shorthand expands to {key: .[key]}. Both evaluations
             // can consume input, including when the first yields an error.
@@ -1052,6 +1097,10 @@ fn object(
                 };
                 product::forward(&mut insert, &mut |out| paths::select(input, index, false, out))
             }),
+        };
+        match &k {
+            Err(first) => product::finish_pair(first, downstream, result),
+            Ok(_) => result,
         }
     })
 }
@@ -1068,7 +1117,9 @@ fn pending_field(
         return emit(Err(signal));
     }
     // Each remaining combination is a partner for this failure.
-    object(more, input, env, Value::object(Vec::new()), &mut |_| emit(Err(signal.clone())))
+    product::partners(&signal, emit, &mut |out| {
+        object(more, input, env, Value::object(Vec::new()), out)
+    })
 }
 
 #[unconfined]
@@ -1095,8 +1146,8 @@ fn interpolate(
             crate::builtins::append_text(text, format, x).map_err(Signal::from)
         });
         if let Err(signal) = status {
-            return interpolate(format, more, input, env, &mut Vec::new(), &mut |_| {
-                emit(Err(signal.clone()))
+            return product::partners(&signal, emit, &mut |out| {
+                interpolate(format, more, input, env, &mut Vec::new(), out)
             });
         }
         interpolate(format, more, input, env, text, emit)

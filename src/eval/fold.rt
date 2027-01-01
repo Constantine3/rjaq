@@ -227,7 +227,8 @@ impl<'a> Fold<'a> {
                 }),
             };
             if let Err(error) = result {
-                if self.current.is_none() {
+                // A consumer can stop before visiting a queued sibling.
+                if self.current.is_none() || failed_read(&error) {
                     return Err(error);
                 }
                 self.pending.push((at, Branch::Failed(error)));

@@ -193,7 +193,10 @@ impl<'a> Values<'a> {
                             source.seen.push(x.clone());
                             Ok(())
                         });
-                        source.error = result.err();
+                        match result {
+                            Err(signal) if failed_read(&signal) => return Err(signal),
+                            _ => source.error = result.err(),
+                        }
                     }
                 }
                 Part::Inputs(n, project) => {

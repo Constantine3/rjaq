@@ -288,6 +288,7 @@ impl States {
             });
             match result {
                 Err(Signal::Stop(_) | Signal::Output(_)) => return result,
+                Err(error) if failed_read(&error) => return Err(error),
                 Err(error) => {
                     self.pending = Some(error);
                     break;

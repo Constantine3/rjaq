@@ -10,6 +10,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- An uncaught [failed read in a product](docs/compatibility.md#failed-reads-in-products)
+  now cancels `-i` and `-o` even when the other operand is empty.
+  Previously `(input + empty),42` could replace a file with `42` after a
+  malformed record. An explicit `try` can still catch the failure and
+  allow replacement. Earlier stdout stays visible.
+  A matching `label` restores a failed read carried by a jump. An earlier
+  `halt` still cancels the edit.
+
 - A failed [dynamic key read](docs/compatibility.md#reading-a-dynamic-key) in
   `empty[input],42` now cancels `-i` and `-o` replacement. Malformed JSON
   exits 5 and a read error exits 2. An explicit catch can still allow replacement.

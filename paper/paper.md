@@ -379,6 +379,15 @@ but fails `dispatch`. On `[1,]` with `-nce`, `empty[input],42` then prints `42`
 and exits 0. The corrected [CLI](../tests/flags.py) exits 5 with no output.
 File preservation is tested separately. This contract adds no rule to Table 1.
 
+For products, [`finish_stream`, `finish_pair` and `finish_label`](../src/eval/product.rt)
+check three local decisions. Given the consumer flag, a failed read
+stays off the item stream. It can carry a pending halt or jump. A matching
+label restores the diagnostic. Dropping the failure compiles but violates
+`input`. Consuming both the jump and the failure violates `read`.
+[`failed_read`](../src/eval.rt) identifies failures that cannot wait behind
+buffered values. [Tests](../tests/flags.py) check the flags and file edits.
+No full rule is added.
+
 ## Ordered parallelism on JSON Lines
 
 In the 2026-12-31 experiment we compare the serial default and `--threads 4` on the same development binary.

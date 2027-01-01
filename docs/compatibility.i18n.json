@@ -91,8 +91,16 @@
       "Compatibility with jq and jaq [1]",
       "Reading a dynamic key [1]"
     ],
-    "en": "433d70a4d024b1d0c45ce8bf664951695433141ee4f6d7ffa5a640549c4e99bf",
-    "zh-CN": "7c7e6ce4dda70eb7cb193c2414929dea2be8b5e10b167adbdba736bbc3aad318"
+    "en": "16782edaf45a32e1f16b9d270fead42f7038df240df6ff567d0476cbcc8e3768",
+    "zh-CN": "24727e87a24c464420372fec05983932eab5899ea78ac5fc02c3340617c9f1c7"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "Failed reads in products [1]"
+    ],
+    "en": "1ea9ba68f2047b83280b352c31934924b633f0d29062babbe5bc296a025257be",
+    "zh-CN": "92d67c5e8c66116ac0d14bcacad888d868ea5878a39c77f23cf966bce1c890bd"
   },
   {
     "path": [
