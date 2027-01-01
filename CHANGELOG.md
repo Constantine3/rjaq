@@ -10,6 +10,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- A failed [dynamic key read](docs/compatibility.md#reading-a-dynamic-key) in
+  `empty[input],42` now cancels `-i` and `-o` replacement. Malformed JSON
+  exits 5 and a read error exits 2. An explicit catch can still allow replacement.
+
 - On Linux x86-64, `rjaq --version` and small queries now start with a
   256 MiB [address space or data segment limit](docs/guide.md#start-under-a-process-memory-limit)
   applied separately. Rattle's generic tables have 192 MiB of space, down

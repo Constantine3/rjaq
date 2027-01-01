@@ -74,6 +74,7 @@ def data(manifest=MANIFEST):
     return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
+                           b'print("local.prepared/deferred-key-read")\n'
                            b'print("jq.empty/extra-output")\n'),
             sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
@@ -400,6 +401,14 @@ class Bindings(unittest.TestCase):
 
 
 class Controls(unittest.TestCase):
+    def test_local_controls_have_no_rule_credit(self):
+        from semantic_mutations import LOCAL
+
+        actual = [f"local.{kind}/{label}" for kind, label, _, _ in MUTANTS if kind in LOCAL]
+        self.assertCountEqual(actual, sc.LOCAL_CONTROLS)
+        self.assertIn("local.prepared/deferred-key-read", actual)
+        self.assertTrue(all(f"jq.{kind}" not in sc.CONTROLS for kind in LOCAL))
+
     def test_duplicating_a_fault_cannot_replace_another(self):
         sources = {path: (ROOT / path).read_text() for path, _, _ in TARGETS.values()}
         validate(MUTANTS, sources)
@@ -416,6 +425,7 @@ class Controls(unittest.TestCase):
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("catch", "eval-product-catch_step-returns-clause-dispatch"),
             ("map", "eval-calls-map_result-returns-clause-one"),
+            ("prepared", "eval-paths-key_result-returns-clause-dispatch"),
             ("stream", "serial_records-records-preserved"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
@@ -492,6 +502,7 @@ class Dispatch(unittest.TestCase):
             (sc.REPLAY, REPLAY.replace(b"Semantic replay passed", b"only a subset")),
             (sc.MUTATIONS, b"raise SystemExit(3)"),
             (sc.MUTATIONS, b"pass"),
+            (sc.MUTATIONS, data()[sc.MUTATIONS].replace(b"local.prepared/", b"jq.prepared/")),
             (sc.MUTATIONS, data()[sc.MUTATIONS].replace(b"swallowed-error", b"missing-input")),
         ]:
             path = self.root / file

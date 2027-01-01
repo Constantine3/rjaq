@@ -145,6 +145,7 @@ src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0
 src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
 src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
+src/eval/paths.rt	key_result	0	1	1	44847d9eaa81269e8333441c49fb837fb64d64f991f8801677ce6e3b234ddeb2
 src/eval/paths.rt	next_key	0	2	0	8ba65dc9bdc59d096b3aae1dcefb5e41cf13f4d4d2c159803d029bc6c13a8b27
 src/eval/paths.rt	offset	0	5	1	3acb8d99bdddf0cdd36518b5f5c07ad21fae829fb0e8ffb309aac741796f2c08
 src/eval/paths.rt	sequence	0	1	1	acc6a6c6cf4a36dc82384a9d437e170a231cb8dd886cf33cb981f8e4af8fe0c3

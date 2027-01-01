@@ -20,6 +20,10 @@ TARGETS = {
     "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
+    "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
+}
+LOCAL = {
+    "prepared",
 }
 MATCH = "if matches!(expr, Expr::Id) { emit(input) }"
 COMMA = "match visit((left, input)) {\n        Ok(()) => visit((right, input)),"
@@ -37,6 +41,9 @@ MUTANTS = [
     ("map", "extra-flatten", PUSH, FLATTEN),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
+    ("prepared", "deferred-key-read",
+     "=> Err(Signal::Diagnostic(d, Origin::Input(log))),",
+     "=> Ok(Err(Signal::Diagnostic(d, Origin::Input(log)))),"),
 ]
 
 
@@ -142,7 +149,7 @@ def run(work):
                 swallowed_break(project, env)
             elif kind == "stream":
                 replayed_record(project, env)
-            namespace = "jq" if path.startswith("src/eval") else "rjaq"
+            namespace = "local" if kind in LOCAL else ("jq" if path.startswith("src/eval") else "rjaq")
             print(f"{namespace}.{kind}/{label}", flush=True)
         (project / path).write_text(sources[path])
 

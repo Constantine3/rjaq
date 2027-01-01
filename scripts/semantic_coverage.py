@@ -28,6 +28,11 @@ CONTROLS = {
     "jq.catch": ("swallowed-break",),
     "rjaq.stream": ("replayed-record",),
 }
+# A local obligation can reject a production fault without establishing
+# a full rule. Keep its evidence out of both semantic coverage counts.
+LOCAL_CONTROLS = (
+    "local.prepared/deferred-key-read",
+)
 INPUTS = (RULES, MODEL, BRIDGE, SPECS, REPLAY, MUTATIONS, "scripts/semantic_coverage.py")
 SOURCE = "https://arxiv.org/pdf/2403.20132v2"
 # Initial scope. The parent comparison also protects every subsequent addition.
@@ -885,6 +890,7 @@ def main():
                                       text=True, stdout=subprocess.PIPE)
             rejected = controls.stdout.splitlines()
             expected = [f"{rule}/{case}" for rule in candidates for case in CONTROLS[rule]]
+            expected.extend(LOCAL_CONTROLS)
             require(all(CONTROLS[rule] for rule in candidates) and sorted(rejected) == sorted(expected),
                     "missing, duplicate or unexpected AnTT negative control")
             print("Rejected AnTT controls: " + ", ".join(rejected), file=sys.stderr)

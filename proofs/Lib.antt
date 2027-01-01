@@ -115,6 +115,15 @@ from Rattle.rjaq.crate.needs use
     builtins-as_string-returns-clause-encoded-goal,
     builtins-json_text-returns-clause-encoded-goal
 
+from Rattle.rjaq.crate.needs use eval-paths-key_result-returns-clause-dispatch-goal
+
+-- The outer error returns the exact diagnostic before any base or
+-- partner callback. The inner result remains available to a selection.
+pub eval-paths-key_result-returns-clause-dispatch {𝓁} :
+    ⦃str : string-String-read-Hidden {𝓁}⦄ ⦃map : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ →
+    eval-paths-key_result-returns-clause-dispatch-goal {𝓁}
+eval-paths-key_result-returns-clause-dispatch g it = (λ d log read. grind_qf, λ other. grind_qf)
+
 -- Use the buffer returned by append_json, then the bytes returned by
 -- json_text. The Value model does not describe nested JSON contents.
 pub builtins-json_text-returns-clause-encoded {𝓁} : builtins-json_text-returns-clause-encoded-goal {𝓁}

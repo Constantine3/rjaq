@@ -250,6 +250,15 @@ Substituting an invalid path error compiles but fails the AnTT `transfer` obliga
 [Native tests](../src/tests.rt) check the surrounding dispatch and skipped updater.
 This case adds no rule to the count.
 
+A separate local contract checks [`key_result`](../src/eval/paths.rt).
+Assuming the key evaluator labels a failed read `Origin::Input`, the proof
+preserves its diagnostic and optional location record as an immediate error.
+Other results remain available to the selection. The [mutant](../tests/semantic_mutations.py)
+stores the read failure for a callback that `empty` never invokes. It compiles
+but fails `dispatch`. On `[1,]` with `-nce`, `empty[input],42` then prints `42`
+and exits 0. The corrected [CLI](../tests/flags.py) exits 5 with no output.
+File preservation is tested separately. This contract adds no rule to Table 1.
+
 ## Ordered parallelism on JSON Lines
 
 In the 2026-12-31 experiment we compare the serial default and `--threads 4` on the same development binary.

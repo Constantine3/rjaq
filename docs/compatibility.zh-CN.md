@@ -120,6 +120,25 @@ rjaq 0.19.0 执行第一条命令时在输出 `1` 后报告非法路径（退出
 如需取消替换，用未捕获的 `error("stop")` 代替 `break $out`。
 如需保留跳过的记录值，用 `if .skip then . else (.v |= . + 1) end`。
 
+## 读取动态键
+
+```sh
+printf '[1,]' | rjaq --json-errors -nce 'empty[input],42'
+printf '{}\n{' | rjaq --json-errors -ce '(.a[input] + empty),42'
+```
+
+旧版会输出 `42` 并以状态码 0 退出。开发版报告 `invalid_input` 并以状态码 5 退出，
+错误位置分别为第 1 行字节位置 3 和第 2 行字节位置 1。
+在 Linux 上读取目录时会失败，退出码为 2。这些情况下标准输出会保留先前的结果。
+处理单个 JSON 文件时，`-i` 保留源文件，`-o` 不会改写已有目标文件，也不会创建新文件。
+
+单值键可能在基表达式产生结果前就读取输入。对 `0 1` 使用 `-nc`，
+`empty[input|.x],[inputs]` 仍然输出 `[1]`，因为只有实际选取时才会报告查找错误。
+多值键的 `empty[inputs],[inputs]` 输出 `[0,1]`。
+若要在读取失败时取消替换，请让错误向外传播。用 `try empty[input] catch empty` 捕获后，
+仍可能用空输出替换文件。`empty[input]?` 只让查找变为可选，读取错误仍会向外传播。
+[问题 #880](https://github.com/Constantine3/rjaq/issues/880)跟踪其他笛卡尔积表达式中的读取失败。
+
 ## 脚本调用选项
 
 [命令行用例](../tests/agent_cli.py)将 [rjaq 0.15.0](guide.zh-CN.md#构建)

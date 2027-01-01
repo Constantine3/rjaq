@@ -222,7 +222,7 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 新规则需明确范围、参考依据和跟踪任务，再计入分母。
 
 `core` 核对两份 Rattle 裁决、原生测试结果和[真实命令行示例](../tests/semantic_replay.py)。
-[反例检查](../tests/semantic_mutations.py)在临时副本中编译九种错误实现。
+[反例检查](../tests/semantic_mutations.py)在临时副本中为计入覆盖率的规则编译九种错误实现。
 漏发输入和吞掉消费者错误都必须令恒等规则的证明失败，多发结果必须令空流规则的证明失败。
 交换分支必须令拼接证明失败。漏传成功值或信号必须分别令管道分派证明失败。
 将数组多展开一层必须令 map 回调的追加条款失败。
@@ -230,7 +230,9 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 对输入 `1`、`2`、`3` 执行 `(., .) | .`，重放变异读取第二条记录后对第一条再次求值。
 两次执行都输出六行且以状态码 0 退出，逐字节比较能区分 `1 1 2 2 3 3` 和 `1 1 1 1 3 3`。
 变异必须在 `serial_records-records-preserved` 上失败。
-只有吞掉跳转和重放记录这两个被拒绝的变异会编译为未验证的临时程序，供命令行对照。
+另设局部对照 `local.prepared/deferred-key-read`，让 [`key_result`](../src/eval/paths.rt)
+保存读取错误并延迟报告。这项变异必须在 `dispatch` 上失败，局部证明不增加语义规则计数。
+CI 只运行吞掉跳转和重放记录这两个被拒绝的变异，使用未通过验证的临时程序进行命令行对照。
 编译错误或无关的证明失败会使 CI 失败。反例检查全部通过后才报告最终语义覆盖率。发布验证会重跑这些检查。
 [准备环境](development.zh-CN.md#构建)后，可用下列命令在本地执行相同阶段。
 

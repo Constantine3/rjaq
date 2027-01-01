@@ -603,7 +603,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         }
         Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
         Expr::Path(base, steps) => {
-            let fixed = paths::prepare(base, steps, input, env);
+            let fixed = paths::prepare(base, steps, input, env)?;
             eval(base, input, env, &mut |v| {
                 paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
                     paths::walk(steps, keys, v, emit)

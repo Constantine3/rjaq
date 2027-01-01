@@ -142,6 +142,27 @@ even when `-e` returns 4. To cancel replacement, use an uncaught
 `error("stop")` in place of `break $out`. To keep skipped records unchanged,
 use `if .skip then . else (.v |= . + 1) end`.
 
+## Reading a dynamic key
+
+```sh
+printf '[1,]' | rjaq --json-errors -nce 'empty[input],42'
+printf '{}\n{' | rjaq --json-errors -ce '(.a[input] + empty),42'
+```
+
+Earlier builds printed `42` and exited 0. The development build reports
+`invalid_input` and exits 5 at line 1, byte 3 and line 2, byte 1 respectively.
+Reading a directory on Linux fails with status 2. In these cases
+stdout retains earlier output. For a single JSON file, `-i` keeps the source
+and `-o` leaves the destination unchanged or absent.
+
+A single-valued key can read before the base yields. On `0 1` with `-nc`,
+`empty[input|.x],[inputs]` still yields `[1]` because the lookup error waits
+for a selection. The multi-valued `empty[inputs],[inputs]` yields `[0,1]`.
+To cancel replacement on read failure, let the error escape. A catch such
+as `try empty[input] catch empty` can still replace a file with empty output.
+`empty[input]?` makes the lookup optional and leaves the read error uncaught.
+[Issue #880](https://github.com/Constantine3/rjaq/issues/880) tracks failures in other products.
+
 ## Scripting options
 
 The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)

@@ -89,6 +89,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Reading a dynamic key [1]"
+    ],
+    "en": "433d70a4d024b1d0c45ce8bf664951695433141ee4f6d7ffa5a640549c4e99bf",
+    "zh-CN": "7c7e6ce4dda70eb7cb193c2414929dea2be8b5e10b167adbdba736bbc3aad318"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Scripting options [1]"
     ],
     "en": "7a1ded2f0113d2df58f898e936066638e0a2df2b6f511506fa029e369bfaca13",
