@@ -60,9 +60,17 @@ def proof_table(proof, zh):
 def jq_results():
     """The dated study is independent of the current regression ledger."""
     study = json.loads(regular("tests/jq/audit.json"))
-    rows = study["model"]
     oracle = {row[0]: row[4] for row in map(json.loads, regular("tests/jq/cases.jsonl").splitlines())}
-    require(len(rows) == 163 and rows.keys() <= oracle.keys(), "Missing archived jq cases")
+    studies = {}
+    for group, size in (("model", 163), ("probe", 29), ("queue", 63), ("record", 28)):
+        rows = study[group]
+        require(len(rows) == size and rows.keys() <= oracle.keys(), f"Missing archived jq cases for {group}")
+        studies[group] = summarize_jq(study, rows, oracle)
+    studies["queue"]["issues"] = sorted({int(key.split("/")[1]) for key in study["queue"]})
+    return studies
+
+
+def summarize_jq(study, rows, oracle):
     output, diagnostics, agree = [], [], []
     for key, row in rows.items():
         actual, expected = row["rjaq"], oracle[key]
@@ -77,20 +85,29 @@ def jq_results():
                 also_match_jaq=agree, stderr_only=diagnostics)
 
 
-def jq_text(observations, zh):
+def jq_text(studies, zh):
+    observations, queue = studies["model"], studies["queue"]
+    issues, probes = len(queue["issues"]), queue["cases"]
+    changed, same = len(queue["stdout_or_exit"]), len(queue["also_match_jaq"])
     total, exact = observations["cases"], observations["exact"]
     output, also = len(observations["stdout_or_exit"]), len(observations["also_match_jaq"])
     errors = len(observations["stderr_only"])
     date, commit = observations["date"], observations["revision"][:7]
     if zh:
+        agreement = "这些用例" if same == changed else f"其中 {same} 个用例"
         return (f"{date} 的[对照实验](../tests/jq/audit.json)在 `{commit}` 上以相同参数和标准输入回放 "
                 f"{total} 个模型用例。{exact} 个用例与 jq 完全一致，{errors} 个仅标准错误不同。"
                 f"标准输出或退出码不同的 {output} 个用例中，{also} 个这两项均与 jaq 一致。"
-                "这些观测不验证执行路径，也不能推算 jq 兼容率。")
+                "这些观测不验证执行路径，也不能推算 jq 兼容率。\n\n"
+                f"另取 {issues} 个待证任务的 {probes} 个用例，其中 {changed} 个的标准输出或退出码与 jq 不同。"
+                f"{agreement}在这两项上都与 jaq 一致。")
+    agreement = "All of these" if same == changed else f"Of these, {same}"
     return (f"The {date} [replay](../tests/jq/audit.json) at `{commit}` used identical flags and stdin. "
             f"Of {total} model examples, {exact} matched jq exactly and {errors} differed only on stderr. "
             f"Of the {output} with different stdout or exit status, {also} matched jaq on both. "
-            "These observations establish neither dispatch nor a language-wide compatibility rate.")
+            "These observations establish neither dispatch nor a language-wide compatibility rate.\n\n"
+            f"In a separate set of {probes} cases from {issues} pending proof tasks, {changed} differed from jq "
+            f"on stdout or exit status. {agreement} matched jaq on both.")
 
 
 def workers():
@@ -287,7 +304,8 @@ def outputs(comparison):
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
     index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
                  worker_experiment=study, stable_latency=stable,
-                 jq_model_replay=jq,
+                 jq_model_replay=jq["model"],
+                 jq_additional_replays={k: v for k, v in jq.items() if k != "model"},
                  sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):

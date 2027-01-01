@@ -13,6 +13,7 @@ import semantic_replay
 DATA = Path(__file__).resolve().parent / "jq"
 PINS = DATA.parents[1] / "scripts/stable.sha256"
 CHANNELS = ("exit", "stdout", "stderr")
+STUDIES = ("model", "probe", "queue", "record")
 ENV = dict(PATH="/usr/bin:/bin", TZ="UTC", LC_ALL="C.UTF-8", PAGER="less", NO_COLOR="1")
 # This program would produce 3,000,000,003 bytes on the baseline. Only compile it.
 COMPILE_ONLY = "jq.test:1641"
@@ -26,6 +27,10 @@ def require(ok, message):
 def family(name):
     if ".test:" in name:
         return "upstream"
+    if name.startswith("probe.issue/"):
+        return "queue"
+    if name.startswith("probe.record/"):
+        return "record"
     return "probe" if name.startswith("probe.") else "model"
 
 
@@ -98,7 +103,7 @@ def differences(expected, actual):
 
 
 def compare(cases, gaps, root, binary, jq, strict):
-    counts = {group: Counter() for group in ("upstream", "model", "probe")}
+    counts = {group: Counter() for group in ("upstream", *STUDIES)}
     failed = []
     for name, case in cases.items():
         expected = case[3]
@@ -127,19 +132,21 @@ def digest(path):
 
 
 def replay_audit(cases, root, binary, jq, jaq):
-    """Replay the historical model observations without constraining future fixes."""
+    """Replay the historical observations without constraining future fixes."""
     audit = json.loads((DATA / "audit.json").read_text())
     binaries = {"rjaq": binary, "jq": jq, "jaq": jaq.resolve()}
     for name, path in binaries.items():
         require(digest(path) == audit["sha256"][name], f"Expected archived {name}")
     require(audit["settings"] == ENV, "Audit environment changed")
-    for name, pair in audit["model"].items():
-        case = cases[name]
-        for tool, program in binaries.items():
-            expected = case[3] if tool == "jq" else pair[tool]
-            require(observe(program, name, case, root) == expected, f"{name} archived {tool} changed")
+    for group in STUDIES:
+        for name, pair in audit[group].items():
+            require(family(name) == group, f"Misclassified {name}")
+            case = cases[name]
+            for tool, program in binaries.items():
+                expected = case[3] if tool == "jq" else pair[tool]
+                require(observe(program, name, case, root) == expected, f"{name} archived {tool} changed")
+        print(f"Reproduced {len(audit[group])} {group} observations on jq, jaq and {audit['revision'][:7]}")
     require(digest(binaries["jaq"]) == audit["sha256"]["jaq"], "Archived jaq changed")
-    print(f"Reproduced {len(audit['model'])} model observations on jq, jaq and {audit['revision'][:7]}")
 
 
 def main():
@@ -147,7 +154,7 @@ def main():
     p.add_argument("program", type=Path)
     p.add_argument("--jq", type=Path, help="also replay with the pinned official jq")
     p.add_argument("--source", type=Path, help="verify original jq fixtures and run --run-tests with --jq")
-    p.add_argument("--audit-jaq", type=Path, help="only reproduce the archived model study with jaq and --jq")
+    p.add_argument("--audit-jaq", type=Path, help="only reproduce the archived studies with jaq and --jq")
     p.add_argument("--strict", action="store_true", help="fail even on recorded or untested differences")
     a = p.parse_args()
     cases, gaps = load()

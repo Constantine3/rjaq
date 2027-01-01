@@ -369,7 +369,14 @@ stop       3, -10            Stop(37)   state  24    next 73
 
 <!-- paper:jq -->
 The 2027-01-01 [replay](../tests/jq/audit.json) at `43548f8` used identical flags and stdin. Of 163 model examples, 111 matched jq exactly and 24 differed only on stderr. Of the 28 with different stdout or exit status, 27 matched jaq on both. These observations establish neither dispatch nor a language-wide compatibility rate.
+
+In a separate set of 63 cases from 14 pending proof tasks, 16 differed from jq on stdout or exit status. All of these matched jaq on both.
 <!-- /paper:jq -->
+
+For example, on `0`, `. |= (17,23)` emits only `17` in jq. Both rjaq and
+jaq emit `17` and `23`. A proof that requires both outputs would rule out
+the intended behavior. The choice also depends on the operator. On `[3]`,
+`.[0] = (length,2)` emits `[1]` and `[2]` in all three interpreters.
 
 Even a product that emits nothing can read ahead. With `-nc` and records
 `1`, `2`, `3`, jq prints `2` for `(select(error("E"),true) + (input|empty)), input`
@@ -377,6 +384,7 @@ and for the expansion of `select(p)` to `if p then . else empty end`. rjaq print
 `2` and `3` respectively. Matching the expansion would break the builtin.
 A single-input law can also miss a difference between records. On `2` and `3`,
 `(.,error("left")),99` emits `2` and fails in both CLIs. Only jq continues to emit `3`.
+Running each input separately gives matching stdout and status in both cases.
 
 The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
 Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.

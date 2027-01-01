@@ -33,6 +33,32 @@ class Compatibility(unittest.TestCase):
         self.assertNotIn("probe.select/builtin/read", gaps)
         self.assertEqual(cases[replay.COMPILE_ONLY][2], "")
 
+    def test_queue_examples_must_target_jq(self):
+        cases, _ = replay.load()
+        # Do not use the old acceptance criteria as the oracle for these issues.
+        for key, expected in (("848/bound-target", "9\n"), ("855/one", "17\n"),
+                              ("855/delete", "null\n"), ("855/step", "2\n"),
+                              ("856/label", "2\n"), ("856/try", "2\n"),
+                              ("857/mixed", '{"a":false,"b":1,"c":0}\n')):
+            self.assertEqual(cases[f"probe.issue/{key}"][3], [0, expected, ""])
+        for key in ("839/wrap", "839/children", "859/reduce", "859/foreach"):
+            code, out, err = cases[f"probe.issue/{key}"][3]
+            self.assertEqual((code, out), (5, ""))
+            self.assertTrue(err)
+
+    def test_single_records_and_distinct_termination_conditions(self):
+        cases, _ = replay.load()
+        for k in ("jq.comma/7", "jq.comma/8", "jq.pipe/7", "jq.pipe/8"):
+            first, second = (cases[f"probe.record/{k}/{part}"] for part in ("first", "second"))
+            joined = cases[k]
+            self.assertEqual(first[:2], joined[:2])
+            self.assertEqual(second[:2], joined[:2])
+            self.assertEqual(first[2] + second[2], joined[2])
+            self.assertEqual(first[3][1] + second[3][1], joined[3][1])
+        for key, result in (("eval-ok/-c", [0, "1\n3\n"]), ("eval-false/-ec", [1, "1\nfalse\n"]),
+                            ("parse/-c", [5, "1\n"]), ("halt-7/-c", [7, "1\n"])):
+            self.assertEqual(cases[f"probe.record/controls/{key}"][3][:2], result)
+
     def test_changed_or_missing_cases(self):
         data = self.root / "jq"
         shutil.copytree(replay.DATA, data)
@@ -81,7 +107,8 @@ class Compatibility(unittest.TestCase):
     def test_audit_is_distinct_from_the_candidate_gate(self):
         audit = json.loads((replay.DATA / "audit.json").read_text())
         cases, _ = replay.load()
-        self.assertLessEqual(set(audit["model"]), {k for k in cases if replay.family(k) == "model"})
+        for group in replay.STUDIES:
+            self.assertLessEqual(set(audit[group]), {k for k in cases if replay.family(k) == group})
         self.assertEqual(audit["settings"], replay.ENV)
         self.assertEqual(audit["large_output"]["case"], replay.COMPILE_ONLY)
         self.assertEqual(audit["large_output"]["rjaq"][1]["size"], 3_000_000_003)

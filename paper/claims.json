@@ -797,6 +797,168 @@
       "eval.bind/4"
     ]
   },
+  "jq_additional_replays": {
+    "probe": {
+      "date": "2027-01-01",
+      "revision": "43548f8156a33e3f6aeb2f5c0246f36a741450a5",
+      "sha256": {
+        "rjaq": "565ba4691926aabeedcdcda5ce4ddb9b00bdea51e1eca58ff984743bec43eef0",
+        "jaq": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+        "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+      },
+      "cases": 29,
+      "exact": 15,
+      "stdout_or_exit": [
+        "probe.select/if/read",
+        "probe.select/if/halt-eof",
+        "probe.select/if/halt-valid",
+        "probe.select/if/halt_error(7)-eof",
+        "probe.select/if/halt_error(7)-valid",
+        "probe.select/if/parse",
+        "probe.product/original",
+        "probe.update/array"
+      ],
+      "also_match_jaq": [
+        "probe.select/if/read",
+        "probe.select/if/halt-eof",
+        "probe.select/if/halt-valid",
+        "probe.select/if/halt_error(7)-eof",
+        "probe.select/if/halt_error(7)-valid",
+        "probe.product/original",
+        "probe.update/array"
+      ],
+      "stderr_only": [
+        "probe.select/builtin/halt-eof",
+        "probe.select/builtin/halt_error(7)-eof",
+        "probe.select/builtin/parse",
+        "probe.select/builtin/fault",
+        "probe.select/if/fault",
+        "probe.select/prefix"
+      ]
+    },
+    "queue": {
+      "date": "2027-01-01",
+      "revision": "43548f8156a33e3f6aeb2f5c0246f36a741450a5",
+      "sha256": {
+        "rjaq": "565ba4691926aabeedcdcda5ce4ddb9b00bdea51e1eca58ff984743bec43eef0",
+        "jaq": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+        "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+      },
+      "cases": 63,
+      "exact": 41,
+      "stdout_or_exit": [
+        "probe.issue/839/wrap",
+        "probe.issue/839/children",
+        "probe.issue/839/recurse",
+        "probe.issue/848/bound-target",
+        "probe.issue/852/fallback",
+        "probe.issue/853/branch",
+        "probe.issue/854/protected",
+        "probe.issue/855/root",
+        "probe.issue/855/repeated",
+        "probe.issue/855/one",
+        "probe.issue/855/delete",
+        "probe.issue/856/label",
+        "probe.issue/856/try",
+        "probe.issue/857/mixed",
+        "probe.issue/859/reduce",
+        "probe.issue/859/foreach"
+      ],
+      "also_match_jaq": [
+        "probe.issue/839/wrap",
+        "probe.issue/839/children",
+        "probe.issue/839/recurse",
+        "probe.issue/848/bound-target",
+        "probe.issue/852/fallback",
+        "probe.issue/853/branch",
+        "probe.issue/854/protected",
+        "probe.issue/855/root",
+        "probe.issue/855/repeated",
+        "probe.issue/855/one",
+        "probe.issue/855/delete",
+        "probe.issue/856/label",
+        "probe.issue/856/try",
+        "probe.issue/857/mixed",
+        "probe.issue/859/reduce",
+        "probe.issue/859/foreach"
+      ],
+      "stderr_only": [
+        "probe.issue/845/bad-group",
+        "probe.issue/851/erased",
+        "probe.issue/854/extracted",
+        "probe.issue/856/updater",
+        "probe.issue/856/constructed",
+        "probe.issue/857/true"
+      ],
+      "issues": [
+        839,
+        845,
+        847,
+        848,
+        850,
+        851,
+        852,
+        853,
+        854,
+        855,
+        856,
+        857,
+        858,
+        859
+      ]
+    },
+    "record": {
+      "date": "2027-01-01",
+      "revision": "43548f8156a33e3f6aeb2f5c0246f36a741450a5",
+      "sha256": {
+        "rjaq": "565ba4691926aabeedcdcda5ce4ddb9b00bdea51e1eca58ff984743bec43eef0",
+        "jaq": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+        "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+      },
+      "cases": 28,
+      "exact": 4,
+      "stdout_or_exit": [
+        "probe.record/controls/eval-ok/-c",
+        "probe.record/controls/eval-false/-c",
+        "probe.record/controls/eval-null/-c",
+        "probe.record/controls/eval-empty/-c",
+        "probe.record/controls/explicit/-c",
+        "probe.record/controls/eval-ok/-ec",
+        "probe.record/controls/eval-false/-ec",
+        "probe.record/controls/eval-null/-ec",
+        "probe.record/controls/eval-empty/-ec",
+        "probe.record/controls/explicit/-ec"
+      ],
+      "also_match_jaq": [
+        "probe.record/controls/eval-ok/-c",
+        "probe.record/controls/eval-false/-c",
+        "probe.record/controls/eval-null/-c",
+        "probe.record/controls/eval-empty/-c",
+        "probe.record/controls/explicit/-c",
+        "probe.record/controls/eval-ok/-ec",
+        "probe.record/controls/eval-false/-ec",
+        "probe.record/controls/eval-null/-ec",
+        "probe.record/controls/eval-empty/-ec",
+        "probe.record/controls/explicit/-ec"
+      ],
+      "stderr_only": [
+        "probe.record/jq.comma/7/first",
+        "probe.record/jq.comma/7/second",
+        "probe.record/jq.comma/8/first",
+        "probe.record/jq.comma/8/second",
+        "probe.record/jq.pipe/7/first",
+        "probe.record/jq.pipe/7/second",
+        "probe.record/jq.pipe/8/first",
+        "probe.record/jq.pipe/8/second",
+        "probe.record/controls/eval-last/-c",
+        "probe.record/controls/parse/-c",
+        "probe.record/controls/halt-7/-c",
+        "probe.record/controls/eval-last/-ec",
+        "probe.record/controls/parse/-ec",
+        "probe.record/controls/halt-7/-ec"
+      ]
+    }
+  },
   "sha256": {
     "BUILD.bazel": "a0511d3ddda9616d227083b5d2c2856761ecdf918d5e8349cf28b38018358917",
     "docs/benchmarks/jsonl-threads/manifest.json": "7f5431a9cb9c3abafd1be1433c923111b6e9deada0b754c3a382e4523155fcad",
@@ -843,11 +1005,11 @@
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/flags.py": "5722d0c50ae6a73c5991d028e8e3e3cdc738e863838d5ee418a867b53cfa8fac",
-    "tests/jq/audit.json": "80ca35026eed06152449150237236bb7c977044f79c803cf0e4ecd8a066722fa",
-    "tests/jq/cases.jsonl": "f5d3ff8a03ee595628efc2914be89843cfe20bb064336fcc36bc5c54963a7259",
-    "tests/jq/gaps.jsonl": "d571b2ac089a2b6cd5251e597184982cfd513039f3b0d397b563f66f0a6b38f3",
+    "tests/jq/audit.json": "b27a7c32154f9e6d02c11b4f6d3537801dcd85327a8973bec893acbbbf668def",
+    "tests/jq/cases.jsonl": "ae2893762d2969199ff4dc948c56549e33ef886614a4fdcac728511452666b2e",
+    "tests/jq/gaps.jsonl": "b40aab0259aa3bdc3849b9e559c1b8eb7593411b80c2ba8a6f42773430fbcdb8",
     "tests/jq/modules.json": "e950c2964008ed53a105e8f9aee024256242aaf608ebf9c6c24a2da8beaef6f7",
-    "tests/jq_compatibility.py": "14c30c37753ab4ac3971e2d44c391ff613fdb71d4e52395f4670a967d54a63a5",
+    "tests/jq_compatibility.py": "bca6ba853dcdcd58b1efce16d248ee3e344d23c479b97fc6f4979a6486dd3ab3",
     "tests/jq_source.py": "bef302fa6d96c501b1005718d01941d8f65ba608b064ee63cc714390b847d670",
     "tests/semantic_mutations.py": "b648024c9fd74686772658921009a2ee694d4f166787dcf9330c6cc2f0492fe0",
     "tests/semantic_replay.py": "b6cb34c685d5d13e55f792f6f4a9983daaa7ada39ec8cb247c5825b4204aad55"

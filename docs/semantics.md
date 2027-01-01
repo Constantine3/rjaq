@@ -56,7 +56,8 @@ error whose text differed across all three interpreters.
 | `jq.comma` and `jq.pipe` | 2/9 and 2/11 | The four witnesses cross an input boundary after an error. Compare the outer record loop before revising the single-input laws. |
 | Other groups | 0/90 | This includes the 24 computed-index and 6 binding examples. Matching this sample cannot establish the general laws. |
 
-Two [additional checks](../tests/jq_compatibility.py) change the proof plan.
+The [additional checks](../tests/jq_compatibility.py) separate selector and
+product probes, pending proof tasks and the outer record loop.
 
 - [#819](https://github.com/Constantine3/rjaq/issues/819) uses [jq's definition](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4).
   With `-nc` and records `1`, `2`, `3`, `(select(error("E"),true) + (input|empty)), input`
@@ -66,6 +67,32 @@ Two [additional checks](../tests/jq_compatibility.py) change the proof plan.
   jq gives `[11,12,21,22]` for `[(1,2)+(10,20)]` and `[11,21,12,22]` for
   `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
   Test the right operand, effects and early stops before proposing a replacement.
+
+In 63 examples from 14 other proof tasks, 41 matched, 6 differed only on
+stderr and 16 differed on stdout or status. All 16 agreed with jaq on those
+two channels. The [queue rows](../tests/jq/audit.json) use
+`probe.issue/NUMBER/CASE`. In particular, three proposed rejection tests
+would reject jq itself.
+
+- [#839](https://github.com/Constantine3/rjaq/issues/839) cannot require children
+  to be updated first in general. On `[1]`, `.. |= {a: .}` yields
+  `{"a":[{"a":1}]}` in rjaq. jq reports a path error and exits 5.
+- [#855](https://github.com/Constantine3/rjaq/issues/855) must allow jq to take
+  only the first updater result. On `0`, `. |= (17,23)` yields just `17` in jq.
+  Repeated targets still matter. Both tools give `2` for `(.,.) |= .+1`.
+- [#857](https://github.com/Constantine3/rjaq/issues/857) must keep the paths
+  selected by `//`. On `{"a":false,"b":true,"c":0}`, `((.a,.b)//.c) |= 1`
+  changes only `b` in jq. rjaq also changes `a`.
+
+For each of the four comma and pipe counterexamples above, running each
+record alone matched jq on stdout and status. With both records,
+[`serial_records`](../src/main.rt) exits on the first application error.
+The [jq input loop](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/main.c#L675-L730)
+can process the next value. Run `.n` with `-c` on `{"n":1}`, `42`, `{"n":3}`
+on separate lines. Both diagnose the middle value. Only jq emits `3` and
+exits 0. The 28 `probe.record/` checks include the eight isolated inputs
+and distinguish evaluation errors, invalid JSON, explicit halts and `-e`.
+Recheck the serial policy before using it to validate worker behavior.
 
 ## Choosing evidence
 
@@ -126,11 +153,11 @@ its stated domain. The paper makes no claims about rjaq’s scheduler.
 | `jq.pipe` | Feed only successes to the next filter and flatten in order. | [#818](https://github.com/Constantine3/rjaq/issues/818) |
 | `jq.select` | Keep the input for each truthy outcome of the predicate. | [#819](https://github.com/Constantine3/rjaq/issues/819) |
 | `jq.map` | Iterate, apply the filter and collect the result stream. | [#820](https://github.com/Constantine3/rjaq/issues/820) |
-| `jq.reduce` | Respect accumulator branches, binding order and empty updates. | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.reduce` | Check binding order and accumulator changes. The current branching model differs from jq. | [#821](https://github.com/Constantine3/rjaq/issues/821) |
 | `jq.update` | Distinguish path-based and pathless updates, deletion and overlap. | [#825](https://github.com/Constantine3/rjaq/issues/825) |
 | `jq.recursion` | Preserve lexical bindings under a stated termination or finite-prefix condition. | [#826](https://github.com/Constantine3/rjaq/issues/826) |
 | `jq.catch` | Preserve the successful prefix and distinguish evaluation errors from control transfers. | [#827](https://github.com/Constantine3/rjaq/issues/827) |
-| `rjaq.stream` | Preserve results and first failure across records. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.stream` | Track reads and applications. The current first-failure policy differs from jq. | [#822](https://github.com/Constantine3/rjaq/issues/822) |
 | `rjaq.planner` | Prove eligibility and equivalence of the selected fast path. | [#823](https://github.com/Constantine3/rjaq/issues/823) |
 | `rjaq.parallel` | Preserve ordered commits and resume exactly once after fallback. | [#824](https://github.com/Constantine3/rjaq/issues/824) |
 

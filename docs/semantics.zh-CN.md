@@ -49,7 +49,7 @@ printf 'null\n' | rjaq -c '[empty, .]'
 | `jq.comma` 与 `jq.pipe` | 2/9 和 2/11 | 四个反例都在出错后跨过输入边界。修改单条输入定律前，先核对外层记录循环。 |
 | 其余各组 | 0/90 | 包括计算索引的 24 个用例和绑定的 6 个用例。这些样本一致不能证明一般定律。 |
 
-两项[附加检查](../tests/jq_compatibility.py)改变了证明计划。
+[附加检查](../tests/jq_compatibility.py)分别核对选择器和乘积、待证任务以及外层记录循环。
 
 - [#819](https://github.com/Constantine3/rjaq/issues/819) 依据 [jq 的定义](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4)。
   带 `-nc` 依次输入 `1`、`2`、`3` 时，`(select(error("E"),true) + (input|empty)), input`
@@ -59,6 +59,28 @@ printf 'null\n' | rjaq -c '[empty, .]'
   jq 对 `[(1,2)+(10,20)]` 输出 `[11,12,21,22]`，
   对 `[(1,2) as $x | $x+(10,20)]` 输出 `[11,21,12,22]`。
   反例推翻了无条件提取左操作数的定律。提出替代定律前先检验右操作数、副作用和提前停止。
+
+另取 14 个待证任务中的 63 个例子，41 个完全一致，6 个仅标准错误不同，
+16 个标准输出或退出码不同。这 16 个在这两项上均与 jaq 一致。
+[任务用例](../tests/jq/audit.json)以 `probe.issue/NUMBER/CASE` 编号。
+其中三项原拟采用的负向测试会把 jq 本身判错。
+
+- [#839](https://github.com/Constantine3/rjaq/issues/839) 不能普遍要求先更新子节点。
+  对 `[1]` 执行 `.. |= {a: .}`，rjaq 输出 `{"a":[{"a":1}]}`，jq 报路径错误并以状态码 5 退出。
+- [#855](https://github.com/Constantine3/rjaq/issues/855) 必须允许 jq 只取更新器的首个结果。
+  对 `0` 执行 `. |= (17,23)`，jq 仅输出 `17`。重复目标仍会生效，
+  两者对 `(.,.) |= .+1` 都输出 `2`。
+- [#857](https://github.com/Constantine3/rjaq/issues/857) 必须保留 `//` 选中的路径。
+  对 `{"a":false,"b":true,"c":0}` 执行 `((.a,.b)//.c) |= 1`，
+  jq 只改变 `b`，rjaq 还会改变 `a`。
+
+上述逗号和管道的四个反例逐条单独执行时，标准输出和退出码都与 jq 一致。
+合并两条记录后，[`serial_records`](../src/main.rt) 遇到首次应用错误就退出，
+[jq 输入循环](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/main.c#L675-L730)可以继续处理下一个值。
+以 `-c` 执行 `.n`，分行输入 `{"n":1}`、`42`、`{"n":3}`。
+两者都报告中间值的错误，只有 jq 继续输出 `3` 并以状态码 0 退出。
+28 条 `probe.record/` 检查包括拆分后的八条输入，并区分求值错误、非法 JSON、显式终止和 `-e`。
+用串行策略验证工作线程行为之前，先重新核对该策略。
 
 ## 如何选用证据
 
@@ -111,11 +133,11 @@ rjaq、jaq 和 jq 均表现出这一差异。[索引证明](#提取计算索引)
 | `jq.pipe` | 只向下一个过滤器传递成功值，按顺序展开结果。 | [#818](https://github.com/Constantine3/rjaq/issues/818) |
 | `jq.select` | 谓词每产生一次真值就保留一次原始输入。 | [#819](https://github.com/Constantine3/rjaq/issues/819) |
 | `jq.map` | 迭代并执行过滤器，收集结果流。 | [#820](https://github.com/Constantine3/rjaq/issues/820) |
-| `jq.reduce` | 保持累加器分支、绑定顺序和空更新的语义。 | [#821](https://github.com/Constantine3/rjaq/issues/821) |
+| `jq.reduce` | 检查绑定顺序和累加器变化。当前分支模型与 jq 有差异。 | [#821](https://github.com/Constantine3/rjaq/issues/821) |
 | `jq.update` | 区分基于路径和无路径的更新、删除和重叠行为。 | [#825](https://github.com/Constantine3/rjaq/issues/825) |
 | `jq.recursion` | 明确终止或有限前缀条件，保持词法绑定。 | [#826](https://github.com/Constantine3/rjaq/issues/826) |
 | `jq.catch` | 保留成功前缀，区分求值错误和控制转移。 | [#827](https://github.com/Constantine3/rjaq/issues/827) |
-| `rjaq.stream` | 跨记录保留结果和首个失败。 | [#822](https://github.com/Constantine3/rjaq/issues/822) |
+| `rjaq.stream` | 跟踪读取和应用。当前遇到首个失败就停止的策略与 jq 有差异。 | [#822](https://github.com/Constantine3/rjaq/issues/822) |
 | `rjaq.planner` | 证明选中快速路径的适用条件与求值等价性。 | [#823](https://github.com/Constantine3/rjaq/issues/823) |
 | `rjaq.parallel` | 按序提交，回退后只接续一次。 | [#824](https://github.com/Constantine3/rjaq/issues/824) |
 

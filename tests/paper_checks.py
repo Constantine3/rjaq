@@ -25,10 +25,18 @@ class Evidence(unittest.TestCase):
                 self.assertIn(f"printf '0\\n' | rjaq -c '{example[0]}'", paper.regular(path).decode().splitlines())
 
     def test_historical_jq_comparison(self):
-        study = paper.jq_results()
+        studies = paper.jq_results()
+        study = studies["model"]
         self.assertEqual((study["cases"], study["exact"]), (163, 111))
         self.assertEqual((len(study["stdout_or_exit"]), len(study["stderr_only"])), (28, 24))
         self.assertEqual(set(study["stdout_or_exit"]) - set(study["also_match_jaq"]), {"jq.catch/16"})
+        self.assertEqual(len(studies["queue"]["issues"]), 14)
+        self.assertEqual(studies["queue"]["stdout_or_exit"], studies["queue"]["also_match_jaq"])
+        for group, exact, changed, messages in (("probe", 15, 8, 6), ("queue", 41, 16, 6),
+                                                ("record", 4, 10, 14)):
+            rows = studies[group]
+            self.assertEqual((rows["exact"], len(rows["stdout_or_exit"]), len(rows["stderr_only"])),
+                             (exact, changed, messages))
 
     def test_complete_worker_slice(self):
         study = paper.workers()
