@@ -43,6 +43,35 @@ Reusing `$x` for the index captures the outer reference and yields `10,21`.
 All three interpreters exhibited this difference. Proving the general law requires freshness,
 a context satisfying Lemma 3.2 and a stated domain for errors and paths.
 
+## Printed rules and laws
+
+Candidates for direct correspondence cover 0/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
+
+The [source register](../scripts/printed-rules.json) follows the nine contexts in
+[Lemma 3.2](https://arxiv.org/pdf/2302.10576v1#page=6), each evaluation row of
+[Table 5](https://arxiv.org/pdf/2403.20132v2#page=11), and the update properties
+and rules in [Tables 6 and 7](https://arxiv.org/pdf/2403.20132v2#page=17).
+Continue onto pages 12 and 18 for the last rows of Tables 5 and 7. A group of
+operators on one line counts once. The last update row covers all other targets.
+The [checker](../scripts/printed_rules.py) pins each source and the ordered
+triples of stable ID, meaning and issue. A proof change keeps that projection intact.
+
+The four direct candidates are identity, comma, pipe and single-variable binding.
+The latter three assume finite, faithful child visits. A product can continue
+past a fault or jump. Truncating the observed stream at the first such event
+requires a consumer that rejects it. The first-error lowering of `try` leaves
+the per-error rule open. A fresh name alone also cannot justify extracting an
+optional operand. On `0`, `(1,error("x"),2)?` and `(1,error("x"),2) as $x | $x?`
+both print `1` but exit 0 and 5 respectively.
+
+Run `python3 scripts/semantic_coverage.py --json` to inspect the candidate
+counts and evidence. `checks` compares Git trees for the base, each independently
+merged queue member and the test merge, or the first parent and main.
+Only `core` verifies the correspondences after checking the AnTT verdicts,
+native traces, CLI examples and compiling negative controls. Partial rows
+record the remaining gap. Open rows, derived filters and isolated helper proofs
+add no credit. The initial inventory and function contracts remain separate.
+
 ## Fixed rule inventory
 
 The [inventory](../scripts/semantic-rules.json) counts 10 language rules and 3 implementation

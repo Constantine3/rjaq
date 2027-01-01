@@ -72,14 +72,14 @@ def unique(pairs):
     return data
 
 
-def cases(source):
+def cases(source, name="CASES"):
     # Read reviewed examples as data. Never import or run code from a Git snapshot.
     try:
         tree = ast.parse(source)
         assignments = [node for node in tree.body if isinstance(node, ast.Assign)
-                       and any(isinstance(t, ast.Name) and t.id == "CASES" for t in node.targets)]
+                       and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)]
         require(len(assignments) == 1 and isinstance(assignments[0].value, ast.Dict),
-                f"{REPLAY} needs one literal CASES dictionary")
+                f"{REPLAY} needs one literal {name} dictionary")
         table = assignments[0].value
         result = unique((ast.literal_eval(k), ast.literal_eval(v)) for k, v in zip(table.keys, table.values))
     except (SyntaxError, TypeError) as error:
@@ -1643,48 +1643,54 @@ def compare(before, after):
     return change
 
 
-def checkout(root):
+def read_checkout(root, paths):
     def read(name):
         path = root / name
         require(path.resolve() == path and path.is_file(), f"expected regular file {name}")
         return path.read_bytes()
 
-    data = {name: read(name) for name in INPUTS}
+    data = {name: read(name) for name in paths}
     sources = {path.relative_to(root).as_posix(): read(path.relative_to(root))
                for path in (root / "src").rglob("*.rt")}
-    return inventory(data, sources)
+    return data, sources
 
 
-def replay(root, program, rules):
+def checkout(root):
+    return inventory(*read_checkout(root, INPUTS))
+
+
+def verdict(binary):
+    data = binary.read_bytes()
+    require(data and data == binary.with_suffix(".verdict").read_bytes(), f"{binary} verdict mismatch")
+    return data
+
+
+def replay(root, program, rules, *, extra_tests=(), extra_cases=()):
     # setup.sh and bazel test build both proof-checked verdicts. --check-native
     # has already matched every inventory entry to this run's complete test log.
-    def verdict(binary):
-        data = binary.read_bytes()
-        require(data and data == binary.with_suffix(".verdict").read_bytes(), f"{binary} verdict mismatch")
-        return data
-
     require(program.absolute() == root / "bazel-bin/rjaq", "expected the built CLI")
     expected = verdict(program)
-    verdict(root / "bazel-bin/rjaq_test_harness")
+    harness = verdict(root / "bazel-bin/rjaq_test_harness")
     tests = (root / "bazel-bin/rjaq.tests.test-list").read_text().splitlines()
     passed = (root / "bazel-testlogs/rjaq_test/test.log").read_text().splitlines()
-    ids = []
-    for key, rule in rules.items():
-        if rule.binding:
-            test = "rjaq::" + rule.binding["test"].removeprefix("rjaq::")
-            require(any(re.fullmatch("[0-9a-f]{16} " + re.escape(test), line) for line in tests)
-                    and sum(line.split() == ["ok", test] for line in passed) == 1,
-                    f"{key} missing passed native test {test}")
-        if rule.examples:
-            ids.append(key)
+    required = [r.binding["test"] for r in rules.values() if r.binding]
+    for name in [*required, *extra_tests]:
+        test = "rjaq::" + name.removeprefix("rjaq::")
+        require(sum(bool(re.fullmatch("[0-9a-f]{16} " + re.escape(test), line)) for line in tests) == 1
+                and sum(line.split() == ["ok", test] for line in passed) == 1,
+                f"missing or duplicate passed native test {test}")
+    ids = [key for key, rule in rules.items() if rule.examples] + list(extra_cases)
     if ids:
         run = subprocess.run([sys.executable, root / REPLAY, program, *ids], check=True, stdout=subprocess.PIPE)
         require(run.stdout.decode().splitlines() == ["Semantic replay passed: " + ", ".join(ids)],
                 "incomplete semantic replay")
     require(verdict(program) == expected, "CLI changed during semantic replay")
+    return expected, harness
 
 
 def main():
+    import printed_rules
+
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check candidate declarations without Git")
@@ -1692,15 +1698,16 @@ def main():
     mode.add_argument("--core", type=Path, metavar="PROGRAM", help="final stage of ci.sh core or verify")
     args = parser.parse_args()
     try:
-        rules = checkout(ROOT)
+        rules, printed = printed_rules.checkout(ROOT)
         candidates = [k for k, r in rules.items() if r.full]
         partial = [k for k, r in rules.items() if r.binding and not r.full]
         if args.json:
-            print(json.dumps(dict(source=SOURCE, rules=list(rules), candidates=candidates, partial=partial)))
+            print(json.dumps(dict(source=SOURCE, rules=list(rules), candidates=candidates, partial=partial,
+                                  printed_candidates=printed.index())))
             return
         label = "Semantic candidates"
         if args.core:
-            replay(ROOT, args.core, rules)
+            cli, harness = replay(ROOT, args.core, rules, **printed.additional_replays())
             controls = subprocess.run([sys.executable, ROOT / MUTATIONS], check=True,
                                       text=True, stdout=subprocess.PIPE)
             rejected = controls.stdout.splitlines()
@@ -1708,10 +1715,13 @@ def main():
             expected.extend(LOCAL_CONTROLS)
             require(all(CONTROLS[rule] for rule in candidates) and sorted(rejected) == sorted(expected),
                     "missing, duplicate or unexpected AnTT negative control")
+            require(verdict(args.core) == cli and verdict(ROOT / "bazel-bin/rjaq_test_harness") == harness,
+                    "executable changed during semantic controls")
             print("Rejected AnTT controls: " + ", ".join(rejected), file=sys.stderr)
             label = "Verified semantic rules"
         print(f"{label}: {len(candidates)}/{len(rules)} ({len(candidates) / len(rules):.2%}). "
               f"Partial evidence excluded: {len(partial)}.")
+        print(printed.report(verified=bool(args.core)))
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             RecursionError, subprocess.CalledProcessError) as error:
         sys.exit(f"Semantic coverage failed: {error}")

@@ -30,6 +30,14 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Printed rules and laws [1]"
+    ],
+    "en": "b76f55aa1044e84fc9ad600730872e49e79a59f362baa3ecdf954e1400d5af88",
+    "zh-CN": "3c3ded8f72302a45481d159d64c389df0cbd898390739f7abf79df3055468346"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "Fixed rule inventory [1]"
     ],
     "en": "09c7351cd4f95eea541eb0cef4dd20c3dead624aada34dcfed2ffaf014be9ba2",

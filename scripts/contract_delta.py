@@ -10,6 +10,7 @@ import tempfile
 
 from contract_coverage import inventory_sources
 from retention import ERRORS, compare_pr, fetch_history, files, git
+import printed_rules as printed
 import semantic_coverage as semantic
 
 
@@ -82,24 +83,38 @@ def compare(before, after, summary=None):
 
 
 def semantic_snapshot(revision, repo, *, previous=False):
-    data = files(revision, repo, paths=semantic.INPUTS)
+    data = files(revision, repo, paths=semantic.INPUTS + printed.INPUTS)
     if semantic.RULES not in data:
         # Old trees and synthetic histories predate the entire inventory.
-        if semantic.REPLAY in data or semantic.MUTATIONS in data or "scripts/semantic_coverage.py" in data:
+        if any(name in data for name in (semantic.REPLAY, semantic.MUTATIONS, "scripts/semantic_coverage.py",
+                                         printed.MANIFEST, printed.CHECKER)):
             raise ValueError(f"{revision} missing {semantic.RULES}")
-        return None
-    return semantic.inventory(data, files(revision, repo), previous=previous)
+        return None, None
+    sources = files(revision, repo)
+    rules = semantic.inventory(data, sources, previous=previous)
+    if printed.MANIFEST not in data:
+        if printed.CHECKER in data or b"PRINTED_CASES" in data[semantic.REPLAY]:
+            raise ValueError(f"{revision} missing {printed.MANIFEST}")
+        return rules, None
+    if printed.CHECKER not in data:
+        raise ValueError(f"{revision} missing {printed.CHECKER}")
+    return rules, printed.review(data, sources, rules, previous=previous)
 
 
 def semantic_delta(base, head, repo=None):
-    before = semantic_snapshot(base, repo, previous=True)
-    after = semantic_snapshot(head, repo)
+    before, previous_rows = semantic_snapshot(base, repo, previous=True)
+    after, current_rows = semantic_snapshot(head, repo)
     change = semantic.compare(before, after)
+    rows = printed.compare(previous_rows, current_rows)
+    for line in rows:
+        print(line, flush=True)
     summary = os.getenv("GITHUB_STEP_SUMMARY")
     if change and summary:
         with Path(summary).open("a", encoding="utf-8") as out:
             print(f"### Semantic candidates against `{base[:12]}`\n\n{change}. "
                   "See core for the verified count.\n", file=out)
+            for line in rows:
+                print(f"- {line}", file=out)
 
 
 def main():

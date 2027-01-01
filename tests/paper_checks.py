@@ -65,7 +65,8 @@ class Evidence(unittest.TestCase):
                 altered[paper.PAIRS[1]] = altered[paper.PAIRS[1]].replace("$g$", "$G$")
                 with self.assertRaisesRegex(ValueError, "Match inline math"):
                     paper.outputs(None)
-                for path in (paper.semantics.MODEL, "src/eval.rt", "src/eval/product.rt",
+                for path in (paper.semantics.MODEL, paper.printed_rules.MANIFEST, paper.printed_rules.CHECKER,
+                             "src/eval.rt", "src/eval/product.rt",
                              "src/eval/update.rt", "src/eval/paths.rt", "src/builtins.rt",
                              "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
                              "src/eval/fold/tests.rt",
@@ -91,10 +92,10 @@ class Evidence(unittest.TestCase):
                 self.assertNotIn("50.500", paper.stable_text(None, zh))
 
     def test_partial_rules_cannot_enter_the_table(self):
-        rules = paper.semantics.checkout(ROOT)
+        rules, printed = paper.printed_rules.checkout(ROOT)
         rules["jq.pipe"].full = False
-        with patch.object(paper.semantics, "checkout", return_value=rules):
-            proof = paper.rules()
+        with patch.object(paper.printed_rules, "checkout", return_value=(rules, printed)):
+            proof, _ = paper.rules()
         self.assertIn("jq.pipe", proof["partial"])
         self.assertNotIn("jq.pipe", proof["bindings"])
         for zh in (True, False):

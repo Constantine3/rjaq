@@ -213,6 +213,19 @@ CASES = {
 }
 
 
+# Direct printed correspondences outside the initial rule inventory.
+PRINTED_CASES = {
+    "eval.bind": [
+        ("(1,2) as $x | [.,$x]", b"10\n", b"[10,1]\n[10,2]\n"),
+        ("1 as $x | (($x,2) as $x | (.,$x)), $x", b"10\n", b"10\n1\n10\n2\n1\n"),
+        ('empty as $x | error("body")', b"10\n", b""),
+        ('((1,error("E"),2) as $x | . + $x) + 0', b"10\n", b"11\n", "-c", 5, b'Error: "E"\n'),
+        ("label $o | (1,break $o,2) as $x | . + $x", b"10\n", b"11\n"),
+        ('first((1, error("late")) as $x | . + $x)', b"10\n", b"11\n"),
+    ],
+}
+
+
 def run(program, options, query, data, files=(), cwd=None):
     return subprocess.run(
         [program, *options, query, *files], input=data, capture_output=True, timeout=10, cwd=cwd,
@@ -280,7 +293,7 @@ def parallel_runs(program, option, query, data):
 
 
 def check(program, rule):
-    cases = CASES[rule]
+    cases = PRINTED_CASES[rule] if rule in PRINTED_CASES else CASES[rule]
     if not cases:
         raise ValueError(f"{rule} has no replay cases")
     for query, source, expected, *overrides in cases:
@@ -306,8 +319,10 @@ def main():
     parser.add_argument("rules", nargs="*")
     args = parser.parse_args()
     program = args.program.resolve(strict=True)
-    rules = args.rules or list(CASES)
-    if not rules or len(set(rules)) != len(rules) or not set(rules) <= CASES.keys():
+    registered = [*CASES, *PRINTED_CASES]
+    rules = args.rules or registered
+    if (not rules or len(set(registered)) != len(registered)
+            or len(set(rules)) != len(rules) or not set(rules) <= set(registered)):
         parser.error("select distinct, registered semantic rules")
     for rule in rules:
         check(program, rule)
