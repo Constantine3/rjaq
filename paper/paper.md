@@ -475,20 +475,14 @@ and computation vary together, so the contrast cannot isolate their individual c
 
 ## External checks and limitations
 
-In a separate [reference replay](../tests/upstream/README.md)
-on 2027-01-01, we ran 26 jaq manual cases and 12 probes on ujq, jq, jaq and
-three rjaq builds. All six agreed on stdout, stderr and exit status in 28 cases.
-The other 10 include diagnostic formatting and semantic differences. For example,
-`[(1,2) + (10,20)]` gave `[11,12,21,22]` on jq and `[11,21,12,22]` elsewhere.
-ujq shares jaq's parser and simplifies value operations. The sample gives
-counterexamples to interchangeability. It supplies no additional proof.
-
-The disagreement also reaches control flow. On
-`label $o | 1, (try break $o catch 9), 2`, jq emitted `1,9,2`. The other programs
-left the label after `1`. Conversely, `(7, error("left")) | (., . + 1)` gave the
-same prefix `7,8` everywhere. ujq then printed a quoted diagnostic on stdout
-and exited with status 1. The five controls wrote to stderr and exited with
-status 5. Comparing only the successful values would miss this distinction.
+We [replayed](../tests/upstream/README.md) 26 jaq manual examples and 12 probes on
+2027-01-01. ujq, jq, jaq and three rjaq builds agreed on stdout, stderr and
+status in 28 cases. Of the 10 differences, two illustrate why jq decides
+compatibility. For `[(1,2) + (10,20)]` and `label $o | 1, (try break $o catch 9), 2`,
+jq gave `[11,12,21,22]` and `1,9,2`. The other five gave `[11,21,12,22]` and
+`1`. All emitted `7,8` for `(7, error("left")) | (., . + 1)`, then ujq quoted the
+error on stdout and exited 1. The others used stderr and exited 5.
+ujq shares jaq’s parser and simplifies value operations. This comparison adds no proof.
 
 <!-- paper:stable -->
 On 2026-12-31 a separate stable-release experiment ran `.usage.total_tokens` on 40,000 records from stdin with 7 tools and 100 measured trials each. For rjaq the first result took 0.726/0.794 ms and completion took 57.177/61.525 ms (median/95th percentile). The [full comparison](../docs/stable-comparison.md) includes individual runs. This sample cannot estimate a speedup for the development build.
