@@ -197,6 +197,50 @@ class Bindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check([b.replace(old, new) for b in bridge])
 
+    def test_recursion_witnesses(self):
+        names = ("recursion-closure", "recursion-capture", "recursion-order")
+        self.check_witness_edits(sc.check_recursion_witnesses, names, [
+            ("finish (before ++ (selected ∷ [])) outer", "finish scope parent"),
+            ("lexical-base (1 ∷ []) (2 ∷ []) ≡ emit 2", "lexical-base (1 ∷ []) [] ≡ emit 1"),
+            ("lexical-base (3 ∷ []) [] ≡ emit 3", "lexical-base (1 ∷ []) [] ≡ emit 1"),
+            ("counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) ×", "counted-call 2 (emit 7 ∷ []) ×"),
+        ])
+
+    def test_recursion_dispatch(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        declarations = {}
+        sc.rt.inventory_sources(sources, declarations=declarations)
+        sc.check_recursion_dispatch(declarations)
+        for module, before, after in [
+            ("calls", "return body(Ok(ctx));", "return body(Ok(caller));"),
+            ("calls", "parent?.push(Binding::Functions(prefix))", "env.push(Binding::Functions(defs))"),
+            ("product", "machine::run(def, input, bound, emit)", "machine::run(def, input, env, emit)"),
+            ("machine", "calls::definition(ds, name.as_str(), args.len(), i)", "None"),
+            ("machine", "e = restart(&mut locals, bound, &def.body);",
+             "if !bound.is_empty() { e = restart(&mut locals, bound, &def.body); }"),
+        ]:
+            path = f"src/eval/{module}.rt"
+            with self.subTest(before=before):
+                self.assertEqual(sources[path].count(before.encode()), 1)
+                src = {**sources, path: sources[path].replace(before.encode(), after.encode())}
+                declarations = {}
+                sc.rt.inventory_sources(src, declarations=declarations)
+                with self.assertRaisesRegex(ValueError, "jq.recursion"):
+                    sc.check_recursion_dispatch(declarations)
+
+    def test_recursion_contract_dependencies_are_compared(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        previous = sc.inventory(inputs, sources)
+        for path, before, after in [
+            (sc.MODEL, "parent ≡ outer", "parent ≡ parent"),
+            (sc.SPECS, "out ≡ prefix n body [] ++ tail", "out ≡ tail"),
+        ]:
+            self.assertEqual(inputs[path].count(before.encode()), 1)
+            changed = inputs[path].replace(before.encode(), after.encode())
+            with self.subTest(before=before), self.assertRaisesRegex(ValueError, "changed clause or model"):
+                sc.compare(previous, sc.inventory({**inputs, path: changed}, sources))
+
     def test_map_witnesses(self):
         self.check_witness_edits(sc.check_map_witnesses, ("map-nonempty", "map-first-error", "map-first-jump"), [
             ("≡ Ok (4 ∷ 5 ∷ [])", "≡ Ok (5 ∷ 4 ∷ [])"),
@@ -212,9 +256,10 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream", "rjaq.planner", "rjaq.parallel"):
+        for key in (*sc.COMPOSITIONS, "jq.map", "jq.update", "rjaq.stream", "rjaq.planner", "rjaq.parallel"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
+            (sc.REPLAY, r"b'[0,1,2]\n', b'[2,2]\n'", r"b'[0,1,2]\n', b'[2]\n'"),
             ("src/planner.rt", "ensures path_default", "ensures ignored"),
             ("src/planner.rt", "if !constant_default(right)", "if false"),
             ("src/planner.rt", "Some(keys) => Input::Path(keys)", "Some(_) => Input::Records"),
@@ -537,6 +582,62 @@ class Bindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
 
+    def test_fixed_updates_reach_the_current_array(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        # Parse the real module graph. A dead call or a comment must not
+        # authorize stale roots, skipped callbacks or a missing output.
+        for path, old, new in [
+            ("src/eval.rt", "update::assign(*kind, place, rhs, input, env, emit)", "Ok(())"),
+            (sc.UPDATE_PATH, "eval(rhs, v, env, out)", "eval(rhs, input, env, out)"),
+            (sc.UPDATE_PATH, "apply(right, current, env, change, emit)", "apply(right, input, env, change, emit)"),
+            (sc.UPDATE_PATH, "paths::prepare(base, path, input, env)?", "paths::prepare(base, path, input, env)"),
+            (sc.UPDATE_PATH, "steps(path, keys, old.as_ref().unwrap_or(child)", "steps(path, keys, child"),
+            (sc.UPDATE_PATH, "indexed(v, key, step.optional, env, &mut descend, emit)", "Ok(())"),
+            (sc.UPDATE_PATH, "edit_slot(out, j, &mut |v| first(v, env, change))?",
+             "out /* edit_slot(out, j, &mut |v| first(v, env, change))? */"),
+            (sc.UPDATE_PATH, "requires { index < length items }", "requires { index < 0 }"),
+            (sc.UPDATE_PATH, "slot.new ≡ Some value", "slot.new ≡ slot.new"),
+            (sc.UPDATE_PATH, "return emit(&Value::array(out));", "return Ok(());"),
+            (sc.UPDATE_PATH, "calls::stopped(r, id)?;", "let _ = r;"),
+        ]:
+            declarations = {}
+            altered = sources[path].replace(old.encode(), new.encode(), 1)
+            self.assertNotEqual(altered, sources[path], old)
+            sc.rt.inventory_sources({**sources, path: altered}, declarations=declarations)
+            with self.subTest(change=old), self.assertRaises(ValueError):
+                sc.check_update_route(declarations)
+
+    def test_fixed_updates_need_each_order_and_the_visited_values(self):
+        original = (ROOT / sc.BRIDGE).read_bytes()
+        sc.check_update_witnesses(sc.blocks(original))
+        for edit in ["int-tag 0 ≡ int-tag 1", "editView int-tag (choose-edit 1)", "edit-erasure :"]:
+            altered = original.replace(edit.encode(), b"changed")
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                sc.check_update_witnesses(sc.blocks(altered))
+        for name, _, _, _, left, right in sc.UPDATE_WITNESSES:
+            term = next(line for line in original.splitlines() if line.startswith(name.encode() + b" = "))
+            for replacement in [b"", term + b"\n" + term,
+                                term.replace(f"({right}, refl".encode(), f"({left}, refl".encode())]:
+                with self.subTest(example=name, replacement=replacement), self.assertRaises(ValueError):
+                    sc.check_update_witnesses(sc.blocks(original.replace(term, replacement)))
+
+    def test_fixed_updates_retain_slot_and_sequence_equations(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        old = sc.inventory(inputs, sources)
+        self.assertTrue(old["jq.update"].full)
+        for path, before, after in [
+            (sc.SPECS, "take i xs ++ drop (suc i) xs", "take i xs ++ drop i xs"),
+            (sc.SPECS, "editView view (Some y) = Some (view y)", "editView view (Some y) = None"),
+            (sc.SPECS, "EditTrace (applySlot xs i (choose x))", "EditTrace xs"),
+            (sc.MODEL, "some ys ↦ update ys rest choose", "some ys ↦ update xs rest choose"),
+            (sc.MODEL, "replaceHead xs none = xs", "replaceHead xs none = []"),
+            (sc.MODEL, "firstChoice (x ∷ _) = some x", "firstChoice (x ∷ _) = none"),
+        ]:
+            edited = inputs[path].replace(before.encode(), after.encode())
+            with self.subTest(edit=before), self.assertRaisesRegex(ValueError, "changed clause or model"):
+                sc.compare(old, sc.inventory({**inputs, path: edited}, sources))
+
     def test_map_contract_dependencies_are_compared(self):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
@@ -635,6 +736,8 @@ class Controls(unittest.TestCase):
             ("field_pair", "eval-field_pair-returns-clause-order"),
             ("object_key", "json-object_key-returns-clause-split"),
             ("write_slot", "json-write_slot-returns-clause-order"),
+            ("update", "eval-update-edit_slot-returns-clause-pathless"),
+            ("recursion", "eval-machine-restart-returns-clause-lexical"),
             ("stream", "serial_records-records-preserved"),
             ("planner", "planner-constant_default-returns-clause-independent"),
             ("path-key", "json-retain_path_key-returns-clause-selected"),
