@@ -101,7 +101,7 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 
 ## First production proofs
 
-Semantic coverage is 7/13 (53.85%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Semantic coverage is 8/13 (61.54%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -191,6 +191,35 @@ and fail the corresponding clause. This adds two production contracts outside th
 13 rules. Imports, host variables, patterns beyond a single name, filter arguments, recursive
 execution, folds and updates remain separate.
 
+## Constructing values
+
+[Local obligations #846](https://github.com/Constantine3/rjaq/issues/846) cover section 2.2, Table 5
+and Appendix A. In the [evaluator](../src/eval.rt), `constructor` passes one opaque token to the
+consumer and returns its signal. The [model](../proofs/Semantics.antt) gives `fresh` no input location.
+With `-ce` on `13`, `empty` yields nothing and exits 4, `null` yields one null and exits 1,
+and `[]`, `[empty]` and `{}` each yield one container and exit 0. The [path evaluator](../src/eval/paths.rt)
+accepts `path(.)` with the empty path. It rejects `path([.][0])` even when the value equals the input.
+Native and [CLI tests](../tests/flags.py) check path dispatch and actual payloads after model erasure.
+
+For `[f]`, `array_collect` starts with an empty buffer. Each `array_push` appends a whole value.
+Assume a finite ordered callback trace satisfying `Contributes`. Induction relates its exact result
+to `gather`, including the first error or jump. The producer owns enumeration. For
+`[(1,error("bad"),2)]` the CLI exits 5 without publishing an array. The derived `map(f)` has its own proof.
+
+For `{("a","b"):(1,2)}`, `fieldProduct` orders the four outputs by key first, then value.
+Given the outer key and inner value callbacks of [`product::each`](../src/eval/product.rt),
+`field_pair` supplies the next pair or prefers a partnered key error. Tests cover enumeration,
+early stop and the single-field shortcut. With `{("x",7):1}`, jq emits the first object then exits 5.
+The JSON rule `obj1` rejects a non-string key. rjaq and jaq accept both keys.
+The [storage code](../src/json.rt) uses `object_key` to route non-text keys to the map extension.
+Given the correct match position or a miss, `write_slot` replaces the value in place or appends.
+Thus `{z:1,a:2,z:3}` keeps the first position of `z` and its last value.
+Lookup, map equality and serialization remain outside the proof.
+
+Six additional [controls](../tests/semantic_mutations.py) omit a result, keep only the last value,
+publish a partial array, reverse a pair, coerce a large integer key to text or keep a stale value.
+Each must compile and fail its own obligation. They leave the 13-rule inventory unchanged.
+
 ## Collecting a finite array
 
 On `[2,1,3]`, let `f` be `if . == 1 then empty else ., [.] end`. The
@@ -234,6 +263,41 @@ preserve payloads hidden by the model.
 It excludes name resolution, object and mixed-key traversal, `map_simple`, projections
 (including array `map(.)`), membership, optimized selection, planner paths and effects
 outside the modeled state. General array construction and path provenance are separate rules.
+
+## Reducing a finite stream
+
+[Section 4.4 and Table 5](https://arxiv.org/pdf/2403.20132v2#page=15) use the input itself
+as the seed. In the [model](../proofs/Semantics.antt), `reduceFilter` also admits an explicit
+initializer. Both the initializer and the generator see the same original input and environment.
+Each step gets the current accumulator as `.` and binds its row to the nearest variable slot.
+An empty generator emits the seed. An empty update drops only that branch. When a step emits
+several successors, each consumes the same suffix in depth-first order.
+
+The [production path](../src/eval/fold.rt) is `Expr::Fold(false, …)` through `run` and
+the branching replay arm of `direct`. On exhaustion `reduce_turn` returns the final state.
+A generator error bypasses the callback. A single next value becomes the new accumulator.
+Otherwise the callback finishes the subtree, returns empty or propagates a stop.
+[AnTT](../proofs/Lib.antt) connects the callback request and each return to the ordered run.
+`FoldTrace` describes recursive calls independently of the result of `reduce`.
+`run-fold` and `run-reduce` prove correspondence for finite rows and seeds.
+`reduce-prefix` retains the prefix through the first fault or jump for a stopping consumer.
+
+The visitor advances its cursor even on a silent update. The consumer then stays unchanged.
+`fold-empty-turn` checks that case with an unread fault. In `fold-tail-turn` the cursor also
+advances from 0 to 1, but the suffix appends 12 to the consumer’s earlier 11. The row 2,
+prior 7 and successor 9 use distinct occurrence interpretations of the same erased token.
+These interpretations are premises. The CLI checks the concrete payloads.
+
+The proof assumes a faithful replay cursor, a single variable pattern, correct step selection,
+a truthful single-result classification and operand callbacks realizing their finite streams.
+It excludes side effects, `foreach` and other schedulers. The `queued` fallback at depth 32
+or on nonbranching steps, and the pending stack in `advance`, have regression coverage only.
+
+On `null` the [CLI regression](../tests/semantic_replay.py)
+`reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)`
+prints `3` and `-1`. Keeping the old accumulator prints `2` and `-2` instead. Both exit 0.
+The [native test](../src/eval/fold/tests.rt) checks cursor selection and every dispatch outcome.
+The mutation must fail `advance`.
 
 ## Handling the first error
 
@@ -327,7 +391,7 @@ Keep existing IDs, source references, guarantees, bindings, counterexamples and 
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 
 `core` checks both Rattle verdicts, native results and [real CLI examples](../tests/semantic_replay.py).
-[Negative controls](../tests/semantic_mutations.py) compile nine faults for the counted rules in a temporary copy.
+[Negative controls](../tests/semantic_mutations.py) compile ten faults for the counted rules in a temporary copy.
 Skipping the input and swallowing a consumer error must each fail the identity proof.
 An extra emission must fail the empty proof. Swapping branches must fail the comma proof.
 Dropping a result or a signal must each fail the pipe dispatch proof.
@@ -339,7 +403,7 @@ from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
 A separate local control, `local.prepared/deferred-key-read`, stores an input
 failure instead of returning it from [`key_result`](../src/eval/paths.rt).
 It must fail `dispatch` and earns no semantic rule credit.
-For CLI comparisons, CI runs only the rejected jump and replay variants as unverified temporary binaries.
+CI runs the rejected accumulator, jump and record replay variants as unverified temporary binaries for CLI comparisons.
 A compiler error or an unrelated rejection fails CI.
 The final semantic count requires all controls. Release verification repeats these checks.
 After [setup](development.md#build), run the same local stages with the following commands.

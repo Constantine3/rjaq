@@ -79,6 +79,12 @@ def data(manifest=MANIFEST):
                            b'print("local.scope2/mixed-namespaces")\n'
                            b'print("local.binding/lost-nearest")\n'
                            b'print("local.binding2/bound-as-input")\n'
+                           b'print("local.constructor/missing-constructor")\n'
+                           b'print("local.array_push/last-only")\n'
+                           b'print("local.array_collect/partial-array")\n'
+                           b'print("local.field_pair/reversed-field")\n'
+                           b'print("local.object_key/big-key-coercion")\n'
+                           b'print("local.write_slot/first-value-wins")\n'
                            b'print("jq.empty/extra-output")\n'),
             sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
@@ -353,6 +359,44 @@ class Bindings(unittest.TestCase):
             }),
         """)
 
+    def test_live_reduce(self):
+        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
+        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
+        row = sc.inventory(inputs, sources)["jq.reduce"]
+        self.assertTrue(row.full)
+        self.assertGreaterEqual(len(row.examples), 18)
+        path = "src/eval/fold.rt"
+        for file, old, new in [
+            ("src/eval.rt", "fold::run(*each, values", "fold::run(true, values"),
+            ("src/eval/product.rt", "fold::run(*project, values", "fold::run(false, values"),
+            (path, "types.eval-fold-Progress.Tail y", "types.eval-fold-Progress.Tail state"),
+            (path, "return eval(init, input, env,", "return eval(init, &Value::Null, env,"),
+            (path, "reduce_turn(row, state,", "reduce_turn(row, Value::Null,"),
+            (path, "Progress::Tail(x) => state = x", "Progress::Tail(x) => state = Value::Null"),
+            (path, "direct(fold, values, at, pat, x.clone()", "direct(fold, values, 0, pat, x.clone()"),
+            (path, "if !self.each {", "if self.each {"),
+            (sc.MODEL, "pipe (step x acc)", "pipe (step acc x)"),
+            (sc.MODEL, "initial env input", "initial [] input"),
+            (sc.BRIDGE, "observed x (Ok (some y))", "other x (Ok (some y))"),
+            (sc.BRIDGE, "(before after : S)", "(before after : g.F.Value)"),
+            (sc.BRIDGE, "response before r after", "response it.args.visit.old r it.args.visit.new"),
+            (sc.BRIDGE, "next ≡ at + 1 × response", "next ≡ at × response"),
+            (sc.BRIDGE, "observe-turn (AdvanceVisit (Ok none))", "unrelated (AdvanceVisit (Ok none))"),
+            (sc.BRIDGE, "observe-turn (AdvanceVisit (Ok (some tt)))", "unrelated (AdvanceVisit (Ok (some tt)))"),
+            (sc.REPLAY, 'reduce (2,error("unused"))', "reduce (2,3)"),
+            (sc.REPLAY, 'then .+$x else ((.+$x,empty)|.)', 'then . else ((.+$x,empty)|.)'),
+            (sc.BRIDGE, "fold-fault = reduce-prefix", "fold-fault = unused"),
+            (sc.BRIDGE, "fold-stop = run-reduce", "fold-stop = unrelated"),
+            (sc.REPLAY, r"b'3\n-1\n'", r"b'2\n-2\n'"),
+        ]:
+            changed, src = inputs.copy(), sources.copy()
+            target = src if file in sources else changed
+            with self.subTest(file=file, edit=old):
+                self.assertIn(old.encode(), target[file])
+                target[file] = target[file].replace(old.encode(), new.encode())
+                with self.assertRaises(ValueError):
+                    sc.inventory(changed, src)
+
     def test_catch_witnesses(self):
         self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
             ("body ≡ Ok tt × flag ≡ false × k ≡ h", "body ≡ Ok tt × flag ≡ true × k ≡ h"),
@@ -503,6 +547,7 @@ class Controls(unittest.TestCase):
         for kind, symbol in [
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
+            ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),
             ("catch", "eval-product-catch_step-returns-clause-dispatch"),
             ("map", "eval-calls-map_result-returns-clause-one"),
             ("prepared", "eval-paths-key_result-returns-clause-dispatch"),
@@ -510,6 +555,12 @@ class Controls(unittest.TestCase):
             ("scope2", "validate-same_symbol-returns-clause-symbol"),
             ("binding", "eval-local_lookup-returns-clause-nearest"),
             ("binding2", "eval-bind_step-returns-clause-scoped"),
+            ("constructor", "eval-constructor-returns-clause-one"),
+            ("array_push", "eval-array_push-returns-clause-one"),
+            ("array_collect", "eval-array_collect-returns-clause-collection"),
+            ("field_pair", "eval-field_pair-returns-clause-order"),
+            ("object_key", "json-object_key-returns-clause-split"),
+            ("write_slot", "json-write_slot-returns-clause-order"),
             ("stream", "serial_records-records-preserved"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
@@ -517,6 +568,23 @@ class Controls(unittest.TestCase):
             rejected(kind, proof, 1, failure)
             with self.assertRaises(ValueError):
                 rejected(kind, proof, 1, failure.replace(":2:", ":3:"))
+
+    def test_counterexample_requires_one_error_at_the_expected_goal(self):
+        proof = "eval-eval_leaf-returns-clause-identity g it =\n    grind_qf\nother x = grind_qf\n"
+        failure = ("error: change the statement, or bring in a hypothesis that rules out the values shown "
+                   "— `grind_qf`: the goal does not follow.\n    --> proofs/Lib.antt:2:5\n")
+        rejected("identity", proof, 1, failure)
+        for output in [
+            failure.replace("Lib.antt", "Semantics.antt"),
+            failure.replace(":2:", ":3:"),
+            failure.replace("the goal does not follow.", "unrelated error"),
+            failure.replace("`grind_qf`", "`grind`"),
+            failure.replace("error: ", "error: unknown field\n"),
+            failure + "error: unknown field\n",
+            failure + "  --> src/eval.rt:1:1\n",
+        ]:
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                rejected("identity", proof, 1, output)
 
     def test_rejection_must_be_at_the_checked_obligation(self):
         bridge = ("eval-eval_leaf-returns-clause-identity g it matched =\n"

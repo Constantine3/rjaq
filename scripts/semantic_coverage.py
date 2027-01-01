@@ -25,12 +25,19 @@ CONTROLS = {
     "jq.comma": ("swapped-branches",),
     "jq.pipe": ("dropped-result", "dropped-signal"),
     "jq.map": ("extra-flatten",),
+    "jq.reduce": ("stale-accumulator",),
     "jq.catch": ("swallowed-break",),
     "rjaq.stream": ("replayed-record",),
 }
 # A local obligation can reject a production fault without establishing
 # a full rule. Keep its evidence out of both semantic coverage counts.
 LOCAL_CONTROLS = (
+    "local.write_slot/first-value-wins",
+    "local.object_key/big-key-coercion",
+    "local.field_pair/reversed-field",
+    "local.array_collect/partial-array",
+    "local.array_push/last-only",
+    "local.constructor/missing-constructor",
     "local.binding2/bound-as-input",
     "local.binding/lost-nearest",
     "local.scope2/mixed-namespaces",
@@ -335,6 +342,161 @@ def check_catch_witnesses(bridge):
                 and term.startswith(f"run-catch CatchHandler handler-example CatchRecord {body} false (1 ∷ []) {result} ")
                 and f"{xs} [] (inl (1 ∷ [], catch-first, " in term,
                 f"jq.catch needs the checked {name} instance")
+
+
+def check_reduce(binding, declarations, test, clause, equation, proof, examples, bridge, model):
+    path = "src/eval/fold.rt"
+    guarantee = """
+        {
+            (row ≡ Ok None → result ≡ Ok (types.eval-fold-Progress.Exhausted state) × visit.new ≡ visit.old) ×
+            ((e : _) → row ≡ Err e → result ≡ Err e × visit.new ≡ visit.old) ×
+            ((x : _) → row ≡ Ok (Some x) →
+                ((v : _) → result ≢ Ok (types.eval-fold-Progress.Exhausted v)) ×
+                (result ≡ Ok types.eval-fold-Progress.Complete →
+                    F-FnMut.post visit.old (record { now = x }, record { now = state }) (Ok None) visit.new) ×
+                ((y : _) → result ≡ Ok (types.eval-fold-Progress.Tail y) →
+                    F-FnMut.post visit.old (record { now = x }, record { now = state }) (Ok (Some y)) visit.new) ×
+                ((e : _) → result ≡ Err e →
+                    F-FnMut.post visit.old (record { now = x }, record { now = state }) (Err e) visit.new))
+        }
+    """
+    require(binding["file"] == path and binding["function"] == "reduce_turn"
+            and binding["clause"] == "advance" and binding["model"]["name"] == "reduce"
+            and clause == rt.tokens(guarantee)[0], "jq.reduce needs its accumulator and stop guarantee")
+    dispatch(declarations, "src/eval.rt", "eval", """
+        Expr::Fold(each, values, pat, args) => {
+            fold::run(*each, values, pat, args, input, env, &mut |v| emit(v?))
+        }
+    """)
+    dispatch(declarations, "src/eval/product.rt", "each", """
+        Expr::Fold(project, values, pat, args) => stream(emit, &mut |out| {
+            fold::run(*project, values, pat, args, input, env, out)
+        }),
+    """)
+    # Check the live replay branch, down to the state returned to its loop.
+    _, run = declarations[path, "run"]
+    start = tuple(rt.tokens("""
+        let [init, step, rest @ ..] = args else { return Err("missing fold arguments".to_string().into()); };
+        let mut fold = Fold { step, each, projection: rest.first(), current: None, pending: Vec::new(),
+                              seeds: Vec::new(), input, };
+        if needs_replay(each, values, pat, init, step, input, env) {
+            let stream = source::Values::new(values, input, env)?;
+            return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
+        }
+    """))
+    require(run[1:1 + len(start)] == start, "jq.reduce must use the original input for generator and seeds")
+    _, direct = declarations[path, "direct"]
+    _, project = declarations[path, "impl < 'a > Fold < 'a >::project"]
+    prefix = tuple(rt.tokens("if !self.each { Ok(()) }"))
+    require(project[1:1 + len(prefix)] == prefix, "jq.reduce may only publish final branches")
+    before = tuple(rt.tokens("""
+        if depth >= 32 || !branching(fold.step, env) {
+            return queued(fold, values, at, pat, state, env, emit);
+        }
+        let next_depth = depth + 1;
+        loop
+    """))
+    require(direct[1:-2] == before, "jq.reduce needs the reviewed replay path")
+    loop = direct[-2]
+    after = tuple(rt.tokens("""
+        match progress {
+            Progress::Tail(x) => state = x,
+            Progress::Complete => return Ok(()),
+            Progress::Exhausted(x) => return if fold.each { Ok(()) } else { emit(Ok(&x)) },
+        }
+    """))
+    require(loop[1:13] == tuple(rt.tokens("let row = values.get(at); let progress = reduce_turn"))
+            and loop[14:-1] == ("?", ";") + after, "jq.reduce must consume the checked result")
+    request = loop[13]
+    require(request[1:-2] == tuple(rt.tokens("row, state, &mut |(v, state)|")),
+            "jq.reduce must forward the current row and state")
+    handler = request[-2]
+    bound = handler[-6] if len(handler) >= 6 else ()
+    require(handler[1:-6] == tuple(rt.tokens("at = at.saturating_add(1); let mut next = None; bind"))
+            and handler[-5:-1] == tuple(rt.tokens("?; Ok(next)"))
+            and bound[1:-2] == tuple(rt.tokens("pat, v, env, &mut |ctx|")),
+            "jq.reduce must extend the original environment")
+    # The selected step and single-result classifier are premise boundaries.
+    # Check both calls to eval, including the argument order of the recursive call.
+    selected = bound[-2]
+    visits = tuple(rt.tokens("""
+        if paths::single_key(expr, ctx) {
+            eval(expr, state, ctx, &mut |x| { next = Some(x.clone()); Ok(()) })?;
+            if let Some(x) = &next { fold.project(x, ctx, emit)?; }
+            Ok(())
+        } else {
+            eval(expr, state, ctx, &mut |x| {
+                fold.project(x, ctx, emit)?;
+                direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
+            })
+        }
+    """))
+    require(selected[1:8] == tuple(rt.tokens("let mut expr = fold.step"))
+            and selected[-1-len(visits):-1] == visits, "jq.reduce must visit successors before siblings")
+
+    form = definition(model, "reduceFilter", r" .*: .+")
+    require(equation.splitlines() == [
+        "reduce step [] acc = identity acc",
+        "reduce step (emit x ∷ xs) acc = pipe (step x acc) (λ next. reduce step xs next)",
+        "reduce step (fault e ∷ xs) acc = fault e ∷ []",
+        "reduce step (jump k ∷ xs) acc = jump k ∷ []",
+    ] and form[1] == "reduceFilter initial source update env input = pipe (initial env input) "
+                       "(reduce (λ x acc. update (x ∷ env) acc) (source env input))",
+            "jq.reduce needs explicit seed, binding and successor equations")
+    observation, _, conclusion = proof.rpartition(" in ")
+    require("g.F-FnMut.post h (record { now = pair.0 }, record { now = pair.1 })" in observation
+            and "(A S : Type 0) (item prior successor : g.T.Value → A)" in observation
+            and "(before after : S)" in observation
+            and "UpdateRun post successor (jaq_reduce step xs) (step (item x) (prior it.args.state)) "
+                "response before r after" in observation
+            and "Run post (jaq_reduce step (emit (item x) ∷ xs) (prior it.args.state)) "
+                "before (FinishTurn response r) after" in observation
+            and "observe-turn send x it.args.state it.args.visit.old it.args.visit.new" in observation
+            and conclusion.count("read-turn send x it.args.state it.args.visit.old it.args.visit.new") == 3
+            and all(f"(observed x ({result}) (grind_qf))" in conclusion
+                    for result in ("Ok none", "Ok (some y)", "Err e")),
+            "jq.reduce needs the callback observation in each production result")
+    # Even when an empty update advances the captured cursor, the
+    # consumer state is unchanged. A suffix may independently emit.
+    require(any("run-update post successor (jaq_reduce step xs) (step (item x) (prior acc)) "
+                "response r (visits request)" in b for b in bridge)
+            and "AdvanceVisit expected at pair response next = next ≡ at + 1 × response ≡ expected" in bridge,
+            "jq.reduce needs separate cursor and consumer states")
+    for name, response, step, rows, end in [
+        ("fold-empty-turn", "Ok none", "(λ _ _. [])", "fault 17", "[]"),
+        ("fold-tail-turn", "Ok (some tt)", "sum-step", "emit 3", "12 ∷ []"),
+    ]:
+        goal, value = witness(bridge, name)
+        call = f"AdvanceVisit ({response}) 0 (tt, tt) ({response}) 1"
+        require(goal == f"{call} × Run FoldLog (jaq_reduce {step} (emit 2 ∷ {rows} ∷ []) 7) "
+                        f"(11 ∷ []) (Ok tt) (11 ∷ {end})"
+                and f"observe-turn (AdvanceVisit ({response})) tt tt 0 1 ({response}) visit" in value
+                and "ℕ (List ℕ) (λ _. 2) (λ _. 7) (λ _. 9)" in value,
+                f"jq.reduce missing changed-cursor witness {name}")
+    for name, statement, term in [
+        ("fold-fault", "(observe (reduceFilter example-seed example-source example-update [] 3)) "
+                        "[] (Err 17) (4 ∷ 5 ∷ 6 ∷ [])", "reduce-prefix"),
+        ("fold-stop", "(reduceFilter example-seed example-source example-update [] 3) "
+                       "[] (Err 29) (4 ∷ [])", "run-reduce"),
+    ]:
+        goal, value = witness(bridge, name)
+        require(goal == "Run FoldLog " + statement and value.startswith(term + " FoldLog "),
+                f"jq.reduce missing checked prefix witness {name}")
+    require(test.module + "::" + test.test == "rjaq::eval::fold::tests::reduce_advances_the_current_branch"
+            and calls(test.body, "uses_cursor") and calls(test.body, "run_cli")
+            and ('reduce (2,error("unused")) as $x (7; if $x==2 then empty else ((.+$x,.-$x)|.) end)',
+                 b"null\n", b"") in examples
+            and ('reduce (2,3) as $x (7; if $x==2 then .+$x else ((.+$x,empty)|.) end)',
+                 b"null\n", b"12\n") in examples
+            and ("reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)",
+                 b"null\n", b"3\n-1\n") in examples
+            and ('reduce (1,2) as $x (0; ((.+$x, error($x))|.))',
+                 b"null\n", b"3\n", "-c", 5, b"Error: 2\n") in examples
+            and ('first(reduce (1,2) as $x (0; ((.+$x, error($x))|.)))', b"null\n", b"3\n") in examples
+            and ('reduce (1,error("source")) as $x (0; ((.+$x, .-$x)|.))',
+                 b"null\n", b"", "-c", 5, b'Error: "source"\n') in examples,
+            "jq.reduce needs real replay, stale accumulator, fault and stop checks")
+    return (form,)
 
 
 def check_catch(binding, declarations, test, clause, equation, proof, examples, bridge, model, native, sources):
@@ -694,7 +856,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                if word == "ensures" and declaration[i + 1] == clause]
     # The composition clauses refer to the result inside nested branches.
     # Check their complete token trees against the reviewed guarantees below.
-    require(len(matches) == 1 and (key in COMPOSITIONS or key in ("jq.map", "jq.catch") or
+    require(len(matches) == 1 and (key in COMPOSITIONS or key in ("jq.map", "jq.catch", "jq.reduce") or
             ("result" in matches[0] and matches[0][1:-1] != ("result", "≡", "result"))),
             f"missing named production postcondition {name}.{clause}")
     require(any(calls(body, name) for key, (_, body) in declarations.items()
@@ -739,6 +901,8 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     if key == "jq.map":
         reference += check_map(binding, declarations, item, matches[0], reference[1],
                                proof, examples, bridge, model, blocks(data[SPECS]))
+    if key == "jq.reduce":
+        reference += check_reduce(binding, declarations, item, matches[0], reference[1], proof, examples, bridge, model)
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
                     bridge, model, native, sources)

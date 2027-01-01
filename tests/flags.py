@@ -113,6 +113,43 @@ class Flags(unittest.TestCase):
         self.check(["-nc", query], b'["y"] 2 {"y":3} 4 5',
                    b'[{"y":2},{"y":4},[5]]\n')
 
+    def test_fresh_constructors_have_no_input_path(self):
+        for expr, expected, status in [
+            ("empty", b"", 4), ("null", b"null\n", 1), ("[]", b"[]\n", 0),
+            ("[empty]", b"[]\n", 0), ("{}", b"{}\n", 0),
+            ("path(.)", b"[]\n", 0), ("path(empty)", b"", 4),
+        ]:
+            self.check(["-ce", expr], b"13\n", expected, status, quiet=True)
+        for expr in ['1', '"x"', 'true', 'null', '[]', '{}', '[empty]', '[.][0]', '{a:.}.a']:
+            self.check(["-ce", f"path({expr})"], b"13\n", b"", 5)
+
+    def test_constructor_collects_all_values_or_returns_the_first_signal(self):
+        self.check(["-nc", '[null,false,7,9,"x",[1,2],[],{},empty]'],
+                   expected=b'[null,false,7,9,"x",[1,2],[],{}]\n')
+        for expr, prefix in [('[(1,error("bad"),2)]', b""),
+                             ('7,[(1,error("bad"),error("later"))],9', b"7\n")]:
+            result = subprocess.run([self.program, "-ce", expr], input=b"13\n",
+                                    capture_output=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (5, prefix, b'Error: "bad"\n'))
+        self.check(["-nc", 'try [(1,error("bad"),input)] catch .,input'], b"11\n", b'"bad"\n11\n')
+        self.check(["-nce", 'label $out | [(1,break $out,2)],9'], status=4, quiet=True)
+
+    def test_object_constructor_pairs_keys_before_values_and_retains_first_slot(self):
+        self.check(["-nc", '{("a","b"):(1,2)}'], expected=b'{"a":1}\n{"a":2}\n{"b":1}\n{"b":2}\n')
+        self.check(["-nc", '[{("a","b"):(input,input)},input]'], b"11 12 21 22 99\n",
+                   b'[{"a":11},{"a":12},{"b":21},{"b":22},99]\n')
+        self.check(["-nc", 'first({("a","b"):(input,input)}),input'],
+                   b"11 12 21 22 99\n", b'{"a":11}\n12\n')
+        self.check(["-nc", '{z:1,a:2,("z"):(3,4)}'], expected=b'{"z":3,"a":2}\n{"z":4,"a":2}\n')
+        self.check(["-nc", 'try {(error("key")):error("value")} catch .'], expected=b'"key"\n')
+        self.check(["-nce", '{(error("key")):empty}'], status=4, quiet=True)
+        # rjaq extends the JSON-only object rule with jaq's non-text map keys.
+        self.check(["-nc", '{("x",7):1}'], expected=b'{"x":1}\n{7:1}\n')
+        for key in ("0", "123456789012345678901234567890"):
+            query = f'{{({key}):1,"{key}":2}} | [.[{key}],.["{key}"]]'
+            self.check(["-nc", query], expected=b'[1,2]\n')
+
     def test_map_values_stops_after_first_object_replacement(self):
         query = 'first(inputs|[map_values(select(.!=null)|[.,input],[.,input]),input])'
         self.check(["-nc", query], b'{"b":false,"a":1,"c":null} 1000 1001 1002',

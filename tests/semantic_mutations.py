@@ -18,6 +18,7 @@ TARGETS = {
     "comma": ("src/eval.rt", "eval-eval_comma", "returns-clause-comma"),
     "pipe": ("src/eval.rt", "eval-pipe_step", "returns-clause-dispatch"),
     "map": ("src/eval/calls.rt", "eval-calls-map_result", "returns-clause-one"),
+    "reduce": ("src/eval/fold.rt", "eval-fold-reduce_turn", "returns-clause-advance"),
     "catch": ("src/eval/product.rt", "eval-product-catch_step", "returns-clause-dispatch"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
@@ -25,8 +26,20 @@ TARGETS = {
     "scope2": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
     "binding": ("src/eval.rt", "eval-local_lookup", "returns-clause-nearest"),
     "binding2": ("src/eval.rt", "eval-bind_step", "returns-clause-scoped"),
+    "constructor": ("src/eval.rt", "eval-constructor", "returns-clause-one"),
+    "array_push": ("src/eval.rt", "eval-array_push", "returns-clause-one"),
+    "array_collect": ("src/eval.rt", "eval-array_collect", "returns-clause-collection"),
+    "field_pair": ("src/eval.rt", "eval-field_pair", "returns-clause-order"),
+    "object_key": ("src/json.rt", "json-object_key", "returns-clause-split"),
+    "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "write_slot",
+    "object_key",
+    "field_pair",
+    "array_collect",
+    "array_push",
+    "constructor",
     "binding2",
     "binding",
     "scope2",
@@ -47,6 +60,8 @@ MUTANTS = [
     ("pipe", "dropped-result", "Ok(v) => next(Ok((right, v))),", "Ok(_) => Ok(()),"),
     ("pipe", "dropped-signal", "Err(s) => next(Err(s)),", "Err(_) => Ok(()),"),
     ("map", "extra-flatten", PUSH, FLATTEN),
+    ("reduce", "stale-accumulator", "Ok(Some(next)) => Ok(Progress::Tail(next)),",
+     "Ok(Some(_)) => Ok(Progress::Tail(state)),"),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
     ("prepared", "deferred-key-read",
@@ -64,6 +79,24 @@ MUTANTS = [
     ("binding2", "bound-as-input",
      "Ok(value) => next(Ok(((context, input), value))),",
      "Ok(value) => next(Ok(((context, value), value))),"),
+    ("constructor", "missing-constructor",
+     "\n    emit(value)\n}",
+     "\n    Ok(())\n}"),
+    ("array_push", "last-only",
+     "    items.push(item);\n    Ok(())",
+     "    items.clear();\n    items.push(item);\n    Ok(())"),
+    ("array_collect", "partial-array",
+     "Ok(()) => Ok(items),\n        Err(signal) => Err(signal),",
+     "Ok(()) => Ok(items),\n        Err(_) => Ok(items),"),
+    ("field_pair", "reversed-field",
+     "(Ok(k), Ok(v)) => Ok((k, v)),",
+     "(Ok(k), Ok(v)) => Ok((v, k)),"),
+    ("object_key", "big-key-coercion",
+     "Value::Str(name) => Ok(name),\n        other => Err(other),",
+     "Value::Str(name) => Ok(name),\n        Value::Big(name) => Ok(name),\n        other => Err(other),"),
+    ("write_slot", "first-value-wins",
+     "if let Some(field) = items.get_mut(pos) {\n        field.1 = value;",
+     "if let Some(_) = items.get_mut(pos) {"),
 ]
 
 
@@ -90,15 +123,20 @@ def rejected(kind, bridge, exit_code, diagnosis):
     start, = [i for i, line in enumerate(lines) if line.startswith(name + " ")]
     end = next((i for i in range(start + 1, len(lines))
                 if lines[i] and not lines[i][0].isspace()), len(lines))
-    locations = re.findall(r"(?m)^\s*--> proofs/Lib\.antt:(\d+):\d+\s*$", diagnosis)
-    if not (exit_code == 1 and diagnosis.count("error:") == 1
-            and "`grind_qf` finds no proof" in diagnosis and len(locations) == 1
-            and start < int(locations[0]) <= end):
+    # A solver may return an explicit countermodel or report no proof.
+    # Match the diagnostic itself, never an excerpt of source code below it.
+    solver = re.search(
+        r"(?m)^error: (?:[^\n]* — )?`grind_qf`(?: finds no proof(?:, but the goal may hold)?"
+        r"|: the goal does not follow\.)\n[ \t]*--> proofs/Lib\.antt:(\d+):\d+[ \t]*$", diagnosis,
+    )
+    if not (exit_code == 1 and diagnosis.count("error:") == 1 and solver
+            and len(re.findall(r"(?m)^[ \t]*--> ", diagnosis)) == 1
+            and start < int(solver[1]) <= end):
         raise ValueError(f"expected rejection inside {name} (exit {exit_code})\n{diagnosis[:1200]}")
 
 
 def build_rejected(project, env, binary):
-    # Execute only the two rejected variants in the temporary project.
+    # Execute selected rejected variants only in the temporary project.
     rattle = "../rattle+/rattle"
     library = ROOT / "bazel-bin/external/rattle+/library"
     bodies = [library / dep / f"{dep}.rtb" for dep in ("core", "os", "access", "global", "alloc", "heap", "std")]
@@ -106,6 +144,15 @@ def build_rejected(project, env, binary):
                     "--output", binary + ".rts", "rjaq.rtb", *bodies], cwd=project, env=env, timeout=300, check=True)
     subprocess.run([rattle, "link", "--unproved", "--crate-name", "rjaq", "--output", binary, binary + ".rts"],
                    cwd=project, env=env, timeout=60, check=True)
+
+
+def stale_accumulator(project, env):
+    build_rejected(project, env, "reduce-mutant")
+    query = "reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)"
+    result = subprocess.run([project / "reduce-mutant", "-c", query], input=b"null\n", capture_output=True,
+                            cwd=project, env=env, timeout=10)
+    if (result.returncode, result.stdout, result.stderr) != (0, b"2\n-2\n", b""):
+        raise ValueError(f"the next row did not receive the stale accumulator: {result}")
 
 
 def swallowed_break(project, env):
@@ -165,7 +212,9 @@ def run(work):
                 continue
             result = trial(path, function, edits[label])
             rejected(kind, bridge, result.returncode, result.stdout)
-            if kind == "catch":
+            if kind == "reduce":
+                stale_accumulator(project, env)
+            elif kind == "catch":
                 swallowed_break(project, env)
             elif kind == "stream":
                 replayed_record(project, env)

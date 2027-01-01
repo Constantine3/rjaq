@@ -1,6 +1,6 @@
 -- Finite value-level fragment of Michael Färber, arXiv:2403.20132v2,
 -- §§2.2–2.3 and §4.1, Table 5. No interpreter or generated goal imports.
--- We omit optional path provenance, divergence and external effects.
+-- Only fresh constructors model path absence. We omit divergence and external effects.
 from Prim.Native.Nat use ℕ, zero, suc
 from std.Option use Option, some, none
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
@@ -289,3 +289,50 @@ readSlot i env _ = elim (lookup env i) [ some v ↦ identity v | none ↦ [] ]
 pub read-hit : {A : Type 0} (i : ℕ) (env : Env A) (x input : A) →
     lookup env i ≡ some x → readSlot i env input ≡ identity x
 read-hit i env x input hit = rw hit refl
+
+-- Table 5 takes the current input as its seed. For the surface form
+-- with a separate initializer, evaluate it and the generator in the same
+-- environment on the same input. Only the step sees the fresh binding.
+abbrev pub reduceFilter : {A : Type 0} → Filter A → Filter A → Filter A → Filter A
+reduceFilter initial source update env input =
+    pipe (initial env input) (reduce (λ x acc. update (x ∷ env) acc) (source env input))
+
+mod _ {A : Type 0} where
+  pub reduce-current : (source update : Filter A) (env : Env A) (input : A) →
+      reduceFilter (λ _. identity) source update env input ≡
+          reduce (λ x acc. update (x ∷ env) acc) (source env input) input
+  reduce-current source update env input =
+      pipe-left input (reduce (λ x acc. update (x ∷ env) acc) (source env input))
+
+  pub reduce-empty : (step : A → A → Stream A) (acc : A) →
+      reduce step [] acc ≡ identity acc
+  reduce-empty step acc = refl
+
+  pub reduce-bound : (update : Filter A) (env : Env A) (x : A) (xs : Stream A) (acc : A) →
+      reduce (λ y state. update (y ∷ env) state) (emit x ∷ xs) acc ≡
+          pipe (update (x ∷ env) acc) (reduce (λ y state. update (y ∷ env) state) xs)
+  reduce-bound update env x xs acc = refl
+
+  pub reduce-drop : (step : A → A → Stream A) (x : A) (xs : Stream A) (acc : A) →
+      step x acc ≡ [] → reduce step (emit x ∷ xs) acc ≡ []
+  reduce-drop step x xs acc empty-step = ap (λ ys. pipe ys (reduce step xs)) empty-step
+
+-- §2.2 and Table 5. A newly constructed result has no input location.
+-- Even an empty path (the input itself) is a different observation.
+abbrev pub fresh : {A : Type 0} → A → Stream A × Option (List A)
+fresh v = (emit v ∷ [], none)
+
+-- Each key starts its own value stream. The row can be empty, and values
+-- (including nested containers) stay intact. Pair before constructing the
+-- one-field object, which requires a string key in the JSON fragment.
+abbrev pub fieldRow : {K V : Type 0} → K → List V → List (K × V)
+fieldRow k [] = []
+fieldRow k (v ∷ vs) = (k, v) ∷ fieldRow k vs
+
+abbrev pub fieldProduct : {K V : Type 0} → List K → (K → List V) → List (K × V)
+fieldProduct [] rows = []
+fieldProduct (k ∷ ks) rows = fieldRow k (rows k) ++ fieldProduct ks rows
+
+abbrev pub obj1 : {N S : Type 0} → Json N S → Json N S → Json N S → Outcome (Json N S)
+obj1 (string k) v _ = emit (object (field k v noFields))
+obj1 _ _ bad = fault bad

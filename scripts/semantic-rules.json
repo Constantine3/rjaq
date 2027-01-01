@@ -83,7 +83,18 @@
     },
     {
       "id": "jq.reduce",
-      "reference": "§4.4, Table 5"
+      "reference": "§4.4, Table 5",
+      "proof": {
+        "file": "src/eval/fold.rt",
+        "function": "reduce_turn",
+        "clause": "advance",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "reduce"
+        },
+        "test": "eval::fold::tests::reduce_advances_the_current_branch",
+        "counterexample": "jq.reduce"
+      }
     },
     {
       "id": "jq.update",

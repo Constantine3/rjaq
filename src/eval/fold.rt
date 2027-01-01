@@ -365,6 +365,45 @@ fn queued(
     }
 }
 
+// A visit may finish a subtree inside the callback. A tail result must
+// be visited on the next row. Only exhaustion returns an accumulator.
+#[derive(Drop)]
+enum Progress<T: Drop> {
+    Exhausted(T),
+    Tail(T),
+    Complete,
+}
+
+#[inline]
+#[total]
+fn reduce_turn<T: Drop, E: Drop,
+    F: FnMut((&T, &T)) -> Result<Option<T>, E> + std::marker::Unconditional>(
+    row: Result<Option<T>, E>, state: T, visit: &mut F,
+) -> Result<Progress<T>, E>
+    ensures advance {
+        (row ≡ Ok None → result ≡ Ok (types.eval-fold-Progress.Exhausted state) × visit.new ≡ visit.old) ×
+        ((e : _) → row ≡ Err e → result ≡ Err e × visit.new ≡ visit.old) ×
+        ((x : _) → row ≡ Ok (Some x) →
+            ((v : _) → result ≢ Ok (types.eval-fold-Progress.Exhausted v)) ×
+            (result ≡ Ok types.eval-fold-Progress.Complete →
+                F-FnMut.post visit.old (record { now = x }, record { now = state }) (Ok None) visit.new) ×
+            ((y : _) → result ≡ Ok (types.eval-fold-Progress.Tail y) →
+                F-FnMut.post visit.old (record { now = x }, record { now = state }) (Ok (Some y)) visit.new) ×
+            ((e : _) → result ≡ Err e →
+                F-FnMut.post visit.old (record { now = x }, record { now = state }) (Err e) visit.new))
+    }
+{
+    match row {
+        Err(e) => Err(e),
+        Ok(None) => Ok(Progress::Exhausted(state)),
+        Ok(Some(value)) => match visit((&value, &state)) {
+            Ok(Some(next)) => Ok(Progress::Tail(next)),
+            Ok(None) => Ok(Progress::Complete),
+            Err(e) => Err(e),
+        },
+    }
+}
+
 #[unconfined]
 fn direct(
     fold: &Fold,
@@ -380,43 +419,49 @@ fn direct(
         return queued(fold, values, at, pat, state, env, emit);
     }
     let next_depth = depth + 1;
-    while let Some(v) = values.get(at)? {
-        at = at.saturating_add(1);
-        let mut next = None;
-        bind(pat, &v, env, &mut |ctx| {
-            let mut expr = fold.step;
-            while let Expr::If(cases, other) = expr {
-                if !cases.iter().all(|(p, _)| single(p)) {
-                    break;
-                }
-                expr = other;
-                for (test, body) in cases {
-                    if truthy(&one(test, &state, ctx)?) {
-                        expr = body;
+    loop {
+        let row = values.get(at);
+        let progress = reduce_turn(row, state, &mut |(v, state)| {
+            at = at.saturating_add(1);
+            let mut next = None;
+            bind(pat, v, env, &mut |ctx| {
+                let mut expr = fold.step;
+                while let Expr::If(cases, other) = expr {
+                    if !cases.iter().all(|(p, _)| single(p)) {
                         break;
                     }
+                    expr = other;
+                    for (test, body) in cases {
+                        if truthy(&one(test, state, ctx)?) {
+                            expr = body;
+                            break;
+                        }
+                    }
                 }
-            }
-            if paths::single_key(expr, ctx) {
-                eval(expr, &state, ctx, &mut |x| {
-                    next = Some(x.clone());
+                if paths::single_key(expr, ctx) {
+                    eval(expr, state, ctx, &mut |x| {
+                        next = Some(x.clone());
+                        Ok(())
+                    })?;
+                    if let Some(x) = &next {
+                        fold.project(x, ctx, emit)?;
+                    }
                     Ok(())
-                })?;
-                if let Some(x) = &next {
-                    fold.project(x, ctx, emit)?;
+                } else {
+                    eval(expr, state, ctx, &mut |x| {
+                        fold.project(x, ctx, emit)?;
+                        direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
+                    })
                 }
-                Ok(())
-            } else {
-                eval(expr, &state, ctx, &mut |x| {
-                    fold.project(x, ctx, emit)?;
-                    direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
-                })
-            }
+            })?;
+            Ok(next)
         })?;
-        let Some(x) = next else { return Ok(()); };
-        state = x;
+        match progress {
+            Progress::Tail(x) => state = x,
+            Progress::Complete => return Ok(()),
+            Progress::Exhausted(x) => return if fold.each { Ok(()) } else { emit(Ok(&x)) },
+        }
     }
-    if fold.each { Ok(()) } else { emit(Ok(&state)) }
 }
 
 // A suspended branch may revisit a binding. Only replay patterns

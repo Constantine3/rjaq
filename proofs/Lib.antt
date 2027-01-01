@@ -79,6 +79,14 @@ from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-B
 from Rattle.rjaq.crate.proofs.Semantics use identity as jaq_identity, empty as jaq_empty, Stream, emit
 from Rattle.rjaq.crate.proofs.Semantics use Outcome, fault, jump, observe
 from RattleGenerated.Prelude use Err, ◌⊎◌
+-- Local constructor obligations (Table 5 and Appendix A). The evaluator
+-- supplies an ordered stream. No new rule enters the scored inventory.
+from Rattle.rjaq.crate.proofs.Semantics use fresh, fieldProduct, fieldRow, obj1, object, field, noFields
+from Rattle.rjaq.crate.needs use eval-constructor-returns-clause-one-goal,
+    eval-array_push-returns-clause-one-goal, eval-array_collect-returns-clause-collection-goal,
+    eval-field_pair-returns-clause-order-goal, json-object_key-returns-clause-split-goal,
+    json-write_slot-returns-clause-order-goal
+
 from Rattle.rjaq.crate.needs use eval-eval_comma-returns-clause-comma-goal
 from Rattle.rjaq.crate.needs use eval-local_lookup-frames-preserved-goal,
     eval-local_lookup-returns-clause-nearest-goal
@@ -99,6 +107,8 @@ from Rattle.rjaq.specs use Contributes, mapEvents, collect, MapVisit, MapVisits,
 from Prim.Native.Nat use zero as natZero, suc as natSucc
 from std.Path use fun_ext, ap, ◌∙◌
 
+from Rattle.rjaq.crate.proofs.Semantics use reduce as jaq_reduce, reduceFilter, Filter, Env, pipe-left
+from Rattle.rjaq.crate.needs use eval-fold-reduce_turn-returns-clause-advance-goal
 from Rattle.rjaq.crate.needs use eval-pipe_step-returns-clause-dispatch-goal
 from Rattle.rjaq.specs use Delivers as Replies, first as firstError, output as values, status as statusOf, events
 from Rattle.rjaq.specs use Stop, eof, read-error, visit-error, answer, Positioned, Observed, Refines, Prefix, Last, Trace
@@ -1931,3 +1941,366 @@ bind-continues =
           inl (failed, bind-signal first (inl 17),
             inl (jumped, bind-signal failed (inr 31),
               inl (last, bind-hit jumped 2, record { lower = (refl, refl) })))))
+
+-- A recursive trace records consumer calls and state changes. Each
+-- update branch consumes the same suffix. Neither this trace nor the
+-- child relation assumes the denotational result of a reduction.
+abbrev Child {ℓ} : {A H E : Type 0} →
+    (H → Outcome A → Result ⊤ E → H → Type ℓ) →
+    (A → H → Result ⊤ E → H → Type ℓ) →
+    H → Outcome A → Result ⊤ E → H → Type ℓ
+Child post visit h (emit y) r k = visit y h r k
+Child post visit h (fault e) r k = post h (fault e) r k
+Child post visit h (jump n) r k = post h (jump n) r k
+
+abbrev FoldTrace {ℓ} : {A H E : Type 0} →
+    (H → Outcome A → Result ⊤ E → H → Type ℓ) →
+    (A → A → Stream A) → Stream A → A → H → Result ⊤ E → H → Type ℓ
+FoldTrace post step [] acc h r k = post h (emit acc) r k
+FoldTrace post step (fault e ∷ _) acc h r k = post h (fault e) r k
+FoldTrace post step (jump n ∷ _) acc h r k = post h (jump n) r k
+FoldTrace post step (emit x ∷ xs) acc h r k =
+    Run (Child post (FoldTrace post step xs)) (step x acc) h r k
+
+mod _ {ℓ} {A H E : Type 0}
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ) where
+
+  abbrev Successors : (A → Stream A) → H → Outcome A → Result ⊤ E → H → Type ℓ
+  Successors next = Child post (λ x. Run post (next x))
+
+  one-event : (x : Outcome A) → {h k : H} (r : Result ⊤ E) →
+      post h x r k → Run post (x ∷ []) h r k
+  one-event x {k = k} (Ok tt) sent = inl (k, sent, record { lower = (refl, refl) })
+  one-event x (Err e) sent = inr (e, sent, record { lower = refl })
+
+  mod _ (next : A → Stream A) (visit : A → H → Result ⊤ E → H → Type ℓ)
+      (resume : (x : A) (h k : H) (r : Result ⊤ E) →
+          visit x h r k → Run post (next x) h r k) where
+
+    run-children : (xs : Stream A) → {h k : H} {r : Result ⊤ E} →
+        Run (Child post visit) xs h r k → Run post (jaq_pipe xs next) h r k
+    run-children [] done = done
+    run-children (emit x ∷ xs) (inl pass) =
+        run-append-pass post (next x) (jaq_pipe xs next) (resume x _ _ _ pass.1) (run-children xs pass.2)
+    run-children (emit x ∷ xs) (inr stop) =
+        rw stop.2.lower (run-append-stop post (next x) (jaq_pipe xs next) (resume x _ _ _ stop.1))
+    run-children (fault e ∷ xs) (inl pass) =
+        inl (pass.0, pass.1, run-children xs pass.2)
+    run-children (fault e ∷ xs) (inr stop) = inr stop
+    run-children (jump n ∷ xs) (inl pass) =
+        inl (pass.0, pass.1, run-children xs pass.2)
+    run-children (jump n ∷ xs) (inr stop) = inr stop
+
+  run-successors : (next : A → Stream A) (xs : Stream A) → {h k : H} {r : Result ⊤ E} →
+      Run (Successors next) xs h r k → Run post (jaq_pipe xs next) h r k
+  run-successors next = run-children next (λ x. Run post (next x)) (λ x h k r receipt. receipt)
+
+  run-fold : (step : A → A → Stream A) (xs : Stream A) (acc : A) →
+      {h k : H} {r : Result ⊤ E} → FoldTrace post step xs acc h r k →
+      Run post (jaq_reduce step xs acc) h r k
+  run-fold step [] acc {r = r} = one-event (emit acc) r
+  run-fold step (fault e ∷ _) acc {r = r} = one-event (fault e) r
+  run-fold step (jump n ∷ _) acc {r = r} = one-event (jump n) r
+  run-fold step (emit x ∷ xs) acc =
+      run-children (jaq_reduce step xs) (FoldTrace post step xs) (λ y h k r. run-fold step xs y {h = h} {k = k} {r = r}) (step x acc)
+
+  run-reduce : (initial source update : Filter A) (env : Env A) (input : A) →
+      {h k : H} {r : Result ⊤ E} →
+      Run (Child post (FoldTrace post (λ x acc. update (x ∷ env) acc) (source env input)))
+          (initial env input) h r k →
+      Run post (reduceFilter initial source update env input) h r k
+  run-reduce initial source update env input =
+      run-children (jaq_reduce (λ x acc. update (x ∷ env) acc) (source env input))
+          (FoldTrace post (λ x acc. update (x ∷ env) acc) (source env input))
+          (λ y h k r. run-fold (λ x acc. update (x ∷ env) acc) (source env input) y {h = h} {k = k} {r = r}) (initial env input)
+
+  reduce-prefix : ((h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥) →
+      ((h k : H) (n : ℕ) → post h (jump n) (Ok tt) k → ⊥) →
+      (initial source update : Filter A) (env : Env A) (input : A) →
+      {h k : H} {r : Result ⊤ E} →
+      Run (Child post (FoldTrace post (λ x acc. update (x ∷ env) acc) (source env input)))
+          (initial env input) h r k →
+      Run post (observe (reduceFilter initial source update env input)) h r k
+  reduce-prefix failed broke initial source update env input trace =
+      (run-observe post failed broke (reduceFilter initial source update env input)).0
+          (run-reduce initial source update env input trace)
+-- Complete and failed callbacks have already visited their successors.
+-- The single-result shortcut leaves exactly one successor to the loop.
+abbrev FinishTurn : {T E : Type 0} → Result (Option T) E → Result ⊤ E → Result ⊤ E
+FinishTurn (Ok none) _ = Ok tt
+FinishTurn (Ok (some _)) r = r
+FinishTurn (Err e) _ = Err e
+
+abbrev UpdateRun {ℓ} : {A T H E : Type 0} →
+    (H → Outcome A → Result ⊤ E → H → Type ℓ) →
+    (T → A) → (A → Stream A) → Stream A →
+    Result (Option T) E → H → Result ⊤ E → H → Type ℓ
+UpdateRun post value next ys (Ok none) h r k =
+    Run (Successors post next) ys h (Ok tt) k
+UpdateRun post value next ys (Ok (some y)) h r k =
+    Lift {0, ℓ} (ys ≡ jaq_identity (value y)) × Run post (next (value y)) h r k
+UpdateRun post value next ys (Err e) h r k =
+    Run (Successors post next) ys h (Err e) k
+
+run-update {ℓ} : {A T H E : Type 0} →
+    (post : H → Outcome A → Result ⊤ E → H → Type ℓ) →
+    (value : T → A) → (next : A → Stream A) → (ys : Stream A) →
+    (response : Result (Option T) E) → {h k : H} → (r : Result ⊤ E) →
+    UpdateRun post value next ys response h r k →
+    Run post (jaq_pipe ys next) h (FinishTurn response r) k
+run-update post value next ys (Ok none) r receipt = run-successors post next ys receipt
+run-update post value next ys (Ok (some y)) r receipt =
+    rw (receipt.0.lower, pipe-left (value y) next) receipt.1
+run-update post value next ys (Err e) r receipt = run-successors post next ys receipt
+
+-- Read each exact production request back from one specialization with
+-- a one-element update and an empty suffix. This forces the generated
+-- obligation to use the refinement, including the tail accumulator.
+mod _ {ℓ} {T H E : Type 0}
+    (send : H → (T × T) → Result (Option T) E → H → Type ℓ)
+    (x acc : T) (h k : H) where
+
+  abbrev RecordTurn : Result (Option T) E → H → (T × T) → Result ⊤ E → H → Type ℓ
+  RecordTurn response h pair r k = send h pair response k
+
+  record-turn : (response : Result (Option T) E) → send h (x, acc) response k →
+      UpdateRun (Token (RecordTurn response)) (λ _. (x, acc)) jaq_identity
+          (jaq_identity (x, acc)) response h (Ok tt) k
+  record-turn (Ok none) step =
+      inl (k, run-token (RecordTurn (Ok none)) (x, acc) h (Ok tt) k step, record { lower = (refl, refl) })
+  record-turn (Ok (some y)) step =
+      (record { lower = refl }, run-token (RecordTurn (Ok (some y))) (x, acc) h (Ok tt) k step)
+  record-turn (Err e) step =
+      inr (e, run-token (RecordTurn (Err e)) (x, acc) h (Err e) k step, record { lower = refl })
+
+  -- The visitor advances its input cursor even if the consumer gets
+  -- no results. Give the observation an independent state type and
+  -- endpoints. Interpret each occurrence separately: two numbers can
+  -- have the same erased Value representation.
+  abbrev Turn : Result (Option T) E → Type (ℓ + 1)
+  Turn response =
+      (A S : Type 0) (item prior successor : T → A) (step : A → A → Stream A)
+      (post : S → Outcome A → Result ⊤ E → S → Type ℓ)
+      (before after : S) (xs : Stream A) (r : Result ⊤ E) →
+      (send h (x, acc) response k →
+          UpdateRun post successor (jaq_reduce step xs) (step (item x) (prior acc)) response before r after) →
+      Run post (jaq_reduce step (emit (item x) ∷ xs) (prior acc)) before (FinishTurn response r) after
+
+  observe-turn : (response : Result (Option T) E) → send h (x, acc) response k → Turn response
+  observe-turn response request A S item prior successor step post before after xs r visits =
+      run-update post successor (jaq_reduce step xs) (step (item x) (prior acc))
+          response r (visits request)
+
+  -- Only this specialization takes the visitor state as the consumer
+  -- state. Read the callback request back with no extra hypotheses.
+  read-turn : (response : Result (Option T) E) → Turn response → send h (x, acc) response k
+  read-turn response proof =
+      token-run (RecordTurn response) (x, acc) h (FinishTurn response (Ok tt)) k
+          (proof (T × T) H (λ _. (x, acc)) (λ _. (x, acc)) (λ _. (x, acc))
+              (λ _ _. jaq_identity (x, acc)) (Token (RecordTurn response)) h k [] (Ok tt)
+              (record-turn response))
+
+pub eval-fold-reduce_turn-returns-clause-advance {𝓁} : eval-fold-reduce_turn-returns-clause-advance-goal {𝓁}
+eval-fold-reduce_turn-returns-clause-advance g it =
+    let send : g.F.Value → (g.T.Value × g.T.Value) → Result (Option g.T.Value) g.E.Value →
+          g.F.Value → Type 𝓁 =
+        λ h pair. g.F-FnMut.post h (record { now = pair.0 }, record { now = pair.1 }) in
+    let observed : (x : g.T.Value) → (response : Result (Option g.T.Value) g.E.Value) →
+          send it.args.visit.old (x, it.args.state) response it.args.visit.new →
+          (A S : Type 0) (item prior successor : g.T.Value → A) (step : A → A → Stream A)
+          (post : S → Outcome A → Result ⊤ g.E.Value → S → Type 𝓁)
+          (before after : S) (xs : Stream A) (r : Result ⊤ g.E.Value) →
+          (send it.args.visit.old (x, it.args.state) response it.args.visit.new →
+              UpdateRun post successor (jaq_reduce step xs) (step (item x) (prior it.args.state))
+                  response before r after) →
+          Run post (jaq_reduce step (emit (item x) ∷ xs) (prior it.args.state))
+              before (FinishTurn response r) after =
+        λ x. observe-turn send x it.args.state it.args.visit.old it.args.visit.new in
+    (λ eof. grind_qf, λ e failed. grind_qf,
+     λ x row.
+        (λ v. grind_qf,
+         λ done. read-turn send x it.args.state it.args.visit.old it.args.visit.new
+              (Ok none) (observed x (Ok none) (grind_qf)),
+         λ y next. read-turn send x it.args.state it.args.visit.old it.args.visit.new
+              (Ok (some y)) (observed x (Ok (some y)) (grind_qf)),
+         λ e stopped. read-turn send x it.args.state it.args.visit.old it.args.visit.new
+              (Err e) (observed x (Err e) (grind_qf))))
+
+-- A nonempty trace drops the first branch, takes two results from the
+-- second and stops in the last one. Another consumer stops even sooner.
+abbrev FoldLog : List ℕ → Outcome ℕ → Result ⊤ ℕ → List ℕ → Type 0
+FoldLog h (emit x) r k = (r ≡ Ok tt ⊎ r ≡ Err 29) × k ≡ h ++ (x ∷ [])
+FoldLog h (fault e) r k = r ≡ Err e × k ≡ h
+FoldLog h (jump n) r k = r ≡ Err n × k ≡ h
+
+-- A real visit advances its cursor. A silent update makes no output
+-- state transition. A returned tail has not yet visited the suffix.
+abbrev AdvanceVisit : Result (Option ⊤) ℕ → ℕ → (⊤ × ⊤) → Result (Option ⊤) ℕ → ℕ → Type 0
+AdvanceVisit expected at pair response next = next ≡ at + 1 × response ≡ expected
+
+abbrev sum-step : ℕ → ℕ → Stream ℕ
+sum-step x acc = emit (x + acc) ∷ []
+
+fold-empty-turn :
+    AdvanceVisit (Ok none) 0 (tt, tt) (Ok none) 1 ×
+    Run FoldLog (jaq_reduce (λ _ _. []) (emit 2 ∷ fault 17 ∷ []) 7)
+        (11 ∷ []) (Ok tt) (11 ∷ [])
+fold-empty-turn =
+    let visit : AdvanceVisit (Ok none) 0 (tt, tt) (Ok none) 1 = (refl, refl) in
+    (visit, observe-turn (AdvanceVisit (Ok none)) tt tt 0 1 (Ok none) visit
+       ℕ (List ℕ) (λ _. 2) (λ _. 7) (λ _. 9) (λ _ _. []) FoldLog
+       (11 ∷ []) (11 ∷ []) (fault 17 ∷ []) (Ok tt)
+       (λ _. record { lower = (refl, refl) }))
+
+fold-tail-turn :
+    AdvanceVisit (Ok (some tt)) 0 (tt, tt) (Ok (some tt)) 1 ×
+    Run FoldLog (jaq_reduce sum-step (emit 2 ∷ emit 3 ∷ []) 7)
+        (11 ∷ []) (Ok tt) (11 ∷ 12 ∷ [])
+fold-tail-turn =
+    let visit : AdvanceVisit (Ok (some tt)) 0 (tt, tt) (Ok (some tt)) 1 = (refl, refl) in
+    (visit, observe-turn (AdvanceVisit (Ok (some tt))) tt tt 0 1 (Ok (some tt)) visit
+       ℕ (List ℕ) (λ _. 2) (λ _. 7) (λ _. 9) sum-step FoldLog
+       (11 ∷ []) (11 ∷ 12 ∷ []) (emit 3 ∷ []) (Ok tt)
+       (λ _. (record { lower = refl }, inl (11 ∷ 12 ∷ [], (inl refl, refl), record { lower = (refl, refl) }))))
+
+abbrev example-seed : Filter ℕ
+example-seed env x = jaq_identity x
+
+abbrev example-source : Filter ℕ
+example-source env x = emit 0 ∷ emit 1 ∷ []
+
+abbrev example-update : Filter ℕ
+example-update (natZero ∷ env) acc = emit 0 ∷ emit 1 ∷ emit 2 ∷ []
+example-update _ natZero = []
+example-update _ (natSucc natZero) = emit 4 ∷ emit 5 ∷ []
+example-update _ _ = emit 6 ∷ fault 17 ∷ emit 7 ∷ []
+
+fold-fault : Run FoldLog (observe (reduceFilter example-seed example-source example-update [] 3))
+    [] (Err 17) (4 ∷ 5 ∷ 6 ∷ [])
+fold-fault = reduce-prefix FoldLog (λ h k e p. grind_qf) (λ h k n p. grind_qf)
+    example-seed example-source example-update [] 3
+    (inr (17, inl ([], record { lower = (refl, refl) },
+        inl (4 ∷ 5 ∷ [],
+            inl (4 ∷ [], (inl refl, refl), inl (4 ∷ 5 ∷ [], (inl refl, refl),
+                record { lower = (refl, refl) })),
+            inr (17, inl (4 ∷ 5 ∷ 6 ∷ [], (inl refl, refl),
+                inr (17, (refl, refl), record { lower = refl })), record { lower = refl }))),
+        record { lower = refl }))
+
+fold-stop : Run FoldLog (reduceFilter example-seed example-source example-update [] 3)
+    [] (Err 29) (4 ∷ [])
+fold-stop = run-reduce FoldLog example-seed example-source example-update [] 3
+    (inr (29, inl ([], record { lower = (refl, refl) },
+        inr (29, inr (29, (inr refl, refl), record { lower = refl }), record { lower = refl })),
+        record { lower = refl }))
+
+fresh-step {ℓ} : {T F E : Type 0} (post : F → T → Result ⊤ E → F → Type ℓ)
+    (f : F) (v : T) {r : Result ⊤ E} (g : F) →
+    Delivers post f r g (fresh v).0 → (fresh v).1 ≡ none → post f v r g
+fresh-step post f v g seen location = seen
+
+pub eval-constructor-returns-clause-one {𝓁} : eval-constructor-returns-clause-one-goal {𝓁}
+eval-constructor-returns-clause-one g it =
+    fresh-step g.F-FnMut.post it.args.emit.old it.args.value it.args.emit.new (grind_qf) refl
+
+pub eval-array_push-returns-clause-one {𝓁} : eval-array_push-returns-clause-one-goal {𝓁}
+eval-array_push-returns-clause-one g it = grind_qf
+
+-- Replay a finite callback trace into the independent JSON gather model.
+-- A fault or jump ends the trace immediately and discards the prefix.
+mod _ {T E : Type 0} where
+  array-trace : (label : ℕ → E) (xs : List (Result T (E ⊎ ℕ)))
+      (a b : List T) (r : Result ⊤ E) → Contributes label xs a r b →
+      MapAnswer number string label (gather (mapStream number string xs) (mapItems number string a) ∷ [])
+          (mapResult r b)
+  unfolding mapStream mapItems MapAnswer
+  array-trace label [] a b r p = rw (p.0, p.1) refl
+  array-trace label (Ok x ∷ xs) a b r (c, push, rest) =
+      rw (sym (fun_ext (snoc-item {S = E} number string a x)), sym push) (array-trace label xs c b r rest)
+  array-trace label (Err (inl e) ∷ xs) a b r p = rw p.0 (inl refl)
+  array-trace label (Err (inr k) ∷ xs) a b r p = rw p.0 (inr (k, refl, refl))
+
+  array-exact {ℓ} : (visit : List T → Result ⊤ E → Type ℓ)
+      (out : List T) (r : Result ⊤ E) {result : Result (List T) E} →
+      visit out r → result ≡ mapResult r out →
+      (ys : List T) × (s : Result ⊤ E) × visit ys s ×
+      result ≡ mapResult s ys × ((label : ℕ → E) (xs : List (Result T (E ⊎ ℕ))) →
+          Contributes label xs [] s ys → result ≡ collect label xs [])
+  array-exact visit out r {result} call same =
+      (out, r, call, same, λ label xs trace. same ∙ answer-exact label
+          (gather (mapStream number string xs) (mapItems number string []) ∷ [])
+          (mapResult r out) (collect label xs []) (array-trace label xs [] out r trace)
+          (gather-answer number string label xs []))
+
+pub eval-array_collect-returns-clause-collection {𝓁} : eval-array_collect-returns-clause-collection-goal {𝓁}
+eval-array_collect-returns-clause-collection g it =
+    array-exact (λ out status. g.F-FnMut.post it.args.visit.old
+        (record { old = []; new = out }) status it.args.visit.new)
+        it.borrow-visit-2.new it.visit-status.result (grind_qf)
+        (elim it.match-status.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ])
+
+-- Embed opaque names and values as text and number tokens. For every
+-- remaining row and later key stream, the current successful callback
+-- supplies exactly the next one-field object in the key-major product.
+mod _ {T E : Type 0} where
+  fields-of : List (T × T) → Stream (Json T T)
+  fields-of [] = []
+  fields-of ((k, v) ∷ xs) = obj1 (string k) (number v) (number v) ∷ fields-of xs
+
+  packet : Result (T × T) E → Json T T → Outcome (Json T T)
+  packet (Ok (k, v)) _ = emit (object (field k (number v) noFields))
+  packet (Err _) bad = fault bad
+
+  InOrder : T → T → Result (T × T) E → Type 0
+  InOrder k v r = (ks vs : List T) (rows : T → List T) → rows k ≡ v ∷ vs →
+      fields-of (fieldProduct (k ∷ ks) rows) ≡
+          packet r (number v) ∷ fields-of (fieldRow k vs ++ fieldProduct ks rows)
+
+  pair-order : (k v : T) {r : Result (T × T) E} → r ≡ Ok (k, v) → InOrder k v r
+  unfolding fields-of packet InOrder
+  pair-order k v correct ks vs rows next = rw (correct, next) refl
+
+  pair-head : (k v : T) {r : Result (T × T) E} → InOrder k v r → r ≡ Ok (k, v)
+  unfolding fields-of packet InOrder
+  pair-head k v {r = Ok (a, b)} ordered = grind_qf (ordered [] [] (λ _. v ∷ []) refl)
+  pair-head k v {r = Err e} ordered = grind_qf (ordered [] [] (λ _. v ∷ []) refl)
+
+pub eval-field_pair-returns-clause-order {𝓁} : eval-field_pair-returns-clause-order-goal {𝓁}
+eval-field_pair-returns-clause-order g it =
+    (λ k v key value. pair-head k v (pair-order k v (grind_qf)),
+     λ e key. grind_qf, λ k e key value. grind_qf)
+
+pub json-object_key-returns-clause-split {𝓁} : json-object_key-returns-clause-split-goal {𝓁}
+json-object_key-returns-clause-split it = (λ text. grind_qf, λ other. grind_qf)
+
+pub json-write_slot-returns-clause-order {𝓁} : json-write_slot-returns-clause-order-goal {𝓁}
+json-write_slot-returns-clause-order g it = (λ miss. grind_qf, λ previous hit entry. grind_qf)
+
+-- Non-vacuous traces, including a first failure with a successful prefix
+-- and an unvisited tail. The JSON reference rejects a non-string key.
+array-success-example :
+    MapAnswer number string (λ k. k)
+        (gather {Number = ℕ} {Text = ℕ} (emit (number 1) ∷ emit (number 2) ∷ []) (λ rest. rest) ∷ [])
+        (Ok (1 ∷ 2 ∷ []))
+unfolding mapItems mapStream MapAnswer
+array-success-example =
+    array-trace {T = ℕ} {E = ℕ} (λ k. k) (Ok 1 ∷ Ok 2 ∷ []) [] (1 ∷ 2 ∷ []) (Ok tt)
+        (1 ∷ [], refl, (1 ∷ 2 ∷ [], refl, (refl, refl)))
+
+array-error-example :
+    MapAnswer number string (λ k. k)
+        (gather {Number = ℕ} {Text = ℕ} (emit (number 1) ∷ fault (string 17) ∷ emit (number 2) ∷ [])
+            (λ rest. rest) ∷ []) (Err 17) ×
+    gather {Number = ℕ} {Text = ℕ} (emit (number 1) ∷ fault (string 17) ∷ emit (number 2) ∷ [])
+        (λ rest. rest) ≡ fault (string 17)
+unfolding mapItems mapStream MapAnswer
+array-error-example =
+    (array-trace {T = ℕ} {E = ℕ} (λ k. k) (Ok 1 ∷ Err (inl 17) ∷ Ok 2 ∷ []) [] (1 ∷ []) (Err 17)
+        (1 ∷ [], refl, (refl, refl)), refl)
+
+field-order-example : fieldProduct {K = ℕ} {V = ℕ} (1 ∷ 2 ∷ []) (λ _. 3 ∷ 4 ∷ []) ≡
+    (1, 3) ∷ (1, 4) ∷ (2, 3) ∷ (2, 4) ∷ []
+field-order-example = refl
+
+invalid-key-example : obj1 {N = ℕ} {S = ℕ} (number 1) (number 2) (string 17) ≡ fault (string 17)
+invalid-key-example = refl

@@ -729,11 +729,23 @@ fn binding_product_can_resume_or_stop_at_a_fault() {
     }
 }
 
+// Constructors create values, never places in the original input. The
+// consumer sees exactly the constructed token and decides whether to stop.
+#[inline]
+#[total]
+fn constructor<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    value: T, emit: &mut F,
+) -> Result<(), E>
+    ensures one { F-FnMut.post emit.old value result emit.new }
+{
+    emit(value)
+}
+
 #[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
         Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)),
-        Expr::Literal(v) => emit(v),
+        Expr::Literal(v) => constructor(v, &mut |x| emit(x)),
         Expr::Comma(left, right) => eval_comma(&**left, &**right, input, &mut |(branch, value)| {
             eval(branch, value, env, emit)
         }),
@@ -755,7 +767,10 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         | Expr::If(..) | Expr::Alt(..) | Expr::Try(..) | Expr::Label(..) | Expr::Call(..) => {
             product::each(expr, input, env, &mut |v| emit(v?))
         }
-        Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
+        Expr::Collect(body) => {
+            let array = Value::array(collect(body, input, env)?);
+            constructor(&array, &mut |x| emit(x))
+        }
         Expr::Path(base, steps) => {
             let fixed = paths::prepare(base, steps, input, env)?;
             eval(base, input, env, &mut |v| {
@@ -794,14 +809,41 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     }
 }
 
+// Append one opaque value, including a whole nested array or object.
+#[inline]
+fn array_push<T: Drop, E: Drop>(items: &mut Vec<T>, item: T) -> Result<(), E>
+    ensures one { specs.Pushed items.old item items.new × result ≡ Ok tt }
+{
+    items.push(item);
+    Ok(())
+}
+
+// A successful producer returns all values, a failing one only the signal.
+// Contributes ties its callback trace to an independently given stream.
+#[inline]
+fn array_collect<T: Drop, E: Drop,
+    F: FnMut(&mut Vec<T>) -> Result<(), E> + std::marker::Unconditional>(
+    visit: &mut F,
+) -> Result<Vec<T>, E>
+    ensures collection {
+        (out : List T) × (status : Result ⊤ E) ×
+        F-FnMut.post visit.old (record { old = []; new = out }) status visit.new ×
+        result ≡ specs.mapResult status out ×
+        ((label : ℕ → E) (xs : List (Result T (E ⊎ ℕ))) →
+            specs.Contributes label xs [] status out → result ≡ specs.collect label xs [])
+    }
+{
+    let mut items = Vec::new();
+    let status = visit(&mut items);
+    match status {
+        Ok(()) => Ok(items),
+        Err(signal) => Err(signal),
+    }
+}
+
 #[unconfined]
 fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> {
-    let mut out = Vec::new();
-    eval(expr, input, env, &mut |x| {
-        out.push(x.clone());
-        Ok(())
-    })?;
-    Ok(out)
+    array_collect(&mut |out| eval(expr, input, env, &mut |x| array_push(out, x.clone())))
 }
 
 // Bound stack use by the nesting depth of the expression, not by the
@@ -823,6 +865,125 @@ fn single_field(expr: &Expr, env: &Env) -> bool {
         }
         _ => machine::single(expr, None),
     }
+}
+
+// The outer key is fixed for each run of the inner value generator.
+// Resolve a signal only after both sides have supplied a partner.
+#[inline]
+#[total]
+fn field_pair<T: Drop, E: Drop>(key: Result<T, E>, value: Result<T, E>) -> Result<(T, T), E>
+    ensures order {
+        ((k v : _) → key ≡ Ok k → value ≡ Ok v → result ≡ Ok (k, v)) ×
+        ((e : _) → key ≡ Err e → result ≡ Err e) ×
+        ((k e : _) → key ≡ Ok k → value ≡ Err e → result ≡ Err e)
+    }
+{
+    match (key, value) {
+        (Ok(k), Ok(v)) => Ok((k, v)),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructors_make_fresh_values_and_preserve_the_consumer() {
+    for (query, expected) in [
+        ("empty", ""), ("null", "null"), ("false", "false"), ("true", "true"),
+        ("7", "7"), (r#""a""#, r#""a""#), ("[]", "[]"), ("[empty]", "[]"),
+        ("{}", "{}"), ("[1,2]", "[1,2]"), ("{a:.}", r#"{"a":13}"#),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+        let mut calls = 0usize;
+        let result = run_cli(&expr, &Value::Int(13), &runtime, &mut |v| {
+            calls = calls.saturating_add(1);
+            assert_eq!(stringify(v), expected);
+            Err((141, "closed".to_string()))
+        });
+        if expected.is_empty() {
+            assert_eq!(calls, 0);
+            assert_eq!(result, Ok(None));
+        } else {
+            assert_eq!(calls, 1);
+            assert_eq!(result, Err((141, "closed".to_string())));
+            opts.filter = Some(format!("path({})", query));
+            let path = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+            let status = run_cli(&path, &Value::Int(13), &runtime, &mut |_| panic!("unexpected location"));
+            assert_eq!(status, Err((5, "invalid path expression with input 13".to_string())));
+        }
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructor_collects_in_order_or_stops_at_the_first_signal() {
+    let mut tokens = vec![3usize];
+    let result: Result<Vec<usize>, usize> = array_collect(&mut |out| {
+        assert!(out.is_empty());
+        assert_eq!(array_push(out, 1), Ok::<(), usize>(()));
+        assert_eq!(array_push(out, 2), Ok::<(), usize>(()));
+        tokens.push(4);
+        Err(17)
+    });
+    assert_eq!(result, Err(17));
+    assert_eq!(tokens, vec![3, 4]);
+
+    for (query, expected) in [
+        ("[1,empty,2,[3,4],{},5]", Some("[1,2,[3,4],{},5]")),
+        (r#"[(1,error("bad"),input)]"#, None),
+        ("label $out | [(1,break $out,input)],input", Some("")),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+        let mut values = Vec::new();
+        let result = run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+            values.push(stringify(v));
+            Ok(())
+        });
+        match expected {
+            Some(value) => {
+                assert_eq!(result, Ok(None));
+                if value.is_empty() { assert!(values.is_empty()); }
+                else { assert_eq!(values, vec![value.to_string()]); }
+            }
+            None => {
+                assert!(values.is_empty());
+                assert_eq!(result, Err((5, r#""bad""#.to_string())));
+            }
+        }
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructor_fields_are_key_major_and_duplicate_slots_stay_put() {
+    for (query, expected) in [
+        (r#"{("a","b"):(1,2)}"#, r#"{"a":1}{"a":2}{"b":1}{"b":2}"#),
+        (r#"{z:1,a:2,("z"):(3,4)}"#, r#"{"z":3,"a":2}{"z":4,"a":2}"#),
+        (r#"{(0):1,"0":2} | [.[0],.["0"]]"#, "[1,2]"),
+        (r#"{("a","b"):empty}"#, ""),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), Vec::new());
+        let mut seen = String::new();
+        let result = run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+            seen.push_str(&stringify(v));
+            Ok(())
+        });
+        assert_eq!(result, Ok(None));
+        assert_eq!(seen, expected);
+    }
+    let failed: Result<(usize, usize), usize> = field_pair(Err(17), Err(23));
+    assert_eq!(failed, Err(17));
+    assert_eq!(field_pair(Ok(2usize), Err(23usize)), Err(23usize));
 }
 
 #[unconfined]
@@ -868,14 +1029,13 @@ fn object(
         return pending_field(signal, pairs, input, env, emit);
     }
     let Some(((key, value), more)) = pairs.split_first() else {
-        return emit(Ok(&obj));
+        return constructor(Ok(&obj), &mut |x| emit(x));
     };
     product::each(key, input, env, &mut |k| {
         let mut insert = |v: Result<&Value, Signal>| {
-            let (name, value) = match (&k, v) {
-                (Ok(name), Ok(value)) => (*name, value),
-                (Err(signal), _) => return pending_field(signal.clone(), more, input, env, emit),
-                (_, Err(signal)) => return pending_field(signal, more, input, env, emit),
+            let (name, value) = match field_pair(k.clone(), v) {
+                Ok(pair) => pair,
+                Err(signal) => return pending_field(signal, more, input, env, emit),
             };
             let mut out = obj.clone();
             json::insert(&mut out, name.clone(), value.clone());

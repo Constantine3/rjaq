@@ -100,6 +100,22 @@
           "extra-flatten"
         ]
       },
+      "jq.reduce": {
+        "reference": "§4.4, Table 5",
+        "file": "src/eval/fold.rt",
+        "function": "reduce_turn",
+        "clause": "advance",
+        "model": {
+          "file": "proofs/Semantics.antt",
+          "name": "reduce"
+        },
+        "test": "eval::fold::tests::reduce_advances_the_current_branch",
+        "counterexample": "jq.reduce",
+        "cases": 18,
+        "controls": [
+          "stale-accumulator"
+        ]
+      },
       "jq.catch": {
         "reference": "§3.3 and §4.1, Tables 3 and 5",
         "file": "src/eval/product.rt",
@@ -525,27 +541,29 @@
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
     "proofs/Invariants.antt": "7df18acc8cd8a1264b8b92b083f9b708433498dfeda039fc893225f137d9f081",
-    "proofs/Lib.antt": "40defd5445a8efc7772a429da8365fd3ad9cd47a521c8942d2af0a8e44c2f46c",
-    "proofs/Semantics.antt": "35eeeb4b2833f54141628d05031f0f6b0762fc46a8fb826ca0cb5933c704429f",
+    "proofs/Lib.antt": "3ee1eea2f0e11fb7fd7736e8b320b76a6cbcce9a2aec6dba7be2e86ff904469e",
+    "proofs/Semantics.antt": "944e2c30fb6b1c86ae7abac91a8ef392341e8baf0214f499804a7e895fa34b43",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
-    "scripts/semantic-rules.json": "3f1f1d485b7e92cb84b44ad1c7e45c3b33e769e2bc808b34db5d745cb65dbf08",
-    "scripts/semantic_coverage.py": "2dc6720d5e9d04e4b86176522d9d16572f76a2b8b95fb8658e4970313a17974f",
+    "scripts/semantic-rules.json": "f32100ae800212689becb4ddba58bea2cee789615295e50ba1cc2bb87d419caf",
+    "scripts/semantic_coverage.py": "df98b04cf46a487df764a2b7ed64274b4a5707152c6bfca7ae2427d6bb6e4688",
     "specs/Lib.antt": "f716ef31a07d13a0c590ec06ed36d2e1c552bd444c2d46a2532e12d551fdcf59",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
-    "src/eval.rt": "b421da1284d2b0a22fc59f2ba542905ce6fb4599b649364db8748c3eea2e3d93",
+    "src/eval.rt": "1ca964154b4c400b3990e5d9d2393a220ebedb059099a63623a8c9b975d15ad6",
     "src/eval/calls.rt": "07e2697cf720dda58250a445f446759415b4c3ab7bd463f4b70e88b4419c51a8",
+    "src/eval/fold.rt": "645e2efa58814c4c73f713b4d94c9497e50d4fd163e1b99f7b480a4a5ddeafff",
+    "src/eval/fold/tests.rt": "883a4c1367f4551c4abb25344010f857c237e5fd1da63d51007947737a02bac7",
     "src/eval/paths.rt": "516e90c3159000036d6c10563a0fb7329214937388175a9c6ac22e39a83aaa38",
-    "src/eval/product.rt": "fd4cd80631a520bfd2bbfa540cab411d20e9961794e7554be9ecc24003916ff1",
+    "src/eval/product.rt": "c378331faf2bc6b7165b535c1b73c60de886368e4affb3726f17c6872d2765f0",
     "src/eval/update.rt": "3f859d7f2e42e8fe3aa6d3d7f5057bd9077059001f0b4ee531a3bbd81b7956a2",
-    "src/json.rt": "9ab9f8e8b04ff6462c0e8676ebcaae026f21fbf4fed172182674e29276f41206",
+    "src/json.rt": "761bba261ec9e136a6f8a20e4a83fe83a0f541766325bd55a61f25ef2c3e3fc1",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
     "src/main.rt": "85f1d1b95b22ed1efe9038b95e78a37466d58fb81c8eb03416196dbdd808724e",
     "src/ops.rt": "5b2a59dbd4f17cec977b91ce3e0f7ed0e2612a8781e2d98e07face9fd63135cf",
     "src/tests.rt": "69ffbb4d7e6ff8d13643de8a43be00d57baef9818aa162002b18dc45f9e6913e",
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/flags.py": "6cc5cb9b95a37b440859700748d261627845e8d359732647c8f6fa1de33a2fdb",
-    "tests/semantic_mutations.py": "337dd823d7ac570875c975f5ad94c54fcb5f38290be5281d1f534ebd36f9efb9",
-    "tests/semantic_replay.py": "c08cf0991af20b6ab5fa0f5e3bc19939640a99a5317c243ac7c4ad2269b5565f"
+    "tests/flags.py": "f3656eb48e23af1808c975a59190683c6cff3529c277ea4e7e2e84489cfa52b0",
+    "tests/semantic_mutations.py": "3baeb751349ce4fc66aa745d56b3491202849e02193c0e37e4e1dba6a1104b0b",
+    "tests/semantic_replay.py": "19b21f39b67c9a45e57c6856408a41c9e6d2ae00a976bbeefbbd89345aa8d42f"
   }
 }
