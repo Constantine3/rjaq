@@ -556,6 +556,151 @@ fn catch_distinguishes_body_input_from_consumer_diagnostics() {
     }
 }
 
+// A pattern may fail before it reaches the body. Only its own errors
+// become product items. Control signals and any failure returned by the
+// body must keep unwinding, even through an enclosing try or label.
+// A read from a dynamic key can fail before the body runs. Propagate
+// that failure even if the other operand would consume no values.
+#[inline]
+#[total]
+fn finish_binding<T: Drop, F: FnMut(Result<T, Signal>) -> Flow + std::marker::Unconditional>(
+    outcome: Flow, downstream: bool, emit: &mut F,
+) -> Flow
+    ensures consumer { downstream ≡ true → result ≡ outcome × emit.new ≡ emit.old }
+    ensures complete { outcome ≡ Ok tt → result ≡ outcome × emit.new ≡ emit.old }
+    ensures stop {
+        (id : ℕ) → outcome ≡ Err (types.eval-Signal.Stop id) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures output {
+        (e : _) → outcome ≡ Err (types.eval-Signal.Output e) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures jump {
+        (id : ℕ) → outcome ≡ Err (types.eval-Signal.Break id) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures halt {
+        (code : _) → outcome ≡ Err (types.eval-Signal.Halt code) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures input {
+        (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures unwinding {
+        (t : _) (e : _) (source : _) → outcome ≡ Err (types.eval-Signal.ReadTransfer t e source) →
+        result ≡ outcome × emit.new ≡ emit.old
+    }
+    ensures producer {
+        downstream ≡ false →
+        ((v : _) → outcome ≡ Err (types.eval-Signal.Error v) →
+            F-FnMut.post emit.old (Err (types.eval-Signal.Error v)) result emit.new) ×
+        ((e : _) → outcome ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation) →
+            F-FnMut.post emit.old (Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation)) result emit.new)
+    }
+{
+    match outcome {
+        Err(signal @ (Signal::Error(_) | Signal::Diagnostic(_, Origin::Evaluation))) if !downstream => {
+            emit(Err(signal))
+        }
+        _ => outcome,
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_fault_occupies_one_position() {
+    let expr = crate::parser::parse("([3],10,[11],[input]) as [$a] | $a").unwrap();
+    for stop in [false, true] {
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73), Value::Int(75)]);
+        let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+        let mut trace = Vec::new();
+        let mut state = 7i64;
+        let result = each(&expr, &Value::Null, &root, &mut |item| {
+            let event = match item {
+                Ok(Value::Int(n)) => *n,
+                Err(Signal::Diagnostic((5, message), Origin::Evaluation))
+                    if message == "cannot index 10 with 0" => -10,
+                _ => panic!("unexpected binding event"),
+            };
+            trace.push(event);
+            state = state.saturating_mul(2).saturating_add(event);
+            if stop && event == -10 { Err(Signal::Stop(37)) } else { Ok(()) }
+        });
+        if stop {
+            assert!(matches!(result, Err(Signal::Stop(37))));
+            assert_eq!(trace, vec![3, -10]);
+            assert_eq!(state, 24);
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(trace, vec![3, -10, 11, 73]);
+            assert_eq!(state, 191);
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(75)))));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_keeps_input_failures_out_of_the_product() {
+    let log = crate::diagnostics::InputLog::enabled();
+    log.record("bad key", None, None);
+    for source in [None, log.take()] {
+        let structured = source.is_some();
+        let failure = Signal::Diagnostic((5, "bad key".to_string()), Origin::Input(source));
+        let mut calls = Vec::new();
+        let result = finish_binding::<Value, _>(Err(failure), false, &mut |item| {
+            calls.push(item);
+            Ok(())
+        });
+        assert!(calls.is_empty());
+        assert!(matches!(result, Err(Signal::Diagnostic((5, message), Origin::Input(detail)))
+            if message == "bad key" && detail.is_some() == structured));
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_never_replays_consumer_signals() {
+    // The body goes through forward. Neither that adapter nor the binding
+    // may report a rejecting consumer's own signal back to it as a fault.
+    let expr = crate::parser::parse("([3],10) as [$a] | input").unwrap();
+    for signal in [
+        Signal::Break(31), Signal::Stop(37), Signal::Output((141, "closed".to_string())),
+        Signal::Halt(4),
+        Signal::Diagnostic((5, "input".to_string()), Origin::Input(None)),
+        Signal::ReadTransfer(Transfer::Break(31), (5, "read".to_string()), None),
+        Signal::Error(Value::Int(17)), Signal::from("consumer".to_string()),
+    ] {
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73), Value::Int(75)]);
+        let root = Env { runtime: &runtime, parent: None, binding: Binding::Label("out", 31) };
+        let mut calls = 0usize;
+        let result = each(&expr, &Value::Null, &root, &mut |item| {
+            assert!(matches!(item, Ok(Value::Int(73))));
+            calls = calls.saturating_add(1);
+            Err(signal.clone())
+        });
+        assert_eq!(calls, 1);
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(75)))));
+        match (signal, result) {
+            (Signal::Break(31), Err(Signal::Break(31)))
+            | (Signal::Halt(4), Err(Signal::Halt(4)))
+            | (Signal::Stop(37), Err(Signal::Stop(37)))
+            | (Signal::Error(Value::Int(17)), Err(Signal::Error(Value::Int(17)))) => {}
+            (Signal::Output(_), Err(Signal::Output((141, message)))) if message == "closed" => {}
+            (Signal::Diagnostic(..), Err(Signal::Diagnostic((5, message), Origin::Evaluation)))
+                if message == "consumer" => {}
+            (Signal::Diagnostic(..), Err(Signal::Diagnostic((5, message), Origin::Input(None))))
+                if message == "input" => {}
+            (Signal::ReadTransfer(..), Err(Signal::ReadTransfer(Transfer::Break(31), (5, message), None)))
+                if message == "read" => {}
+            _ => panic!("lost consumer signal"),
+        }
+    }
+}
+
 // These expressions neither consume input nor introduce a second branch.
 fn atom<'a>(expr: &'a Expr, input: &'a Value, env: &'a Env) -> Option<&'a Value> {
     match expr {
@@ -633,6 +778,16 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         }
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
             bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                Ok((((pattern, outer, filter), original), value))
+                    if matches!(pattern, Pattern::Parts(_)) => {
+                    let mut downstream = false;
+                    let outcome = bind(pattern, value, outer, &mut |ctx| {
+                        let status = each(filter, original, ctx, emit);
+                        downstream = status.is_err();
+                        status
+                    });
+                    finish_binding(outcome, downstream, &mut |event| emit(event))
+                }
                 Ok((((pattern, outer, filter), original), value)) =>
                     bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
                 Err(signal) => emit(Err(signal)),

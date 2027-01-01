@@ -619,7 +619,7 @@
     "src/eval/fold/tests.rt": "883a4c1367f4551c4abb25344010f857c237e5fd1da63d51007947737a02bac7",
     "src/eval/machine.rt": "c599b284e791c1b932d1e17f2002fcf479cd14e5c0352646a3ecd15d38f1e483",
     "src/eval/paths.rt": "959378d7232a860abba4806dee95beaba2d420959dbbf685dfe6b2caa6e39268",
-    "src/eval/product.rt": "b2c92beaa418bbeaa60fb3f072a5977938d1ae1870e7d04133c19fb1a1a24015",
+    "src/eval/product.rt": "f93c368f1b45c6c11787ad6106fd52069fe03adb590b7afcf458995558927bcc",
     "src/eval/update.rt": "7a4918f84cd03ec594db3e27ef313a7724b57591a2fa5d07e59e6d019bf9a7e5",
     "src/json.rt": "01692ff591ba4338ab92e46cce80c229aaf83139a1d0151ddf57e47f009dc5ac",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
@@ -638,7 +638,7 @@
     "src/tests.rt": "69ffbb4d7e6ff8d13643de8a43be00d57baef9818aa162002b18dc45f9e6913e",
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/flags.py": "f1302bc9ed6e32f0d08ba7febc7cf8333b858f65e433b1e235ae7f514f4bee74",
+    "tests/flags.py": "5722d0c50ae6a73c5991d028e8e3e3cdc738e863838d5ee418a867b53cfa8fac",
     "tests/semantic_mutations.py": "c2afd131300ec744292a4c6c66f3f35bbe631bc50e3780dc5fb2f9d73b62df14",
     "tests/semantic_replay.py": "8d8eb0831af2a5caed1647aeed92bf726a8e0a835b3f0a2942333c3613b50883"
   }

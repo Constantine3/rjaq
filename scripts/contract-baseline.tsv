@@ -164,6 +164,7 @@ src/eval/paths.rt	string_like	0	4	1	09bf8e12f8e77e9fc7d4bc6252a777e61c3f63994cbe
 src/eval/product.rt	catch_message	0	1	1	34ae4b8ab7ffb654174a9c828fd75cd5f5c365474017e1486620a8550b091a25
 src/eval/product.rt	catch_step	0	2	0	a48134b3a84c5eae7c5143f8c18bc5d35e00597eb334a13062a8f10547080ee6
 src/eval/product.rt	catch_value	0	1	1	8e67db74409a5df55405b22a3d04f47094e136233d50091fb29e64be52debac9
+src/eval/product.rt	finish_binding	0	9	1	40a6b9e770ecbf82b72f8dabb7823388e9cbc9881d6308ca234bbc63ad5f1f1f
 src/eval/product.rt	finish_label	0	3	0	2605db0e591292c5f4edf9bf11faf63e122fefa6cf471ddbd0f4a66d9890492a
 src/eval/product.rt	finish_pair	0	3	1	a4c75cd081b0d2ee27bf2af2ad1bdf2fe8e4c2f2748f6e03c02c0f80094dfe21
 src/eval/product.rt	finish_stream	0	7	1	0e7930253a3dedb315724d342c0db9067d71071904098a5e2b01840801558cf9
