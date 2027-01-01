@@ -14,6 +14,14 @@
   {
     "path": [
       "Contributing to rjaq [1]",
+      "Preserve jq behavior [1]"
+    ],
+    "en": "d75417516544df0098bafb4a54179ebaeeb32fc27c5bc3aff1314888b58b1689",
+    "zh-CN": "4c537120fb8d759d87e62437e795efda2dec904e17232aeeee1fd44cde9658c7"
+  },
+  {
+    "path": [
+      "Contributing to rjaq [1]",
       "Find an open task [1]"
     ],
     "en": "d692f14420e150fa146847a51b9d0e3e9ffc5d128c02d59707d99a115ee8057e",

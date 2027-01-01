@@ -7,6 +7,7 @@ prefix. An implementation that streams results to a callback must also respect t
 at which the callback stops. We give a relational account of this boundary in rjaq,
 a jq interpreter written in Rattle. With AnTT we connect finite streams to production
 callbacks and show how a check of output values alone can miss a lost error.
+The model differs from jq on branching folds and repeated deletion.
 For a finite source, we show when serial execution can resume at the first uncommitted
 record while preserving all output through the first error.
 We then study ordered workers on JSON Lines files. In a controlled comparison,
@@ -206,7 +207,8 @@ The [replay dispatcher](../src/eval/fold.rt) assumes faithful operand callbacks,
 variable and correct cursor and single-result decisions. The pending and depth-limited
 fallbacks are outside this proof. On the [mixed branch case](../tests/semantic_replay.py),
 the wrong accumulator changes `3` and `-1` to `2` and `-2` without changing exit status 0.
-AnTT rejects that change in `reduce_turn`.
+AnTT rejects that change in `reduce_turn`. The branching premise differs from jq.
+With `reduce (1,2) as $x (0; .+$x, .-$x)` on `null`, rjaq emits `3,-1,1,-3` and jq emits only `-3`.
 
 ### Terminating self-calls
 
@@ -261,7 +263,8 @@ We check dispatch and stop propagation separately.
 
 On `[10,20,30,40]`, `(.[0],.[1]) |= empty` visits `10` and `30` and returns `[20,40]`.
 A [compiling mutant](../tests/semantic_mutations.py) deletes the preceding slot and returns `[30,40]`.
-Both exit 0 with equal output lengths. Only the correct edit satisfies `pathless`.
+Both exit 0. Only the immediate edit satisfies `pathless`. jq defers deletion and
+also returns `[30,40]` here. Agreement on this array cannot validate the mutant.
 [Replays](../tests/semantic_replay.py) also cover reversed order, repeated deletion and replacement.
 Dynamic selectors and general recursive updates remain open.
 
@@ -363,6 +366,10 @@ stop       3, -10            Stop(37)   state  24    next 73
 ```
 
 ### Interpreting coverage
+
+<!-- paper:jq -->
+The 2027-01-01 [replay](../tests/jq/audit.json) at `43548f8` used identical flags and stdin. Of 163 model examples, 111 matched jq exactly and 24 differed only on stderr. Of the 28 with different stdout or exit status, 27 matched jaq on both. These observations establish neither dispatch nor a language-wide compatibility rate.
+<!-- /paper:jq -->
 
 The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
 Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
@@ -479,6 +486,20 @@ and computation vary together, so the contrast cannot isolate their individual c
 On 2026-12-31 a separate stable-release experiment ran `.usage.total_tokens` on 40,000 records from stdin with 7 tools and 100 measured trials each. For rjaq the first result took 0.726/0.794 ms and completion took 57.177/61.525 ms (median/95th percentile). The [full comparison](../docs/stable-comparison.md) includes individual runs. This sample cannot estimate a speedup for the development build.
 <!-- /paper:stable -->
 
+The reference matters even when two filters have the same pure denotation.
+Consider `(select(error("E"),true) + (input|empty)), input` with `-nc`
+and records `1`, `2`, `3`. Replace `select(p)` with `if p then . else empty end`.
+For both spellings jq prints `2`. The rjaq builtin prints `2` but the expansion
+prints `3`. The product produces no value, yet its reads change the next
+result. Making the builtin consume the extra record would establish agreement
+inside rjaq while breaking the case that already matches jq.
+
+A different boundary appears on `(.,error("left")),99` with records `2`
+and `3`. Both CLIs emit `2` and report the error. jq processes the next record
+and emits `3`. rjaq stops. The single-input comma law can hold in both runs.
+An interpreter that perfectly preserves the serial prefix on workers can still
+disagree with jq about which records to process.
+
 Success on well-formed data says little about error handling. The
 [peer comparison](../docs/benchmarks/jsonl-threads/peers/comparison.md) distinguishes
 identical output on valid input from preservation of the prefix, exit status and
@@ -518,6 +539,8 @@ The first checks evidence offline. The second runs the proof and executable chec
 Neither reruns the timings. To repeat the worker measurements, follow the
 [verification and replay instructions](../docs/benchmarks/jsonl-threads/README.md)
 using the recorded development build `50b51b5`.
+For the [jq comparison](../docs/compatibility.md#checking-a-change), replay the recorded
+programs with the pinned jq and check their sources separately from the proof tests.
 
 ```sh
 python3 scripts/paper.py --check

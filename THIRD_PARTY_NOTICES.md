@@ -31,6 +31,12 @@ Cases in the verification report include fixtures and filter expressions
 from that project. See the [jaq MIT license](docs/licenses/jaq-MIT.txt).
 The jq and jaq executables used for comparison are separate test tools.
 
+The [jq fixtures](tests/jq/cases.jsonl) adapt programs, inputs and modules from
+[Stephen Dolan and the jq contributors](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108/tests).
+We extracted test cases into JSON and recorded CLI observations. Retain the
+[jq MIT notice](docs/licenses/jq-MIT.txt) and credit for the
+[manual examples](https://jqlang.org/manual/v1.8/) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
 ## Development tools
 
 The optional prebuilt compiler comes from a [community build](https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496).

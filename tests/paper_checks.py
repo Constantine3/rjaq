@@ -24,6 +24,12 @@ class Evidence(unittest.TestCase):
             for path in paper.PAIRS:
                 self.assertIn(f"printf '0\\n' | rjaq -c '{example[0]}'", paper.regular(path).decode().splitlines())
 
+    def test_historical_jq_comparison(self):
+        study = paper.jq_results()
+        self.assertEqual((study["cases"], study["exact"]), (163, 111))
+        self.assertEqual((len(study["stdout_or_exit"]), len(study["stderr_only"])), (28, 24))
+        self.assertEqual(set(study["stdout_or_exit"]) - set(study["also_match_jaq"]), {"jq.catch/16"})
+
     def test_complete_worker_slice(self):
         study = paper.workers()
         for zh in (True, False):
@@ -66,6 +72,8 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Match inline math"):
                     paper.outputs(None)
                 for path in (paper.semantics.MODEL, paper.printed_rules.MANIFEST, paper.printed_rules.CHECKER,
+                             "tests/jq/audit.json", "tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json",
+                             "tests/jq_source.py", "tests/jq_compatibility.py", "scripts/stable.sha256",
                              "src/eval.rt", "src/eval/product.rt",
                              "src/eval/update.rt", "src/eval/paths.rt", "src/builtins.rt",
                              "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
@@ -73,7 +81,8 @@ class Evidence(unittest.TestCase):
                              "src/validate.rt", "src/tests.rt",
                              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py"):
                     altered = snapshot.copy()
-                    altered[path] = original(path).decode() + "\n"
+                    # Keep JSON Lines parseable so the digest comparison is exercised.
+                    altered[path] = " " + original(path).decode() if path.endswith(".jsonl") else original(path).decode() + "\n"
                     with self.assertRaisesRegex(ValueError, "Stale paper/claims.json"):
                         paper.update(None)
 

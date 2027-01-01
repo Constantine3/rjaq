@@ -6,11 +6,13 @@
 
 ## 最高优先级 · 用 AnTT 验证 jq 语义
 
-[专项 #812](https://github.com/Constantine3/rjaq/issues/812) 依据 jaq 作者形式化的 jq 子集核验 rjaq。
+[功能和语法 100% 兼容 jq](compatibility.zh-CN.md#jq-兼容原则)统领所有专项。
+出现[实测分歧](semantics.zh-CN.md#核对证明目标)时以官方 jq 为准。
+[专项 #812](https://github.com/Constantine3/rjaq/issues/812) 将 jaq 作者形式化的 jq 子集作为模型。
 生产证明覆盖 `.`、`empty`、按序拼接、管道、有限数组上的 `map`、有限 `reduce` 的分支回放、
 固定非负数组下标的更新、可终止的零参数尾递归和普通的 `try … catch`。
 执行策略证明覆盖有限 JSON 输入的串行求值、带常量默认值的单字段投影，以及多核执行时的按序发布和串行回退。
-[语义覆盖率](semantics.zh-CN.md)为 12/13（92.31%），分母含 10 条语言规则和 3 种执行策略。
+[模型证明覆盖率](semantics.zh-CN.md)为 12/13（92.31%），分母含 10 条语言规则和 3 种执行策略。
 CI 仅在 AnTT 与回归检查通过后计入完整的生产证明。[函数合约 #547](https://github.com/Constantine3/rjaq/issues/547) 单独统计。
 
 ## 当前版本

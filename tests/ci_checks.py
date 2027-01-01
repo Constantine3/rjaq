@@ -431,7 +431,7 @@ printf true
 def check_standalone_suites(work):
     """Record the actual --no-build invocations without a compiler or reference programs."""
     expected = [f"tests/{name}.py" for name in (
-        "cli", "flags", "agent_cli", "streaming", "spill", "repl", "codecs",
+        "cli", "flags", "agent_cli", "streaming", "jq_compatibility", "spill", "repl", "codecs",
         "roundtrip", "integers", "builtins", "semantics", "unicode",
     )]
     tools = work / "standalone tools"
@@ -1209,6 +1209,7 @@ def offline_steps(work):
         check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_release_runbook,
         "planner_checks.py", "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
         check_floating_answers,
+        "jq_compatibility_checks.py",
         "stable_checks.py", "stable_evidence_checks.py", "stable_report_checks.py",
         "latency_trials_checks.py", "benchmark_guard_checks.py", "refresh_peers_checks.py",
         "benchmark_release_checks.py", "benchmark_snapshot_checks.py", "paper_checks.py",

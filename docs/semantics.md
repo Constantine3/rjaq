@@ -23,9 +23,49 @@ The AnTT proofs here concern rjaq. No verification of the complete jq or jaq imp
 
 We start after parsing and name resolution. The reference observes an input, a lexical environment
 and an ordered stream of successes, errors or control transfers. A terminal consumer can stop early.
-The CLI exposes the prefix before its first unhandled failure. Keep that boundary separate from
+The rjaq CLI exposes the prefix before its first unhandled failure. Keep that boundary separate from
 intermediate streams. Extended binary values, module loading, text formatting, external I/O
 and operating system scheduling are outside these language rules.
+
+## Checking the target
+
+[100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy)
+takes priority over a model. Begin with the same program, options and input on
+official jq and rjaq. Record syntax rejection, output order, reads, diagnostics,
+control flow, exit status and file effects. Only then state the law. Keep a proof
+whose assumptions hold in a restricted domain and name its limits. When jq
+contradicts a law, preserve the witness and correct the model and implementation
+together. A negative control must distinguish a violation of the intended law.
+
+The 12/13 count describes bindings to the current model. On
+[`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
+we ran the 133 rule and 30 printed-rule [examples](../tests/semantic_replay.py)
+as common CLI queries with their input bytes and flags. Of these, 111 matched
+on all three channels, 24 differed only on stderr and 28 differed on stdout
+or exit status. A caught diagnostic can become output data. This comparison
+uses stdin, without the separate rjaq dispatch checks for files, plans or workers.
+In 27 of the 28 cases rjaq matched jaq on both stdout and exit status.
+The [remaining observation](../tests/jq/audit.json), `jq.catch/16`, caught a parse
+error whose text differed across all three interpreters.
+
+| Area | Different stdout or status | What the [jq observations](../tests/jq/cases.jsonl) require us to revisit |
+| --- | --- | --- |
+| `jq.reduce` | 12/18 | `reduce (1,2) as $x (0; .+$x, .-$x)` on `null` gives only `-3` in jq. The branching model emits `3,-1,1,-3`. |
+| `jq.update` | 8/15 | jq [collects deletions](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L15-L33). Sequential deletion can visit a different slot. |
+| `jq.catch` | 4/20 | Check a jump across `try`, a read in a product and two caught messages. |
+| `jq.comma` and `jq.pipe` | 2/9 and 2/11 | The four witnesses cross an input boundary after an error. Compare the outer record loop before revising the single-input laws. |
+| Other groups | 0/90 | This includes the 24 computed-index and 6 binding examples. Matching this sample cannot establish the general laws. |
+
+Two [additional checks](../tests/jq_compatibility.py) change the proof plan.
+
+- [#819](https://github.com/Constantine3/rjaq/issues/819) uses [jq's definition](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4).
+  With `-nc` and records `1`, `2`, `3`, `(select(error("E"),true) + (input|empty)), input`
+  and the conditional expansion both print `2` in jq. rjaq prints `2` and `3`.
+  Preserve the builtin read and fix the expansion. Check malformed reads and halts too.
+- [#849](https://github.com/Constantine3/rjaq/issues/849) needs an order premise.
+  jq gives `[11,12,21,22]` for `[(1,2)+(10,20)]` and `[11,21,12,22]` for
+  `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
+  Test the right operand, effects and early stops before proposing a replacement.
 
 ## Choosing evidence
 
@@ -136,7 +176,7 @@ terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input, single-field projection
 with a constant default and ordered worker publication with serial fallback.
 
-Semantic coverage is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 12/13 (92.31%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.

@@ -12,6 +12,65 @@
 结果仅适用于该修订版。要对比结果，请将命令中的 `jaq` 换成 `rjaq` 再运行一次。
 [原生测试](../src/tests.rt)覆盖转换过滤器，[命令行测试](../tests/flags.py)检查可执行文件读写的字节。
 
+## jq 兼容原则
+
+**所有功能和语法必须 100% 兼容 jq。** 这条原则适用于每一次改动。
+[待修差异](../tests/jq/gaps.jsonl)列出了 rjaq 仍未做到的部分。jq 程序必须能原样运行。
+保留语法的接受和拒绝边界、优先级、作用域、内建函数参数个数、命令行选项和默认行为。
+核对输入消耗、输出值、顺序和重复次数、格式、出错前的输出、诊断、退出码和文件副作用。
+扩展须显式启用，与 jq 调用隔离。
+
+先查[官方手册](https://jqlang.org/manual/v1.8/)和
+[jq 测试](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108/tests)。
+遇到分歧时，用[固定的 jq 发行版](../scripts/test-stable.sh)在相同参数、输入和环境下复现。
+记录歧义或上游版本差异，以官方 jq 在该输入上的行为为目标。jaq、ujq、论文和旧版 rjaq 分别作为对照。
+不得为了通过证明、加速或更改版本而引入不兼容行为。
+
+### 如何检查改动
+
+对受影响的行为，补充最小正例和边界用例或反例。涉及 `input` 或消费者提前停止时，包含相应副作用。
+先对照 jq，再选证明命题或做优化。模型有分歧时，保留反例，指出哪些假设不成立，
+一并修正目标、实现和测试。保留仍有用的条件证明。
+
+```sh
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq --jq "$JQ" --source "$JQ_SOURCE"
+python3 tests/jq_compatibility.py ./bazel-bin/rjaq --strict
+```
+
+第一条命令可离线执行。运行第二条前，将 `JQ` 设为[固定的 Linux x86-64 二进制文件](../scripts/stable.sha256)，
+将 `JQ_SOURCE` 设为对应的[源码目录](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108)。
+它用 `jq --run-tests` 核对原测试位置，再运行两个命令行程序。
+托管 CI 用固定二进制文件再次比对命令行行为。严格模式遇到任何剩余差异或未核对的运行结果都会失败。
+
+单独复现[历史实验](../tests/jq/audit.json)时，将 `BASE` 设为记录的主线可执行文件，
+`JAQ` 设为记录的 jaq。以下命令核对二者的摘要，jaq 的结果不作为验收标准。
+
+```sh
+python3 tests/jq_compatibility.py "$BASE" --jq "$JQ" --audit-jaq "$JAQ"
+```
+
+每条[用例](../tests/jq/cases.jsonl)记录标识、参数、程序、标准输入和 jq 的退出码、标准输出与标准错误。
+[检查程序](../tests/jq_compatibility.py)按字节比较，对较大或非 UTF-8 输出记录长度和 SHA-256。
+只有一条导入模块的诊断会在两端去掉临时目录前缀。
+每条差异只记录一个用例的一个观测项及其原始结果。差异变化会导致检查失败。
+修复时在同一个 PR 中删除已消除的条目。[历史检查](../scripts/contract_delta.py)保留用例，禁止新增或扩大差异。
+不得把候选程序的输出填作 jq 的期望结果。
+
+### 核查发现
+
+核查[主线 `43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5)时，
+固定的 jq 通过了 7 个文件中的全部 879 条原始测试。逐条用 `-L tests/modules -c -- FILTER` 运行时，
+在 jq 可编译的 860 条中，rjaq 拒绝了 49 条。在 jq 编译失败的 19 条中，rjaq 接受了 7 条。
+这些数字也包括内建函数和模块解析。可检查 `?//`、`$__loc__` 和 `{(0):1}`。
+不能据此计算整门语言的兼容率。
+
+日常检查沿用原始输入，只有 `jq.test:1641` 例外。输入 `"abc"` 时，
+`try (. * 1000000000) catch .` 在 jq 上返回简短的错误值，rjaq 却输出了 3,000,000,003 字节。
+为限制日常输出量，这一例用空标准输入只检查编译，运行时差异仍待修复。
+[模型回放与针对性用例](semantics.zh-CN.md#核对证明目标)单独分组。
+回归检查通过时仍可能报告现有差异。
+
 ## 一个负数被拆成两条记录
 
 ```sh

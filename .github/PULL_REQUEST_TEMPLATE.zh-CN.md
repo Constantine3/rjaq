@@ -18,7 +18,9 @@
 
 ## 验证依据
 
-请给出小示例或回归测试，注明输出、退出码以及与 jq、jaq 的兼容性是否发生变化。
+请展示 [jq 兼容性](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.zh-CN.md#jq-兼容原则)检查或说明行为为何不变。
+对于受影响的用例，给出官方 jq 和 rjaq 上相同的命令和输入、期望与实际的输出、诊断及退出码。
+包含边界用例，指出模型分歧，不得引入或扩大与 jq 的差异。
 优化请附原始样本链接和两个构建的标识，同时报告耗时或内存用量的增加。
 
 基准测试和设计评审请链接本次工作负载的[调研记录与日期](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.zh-CN.md#选择对照工具)，说明工具取舍。

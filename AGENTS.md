@@ -2,6 +2,22 @@
 
 English | [简体中文](AGENTS.zh-CN.md)
 
+## 100% jq feature and syntax compatibility
+
+This is the governing requirement for every task, from design and proofs to
+implementation, optimization, review, documentation and release. A jq script
+must run unchanged with the same observable behavior. Preserve valid and
+invalid syntax, precedence, builtins, options, input consumption, result order
+and multiplicity, errors, side effects and exit status. Keep extensions
+explicit and isolated from jq invocations.
+
+Use [official jq](docs/compatibility.md#jq-compatibility-policy) to settle
+disagreements with jaq, ujq, papers, proofs or previous rjaq behavior. Reproduce
+the case with the pinned jq and add a regression test. Existing differences
+are bugs to fix. Never introduce or widen one, even for a faster plan, a
+higher proof count or a new version. Report model coverage and jq results
+separately. 100% is the requirement. Current checks have known gaps.
+
 ## 100% Native Rattle
 
 The dialect count covers all interpreter source code and native tests

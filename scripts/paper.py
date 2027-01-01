@@ -19,7 +19,7 @@ BIB = "paper/references.bib"
 WORKERS = Path("docs/benchmarks/jsonl-threads")
 METRICS = ("wall_ns", "first_record_ns", "peak_kib")
 CASES = {"field": "字段提取", "sparse": "稀疏筛选", "skew": "首行偏大", "outlier": "中段超长", "strings": "字符串"}
-SOURCES = ("proof", "printed", "workers", "stable", "sources")
+SOURCES = ("proof", "jq", "printed", "workers", "stable", "sources")
 
 
 def regular(path):
@@ -55,6 +55,42 @@ def proof_table(proof, zh):
         rows.append(f"| `{name}` | `{item['function']}` | `{item['clause']}` | "
                     f"{item['cases']} | {len(item['controls'])} |")
     return "\n".join(rows)
+
+
+def jq_results():
+    """The dated study is independent of the current regression ledger."""
+    study = json.loads(regular("tests/jq/audit.json"))
+    rows = study["model"]
+    oracle = {row[0]: row[4] for row in map(json.loads, regular("tests/jq/cases.jsonl").splitlines())}
+    require(len(rows) == 163 and rows.keys() <= oracle.keys(), "Missing archived jq cases")
+    output, diagnostics, agree = [], [], []
+    for key, row in rows.items():
+        actual, expected = row["rjaq"], oracle[key]
+        if actual[:2] != expected[:2]:
+            output.append(key)
+            if actual[:2] == row["jaq"][:2]:
+                agree.append(key)
+        elif actual[2] != expected[2]:
+            diagnostics.append(key)
+    return dict(date=study["date"], revision=study["revision"], cases=len(rows),
+                exact=len(rows) - len(output) - len(diagnostics), stdout_or_exit=output,
+                also_match_jaq=agree, stderr_only=diagnostics)
+
+
+def jq_text(observations, zh):
+    total, exact = observations["cases"], observations["exact"]
+    output, also = len(observations["stdout_or_exit"]), len(observations["also_match_jaq"])
+    errors = len(observations["stderr_only"])
+    date, commit = observations["date"], observations["revision"][:7]
+    if zh:
+        return (f"{date} 的[对照实验](../tests/jq/audit.json)在 `{commit}` 上以相同参数和标准输入回放 "
+                f"{total} 个模型用例。{exact} 个用例与 jq 完全一致，{errors} 个仅标准错误不同。"
+                f"标准输出或退出码不同的 {output} 个用例中，{also} 个这两项均与 jaq 一致。"
+                "这些观测不验证执行路径，也不能推算 jq 兼容率。")
+    return (f"The {date} [replay](../tests/jq/audit.json) at `{commit}` used identical flags and stdin. "
+            f"Of {total} model examples, {exact} matched jq exactly and {errors} differed only on stderr. "
+            f"Of the {output} with different stdout or exit status, {also} matched jaq on both. "
+            "These observations establish neither dispatch nor a language-wide compatibility rate.")
 
 
 def workers():
@@ -243,12 +279,15 @@ def outputs(comparison):
              "BUILD.bazel", "tests/agent_cli.py", "tests/flags.py",
              *(item["file"] for item in proof["bindings"].values()),
              str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}
+    jq = jq_results()
+    files.update(("tests/jq/audit.json", "tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json",
+                  "tests/jq_compatibility.py", "tests/jq_source.py", "scripts/stable.sha256"))
     if stable:
         files.update(benchmark_history.LIVE)
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
     index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
                  worker_experiment=study, stable_latency=stable,
-                 sha256={name: sha(regular(name)) for name in sorted(files)})
+                 jq_model_replay=jq, sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):
         zh = bool(suffix)
@@ -258,7 +297,7 @@ def outputs(comparison):
         equation_count(prose)
         for key in proof["bindings"]:
             require(f"`{key}`" in prose, f"Discuss the production scope of {key} in {name}")
-        result[name] = replace(text, dict(proof=proof_table(proof, zh), workers=table,
+        result[name] = replace(text, dict(proof=proof_table(proof, zh), jq=jq_text(jq, zh), workers=table,
                                           printed=printed_rules.summary(printed.sections, zh),
                                           stable=stable_text(stable, zh), sources=references(prose)))
         result[f"paper/figures/workers{suffix}.svg"] = figure
