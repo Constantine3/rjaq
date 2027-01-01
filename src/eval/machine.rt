@@ -62,6 +62,25 @@ fn one(e: &Expr, v: &Value, locals: &[Local], env: &Env) -> Result<Value, Signal
     result.ok_or_else(|| Signal::from("expected a single value".to_string()))
 }
 
+// The immutable definition environment stays in run. Restart only the
+// selected body with its fresh arguments. No caller local survives. For a
+// nullary tail call the rank counts the remaining calls before the base case.
+#[inline]
+fn restart<level l, T: Drop, D: Drop>(locals: &mut Vec<T>, bound: Vec<T>, body: D) -> D
+    where l >= 1, logic l
+    ensures lexical {
+        result ≡ body × locals.new ≡ bound ×
+        ((A : Type 0) (finish : D → List T → List A) (prefix : ℕ → D → List T → List A)
+            (n : ℕ) (tail : List A) → bound ≡ [] →
+            specs.FrameTrace body finish prefix 0 (finish result locals.new) ×
+            (specs.FrameTrace body finish prefix n tail →
+                specs.FrameTrace body finish prefix (n + 1) (prefix n result locals.new ++ tail)))
+    }
+{
+    *locals = bound;
+    body
+}
+
 #[unconfined]
 pub(super) fn run(
     def: &Definition,
@@ -124,21 +143,12 @@ pub(super) fn run(
                     let mut inner = None;
                     for (i, scope) in locals.iter().enumerate().rev() {
                         if let Local::Functions(ds) = scope {
-                            for (j, d) in ds.iter().enumerate().rev() {
-                                if d.name == *name && d.args.len() == args.len() {
-                                    inner = Some((
-                                        i,
-                                        ds.get(..=j).ok_or_else(|| {
-                                            "invalid definition scope".to_string()
-                                        })?,
-                                        d,
-                                    ));
-                                    break;
-                                }
+                            if let Some((d, prefix, depth)) =
+                                calls::definition(ds, name.as_str(), args.len(), i)
+                            {
+                                inner = Some((depth, prefix, d));
+                                break;
                             }
-                        }
-                        if inner.is_some() {
-                            break;
                         }
                     }
                     if let Some((i, ds, d)) = inner {
@@ -148,8 +158,7 @@ pub(super) fn run(
                             e = &d.body;
                             continue;
                         }
-                    } else if def.name == *name
-                        && args.len() == def.args.len()
+                    } else if calls::signature_matches(def, name.as_str(), args.len())
                         && args
                             .iter()
                             .all(|x| single(x, if locals.is_empty() { pure } else { None }))
@@ -161,8 +170,7 @@ pub(super) fn run(
                                 .ok_or_else(|| "expected value parameter".to_string())?;
                             bound.push(Local::Variable(var, one(arg, v, &locals, env)?));
                         }
-                        locals = bound;
-                        e = &def.body;
+                        e = restart(&mut locals, bound, &def.body);
                         continue;
                     }
                     enter(&locals, env, &mut |ctx| product::each(e, v, ctx, emit))?;
@@ -176,4 +184,54 @@ pub(super) fn run(
         }
     }
     Ok(())
+}
+
+#[test]
+#[unconfined]
+fn recursive_calls_restore_definition_scope() {
+    let mut locals = vec![2usize, 3];
+    assert_eq!(restart(&mut locals, Vec::new(), 11usize), 11);
+    assert!(locals.is_empty());
+    assert_eq!(restart(&mut locals, vec![4usize], 13usize), 13);
+    assert_eq!(locals, vec![4usize]);
+
+    let mut opts = crate::cli::Options::default();
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let capture = "1 as $x | def f: if . == 0 then $x else 2 as $x | . - 1 | f end; 3 as $x | f";
+    for (source, input, expected, status) in [
+        (capture, 2, vec![1], Ok(None)),
+        (capture, 0, vec![1], Ok(None)),
+        ("7 as $x | def f: if . == 0 then $x else ., (9 as $x | . - 1 | f) end; 8 as $x | f",
+            2, vec![2, 1, 7], Ok(None)),
+        ("def k: 1; def f: if . == 0 then k else . - 1 | f end; def k: 2; f",
+            2, vec![1], Ok(None)),
+        ("def f: if . == 0 then 1 else . - 1 | f end; def f($x): $x; f, f(3)",
+            2, vec![1, 3], Ok(None)),
+        ("def f: if . == 0 then 1 else def f: 9; . - 1 | f end; f",
+            2, vec![9], Ok(None)),
+        ("def f: if . == 0 then error(17) else ., (. - 1 | f) end; f",
+            2, vec![2, 1], Err((5, "17".to_string()))),
+    ] {
+        opts.filter = Some(source.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let mut events = Vec::new();
+        let result = run_cli(&expr, &Value::Int(input), &runtime, &mut |value| {
+            if let Value::Int(n) = value { events.push(*n); } else { panic!("expected an integer"); }
+            Ok(())
+        });
+        assert_eq!(events, expected);
+        assert_eq!(result, status);
+    }
+
+    // An output failure must abandon the pending call before it reads.
+    opts.filter = Some("def f: if . == 0 then input else ., (. - 1 | f) end; f".to_string());
+    let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+    let mut emitted = Vec::new();
+    let result = run_cli(&expr, &Value::Int(2), &runtime, &mut |value| {
+        emitted.push(stringify(value));
+        Err((141, "closed".to_string()))
+    });
+    assert_eq!(emitted, vec!["2".to_string()]);
+    assert_eq!(result, Err((141, "closed".to_string())));
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
 }

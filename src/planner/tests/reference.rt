@@ -1,6 +1,7 @@
 //! Compare the production plan with a whole-record reader on the same program.
 use crate::cli::Options;
-use crate::planner::{Input, Plan};
+use crate::planner::{constant_default, Input, Plan};
+use crate::parser::Expr;
 use crate::{cli_modules, output, validate, Diagnostic, InputFile, InputLog, Program};
 use std::io::{BufReader, Cursor};
 
@@ -137,6 +138,34 @@ fn complete_object_paths_match_whole_records() {
     }
     check(r#"(.response | .["token.count"]).sum"#, false, "path",
           br#"{"response":{"token.count":{"sum":7},"token":{"count":null}}}"#, 0);
+}
+
+#[test]
+#[unconfined]
+fn field_default_preserves_records() {
+    for (query, independent, path) in [
+        (".k // empty", true, true), (".k // false", true, true),
+        (".k // .", false, false), (".k? // empty", true, false),
+    ] {
+        let (opts, program) = compile(query, false);
+        let Expr::Alt(_, right) = &program.expr else { panic!("expected default"); };
+        assert_eq!(constant_default(right), independent);
+        let planned = program.plan_file("<stdin>", &opts).unwrap();
+        if path {
+            let Plan::Regular { input: Input::Path(keys), .. } = planned.plan
+                else { panic!("expected projection"); };
+            assert!(matches!(keys.as_slice(), [crate::Value::Str(key)] if key == "k"));
+        } else {
+            assert!(matches!(planned.plan, Plan::Regular { input: Input::Records, .. }));
+        }
+    }
+    // The three-byte reader in check splits even the short escaped key.
+    check(".k // empty", false, "path", br#"{"s":1,"k":2} {"\u006b":{"a":3}} {}"#, 0);
+    check(".k // empty", false, "path", br#"{"k":null} {"k":false} {}"#, 4);
+    check(".k // false", false, "path", br#"{"k":0} {}"#, 1);
+    check(".k // empty", false, "path", b"{\"k\":17}\n{\"k\":9,\"s\":[1,]}\n{\"k\":3}\n", 5);
+    check(".k // false", false, "path", b"{\"k\":17}\n7\n{\"s\":[1,]}\n", 5);
+    check(".k // .", false, "records", br#"{"k":false,"sibling":42}"#, 0);
 }
 
 #[test]

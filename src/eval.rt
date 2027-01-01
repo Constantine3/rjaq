@@ -28,16 +28,39 @@ enum Origin {
     Input(Option<Box<crate::diagnostics::InputError>>),
 }
 
+// A failed read can meet a control transfer before a product emits
+// anything. A handler inside the target label cannot consume the jump.
 #[derive(Clone, Drop)]
-enum Signal {
+enum Transfer {
+    Break(usize),
+    Halt(i32),
+}
+
+#[derive(Clone, Drop)]
+enum Signal<V: Drop = Value> {
     // Explicit errors carry a jaq value. Diagnostics are caught as strings
     // but printed as plain text if they reach the command line.
-    Error(Value),
+    Error(V),
     Diagnostic(Failure, Origin),
     Break(usize),
+    ReadTransfer(Transfer, Failure, Option<Box<crate::diagnostics::InputError>>),
     Stop(usize),
     Output(Failure),
     Halt(i32),
+}
+
+// Buffered values can outlive their producer. A consumer stopping
+// after a prefix must not hide a read that has already failed.
+#[inline]
+#[total]
+fn failed_read(signal: &Signal) -> bool
+    ensures immediate {
+        result ≡ true ↔
+        (((e : _) × (source : _) × signal.now ≡ types.eval-Signal.Diagnostic e (types.eval-Origin.Input source)) ⊎
+         ((t : _) × (e : _) × (source : _) × signal.now ≡ types.eval-Signal.ReadTransfer t e source))
+    }
+{
+    matches!(signal, Signal::Diagnostic(_, Origin::Input(_)) | Signal::ReadTransfer(..))
 }
 
 impl From<String> for Signal {
@@ -90,6 +113,50 @@ struct Env<'a> {
     binding: Binding<'a>,
 }
 
+// Search only the local frames supplied by the environment. The reader
+// stops at imports and skips non-variable frames. A hit never reads its tail.
+#[inline]
+fn local_lookup<'a, level l, T: Drop,
+    F: FnMut(()) -> Option<(&'a str, T)> + std::marker::Unconditional>(
+    name: &str, read: &mut F,
+) -> Option<T>
+    where l >= 1, logic l
+    ensures nearest {
+        (seen : List (List ℕ × T)) ×
+        specs.Searched (λ h key v k. F-FnMut.post h tt (Some (record { now = key }, v)) k)
+            (λ h k. F-FnMut.post h tt None k) name.now read.old seen result read.new ×
+        ((v : T) → result ≡ Some v → (i : ℕ) × HasAt seen i (name.now, v))
+    }
+{
+    'frames: loop {
+        match read(()) {
+            None => break None,
+            Some((key, value)) => {
+                if key == name { break Some(value); }
+            }
+        }
+    }
+}
+
+// Stop at the first import boundary unless looking for the special
+// input name. Only a miss can consult those bindings.
+fn next_variable<'a>(
+    scope: &mut Option<&'a Env<'a>>, name: &str, imports: &mut Option<&'a [(String, Value)]>,
+) -> Option<(&'a str, &'a Value)> {
+    while let Some(frame) = *scope {
+        *scope = frame.parent;
+        match &frame.binding {
+            Binding::Variable(n, v) => return Some((*n, *v)),
+            Binding::Imports(vars) if name != "#input_filename" => {
+                *imports = Some(*vars);
+                return None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl<'a> Env<'a> {
     // Keep the status and location on the signal. A catch discards both,
     // even if another error has the same text.
@@ -118,15 +185,11 @@ impl<'a> Env<'a> {
 
     fn variable(&self, name: &str) -> Option<&Value> {
         let mut scope = Some(self);
-        while let Some(frame) = scope {
-            match &frame.binding {
-                Binding::Variable(n, v) if *n == name => return Some(*v),
-                Binding::Imports(vars) if name != "#input_filename" => {
-                    return vars.iter().rev().find(|(n, _)| n == name).map(|(_, value)| value);
-                }
-                _ => {}
-            }
-            scope = frame.parent;
+        let mut imports = None;
+        let found = local_lookup(name, &mut |()| next_variable(&mut scope, name, &mut imports));
+        if found.is_some() { return found; }
+        if let Some(vars) = imports {
+            return vars.iter().rev().find(|(n, _)| n == name).map(|(_, value)| value);
         }
         for (n, v) in self.runtime.vars.iter().rev() {
             if n.as_str() == name {
@@ -221,7 +284,7 @@ pub fn run_cli(
     };
     match eval(expr, input, &root, &mut |v| emit(v).map_err(Signal::Output)) {
         Ok(()) => Ok(None),
-        Err(Signal::Halt(code)) => Ok(Some(code)),
+        Err(Signal::Halt(code) | Signal::ReadTransfer(Transfer::Halt(code), ..)) => Ok(Some(code)),
         Err(Signal::Diagnostic(failure, Origin::Input(Some(error)))) => {
             runtime.input_log.restore(error);
             Err(failure)
@@ -575,11 +638,137 @@ fn pipe_stops_at_the_consumers_first_signal() {
     assert_eq!(count, 3);
 }
 
+// Keep the original input next to the lexical context. Only the value
+// from the producer is bound. A producer signal bypasses the body.
+#[inline]
+#[total]
+fn bind_step<C: Drop, T: Copy, S: Drop, E: Drop,
+    F: FnMut(Result<((C, T), T), S>) -> Result<(), E> + std::marker::Unconditional>(
+    context: C, input: T, item: Result<T, S>, next: &mut F,
+) -> Result<(), E>
+    ensures scoped {
+        ((v : _) → item ≡ Ok v → F-FnMut.post next.old (Ok ((context, input), v)) result next.new) ×
+        ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new)
+    }
+{
+    match item {
+        Ok(value) => next(Ok(((context, input), value))),
+        Err(signal) => next(Err(signal)),
+    }
+}
+
+#[test]
+#[unconfined]
+fn binding_lookup_stops_at_the_nearest_frame() {
+    let mut reads = 0usize;
+    let found = local_lookup("x", &mut |()| {
+        reads = reads.saturating_add(1);
+        match reads {
+            1 => Some(("xy", 1usize)),
+            2 => Some(("x", 2usize)),
+            _ => panic!("read past the nearest binding"),
+        }
+    });
+    assert_eq!(found, Some(2));
+    assert_eq!(reads, 2);
+
+    // Distinct integers project to the same Value tag. Check the exact
+    // borrowed values, including a name in another namespace.
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let root = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let a = Value::Int(1);
+    let b = Value::Int(2);
+    let outer = root.push(Binding::Variable("x", &a));
+    let label = outer.push(Binding::Label("x", 31));
+    let inner = label.push(Binding::Variable("x", &b));
+    assert!(core::ptr::eq(inner.variable("x").unwrap(), &b));
+    assert!(core::ptr::eq(label.variable("x").unwrap(), &a));
+    assert!(core::ptr::eq(outer.variable("x").unwrap(), &a));
+    assert!(root.variable("x").is_none());
+    let isolated = inner.push(Binding::Imports(&[]));
+    assert!(isolated.variable("x").is_none());
+
+    let expr = crate::parser::parse("1 as $x | $x as $y | ((2 as $x | [$x,$y]),$x)").unwrap();
+    let mut outputs = Vec::new();
+    assert!(eval(&expr, &Value::Null, &root, &mut |v| {
+        outputs.push(stringify(v));
+        Ok(())
+    }).is_ok());
+    assert_eq!(outputs, vec!["[2,1]".to_string(), "1".to_string()]);
+}
+
+#[test]
+#[unconfined]
+fn binding_preserves_input_and_cancels_source() {
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let input = Value::Int(10);
+    let expr = crate::parser::parse("1 as $x | (($x,2) as $x | (.,$x)), $x").unwrap();
+    let mut outputs = Vec::new();
+    assert!(eval(&expr, &input, &env, &mut |v| {
+        if let Value::Int(n) = v {
+            if *n == 10 { assert!(core::ptr::eq(v, &input)); }
+            outputs.push(*n);
+        }
+        Ok(())
+    }).is_ok());
+    assert_eq!(outputs, vec![10, 1, 10, 2, 1]);
+    let empty = crate::parser::parse("empty as $x | input").unwrap();
+    assert!(eval(&empty, &input, &env, &mut |_| panic!("ran an empty binding")).is_ok());
+    let expr = crate::parser::parse("(1,input) as $x | .").unwrap();
+    let stopped = eval(&expr, &input, &env, &mut |v| {
+        assert!(core::ptr::eq(v, &input));
+        Err(Signal::Stop(37))
+    });
+    assert!(matches!(stopped, Err(Signal::Stop(37))));
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn binding_product_can_resume_or_stop_at_a_fault() {
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let expr = crate::parser::parse(r#"((1,error("E"),2) as $x | . + $x) + 0"#).unwrap();
+    for stop in [0usize, 1, 2] {
+        let mut output = Vec::new();
+        let flow = product::each(&expr, &Value::Int(10), &env, &mut |item| {
+            output.push(match item {
+                Ok(Value::Int(n)) => *n,
+                Err(Signal::Error(Value::Str(s))) if s == "E" => -1,
+                _ => panic!("unexpected binding event"),
+            });
+            if output.len() == stop { return Err(Signal::Stop(37)); }
+            Ok(())
+        });
+        if stop == 0 {
+            assert!(flow.is_ok());
+            assert_eq!(output, vec![11, -1, 12]);
+        } else {
+            assert!(matches!(flow, Err(Signal::Stop(37))));
+            if stop == 1 { assert_eq!(output, vec![11]); }
+            else { assert_eq!(output, vec![11, -1]); }
+        }
+    }
+}
+
+// Constructors create values, never places in the original input. The
+// consumer sees exactly the constructed token and decides whether to stop.
+#[inline]
+#[total]
+fn constructor<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    value: T, emit: &mut F,
+) -> Result<(), E>
+    ensures one { F-FnMut.post emit.old value result emit.new }
+{
+    emit(value)
+}
+
 #[unconfined]
 fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     match expr {
         Expr::Id | Expr::Empty => eval_leaf(expr, input, &mut |v| emit(v)),
-        Expr::Literal(v) => emit(v),
+        Expr::Literal(v) => constructor(v, &mut |x| emit(x)),
         Expr::Comma(left, right) => eval_comma(&**left, &**right, input, &mut |(branch, value)| {
             eval(branch, value, env, emit)
         }),
@@ -601,9 +790,12 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         | Expr::If(..) | Expr::Alt(..) | Expr::Try(..) | Expr::Label(..) | Expr::Call(..) => {
             product::each(expr, input, env, &mut |v| emit(v?))
         }
-        Expr::Collect(body) => emit(&Value::array(collect(body, input, env)?)),
+        Expr::Collect(body) => {
+            let array = Value::array(collect(body, input, env)?);
+            constructor(&array, &mut |x| emit(x))
+        }
         Expr::Path(base, steps) => {
-            let fixed = paths::prepare(base, steps, input, env);
+            let fixed = paths::prepare(base, steps, input, env)?;
             eval(base, input, env, &mut |v| {
                 paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
                     paths::walk(steps, keys, v, emit)
@@ -623,7 +815,10 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
             None => Err(format!("undefined variable: ${}", name).into()),
         },
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
-            bind(pat, v, env, &mut |ctx| eval(body, input, ctx, emit))
+            bind_step((pat, env, body.as_ref()), input, Ok(v), &mut |request: Result<_, Signal>| {
+                let (((pattern, outer, filter), original), value) = request?;
+                bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, emit))
+            })
         }),
         Expr::Def(defs, body) => eval(body, input, &env.push(Binding::Functions(defs)), emit),
         Expr::Break(name) => match env.label(name) {
@@ -637,14 +832,41 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     }
 }
 
+// Append one opaque value, including a whole nested array or object.
+#[inline]
+fn array_push<T: Drop, E: Drop>(items: &mut Vec<T>, item: T) -> Result<(), E>
+    ensures one { specs.Pushed items.old item items.new × result ≡ Ok tt }
+{
+    items.push(item);
+    Ok(())
+}
+
+// A successful producer returns all values, a failing one only the signal.
+// Contributes ties its callback trace to an independently given stream.
+#[inline]
+fn array_collect<T: Drop, E: Drop,
+    F: FnMut(&mut Vec<T>) -> Result<(), E> + std::marker::Unconditional>(
+    visit: &mut F,
+) -> Result<Vec<T>, E>
+    ensures collection {
+        (out : List T) × (status : Result ⊤ E) ×
+        F-FnMut.post visit.old (record { old = []; new = out }) status visit.new ×
+        result ≡ specs.mapResult status out ×
+        ((label : ℕ → E) (xs : List (Result T (E ⊎ ℕ))) →
+            specs.Contributes label xs [] status out → result ≡ specs.collect label xs [])
+    }
+{
+    let mut items = Vec::new();
+    let status = visit(&mut items);
+    match status {
+        Ok(()) => Ok(items),
+        Err(signal) => Err(signal),
+    }
+}
+
 #[unconfined]
 fn collect(expr: &Expr, input: &Value, env: &Env) -> Result<Vec<Value>, Signal> {
-    let mut out = Vec::new();
-    eval(expr, input, env, &mut |x| {
-        out.push(x.clone());
-        Ok(())
-    })?;
-    Ok(out)
+    array_collect(&mut |out| eval(expr, input, env, &mut |x| array_push(out, x.clone())))
 }
 
 // Bound stack use by the nesting depth of the expression, not by the
@@ -668,6 +890,125 @@ fn single_field(expr: &Expr, env: &Env) -> bool {
     }
 }
 
+// The outer key is fixed for each run of the inner value generator.
+// Resolve a signal only after both sides have supplied a partner.
+#[inline]
+#[total]
+fn field_pair<T: Drop, E: Drop>(key: Result<T, E>, value: Result<T, E>) -> Result<(T, T), E>
+    ensures order {
+        ((k v : _) → key ≡ Ok k → value ≡ Ok v → result ≡ Ok (k, v)) ×
+        ((e : _) → key ≡ Err e → result ≡ Err e) ×
+        ((k e : _) → key ≡ Ok k → value ≡ Err e → result ≡ Err e)
+    }
+{
+    match (key, value) {
+        (Ok(k), Ok(v)) => Ok((k, v)),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructors_make_fresh_values_and_preserve_the_consumer() {
+    for (query, expected) in [
+        ("empty", ""), ("null", "null"), ("false", "false"), ("true", "true"),
+        ("7", "7"), (r#""a""#, r#""a""#), ("[]", "[]"), ("[empty]", "[]"),
+        ("{}", "{}"), ("[1,2]", "[1,2]"), ("{a:.}", r#"{"a":13}"#),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+        let mut calls = 0usize;
+        let result = run_cli(&expr, &Value::Int(13), &runtime, &mut |v| {
+            calls = calls.saturating_add(1);
+            assert_eq!(stringify(v), expected);
+            Err((141, "closed".to_string()))
+        });
+        if expected.is_empty() {
+            assert_eq!(calls, 0);
+            assert_eq!(result, Ok(None));
+        } else {
+            assert_eq!(calls, 1);
+            assert_eq!(result, Err((141, "closed".to_string())));
+            opts.filter = Some(format!("path({})", query));
+            let path = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+            let status = run_cli(&path, &Value::Int(13), &runtime, &mut |_| panic!("unexpected location"));
+            assert_eq!(status, Err((5, "invalid path expression with input 13".to_string())));
+        }
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructor_collects_in_order_or_stops_at_the_first_signal() {
+    let mut tokens = vec![3usize];
+    let result: Result<Vec<usize>, usize> = array_collect(&mut |out| {
+        assert!(out.is_empty());
+        assert_eq!(array_push(out, 1), Ok::<(), usize>(()));
+        assert_eq!(array_push(out, 2), Ok::<(), usize>(()));
+        tokens.push(4);
+        Err(17)
+    });
+    assert_eq!(result, Err(17));
+    assert_eq!(tokens, vec![3, 4]);
+
+    for (query, expected) in [
+        ("[1,empty,2,[3,4],{},5]", Some("[1,2,[3,4],{},5]")),
+        (r#"[(1,error("bad"),input)]"#, None),
+        ("label $out | [(1,break $out,input)],input", Some("")),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+        let mut values = Vec::new();
+        let result = run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+            values.push(stringify(v));
+            Ok(())
+        });
+        match expected {
+            Some(value) => {
+                assert_eq!(result, Ok(None));
+                if value.is_empty() { assert!(values.is_empty()); }
+                else { assert_eq!(values, vec![value.to_string()]); }
+            }
+            None => {
+                assert!(values.is_empty());
+                assert_eq!(result, Err((5, r#""bad""#.to_string())));
+            }
+        }
+        assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+    }
+}
+
+#[test]
+#[unconfined]
+fn constructor_fields_are_key_major_and_duplicate_slots_stay_put() {
+    for (query, expected) in [
+        (r#"{("a","b"):(1,2)}"#, r#"{"a":1}{"a":2}{"b":1}{"b":2}"#),
+        (r#"{z:1,a:2,("z"):(3,4)}"#, r#"{"z":3,"a":2}{"z":4,"a":2}"#),
+        (r#"{(0):1,"0":2} | [.[0],.["0"]]"#, "[1,2]"),
+        (r#"{("a","b"):empty}"#, ""),
+    ] {
+        let mut opts = crate::cli::Options::default();
+        opts.filter = Some(query.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let runtime = Runtime::new(Vec::new(), Vec::new());
+        let mut seen = String::new();
+        let result = run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+            seen.push_str(&stringify(v));
+            Ok(())
+        });
+        assert_eq!(result, Ok(None));
+        assert_eq!(seen, expected);
+    }
+    let failed: Result<(usize, usize), usize> = field_pair(Err(17), Err(23));
+    assert_eq!(failed, Err(17));
+    assert_eq!(field_pair(Ok(2usize), Err(23usize)), Err(23usize));
+}
+
 #[unconfined]
 fn object(
     pairs: &[(Expr, Option<Expr>)],
@@ -682,6 +1023,10 @@ fn object(
     let mut obj = obj;
     let mut pairs = pairs;
     let mut pending = None;
+    // The first error wins if every field has a partner. A failed read
+    // reaches the nearest waiting jump or halt first, just as it does
+    // when the remaining fields are evaluated recursively.
+    let mut nearest = None;
     while let Some(((Expr::Literal(key), value), more)) = pairs.split_first() {
         let mut field = None;
         let mut save = |v: &Value| {
@@ -693,12 +1038,22 @@ fn object(
             Some(_) => break,
             None => paths::select(input, key, false, &mut save),
         };
-        // A failed field still needs a partner from every later field.
-        // Keep the first failure while consuming the rest of this prefix.
+        // Single fields bypass the product stream. An ordinary error
+        // needs every partner, but an attempted read can fail here.
         match status {
-            Err(Signal::Stop(_) | Signal::Output(_)) => return status,
+            Err(Signal::Diagnostic(_, Origin::Input(_))) => {
+                return match nearest.as_ref().or(pending.as_ref()) {
+                    Some(first) => product::finish_pair(first, false, status),
+                    None => status,
+                };
+            }
+            Err(Signal::Stop(_) | Signal::Output(_) | Signal::ReadTransfer(..)) => return status,
             Err(signal) => {
-                if pending.is_none() { pending = Some(signal); }
+                if pending.is_none() {
+                    pending = Some(signal);
+                } else if matches!(signal, Signal::Break(_) | Signal::Halt(_)) {
+                    nearest = Some(signal);
+                }
             }
             Ok(()) => {
                 let Some(v) = field else { return Ok(()); };
@@ -708,23 +1063,30 @@ fn object(
         pairs = more;
     }
     if let Some(signal) = pending {
+        if let Some(last) = nearest {
+            return pending_field(last, pairs, input, env, &mut |_| emit(Err(signal.clone())));
+        }
         return pending_field(signal, pairs, input, env, emit);
     }
     let Some(((key, value), more)) = pairs.split_first() else {
-        return emit(Ok(&obj));
+        return constructor(Ok(&obj), &mut |x| emit(x));
     };
     product::each(key, input, env, &mut |k| {
+        let mut downstream = false;
         let mut insert = |v: Result<&Value, Signal>| {
-            let (name, value) = match (&k, v) {
-                (Ok(name), Ok(value)) => (*name, value),
-                (Err(signal), _) => return pending_field(signal.clone(), more, input, env, emit),
-                (_, Err(signal)) => return pending_field(signal, more, input, env, emit),
+            let (name, value) = match field_pair(k.clone(), v) {
+                Ok(pair) => pair,
+                Err(signal) => {
+                    let result = pending_field(signal, more, input, env, emit);
+                    downstream = result.is_err();
+                    return result;
+                }
             };
             let mut out = obj.clone();
             json::insert(&mut out, name.clone(), value.clone());
             object(more, input, env, out, emit)
         };
-        match value {
+        let result = match value {
             Some(expr) => product::each(expr, input, env, &mut insert),
             // Computed shorthand expands to {key: .[key]}. Both evaluations
             // can consume input, including when the first yields an error.
@@ -735,6 +1097,10 @@ fn object(
                 };
                 product::forward(&mut insert, &mut |out| paths::select(input, index, false, out))
             }),
+        };
+        match &k {
+            Err(first) => product::finish_pair(first, downstream, result),
+            Ok(_) => result,
         }
     })
 }
@@ -751,7 +1117,9 @@ fn pending_field(
         return emit(Err(signal));
     }
     // Each remaining combination is a partner for this failure.
-    object(more, input, env, Value::object(Vec::new()), &mut |_| emit(Err(signal.clone())))
+    product::partners(&signal, emit, &mut |out| {
+        object(more, input, env, Value::object(Vec::new()), out)
+    })
 }
 
 #[unconfined]
@@ -778,8 +1146,8 @@ fn interpolate(
             crate::builtins::append_text(text, format, x).map_err(Signal::from)
         });
         if let Err(signal) = status {
-            return interpolate(format, more, input, env, &mut Vec::new(), &mut |_| {
-                emit(Err(signal.clone()))
+            return product::partners(&signal, emit, &mut |out| {
+                interpolate(format, more, input, env, &mut Vec::new(), out)
             });
         }
         interpolate(format, more, input, env, text, emit)

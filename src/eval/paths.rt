@@ -63,13 +63,44 @@ pub(super) fn single_key(expr: &Expr, env: &Env) -> bool {
 
 pub(super) type Prepared = (usize, Result<Option<Value>, Signal>);
 
-// Read single-valued keys before the base, but report their errors only
-// when the base actually produces a selection.
+// A failed read consumes the cursor. Return it before storing a key or
+// offering it to a consumer that may never run. Other signals stay in
+// the item, even when their message is identical to the read diagnostic.
+#[inline]
+#[total]
+fn key_result<T: Drop, V: Drop>(key: Result<T, Signal<V>>) -> Result<Result<T, Signal<V>>, Signal<V>>
+    ensures dispatch {
+        ((d : _) → (log : _) → key ≡ Err (types.eval-Signal.Diagnostic d (types.eval-Origin.Input log)) →
+            result ≡ Err (types.eval-Signal.Diagnostic d (types.eval-Origin.Input log))) ×
+        ((((v : _) × key ≡ Ok v) ⊎
+            ((x : _) × key ≡ Err (types.eval-Signal.Error x)) ⊎
+            ((e : _) × key ≡ Err (types.eval-Signal.Diagnostic e types.eval-Origin.Evaluation)) ⊎
+            ((k : _) × key ≡ Err (types.eval-Signal.Break k)) ⊎
+            ((k : _) × key ≡ Err (types.eval-Signal.Stop k)) ⊎
+            ((e : _) × key ≡ Err (types.eval-Signal.Output e)) ⊎
+            ((code : _) × key ≡ Err (types.eval-Signal.Halt code))) → result ≡ Ok key)
+    }
+    ensures unwinding {
+        (t : _) (e : _) (source : _) → key ≡ Err (types.eval-Signal.ReadTransfer t e source) →
+        result ≡ Err (types.eval-Signal.ReadTransfer t e source)
+    }
+{
+    match key {
+        Err(signal @ Signal::ReadTransfer(..)) => Err(signal),
+        Err(Signal::Diagnostic(d, Origin::Input(log))) => Err(Signal::Diagnostic(d, Origin::Input(log))),
+        _ => Ok(key),
+    }
+}
+
+// Evaluate single-valued keys once before the base. Ordinary evaluation
+// errors still surface only if a selection reaches the key.
 #[unconfined]
-pub(super) fn prepare(base: &Expr, steps: &[Step], input: &Value, env: &Env) -> Vec<Prepared> {
+pub(super) fn prepare(
+    base: &Expr, steps: &[Step], input: &Value, env: &Env,
+) -> Result<Vec<Prepared>, Signal> {
     let mut fixed = Vec::new();
     if matches!(base, Expr::Id) && steps.len() == 1 {
-        return fixed;
+        return Ok(fixed);
     }
     for (i, step) in steps.iter().enumerate() {
         if let Lookup::Index(expr) = &step.lookup {
@@ -79,11 +110,53 @@ pub(super) fn prepare(base: &Expr, steps: &[Step], input: &Value, env: &Env) -> 
                     value = Some(v.clone());
                     Ok(())
                 });
-                fixed.push((i, result.map(|_| value)));
+                fixed.push((i, key_result(result.map(|_| value))?));
             }
         }
     }
-    fixed
+    Ok(fixed)
+}
+
+#[test]
+#[unconfined]
+fn failed_key_reads_skip_the_base_and_preserve_their_origin() {
+    for query in [
+        "empty[input],42", "path(empty[input]),42", "(empty[input] |= .),42",
+        "(.a[input] + empty),42", "(.a[first(inputs)] + empty),42", "(.[input] + empty),42",
+    ] {
+        let expr = crate::parser::parse(query).unwrap();
+        for (code, tracked) in [(2, false), (5, false), (5, true)] {
+            let mut runtime = Runtime::reader(Vec::new(), Box::new(move || {
+                Err((code, "read failed".to_string()))
+            }));
+            if tracked {
+                runtime.input_log = crate::diagnostics::InputLog::enabled();
+                runtime.track_input();
+            }
+            let mut emitted = false;
+            let status = run_cli(&expr, &Value::Null, &runtime, &mut |_| {
+                emitted = true;
+                Ok(())
+            });
+            assert!(matches!(status, Err((n, s)) if n == code && s == "read failed"));
+            assert!(!emitted);
+            assert_eq!(runtime.input_log.take().is_some(), tracked);
+            assert!(matches!(runtime.next_input(), Ok(None)));
+        }
+    }
+
+    // Neither the later key nor the base should call first() and allocate
+    // a stop token after the first key has failed.
+    let expr = crate::parser::parse("first(.)[input][first(inputs)]").unwrap();
+    let runtime = Runtime::reader(Vec::new(), Box::new(|| Err((2, "read failed".to_string()))));
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let status = eval(&expr, &Value::Null, &env, &mut |_| panic!("unexpected callback"));
+    assert!(matches!(status, Err(Signal::Diagnostic((2, s), Origin::Input(None))) if s == "read failed"));
+    assert_eq!(runtime.serial.get(), 0);
+
+    let deferred: Result<(), Signal> = Err("read failed".to_string().into());
+    assert!(matches!(key_result(deferred),
+        Ok(Err(Signal::Diagnostic((5, s), Origin::Evaluation))) if s == "read failed"));
 }
 
 #[unconfined]
@@ -137,7 +210,7 @@ fn bind_from(
     }
     match &step.lookup {
         Lookup::Index(expr) => product::each(expr, input, env, &mut |key| {
-            let key = match key {
+            let key = match key_result(key)? {
                 Ok(k) => k,
                 Err(signal) => return body(Err(signal)),
             };
@@ -520,7 +593,7 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
             trace(r, input, env, p, emit)
         }
         Expr::Path(base, steps) => {
-            let fixed = prepare(base, steps, input, env);
+            let fixed = prepare(base, steps, input, env)?;
             trace(base, input, env, p, &mut |path, v| {
                 bind_indices(steps, input, env, &fixed, &mut |keys| {
                     walk_trace(steps, keys, v, &mut path.to_vec(), emit)
@@ -539,10 +612,8 @@ fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_
         }
         Expr::Label(name, body) => {
             let id = env.id()?;
-            match trace(body, input, &env.push(Binding::Label(name, id)), p, emit) {
-                Err(Signal::Break(n)) if n == id => Ok(()),
-                other => other,
-            }
+            let result = trace(body, input, &env.push(Binding::Label(name, id)), p, emit);
+            product::finish_label(id, result)
         }
         Expr::Break(_) => eval(expr, input, env, &mut |_| Ok(())),
         Expr::Try(body, catch) => {

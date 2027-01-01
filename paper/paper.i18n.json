@@ -8,16 +8,16 @@
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]"
     ],
-    "en": "fb3df282ff8e10792ffdfe089477dc0101ac742db92e42792fde926c6e3dc692",
-    "zh-CN": "4c7ee561e39751bd4abeed985ff568606ac65d552d0ee5cf6ae2ac481aef1e09"
+    "en": "f9503d78353c11923d03e68a72513235842b2d81b0c3ea2af84d4c5fa495b29c",
+    "zh-CN": "bbcc4d15cb033c97a4124a51ee6b36b5637fe3bd700a7ee34cabed88b9b6c8b7"
   },
   {
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Introduction [1]"
     ],
-    "en": "4574263c325c2dc33cf214f8bf30e98376d55fd65c9f15ccd2f25d238e3df629",
-    "zh-CN": "d3cf9b5b67383f4050f0904163012606ec333c7077cb2850e98e65cce6cfb682"
+    "en": "c19708375ae48fcb3833fbb1b548cd6a2f53856dd368bfe8487c498616e322fe",
+    "zh-CN": "b8d556a0a2c48fe6d14246956c3877d97dc105421dfcae6c5dfb9fe017fba98d"
   },
   {
     "path": [
@@ -50,8 +50,80 @@
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Proof obligations in the evaluator [1]"
     ],
-    "en": "bc8e9064030677477df6690bce2fa529270b969451637f8420e56736cbbf5df0",
-    "zh-CN": "57ea213a1609241c654a9286e704944a940d0e0e65efdafbf7b42688aea92d49"
+    "en": "768a99e900717d08f978d20e6e90c8c1667038d53613be55981360fcf71cf2ed",
+    "zh-CN": "add662b64ac4dff69870a44ed75fe9b0cd0f23315199f75d1093ee0dc5582677"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Single-variable binding [1]"
+    ],
+    "en": "00aa74100c21b53e109e929467b5675698eb3fb94889b408c19cbe6d64b75392",
+    "zh-CN": "1592839a7fe08114f9dbb4702b38a493ee76f8888155e4e42ef10b55574e6d74"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Reducing a finite stream [1]"
+    ],
+    "en": "5d9c2e92561c28926dda8af1fcf7004ffcb1e6e99dfaf31c26e5fb23b9453125",
+    "zh-CN": "51e766aa75e1812767797b21a98ef26fd1d8f5950e8c54ba5b4cc50123eb2adf"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Terminating self-calls [1]"
+    ],
+    "en": "fc308e825fd1afe647eaedc7fd5b3496a7a44249b0e52a5339ff53f0aacf90c4",
+    "zh-CN": "5b9e35ebe1485e6f365b9788bbfa5fa6e71b88819e15dcff9915bc80c71952b5"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Catching a body error [1]"
+    ],
+    "en": "b5a0b1ecd5bdcd138323e896cd5f274e26a27834b30b8cec580691a6e516ea31",
+    "zh-CN": "c2e7a366276353ae03af302d7825271d180d7842e93589e47873d282bdf64a55"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Repeated updates [1]"
+    ],
+    "en": "1bc534ebf661d3a2dee4e3da646d373104f5a642c85c19efebcf403a72453ed9",
+    "zh-CN": "280997b88c14cee4e39ced9278028114185221b4fde7160dba6742baf7d74686"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Serial execution and continuation [1]"
+    ],
+    "en": "2b6ec9c5c4694d5dc99448762d63c5b2f55b134ed344d14a00cd27e1b6430aa5",
+    "zh-CN": "f685825f21de8c484b0bc99bce2c82011ffb40cf15856097138c25d1d3f1b282"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Ordered publication [1]"
+    ],
+    "en": "b251dab564f957342b6c2b173ec411928ebfd8a7a9edab2fec3c0cca77b4b0f4",
+    "zh-CN": "b20e89396dc85ea6fab995fe688a2fb81c3a4f3a3d61f0d3088ab6f7c08c65bd"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
+      "Proof obligations in the evaluator [1]",
+      "Projecting a field with a default [1]"
+    ],
+    "en": "2f101fd40e55546f30ce10ee51ee8ed5df782611391c79d947109cf5988ad4a3",
+    "zh-CN": "a3665e2277d108fa4e274022660ef9e603c3dbfcbf82c55fbd54136d434981c9"
   },
   {
     "path": [
@@ -68,8 +140,8 @@
       "Proof obligations in the evaluator [1]",
       "Interpreting coverage [1]"
     ],
-    "en": "fd23b419eccd2d8f631b9a92a67a1f5aa836e8c3c6afd19beb0506eafff38a5f",
-    "zh-CN": "67730789b7581b4d70c74832d99949847182beb918845ca9b9048483fa6c5a20"
+    "en": "14ac9c21bd88ec86115d507557711bc1706c1f246a928a61184a5751b2d0b70f",
+    "zh-CN": "ff041a8ce9323fafc16d9208fab0c3f8b01156c4b4178c7993fc545ffe41edc8"
   },
   {
     "path": [
@@ -84,16 +156,16 @@
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "External checks and limitations [1]"
     ],
-    "en": "2a3881c56a75b42e6c62dd990546c3e7a4f79915ce1ad7a4a0027075e405184e",
-    "zh-CN": "863bc4e67197a61a6bd4ac817153aad9ea185f76ff570e259b290acd8d494980"
+    "en": "09436933b4e7aa11272aec9b1b646b0aeb045eb2fdaa8f2372bdd4afbc2a5e59",
+    "zh-CN": "b2cb5cbc92a053b0ccd0ae03428255e5218aaab8b68763255023d1dc69e4156d"
   },
   {
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Conclusion [1]"
     ],
-    "en": "5077091dd06cd297129854418f07546dc2d896668ddb425185b1ad0800455866",
-    "zh-CN": "67c2a103fe945d505388d572be5023d01bd74a51cbaa390d5b637b63eecca7e8"
+    "en": "9a42bcf289fa33822d612f8f5b08b00cd3c62ddba30042631003edb091944c2e",
+    "zh-CN": "48eabae98ee8d34285748389abf5b002db77aa44f84e120bec605644de27c962"
   },
   {
     "path": [

@@ -38,10 +38,18 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Static scope before input [1]"
+    ],
+    "en": "ee09cc89e74c1530bd05aa7c4afa0c474138d7e25b22be73cdd814099241f3e9",
+    "zh-CN": "2f6bd70712754827d5b7c928933f2aa2adb1bd871aab85273cdbb8cf8c90754f"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "First production proofs [1]"
     ],
-    "en": "8b19bc8bfae309fc22f0e6c6cf3a799aba3f1276a11925bd69347a1e96309735",
-    "zh-CN": "738b6623d82dbbe9e62e9e5c9d69c188e7507aa60b4d96032d49724c9cdd0a88"
+    "en": "056b6bb567a0b3096658b5aab66ddcd169e6fe2bf174c57dc0caa563fa1dce90",
+    "zh-CN": "aa6007dd8a1e6ba43279514b6daecbf2f8cce09d1e748655ce3ada64b28f1a2d"
   },
   {
     "path": [
@@ -54,10 +62,90 @@
   {
     "path": [
       "Checking jq semantics with AnTT [1]",
+      "Looking up and binding one variable [1]"
+    ],
+    "en": "24f11362d60de82726e10b62a5d11da94cc65c9ec8977b4fc519f7d8bf557d5d",
+    "zh-CN": "b1028c5caaee0039dc6785cc65ab00b01512dc5c4c54c39759c97685b2315134"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Constructing values [1]"
+    ],
+    "en": "ea3457c5fa8f2d64e0247f788bfbdc53a08491eb631e5bd9ef4ba8e099400ea0",
+    "zh-CN": "7d3b9db22c0a1288bd1261150a9b83aa7104d2147ea0386a7a1ef9eb07d19a51"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Unfolding a lexical self-call [1]"
+    ],
+    "en": "b91483eb7e8fbf9031ff7d7f51c590415fc77f147c1cb8be677e0ca49245d2ac",
+    "zh-CN": "d22a67d15203b70a6ae05604071e0f180fae76fb9103174228b51e3a9cb6f2e2"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Collecting a finite array [1]"
+    ],
+    "en": "9ccbbb8ea0167ead480deeb879dcd6a58562e05e09596e6f30614684c968df99",
+    "zh-CN": "3ddb2c4f72909ae8e5ea864fb77b7bfce6c30c4176d15d8989a3d55c8d94d291"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Reducing a finite stream [1]"
+    ],
+    "en": "a30e83401dcef6c527df2041bc9bd5d18984e9cc20eb40a54536565a379fa1b0",
+    "zh-CN": "aeaf23cdffdee5fb437bffc9fb4753bf45b22863863c96ce8cb3a9b6c230164a"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Handling the first error [1]"
+    ],
+    "en": "5132aaab9af2ef5e77d91a5e8f0f380e6ea5aee8f36ac7f4e1cac1ca7752b371",
+    "zh-CN": "7dc898695caf983a8a339c1c6299e495ed3db8bfe7ec6761f282754965ea82de"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Updating the current array [1]"
+    ],
+    "en": "25cf70ead2cf5b64edcabd4ff22750b08d019194f2f441562acf9f0e20751ceb",
+    "zh-CN": "d1dbe9265c6bdb7fda634f93a7af89aa1c076ca3ca4fe596ea5ecd6b0effd472"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Serial execution and continuation [1]"
+    ],
+    "en": "30d86219a805cc4fc67e6e2208fd885d5ac36821b1dd009afbd9840244c05b12",
+    "zh-CN": "758edde9e62e6283b2350296d6c04096a3f2dbb6022115e62521856e1a13e7ec"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Ordered publication and fallback [1]"
+    ],
+    "en": "73c8b1c838b8fa4b8d70d3f8100ef5034f88878ddefeb2b6b3c02e9593988b56",
+    "zh-CN": "5dd479d357e827cedcd1212cda523c04b18ed434b0ff86129964b6741c0599f3"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
+      "Projecting one field with a default [1]"
+    ],
+    "en": "307197b499d7d199aa7e14ccdb3cb0bf0335a5389a12bf6cbb50860085b12df8",
+    "zh-CN": "0bd72b4fedc85e7cf2dd31f5ab39786c58b1284d17ef67af2f9012286c0292c9"
+  },
+  {
+    "path": [
+      "Checking jq semantics with AnTT [1]",
       "Verification boundary [1]"
     ],
-    "en": "d178aca66e2c8835717dca1220c5cde312d5f406fd03166d5ceb85903a611853",
-    "zh-CN": "131e3482ef6224cdaccd7c02f2299835c2b773ccfc401cf7932fb81d56a69f47"
+    "en": "f99a1ed5e321ee4492480f1be4418cf1cc1ecb5f6196abaafd470a7c7edc594c",
+    "zh-CN": "89f4c2d3bc4b3ff91ab0a392a44be39d33fad44254490807c07062786df1f42b"
   },
   {
     "path": [

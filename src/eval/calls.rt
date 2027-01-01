@@ -107,6 +107,58 @@ pub(super) enum Resolved<'a> {
     Function(&'a Definition, Env<'a>),
 }
 
+#[inline]
+pub(super) fn signature_matches(def: &Definition, name: &str, arity: usize) -> bool
+    ensures matches { result ≡ true ↔ specs.defSymbol def.now ≡ specs.signature name.now arity }
+{
+    def.name.as_str() == name && def.args.len() == arity
+}
+
+// Later declarations shadow earlier ones with the same name and arity.
+// Capture only through the selected declaration, including itself.
+#[inline]
+pub(super) fn definition<'a, P: Drop>(
+    defs: &'a [Definition], name: &str, arity: usize, parent: P,
+) -> Option<(&'a Definition, &'a [Definition], P)>
+    ensures lexical {
+        (result ≡ None → ¬ specs.Visible (specs.signature name.now arity) (specs.exports defs.now)) ×
+        ((hit : _) → result ≡ Some hit → hit.2 ≡ parent ×
+            specs.DefinitionHit (specs.signature name.now arity) defs.now hit.0.now hit.1.now)
+    }
+{
+    let mut prefix = defs;
+    'search: loop {
+        match prefix.split_last() {
+            None => break None,
+            Some((def, rest)) => {
+                if signature_matches(def, name, arity) {
+                    break Some((def, prefix, parent));
+                }
+                prefix = rest;
+            }
+        }
+    }
+}
+
+#[test]
+fn definition_keeps_the_matching_prefix() {
+    let defs = [
+        Definition { name: "f".to_string(), args: vec![], body: Expr::Empty },
+        Definition { name: "f".to_string(), args: vec![], body: Expr::Id },
+        Definition { name: "f".to_string(), args: vec!["$x".to_string()], body: Expr::Empty },
+        Definition { name: "g".to_string(), args: vec![], body: Expr::Empty },
+    ];
+    let (selected, visible, parent) = definition(&defs, "f", 0, 37usize).unwrap();
+    assert!(matches!(selected.body, Expr::Id));
+    assert_eq!(visible.len(), 2);
+    assert_eq!(parent, 37);
+    let (_, overloaded, _) = definition(&defs, "f", 1, ()).unwrap();
+    assert_eq!(overloaded.len(), 3);
+    assert!(definition(&defs, "f", 2, ()).is_none());
+    assert!(definition(&defs, "absent", 0, ()).is_none());
+    assert!(definition(&[], "f", 0, ()).is_none());
+}
+
 pub(super) fn resolve<'a>(name: &str, arity: usize, env: &'a Env<'a>) -> Option<Resolved<'a>> {
     let mut scope = Some(env);
     while let Some(frame) = scope {
@@ -115,11 +167,9 @@ pub(super) fn resolve<'a>(name: &str, arity: usize, env: &'a Env<'a>) -> Option<
                 return Some(Resolved::Argument(body, ctx));
             }
             Binding::Functions(defs) => {
-                for (i, def) in defs.iter().enumerate().rev() {
-                    if def.name.as_str() == name && def.args.len() == arity {
-                        let ctx = frame.parent?.push(Binding::Functions(defs.get(..=i)?));
-                        return Some(Resolved::Function(def, ctx));
-                    }
+                if let Some((def, prefix, parent)) = definition(defs, name, arity, frame.parent) {
+                    let ctx = parent?.push(Binding::Functions(prefix));
+                    return Some(Resolved::Function(def, ctx));
                 }
             }
             _ => {}
@@ -425,15 +475,122 @@ fn map(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         {
             return emit(&selected?);
         }
+        return map_array(items, &mut |(item, out)| {
+            eval(filter, item, env, &mut |value| map_result(out, value.clone()))
+        }, &mut |out| emit(&Value::array(out)));
     }
     let mut out = Vec::new();
     paths::entries(input, false, &mut |_, item| {
-        eval(filter, item, env, &mut |x| {
-            out.push(x.clone());
-            Ok(())
-        })
+        eval(filter, item, env, &mut |value| map_result(&mut out, value.clone()))
     })?;
     emit(&Value::array(out))
+}
+
+// The Vec element type is opaque. Moving one value here never iterates it.
+#[inline]
+fn map_push<T: Drop>(out: &mut Vec<T>, value: T)
+    ensures whole { specs.Pushed out.old value out.new }
+{
+    out.push(value);
+}
+
+#[inline]
+fn map_result(out: &mut Vec<Value>, value: Value) -> Flow
+    ensures one { specs.Pushed out.old value out.new × result ≡ Ok tt }
+{
+    map_push(out, value);
+    Ok(())
+}
+
+// The array fallback reads each element in order. The filter can make
+// zero or many calls to map_result before returning a signal.
+#[inline]
+fn map_array<level l, T: Drop, E: Drop,
+    F: FnMut((&T, &mut Vec<T>)) -> Result<(), E> + std::marker::Unconditional,
+    G: FnMut(Vec<T>) -> Result<(), E> + std::marker::Unconditional>(
+    items: &[T], visit: &mut F, publish: &mut G,
+) -> Result<(), E>
+    where l >= 1, logic l
+    ensures collection {
+        (trace : List (specs.MapVisit T E)) × (out : List T) × (status : Result ⊤ E) ×
+        specs.MapVisits (λ f x a r b g.
+            F-FnMut.post f (record { now = x }, record { old = a; new = b }) r g)
+            items.now visit.old [] status visit.new out trace ×
+        ((V : Type 0) (view : V → T) (label : ℕ → E) (meaning : V → List (Result V (E ⊎ ℕ)))
+            (xs : List V) → items.now ≡ specs.mapView view xs →
+            specs.MapRealizes view label meaning xs [] trace →
+            (ys : List V) × out ≡ specs.mapView view ys ×
+                specs.collect label (specs.mapEvents meaning xs) [] ≡ specs.mapResult status ys) ×
+        specs.MapPublished G-FnMut.post publish.old out status result publish.new
+    }
+{
+    let mut out = Vec::new();
+    let mut rest = items;
+    'rows: loop {
+        match rest.split_first() {
+            None => break publish(out),
+            Some((item, tail)) => match visit((item, &mut out)) {
+                Ok(()) => rest = tail,
+                Err(e) => break Err(e),
+            }
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn map_collects_whole_values_before_publication() {
+    // Stop inside the second operand after a successful append.
+    let mut visited = Vec::new();
+    let mut published = Vec::new();
+    let r = map_array(&[1usize, 2, 3], &mut |(item, out)| {
+        visited.push(*item);
+        map_push(out, *item);
+        if *item == 2 { Err(37usize) } else { Ok(()) }
+    }, &mut |out| { published.push(out); Ok(()) });
+    assert_eq!(r, Err(37));
+    assert_eq!(visited, vec![1usize, 2]);
+    assert!(published.is_empty());
+
+    // One downstream call owns the whole array and can itself stop.
+    let mut nested = Vec::new();
+    let r = map_array(&[vec![1usize, 2], vec![]], &mut |(item, out)| {
+        map_push(out, item.clone());
+        Ok(())
+    }, &mut |out| {
+        nested.push(out);
+        Err(39usize)
+    });
+    assert_eq!(r, Err(39));
+    assert_eq!(nested, vec![vec![vec![1usize, 2], vec![]]]);
+
+    let mut opts = crate::cli::Options::default();
+    let runtime = Runtime::new(Vec::new(), vec![Value::Int(73)]);
+    let input = Value::array(vec![Value::Int(2), Value::Int(1), Value::Int(3)]);
+    for (source, values, expected) in [
+        ("map(if . == 1 then empty else ., [.] end)", "[2,[2],3,[3]]", Ok(None)),
+        ("[0,1] | map(if . == 0 then empty else 4,5 end)", "[4,5]", Ok(None)),
+        ("map(empty)", "[]", Ok(None)),
+        ("[] | map(error(9))", "[]", Ok(None)),
+        ("map(if . == 1 then (., error(17)) elif . == 3 then input else . end)",
+            "", Err((5, "17".to_string()))),
+        ("label $l | (map(if . == 1 then (., break $l) elif . == 3 then input else . end), 99)",
+            "", Ok(None)),
+        ("def map(f): [17]; map(error(19))", "[17]", Ok(None)),
+        ("map(.)", "[2,1,3]", Ok(None)),
+        ("{z:2,a:1} | map(., [.])", "[2,[2],1,[1]]", Ok(None)),
+    ] {
+        opts.filter = Some(source.to_string());
+        let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
+        let mut actual = String::new();
+        let status = run_cli(&expr, &input, &runtime, &mut |value| {
+            actual.push_str(&stringify(value));
+            Ok(())
+        });
+        assert_eq!(status, expected);
+        assert_eq!(actual.as_str(), values);
+    }
+    assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
 }
 
 // Each key generator contributes to one array for this row. A keyless

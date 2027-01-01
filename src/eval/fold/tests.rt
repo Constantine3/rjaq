@@ -93,3 +93,37 @@ fn other_branching_updates_keep_the_cursor() {
         assert!(uses_cursor(code, true), "{}", code);
     }
 }
+
+// Check the dispatch contract as well as a real transition from the
+// single-result tail to the depth-first replay path.
+#[test]
+#[unconfined]
+fn reduce_advances_the_current_branch() {
+    let mut calls = 0usize;
+    let mut add = |(x, acc): (&i32, &i32)| -> Result<Option<i32>, i32> {
+        calls = calls.saturating_add(1);
+        assert_eq!((*x, *acc), (2, 7));
+        Ok(Some(72))
+    };
+    assert!(matches!(reduce_turn(Ok(None), 7, &mut add), Ok(Progress::Exhausted(7))));
+    assert!(matches!(reduce_turn(Err(29), 7, &mut add), Err(29)));
+    assert!(matches!(reduce_turn(Ok(Some(2)), 7, &mut add), Ok(Progress::Tail(72))));
+    assert_eq!(calls, 1);
+    let done = reduce_turn(Ok(Some(3)), 72, &mut |_| -> Result<Option<i32>, i32> { Ok(None) });
+    assert!(matches!(done, Ok(Progress::Complete)));
+    let stopped = reduce_turn(Ok(Some(3)), 72, &mut |_| -> Result<Option<i32>, i32> { Err(17) });
+    assert!(matches!(stopped, Err(17)));
+
+    let query = "reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)";
+    assert!(uses_cursor(query, true));
+    let mut runtime = Runtime::new(Vec::new(), Vec::new());
+    runtime.null_input = true;
+    let expr = crate::parser::parse(query).unwrap();
+    let mut output = Vec::new();
+    let result = crate::eval::run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+        output.push(v.clone());
+        Ok(())
+    });
+    assert!(result.is_ok());
+    assert!(matches!(output.as_slice(), [Value::Int(3), Value::Int(-1)]));
+}

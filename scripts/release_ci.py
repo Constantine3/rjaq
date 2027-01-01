@@ -15,7 +15,7 @@ MAIN = "refs/remotes/origin/main"
 REPO = "Constantine3/rjaq"
 ASSET = "rjaq-linux-x86_64"
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
-FROZEN = (".github/workflows", "scripts", "tests", "proofs", "examples", ".gitignore", ".gitattributes",
+FROZEN = (".github/workflows", "scripts", "tests", "proofs", "specs", "examples", ".gitignore", ".gitattributes",
           ".gitmodules", ".bazel*", "BUILD*", "MODULE*", "WORKSPACE*", "*.bzl", "user.bazelrc",
           ".rattle", "out", "bazel-*", ".cargo", "rust-toolchain*")
 MEASUREMENTS = Path("out/release-measurements")

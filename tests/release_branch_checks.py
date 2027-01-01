@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ci_jobs
 import release_branch as branch
+from release_ci_checks import spec_changes
 
 
 BASE, HEAD, OTHER = "a" * 40, "b" * 40, "c" * 40
@@ -68,7 +70,9 @@ class ReleaseBranch(unittest.TestCase):
         self.jobs = dict(total_count=2, jobs=jobs)
         self.created = dict(ref=REF, object={"sha": HEAD})
         self.before_recheck = None
-        self.transport = patch.object(branch.subprocess, "run", side_effect=self.fake)
+        # Only mock the GitHub transport. Local Git comparisons use the real subprocess module.
+        transport = SimpleNamespace(run=self.fake, TimeoutExpired=subprocess.TimeoutExpired)
+        self.transport = patch.object(branch, "subprocess", transport)
         self.transport.start()
         self.addCleanup(self.transport.stop)
 
@@ -236,6 +240,20 @@ class ReleaseBranch(unittest.TestCase):
                     [{"filename": "MODULE.bazel.lock"}], [{"filename": "src/main.rt"}] * 300)
         self.reject(vars(self), "previous", self.previous + "  test do\n  end\n")
         self.reject(self.comparison["merge_base_commit"], "sha", OTHER)
+
+    def test_candidate_spec_changes(self):
+        args = SimpleNamespace(branch=NAME, sha=HEAD, pr=31, apply=True, maintainer_reviewed=False)
+        for expected, (git, base, candidate) in zip(("M", "A", "R100"), spec_changes(), strict=True):
+            status, *paths = git("diff", "--name-status", "-M100%", base, candidate).split("\t")
+            self.assertEqual(status, expected)
+            file = {"filename": paths[-1]}
+            if status == "R100":
+                file["previous_filename"] = paths[0]
+            self.comparison["files"] = [file]
+            with self.subTest(file=file):
+                with self.assertRaisesRegex(ValueError, r"frozen file in candidate: specs/"):
+                    branch.cut(args)
+        self.assertFalse(self.writes)
 
     def test_maintainer_attestation_is_explicit_and_narrow(self):
         self.pr.update(reviewDecision=None, latestOpinionatedReviews=connection([]))

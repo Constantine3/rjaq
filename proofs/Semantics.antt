@@ -1,10 +1,11 @@
 -- Finite value-level fragment of Michael Färber, arXiv:2403.20132v2,
 -- §§2.2–2.3 and §4.1, Table 5. No interpreter or generated goal imports.
--- We omit optional path provenance, divergence and external effects.
+-- Only fresh constructors model path absence. We omit divergence and external effects.
 from Prim.Native.Nat use ℕ, zero, suc
 from std.Option use Option, some, none
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
 from std.Path use ◌≡◌, refl, ap, ◌∙◌, sym, fun_ext
+from std.Logic use ◌⊎◌, ◌↔◌, inl, inr
 from std.Bool use Bool, true, false
 
 -- Specialize the success and error payloads to the same value type.
@@ -137,6 +138,37 @@ tryCatch (emit x ∷ xs) g = emit x ∷ tryCatch xs g
 tryCatch (fault e ∷ xs) g = g e
 tryCatch (jump k ∷ xs) g = jump k ∷ tryCatch xs g
 
+-- Table 5 replaces each fault with the handler stream. Table 3 appends
+-- a fresh break after that stream, then scopes a label over the result.
+-- Use none for that private break, so no existing jump can capture it.
+mod _ {A : Type 0} where
+  abbrev mark : Stream A → List (Option (Outcome A))
+  mark [] = []
+  mark (x ∷ xs) = some x ∷ mark xs
+
+  abbrev lowered : Stream A → (A → Stream A) → List (Option (Outcome A))
+  lowered [] g = []
+  lowered (emit x ∷ xs) g = some (emit x) ∷ lowered xs g
+  lowered (jump k ∷ xs) g = some (jump k) ∷ lowered xs g
+  lowered (fault e ∷ xs) g = mark (g e) ++ (none ∷ lowered xs g)
+
+  abbrev scope : List (Option (Outcome A)) → Stream A
+  scope [] = []
+  scope (none ∷ _) = []
+  scope (some x ∷ xs) = x ∷ scope xs
+
+  through-handler : (ys : Stream A) (zs : List (Option (Outcome A))) →
+      scope (mark ys ++ (none ∷ zs)) ≡ ys
+  through-handler [] zs = refl
+  through-handler (y ∷ ys) zs = rw (through-handler ys zs) refl
+
+  pub try-lowering : (xs : Stream A) (g : A → Stream A) →
+      scope (lowered xs g) ≡ tryCatch xs g
+  try-lowering [] g = refl
+  try-lowering (emit x ∷ xs) g = rw (try-lowering xs g) refl
+  try-lowering (jump k ∷ xs) g = rw (try-lowering xs g) refl
+  try-lowering (fault e ∷ xs) g = through-handler (g e) (lowered xs g)
+
 -- §4.4 reduce with one evaluated seed, a finite generator and an
 -- arbitrary update stream. Each successful branch gets the same suffix.
 abbrev pub reduce : {A : Type 0} → (A → A → Stream A) → Stream A → A → Stream A
@@ -191,24 +223,26 @@ mod _ {Number Text : Type 0} where
   abbrev pub select : Filter (Json Number Text) → Filter (Json Number Text)
   select predicate env input = pipe (predicate env input) (keep input)
 
-  abbrev pub iterate : Elements Number Text → Stream (Json Number Text)
-  iterate noElements = []
-  iterate (element x xs) = emit x ∷ iterate xs
+abbrev pub iterate : {Number Text : Type 0} → Elements Number Text → Stream (Json Number Text)
+iterate noElements = []
+iterate (element x xs) = emit x ∷ iterate xs
 
-  -- Array construction preserves order and returns the first exception.
-  -- The continuation prefixes the elements already seen.
-  abbrev pub gather : Stream (Json Number Text) →
-    (Elements Number Text → Elements Number Text) → Outcome (Json Number Text)
-  gather [] front = emit (array (front noElements))
-  gather (emit x ∷ xs) front = gather xs (λ tail. front (element x tail))
-  gather (fault e ∷ xs) _ = fault e
-  gather (jump k ∷ xs) _ = jump k
+-- Array construction preserves order and returns the first exception.
+-- The continuation prefixes the elements already seen.
+abbrev pub gather : {Number Text : Type 0} → Stream (Json Number Text) →
+  (Elements Number Text → Elements Number Text) → Outcome (Json Number Text)
+gather [] front = emit (array (front noElements))
+gather (emit x ∷ xs) front = gather xs (λ tail. front (element x tail))
+gather (fault e ∷ xs) _ = fault e
+gather (jump k ∷ xs) _ = jump k
 
-  -- map(f) = [.[] | f] on arrays. This fragment does not define object iteration.
-  abbrev pub mapArray : (Json Number Text → Stream (Json Number Text)) →
-    Elements Number Text → Stream (Json Number Text)
-  mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []
+-- map(f) = [.[] | f] on arrays (ujq/defs.jq, line 45).
+-- Object traversal is outside this rule.
+abbrev pub mapArray : {Number Text : Type 0} → (Json Number Text → Stream (Json Number Text)) →
+  Elements Number Text → Stream (Json Number Text)
+mapArray f xs = gather (pipe (iterate xs) f) (λ tail. tail) ∷ []
 
+mod _ {Number Text : Type 0} where
   pub gather-iterate : (xs : Elements Number Text) (front : Elements Number Text → Elements Number Text) →
     gather (iterate xs) front ≡ emit (array (front xs))
   gather-iterate noElements _ = refl
@@ -216,3 +250,216 @@ mod _ {Number Text : Type 0} where
 
   pub map-identity : (xs : Elements Number Text) → mapArray identity xs ≡ identity (array xs)
   map-identity xs = rw (pipe-right (iterate xs), gather-iterate xs (λ tail. tail)) refl
+
+-- A finite serial source consists of input events. A read failure denotes
+-- its own singleton fault. The observer, not this expansion, stops at it.
+abbrev pub serial : {I A : Type 0} → (I → Stream A) → List I → Stream A
+serial expand [] = []
+serial expand (x ∷ xs) = expand x ++ serial expand xs
+
+pub serial-append : {I A : Type 0} → (expand : I → Stream A) → (xs ys : List I) →
+    serial expand (xs ++ ys) ≡ serial expand xs ++ serial expand ys
+serial-append expand [] ys = refl
+serial-append expand (x ∷ xs) ys =
+    rw (serial-append expand xs ys, append_assoc (expand x) (serial expand xs) (serial expand ys)) refl
+
+-- Resolve a name by walking only the variable frames, newest first.
+-- This is independent of the representation of a name and of a value.
+abbrev pub frameValues : {K A : Type 0} → List (K × A) → Env A
+frameValues [] = []
+frameValues ((_, v) ∷ xs) = v ∷ frameValues xs
+
+abbrev pub Resolves : {K A : Type 0} → K → List (K × A) → ℕ → Type 0
+Resolves _ [] _ = ⊥
+Resolves name ((key, _) ∷ _) zero = key ≡ name
+Resolves name ((key, _) ∷ xs) (suc i) = (key ≡ name → ⊥) × Resolves name xs i
+
+-- A sibling's environment is the outer one. Only the body receives the
+-- extra slot. The outer input is passed on, even for a different value.
+pub bind-sibling : {A : Type 0} (x : A) (g h : Filter A) (env : Env A) (input : A) →
+    commaFilter (bindAs (λ _ _. identity x) g) h env input ≡
+    comma (g (x ∷ env) input) (h env input)
+bind-sibling x g h env input =
+    ap (λ ys. comma ys (h env input)) (pipe-left x (λ v. g (v ∷ env) input))
+
+-- Only a resolved slot is used in the correspondence. There is no claim
+-- about a parser error, a host variable or an unbound name.
+abbrev pub readSlot : {A : Type 0} → ℕ → Filter A
+readSlot i env _ = elim (lookup env i) [ some v ↦ identity v | none ↦ [] ]
+
+pub read-hit : {A : Type 0} (i : ℕ) (env : Env A) (x input : A) →
+    lookup env i ≡ some x → readSlot i env input ≡ identity x
+read-hit i env x input hit = rw hit refl
+
+-- Table 5 takes the current input as its seed. For the surface form
+-- with a separate initializer, evaluate it and the generator in the same
+-- environment on the same input. Only the step sees the fresh binding.
+abbrev pub reduceFilter : {A : Type 0} → Filter A → Filter A → Filter A → Filter A
+reduceFilter initial source update env input =
+    pipe (initial env input) (reduce (λ x acc. update (x ∷ env) acc) (source env input))
+
+mod _ {A : Type 0} where
+  pub reduce-current : (source update : Filter A) (env : Env A) (input : A) →
+      reduceFilter (λ _. identity) source update env input ≡
+          reduce (λ x acc. update (x ∷ env) acc) (source env input) input
+  reduce-current source update env input =
+      pipe-left input (reduce (λ x acc. update (x ∷ env) acc) (source env input))
+
+  pub reduce-empty : (step : A → A → Stream A) (acc : A) →
+      reduce step [] acc ≡ identity acc
+  reduce-empty step acc = refl
+
+  pub reduce-bound : (update : Filter A) (env : Env A) (x : A) (xs : Stream A) (acc : A) →
+      reduce (λ y state. update (y ∷ env) state) (emit x ∷ xs) acc ≡
+          pipe (update (x ∷ env) acc) (reduce (λ y state. update (y ∷ env) state) xs)
+  reduce-bound update env x xs acc = refl
+
+  pub reduce-drop : (step : A → A → Stream A) (x : A) (xs : Stream A) (acc : A) →
+      step x acc ≡ [] → reduce step (emit x ∷ xs) acc ≡ []
+  reduce-drop step x xs acc empty-step = ap (λ ys. pipe ys (reduce step xs)) empty-step
+
+-- §2.2 and Table 5. A newly constructed result has no input location.
+-- Even an empty path (the input itself) is a different observation.
+abbrev pub fresh : {A : Type 0} → A → Stream A × Option (List A)
+fresh v = (emit v ∷ [], none)
+
+-- Each key starts its own value stream. The row can be empty, and values
+-- (including nested containers) stay intact. Pair before constructing the
+-- one-field object, which requires a string key in the JSON fragment.
+abbrev pub fieldRow : {K V : Type 0} → K → List V → List (K × V)
+fieldRow k [] = []
+fieldRow k (v ∷ vs) = (k, v) ∷ fieldRow k vs
+
+abbrev pub fieldProduct : {K V : Type 0} → List K → (K → List V) → List (K × V)
+fieldProduct [] rows = []
+fieldProduct (k ∷ ks) rows = fieldRow k (rows k) ++ fieldProduct ks rows
+
+abbrev pub obj1 : {N S : Type 0} → Json N S → Json N S → Json N S → Outcome (Json N S)
+obj1 (string k) v _ = emit (object (field k v noFields))
+obj1 _ _ bad = fault bad
+
+-- Only a resolved empty or a scalar literal in the right arm of //
+-- is a constant default. An identity there can inspect any sibling.
+
+abbrev pub constantDefault : {F A : Type 0} →
+    F → (A → F) → (A → Type 0) → F → Type 0
+constantDefault nil literal scalar right =
+    right ≡ nil ⊎ ((v : _) × right ≡ literal v × scalar v)
+
+abbrev pub Chosen : {K : Type 0} → K → K → Bool → Type 0
+Chosen wanted key retained = retained ≡ true ↔ key ≡ wanted
+
+-- A finite object in lookup order. The final bit is an observation of
+-- the reader, ignored by the full-record reference. Key equality is a
+-- separate input, specified independently of that bit.
+abbrev pub Members : Type 0 → Type 0 → Type 0
+Members K A = List (K × A × Bool)
+
+abbrev pub Mask : {K A : Type 0} → K → Members K A → Type 0
+Mask wanted [] = Unit {0}
+Mask wanted ((key, _, kept) ∷ rest) = Chosen wanted key kept × Mask wanted rest
+
+abbrev pub retain : {K A : Type 0} → Members K A → Members K A
+retain [] = []
+retain ((key, v, true) ∷ rest) = (key, v, true) ∷ retain rest
+retain ((_, _, false) ∷ rest) = retain rest
+
+abbrev pub fieldValue : {K A : Type 0} → (K → Bool) → Members K A → Option A
+fieldValue matches [] = none
+fieldValue matches ((key, v, _) ∷ rest) =
+    elim (matches key) [ true ↦ some v | false ↦ fieldValue matches rest ]
+
+abbrev pub withDefault : {A : Type 0} → (A → Bool) → Option A → Option A → Option A
+withDefault truth none fallback = fallback
+withDefault truth (some v) fallback = elim (truth v) [ true ↦ some v | false ↦ fallback ]
+
+no-hit : (b : Bool) → (b ≡ true → false ≡ true) → b ≡ false
+no-hit true contra = sym (contra refl)
+no-hit false _ = refl
+
+mod _ {K A : Type 0} (wanted : K) (matches : K → Bool)
+    (exact : (key : K) → Chosen wanted key (matches key)) where
+
+  pub retained-field : (row : Members K A) → Mask wanted row →
+      fieldValue matches (retain row) ≡ fieldValue matches row
+  retained-field [] _ = refl
+  retained-field ((key, v, true) ∷ rest) (here, tail) =
+      rw ((exact key).1 (here.0 refl)) refl
+  retained-field ((key, v, false) ∷ rest) (here, tail) =
+      let miss = no-hit (matches key) (λ hit. here.1 ((exact key).0 hit)) in
+      rw miss (retained-field rest tail)
+
+-- Interpret only this resolved right operand. The payload of a fixed
+-- literal belongs to this occurrence, independent of the input record.
+abbrev pub fieldDefault : {K A : Type 0} → (K → Bool) → (A → Bool) →
+    (Members K A → Option A) → Members K A → Option A
+fieldDefault matches truth fallback row =
+    withDefault truth (fieldValue matches row) (fallback row)
+
+mod _ {K A F V : Type 0} (wanted : K) (matches : K → Bool)
+    (exact : (key : K) → Chosen wanted key (matches key))
+    (nil : F) (literal : V → F) (scalar : V → Type 0) (right : F)
+    (truth : A → Bool) (fallback : Members K A → Option A)
+    (omits : right ≡ nil → (row : Members K A) → fallback row ≡ none)
+    (fixed : (v : V) → right ≡ literal v → scalar v →
+        (a : A) × ((row : Members K A) → fallback row ≡ some a)) where
+
+  fallback-stable : constantDefault nil literal scalar right → (row : Members K A) →
+      fallback (retain row) ≡ fallback row
+  fallback-stable (inl absent) row = omits absent (retain row) ∙ sym (omits absent row)
+  fallback-stable (inr (v, same, allowed)) row =
+      let (_, gives) = fixed v same allowed in gives (retain row) ∙ sym (gives row)
+
+  pub project-default : constantDefault nil literal scalar right → (row : Members K A) →
+      Mask wanted row → fieldDefault matches truth fallback (retain row) ≡ fieldDefault matches truth fallback row
+  project-default accepted row mask =
+      rw (retained-field wanted matches exact row mask, fallback-stable accepted row) refl
+
+-- Ordered workers are a refinement of serial evaluation. A live slot is
+-- observed only at the front. A failed or bounded reply leaves its first
+-- unfinished input and every later speculation to one serial suffix.
+abbrev pub ordered : {A : Type 0} → (ℕ → List A) → List ℕ → List A → List A
+ordered batch [] suffix = suffix
+ordered batch (i ∷ rest) suffix = batch i ++ ordered batch rest suffix
+
+-- §5.3, Table 7. For a successful indexed update, a stream contributes
+-- its first value or no value. An absent index is outside this fragment.
+abbrev pub firstChoice : {A : Type 0} → List A → Option A
+firstChoice [] = none
+firstChoice (x ∷ _) = some x
+
+abbrev pub replaceHead : {A : Type 0} → List A → Option A → List A
+replaceHead xs none = xs
+replaceHead xs (some y) = y ∷ xs
+
+abbrev pub editAt : {A : Type 0} → List A → ℕ → (A → Option A) → Option (List A)
+editAt [] _ _ = none
+editAt (x ∷ xs) zero choose = some (replaceHead xs (choose x))
+editAt (x ∷ xs) (suc i) choose = elim (editAt xs i choose) [
+    none ↦ none | some ys ↦ some (x ∷ ys) ]
+
+-- Comma composes updates. Every index is interpreted in the new array,
+-- even when two consecutive selectors have the very same index.
+abbrev pub update : {A : Type 0} → List A → List ℕ → (A → Option A) → Option (List A)
+update xs [] _ = some xs
+update xs (i ∷ rest) choose = elim (editAt xs i choose) [
+    none ↦ none | some ys ↦ update ys rest choose ]
+
+-- A definition captures the prefix ending in itself and the outer
+-- environment. Any later binding of the same symbol would shadow it.
+abbrev pub Shadows : {D K : Type 0} → (D → K) → K → List D → Type 0
+Shadows key name [] = ⊥
+Shadows key name (d ∷ ds) = key d ≡ name ⊎ Shadows key name ds
+
+abbrev pub Captured : {D K P : Type 0} → (D → K) → K → List D → P → D → List D → P → Type 0
+Captured key name defs outer selected prefix parent =
+    (before later : _) × key selected ≡ name × prefix ≡ before ++ (selected ∷ []) ×
+    defs ≡ prefix ++ later × (Shadows key name later → ⊥) × parent ≡ outer
+
+-- Table 5, def and call. One resolved nullary filter under its original
+-- lexical closure. At rank suc n a successful finite prefix precedes the
+-- one self-call of rank n. Rank zero evaluates the terminal filter.
+-- A can be an Outcome, keeping faults and jumps in the terminal stream.
+abbrev pub recursion : {S A : Type 0} → S → (S → List A) → (ℕ → S → List A) → ℕ → List A
+recursion lexical base step zero = base lexical
+recursion lexical base step (suc n) = step n lexical ++ recursion lexical base step n
