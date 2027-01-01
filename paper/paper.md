@@ -333,6 +333,20 @@ The [inventory](../scripts/semantic-rules.json) counts language rules and refine
 Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
 A model alone earns no credit. We count function contracts separately.
 
+<!-- paper:printed -->
+Candidates for direct correspondence cover 0/9 contexts in Lemma 3.2, 4/25 evaluation rules in Table 5, 0/7 properties in Table 6 and 0/14 update rules in Table 7. The groups overlap.
+<!-- /paper:printed -->
+
+The [printed rows](../scripts/printed-rules.json) include the final catch-all
+update rule. Identity, comma, pipe and single-variable binding meet the
+evaluation criteria under the premises above. The terminal projection
+requires rejection of faults and jumps. Handling the first error leaves
+the intermediate per-error rule open. Extracting a binding also needs
+the outer traversal premise of Lemma 3.2. On `0`, moving `(1,error("x"),2)`
+outside `?` into a binding preserves the output `1` but changes exit 0 to 5.
+Each direct row needs its own equation, live obligation, native trace,
+CLI regression and rejected compiling control before `core` reports it.
+
 The [static validator](../src/validate.rt) checks a separate condition from
 [Appendix B](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/wf.md).
 On the resolved [`Fragment`](../specs/Lib.antt), `visit` accepts exactly the expressions

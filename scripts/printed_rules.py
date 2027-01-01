@@ -1,0 +1,302 @@
+"""Review printed obligations independently of the initial semantic inventory."""
+import ast
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+
+import contract_coverage as rt
+import native_loss
+import semantic_coverage as sc
+from semantic_coverage import require
+
+MANIFEST = "scripts/printed-rules.json"
+CHECKER = "scripts/printed_rules.py"
+PAGES = ("docs/semantics.md", "docs/semantics.zh-CN.md")
+INPUTS = (MANIFEST, CHECKER, *PAGES)
+
+# Pin only the bibliographic source and the ordered (ID, meaning, issue)
+# projection. Progress on an obligation cannot change that projection.
+SOURCES = {
+    "lemma": (9, "2971e2a30c40ff2bfe2aec9f543e1fee360d99c9a37ff7ed64064345cdd8e8bf"),
+    "eval": (25, "28646ec0f14c7772b821d9377259544e77183fdd37185066378d0a92818bfbe1"),
+    "law": (7, "1fc60f937225ec174ae8bc252cb7572b158467e9b0bfb0bd90b5880dcfa3429c"),
+    "update": (14, "d7a14b7b4d0a561e6055cacb275aefef46f0102fe5d1199214c8ee2129938d28"),
+}
+
+# Only these correspondences have production checks. Derived filters,
+# helpers and restricted first-error lowering cannot supply another row.
+DIRECT = {
+    "eval.identity": "jq.identity",
+    "eval.comma": "jq.comma",
+    "eval.pipe": "jq.pipe",
+    "eval.bind": "bindAs",
+}
+BIND_TESTS = ("eval::binding_preserves_input_and_cancels_source",
+              "eval::binding_product_can_resume_or_stop_at_a_fault")
+BIND_CONTROL = "local.binding2/bound-as-input"
+
+
+def source_digest(section):
+    rows = [[row[k] for k in ("id", "meaning", "issue")] for row in section["rows"]]
+    payload = json.dumps({**section, "rows": rows}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256(payload.encode()).hexdigest()
+
+
+def parse(raw):
+    doc = json.loads(raw, object_pairs_hook=sc.unique)
+    require(isinstance(doc, dict) and set(doc) == {"schema", "sections"}
+            and type(doc["schema"]) is int and doc["schema"] == 1
+            and isinstance(doc["sections"], list) and all(isinstance(s, dict) for s in doc["sections"])
+            and [s.get("id") for s in doc["sections"]] == list(SOURCES), f"invalid sections in {MANIFEST}")
+    seen = set()
+    for section in doc["sections"]:
+        key = section["id"]
+        size, digest = SOURCES[key]
+        rows = section.get("rows")
+        require(isinstance(rows, list) and len(rows) == size, f"{key} needs {size} printed rows")
+        for row in rows:
+            fields = {"id", "meaning", "issue", "status"}
+            require(isinstance(row, dict) and fields <= row.keys(), f"invalid {key} row")
+            name, state = row["id"], row["status"]
+            require(isinstance(name, str) and name not in seen, f"duplicate or invalid printed ID {name!r}")
+            seen.add(name)
+            require(state in ("open", "partial", "direct"), f"invalid status for {name}")
+            if state == "direct":
+                fields.update(("proof", "premises", "signals"))
+                require(name in DIRECT and row.get("proof") == DIRECT[name], f"unsupported binding for {name}")
+            elif state == "partial":
+                fields.add("limit")
+            require(set(row) == fields and type(row["issue"]) is int
+                    and all(isinstance(row[k], str) and row[k].strip() for k in fields - {"issue"}),
+                    f"unexpected or incomplete evidence for {name}")
+        require(source_digest(section) == digest, f"{key} changed source, order, meaning or issue")
+    return doc["sections"]
+
+
+def counts(sections):
+    return {s["id"]: (sum(r["status"] == "direct" for r in s["rows"]), len(s["rows"])) for s in sections}
+
+
+def summary(sections, zh=False):
+    lemma, evaluation, law, update = (f"{n}/{total}" for n, total in counts(sections).values())
+    if zh:
+        return (f"直接对应的候选项在引理 3.2 的上下文中占 {lemma}，在表 5 的求值规则中占 {evaluation}，"
+                f"在表 6 的性质中占 {law}，在表 7 的更新规则中占 {update}。各组范围重叠，分别统计。")
+    return (f"Candidates for direct correspondence cover {lemma} contexts in Lemma 3.2, "
+            f"{evaluation} evaluation rules in Table 5, {law} properties in Table 6 and "
+            f"{update} update rules in Table 7. The groups overlap.")
+
+
+@dataclass
+class Review:
+    sections: list
+    evidence: dict
+    examples: tuple
+
+    def additional_replays(self):
+        item = self.evidence["eval.bind"]
+        return dict(extra_tests=item["tests"], extra_cases=[item["replay"]])
+
+    def report(self, *, verified=False):
+        label = "Verified printed correspondences" if verified else "Printed candidates"
+        return "\n".join(f"{label} for {s['name']}: {n}/{total}."
+                         for s, (n, total) in zip(self.sections, counts(self.sections).values(), strict=True))
+
+    def index(self):
+        return {"counts": {key: dict(direct=n, total=total) for key, (n, total) in counts(self.sections).items()},
+                "bindings": self.evidence}
+
+
+def controls(raw, evidence):
+    # Read IDs and destinations as data. Run the actual edits only in core.
+    try:
+        tree = ast.parse(raw)
+    except SyntaxError as error:
+        raise ValueError(f"invalid mutation source: {error}") from error
+
+    def assignment(name):
+        nodes = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+        require(len(nodes) == 1, f"expected one mutation {name}")
+        return nodes[0]
+
+    targets = assignment("TARGETS")
+    require(isinstance(targets, ast.Dict), "expected literal mutation targets")
+    paths = sc.unique((ast.literal_eval(k), ast.literal_eval(v)) for k, v in zip(targets.keys, targets.values))
+    local = ast.literal_eval(assignment("LOCAL"))
+    variants = assignment("MUTANTS")
+    require(isinstance(variants, ast.List) and all(isinstance(t, ast.Tuple) and len(t.elts) == 4
+                                                 for t in variants.elts), "expected literal mutation rows")
+    labels = [(ast.literal_eval(t.elts[0]), ast.literal_eval(t.elts[1])) for t in variants.elts]
+    for row, item in evidence.items():
+        for control in item["controls"]:
+            key, _, label = control.partition("/")
+            namespace, _, kind = key.partition(".")
+            require((kind in local) == (namespace == "local") and labels.count((kind, label)) == 1
+                    and paths.get(kind) == (item["file"], "eval-" + item["function"],
+                                            "returns-clause-" + item["clause"]),
+                    f"{row} missing or misdirected control {control}")
+
+
+def binding(declarations, native, model, bridge, examples):
+    # The printed binding row is independent of the 13 initial IDs. Inspect
+    # the whole route, including the original input and the lexical frame.
+    path = "src/eval.rt"
+    header, body = declarations[path, "bind_step"]
+    required = rt.tokens("""
+        ensures scoped {
+            ((v : _) → item ≡ Ok v → F-FnMut.post next.old (Ok ((context, input), v)) result next.new) ×
+            ((s : _) → item ≡ Err s → F-FnMut.post next.old (Err s) result next.new)
+        }
+    """)
+    require(header[-len(required):] == required and body == rt.tokens("""
+        { match item {
+            Ok(value) => next(Ok(((context, input), value))),
+            Err(signal) => next(Err(signal)),
+        } }
+    """)[0], "eval.bind must preserve the exact packet and consumer result")
+    sc.dispatch(declarations, path, "eval", """
+        Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
+            bind_step((pat, env, body.as_ref()), input, Ok(v), &mut |request: Result<_, Signal>| {
+                let (((pattern, outer, filter), original), value) = request?;
+                bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, emit))
+            })
+        }),
+    """)
+    sc.dispatch(declarations, "src/eval/product.rt", "each", """
+        Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
+            bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                Ok((((pattern, outer, filter), original), value)) =>
+                    bind(pattern, value, outer, &mut |ctx| each(filter, original, ctx, emit)),
+                Err(signal) => emit(Err(signal)),
+            })
+        }),
+    """)
+    sc.dispatch(declarations, path, "bind_in",
+                "Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),", subject="pat")
+    require(declarations[path, "bind"][1] == rt.tokens("{ bind_in(pat, v, env, env, body) }")[0]
+            and declarations[path, "impl < 'a > Env < 'a >::push"][1] == rt.tokens(
+                "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0],
+            "eval.bind must install one fresh frame in the outer environment")
+
+    _, equation = sc.definition(model, "bindAs", r" : \{A : Type 0\} → Filter A → Filter A → Filter A")
+    target = "eval-bind_step-returns-clause-scoped"
+    _, proof = sc.definition(bridge, target, r" \{𝓁\} : " + target + r"-goal \{𝓁\}")
+    require(equation == "bindAs f g env input = pipe (f env input) (λ x. g (x ∷ env) input)"
+            and any(line.startswith("from Rattle.rjaq.crate.proofs.Semantics use ")
+                    and "bindAs" in line.split(" use ")[1].replace(",", " ").split() for line in bridge)
+            and any(line.startswith("from Rattle.rjaq.crate.needs use ")
+                    and target + "-goal" in line.split(" use ")[1].replace(",", " ").split() for line in bridge)
+            and "Run consume (bindAs (λ _ _. Request value signal it.args.item ∷ xs) "
+                "(body it.args.context) env (input it.args.input)) it.args.next.old answer last" in proof
+            and "route-pipe g.F-FnMut.post right it.args.item it.args.next.old it.args.next.new" in proof
+            and "in read-route g.F-FnMut.post right it.args.item" in proof
+            and "(observed (Result ((g.C.Value × g.T.Value) × g.T.Value) g.S.Value)" in proof
+            and "(λ _. readSlot 0) (Packet g.F-FnMut.post)" in proof,
+            "eval.bind needs the original input, independent equation and checked production obligation")
+    require(any("run-bind : " in b and "Run post (bindAs source body env input) start answer last" in b
+                and "run-bind = run-pipe (context, input) raised label send post "
+                    "(λ v. body (v ∷ env) input) success failure transfer (source env input)" in b
+                for b in bridge)
+            and any("run-bind-eval : " in b and "run-pipe-prefix post failed broke (source env input)" in b
+                    and "(run-bind context input env (λ _ _. observe (source env input)) body" in b
+                    and "(failed : (h k : H) (e : A) → post h (fault e) (Ok tt) k → ⊥)" in b
+                    and "(broke : (h k : H) (n : ℕ) → post h (jump n) (Ok tt) k → ⊥)" in b
+                    for b in bridge), "eval.bind needs the continuing stream and the terminal prefix")
+    statement, term = sc.witness(bridge, "bind-continues")
+    require(statement.endswith("(emit 10 ∷ emit 1 ∷ fault 17 ∷ jump 31 ∷ emit 10 ∷ emit 2 ∷ [])")
+            and "run-bind " in term, "eval.bind needs its fault and jump witness")
+    for name, call, checks in [
+        (BIND_TESTS[0], "eval", """
+            assert_eq!(outputs, vec![10, 1, 10, 2, 1]);
+            assert!(matches!(stopped, Err(Signal::Stop(37))));
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+        """),
+        (BIND_TESTS[1], "each", """
+            assert_eq!(output, vec![11, -1, 12]);
+            assert_eq!(output, vec![11, -1]);
+            assert!(matches!(flow, Err(Signal::Stop(37))));
+        """),
+    ]:
+        test = native.get(tuple(("rjaq::" + name).rsplit("::", 1)))
+        require(test and sc.calls(test.body, call) and set(native_loss.checks(rt.tokens(checks))) <= test.calls.keys(),
+                f"eval.bind missing concrete native trace {name}")
+    require({("(1,2) as $x | [.,$x]", b"10\n", b"[10,1]\n[10,2]\n"),
+             ('((1,error("E"),2) as $x | . + $x) + 0', b"10\n", b"11\n", "-c", 5, b'Error: "E"\n'),
+             ("label $o | (1,break $o,2) as $x | . + $x", b"10\n", b"11\n"),
+             ('first((1, error("late")) as $x | . + $x)', b"10\n", b"11\n")} <= set(examples),
+            "eval.bind needs CLI input, fault, jump and cancellation regressions")
+    require(BIND_CONTROL in sc.LOCAL_CONTROLS, "eval.bind missing bound-as-input control")
+    return dict(file=path, function="bind_step", clause="scoped", model="bindAs", tests=list(BIND_TESTS),
+                replay="eval.bind", cases=len(examples), controls=[BIND_CONTROL])
+
+
+def review(data, sources, rules):
+    sections = parse(data[MANIFEST])
+    for zh, page in enumerate(PAGES):
+        lines = data[page].decode().splitlines()
+        prefix = "直接对应的候选项" if zh else "Candidates for direct correspondence"
+        require([line for line in lines if line.startswith(prefix)] == [summary(sections, zh)],
+                f"stale printed counts in {page}")
+    direct = {r["id"]: r for s in sections for r in s["rows"] if r["status"] == "direct"}
+    require(direct.keys() == DIRECT.keys(), "missing reviewed printed correspondence")
+    extra = sc.cases(data[sc.REPLAY], "PRINTED_CASES")
+    require(set(extra) == {"eval.bind"}, "expected exactly the printed binding replays")
+    evidence = {}
+    for key, row in direct.items():
+        if key == "eval.bind":
+            declarations = {}
+            rt.inventory_sources(sources, declarations=declarations)
+            item = binding(declarations, native_loss.inventory(sources), sc.blocks(data[sc.MODEL]),
+                           sc.blocks(data[sc.BRIDGE]), extra[key])
+        else:
+            # The initial checker has already validated the precise equation,
+            # live arm, generated proof and concrete witnesses for these IDs.
+            reference = row["proof"]
+            rule = rules.get(reference)
+            require(rule and rule.full and rule.binding and rule.evidence and rule.examples and sc.CONTROLS[reference],
+                    f"{key} requires a complete {reference} correspondence")
+            b = rule.binding
+            item = dict(file=b["file"], function=b["function"], clause=b["clause"], model=b["model"]["name"],
+                        tests=[b["test"]], replay=reference, cases=len(rule.examples),
+                        controls=[f"{reference}/{label}" for label in sc.CONTROLS[reference]])
+        evidence[key] = dict(**item, premises=row["premises"], signals=row["signals"])
+    controls(data[sc.MUTATIONS], evidence)
+    return Review(sections, evidence, tuple(extra["eval.bind"]))
+
+
+def checkout(root):
+    data, sources = sc.read_checkout(root, sc.INPUTS + INPUTS)
+    rules = sc.inventory(data, sources)
+    return rules, review(data, sources, rules)
+
+
+def compare(before, after):
+    if after is None:
+        require(before is None, f"removed {MANIFEST}")
+        return []
+    previous = {}
+    if before:
+        for old_section, section in zip(before.sections, after.sections, strict=True):
+            require(source_digest(old_section) == source_digest(section), "changed printed source or row identity")
+            for old, new in zip(old_section["rows"], section["rows"], strict=True):
+                name = old["id"]
+                if old["status"] == "direct":
+                    require(old == new, f"{name} lost its reviewed premises or binding")
+                    prior, current = before.evidence[name], after.evidence[name]
+                    require(all(current[k] == v for k, v in prior.items() if k not in ("cases", "tests", "controls"))
+                            and set(prior["tests"]) <= set(current["tests"])
+                            and set(prior["controls"]) <= set(current["controls"]),
+                            f"{name} changed production evidence")
+                if old["status"] == "partial":
+                    require(new["status"] != "open", f"{name} lost partial evidence")
+        require(set(before.examples) <= set(after.examples), "eval.bind lost CLI evidence")
+        previous = counts(before.sections)
+    changes = []
+    for s, (n, total) in zip(after.sections, counts(after.sections).values(), strict=True):
+        key = s["id"]
+        old, size = previous.get(key, (0, total))
+        require(n >= old and total == size, f"{key} reduced printed coverage")
+        base = f"{old}/{size}" if before else "untracked"
+        changes.append(f"Printed candidates for {s['name']}: {base} -> {n}/{total}.")
+    return changes

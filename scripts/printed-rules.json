@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "sections": [
+    {
+      "id": "lemma",
+      "source": "https://arxiv.org/pdf/2302.10576v1#page=6",
+      "name": "Lemma 3.2",
+      "rows": [
+        {"id": "lemma.pipe", "issue": 848, "meaning": "Extract the input of a pipe", "status": "open"},
+        {"id": "lemma.bind", "issue": 848, "meaning": "Extract the source of a binding", "status": "open"},
+        {"id": "lemma.product", "issue": 849, "meaning": "Extract the left operand of a Cartesian operation", "status": "open"},
+        {"id": "lemma.optional", "issue": 854, "meaning": "Extract the operand of an optional filter", "status": "open"},
+        {"id": "lemma.and", "issue": 850, "meaning": "Extract the first conjunct", "status": "open"},
+        {"id": "lemma.or", "issue": 850, "meaning": "Extract the first disjunct", "status": "open"},
+        {"id": "lemma.if", "issue": 850, "meaning": "Extract the condition", "status": "open"},
+        {"id": "lemma.index", "issue": 838, "meaning": "Extract a computed index", "status": "open"},
+        {"id": "lemma.initializer", "issue": 853, "meaning": "Extract a fold initializer", "status": "open"}
+      ]
+    },
+    {
+      "id": "eval",
+      "source": "https://arxiv.org/pdf/2403.20132v2#page=11",
+      "name": "Table 5",
+      "rows": [
+        {"id": "eval.literal", "issue": 846, "meaning": "Emit a number or string", "status": "partial", "limit": "One constructor callback, assuming the supplied token"},
+        {
+          "id": "eval.identity", "issue": 815, "meaning": "Emit the input", "status": "direct",
+          "proof": "jq.identity", "premises": "Resolved identity and one opaque input",
+          "signals": "One visit preserves the consumer state transition and its exact return signal"
+        },
+        {"id": "eval.descent", "issue": 812, "meaning": "Enumerate a value before its descendants", "status": "open"},
+        {"id": "eval.variable", "issue": 837, "meaning": "Emit a bound value", "status": "partial", "limit": "Nearest-frame lookup leaves emission open"},
+        {"id": "eval.empty-array", "issue": 846, "meaning": "Construct an empty array", "status": "partial", "limit": "Collection assumes the operand stream and representation"},
+        {"id": "eval.empty-object", "issue": 846, "meaning": "Construct an empty object", "status": "partial", "limit": "Field insertion leaves initial construction open"},
+        {"id": "eval.array", "issue": 846, "meaning": "Collect a filter into an array", "status": "partial", "limit": "Collection assumes a faithful element trace"},
+        {"id": "eval.object", "issue": 846, "meaning": "Construct a single field", "status": "partial", "limit": "Key and insertion obligations assume the enumeration order"},
+        {"id": "eval.arithmetic", "issue": 849, "meaning": "Apply a fallible binary arithmetic operator", "status": "open"},
+        {"id": "eval.comparison", "issue": 849, "meaning": "Compare two values", "status": "open"},
+        {"id": "eval.negation", "issue": 849, "meaning": "Negate a value", "status": "open"},
+        {
+          "id": "eval.comma", "issue": 817, "meaning": "Concatenate results in order", "status": "direct",
+          "proof": "jq.comma", "premises": "Finite recursive visits realize both operands on the original input",
+          "signals": "A rejecting consumer cancels the suffix and preserves the first rejection"
+        },
+        {
+          "id": "eval.pipe", "issue": 818, "meaning": "Expand each success on its value", "status": "direct",
+          "proof": "jq.pipe", "premises": "Finite ordered operand visits and faithful dispatch on the ordinary evaluator paths",
+          "signals": "Intermediate faults and jumps retain their positions. Prefix truncation requires a consumer that stops on both"
+        },
+        {"id": "eval.fallback", "issue": 850, "meaning": "Choose the right branch when the filtered left stream is empty", "status": "open"},
+        {
+          "id": "eval.bind", "issue": 837, "meaning": "Extend scope while retaining the input", "status": "direct",
+          "proof": "bindAs", "premises": "One resolved variable, faithful lexical frames and finite recursive source and body visits",
+          "signals": "A product consumer may continue on a fault or jump. Ordinary evaluation requires rejection of both and preserves the cancellation point"
+        },
+        {"id": "eval.catch", "issue": 854, "meaning": "Handle each error in the intermediate stream", "status": "partial", "limit": "#827 checks the first error under fresh-label lowering only"},
+        {"id": "eval.label", "issue": 854, "meaning": "Allocate a fresh label and delimit matching jumps", "status": "open"},
+        {"id": "eval.break", "issue": 854, "meaning": "Emit a jump to a bound label", "status": "open"},
+        {"id": "eval.if", "issue": 850, "meaning": "Select a branch by truthiness", "status": "open"},
+        {"id": "eval.position", "issue": 851, "meaning": "Read a required or optional position", "status": "partial", "limit": "#881 checks a prepared key read only"},
+        {"id": "eval.reduce", "issue": 853, "meaning": "Reduce from the input", "status": "partial", "limit": "#821 covers finite direct branches only"},
+        {"id": "eval.foreach", "issue": 853, "meaning": "Project intermediate fold states", "status": "open"},
+        {"id": "eval.definition", "issue": 847, "meaning": "Introduce a recursive filter definition", "status": "partial", "limit": "#826 assumes a resolved nullary tail call with a decreasing measure"},
+        {"id": "eval.call", "issue": 847, "meaning": "Call a filter with filter arguments", "status": "partial", "limit": "#826 excludes general arguments and recursion"},
+        {"id": "eval.update", "issue": 855, "meaning": "Use the right filter as updater", "status": "partial", "limit": "#825 handles fixed valid array indices only"}
+      ]
+    },
+    {
+      "id": "law",
+      "source": "https://arxiv.org/pdf/2403.20132v2#page=17",
+      "name": "Table 6",
+      "rows": [
+        {"id": "law.empty", "issue": 855, "meaning": "An empty selector preserves the input", "status": "open"},
+        {"id": "law.identity", "issue": 855, "meaning": "Updating the root applies the updater", "status": "open"},
+        {"id": "law.pipe", "issue": 855, "meaning": "Compose selectors by nesting updates", "status": "open"},
+        {"id": "law.comma", "issue": 855, "meaning": "Compose successive updates in order", "status": "partial", "limit": "#825 proves a fixed-index specialization only"},
+        {"id": "law.bind", "issue": 858, "meaning": "Compose an update for each bound value", "status": "open"},
+        {"id": "law.if", "issue": 857, "meaning": "Move the update into the selected branch", "status": "open"},
+        {"id": "law.fallback", "issue": 857, "meaning": "Choose an update by the first truthy result", "status": "open"}
+      ]
+    },
+    {
+      "id": "update",
+      "source": "https://arxiv.org/pdf/2403.20132v2#page=17",
+      "name": "Table 7",
+      "rows": [
+        {"id": "update.identity", "issue": 855, "meaning": "Apply the updater to the root", "status": "open"},
+        {"id": "update.descent", "issue": 839, "meaning": "Update descendants before the root", "status": "open"},
+        {"id": "update.pipe", "issue": 855, "meaning": "Pass a nested update through a pipe", "status": "open"},
+        {"id": "update.comma", "issue": 855, "meaning": "Feed each left result to the right update", "status": "partial", "limit": "#825 assumes fixed valid array indices"},
+        {"id": "update.fallback", "issue": 857, "meaning": "Select the target after filtering the left stream", "status": "open"},
+        {"id": "update.position", "issue": 856, "meaning": "Edit a required or optional position", "status": "partial", "limit": "#825 covers a single kind of position"},
+        {"id": "update.bind", "issue": 858, "meaning": "Fold scoped updates over the source", "status": "open"},
+        {"id": "update.if", "issue": 857, "meaning": "Update the branch selected by a bound condition", "status": "open"},
+        {"id": "update.break", "issue": 844, "meaning": "Propagate a lexical jump from the update target", "status": "partial", "limit": "The resolved transfer leaves general label lookup open"},
+        {"id": "update.reduce", "issue": 859, "meaning": "Update through reduction", "status": "open"},
+        {"id": "update.foreach", "issue": 859, "meaning": "Update through a projecting fold", "status": "open"},
+        {"id": "update.definition", "issue": 858, "meaning": "Introduce a recursive update definition", "status": "open"},
+        {"id": "update.call", "issue": 858, "meaning": "Call a filter in update position", "status": "open"},
+        {"id": "update.other", "issue": 856, "meaning": "Reject every remaining target form", "status": "open"}
+      ]
+    }
+  ]
+}

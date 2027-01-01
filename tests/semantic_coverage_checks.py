@@ -805,6 +805,16 @@ class Dispatch(unittest.TestCase):
         for script in ("semantic_coverage", "contract_coverage", "native_loss"):
             name = f"scripts/{script}.py"
             shutil.copy(ROOT / name, self.root / name)
+        # This two-leaf fixture predates the printed tables. The full
+        # checkout and its extra replay are tested in printed_rules_checks.
+        self.put("scripts/printed_rules.py", b"""import semantic_coverage
+class Fixture:
+    def index(self): return {}
+    def report(self, *, verified): return ""
+    def additional_replays(self): return {}
+def checkout(root):
+    return semantic_coverage.checkout(root), Fixture()
+""")
 
         def run(*args, fail=False):
             result = subprocess.run([sys.executable, "-B", "scripts/semantic_coverage.py", *args],

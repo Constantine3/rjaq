@@ -1122,6 +1122,8 @@ def offline_steps(work):
             raise AssertionError("ci.sh check skipped the contract inventory")
         if "Semantic candidates" not in log or "Verified semantic" in log:
             raise AssertionError("check must report candidates only")
+        if log.count("Printed candidates for ") != 4 or "Verified printed" in log:
+            raise AssertionError("check must report four separate printed candidate counts")
         if "Paper evidence, tables and figures match" not in log:
             raise AssertionError("ci.sh check skipped paper validation")
         rules = work / "scripts/semantic-rules.json"
@@ -1212,7 +1214,8 @@ def offline_steps(work):
         "benchmark_release_checks.py", "benchmark_snapshot_checks.py", "paper_checks.py",
         "changelog_merge_checks.py",
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
-        "contract_checks.py", "semantic_coverage_checks.py", "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
+        "contract_checks.py", "semantic_coverage_checks.py", "printed_rules_checks.py",
+        "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
         check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",

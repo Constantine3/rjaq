@@ -9,6 +9,7 @@ import sys
 import benchmark_history
 import benchmark_latency
 import doc_pairs
+import printed_rules
 import semantic_coverage as semantics
 from stable_evidence import WORKLOADS, load_comparison, read_json, require, sha
 
@@ -18,7 +19,7 @@ BIB = "paper/references.bib"
 WORKERS = Path("docs/benchmarks/jsonl-threads")
 METRICS = ("wall_ns", "first_record_ns", "peak_kib")
 CASES = {"field": "字段提取", "sparse": "稀疏筛选", "skew": "首行偏大", "outlier": "中段超长", "strings": "字符串"}
-SOURCES = ("proof", "workers", "stable", "sources")
+SOURCES = ("proof", "printed", "workers", "stable", "sources")
 
 
 def regular(path):
@@ -28,14 +29,15 @@ def regular(path):
 
 
 def rules():
-    inventory = semantics.checkout(Path.cwd())
+    inventory, printed = printed_rules.checkout(Path.cwd())
     covered = {}
     for name, rule in inventory.items():
         if rule.full:
             covered[name] = dict(reference=rule.reference, **rule.binding, cases=len(rule.examples),
                                  controls=list(semantics.CONTROLS[name]))
-    return dict(source=semantics.SOURCE, inventory=list(inventory), bindings=covered,
-                partial=[k for k, r in inventory.items() if r.binding and not r.full])
+    proof = dict(source=semantics.SOURCE, inventory=list(inventory), bindings=covered,
+                 partial=[k for k, r in inventory.items() if r.binding and not r.full])
+    return proof, printed
 
 
 def proof_table(proof, zh):
@@ -228,8 +230,9 @@ def replace(text, blocks):
 
 
 def outputs(comparison):
-    proof, study, stable = rules(), workers(), latency(comparison)
-    files = {BIB, *semantics.INPUTS, *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
+    (proof, printed), study, stable = rules(), workers(), latency(comparison)
+    files = {BIB, *semantics.INPUTS, printed_rules.MANIFEST, printed_rules.CHECKER,
+             *map(str, Path("proofs").rglob("*.antt")), str(benchmark_history.INVENTORY),
              "src/eval/product.rt", "src/eval/update.rt", "src/eval/paths.rt",
              "src/builtins.rt", "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
              "src/eval/fold/tests.rt",
@@ -243,7 +246,8 @@ def outputs(comparison):
     if stable:
         files.update(benchmark_history.LIVE)
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
-    index = dict(schema=1, semantic_rules=proof, worker_experiment=study, stable_latency=stable,
+    index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
+                 worker_experiment=study, stable_latency=stable,
                  sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):
@@ -255,6 +259,7 @@ def outputs(comparison):
         for key in proof["bindings"]:
             require(f"`{key}`" in prose, f"Discuss the production scope of {key} in {name}")
         result[name] = replace(text, dict(proof=proof_table(proof, zh), workers=table,
+                                          printed=printed_rules.summary(printed.sections, zh),
                                           stable=stable_text(stable, zh), sources=references(prose)))
         result[f"paper/figures/workers{suffix}.svg"] = figure
     en, zh_cn = (inline_math(name, result[name]) for name in PAIRS)

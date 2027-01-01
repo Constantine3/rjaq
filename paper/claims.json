@@ -216,6 +216,95 @@
     },
     "partial": []
   },
+  "printed_candidates": {
+    "counts": {
+      "lemma": {
+        "direct": 0,
+        "total": 9
+      },
+      "eval": {
+        "direct": 4,
+        "total": 25
+      },
+      "law": {
+        "direct": 0,
+        "total": 7
+      },
+      "update": {
+        "direct": 0,
+        "total": 14
+      }
+    },
+    "bindings": {
+      "eval.identity": {
+        "file": "src/eval.rt",
+        "function": "eval_leaf",
+        "clause": "identity",
+        "model": "identity",
+        "tests": [
+          "eval::identity_preserves_input_and_signal"
+        ],
+        "replay": "jq.identity",
+        "cases": 7,
+        "controls": [
+          "jq.identity/missing-input",
+          "jq.identity/swallowed-error"
+        ],
+        "premises": "Resolved identity and one opaque input",
+        "signals": "One visit preserves the consumer state transition and its exact return signal"
+      },
+      "eval.comma": {
+        "file": "src/eval.rt",
+        "function": "eval_comma",
+        "clause": "comma",
+        "model": "comma",
+        "tests": [
+          "eval::comma_preserves_input_order_and_stop"
+        ],
+        "replay": "jq.comma",
+        "cases": 9,
+        "controls": [
+          "jq.comma/swapped-branches"
+        ],
+        "premises": "Finite recursive visits realize both operands on the original input",
+        "signals": "A rejecting consumer cancels the suffix and preserves the first rejection"
+      },
+      "eval.pipe": {
+        "file": "src/eval.rt",
+        "function": "pipe_step",
+        "clause": "dispatch",
+        "model": "pipe",
+        "tests": [
+          "eval::pipe_forwards_values_and_signals_in_order"
+        ],
+        "replay": "jq.pipe",
+        "cases": 11,
+        "controls": [
+          "jq.pipe/dropped-result",
+          "jq.pipe/dropped-signal"
+        ],
+        "premises": "Finite ordered operand visits and faithful dispatch on the ordinary evaluator paths",
+        "signals": "Intermediate faults and jumps retain their positions. Prefix truncation requires a consumer that stops on both"
+      },
+      "eval.bind": {
+        "file": "src/eval.rt",
+        "function": "bind_step",
+        "clause": "scoped",
+        "model": "bindAs",
+        "tests": [
+          "eval::binding_preserves_input_and_cancels_source",
+          "eval::binding_product_can_resume_or_stop_at_a_fault"
+        ],
+        "replay": "eval.bind",
+        "cases": 6,
+        "controls": [
+          "local.binding2/bound-as-input"
+        ],
+        "premises": "One resolved variable, faithful lexical frames and finite recursive source and body visits",
+        "signals": "A product consumer may continue on a fault or jump. Ordinary evaluation requires rejection of both and preserves the cancellation point"
+      }
+    }
+  },
   "worker_experiment": {
     "date": "2026-12-31",
     "build": {
@@ -609,8 +698,10 @@
     "proofs/Lib.antt": "414f60f1306b8dac392f738d0547d81cdb044c55601db7cdb94eaf71612d5269",
     "proofs/Semantics.antt": "4f4b6414f2b51385cc5cac05e99f1bcf33d870ed092f602e2166624bfd9b0f56",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
+    "scripts/printed-rules.json": "b17358bfaab15e8c676a20bcf8dabb8458d1d03eff819c05ffba7a51e5926605",
+    "scripts/printed_rules.py": "6d1cb285b56fb83e7413a6e452667e765f10e6fbf48395b4a4fa068e60f46cb7",
     "scripts/semantic-rules.json": "aae4962db6bc8a7c74501fffdf6a4652322d92bd89d4eaf2fb26decb451310a2",
-    "scripts/semantic_coverage.py": "3231042b29a6cd6bb7fa6c0932f8978e06b56e683086a8da17e5037eb34891e9",
+    "scripts/semantic_coverage.py": "4000442ba4c879ff862a27085470c554c48224e85a0493d0c74d8892d97d7334",
     "specs/Lib.antt": "872818ace727a169fdb0f525be22c023e3216102e1bb5707ac2d0111b6cae03f",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "1a2496a24a83767a0f20c8618a0236bc6cf5f270d22b4f86690db88f1b2e32ea",
@@ -640,6 +731,6 @@
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
     "tests/flags.py": "11ec4f33b37324d556e7a4b3a3af720a4cf74255d0f2eaea54fe6dc3ce6d40ab",
     "tests/semantic_mutations.py": "9789f9833cc1f63af01ffb0ac3934645b7aac6ebafe5e83003ebcfb6ee91ef9b",
-    "tests/semantic_replay.py": "41006e452e51512d661615305accff879528c862bbc08447154d3ff27088f66f"
+    "tests/semantic_replay.py": "790253e5191df46b35ad423525ddb013bf476b7554adfc9ddd5c19df42ae0087"
   }
 }
