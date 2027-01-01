@@ -193,6 +193,23 @@ printf '10\n20\n30\n' | rjaq -nce '(label $o | (break $o) + input),input'
 程序仍可能先写入 `false` 或清空文件。`(input + empty)?` 也会捕获错误且没有输出。
 只有确实希望写入处理结果时才捕获错误。
 
+## 从 try 中跳出
+
+```sh
+printf '10\n' | rjaq -ce 'label $o | ((try break $o catch 9) + empty),42'
+printf '10\n' | rjaq -ce 'label $o | 11, ((try break $o catch 9) + 1),42'
+printf '10\n20\n' | rjaq -nce '(label $o | (try break $o catch 9) + input),input'
+```
+
+第一条命令输出 `42`，退出码为 0。跳转没有配对结果，求值继续。
+rjaq 0.19.0 此时没有输出，退出码为 4，`-i` 或 `-o` 可能写入空文件。
+第二条命令仍只输出 `11`，配对后的跳转到达对应的标签。
+两次跳转都不调用处理器。去掉 `try` 和 `catch 9` 也会得到相同结果。
+
+第三条命令在配对时消耗 `10`，随后输出 `20`。此处的读取错误现在可能暴露出来。
+[文件替换规则](#组合结果时的读取失败)保持不变。未捕获的读取错误会取消替换，
+成功但没有输出的过滤器仍可写入空文件。
+
 ## 脚本调用选项
 
 [命令行用例](../tests/agent_cli.py)将 [rjaq 0.15.0](guide.zh-CN.md#构建)

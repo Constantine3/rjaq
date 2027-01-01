@@ -18,6 +18,11 @@ where you can download the binaries and checksums. Dates are in UTC.
   A matching `label` restores a failed read carried by a jump. An earlier
   `halt` still cancels the edit.
 
+- A [`break` inside `try`](docs/compatibility.md#breaking-inside-try) now
+  reaches the enclosing product. With an empty partner, the filter can
+  continue to `42` where `-i` and `-o` previously wrote an empty file.
+  Pairing can consume input. An uncaught read failure cancels the edit.
+
 - A failed [dynamic key read](docs/compatibility.md#reading-a-dynamic-key) in
   `empty[input],42` now cancels `-i` and `-o` replacement. Malformed JSON
   exits 5 and a read error exits 2. An explicit catch can still allow replacement.

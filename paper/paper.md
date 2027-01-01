@@ -150,7 +150,7 @@ and shortcuts such as array `map(.)`. On `[2,1,3]`, `map(if . == 1 then empty el
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
 | `jq.update` | `edit_slot` | `pathless` | 15 | 1 |
 | `jq.recursion` | `restart` | `lexical` | 15 | 1 |
-| `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
+| `jq.catch` | `catch_step` | `dispatch` | 20 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 | `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
 | `rjaq.parallel` | `take_oldest` | `order` | 5 | 1 |
@@ -231,9 +231,15 @@ passes the original value or a diagnostic message to the handler. A polymorphic
 adapter preserves the entire explicit value through the last move. The handler
 continues from the prefix. A checked success emits only `1` and skips the handler.
 The [proof](../proofs/Lib.antt) preserves any downstream failure or stop as an
-opaque signal in `try_emit`. A body jump keeps its label without a callback.
-Replacing that jump by success compiles but fails `dispatch`. On
+opaque signal in `try_emit`. Replacing an unwinding jump by success compiles but fails `dispatch`. On
 `label $out | ((try (1,break $out,2) catch 9),3)` it adds `3` after `1`.
+
+For a jump offered by the body, `try_signal` preserves the label and the
+consumer's state transition. Assuming that callback relation, accepting
+jump 31 allows the next value 73. Rejecting it with jump 47 records only
+31 and propagates 47. Neither invokes the handler. Bypassing the callback
+compiles but fails its `dispatch` proof. It loses `42` in
+`label $o | ((try break $o catch 9) + empty),42` and can leave an empty file.
 Label lookup and optional filters remain outside this result.
 
 ### Repeated updates

@@ -81,18 +81,18 @@ def compare(before, after, summary=None):
         raise ValueError("postcondition coverage decreased. Review new functions and lost guarantees.")
 
 
-def semantic_snapshot(revision, repo):
+def semantic_snapshot(revision, repo, *, previous=False):
     data = files(revision, repo, paths=semantic.INPUTS)
     if semantic.RULES not in data:
         # Old trees and synthetic histories predate the entire inventory.
         if semantic.REPLAY in data or semantic.MUTATIONS in data or "scripts/semantic_coverage.py" in data:
             raise ValueError(f"{revision} missing {semantic.RULES}")
         return None
-    return semantic.inventory(data, files(revision, repo))
+    return semantic.inventory(data, files(revision, repo), previous=previous)
 
 
 def semantic_delta(base, head, repo=None):
-    before = semantic_snapshot(base, repo)
+    before = semantic_snapshot(base, repo, previous=True)
     after = semantic_snapshot(head, repo)
     change = semantic.compare(before, after)
     summary = os.getenv("GITHUB_STEP_SUMMARY")

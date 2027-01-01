@@ -159,7 +159,7 @@
         },
         "test": "eval::product::catch_preserves_prefix_handler_input_and_stop",
         "counterexample": "jq.catch",
-        "cases": 16,
+        "cases": 20,
         "controls": [
           "swallowed-break"
         ]
@@ -606,11 +606,11 @@
     "docs/benchmarks/stable.jsonl": "01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7",
     "paper/references.bib": "cc528e1777fb16270126c4bae9b0ce07868de74473fd0e0cb4f0ae997c019a73",
     "proofs/Invariants.antt": "6a5d6094846f8ecf3bac7e888a03e7a72c7934f54d8a04809f10276595b8128f",
-    "proofs/Lib.antt": "414f60f1306b8dac392f738d0547d81cdb044c55601db7cdb94eaf71612d5269",
+    "proofs/Lib.antt": "858b822b00b95856821b2f9a32808da22f4d9c0ae9a54ae619f7e8a9682c8993",
     "proofs/Semantics.antt": "4f4b6414f2b51385cc5cac05e99f1bcf33d870ed092f602e2166624bfd9b0f56",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
     "scripts/semantic-rules.json": "aae4962db6bc8a7c74501fffdf6a4652322d92bd89d4eaf2fb26decb451310a2",
-    "scripts/semantic_coverage.py": "3231042b29a6cd6bb7fa6c0932f8978e06b56e683086a8da17e5037eb34891e9",
+    "scripts/semantic_coverage.py": "12aad35df232756f543f2d7e205aa3ff6e7979c45a5d245a4b25a23a78b1d9f9",
     "specs/Lib.antt": "872818ace727a169fdb0f525be22c023e3216102e1bb5707ac2d0111b6cae03f",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "1a2496a24a83767a0f20c8618a0236bc6cf5f270d22b4f86690db88f1b2e32ea",
@@ -619,7 +619,7 @@
     "src/eval/fold/tests.rt": "883a4c1367f4551c4abb25344010f857c237e5fd1da63d51007947737a02bac7",
     "src/eval/machine.rt": "c599b284e791c1b932d1e17f2002fcf479cd14e5c0352646a3ecd15d38f1e483",
     "src/eval/paths.rt": "959378d7232a860abba4806dee95beaba2d420959dbbf685dfe6b2caa6e39268",
-    "src/eval/product.rt": "756e947df5465e238c9055778fd7d91f4fdfa5d2a0d05c8979b8bf72bdc10da5",
+    "src/eval/product.rt": "b2c92beaa418bbeaa60fb3f072a5977938d1ae1870e7d04133c19fb1a1a24015",
     "src/eval/update.rt": "7a4918f84cd03ec594db3e27ef313a7724b57591a2fa5d07e59e6d019bf9a7e5",
     "src/json.rt": "01692ff591ba4338ab92e46cce80c229aaf83139a1d0151ddf57e47f009dc5ac",
     "src/json/event_plan.rt": "11ac358b470f16aa121173685029041f53f392299fb640c0ce9e1355e1d46901",
@@ -638,8 +638,8 @@
     "src/tests.rt": "69ffbb4d7e6ff8d13643de8a43be00d57baef9818aa162002b18dc45f9e6913e",
     "src/validate.rt": "f59ccbcd1daeee45c46c06c3504c4b25f38f580949527d01cf190de3e33abcdb",
     "tests/agent_cli.py": "0220d1606f0bffeabfec9582cc1617ead7c2473b3ee540a24832c8f964643548",
-    "tests/flags.py": "11ec4f33b37324d556e7a4b3a3af720a4cf74255d0f2eaea54fe6dc3ce6d40ab",
-    "tests/semantic_mutations.py": "9789f9833cc1f63af01ffb0ac3934645b7aac6ebafe5e83003ebcfb6ee91ef9b",
-    "tests/semantic_replay.py": "41006e452e51512d661615305accff879528c862bbc08447154d3ff27088f66f"
+    "tests/flags.py": "f1302bc9ed6e32f0d08ba7febc7cf8333b858f65e433b1e235ae7f514f4bee74",
+    "tests/semantic_mutations.py": "c2afd131300ec744292a4c6c66f3f35bbe631bc50e3780dc5fb2f9d73b62df14",
+    "tests/semantic_replay.py": "8d8eb0831af2a5caed1647aeed92bf726a8e0a835b3f0a2942333c3613b50883"
   }
 }

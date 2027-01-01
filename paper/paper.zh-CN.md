@@ -129,7 +129,7 @@ printf '0\n' | rjaq -c '(7, error("left"), 8) | empty'
 | `jq.reduce` | `reduce_turn` | `advance` | 18 | 1 |
 | `jq.update` | `edit_slot` | `pathless` | 15 | 1 |
 | `jq.recursion` | `restart` | `lexical` | 15 | 1 |
-| `jq.catch` | `catch_step` | `dispatch` | 16 | 1 |
+| `jq.catch` | `catch_step` | `dispatch` | 20 | 1 |
 | `rjaq.stream` | `serial_records` | `stream` | 8 | 1 |
 | `rjaq.planner` | `constant_default` | `independent` | 7 | 2 |
 | `rjaq.parallel` | `take_oldest` | `order` | 5 | 1 |
@@ -199,8 +199,13 @@ stop       emit(1) fault(19) fault(17)
 假设主体和处理器的执行有限，[`catch_step`](../src/eval/product.rt) 将显式错误的原值或诊断消息传给处理器，
 泛型适配函数在传入处理器时仍保留显式错误的完整载荷。处理器接续成功前缀。已验证的成功实例仅输出 `1`，不调用处理器。
 [证明](../proofs/Lib.antt)将 `try_emit` 中的消费方信号视为不透明值，原样保留下游的失败或停止信号。
-主体跳转保留标签且不触发回调。将跳转改为成功可以编译，但会违反 `dispatch`。
+将正在向外传递的跳转改为成功可以编译，但会违反 `dispatch`。
 执行 `label $out | ((try (1,break $out,2) catch 9),3)` 时，变体在 `1` 后多输出 `3`。
+
+主体交付跳转时，`try_signal` 保留标签和消费方的状态转移。在该回调关系的前提下，
+接受跳转 31 后还可以收到值 73。若以跳转 47 拒绝，则只记录 31，向外传递 47。两者都不调用处理器。
+绕过回调可以编译，但无法通过对应的 `dispatch` 证明。
+执行 `label $o | ((try break $o catch 9) + empty),42` 时会丢失 `42`，还可能写入空文件。
 标签查找和可选过滤器仍在结论之外。
 
 ### 重复更新

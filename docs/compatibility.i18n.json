@@ -105,6 +105,14 @@
   {
     "path": [
       "Compatibility with jq and jaq [1]",
+      "Breaking inside try [1]"
+    ],
+    "en": "b4c1b927a35e988a02005e65fac8e6ddd06f27eedf9e6ed571dd4f23e69be248",
+    "zh-CN": "78a39dc2af9881e7c6f604c83cd03f82417fe4dd296bd2e4a118dcdc399c0735"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
       "Scripting options [1]"
     ],
     "en": "7a1ded2f0113d2df58f898e936066638e0a2df2b6f511506fa029e369bfaca13",

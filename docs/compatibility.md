@@ -225,6 +225,25 @@ returns 1 or 4. This includes `(input + empty)?`, which catches the
 failure and produces no output. Use a handler only if you intend to
 commit its result.
 
+## Breaking inside try
+
+```sh
+printf '10\n' | rjaq -ce 'label $o | ((try break $o catch 9) + empty),42'
+printf '10\n' | rjaq -ce 'label $o | 11, ((try break $o catch 9) + 1),42'
+printf '10\n20\n' | rjaq -nce '(label $o | (try break $o catch 9) + input),input'
+```
+
+The first command prints `42` and exits 0. With no partner for the jump,
+evaluation continues. In rjaq 0.19.0 it exited 4 without output and
+`-i` or `-o` could write an empty file. The second command still prints
+only `11`. The paired jump reaches its label. Neither jump invokes the
+handler. Removing `try` and `catch 9` gives the same results.
+
+The third command consumes `10` while pairing and prints `20`. A failed
+read can now surface there. The [file replacement rules](#failed-reads-in-products)
+still apply. An uncaught read failure cancels replacement, and a successful
+filter with no output can still write an empty file.
+
 ## Scripting options
 
 The [CLI cases](../tests/agent_cli.py) compare [rjaq 0.15.0](guide.md#build)

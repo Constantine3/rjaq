@@ -259,6 +259,26 @@ fn try_emit<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Uncond
     result
 }
 
+// A lexical jump is a position in the protected stream. Only the
+// consumer can decide whether it has a partner. A rejection belongs to
+// that consumer, even if it returns another jump or a catchable error.
+#[inline]
+fn try_signal<T: Drop, F: FnMut(usize) -> Result<(), Signal<T>> + std::marker::Unconditional>(
+    signal: Signal<T>, downstream: &mut bool, jump: &mut F,
+) -> Result<(), Signal<T>>
+    ensures dispatch {
+        ((id : ℕ) → signal ≡ types.eval-Signal.Break id →
+            F-FnMut.post jump.old id result jump.new × (downstream.new ≡ true ↔ result ≢ Ok tt)) ×
+        (((id : ℕ) → signal ≢ types.eval-Signal.Break id) →
+            result ≡ Err signal × downstream.new ≡ downstream.old × jump.new ≡ jump.old)
+    }
+{
+    match signal {
+        Signal::Break(id) => try_emit(id, downstream, jump),
+        other => Err(other),
+    }
+}
+
 #[inline]
 #[total]
 fn catch_message(s: String) -> Value
@@ -432,18 +452,66 @@ fn catch_preserves_concrete_payloads_and_handler_failure() {
     assert_eq!(values, vec![1, 17, 18]);
     assert!(matches!(flow, Err(Signal::Error(Value::Int(19)))));
 
-    // A body break returns directly. Even a single emit(Err(Break(31)))
-    // would be an extra callback, so reject it before inspecting the result.
+    // The ordinary evaluator unwinds at the label. The value consumer
+    // sees only the prefix and the tail remains unread.
     let body = crate::parser::parse("try (1, break $out, input) catch 9").unwrap();
     let mut values = Vec::new();
-    let flow = each(&body, &Value::Null, &env, &mut |item| {
-        let Ok(Value::Int(n)) = item else { panic!("body break reached consumer") };
+    let flow = eval(&body, &Value::Null, &env, &mut |item| {
+        let Value::Int(n) = item else { panic!("unexpected value") };
         values.push(*n);
         Ok(())
     });
     assert_eq!(values, vec![1]);
     assert!(matches!(flow, Err(Signal::Break(31))));
     assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+}
+
+#[test]
+#[unconfined]
+fn protected_jump_keeps_the_label_and_consumer_state() {
+    let body = crate::parser::parse("try (1, break $out, input) catch 9").unwrap();
+    for failure in [
+        None, Some(Signal::Break(47)), Some(Signal::Stop(37)), Some(Signal::Halt(8)),
+        Some(Signal::Output((141, "closed".to_string()))), Some(Signal::Error(Value::Int(17))),
+        Some(Signal::Diagnostic((5, "read".to_string()), Origin::Input(None))),
+        Some(Signal::ReadTransfer(Transfer::Break(43), (5, "read".to_string()), None)),
+    ] {
+        let runtime = Runtime::new(Vec::new(), vec![Value::Int(73), Value::Int(75)]);
+        let outer = Env { runtime: &runtime, parent: None, binding: Binding::Label("out", 29) };
+        let env = outer.push(Binding::Label("out", 31));
+        let mut trace = Vec::new();
+        let result = each(&body, &Value::Null, &env, &mut |item| {
+            match item {
+                Ok(Value::Int(n)) => trace.push(*n),
+                Err(Signal::Break(31)) => {
+                    trace.push(-31);
+                    if let Some(s) = &failure { return Err(s.clone()); }
+                }
+                _ => panic!("unexpected protected event"),
+            }
+            Ok(())
+        });
+        if failure.is_none() {
+            assert_eq!(trace, vec![1, -31, 73]);
+            assert!(result.is_ok());
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(75)))));
+        } else {
+            assert_eq!(trace, vec![1, -31]);
+            assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
+            match (failure, result) {
+                (Some(Signal::Break(47)), Err(Signal::Break(47)))
+                | (Some(Signal::Stop(37)), Err(Signal::Stop(37)))
+                | (Some(Signal::Halt(8)), Err(Signal::Halt(8)))
+                | (Some(Signal::Error(Value::Int(17))), Err(Signal::Error(Value::Int(17)))) => {}
+                (Some(Signal::Output(_)), Err(Signal::Output((141, s)))) if s == "closed" => {}
+                (Some(Signal::Diagnostic(..)), Err(Signal::Diagnostic((5, s), Origin::Input(None))))
+                    if s == "read" => {}
+                (Some(Signal::ReadTransfer(..)), Err(Signal::ReadTransfer(Transfer::Break(43), (5, s), None)))
+                    if s == "read" => {}
+                _ => panic!("changed consumer signal"),
+            }
+        }
+    }
 }
 
 #[test]
@@ -585,8 +653,9 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         }
         Expr::Try(body, catch) => {
             let mut downstream = false;
-            let result = eval(body, input, env, &mut |v| {
-                try_emit(v, &mut downstream, &mut |x| emit(Ok(x)))
+            let result = each(body, input, env, &mut |item| match item {
+                Ok(v) => try_emit(v, &mut downstream, &mut |x| emit(Ok(x))),
+                Err(s) => try_signal(s, &mut downstream, &mut |id| emit(Err(Signal::Break(id)))),
             });
             catch_step(result, downstream, &mut |v| each(catch, &catch_value(v, &mut catch_message), env, emit))
         }

@@ -225,6 +225,71 @@ class Flags(unittest.TestCase):
         self.check(["-nce", f"(try ({body}) catch 19),43"], b"{", b"11\n19\n43\n")
         self.check(["-nce", f"(try ({body}) catch 19),43"], b"7\n", b"11\n43\n")
 
+    def test_protected_product_jump(self):
+        for jump in ["break $o", "try break $o catch 9"]:
+            for op in [f"({jump}) + empty", f"{{({jump}):empty}}",
+                       f"{{a:({jump}),b:empty}}", rf'"\({jump})\(empty)"']:
+                self.check(["-ce", f"label $o | ({op}),42"], b"10\n", b"42\n")
+            # The left jump wins over a real partner. A right jump must
+            # not displace an earlier fault, even inside another try.
+            self.check(["-ce", f'label $o | 11, (({jump}) + error("Y")),42'], b"10\n", b"11\n")
+            self.check(["-ce", f'label $o | (try (error("E") + ({jump})) catch .),42'],
+                       b"10\n", b'"E"\n42\n')
+            self.check(["-ce", f"label $o | 11, (label $o | 22, (({jump}) + 1),33),42"],
+                       b"10\n", b"11\n22\n42\n")
+            # The right side consumes one input per attempted pairing.
+            self.check(["-nce", f"label $o | ((({jump}),input) + (input|empty)),input"],
+                       b"1\n2\n3\n4\n", b"4\n")
+        self.check(["-nce", "label $o | ((try (input,break $o,input) catch 9) + empty),input"],
+                   b"1\n2\n3\n", b"3\n")
+        self.check(["-nce", "(label $o | ((try break $o catch 9) + input),42),input"],
+                   b"1\n2\n", b"2\n")
+        # This jump comes from the consumer of 1, not the protected body.
+        self.check(["-nce", "(label $o | ((try (1,input) catch 9) | break $o),42),input"],
+                   b"7\n8\n", b"7\n")
+        self.check(["-nce", "label $o | first(try (1,break $o,input) catch 9),input"],
+                   b"7\n8\n", b"1\n7\n")
+
+    def test_protected_jump_file_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, dst = root / "in.json", root / "out.json"
+
+            def check(query, data, stdout, status=0, error=b"", *, commit=True):
+                for flags, target in [([], None), (["-i"], src), (["-o", dst], dst)]:
+                    with self.subTest(query=query, flags=flags):
+                        src.write_bytes(data)
+                        dst.write_bytes(b"[-1]\n")
+                        before = {p: (p.stat().st_ino, p.read_bytes()) for p in root.iterdir()}
+                        p = subprocess.run([self.program, "-ce", *flags, query, src.name], cwd=root,
+                                           capture_output=True, timeout=10)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                         (status, b"" if target else stdout, error))
+                        self.assertEqual(set(root.iterdir()), set(before))
+                        for path, original in before.items():
+                            if commit and path == target:
+                                self.assertEqual(path.read_bytes(), stdout)
+                            else:
+                                self.assertEqual((path.stat().st_ino, path.read_bytes()), original)
+
+            for prefix in ['select(error("E"),true)', '(if (error("E"),true) then . else empty end)']:
+                for jump in ["break $out", "try break $out catch empty"]:
+                    query = f"label $out | (({prefix} | {jump}) + "
+                    check(query + "empty),42", b"10\n", b"42\n")
+                    check(query + "1),42", b"10\n", b"", 5, b'Error: in.json: "E"\n', commit=False)
+
+            for jump in ["break $out", "try break $out catch 9"]:
+                body = f"label $out | 11, (({jump}) + input),42"
+                check(body, b"10\n7\n", b"11\n")
+                check(body, b"10\n{", b"11\n", 5,
+                      b"Error: in.json: input starting at line 2: expected JSON value at byte 1\n",
+                      commit=False)
+                check(f"try ({body}) catch 19", b"10\n{", b"11\n19\n")
+                check(f"label $out | 11, (halt + ({jump})),42", b"10\n", b"11\n", commit=False)
+            check("label $o | 11, ((try (break $o,halt) catch 9) + empty),42",
+                  b"10\n", b"11\n", commit=False)
+            check("label $o | first(try (1,break $o) catch 9),42", b"10\n", b"1\n42\n")
+
     def test_buffered_reads_and_lazy_sources(self):
         # Dropping the pipe leaves the comma source incremental. The
         # empty continuation never asks for its second value.
@@ -384,6 +449,8 @@ class Flags(unittest.TestCase):
                         ("label $o | limit(1; (break $o) + input) + empty,42", b""),
                         ("label $o | (break $o) + input", b""),
                         ("label $o | 11,(try ((break $o)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11,(try ((try break $o catch 9)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11, ((try break $o catch 9) + .a[input]),42", b"11\n"),
                         ("label $o | 11, ((break $o) + .a[input]),42", b"11\n"),
                         ('label $o | error("cancel") + ((break $o) + input)', b""),
                         ('label $o | try {a:[error("cancel")],b:[break $o],c:input} catch 99', b""),
