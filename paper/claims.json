@@ -704,6 +704,11 @@
   "jq_model_replay": {
     "date": "2027-01-01",
     "revision": "43548f8156a33e3f6aeb2f5c0246f36a741450a5",
+    "sha256": {
+      "rjaq": "565ba4691926aabeedcdcda5ce4ddb9b00bdea51e1eca58ff984743bec43eef0",
+      "jaq": "6582748a780154f2db96856bf97a075bb38357769d3462c8ab8dfc514cb415e0",
+      "jq": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+    },
     "cases": 163,
     "exact": 111,
     "stdout_or_exit": [
@@ -807,10 +812,9 @@
     "proofs/Semantics.antt": "e092656637dbfac385a7d9cb5fe368c36611f32d410f278f91c5101d412b881b",
     "scripts/benchmark-history.tsv": "718e860eed7dff61681fd787660ca9c543c37030419d54eae04b59794d92dc99",
     "scripts/printed-rules.json": "47ad80337609b9a26982079712116270b1c0cb11a51234aeb77f18e4d0615294",
-    "scripts/printed_rules.py": "2a802e0413346b94fa9fa856cc12fc6f0ed89156ea06a2c9e552b59823253d81",
+    "scripts/printed_rules.py": "62d78380ef6388dd7a43c8fc3c9ece9df55f4f2d0250302505971b98a5647a23",
     "scripts/semantic-rules.json": "aae4962db6bc8a7c74501fffdf6a4652322d92bd89d4eaf2fb26decb451310a2",
-    "scripts/semantic_coverage.py": "a79ebf5eb9efaf37a031d0eeeea3bb5ca33a5ba3f0ae711cc02ac9a92ac12dd5",
-    "scripts/stable.sha256": "bbf1497c55f277243d742c9330b8b574586a7736751ddc868c0fece3fa103a6e",
+    "scripts/semantic_coverage.py": "cd85bedd88e1b53f7ecac50f36d89bc16d44938cd9312fa3b07fb7004d384d36",
     "specs/Lib.antt": "872818ace727a169fdb0f525be22c023e3216102e1bb5707ac2d0111b6cae03f",
     "src/builtins.rt": "091d568711cdfa491346b25909c2739fca36e9f88967e399fc0af924186bf1cc",
     "src/eval.rt": "4a433af30690dad6f2aa60cae8e060abff73dadf50b03d86bd73ab91834db424",

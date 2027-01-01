@@ -72,7 +72,7 @@ def jq_results():
                 agree.append(key)
         elif actual[2] != expected[2]:
             diagnostics.append(key)
-    return dict(date=study["date"], revision=study["revision"], cases=len(rows),
+    return dict(date=study["date"], revision=study["revision"], sha256=study["sha256"], cases=len(rows),
                 exact=len(rows) - len(output) - len(diagnostics), stdout_or_exit=output,
                 also_match_jaq=agree, stderr_only=diagnostics)
 
@@ -281,13 +281,14 @@ def outputs(comparison):
              str(WORKERS / "manifest.json"), str(WORKERS / "samples.jsonl")}
     jq = jq_results()
     files.update(("tests/jq/audit.json", "tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json",
-                  "tests/jq_compatibility.py", "tests/jq_source.py", "scripts/stable.sha256"))
+                  "tests/jq_compatibility.py", "tests/jq_source.py"))
     if stable:
         files.update(benchmark_history.LIVE)
         files.update(f"docs/{stable['directory']}/{name}" for name in ("manifest.json", "samples.jsonl"))
     index = dict(schema=1, semantic_rules=proof, printed_candidates=printed.index(),
                  worker_experiment=study, stable_latency=stable,
-                 jq_model_replay=jq, sha256={name: sha(regular(name)) for name in sorted(files)})
+                 jq_model_replay=jq,
+                 sha256={name: sha(regular(name)) for name in sorted(files)})
     result = {INDEX: json.dumps(index, indent=2, ensure_ascii=False) + "\n"}
     for suffix, name in zip(("", ".zh-CN"), PAIRS):
         zh = bool(suffix)

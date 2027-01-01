@@ -1722,7 +1722,6 @@ def main():
             label = "Verified semantic rules"
         print(f"{label}: {len(candidates)}/{len(rules)} ({len(candidates) / len(rules):.2%}). "
               f"Partial evidence excluded: {len(partial)}.")
-        print("These counts measure correspondence to the model. See the separate jq CLI checks for compatibility.")
         print(printed.report(verified=bool(args.core)))
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             RecursionError, subprocess.CalledProcessError) as error:

@@ -371,6 +371,13 @@ stop       3, -10            Stop(37)   state  24    next 73
 The 2027-01-01 [replay](../tests/jq/audit.json) at `43548f8` used identical flags and stdin. Of 163 model examples, 111 matched jq exactly and 24 differed only on stderr. Of the 28 with different stdout or exit status, 27 matched jaq on both. These observations establish neither dispatch nor a language-wide compatibility rate.
 <!-- /paper:jq -->
 
+Even a product that emits nothing can read ahead. With `-nc` and records
+`1`, `2`, `3`, jq prints `2` for `(select(error("E"),true) + (input|empty)), input`
+and for the expansion of `select(p)` to `if p then . else empty end`. rjaq prints
+`2` and `3` respectively. Matching the expansion would break the builtin.
+A single-input law can also miss a difference between records. On `2` and `3`,
+`(.,error("left")),99` emits `2` and fails in both CLIs. Only jq continues to emit `3`.
+
 The [inventory](../scripts/semantic-rules.json) counts language rules and refinements.
 Identity, comma and pipe follow Table 5. The [library](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/ujq/defs.jq#L1) defines `empty`.
 A model alone earns no credit. We count function contracts separately.
@@ -486,20 +493,6 @@ and computation vary together, so the contrast cannot isolate their individual c
 On 2026-12-31 a separate stable-release experiment ran `.usage.total_tokens` on 40,000 records from stdin with 7 tools and 100 measured trials each. For rjaq the first result took 0.726/0.794 ms and completion took 57.177/61.525 ms (median/95th percentile). The [full comparison](../docs/stable-comparison.md) includes individual runs. This sample cannot estimate a speedup for the development build.
 <!-- /paper:stable -->
 
-The reference matters even when two filters have the same pure denotation.
-Consider `(select(error("E"),true) + (input|empty)), input` with `-nc`
-and records `1`, `2`, `3`. Replace `select(p)` with `if p then . else empty end`.
-For both spellings jq prints `2`. The rjaq builtin prints `2` but the expansion
-prints `3`. The product produces no value, yet its reads change the next
-result. Making the builtin consume the extra record would establish agreement
-inside rjaq while breaking the case that already matches jq.
-
-A different boundary appears on `(.,error("left")),99` with records `2`
-and `3`. Both CLIs emit `2` and report the error. jq processes the next record
-and emits `3`. rjaq stops. The single-input comma law can hold in both runs.
-An interpreter that perfectly preserves the serial prefix on workers can still
-disagree with jq about which records to process.
-
 Success on well-formed data says little about error handling. The
 [peer comparison](../docs/benchmarks/jsonl-threads/peers/comparison.md) distinguishes
 identical output on valid input from preservation of the prefix, exit status and
@@ -519,28 +512,23 @@ segment limits separately. The verdict permits an abort if the tables fill.
 
 ## Conclusion
 
-A callback can expose a signal even when no value reaches stdout. Accounting for the
-consumer’s state and stop decision lets us check this behavior at selected evaluator
-boundaries. Across records, a correctly positioned reader and record-local evaluation
-preserve the ordered prefix and first error when writes succeed. For the measured JSON
-Lines workloads, earlier completion can come at the cost of a later first result and
-higher peak memory.
-
-For finite record-local files, the ordered release invariant relates worker offsets
-to the exact committed prefix. It explains why a bounded reply or input window
-can hand off without losing or repeating a record. The timing experiment addresses
-the cost of this strategy independently.
+A consumer can receive a signal even when stdout is empty. Modeling its state and
+stop decision lets us check selected evaluator boundaries. On finite files, if
+records are independent, the reader resumes at the correct offset and writes
+succeed, ordered workers preserve rjaq's serial prefix and first error. Their
+release invariant links file offsets to committed output, so a bounded input or
+reply window can hand off without losing or repeating a record. This result depends
+on the serial error policy. It leaves open whether that policy matches jq.
+In the JSON Lines experiment, shorter completion time could come with a later
+first result and higher peak memory.
 
 ## Reproducibility
 
-The [evidence index](claims.json) identifies the proof bindings, binaries and samples.
-Run these commands from the repository root after [setup](../docs/development.md#build).
-The first checks evidence offline. The second runs the proof and executable checks.
-Neither reruns the timings. To repeat the worker measurements, follow the
-[verification and replay instructions](../docs/benchmarks/jsonl-threads/README.md)
-using the recorded development build `50b51b5`.
-For the [jq comparison](../docs/compatibility.md#checking-a-change), replay the recorded
-programs with the pinned jq and check their sources separately from the proof tests.
+The [index](claims.json) identifies proof bindings, binaries and samples. After
+[setup](../docs/development.md#build), run the offline check and then the proof
+and CLI tests from the repository root. To repeat the timings, follow the
+[worker instructions](../docs/benchmarks/jsonl-threads/README.md) on `50b51b5`.
+Independently [replay the filters with pinned jq](../docs/compatibility.md#checking-a-change).
 
 ```sh
 python3 scripts/paper.py --check

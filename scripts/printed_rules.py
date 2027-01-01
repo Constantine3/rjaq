@@ -104,8 +104,11 @@ class Review:
 
     def report(self, *, verified=False):
         label = "Verified printed correspondences" if verified else "Printed candidates"
-        return "\n".join(f"{label} for {s['name']}: {n}/{total}."
-                         for s, (n, total) in zip(self.sections, counts(self.sections).values(), strict=True))
+        lines = [f"{label} for {s['name']}: {n}/{total}."
+                 for s, (n, total) in zip(self.sections, counts(self.sections).values(), strict=True)]
+        lines.append("These counts measure correspondence to the model. "
+                     "See the separate jq CLI checks for compatibility.")
+        return "\n".join(lines)
 
     def index(self):
         return {"counts": {key: dict(direct=n, total=total) for key, (n, total) in counts(self.sections).items()},

@@ -129,6 +129,13 @@ def convert(pandoc, text, base):
     return title[2:], typ.decode()
 
 
+def measurement_epoch(evidence):
+    """Use the newest dated study as the reproducible PDF/A metadata epoch."""
+    latest = max(datetime.strptime(item["date"], "%Y-%m-%d")
+                 for item in evidence.values() if isinstance(item, dict) and "date" in item)
+    return int(latest.replace(tzinfo=timezone.utc).timestamp())
+
+
 def render(kit, name, zh, tag, tree):
     locale = "zh" if zh else "en"
     suffix = ".zh-CN" if zh else ""
@@ -136,11 +143,7 @@ def render(kit, name, zh, tag, tree):
     edition = (f"rjaq {tag} · {tree[:12]}" if tag else "github.com/Constantine3/rjaq")
     manuscript = paper.regular(name).decode()
     title, body = convert(kit / "pandoc", manuscript, source)
-    # Use the latest measurement day as the reproducible PDF/A metadata epoch.
-    evidence = json.loads(paper.regular(paper.INDEX))
-    day = max(evidence[key]["date"] for key in ("worker_experiment", "stable_latency", "jq_model_replay")
-              if evidence[key])
-    epoch = int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+    epoch = measurement_epoch(json.loads(paper.regular(paper.INDEX)))
     with tempfile.TemporaryDirectory(dir=kit) as directory:
         work = Path(directory)
         (work / "figures").mkdir()

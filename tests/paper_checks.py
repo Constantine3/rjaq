@@ -73,7 +73,7 @@ class Evidence(unittest.TestCase):
                     paper.outputs(None)
                 for path in (paper.semantics.MODEL, paper.printed_rules.MANIFEST, paper.printed_rules.CHECKER,
                              "tests/jq/audit.json", "tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json",
-                             "tests/jq_source.py", "tests/jq_compatibility.py", "scripts/stable.sha256",
+                             "tests/jq_source.py", "tests/jq_compatibility.py",
                              "src/eval.rt", "src/eval/product.rt",
                              "src/eval/update.rt", "src/eval/paths.rt", "src/builtins.rt",
                              "src/json.rt", "src/json/event_plan.rt", "src/ops.rt",
@@ -191,6 +191,16 @@ class Papers(unittest.TestCase):
         self.enterContext(patch.object(pdf, "tools", return_value=nullcontext(None)))
         self.enterContext(patch.object(pdf, "load_comparison"))
         self.enterContext(patch.object(paper, "update"))
+
+    def test_latest_dated_study_sets_the_pdf_epoch(self):
+        evidence = {"schema": 1, "worker_experiment": {"date": "1970-01-02"},
+                    "stable_latency": None, "sha256": {}, "comparison": {"date": "1970-01-03"}}
+        self.assertEqual(pdf.measurement_epoch(evidence), 172800)
+        evidence["stable_latency"] = {"date": "1970-01-04"}
+        self.assertEqual(pdf.measurement_epoch(evidence), 259200)
+        evidence["comparison"] = {"date": "invalid"}
+        with self.assertRaises(ValueError):
+            pdf.measurement_epoch(evidence)
 
     def test_pinned_cache(self):
         url = "https://example.invalid/typst"

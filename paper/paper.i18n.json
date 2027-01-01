@@ -140,8 +140,8 @@
       "Proof obligations in the evaluator [1]",
       "Interpreting coverage [1]"
     ],
-    "en": "48c388fcec35a28d31e3f18acd65ee7dae9f3d1a99f86bccb55a6b1083d19922",
-    "zh-CN": "c33f4c42f34def843627d02cbcf9fde900ce49a40e596356ae959dca4f138260"
+    "en": "338ebec0053f70104fc68cb3639cb388d981a17d67b2df193c04bcc7c72dcf32",
+    "zh-CN": "8848a48063b1af870c3c9aa36a3a3e41a33bdbbd1d8364e959ca728b7e83119d"
   },
   {
     "path": [
@@ -156,24 +156,24 @@
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "External checks and limitations [1]"
     ],
-    "en": "af3db1eee31745e2c02031f690c2804de3ff96671358774be1601a59d4131af1",
-    "zh-CN": "2d0b76d580ff93780889d2d6fa2c96f48d8e9b9e93ce6bcc72bc27f15f57648f"
+    "en": "09436933b4e7aa11272aec9b1b646b0aeb045eb2fdaa8f2372bdd4afbc2a5e59",
+    "zh-CN": "b2cb5cbc92a053b0ccd0ae03428255e5218aaab8b68763255023d1dc69e4156d"
   },
   {
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Conclusion [1]"
     ],
-    "en": "9a42bcf289fa33822d612f8f5b08b00cd3c62ddba30042631003edb091944c2e",
-    "zh-CN": "48eabae98ee8d34285748389abf5b002db77aa44f84e120bec605644de27c962"
+    "en": "aa7c9f8cb81926d6113dcf07da02be7df4c25f8b253d9eaf28f925e5b6845a19",
+    "zh-CN": "fb6c73ae31653979ad8ec5c6a63236970c573322761d37c4582382cc1bd88497"
   },
   {
     "path": [
       "Checking jq semantics with AnTT and measuring ordered parallelism in rjaq [1]",
       "Reproducibility [1]"
     ],
-    "en": "d155fffbd1d1894fad5e328b813688eb077525d3ce2ad50973ffa61291ccf44d",
-    "zh-CN": "b48ca1e445bbc483dc6c3518f5c610e5cea12e148e03683017fc02496695ae5e"
+    "en": "8389d2e35dc09af318fdfef30599388a6c92e5e4903da222ed7d761f806fb8cd",
+    "zh-CN": "85675d9b8eb43eb6ea3cbf85366170919771962aa8dfec192294931588cd9aca"
   },
   {
     "path": [
