@@ -94,7 +94,11 @@ per row, with the upstream revision, candidate SHA-256, suite, test,
 case number, result and diagnostic details. Override it with `--report PATH`.
 The [CI verifier](../../scripts/ci-upstream.py) uses a fresh report and
 checks the [pinned inventory](inventory.py) and candidate digest before
-replaying a copy of the manual with `--run-tests`.
+replaying a copy of the manual with `--run-tests`. In cases 105 and 106,
+that copy puts each expected boolean on a separate line. The source joins
+three booleans without whitespace. The adapter checks the filter, input
+and exact concatenation of the expected values before adding separators.
+It never reads the candidate's output to make this change.
 
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
