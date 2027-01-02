@@ -21,6 +21,8 @@ class VerifyChecks(unittest.TestCase):
         shutil.copytree(ROOT / "scripts", scripts)
         tests = self.work / "tests"
         shutil.copytree(ROOT / "tests/upstream", tests / "upstream")
+        (tests / "jq").mkdir()
+        shutil.copy(ROOT / "tests/jq/cases.jsonl", tests / "jq")
 
         def tool(name, body):
             path = self.work / name
