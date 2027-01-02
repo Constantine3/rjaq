@@ -2271,7 +2271,58 @@ fn optional_empty_repetitions_respect_capture_priority() {
         r#"[match("(?<x>a*?)+b").captures[0].string, match("(a*?)*b").captures[0].string,
              ("a"|match("(|a)+").length)]"#,
         r#""aab""#,
-        &[r#"["aa","aa",0]"#],
+        &[r#"["","",0]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn jq_regex_arguments_are_patterns_or_pairs_and_modes_run_first() {
+    check(
+        r#"[test(["a","i"]),test(["a",null]),test(["A"]),test(("a","b");("","i"))]"#,
+        r#""A""#, &["[true,false,true,false,false,true,false]"],
+    );
+    check(
+        r#"[capture(["(?<n>a)","gi"])]"#, r#""aAb""#, &[r#"[{"n":"a"},{"n":"A"}]"#],
+    );
+    check(
+        r#"[try test([]) catch .,try match(["a",false]) catch .]"#, r#""a""#,
+        &[r#"["array not a string or array","boolean (false) is not a string"]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn jq_capture_slots_preserve_absence_and_empty_matches() {
+    check(
+        r#"[scan("(a)?(b)(c?)")]"#, r#""ab b""#, &[r#"[["a","b",""],[null,"b",""]]"#],
+    );
+    check(
+        r#"[capture("(?<x>a)?(?<y>b)"; "g")]"#, r#""ab b""#,
+        &[r#"[{"x":"a","y":"b"},{"x":null,"y":"b"}]"#],
+    );
+    check(
+        r#"[match("(a)?b(c?)").captures[]|[.offset,.string,.length,has("name")]]"#,
+        r#""b""#, &[r#"[[-1,null,0,true],[1,"",0,true]]"#],
+    );
+    check(
+        r#"[match("(|a)";"gn").string,match("a|bb";"l").string]"#, r#""abb""#,
+        &[r#"["a","bb"]"#],
+    );
+}
+
+#[test]
+#[unconfined]
+fn jq_regex_intervals_and_word_boundaries_follow_the_subject() {
+    check(
+        r#"[match("\\b\\w+\\b";"g").string]"#, r#""雪 𐐀 a\u0304""#, &[r#"["雪","𐐀","ā"]"#],
+    );
+    check(r#"[scan("\\w{0, 2}")]"#, r#""abc a{0, 2}""#, &[r#"["a{0, 2}"]"#]);
+    check(
+        r#"[match("a*";"g") | [.offset,.string]]"#, r#""aa""#, &[r#"[[0,"aa"],[2,""]]"#],
+    );
+    check(
+        r#"[match("";"g").offset]"#, r#""aé€🚀b""#, &["[0,1,2,3,4,5]"],
     );
 }
 

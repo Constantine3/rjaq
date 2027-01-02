@@ -54,6 +54,20 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+On `"aé€🚀b"`, `-c '[match(""; "g") | .offset]'` prints
+`[0,1,2,2,3,3,3,4,4,4,4,5]` with jq 1.8.2. Restarting a search
+inside a UTF-8 character can duplicate a match or invent a word boundary.
+The [upstream correction](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L1226-L1235)
+advances a whole character. rjaq returns `[0,1,2,3,4,5]` as in
+[the upstream regression](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/onig.test#L26-L29).
+Both exit 0 with empty stderr. The [CLI check](../tests/agent_cli.py)
+retains both observations. To verify the pinned Unicode word table and
+the 512 scan and match cases, run
+`python3 tests/regex_word.py --jq /path/to/jq --candidate bazel-bin/rjaq`.
+Seven rows exercise the UTF-8 bug. The remaining 505 agree with the
+pinned release. Rebuild the table with `--write` after reviewing any change
+in the reference executable or its regex library.
+
 In UTC, jq 1.8.2 converts `-0.5` with `-c 'gmtime | .[:6]'` into
 `[1970,0,1,0,0,0.5]`. rjaq returns `[1969,11,31,23,59,59.5]`. Both
 exit 0 without diagnostics. The release also treats `-1` and `-2` as

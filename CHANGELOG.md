@@ -8,6 +8,22 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — Keep every capture slot in `match`, `scan` and
+  `capture`. Check for `null` when an optional group did not match.
+  An empty string means it matched zero characters. Use `(?<key>...)`
+  for names. Global matches can now include a final empty result.
+  Pass `n` to exclude empty matches and use `l` for the longest one.
+  Use `[A-Za-z0-9_]` for an ASCII-only word, `{1,2}` for a repeat
+  without spaces, inline `(?m)` for line anchors and the modifier
+  `m` to let a dot cross newlines. See the
+  [Unicode regression](docs/compatibility.md#upstream-bugs).
+
+- **Breaking** — `match`, `capture` and `test` accept jq pattern
+  arrays and null modifiers. In the two-argument form the modifiers
+  run first. Bind the pattern and then the flags with `as` if a
+  program must read them from successive inputs in that order.
+  Invalid arguments now produce jq diagnostics.
+
 - **Breaking** — `fromdate` and `fromdateiso8601` take UTC timestamps
   ending in whole seconds and `Z`, as in jq 1.8.2. Normalize offsets
   to UTC before exporting. For fractional UTC input use

@@ -5,18 +5,22 @@
 
 use super::*;
 
+mod word;
+
 #[derive(Clone, Drop)]
 enum Class {
     Range(char, char),
     Property(String, bool),
 }
 
-fn word(c: char) -> bool {
-    c == '_' || c.is_ascii_alphanumeric()
+fn word(c: char, jq: bool) -> bool {
+    if !jq || c.is_ascii() { return c == '_' || c.is_ascii_alphanumeric(); }
+    // The class includes combining marks and connector punctuation.
+    word::CHANGES.partition_point(|x| *x <= c as u32) % 2 == 1
 }
 
 impl Class {
-    fn contains(&self, c: char, insensitive: bool) -> bool {
+    fn contains(&self, c: char, insensitive: bool, jq: bool) -> bool {
         match self {
             Self::Range(start, end) => {
                 let within = |x: char| *start <= x && x <= *end;
@@ -29,7 +33,7 @@ impl Class {
                     != match prop.as_str() {
                         "digit" => c.is_ascii_digit(),
                         "space" => c.is_ascii_whitespace() || c == '\x0b',
-                        "word" => word(c),
+                        "word" => word(c, jq),
                         "alnum" => c.is_ascii_alphanumeric(),
                         "alpha" => c.is_ascii_alphabetic(),
                         "ascii" => c.is_ascii(),
@@ -60,12 +64,12 @@ struct Atom {
 }
 
 impl Atom {
-    fn matches(&self, c: char) -> bool {
+    fn matches(&self, c: char, jq: bool) -> bool {
         self.inverted
             != self
                 .classes
                 .iter()
-                .any(|class| class.contains(c, self.insensitive))
+                .any(|class| class.contains(c, self.insensitive, jq))
     }
 }
 
@@ -75,6 +79,7 @@ enum Anchor {
     End,
     LineStart(bool),
     LineEnd(bool),
+    BeforeFinalNewline,
     Word,
     NonWord,
     WordStart,
@@ -114,6 +119,7 @@ struct Parser {
     pos: usize,
     names: Vec<Option<String>>,
     flags: String,
+    jq: bool,
 }
 
 fn error(reason: &str) -> String {
@@ -266,6 +272,8 @@ impl Parser {
                         .ok_or_else(|| error("invalid code point"))?
                 }
                 '0'..='9' => return Err(error("backreferences are not supported")),
+                '<' | '>' if self.jq => esc,
+                'b' if self.jq => '\x08',
                 'b' | 'B' | '<' | '>' | 'A' | 'z' => {
                     return Err(error("invalid escape sequence in character class"))
                 }
@@ -368,6 +376,9 @@ impl Parser {
                 {
                     return Err(error("look-around is not supported"));
                 }
+                if self.jq && self.peek() == Some('P') {
+                    return Err("Regex failure: undefined group option".to_string());
+                }
                 if self.eat('P') || self.peek() == Some('<') {
                     if !self.eat('<') {
                         return Err(error("invalid capture"));
@@ -382,7 +393,7 @@ impl Parser {
                     {
                         return Err(error("invalid group name"));
                     }
-                    if self.names.iter().any(|n| n.as_ref() == Some(&s)) {
+                    if !self.jq && self.names.iter().any(|n| n.as_ref() == Some(&s)) {
                         return Err(error("duplicate capture group name"));
                     }
                     name = Some(s);
@@ -393,6 +404,11 @@ impl Parser {
                     while let Some(c) = self.peek() {
                         if c == '-' {
                             disable = true;
+                        } else if self.jq && "UuR".contains(c) {
+                            if c == 'R' && seen.is_empty() && self.chars.get(self.pos.saturating_add(1)) == Some(&')') {
+                                return Err("Regex failure: unmatched close parenthesis".to_string());
+                            }
+                            return Err("Regex failure: undefined group option".to_string());
                         } else if !"imsUxuR".contains(c) {
                             break;
                         } else if seen.contains(c) {
@@ -439,28 +455,40 @@ impl Parser {
                     (true, true) => Anchor::LineStart(crlf),
                     (true, false) => Anchor::LineEnd(crlf),
                     (false, true) => Anchor::Start,
+                    (false, false) if self.jq => Anchor::BeforeFinalNewline,
                     (false, false) => Anchor::End,
                 }))
             }
             Some('\\')
                 if matches!(
                     self.chars.get(self.pos.saturating_add(1)),
-                    Some('b' | 'B' | 'A' | 'z' | '<' | '>')
-                ) =>
+                    Some('b' | 'B' | 'A' | 'z')
+                ) || (self.jq && self.chars.get(self.pos.saturating_add(1)) == Some(&'Z'))
+                  || (!self.jq && matches!(self.chars.get(self.pos.saturating_add(1)), Some('<' | '>'))) =>
             {
                 self.pos = self.pos.saturating_add(1);
                 Ok(Pattern::Boundary(match self.read()? {
                     'A' => Anchor::Start,
                     'z' => Anchor::End,
+                    'Z' => Anchor::BeforeFinalNewline,
                     '<' => Anchor::WordStart,
                     '>' => Anchor::WordEnd,
                     'B' => Anchor::NonWord,
+                    _ if self.jq => Anchor::Word,
                     _ => self.word_boundary()?,
                 }))
             }
             Some('*' | '+' | '?') => Err(error(
                 "uncounted repetition operator must be applied to a sub-expression",
             )),
+            Some('{') if self.jq => {
+                self.read()?;
+                if self.repetition()?.is_some() {
+                    return Err("Regex failure: target of repeat operator is not specified".to_string());
+                }
+                self.pos = self.pos.saturating_sub(1);
+                self.character()
+            }
             Some('{') => Err(error(
                 "counted repetition operator must be applied to a sub-expression",
             )),
@@ -522,7 +550,34 @@ impl Parser {
             .map_err(|_| error("got invalid decimal number"))
     }
 
-    fn repetition(&mut self) -> Result<(usize, Option<usize>), String> {
+    fn repetition(&mut self) -> Result<Option<(usize, Option<usize>)>, String> {
+        if self.jq {
+            // An incomplete interval or a space within one leaves a
+            // literal brace. Look ahead without consuming its contents.
+            let start = self.pos;
+            let mut count = 0usize;
+            while matches!(self.peek(), Some('0'..='9')) {
+                let d = (self.read()? as usize).saturating_sub('0' as usize);
+                count = count.saturating_mul(10).saturating_add(d);
+            }
+            let mut upper = Some(count);
+            if start == self.pos { return Ok(None); }
+            if self.eat(',') {
+                upper = None;
+                while matches!(self.peek(), Some('0'..='9')) {
+                    let d = (self.read()? as usize).saturating_sub('0' as usize);
+                    upper = Some(upper.unwrap_or(0).saturating_mul(10).saturating_add(d));
+                }
+            }
+            if !self.eat('}') { self.pos = start; return Ok(None); }
+            if count > 100_000 || upper.is_some_and(|n| n > 100_000) {
+                return Err("Regex failure: too big number for repeat range".to_string());
+            }
+            if upper.is_some_and(|n| n < count) {
+                return Err("Regex failure: upper is smaller than lower in repeat range".to_string());
+            }
+            return Ok(Some((count, upper)));
+        }
         self.space();
         if self.peek().is_none() {
             return Err(error("found unclosed counted repetition operator"));
@@ -550,7 +605,7 @@ impl Parser {
         if matches!(max, Some(m) if m < min) {
             return Err(error("found counted repetition with a min bigger than its max"));
         }
-        Ok((min, max))
+        Ok(Some((min, max)))
     }
 
     fn piece(&mut self, depth: usize) -> Result<Pattern, String> {
@@ -564,10 +619,17 @@ impl Parser {
             } else if self.eat('?') {
                 (0, Some(1))
             } else if self.eat('{') {
-                self.repetition()?
+                let Some(bounds) = self.repetition()? else {
+                    self.pos = self.pos.saturating_sub(1);
+                    return Ok(inner);
+                };
+                bounds
             } else {
                 return Ok(inner);
             };
+            if self.jq && matches!(inner, Pattern::Boundary(_)) {
+                return Err("Regex failure: target of repeat operator is invalid".to_string());
+            }
             self.space();
             let greedy = self.eat('?') == self.flags.contains('l');
             inner = Pattern::Repeat(Box::new(inner), min, max, greedy);
@@ -602,6 +664,7 @@ fn pattern_cursor_counts_scalars_and_preserves_errors() {
         pos: 0,
         names: vec![None],
         flags: String::new(),
+        jq: false,
     };
     let mut empty = parser("");
     assert!(empty.peek().is_none() && !empty.eat('|'));
@@ -632,6 +695,7 @@ enum Inst {
     Boundary(Anchor, usize),
     Fork(usize, usize),
     Save(usize, usize),
+    Reject,
     End,
 }
 
@@ -639,6 +703,9 @@ enum Inst {
 struct Machine {
     code: Vec<Inst>,
     budget: usize,
+    jq: bool,
+    nonempty: bool,
+    longest: bool,
 }
 
 impl Machine {
@@ -648,12 +715,13 @@ impl Machine {
         id
     }
     // Compile each subexpression backwards so its continuation is known.
-    fn compile(&mut self, expr: &Pattern, mut next: usize) -> Result<usize, String> {
+    fn compile(&mut self, expr: &Pattern, mut next: usize, empty: bool) -> Result<usize, String> {
         if self.budget == 0 {
             return Err(error("compiled regex exceeded size limit"));
         }
         self.budget -= 1;
         match expr {
+            Pattern::Letter(_) if empty => Ok(self.push(Inst::Reject)),
             Pattern::Letter(atom) => {
                 self.budget = self
                     .budget
@@ -664,14 +732,14 @@ impl Machine {
             Pattern::Boundary(c) => Ok(self.push(Inst::Boundary(*c, next))),
             Pattern::Sequence(items) => {
                 for item in items.iter().rev() {
-                    next = self.compile(item, next)?;
+                    next = self.compile(item, next, empty)?;
                 }
                 Ok(next)
             }
             Pattern::Choice(items) => {
                 let mut start = next;
                 for (i, item) in items.iter().rev().enumerate() {
-                    let a = self.compile(item, next)?;
+                    let a = self.compile(item, next, empty)?;
                     start = if i == 0 {
                         a
                     } else {
@@ -686,7 +754,7 @@ impl Machine {
                     slot.checked_add(1).ok_or("too many captures")?,
                     next,
                 ));
-                let body = self.compile(inner, end)?;
+                let body = self.compile(inner, end, empty)?;
                 Ok(self.push(Inst::Save(slot, body)))
             }
             Pattern::Repeat(inner, min, max, greedy) => {
@@ -697,17 +765,32 @@ impl Machine {
                         Inst::Fork(b, a)
                     }
                 };
+                if empty {
+                    // All iterations here start at the same position.
+                    // One pass suffices to set the final capture slots.
+                    if *min > 0 { return self.compile(inner, next, true); }
+                    if !*greedy || *max == Some(0) || !inner.nullable() { return Ok(next); }
+                    let body = self.compile(inner, next, true)?;
+                    return Ok(self.push(branch(body, next)));
+                }
                 let mut required = *min;
                 if let Some(max) = max {
                     let after = next;
                     for _ in *min..*max {
-                        let body = self.compile(inner, next)?;
+                        let body = self.compile(inner, next, false)?;
                         next = self.push(branch(body, after));
                     }
                 } else {
                     let join = self.push(Inst::End);
-                    let body = self.compile(inner, join)?;
-                    *self.code.get_mut(join).ok_or("missing jump target")? = branch(body, next);
+                    let body = self.compile(inner, join, false)?;
+                    // A greedy jq loop may finish with an empty capture.
+                    // Its last pass needs separate instruction positions
+                    // so the visited set cannot discard those slot writes.
+                    let exit = if self.jq && *greedy && inner.nullable() {
+                        let last = self.compile(inner, next, true)?;
+                        self.push(branch(last, next))
+                    } else { next };
+                    *self.code.get_mut(join).ok_or("missing jump target")? = branch(body, exit);
                     // Share the last required iteration with the loop.
                     // A separate copy can win a capture at the same offset.
                     next = if required > 0 {
@@ -720,7 +803,7 @@ impl Machine {
                     };
                 }
                 for _ in 0..required {
-                    next = self.compile(inner, next)?;
+                    next = self.compile(inner, next, false)?;
                 }
                 Ok(next)
             }
@@ -740,14 +823,15 @@ fn word_edges(left: bool, right: bool) -> (bool, bool)
     (!left && right, left && !right)
 }
 
-fn boundary(anchor: Anchor, s: &Subject<'_>, pos: usize) -> bool {
+fn boundary(anchor: Anchor, s: &Subject<'_>, pos: usize, jq: bool) -> bool {
     let before = pos.checked_sub(1).and_then(|i| s.get(i));
     let after = s.get(pos);
-    let left = before.is_some_and(word);
-    let right = after.is_some_and(word);
+    let left = before.is_some_and(|c| word(c, jq));
+    let right = after.is_some_and(|c| word(c, jq));
     match anchor {
         Anchor::Start => pos == 0,
         Anchor::End => pos == s.len(),
+        Anchor::BeforeFinalNewline => pos == s.len() || (after == Some('\n') && pos.saturating_add(1) == s.len()),
         Anchor::LineStart(false) => pos == 0 || before == Some('\n'),
         Anchor::LineEnd(false) => pos == s.len() || after == Some('\n'),
         Anchor::LineStart(true) => {
@@ -772,20 +856,22 @@ struct Thread {
 }
 
 fn search(
-    code: &[Inst],
+    machine: &Machine,
     start: usize,
     captures: usize,
     s: &Subject<'_>,
     prefix: &str,
     offset: usize,
 ) -> Option<Vec<usize>> {
+    let (code, longest) = (&machine.code, machine.longest);
     let offset = s.candidate(prefix, offset)?;
     let mut seen = vec![usize::MAX; code.len()];
     let mut todo = Vec::new();
     let mut next = Vec::new();
     let mut best = None;
+    let mut length = 0;
     for pos in offset..=s.len() {
-        if best.is_none() {
+        if best.is_none() || longest {
             let mut slots = vec![usize::MAX; captures.checked_mul(2)?];
             *slots.first_mut()? = pos;
             todo.push(Thread { pc: start, slots });
@@ -799,13 +885,13 @@ fn search(
             *marked = pos;
             match code.get(thread.pc)? {
                 Inst::Letter(atom, pc) => {
-                    if matches!(s.get(pos), Some(c) if atom.matches(c)) {
+                    if matches!(s.get(pos), Some(c) if atom.matches(c, machine.jq)) {
                         thread.pc = *pc;
                         next.push(thread);
                     }
                 }
                 Inst::Boundary(c, pc) => {
-                    if boundary(*c, s, pos) {
+                    if boundary(*c, s, pos, machine.jq) {
                         thread.pc = *pc;
                         todo.push(thread);
                     }
@@ -823,15 +909,23 @@ fn search(
                     thread.pc = *a;
                     todo.push(thread);
                 }
+                Inst::Reject => {},
                 Inst::End => {
+                    // Reject the empty branch here, before discarding other
+                    // alternatives beginning at the same position.
+                    let span = pos.checked_sub(*thread.slots.first()?)?;
+                    if machine.nonempty && span == 0 { continue; }
+                    if longest && best.is_some() && span <= length { continue; }
+                    length = span;
                     *thread.slots.get_mut(1)? = pos;
                     best = Some(thread.slots);
-                    // Only earlier threads can still yield a preferred match.
-                    todo.clear();
+                    // Normal priority keeps only earlier threads. With l
+                    // any later start may still give a longer result.
+                    if !longest { todo.clear(); }
                 }
             }
         }
-        if best.is_some() && next.is_empty() {
+        if !longest && best.is_some() && next.is_empty() {
             break;
         }
         std::mem::swap(&mut todo, &mut next);
@@ -974,29 +1068,37 @@ fn matches(
     names: &[Option<String>],
     slots: &[usize],
     strings_only: bool,
+    jq: bool,
 ) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for (name, range) in names.iter().zip(slots.chunks(2)) {
+    for (index, (name, range)) in names.iter().zip(slots.chunks(2)).enumerate() {
         let &[lo, hi] = range else {
             return Err(error("invalid capture range"));
         };
-        if lo == usize::MAX || hi == usize::MAX {
-            continue;
-        }
-        let string = s.substring(lo, hi)?;
+        let missing = lo == usize::MAX || hi == usize::MAX;
+        if missing && (!jq || index == 0) { continue; }
+        let string = if missing { Null } else { s.substring(lo, hi)? };
         if strings_only {
             out.push(string);
-        } else {
-            let mut fields = vec![
-                ("offset".to_string(), size(lo)),
-                ("length".to_string(), size(hi.saturating_sub(lo))),
-                ("string".to_string(), string),
-            ];
-            if let Some(n) = name {
-                fields.push(("name".to_string(), Str(n.clone())));
-            }
-            out.push(Value::object(fields));
+            continue;
         }
+        // jq preserves capture positions. An absent group is distinct
+        // from an empty match, even when neither produced any characters.
+        let offset = if missing { Int(-1) } else { size(lo) };
+        let mut fields = vec![("offset".to_string(), offset)];
+        if jq && index > 0 && (missing || lo == hi) {
+            fields.push(("string".to_string(), string));
+            fields.push(("length".to_string(), Int(0)));
+        } else {
+            fields.push(("length".to_string(), size(hi.saturating_sub(lo))));
+            fields.push(("string".to_string(), string));
+        }
+        if let Some(n) = name {
+            fields.push(("name".to_string(), Str(n.clone())));
+        } else if jq && index > 0 {
+            fields.push(("name".to_string(), Null));
+        }
+        out.push(Value::object(fields));
     }
     Ok(out)
 }
@@ -1028,12 +1130,39 @@ pub(super) fn apply(
     input: &Value,
     emit: &mut Emit<'_>,
 ) -> Result<(), String> {
+    let jq_match = matches!(name, "test" | "match" | "capture");
+    let jq = jq_match || matches!(name, "scan" | "split" | "splits");
+    let first = arg(args, 0)?;
+    // A one-argument jq pattern may package its modifier string with
+    // the expression. Additional array elements are ignored.
+    let (pattern, mode) = if jq_match && args.len() == 1 {
+        match first {
+            Str(_) | Raw(_) | Bytes(_) => (first, None),
+            Array(xs) if !xs.is_empty() => (arg(xs, 0)?, xs.get(1)),
+            _ => return Err(format!("{} not a string or array", type_name(first))),
+        }
+    } else {
+        (first, args.get(1))
+    };
+    if jq_match {
+        if type_name(input) != "string" {
+            return Err(format!("{} ({}) cannot be matched, as it is not a string",
+                               type_name(input), json::preview(input)));
+        }
+        if type_name(pattern) != "string" {
+            return Err(format!("{} ({}) is not a string", type_name(pattern), json::preview(pattern)));
+        }
+        if let Some(value) = mode && !matches!(value, Null) && type_name(value) != "string" {
+            return Err(format!("{} ({}) is not a string", type_name(value), json::preview(value)));
+        }
+    }
     // scan prepends the global flag and split appends it. String flags
     // can use the global switch below. Other values follow normal addition,
     // including its null identity and operand order in diagnostics.
     let combined;
-    let flags = match args.get(1) {
+    let flags = match mode {
         None => "",
+        Some(Null) if jq_match => "",
         Some(Str(s)) => s.as_str(),
         Some(value) if matches!(name, "scan" | "split" | "splits") => {
             let g = Str("g".to_string());
@@ -1048,15 +1177,20 @@ pub(super) fn apply(
     };
     for c in flags.chars() {
         if !"gnimslxp".contains(c) {
+            if jq_match { return Err(format!("{} is not a valid modifier string", flags)); }
             return Err(format!("invalid regex flag: {}", c));
         }
     }
     let mut parser = Parser {
-        chars: text(arg(args, 0)?)?.chars().collect(),
+        chars: text(pattern)?.chars().collect(),
         pos: 0,
         names: vec![None],
-        // Expand the shorthand before scoped groups toggle m and s.
-        flags: flags.replace('p', "ms"),
+        jq,
+        // jq's modifier m lets dot consume newlines. The inline Perl
+        // options retain their original spelling: (?s) for dot, (?m) for ^$.
+        flags: if jq {
+            flags.replace('s', "").replace('m', "s").replace('p', "s").replace('l', "")
+        } else { flags.replace('p', "ms") },
     };
     let expr = parser.expr(0)?;
     if parser.peek().is_some() {
@@ -1065,8 +1199,11 @@ pub(super) fn apply(
     let mut machine = Machine {
         code: vec![Inst::End],
         budget: 100_000,
+        jq,
+        nonempty: jq && flags.contains('n'),
+        longest: jq && flags.contains('l'),
     };
-    let start = machine.compile(&expr, 0)?;
+    let start = machine.compile(&expr, 0, false)?;
     if machine.code.len().saturating_mul(parser.names.len()) > 4_000_000 {
         return Err(error("too many capture slots"));
     }
@@ -1079,12 +1216,14 @@ pub(super) fn apply(
     let mut offset = 0;
     let mut prev = None;
     let mut tail = 0;
-    while let Some(slots) = search(&machine.code, start, parser.names.len(), &s, &prefix, offset) {
+    while let Some(slots) = search(
+        &machine, start, parser.names.len(), &s, &prefix, offset,
+    ) {
         let &[lo, hi, ..] = slots.as_slice() else {
             return Err(error("missing match bounds"));
         };
         offset = progress::after(lo, hi).ok_or("invalid match offset")?;
-        if lo == hi && (flags.contains('n') || prev == Some(hi)) {
+        if !jq && lo == hi && (flags.contains('n') || prev == Some(hi)) {
             continue;
         }
         prev = Some(hi);
@@ -1101,7 +1240,7 @@ pub(super) fn apply(
             tail = hi;
         }
         if !split || name == "split_matches" {
-            let mut captures = matches(&s, &parser.names, &slots, scan)?;
+            let mut captures = matches(&s, &parser.names, &slots, scan, jq)?;
             if captures.is_empty() {
                 return Err(error("missing whole match"));
             }

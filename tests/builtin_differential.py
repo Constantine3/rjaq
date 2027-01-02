@@ -1,10 +1,11 @@
-"""Compare regex and date/time filters against a separately built jaq CLI."""
+"""Compare jq regex and date results with independent checks and a jaq control."""
 
 import argparse
 import itertools
 import json
 import math
 import os
+import re
 import subprocess
 
 
@@ -209,6 +210,55 @@ def time_cases(batch):
         batch('[localtime,strflocaltime("%F %T %z %Z %Q")]', vals, zone)
 
 
+def regex_match(row, control):
+    # The patterns below have no backreferences. Check each capture slot
+    # and advance one code point for a zero-width match, as fixed upstream.
+    subject, pattern = row
+    if pattern == r"\b{1}":
+        return [{"error": "Regex failure: target of repeat operator is invalid"}]
+    if pattern == r"(?mR)^\<\w+\>$":
+        return [{"error": "Regex failure: undefined group option"}]
+    if (("{" in pattern and pattern not in (r"\w{1,}", "(a*){2,3}"))
+            or r"\<" in pattern or r"\>" in pattern):
+        # In this grid the braces and angle brackets are literals. None
+        # of the eight subjects includes those characters.
+        assert not set(subject).intersection("{}<>")
+        return []
+    if not subject and pattern == r"\B":
+        return [dict(offset=0, string="", length=0, captures=[])]
+    regex = re.compile(pattern.replace("(?<", "(?P<"))
+    names = {index: name for name, index in regex.groupindex.items()}
+    results, start = [], 0
+    while start <= len(subject) and (item := regex.search(subject, start)):
+        captures = [
+            dict(offset=item.start(i), length=item.end(i) - item.start(i),
+                 string=item.group(i), name=names.get(i))
+            for i in range(1, regex.groups + 1)
+        ]
+        results.append(dict(offset=item.start(), length=item.end() - item.start(),
+                            string=item.group(), captures=captures))
+        start = item.end() + (item.start() == item.end())
+    return results
+
+
+def regex_scan(row, control):
+    return [m["string"] if "string" in m else m for m in regex_match(row, control)]
+
+
+def regex_error(pattern, control):
+    if pattern.startswith(("(?P", "(?u")):
+        return [{"error": "Regex failure: undefined group option"}]
+    if pattern == "(?R)":
+        return [{"error": "Regex failure: unmatched close parenthesis"}]
+    if pattern in (r"\w{4294967296}", "a{500000000}"):
+        return [{"error": "Regex failure: too big number for repeat range"}]
+    if pattern == "a{3,2}":
+        return [{"error": "Regex failure: upper is smaller than lower in repeat range"}]
+    if pattern == "{}" or pattern.startswith((r"\b{", r"\B{", r"\w{", r"\<{", r"[\<", r"[\b")):
+        return [False]
+    return control
+
+
 def regex_cases(batch):
     # Word boundaries, half-boundaries and counted repetition share the
     # opening brace. Exercise both extracted text and zero-width offsets.
@@ -224,8 +274,8 @@ def regex_cases(batch):
     ]
     subjects = ["", "a", "_", "!", "hello world", " foo!1_ ", "a\r\nb", "éA𐐀_b"]
     pairs = list(itertools.product(subjects, edges))
-    batch(". as [$s,$p] | $s | scan($p)", pairs)
-    batch('. as [$s,$p] | $s | match($p;"g")', pairs)
+    batch(". as [$s,$p] | $s | scan($p)", pairs, expectation=regex_scan)
+    batch('. as [$s,$p] | $s | match($p;"g")', pairs, expectation=regex_match)
     batch(
         '. as $p | "hello world" | test($p)',
         [
@@ -234,6 +284,7 @@ def regex_cases(batch):
             r"[\<\>]", r"[\b]", r"\w{1, }", r"\w{, 3}",
             r"\w{1,3,}", r"\w{1, 0}", r"\w{1, 2", r"\w{4294967296}",
         ],
+        expectation=regex_error,
     )
     pats = [
         "",
@@ -309,6 +360,7 @@ def regex_cases(batch):
                 ],
             )
         ),
+        expectation=regex_match,
     )
     batch(
         '. as $p | "abc" | test($p)',
@@ -338,6 +390,7 @@ def regex_cases(batch):
             "(?R)",
             r"\Qabc\E",
         ],
+        expectation=regex_error,
     )
 
 
@@ -356,5 +409,5 @@ if __name__ == "__main__":
         )
     print(
         f"{args.candidate} passed {regex_count} regex and {time_count} date/time cases "
-        f"using {args.reference} and exact fractional time expectations"
+        f"using {args.reference} with separate jq regex and time expectations"
     )
