@@ -478,7 +478,8 @@ def filter_cases():
 
 def check_filters(program, jq):
     def check(flags, query, data, output, status=0, error=b""):
-        for exe, prefix in [(program, b"Error: "), (jq, b"jq: error (at <unknown>): ")]:
+        for exe in (program, jq):
+            prefix = b"jq: error (at <unknown>): "
             if exe is None:
                 continue
             p = subprocess.run([exe, "-c", *flags, query], input=data, capture_output=True, timeout=10)

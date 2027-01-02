@@ -421,7 +421,14 @@ a symlink to the parent directory. A distinct hard link or a symlink in
 the final path component is a separate directory entry. If a later file
 fails during processing, earlier replacements remain in place.
 
-With `-e`, the last value emitted **across all inputs** determines the
+When reading JSON records and writing to stdout, an evaluation error
+stops work on that record. Earlier output stays visible and the next
+record still runs. For example, `printf '2\n0\n3\n' | rjaq -c '6 / .'`
+prints `3` and `2`, reports line 2 on stderr and exits with status 5.
+Use `try (6 / .) catch null` for an explicit fallback. Invalid JSON
+still stops the reader. A failed `-i` or `-o` replacement is discarded.
+
+On success with `-e`, the last value emitted **across all inputs** determines the
 status. A final `false` or `null` gives 1, any other value gives 0, and
 no output at all gives 4. A fully filtered last file leaves the previous
 result in effect.

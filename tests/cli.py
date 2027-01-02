@@ -185,7 +185,16 @@ class Compatibility(CLI):
                    [[1, 2, 3, None]])
         self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
-        self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
+        # The jaq control stops at the first failure. rjaq retains the
+        # subsequent result and signals the earlier failure at exit.
+        programs = self.programs
+        for program in programs:
+            with self.subTest(program=program):
+                result = subprocess.run([program, "-c", ".a"], input=b'{"a":1}\n2\n{"a":3}\n',
+                                        capture_output=True, timeout=10)
+                expected = b"1\n3\n" if program == programs[0] else b"1\n"
+                self.assertEqual((result.returncode, result.stdout), (5, expected))
+                self.assertTrue(result.stderr)
 
     def test_selector_dispatch(self):
         data = "[null,false,2,[],{}]\n"

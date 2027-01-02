@@ -50,7 +50,7 @@ class Flags(unittest.TestCase):
                 result = subprocess.run([self.program, "-c", query], input=b"10\n",
                                         capture_output=True, timeout=10)
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (5, b"11\n", b'Error: "E"\n'))
+                                 (5, b"11\n", b'jq: error (at <stdin>:1): E\n'))
 
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
@@ -131,7 +131,7 @@ class Flags(unittest.TestCase):
             result = subprocess.run([self.program, "-ce", expr], input=b"13\n",
                                     capture_output=True, timeout=10)
             self.assertEqual((result.returncode, result.stdout, result.stderr),
-                             (5, prefix, b'Error: "bad"\n'))
+                             (5, prefix, b'jq: error (at <stdin>:1): bad\n'))
         self.check(["-nc", 'try [(1,error("bad"),input)] catch .,input'], b"11\n", b'"bad"\n11\n')
         self.check(["-nce", 'label $out | [(1,break $out,2)],9'], status=4, quiet=True)
 
@@ -263,8 +263,12 @@ class Flags(unittest.TestCase):
                         before = {p: (p.stat().st_ino, p.read_bytes()) for p in root.iterdir()}
                         p = subprocess.run([self.program, "-ce", *flags, query, src.name], cwd=root,
                                            capture_output=True, timeout=10)
+                        if target is None and error == b'Error: in.json: "E"\n':
+                            expected = b"jq: error (at in.json:1): E\n"
+                        else:
+                            expected = error
                         self.assertEqual((p.returncode, p.stdout, p.stderr),
-                                         (status, b"" if target else stdout, error))
+                                         (status, b"" if target else stdout, expected))
                         self.assertEqual(set(root.iterdir()), set(before))
                         for path, original in before.items():
                             if commit and path == target:
@@ -381,7 +385,7 @@ class Flags(unittest.TestCase):
                         ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
                         (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
                     ]:
-                        error = run(control, "-c", [])
+                        error = run(control, "-c", edit)
                         self.assertEqual(error.returncode, 5)
                         self.assertTrue(error.stderr)
                         for flags in ["-c", "-ce"]:
@@ -498,13 +502,13 @@ class Flags(unittest.TestCase):
                 result = subprocess.run([self.program, "-ce", product + ',error("END")'],
                                         input=b"10\n", capture_output=True, timeout=10)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                 (b"", b'Error: "END"\n', 5))
+                                 (b"", b'jq: error (at <stdin>:1): END\n', 5))
 
         paired = "((. as [$a] | $a) + 1),42"
         result = subprocess.run([self.program, "-ce", paired], input=b"10\n",
                                 capture_output=True, timeout=10)
         self.assertEqual((result.stdout, result.stderr, result.returncode),
-                         (b"", b"Error: cannot index 10 with 0\n", 5))
+                         (b"", b"jq: error (at <stdin>:1): Cannot index number with number (0)\n", 5))
         self.check(["-ce", "(.[0] + empty),42"], b"10\n", b"42\n")
         self.check(["-nce", "10 | ((. as [$a] | $a) + (input|empty)),input"],
                    b"1\n2\n4\n", b"2\n")
@@ -535,8 +539,12 @@ class Flags(unittest.TestCase):
                 else:
                     self.assertEqual(snapshot(), before)
                 actual = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+                if target is None and error == b"Error: in.json: Cannot index number with number (0)\n":
+                    expected = b"jq: error (at in.json:1): Cannot index number with number (0)\n"
+                else:
+                    expected = error
                 self.assertEqual((result.returncode, result.stdout, result.stderr, actual),
-                                 (status, b"" if target else output, error, files))
+                                 (status, b"" if target else output, expected, files))
 
     def check_binding_read_failure(self, query, flags, data, line, prefix=b""):
         message = f"input starting at line {line}: expected JSON value at byte 1"
@@ -593,7 +601,7 @@ class Flags(unittest.TestCase):
         for right in ["(break $out)", "halt", "halt(4)"]:
             query = f"((. as [$a] | $a) + {right})"
             self.check_binding_files("label $out | " + query + ",42", b"10\n", b"", 5,
-                                     error=b"Error: in.json: cannot index 10 with 0\n", commit=False)
+                                     error=b"Error: in.json: Cannot index number with number (0)\n", commit=False)
             self.check_binding_files("label $out | (try " + query + " catch 9),42",
                                      b"10\n", b"9\n42\n")
         # A key that fails before any pairing keeps the attempted read.
@@ -685,7 +693,7 @@ class Flags(unittest.TestCase):
             self.check(["-nc", query], data, b"2\n")
             self.check_sum_errors(query, [
                 (b'{"n":2}\n{"n":"bad"}\n{"n":', 'cannot calculate 2 + "bad"', {}),
-                (b'{"n":2}\n7\n{"n":', 'cannot index 7 with "n"', {}),
+                (b'{"n":2}\n7\n{"n":', 'Cannot index number with string ("n")', {}),
                 (b'{"n":2}\n{"n":', 'input starting at line 2: expected JSON value at byte 5',
                  {"line": 2, "byte": 5}),
             ])
@@ -699,8 +707,11 @@ class Flags(unittest.TestCase):
                           category="input" if location else "evaluation", message=message, status=5)
             if location:
                 report["code"] = "invalid_input"
+            line = max(1, records.count(b"\n"))
+            detail = json.loads(message) if message.startswith('"') else message
+            plain = "Error: " + message if location else f"jq: error (at <stdin>:{line}): {detail}"
             for flags, error in [
-                ([], "Error: " + message),
+                ([], plain),
                 (["--json-errors"], json.dumps(report, separators=(",", ":"))),
             ]:
                 with self.subTest(query=query, records=records, flags=flags):
@@ -717,10 +728,11 @@ class Flags(unittest.TestCase):
         prefix = (b'{"ok":true,"response":{"usage":{"total_tokens":1}}}\n'
                   b'{"ok":true,"response":{"usage":{"total_tokens":"abc"}}}\n')
         for row, message in [(last, b'cannot calculate 1 + "abc"'),
-                             (last.replace(b"false", b"true"), b'cannot index true with "total_tokens"')]:
+                             (last.replace(b"false", b"true"), b'Cannot index boolean with string ("total_tokens")')]:
             for code in (query, "def original: .; original | (" + query + ")"):
                 p = subprocess.run([self.program, "-cs", code], input=prefix + row, capture_output=True, timeout=10)
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: " + message + b"\n"))
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (5, b"", b"jq: error (at <stdin>:3): " + message + b"\n"))
 
     def test_nested_input_sum_defaults_and_error_order(self):
         data = (b'{}\n{"usage":null}\n{"usage":{}}\n{"usage":{"total_tokens":null}}\n'
@@ -731,7 +743,7 @@ class Flags(unittest.TestCase):
             self.check(["-nc", query], data, expected)
             self.check_sum_errors(query, [
                 (b'{"usage":{"total_tokens":"bad"}}\n{"usage":', 'cannot calculate 0 + "bad"', {}),
-                (b'{"usage":4}\n{"usage":', 'cannot index 4 with "total_tokens"', {}),
+                (b'{"usage":4}\n{"usage":', 'Cannot index number with string ("total_tokens")', {}),
                 (b'{"usage":{"total_tokens":2}}\n{"usage":', 'input starting at line 2: expected JSON value at byte 9',
                  {"line": 2, "byte": 9}),
             ])
@@ -2033,7 +2045,7 @@ class Flags(unittest.TestCase):
             ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
             ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
             ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
-            ('{"x":("%FF"|@urid)}|error', 5, b"", b'Error: {"x":"' + replacement + b'"}\n'),
+            ('{"x":("%FF"|@urid)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
         ]:
             with self.subTest(expr=expr):
                 proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
@@ -3143,7 +3155,7 @@ class Flags(unittest.TestCase):
                                      message=reason, status=5)
                         expected = json.dumps(event, separators=(",", ":")).encode() + b"\n"
                     else:
-                        expected = f"Error: {reason}\n".encode()
+                        expected = f"jq: error (at <unknown>): {json.loads(reason)}\n".encode()
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"0\n", expected))
 
     def test_closed_stdout_pipe_skips_final_diagnostic(self):
@@ -3231,7 +3243,11 @@ class Flags(unittest.TestCase):
                     self.assertEqual(event, dict(kind="diagnostic", file=str(src) if edit else "<stdin>",
                                                  category="evaluation", message=error, status=5))
                 else:
-                    location = f"{src}: " if edit else ""
+                    if not edit:
+                        detail = json.loads(error) if error.startswith('"') else error
+                        self.assertEqual(p.stderr, f"badjq: error (at <unknown>): {detail}\n".encode())
+                        return
+                    location = f"{src}: "
                     self.assertEqual(p.stderr, f"badError: {location}{error}\n".encode())
 
         for code, status, error in cases:
@@ -3248,7 +3264,7 @@ class Flags(unittest.TestCase):
             ('try halt_error(error("arg")) catch .', 0, b'"arg"\n', b''),
             ('try halt_error(("p"|stderr|empty),("q"|stderr|false)) catch .',
              0, b'"cannot use false as integer"\n', b'pqmsg'),
-            ('halt_error(2147483648)', 5, b'', b'msgError: "number too large to fit in target type"\n'),
+            ('halt_error(2147483648)', 5, b'', b'msgjq: error (at <stdin>:1): number too large to fit in target type\n'),
             ('halt_error(-1)', 255, b'', b'msg'),
             ('halt(-2147483648)', 0, b'', b''),
         ]:

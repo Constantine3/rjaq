@@ -220,6 +220,12 @@ def check(candidate, reference, source, jaq_release=False):
         signatures.add(signature)
         expected = process(reference, signature, code, data)
         actual = process(candidate, signature, code, data)
+        if signature[0] in ("error", "error_empty"):
+            peer = b'Error: "hello"\n' if signature[1] else b"Error: 42\n"
+            if expected != (5, b"", peer):
+                raise AssertionError(f"unexpected jaq error control for {code}: {expected}")
+            detail = b": hello\n" if signature[1] else b" (not a string): 42\n"
+            expected = (5, b"", b"jq: error (at <stdin>:1)" + detail)
         if signature == ("input_filename", 0):
             if expected != (0, b'"<stdin>"\n', b""):
                 raise AssertionError(f"unexpected jaq input_filename control: {expected}")

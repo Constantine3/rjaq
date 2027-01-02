@@ -42,9 +42,21 @@ struct Program {
     printer: output::Printer,
 }
 
+#[derive(Drop)]
+struct Location {
+    path: String,
+    line: runtime::InputLine,
+    active: Option<runtime::InputFileName>,
+    structured: bool,
+}
+
 // Count TOML results (even an empty table) per staged file.
 #[derive(Drop)]
 struct FileResults<'a> {
+    failed: bool,
+    location: Option<Location>,
+    // Native differential checks capture the stream. The CLI never accumulates it.
+    diagnostics: Option<String>,
     last: i32,
     toml_path: Option<&'a str>,
     count: usize,
@@ -52,7 +64,49 @@ struct FileResults<'a> {
 
 impl<'a> FileResults<'a> {
     fn new(toml_path: Option<&'a str>) -> Self {
-        Self { last: 4, toml_path, count: 0 }
+        Self { last: 4, toml_path, count: 0, failed: false, location: None, diagnostics: None }
+    }
+
+    // Only a filter failure can be recovered. Read, write, resource and
+    // control-flow signals terminate the driver, including an explicit halt.
+    #[unconfined]
+    fn evaluation(&mut self, failure: Failure, kind: runtime::Fault) -> Result<(), Failure> {
+        let Some(location) = &self.location else { return Err(failure); };
+        let (code, message) = failure;
+        if code != 5 { return Err((code, message)); }
+        let mut path = location.path.as_str();
+        let file = location.active.as_ref().map(|x| x.borrow().name.clone());
+        if let Some(Value::Str(name)) = &file { path = name; }
+        let diagnostic = if location.structured {
+            let mut report = Diagnostic::new();
+            report.category = "evaluation";
+            report.file = Some(path.to_string());
+            report.render(code, &message)
+        } else {
+            let at = match location.line.line.get() {
+                Some(n) => format!("{}:{}", path, n),
+                None => "<unknown>".to_string(),
+            };
+            let detail = if matches!(kind, runtime::Fault::Value) { " (not a string)" } else { "" };
+            format!("jq: error (at {}){}: {}", at, detail, message)
+        };
+        if let Some(log) = &mut self.diagnostics {
+            log.push_str(&diagnostic);
+            log.push('\n');
+        } else {
+            writeln!(io::stderr().lock(), "{}", diagnostic).map_err(output_error)?;
+        }
+        self.failed = true;
+        Ok(())
+    }
+
+    // A successful later record must not hide an earlier failure.
+    #[total]
+    fn complete(&self, last: i32) -> Result<i32, Failure>
+        ensures clean { self.now.failed ≡ false → result ≡ Ok last }
+        ensures failed { self.now.failed ≡ true → result ≡ Err (pos 5 , []) }
+    {
+        if self.failed { Err((5, String::new())) } else { Ok(last) }
     }
 
     fn record<'b>(
@@ -73,7 +127,15 @@ impl<'a> FileResults<'a> {
         Ok(record)
     }
 
+    #[unconfined]
     fn error(&self, input: Option<&str>, opts: &Options, report: &mut Diagnostic, e: Failure) -> Failure {
+        if !opts.null_input && !opts.json_errors && e.0 == 5 && !e.1.is_empty()
+            && let Some(location) = &self.location
+            && let Some((raw, message)) = location.line.parse.borrow_mut().take() && raw == e.1
+        {
+            eprintln!("jq: parse error: {}", message);
+            return (5, String::new());
+        }
         if let Some(dest) = self.toml_path && self.count > 1 {
             // The failure belongs to the destination, even across inputs.
             *report = Diagnostic::new();
@@ -236,6 +298,8 @@ impl Program {
     ) -> Result<usize, Failure> {
         let mut emitted = 0usize;
         let mut buffer = Vec::new();
+        runtime.fault.set(None);
+        runtime.plain.set(status.location.as_ref().is_some_and(|source| !source.structured));
         let halted = eval::run_cli(expr, input, runtime, &mut |value| {
             let (bytes, end) = status.record(&self.printer, value, &mut buffer)?;
             out.write_all(bytes)
@@ -253,7 +317,13 @@ impl Program {
         if batch {
             out.flush().map_err(output_error)?;
         }
-        let halted = halted?;
+        let halted = match halted {
+            Err(failure) if let Some(kind) = runtime.fault.get() => {
+                status.evaluation(failure, kind)?;
+                return Ok(emitted);
+            }
+            other => other?,
+        };
         // A halt must unwind the output transaction, including halt(0).
         if let Some(exit) = halted {
             return Err((exit, String::new()));
@@ -352,6 +422,14 @@ impl Program {
         let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
         json.operand = active.clone();
+        // Transactional output cannot commit after any record fails.
+        status.location = if format == "json" && !opts.in_place && opts.output.is_none()
+            && !opts.stream && !opts.seq
+        {
+            let line = std::rc::Rc::new(runtime::InputPosition::default());
+            json.jq_line = Some(line.clone());
+            Some(Location { path: path.to_string(), active: active.clone(), line, structured: opts.json_errors })
+        } else { None };
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
         if opts.json_errors {
@@ -389,8 +467,14 @@ impl Program {
                         let temp = std::env::var("TMPDIR").unwrap_or_default();
                         let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
                         let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
-                        match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)
-                            .map_err(|e| report.group_failure(e))? {
+                        let result = match plan.bounded(&mut json, budget, tail, &runtime, &self.printer) {
+                            Err(e) if !json.read_failed && e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                return Ok(status.last);
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?,
+                        };
+                        match result {
                             aggregate::ResultSet::Apply(value, tail) => {
                                 let mut sink = Counted { out, stats: &stats };
                                 let rows = self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
@@ -401,7 +485,7 @@ impl Program {
                                 status.last = stage.commit(budget, out).map_err(|e| report.group_failure(e))?;
                             }
                         }
-                        if opts.group_stats {
+                        if opts.group_stats && !status.failed {
                             let label = if opts.files.len() > 1 && runtime.active.is_some() { "<multiple>" } else { path };
                             stats.report(limit, opts.json_errors, label, strategy);
                         }
@@ -409,15 +493,28 @@ impl Program {
                     }
                     let value = {
                         plan.read_slurp(&mut json)?;
-                        plan.finish().map_err(|e| report.group_failure(e))?
-                            .ok_or((5, "missing slurp result".to_string()))?
+                        match plan.finish() {
+                            Err(e) if e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                return Ok(status.last);
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?
+                                .ok_or((5, "missing slurp result".to_string()))?,
+                        }
                     };
                     self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, status, false)?;
                 } else {
                     while let Some(row) = json.read_fold(&keys, &mut plan)? {
                         // A missing field, scalar or object still needs the
                         // ordinary filter, including its type diagnostics.
-                        match plan.finish().map_err(|e| report.group_failure(e))? {
+                        let next = match plan.finish() {
+                            Err(e) if e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                continue;
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?,
+                        };
+                        match next {
                             Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, status, false)?,
                             None => self.apply(&self.expr, &runtime, &row, out, status, false)?,
                         };
@@ -436,11 +533,23 @@ impl Program {
                             batch.push(&item);
                         }
                     }
-                    let value = root.finish(&self.expr, &Value::Null, &runtime)?;
+                    let value = match root.finish(&self.expr, &Value::Null, &runtime) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            status.evaluation(e, runtime::Fault::Text)?;
+                            return Ok(status.last);
+                        }
+                    };
                     self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                 } else {
                     while let Some(row) = json.read_summary(&mut root)? {
-                        let value = root.finish(&self.expr, &row, &runtime)?;
+                        let value = match root.finish(&self.expr, &row, &runtime) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                status.evaluation(e, runtime::Fault::Text)?;
+                                continue;
+                            }
+                        };
                         self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                     }
                 }
@@ -546,15 +655,17 @@ impl Program {
                     };
                     if opts.json_errors && let Value::Str(s) = &name.name { report.file = Some(s.clone()); }
                     results.error(path, opts, report, e)
-                });
+                }).and_then(|last| results.complete(last));
         }
         if opts.files.is_empty() {
             return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out, report, &mut results)
-                .map_err(|e| results.error(None, opts, report, e));
+                .map_err(|e| results.error(None, opts, report, e))
+                .and_then(|last| results.complete(last));
         }
         for file in &opts.files {
             let path = file.as_str();
             // All inputs share -o, but each -i replacement is independent.
+            results.location = None;
             if opts.in_place { results = FileResults::new(self.printer.document(path)); }
             let mut run = |sink: &mut dyn Write| {
                 let input = fs::File::open(path).map_err(io_error)?;
@@ -568,7 +679,7 @@ impl Program {
             .map_err(|e| results.error(Some(path), opts, report, e))?;
             status = file_exit_status(status, file_status);
         }
-        Ok(status)
+        results.complete(status)
     }
 }
 

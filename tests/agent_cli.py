@@ -1198,7 +1198,15 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(p.returncode, default.returncode)
                 self.assertEqual(len(p.stderr.splitlines()), 1)
                 event = json.loads(p.stderr)
-                self.assertEqual(default.stderr, ("Error: " + event["message"] + "\n").encode())
+                if category == "evaluation":
+                    at = "<stdin>:1" if data else "<unknown>"
+                    detail = event["message"]
+                    if detail.startswith('"'):
+                        detail = json.loads(detail)
+                    expected = f"jq: error (at {at}): {detail}\n"
+                else:
+                    expected = f"Error: {event['message']}\n"
+                self.assertEqual(default.stderr, expected.encode())
                 self.assert_diagnostic_fields(event, dict(kind="diagnostic", category=category, status=code, **extra))
                 if category == "evaluation":
                     self.assertNotIn("line", event)
@@ -1226,7 +1234,11 @@ class AgentCLI(unittest.TestCase):
                 message = event.pop("message")
                 self.assertTrue(message)
                 self.assertEqual(event, dict(kind="diagnostic", file="dir", category=category, status=status))
-                self.assertEqual(plain.stderr, f"Error: dir: {message}\n".encode())
+                if args[:2] == ["--from", "json"] and category == "evaluation":
+                    expected = f"jq: error (at dir:0): {json.loads(message)}\n"
+                else:
+                    expected = f"Error: dir: {message}\n"
+                self.assertEqual(plain.stderr, expected.encode())
                 return message
 
             for codec in ("json", "raw", "raw0", "csv", "tsv", "logfmt"):
@@ -1280,8 +1292,11 @@ class AgentCLI(unittest.TestCase):
             event = json.loads(p.stderr)
             self.assertEqual((event["kind"], event["status"]), ("diagnostic", 5))
             plain = run(self.program, args, data)
-            self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
-                             (5, b"", ("Error: " + event["message"] + "\n").encode()))
+            expected = "Error: " + event["message"]
+            if codec == "json" and event["category"] == "evaluation":
+                at = "<stdin>:1" if "input" in query else "<unknown>"
+                expected = f"jq: error (at {at}): {json.loads(event['message'])}"
+            self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (5, b"", (expected + "\n").encode()))
             return event
 
         for codec, text in [("yaml", "["), ("toml", "x = [")]:
@@ -1462,7 +1477,7 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((event["category"], event["status"]), (category, status))
                 if code is None:
                     self.assertNotIn("code", event)
-                    self.assertEqual(event["message"], 'cannot index "bad" with "v"')
+                    self.assertEqual(event["message"], 'Cannot index string with string ("v")')
                 else:
                     self.assertEqual(event["code"], code)
                 if category == "input":
@@ -1495,7 +1510,12 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout), (status, expected_stdout))
                     event = json.loads(p.stderr)
                     self.assertEqual((event["status"], event["category"], event["code"]), (status, category, code))
-                    self.assertEqual(plain.stderr, f"Error: {event['message']}\n".encode())
+                    if category == "input":
+                        line = data.count(b"\n") + 1
+                        expected = f"jq: parse error: Expected another array element at line {line}, column 4\n"
+                    else:
+                        expected = f"Error: {event['message']}\n"
+                    self.assertEqual(plain.stderr, expected.encode())
                     # Reuse the exact message in a user error and in a catch.
                     source = f"error({json.dumps(event['message'])})"
                     for expr in (source, "try input catch " + source):
@@ -1876,6 +1896,37 @@ class AgentCLI(unittest.TestCase):
                         p = run(program, [flags, query, "a", "empty", "-", "b"], b"4\n", cwd=tmp)
                         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_evaluation_failure_keeps_results_and_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first, last, keep = (root / name for name in ("start.jsonl", "end.jsonl", "keep.jsonl"))
+            first.write_bytes(b'{"a":1}\n3\n{"a":2}\n')
+            last.write_bytes(b'{"a":4}\n')
+            keep.write_bytes(b"original\n")
+            message = b'Cannot index number with string ("a")'
+            for flags in ("-c", "-ec"):
+                args = [flags, ".a", first.name, last.name]
+                for program in filter(None, [self.program, self.jq]):
+                    result = run(program, args, cwd=tmp)
+                    self.assertEqual(result.stdout, b"1\n2\n4\n")
+                    self.assertEqual(result.stderr, b"jq: error (at start.jsonl:2): " + message + b"\n")
+                    # jq 1.8.2 loses the earlier error. Follow jqlang/jq#3753.
+                    self.assertEqual(result.returncode, 5 if program == self.program else 0)
+                p = run(self.program, ["--json-errors", *args], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout), (5, b"1\n2\n4\n"))
+                self.assertEqual(json.loads(p.stderr), dict(kind="diagnostic", file=first.name,
+                                 category="evaluation", status=5, message=message.decode()))
+
+            def snapshot():
+                return {p.name: (p.stat().st_ino, p.read_bytes()) for p in root.iterdir()}
+
+            before = snapshot()
+            for flags in (["-i"], ["-o", keep.name], ["-o", "new.json"]):
+                edited = run(self.program, ["-c", *flags, ".a", first.name, last.name], cwd=tmp)
+                self.assertEqual((edited.returncode, edited.stdout), (5, b""))
+                self.assertEqual(edited.stderr, b"Error: start.jsonl: " + message + b"\n")
+                self.assertEqual(snapshot(), before)
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, 'a"\n.json')
@@ -1894,7 +1945,7 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(error["code"], "invalid_input")
             self.assertEqual((error["kind"], error["category"], error["file"], error["line"], error["byte"]),
                              ("diagnostic", "input", str(bad), 2, 3))
-            self.assertEqual(old.stderr, f"Error: {bad}: {error['message']}\n".encode())
+            self.assertEqual(old.stderr, b"jq: parse error: Expected another array element at line 2, column 4\n")
             plain = run(self.program, args[:-1])
             combined = run(self.program, ["--json-errors", *args[:-1]])
             for p in (plain, combined):
@@ -2503,7 +2554,7 @@ class AgentCLI(unittest.TestCase):
         data = b'{"k":1,"v":{"n":3}}\n{"k":2,"v":1}\n'
         p = run(self.program, args, data)
         self.assertEqual((p.returncode, p.stdout), (5, b""))
-        self.assertIn(b"cannot index", p.stderr)
+        self.assertIn(b"Cannot index", p.stderr)
 
 
 class SyntheticAsciiGroupOutputChecks(unittest.TestCase):

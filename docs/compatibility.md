@@ -54,6 +54,14 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+For `printf '2\n0\n3\n' | jq -c '6 / .'`, jq 1.8.2 prints both valid
+results and reports the division error, but a later success hides the
+failure status. [The upstream correction](https://github.com/jqlang/jq/pull/3753)
+preserves the failure. rjaq also returns 5 in this case, including with
+`-e`. The pinned `probe.record/controls` comparisons keep the status
+differences visible. [File and transaction tests](../tests/agent_cli.py)
+check that valid records survive and failed replacements do not commit.
+
 ### Checking a change
 
 Add a minimal passing case and a boundary or failing case for the affected

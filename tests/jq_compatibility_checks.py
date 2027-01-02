@@ -139,6 +139,22 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(list(jq_source.programs(path)), [
             (2, '"\u2028"', "null\n", False), (7, "[", "", True), (11, "@", "", True)])
 
+    def test_diagnostic_header_migration_only_keeps_identical_detail(self):
+        cases, gaps, modules = delta.JQ_INPUTS
+
+        def tree(name, message):
+            return {cases: b"unchanged\n", gaps: json.dumps([name, "stderr", message]).encode(), modules: b"{}"}
+
+        name = "base64.test:26"
+        old = tree(name, "Error: invalid base64 length\n")
+        new = tree(name, "jq: error (at <stdin>:1): invalid base64 length\n")
+        delta.retain_jq(old, new)
+        for before, after in ((new, old), (old, tree(name, "jq: error (at <stdin>:1): changed\n")),
+                              (old, tree(name, "jq: error (at <stdin>:2): invalid base64 length\n")),
+                              (tree("other", "Error: bad\n"), tree("other", "jq: error (at <stdin>:1): bad\n"))):
+            with self.assertRaisesRegex(ValueError, "New or changed"):
+                delta.retain_jq(before, after)
+
     def test_committed_cases_can_only_grow_and_gaps_can_only_shrink(self):
         cases, gaps, modules = delta.JQ_INPUTS
         old = {cases: b"one\ntwo\n", gaps: b"first\nsecond\n", modules: b"{}"}

@@ -45,7 +45,8 @@ fn serial_records_preserve_prefix_and_first_failure() {
         ("if . == 0 then empty else . end", "2\nfalse\n0\n0\n", "2\nfalse\n", Ok(1)),
         ("empty", "1\n2\n", "", Ok(4)),
         (".v, .v[]", "{\"v\":[6,1]}\n{\"v\":4}\n[1,]\n", "[6,1]\n6\n1\n4\n",
-         Err((5, "cannot use 4 as iterable (array or object)".to_string()))),
+         Err((5, "input starting at line 3: expected JSON value at byte 3".to_string()))),
+        (".v, .v[]", "{\"v\":4}\n{\"v\":[3]}\n", "4\n[3]\n3\n", Err((5, String::new()))),
         (".v, .v[]", "{\"v\":[6,1]}\n[1,]\n{\"v\":4}\n", "[6,1]\n6\n1\n",
          Err((5, "input starting at line 2: expected JSON value at byte 3".to_string()))),
     ] {
@@ -56,8 +57,18 @@ fn serial_records_preserve_prefix_and_first_failure() {
         };
         let input = BufReader::with_capacity(2, Cursor::new(rows.as_bytes().to_vec()));
         let mut out = Vec::new();
+        let mut results = crate::FileResults::new(None);
+        results.diagnostics = Some(String::new());
         let result = program.process(input, "rows.jsonl", &opts, &mut out,
-            &mut crate::Diagnostic::new(), &mut crate::FileResults::new(None));
+            &mut crate::Diagnostic::new(), &mut results).and_then(|last| results.complete(last));
+        let log = results.diagnostics.unwrap();
+        if rows.starts_with("{\"v\":4}") {
+            assert_eq!(log, "jq: error (at rows.jsonl:1): Cannot iterate over number (4)\n");
+        } else if rows.contains("\n{\"v\":4}\n[1,]") {
+            assert_eq!(log, "jq: error (at rows.jsonl:2): Cannot iterate over number (4)\n");
+        } else {
+            assert!(log.is_empty());
+        }
         assert_eq!(out.as_slice(), expected.as_bytes());
         assert_eq!(result, answer);
     }
@@ -76,7 +87,7 @@ fn serial_records_with_shared_state() {
     for (query, expected, answer) in [
         ("(., .) | .", "true\ntrue\nfalse\nfalse\n", Ok(())),
         ("., if . then . else .[] end", "true\ntrue\nfalse\n",
-         Err((5, "cannot use false as iterable (array or object)".to_string()))),
+         Err((5, "Cannot iterate over boolean (false)".to_string()))),
     ] {
         let program = crate::Program {
             expr: crate::parser::parse(query).unwrap(),
@@ -1181,7 +1192,7 @@ fn ordered_field_pairs_preserve_ties_and_missing_keys() {
     check(
         "[try sort_by(.k.x) catch ., try sort_by(.k.x?) catch .]",
         r#"[{"k":{"x":2}},{"k":17},{"k":{"x":1}}]"#,
-        &[r#"["cannot index 17 with \"x\"",[{"k":17},{"k":{"x":1}},{"k":{"x":2}}]]"#],
+        &[r#"["Cannot index number with string (\"x\")",[{"k":17},{"k":{"x":1}},{"k":{"x":2}}]]"#],
     );
     check(
         "[sort_by(.),unique_by(.),group_by(.)]",

@@ -498,10 +498,10 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
             and ("reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)",
                  b"null\n", b"3\n-1\n") in examples
             and ('reduce (1,2) as $x (0; ((.+$x, error($x))|.))',
-                 b"null\n", b"3\n", "-c", 5, b"Error: 2\n") in examples
+                 b"null\n", b"3\n", "-c", 5, b"jq: error (at <stdin>:1) (not a string): 2\n") in examples
             and ('first(reduce (1,2) as $x (0; ((.+$x, error($x))|.)))', b"null\n", b"3\n") in examples
             and ('reduce (1,error("source")) as $x (0; ((.+$x, .-$x)|.))',
-                 b"null\n", b"", "-c", 5, b'Error: "source"\n') in examples,
+                 b"null\n", b"", "-c", 5, b'jq: error (at <stdin>:1): source\n') in examples,
             "jq.reduce needs real replay, stale accumulator, fault and stop checks")
     return (form,)
 
@@ -703,7 +703,7 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
     require(("try empty catch 9", b"", b"", "-nc", 0, b"") in examples
             and ("label $out | ((try (1,break $out,2) catch 9),3)", b"", b"1\n", "-nc", 0, b"") in examples
             and ('try (1,error("body"),3) catch (2,error("handler"))',
-                 b"", b"1\n2\n", "-nc", 5, b'Error: "handler"\n') in examples
+                 b"", b"1\n2\n", "-nc", 5, b'jq: error (at <unknown>): handler\n') in examples
             and ("try ((try . catch 9) | error(.)) catch .", b"17\n23\n", b"17\n23\n") in examples
             and ("try (1,error(.),2) catch .", b'17\n23\n{"n":7}\n{"n":8}\n[1,2]\n[2,1]\n',
                  b'1\n17\n1\n23\n1\n{"n":7}\n1\n{"n":8}\n1\n[1,2]\n1\n[2,1]\n') in examples,
@@ -966,7 +966,7 @@ def check_map(binding, declarations, test, clause, equation, proof, examples, br
             and ("map(if . == 0 then empty else 4,5 end)", b"[0,1]\n", b"[4,5]\n") in examples
             and ("map(empty)", b"[]\n[1,2]\n", b"[]\n[]\n") in examples
             and ('def map(f): [17]; map(error("shadowed"))', b"[1,2]\n", b"[17]\n") in examples
-            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'Error: "first"\n')
+            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'jq: error (at <stdin>:1): first\n')
                     for row in examples)
             and any("break $l" in row[0] and row[2:] == (b"", "-ec", 4, b"") for row in examples),
             "jq.map needs whole nested values, empty collection and both first signals")
@@ -1024,7 +1024,7 @@ def jq_transition():
     oracles, changes = {}, {}
     for name, flags, query, raw, target in map(json.loads, cases.splitlines()):
         key, _, _ = name.partition("/")
-        if key != "jq.update" or name not in history:
+        if key.startswith("rjaq.") or name not in history:
             continue
 
         def example(observation):
@@ -1036,6 +1036,12 @@ def jq_transition():
         old = example(history[name]["rjaq"])
         if old != new:
             changes[key, old] = new
+            if name in ("jq.reduce/8", "jq.reduce/13", "jq.reduce/16"):
+                # Before the carry fix, these cases gained the jq header
+                # while still returning the wrong accumulator.
+                framed = (*old[:-1], b"jq: error (at <stdin>:1) (not a string): " + old[-1][7:])
+                changes[key, old] = framed
+                changes[key, framed] = new
     return oracles, changes
 
 
@@ -1054,7 +1060,31 @@ def retained_examples(key, old, new):
         return True
     changes = jq_transition()[1]
     present = set(map(full_case, new))
-    return all(changes.get((key, full_case(case))) in present for case in missing)
+    # These two extension replays now include the next input error,
+    # following the evaluation error. Freeze both complete observations.
+    structured = {
+        "rjaq.stream": "7b862df682869e082660c58ed73b17795426fc47e1783f9e37f2627f07376b9e",
+        "rjaq.planner": "24384de96404368dd0d0b9b75c24b55f3fb94599ea20d54589f3c05ef539d0ea",
+    }
+    for case in missing:
+        if key in structured and any(
+            hashlib.sha256(repr((case, candidate)).encode()).hexdigest() == structured[key] for candidate in new
+        ):
+            continue
+        next_case = changes.get((key, full_case(case)))
+        if next_case not in present and changes.get((key, next_case)) not in present:
+            return False
+    return True
+
+
+def diagnostic_examples(key, examples, previous):
+    # Historical witnesses keep their original bytes in the inventory.
+    # Match their corresponding jq diagnostics when checking old sources.
+    if not previous:
+        return examples
+    changes = jq_transition()[1]
+    return tuple(changes.get((key, full_case(case)), case) if len(case) == 6 and case[5].startswith(b"Error: ")
+                 else case for case in examples)
 
 
 def check_update_route(declarations, *, pathless=False):
@@ -1472,6 +1502,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
+    examples = diagnostic_examples(key, examples, previous)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
     if key == "jq.map":

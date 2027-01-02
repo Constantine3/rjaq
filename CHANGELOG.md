@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. With JSON input and standard output, an uncaught
+  evaluation error ends only that record. Successful results before and
+  after it remain visible. Check status 5 even when the last result looks
+  valid. Read stderr one diagnostic at a time with `--json-errors` or use
+  `try ... catch ...` to supply an explicit fallback. Plain evaluation
+  errors now include jq-style locations. Malformed input still stops the
+  reader and `-i` and `-o` discard a failing replacement.
 - **Breaking fix**. JSON files share one `-s` array or one `-n` invocation.
   `input_filename` starts at `null` under `-n` and changes as `inputs` reads.
   An unterminated number cannot merge with the next file's first number.

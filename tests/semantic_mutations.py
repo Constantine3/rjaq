@@ -224,7 +224,7 @@ def key_as_input(project, env):
     for query in ("7 as $x | .[(0,1)] | . + $x", "7 as $x | (0,1) as $i | .[$i] | . + $x"):
         run = subprocess.run(["./key-as-input", "-c", query], cwd=project, env=env, input=b"[10,20]\n",
                              capture_output=True, timeout=10)
-        if (run.returncode, run.stdout, run.stderr) != (5, b"", b"Error: cannot index 0 with 0\n"):
+        if (run.returncode, run.stdout, run.stderr) != (5, b"", b"jq: error (at <stdin>:1): Cannot index number with number (0)\n"):
             raise ValueError(f"expected the key to replace the original input for {query!r}: {run}")
 
 

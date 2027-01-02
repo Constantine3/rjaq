@@ -756,6 +756,8 @@ pub struct Stream<R: Read + Drop> {
     reader: Reader<BufReader<R>>,
     pub(crate) diagnostics: InputLog,
     pub(crate) operand: Option<crate::runtime::InputFileName>,
+    pub(crate) jq_line: Option<crate::runtime::InputLine>,
+    pub(crate) read_failed: bool,
 }
 
 impl<R: Read + Drop> Stream<R> {
@@ -765,7 +767,7 @@ impl<R: Read + Drop> Stream<R> {
         ensures syntax { result.reader.syntax ≡ types.json-Syntax.Input }
         ensures diagnostics { result.diagnostics.field-0 ≡ None }
     {
-        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default(), operand: None }
+        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default(), operand: None, jq_line: None, read_failed: false }
     }
 
     // Non-JSON formats use the underlying reader exclusively.
@@ -800,7 +802,19 @@ impl<R: Read + Drop> Stream<R> {
     }
 
     fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
+        self.reader.trailing_array_comma = false;
         let result = self.reader.next(true, keep);
+        self.read_failed = result.is_err();
+        if let Some(line) = &self.jq_line {
+            // Count the current line even on unterminated input. At EOF
+            // after a newline, do not invent an extra empty line.
+            let r = &self.reader;
+            let after_lf = r.base.saturating_add(r.pos) == r.line_start;
+            let base = self.operand.as_ref().map_or(0, |f| f.borrow().lines);
+            let at = if matches!(&result, Ok(None)) && after_lf { r.line.saturating_sub(1) } else { r.line };
+            line.line.set(Some(at.saturating_sub(base)));
+            line.parse.borrow_mut().take();
+        }
         if let Some(error) = self.reader.io_error.take() {
             return Err((2, error));
         }
@@ -815,6 +829,13 @@ impl<R: Read + Drop> Stream<R> {
                 }
             }
             let message = format!("input starting at line {}: {}", first, e);
+            if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
+                let r = &self.reader;
+                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start).saturating_add(1);
+                *line.parse.borrow_mut() = Some((message.clone(), format!(
+                    "Expected another array element at line {}, column {}", line.line.get().unwrap_or(first), column,
+                )));
+            }
             self.diagnostics.record(&message, position, None);
             (5, message)
         })
@@ -1029,6 +1050,7 @@ struct Reader<S: Source> {
     base: usize,
     line: usize,
     line_start: usize,
+    trailing_array_comma: bool,
     first: usize,
     origin: usize,
     number_start: Option<usize>,
@@ -1055,6 +1077,7 @@ impl<S: Source> Reader<S> {
             base: 0,
             line: 1,
             line_start: 0,
+            trailing_array_comma: false,
             first: 1,
             origin: 0,
             number_start: None,
@@ -1251,7 +1274,12 @@ impl<S: Source> Reader<S> {
                 _ => Keep::Skip,
             };
             let retain = !matches!(child, Keep::Skip);
-            let item = self.value(depth, child)?;
+            let item = self.value(depth, child).map_err(|e| {
+                if index != 0 && self.text.buffer().get(self.pos) == Some(&b']') {
+                    self.trailing_array_comma = true;
+                }
+                e
+            })?;
             if let Keep::Fold(out) = &mut keep {
                 out.push(&item);
             } else if retain {

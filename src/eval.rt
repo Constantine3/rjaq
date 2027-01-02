@@ -17,6 +17,7 @@ use crate::json::{self, stringify, Value};
 use crate::ops;
 use crate::parser::{Assign, Definition, Expr, Lookup, Op, Pattern, Step};
 pub use crate::runtime::Runtime;
+use crate::runtime::Fault;
 use std::cmp::Ordering;
 
 #[derive(Clone, Drop)]
@@ -288,8 +289,19 @@ pub fn run_cli(
             runtime.input_log.restore(error);
             Err(failure)
         }
-        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, _)) => Err(failure),
-        Err(Signal::Error(v)) => Err((5, stringify(&v))),
+        Err(Signal::Diagnostic(failure, Origin::Evaluation)) => {
+            runtime.fault.set(Some(Fault::Text));
+            Err(failure)
+        }
+        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, Origin::Input(None))) => Err(failure),
+        Err(Signal::Error(Value::Str(s))) if runtime.plain.get() => {
+            runtime.fault.set(Some(Fault::Text));
+            Err((5, s))
+        }
+        Err(Signal::Error(v)) => {
+            runtime.fault.set(Some(Fault::Value));
+            Err((5, stringify(&v)))
+        }
         Err(_) => Err((5, "uncaught control flow".to_string())),
     }
 }

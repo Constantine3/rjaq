@@ -235,7 +235,7 @@ def grouped_sum_projection(root):
             code, output, err = run(data, query, *flags)
             assert (code, output, json.loads(err)["code"]) == (5, b"", "group_budget_exceeded")
         bad = b'{"run":1,"response":{"usage":true}}\n'
-        failed(run(bad, query, *flags), 5, b"cannot index")
+        failed(run(bad, query, *flags), 5, b"Cannot index")
         for data in [br'{"response":{"usage":{"body":"\q"}}}', bad + b'{"run":[1,]}']:
             code, output, err = run(data, query, *flags)
             assert (code, output, json.loads(err)["code"]) == (5, b"", "invalid_input")
@@ -257,7 +257,8 @@ def staged_errors(root):
                 category = "io" if status == 2 else "evaluation"
                 assert (event["status"], event["category"]) == (status, category), event
                 assert event.get("code") == code and ("code" in event) == (code is not None), event
-                assert plain == f"Error: {event['message']}\n".encode()
+                label = f"jq: error (at <stdin>:{len(rows.splitlines())})" if status == 5 and not code else "Error"
+                assert plain == f"{label}: {event['message']}\n".encode(), plain
             else:
                 plain = result[2]
                 assert message in plain and len(plain.splitlines()) == 1, plain
@@ -298,7 +299,7 @@ def staged_errors(root):
     indexed = wire([dict(k=1, v=dict(s="\0")), dict(k=2, v=False)])
     third = wire([dict(k=1, v="\0"), dict(k=2), dict(k=3)])
     for limit, policy in ((1024, []), (1 << 20, ["--no-spill"])):
-        check(indexed, limit, b'cannot index false with "s"', "--raw-output0", *policy,
+        check(indexed, limit, b'Cannot index boolean with string ("s")', "--raw-output0", *policy,
               expr="group_by(.k) | map(.[0].v.s) | .[]")
         check(third, limit, b"--max-groups 2", "--raw-output0", "--max-groups", "2", *policy,
               expr="group_by(.k) | map(.[0].v) | .[]", code="group_limit_exceeded")

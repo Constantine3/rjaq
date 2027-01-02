@@ -16,8 +16,21 @@ pub(crate) type InputFileName = std::rc::Rc<RefCell<Operand>>;
 type Source =
     Box<dyn FnMut() -> Result<Option<Value>, Failure> + Drop + std::marker::Unconditional>;
 
+#[derive(Default, Drop)]
+pub(crate) struct InputPosition {
+    pub line: Cell<Option<usize>>,
+    pub parse: RefCell<Option<(String, String)>>,
+}
+
+pub(crate) type InputLine = std::rc::Rc<InputPosition>;
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Fault { Text, Value }
+
 #[derive(Drop)]
 pub struct Runtime {
+    pub(crate) fault: Cell<Option<Fault>>,
+    pub(crate) plain: Cell<bool>,
     pub(crate) active: Option<InputFileName>,
     pub vars: Bindings,
     // A null value in a regular input stream does not imply -n.
@@ -36,6 +49,8 @@ impl Runtime {
 
     pub fn reader(vars: Bindings, source: Source) -> Self {
         Self {
+            fault: Cell::new(None),
+            plain: Cell::new(false),
             active: None,
             vars,
             null_input: false,

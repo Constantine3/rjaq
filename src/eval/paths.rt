@@ -180,7 +180,7 @@ fn computed_indices_forward_faults_and_jumps_in_order() {
                     Err(Signal::Error(Value::Int(17))) => -17,
                     Err(Signal::Break(31)) => 31,
                     Err(Signal::Diagnostic((5, message), Origin::Evaluation))
-                        if message == "cannot index [10,20] with true" => -5,
+                        if message == "Cannot index array with boolean (true)" => -5,
                     _ => panic!("unexpected index event"),
                 });
                 if events.len() == stop { return Err(Signal::Stop(37)); }
@@ -460,7 +460,7 @@ fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
 }
 
 fn index_error(v: &Value, k: &Value) -> Signal {
-    format!("cannot index {} with {}", stringify(v), stringify(k)).into()
+    stream::index_error(v, k).into()
 }
 
 pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) -> Flow {
@@ -540,7 +540,7 @@ pub(super) fn entries(
             }
         }
         _ if !optional => {
-            return Err(format!("cannot use {} as iterable (array or object)", stringify(v)).into())
+            return Err(format!("Cannot iterate over {} ({})", crate::builtins::type_name(v), stringify(v)).into())
         }
         _ => {}
     }
