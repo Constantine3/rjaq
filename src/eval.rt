@@ -1201,9 +1201,13 @@ fn bind_parts(
     let Some(((key, pat), more)) = items.split_first() else {
         return body(env);
     };
-    eval(key, v, outer, &mut |k| {
-        paths::select(v, k, false, &mut |part| {
-            bind_in(pat, part, outer, env, &mut |ctx| bind_parts(more, v, outer, ctx, body))
+    // A flat pattern suspends one key evaluation and selection per
+    // sibling. Parser nesting alone cannot bound these live callbacks.
+    calls::descend(env, &mut || {
+        eval(key, v, outer, &mut |k| {
+            paths::select(v, k, false, &mut |part| {
+                bind_in(pat, part, outer, env, &mut |ctx| bind_parts(more, v, outer, ctx, body))
+            })
         })
     })
 }
