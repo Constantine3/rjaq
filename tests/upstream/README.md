@@ -35,9 +35,9 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
   --manual-tests out/upstream/manual.tests --shell-tests out/upstream/shell.tests
 ```
 
-The last invocation reuses the generated examples. To exercise the
-candidate's own test-file parser separately, run
-`./bazel-bin/rjaq --run-tests out/upstream/manual.tests`.
+The last invocation reuses the generated examples. For the complete
+replay including the candidate’s own test-file parser, run
+`python3 scripts/ci-upstream.py`.
 
 The optional `--shell` flag runs 96 reviewed commands from the manual via
 `sh` in the temporary working directory. It needs standard Unix programs
@@ -94,7 +94,23 @@ per row, with the upstream revision, candidate SHA-256, suite, test,
 case number, result and diagnostic details. Override it with `--report PATH`.
 The [CI verifier](../../scripts/ci-upstream.py) uses a fresh report and
 checks the [pinned inventory](inventory.py) and candidate digest before
-replaying the generated manual with `--run-tests`.
+replaying a copy of the manual with `--run-tests`.
+
+The pinned jaq source supplies the cases. Where expectations conflict,
+[the adapter](oracles.py) checks the original filter and input, records
+`jaq_match`, and requires the exact status, stdout and stderr from one
+of [76 pinned jq controls](../jq/cases.jsonl) or the
+[four extension cases](extensions.jsonl). Shell tests retain their merged
+output stream. The jq controls use a final newline to avoid the
+[line-zero bug](../../docs/compatibility.md#upstream-bugs). The jaq bridge
+still sends the original input. Failing a control or unexpectedly
+matching the superseded result fails the suite.
+
+The replay copy keeps all 575 cases in order. For seven runtime errors
+it checks the catch value and any preceding output. Four internal
+infinities keep their original expectations because `--run-tests` compares
+values before JSON serialization. The CLI comparison separately checks the
+serialized numbers. The source manual and its digest remain unchanged.
 
 - The original filter test bodies, macros and expected values from
   `jaq-core`, `jaq-std`, `jaq-json` and `jaq-fmts` run with an adapted

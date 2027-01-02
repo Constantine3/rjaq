@@ -79,6 +79,13 @@ escapes both handlers and exits the label. rjaq also produces no
 output and returns 4. The `jq.catch/9` comparison keeps both the
 1.8.2 output and status differences visible.
 
+For `printf 0 | jq -c '1 / .'`, jq 1.8.2 reports line zero because
+there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L435-L474)
+counts the unfinished line. rjaq reports line one with or without LF.
+[The CLI regression](../tests/agent_cli.py) checks both results. Each
+[jaq control](../tests/upstream/README.md) compares the bare input with
+the pinned jq result for the same value followed by LF.
+
 ### Checking a change
 
 Add a minimal passing case and a boundary or failing case for the affected

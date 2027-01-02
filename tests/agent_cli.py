@@ -1265,6 +1265,14 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((root / "first.csv").read_bytes(), b"1\n")
             self.assertEqual((root / "keep.json").read_bytes(), b"original\n")
 
+    def test_last_line_without_newline_has_a_positive_location(self):
+        for program in filter(None, [self.program, self.jq]):
+            for data in (b"0", b"0\n"):
+                result = run(program, ["-c", "1 / ."], data)
+                line = 0 if program == self.jq and data == b"0" else 1
+                self.assertEqual((result.returncode, result.stdout), (5, b""))
+                self.assertIn(f"(at <stdin>:{line})".encode(), result.stderr)
+
     def test_truncated_records_are_input_errors(self):
         for codec, data in [("json", b"["), ("json", b'{"n":'), ("json", b'"\\u123')]:
             with self.subTest(codec=codec, data=data), tempfile.TemporaryDirectory() as tmp:

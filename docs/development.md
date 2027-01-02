@@ -335,7 +335,7 @@ jotdown. The driver writes the upstream case report to
 ```sh
 cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./scripts/test-upstream.sh ./bazel-bin/rjaq --docs --manual --shell --units --cargo-tests
-./bazel-bin/rjaq --run-tests out/upstream/manual.tests
+python3 scripts/ci-upstream.py
 ```
 
 The full inventory comprises 652 integration checks, 575 manual
@@ -348,7 +348,7 @@ GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
 directory, checks all 1,456 cases and 1,064 distinct tests against the
-pinned inventory and CLI SHA-256, then replays the generated manual with
+pinned inventory and CLI SHA-256, then replays a copy with [jq expectations](../tests/upstream/README.md) using
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.
 The final count must also match. The Cargo control results are separate.

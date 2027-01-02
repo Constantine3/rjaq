@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 import registry
+import oracles
 from inventory import REV, expected_suites
 
 HERE = Path(__file__).resolve().parent
@@ -395,6 +396,7 @@ def main():
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.manual or args.shell:
         args.examples_dir.mkdir(parents=True, exist_ok=True)
+    indexed = oracles.controls()
     passed = total = tests = tests_ok = 0
     inventory = {}
     with tempfile.TemporaryDirectory(prefix="rjaq-upstream-") as tmp:
@@ -443,6 +445,7 @@ def main():
                         row["test"] = f"example_{i:03}"
                 if name.name == "golden.rs":
                     name = Path("jaq/tests/golden.rs")
+                oracles.apply(rows, str(name), indexed)
                 names = {r["test"] for r in rows}
                 inventory[str(name)] = (len(names), len(rows))
                 failed = {r["test"] for r in rows if not r["passed"]}

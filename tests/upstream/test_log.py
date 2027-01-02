@@ -28,6 +28,36 @@ import run as upstream_run  # noqa: E402
 
 
 class UpstreamCaseLogTests(unittest.TestCase):
+    def test_jq_control_checks_original_program_and_all_three_channels(self):
+        oracle = upstream_run.oracles
+        key = oracle.MANUAL, 347
+        control = oracle.controls()[key]
+        _, query, data, (status, stdout, stderr) = control
+        row = dict(passed=False, filter=query, input=data[:-1], exit=status, stdout=stdout, stderr=stderr)
+        good = row.copy()
+        oracle.check(good, *key, control)
+        self.assertEqual((good["passed"], good["jaq_match"], good["oracle"]), (True, False, "jq"))
+        for change in [dict(exit=0), dict(stdout="0\\n"), dict(stderr=""), dict(passed=True)]:
+            bad = dict(row, **change)
+            oracle.check(bad, *key, control)
+            self.assertFalse(bad["passed"])
+        for field in ("input", "filter"):
+            with self.assertRaises(ValueError):
+                oracle.check(dict(row, **{field: "42"}), *key, control)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            oracle.replay(None, [dict(good, suite=key[0], case=key[1])])
+
+    def test_shell_extensions_cannot_mask_changes(self):
+        oracle = upstream_run.oracles
+        key = oracle.SHELL, 65
+        control = oracle.controls()[key]
+        source, cmd, _, (_, output, _) = control
+        self.assertEqual(source, "extension")
+        for observed, ok in [(output, True), (output + "1\\n", False)]:
+            row = dict(passed=False, command=cmd, exit=0, output=observed)
+            oracle.check(row, *key, control)
+            self.assertEqual(row["passed"], ok)
+
     def _run_with_standin(self, listed_names, log_payload, returncode=0):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
