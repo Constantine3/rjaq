@@ -301,6 +301,29 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_calendar_limits_and_negative_epoch_seconds(self):
+        # Preserve the pinned release observations separately from the
+        # corrected upstream expectations in jqlang/jq's date tests.
+        cases = [
+            ("[-3,-2,-1,0,1 | gmtime | try mktime catch .]", None,
+             [-3, -2, -1, 0, 1],
+             [-3, "mktime not supported on this platform", "invalid gmtime representation", 0, 1]),
+            ("gmtime | .[:6]", -0.5, [1969, 11, 31, 23, 59, 59.5], [1970, 0, 1, 0, 0, 0.5]),
+            ("map(try mktime catch .)",
+             [[2015, 0, 1, 0, 0, 3000000000], [2100, 0, 1, 0, 0, -3000000000],
+              [10000000000, 0, 1], [-5877985, 0, 2147625901]],
+             [4420070400, 1102444800, "mktime requires parsed datetime inputs", 1420070400],
+             [3567554047, 1954961152, 67768036160140800, -10870675200]),
+        ]
+        for query, data, expected, pinned in cases:
+            for program, output in ((self.program, expected), (self.jq, pinned)):
+                if not program:
+                    continue
+                with self.subTest(query=query, program=program):
+                    result = run(program, ["-c", query], (json.dumps(data) + "\n").encode())
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (0, (json.dumps(output, separators=(",", ":")) + "\n").encode(), b""))
+
     def test_opposite_booleans_have_the_same_containment_type(self):
         for query, data in (("contains(false)", b"true\n"), ("inside(true)", b"false\n")):
             with self.subTest(query=query):

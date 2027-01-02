@@ -929,17 +929,33 @@ fn toml_padded_decimals() {
 #[test]
 #[unconfined]
 fn negative_epoch_fractions() {
-    check("gmtime | mktime", "-0.5", &["-0.5"]);
-    check("gmtime | mktime", "-1.25", &["-1.25"]);
-    check("mktime", "[1969,11,31,23,59,59.9]", &["-0.1"]);
+    check("gmtime | .[:6]", "-0.5", &["[1969,11,31,23,59,59.5]"]);
+    check("gmtime | mktime", "-0.5", &["-1"]);
+    check("gmtime | mktime", "-1.25", &["-2"]);
+    check("mktime", "[1969,11,31,23,59,59.9]", &["-1"]);
 }
 
 #[test]
 #[unconfined]
 fn fractional_seconds_in_date_arrays() {
-    check("mktime", "[1970,0,1,0,0,1.2]", &["1.2"]);
-    check("mktime", "[1970,0,1,0,0,2.97733]", &["2.97733"]);
-    check("gmtime | mktime", "59.9", &["59.9"]);
+    check("mktime", "[1970,0,1,0,0,1.2]", &["1"]);
+    check("mktime", "[1970,0,1,0,0,2.97733]", &["2"]);
+    check("gmtime | mktime", "59.9", &["59"]);
+    check("mktime + (.[5] - (.[5]|floor))", "[1970,0,1,0,0,1.25]", &["1.25"]);
+}
+
+#[test]
+#[unconfined]
+fn short_dates_roll_over_before_range_checks() {
+    check(r#"strftime("%FT%TZ")"#, "[2024,2,15]", &[r#""2024-03-15T00:00:00Z""#]);
+    check("mktime", "[2024,8,21]", &["1726876800"]);
+    check(r#"strftime("%F")"#, "[2024,2]", &[r#""2024-02-29""#]);
+    check(r#"strftime("%F")"#, "[2024,1,29,24]", &[r#""2024-03-01""#]);
+    check("mktime", "[-5877985,0,2147625901]", &["1420070400"]);
+    check("mktime", "[2015,0,1,0,0,3e9]", &["4420070400"]);
+    check("try mktime catch .", "[2000,0,1,0,0,0,null]",
+          &[r#""mktime requires parsed datetime inputs""#]);
+    check("mktime", "[2000,0,1,0,0,0,0,0,null]", &["946684800"]);
 }
 
 #[test]

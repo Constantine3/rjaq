@@ -54,6 +54,21 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+In UTC, jq 1.8.2 converts `-0.5` with `-c 'gmtime | .[:6]'` into
+`[1970,0,1,0,0,0.5]`. rjaq returns `[1969,11,31,23,59,59.5]`. Both
+exit 0 without diagnostics. The release also treats `-1` and `-2` as
+failures after `gmtime | mktime`. Follow the upstream tests for
+[negative fractions](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2154-L2160)
+and [valid epoch seconds](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2254-L2260).
+For `[2015,0,1,0,0,3000000000]` and `-c mktime`, jq 1.8.2 silently
+clamps seconds and emits `3567554047`. rjaq carries the excess into the
+date and emits `4420070400` as in the
+[upstream calendar tests](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2178-L2190).
+The [CLI checks](../tests/agent_cli.py) replay both behaviors. The
+supported normalized year range remains -9999 through 9999.
+Use the original event timestamp when grouping subsecond events.
+`mktime` consumes whole civil seconds, even on fractional inputs.
+
 On input `true`, jq 1.8.2 with `-c 'contains(false)'` reports incompatible
 boolean operands on stderr, emits nothing and exits 5. The
 [corrected type check](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L454-L462)
