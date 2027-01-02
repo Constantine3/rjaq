@@ -1025,6 +1025,19 @@ fn bessel_rounds_to_the_smallest_subnormal() {
 
 #[test]
 #[unconfined]
+fn non_numeric_operands_explain_the_failed_operation() {
+    check("[try -. catch .,try abs catch .,try length catch .]", "false",
+        &[r#"["boolean (false) cannot be negated","boolean (false) cannot be negated","boolean (false) has no length"]"#]);
+    check("try (. - 1) catch .", r#""x""#,
+        &[r#""string (\"x\") and number (1) cannot be subtracted""#]);
+    check("try ({} * .) catch .", "[]",
+        &[r#""object ({}) and array ([]) cannot be multiplied""#]);
+    check("try (2 % .) catch .", "null",
+        &[r#""number (2) and null (null) cannot be divided (remainder)""#]);
+}
+
+#[test]
+#[unconfined]
 fn integer_arithmetic_promotes_and_returns_to_machine_values() {
     check(
         "[. + 1, . * 2, . % -1, -., . - 1]",
@@ -2005,7 +2018,7 @@ fn conditional_updates_yield_before_later_errors() {
 #[unconfined]
 fn transpose_checks_all_lengths_before_the_first_column() {
     check("[0.0,-0.0,nan] | transpose", "null", &["[]"]);
-    check("try transpose catch .", "[0.75,false]", &[r#""false has no length""#]);
+    check("try transpose catch .", "[0.75,false]", &[r#""boolean (false) has no length""#]);
     check(
         "try transpose catch .",
         "[9223372036854775808]",

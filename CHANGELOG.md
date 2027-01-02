@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — errors from unary minus, subtraction, multiplication,
+  remainder and invalid inputs to `abs` and `length` now carry jq's type
+  descriptions. Match the input type or use `try` instead of parsing
+  diagnostic text.
+
 - **Breaking** — `bsearch` now stops at jq's first matching midpoint
   in a sorted array and reports a jq error on other inputs. Use `index`
   or `rindex` to explicitly select the first or last equal entry.

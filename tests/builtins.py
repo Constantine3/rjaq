@@ -61,7 +61,8 @@ def fixtures(jaq_release=False, jaq=False):
     yield "[flatten(1),flatten(2)]", {"a": [], "b": [1]}, [[1], [1]]
     yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
     yield 'flatten("irrelevant")', [1, 2], [1, 2]
-    yield 'try flatten("x") catch .', [[1]], 'cannot calculate "x" - 1'
+    yield 'try flatten("x") catch .', [[1]], ('cannot calculate "x" - 1' if jaq else
+                                             'string ("x") and number (1) cannot be subtracted')
     yield "[flatten(2),flatten(99999999999999999999)]", [[None], []], [[None], [None]]
     yield "[flatten,flatten(0)]", 12, [[12], 12]
     yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
