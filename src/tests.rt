@@ -2344,20 +2344,42 @@ fn regex_prefix_keeps_scalar_offsets_and_backtracking() {
 
 #[test]
 #[unconfined]
+fn replacement_streams_line_up_by_position_for_each_match() {
+    check(
+        r#"[gsub("(?<x>.)"; (.x | ascii_upcase), .x, "c")]"#,
+        r#""ab""#, &[r#"["AB","ab","cc"]"#],
+    );
+    check(
+        r#"[gsub("(?<x>.)"; if .x == "a" then "1","2" elif .x == "b" then empty else "3" end)]"#,
+        r#""abc""#, &[r#"["13","2"]"#],
+    );
+    check(
+        r#"[gsub("a";empty),gsub("a";null),gsub("z";error("unused")),gsub(""; "-")]"#,
+        r#""aé""#, &[r#"["aé","é","aé","-a-é-"]"#],
+    );
+    check(
+        r#"[sub(("a","b");"x";("","i")),gsub("a";("1","2");empty)]"#,
+        r#""ab""#, &[r#"["xb","xb","ax","ax"]"#],
+    );
+}
+
+#[test]
+#[unconfined]
 fn substitution_folds_all_patterns_and_stops_at_the_first_result() {
     check(
         r#"[sub(("a","b");"x"),sub(empty;"x"),sub("a";"x";empty),
              gsub("a";"x";null),(try sub("a";"x";null) catch .)]"#,
         r#""ab""#,
-        &[r#"["xbax","","","xb","cannot use null as string"]"#],
+        &[r#"["xb","ax","xb","xb"]"#],
     );
     check(
         r#"[try first(sub("a";("X",error(7)))) catch .,try gsub("a";("x",error(7))) catch .]"#,
         r#""aa""#,
-        &[r#"["Xa","xx",7]"#],
+        &["[7,7]"],
     );
     check(r#"[scan("a";null),splits("a";null),split("a";null)]"#, r#""a""#, &[r#"["a","","",["",""]]"#]);
-    check(r#"("a"*500 | first(gsub("a";("雪",error(9)))) | length)"#, "null", &["500"]);
+    check(r#"("a"*500 | first(gsub("a";("雪","x"))) | length)"#, "null", &["500"]);
+    check(r#"("a"*500 | try first(gsub("a";("雪",error(9)))) catch .)"#, "null", &["9"]);
 }
 
 #[test]
