@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- A single UTF-8 BOM at the start of each JSON input is now accepted,
+  including files combined by `-s` and `inputs`. A later BOM in the same
+  stream still fails parsing. Use `-R` or `--rawfile` to keep the bytes.
+
 - `nth(n; g)` now runs `g` once per index from `n`, continuing from the
   current input position. Use `first(nth(n; g))` for just the first match.
   Negative stream counts now fail before reading input. Use `[0, $n] | max`

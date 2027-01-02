@@ -2625,6 +2625,29 @@ class Flags(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     Flags().check(["-e"], expected=output, status=status, quiet=True)
 
+    def test_utf8_bom_is_per_json_operand(self):
+        bom = b"\xef\xbb\xbf"
+        data = bom + b'{"id":1}\n'
+        self.check(["-c", ".id"], data, b"1\n")
+        self.check(["-c", "--stream", "."], data, b'[["id"],1]\n[["id"]]\n')
+        self.check(["-c", "."], bom)
+        self.check(["-n", "--argjson", "n", "\ufeff1", "$n"], expected=b"1\n")
+        self.check(["-Rj", "."], data, data[:-1])
+        for prefix in [b" ", b"\n", bom]:
+            self.check(["-c", "."], prefix + data, status=5)
+        self.check(["-c", "."], b"1\n" + data, b"1\n", 5)
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = Path(directory, "a.jsonl"), Path(directory, "b.jsonl")
+            a.write_bytes(data.rstrip())
+            b.write_bytes(bom + b'{"id":2}\n')
+            self.check(["-c", ".id", a, b], expected=b"1\n2\n", quiet=True)
+            self.check(["-sc", "map(.id)", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, "-"], b.read_bytes(), b"[1,2]\n")
+            self.check(["-nc", "--slurpfile", "v", a, "$v"], expected=b'[{"id":1}]\n')
+            self.check(["-nj", "--rawfile", "v", b, "$v"], expected=b.read_bytes())
+            self.check(["-Rjs", ".", a, b], expected=a.read_bytes() + b.read_bytes())
+
     def test_shared_json_input_and_separate_toml_documents(self):
         reduce = "reduce inputs as $n (0; . + $n)"
         with tempfile.TemporaryDirectory() as directory:

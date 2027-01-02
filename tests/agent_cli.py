@@ -993,6 +993,30 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
             self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
 
+    def test_json_bom_applies_once_per_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for n in (1, 2):
+                Path(directory, f"{n}.json").write_bytes(f"\ufeff{n}\n".encode())
+            # jq 1.8.2 only accepts the first BOM. Keep the observation
+            # separate from the corrected per-file behavior in jq's shtest.
+            for flags, query, expected in [("-c", ".", b"1\n2\n"), ("-cs", ".", b"[1,2]\n"),
+                                           ("-nc", "[inputs]", b"[1,2]\n")]:
+                args = [flags, query, "1.json", "2.json"]
+                actual = run(self.program, args, cwd=directory)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr), (0, expected, b""))
+                if self.jq:
+                    ref = run(self.jq, args, cwd=directory)
+                    prefix = b"error (at 2.json:1)" if flags == "-nc" else b"parse error"
+                    message = b"jq: " + prefix + b": Invalid numeric literal at line 3, column 0\n"
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr),
+                                     (5, b"1\n" if flags == "-c" else b"", message))
+        row = b'\xef\xbb\xbf{"id":1}\n'
+        p = run(self.program, ["-c", "--json-errors", ".id"], row + row + b'{"id":3}\n')
+        self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+        event = json.loads(p.stderr)
+        self.assertEqual((event["code"], event["file"], event["line"], event["byte"]),
+                         ("invalid_input", "<stdin>", 2, 0))
+
     def test_input_line_number_counts_the_unterminated_last_line(self):
         # jq 1.8.2 counts only LFs. Later jq counts the physical line.
         for flags in ("-c", "-Rc"):
