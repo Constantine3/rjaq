@@ -555,7 +555,7 @@ ghost { from Rattle.core.specs.Traits.Cmp use Less, Equal, Greater };
 // Given the candidate-first comparison, keep the first minimum and last
 // maximum on ties. This rule assumes no ordering laws about the keys.
 #[total]
-fn prefer_order(order: Ordering, max: bool) -> bool
+pub(crate) fn prefer_order(order: Ordering, max: bool) -> bool
     ensures lower { order ≡ Less → result ≡ not max }
     ensures tie { order ≡ Equal → result ≡ max }
     ensures higher { order ≡ Greater → result ≡ max }

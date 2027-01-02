@@ -29,6 +29,22 @@ pub(super) fn filtered<'a>(
     Some((Plan::new(spec), rest))
 }
 
+// The key is evaluated for every candidate. Compile a pure tail only
+// for its read set. The ordinary evaluator still runs the original tail
+// exactly once on the winner (or null), with no observable losing rows.
+pub(crate) fn maximum(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
+    let (head, tail) = view::split(expr);
+    if !matches!(head, Expr::Call(name, _) if name == "max_by") { return None; }
+    let choice = super::winner::Choice::compile(head)?;
+    let mut plan = Plan::new(Spec::new(Kind::Best(choice), Field::default()));
+    if let Some(projected) = super::winner::Choice::compile(expr) {
+        plan.fields = Some(Vec::new());
+        projected.include(&mut plan.fields);
+        plan.selection = projected.selection(&[]).map(Box::new);
+    }
+    Some((plan, tail))
+}
+
 impl Plan {
     // serial_records drains even the unread suffix of a failed map.
     // The body never publishes. Parsing and I/O failures take precedence.

@@ -26,6 +26,7 @@ src/aggregate/spill.rt	fits	0	2	1	76cb12fec7c76d71b8699c2ba266928178ab509d31c16e
 src/aggregate/spill.rt	impl Buffer::trim_tallies	0	3	0	82d4d21779d3be3536432c9ac47bee7bf52ba16ca7b80619196aa26b8aac1f2f
 src/aggregate/summary.rt	impl Node::has_folds	0	1	0	d1735b6ab4a7087a79453f6054e8758dd3c3252b003ebf6a076f93f668b1c1dd
 src/aggregate/winner.rt	position	0	2	1	64c0fb583522e6a6093dca014258d0efc5ca80e7904888cce3009d59f62fdee8
+src/aggregate/winner.rt	replace_best	0	1	1	8f48353c551c0ac8fc188c28fbdd5a1427dcc8b2f4c95d17f56b608b3b1dd3e0
 src/bigint/block.rt	add	0	2	1	bb82f7c9505ee739f94a1de9cfbc10533afbe26a0c4edbebf2024e310adfa730
 src/bigint/block.rt	append	0	3	1	50893eeff2b5d1b5ee3960a053a33461017c96d8212abf91a3849e57f217190a
 src/bigint/block.rt	decode	0	3	1	b7375f823ba193a85826a080667784dd26d6ab1a97180e43281c4dbb0d872c2c

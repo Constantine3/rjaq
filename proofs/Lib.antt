@@ -5,6 +5,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.rjaq.crate.needs use aggregate-ordered-feed-returns-clause-route-goal
 from Rattle.rjaq.specs use Staged, FilterRoute
+from Rattle.core.specs.Traits.Cmp use Ordering as RankVote, Less as Lower, Greater as Higher, Equal as Tied
+from Rattle.rjaq.crate.needs use aggregate-winner-replace_best-returns-clause-decision-goal
+from Rattle.rjaq.specs use MaxVote
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3018,3 +3021,70 @@ mod _ {ℓ} {H T E : Type 0} (post : H → T → Result ⊤ E → H → Type ℓ
       absurd ((route.4 refl refl).0 e refl)
   slurp-equivalent ((x, Ok true) ∷ xs) (Ok tt) (j, Ok q, route, later) =
       include-row x (select-all xs) ((route.4 refl refl).1 q refl) (slurp-equivalent xs q later)
+
+pub aggregate-winner-replace_best-returns-clause-decision {𝓁} :
+    aggregate-winner-replace_best-returns-clause-decision-goal {𝓁}
+aggregate-winner-replace_best-returns-clause-decision it = grind_qf
+
+-- Compare each candidate with the prior winner in input order. The
+-- interpreter accepts the last maximum, even for ties. There is no
+-- transitivity assumption about the ordering of two JSON values.
+abbrev rank-all : {T E : Type 0} → List (Result T E) → Result (List T) E
+rank-all [] = Ok []
+rank-all (Err e ∷ xs) = Err e
+rank-all (Ok x ∷ xs) = cons-row x (rank-all xs)
+
+abbrev install : {T : Type 0} → Bool → T → Option T → Option T
+install true x old = some x
+install false x old = old
+
+mod _ {T E O : Type 0} (compare : T → T → RankVote)
+    (vote : Option RankVote → Bool) (checked : (v : Option RankVote) → MaxVote v (vote v))
+    (publish : Option T → Result (List O) E) where
+
+  abbrev prefer-row : RankVote → T → T → Option T
+  prefer-row Lower x old = some old
+  prefer-row Tied x old = some x
+  prefer-row Higher x old = some x
+
+  abbrev plain-next : T → Option T → Option T
+  plain-next x none = some x
+  plain-next x (some y) = prefer-row (compare x y) x y
+
+  abbrev ranked : Result (List T) E → Option T → Result (List O) E
+  ranked (Err e) old = Err e
+  ranked (Ok []) old = publish old
+  ranked (Ok (x ∷ xs)) old = ranked (Ok xs) (plain-next x old)
+
+  abbrev incoming : T → Option T → Option T
+  incoming x none = install (vote none) x none
+  incoming x (some y) = install (vote (some (compare x y))) x (some y)
+
+  abbrev while-reading : List (Result T E) → Option T → Result (List O) E
+  while-reading [] old = publish old
+  while-reading (Err e ∷ xs) old = Err e
+  while-reading (Ok x ∷ xs) old = while-reading xs (incoming x old)
+
+  max-pair : (o : RankVote) (x y : T) →
+      install (vote (some o)) x (some y) ≡ prefer-row o x y
+  max-pair Lower x y = rw ((checked (some Lower)).1 refl) refl
+  max-pair Tied x y = rw ((checked (some Tied)).2 refl) refl
+  max-pair Higher x y = rw ((checked (some Higher)).3 refl) refl
+
+  max-next : (x : T) (old : Option T) → incoming x old ≡ plain-next x old
+  max-next x none = rw ((checked none).0 refl) refl
+  max-next x (some y) = max-pair (compare x y) x y
+
+  max-cons : (x : T) (xs : Result (List T) E) (old : Option T) →
+      ranked xs (plain-next x old) ≡ ranked (cons-row x xs) old
+  max-cons x (Err e) old = refl
+  max-cons x (Ok xs) old = refl
+
+  -- Arbitrary final projection, including the null case, multi-output
+  -- tails and errors. Losing rows cannot observe that projection.
+  max-equivalent : (xs : List (Result T E)) (old : Option T) →
+      while-reading xs old ≡ ranked (rank-all xs) old
+  max-equivalent [] old = refl
+  max-equivalent (Err e ∷ xs) old = refl
+  max-equivalent (Ok x ∷ xs) old =
+      rw (max-next x old) (max-equivalent xs (plain-next x old) ∙ max-cons x (rank-all xs) old)
