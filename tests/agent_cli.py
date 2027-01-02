@@ -993,6 +993,17 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
             self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
 
+    def test_incomplete_patterns_retain_locations_and_actionable_hints(self):
+        for query in (". as [] | null", ". as {} | null",
+                      ". as [$x,] | $x", ". as {$x,} | $x"):
+            p = run(self.program, ["--json-errors", "-nc", query])
+            event = json.loads(p.stderr)
+            self.assertEqual((p.returncode, p.stdout, event["byte"]),
+                             (3, b"", query.index("|") - 2))
+            self.assertEqual(event, dict(kind="diagnostic", status=3, code="invalid_filter",
+                                          category="compile", byte=event["byte"],
+                                          message="missing binding in destructuring pattern at byte " + str(event["byte"])))
+
     def test_jq_requires_grouping_for_chained_comparisons_and_updates(self):
         for op in ("==", "!=", "<", "<=", ">", ">=", "=", "|=", "+=", "-=", "*=", "/=", "%=", "//="):
             lead = "1 < 2" if op in ("==", "!=", "<", "<=", ">", ">=") else ".x = .y"

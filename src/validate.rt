@@ -36,6 +36,7 @@ fn declare<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>)
 {
     match pat {
         Pattern::Var(n) => scope.push(Name::Var(n)),
+        Pattern::Discard => {}
         Pattern::Parts(items) => {
             'parts: for (_, part) in items {
                 declare(part, scope);

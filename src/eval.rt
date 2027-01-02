@@ -1186,6 +1186,7 @@ fn bind(pat: &Pattern, v: &Value, env: &Env, body: &mut WithEnv<'_>) -> Flow {
 fn bind_in(pat: &Pattern, v: &Value, outer: &Env, env: &Env, body: &mut WithEnv<'_>) -> Flow {
     match pat {
         Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),
+        Pattern::Discard => body(env),
         Pattern::Parts(items) => bind_parts(items, v, outer, env, body),
     }
 }
