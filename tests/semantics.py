@@ -132,7 +132,6 @@ def cases():
         ("def f(a): 2 as $x | a; 7 as $x | f($x)", 7),
         ("{(true):1,(false):2} == {(false):2,(true):1}", True),
         ("({(1):{a:1}} * {(1):{b:2}}) | .[1]", {"a": 1, "b": 2}),
-        ("{(1):2,(3):4} | pick(.[1]) | to_entries", [{"key": 1, "value": 2}]),
         ('{a:1}.[("a"|tobytes)]', 1),
         ('("a"|tobytes)*3 | tostring', "aaa"),
         ("def loop($n): if $n==0 then . else loop($n-1) end; 7|loop(50000)", 7),
@@ -206,6 +205,10 @@ if __name__ == "__main__":
     for code, value, expected in cases():
         groups[code].append((value, expected))
     check(args.program, groups)
+    # jq rejects non-string object keys. With an XJON source the first
+    # numeric path component still builds an array as in setpath.
+    numeric = "{(1):2,(3):4} | pick(.[1]) | to_entries"
+    check(args.program, {numeric: [(None, [{"key": 0, "value": None}, {"key": 1, "value": 2}])]})
     if args.reference:
         for record in slice_records():
             chars = list(record["s"])
@@ -213,6 +216,7 @@ if __name__ == "__main__":
             groups['.s[.i:.j] = "☀" | .s'].append((record, "".join(chars)))
         groups["try .[1:2] catch ."].append((None, "cannot use null as rangeable (array or string)"))
         groups["[1,2,3] | nth({start:1})"].append((None, [2, 3]))
+        groups[numeric].append((None, [{"key": 1, "value": 2}]))
         check(args.reference, groups)
         check(args.reference, {"[input,inputs,1]": [(None, [1])]})
     specific = defaultdict(list)

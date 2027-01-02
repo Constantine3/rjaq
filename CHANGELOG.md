@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `pick` builds sparse arrays for numeric paths and returns `null` when
+  there are no paths. Use `pick(.items[2].id)` to preserve the original
+  index, `[.items[2].id]` to compact the result, or `pick(empty) // {}`
+  to request an empty object.
+
 - Slices now read `null` on missing values. Assigning an array creates
   the missing slice. Non-array replacements fail. For a missing field,
   use `.items[0:1] = [$item]`. The jq path form now includes both `start`
