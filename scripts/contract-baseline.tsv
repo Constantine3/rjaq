@@ -195,6 +195,7 @@ src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbe
 src/json.rt	remember_hit	0	1	1	3ffe539f41be648c339a7ba4e89dad3bf5de7e4845eb9781a7a271337d78a2a4
 src/json.rt	retain_path_key	0	1	1	050f46c19fe865af64efe4e14d637eb6a19dfca6a5273e318fbd4756ef4522fc
 src/json.rt	write_slot	0	1	0	f0361fb2c8000de1bd04d143fc334814b07961f0d8398c0d049f665cdc6b7a69
+src/json/decimal.rt	padding	0	2	1	1ad74763406109a2e9673c9150d2d5a95ad56697e2aee9a2438c8c14e591b9b7
 src/json/event_plan.rt	impl EventPlan::all	0	2	1	561079200d80f859024925f7f65be7b6031e998c59b8ea7b6f617c571e369148
 src/json/event_plan.rt	impl EventPlan::mode	0	4	1	9f375c07ecf7be5bd853b00ab01b74ee396145a6289fe07cc207ff76591b898a
 src/json/event_plan.rt	impl EventPlan::output	0	6	0	989c738a26e4d079e656a8ad8dc23812e33acb60ac536c62b50ab31966c06f47
