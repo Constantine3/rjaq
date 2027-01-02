@@ -1266,8 +1266,14 @@ class AgentCLI(unittest.TestCase):
                 interactive = subprocess.run([self.program, "-c", query], input=data, stdout=subprocess.PIPE,
                                              stderr=slave, timeout=5)
                 self.assertEqual((interactive.returncode, interactive.stdout), (status, b""))
-                self.assertTrue(select.select([master], [], [], 1)[0])
-                terminal = os.read(master, 4096)
+                # A pty may split the diagnostic and the hint even after
+                # the child exits. Exercise partial reads on every run.
+                terminal = b""
+                while terminal.count(b"\n") < 2:
+                    self.assertTrue(select.select([master], [], [], 1)[0], terminal)
+                    chunk = os.read(master, 7)
+                    self.assertTrue(chunk, terminal)
+                    terminal += chunk
                 self.assertIn(b"Hint: ", terminal)
                 self.assertIn(hint.encode(), terminal)
             finally:
