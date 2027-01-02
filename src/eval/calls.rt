@@ -465,6 +465,15 @@ pub(super) fn builtin(
         ("with_entries", 1) => with_entries(argument(args, 0)?, input, env, emit),
         ("INDEX", 1..=2) => index_rows(args, input, env, emit),
         ("sub" | "gsub", 2..=3) => substitute::run(name, args, input, env, emit),
+        // These three filters forward their two filter arguments to
+        // jq's native matcher. Modes drive the outer generator.
+        ("test" | "match" | "capture", 2) => {
+            eval(argument(args, 1)?, input, env, &mut |mode| {
+                eval(argument(args, 0)?, input, env, &mut |re| {
+                    native(name, &[re.clone(), mode.clone()], input, emit)
+                })
+            })
+        }
         _ if builtins::accepts(name, args.len()) => {
             arguments(args, input, env, &mut Vec::new(), &mut |xs| {
                 native(name, xs, input, emit)

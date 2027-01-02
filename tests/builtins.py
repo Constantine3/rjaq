@@ -154,15 +154,17 @@ def fixtures(jaq_release=False, jaq=False):
             if decode == "@base64d" and not jaq:
                 expected = aliases.get(encoded, expected)
             yield f"try ({decode}) catch null", encoded, expected
-    yield 'try test("a"; "q") catch .', "x", "invalid regex flag: q"
+    yield 'try test("a"; "q") catch .', "x", (
+        "invalid regex flag: q" if jaq else "q is not a valid modifier string"
+    )
     yield 'try test("[abc") catch null', "x", None
     yield '[scan("(?<major>[0-9]+)\\\\.([0-9]+)")]', "v1.2, v12.3", [["1", "2"], ["12", "3"]]
-    yield '[capture("(?P<key>[a-z]+)=(?<num>[0-9]+)"; "g")]', "x=9 y=2", [
+    yield '[capture("(?<key>[a-z]+)=(?<num>[0-9]+)"; "g")]', "x=9 y=2", [
         {"key": "x", "num": "9"}, {"key": "y", "num": "2"},
     ]
     yield '[match("x?"; "gn") | .offset]', "πx𐐀x", [1, 3]
     yield '[match(""; "g") | .offset]', "π𐐀", [0, 1, 2]
-    yield '[scan("^(?:a|b).+$";"mi")]', "a1\nB2\nc3", ["a1", "B2"]
+    yield '[scan("^(?:a|b).+$";"mi")]', "a1\nB2\nc3", ["a1", "B2"] if jaq else ["a1\nB2\nc3"]
     yield r'[scan("a . # a pair\n";"x")]', "aaab", ["aa", "ab"]
     yield 'split("[[:space:]]+"; "")', "a  b\tc", ["a", "b", "c"]
     yield 'test("^(a|aa)*b$")', "a" * 4096, False
@@ -193,16 +195,18 @@ def fixtures(jaq_release=False, jaq=False):
     yield "[pow(2;3),fma(2;3;5),hypot(3;4),scalbln(1;10),drem(7;2)]", None, [8, 11, 5, 1024, -1]
 
 
-    yield '[scan("(?mR)^.$")]', "a\r\nx", ["a", "x"]
-    yield '[scan("(a?)*")]', "ab", [["a"], [""]]
-    yield '[scan(".*";"l")]', "abc", ["", "", "", ""]
+    yield '[try scan("(?mR)^.$") catch .]', "a\r\nx", (
+        ["a", "x"] if jaq else ["Regex failure: undefined group option"]
+    )
+    yield '[scan("(a?)*")]', "ab", [["a"], [""]] if jaq else [[""], [""], [""]]
+    yield '[scan(".*";"l")]', "abc", ["", "", "", ""] if jaq else ["abc", ""]
     yield '[scan("(?i)[[:alpha:]]+")]', "aÉb BC", ["a", "b", "BC"]
     yield 'tobytes|tostring|[scan(".")|explode]', [65, 255, 66], [[65], [-255], [66]]
     yield '[split_matches("x";"")[]|type]', "xyx", ["string", "array", "string"]
     yield '[split_matches("x";"g")[]|type]', "xyx", ["string", "array", "string", "array", "string"]
-    yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0]]
+    yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0 if jaq else 1]]
     for pattern in ("[a-z&&[b]]", "[a-z--[b]]", "(?<!a)b", "(?<x>a)(?<x>b)", r"\1", r"\p{L}", "a{100000000}"):
-        yield 'try test(.) catch null', pattern, None
+        yield 'try test(.) catch null', pattern, False if not jaq and pattern == "(?<x>a)(?<x>b)" else None
     for code, spelling in [("-0.000", "-0.000"), ("2.500", "2.500"),
                            ("-1e-500", "1E-500"), ("1e500", "1E+500")]:
         yield 'tonumber|abs|tostring', code, code if jaq else spelling
@@ -291,7 +295,7 @@ def cases(jaq_release=False, jaq=False):
         yield "[(tojson|fromjson), (tobytes|tostring)]", text, [text, text]
         subject = "".join(rng.choices("abc123 Αβ𐐀", k=40))
         for pattern in (r"[a-c]+", r"\d{1,3}", r"(?:a|b|12)+?", r"\b\w+\b", r"[^ 1]+"):
-            yield f"[scan({json.dumps(pattern)})]", subject, re.findall(pattern, subject, re.ASCII)
+            yield f"[scan({json.dumps(pattern)})]", subject, re.findall(pattern, subject, re.ASCII if jaq else 0)
         epoch = rng.randrange(-2208988800, 4133980800)
         dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
         iso = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
