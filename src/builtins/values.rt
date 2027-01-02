@@ -96,11 +96,28 @@ impl Entries {
     }
 
     pub(crate) fn push(&mut self, entry: &Value) -> Result<(), String> {
-        let key = lookup(entry, &self.key)?;
-        if self.captures && matches!(key, Null | Bool(false)) {
-            return Ok(());
+        if !self.captures && !matches!(entry, Object(_) | Map(_) | Null) {
+            return Err(format!("Cannot index {} with string (\"key\")", type_name(entry)));
         }
-        let value = lookup(entry, &self.value)?;
+        let mut key = lookup(entry, &self.key)?;
+        if self.captures {
+            if matches!(key, Null | Bool(false)) { return Ok(()); }
+        } else {
+            // jq uses the alternative operator for keys. Values use
+            // has("value"), so both null and false override "Value".
+            for name in ["Key", "name", "Name"] {
+                if !matches!(key, Null | Bool(false)) { break; }
+                key = lookup(entry, &Str(name.to_string()))?;
+            }
+            if !matches!(key, Str(_) | Raw(_) | Bytes(_)) {
+                return Err(format!("Cannot use {} ({}) as object key", type_name(&key), json::preview(&key)));
+            }
+        }
+        let value = match find(entry, &self.value)? {
+            Some(value) => value,
+            None if self.captures => Null,
+            None => lookup(entry, &Str("Value".to_string()))?,
+        };
         self.out.insert(key, value);
         Ok(())
     }
@@ -122,7 +139,8 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
         Map(fields) => {
             for (_, item) in fields.iter() { out.push(item)?; }
         }
-        _ => return Err(type_error(v, "iterable (array or object)")),
+        _ if captures => return Err(type_error(v, "iterable (array or object)")),
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(v), json::preview(v))),
     }
     Ok(out.finish())
 }
@@ -170,17 +188,26 @@ fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
 
 fn has(input: &Value, key: &Value) -> Result<bool, String> {
     match (input, key) {
+        (Null, _) => Ok(false),
         // Presence does not require an owned copy of the matched value.
-        (Object(fields), _) => Ok(fields.lookup(key).is_some()),
+        (Object(fields), Str(_) | Raw(_) | Bytes(_)) => Ok(fields.lookup(key).is_some()),
         (Map(fields), _) => Ok(fields.lookup(key).is_some()),
-        (Array(items), Int(i)) => Ok(array_item(items, *i).is_some()),
-        // A valid slice exists even if its bounds are outside the container.
-        (Array(_) | Str(_) | Raw(_) | Bytes(_), Object(_) | Map(_)) => {
-            crate::index::Slice::parse(key)?;
+        // jq tests absolute indices. Only lookup wraps negative offsets.
+        (Array(items), Int(i)) => Ok(*i >= 0 && (*i as usize) < items.len()),
+        (Array(_), Big(_)) => Ok(false),
+        (Array(items), Decimal(_) | Float(_)) => {
+            use core::num::casts::FloatCast;
+            let x = number(key)?;
+            let index: i64 = x.cast();
+            Ok(!x.is_nan() && index >= 0 && (index as usize) < items.len())
+        }
+        // Non-JSON byte sequences and general map keys keep their extension behavior.
+        (Bytes(_), Object(_)) | (Array(_) | Str(_) | Raw(_) | Bytes(_), Map(_)) => {
+            crate::index::Slice::parse(key, input)?;
             Ok(true)
         }
-        (Array(_), Array(_)) => Ok(true),
-        _ => Ok(find(input, key)?.is_some()),
+        (Bytes(_), _) => Ok(find(input, key)?.is_some()),
+        _ => Err(format!("Cannot check whether {} has a {} key", type_name(input), type_name(key))),
     }
 }
 
@@ -189,7 +216,7 @@ fn lookup(input: &Value, key: &Value) -> ResultValue {
 }
 
 #[test]
-fn presence_and_lookup_agree_at_both_array_edges() {
+fn array_membership_is_absolute_while_lookup_supports_negative_offsets() {
     let empty = Value::array(vec![]);
     let data = Value::array(vec![Int(11), Null, Int(33)]);
     for index in [0, -1, i64::MIN] {
@@ -197,7 +224,7 @@ fn presence_and_lookup_agree_at_both_array_edges() {
         assert!(matches!(lookup(&empty, &Int(index)), Ok(Null)));
     }
     for (index, expected) in [(0, 11), (-3, 11), (2, 33), (-1, 33)] {
-        assert!(matches!(has(&data, &Int(index)), Ok(true)));
+        assert!(matches!(has(&data, &Int(index)), Ok(found) if found == (index >= 0)));
         assert!(matches!(lookup(&data, &Int(index)), Ok(Int(n)) if n == expected));
     }
     assert!(matches!(has(&data, &Int(1)), Ok(true)));

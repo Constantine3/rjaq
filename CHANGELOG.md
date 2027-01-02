@@ -8,6 +8,34 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `join` reads object values in insertion order, emits empty fields
+  for nulls and rejects nested objects and arrays. To keep the old
+  stringification of nulls and containers, use `map(tostring) | join(",")`.
+
+- `pick` builds sparse arrays for numeric paths and returns `null` when
+  there are no paths. Use `pick(.items[2].id)` to preserve the original
+  index, `[.items[2].id]` to compact the result, or `pick(empty) // {}`
+  to request an empty object.
+
+- Slices now read `null` on missing values. Assigning an array creates
+  the missing slice. Non-array replacements fail. For a missing field,
+  use `.items[0:1] = [$item]`. The jq path form now includes both `start`
+  and `end`. Supply `null` for omitted bounds in hand-built paths.
+  Fractional bounds round down at the start and up at the end after
+  resolving negative offsets.
+
+- `has` and `in` now test absolute numeric array indices and string object
+  keys as in jq. Negative indices such as `has(-1)` return false. Use
+  `length > 0` to check for a last element or `.[-1]` to read it.
+  Invalid key types raise an error. Use `try has($key) catch false` when
+  processing heterogeneous records.
+
+- `from_entries` and `with_entries` now read jq's key aliases in order
+  (`key`, `Key`, `name`, `Name`) and use `Value` only when `value` is absent.
+  Missing or non-string JSON keys now fail. Use `map(.key |= tostring) | from_entries`
+  for numeric keys and `with_entries(.key |= tostring)` to turn array
+  positions into object names. Use `map(f)` to keep an array.
+
 - Limit [system calls on selected paths](docs/semantics.md#offline-effects-on-selected-paths)
   in the verified build and trace offline CLI workloads in CI. These checks
   leave some calls outside the proof. Keep using a restricted environment.

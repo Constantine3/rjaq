@@ -29,9 +29,14 @@ def fixtures(jaq_release=False, jaq=False):
         ["a", "b"], ["b", "a"], [["b", 1], ["a", None]], {"b": 1, "a": None},
     ]
     yield "from_entries", [{"key": "x", "value": 1}, {"key": "x", "value": 2}], {"x": 2}
-    yield "[first,last,nth(-2),nth(99),has(-4),has(-5),has({start:80})]", [1, 2, 3, 4], [
-        1, 4, 3, None, True, False, True,
-    ]
+    if jaq:
+        yield "[first,last,nth(-2),nth(99),has(-4),has(-5),has({start:80})]", [1, 2, 3, 4], [
+            1, 4, 3, None, True, False, True,
+        ]
+    else:
+        yield "[first,last,nth(-2),nth(99),has(-4),has(-5),try has({start:80}) catch .]", [1, 2, 3, 4], [
+            1, 4, 3, None, False, False, "Cannot check whether array has a object key",
+        ]
     yield 'contains({a:["oo", {x: 1}]})', {"a": [{"x": 1, "b": 2}, "foobar"]}, True
     yield 'inside({x: ["foobar"]})', {"x": ["bar"]}, True
     yield "[indices([1,1]),index(2),rindex(1),indices([])]", [1, 1, 1, 2], [[0, 1], 3, 2, []]
@@ -73,7 +78,12 @@ def fixtures(jaq_release=False, jaq=False):
                 list(ys) for ys in itertools.product(xs, repeat=count)
             ]
     yield '[try fromjson catch null]', '1 true {"a":null} []', [1, True, {"a": None}, []] if jaq else [None]
-    yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    if jaq:
+        yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    else:
+        yield 'try join("::") catch .', [1, None, True, {"a": 3}], (
+            'string ("1::::true::") and object ({"a":3}) cannot be added')
+        yield 'join("::")', {"b": None, "a": False, "c": 3}, '::false::3'
     yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [
         '"a""b","x\ty","",,7,true', 'a"b\tx\\ty\t\t\t7\ttrue',
     ]
@@ -95,13 +105,24 @@ def fixtures(jaq_release=False, jaq=False):
     yield '. as $o | [has("a"),has("b"),has("z"),("a"|in($o)),has("b"|tobytes)]', {
         "a": None, "b": False,
     }, [True, True, False, True, True]
-    yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
-           'has(9223372036854775808),has({start:7}),has([8]),(-1|in($a))]'), [None, False], [
-        True, True, True, False, False, False, False, True, True, True,
-    ]
-    yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
-        'cannot index [1] with "x"', 'cannot use false as integer',
-    ]
+    if jaq:
+        yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
+               'has(9223372036854775808),has({start:7}),has([8]),(-1|in($a))]'), [None, False], [
+            True, True, True, False, False, False, False, True, True, True,
+        ]
+        yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
+            'cannot index [1] with "x"', 'cannot use false as integer',
+        ]
+    else:
+        yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
+               'has(9223372036854775808),(try has({start:7}) catch .),(try has([8]) catch .),'
+               '(-1|in($a))]'), [None, False], [
+            True, False, False, False, False, False, False,
+            "Cannot check whether array has a object key", "Cannot check whether array has a array key", False,
+        ]
+        yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
+            "Cannot check whether array has a string key", "Cannot check whether array has a object key",
+        ]
     yield 'contains({("Aa"|tobytes): 1})', {"Aa": 1}, True
     yield 'tobytes | split(","|tobytes) | map(tostring|explode)', [255, 44, 44, 65], [[-255], [], [65]]
     yield 'tobytes | split(""|tobytes) | map(tostring|explode)', [195, 169, 255], [[233], [-255]]

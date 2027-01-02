@@ -246,8 +246,18 @@ fn indexed(
                 return emit(&Value::array(out));
             }
         }
+        (Value::Null, Value::Object(_) | Value::Map(_)) => {
+            // Reading a missing slice yields null. A replacement creates an
+            // array, while deleting a missing slice leaves the input alone.
+            let Some(next) = first(v, env, change)? else { return emit(v); };
+            crate::index::Slice::parse(k, v)?;
+            if !matches!(next, Value::Array(_)) {
+                return Err("A slice of an array can only be assigned another array".to_string().into());
+            }
+            return emit(&next);
+        }
         (_, Value::Object(_) | Value::Map(_)) if paths::sequence(v) => {
-            let range = match crate::index::Slice::parse(k) {
+            let range = match crate::index::Slice::parse(k, v) {
                 Ok(r) => r,
                 Err(_) if optional => return emit(v),
                 Err(e) => return Err(e.into()),
@@ -258,7 +268,7 @@ fn indexed(
                 let mut out = prefix.to_vec();
                 if let Some(value) = first(&Value::array(selected.to_vec()), env, change)? {
                     let Value::Array(replacement) = value else {
-                        return Err("expected slice replacement array".to_string().into());
+                        return Err("A slice of an array can only be assigned another array".to_string().into());
                     };
                     out.extend(std::rc::Rc::unwrap_or_clone(replacement));
                 }
@@ -354,13 +364,6 @@ fn steps(
     };
     let (key, tail) = paths::next_key(keys)?;
     let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, tail, x, env, change, out);
-    if step.range && !paths::sequence(v) {
-        return if step.optional {
-            emit(v)
-        } else {
-            Err("expected string or array".to_string().into())
-        };
-    }
     if matches!(step.lookup, Lookup::Each) {
         each(v, step.optional, env, &mut descend, emit)
     } else {

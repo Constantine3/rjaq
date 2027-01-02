@@ -445,17 +445,6 @@ fn byte_slice_update_keeps_the_selection_and_result_binary() {
     assert!(matches!(results.as_slice(), [Value::Bytes(b)] if b == b"Ax\0\"\xffZ"));
 }
 
-fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
-    if step.range && !sequence(v) {
-        return if step.optional {
-            Ok(())
-        } else {
-            Err(format!("cannot use {} as rangeable (array or string)", stringify(v)).into())
-        };
-    }
-    select(v, k, step.optional, emit)
-}
-
 fn index_error(v: &Value, k: &Value) -> Signal {
     stream::index_error(v, k).into()
 }
@@ -493,7 +482,7 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
             return emit(&Value::array(crate::builtins::indices(v, k)?))
         }
         (_, Value::Object(_) | Value::Map(_)) if sequence(v) => {
-            let range = match index::Slice::parse(k) {
+            let range = match index::Slice::parse(k, v) {
                 Ok(r) => r,
                 Err(_) if optional => return Ok(()),
                 Err(e) => return Err(e.into()),
@@ -593,7 +582,7 @@ pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut |_, x| next(x))
     } else {
-        lookup(step, v, key, &mut next)
+        select(v, key, step.optional, &mut next)
     }
 }
 
@@ -637,7 +626,7 @@ fn walk_trace(
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut next)
     } else {
-        lookup(step, v, key, &mut |x| next(key, x))
+        select(v, key, step.optional, &mut |x| next(key, x))
     }
 }
 
@@ -968,16 +957,11 @@ pub(super) fn paths(
     emit: &mut Emit<'_>,
 ) -> Flow {
     if name == "pick" {
-        let mut result = Value::object(Vec::new());
+        // jq starts at null. Apply paths in source order so the first
+        // index selects the container and later paths see earlier edits.
+        let mut result = Value::Null;
         trace(argument(args, 0)?, input, env, &[], &mut |path, v| {
-            let mut leaf = v.clone();
-            for key in path.iter().rev() {
-                let mut obj = Value::object(Vec::new());
-                json::insert(&mut obj, key.clone(), leaf);
-                leaf = obj;
-            }
-            result = ops::binary(Op::Mul, &result, &leaf)?;
-            Ok(())
+            edits::edit(&mut result, path, Some(v), env)
         })?;
         return emit(&result);
     }

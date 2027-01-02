@@ -502,7 +502,7 @@ fn index_rows(args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> F
 #[unconfined]
 fn with_entries(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     if !matches!(input, Value::Array(_) | Value::Object(_) | Value::Map(_)) {
-        return Err(builtins::type_error(input, "iterable (array or object)").into());
+        return Err(format!("{} ({}) has no keys", builtins::type_name(input), json::preview(input)).into());
     }
     if matches!(input, Value::Object(_)) && matches!(filter, Expr::Id) {
         return emit(input);

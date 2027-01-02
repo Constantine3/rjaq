@@ -55,7 +55,7 @@ class Flags(unittest.TestCase):
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
              'catch .,[inputs]]')
-        self.check(["-nc", q], b"4 5 6", b'["cannot index 5 with \\"key\\"",[5,6]]\n')
+        self.check(["-nc", q], b"4 5 6", b'["Cannot index number with string (\\"key\\")",[5,6]]\n')
 
     def test_nested_quantifier_leaves_unneeded_input_unread(self):
         q = '[any((input,error("unread"));first((.,input|select(.)))),input]'
@@ -88,7 +88,7 @@ class Flags(unittest.TestCase):
         data = b"[0,1,2,3]\n"
         self.check(["-c", ".[:2], .[2:], .[-3:-1], .[3:1], (.[3:1] = [9])"], data,
                    b"[0,1]\n[2,3]\n[1,2]\n[]\n[0,1,2,9,3]\n")
-        self.check(["-c", ".[{}], (.[-1:-3] |= . + [9]), (.[9:-9] = [8])"], data,
+        self.check(["-c", ".[{start:null,end:null}], (.[-1:-3] |= . + [9]), (.[9:-9] = [8])"], data,
                    b"[0,1,2,3]\n[0,1,2,9,3]\n[0,1,2,3,8]\n")
         self.check(["-c", ".[3:1], (.[3:1] = [9])"], b"[]\n", b"[]\n[9]\n")
         self.check(["-c", ".[-18446744073709551615:18446744073709551615]"], data, data)

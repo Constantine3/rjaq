@@ -200,6 +200,26 @@ def check(candidate, reference, source, jaq_release=False):
                     raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
                 expected[0] = b"[null]"
                 actual = run(candidate, "try fromjson catch null", rows)
+            elif code == 'join(" | ")':
+                if expected[3] != b'["false | null |  | [] | {}"]':
+                    raise AssertionError(f"unexpected jaq join: {expected}")
+                expected[3] = json.dumps(['string ("false |  |  | ") and array ([]) cannot be added']).encode()
+                actual = run(candidate, f"try ({code}) catch .", rows)
+            elif code == "has(-1)":
+                if expected != [b"[false]"] + [b"[true]"] * 4:
+                    raise AssertionError(f"unexpected jaq negative index: {expected}")
+                expected = [b"[false]"] * len(rows)
+                actual = run(candidate, code, rows)
+            elif code == "with_entries(.value |= type)":
+                # Keep the peer's map results separate. jq needs a string
+                # key for each nonempty array (probe.entries/arrays).
+                maps = [b'[{0:"number"}]', b'[{0:"number",1:"number",2:"number",3:"number"}]',
+                        b'[{0:"boolean",1:"null",2:"string",3:"array",4:"object"}]',
+                        b'[{0:"string",1:"string",2:"string"}]']
+                if expected[1:5] != maps:
+                    raise AssertionError(f"unexpected jaq numeric keys: {expected}")
+                expected[1:5] = [b'["Cannot use number (0) as object key"]'] * 4
+                actual = run(candidate, f"try ({code}) catch .", rows)
             else:
                 actual = run(candidate, code, rows)
             # Preserve the peer's observations while using the pinned jq
