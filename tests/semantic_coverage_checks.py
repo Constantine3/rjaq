@@ -390,6 +390,11 @@ class Bindings(unittest.TestCase):
                     *scope = frame.parent;
                     match &frame.binding {
                         Binding::Variable(n, v) => return Some((*n, *v)),
+                        Binding::Defaults(names, null) => {
+                            for n in *names {
+                                if n == name { return Some((n, *null)); }
+                            }
+                        }
                         Binding::Imports(vars) if name != "#input_filename" => {
                             *imports = Some(*vars);
                             return None;
@@ -403,7 +408,7 @@ class Bindings(unittest.TestCase):
         self.assertEqual(declarations[path, local + "push"][1], sc.rt.tokens(
             "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0])
         self.assertEqual(declarations[path, "bind"][1], sc.rt.tokens(
-            "{ bind_in(pat, v, env, env, body) }")[0])
+            "{ bind_in(pat, v, Some(env), env, body) }")[0])
         _, branch = declarations[path, "bind_in"]
         self.assertEqual(branch[1:3], ("match", "pat"))
         first_arm = tuple(sc.rt.tokens("Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),"))
@@ -423,6 +428,11 @@ class Bindings(unittest.TestCase):
         sc.dispatch(declarations, product, "each", """
             Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
                 bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value))
+                        if matches!(pattern, Pattern::Choices(..)) =>
+                        forward(emit, &mut |out| {
+                            bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, out))
+                        }),
                     Ok((((pattern, outer, filter), original), value))
                         if matches!(pattern, Pattern::Parts(_)) => {
                         let mut downstream = false;

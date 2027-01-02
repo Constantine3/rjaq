@@ -25,8 +25,8 @@ pub fn check(expr: &Expr, vars: &[(String, Value)]) -> Checked
     visit(expr, &mut scope)
 }
 
-// Collect all declarations only after every pattern key has passed in the
-// caller's context. The pattern walker extends the stack monotonically.
+// The pattern walker extends the stack monotonically. Only ?// patterns
+// declare the entire set of names before key resolution.
 fn declare<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>)
     ensures prefix { take (length scope.old) scope.new ≡ scope.old }
     ensures variable {
@@ -37,6 +37,11 @@ fn declare<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>)
     match pat {
         Pattern::Var(n) => scope.push(Name::Var(n)),
         Pattern::Discard => {}
+        Pattern::Choices(_, names) => {
+            'names: for name in names {
+                scope.push(Name::Var(name));
+            }
+        }
         Pattern::Parts(items) => {
             'parts: for (_, part) in items {
                 declare(part, scope);
@@ -52,16 +57,25 @@ fn bind<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked
         result ≡ Ok tt × scope.new ≡ scope.old ++ [ types.validate-Name.Var (record { now = n }) ]
     }
 {
-    check_keys(pat, scope)?;
-    declare(pat, scope);
-    Ok(())
+    if matches!(pat, Pattern::Choices(..)) {
+        declare(pat, scope);
+        check_keys(pat, scope)
+    } else {
+        check_keys(pat, scope)?;
+        declare(pat, scope);
+        Ok(())
+    }
 }
 
 fn check_keys<'a>(pat: &'a Pattern, scope: &mut Vec<Name<'a>>) -> Checked
     ensures restored { result ≡ Ok tt → scope.new ≡ scope.old }
     ensures variable { (n : _) → pat.now ≡ types.parser-Pattern::Var n → result ≡ Ok tt }
 {
-    if let Pattern::Parts(items) = pat {
+    if let Pattern::Choices(branches, _) = pat {
+        'branches: for branch in branches {
+            check_keys(branch, scope)?;
+        }
+    } else if let Pattern::Parts(items) = pat {
         'keys: for (key, part) in items {
             visit(key, scope)?;
             check_keys(part, scope)?;

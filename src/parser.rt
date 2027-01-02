@@ -83,10 +83,11 @@ pub enum Pattern {
     // Keep the key and its effects, but do not shadow an earlier capture.
     Discard,
     Parts(Vec<(Expr, Pattern)>),
+    Choices(Vec<Pattern>, Vec<String>),
 }
 
-// A pattern introduces all its variables together, after its keys have
-// been resolved in the enclosing scope.
+// Ordinary patterns introduce their variables after key resolution.
+// Alternatives share a set of names initialized before their keys run.
 impl Pattern {
     // jq keeps the first binding made in execution order, even when
     // a later key has effects or matches the same variable again.
@@ -97,7 +98,7 @@ impl Pattern {
         }
     {
         match self {
-            Self::Discard => {}
+            Self::Discard | Self::Choices(..) => {}
             Self::Var(name) => {
                 if seen.insert(name.clone(), ()).is_some() {
                     *self = Self::Discard;
@@ -118,6 +119,9 @@ impl Pattern {
         match self {
             Self::Var(name) => add(name),
             Self::Discard => {}
+            Self::Choices(_, names) => {
+                for name in names { add(name); }
+            }
             Self::Parts(parts) => {
                 for (_, part) in parts {
                     part.variables(add);
@@ -793,11 +797,23 @@ impl Lexer<'_> {
         Ok(Expr::Object(pairs))
     }
     fn pattern(&mut self, depth: usize) -> Parsed<Pattern> {
-        let mut pat = self.pattern_part(depth)?;
-        if matches!(pat, Pattern::Parts(_)) {
-            pat.prepare(&mut std::collections::BTreeMap::new());
+        // Alternatives belong to the outer binding. A nested pattern
+        // consumes only its own keys and must not eat a sibling's ?//.
+        let mut branches = Vec::new();
+        let mut names = Vec::new();
+        loop {
+            let mut pat = self.pattern_part(depth)?;
+            if matches!(pat, Pattern::Parts(_)) {
+                pat.prepare(&mut std::collections::BTreeMap::new());
+            }
+            self.space();
+            let more = self.rest().starts_with("?//");
+            if !more && branches.is_empty() { return Ok(pat); }
+            pat.variables(&mut |name| names.push(name.to_string()));
+            branches.push(pat);
+            if !more { return Ok(Pattern::Choices(branches, names)); }
+            self.advance(3);
         }
-        Ok(pat)
     }
     fn pattern_part(&mut self, depth: usize) -> Parsed<Pattern> {
         guard(depth)?;

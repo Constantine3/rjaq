@@ -1369,6 +1369,51 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
             self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
 
+    def test_destructuring_alternatives_in_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "lookup.jq").write_text(
+                'def key: "data"; def lookup: . as {(key):[$x]} ?// '
+                '{key:$field,($field):$v} | [$x,$v];\n')
+            for program in filter(None, [self.program, self.jq]):
+                p = run(program, ["-c", "-L", folder, 'import "lookup" as m; m::lookup'],
+                        b'{"data":[3]}\n{"data":1,"key":"v","v":4}\n')
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"[3,null]\n[null,4]\n", b""))
+
+    def test_pattern_alternatives_keep_jumps_stops_and_path_origins(self):
+        # The release can swallow a lexical jump or lose the path root.
+        # Pin both observations separately from the corrected upstream behavior.
+        for flags, code, data, expected, pinned in (
+            ("-ec", "label $out | . as $a ?// $b | if $a then break $out else 2 end",
+             b"1\n", (4, b"", False), (0, b"2\n", False)),
+            ("-c", "first(. as $a ?// $b | if $a then 7,error(1) else 8 end)",
+             b"1\n", (0, b"7\n", False), (0, b"7\n8\n", False)),
+            ("-c", "(. as [$x] ?// {$x} | .[$x]) = 7", b'{"x":"a","a":2}\n',
+             (0, b'{"x":"a","a":7}\n', False), (5, b"", True)),
+        ):
+            for program, target in ((self.program, expected), (self.jq, pinned)):
+                if program:
+                    with self.subTest(code=code, program=program):
+                        p = run(program, [flags, code], data)
+                        self.assertEqual((p.returncode, p.stdout, bool(p.stderr)), target)
+
+    def test_pattern_alternatives_cannot_recover_from_output_or_updater_failure(self):
+        query = ". as $a ?// $b | if $a then 1,22 else 3 end"
+        p = run(self.program, ["-c", "--max-output-bytes", "2", "--json-errors", query], b"1\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+        self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+        code = ('(. as $a ?// $b | if $a then .x else .y end) '
+                '|= if . == 1 then error("bad") else .+1 end')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "data.json"
+            original = b'{"x":1,"y":2}\n'
+            path.write_bytes(original)
+            before = path.stat()
+            p = run(self.program, ["-ci", code, str(path)])
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(b"bad", p.stderr)
+            self.assertEqual((path.stat().st_ino, path.read_bytes()), (before.st_ino, original))
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_incomplete_patterns_retain_locations_and_actionable_hints(self):
         for query in (". as [] | null", ". as {} | null",
                       ". as [$x,] | $x", ". as {$x,} | $x"):
