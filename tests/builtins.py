@@ -105,8 +105,11 @@ def fixtures(jaq_release=False, jaq=False):
     trailing = [[1], [2, None], [1, 2]] if jaq_release else [[None], [None], [None]]
     yield "map([try tonumber catch null])", ["+1", "0.25", "2e2", "1 ", "2a", "1 2", True], [
         [1], [0.25], [200], *trailing, [None]]
-    yield "implode|explode", [-255, -254, -192, 65, 0], [-255, -254, -192, 65, 0]
-    yield "tobytes|[length,(tostring|explode)]", [0, [127, 128], 255], [4, [0, 127, -128, -255]]
+    raw_ff = -255 if jaq else 65533
+    yield "implode|explode", [-255, -254, -192, 65, 0], (
+        [-255, -254, -192, 65, 0] if jaq else [65533, 65533, 65533, 65, 0])
+    yield "tobytes|[length,(tostring|explode)]", [0, [127, 128], 255], [
+        4, [0, 127, -128 if jaq else 65533, raw_ff]]
     yield 'has("Aa"|tobytes)', {"Aa": None}, True
     yield '. as $o | [has("a"),has("b"),has("z"),("a"|in($o)),has("b"|tobytes)]', {
         "a": None, "b": False,
@@ -130,17 +133,17 @@ def fixtures(jaq_release=False, jaq=False):
             "Cannot check whether array has a string key", "Cannot check whether array has a object key",
         ]
     yield 'contains({("Aa"|tobytes): 1})', {"Aa": 1}, True
-    yield 'tobytes | split(","|tobytes) | map(tostring|explode)', [255, 44, 44, 65], [[-255], [], [65]]
-    yield 'tobytes | split(""|tobytes) | map(tostring|explode)', [195, 169, 255], [[233], [-255]]
+    yield 'tobytes | split(","|tobytes) | map(tostring|explode)', [255, 44, 44, 65], [[raw_ff], [], [65]]
+    yield 'tobytes | split(""|tobytes) | map(tostring|explode)', [195, 169, 255], [[233], [raw_ff]]
     yield 'tobytes | tostring | [indices("a"), contains("a")]', [255, 65, 97], [[2], True]
-    yield 'tobytes | tostring | split("a") | map(explode)', [255, 65, 97], [[-255, 65], []]
-    yield "tobytes | tostring | trim | ascii_downcase | explode", [32, 255, 65, 32], [-255, 97]
-    yield "tobytes | tostring | @html | @htmld | explode", [255, 60, 38, 62], [-255, 60, 38, 62]
-    yield "tobytes | tostring | @sh | explode", [255, 39], [39, -255, 39, 92, 39, 39, 39]
-    yield "tobytes | tostring | tojson | explode", [255, 34], [34, -255, 92, 34, 34]
-    yield "tobytes | tostring | [.] | @csv | explode", [255, 34], [34, -255, 34, 34, 34]
-    yield "tobytes | tostring | [.] | @tsv | explode", [255, 9], [-255, 92, 116]
-    yield "try implode catch null", [0xD800], None
+    yield 'tobytes | tostring | split("a") | map(explode)', [255, 65, 97], [[raw_ff, 65], []]
+    yield "tobytes | tostring | trim | ascii_downcase | explode", [32, 255, 65, 32], [raw_ff, 97]
+    yield "tobytes | tostring | @html | @htmld | explode", [255, 60, 38, 62], [raw_ff, 60, 38, 62]
+    yield "tobytes | tostring | @sh | explode", [255, 39], [39, raw_ff, 39, 92, 39, 39, 39]
+    yield "tobytes | tostring | tojson | explode", [255, 34], [34, raw_ff, 92, 34, 34]
+    yield "tobytes | tostring | [.] | @csv | explode", [255, 34], [34, raw_ff, 34, 34, 34]
+    yield "tobytes | tostring | [.] | @tsv | explode", [255, 9], [raw_ff, 92, 116]
+    yield "try implode catch null", [0xD800], None if jaq else "�"
     yield "try tobytes catch null", [256], None
     yield "try @base64d catch null", "a!bc", None
     # Only the jq formatter accepts optional padding and unused nonzero tail bits.
@@ -201,7 +204,7 @@ def fixtures(jaq_release=False, jaq=False):
     yield '[scan("(a?)*")]', "ab", [["a"], [""]] if jaq else [[""], [""], [""]]
     yield '[scan(".*";"l")]', "abc", ["", "", "", ""] if jaq else ["abc", ""]
     yield '[scan("(?i)[[:alpha:]]+")]', "aÉb BC", ["a", "b", "BC"]
-    yield 'tobytes|tostring|[scan(".")|explode]', [65, 255, 66], [[65], [-255], [66]]
+    yield 'tobytes|tostring|[scan(".")|explode]', [65, 255, 66], [[65], [raw_ff], [66]]
     yield '[split_matches("x";"")[]|type]', "xyx", ["string", "array", "string"]
     yield '[split_matches("x";"g")[]|type]', "xyx", ["string", "array", "string", "array", "string"]
     yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0 if jaq else 1]]

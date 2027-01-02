@@ -8,6 +8,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `implode` converts numeric Unicode code points, truncating
+  positive fractions and replacing out-of-range values and UTF-16 surrogates
+  with U+FFFD. Non-numbers and NaN report a type error. `explode` replaces
+  each malformed UTF-8 sequence with U+FFFD. For a byte string, replace
+  `[-195,-169] | implode` with `[195,169] | tobytes | tostring`. For
+  lossless binary transport, use `[255] | tobytes | @base64` (`"/w=="`).
+  [Negative fractions](docs/compatibility.md#upstream-bugs) do not produce NUL.
+
 - **Breaking** — `path`, `del` and assignment preserve a variable's
   reference to the current position. A separate object with the same
   contents does not select the original. The query `(. as $x | $x.a) |= 9`

@@ -1937,7 +1937,7 @@ fn nested_raw_text_round_trip() {
         r#""%FF" | decode_uri | [.] | [(tojson | fromjson | .[0] | explode),
             (@json | @uri), (tostring | @uri), ([tostring] | join("") | @uri)]"#,
         "null",
-        &[r#"[[-255],"%5B%22%FF%22%5D","%5B%22%FF%22%5D","%5B%22%FF%22%5D"]"#],
+        &[r#"[[65533],"%5B%22%FF%22%5D","%5B%22%FF%22%5D","%5B%22%FF%22%5D"]"#],
     );
     check(
         r#""%FF" | decode_uri | {(.):[.,tobytes]} | . == (tojson | fromjson)"#,
@@ -2006,7 +2006,7 @@ fn slices_keep_incomplete_utf8_together() {
         r#"tobytes | tostring | [length, (.[0:1]|explode), (.[-2:-1]|explode),
              (.[0:1]="z"|explode), (del(.[0:1])|explode)]"#,
         "[226,130,120]",
-        &["[2,[-226,-130],[-226,-130],[122,120],[120]]"],
+        &["[2,[65533],[65533],[122,120],[120]]"],
     );
 }
 
@@ -2936,17 +2936,18 @@ fn embedded_events_stop_before_an_incomplete_trailing_record() {
 
 #[test]
 #[unconfined]
-fn implode_identifies_the_first_invalid_integer() {
-    for (input, expected) in [
-        ("[65,55296,1114112]", r#""cannot use 55296 as character""#),
-        ("[1114112]", r#""cannot use 1114112 as character""#),
-        ("[-256]", r#""cannot use -256 as character""#),
-        ("[-9223372036854775808]", r#""cannot use -9223372036854775808 as character""#),
-        ("[1.25]", r#""cannot use 1.25 as integer""#),
-    ] {
-        check("try implode catch .", input, &[expected]);
-    }
-    check("implode | explode", "[-195,-169,0,1114111]", &["[233,0,1114111]"]);
+fn implode_converts_numeric_codepoints_and_reports_the_first_non_number() {
+    check("implode | explode", "[-1,-0.5,-0,0.99,65.9,55296,57343,1114111.9,1114112]",
+          &["[65533,65533,0,0,65,65533,65533,1114111,65533]"]);
+    check("implode | explode", "[-9223372036854775808,9223372036854775808,1e1000]",
+          &["[65533,65533,65533]"]);
+    check("try implode catch .", "123", &[r#""implode input must be an array""#]);
+    check("try implode catch .", r#"[65,"bad",false]"#,
+          &[r#""string (\"bad\") can't be imploded, unicode codepoint needs to be numeric""#]);
+    check("[nan] | try implode catch .", "null",
+          &[r#""number (null) can't be imploded, unicode codepoint needs to be numeric""#]);
+    check("implode | explode", "[-195,-169,0,1114111]", &["[65533,65533,0,1114111]"]);
+    check("tobytes | tostring | explode", "[195,169,0]", &["[233,0]"]);
 }
 
 #[test]
@@ -2966,9 +2967,9 @@ fn codepoint_consumers_respect_bindings_and_raw_bytes() {
         &[r#"["X",9,38634,"A雪🤖"]"#],
     );
     check(
-        "implode | [length, utf8bytelength, (explode|length), [explode|.[]], (explode|implode|@base64)]",
-        "[-226,-130]",
-        &[r#"[1,2,2,[-226,-130],"4oI="]"#],
+        "tobytes | tostring | [length, utf8bytelength, (explode|length), [explode|.[]], (explode|implode|@base64), @base64]",
+        "[226,130]",
+        &[r#"[1,2,1,[65533],"77+9","4oI="]"#],
     );
     check("[limit(1; explode | .[] | if . == 65 then . else error end)]", s, &["[65]"]);
     check("[try (explode | .[] | if . == 65 then . else error end) catch -1]", s, &["[65,-1]"]);
@@ -2984,9 +2985,9 @@ fn trim_and_ascii_case_preserve_non_ascii_boundaries() {
     );
     check(r#"ltrimstr(.[:1]) | rtrimstr(.[:1])"#, r#""🧪雪x雪""#, &[r#""雪x""#]);
     check(
-        "implode | trim | [(ascii_upcase|explode), (ascii_downcase|explode)]",
-        "[12288,-255,32,97,90,223,-214,160]",
-        &["[[-255,32,65,90,223,-214],[-255,32,97,122,223,-214]]"],
+        "tobytes | tostring | trim | [(ascii_upcase|explode), (ascii_downcase|explode)]",
+        "[227,128,128,255,32,97,90,195,159,214,194,160]",
+        &["[[65533,32,65,90,223,65533],[65533,32,97,122,223,65533]]"],
     );
     check(
         r#"[[scan("[Z-a]";"i")], [scan("[^Z-a]";"i")]]"#,
@@ -3006,8 +3007,8 @@ fn text_fragments_recover_utf8_before_string_filters() {
         &["[true,true,true,true]"],
     );
     check(
-        r#"add(.[]|implode) as $s | [($s|explode), (0 | strftime($s))]"#,
-        "[[-240],[-159,-164],[-150]]",
+        r#"add(.[]|tobytes|tostring) as $s | [($s|explode), (0 | strftime($s))]"#,
+        "[[240],[159,164],[150]]",
         &[r#"[[129302],"🤖"]"#],
     );
     check(

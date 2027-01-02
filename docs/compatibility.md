@@ -54,6 +54,13 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+On `[-0.5,-1e100,1e100,-0.0,1114111.9]`, `implode | explode` with
+jq 1.8.2 returns `[0,65533,65533,0,1114111]`. Converting the first
+fraction to an integer before validating its range produces NUL.
+Follow the [upstream code point regression](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2964-L2981)
+and return `[65533,65533,65533,0,1114111]`. The [CLI comparison](../tests/agent_cli.py)
+checks both answers. Use `tobytes` for byte arrays and `implode` for Unicode.
+
 On `"aé€🚀b"`, `-c '[match(""; "g") | .offset]'` prints
 `[0,1,2,2,3,3,3,4,4,4,4,5]` with jq 1.8.2. Restarting a search
 inside a UTF-8 character can duplicate a match or invent a word boundary.

@@ -99,8 +99,11 @@ replaying a copy of the manual with `--run-tests`.
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
 `jaq_match`, and requires the exact status, stdout and stderr from one
-of [120 pinned jq controls](../jq/cases.jsonl) or the
-[five extension cases](extensions.jsonl). The `format_urid_invalid` case
+of [121 pinned jq controls](../jq/cases.jsonl) or the
+[eight extension cases](extensions.jsonl). Three of them combine jq's
+Unicode behavior with `tobytes`, YAML or TOML. The CLI tests compare
+malformed UTF-8 against jq and the pinned `implode` probes cover negative
+and out-of-range code points. The `format_urid_invalid` case
 uses the jaq-only `tobytes`. Its expected failure is checked separately
 against jq on `"%FF" | @urid` in `probe.urid/byte`.
 Shell tests retain their merged

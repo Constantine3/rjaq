@@ -266,7 +266,7 @@ fn array_and_integer_preserve_values_and_reject_other_tags() {
     assert!(matches!(values::apply("min", &[], &Int(2)), Err(e) if e == "cannot use 2 as array"));
     let big = Value::array(vec![Big("9223372036854775808".to_string())]);
     assert!(matches!(format::apply("implode", &[], &big),
-        Err(e) if e == "cannot use 9223372036854775808 as integer"));
+        Ok(Str(s)) if s == "�"));
 }
 
 #[test]

@@ -402,6 +402,28 @@ class AgentCLI(unittest.TestCase):
                 p = run(program, ["-c", query], data)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_implode_checks_range_before_converting_to_an_integer(self):
+        # The upstream jq regression rejects a negative fraction before
+        # truncating. Keep the pinned release's NUL result visible.
+        data = b"[-0.5,-1e100,1e100,-0.0,1114111.9]\n"
+        for program, first in [(self.program, 65533), (self.jq, 0)]:
+            if program:
+                result = run(program, ["-c", "implode | explode"], data)
+                expected = f"[{first},65533,65533,0,1114111]\n".encode()
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, b""))
+        for program in filter(None, [self.program, self.jq]):
+            raw = b"\xffA\xf0\x9f"
+            for data, codes in [
+                (b"\xff", b"[65533]\n"),
+                ("Dear ☀️".encode() + b"\xff", b"[68,101,97,114,32,9728,65039,65533]\n"),
+            ]:
+                result = run(program, ["-Rsc", "explode"], data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, codes, b""))
+            for query in ("explode | implode", "explode as $codes | $codes | implode"):
+                result = run(program, ["-Rsr", query], raw)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, "�A�\n".encode(), b""))
+
     def test_empty_string_replacements_step_over_whole_characters(self):
         data = '"aé"\n'.encode()
         for program, text in ((self.program, '"-a-é-"\n'), (self.jq, '"-a-é--"\n')):

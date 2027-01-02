@@ -2530,14 +2530,17 @@ class Flags(unittest.TestCase):
         for count in [1, 21, 22, 43, 65, 4097]:
             pad = "\u3000".encode() * count
             self.check(["-Rsr", "trim | ascii_upcase"], pad + raw + pad, raw.upper() + b"\n")
-            self.check(["-Rsr", "explode | implode"], raw + pad, raw + pad + b"\n")
-        self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', b'"A"\n', status=5)
+            expected = "�A雪z�".encode() + pad + b"\n"
+            for query in ("explode | implode", "explode as $codes | $codes | implode"):
+                self.check(["-Rsr", query], raw + pad, expected)
+        self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', '"A"\n"�"\n"B"\n'.encode())
+        self.check(["-c", ".[] | implode"], b'[[65],[false],[66]]', b'"A"\n', status=5)
 
     def test_raw_concatenation_recovers_utf8(self):
         self.check(["-Rsc", r'split("|") | add as $p | "é" | test($p)'],
                    b"\xc3|\xa9", b"true\n")
         self.check(["-Rsc", r'split("|") | add(.[]) | explode'],
-                   b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,-255]\n")
+                   b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,65533]\n")
         self.check(["-c", '.[] | join("")'], b'[[1,2],false,["c"]]', b'"12"\n', status=5)
 
     def test_numeric_input_buffer_and_document_boundaries(self):
@@ -3259,7 +3262,7 @@ class Flags(unittest.TestCase):
 
     def test_fromjson_bytes(self):
         self.check(["-Rc", "fromjson"], b'"\xff"', b'"\xff"\n')
-        self.check(["-Rc", "fromjson | explode"], b'"\xff"', b"[-255]\n")
+        self.check(["-Rc", "fromjson | explode"], b'"\xff"', b"[65533]\n")
         self.check(["-nc", "[34,255,34] | tobytes | tostring | fromjson"], expected=b'"\xff"\n')
         self.check(["-nc", "[34,255,34] | tobytes | fromjson"], status=5)
 
@@ -3269,8 +3272,8 @@ class Flags(unittest.TestCase):
         self.check(["-c"], b'# \xff\n0', b'0\n')
         self.check(["-c"], b'1 "\xfe" \xff', b'1\n"\xfe"\n', 5)
         self.check(["-c"], b'"\\xff"', status=5)
-        self.check(["-c", "explode"], b'"\\u0000\\u00e9\xff"', b"[0,233,-255]\n")
-        self.check(["-c", "explode"], b'"\\ud801\\udc37\xff"', b"[66615,-255]\n")
+        self.check(["-c", "explode"], b'"\\u0000\\u00e9\xff"', b"[0,233,65533]\n")
+        self.check(["-c", "explode"], b'"\\ud801\\udc37\xff"', b"[66615,65533]\n")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data.json"
             path.write_bytes(b'"\xff" 2')
