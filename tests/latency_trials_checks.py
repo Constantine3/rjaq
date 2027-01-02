@@ -64,6 +64,12 @@ class Observation(unittest.TestCase):
         self.comparison = dict(channel="stable", highlight="projection", date=self.header["date"],
                                cpu=self.header["cpu"], cpus=self.header["affinity"], cli=deepcopy(self.header["tools"]))
 
+    def test_release_schedule_matches_the_runbook(self):
+        trials = [name for mode, i, name in latency.schedule() if mode == "regular" and i]
+        self.assertEqual(set(trials), {"rjaq", "jq", "jaq", "gojq", "qj", "sjq"})
+        self.assertTrue(all(trials.count(name) == latency.RUNS for name in CLI))
+        self.assertIn(f"Keep the {len(trials)} trials", (ROOT / "docs/releasing.md").read_text())
+
     def test_exact_directory_and_programs_for_every_new_run(self):
         data = latency.validate(self.header, self.rows, self.comparison, self.directory)
         for suffix in ("", ".zh-CN"):

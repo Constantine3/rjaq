@@ -227,8 +227,9 @@ the following steps. Each takes `--state "$state"`.
    Use `--rehearse` with the scan to preview the current release without publishing.
 2. Check the upstream release and README references, digests, loaders and unchanged
    queries in `out/benchmark-refresh/plan.json`. Run `measure --reviewed PLAN_SHA`
-   using the printed digest. The worker measures five workloads and records 700
-   timed first-result trials separately from warm-ups and paused input.
+   using the printed digest. The worker measures five workloads. For first-result
+   latency it records 100 timed trials each for rjaq, jq, jaq, gojq, qj and sjq.
+   Keep the 600 trials separate from warm-ups, paused input and DuckDB SQL.
 3. Review the raw samples and `assessment.json`. Changed conditions, new
    failures or mismatches stop publication. So does an increase of at least
    20% in rjaq time or peak RSS when the change also reaches 0.10 ms or
