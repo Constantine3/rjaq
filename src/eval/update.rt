@@ -97,6 +97,9 @@ pub(super) fn assign_value(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
+    if let Expr::Path(base, _) = place && paths::constructed(base, env) {
+        return modify(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit);
+    }
     apply(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit)
 }
 
@@ -506,14 +509,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 apply(right, current, env, change, emit)
             })
         }),
-        Expr::Pipe(l, r) => apply(
-            l,
-            input,
-            env,
-            &mut |v, out| apply(r, v, env, change, out),
-            emit,
-        ),
-        Expr::Alt(l, r) => apply(alternative(l, r, input, env)?, input, env, change, emit),
+        // Resolve the entire pipe before looking up the current value.
+        // A parent edit may invalidate descendants that the right-hand
+        // selector would have skipped on the original input.
+        Expr::Pipe(..) | Expr::Alt(..) | Expr::Label(..) | Expr::Try(..) =>
+            modify(place, input, env, change, emit),
         Expr::Path(base, path) => {
             // Resolve the base once. Each selected child receives all of the
             // index combinations, even if the first edit changes a selector.
@@ -573,8 +573,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 None => {}
             }
             match (name.as_str(), args.len()) {
-                ("..", 0) => walk(input, env, change, emit),
-                ("recurse", 0..=2) => recurse(args, input, env, change, emit),
+                // jq selects parent and child paths from the original
+                // root. The update at each path sees the latest value.
+                ("..", 0) | ("recurse", 0..=2) => modify(place, input, env, change, emit),
                 ("while" | "until", 2) => {
                     let condition = argument(args, 0)?;
                     let step = argument(args, 1)?;
@@ -590,6 +591,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                         }
                     }, emit)
                 }
+                ("first" | "last", 1) | ("limit" | "skip" | "nth", 2) =>
+                    modify(place, input, env, change, emit),
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),
@@ -621,10 +624,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 ("getpath", 1) => updates(argument(args, 0)?, input, env, &|path, v, out| {
                     paths::with_keys(path, &mut |keys| at(keys, v, env, change, out))
                 }, emit),
+                _ if paths::constructed(place, env) => modify(place, input, env, change, emit),
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(..) | Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) =>
+        _ if matches!(place, Expr::Fold(..)) || paths::constructed(place, env) =>
             modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
@@ -822,27 +826,6 @@ fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &m
     choices(test, input, env, &|yes, v, out| {
         if yes { change(v, out) } else { out(v) }
     }, emit)
-}
-
-// The library definition of recurse(f) updates the parent, then follows
-// f on the updated value. The native .. operator uses bottom-up walk.
-#[unconfined]
-fn recurse(args: &[Expr], input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
-    change(input, &mut |updated| {
-        let descend = |x: &Value, out: &mut Emit<'_>| {
-            calls::descend(env, &mut || recurse(args, x, env, change, out))
-        };
-        let Some(step) = args.first() else {
-            return each(updated, true, env, &descend, emit);
-        };
-        apply(step, updated, env, &mut |x, out| {
-            if let Some(test) = args.get(1) {
-                selected(test, x, env, &descend, out)
-            } else {
-                descend(x, out)
-            }
-        }, emit)
-    })
 }
 
 fn walk(input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {

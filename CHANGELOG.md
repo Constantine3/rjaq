@@ -8,6 +8,41 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `path`, `del` and assignment preserve a variable's
+  reference to the current position. A separate object with the same
+  contents does not select the original. The query `(. as $x | $x.a) |= 9`
+  edits the current object. When a calculation loses its position,
+  the diagnostic identifies the computed value or the first invalid
+  access. To edit matching children, use `(.[] | select(.a == 1)) |= f`
+  instead of building a new array with `map(select(.a == 1))`.
+
+- `label` and `try` can select paths for assignment. A local `break`
+  leaves earlier selections intact. A selector's `catch` handles errors
+  raised while selecting, including failed field access. To handle errors
+  from the replacement too, put `try` around the entire assignment.
+  Invalid path errors now show a bounded preview of the result.
+
+- **Breaking** — `first(g)`, `limit(n; g)`, `skip(n; g)` and `nth(n; g)`
+  can select an assignment target. They stop reading the generator when
+  the selection is complete. `last(g)` retains the final value after
+  the generator ends and loses its child path. Use `last`
+  or `.[-1]` to edit the last element of an array.
+
+- **Breaking** — Updates through `..`, `recurse` and pipes select paths
+  from the original input. They edit each selected value in the current
+  document, including parents before children. Newly added children stay
+  untouched. Changing a parent to a type that cannot accept its original
+  child path now raises an error. Use `walk(f)` to process children
+  before their parents. Recursive path selectors now report the depth
+  limit instead of exhausting the stack.
+
+- **Breaking** — For `path`, `del` and assignments, `left // right`
+  now keeps only the paths of truthy results on the left, without
+  evaluating their selectors twice. The fallback runs only when the
+  left stream produces no such results. Use `(.a,.b)` to edit both
+  fields even when one is false or null. Each `input` call now consumes
+  a single value, so remove any extra record supplied for the old probe.
+
 - **Breaking** — `sub` and `gsub` evaluate each pattern and modifier
   pair separately. Collect the replacement choices once per match and
   join choices in the same position across matches. For example,

@@ -132,7 +132,7 @@ def cases(jaq=False):
         ("[nth(-1;4,5,6)]", [4]) if jaq else
         ("[try nth(-1;4,5,6) catch .]", ["nth doesn't support negative indices"]),
         ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
-        ("[null,2] | [path(.[] // .)]", [[0], [1]]),
+        ("[null,2] | [path(.[] // .)]", [[0], [1]] if jaq else [[1]]),
         ("{a:1} | path(.b // .a)", ["a"]),
         ("[1,2,3] | nth({start:1,end:null})", [2, 3]),
         ("[0] | .[9223372036854775808]", None),

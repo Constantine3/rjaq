@@ -2239,6 +2239,20 @@ class AgentCLI(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout, p.stderr),
                          (5, b"2\n", b"jq: error (at <stdin>:1): " + message + b"\n"))
 
+    def test_recursive_update_rejects_changed_parents_and_keeps_other_records(self):
+        query = ".. |= {a:.}"
+        data = b"[1]\n2\n"
+        p = run(self.program, ["-c", query], data)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (
+            5, b'{"a":2}\n', b"jq: error (at <stdin>:1): Cannot index object with number (0)\n",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows"
+            path.write_bytes(data)
+            p = run(self.program, ["-ic", query, path])
+            self.assertEqual((p.returncode, p.stdout, path.read_bytes()), (5, b"", data))
+            self.assertIn(b"Cannot index object with number (0)", p.stderr)
+
     def test_recursive_calls_report_errors_and_reuse_tail_frames(self):
         message = b"recursion depth limit exceeded (256)"
         for query in [
@@ -2246,6 +2260,8 @@ class AgentCLI(unittest.TestCase):
             "def f(g): if .==0 then . else .-1|f(g) end; 3000|f(.)",
             "def f: f; path(f)",
             "def f: f; f |= .",
+            "path(recurse(.)) | empty",
+            "path(while(true;.)) | empty",
             "recurse(.) |= .",
             "while(true;.) |= .",
             "def f: [f]; f",
@@ -2515,7 +2531,7 @@ class AgentCLI(unittest.TestCase):
             ('path(.[try input catch "b"] // .x)', b"[1,]", b'["x"]\n'),
             ('{"a":false,"x":7} | (.a // .x) |= .+1', b"", b'{"a":false,"x":8}\n'),
             ('{"a":null,"x":7} | (.a // .x) = 1', b"", b'{"a":null,"x":1}\n'),
-            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["b"]\n"c"\n'),
+            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["a"]\n"b"\n'),
         ]:
             for flags in ([], ["--json-errors"]):
                 with self.subTest(query=query, flags=flags):
