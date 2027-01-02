@@ -211,10 +211,10 @@ impl Options {
                     break;
                 }
             } else if flags && arg.starts_with('-')
-                && !(arg == "-" && self.filter.is_some())
-                && !(matches!(self.arguments, Some(Arguments::Json)) && self.filter.is_some()
-                    && arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit()))
+                && arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_alphabetic())
             {
+                // jq scans a short option cluster only after a letter.
+                // A leading minus may belong to a filter or an operand.
                 for c in arg[1..].chars() {
                     self.option(&c.to_string(), &mut args)?;
                 }

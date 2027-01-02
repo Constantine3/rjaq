@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — a leading minus before a digit or punctuation can start
+  a filter or operand. For example, `rjaq -c '-.ms'` negates a field and
+  `rjaq -c . -1` reads the file named `-1`. Use `--` before a filter or
+  filename that starts with a dash followed by a letter. A lone `-` in
+  filter position now gives a syntax error. Pass `rjaq . -` to read stdin.
+
 - **Breaking** — JSON input recognizes signed and case-insensitive forms
   of `NaN`, `Inf` and `Infinity`. The JSON output still contains only
   finite numbers or `null`. A bare token with a suffix such as `NaN1`

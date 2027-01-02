@@ -1504,6 +1504,28 @@ class AgentCLI(unittest.TestCase):
                 p = self.run_unread(args, b"1\n")
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, version.stdout, b""))
 
+    def test_dash_before_numbers_and_punctuation_is_not_an_option(self):
+        for program in filter(None, [self.program, self.jq]):
+            for args, data, expected in [
+                (["-nc", "-2 * (3 + 4)"], b"", b"-14\n"),
+                (["-c", "-.ms"], b'{"ms":42}\n', b"-42\n"),
+                (["-c", "-(.ms + 1)"], b'{"ms":42}\n', b"-43\n"),
+                (["-nc", "--args", "$ARGS.positional", "-1", "-.x", "-"], b"", b'["-1","-.x","-"]\n'),
+                (["-nc", "--jsonargs", "$ARGS.positional", "-2", "-3"], b"", b"[-2,-3]\n"),
+            ]:
+                with self.subTest(program=program, args=args):
+                    p = run(program, args, data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "-1").write_bytes(b"7\n")
+                p = run(program, ["-c", ".", "-1"], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"7\n", b""))
+            for args in [["-"], ["-", "-c", ". + 1"]]:
+                p = run(program, args, b"1\n")
+                self.assertEqual((p.returncode, p.stdout), (3, b""))
+                self.assertTrue(p.stderr)
+            self.assertEqual(run(program, ["-Z", "."]).returncode, 2)
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],

@@ -86,6 +86,11 @@ indented JSON. Use `-c` for compact records, `-r` for raw strings and
 `-n` to run the filter once on null across all JSON inputs. See `--help`
 for all options. Load filters with `-f` and modules with `-L`, `include` or `import`.
 
+A minus can start a filter. For example, `rjaq -c '-.ms'` negates a
+numeric field. Use `--` before a filter or filename that starts with a
+dash and a letter. Use `rjaq . -` for stdin. A lone `-` in the filter
+position is a syntax error.
+
 For logs where `event` is an object or an array containing one object,
 use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
 while matching or evaluating the body tries the next pattern. A missing

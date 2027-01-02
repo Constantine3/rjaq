@@ -2106,3 +2106,8 @@
 ["probe.bare-token/no-emit", "-c", "empty", "NaN1\n", [5, "", "jq: parse error: Invalid numeric literal at line 2, column 0\n"]]
 ["probe.bare-token/input", "-c", "map(select(isnan))", "[1,-NaN,3]\n", [0, "[null]\n", ""]]
 ["probe.bare-token/case-string", "-c", ".", "[\"nan\",\"inf\",\"NaN1\"]\n", [0, "[\"nan\",\"inf\",\"NaN1\"]\n", ""]]
+["probe.neg-filter/arithmetic", "-c", "-2 * (3 + 4)", "null\n", [0, "-14\n", ""]]
+["probe.neg-filter/field", "-c", "-.ms", "{\"ms\":42}\n", [0, "-42\n", ""]]
+["probe.neg-filter/expression", "-c", "-(.ms+1)", "{\"ms\":42}\n", [0, "-43\n", ""]]
+["probe.neg-filter/identity", "-c", "-.", "3\n", [0, "-3\n", ""]]
+["probe.neg-filter/negative", "-c", "-3.5", "null\n", [0, "-3.5\n", ""]]

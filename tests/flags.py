@@ -3225,8 +3225,10 @@ class Flags(unittest.TestCase):
     def test_option_order(self):
         self.check([".", "-f"], b"1", b"1\n")
         self.check(["-nc", "[1,2]", "--from-file"], expected=b"[1,2]\n")
-        self.check(["-"], b"1", b"1\n")
-        self.check(["-", "-c", ". + 1"], b"1", b"2\n")
+        self.check(["-"], b"1", status=3)
+        self.check(["-", "-c", ". + 1"], b"1", status=3)
+        self.check([".", "-"], b"1", b"1\n")
+        self.check(["-c", ". + 1", "-"], b"1", b"2\n")
         self.check(["--", "-"], b"1", status=3)
         self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b'["-"]\n')
         self.check(["-nc", "--args", "$ARGS.positional", "--", "-"], expected=b'["-"]\n')
