@@ -596,21 +596,15 @@ pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_
     }
 }
 
-// The jaq definition folds over path[]. For objects this yields the
-// values in insertion order. Arrays already have the required layout.
 pub(super) fn with_keys(
     path: &Value,
     body: &mut (dyn FnMut(&[Value]) -> Flow + Drop + std::marker::Unconditional),
 ) -> Flow {
-    if let Value::Array(keys) = path {
-        return body(keys);
-    }
-    let mut keys = Vec::new();
-    entries(path, false, &mut |_, key| {
-        keys.push(key.clone());
-        Ok(())
-    })?;
-    body(&keys)
+    let Value::Array(keys) = path else {
+        return Err("Path must be specified as an array".to_string().into());
+    };
+    if keys.len() > 10_000 { return Err("Path too deep".to_string().into()); }
+    body(keys)
 }
 
 pub(super) fn get(v: &Value, keys: &[Value], emit: &mut Emit<'_>) -> Flow {

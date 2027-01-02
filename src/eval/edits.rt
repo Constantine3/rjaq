@@ -109,6 +109,12 @@ pub(super) fn edit(
     value: Option<&Value>,
     env: &Env,
 ) -> Flow {
+    if let Some(x) = value
+        && !matches!(state, Value::Map(_) | Value::Bytes(_))
+        && !keys.iter().any(|key| matches!(key, Value::Object(_) | Value::Map(_) | Value::Bytes(_)))
+    {
+        return Ok(stream::store(state, keys, x, stream::MAX_PADDING)?);
+    }
     let Some((k, rest)) = keys.split_first() else {
         if let Some(x) = value {
             *state = x.clone();

@@ -2306,6 +2306,16 @@ fn delpaths_keeps_order_and_shared_values() {
 
 #[test]
 #[unconfined]
+fn assignment_builds_missing_object_parents() {
+    check(".a.b=1", "{}", &[r#"{"a":{"b":1}}"#]);
+    check(".a.b.c |= .+2", r#"{"z":1,"a":null}"#, &[r#"{"z":1,"a":{"b":{"c":2}}}"#]);
+    check(r#"setpath(["x","y"];3)"#, "null", &[r#"{"x":{"y":3}}"#]);
+    check(r#"reduce ("b","c") as $k ({};setpath(["a",$k];$k))"#, "null",
+          &[r#"{"a":{"b":"b","c":"c"}}"#]);
+}
+
+#[test]
+#[unconfined]
 fn setpath_folds_keep_snapshots_and_evaluate_both_arguments_before_writing() {
     check(
         r#". as $old | [[foreach (0,-1,0) as $i (.;setpath(["x",$i];.x[$i]+1))],$old]"#,

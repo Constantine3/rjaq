@@ -202,6 +202,19 @@ fn indexed(
                 return emit(&paths::string_like(v, out));
             }
         }
+        (Value::Null, Value::Str(_) | Value::Raw(_) | Value::Int(_) | Value::Big(_)
+                      | Value::Float(_) | Value::Decimal(_)) => {
+            // Only materialize a missing branch after the RHS succeeds.
+            if let Some(next) = first(v, env, change)? {
+                let mut out = Value::Null;
+                stream::store(&mut out, std::slice::from_ref(k), &next, stream::MAX_PADDING)?;
+                return emit(&out);
+            }
+            return emit(v);
+        }
+        (Value::Object(_), Value::Int(_) | Value::Float(_) | Value::Big(_) | Value::Decimal(_)) => {
+            return if optional { emit(v) } else { Err(stream::index_error(v, k).into()) };
+        }
         (Value::Object(_), _) | (Value::Map(_), _) => {
             return paths::select(v, k, false, &mut |old| {
                 let mut out = v.clone();
@@ -228,8 +241,9 @@ fn indexed(
     } else {
         Err(match (v, k) {
             (Value::Array(_), Value::Int(_)) => format!("index {} out of bounds", stringify(k)),
-            (Value::Array(_), _) => format!("cannot use {} as integer", stringify(k)),
-            _ => format!("cannot use {} as iterable (array or object)", stringify(v)),
+            (Value::Array(_), Value::Float(_) | Value::Decimal(_) | Value::Big(_)) =>
+                format!("cannot use {} as integer", stringify(k)),
+            _ => stream::index_error(v, k),
         }
         .into())
     }
@@ -804,7 +818,9 @@ pub(super) fn named(
         "setpath" => eval(argument(args, 0)?, input, env, &mut |path| {
             eval(argument(args, 1)?, input, env, &mut |val| {
                 paths::with_keys(path, &mut |keys| {
-                    at(keys, input, env, &mut |_, out| out(val), emit)
+                    let mut current = input.clone();
+                    edits::edit(&mut current, keys, Some(val), env)?;
+                    emit(&current)
                 })
             })
         }),
