@@ -634,14 +634,15 @@ def accounting(root):
     failed(run(rows, q, "--max-group-bytes", "2048"), 5, b"group accumulator")
     failed(run(rows, "group_by(.k) | map(.[0].k)", "--max-group-bytes", "1024",
                "--group-stats", file_limit=7), 2, b"group spill")
-    # Each file gets a fresh ledger and exactly one JSON diagnostic.
+    # Both operands share one ledger, including when the same file repeats.
     f = root / "trace.jsonl"
     f.write_bytes(b"1 2 3")
     result = subprocess.run([program, "-cs", "--max-group-bytes", "4096", "--group-stats",
                              "group_by(.)|map(length)", f, f], capture_output=True, check=True)
     f.unlink()
-    first, second = map(json.loads, result.stderr.splitlines())
-    assert first == second and first["output_bytes"] * 2 == len(result.stdout)
+    stats = json.loads(result.stderr)
+    assert stats["file"] == "<multiple>" and stats["input_rows"] == 6 and stats["group_count"] == 3
+    assert result.stdout == b"[2,2,2]\n" and stats["output_bytes"] == len(result.stdout)
     assert not list(root.iterdir())
 
 

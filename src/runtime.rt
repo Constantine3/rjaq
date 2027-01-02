@@ -3,11 +3,22 @@ use crate::cli::{Bindings, Failure};
 use crate::json::Value;
 use std::cell::{Cell, RefCell};
 
+// Updated only when a new operand is opened. The line base keeps
+// parse diagnostics local to that file without retaining any records.
+#[derive(Drop)]
+pub(crate) struct Operand {
+    pub name: Value,
+    pub lines: usize,
+}
+
+pub(crate) type InputFileName = std::rc::Rc<RefCell<Operand>>;
+
 type Source =
     Box<dyn FnMut() -> Result<Option<Value>, Failure> + Drop + std::marker::Unconditional>;
 
 #[derive(Drop)]
 pub struct Runtime {
+    pub(crate) active: Option<InputFileName>,
     pub vars: Bindings,
     // A null value in a regular input stream does not imply -n.
     pub null_input: bool,
@@ -25,6 +36,7 @@ impl Runtime {
 
     pub fn reader(vars: Bindings, source: Source) -> Self {
         Self {
+            active: None,
             vars,
             null_input: false,
             serial: Cell::new(0),

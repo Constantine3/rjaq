@@ -77,7 +77,7 @@ and `format` require rjaq 0.16.0 or later.
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
 `.`. Standard input supplies the values when no file is given. JSON is
 pretty printed by default. Pass `-c` for compact records, `-r` for raw
-strings and `-n` to run once on null per file (once for standard input).
+strings and `-n` to run once on null for a stream of JSON inputs.
 Use `--help` to see all options.
 
 The evaluator supports streams, recursive definitions, filter parameters,
@@ -317,11 +317,13 @@ digit 0 (`\0`).
 
 ### Evaluate files separately or together
 
-With `-n`, each file starts a new evaluation. In rjaq 0.17.0 the first
-reduction below prints one sum per file. With these newline-terminated
-records jq 1.8.2 prints a single `33`. For one total in rjaq, emit each
-JSON value on its own line and feed that stream to one reduction. This
-also separates records when a file lacks a final newline.
+With JSON files, `-n` runs the filter once. `inputs` reads the files in
+argument order, opening each only when needed. `-s` collects the same
+stream in one array. Use `-` to read stdin at a specific position.
+If a file ends without LF, rjaq follows the [upstream JSON boundary
+fix](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L338-L347).
+jq 1.8.2 can combine adjacent numbers into one. `-Rs` concatenates raw
+bytes without inserting separators. For separate totals, run once per file.
 
 Run in a temporary directory.
 
@@ -329,13 +331,16 @@ Run in a temporary directory.
 printf '11\n' > first.json
 printf '22\n' > second.json
 rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 33
+rjaq -cs . first.json second.json
+# [11,22]
+for f in first.json second.json; do rjaq -cs add "$f"; done
 # 11
 # 22
-rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
-# 33
 ```
 
-`-s` collects values per file. A single YAML document becomes an array,
+`-i` and formats other than JSON and raw input retain separate file boundaries.
+With `-s`, a single YAML document becomes an array,
 but a TOML document stays an object whether selected by a `.toml` filename
 or by `--from toml`. Use `[.]` to wrap it in a one-element array.
 
@@ -827,8 +832,8 @@ IDs and numeric `seq` values. The last snapshot wins a tie.
 rjaq -cs --max-groups 10000 -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 ```
 
-`--max-groups` limits distinct keys in the first streaming table per file.
-A new key beyond the limit returns status 5 without a partial summary for that file.
+`--max-groups` limits distinct keys in the first streaming table across the input stream.
+A new key beyond the limit returns status 5 without a partial summary.
 [Grouping examples](grouping.md#out-of-order-traces-and-group-limits) cover retries,
 token usage, OpenTelemetry and MCP.
 
@@ -836,7 +841,8 @@ token usage, OpenTelemetry and MCP.
 
 Use `--max-group-bytes` to limit memory charged to grouping buffers.
 The process can use more memory. This example allows 4 MiB and writes
-one JSON statistics record per successful input file to stderr.
+one JSON statistics record per successful aggregation to stderr. A joined
+stream uses `"<multiple>"` as the file name.
 
 ```sh
 rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq examples/ai/trace.jsonl

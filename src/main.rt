@@ -84,8 +84,82 @@ impl<'a> FileResults<'a> {
     }
 }
 
+// jq consumes one stream for -s and invokes -n once. Open files lazily:
+// first(inputs) need not touch a later operand or wait for its writer.
+// Match the upstream correction for adjacent unterminated JSON tokens.
+#[derive(Drop)]
+struct Joined {
+    remaining: Vec<String>,
+    active: runtime::InputFileName,
+    file: Option<fs::File>,
+    stdin: bool,
+    json: bool,
+    boundary: bool,
+    lines: usize,
+}
+
+// Never add a delimiter to raw bytes or after the last file.
+#[total]
+fn join_boundary(json: bool, more: bool, last: u8) -> bool
+    ensures raw { json ≡ false → result ≡ false }
+    ensures last_file { more ≡ false → result ≡ false }
+    ensures separated { last ≡ 10 → result ≡ false }
+    ensures required { json ≡ true → more ≡ true → last ≢ 10 → result ≡ true }
+{
+    json && more && last != b'\n'
+}
+
+#[test]
+fn join_only_unterminated_json_operands() {
+    assert!(join_boundary(true, true, b'2'));
+    assert!(!join_boundary(true, true, b'\n'));
+    assert!(!join_boundary(true, false, b'2'));
+    assert!(!join_boundary(false, true, b'2'));
+}
+
+impl Read for Joined {
+    #[unconfined]
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if bytes.is_empty() { return Ok(0); }
+        loop {
+            if !self.stdin && self.file.is_none() {
+                let Some(path) = self.remaining.pop() else { return Ok(0); };
+                self.stdin = path == "-";
+                *self.active.borrow_mut() = runtime::Operand {
+                    name: Value::Str(if self.stdin { "<stdin>".to_string() } else { path.clone() }),
+                    lines: self.lines,
+                };
+                if !self.stdin { self.file = Some(fs::File::open(&path)?); }
+            }
+            let count = match &mut self.file {
+                Some(file) => file.read(bytes)?,
+                None => io::stdin().read(bytes)?,
+            };
+            if count > 0 {
+                if let Some(part) = bytes.get(..count) && let Some(&last) = part.last() {
+                    let more = !self.remaining.is_empty();
+                    self.boundary = join_boundary(self.json, more, last);
+                    if self.json && more {
+                        self.lines = self.lines.saturating_add(part.iter().filter(|b| **b == b'\n').count());
+                    }
+                }
+                return Ok(count);
+            }
+            self.file = None;
+            self.stdin = false;
+            if self.boundary && let Some(first) = bytes.first_mut() {
+                self.boundary = false;
+                *first = b'\n';
+                self.lines = self.lines.saturating_add(1);
+                return Ok(1);
+            }
+        }
+    }
+}
+
 #[derive(Drop)]
 struct InputFile<'a> {
+    active: Option<runtime::InputFileName>,
     path: &'a str,
     format: &'a str,
     opts: &'a Options,
@@ -194,7 +268,7 @@ impl Program {
         vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
         let format = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(path));
         let plan = planner::choose(&self.expr, &vars, format, opts)?;
-        Ok(InputFile { path, format, opts, vars, plan })
+        Ok(InputFile { active: None, path, format, opts, vars, plan })
     }
 
     fn checked_plan<'a>(
@@ -275,8 +349,9 @@ impl Program {
         status: &mut FileResults<'_>,
     ) -> Result<i32, Failure> {
         use planner::{Input, Plan};
-        let InputFile { path, format, opts, vars, plan } = file;
+        let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
+        json.operand = active.clone();
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
         if opts.json_errors {
@@ -306,7 +381,8 @@ impl Program {
             }
             Plan::Aggregate { keys, mut plan, tail, .. } => {
                 use json::ArraySink;
-                let runtime = Runtime::new(vars, Vec::new());
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.active = active;
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
@@ -325,7 +401,10 @@ impl Program {
                                 status.last = stage.commit(budget, out).map_err(|e| report.group_failure(e))?;
                             }
                         }
-                        if opts.group_stats { stats.report(limit, opts.json_errors, path, strategy); }
+                        if opts.group_stats {
+                            let label = if opts.files.len() > 1 && runtime.active.is_some() { "<multiple>" } else { path };
+                            stats.report(limit, opts.json_errors, label, strategy);
+                        }
                         return Ok(status.last);
                     }
                     let value = {
@@ -348,7 +427,8 @@ impl Program {
             }
             Plan::Summary(mut root) => {
                 use json::ArraySink;
-                let runtime = Runtime::new(vars, Vec::new());
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.active = active;
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -394,6 +474,7 @@ impl Program {
         };
         let stream = Records { reader: json, mode, format: format.to_string(), row_limit };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
+        runtime.active = active;
         runtime.null_input = opts.null_input;
         runtime.input_log = report.input.clone();
         // The row limit, like the JSON reader, records its own coordinates.
@@ -431,6 +512,42 @@ impl Program {
         let mut status = 4;
         let destination = opts.output.as_deref().and_then(|path| self.printer.document(path));
         let mut results = FileResults::new(destination);
+        // Non-jq formats keep their document and row framing. An in-place
+        // replacement always gets a separate transaction and input stream.
+        let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
+        let encoding = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(first));
+        if !opts.in_place && (opts.null_input || (opts.slurp && opts.files.len() > 1)
+            || opts.files.iter().any(|name| name == "-"))
+            && matches!(encoding, "json" | "raw")
+            && (opts.from.is_some() || opts.files.iter().all(|f| cli_formats::infer(f) == encoding))
+        {
+            let mut file = self.checked_plan(first, opts, report)?;
+            let active = std::rc::Rc::new(std::cell::RefCell::new(runtime::Operand {
+                name: Value::Null, lines: 0,
+            }));
+            file.active = Some(active.clone());
+            let mut remaining = opts.files.clone();
+            if remaining.is_empty() { remaining.push("-".to_string()); }
+            remaining.reverse();
+            let input = Joined {
+                remaining, active: active.clone(), file: None, stdin: false,
+                json: encoding == "json", boundary: false, lines: 0,
+            };
+            if opts.json_errors {
+                report.input = InputLog::enabled();
+                report.file = Some(first.to_string());
+            }
+            return self.execute(BufReader::new(input), file, out, report, &mut results)
+                .map_err(|e| {
+                    let name = active.borrow();
+                    let path = match &name.name {
+                        Value::Str(s) if s != "<stdin>" => Some(s.as_str()),
+                        _ => None,
+                    };
+                    if opts.json_errors && let Value::Str(s) = &name.name { report.file = Some(s.clone()); }
+                    results.error(path, opts, report, e)
+                });
+        }
         if opts.files.is_empty() {
             return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out, report, &mut results)
                 .map_err(|e| results.error(None, opts, report, e));

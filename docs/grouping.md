@@ -62,9 +62,9 @@ rjaq -cs 'group_by(.call_id) | map(max_by(.seq) | .tokens) | add' calls.jsonl
 ```
 
 `--max-groups N` is an optional rjaq limit on the first streaming grouping
-or distinct-count table per JSONL file with `-s`. Existing keys can update
+or distinct-count table for the combined JSONL stream with `-s`. Existing keys can update
 at capacity. An additional key fails with exit status 5 and no partial
-summary for that file. Unsupported plans fail with status 2. This limit
+summary. Unsupported plans fail with status 2. This limit
 counts keys, so large values, nested tables and subsequent filters can
 still use more memory. The default is unlimited.
 
@@ -77,7 +77,7 @@ continue through the general evaluator.
 ## Budget the grouping buffer
 
 For a supported `-s` JSON grouping or distinct count, `--max-group-bytes N`
-sets one positive byte allowance per file. The default uses an in-memory
+sets one positive byte allowance for the combined stream. The default uses an in-memory
 index. These examples share 4 MiB across active buffers and put temporary
 files in the current directory. The second also reports memory and disk use.
 
@@ -127,13 +127,12 @@ rjaq -cs --max-group-bytes 4194304 --spill-dir . --group-stats \
 
 ### Read group statistics
 
-With `--group-stats`, each successfully processed input file adds one JSON
-line to stderr in input order. This requires `--max-group-bytes` and
-leaves stdout and `-e` behavior unchanged.
+With `--group-stats`, each successful aggregation adds one JSON line to stderr.
+This requires `--max-group-bytes` and leaves stdout and `-e` behavior unchanged.
 
-- `file` is the input name as supplied, or `<stdin>`. `plan` names the
-  selected strategy (`aggregate` for budgeted grouping). A failed file
-  adds no statistics. Earlier successful files keep their reports.
+- `file` is the input name, `<stdin>` or `<multiple>` for a joined stream.
+  `plan` names the selected strategy (`aggregate` for budgeted grouping).
+  A failed aggregation adds no statistics.
 - `input_rows` counts input values before filtering. `group_count` counts
   distinct first-stage keys, even when a later stage groups the results
   again. Spill runs and merges do not add to either count. `output_rows`

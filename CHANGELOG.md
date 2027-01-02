@@ -8,6 +8,15 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. JSON files share one `-s` array or one `-n` invocation.
+  `input_filename` starts at `null` under `-n` and changes as `inputs` reads.
+  An unterminated number cannot merge with the next file's first number.
+  `-Rs` concatenates raw bytes. The grouping limit and statistics cover
+  the joined stream. To keep per-file summaries, run
+  `for f in a.jsonl b.jsonl; do rjaq -cs length "$f"; done`. The `-i` option
+  still processes files separately. Use `-` for stdin, `./-` for a literal
+  file name, and drop unwanted `-` arguments after `--args`.
+
 - **Breaking fix**. JSON output, `tojson`, `@json` and interpolation emit
   `null` for NaN and the largest finite binary64 value with the matching
   sign for infinity. Use `isnan` or `isinfinite` before encoding to label

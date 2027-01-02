@@ -1855,6 +1855,27 @@ class AgentCLI(unittest.TestCase):
             with self.subTest(tail=wrong), self.assertRaises(AssertionError):
                 self.assert_plain_statistics_error(prefix + wrong, path, "bad input")
 
+    def test_joined_json_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a").write_bytes(b"1\n2\n")
+            Path(tmp, "empty").write_bytes(b"")
+            Path(tmp, "b").write_bytes(b"3\n")
+            for flags, query, expected in [
+                ("-sc", ".", b"[1,2,4,3]\n"),
+                ("-sc", "length", b"4\n"),
+                ("-nc", "[inputs]", b"[1,2,4,3]\n"),
+                ("-nc", "reduce inputs as $x (0; .+$x)", b"10\n"),
+                ("-nsc", "[inputs]", b"[[1,2,4,3]]\n"),
+                ("-nc", "[input_filename, (inputs | [input_filename,.])]",
+                 b'[null,["a",1],["a",2],["<stdin>",4],["b",3]]\n'),
+                ("-sc", "[input_filename, .]", b'["b",[1,2,4,3]]\n'),
+                ("-Rsc", ".", b'"1\\n2\\n4\\n3\\n"\n'),
+            ]:
+                for program in filter(None, [self.program, self.jq]):
+                    with self.subTest(query=query, flags=flags, program=program):
+                        p = run(program, [flags, query, "a", "empty", "-", "b"], b"4\n", cwd=tmp)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_files_and_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, 'a"\n.json')
@@ -1867,25 +1888,23 @@ class AgentCLI(unittest.TestCase):
                     "group_by(.) | map(length)", good, other, bad]
             old = run(self.program, args)
             new = run(self.program, ["--json-errors", *args])
-            self.assertEqual((new.returncode, new.stdout), (5, b"[2,1]\n[2]\n"))
+            self.assertEqual((new.returncode, new.stdout), (5, b""))
             self.assertEqual((old.returncode, old.stdout), (5, new.stdout))
-            first, second, error = map(json.loads, new.stderr.splitlines())
-            # Each file's byte count includes its own terminating LF.
-            for i, (stats, path, counts, size) in enumerate([
-                (first, good, (3, 2, 1), 6),
-                (second, other, (2, 1, 1), 4),
-            ]):
-                self.assertEqual(stats.pop("kind"), "group-stats")
-                self.assertNotIn("code", stats)
-                plain = json.loads(old.stderr.splitlines()[i])
-                self.assertEqual(stats, plain)
-                self.assertEqual((stats["file"], stats["plan"]), (str(path), "aggregate"))
-                self.assert_group_counts(plain, counts, size)
-                self.assert_group_counts(stats, counts, size)
+            error = json.loads(new.stderr)
             self.assertEqual(error["code"], "invalid_input")
-            self.assertEqual((error["kind"], error["category"], error["file"], error["line"]),
-                             ("diagnostic", "input", str(bad), 2))
-            self.assert_plain_statistics_error(old.stderr, bad, error["message"])
+            self.assertEqual((error["kind"], error["category"], error["file"], error["line"], error["byte"]),
+                             ("diagnostic", "input", str(bad), 2, 3))
+            self.assertEqual(old.stderr, f"Error: {bad}: {error['message']}\n".encode())
+            plain = run(self.program, args[:-1])
+            combined = run(self.program, ["--json-errors", *args[:-1]])
+            for p in (plain, combined):
+                self.assertEqual((p.returncode, p.stdout), (0, b"[4,1]\n"))
+            stats = json.loads(combined.stderr)
+            self.assertEqual(stats.pop("kind"), "group-stats")
+            self.assertNotIn("code", stats)
+            self.assertEqual(stats, json.loads(plain.stderr))
+            self.assertEqual((stats["file"], stats["plan"]), ("<multiple>", "aggregate"))
+            self.assert_group_counts(stats, (5, 2, 1), 6)
             missing = Path(tmp, "missing")
             for arg in [[".", missing], ["-f", missing]]:
                 p = run(self.program, ["--json-errors", *arg])
@@ -1914,7 +1933,10 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((error["category"], error["file"]), (category, failed))
                     self.assertEqual(plain.stderr, f"Error: {failed}: {error['message']}\n".encode())
             p = run(self.program, ["--from", "json", *args, "first.json", "second.csv"], cwd=tmp)
-            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"2\n1\n", b""))
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(b"streaming group limit exceeded", p.stderr)
+            p = run(self.program, ["--from", "json", *args[:2], "3", *args[3:], "first.json", "second.csv"], cwd=tmp)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"3\n", b""))
 
     def test_expected_status_and_recovery(self):
         for args, status, output in [

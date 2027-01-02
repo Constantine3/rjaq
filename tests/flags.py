@@ -1063,7 +1063,7 @@ class Flags(unittest.TestCase):
 
     def test_nan_order(self):
         self.check(["-c", "sort"], b"[NaN,1,-Infinity,0,Infinity]",
-                   b"[NaN,-Infinity,0,1,Infinity]\n")
+                   b"[null,-1.7976931348623157e+308,0,1,1.7976931348623157e+308]\n")
 
     def test_nested_inputs(self):
         for n in (128, 129, 256, 511, 512):
@@ -2532,13 +2532,19 @@ class Flags(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     Flags().check(["-e"], expected=output, status=status, quiet=True)
 
-    def test_null_input_and_slurp_per_file(self):
+    def test_shared_json_input_and_separate_toml_documents(self):
         reduce = "reduce inputs as $n (0; . + $n)"
         with tempfile.TemporaryDirectory() as directory:
             first, second = Path(directory, "first.json"), Path(directory, "second.json")
             first.write_bytes(b"11")
             second.write_bytes(b"22")
-            self.check(["-nc", reduce, first, second], expected=b"11\n22\n")
+            # Do not fuse adjacent numeric tokens across a missing LF.
+            self.check(["-nc", reduce, first, second], expected=b"33\n")
+            self.check(["-sc", ".", first, second], expected=b"[11,22]\n")
+            self.check(["-nsc", "[inputs]", first, second], expected=b"[[11,22]]\n")
+            self.check(["-Rsc", ".", first, second], expected=b'"1122"\n')
+            self.check(["-nc", "first(inputs)", first, first.parent / "missing"], expected=b"11\n")
+            self.check(["-nc", "42", first.parent / "missing"], expected=b"42\n")
             self.check(["-c", ".", first, second], expected=b"11\n22\n")
             self.check(["-nc", reduce], b"11\n22\n", b"33\n")
 
@@ -2662,7 +2668,7 @@ class Flags(unittest.TestCase):
             self.check(["-nj", "--rawfile", "x", data, "$x"], expected=data.read_bytes())
             data.write_bytes(b'1\n"two"\n')
             self.check(["-nc", "--slurpfile", "x", data, "$x"], expected=b'[1,"two"]\n')
-            self.check(["-cs", ".", data, data], expected=b'[1,"two"]\n' * 2)
+            self.check(["-cs", ".", data, data], expected=b'[1,"two",1,"two"]\n')
 
     def test_filter_word_boundaries(self):
         self.check(["-n", "def def_x: 7; def_x"], expected=b"7\n")
@@ -2760,7 +2766,7 @@ class Flags(unittest.TestCase):
             path = Path(directory) / "source.json"
             path.write_bytes(b"1\n2\n")
             self.check(["-r", "input_filename", path], expected=(str(path) + "\n").encode() * 2)
-            self.check(["-nr", "input_filename", path], expected=(str(path) + "\n").encode())
+            self.check(["-nr", "input_filename", path], expected=b"null\n")
 
     def test_output_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3064,14 +3070,20 @@ class Flags(unittest.TestCase):
         self.check(["-"], b"1", b"1\n")
         self.check(["-", "-c", ". + 1"], b"1", b"2\n")
         self.check(["--", "-"], b"1", status=3)
-        self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b"[]\n")
+        self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b'["-"]\n')
         self.check(["-nc", "--args", "$ARGS.positional", "--", "-"], expected=b'["-"]\n')
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "in.json"
             path.write_bytes(b'3')
-            self.check([".", "-", path], b"2", b"3\n")
+            self.check([".", "-", path], b"2", b"2\n3\n")
             (Path(directory) / "-").write_bytes(b"4")
+            result = subprocess.run([self.program, "-i", ".+1", "-"], input=b"5",
+                                    capture_output=True, cwd=directory, timeout=10)
+            self.assertEqual((result.returncode, (Path(directory) / "-").read_bytes()), (2, b"4"))
             result = subprocess.run([self.program, ".", "--", "-"], input=b"5",
+                                    capture_output=True, cwd=directory, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"5\n", b""))
+            result = subprocess.run([self.program, ".", "./-"], input=b"5",
                                     capture_output=True, cwd=directory, timeout=10)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"4\n", b""))
 

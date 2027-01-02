@@ -42,6 +42,7 @@ fn check(query: &str, slurp: bool, expected: &str, data: &[u8], status: i32) {
     let planned = program.plan_file("<stdin>", &opts).unwrap();
     assert_eq!(planned.plan.strategy(), expected);
     let ordinary = InputFile {
+        active: None,
         path: planned.path, format: planned.format, opts: &opts, vars: planned.vars.clone(),
         plan: Plan::Regular { input: Input::Records, batch: false },
     };

@@ -755,6 +755,7 @@ impl<R: Read + Drop> Source for BufReader<R> {
 pub struct Stream<R: Read + Drop> {
     reader: Reader<BufReader<R>>,
     pub(crate) diagnostics: InputLog,
+    pub(crate) operand: Option<crate::runtime::InputFileName>,
 }
 
 impl<R: Read + Drop> Stream<R> {
@@ -764,7 +765,7 @@ impl<R: Read + Drop> Stream<R> {
         ensures syntax { result.reader.syntax ≡ types.json-Syntax.Input }
         ensures diagnostics { result.diagnostics.field-0 ≡ None }
     {
-        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default() }
+        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default(), operand: None }
     }
 
     // Non-JSON formats use the underlying reader exclusively.
@@ -804,8 +805,17 @@ impl<R: Read + Drop> Stream<R> {
             return Err((2, error));
         }
         result.map_err(|e| {
-            let message = format!("input starting at line {}: {}", self.reader.first, e);
-            self.diagnostics.record(&message, self.reader.error_position.get(), None);
+            let mut first = self.reader.first;
+            let mut position = self.reader.error_position.get();
+            if let Some(operand) = &self.operand {
+                first = first.saturating_sub(operand.borrow().lines).max(1);
+                // The reader already reports the byte relative to this record.
+                if let Some(Position::Record(_, byte)) = position {
+                    position = Some(Position::Record(first, byte));
+                }
+            }
+            let message = format!("input starting at line {}: {}", first, e);
+            self.diagnostics.record(&message, position, None);
             (5, message)
         })
     }

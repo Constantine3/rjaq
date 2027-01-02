@@ -220,6 +220,10 @@ def check(candidate, reference, source, jaq_release=False):
         signatures.add(signature)
         expected = process(reference, signature, code, data)
         actual = process(candidate, signature, code, data)
+        if signature == ("input_filename", 0):
+            if expected != (0, b'"<stdin>"\n', b""):
+                raise AssertionError(f"unexpected jaq input_filename control: {expected}")
+            expected = (0, b"null\n", b"")
         if actual != expected:
             raise AssertionError(f"{code!r} expected {expected!r}, got {actual!r}")
         count += 1

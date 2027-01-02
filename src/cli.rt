@@ -10,7 +10,7 @@ pub type Bindings = Vec<(String, Value)>;
 pub const HELP: &str = "Usage: rjaq [options] [FILTER] [FILE ...]
 Apply FILTER (default: .) to each input. Read stdin when no files are given.
 
-  -n, --null-input          Run once on null per file, or once for stdin
+  -n, --null-input          Run once on null, sharing JSON inputs across files
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
       --max-groups N        Limit distinct keys in the first streaming group table with -s
@@ -26,7 +26,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --seq                 Read and write RS-prefixed JSON texts, recover at the next RS
       --stream              Emit JSON [path, value] and [path] events
       --stream-errors       Stream JSON and emit [message, path] on parse errors
-  -s, --slurp               Per file: array of values, one string with -R, or one TOML document
+  -s, --slurp               Collect all JSON inputs into one array, or one string with -R
       --from FORMAT         Set the input format
   -a, --ascii-output        Escape Unicode in JSON keys and strings, including raw strings
   -c, --compact-output      Emit compact JSON
@@ -211,8 +211,9 @@ impl Options {
                     break;
                 }
             } else if flags && arg.starts_with('-')
+                && !(arg == "-" && self.filter.is_some())
                 && !(matches!(self.arguments, Some(Arguments::Json)) && self.filter.is_some()
-                    && (arg == "-" || arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit())))
+                    && arg.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit()))
             {
                 for c in arg[1..].chars() {
                     self.option(&c.to_string(), &mut args)?;
@@ -222,6 +223,9 @@ impl Options {
             } else {
                 self.operand(arg)?;
             }
+        }
+        if self.in_place && self.files.iter().any(|name| name == "-") {
+            return Err("cannot edit stdin in place (use ./- for a file named -)".to_string());
         }
         if self.tests && self.max_row_bytes.is_some() {
             return Err("--max-row-bytes conflicts with --run-tests".to_string());
