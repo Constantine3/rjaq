@@ -527,3 +527,5 @@ The recorded inputs and outcomes remain available in the
 ## [Keeping the final value of mandatory object paths](benchmark-history/paths-and-projections.md#keeping-the-final-value-of-mandatory-object-paths)
 
 ## [Batching output between input refills](benchmark-history/paired-builds.md#batching-output-between-input-refills)
+
+## [Bypassing the queue for unbuffered stdout](benchmark-history/paired-builds.md#bypassing-the-queue-for-unbuffered-stdout)

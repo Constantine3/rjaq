@@ -8,6 +8,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Keep `--unbuffered` on stdout independent of the new queue. The
+  [full comparison](docs/ai-benchmarks.md#bypassing-the-queue-for-unbuffered-stdout) still shows a cost for per-result flushing.
+
 - Send the first result immediately. Batch later writes up to 8 KiB,
   flushing before another read, on errors and on exit. Use `--unbuffered`
   for each result. [Paired measurements](docs/ai-benchmarks.md#batching-output-between-input-refills) include the extra memory
