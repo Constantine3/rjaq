@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Assigning beyond an array's end fills the intervening
+  slots with `null`. For example, `[0] | .[2] = 2` returns `[0,null,2]`.
+  Guard writes with `select(length > $i)` for nonnegative indices if the
+  slot must already exist. A negative index must still refer to an existing
+  slot. `fromstream` retains its separate limit on implicit nulls.
+
 - **Breaking fix**. Path updates with `|=` keep the first replacement at
   each match and remove empty results together. On `[10,20,30,40]`,
   `(.[0],.[1]) |= empty` leaves `[30,40]`. Use `(.[0] |= empty) | (.[1] |= empty)`

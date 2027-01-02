@@ -126,7 +126,6 @@ def cases():
         ("{a:1} | path(.b // .a)", ["a"]),
         ("[1,2,3] | nth({start:1})", [2, 3]),
         ("[0] | .[9223372036854775808]", None),
-        ("[0] | try (.[2] = 2) catch .", "index 2 out of bounds"),
         ("[0,1] | [try (.[] | if .==0 then error else . end) catch 9]", [9]),
         ("try (error(41) = 1) catch . + 1", 42),
         ("def f: 1; def g: f; def f: 2; [g,f]", [1, 2]),
@@ -162,6 +161,7 @@ def jq_cases():
         ("[1,2] | [try (.a = 2) catch .]", ['Cannot index array with string ("a")']),
         ("[10,20,30,40] | (.[0],.[1]) |= empty", [30, 40]),
         ("{} | .a.b = 1", {"a": {"b": 1}}),
+        ("[0] | try (.[2] = 2) catch .", [0, None, 2]),
     ]:
         yield code, obj, expected
 

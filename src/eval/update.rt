@@ -234,7 +234,7 @@ fn indexed(
             // Only materialize a missing branch after the RHS succeeds.
             if let Some(next) = first(v, env, change)? {
                 let mut out = Value::Null;
-                stream::store(&mut out, std::slice::from_ref(k), &next, stream::MAX_PADDING)?;
+                stream::store(&mut out, std::slice::from_ref(k), &next, None)?;
                 return emit(&out);
             }
             return emit(v);
@@ -263,17 +263,21 @@ fn indexed(
         }
         _ => {}
     }
-    if optional {
-        emit(v)
-    } else {
-        Err(match (v, k) {
-            (Value::Array(_), Value::Int(_)) => format!("index {} out of bounds", stringify(k)),
-            (Value::Array(_), Value::Float(_) | Value::Decimal(_) | Value::Big(_)) =>
-                format!("cannot use {} as integer", stringify(k)),
-            _ => stream::index_error(v, k),
-        }
-        .into())
+    if let Value::Array(_) = v
+        && matches!(k, Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Big(_))
+    {
+        // A missing slot reads as null. Only grow the array on replacement.
+        return paths::select(v, k, false, &mut |old| {
+            if let Some(next) = first(old, env, change)? {
+                let mut current = v.clone();
+                stream::store(&mut current, std::slice::from_ref(k), &next, None)?;
+                emit(&current)
+            } else {
+                edits::remove(v.clone(), vec![std::slice::from_ref(k)], env, emit)
+            }
+        });
     }
+    if optional { emit(v) } else { Err(stream::index_error(v, k).into()) }
 }
 
 #[unconfined]

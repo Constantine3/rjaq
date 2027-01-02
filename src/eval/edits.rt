@@ -113,7 +113,7 @@ pub(super) fn edit(
         && !matches!(state, Value::Map(_) | Value::Bytes(_))
         && !keys.iter().any(|key| matches!(key, Value::Object(_) | Value::Map(_) | Value::Bytes(_)))
     {
-        return Ok(stream::store(state, keys, x, stream::MAX_PADDING)?);
+        return Ok(stream::store(state, keys, x, None)?);
     }
     let Some((k, rest)) = keys.split_first() else {
         if let Some(x) = value {
