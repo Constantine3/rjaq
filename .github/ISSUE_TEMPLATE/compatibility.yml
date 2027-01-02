@@ -7,6 +7,7 @@ body:
         **Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**
         Check the [known differences](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.md) or the [guide in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/docs/compatibility.zh-CN.md).
         Official jq defines the compatibility target. For a jaq comparison, include the jq result when available.
+        If you suspect a jq bug, give the smallest safe example and link to the manual, upstream report or fix when available.
         Use synthetic data with no credentials, private prompts, identifiers or local paths.
         Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) or the [policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md).
 

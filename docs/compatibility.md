@@ -29,9 +29,32 @@ Start with the [official manual](https://jqlang.org/manual/v1.8/) and
 [jq tests](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108/tests).
 Reproduce disagreements with the [pinned jq release](../scripts/test-stable.sh)
 on identical arguments, input and environment. Record any ambiguity or upstream
-version difference. Target the official behavior on that input. Keep jaq, ujq,
+version difference. Follow the documented jq behavior, using the pinned executable
+to check it. Investigate [upstream bugs](#upstream-bugs) before changing the target.
+Keep jaq, ujq,
 papers and older rjaq releases as separate comparisons. A proof, speedup or
 version change cannot justify a new incompatibility.
+
+### Upstream bugs
+
+A release can contain bugs. Keep the exact observation separate from the
+behavior we intend to guarantee.
+
+1. Reduce the case to a command and input. Record versions, environment,
+   output, diagnostics, status and effects. For a crash or risk of data loss,
+   use a safe fixture or upstream evidence. Never reproduce the damage.
+2. Check the manual, official tests, other affected versions and upstream
+   reports or fixes. A surprising result or a disagreement with jaq alone
+   proves nothing. If the evidence is inconclusive, mark the case **unresolved**.
+   Retain the observation and defer the disputed change and proof.
+3. For a confirmed bug, cite the evidence and explain the intended behavior,
+   affected versions and impact on scripts. Preserve the correct behavior.
+   Add a regression for it and a separate comparison with the pinned jq.
+   Document the difference in both languages and revisit it on upgrade.
+
+Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
+bug counts as a match or licenses a broader exception. Never rewrite a recording,
+add an exemption or weaken a proof to make the comparison pass.
 
 ### Checking a change
 

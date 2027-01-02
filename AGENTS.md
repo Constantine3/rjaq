@@ -13,15 +13,18 @@ explicit and isolated from jq invocations.
 
 Use [official jq](docs/compatibility.md#jq-compatibility-policy) to settle
 disagreements with jaq, ujq, papers, proofs or previous rjaq behavior. Reproduce
-the case with the pinned jq and add a regression test. Existing differences
-are bugs to fix. Never introduce or widen one, even for a faster plan, a
-higher proof count or a new version. Report model coverage and jq results
+the case with the pinned jq and add a regression test. Fix rjaq defects.
+Never introduce or widen differences for a faster plan, a higher proof count
+or a new version. Report model coverage and jq results
 separately. 100% is the requirement. Current checks have known gaps.
 
 Keep this requirement and its limitations visible in both READMEs. Before
 proving a rule, check the proposed correct and incorrect cases against jq.
-If jq would fail a proposed assertion, revise the assertion and retain the
-counterexample. Trace each production proof to its domain, a regression
+If a proposed assertion rejects jq, retain the counterexample. Investigate
+[upstream bugs](docs/compatibility.md#upstream-bugs) before revising a law.
+Keep unresolved cases open. Never encode a confirmed defect as a requirement.
+Test the intended behavior separately and keep the observed difference visible.
+Trace each production proof to its domain, a regression
 test and a compiling change that breaks the stated guarantee. When fixing a
 [recorded difference](tests/jq/gaps.jsonl), remove only the resolved channels
 and update conflicting expectations in the same change.

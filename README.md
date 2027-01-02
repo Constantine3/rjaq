@@ -8,6 +8,7 @@ rjaq is a JSON and JSONL command-line tool for AI agents. Your agent runtime can
 to check token budgets, inspect MCP calls or pass a failed span ID to another agent.
 
 We require [**100% jq feature and syntax compatibility**](docs/compatibility.md#jq-compatibility-policy).
+We track [upstream bugs](docs/compatibility.md#upstream-bugs) separately.
 Some scripts still behave differently. Check the [known differences](docs/compatibility.md#what-the-audit-found) before switching.
 
 [Install](#install) · [Benchmarks](#benchmarks) · [Examples](#agent-workflows) · [Guide](docs/guide.md) · [Script upgrades](docs/scripting.md)

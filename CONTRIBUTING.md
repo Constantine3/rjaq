@@ -17,8 +17,9 @@ documentation in sync.
 [100% jq feature and syntax compatibility](docs/compatibility.md#jq-compatibility-policy)
 governs every change. For affected behavior, show the same command and input
 on official jq and rjaq, including a boundary or rejection case. Check output
-order, input consumption, diagnostics and exit status. Resolve disagreements
-in favor of jq. A proof against another model cannot waive a difference.
+order, input consumption, diagnostics and exit status. Follow jq and
+[investigate suspected upstream bugs](docs/compatibility.md#upstream-bugs)
+before changing behavior. A proof against another model cannot waive a difference.
 Keep extensions opt-in and preserve existing jq invocations.
 
 ## Find an open task

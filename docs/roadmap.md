@@ -7,7 +7,8 @@ English | [简体中文](roadmap.zh-CN.md)
 ## Highest priority · jq semantics in AnTT
 
 [100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy) governs every workstream.
-Resolve [observed disagreements](semantics.md#checking-the-target) in favor of official jq.
+Check [observed disagreements](semantics.md#checking-the-target) against official jq
+and investigate [upstream bugs](compatibility.md#upstream-bugs) before adopting a rule.
 [Project #812](https://github.com/Constantine3/rjaq/issues/812) uses the jq subset formalized by the author of jaq as a model.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
 branching replay of finite `reduce`, updates at fixed nonnegative array indices,

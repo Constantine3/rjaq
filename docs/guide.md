@@ -10,7 +10,8 @@ The [compatibility requirement](compatibility.md#jq-compatibility-policy) is
 100% jq feature and syntax compatibility. Some differences remain. Before
 replacing jq in a pipeline, run the same filter on representative inputs
 and compare output, diagnostics and exit status. Use the [script upgrade guide](scripting.md)
-to check byte-sensitive workflows.
+to check byte-sensitive workflows. Report [suspected upstream bugs](compatibility.md#upstream-bugs)
+with a minimal safe example.
 
 ## Installation
 

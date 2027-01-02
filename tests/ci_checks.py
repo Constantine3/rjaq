@@ -48,7 +48,8 @@ def check_jq_policy():
     for suffix, policy, findings in (("", "jq-compatibility-policy", "what-the-audit-found"),
                                      (".zh-CN", "jq-兼容原则", "核查发现")):
         for name in ("README", "AGENTS", "CONTRIBUTING", "docs/guide", "docs/scripting",
-                     "docs/development", "docs/roadmap", "docs/releasing", "docs/release-ci"):
+                     "docs/development", "docs/roadmap", "docs/semantics",
+                     "docs/releasing", "docs/release-ci"):
             path = ROOT / f"{name}{suffix}.md"
             target = ("docs/" if path.parent == ROOT else "") + f"compatibility{suffix}.md#"
             prose = visible_text("".join(item.prose for item in sections(path)))
@@ -58,6 +59,9 @@ def check_jq_policy():
             if name in ("README", "AGENTS") and not any(
                     "100%" in line and "jq" in line for line in prose.splitlines()):
                 raise AssertionError(f"{path.name} must state the 100% jq compatibility requirement")
+            bugs = target + ("上游缺陷" if suffix else "upstream-bugs")
+            if bugs not in links:
+                raise AssertionError(f"{path.name} must link to {bugs}")
             if name == "README" and target + findings not in links:
                 raise AssertionError(f"{path.name} must also link to the known differences")
 

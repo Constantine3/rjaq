@@ -16,8 +16,17 @@
       "Compatibility with jq and jaq [1]",
       "jq compatibility policy [1]"
     ],
-    "en": "918d9305e44a35cc1b9fb48d79bbc9ee955132cd5298828665d25cbbaa770c3f",
-    "zh-CN": "d4dbc85bca13b95e49e429969ef805e6dca554d493a9971eb1745071b56b946a"
+    "en": "5a818ca05c0cbd5bdfcc059e006b1649e10c4087871adb012eb1744f6c553de2",
+    "zh-CN": "11a993975fed5d1cec5454ca533603fa51ad12dc8a7dbf0791cc4e8776f8fa61"
+  },
+  {
+    "path": [
+      "Compatibility with jq and jaq [1]",
+      "jq compatibility policy [1]",
+      "Upstream bugs [1]"
+    ],
+    "en": "8ec9d617bfc02c3ef84c44b44a8d00991a53b56ae8343df74cfed5193a845eb8",
+    "zh-CN": "b0d3f93eea6a82747332177de232e8687be27f7941dda5ff6dd2baa1e1c50c2d"
   },
   {
     "path": [

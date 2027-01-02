@@ -9,7 +9,8 @@ English | [简体中文](scripting.zh-CN.md)
 Use [official jq as the reference](compatibility.md#jq-compatibility-policy) when migrating a jq script.
 Include empty input, multiple records and an error followed by another record.
 Compare any bytes written before failure as well as the exit status. Test
-rjaq-specific options separately.
+rjaq-specific options separately. Check whether the script relies on an
+[upstream bug](compatibility.md#upstream-bugs) before relying on identical behavior.
 
 ## A successful command can write different bytes
 

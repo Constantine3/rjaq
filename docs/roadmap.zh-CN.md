@@ -7,7 +7,7 @@
 ## 最高优先级 · 用 AnTT 验证 jq 语义
 
 [功能和语法 100% 兼容 jq](compatibility.zh-CN.md#jq-兼容原则)统领所有专项。
-出现[实测分歧](semantics.zh-CN.md#核对证明目标)时以官方 jq 为准。
+出现[实测分歧](semantics.zh-CN.md#核对证明目标)时先核对官方 jq，采纳规则前排查[上游缺陷](compatibility.zh-CN.md#上游缺陷)。
 [专项 #812](https://github.com/Constantine3/rjaq/issues/812) 将 jaq 作者形式化的 jq 子集作为模型。
 生产证明覆盖 `.`、`empty`、按序拼接、管道、有限数组上的 `map`、有限 `reduce` 的分支回放、
 固定非负数组下标的更新、可终止的零参数尾递归和普通的 `try … catch`。

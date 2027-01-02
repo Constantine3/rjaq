@@ -9,6 +9,7 @@ cannot tag, publish or update a branch.
 
 Before freezing a candidate, apply the [jq compatibility policy](compatibility.md#jq-compatibility-policy)
 to changed behavior. Record which differences were fixed and which remain.
+Keep [upstream bugs](compatibility.md#upstream-bugs) visible in the results.
 Passing the regression suite alone cannot establish full compatibility.
 
 ## Cut a candidate

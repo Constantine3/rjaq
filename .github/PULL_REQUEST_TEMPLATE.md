@@ -21,6 +21,8 @@ Show the [jq compatibility](https://github.com/Constantine3/rjaq/blob/main/docs/
 For affected cases give the same command and input on official jq and rjaq,
 the expected and observed output, diagnostics and exit status. Include a boundary case.
 Identify any model disagreement. Do not introduce or widen jq differences.
+For a suspected upstream bug, cite evidence and separate the observed jq
+result from the intended behavior and its regression test.
 For optimizations, link the raw samples and both build identities. Report slowdowns and memory increases too.
 
 For benchmarks and design reviews, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) and decisions for this workload.

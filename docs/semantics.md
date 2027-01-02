@@ -34,8 +34,9 @@ takes priority over a model. Begin with the same program, options and input on
 official jq and rjaq. Record syntax rejection, output order, reads, diagnostics,
 control flow, exit status and file effects. Only then state the law. Keep a proof
 whose assumptions hold in a restricted domain and name its limits. When jq
-contradicts a law, preserve the witness and correct the model and implementation
-together. A negative control must distinguish a violation of the intended law.
+contradicts a law, preserve the witness and investigate [upstream bugs](compatibility.md#upstream-bugs).
+Resolve the discrepancy before choosing a proof target. A negative control
+must distinguish a violation of the intended law.
 
 The 12/13 count describes bindings to the current model. On
 [`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),

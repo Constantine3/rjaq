@@ -10,8 +10,8 @@ For interpreter changes, [build rjaq](#build) before running the [tests](#tests)
 
 [100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy)
 governs implementation and proofs. Start with official jq on identical inputs.
-Check the proposed counterexample on jq too. A model that rejects jq needs a
-narrower claim or a correction. Keep that case in the [CLI replay](../tests/jq_compatibility.py).
+Check the proposed counterexample on jq too. Investigate [upstream bugs](compatibility.md#upstream-bugs)
+before narrowing or correcting a claim. Keep the observation in the [CLI replay](../tests/jq_compatibility.py).
 
 ## Build
 
