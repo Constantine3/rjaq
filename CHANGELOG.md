@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `reduce` and `foreach` now reuse an unshared counter object for
+  updates such as `.[$row.tool] += 1`. References to earlier values
+  still see their original contents. The counter still grows with the
+  number of distinct keys. Use a spillable group plan for a bounded
+  working set.
+
 - **Breaking fix**. JSON object keys must be strings. Indexing with
   a number, boolean, null or array now reports a jq error, including
   in a dynamic counter. Use `.["0"]` for a numeric field name or

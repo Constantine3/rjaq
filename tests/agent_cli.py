@@ -1323,6 +1323,39 @@ class AgentCLI(unittest.TestCase):
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
 
+    def test_counter_updates_match_ordinary_evaluation(self):
+        rows = b'{"k":"a","v":3}\n{"k":"b","v":0}\n{"k":"a","v":1}\n'
+        for op in ("reduce", "foreach"):
+            for seed, update, data in [
+                ("{}", ".[$r.k] += 1", rows),
+                ("{}", ".[$r.k].n += 1", rows),
+                ("{}", ".[$r.k] //= $r.v", rows),
+                ("{}", ".[$r.k] = ((.[$r.k] // 0) + 1)", rows),
+                ("{}", ".[$r.k] |= ((. // 0) + 1)", rows),
+                ("{}", ".[$r.k] |= (. + 1, error(4))", rows),
+                ("{a:1,b:2}", ".[$r.k] |= empty", rows),
+                ("{}", ".[$r.k] = .", rows),
+                ("{a:9,b:4}", ".[$r.k] /= $r.v", rows),
+                ("{}", ".[$r.k] += 1", rows + b'{}\n'),
+                ("{}", ".[$r.k]? += 1", rows + b'{}\n'),
+                ("{}", ".[$r.k] = (0, 1)", rows),
+            ]:
+                with self.subTest(op=op, update=update, seed=seed, data=data):
+                    def observe(program, step):
+                        p = run(program, ["-nc", f"{op} inputs as $r ({seed}; {step})"], data)
+                        return p.returncode, p.stdout, p.stderr
+                    direct = observe(self.program, update)
+                    # A user-defined identity forces the ordinary update.
+                    self.assertEqual(direct, observe(self.program, f"def id: .; id | ({update})"))
+                    if self.jq:
+                        self.assertEqual(direct, observe(self.jq, update))
+        for step in [".a[$r] = 2", ".a[$r] += 1", ".a[$r].v += 1"]:
+            # An array key has different read and write semantics.
+            def capture(body):
+                p = run(self.program, ["-nc", f"reduce inputs as $r ({{a:[1]}}; {body})"], b'[1]\n')
+                return p.returncode, p.stdout, p.stderr
+            self.assertEqual(capture(step), capture(f"def id: .; id | ({step})"))
+
     def test_fold_prefetch_failure(self):
         data = b"[1,]"
         message = "input starting at line 1: expected JSON value at byte 3"

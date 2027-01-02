@@ -156,6 +156,7 @@ src/eval/product.rt	try_emit	0	1	1	4bace75d77a7af2f5da62caa966788ab867a4cb34a87b
 src/eval/product.rt	try_signal	0	1	0	67eaa165c628050417376d9915cafab7d357378fee8c3ea26e30f0cc8438f3cc
 src/eval/update.rt	edit_slot	1	1	0	4be7a0c6f1dc0674bc8d806e9d2e71dc7a91b6df93a7fb2ead1c06083e0fce6a
 src/eval/update.rt	first_result	0	1	0	ec97435ca4d1519203447513e6a5ae76553538cc2bf4c5b2f7ca66a840c7bfe0
+src/eval/update.rt	replacement	0	2	1	05f73e94b795453041671a1e84178d685e593c652bbafa3370f1577d4411e1bd
 src/eval/update.rt	target_exit	0	1	0	f85e324d81b88a59032a751fd8b0f8d8bea06ec0059a95fb514c9777df5c6f4d
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f

@@ -25,7 +25,9 @@ fn single(expr: &Expr) -> bool {
 // A locally redefined conversion can yield a stream instead.
 fn single_rhs(expr: &Expr, env: &Env) -> bool {
     match expr {
-        Expr::Pipe(l, r) | Expr::Binary(_, l, r) => single_rhs(l, env) && single_rhs(r, env),
+        Expr::Pipe(l, r) | Expr::Binary(_, l, r) | Expr::Alt(l, r) =>
+            single_rhs(l, env) && single_rhs(r, env),
+        Expr::Path(base, steps) => single_rhs(base, env) && one_path(steps, env),
         Expr::Interpolate(_, parts) => parts.iter().all(|x| single_rhs(x, env)),
         Expr::Call(name, args) => args.is_empty()
             && matches!(name.as_str(), "tonumber" | "tostring" | "toboolean" | "tojson"
@@ -45,18 +47,14 @@ fn one(expr: &Expr, state: &Value, env: &Env) -> Result<Value, Signal> {
     value.ok_or_else(|| Signal::from("expected a single fold value".to_string()))
 }
 
-// Only a direct, single-valued object index can reuse the accumulator.
-fn index<'a>(place: &'a Expr, env: &Env) -> Option<&'a Expr> {
-    let Expr::Path(base, steps) = place else {
-        return None;
-    };
-    let [Step { lookup: Lookup::Index(key), range: false, .. }] = steps.as_slice() else {
-        return None;
-    };
-    if !matches!(&**base, Expr::Id) {
-        return None;
-    }
-    single_rhs(key, env).then_some(key)
+// A mandatory, non-iterating path selects exactly one slot or fails.
+// Optional, sliced or generated keys stay on the ordinary stream.
+fn one_path(steps: &[Step], env: &Env) -> bool {
+    steps.iter().all(|step| !step.optional && !step.range && match &step.lookup {
+        Lookup::Key(_) => true,
+        Lookup::Index(key) => single_rhs(key, env),
+        _ => false,
+    })
 }
 
 impl<'a> Fold<'a> {
@@ -93,17 +91,25 @@ fn in_place(expr: &Expr, state: &mut Value, ctx: &Env) -> Result<bool, Signal> {
                 (x, y) => ops::accumulate(x, &y)?,
             }
         }
-        Expr::Update(kind, place, rhs) if matches!(kind, Assign::Set | Assign::Default)
-            && matches!(state, Value::Object(_)) && single_rhs(rhs, ctx) => {
-            let Some(key) = index(place, ctx) else { return Ok(false); };
-            let value = one(rhs, state, ctx)?;
-            let key = one(key, state, ctx)?;
-            if !matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) {
-                return Err(stream::index_error(state, &key).into());
-            }
-            let keep = matches!(kind, Assign::Default)
-                && matches!(&*state, Value::Object(fields) if fields.lookup(&key).is_some_and(truthy));
-            if !keep { json::insert(state, key, value); }
+        Expr::Update(kind, place, rhs) if matches!(state, Value::Object(_)) => {
+            let Expr::Path(base, steps) = place.as_ref() else { return Ok(false); };
+            if !matches!(base.as_ref(), Expr::Id) || !one_path(steps, ctx) { return Ok(false); }
+            // =, //= and arithmetic evaluate their RHS against the old
+            // root before selecting the path. |= runs only on the slot.
+            let value = if matches!(kind, Assign::Update) {
+                None
+            } else if single_rhs(rhs, ctx) {
+                Some(one(rhs, state, ctx)?)
+            } else {
+                return Ok(false);
+            };
+            let fixed = paths::prepare(base, steps, state, ctx)?;
+            let mut path = Vec::new();
+            paths::bind_indices(steps, state, ctx, &fixed, &mut |keys| {
+                path = keys.to_vec();
+                Ok(())
+            })?;
+            update::owned(state, &path, *kind, rhs, value.as_ref(), ctx)?;
         }
         _ => return Ok(false),
     }

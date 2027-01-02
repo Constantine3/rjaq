@@ -152,3 +152,33 @@ fn reduce_advances_the_current_branch() {
     assert!(result.is_ok());
     assert!(matches!(output.as_slice(), [Value::Int(3), Value::Int(-1)]));
 }
+
+#[test]
+#[unconfined]
+fn owned_counter_reuses_the_unshared_root_and_preserves_snapshots() {
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let row = Value::object(vec![("k".to_string(), Value::Str("tool".to_string()))]);
+    let ctx = env.push(Binding::Variable("r", &row));
+    for code in [
+        ".[$r.k] += 1", ".[$r.k] |= ((. // 0) + 1)", ".[$r.k] = ((.[$r.k] // 0) + 1)",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let mut state = Value::object(Vec::new());
+        assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(true)));
+        let snapshot = state.clone();
+        for _ in 0..32 {
+            assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(true)));
+            let Value::Object(fields) = &state else { panic!("object expected"); };
+            assert_eq!(std::rc::Rc::strong_count(fields), 1);
+        }
+        assert_eq!(stringify(&snapshot), r#"{"tool":1}"#);
+        assert_eq!(stringify(&state), r#"{"tool":33}"#);
+    }
+    for code in [".[$r.k]? += 1", ".[] += 1", ".field = (1,2)", ".field = input"] {
+        let mut state = Value::object(Vec::new());
+        let expr = crate::parser::parse(code).unwrap();
+        assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(false)));
+        assert_eq!(stringify(&state), "{}");
+    }
+}

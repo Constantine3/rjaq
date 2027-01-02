@@ -83,17 +83,63 @@ pub(super) fn assign_value(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    apply(
-        place,
-        input,
-        env,
-        &mut |v, out| match kind {
-            Assign::Math(op) => out(&ops::binary(op, v, val)?),
-            Assign::Default if truthy(v) => out(v),
-            _ => out(val),
-        },
-        emit,
-    )
+    apply(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit)
+}
+
+#[inline]
+#[total]
+fn replacement<'a>(old: &'a Value, value: &'a Value, default: bool) -> &'a Value
+    ensures keep { default ≡ true → 1 < old.now.0 → result.now ≡ old.now }
+    ensures write { (default ≡ false ⊎ old.now.0 ≤ 1) → result.now ≡ value.now }
+{
+    if default && truthy(old) { old } else { value }
+}
+
+fn assigned(kind: Assign, old: &Value, value: &Value) -> Result<Value, Signal> {
+    match kind {
+        Assign::Math(op) => Ok(ops::binary(op, old, value)?),
+        _ => Ok(replacement(old, value, matches!(kind, Assign::Default)).clone()),
+    }
+}
+
+// The fold lends us its only live root. Compute the change while borrowing
+// the original slot, then let that borrow end before any write. A variable,
+// saved result or the RHS can still hold a snapshot. Rc::make_mut in edit
+// preserves those snapshots and only copies shared ancestors.
+#[unconfined]
+pub(super) fn owned(
+    state: &mut Value, keys: &[Value], kind: Assign, rhs: &Expr, value: Option<&Value>, env: &Env,
+) -> Flow {
+    // A computed index may itself be an array or a slice. A read there
+    // can succeed even when assignment must reject the index. Apply the
+    // ordinary indexed update to the already evaluated keys and value.
+    if let Some(v) = value && !keys.iter().all(|k| matches!(k, Value::Str(_))) {
+        let mut next = None;
+        at(keys, state, env, &|old, out| out(&assigned(kind, old, v)?), &mut |x| {
+            next = Some(x.clone());
+            Ok(())
+        })?;
+        *state = next.unwrap_or(Value::Null);
+        return Ok(());
+    }
+    let mut next = None;
+    paths::get(state, keys, &mut |old| {
+        next = match value {
+            Some(v) => Some(assigned(kind, old, v)?),
+            None => first(old, env, &|v, out| eval(rhs, v, env, out))?,
+        };
+        Ok(())
+    })?;
+    match next {
+        Some(v) => edits::edit(state, keys, Some(&v), env),
+        None => {
+            let prior = std::mem::replace(state, Value::Null);
+            edits::remove(prior, vec![keys], env, &mut |v| {
+                *state = v.clone();
+                Ok(())
+            })
+        }
+    }
 }
 
 // Save the first result and ask this producer to stop with its own ID.
