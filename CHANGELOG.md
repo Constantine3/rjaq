@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `join` reads object values in insertion order, emits empty fields
+  for nulls and rejects nested objects and arrays. To keep the old
+  stringification of nulls and containers, use `map(tostring) | join(",")`.
+
 - `pick` builds sparse arrays for numeric paths and returns `null` when
   there are no paths. Use `pick(.items[2].id)` to preserve the original
   index, `[.items[2].id]` to compact the result, or `pick(empty) // {}`

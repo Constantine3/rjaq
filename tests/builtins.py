@@ -78,7 +78,12 @@ def fixtures(jaq_release=False, jaq=False):
                 list(ys) for ys in itertools.product(xs, repeat=count)
             ]
     yield '[try fromjson catch null]', '1 true {"a":null} []', [1, True, {"a": None}, []] if jaq else [None]
-    yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    if jaq:
+        yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    else:
+        yield 'try join("::") catch .', [1, None, True, {"a": 3}], (
+            'string ("1::::true::") and object ({"a":3}) cannot be added')
+        yield 'join("::")', {"b": None, "a": False, "c": 3}, '::false::3'
     yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [
         '"a""b","x\ty","",,7,true', 'a"b\tx\\ty\t\t\t7\ttrue',
     ]

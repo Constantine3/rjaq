@@ -268,35 +268,40 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
     Ok(Value::array(out))
 }
 
+fn join_error(out: &mut Vec<u8>, value: &Value) -> String {
+    let prefix = string(std::mem::take(out));
+    if matches!(value, Bytes(_)) {
+        return format!("cannot calculate {} + {}", diagnostic(&prefix), diagnostic(value));
+    }
+    format!("string ({}) and {} ({}) cannot be added",
+            json::preview(&prefix), type_name(value), json::preview(value))
+}
+
 fn join(v: &Value, sep: &Value) -> ResultValue {
-    // join converts each member before slicing the array. For an object
-    // the converted values are therefore visible in the slice error.
-    let items = match v {
-        Array(items) => items.as_slice(),
-        Object(fields) => {
-            let mapped = Value::object(fields.iter()
-                .map(|(k, x)| (k.clone(), as_string(x))).collect());
-            return Err(type_error(&mapped, "array"));
-        }
-        Map(fields) => {
-            let mapped = Value::map(fields.iter().map(|(k, x)| (k.clone(), as_string(x))).collect());
-            return Err(type_error(&mapped, "array"));
-        }
-        _ => return Err(type_error(v, "iterable (array or object)")),
-    };
-    // join adds the separator to each converted item except the last.
-    // Empty and singleton arrays never use it.
-    let delimiter = match (items, sep) {
-        ([], _) | ([_], _) | (_, Null) => &[][..],
-        (_, Str(_) | Raw(_)) => bytes(sep)?,
-        ([first, ..], _) => return ops::binary(crate::parser::Op::Add, &as_string(first), sep),
-    };
+    // A null contributes an empty field, including when it is first.
+    // Validate the separator only at the first gap, after the first item.
     let mut out = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.extend_from_slice(delimiter);
+    let mut seen = false;
+    let mut push = |item: &Value| -> Result<(), String> {
+        if seen {
+            match sep {
+                Null => {}
+                Str(_) | Raw(_) => out.extend_from_slice(bytes(sep)?),
+                _ => return Err(join_error(&mut out, sep)),
+            }
         }
-        append_text(&mut out, None, item)?;
+        seen = true;
+        match item {
+            Null => Ok(()),
+            Array(_) | Object(_) | Map(_) => Err(join_error(&mut out, item)),
+            _ => append_text(&mut out, None, item),
+        }
+    };
+    match v {
+        Array(items) => for item in items.iter() { push(item)?; },
+        Object(fields) => for (_, item) in fields.iter() { push(item)?; },
+        Map(fields) => for (_, item) in fields.iter() { push(item)?; },
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(v), json::preview(v))),
     }
     Ok(string(out))
 }

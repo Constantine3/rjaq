@@ -1775,7 +1775,7 @@ fn builtin_formatters_in_maps_and_products() {
 fn nested_raw_text_round_trip() {
     check(
         r#""%FF" | @urid | [.] | [(tojson | fromjson | .[0] | explode),
-            (@json | @uri), (tostring | @uri), ([.] | join("") | @uri)]"#,
+            (@json | @uri), (tostring | @uri), ([tostring] | join("") | @uri)]"#,
         "null",
         &[r#"[[-255],"%5B%22%FF%22%5D","%5B%22%FF%22%5D","%5B%22%FF%22%5D"]"#],
     );
@@ -2721,20 +2721,27 @@ fn text_fragments_recover_utf8_before_string_filters() {
 #[test]
 #[unconfined]
 fn join_converts_object_members_before_the_slice_error() {
+    // Retain the regression identifier. jq joins object values without
+    // slicing the object and reports the prefix before an invalid member.
+    check(
+        r#"[try join("/") catch .]"#,
+        r#"{"x":1,"y":null,"z":[]}"#,
+        &[r#"["string (\"1//\") and array ([]) cannot be added"]"#],
+    );
     check(
         r#"[try join("/") catch .]"#,
         r#"{"x":1,"y":null}"#,
-        &[r#"["cannot use {\"x\":\"1\",\"y\":\"null\"} as array"]"#],
+        &[r#"["1/"]"#],
     );
     check(
         r#"[try join("/") catch .]"#,
         "{5:42}",
-        &[r#"["cannot use {5:\"42\"} as array"]"#],
+        &[r#"["42"]"#],
     );
     check(
         r#"[[try join(empty) catch .], [try join(error("first")) catch .], [try join("") catch .]]"#,
         "null",
-        &[r#"[[],["first"],["cannot use null as iterable (array or object)"]]"#],
+        &[r#"[[],["first"],["Cannot iterate over null (null)"]]"#],
     );
 }
 

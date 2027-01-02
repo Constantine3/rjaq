@@ -200,6 +200,11 @@ def check(candidate, reference, source, jaq_release=False):
                     raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
                 expected[0] = b"[null]"
                 actual = run(candidate, "try fromjson catch null", rows)
+            elif code == 'join(" | ")':
+                if expected[3] != b'["false | null |  | [] | {}"]':
+                    raise AssertionError(f"unexpected jaq join: {expected}")
+                expected[3] = json.dumps(['string ("false |  |  | ") and array ([]) cannot be added']).encode()
+                actual = run(candidate, f"try ({code}) catch .", rows)
             elif code == "has(-1)":
                 if expected != [b"[false]"] + [b"[true]"] * 4:
                     raise AssertionError(f"unexpected jaq negative index: {expected}")
