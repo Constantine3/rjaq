@@ -846,22 +846,27 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 })
             })
         }
-        Expr::Call(name, args) if args.len() == 1 && matches!(name.as_str(), "first" | "last") => {
-            let mut last = None;
+        Expr::Call(name, args) if args.len() == 1 && name == "first" => {
             let id = env.id()?;
             let status = trace(argument(args, 0)?, input, env, p, &mut |path, x| {
-                if name == "first" {
-                    emit(path, x)?;
-                    return Err(Signal::Stop(id));
-                }
-                last = Some((path.to_vec(), x.clone()));
-                Ok(())
+                emit(path, x)?;
+                Err(Signal::Stop(id))
             });
-            calls::stopped(status, id)?;
-            if let Some((path, x)) = last {
-                emit(&path, &x)?;
+            calls::stopped(status, id)
+        }
+        Expr::Call(name, args) if args.len() == 1 && name == "last" => {
+            // last(g) saves a value and exhausts g. Its descendant
+            // paths are no longer in scope when that value is returned.
+            let mut last = None;
+            fold_position(argument(args, 0)?, input, env, p, &mut |origin, x| {
+                last = Some((origin.is_some_and(|path| path.len() == p.len()), x.clone()));
+                Ok(())
+            })?;
+            match last {
+                Some((true, x)) => emit(p, &x),
+                Some((false, x)) => Err(invalid_fold(&x)),
+                None => Ok(()),
             }
-            Ok(())
         }
         Expr::Call(name, args) if matches!(name.as_str(), ".." | "recurse") && args.is_empty() => {
             descend(input, env.runtime.call_depth.get(), &mut p.to_vec(), emit)

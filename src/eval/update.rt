@@ -587,6 +587,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                         }
                     }, emit)
                 }
+                ("first" | "last", 1) | ("limit" | "skip" | "nth", 2) =>
+                    modify(place, input, env, change, emit),
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),
