@@ -41,7 +41,7 @@ def append(work):
 WORKLOADS = {"counters": counters, "append": append}
 
 
-def measure(program, args, source, work, timeout=240):
+def measure(program, args, source, work, timeout=240, *, group_stats=False):
     """Measure the whole command and hash all visible output without buffering it."""
     rss = work / "time"
     command = ["/usr/bin/time", "-q", "-f", "%M", "-o", rss, "--", program, *args]
@@ -74,11 +74,16 @@ def measure(program, args, source, work, timeout=240):
                 child.wait()
                 raise
         err.seek(0)
-        diagnostic = err.read(1024)
-        if status or diagnostic or not first:
-            raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic!r}")
-    return dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
-                wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+        diagnostic = err.read(16385)
+        if status or not first or (diagnostic and not group_stats):
+            raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic[:512]!r}")
+    sample = dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
+                  wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+    if group_stats:
+        if len(diagnostic) >= 16385 or len(diagnostic.splitlines()) != 1:
+            raise ValueError("expected exactly one statistics line")
+        sample["group"] = json.loads(diagnostic)
+    return sample
 
 
 def oracle(path):
