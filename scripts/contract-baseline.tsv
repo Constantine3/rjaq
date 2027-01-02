@@ -262,6 +262,7 @@ src/parser.rt	impl Lexer < '_ >::peek	0	1	1	e628daa15e54b28aab07b092235228f158f1
 src/parser.rt	impl Lexer < '_ >::rest	0	2	1	d84d484e3712593decc1e9f830370517ca4cc3d94cebbac7e56adee387e92535
 src/parser.rt	impl Lexer < '_ >::space	0	5	0	b713d90313a462adf877755b44b47edb64c135987797bb8f101115b983d3d31a
 src/parser.rt	impl Lexer < '_ >::take	0	4	1	c96a4a52654c0c11efda0feb6866d6a04632307f3c1cbc4f3b51254eb3f362eb
+src/parser.rt	impl Pattern::prepare	0	1	0	fa303d718d6ba6819e5daf2ea74154bb60080fc8b675a21048f0e5bac4d2e547
 src/parser.rt	word	0	9	1	d67af6a8decc44273e012227579e806a3ca2688eb0ac4b11fb6a5066c30dd463
 src/planner.rt	choose	0	1	0	f198631993a0b1ca8e41e0a327cbc392a043a6644dfdd516ad2238e2bf3a9c5a
 src/planner.rt	constant_default	0	1	1	958bd91f65fb974646c9e9eb969336f8af616303bc070e26e5a88cbeccf1c56e

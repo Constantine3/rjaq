@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Destructuring accepts `{$row:[$x,$y]}` to bind a field and its parts.
+  Array patterns evaluate right to left, objects in field order. As in jq,
+  the first binding made for each name wins. Give each value its own name
+  if you need both. Remove trailing commas from object patterns, for
+  example change `. as {$x,} | $x` to `. as {$x} | $x`.
+
 - Suspended pattern matches share the 256-frame recursion budget.
   Overly wide destructuring now raises a catchable error instead of
   risking a crash. Split large extractions into independent filters or
