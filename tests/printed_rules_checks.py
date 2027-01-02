@@ -169,9 +169,10 @@ class PrintedRules(unittest.TestCase):
         log.parent.mkdir(parents=True)
         passed = "".join(f"ok rjaq::{t}\n" for t in tests)
         cases = [k for k, r in self.rules.items() if r.examples] + ["eval.bind", "lemma.index"]
-        labels = [f"{k}/{c}" for k, r in self.rules.items() if r.full for c in sc.CONTROLS[k]]
+        labels = [f"{k}/{c}" for k, r in self.rules.items() if r.binding for c in sc.CONTROLS[k]]
         labels.extend(sc.LOCAL_CONTROLS)
-        for fail in ["", "verdict", "trace", "index trace", "replay", "control", "index control", "changed", "harness"]:
+        for fail in ["", "verdict", "trace", "index trace", "replay", "control", "index control",
+                     "partial", "changed", "harness"]:
             def run(argv, **kwargs):
                 if argv[1] == root / sc.REPLAY:
                     self.assertEqual(argv[3:], cases)
@@ -183,7 +184,8 @@ class PrintedRules(unittest.TestCase):
                         program.write_bytes(b"other")
                     if fail == "harness":
                         program.with_name("rjaq_test_harness").write_bytes(b"other")
-                    missing = {"control": printed.BIND_CONTROL, "index control": printed.INDEX_CONTROL}.get(fail)
+                    missing = {"control": printed.BIND_CONTROL, "index control": printed.INDEX_CONTROL,
+                               "partial": "jq.update/shifted-deletion"}.get(fail)
                     output = "\n".join(k for k in labels if k != missing)
                 return subprocess.CompletedProcess(argv, 0, stdout=output)
             program.write_bytes(b"wrong" if fail == "verdict" else b"fixture")
