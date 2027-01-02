@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `nth(n; g)` now runs `g` once per index from `n`, continuing from the
+  current input position. Use `first(nth(n; g))` for just the first match.
+  Negative stream counts now fail before reading input. Use `[0, $n] | max`
+  to clamp counts. Fractional counts round up for `limit` and down for
+  `skip` and `nth`. Single-argument `nth(-1)` still reads the last item.
+
 - `join` reads object values in insertion order, emits empty fields
   for nulls and rejects nested objects and arrays. To keep the old
   stringification of nulls and containers, use `map(tostring) | join(",")`.

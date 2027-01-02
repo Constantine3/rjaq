@@ -38,7 +38,10 @@ fn reader(expr: &Expr, env: &Env) -> Option<usize> {
     }
     match (name.as_str(), args.as_slice()) {
         ("inputs", []) => Some(usize::MAX),
-        ("limit", [Expr::Literal(n), inner]) => Some(ops::count(n).ok()?.min(reader(inner, env)?)),
+        ("limit", [Expr::Literal(n), inner]) => {
+            let ops::Window::Steps(count) = ops::window(name, n).ok()? else { return None; };
+            Some(count.min(reader(inner, env)?))
+        }
         _ => None,
     }
 }
@@ -53,7 +56,8 @@ fn records<'a>(expr: &'a Expr, env: &Env) -> Option<Part<'a>> {
         let Part::Inputs(count, project) = records(inner, env)? else { return None; };
         // An optional projection could drop records before the limit.
         if project.is_none_or(|f| machine::single(f, None)) {
-            return Some(Part::Inputs(ops::count(n).ok()?.min(count), project));
+            let ops::Window::Steps(left) = ops::window(name, n).ok()? else { return None; };
+            return Some(Part::Inputs(left.min(count), project));
         }
         return None;
     }

@@ -33,20 +33,34 @@ fn rounded(n: i64) -> f64 {
     f64::from_bits(x.to_bits())
 }
 
-// jaq subtracts one per item while the argument compares greater than
-// zero. Fractional counts therefore round up. An unrepresentable count
-// cannot be reached by any addressable sequence.
-pub fn count(v: &Value) -> Result<usize, String> {
-    if let Value::Int(n) = v {
-        return Ok((*n).max(0) as usize);
+#[derive(Drop)]
+pub enum Window {
+    Steps(usize),
+    OnItem(String),
+}
+
+// Numeric counts are compared with zero before the generator starts.
+// For other values ordered above zero, subtraction fails only if the
+// generator supplies an item. Empty and failing generators take priority.
+pub fn window(name: &str, v: &Value) -> Result<Window, String> {
+    match v {
+        Value::Int(n) if *n >= 0 => return Ok(Window::Steps(*n as usize)),
+        Value::Float(_) | Value::Decimal(_) | Value::Big(_) => {
+            let x = number(v)?;
+            if x >= 0.0 {
+                let steps = if name == "limit" { x.ceil() } else { x.floor() };
+                return Ok(Window::Steps(steps.cast()));
+            }
+        }
+        Value::Int(_) | Value::Null | Value::Bool(_) => {}
+        _ => return Ok(Window::OnItem(format!("{} ({}) and number (1) cannot be subtracted",
+                   crate::builtins::type_name(v), crate::json::preview(v)))),
     }
-    if compare(v, &Value::Int(0)) != Ordering::Greater {
-        return Ok(0);
+    if name == "nth" {
+        Err("nth doesn't support negative indices".to_string())
+    } else {
+        Err(format!("{} doesn't support negative count", name))
     }
-    Ok(number(v)
-        .map_err(|_| format!("cannot calculate {} - 1", crate::json::stringify(v)))?
-        .ceil()
-        .cast())
 }
 
 ghost { from Rattle.core.specs.Numbers.Decimal use ReadsAsInteger };

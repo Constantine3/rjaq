@@ -779,7 +779,9 @@ fn deep_tail_calls_release_stack_frames() {
 fn path_counts_match_value_counts() {
     check("[path(nth(1;.[]))]", "[4,5,6]", &["[[1]]"]);
     check("[path(limit(1.5;.[]))]", "[4,5,6]", &["[[0],[1]]"]);
-    check("[path(skip(-1;.[]))]", "[4,5]", &["[[0],[1]]"]);
+    check("[try path(skip(-1;.[])) catch .]", "[4,5]",
+          &[r#"["skip doesn't support negative count"]"#]);
+    check("[path(skip(1.5;.[]))]", "[4,5,6]", &["[[1],[2]]"]);
 }
 
 #[test]
@@ -1922,9 +1924,10 @@ fn cancelled_folds_leave_later_steps_unevaluated() {
 
 #[test]
 #[unconfined]
-fn nth_stops_at_the_first_successful_index() {
-    check("[nth((9,1,2); .[])]", "[0,1,2]", &["[1]"]);
-    check("[path(nth((9,1,error(7)); .[]))]", "[0,1,2]", &["[[1]]"]);
+fn nth_stops_the_body_once_per_index() {
+    check("[nth((9,1,2); .[])]", "[0,1,2]", &["[1,2]"]);
+    check("[try path(nth((9,1,error(7)); .[])) catch .]", "[0,1,2]", &["[[1],7]"]);
+    check("[.[nth((0,1); (1,2))]]", "[4,5,6]", &["[5,6]"]);
     check("[nth((9,8); .[])]", "[0,1,2]", &["[]"]);
 }
 
