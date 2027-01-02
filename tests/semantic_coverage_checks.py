@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import semantic_coverage as sc
-from semantic_mutations import MATCH, MUTANTS, TARGETS, rejected, validate
+from semantic_mutations import LOCAL, MATCH, MUTANTS, TARGETS, rejected, validate
 
 RULES = [{"id": key, "reference": "Table 5"} for key in sorted(sc.REQUIRED)]
 for rule in RULES:
@@ -74,20 +74,9 @@ def data(manifest=MANIFEST):
     return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
-                           b'print("local.computed/key-as-input")\n'
-                           b'print("local.prepared/deferred-key-read")\n'
-                           b'print("local.protected/bypassed-product")\n'
-                           b'print("local.scope/ignored-arity")\n'
-                           b'print("local.scope2/mixed-namespaces")\n'
-                           b'print("local.binding/lost-nearest")\n'
-                           b'print("local.binding2/bound-as-input")\n'
-                           b'print("local.constructor/missing-constructor")\n'
-                           b'print("local.array_push/last-only")\n'
-                           b'print("local.array_collect/partial-array")\n'
-                           b'print("local.field_pair/reversed-field")\n'
-                           b'print("local.object_key/big-key-coercion")\n'
-                           b'print("local.write_slot/first-value-wins")\n'
-                           b'print("jq.empty/extra-output")\n'),
+                           + b"".join(f'print("local.{kind}/{label}")\n'.encode()
+                                      for kind, label, _, _ in MUTANTS if kind in LOCAL)
+                           + b'print("jq.empty/extra-output")\n'),
             sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
 
@@ -716,8 +705,6 @@ class Bindings(unittest.TestCase):
 
 class Controls(unittest.TestCase):
     def test_local_controls_have_no_rule_credit(self):
-        from semantic_mutations import LOCAL
-
         actual = [f"local.{kind}/{label}" for kind, label, _, _ in MUTANTS if kind in LOCAL]
         self.assertCountEqual(actual, sc.LOCAL_CONTROLS)
         self.assertIn("local.prepared/deferred-key-read", actual)
