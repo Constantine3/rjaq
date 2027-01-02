@@ -127,6 +127,29 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Inspect field paths and types
+
+In the development build, `rjaq -c --shape [FILE ...]` reads JSON values
+from files or stdin without a filter. It combines all files and emits one
+object per path and type at EOF, in order of first path then first type.
+
+```sh
+printf '%s\n' '{"tools":[{"ms":5},{"ms":null}]}' '{"tools":[]}' | rjaq -c --shape
+# {"path":[],"type":"object","count":2}
+# {"path":["tools"],"type":"array","count":2}
+# {"path":["tools",null],"type":"object","count":2}
+# {"path":["tools",null,"ms"],"type":"number","count":1}
+# {"path":["tools",null,"ms"],"type":"null","count":1}
+```
+
+`[]` is the root. A null path component denotes any array element.
+A key such as `"x.y"` stays one string. Counts include each occurrence,
+even within one row. Absent fields add nothing. Field names can themselves
+contain sensitive data. Only the current value and schema are retained.
+More than 32,768 paths including the root or 2 MiB of distinct field names
+counted per parent gives status 5 without a partial summary. Narrow the
+export or pipe a projection into `rjaq --shape` for dynamic keys.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,

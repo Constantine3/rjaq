@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Add `--shape` to inspect JSONL field paths, types and counts across
+  files without printing example values. Counts finish at EOF. A very
+  wide schema fails explicitly. See [limits and examples](docs/guide.md#inspect-field-paths-and-types).
+
 - **Breaking fix**. Dynamic lookups and path discovery now run the
   rightmost index generator first, before evaluating the base.
   `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every

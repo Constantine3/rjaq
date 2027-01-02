@@ -244,6 +244,9 @@ src/planner/mode.rt	impl Mode::projection	0	2	1	9fad792141113826d1d49fa6beb1e15c
 src/planner/mode.rt	impl Mode::rejected_limit	0	5	1	6a5e27ec6d5057d0e9aa81bb3315f56ff2bd8ae51682fbc083ad1d218f062e75
 src/planner/mode.rt	impl Mode::summary	0	2	1	d9a21ff812edb1e96e4b0e9c53f9e602c5352e327a334e8e39ceb2dc2333d9a7
 src/quota.rt	step	0	7	1	838ef7ba2e9bdb2a45cd60de63f46cea64a91cfa71c4e6fca11b2fffa9d4d035
+src/shape.rt	impl Summary::new	0	2	0	27854a5b4a210559059f5c48444869368f18e82dad0a7b75c8fe5520dd3a9708
+src/shape.rt	node	0	3	0	d1794d2e2efd68abb3b37f189c9d2a315f28d206f3ee92bc361ff11d6f26e7bb
+src/shape.rt	reserve	0	2	1	40370b3905d6cba472193aed60b911a808b294c951f16c09bff00949c206edb6
 src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8c0107cf37b1e5
 src/unicode.rt	extend	0	6	1	6524d8a6902481f6308090236976e69d160603600d7c021e9d44c9b681623f84
 src/unicode.rt	hex_digit	0	8	1	519d1835b6175f8cd5fb6b61212b9e53450b0e5148e78c00576ded495dc30ab2

@@ -111,6 +111,26 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### 查看字段路径和类型
+
+开发版的 `rjaq -c --shape [FILE ...]` 不需要过滤器，从文件或标准输入读取 JSON。
+所有文件合并统计，读完后按路径首次出现的顺序输出，每条路径下再按类型首次出现的顺序输出。
+
+```sh
+printf '%s\n' '{"tools":[{"ms":5},{"ms":null}]}' '{"tools":[]}' | rjaq -c --shape
+# {"path":[],"type":"object","count":2}
+# {"path":["tools"],"type":"array","count":2}
+# {"path":["tools",null],"type":"object","count":2}
+# {"path":["tools",null,"ms"],"type":"number","count":1}
+# {"path":["tools",null,"ms"],"type":"null","count":1}
+```
+
+`[]` 表示根，路径中的 null 代表任意数组元素。`"x.y"` 这样的键仍是一个字符串。
+同一行里每次出现都计数，缺失的字段不计数。字段名本身也可能含敏感信息。
+内存中只保留当前值和结构统计。路径超过 32,768 条（含根）或字段名累计超过
+2 MiB（按父路径去重）时，以状态 5 退出，不输出部分统计。动态键太多时，
+可缩小导出范围，或先选出需要的字段再通过管道交给 `rjaq --shape`。
+
 ### 在分隔符数据中保留字符串标识符
 
 没有引号的字段可能被读成数字或布尔值，空字段会被读成 `null`。

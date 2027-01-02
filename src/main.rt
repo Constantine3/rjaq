@@ -22,6 +22,7 @@ mod parser;
 mod planner;
 mod quota;
 mod runtime;
+mod shape;
 #[cfg(test)]
 mod tests;
 mod unicode;
@@ -250,7 +251,7 @@ impl InputFile<'_> {
         let mut fields = vec![
             ("file".to_string(), Value::Str(self.path.to_string())),
             ("format".to_string(), Value::Str(self.format.to_string())),
-            ("plan".to_string(), Value::Str(self.plan.strategy().to_string())),
+            ("plan".to_string(), Value::Str(if opts.shape { "shape" } else { self.plan.strategy() }.to_string())),
             ("streaming".to_string(), Value::Bool(streaming)),
             ("group_limits".to_string(), Value::Bool(limits)),
             ("max_groups".to_string(), opts.max_groups.map_or(Value::Null, builtins::size)),
@@ -444,6 +445,15 @@ impl Program {
         if opts.json_errors {
             json.diagnostics = report.input.clone();
         }
+        if opts.shape {
+            let mut summary = shape::Summary::new();
+            while let Some(value) = json.read_path(&[])? { summary.add(&value)?; }
+            let runtime = Runtime::new(vars, Vec::new());
+            summary.finish(&mut |value| {
+                self.apply(&parser::Expr::Id, &runtime, value, out, status, false).map(|_| ())
+            })?;
+            return Ok(status.last);
+        }
         let mut row_limit = opts.max_row_bytes.map(|n| cli_formats::RowLimit::new(n, report.input.clone()));
         let (input, batch) = match plan {
             Plan::Direct { fields, select } => {
@@ -634,7 +644,7 @@ impl Program {
         // replacement always gets a separate transaction and input stream.
         let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
         let encoding = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(first));
-        if !opts.in_place && (opts.null_input || (opts.slurp && opts.files.len() > 1)
+        if !opts.in_place && (opts.shape || opts.null_input || (opts.slurp && opts.files.len() > 1)
             || opts.files.iter().any(|name| name == "-"))
             && matches!(encoding, "json" | "raw")
             && (opts.from.is_some() || opts.files.iter().all(|f| cli_formats::infer(f) == encoding))

@@ -13,6 +13,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -n, --null-input          Run once on null, sharing JSON inputs across files
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
+      --shape               List path, type and count for JSON inputs (no filter)
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --max-row-bytes N     Limit each CSV or TSV record to N bytes before decoding
@@ -81,6 +82,7 @@ pub struct Options {
     pub json_errors: bool,
     pub capabilities: bool,
     pub check: bool,
+    pub shape: bool,
     pub explain: bool,
     pub unbuffered: bool,
     pub ascii: bool,
@@ -224,6 +226,19 @@ impl Options {
                 self.operand(arg)?;
             }
         }
+        if self.shape {
+            if self.from_file || self.tests || self.arguments.is_some() || !self.named.is_empty() {
+                return Err("--shape reads files without a filter, arguments or tests".to_string());
+            }
+            if self.in_place || self.null_input || self.slurp || self.stream || self.seq {
+                return Err("--shape conflicts with -i, -n, -s, --stream and --seq".to_string());
+            }
+            if self.from.as_deref().is_some_and(|s| s != "json") || self.from.is_none()
+                && self.files.iter().any(|s| crate::cli_formats::infer(s) != "json")
+            {
+                return Err("--shape requires JSON input".to_string());
+            }
+        }
         if self.in_place && self.files.iter().any(|name| name == "-") {
             return Err("cannot edit stdin in place (use ./- for a file named -)".to_string());
         }
@@ -289,6 +304,13 @@ impl Options {
         },
         "group-stats" => self.group_stats = true,
         "json-errors" => self.json_errors = true,
+        "shape" => {
+            if self.filter.is_some() {
+                return Err("use --shape before filenames, without a filter".to_string());
+            }
+            self.shape = true;
+            self.filter = Some(".".to_string());
+        },
         "capabilities" => self.capabilities = true,
         "run-tests" => self.tests = true,
         "check" => self.check = true,
@@ -337,6 +359,7 @@ impl Options {
             self.indent = Some(n);
         },
         "from-file" | "f" => {
+            if self.shape { return Err("--shape conflicts with --from-file".to_string()); }
             // A later -f cannot reinterpret an already supplied filter.
             if self.filter.is_none() {
                 self.from_file = true;

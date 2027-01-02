@@ -873,6 +873,73 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(json.loads(p.stderr)["byte"], 5)
 
 
+    def test_shape_counts_paths_types_and_occurrences_without_samples(self):
+        records = [
+            {"a.b": None, "a": {"b": 1}, "rows": [{"x": "private"}, {"x": None}]},
+            {"a.b": False, "a": {}, "rows": [{"x": "secret"}, {}]},
+            {"rows": [], "": [], "pr": [[], [True, 1]]},
+        ]
+        data = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+        p = run(self.program, ["--shape", "-c"], data)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        rows = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(rows, [dict(path=path, type=kind, count=n) for path, kind, n in [
+            ([], "object", 3), (["a.b"], "null", 1), (["a.b"], "boolean", 1),
+            (["a"], "object", 2), (["a", "b"], "number", 1), (["rows"], "array", 3),
+            (["rows", None], "object", 4), (["rows", None, "x"], "string", 2),
+            (["rows", None, "x"], "null", 1), ([""], "array", 1), (["pr"], "array", 1),
+            (["pr", None], "array", 2), (["pr", None, None], "boolean", 1),
+            (["pr", None, None], "number", 1),
+        ]])
+        # A duplicate object key has the same last-value semantics as jq.
+        p = run(self.program, ["-ce", "--shape"], b'{"id":0,"id":"x"}\nnull\nfalse\n')
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual([json.loads(l)["type"] for l in p.stdout.splitlines()],
+                         ["object", "null", "boolean", "string"])
+        for flags, status in [([], 0), (["-e"], 4)]:
+            p = run(self.program, [*flags, "--shape"])
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", b""))
+
+    def test_shape_merges_files_reports_bad_input_and_preserves_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "one").write_bytes(b'{"id":1}')
+            (root / "two").write_bytes(b'{"id":2}\n')
+            p = run(self.program, ["-c", "--shape", "one", "-", "two"], b'{"id":3}', cwd=directory)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(p.stdout, b'{"path":[],"type":"object","count":3}\n'
+                                       b'{"path":["id"],"type":"number","count":3}\n')
+            (root / "two").write_bytes(b'{}\n[2,]\n')
+            (root / "summary").write_bytes(b"old\n")
+            for extra in ([], ["-o", "summary"]):
+                p = run(self.program, ["--json-errors", *extra, "--shape", "one", "two"], cwd=directory)
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                event = json.loads(p.stderr)
+                self.assertEqual((event["file"], event["line"], event["byte"]), ("two", 2, 3))
+                self.assertEqual((root / "summary").read_bytes(), b"old\n")
+        for extra in (["-i"], ["-n"], ["-s"], ["--stream"], ["-R"], ["--seq"],
+                      ["--from", "csv"], ["a.yaml"], ["--run-tests"], ["-f"]):
+            p = run(self.program, ["--shape", *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""), (extra, p))
+            self.assertIn(b"--shape", p.stderr)
+        p = self.run_unread(["--shape", "--explain", "missing.jsonl"], b"0\n")
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual(json.loads(p.stdout)["plan"], "shape")
+
+    def test_shape_bounds_schema_growth_independently_of_row_count(self):
+        rows = b'{"id":1}\n' * 40000
+        p = run(self.program, ["--shape", "-c"], rows)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual([json.loads(row)["count"] for row in p.stdout.splitlines()], [40000, 40000])
+        for data, expected in [
+            (b"".join(b'{\"k%d\":1}\n' % n for n in range(32768)), b"32768 paths"),
+            (b'{"' + b'x' * 2097153 + b'":true}\n', b"2097152 field name bytes"),
+        ]:
+            p = run(self.program, ["--json-errors", "--shape", "-c"], data)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(expected, p.stderr)
+            self.assertLess(len(p.stderr), 512)
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
