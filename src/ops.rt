@@ -353,11 +353,15 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         return crate::bigint::calculate(op, a, b);
     }
     let (Ok(x), Ok(y)) = (number(a), number(b)) else {
+        if matches!(op, Op::Div) {
+            return Err(format!("{} ({}) and {} ({}) cannot be divided",
+                crate::builtins::type_name(a), crate::json::preview(a),
+                crate::builtins::type_name(b), crate::json::preview(b)));
+        }
         let op = match op {
             Op::Add => "+",
             Op::Sub => "-",
             Op::Mul => "*",
-            Op::Div => "/",
             Op::Rem => "%",
             _ => return Err("expected an arithmetic operator".to_string()),
         };
@@ -377,18 +381,7 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         }
     }
     if (matches!(op, Op::Div) && y == 0.0) || matches!(op, Op::Rem) {
-        // Keep the source spelling of decimal operands in caught errors.
-        // These values are numeric, so the preview is always ASCII.
-        let preview = |v: &Value| {
-            let mut bytes = Vec::new();
-            crate::json::append_json(&mut bytes, v, crate::json::NumberStyle::Jq);
-            let mut shown = String::from_utf8_lossy(&bytes).into_owned();
-            if shown.len() >= 30 {
-                shown.truncate(26);
-                shown.push_str("...");
-            }
-            shown
-        };
+        use crate::json::preview;
         let operation = if matches!(op, Op::Rem) { " (remainder)" } else { "" };
         return Err(format!("number ({}) and number ({}) cannot be divided{} because the divisor is zero",
                            preview(a), preview(b), operation));

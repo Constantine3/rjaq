@@ -1272,3 +1272,8 @@
 ["probe.carry/projection", "-c", "path(foreach (0,0) as $i (.; .[$i]))", "[[[2],1],0]\n", [5, "[0]\n", "jq: error (at <stdin>:1): Invalid path expression near attempt to access element 0 of [[2],1]\n"]]
 ["probe.carry/numeric-key", "-c", "reduce .[] as $k ({}; .[$k] = true)", "[\"a\",42,\"b\"]\n", [5, "", "jq: error (at <stdin>:1): Cannot index object with number (42)\n"]]
 ["probe.carry/wrong-target", "-c", "[(reduce input as $i (.[input]; .[$i])) += 5]", "[[1,2],[3,4]]\n0\n1\n", [5, "", "jq: error (at <stdin>:3): Invalid path expression with result 2\n"]]
+["probe.preview/missing-counter", "-nc", "reduce inputs as $r ({}; .[$r.k] /= $r.v)", "{\"k\":\"x\",\"v\":1}\n", [5, "", "jq: error (at <stdin>:1): null (null) and number (1) cannot be divided\n"]]
+["probe.preview/divide-string", "-c", "try (. / 2) catch .", "\"一二三四五六七八九十十一十二三四五六七八九十\"\n", [0, "\"string (\\\"一二三四五六七八...\\\") and number (2) cannot be divided\"\n", ""]]
+["probe.preview/divide-arrays", "-c", "try (. / 2) catch .", "[\"abcdefghijklmnopqrstuvwxyzabc\"]\n{}\nnull\n", [0, "\"array ([\\\"abcdefghijklmnopqrstuvw...]) and number (2) cannot be divided\"\n\"object ({}) and number (2) cannot be divided\"\n\"null (null) and number (2) cannot be divided\"\n", ""]]
+["probe.preview/divide-object", "-c", "try (. / 0) catch .", "{\"msg\":\"0123456789012345678901234567890123456789\"}\n", [0, "\"object ({\\\"msg\\\":\\\"01234567890123456...}) and number (0) cannot be divided\"\n", ""]]
+["probe.preview/divide-mixed", "-c", "try (. / false) catch .", "1.250\n1\ntrue\n", [0, "\"number (1.250) and boolean (false) cannot be divided\"\n\"number (1) and boolean (false) cannot be divided\"\n\"boolean (true) and boolean (false) cannot be divided\"\n", ""]]

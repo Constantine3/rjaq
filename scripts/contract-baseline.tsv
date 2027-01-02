@@ -178,6 +178,7 @@ src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061
 src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
 src/json.rt	object_key	0	1	1	c379d6cd80678dc5002dd1f337ddf247544a6e56d7bda3bde7a2ba3c94c4bc97
+src/json.rt	preview_bytes	0	2	1	ec2f29f95cdc8712bb5a870bc5fa9add1b4882a43fd0ba838e7312c097b2f993
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
 src/json.rt	retain_path_key	0	1	1	050f46c19fe865af64efe4e14d637eb6a19dfca6a5273e318fbd4756ef4522fc
 src/json.rt	write_slot	0	1	0	f0361fb2c8000de1bd04d143fc334814b07961f0d8398c0d049f665cdc6b7a69

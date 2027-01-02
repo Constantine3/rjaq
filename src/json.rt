@@ -2086,6 +2086,97 @@ pub(crate) fn append_json(out: &mut Vec<u8>, v: &Value, style: NumberStyle) {
     }
 }
 
+// jq bounds each operand in a type error to 29 bytes. Walk only enough
+// of the value to distinguish a complete rendering from a longer one.
+#[total]
+fn preview_bytes(data: &[u8]) -> &[u8]
+    ensures bounded { length result.now ≤ 30 }
+    ensures complete { length data.now ≤ 30 → result.now ≡ data.now }
+{
+    if data.len() <= 30 { data } else { data.get(..30).unwrap_or(&[]) }
+}
+
+fn preview_part(out: &mut Vec<u8>, value: &Value) {
+    if out.len() >= 30 { return; }
+    match value {
+        Value::Str(s) => quote(out, preview_bytes(s.as_bytes()), false),
+        Value::Raw(s) => quote(out, preview_bytes(s), false),
+        Value::Bytes(s) => {
+            out.push(b'b');
+            quote(out, preview_bytes(s), true);
+        }
+        Value::Decimal(n) | Value::Big(n) => out.extend_from_bytes(preview_bytes(n.as_bytes())),
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                preview_part(out, item);
+            }
+            out.push(b']');
+        }
+        Value::Object(fields) => {
+            out.push(b'{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                quote(out, preview_bytes(key.as_bytes()), false);
+                out.push(b':');
+                preview_part(out, item);
+            }
+            out.push(b'}');
+        }
+        Value::Map(fields) => {
+            out.push(b'{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                preview_part(out, key);
+                out.push(b':');
+                preview_part(out, item);
+            }
+            out.push(b'}');
+        }
+        _ => append_json(out, value, NumberStyle::Jq),
+    }
+}
+
+pub(crate) fn preview(value: &Value) -> String {
+    let mut bytes = Vec::new();
+    preview_part(&mut bytes, value);
+    let mut shown = String::from_utf8_lossy(&bytes).into_owned();
+    if shown.len() >= 30 {
+        let suffix = match value {
+            Value::Str(_) | Value::Raw(_) => "...\"",
+            Value::Array(_) => "...]",
+            Value::Object(_) | Value::Map(_) => "...}",
+            _ => "...",
+        };
+        let mut cut = 29usize.saturating_sub(suffix.len());
+        while cut != 0 && !shown.is_char_boundary(cut) { cut = cut.saturating_sub(1); }
+        shown.truncate(cut);
+        shown.push_str(suffix);
+    }
+    shown
+}
+
+#[test]
+fn bounded_preview_preserves_complete_scalars_and_stops_on_utf8_boundaries() {
+    for size in [0, 25, 29, 30, 31, 10000] {
+        let value = "a".repeat(size);
+        let bytes = preview_bytes(value.as_bytes());
+        assert_eq!(bytes.len(), size.min(30));
+        assert!(value.as_bytes().starts_with(bytes));
+    }
+    assert_eq!(preview(&Value::Str("一二三四五六七八九十十一十二".to_string())), "\"一二三四五六七八...\"");
+    assert_eq!(preview(&Value::array(vec![Value::Bool(true), Value::Null])), "[true,null]");
+    let big = Value::array(vec![Value::Str("x".repeat(100000)); 2]);
+    let mut bytes = Vec::new();
+    preview_part(&mut bytes, &big);
+    assert!(bytes.len() < 40);
+    assert_eq!(preview(&big), "[\"xxxxxxxxxxxxxxxxxxxxxxx...]");
+}
+
 #[test]
 fn json_numbers_are_finite_and_spill_keeps_the_original_values() {
     let values = Value::array(vec![

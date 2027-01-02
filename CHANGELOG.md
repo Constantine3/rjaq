@@ -8,6 +8,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Division with an incompatible operand names the two
+  jq types and shows a short preview. Match a type with `type` or handle
+  the error with `try` instead of parsing the old arithmetic message.
 - **Breaking fix**. `reduce` now evaluates the initializer first, keeps
   only the last update per input and uses `null` after an empty update.
   `foreach` projects intermediate results while carrying the last one.
