@@ -35,7 +35,6 @@
 ["jq.test:1557", "stdout", ""]
 ["jq.test:1557", "stderr", "Error: undefined filter: _strindices/1\n"]
 ["jq.test:1811", "stdout", "[0,[1],[[2]],[[[3]]]]\n"]
-["jq.test:1839", "stdout", "[\"KO\",\"cannot use \\\"aa\\\" as array\"]\n"]
 ["jq.test:1851", "exit", 5]
 ["jq.test:1851", "stdout", ""]
 ["jq.test:1851", "stderr", "jq: error (at <stdin>:1): cannot convert [2024,2,15] to time\n"]
