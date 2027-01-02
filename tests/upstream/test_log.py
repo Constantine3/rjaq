@@ -47,6 +47,22 @@ class UpstreamCaseLogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             oracle.replay(None, [dict(good, suite=key[0], case=key[1])])
 
+    def test_adjacent_manual_literals_retain_each_expected_value_in_order(self):
+        adapt = upstream_run.oracles.separate_literals
+        for op, values in [("or", ["true", "true", "false"]), ("and", ["true", "false", "false"])]:
+            query = f"(true, false) {op} (true, false)"
+            row = dict(filter=query, input="null", expected=values)
+            header = (query + "\nnull\n").encode()
+            block = header + "".join(values).encode()
+            separate = header + "\n".join(values).encode()
+            self.assertEqual(adapt(block, row), separate)
+            self.assertEqual(adapt(separate, row), separate)
+            self.assertEqual(adapt(block, dict(row, expected=values[::-1])), block)
+            for changed in ({"filter": "."}, {"input": "0"}):
+                with self.assertRaisesRegex(ValueError, "filter or input"):
+                    adapt(block, dict(row, **changed))
+        self.assertEqual(adapt(b".\n0\n12", dict(expected=["1", "2"])), b".\n0\n12")
+
     def test_shell_extensions_cannot_mask_changes(self):
         oracle = upstream_run.oracles
         key = oracle.SHELL, 65

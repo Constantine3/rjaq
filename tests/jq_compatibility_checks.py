@@ -203,6 +203,20 @@ class Compatibility(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "New or changed"):
                 delta.retain_jq(before, after)
 
+    def test_only_the_reviewed_input_location_can_replace_the_old_diagnostic(self):
+        cases, gaps, modules = delta.JQ_INPUTS
+        def snapshot(error):
+            row = ["probe.effect/index", "stderr", error + "\n"]
+            return {cases: b"unchanged\n", gaps: json.dumps(row).encode(), modules: b"{}"}
+        old = snapshot("Error: input starting at line 1: expected JSON value at byte 3")
+        message = "jq: error (at <stdin>:1): Expected another array element at line 1, column 4"
+        new = snapshot(message)
+        delta.retain_jq(old, new)
+        for before, after in [(old, snapshot(message.replace("column 4", "column 3"))),
+                              (new, old), ({**old, gaps: b""}, new)]:
+            with self.assertRaisesRegex(ValueError, "jq difference"):
+                delta.retain_jq(before, after)
+
     def test_committed_cases_can_only_grow_and_gaps_can_only_shrink(self):
         cases, gaps, modules = delta.JQ_INPUTS
         old = {cases: b"one\ntwo\n", gaps: b"first\nsecond\n", modules: b"{}"}

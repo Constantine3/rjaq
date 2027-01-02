@@ -402,6 +402,28 @@ class AgentCLI(unittest.TestCase):
                 p = run(program, ["-c", query], data)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_implode_checks_range_before_converting_to_an_integer(self):
+        # The upstream jq regression rejects a negative fraction before
+        # truncating. Keep the pinned release's NUL result visible.
+        data = b"[-0.5,-1e100,1e100,-0.0,1114111.9]\n"
+        for program, first in [(self.program, 65533), (self.jq, 0)]:
+            if program:
+                result = run(program, ["-c", "implode | explode"], data)
+                expected = f"[{first},65533,65533,0,1114111]\n".encode()
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, b""))
+        for program in filter(None, [self.program, self.jq]):
+            raw = b"\xffA\xf0\x9f"
+            for data, codes in [
+                (b"\xff", b"[65533]\n"),
+                ("Dear ☀️".encode() + b"\xff", b"[68,101,97,114,32,9728,65039,65533]\n"),
+            ]:
+                result = run(program, ["-Rsc", "explode"], data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, codes, b""))
+            for query in ("explode | implode", "explode as $codes | $codes | implode"):
+                result = run(program, ["-Rsr", query], raw)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, "�A�\n".encode(), b""))
+
     def test_empty_string_replacements_step_over_whole_characters(self):
         data = '"aé"\n'.encode()
         for program, text in ((self.program, '"-a-é-"\n'), (self.jq, '"-a-é--"\n')):
@@ -1196,6 +1218,58 @@ class AgentCLI(unittest.TestCase):
             self.assertNotIn(suffix.encode(), p.stderr)
             self.assertLess(len(p.stderr), 120)
 
+    def test_decimal_points_in_filters_and_records(self):
+        for program in filter(None, [self.program, self.jq]):
+            for query, data, expected in [
+                ("[.ms, .ms > .00005, -.25]", b'{"ms":.50}\n', b"[0.50,true,-0.25]\n"),
+                (".ms", b'{"ms":.5}\n{"ms":1.}\n', b"0.5\n1\n"),
+                ("fromjson", b'"[.5,1.,-.25,+.50,.5e2]"\n', b"[0.5,1,-0.25,0.50,5E+1]\n"),
+            ]:
+                with self.subTest(query=query, program=program):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+                    json.loads(p.stdout.splitlines()[0])
+            # Upstream's unary negation regression preserves the sign.
+            p = run(program, ["-nc", "[-.0,-.000e5,-0.] | map(tojson)"])
+            expected = (b'["0.0","0E+2","0"]\n' if program == self.jq
+                        else b'["-0.0","-0E+2","-0"]\n')
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+            for data in [b".\n", b"-.\n", b'{"ms":.5,"other":.}\n', b'{"ms":1.e+}\n']:
+                p = run(program, ["-c", ".ms"], data)
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                self.assertTrue(p.stderr)
+
+    def test_bare_values_must_end_before_a_new_record(self):
+        for program in filter(None, [self.program, self.jq]):
+            for data, message in [
+                (b"01 truefalse", b"Invalid literal at EOF at line 1, column 12"),
+                (b"1\nNaN1\n", b"Invalid numeric literal at line 3, column 0"),
+                (b"1\n-INFINITY9 ", b"Invalid numeric literal at line 2, column 11"),
+            ]:
+                with self.subTest(data=data):
+                    p = run(program, ["-c", "."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                     (5, b"1\n", b"jq: parse error: " + message + b"\n"))
+            for token, expected in [(b"nan1", b"Invalid numeric literal"), (b"+nu", b"Invalid numeric literal"),
+                                    (b"null1", b"Invalid literal"), (b"nu", b"Invalid literal")]:
+                p = run(program, ["--stream-errors", "-c", "."], token + b"\n")
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (0, b'["' + expected + b' at line 2, column 0",[]]\n', b""))
+            p = run(program, ["--stream", "-c", "."], b"[-NaN,+NaN,inf]\n")
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (0, b"[[0],null]\n[[1],null]\n[[2],1.7976931348623157e+308]\n[[2]]\n", b""))
+        # An invalid, unselected field must still abort an in-place edit.
+        data = b'{"id":1}\n{"id":2,"other":NaN1}\n'
+        for query in [".id", "def read_id: .id; read_id"]:
+            p = run(self.program, ["-c", query], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (5, b"1\n", b"jq: parse error: Invalid numeric literal at line 2, column 21\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows"
+            path.write_bytes(data)
+            p = run(self.program, ["-ci", ".id", path])
+            self.assertEqual((p.returncode, p.stdout, path.read_bytes()), (5, b"", data))
+
     def test_json_bom_applies_once_per_file(self):
         with tempfile.TemporaryDirectory() as directory:
             for n in (1, 2):
@@ -1451,6 +1525,28 @@ class AgentCLI(unittest.TestCase):
                 p = self.run_unread(args, b"1\n")
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, version.stdout, b""))
 
+    def test_dash_before_numbers_and_punctuation_is_not_an_option(self):
+        for program in filter(None, [self.program, self.jq]):
+            for args, data, expected in [
+                (["-nc", "-2 * (3 + 4)"], b"", b"-14\n"),
+                (["-c", "-.ms"], b'{"ms":42}\n', b"-42\n"),
+                (["-c", "-(.ms + 1)"], b'{"ms":42}\n', b"-43\n"),
+                (["-nc", "--args", "$ARGS.positional", "-1", "-.x", "-"], b"", b'["-1","-.x","-"]\n'),
+                (["-nc", "--jsonargs", "$ARGS.positional", "-2", "-3"], b"", b"[-2,-3]\n"),
+            ]:
+                with self.subTest(program=program, args=args):
+                    p = run(program, args, data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "-1").write_bytes(b"7\n")
+                p = run(program, ["-c", ".", "-1"], cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"7\n", b""))
+            for args in [["-"], ["-", "-c", ". + 1"]]:
+                p = run(program, args, b"1\n")
+                self.assertEqual((p.returncode, p.stdout), (3, b""))
+                self.assertTrue(p.stderr)
+            self.assertEqual(run(program, ["-Z", "."]).returncode, 2)
+
     def test_arguments(self):
         for args, expected in [
             (["--jsonargs", "$ARGS.positional", '"a"', "1", "-3", "true", "null", "[]", '{"k":2}'],
@@ -1561,6 +1657,9 @@ class AgentCLI(unittest.TestCase):
                     if detail.startswith('"'):
                         detail = json.loads(detail)
                     expected = f"jq: error (at {at}): {detail}\n"
+                elif data == b'{"x":2}\n{bad}':
+                    self.assertEqual(event["message"], "input starting at line 2: expected byte string at byte 2")
+                    expected = "jq: parse error: Invalid numeric literal at line 2, column 5\n"
                 else:
                     expected = f"Error: {event['message']}\n"
                 self.assertEqual(default.stderr, expected.encode())
@@ -1629,6 +1728,26 @@ class AgentCLI(unittest.TestCase):
                 line = 0 if program == self.jq and data == b"0" else 1
                 self.assertEqual((result.returncode, result.stdout), (5, b""))
                 self.assertIn(f"(at <stdin>:{line})".encode(), result.stderr)
+
+    def test_parse_coordinates_in_a_filter_and_at_a_record_boundary(self):
+        for program in filter(None, [self.program, self.jq]):
+            for data, expected in [
+                (b"[1,]\n", b"Expected another array element at line 1, column 4"),
+                (b"{bad}\n", b"Invalid numeric literal at line 1, column 5"),
+                (b"[0,bad]\n", b"Invalid numeric literal at line 1, column 7"),
+                (b"[0,NaN1]\n", b"Invalid numeric literal at line 1, column 8"),
+                (b"b" + b"x" * 131072, b"Invalid numeric literal at EOF at line 1, column 131073"),
+            ]:
+                with self.subTest(program=program, data=data[:10]):
+                    p = run(program, ["-c", "."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"jq: parse error: " + expected + b"\n"))
+                    p = run(program, ["-nr", "try input catch ."], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected + b"\n", b""))
+            # 1.8.2 forgets to count an unterminated final line in the header.
+            p = run(program, ["-nce", "empty[input],42"], b"[1,]")
+            row = 0 if program == self.jq else 1
+            error = f"jq: error (at <stdin>:{row}): Expected another array element at line 1, column 4\n"
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", error.encode()))
 
     def test_truncated_records_are_input_errors(self):
         for codec, data in [("json", b"["), ("json", b'{"n":'), ("json", b'"\\u123')]:
@@ -1850,9 +1969,11 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(event, expected)
                     elif io:
                         self.assertTrue(p.stderr.startswith(b"Error: .: "), p.stderr)
+                    elif not edit:
+                        detail = "Expected another array element at line 1, column 4"
+                        self.assertEqual(p.stderr, f"jq: error (at {source}:1): {detail}\n".encode())
                     else:
-                        prefix = "" if source == "<stdin>" else source + ": "
-                        self.assertEqual(p.stderr, f"Error: {prefix}{message}\n".encode())
+                        self.assertEqual(p.stderr, f"Error: {source}: {message}\n".encode())
 
         for op in ("reduce", "foreach"):
             for init in ("input", "inputs", "empty", "0"):
@@ -1970,7 +2091,12 @@ class AgentCLI(unittest.TestCase):
                     if name.endswith(".json"):
                         expected.update(line=2 if name == "prefix.json" else 1, byte=3)
                 self.assertEqual(event, expected)
-                self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
+                if not edit and name.endswith(".json"):
+                    row = expected["line"]
+                    detail = f"Expected another array element at line {row}, column 4"
+                    self.assertEqual(plain, f"jq: error (at {name}:{row}): {detail}\n".encode())
+                else:
+                    self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
                 return message
 
             for name in ("bad.json", "."):

@@ -962,7 +962,31 @@ impl<R: Read + Drop> Stream<R> {
                 }
             }
             let mut message = format!("input starting at line {}: {}", first, e);
-            if self.reader.unfinished && let Some(line) = &self.jq_line {
+            let kind = if e.starts_with("invalid JSON literal at byte ") {
+                Some("Invalid literal")
+            } else if e.starts_with("invalid numeric literal at byte ")
+                || e.starts_with("expected byte string at byte ")
+            {
+                Some("Invalid numeric literal")
+            } else if self.reader.trailing_array_comma {
+                Some("Expected another array element")
+            } else { None };
+            if let (Some(kind), Some(line)) = (kind, &self.jq_line) {
+                let r = &self.reader;
+                let row = line.line.get().unwrap_or(first);
+                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start);
+                let (suffix, at, col) = match r.text.buffer().get(r.pos) {
+                    Some(b'\n') => ("", row.saturating_add(1), 0),
+                    Some(_) => ("", row, column.saturating_add(1)),
+                    None => (" at EOF", row, column),
+                };
+                let detail = format!("{}{} at line {}, column {}", kind, suffix, at, col);
+                let outer = if line.from_filter.get() {
+                    message = detail.clone();
+                    Some(row)
+                } else { None };
+                *line.parse.borrow_mut() = Some((message.clone(), detail, outer));
+            } else if self.reader.unfinished && let Some(line) = &self.jq_line {
                 let r = &self.reader;
                 let row = line.line.get().unwrap_or(first);
                 let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start);
@@ -974,12 +998,6 @@ impl<R: Read + Drop> Stream<R> {
                     Some(row.saturating_sub(1))
                 } else { None };
                 *line.parse.borrow_mut() = Some((message.clone(), detail, at));
-            } else if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
-                let r = &self.reader;
-                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start).saturating_add(1);
-                *line.parse.borrow_mut() = Some((message.clone(), format!(
-                    "Expected another array element at line {}, column {}", line.line.get().unwrap_or(first), column,
-                ), None));
             }
             self.diagnostics.record(&message, position, None);
             (5, message)
@@ -1415,7 +1433,28 @@ impl<S: Source> Reader<S> {
                 Ok(Value::Null)
             }
             Some(b'{') => self.object(deeper(depth), keep),
-            _ => self.scalar(!matches!(keep, Keep::Skip)),
+            first => {
+                let result = self.scalar(!matches!(keep, Keep::Skip));
+                // A bare value ends only at a delimiter, even in a
+                // projected-away field. Record the first offending
+                // byte for structured errors and scan to jq's column.
+                if !matches!(self.syntax, Syntax::Input) || matches!(first, Some(b'"' | b'b')) {
+                    return result;
+                }
+                let failure = match result {
+                    Ok(v) if events::boundary(self.peek(), false) => return Ok(v),
+                    Ok(v) => {
+                        let literal = matches!(first, Some(b't' | b'f'))
+                            || matches!(v, Value::Null) && first == Some(b'n');
+                        self.error(if literal { "invalid JSON literal" } else { "invalid numeric literal" })
+                    }
+                    Err(e) if e.starts_with("invalid JSON literal at byte ")
+                        || e.starts_with("invalid numeric literal at byte ") => e,
+                    Err(e) => return Err(e),
+                };
+                while !events::boundary(self.peek(), false) { self.advance(1); }
+                Err(failure)
+            }
         }
     }
 
@@ -1444,7 +1483,9 @@ impl<S: Source> Reader<S> {
             };
             let retain = !matches!(child, Keep::Skip);
             let item = self.value(depth, child).map_err(|e| {
-                if index != 0 && self.text.buffer().get(self.pos) == Some(&b']') {
+                if index != 0 && e.starts_with("expected JSON value at byte ")
+                    && self.text.buffer().get(self.pos) == Some(&b']')
+                {
                     self.trailing_array_comma = true;
                 }
                 e
@@ -1653,9 +1694,12 @@ impl<S: Source> Reader<S> {
         let (keyword, value) = match self.peek() {
             Some(b'"') => return self.string(keep),
             Some(b'b') => return self.bytes(keep),
+            Some(b'I' | b'i' | b'N' | b'n')
+                if matches!(self.syntax, Syntax::Input | Syntax::Sequence { .. }) =>
+                    return self.number(keep),
             Some(b'I') => ("Infinity", Value::Float(f64::INFINITY)),
             Some(b'N') => ("NaN", Value::Float(f64::NAN)),
-            Some(b'+' | b'-' | b'0'..=b'9') => return self.number(keep),
+            Some(b'+' | b'-' | b'.' | b'0'..=b'9') => return self.number(keep),
             Some(b'n') => ("null", Value::Null),
             Some(b't') => ("true", Value::Bool(true)),
             Some(b'f') => ("false", Value::Bool(false)),
@@ -1691,6 +1735,7 @@ impl<S: Source> Reader<S> {
     fn number(&mut self, keep: bool) -> Result<Value, String> {
         let start = self.pos;
         let negative;
+        let mut leading_point = false;
         if let Some(bytes) = self.text.buffer().get(start..)
             && let Some((n, width)) = integer_prefix(bytes, self.eof)
         {
@@ -1704,8 +1749,34 @@ impl<S: Source> Reader<S> {
         } else {
             self.number_start = keep.then_some(start);
             negative = self.take(b'-');
-            if !negative {
-                self.take(b'+');
+            let signed = negative || self.take(b'+');
+            if matches!(self.syntax, Syntax::Input | Syntax::Sequence { .. })
+                && matches!(self.peek(), Some(b'N' | b'n' | b'I' | b'i'))
+            {
+                // The longest accepted word is "infinity". Keep at most
+                // eight bytes even if a malformed token spans many reads.
+                self.number_start = None;
+                self.prefix.clear();
+                let mut word = [0u8; 8];
+                let mut length = 0;
+                while length < word.len() {
+                    let Some(byte) = self.peek() else { break; };
+                    if !byte.is_ascii_alphabetic() { break; }
+                    word[length] = byte;
+                    length += 1;
+                    self.advance(1);
+                }
+                let text = word.get(..length).unwrap_or(&[]);
+                if !signed && text == b"null" { return Ok(Value::Null); }
+                if text.eq_ignore_ascii_case(b"nan") { return Ok(Value::Float(f64::NAN)); }
+                if text.eq_ignore_ascii_case(b"inf") || text.eq_ignore_ascii_case(b"infinity") {
+                    return Ok(Value::Float(if negative { f64::NEG_INFINITY } else { f64::INFINITY }));
+                }
+                return Err(self.error(if !signed && text.starts_with(b"nu") {
+                    "invalid JSON literal"
+                } else {
+                    "invalid numeric literal"
+                }));
             }
             if self.peek() == Some(b'I') {
                 let offset = self.offset();
@@ -1724,12 +1795,14 @@ impl<S: Source> Reader<S> {
             }
             // XJON permits leading zeros after either sign. Consume the
             // entire run so -042 cannot turn into two records, 0 and 42.
-            self.digits()?;
+            leading_point = self.peek() == Some(b'.');
+            if !leading_point { self.digits()?; }
         }
         let fraction = self.take(b'.');
-        if fraction {
-            self.digits()?;
-        }
+        // jq accepts .5 and 1. but still requires a digit on at least
+        // one side. Keep the check even when skipping an unselected key.
+        let trailing_point = fraction && !matches!(self.peek(), Some(b'0'..=b'9'));
+        if fraction && (leading_point || !trailing_point) { self.digits()?; }
         let exponent = self.take(b'e') || self.take(b'E');
         if exponent {
             if !self.take(b'+') {
@@ -1751,6 +1824,11 @@ impl<S: Source> Reader<S> {
             prefix.as_slice()
         };
         let token = std::str::from_utf8(bytes).map_err(|_| self.error("invalid JSON number"))?;
+        if leading_point || trailing_point {
+            // The input may omit digits that JSON output requires.
+            // Keep the sign of zero, including after a unary minus.
+            return decimal::parse(token).ok_or_else(|| self.error("invalid numeric literal"));
+        }
         if fraction || exponent {
             // Decimal spelling is preserved until a numeric operation needs it.
             Ok(Value::Decimal(token.to_string()))
@@ -1777,7 +1855,13 @@ impl<S: Source> Reader<S> {
             if self.embedded() {
                 return Err(self.error_at("value expected", self.offset().saturating_sub(1)));
             }
-            return Err(self.error("expected byte string"));
+            // A bare word beginning with b is not a byte string. Preserve
+            // the XJON byte offset but locate the entire token for jq.
+            let error = self.error("expected byte string");
+            if matches!(self.syntax, Syntax::Input) {
+                while !events::boundary(self.peek(), false) { self.advance(1); }
+            }
+            return Err(error);
         }
         let mut out = Vec::new();
         while let Some(byte) = self.peek() {
@@ -2016,6 +2100,9 @@ fn number_refills_preserve_values_and_error_offsets() {
     for size in [1, 2, 3, 64] {
         for (text, expected) in [
             ("123", "123"), ("-042", "-42"), ("+7", "7"), ("1.5", "1.5"), ("1e2", "1e2"),
+            (".5", "0.5"), ("-.25", "-0.25"), ("+.5e2", "5E+1"), ("1.", "1"), ("3.e-2", "0.03"),
+            ("null", "null"), ("-NaN", "NaN"), ("+nAn", "NaN"), ("iNF", "Infinity"),
+            ("-infinity", "-Infinity"), ("+InFiNiTy", "Infinity"),
             ("9223372036854775807", "9223372036854775807"), ("-9223372036854775808", "-9223372036854775808"),
             ("9223372036854775808", "9223372036854775808"), ("-9223372036854775809", "-9223372036854775809"),
         ] {
@@ -2025,7 +2112,12 @@ fn number_refills_preserve_values_and_error_offsets() {
             assert_eq!(stringify(&value).as_str(), expected);
             assert!(stream.read_path(&[]).unwrap().is_none());
         }
-        for (text, offset) in [("-", 1), ("+", 1), ("1.", 2), ("12e+", 4), ("1234e-]", 6)] {
+        for text in ["1true", "truefalse", "nullnull", "NaN1", "-nan2", "inf3", "+INFINITY1"] {
+            let source = Cursor::new(text.as_bytes().to_vec());
+            let mut stream = Stream::new(BufReader::with_capacity(size, source));
+            assert!(matches!(stream.read_path(&[]), Err((5, _))));
+        }
+        for (text, offset) in [("-", 1), ("+", 1), (".", 1), ("-.", 2), ("1.e", 3), ("12e+", 4), ("1234e-]", 6)] {
             let source = Cursor::new(text.as_bytes().to_vec());
             let mut stream = Stream::new(BufReader::with_capacity(size, source));
             let message = format!("input starting at line 1: expected digit at byte {}", offset);

@@ -627,7 +627,7 @@ impl Lexer<'_> {
             return Ok(Expr::Call("..".to_string(), Vec::new()));
         }
         match b {
-            b'.' => Ok(Expr::Id),
+            b'.' if !matches!(self.rest().as_bytes(), [_, b'0'..=b'9', ..]) => Ok(Expr::Id),
             b'$' => Ok(Expr::Var(self.var()?)),
             b'(' => {
                 self.advance(1);
@@ -648,14 +648,13 @@ impl Lexer<'_> {
             b'{' => self.object(deeper(depth)),
             b'"' => self.interpolated(None, deeper(depth)),
             b'-' if !matches!(
-                self.text.as_bytes().get(self.pos.saturating_add(1)),
-                Some(b'0'..=b'9')
+                self.rest().as_bytes(), [_, b'0'..=b'9', ..] | [_, b'.', b'0'..=b'9', ..]
             ) =>
             {
                 self.advance(1);
                 Ok(Expr::Neg(Box::new(self.postfix(deeper(depth))?)))
             }
-            b'0'..=b'9' | b'-' => Ok(Expr::Literal(literal(self.text, &mut self.pos)?)),
+            b'0'..=b'9' | b'-' | b'.' => Ok(Expr::Literal(literal(self.text, &mut self.pos)?)),
             _ => self.named(depth),
         }
     }

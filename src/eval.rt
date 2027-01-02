@@ -353,9 +353,6 @@ fn codepoints(
     match (name.as_str(), input) {
         ("length", Value::Str(s)) => Some(emit(&crate::builtins::size(s.chars().count()), tail)),
         ("implode", Value::Str(_)) => Some(emit(input, tail)),
-        // Negative codes reproduce every original byte. A concatenation
-        // of two raw strings may now be valid UTF-8, so classify it again.
-        ("implode", Value::Raw(bytes)) => Some(emit(&json::raw(bytes.clone()), tail)),
         ("reverse", Value::Str(s)) => {
             let (next, rest) = stage(tail?);
             let Expr::Call(name, args) = next else { return None; };

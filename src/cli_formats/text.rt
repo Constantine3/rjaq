@@ -252,6 +252,7 @@ fn number(s: &str, toml: bool) -> Option<Value> {
             || s.starts_with("+.")
             || s.starts_with("-.")
             || s.ends_with('.')
+            || s.contains(".e") || s.contains(".E")
         {
             return None;
         }

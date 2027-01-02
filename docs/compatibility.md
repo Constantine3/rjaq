@@ -54,6 +54,19 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+For the filter `[-.0,-.000e5,-0.] | map(tojson)`, jq 1.8.2 prints
+`["0.0","0E+2","0"]`. The [upstream unary negation test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2786-L2789)
+keeps the sign of zero. For these newly supported decimal forms rjaq
+prints `["-0.0","-0E+2","-0"]`. The [CLI comparison](../tests/agent_cli.py)
+checks both results. This does not cover all arithmetic on signed zeros.
+
+On `[-0.5,-1e100,1e100,-0.0,1114111.9]`, `implode | explode` with
+jq 1.8.2 returns `[0,65533,65533,0,1114111]`. Converting the first
+fraction to an integer before validating its range produces NUL.
+Follow the [upstream code point regression](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2964-L2981)
+and return `[65533,65533,65533,0,1114111]`. The [CLI comparison](../tests/agent_cli.py)
+checks both answers. Use `tobytes` for byte arrays and `implode` for Unicode.
+
 On `"aé€🚀b"`, `-c '[match(""; "g") | .offset]'` prints
 `[0,1,2,2,3,3,3,4,4,4,4,5]` with jq 1.8.2. Restarting a search
 inside a UTF-8 character can duplicate a match or invent a word boundary.
@@ -172,7 +185,11 @@ there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1
 counts the unfinished line. rjaq reports line one with or without LF.
 For `printf '1\n2' | jq 'input_line_number'`, jq 1.8.2 prints `1` twice.
 rjaq and the corrected upstream reader print `1` then `2`, so a lookup can
-retrieve the right record. The same difference applies to `-R`.
+retrieve the right record. The same difference applies to `-R`. For
+`printf '[1,]' | jq -nce 'empty[input],42'`, both diagnostics identify
+line 1, column 4. The header in jq 1.8.2 says `<stdin>:0`. rjaq follows
+the corrected reader and prints `<stdin>:1`. The exact `probe.effect/index`
+difference remains visible in the pinned replay.
 [The CLI regression](../tests/agent_cli.py) checks both results. Each
 [jaq control](../tests/upstream/README.md) compares the bare input with
 the pinned jq result for the same value followed by LF.
@@ -264,8 +281,9 @@ ends the integer part after a minus followed by zero.
 rjaq reads one negative number and prints `[-42]` in all three examples.
 It removes leading zeros from integers even when they exceed the signed
 64-bit range. For example, `-009223372036854775809` compares equal to
-`-9223372036854775809`. Decimal and exponent spelling survive an identity
-filter.
+`-9223372036854775809`. An identity filter preserves ordinary decimal
+and exponent spelling. Shorthand such as `.50` and `1.e2` becomes `0.50`
+and `1E+2` so the output is valid JSON.
 
 ## YAML changes string types and merges keys
 

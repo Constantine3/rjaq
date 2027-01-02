@@ -981,6 +981,9 @@ class Flags(unittest.TestCase):
                             self.assertEqual((p.returncode, p.stdout), (report["status"], b"" if edit else prefix))
                             if flags:
                                 self.assertEqual(json.loads(p.stderr), report)
+                            elif not edit and byte == 3:
+                                detail = "Expected another array element at line 1, column 4"
+                                self.assertEqual(p.stderr, f"jq: error (at {src}:1): {detail}\n".encode())
                             elif not edit and byte == 1:
                                 kind = "parse error" if prefix else f"error (at {src}:1)"
                                 expected = f"jq: {kind}: Unfinished JSON term at EOF at line 2, column 1\n"
@@ -1353,6 +1356,14 @@ class Flags(unittest.TestCase):
                         self.assertEqual(existing.read_bytes(), b"keep\n")
                         self.assertEqual(set(Path(tmp).iterdir()), {source, existing})
 
+    def test_decimal_point_rules_do_not_leak_into_other_formats(self):
+        for kind, sep in [("csv", b","), ("tsv", b"\t")]:
+            data = sep.join([b"1.", b".5", b"-.5", b"+.5", b"1.e3", b"0.5"])
+            self.check(["--from", kind, "-c", "."], data + b"\n",
+                       b'["1.",".5","-.5","+.5","1.e3",0.5]\n')
+        for token in [b".5", b"1.", b"1.e3", b"-1.E2"]:
+            self.check(["--from", "toml", "-c", "."], b"n = " + token, status=5)
+
     def test_yaml_numeric_prefixes_with_attached_hash(self):
         plain = b'+1#x: a\n+1#y: b\n'
         quoted = b'"+1#x": a\n"+1#y": b\n'
@@ -1372,7 +1383,8 @@ class Flags(unittest.TestCase):
         self.check(read, b'v: 12#ref\nw: 12 # note\n', b'{"v":"12#ref","w":12}\n')
         self.check(read, b'[12#ref, +1#x, -2.5#part, 3e2#ref, 1.e2#tag, "+1", +1, -2, 3e2]',
                    b'["12#ref","+1#x","-2.5#part","3e2#ref","1.e2#tag","+1",1,-2,3e2]\n')
-        self.check(["-c", "."], b'12#ref', b'12\n')
+        self.check(["-c", "."], b'12#ref', status=5)
+        self.check(["-c", "."], b'12 #ref', b'12\n')
         self.check(["--from", "toml", "-c", "."], b'n = 12#ref', b'{"n":12}\n')
         for source in (plain, quoted):
             with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
@@ -2530,14 +2542,17 @@ class Flags(unittest.TestCase):
         for count in [1, 21, 22, 43, 65, 4097]:
             pad = "\u3000".encode() * count
             self.check(["-Rsr", "trim | ascii_upcase"], pad + raw + pad, raw.upper() + b"\n")
-            self.check(["-Rsr", "explode | implode"], raw + pad, raw + pad + b"\n")
-        self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', b'"A"\n', status=5)
+            expected = "�A雪z�".encode() + pad + b"\n"
+            for query in ("explode | implode", "explode as $codes | $codes | implode"):
+                self.check(["-Rsr", query], raw + pad, expected)
+        self.check(["-c", ".[] | implode"], b'[[65],[55296],[66]]', '"A"\n"�"\n"B"\n'.encode())
+        self.check(["-c", ".[] | implode"], b'[[65],[false],[66]]', b'"A"\n', status=5)
 
     def test_raw_concatenation_recovers_utf8(self):
         self.check(["-Rsc", r'split("|") | add as $p | "é" | test($p)'],
                    b"\xc3|\xa9", b"true\n")
         self.check(["-Rsc", r'split("|") | add(.[]) | explode'],
-                   b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,-255]\n")
+                   b"\xf0|\x9f\xa4|\x96|\xff", b"[129302,65533]\n")
         self.check(["-c", '.[] | join("")'], b'[[1,2],false,["c"]]', b'"12"\n', status=5)
 
     def test_numeric_input_buffer_and_document_boundaries(self):
@@ -3221,8 +3236,10 @@ class Flags(unittest.TestCase):
     def test_option_order(self):
         self.check([".", "-f"], b"1", b"1\n")
         self.check(["-nc", "[1,2]", "--from-file"], expected=b"[1,2]\n")
-        self.check(["-"], b"1", b"1\n")
-        self.check(["-", "-c", ". + 1"], b"1", b"2\n")
+        self.check(["-"], b"1", status=3)
+        self.check(["-", "-c", ". + 1"], b"1", status=3)
+        self.check([".", "-"], b"1", b"1\n")
+        self.check(["-c", ". + 1", "-"], b"1", b"2\n")
         self.check(["--", "-"], b"1", status=3)
         self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b'["-"]\n')
         self.check(["-nc", "--args", "$ARGS.positional", "--", "-"], expected=b'["-"]\n')
@@ -3259,7 +3276,7 @@ class Flags(unittest.TestCase):
 
     def test_fromjson_bytes(self):
         self.check(["-Rc", "fromjson"], b'"\xff"', b'"\xff"\n')
-        self.check(["-Rc", "fromjson | explode"], b'"\xff"', b"[-255]\n")
+        self.check(["-Rc", "fromjson | explode"], b'"\xff"', b"[65533]\n")
         self.check(["-nc", "[34,255,34] | tobytes | tostring | fromjson"], expected=b'"\xff"\n')
         self.check(["-nc", "[34,255,34] | tobytes | fromjson"], status=5)
 
@@ -3269,8 +3286,8 @@ class Flags(unittest.TestCase):
         self.check(["-c"], b'# \xff\n0', b'0\n')
         self.check(["-c"], b'1 "\xfe" \xff', b'1\n"\xfe"\n', 5)
         self.check(["-c"], b'"\\xff"', status=5)
-        self.check(["-c", "explode"], b'"\\u0000\\u00e9\xff"', b"[0,233,-255]\n")
-        self.check(["-c", "explode"], b'"\\ud801\\udc37\xff"', b"[66615,-255]\n")
+        self.check(["-c", "explode"], b'"\\u0000\\u00e9\xff"', b"[0,233,65533]\n")
+        self.check(["-c", "explode"], b'"\\ud801\\udc37\xff"', b"[66615,65533]\n")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data.json"
             path.write_bytes(b'"\xff" 2')

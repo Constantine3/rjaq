@@ -8,6 +8,38 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — plain diagnostics for a bare word such as `{bad}`
+  and the message caught by `try input` after a trailing comma now give
+  jq's line and column. A final record counts even without a newline.
+  Replace string matching on the old message with `--json-errors` and
+  its `invalid_input` code, line and record-relative byte offset.
+
+- jq filters and JSON input now accept decimals such as `.5`, `-.25`,
+  `1.` and `1.e3`. Output supplies the digits required by JSON. Use
+  `.["5"]` to read a field named `5`. Delimited fields such as `.5`
+  still read as strings, and TOML still requires digits on both sides.
+
+- **Breaking** — a leading minus before a digit or punctuation can start
+  a filter or operand. For example, `rjaq -c '-.ms'` negates a field and
+  `rjaq -c . -1` reads the file named `-1`. Use `--` before a filter or
+  filename that starts with a dash followed by a letter. A lone `-` in
+  filter position now gives a syntax error. Pass `rjaq . -` to read stdin.
+
+- **Breaking** — JSON input recognizes signed and case-insensitive forms
+  of `NaN`, `Inf` and `Infinity`. The JSON output still contains only
+  finite numbers or `null`. A bare token with a suffix such as `NaN1`
+  or `truefalse` is now a parse error. Separate records with a newline,
+  including when only one field is selected. Leave whitespace before
+  a trailing XJON comment, for example `12 # text` instead of `12#text`.
+
+- **Breaking** — `implode` converts numeric Unicode code points, truncating
+  positive fractions and replacing out-of-range values and UTF-16 surrogates
+  with U+FFFD. Non-numbers and NaN report a type error. `explode` replaces
+  each malformed UTF-8 sequence with U+FFFD. For a byte string, replace
+  `[-195,-169] | implode` with `[195,169] | tobytes | tostring`. For
+  lossless binary transport, use `[255] | tobytes | @base64` (`"/w=="`).
+  [Negative fractions](docs/compatibility.md#upstream-bugs) do not produce NUL.
+
 - **Breaking** — `path`, `del` and assignment preserve a variable's
   reference to the current position. A separate object with the same
   contents does not select the original. The query `(. as $x | $x.a) |= 9`

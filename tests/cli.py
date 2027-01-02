@@ -117,7 +117,7 @@ class Compatibility(CLI):
         self.check([], '{"a":[1]}', '{\n  "a": [\n    1\n  ]\n}\n')
 
     def test_extended_numbers_and_literals(self):
-        self.check(["-c", "."], "01 truefalse", [1, True, False])
+        self.check(["-c", "."], "01 true false", [1, True, False])
         self.check(["-c", "."], "1e400 0.10 1.234567890123456789 -0.00",
                    "1e400\n0.10\n1.234567890123456789\n-0.00\n")
         self.check(["-nc", "9223372036854775807 + 1"], "", [2**63])

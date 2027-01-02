@@ -18,7 +18,7 @@ CASES = {
         (". as $prior | .", b'["two",true]\n', b'["two",true]\n'),
         (".", b'false\n', b'false\n', "-ec", 1, b''),
         (".", b'false\n{bad}\n', b'false\n', "-c", 5,
-         b'Error: input starting at line 2: expected byte string at byte 2\n'),
+         b'jq: parse error: Invalid numeric literal at line 2, column 5\n'),
     ],
     "jq.empty": [
         ("empty", b'null\nfalse\n0\n{}\n[]\n', b''),
@@ -28,7 +28,7 @@ CASES = {
         ('empty | error("unreachable")', b'1\n', b''),
         ("empty", b'false\n', b'', "-ec", 4, b''),
         ("empty", b'false\n{bad}\n', b'', "-c", 5,
-         b'Error: input starting at line 2: expected byte string at byte 2\n'),
+         b'jq: parse error: Invalid numeric literal at line 2, column 5\n'),
     ],
     "jq.comma": [
         (". + 1, . + 2", b'2\n3\n', b'3\n4\n4\n5\n'),
@@ -168,7 +168,7 @@ CASES = {
          b'1\n17\n1\n23\n1\n{"n":7}\n1\n{"n":8}\n1\n[1,2]\n1\n[2,1]\n'),
         ("try (1,(0 | .a),2) catch .", b'', b'1\n"Cannot index number with string (\\"a\\")"\n', "-nc", 0, b''),
         ("try (1,input,2) catch (type,.)", b'[1,]\n',
-         b'1\n"string"\n"input starting at line 1: expected JSON value at byte 3"\n', "-nc", 0, b''),
+         b'1\n"string"\n"Expected another array element at line 1, column 4"\n', "-nc", 0, b''),
         ("(try (1,2) catch 9) | if .==2 then .a else . end",
          b'', b'1\n', "-nc", 5, b'jq: error (at <unknown>): Cannot index number with string ("a")\n'),
         ("try (1,error(17),2) catch (.,.+1,error(19),20)", b'', b'1\n17\n18\n', "-nc", 5, b'jq: error (at <unknown>) (not a string): 19\n'),

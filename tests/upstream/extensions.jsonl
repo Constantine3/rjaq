@@ -1,5 +1,8 @@
+["docs/jq-tests.jq", 414, "\"Dear ☀️\" + (255 | tobytes | tostring) | explode", "null\n", [0, "[68,101,97,114,32,9728,65039,65533]\n", ""]]
 ["docs/jq-tests.jq", 451, "\"0,1,3.14,Infinity,+Infinity,-Infinity\" | fromcsv", "null\n", [0, "[0,1,3.14,1.7976931348623157e+308,1.7976931348623157e+308,-1.7976931348623157e+308]\n", ""]]
 ["docs/jq-tests.jq", 531, "def iter_upd(u; fail):    if isarray  then [.[] | u]  elif isobject then with_entries(.value |= u)  else fail end;def eq($x; u; $y): $x | (.[] |= u) == $y and iter_upd(u; error) == $y;all(eq([1, 2, 3]   ; .+1             ; [2, 3, 4]         ),eq([1, 2, 3]   ; .+1,.           ; [2, 1, 3, 2, 4, 3]),eq([1, 2, 3]   ; select(.%2 == 1); [1,    3]         ),eq({a: 1, b: 2}; .+1             ; {\"a\": 2, \"b\": 3}  ),eq({a: 1, b: 2}; .+1,.           ; {\"a\": 2, \"b\": 3}  ); .)", "null\n", [0, "false\n", ""]]
 ["docs/jq-tests.jq", 565, "[infinite, -infinite, nan, (\"a\" | tobytes), {\"a\": 1}] | tojson, toyaml", "null\n", [0, "\"[1.7976931348623157e+308,-1.7976931348623157e+308,null,b\\\"a\\\",{\\\"a\\\":1}]\"\n\"[.inf, -.inf, .nan, !!binary YQ==, {a: 1}]\"\n", ""]]
+["docs/jq-tests.jq", 571, "{a: [-255] | implode} | (totoml | fromtoml) == .", "null\n", [0, "true\n", ""]]
 ["docs/shelltest.rs", 65, "echo 'NaN b\"Bytes\" {1: 2} # Over and out' | jaq --from json -c", null, [0, "null\nb\"Bytes\"\n{1:2}\n", ""]]
+["jaq-fmts/tests/funs.rs", 16, "255 | tobytes | tostring | toyaml | explode", "null\n", [0, "[65533]\n", ""]]
 ["jaq-json/tests/funs.rs", 5, "(\"%FF\" | @urid) == ([255] | tobytes | tostring)", "null\n", [5, "", "jq: error (at <stdin>:1): string (\"%FF\") is not a valid uri encoding\n"]]

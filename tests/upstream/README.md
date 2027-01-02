@@ -94,13 +94,20 @@ per row, with the upstream revision, candidate SHA-256, suite, test,
 case number, result and diagnostic details. Override it with `--report PATH`.
 The [CI verifier](../../scripts/ci-upstream.py) uses a fresh report and
 checks the [pinned inventory](inventory.py) and candidate digest before
-replaying a copy of the manual with `--run-tests`.
+replaying a copy of the manual with `--run-tests`. In cases 105 and 106,
+that copy puts each expected boolean on a separate line. The source joins
+three booleans without whitespace. The adapter checks the filter, input
+and exact concatenation of the expected values before adding separators.
+It never reads the candidate's output to make this change.
 
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
 `jaq_match`, and requires the exact status, stdout and stderr from one
-of [120 pinned jq controls](../jq/cases.jsonl) or the
-[five extension cases](extensions.jsonl). The `format_urid_invalid` case
+of [121 pinned jq controls](../jq/cases.jsonl) or the
+[eight extension cases](extensions.jsonl). Three of them combine jq's
+Unicode behavior with `tobytes`, YAML or TOML. The CLI tests compare
+malformed UTF-8 against jq and the pinned `implode` probes cover negative
+and out-of-range code points. The `format_urid_invalid` case
 uses the jaq-only `tobytes`. Its expected failure is checked separately
 against jq on `"%FF" | @urid` in `probe.urid/byte`.
 Shell tests retain their merged
