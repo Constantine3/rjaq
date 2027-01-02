@@ -38,7 +38,16 @@ def append(work):
         yield name, source, ["-c", f"reduce range(100000) as $x ([]; {prefix}. + [$x])"]
 
 
-WORKLOADS = {"counters": counters, "append": append}
+def logs(work):
+    from log_queries import QUERIES, ROWS, write_export
+
+    source = work / "logs.jsonl"
+    write_export(source, ROWS)
+    for name, flags, query in QUERIES:
+        yield name, source, [flags, query]
+
+
+WORKLOADS = {"counters": counters, "append": append, "logs": logs}
 
 
 def measure(program, args, source, work, timeout=240, *, group_stats=False):
@@ -104,6 +113,7 @@ def main():
     parser.add_argument("--jq", type=Path, required=True)
     for name in ["before", "after"]:
         parser.add_argument(f"--{name}", metavar=("BINARY", "REVISION"), nargs=2, required=True)
+    parser.add_argument("--case", action="append", help="select one or more workload cases by name")
     parser.add_argument("--trials", type=int, choices=[1, 3, 5, 7, 9], default=5)
     args = parser.parse_args()
     jq = oracle(args.jq)
@@ -120,7 +130,14 @@ def main():
            builds={k: v for k, (_, v) in sides.items()})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name, source, argv in WORKLOADS[args.workload](work):
+        cases = list(WORKLOADS[args.workload](work))
+        selected = set(args.case or [])
+        missing = selected.difference(name for name, _, _ in cases)
+        if missing:
+            parser.error(f"unknown workload cases {sorted(missing)}")
+        for name, source, argv in cases:
+            if selected and name not in selected:
+                continue
             control = measure(jq, argv, source, work)
             record(kind="query", name=name, argv=argv, source=file_sha(source),
                    bytes=source.stat().st_size, expected=control["output"])

@@ -284,3 +284,25 @@ fn cli_control_wrappers_still_read_whole_records() {
         }
     }
 }
+
+#[test]
+#[unconfined]
+fn filtered_group_matches_materialization_and_error_priority() {
+    let q = "map(select(.p.ok)) | group_by(.k.v) | map({k:.[0].k.v,n:length})";
+    for (data, status) in [
+        ("", 0),
+        (r#"{"p":{"ok":false},"k":1} {"p":{"ok":true},"k":{"v":"a"}}"#, 0),
+        (r#"{"p":{"ok":true},"k":{"v":2}} {"p":{"ok":true},"k":{"v":1}}"#, 0),
+        (r#"{"p":{"ok":false},"p":{"ok":true},"k":{"v":3}}"#, 0),
+        (r#"{"p":{"ok":true},"k":1}"#, 5),
+        (r#"{"p":{"ok":true},"k":1} {"p":"bad"}"#, 5),
+        (r#"{"p":"bad"} {"skipped":"\q"}"#, 5),
+    ] {
+        check(q, true, "aggregate", data.as_bytes(), status);
+    }
+    check("map(select(.ok)) | group_by(.x) | map(length) | .[],error(3)",
+          true, "aggregate", br#"{"ok":true,"x":1}"#, 5);
+    check("map(select(.ok,.debug)) | group_by(.x) | map(length)",
+          true, "records", br#"{"ok":true,"debug":true}"#, 0);
+    check("map(select(.ok)) | group_by(.x) | length", false, "records", br#"[{"ok":true}]"#, 0);
+}

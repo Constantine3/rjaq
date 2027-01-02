@@ -1,6 +1,62 @@
 //! A slurped query reads the entire source, evaluates its map and only
 //! then observes the reduction. The reducer can run early, but it cannot
 //! publish. A later predicate failure supersedes an earlier reducer error.
+use super::{condition, groups, Field, Kind, Plan, Spec, Failure};
+use crate::{cli, json};
+use crate::parser::Expr;
+use crate::planner::view;
+
+// Admit exactly map(select(p)) followed by an existing group pipeline.
+// Keep the selection outside Grouping. All map errors must be observed
+// before any errors from computing a group key or sorting the rows.
+pub(super) fn filtered<'a>(
+    expr: &'a Expr, vars: &cli::Bindings,
+) -> Option<(Plan, Option<&'a Expr>)> {
+    let (Expr::Call(name, args), Some(rest)) = view::split(expr) else { return None; };
+    let [mapper] = args.as_slice() else { return None; };
+    if name != "map" { return None; }
+    let (Some(test), None) = condition::selected(mapper, vars)? else { return None; };
+    let (head, Some(rest)) = view::split(rest) else { return None; };
+    if !matches!(head, Expr::Call(n, _) if n == "group_by") { return None; }
+    let (summary, tail) = view::split(rest);
+    let mut grouping = groups::compile(head, summary, vars)?;
+    let rest = match tail {
+        Some(end) if grouping.fold_tail(end) => None,
+        other => other,
+    };
+    let mut spec = Spec::new(Kind::Groups(grouping), Field::default());
+    spec.test = Some(test);
+    Some((Plan::new(spec), rest))
+}
+
+impl Plan {
+    // serial_records drains even the unread suffix of a failed map.
+    // The body never publishes. Parsing and I/O failures take precedence.
+    #[unconfined]
+    pub(super) fn scan<R: std::io::Read + Drop>(
+        &self, input: &mut json::Stream<R>, discard: bool,
+        push: &mut (impl FnMut(&json::Value) -> Result<(), Failure> + Drop + std::marker::Unconditional),
+    ) -> Result<(usize, Result<(), Failure>), cli::Failure> {
+        let mut pending = Ok(Ok(()));
+        let mut count = 0usize;
+        crate::serial_records(&mut |()| {
+            let mut item = input.read_item(self)?;
+            if discard && let Some(row) = &mut item { row.discard_indexes(); }
+            Ok(item)
+        }, &mut |row| {
+            count = count.saturating_add(1);
+            let decision = match &self.spec.test {
+                Some(test) if pending.is_ok() => test.accepts(row).map_err(Failure::from),
+                _ => Ok(true),
+            };
+            let prior = std::mem::replace(&mut pending, Ok(Ok(())));
+            pending = feed(row, decision, prior, push);
+            Ok(())
+        })?;
+        Ok((count, settle(pending)))
+    }
+}
+
 type Pending<E> = Result<Result<(), E>, E>;
 
 #[inline]

@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Stream `-s 'map(select(.level=="error")) | group_by(.tool) | map(length)'`
+  and similar single-result predicates before grouping. Skipped rows do not
+  consume group slots. Group limits and external sorting are available.
+
 - Evaluate the right operand of comparisons in optimized `select` first,
   matching jq's error when both field accesses fail. The direction of
   comparisons such as `.a < .b` is unchanged.

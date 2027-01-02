@@ -205,6 +205,7 @@ impl Spec {
 
     fn include(&self, needs: &mut Needs) {
         if let Kind::Groups(g) = &self.kind {
+            if let Some(test) = &self.test { test.include(needs); }
             g.include(needs);
         } else if let Kind::Best(choice) = &self.kind {
             choice.include(needs);
@@ -355,7 +356,7 @@ impl Plan {
             spec.include(&mut fields);
         }
         let selection = match &spec.kind {
-            Kind::Groups(g) => g.selection().map(Box::new),
+            Kind::Groups(g) if spec.test.is_none() => g.selection().map(Box::new),
             Kind::Add if spec.eager_map => spec.filtered_sum_selection().map(Box::new),
             _ => None,
         };
@@ -380,6 +381,12 @@ impl Plan {
     pub(crate) fn read_slurp<R: std::io::Read + Drop>(
         &mut self, input: &mut crate::json::Stream<R>,
     ) -> Result<(), cli::Failure> {
+        if self.spec.test.is_some() && let Kind::Groups(g) = &self.spec.kind {
+            let mut groups = Box::new(g.start());
+            let (_, outcome) = self.scan(input, false, &mut |row| g.push(&mut groups, row))?;
+            self.progress = Some(Progress { state: State::Groups(groups), map_error: outcome.err().map(Box::new) });
+            return Ok(());
+        }
         self.begin();
         if self.sums_array_lengths() {
             let mut length = ArrayLength(None);
@@ -807,6 +814,9 @@ pub(crate) fn identity_count(expr: &Expr) -> Option<Plan> {
 pub(crate) fn pipeline<'a>(
     expr: &'a Expr, vars: &cli::Bindings, slurp: bool,
 ) -> Option<(Vec<Value>, Plan, Option<&'a Expr>)> {
+    if slurp && let Some((plan, tail)) = ordered::filtered(expr, vars) {
+        return Some((Vec::new(), plan, tail));
+    }
     if slurp && let (left, Some(right)) = view::split(expr)
         && let (map, Some(tail)) = view::split(right)
         && let Some(mut grouping) = groups::compile(left, map, vars)

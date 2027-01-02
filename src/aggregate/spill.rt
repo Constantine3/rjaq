@@ -742,6 +742,15 @@ impl Plan {
         let mut sorter = Sorter::default();
         let direct_count = g.direct_count(tail);
         let summary = g.summary_flag(tail);
+        if self.spec.test.is_some() {
+            let (rows, outcome) = self.scan(input, true, &mut |row| match summary {
+                Some(flag) => sorter.tally(g, budget, row, flag),
+                None => sorter.push(g, budget, row, direct_count, None, &mut []),
+            })?;
+            outcome?;
+            budget.stats.input_rows.set(rows);
+            return sorter.result(g, budget, tail, runtime, printer);
+        }
         let mut error = None;
         let mut rows = 0usize;
         while let Some(mut row) = input.read_item(self)? {
