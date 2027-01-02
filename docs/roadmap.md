@@ -9,11 +9,12 @@ Check [observed disagreements](semantics.md#checking-the-target) against officia
 and investigate [upstream bugs](compatibility.md#upstream-bugs) before adopting a rule.
 [Project #812](https://github.com/Constantine3/rjaq/issues/812) uses a formal model as supporting evidence. New semantic proofs are paused until jq discrepancies are resolved. The default memory safety proof stays enabled.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
-branching replay of finite `reduce`, updates at fixed nonnegative array indices,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input and single-field projection
 with a constant default.
-[Proof coverage of the model](semantics.md) is 11/12 (91.67%). The denominator covers 10 language rules and 2 execution strategies.
+[Proof coverage of the model](semantics.md) is 9/12 (75.00%). The denominator covers 10 language rules and 2 execution strategies.
+The `reduce` proof covers one callback. The old branching model differs from jq's last update rule.
+The single-slot update proof remains in CI. It cannot establish jq's deferred deletions.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 
 ## Current release
@@ -31,15 +32,23 @@ cover file safety, diagnostics, numeric results and grouping limits.
 ## Next release
 
 The 0.20.0 beta plan focuses on [JSONL processing · #302](https://github.com/Constantine3/rjaq/issues/302).
-Remove experimental worker execution, correct jq differences and measure
-[single-core field selection · #305](https://github.com/Constantine3/rjaq/issues/305) and
-buffered writes. Keep first-result latency, total time and peak memory visible.
+Prioritize jq behavior, predictable memory and controlled output on local exports for agents and SREs.
+Remove experimental workers and correct multi-file input, updates, errors, folds and recursion.
+Until Rattle is production ready, use restricted offline environments only. Keep rjaq out of live request paths.
 
 ## Proposals
 
 For [0.21.0 · Agent output limits · #564](https://github.com/Constantine3/rjaq/issues/564),
-plan a byte limit that preserves whole results, streaming field summaries, opt-in
-environment isolation and more specific errors.
+plan whole-result byte limits, string truncation, field summaries, line numbers,
+reported bad rows, environment isolation and actionable errors.
+Check 20 agent queries against jq on 300 MB of JSONL at ≤32 MiB peak RSS each.
+Check high-cardinality grouping separately with a user budget and spill.
+
+Prove that new fast paths preserve ordinary results, order and errors.
+Expand streaming for filtered grouping, winners, first and last values and percentile projections.
+Measure [field selection · #305](https://github.com/Constantine3/rjaq/issues/305) and buffered writes.
+Track elapsed time, first-result latency and peak RSS. Then explore opt-in file parallelism
+with one core by default, followed by SIMD parsing. Pilot no-network and failed-edit safety proofs.
 
 ## Formal verification
 

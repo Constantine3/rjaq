@@ -8,6 +8,147 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Dynamic lookups and path discovery now run the
+  rightmost index generator first, before evaluating the base.
+  `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every
+  row before column 0. Use `.[] | .[1,0]` for row order or bind keys
+  explicitly to [control reads](docs/compatibility.md#reading-a-dynamic-key).
+
+- **Breaking fix**. An invalid literal or constructed path now reports
+  its result. A matching `null` or boolean literal can designate the
+  root. Prefer `.` for a root update and `.field` or `.[index]` for
+  an existing or missing child.
+
+- **Breaking fix**. Assigning to a string slice now raises a jq error.
+  To replace characters 1 and 2, construct the string with
+  `.[:1] + "new" + .[3:]`. Reading string slices, updating array
+  slices and editing extended byte strings still work.
+
+- `keys`, `keys_unsorted` and `to_entries` report the type and a bounded
+  preview for values without keys. Use `objects` or `arrays` before
+  inspecting keys to skip scalars.
+
+- **Breaking fix**. `fromjson` now decodes exactly one value. An empty
+  string, extra values or an invalid second value fail before any output.
+  Pass JSONL as regular input or use `split("\n")[] | select(length > 0) | fromjson`
+  for a string containing complete lines. Signed `NaN` and `Infinity`
+  spellings work inside JSON strings. Invalid numeric suffixes fail.
+
+- **Breaking fix**. Each binding of a dynamic object pattern in `reduce`
+  or `foreach` now receives the last update from the previous binding.
+  A pattern with no bindings keeps the accumulator. Select one field
+  explicitly to run a single update per row.
+
+- `reduce` can append to an owned array when the step starts with
+  `empty,`, avoiding a full copy per item. A local definition named
+  `empty` still runs normally. See the [before and after measurements](docs/ai-benchmarks.md#appending-after-an-empty-branch).
+
+- **Breaking fix**. `input` past the last record raises `"break"`
+  (status 5 if uncaught). Use `inputs` to consume the remaining
+  records, or `try input catch if . == "break" then empty else error end`
+  for one optional read that preserves other failures.
+
+- **Breaking fix**. Arithmetic and comparison operators now run the
+  right operand first, including reads, errors and early stops.
+  `[(1,2) + (10,20)]` yields `[11,12,21,22]`. Bind the left side
+  explicitly as in `[(1,2) as $x | $x + (10,20)]` to retain the
+  old order. Check [read and write behavior](docs/compatibility.md#failed-reads-in-products)
+  before using `-i`. For unfinished JSON containers use `--json-errors`
+  for machine-readable positions or match the new jq line and column.
+
+- **Breaking fix**. `null | halt_error(7)` exits with status 7 without
+  printing a message. Use `"null" | halt_error(7)` to print the literal
+  text or provide a more specific reason.
+
+- **Breaking safeguard**. A filter exceeding 256 active call, argument
+  and recursive update frames, or 16,384 pending comma branches in one
+  recursive invocation, raises a catchable error. Uncaught errors
+  return status 5. Rewrite deep recursive queries as `reduce` or use
+  tail calls that reuse a frame. This limit is specific to rjaq.
+
+- `reduce` and `foreach` now reuse an unshared counter object for
+  updates such as `.[$row.tool] += 1`. References to earlier values
+  still see their original contents. The counter still grows with the
+  number of distinct keys. Use a spillable group plan for a bounded
+  working set. The [development measurements](docs/ai-benchmarks.md#updating-counters-in-a-fold)
+  include a regression for direct assignment and a
+  [follow-up comparison](docs/ai-benchmarks.md#keeping-direct-overwrites-in-a-fold)
+  after restoring direct overwrites.
+
+- **Breaking fix**. JSON object keys must be strings. Indexing with
+  a number, boolean, null or array now reports a jq error, including
+  in a dynamic counter. Use `.["0"]` for a numeric field name or
+  `.[$key | tostring]` to choose a conversion. Use `?` to skip invalid
+  lookups. Explicit XJON maps retain their typed keys.
+
+- **Breaking fix**. Division with an incompatible operand names the two
+  jq types and shows a short preview. Match a type with `type` or handle
+  the error with `try` instead of parsing the old arithmetic message.
+- **Breaking fix**. `reduce` now evaluates the initializer first, keeps
+  only the last update per input and uses `null` after an empty update.
+  `foreach` projects intermediate results while carrying the last one.
+  An update error aborts the fold before its final output. Use `foreach`
+  for intermediate values and return `.` to keep an accumulator
+  unchanged. Each seed uses the original input and shares the `inputs`
+  cursor. Save the source explicitly if it must be replayed.
+- **Breaking fix**. With JSON input and standard output, an uncaught
+  evaluation error ends only that record. Successful results before and
+  after it remain visible. Check status 5 even when the last result looks
+  valid. Read stderr one diagnostic at a time with `--json-errors` or use
+  `try ... catch ...` to supply an explicit fallback. Plain evaluation
+  errors now include jq-style locations. Malformed input still stops the
+  reader and `-i` and `-o` discard a failing replacement.
+- **Breaking fix**. JSON files share one `-s` array or one `-n` invocation.
+  `input_filename` starts at `null` under `-n` and changes as `inputs` reads.
+  An unterminated number cannot merge with the next file's first number.
+  `-Rs` concatenates raw bytes. The grouping limit and statistics cover
+  the joined stream. To keep per-file summaries, run
+  `for f in a.jsonl b.jsonl; do rjaq -cs length "$f"; done`. The `-i` option
+  still processes files separately. Use `-` for stdin, `./-` for a literal
+  file name, and drop unwanted `-` arguments after `--args`.
+
+- **Breaking fix**. JSON output, `tojson`, `@json` and interpolation emit
+  `null` for NaN and the largest finite binary64 value with the matching
+  sign for infinity. Use `isnan` or `isinfinite` before encoding to label
+  these values. Spill files keep their original numeric representation.
+
+- **Breaking fix**. `*`, `/` and `%` now have equal precedence and group
+  from the left. `2 * 3 % 2` evaluates to `0`. Use `2 * (3 % 2)` for the
+  previous result of `2`.
+
+- **Breaking fix**. `%` truncates floating operands toward zero before
+  taking the remainder. A divisor that truncates to zero raises an error.
+  Use `try (. % $d) catch null` to handle such divisors, or
+  `. - ((. / $d | trunc) * $d)` for fractional remainders with finite
+  inputs and a nonzero divisor.
+
+- **Breaking fix**. Dividing a number by zero, including `0/0`, raises a
+  catchable error. An uncaught `1/0` exits 5. Use `try (1 / .) catch null`
+  for a placeholder or `(1 / .)?` to skip invalid divisors. Exact small
+  integer quotients print without a trailing `.0`.
+
+- **Breaking fix**. Assigning beyond an array's end fills the intervening
+  slots with `null`. For example, `[0] | .[2] = 2` returns `[0,null,2]`.
+  Guard writes with `select(length > $i)` for nonnegative indices if the
+  slot must already exist. A negative index must still refer to an existing
+  slot. `fromstream` retains its separate limit on implicit nulls.
+
+- **Breaking fix**. Path updates with `|=` keep the first replacement at
+  each match and remove empty results together. On `[10,20,30,40]`,
+  `(.[0],.[1]) |= empty` leaves `[30,40]`. Use `(.[0] |= empty) | (.[1] |= empty)`
+  to visit a shifted array, or `[.[] | f]` to keep every output from `f`.
+
+- **Breaking fix**. Assignments and `setpath` create missing or null object
+  parents. `{} | .a.b = 1` now returns `{"a":{"b":1}}`. To require an existing
+  object, guard the edit with `select(.a | type == "object")`. Pass paths to
+  `getpath` and `setpath` as arrays, replacing object arguments with
+  `[.[]]` if the intended order is the order of their values.
+
+- **Breaking fix**. `del` and `delpaths` remove array positions together.
+  `[1,2,3,4] | del(.[0,1])` now yields `[3,4]`. Repeated positions delete
+  only once and deleting the root returns `null`. To delete from a shifted
+  array explicitly, use `del(.[0]) | del(.[1])`.
+
 - **Breaking change**. Remove the interactive `repl` filter and history
   writer. Run a single expression with `rjaq -n '1 + 2'` or save filters
   and use `rjaq -f query.jq data.json`. Existing `jaq-history` files are left

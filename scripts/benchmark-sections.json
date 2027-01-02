@@ -90,7 +90,10 @@
       "streaming-slurped-add-with-a-default",
       "development-builds-and-controls",
       "published-tools-on-the-same-jsonl-task",
-      "reproduce-the-slurped-add-measurements"
+      "reproduce-the-slurped-add-measurements",
+      "updating-counters-in-a-fold",
+      "keeping-direct-overwrites-in-a-fold",
+      "appending-after-an-empty-branch"
     ],
     "docs/benchmark-history/paths-and-projections.md": [
       "indexed-paths-with-defaults",
@@ -606,12 +609,28 @@
       "docs/benchmarks/tally-slots/eight.jsonl",
       "docs/benchmarks/tally-slots/summary.json",
       "docs/benchmarks/tally-slots/paths.example.json"
+    ],
+    "updating-counters-in-a-fold": [
+      2,
+      "docs/benchmarks/counter-updates.jsonl"
+    ],
+    "keeping-direct-overwrites-in-a-fold": [
+      2,
+      "docs/benchmarks/direct-overwrite.jsonl",
+      "docs/benchmarks/fold-counters.jsonl"
+    ],
+    "appending-after-an-empty-branch": [
+      2,
+      "docs/benchmarks/append-after-empty.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#appending-after-an-empty-branch",
+      "#updating-counters-in-a-fold",
+      "#keeping-direct-overwrites-in-a-fold",
       "#choosing-comparison-tools",
       "#keeping-space-for-conditional-counts",
       "#counting-outcomes-under-a-grouping-budget",

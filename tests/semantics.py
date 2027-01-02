@@ -9,6 +9,14 @@ import subprocess
 from collections import defaultdict
 
 
+def slice_records():
+    for n in range(20):
+        text = ("a🚀雪e\u0301" * 4)[:n]
+        bounds = sorted({-2**63, -n - 1, -n, -1, 0, 1, n - 1, n, n + 1, 2**63 - 1})
+        for i, j in itertools.product(bounds, repeat=2):
+            yield {"xs": list(range(n)), "s": text, "i": i, "j": j}
+
+
 def cases():
     rng = random.Random(0x5EED)
     # These are string data, even when emitted as literal UTF-8.
@@ -17,20 +25,13 @@ def cases():
         yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", {"xs": [], "s": text, "i": 0, "j": 3}, [None, [], text]
 
     # Check signed index normalization with independent Python slice semantics.
-    for n in range(20):
-        text = ("a🚀雪e\u0301" * 4)[:n]
-        items = list(range(n))
-        bounds = sorted({-2**63, -n - 1, -n, -1, 0, 1, n - 1, n, n + 1, 2**63 - 1})
-        for i, j in itertools.product(bounds, repeat=2):
-            record = {"xs": items, "s": text, "i": i, "j": j}
-            yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", record, [
-                items[i] if -n <= i < n else None, items[i:j], text[i:j]]
-            copied = items.copy()
-            copied[i:j] = [99, 98]
-            yield ".xs[.i:.j] = [99,98] | .xs", record, copied
-            chars = list(text)
-            chars[i:j] = "☀"
-            yield '.s[.i:.j] = "☀" | .s', record, "".join(chars)
+    for record in slice_records():
+        items, text, i, j = (record[k] for k in ("xs", "s", "i", "j"))
+        yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", record, [
+            items[i] if -len(items) <= i < len(items) else None, items[i:j], text[i:j]]
+        copied = items.copy()
+        copied[i:j] = [99, 98]
+        yield ".xs[.i:.j] = [99,98] | .xs", record, copied
 
     for _ in range(1500):
         xs = [rng.randint(-1000, 1000) for _ in range(rng.randrange(20))]
@@ -91,28 +92,16 @@ def cases():
     yield r'[{"\(keys[])"}]', {"x": 1, "y": 2}, [
         {"x": 1}, {"x": 2}, {"y": 1}, {"y": 2}]
 
-    # Path arguments are iterables. A root replacement can emit zero,
-    # one or many outputs, unlike an update at an indexed child.
+    # Keep shared path cases in the peer comparison.
     obj = {"x": 1, "y": 2}
     for code, expected in [
-        ("[delpaths([[]])]", []),
-        ("[delpaths([[],3])]", []),
-        ('delpaths({a:["x"]})', {"y": 2}),
-        ('delpaths([{field:"x"}])', {"y": 2}),
-        ('getpath({field:"x"})', 1),
-        ('path(getpath({field:"x"}))', ["x"]),
-        ('setpath({field:"x"}; 5)', {"x": 5, "y": 2}),
         ('[setpath((["x"],["y"]); 5)]', [{"x": 5, "y": 2}, {"x": 1, "y": 5}]),
         ('getpath((["x"],["y"])) |= .+1', {"x": 2, "y": 3}),
         ('getpath((["x"],["y"])) |= empty', {}),
-        ("getpath({})", obj),
         ("getpath(empty) |= error", obj),
-        ("[del(getpath([]))]", []),
         ("[getpath([]) |= (1,2)]", [1, 2]),
         ("[getpath([]) |= empty]", []),
         ("[getpath(([],error)) |= empty]", []),
-        ("try getpath(3) catch .", "cannot use 3 as iterable (array or object)"),
-        ("try delpaths(null) catch .", "cannot use null as iterable (array or object)"),
     ]:
         yield code, obj, expected
 
@@ -132,14 +121,11 @@ def cases():
         ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
         ("[limit(0;error)]", []),
         ("[nth(-1;4,5,6)]", [4]),
-        ("[input,inputs,1]", [1]),
         ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
         ("[null,2] | [path(.[] // .)]", [[0], [1]]),
         ("{a:1} | path(.b // .a)", ["a"]),
         ("[1,2,3] | nth({start:1})", [2, 3]),
         ("[0] | .[9223372036854775808]", None),
-        ("[1,2] | [try (.a = 2) catch .]", ['cannot use "a" as integer']),
-        ("[0] | try (.[2] = 2) catch .", "index 2 out of bounds"),
         ("[0,1] | [try (.[] | if .==0 then error else . end) catch 9]", [9]),
         ("try (error(41) = 1) catch . + 1", 42),
         ("def f: 1; def g: f; def f: 2; [g,f]", [1, 2]),
@@ -150,10 +136,36 @@ def cases():
         ("{(1):2,(3):4} | pick(.[1]) | to_entries", [{"key": 1, "value": 2}]),
         ('{a:1}.[("a"|tobytes)]', 1),
         ('("a"|tobytes)*3 | tostring', "aaa"),
-        ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, 3, -1, -1, 1, -3]),
         ("def loop($n): if $n==0 then . else loop($n-1) end; 7|loop(50000)", 7),
     ]:
         yield code, None, expected
+
+
+def jq_cases():
+    # Check jq-only expectations separately from the jaq comparisons.
+    for record in slice_records():
+        yield 'try (.s[.i:.j] = "☀" | .s) catch .', record, "Cannot update string slices"
+    obj = {"x": 1, "y": 2}
+    for code, expected in [
+        ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, -1, 1, -3]),
+        ("try [input,inputs,1] catch .", "break"),
+        ("[delpaths([[]])]", [None]),
+        ("try delpaths([[],3]) catch .", "Path must be specified as array, not number"),
+        ('try delpaths({a:["x"]}) catch .', "Paths must be specified as an array"),
+        ('try delpaths([{field:"x"}]) catch .', "Path must be specified as array, not object"),
+        ('try getpath({field:"x"}) catch .', "Path must be specified as an array"),
+        ('try path(getpath({field:"x"})) catch .', "Path must be specified as an array"),
+        ('try setpath({field:"x"}; 5) catch .', "Path must be specified as an array"),
+        ("try getpath({}) catch .", "Path must be specified as an array"),
+        ("[del(getpath([]))]", [None]),
+        ("try getpath(3) catch .", "Path must be specified as an array"),
+        ("try delpaths(null) catch .", "Paths must be specified as an array"),
+        ("[1,2] | [try (.a = 2) catch .]", ['Cannot index array with string ("a")']),
+        ("[10,20,30,40] | (.[0],.[1]) |= empty", [30, 40]),
+        ("{} | .a.b = 1", {"a": {"b": 1}}),
+        ("[0] | try (.[2] = 2) catch .", [0, None, 2]),
+    ]:
+        yield code, obj, expected
 
 
 def check(program, groups):
@@ -187,10 +199,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program")
     parser.add_argument("--reference")
+    parser.add_argument("--jq")
     args = parser.parse_args()
     groups = defaultdict(list)
     for code, value, expected in cases():
         groups[code].append((value, expected))
     check(args.program, groups)
     if args.reference:
+        for record in slice_records():
+            chars = list(record["s"])
+            chars[record["i"]:record["j"]] = "☀"
+            groups['.s[.i:.j] = "☀" | .s'].append((record, "".join(chars)))
         check(args.reference, groups)
+        check(args.reference, {"[input,inputs,1]": [(None, [1])]})
+    specific = defaultdict(list)
+    for code, value, expected in jq_cases():
+        specific[code].append((value, expected))
+    check(args.program, specific)
+    if args.jq:
+        check(args.jq, specific)

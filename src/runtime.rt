@@ -3,15 +3,42 @@ use crate::cli::{Bindings, Failure};
 use crate::json::Value;
 use std::cell::{Cell, RefCell};
 
+// Updated only when a new operand is opened. The line base keeps
+// parse diagnostics local to that file without retaining any records.
+#[derive(Drop)]
+pub(crate) struct Operand {
+    pub name: Value,
+    pub lines: usize,
+}
+
+pub(crate) type InputFileName = std::rc::Rc<RefCell<Operand>>;
+
 type Source =
     Box<dyn FnMut() -> Result<Option<Value>, Failure> + Drop + std::marker::Unconditional>;
 
+#[derive(Default, Drop)]
+pub(crate) struct InputPosition {
+    pub line: Cell<Option<usize>>,
+    // A parser error from input/inputs is also a catchable filter value.
+    pub from_filter: Cell<bool>,
+    pub parse: RefCell<Option<(String, String, Option<usize>)>>,
+}
+
+pub(crate) type InputLine = std::rc::Rc<InputPosition>;
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Fault { Text, Value }
+
 #[derive(Drop)]
 pub struct Runtime {
+    pub(crate) fault: Cell<Option<Fault>>,
+    pub(crate) plain: Cell<bool>,
+    pub(crate) active: Option<InputFileName>,
     pub vars: Bindings,
     // A null value in a regular input stream does not imply -n.
     pub null_input: bool,
     pub serial: Cell<usize>,
+    pub(crate) call_depth: Cell<usize>,
     pub(crate) input_log: crate::diagnostics::InputLog,
     pub(crate) stream_recoveries: Option<std::rc::Rc<Cell<usize>>>,
     source: RefCell<Option<Source>>,
@@ -25,9 +52,13 @@ impl Runtime {
 
     pub fn reader(vars: Bindings, source: Source) -> Self {
         Self {
+            fault: Cell::new(None),
+            plain: Cell::new(false),
+            active: None,
             vars,
             null_input: false,
             serial: Cell::new(0),
+            call_depth: Cell::new(0),
             input_log: crate::diagnostics::InputLog::default(),
             stream_recoveries: None,
             source: RefCell::new(Some(source)),

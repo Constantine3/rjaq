@@ -3,6 +3,8 @@
 import argparse
 import ast
 from dataclasses import dataclass
+from functools import cache
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -349,7 +351,8 @@ def check_catch_witnesses(bridge):
                 f"jq.catch needs the checked {name} instance")
 
 
-def check_reduce(binding, declarations, test, clause, equation, proof, examples, bridge, model):
+def check_reduce(binding, declarations, test, clause, equation, proof, examples, bridge, model,
+                 *, legacy=False, previous=False):
     path = "src/eval/fold.rt"
     guarantee = """
         {
@@ -378,66 +381,135 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
             fold::run(*project, values, pat, args, input, env, out)
         }),
     """)
-    # Check the live replay branch, down to the state returned to its loop.
-    _, run = declarations[path, "run"]
-    start = tuple(rt.tokens("""
-        let [init, step, rest @ ..] = args else { return Err("missing fold arguments".to_string().into()); };
-        let mut fold = Fold { step, each, projection: rest.first(), current: None, pending: Vec::new(),
-                              seeds: Vec::new(), input, };
-        if needs_replay(each, values, pat, init, step, input, env) {
-            let stream = source::Values::new(values, input, env)?;
-            return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
-        }
-    """))
-    require(run[1:1 + len(start)] == start, "jq.reduce must use the original input for generator and seeds")
-    _, direct = declarations[path, "direct"]
-    _, project = declarations[path, "impl < 'a > Fold < 'a >::project"]
-    prefix = tuple(rt.tokens("if !self.each { Ok(()) }"))
-    require(project[1:1 + len(prefix)] == prefix, "jq.reduce may only publish final branches")
-    before = tuple(rt.tokens("""
-        if depth >= 32 || !branching(fold.step, env) {
-            return queued(fold, values, at, pat, state, env, emit);
-        }
-        let next_depth = depth + 1;
-        loop
-    """))
-    require(direct[1:-2] == before, "jq.reduce needs the reviewed replay path")
-    loop = direct[-2]
-    after = tuple(rt.tokens("""
-        match progress {
-            Progress::Tail(x) => state = x,
-            Progress::Complete => return Ok(()),
-            Progress::Exhausted(x) => return if fold.each { Ok(()) } else { emit(Ok(&x)) },
-        }
-    """))
-    require(loop[1:13] == tuple(rt.tokens("let row = values.get(at); let progress = reduce_turn"))
-            and loop[14:-1] == ("?", ";") + after, "jq.reduce must consume the checked result")
-    request = loop[13]
-    require(request[1:-2] == tuple(rt.tokens("row, state, &mut |(v, state)|")),
-            "jq.reduce must forward the current row and state")
-    handler = request[-2]
-    bound = handler[-6] if len(handler) >= 6 else ()
-    require(handler[1:-6] == tuple(rt.tokens("at = at.saturating_add(1); let mut next = None; bind"))
-            and handler[-5:-1] == tuple(rt.tokens("?; Ok(next)"))
-            and bound[1:-2] == tuple(rt.tokens("pat, v, env, &mut |ctx|")),
-            "jq.reduce must extend the original environment")
-    # The selected step and single-result classifier are premise boundaries.
-    # Check both calls to eval, including the argument order of the recursive call.
-    selected = bound[-2]
-    visits = tuple(rt.tokens("""
-        if paths::single_key(expr, ctx) {
-            eval(expr, state, ctx, &mut |x| { next = Some(x.clone()); Ok(()) })?;
-            if let Some(x) = &next { fold.project(x, ctx, emit)?; }
-            Ok(())
-        } else {
-            eval(expr, state, ctx, &mut |x| {
-                fold.project(x, ctx, emit)?;
-                direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
+    if legacy:
+        # Check the live replay branch, down to the state returned to its loop.
+        _, run = declarations[path, "run"]
+        start = tuple(rt.tokens("""
+            let [init, step, rest @ ..] = args else { return Err("missing fold arguments".to_string().into()); };
+            let mut fold = Fold { step, each, projection: rest.first(), current: None, pending: Vec::new(),
+                                  seeds: Vec::new(), input, };
+            if needs_replay(each, values, pat, init, step, input, env) {
+                let stream = source::Values::new(values, input, env)?;
+                return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
+            }
+        """))
+        require(run[1:1 + len(start)] == start, "jq.reduce must use the original input for generator and seeds")
+        _, direct = declarations[path, "direct"]
+        _, project = declarations[path, "impl < 'a > Fold < 'a >::project"]
+        prefix = tuple(rt.tokens("if !self.each { Ok(()) }"))
+        require(project[1:1 + len(prefix)] == prefix, "jq.reduce may only publish final branches")
+        before = tuple(rt.tokens("""
+            if depth >= 32 || !branching(fold.step, env) {
+                return queued(fold, values, at, pat, state, env, emit);
+            }
+            let next_depth = depth + 1;
+            loop
+        """))
+        require(direct[1:-2] == before, "jq.reduce needs the reviewed replay path")
+        loop = direct[-2]
+        after = tuple(rt.tokens("""
+            match progress {
+                Progress::Tail(x) => state = x,
+                Progress::Complete => return Ok(()),
+                Progress::Exhausted(x) => return if fold.each { Ok(()) } else { emit(Ok(&x)) },
+            }
+        """))
+        require(loop[1:13] == tuple(rt.tokens("let row = values.get(at); let progress = reduce_turn"))
+                and loop[14:-1] == ("?", ";") + after, "jq.reduce must consume the checked result")
+        request = loop[13]
+        require(request[1:-2] == tuple(rt.tokens("row, state, &mut |(v, state)|")),
+                "jq.reduce must forward the current row and state")
+        handler = request[-2]
+        bound = handler[-6] if len(handler) >= 6 else ()
+        require(handler[1:-6] == tuple(rt.tokens("at = at.saturating_add(1); let mut next = None; bind"))
+                and handler[-5:-1] == tuple(rt.tokens("?; Ok(next)"))
+                and bound[1:-2] == tuple(rt.tokens("pat, v, env, &mut |ctx|")),
+                "jq.reduce must extend the original environment")
+        # The selected step and single-result classifier are premise boundaries.
+        # Check both calls to eval, including the argument order of the recursive call.
+        selected = bound[-2]
+        visits = tuple(rt.tokens("""
+            if paths::single_key(expr, ctx) {
+                eval(expr, state, ctx, &mut |x| { next = Some(x.clone()); Ok(()) })?;
+                if let Some(x) = &next { fold.project(x, ctx, emit)?; }
+                Ok(())
+            } else {
+                eval(expr, state, ctx, &mut |x| {
+                    fold.project(x, ctx, emit)?;
+                    direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
+                })
+            }
+        """))
+        require(selected[1:8] == tuple(rt.tokens("let mut expr = fold.step"))
+                and selected[-1-len(visits):-1] == visits, "jq.reduce must visit successors before siblings")
+    else:
+        # Only the per-row callback remains evidence for this model.
+        # Verify its two call sites and the exact carry consumed on return.
+        _, run = declarations[path, "run"]
+        _, direct = declarations[path, "direct"]
+        _, project = declarations[path, "impl < 'a > Fold < 'a >::project"]
+        prefix = tuple(rt.tokens("if !self.each { Ok(()) }"))
+        require(project[1:1 + len(prefix)] == prefix, "jq.reduce publishes only the final carry")
+        require(run[1:-1] == tuple(rt.tokens("""
+            let [init, step, rest @ ..] = args else {
+                return Err("missing fold arguments".to_string().into());
+            };
+            let fold = Fold { step, each, projection: rest.first() };
+            let general = general_source(each, values, pat, init, step, env);
+            eval(init, input, env, &mut |seed| {
+                let mut carry = seed.clone();
+                let mut consume = |row: &Value| {
+                    if let Pattern::Var(name) = pat {
+                        let ctx = env.push(Binding::Variable(name, row));
+                        if in_place(step, &mut carry, &ctx)? {
+                            return fold.project(&carry, &ctx, emit);
+                        }
+                    }
+                    let state = std::mem::replace(&mut carry, Value::Null);
+                    carry = direct(&fold, Ok(Some(row.clone())), pat, state, env, emit)?;
+                    Ok(())
+                };
+                let done = if general {
+                    eval(values, input, env, &mut consume)
+                } else {
+                    while let Some(row) = env.next_input()? { consume(&row)?; }
+                    Ok(())
+                };
+                direct(&fold, done.map(|_| None), pat, carry, env, emit).map(|_| ())
             })
-        }
-    """))
-    require(selected[1:8] == tuple(rt.tokens("let mut expr = fold.step"))
-            and selected[-1-len(visits):-1] == visits, "jq.reduce must visit successors before siblings")
+        """)), "jq.reduce must evaluate the seed before its source")
+        carry = """
+                let mut next = Some(state.clone());
+                bind(pat, v, env, &mut |ctx| {
+                    let previous = next.take().unwrap_or(Value::Null);
+                    eval(fold.step, &previous, ctx, &mut |x| {
+        """
+        old_carry = """
+                let mut next = None;
+                bind(pat, v, env, &mut |ctx| {
+                    eval(fold.step, state, ctx, &mut |x| {
+        """
+        callback = """
+            let progress = reduce_turn(row, state, &mut |(v, state)| {
+                CARRY
+                        next = Some(x.clone());
+                        fold.project(x, ctx, emit)
+                    })
+                })?;
+                Ok(next)
+            })?;
+            match progress {
+                Progress::Tail(x) => Ok(x),
+                Progress::Complete => Ok(Value::Null),
+                Progress::Exhausted(x) => {
+                    if !fold.each { emit(Ok(&x))?; }
+                    Ok(x)
+                }
+            }
+        """
+        require(direct[1:-1] == tuple(rt.tokens(callback.replace("CARRY", carry))) or
+                previous and direct[1:-1] == tuple(rt.tokens(callback.replace("CARRY", old_carry))),
+                "jq.reduce must carry the last result of every step")
 
     form = definition(model, "reduceFilter", r" .*: .+")
     require(equation.splitlines() == [
@@ -487,20 +559,26 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
         goal, value = witness(bridge, name)
         require(goal == "Run FoldLog " + statement and value.startswith(term + " FoldLog "),
                 f"jq.reduce missing checked prefix witness {name}")
-    require(test.module + "::" + test.test == "rjaq::eval::fold::tests::reduce_advances_the_current_branch"
-            and calls(test.body, "uses_cursor") and calls(test.body, "run_cli")
-            and ('reduce (2,error("unused")) as $x (7; if $x==2 then empty else ((.+$x,.-$x)|.) end)',
-                 b"null\n", b"") in examples
-            and ('reduce (2,3) as $x (7; if $x==2 then .+$x else ((.+$x,empty)|.) end)',
-                 b"null\n", b"12\n") in examples
-            and ("reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)",
-                 b"null\n", b"3\n-1\n") in examples
-            and ('reduce (1,2) as $x (0; ((.+$x, error($x))|.))',
-                 b"null\n", b"3\n", "-c", 5, b"Error: 2\n") in examples
-            and ('first(reduce (1,2) as $x (0; ((.+$x, error($x))|.)))', b"null\n", b"3\n") in examples
-            and ('reduce (1,error("source")) as $x (0; ((.+$x, .-$x)|.))',
-                 b"null\n", b"", "-c", 5, b'Error: "source"\n') in examples,
-            "jq.reduce needs real replay, stale accumulator, fault and stop checks")
+    if legacy:
+        require(test.module + "::" + test.test == "rjaq::eval::fold::tests::reduce_advances_the_current_branch"
+                and calls(test.body, "uses_cursor") and calls(test.body, "run_cli")
+                and ('reduce (2,error("unused")) as $x (7; if $x==2 then empty else ((.+$x,.-$x)|.) end)',
+                     b"null\n", b"") in examples
+                and ('reduce (2,3) as $x (7; if $x==2 then .+$x else ((.+$x,empty)|.) end)',
+                     b"null\n", b"12\n") in examples
+                and ("reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)",
+                     b"null\n", b"3\n-1\n") in examples
+                and ('reduce (1,2) as $x (0; ((.+$x, error($x))|.))',
+                     b"null\n", b"3\n", "-c", 5, b"jq: error (at <stdin>:1) (not a string): 2\n") in examples
+                and ('first(reduce (1,2) as $x (0; ((.+$x, error($x))|.)))', b"null\n", b"3\n") in examples
+                and ('reduce (1,error("source")) as $x (0; ((.+$x, .-$x)|.))',
+                     b"null\n", b"", "-c", 5, b'jq: error (at <stdin>:1): source\n') in examples,
+                "jq.reduce needs real replay, stale accumulator, fault and stop checks")
+    else:
+        require(test.module + "::" + test.test == "rjaq::eval::fold::tests::reduce_advances_the_current_branch"
+                and calls(test.body, "uses_cursor") and calls(test.body, "run_cli"),
+                "jq.reduce needs native cursor and accumulator observations")
+        check_oracle("jq.reduce", examples)
     return (form,)
 
 
@@ -565,7 +643,7 @@ def check_protected_jump(declarations, bridge, native, examples):
     """))
     require(trace and calls(trace.body, "each") and set(checks) <= trace.calls.keys()
             and ("label $o | ((try (input,break $o,input) catch 9) + empty),input",
-                 b"1\n2\n3\n", b"3\n", "-nc", 0, b"") in examples
+                 b"1\n2\n3\n", b"1\n", "-nc", 0, b"") in examples
             and ('label $out | (((if (error("E"),true) then . else empty end) | try break $out catch empty) + empty),42',
                  b"10\n", b"42\n", "-ec", 0, b"") in examples,
             "jq.catch needs the native jump traces and protected product replays")
@@ -701,7 +779,7 @@ def check_catch(binding, declarations, test, clause, equation, proof, examples, 
     require(("try empty catch 9", b"", b"", "-nc", 0, b"") in examples
             and ("label $out | ((try (1,break $out,2) catch 9),3)", b"", b"1\n", "-nc", 0, b"") in examples
             and ('try (1,error("body"),3) catch (2,error("handler"))',
-                 b"", b"1\n2\n", "-nc", 5, b'Error: "handler"\n') in examples
+                 b"", b"1\n2\n", "-nc", 5, b'jq: error (at <unknown>): handler\n') in examples
             and ("try ((try . catch 9) | error(.)) catch .", b"17\n23\n", b"17\n23\n") in examples
             and ("try (1,error(.),2) catch .", b'17\n23\n{"n":7}\n{"n":8}\n[1,2]\n[2,1]\n',
                  b'1\n17\n1\n23\n1\n{"n":7}\n1\n{"n":8}\n1\n[1,2]\n1\n[2,1]\n') in examples,
@@ -734,7 +812,7 @@ def check_recursion_witnesses(bridge):
             "jq.recursion needs ordered nonempty prefixes and rank zero")
 
 
-def check_recursion_dispatch(declarations):
+def check_recursion_dispatch(declarations, *, previous=False):
     # Follow the actual definition frame through the two evaluator entries.
     for path, fn in (("src/eval.rt", "eval"), ("src/eval/product.rt", "each")):
         dispatch(declarations, path, fn,
@@ -763,6 +841,12 @@ def check_recursion_dispatch(declarations):
     """))
     require(branch[1:1 + len(entry)] == entry, "jq.recursion must enter the definition environment")
     bind = declarations["src/eval/calls.rt", "bind_args"][1]
+    frame = "src/eval/calls.rt", "bind_frame"
+    if not previous or frame in declarations:
+        require(frame in declarations and bind == rt.tokens("""
+            { descend(caller, &mut || bind_frame(names, args, input, caller, ctx, body)) }
+        """)[0], "jq.recursion must guard the same lexical scope")
+        bind = declarations[frame][1]
     nullary = tuple(rt.tokens("let Some((param, more)) = names.split_first() else { return body(Ok(ctx)); };"))
     require(bind[1:1 + len(nullary)] == nullary, "jq.recursion must preserve the nullary lexical scope")
     resolve = declarations["src/eval/calls.rt", "resolve"][1]
@@ -840,7 +924,8 @@ def check_recursion_dispatch(declarations):
             "jq.recursion must replace locals on the resolved self-call")
 
 
-def check_recursion(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
+def check_recursion(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs,
+                    *, previous=False):
     guarantee = """
         { result ≡ body × locals.new ≡ bound ×
           ((A : Type 0) (finish : D → List T → List A) (prefix : ℕ → D → List T → List A)
@@ -854,7 +939,7 @@ def check_recursion(binding, declarations, test, clause, equation, proof, exampl
             and clause == rt.tokens(guarantee)[0], "jq.recursion needs its decreasing frame contract")
     require(test.module == "rjaq::eval::machine" and test.test == "recursive_calls_restore_definition_scope"
             and calls(test.body, "run_cli"), "jq.recursion needs direct and CLI regressions")
-    check_recursion_dispatch(declarations)
+    check_recursion_dispatch(declarations, previous=previous)
     require(equation == "recursion lexical base step zero = base lexical\n"
             "recursion lexical base step (suc n) = step n lexical ++ recursion lexical base step n"
             and "frame-unfold it.args.body finish prefix n tail visits" in proof
@@ -964,7 +1049,7 @@ def check_map(binding, declarations, test, clause, equation, proof, examples, br
             and ("map(if . == 0 then empty else 4,5 end)", b"[0,1]\n", b"[4,5]\n") in examples
             and ("map(empty)", b"[]\n[1,2]\n", b"[]\n[]\n") in examples
             and ('def map(f): [17]; map(error("shadowed"))', b"[1,2]\n", b"[17]\n") in examples
-            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'Error: "first"\n')
+            and any(row[0].startswith("map(") and row[2:] == (b"", "-c", 5, b'jq: error (at <stdin>:1): first\n')
                     for row in examples)
             and any("break $l" in row[0] and row[2:] == (b"", "-ec", 4, b"") for row in examples),
             "jq.map needs whole nested values, empty collection and both first signals")
@@ -1005,7 +1090,92 @@ def check_update_witnesses(bridge):
         ), f"jq.update needs the visits and exact final array for {name}")
 
 
-def check_update_route(declarations):
+@cache
+def jq_transition():
+    """Account for the one switch from archived rjaq output to the jq oracle.
+
+    Freeze full commands and both observations. A later case cannot broaden
+    the exception or turn a jq regression into a change of expectation.
+    """
+    data = ROOT / "tests/jq"
+    cases = b"".join((data / "cases.jsonl").read_bytes().splitlines(keepends=True)[:1190])
+    audit = (data / "audit.json").read_bytes()
+    require(hashlib.sha256(cases).hexdigest() == "d8d6f1d52ada8ad14a64f5a24d542ff2b91ee79247740be1522ccc8e0496c359"
+            and hashlib.sha256(audit).hexdigest() == "6117bd4fc5ea0678ca1dcec61ec95e4ee5f3bf287d8312358bea1d508031f88a",
+            "changed jq compatibility transition evidence")
+    history = json.loads(audit)["model"]
+    oracles, changes = {}, {}
+    for name, flags, query, raw, target in map(json.loads, cases.splitlines()):
+        key, _, _ = name.partition("/")
+        if key.startswith("rjaq.") or name not in history:
+            continue
+
+        def example(observation):
+            status, out, err = observation
+            return query, raw.encode(), out.encode(), flags, status, err.encode()
+
+        # jqlang/jq#3633 fixes the 1.8.2 initializer backtracking bug.
+        # jqlang/jq#3888 keeps break out of the exception handler.
+        fixed = {"jq.reduce/17": [0, "0\n1\n", ""], "jq.catch/9": [4, "", ""]}
+        new = example(fixed.get(name, target))
+        oracles.setdefault(key, set()).add(new)
+        old = example(history[name]["rjaq"])
+        if old != new:
+            changes[key, old] = new
+            if name in ("jq.reduce/8", "jq.reduce/13", "jq.reduce/16"):
+                # Before the carry fix, these cases gained the jq header
+                # while still returning the wrong accumulator.
+                framed = (*old[:-1], b"jq: error (at <stdin>:1) (not a string): " + old[-1][7:])
+                changes[key, old] = framed
+                changes[key, framed] = new
+    return oracles, changes
+
+
+def full_case(case):
+    return case if len(case) == 6 else (*case, "-c", 0, b"")
+
+
+def check_oracle(key, examples):
+    require(jq_transition()[0][key] <= set(map(full_case, examples)),
+            f"{key} needs all pinned jq counterexamples")
+
+
+def retained_examples(key, old, new):
+    missing = set(old) - set(new)
+    if not missing:
+        return True
+    changes = jq_transition()[1]
+    present = set(map(full_case, new))
+    # These two extension replays now include the next input error,
+    # following the evaluation error. Freeze both complete observations.
+    structured = {
+        "rjaq.stream": "7b862df682869e082660c58ed73b17795426fc47e1783f9e37f2627f07376b9e",
+        "rjaq.planner": "24384de96404368dd0d0b9b75c24b55f3fb94599ea20d54589f3c05ef539d0ea",
+    }
+    for case in missing:
+        if key in structured and any(
+            hashlib.sha256(repr((case, candidate)).encode()).hexdigest() == structured[key] for candidate in new
+        ):
+            continue
+        next_case = changes.get((key, full_case(case)))
+        if next_case not in present and changes.get((key, next_case)) not in present:
+            return False
+    return True
+
+
+def diagnostic_examples(key, examples, previous):
+    # Historical witnesses keep their original bytes in the inventory.
+    # Match their corresponding jq diagnostics when checking old sources.
+    if not previous:
+        return examples
+    changes = jq_transition()[1]
+    return tuple(changes.get((key, full_case(case)), case) if len(case) == 6 and (
+        case[5].startswith(b"Error: ") or
+        (key == "jq.catch" and case[0] == "label $o | ((try (input,break $o,input) catch 9) + empty),input")
+    ) else case for case in examples)
+
+
+def check_update_route(declarations, *, pathless=False):
     # Bind the fixed-index arm to the checked step, including its continuation.
     path = UPDATE_PATH
     dispatch(declarations, "src/eval.rt", "eval",
@@ -1020,11 +1190,33 @@ def check_update_route(declarations):
     update = tuple(rt.tokens("if matches!(kind, Assign::Update)"))
     special = tuple(rt.tokens('if let Expr::Call(name, args) = place && name == "getpath" &&'))
     fallback = tuple(rt.tokens("return apply(place, input, env, &mut |v, out| eval(rhs, v, env, out), emit, );"))
-    require(assign[1:5] == update and assign[5][1:1 + len(special)] == special
-            and assign[5][-1 - len(fallback):-1] == fallback and assign[5].count(";") == 1
-            and assign[5][-2 - len(fallback)][0] == "{"
-            and sum(isinstance(t, tuple) and t[0] == "{" for t in assign[5][1:-1]) == 1,
+    # The old comma route applied deletions to a shrinking root. Only a
+    # historical snapshot may use it as evidence for the sequence model.
+    direct = tuple(rt.tokens("""
+        if let Expr::Path(base, steps) = place && matches!(base.as_ref(), Expr::Id)
+            && let [Step { lookup: Lookup::Index(Expr::Literal(key @ Value::Int(i))), .. }] = steps.as_slice()
+            && let Value::Array(xs) = input && paths::offset(xs.len(), *i).is_some()
+        {
+            return indexed(input, key, false, env, &|v, out| eval(rhs, v, env, out), emit);
+        }
+        if matches!(place, Expr::Id | Expr::Comma(_, _) | Expr::Path(_, _))
+    """))
+    arm = assign[5]
+    require(assign[1:5] == update and arm[1:1 + len(special)] == special
+            and arm[-1 - len(fallback):-1] == fallback and arm.count(";") == 1,
             "jq.update needs the actual |= assignment and its RHS")
+    before = arm[1:-1 - len(fallback)]
+    if not pathless:
+        body = before[-1]
+        if calls(body, "modify"):
+            require(body == rt.tokens("{ return modify(place, input, env, &|v, out| eval(rhs, v, env, out), emit); }")[0],
+                    "jq.update must forward the unchanged target and replacement")
+            _, body = declarations[path, "modify"]
+        require(before[-1 - len(direct):-1] == direct and calls(body, "trace")
+                and calls(body, "remove"), "jq.update needs a single-slot route and deferred deletions")
+        before = before[:-1 - len(direct)]
+    require(before[-1][0] == "{" and sum(isinstance(t, tuple) and t[0] == "{" for t in before) == 1,
+            "unexpected dispatch before the indexed update")
     dispatch(declarations, path, "apply", "Expr::Id => change(input, emit),", subject="place")
     dispatch(declarations, path, "apply", """
         Expr::Comma(l, r) => apply(l, input, env, change, &mut |v| {
@@ -1087,7 +1279,7 @@ def check_update_route(declarations):
     }""")[0], "jq.update must stop on the first result and preserve unrelated signals")
 
 
-def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs):
+def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs, *, pathless):
     guarantee = """{
         (current : T) × (choice : Result (Option T) E) × HasAt items index current ×
         F-FnMut.post visit.old (record { now = current }) choice visit.new ×
@@ -1106,7 +1298,7 @@ def check_update(binding, declarations, test, clause, proof, examples, bridge, m
             and clause == rt.tokens(guarantee)[0], "jq.update needs the pathless edit contract")
     require(test.module == "rjaq::eval::update" and test.test == "fixed_edits_compose_on_the_current_array"
             and calls(test.body, "run_cli"), "jq.update needs a native regression through the evaluator")
-    check_update_route(declarations)
+    check_update_route(declarations, pathless=pathless)
     check_update_witnesses(bridge)
     require("let complete : update xs (i ∷ rest) choose ≡ some final" in proof
             and "trace-update next rest choose final tail" in proof
@@ -1121,11 +1313,8 @@ def check_update(binding, declarations, test, clause, proof, examples, bridge, m
             and any(b.startswith("eval-update-first_result-returns-clause-capture g it = ")
                     and "it.args.slot.new ≡ firstChoice (it.args.value ∷ [])" in b for b in bridge),
             "jq.update needs both directions of the trace proof and first-result capture")
-    require(all((query, b"[10,20,30,40]\n", out) in examples for query, out in [
-        ("(.[0],.[1]) |= empty", b"[20,40]\n"), ("(.[1],.[0]) |= empty", b"[30,40]\n"),
-        ("(.[0],.[0]) |= empty", b"[30,40]\n"), ("(.[0],.[0]) |= .+1", b"[12,20,30,40]\n"),
-    ]) and ("(.[0],.[0]) |= if . == 0 then empty else .+1 end", b"[0,1,2]\n", b"[2,2]\n") in examples,
-            "jq.update needs ordered deletion, repeated deletion and repeated replacement")
+    if not pathless:
+        check_oracle("jq.update", examples)
     return (tuple(definition(model, name, r" .*: .+", equations=True)
                   for name in ("editAt", "replaceHead", "firstChoice"))
             + tuple(definition(specs, name, r" .*: .+", equations=True)
@@ -1356,7 +1545,8 @@ def check_planner(binding, declarations, test, clause, equation, proof, examples
             "expected planned and forced-serial replays including fallback, empty output, prefix and first fault")
     return reference
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources, *, previous=False):
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources,
+                  *, previous=False, full=False):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -1406,22 +1596,24 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
     require(name != "eval_leaf" or key in LEAVES, "cannot relabel the two leaf proofs")
     if key in LEAVES:
         check_leaf(key, binding, declarations, item, matches[0], reference[1], proof, examples)
+    examples = diagnostic_examples(key, examples, previous)
     if key in COMPOSITIONS:
         check_composition(key, binding, declarations, item, matches[0], reference[1], proof, examples, bridge)
     if key == "jq.map":
         reference += check_map(binding, declarations, item, matches[0], reference[1],
                                proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.reduce":
-        reference += check_reduce(binding, declarations, item, matches[0], reference[1], proof, examples, bridge, model)
+        reference += check_reduce(binding, declarations, item, matches[0], reference[1], proof, examples, bridge, model,
+                                  legacy=previous and full, previous=previous)
     if key == "jq.recursion":
         reference += check_recursion(binding, declarations, item, matches[0], reference[1],
-                                     proof, examples, bridge, model, blocks(data[SPECS]))
+                                     proof, examples, bridge, model, blocks(data[SPECS]), previous=previous)
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
                     bridge, model, native, sources, previous=previous)
     if key == "jq.update":
         reference += check_update(binding, declarations, item, matches[0], proof, examples,
-                                  bridge, model, blocks(data[SPECS]))
+                                  bridge, model, blocks(data[SPECS]), pathless=previous and full)
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)
@@ -1477,8 +1669,12 @@ def inventory(data, sources, *, previous=False):
             continue
         binding = rule.binding
         require(rule.examples, f"{key} missing CLI counterexample")
+        if key == "jq.reduce":
+            require(previous or not rule.full, "jq.reduce proves one callback, not the jq carry semantics")
+        if key == "jq.update":
+            require(previous or not rule.full, "jq.update proves an isolated slot, not deferred deletions")
         rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources,
-                                      previous=previous)
+                                      previous=previous, full=rule.full)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)
@@ -1505,16 +1701,22 @@ def compare(before, after):
     print("Semantic candidates: " + change, flush=True)
     if before is None:
         return change
+    retained = old_count
     for key, old in before.items():
         require(key in after, f"removed semantic rule {key}")
         new = after[key]
         require(old.reference == new.reference, f"{key} changed source reference")
         if old.binding:
-            require(new.binding == old.binding and (new.full or not old.full), f"{key} lost proof binding")
+            narrowed = key in ("jq.update", "jq.reduce") and old.full and not new.full
+            if narrowed:
+                check_oracle(key, new.examples)
+                retained -= 1
+            require(new.binding == old.binding and (new.full or not old.full or narrowed),
+                    f"{key} lost proof binding")
             require(new.evidence[:2] == old.evidence[:2], f"{key} changed clause or model")
-            require(old.evidence[2] <= new.evidence[2] and set(old.examples) <= set(new.examples),
+            require(old.evidence[2] <= new.evidence[2] and retained_examples(key, old.examples, new.examples),
                     f"{key} lost regression evidence")
-    require(count(after) * len(before) >= count(before) * len(after), "semantic coverage decreased")
+    require(new_count * len(before) >= retained * len(after), "semantic coverage decreased")
     return change
 
 
@@ -1586,9 +1788,13 @@ def main():
             controls = subprocess.run([sys.executable, ROOT / MUTATIONS], check=True,
                                       text=True, stdout=subprocess.PIPE)
             rejected = controls.stdout.splitlines()
-            expected = [f"{rule}/{case}" for rule in candidates for case in CONTROLS[rule]]
+            # Partial bindings still promise their local postconditions.
+            # Keep their compiling counterexamples out of the coverage numerator.
+            bound = candidates + partial
+            require(all(CONTROLS.get(rule) for rule in bound), "missing AnTT control specification")
+            expected = [f"{rule}/{case}" for rule in bound for case in CONTROLS[rule]]
             expected.extend(LOCAL_CONTROLS)
-            require(all(CONTROLS[rule] for rule in candidates) and sorted(rejected) == sorted(expected),
+            require(sorted(rejected) == sorted(expected),
                     "missing, duplicate or unexpected AnTT negative control")
             require(verdict(args.core) == cli and verdict(ROOT / "bazel-bin/rjaq_test_harness") == harness,
                     "executable changed during semantic controls")

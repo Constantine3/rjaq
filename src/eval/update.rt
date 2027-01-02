@@ -1,6 +1,5 @@
-//! Pathless updates. A comma applies both updates in sequence. Iterating
-//! over an array can expand or remove elements, whereas an indexed update
-//! keeps the first replacement and deletes the slot for an empty result.
+//! Path updates take the first replacement for each match. Defer deletions
+//! until all paths have run so removing one slot cannot shift another.
 use super::*;
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
@@ -25,6 +24,18 @@ pub(super) fn assign(
             let values = source::Values::new(paths, input, env)?;
             return edits::path_values(&values, 0, 0, input, rhs, env, emit);
         }
+        // A single existing array slot cannot shift a later selector.
+        // For multiple paths, update values immediately, but collect every
+        // empty result and delete from the final root in one operation.
+        if let Expr::Path(base, steps) = place && matches!(base.as_ref(), Expr::Id)
+            && let [Step { lookup: Lookup::Index(Expr::Literal(key @ Value::Int(i))), .. }] = steps.as_slice()
+            && let Value::Array(xs) = input && paths::offset(xs.len(), *i).is_some()
+        {
+            return indexed(input, key, false, env, &|v, out| eval(rhs, v, env, out), emit);
+        }
+        if matches!(place, Expr::Id | Expr::Comma(_, _) | Expr::Path(_, _)) {
+            return modify(place, input, env, &|v, out| eval(rhs, v, env, out), emit);
+        }
         return apply(
             place,
             input,
@@ -38,6 +49,30 @@ pub(super) fn assign(
     })
 }
 
+#[unconfined]
+fn modify(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
+    // Select against the original input, then apply each change to
+    // the corresponding value in the current root. A deleted slot
+    // cannot shift the paths that follow it.
+    let mut current = input.clone();
+    let mut deletions = Vec::new();
+    paths::trace(place, input, env, &[], &mut |keys, _| {
+        let mut replacement = None;
+        paths::get(&current, keys, &mut |v| {
+            replacement = first(v, env, change)?;
+            Ok(())
+        })?;
+        if let Some(value) = replacement {
+            edits::edit(&mut current, keys, Some(&value), env)
+        } else {
+            deletions.push(keys.to_vec());
+            Ok(())
+        }
+    })?;
+    let paths = deletions.iter().map(|p| p.as_slice()).collect();
+    edits::remove(current, paths, env, emit)
+}
+
 // A local definition on the RHS must not affect the assignment target.
 #[unconfined]
 pub(super) fn assign_value(
@@ -48,17 +83,63 @@ pub(super) fn assign_value(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
-    apply(
-        place,
-        input,
-        env,
-        &mut |v, out| match kind {
-            Assign::Math(op) => out(&ops::binary(op, v, val)?),
-            Assign::Default if truthy(v) => out(v),
-            _ => out(val),
-        },
-        emit,
-    )
+    apply(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit)
+}
+
+#[inline]
+#[total]
+fn replacement<'a>(old: &'a Value, value: &'a Value, default: bool) -> &'a Value
+    ensures keep { default ≡ true → 1 < old.now.0 → result.now ≡ old.now }
+    ensures write { (default ≡ false ⊎ old.now.0 ≤ 1) → result.now ≡ value.now }
+{
+    if default && truthy(old) { old } else { value }
+}
+
+fn assigned(kind: Assign, old: &Value, value: &Value) -> Result<Value, Signal> {
+    match kind {
+        Assign::Math(op) => Ok(ops::binary(op, old, value)?),
+        _ => Ok(replacement(old, value, matches!(kind, Assign::Default)).clone()),
+    }
+}
+
+// The fold lends us its only live root. Compute the change while borrowing
+// the original slot, then let that borrow end before any write. A variable,
+// saved result or the RHS can still hold a snapshot. Rc::make_mut in edit
+// preserves those snapshots and only copies shared ancestors.
+#[unconfined]
+pub(super) fn owned(
+    state: &mut Value, keys: &[Value], kind: Assign, rhs: &Expr, value: Option<&Value>, env: &Env,
+) -> Flow {
+    // A computed index may itself be an array or a slice. A read there
+    // can succeed even when assignment must reject the index. Apply the
+    // ordinary indexed update to the already evaluated keys and value.
+    if let Some(v) = value && !keys.iter().all(|k| matches!(k, Value::Str(_))) {
+        let mut next = None;
+        at(keys, state, env, &|old, out| out(&assigned(kind, old, v)?), &mut |x| {
+            next = Some(x.clone());
+            Ok(())
+        })?;
+        *state = next.unwrap_or(Value::Null);
+        return Ok(());
+    }
+    let mut next = None;
+    paths::get(state, keys, &mut |old| {
+        next = match value {
+            Some(v) => Some(assigned(kind, old, v)?),
+            None => first(old, env, &|v, out| eval(rhs, v, env, out))?,
+        };
+        Ok(())
+    })?;
+    match next {
+        Some(v) => edits::edit(state, keys, Some(&v), env),
+        None => {
+            let prior = std::mem::replace(state, Value::Null);
+            edits::remove(prior, vec![keys], env, &mut |v| {
+                *state = v.clone();
+                Ok(())
+            })
+        }
+    }
 }
 
 // Save the first result and ask this producer to stop with its own ID.
@@ -186,21 +267,40 @@ fn indexed(
             }
             if let Some((bytes, a, b)) = paths::string_slice(v, &range) {
                 let (prefix, selected, suffix) = paths::parts(bytes, a, b)?;
-                let mut out = prefix.to_vec();
                 let part = paths::string_like(v, selected.to_vec());
-                if let Some(new) = first(&part, env, change)? {
+                let replacement = first(&part, env, change)?;
+                if matches!(v, Value::Str(_)) {
+                    return Err(if replacement.is_some() {
+                        "Cannot update string slices".to_string()
+                    } else {
+                        "Cannot delete fields from string".to_string()
+                    }.into());
+                }
+                let mut out = prefix.to_vec();
+                if let Some(new) = replacement {
                     match (v, new) {
                         (Value::Bytes(_), Value::Bytes(x)) => out.extend(x),
-                        (Value::Str(_) | Value::Raw(_), Value::Str(x)) => {
-                            out.extend_from_slice(x.as_bytes())
-                        }
-                        (Value::Str(_) | Value::Raw(_), Value::Raw(x)) => out.extend(x),
+                        (Value::Raw(_), Value::Str(x)) => out.extend_from_slice(x.as_bytes()),
+                        (Value::Raw(_), Value::Raw(x)) => out.extend(x),
                         _ => return Err("expected matching string type".to_string().into()),
                     }
                 }
                 out.extend_from_slice(suffix);
                 return emit(&paths::string_like(v, out));
             }
+        }
+        (Value::Null, Value::Str(_) | Value::Raw(_) | Value::Int(_) | Value::Big(_)
+                      | Value::Float(_) | Value::Decimal(_)) => {
+            // Only materialize a missing branch after the RHS succeeds.
+            if let Some(next) = first(v, env, change)? {
+                let mut out = Value::Null;
+                stream::store(&mut out, std::slice::from_ref(k), &next, None)?;
+                return emit(&out);
+            }
+            return emit(v);
+        }
+        (Value::Object(_), key) if !matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) => {
+            return if optional { emit(v) } else { Err(stream::index_error(v, k).into()) };
         }
         (Value::Object(_), _) | (Value::Map(_), _) => {
             return paths::select(v, k, false, &mut |old| {
@@ -223,16 +323,21 @@ fn indexed(
         }
         _ => {}
     }
-    if optional {
-        emit(v)
-    } else {
-        Err(match (v, k) {
-            (Value::Array(_), Value::Int(_)) => format!("index {} out of bounds", stringify(k)),
-            (Value::Array(_), _) => format!("cannot use {} as integer", stringify(k)),
-            _ => format!("cannot use {} as iterable (array or object)", stringify(v)),
-        }
-        .into())
+    if let Value::Array(_) = v
+        && matches!(k, Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Big(_))
+    {
+        // A missing slot reads as null. Only grow the array on replacement.
+        return paths::select(v, k, false, &mut |old| {
+            if let Some(next) = first(old, env, change)? {
+                let mut current = v.clone();
+                stream::store(&mut current, std::slice::from_ref(k), &next, None)?;
+                emit(&current)
+            } else {
+                edits::remove(v.clone(), vec![std::slice::from_ref(k)], env, emit)
+            }
+        });
     }
+    if optional { emit(v) } else { Err(stream::index_error(v, k).into()) }
 }
 
 #[unconfined]
@@ -455,7 +560,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     let step = argument(args, 1)?;
                     choices(condition, input, env, &|yes, v, out| {
                         let mut next = |x: &Value| apply(step, x, env, &|child, send| {
-                            apply(place, child, env, change, send)
+                            calls::descend(env, &mut || apply(place, child, env, change, send))
                         }, out);
                         match (name.as_str(), yes) {
                             ("while", true) => change(v, &mut next),
@@ -499,16 +604,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(each, values, pat, args) => {
-            let inputs = source::Values::new(values, input, env)?;
-            apply(
-                argument(args, 0)?,
-                input,
-                env,
-                &mut |value, out| fold_paths(&inputs, 0, *each, pat, args, value, env, change, out),
-                emit,
-            )
-        }
+        Expr::Fold(..) | Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) =>
+            modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
 }
@@ -536,8 +633,8 @@ fn target_exit<F: Fn(&str) -> Option<usize> + std::marker::Unconditional>(
 #[test]
 #[unconfined]
 fn fixed_edits_compose_on_the_current_array() {
-    // Preserve the tokens at the two visited slots independently of the
-    // integer tags used by the Value model.
+    // The primitive edits one array at a time. The CLI schedules removals
+    // together and only uses this primitive for a single existing slot.
     let mut seen = Vec::new();
     let mut remove = |x: &usize| {
         seen.push(*x);
@@ -557,13 +654,14 @@ fn fixed_edits_compose_on_the_current_array() {
     assert_eq!(failed, Err(20usize));
 
     for (query, expected) in [
-        ("(.[0],.[1]) |= empty", "[20,40]"),
+        ("(.[0],.[1]) |= empty", "[30,40]"),
         ("(.[1],.[0]) |= empty", "[30,40]"),
-        ("(.[0],.[0]) |= empty", "[30,40]"),
+        ("(.[0],.[0]) |= empty", "[20,30,40]"),
         ("(.[0],.[0]) |= .+1", "[12,20,30,40]"),
         ("(.[0],.[0]) |= (.+1,input)", "[12,20,30,40]"),
-        ("(.[0],.[1]) |= if . == 10 then empty else .+1 end", "[20,31,40]"),
-        ("(.[0],.[0]) |= if . == 10 then empty else .+1 end", "[21,30,40]"),
+        ("(.[0],.[1]) |= if . == 10 then empty else .+1 end", "[21,30,40]"),
+        ("(.[0],.[0]) |= if . == 10 then empty else .+1 end", "[20,30,40]"),
+        (".[] |= (.+1, .+2)", "[11,21,31,41]"),
     ] {
         let mut opts = crate::cli::Options::default();
         opts.filter = Some(query.to_string());
@@ -586,7 +684,7 @@ fn fixed_edits_compose_on_the_current_array() {
 #[unconfined]
 fn failed_second_edit_never_publishes_the_first_root() {
     let mut opts = crate::cli::Options::default();
-    opts.filter = Some(r#"(.[0],.[0]) |= if . == 10 then empty else error("stop") end"#.to_string());
+    opts.filter = Some(r#"(.[0],.[1]) |= if . == 10 then empty else error("stop") end"#.to_string());
     let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
     let input = crate::cli::single("[10,20,30,40]").unwrap();
     let runtime = Runtime::new(Vec::new(), Vec::new());
@@ -597,7 +695,7 @@ fn failed_second_edit_never_publishes_the_first_root() {
     opts.filter = Some("(.[0],.[1]) |= empty".to_string());
     let expr = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
     let status = run_cli(&expr, &input, &runtime, &mut |v| {
-        assert_eq!(stringify(v), "[20,40]");
+        assert_eq!(stringify(v), "[30,40]");
         Err((141, "closed".to_string()))
     });
     assert_eq!(status, Err((141, "closed".to_string())));
@@ -684,41 +782,6 @@ fn update_values(
 }
 
 #[unconfined]
-fn fold_paths(
-    inputs: &source::Values<'_>,
-    at: usize,
-    each: bool,
-    pat: &Pattern,
-    args: &[Expr],
-    v: &Value,
-    env: &Env,
-    change: &Change<'_>,
-    emit: &mut Emit<'_>,
-) -> Flow {
-    let Some(head) = inputs.get(at)? else {
-        return if each { emit(v) } else { change(v, emit) };
-    };
-    bind(pat, &head, env, &mut |ctx| {
-        apply(
-            argument(args, 1)?,
-            v,
-            ctx,
-            &mut |child, out| {
-                let mut onward = |x: &Value| fold_paths(inputs, at.saturating_add(1), each, pat, args, x, env, change, out);
-                if !each {
-                    onward(child)
-                } else if args.len() == 3 {
-                    apply(argument(args, 2)?, child, ctx, change, &mut onward)
-                } else {
-                    change(child, &mut onward)
-                }
-            },
-            emit,
-        )
-    })
-}
-
-#[unconfined]
 pub(super) fn at(keys: &[Value], v: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     if let Some((k, rest)) = keys.split_first() {
         indexed(
@@ -746,7 +809,9 @@ fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &m
 #[unconfined]
 fn recurse(args: &[Expr], input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     change(input, &mut |updated| {
-        let descend = |x: &Value, out: &mut Emit<'_>| recurse(args, x, env, change, out);
+        let descend = |x: &Value, out: &mut Emit<'_>| {
+            calls::descend(env, &mut || recurse(args, x, env, change, out))
+        };
         let Some(step) = args.first() else {
             return each(updated, true, env, &descend, emit);
         };
@@ -792,16 +857,37 @@ pub(super) fn named(
             &mut |x, out| eval(argument(args, 0)?, x, env, out),
             emit,
         ),
-        "del" => apply(argument(args, 0)?, input, env, &mut |_, _| Ok(()), emit),
+        "del" => {
+            let mut selected = Vec::new();
+            paths::trace(argument(args, 0)?, input, env, &[], &mut |keys, _| {
+                selected.push(keys.to_vec());
+                Ok(())
+            })?;
+            let paths = selected.iter().map(|p| p.as_slice()).collect();
+            edits::remove(input.clone(), paths, env, emit)
+        }
         "setpath" => eval(argument(args, 0)?, input, env, &mut |path| {
             eval(argument(args, 1)?, input, env, &mut |val| {
                 paths::with_keys(path, &mut |keys| {
-                    at(keys, input, env, &mut |_, out| out(val), emit)
+                    let mut current = input.clone();
+                    edits::edit(&mut current, keys, Some(val), env)?;
+                    emit(&current)
                 })
             })
         }),
         _ => eval(argument(args, 0)?, input, env, &mut |paths| {
-            edits::delete(input, paths, env, emit)
+            let Value::Array(list) = paths else {
+                return Err("Paths must be specified as an array".to_string().into());
+            };
+            let mut deletions = Vec::with_capacity(list.len());
+            for path in list.iter() {
+                let Value::Array(keys) = path else {
+                    return Err(format!("Path must be specified as array, not {}",
+                                       crate::builtins::type_name(path)).into());
+                };
+                deletions.push(keys.as_slice());
+            }
+            edits::remove(input.clone(), deletions, env, emit)
         }),
     }
 }

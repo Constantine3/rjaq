@@ -45,7 +45,8 @@ fn serial_records_preserve_prefix_and_first_failure() {
         ("if . == 0 then empty else . end", "2\nfalse\n0\n0\n", "2\nfalse\n", Ok(1)),
         ("empty", "1\n2\n", "", Ok(4)),
         (".v, .v[]", "{\"v\":[6,1]}\n{\"v\":4}\n[1,]\n", "[6,1]\n6\n1\n4\n",
-         Err((5, "cannot use 4 as iterable (array or object)".to_string()))),
+         Err((5, "input starting at line 3: expected JSON value at byte 3".to_string()))),
+        (".v, .v[]", "{\"v\":4}\n{\"v\":[3]}\n", "4\n[3]\n3\n", Err((5, String::new()))),
         (".v, .v[]", "{\"v\":[6,1]}\n[1,]\n{\"v\":4}\n", "[6,1]\n6\n1\n",
          Err((5, "input starting at line 2: expected JSON value at byte 3".to_string()))),
     ] {
@@ -56,8 +57,18 @@ fn serial_records_preserve_prefix_and_first_failure() {
         };
         let input = BufReader::with_capacity(2, Cursor::new(rows.as_bytes().to_vec()));
         let mut out = Vec::new();
+        let mut results = crate::FileResults::new(None);
+        results.diagnostics = Some(String::new());
         let result = program.process(input, "rows.jsonl", &opts, &mut out,
-            &mut crate::Diagnostic::new(), &mut crate::FileResults::new(None));
+            &mut crate::Diagnostic::new(), &mut results).and_then(|last| results.complete(last));
+        let log = results.diagnostics.unwrap();
+        if rows.starts_with("{\"v\":4}") {
+            assert_eq!(log, "jq: error (at rows.jsonl:1): Cannot iterate over number (4)\n");
+        } else if rows.contains("\n{\"v\":4}\n[1,]") {
+            assert_eq!(log, "jq: error (at rows.jsonl:2): Cannot iterate over number (4)\n");
+        } else {
+            assert!(log.is_empty());
+        }
         assert_eq!(out.as_slice(), expected.as_bytes());
         assert_eq!(result, answer);
     }
@@ -76,7 +87,7 @@ fn serial_records_with_shared_state() {
     for (query, expected, answer) in [
         ("(., .) | .", "true\ntrue\nfalse\nfalse\n", Ok(())),
         ("., if . then . else .[] end", "true\ntrue\nfalse\n",
-         Err((5, "cannot use false as iterable (array or object)".to_string()))),
+         Err((5, "Cannot iterate over boolean (false)".to_string()))),
     ] {
         let program = crate::Program {
             expr: crate::parser::parse(query).unwrap(),
@@ -518,7 +529,8 @@ fn offsets_and_slice_in_a_pipeline() {
 #[unconfined]
 fn order_of_dynamic_steps() {
     check(".[][1,0]", "[[1,2],[3,4]]", &["2", "4", "1", "3"]);
-    check("(.[])[1,0]", "[[1,2],[3,4]]", &["2", "1", "4", "3"]);
+    check("(.[])[1,0]", "[[1,2],[3,4]]", &["2", "4", "1", "3"]);
+    check(".[] | .[1,0]", "[[1,2],[3,4]]", &["2", "1", "4", "3"]);
 }
 #[test]
 #[unconfined]
@@ -534,7 +546,7 @@ fn number_spelling_survives_identity() {
 #[unconfined]
 fn leading_zeros_in_xjon_numbers() {
     check(
-        "[fromjson]",
+        "[totype(false; .)]",
         r#""-042 042 +042 [-01] -00.5 -001e-02""#,
         &["[-42,42,42,[-1],-00.5,-001e-02]"],
     );
@@ -694,7 +706,7 @@ fn branch_order_in_fold() {
     check(
         "foreach .[] as $x (0; .+$x, .-$x)",
         "[1,2]",
-        &["1", "3", "-1", "-1", "1", "-3"],
+        &["1", "-1", "1", "-3"],
     );
 }
 #[test]
@@ -1082,13 +1094,13 @@ fn object_fold_preserves_branches_and_snapshots() {
     check(
         "[reduce .[] as $k ({}; .[$k] = (1,2))]",
         r#"["a","b"]"#,
-        &[r#"[{"a":1,"b":1},{"a":1,"b":2},{"a":2,"b":1},{"a":2,"b":2}]"#],
+        &[r#"[{"a":2,"b":2}]"#],
     );
-    check("[reduce .[] as $k ({}; .[$k] = empty)]", r#"["a"]"#, &["[]"]);
+    check("[reduce .[] as $k ({}; .[$k] = empty)]", r#"["a"]"#, &["[null]"]);
     check(
-        "reduce .[] as $k ({}; .[$k] = true) | [keys_unsorted, .[42], .a]",
+        "try (reduce .[] as $k ({}; .[$k] = true) | [keys_unsorted, .[42], .a]) catch .",
         r#"["a",42,"b"]"#,
-        &[r#"[["a",42,"b"],true,true]"#],
+        &[r#""Cannot index object with number (42)""#],
     );
 }
 
@@ -1099,18 +1111,18 @@ fn fold_consumers_see_values_before_later_errors() {
         r#"def run: reduce "a" as $k ({}; .[$k] = (def opt: 1,error("late"); opt));
            [[try first(run) catch .], [try run catch .], [try (run|error("downstream")) catch .]]"#,
         "null",
-        &[r#"[[{"a":1}],[{"a":1},"late"],["downstream"]]"#],
+        &[r#"[["late"],["late"],["late"]]"#],
     );
     check(
         r#"def run: reduce ("a","b") as $k (0; . + (def opt: 1,2,error($k); opt));
            [[try limit(2; run) catch .], [try run catch .]]"#,
         "null",
-        &[r#"[[2,3],[2,3,"b"]]"#],
+        &[r#"[["a"],["a"]]"#],
     );
     check(
         r#"def tostring: 1,2; [reduce 0 as $i (0; . + ($i|tostring))]"#,
         "null",
-        &["[1,2]"],
+        &["[2]"],
     );
 }
 
@@ -1181,7 +1193,7 @@ fn ordered_field_pairs_preserve_ties_and_missing_keys() {
     check(
         "[try sort_by(.k.x) catch ., try sort_by(.k.x?) catch .]",
         r#"[{"k":{"x":2}},{"k":17},{"k":{"x":1}}]"#,
-        &[r#"["cannot index 17 with \"x\"",[{"k":17},{"k":{"x":1}},{"k":{"x":2}}]]"#],
+        &[r#"["Cannot index number with string (\"x\")",[{"k":17},{"k":{"x":1}},{"k":{"x":2}}]]"#],
     );
     check(
         "[sort_by(.),unique_by(.),group_by(.)]",
@@ -1660,7 +1672,8 @@ fn jq_join_uses_one_array_per_row_and_stops_on_demand() {
     check(r#"def JOIN(i;k): k; JOIN(error;7)"#, "null", &["7"]);
     check(r#"def JOIN(i;s;k): s; JOIN(error;8;error)"#, "null", &["8"]);
     check(r#"def JOIN(i;s;k;p): p; JOIN(error;error;error;9)"#, "null", &["9"]);
-    check(r#"{"7":"yes"}[7]"#, "null", &["null"]);
+    check(r#"try ({"7":"yes"}[7]) catch ."#, "null", &[r#""Cannot index object with number (7)""#]);
+    check(r#"{"7":"yes"}["7"]"#, "null", &[r#""yes""#]);
     check(r#"try JOIN({}; 1; "a",error(42)) catch ."#, "null", &["42"]);
 }
 
@@ -1853,7 +1866,7 @@ fn update_target_break_preserves_the_lexical_label() {
     check("label $out | 1, (label $out | ((break $out) |= 3), 4), 2", "0", &["1", "2"]);
     check("1, (try (42 |= 3) catch 9), 2", "0", &["1", "9", "2"]);
     assert_eq!(run("(break $missing) |= 3", "0").unwrap_err(), "undefined label: $missing");
-    assert_eq!(run("42 |= 3", "0").unwrap_err(), "invalid path expression with input 0");
+    assert_eq!(run("42 |= 3", "0").unwrap_err(), "Invalid path expression with result 42");
     assert_eq!(run(r#". |= error("updater")"#, "0").unwrap_err(), r#""updater""#);
 }
 
@@ -1902,8 +1915,9 @@ fn cancelled_folds_leave_later_steps_unevaluated() {
         "[1,2,3]",
         &["[[0]]"],
     );
-    check("(foreach (0,error(9)) as $i (.; .[$i])) |= empty", "[1,2,3]", &["[2,3]"]);
-    check("[reduce (1,2) as $v ((0,1); if .==0 then empty else .+$v end)]", "null", &["[4]"]);
+    check("try ((foreach (0,error(9)) as $i (.; .[$i])) |= empty) catch .", "[1,2,3]", &["9"]);
+    assert!(run("(foreach (0,error(9)) as $i (.; .[$i])) |= empty", "[1,2,3]").is_err());
+    check("[reduce (1,2) as $v ((0,1); if .==0 then empty else .+$v end)]", "null", &["[2,4]"]);
 }
 
 #[test]
@@ -2193,7 +2207,7 @@ fn decimal_output_covers_signed_limits_and_digit_transitions() {
             i64::MIN, i64::MAX,
         ] {
             out.clear();
-            json::append_json(&mut out, &json::Value::Int(x));
+            json::append_json(&mut out, &json::Value::Int(x), json::NumberStyle::Jq);
             assert_eq!(out.as_slice(), x.to_string().as_bytes());
         }
         n = n.saturating_mul(10);
@@ -2233,7 +2247,9 @@ fn errors_need_a_partner_in_a_cartesian_product() {
     ] {
         check(filter, "null", &["[]"]);
     }
-    check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["L"]"#]);
+    check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["R"]"#]);
+    check(r#"[try (empty + error("R")) catch .]"#, "null", &[r#"["R"]"#]);
+    check("[(1,2)+(10,20)]", "null", &["[11,12,21,22]"]);
     check(r#"[try ((1,2)+(1,2) | error(7)) catch .]"#, "null", &["[7]"]);
     check(r#"[label $end | ((break $end) + empty),42]"#, "null", &["[42]"]);
 }
@@ -2275,6 +2291,15 @@ fn root_path_edits_follow_the_first_branch_before_its_siblings() {
 
 #[test]
 #[unconfined]
+fn delete_uses_the_original_array_positions() {
+    check("[1,2,3,4] | del(.[0,1])", "null", &["[3,4]"]);
+    check("del(.[0,1,0,-1], .[1:3])", "[0,1,2,3,4]", &["[3]"]);
+    check("del(.a[1],.a,.a[0])", r#"{"a":[1,2],"b":true}"#, &[r#"{"b":true}"#]);
+    check("[del(.),del(empty)]", "[1,2]", &["[null,[1,2]]"]);
+}
+
+#[test]
+#[unconfined]
 fn delpaths_keeps_order_and_shared_values() {
     check(
         r#". as $old | delpaths([["x"],["missing"],["x"],["b"]]) | [keys_unsorted,.,$old]"#,
@@ -2284,14 +2309,66 @@ fn delpaths_keeps_order_and_shared_values() {
     check(
         r#"[.,.] | delpaths([[0,"a",1],[0,"a",1],[0,"a",-1],[1,"a",0]])"#,
         r#"{"a":[1,2,3,4]}"#,
-        &[r#"[{"a":[1]},{"a":[2,3,4]}]"#],
+        &[r#"[{"a":[1,3]},{"a":[2,3,4]}]"#],
     );
-    check("[delpaths([[],false])]", "[1]", &["[]"]);
+    check("try delpaths([[],false]) catch .", "[1]",
+          &[r#""Path must be specified as array, not boolean""#]);
     check(
         r#"reduce range(48) as $i ({};.[$i|tostring]=$i) | delpaths([["0"],["35"],["0"]])
             | .["35"]=88 | [length,.["35"],.["36"],keys_unsorted[-1]]"#,
         "null", &[r#"[47,88,36,"35"]"#],
     );
+}
+
+#[test]
+#[unconfined]
+fn remainder_shares_multiplication_and_division_precedence() {
+    check("[2*3%2, 2*(3%2), 12/3%3, 10%6*2]", "null", &["[0,2,1,8]"]);
+}
+
+#[test]
+#[unconfined]
+fn remainder_uses_integer_operands_and_rejects_truncated_zero() {
+    check("[-7.9%3.1, 7.9 % -3.1, infinite%2, -infinite%3]", "null", &["[-1,1,1,-2]"]);
+    check("try (9 % 0.7) catch .", "null",
+          &[r#""number (9) and number (0.7) cannot be divided (remainder) because the divisor is zero""#]);
+    check("(-9223372036854775808) % -1", "null", &["0"]);
+    check("[(nan % 0), (1 % nan)] | map(isnan)", "null", &["[true,true]"]);
+}
+
+#[test]
+#[unconfined]
+fn zero_divisors_raise_catchable_errors() {
+    check("try (1 / 0) catch .", "null",
+          &[r#""number (1) and number (0) cannot be divided because the divisor is zero""#]);
+    check("[.[] | (1 / .)?]", "[1,0,-1]", &["[1,-1]"]);
+    check("try (0 / 0.0) catch 42", "null", &["42"]);
+    check("try (1 / -0.0) catch 42", "null", &["42"]);
+    check(r#""a,b" / ",""#, "null", &[r#"["a","b"]"#]);
+}
+
+#[test]
+#[unconfined]
+fn writes_extend_arrays_without_shifting_existing_items() {
+    check(".[5] = 9", "[1,2]", &["[1,2,null,null,null,9]"]);
+    check(".a[2].c = 9", "{}", &[r#"{"a":[null,null,{"c":9}]}"#]);
+    check(r#"setpath([2,"x"];3)"#, "null", &[r#"[null,null,{"x":3}]"#]);
+    check(".[1,3] += 1", "[1]", &["[1,1,null,1]"]);
+    check(".[2] |= empty", "[]", &["[]"]);
+    check(".[-1] = 9", "[1,2]", &["[1,9]"]);
+    check("try (.[-3] = 7) catch .", "[1,2]", &[r#""Out of bounds negative array index""#]);
+    check("try (.[536870912] = 8) catch .", "[]", &[r#""Array index too large""#]);
+    check("try fromstream([[1048577],8],[[1048577]]) catch .", "[]", &[r#""Array index too large""#]);
+}
+
+#[test]
+#[unconfined]
+fn assignment_builds_missing_object_parents() {
+    check(".a.b=1", "{}", &[r#"{"a":{"b":1}}"#]);
+    check(".a.b.c |= .+2", r#"{"z":1,"a":null}"#, &[r#"{"z":1,"a":{"b":{"c":2}}}"#]);
+    check(r#"setpath(["x","y"];3)"#, "null", &[r#"{"x":{"y":3}}"#]);
+    check(r#"reduce ("b","c") as $k ({};setpath(["a",$k];$k))"#, "null",
+          &[r#"{"a":{"b":"b","c":"c"}}"#]);
 }
 
 #[test]
@@ -2485,7 +2562,7 @@ fn fromjson_diagnostics_count_bytes_in_the_whole_string() {
     check(
         "[try fromjson catch .]",
         r#""[] \"雪\\q\"""#,
-        &[r#"[[],"cannot parse \"[] \\\"雪\\\\q\\\"\" as JSON: byte offset 9: invalid escape character q"]"#],
+        &[r#"["cannot parse \"[] \\\"雪\\\\q\\\"\" as JSON: byte offset 9: invalid escape character q"]"#],
     );
     let diagnostic = r#"try fromjson catch (split(" as JSON: ")[-1])"#;
     for (input, expected) in [
@@ -2509,8 +2586,11 @@ fn fromjson_diagnostics_count_bytes_in_the_whole_string() {
 #[unconfined]
 fn embedded_events_stop_before_an_incomplete_trailing_record() {
     let data = r#""{\"id\":1}\n# next\n{\"id\":2} [""#;
-    check("[limit(2;fromjson|.id)]", data, &["[1,2]"]);
-    check("[try (fromjson|.id) catch -1]", data, &["[1,2,-1]"]);
+    check("[limit(2;totype(false; .)|.id)]", data, &["[1,2]"]);
+    check("[try (totype(false; .)|.id) catch -1]", data, &["[1,2,-1]"]);
+    check("[try (fromjson|.id) catch -1]", data, &["[-1]"]);
+    check("[try fromjson catch -1]", r#""""#, &["[-1]"]);
+    check("fromjson|map(isnan)", r#""[nan,-NaN,+NaN]""#, &["[true,true,true]"]);
     check(
         r#"@json "tool=\(.name) args=\(.args)""#,
         r#"{"name":"雪","args":[true,"x"]}"#,

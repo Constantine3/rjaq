@@ -68,7 +68,8 @@ fn entries(name: &str, v: &Value) -> ResultValue {
                 push(k.clone(), item);
             }
         }
-        _ => return Err(type_error(v, "iterable (array or object)")),
+        _ if name == "key_values" => return Err(type_error(v, "iterable (array or object)")),
+        _ => return Err(format!("{} ({}) has no keys", type_name(v), json::preview(v))),
     }
     if name == "keys" {
         result.sort_by(compare);

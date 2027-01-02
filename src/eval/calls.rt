@@ -59,8 +59,65 @@ pub(super) fn parameters(
     bind_args(names, args, input, caller, ctx, &mut |bound| body(bound?))
 }
 
+pub(super) const DEPTH_ERROR: &str = "recursion depth limit exceeded (256)";
+
+// Count suspended calls, including the evaluation of function arguments.
+// A self tail call in the explicit machine reuses its existing frame.
+#[total]
+pub(super) fn next_depth(depth: usize) -> Option<usize>
+    ensures accepted { depth < 256 → result ≡ Some (depth + 1) }
+    ensures refused { 256 ≤ depth → result ≡ None }
+    ensures bounded { (n : ℕ) → result ≡ Some n → n ≤ 256 }
+{
+    if depth >= 256 { None } else { Some(depth + 1) }
+}
+
+#[unconfined]
+pub(super) fn descend(
+    env: &Env, run: &mut (dyn FnMut() -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    let current = env.runtime.call_depth.get();
+    let Some(next) = next_depth(current) else { return Err(DEPTH_ERROR.to_string().into()); };
+    env.runtime.call_depth.set(next);
+    let result = run();
+    env.runtime.call_depth.set(current);
+    result
+}
+
+#[test]
+#[unconfined]
+fn recursion_budget_recovers_after_errors_and_early_stops() {
+    assert_eq!(next_depth(0), Some(1));
+    assert_eq!(next_depth(255), Some(256));
+    assert_eq!(next_depth(256), None);
+    assert_eq!(next_depth(usize::MAX), None);
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    runtime.call_depth.set(255);
+    let denied = descend(&env, &mut || descend(&env, &mut || panic!("over limit")));
+    assert!(denied.is_err());
+    assert_eq!(runtime.call_depth.get(), 255);
+    let stop = descend(&env, &mut || Err(Signal::Stop(1)));
+    assert!(matches!(stop, Err(Signal::Stop(1))));
+    assert_eq!(runtime.call_depth.get(), 255);
+    assert!(descend(&env, &mut || Ok(())).is_ok());
+    assert_eq!(runtime.call_depth.get(), 255);
+}
+
 #[unconfined]
 pub(super) fn bind_args(
+    names: &[String],
+    args: &[Expr],
+    input: &Value,
+    caller: &Env,
+    ctx: &Env,
+    body: &mut (dyn FnMut(Result<&Env, Signal>) -> Flow + Drop + std::marker::Unconditional),
+) -> Flow {
+    descend(caller, &mut || bind_frame(names, args, input, caller, ctx, body))
+}
+
+#[unconfined]
+fn bind_frame(
     names: &[String],
     args: &[Expr],
     input: &Value,
@@ -249,14 +306,18 @@ pub(super) fn builtin(
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
-        ("input_filename", 0) => match env.variable("#input_filename") {
-            Some(path) => emit(path),
-            None => emit(&Value::Str("<stdin>".to_string())),
-        },
-        ("input", 0) => match env.next_input()? {
-            Some(v) => emit(&v),
-            None => Ok(()),
-        },
+        ("input_filename", 0) => {
+            if let Some(name) = &env.runtime.active {
+                // A downstream input can advance the same cursor.
+                let path = name.borrow().name.clone();
+                return emit(&path);
+            }
+            match env.variable("#input_filename") {
+                Some(path) => emit(path),
+                None => emit(&Value::Str("<stdin>".to_string())),
+            }
+        }
+        ("input", 0) => emit(&env.next_input()?.ok_or_else(|| "break".to_string())?),
         ("inputs", 0) => {
             while let Some(v) = env.next_input()? {
                 emit(&v)?;
@@ -283,7 +344,7 @@ pub(super) fn builtin(
             let mut exit = |code: &Value| {
                 // Only a produced code prints the message. Its conversion
                 // may subsequently fail and be caught by the caller.
-                if name == "halt_error" {
+                if name == "halt_error" && !matches!(input, Value::Null) {
                     diagnostic(false, input)?;
                 }
                 let Value::Int(n) = code else {
@@ -320,15 +381,17 @@ pub(super) fn builtin(
                 }
                 // jaq 3.2.0 tests every value from the JSON text separately.
                 // Parsing errors propagate even if a fallback was supplied.
-                native("fromjson", &[], input, &mut |value| {
-                    eval(predicate, value, env, &mut |result| {
+                let mut reader = crate::json::Embedded::new(builtins::embedded_text(input)?);
+                while let Some(value) = builtins::embedded(&mut reader, input)? {
+                    eval(predicate, &value, env, &mut |result| {
                         if truthy(result) {
-                            emit(value)
+                            emit(&value)
                         } else {
-                            eval(fallback, value, env, emit)
+                            eval(fallback, &value, env, emit)
                         }
-                    })
-                })
+                    })?;
+                }
+                Ok(())
             })
         }
         ("map", 1) => map(argument(args, 0)?, input, env, emit),

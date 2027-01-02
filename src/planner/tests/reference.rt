@@ -13,11 +13,22 @@ fn execute(program: &Program, file: InputFile<'_>, data: &[u8]) -> (i32, Vec<u8>
     report.category = "evaluation";
     report.file = Some(file.path.to_string());
     report.input = InputLog::enabled();
-    match program.execute(reader, file, &mut out, &mut report,
-                          &mut crate::FileResults::new(None)) {
-        Ok(status) => (status, out, String::new()),
-        Err((code, reason)) => (code, out, report.render(code, &reason)),
-    }
+    let mut state = crate::FileResults::new(None);
+    state.diagnostics = Some(String::new());
+    let result = program.execute(reader, file, &mut out, &mut report, &mut state)
+        .and_then(|last| state.complete(last));
+    let mut diagnostics = state.diagnostics.unwrap();
+    let status = match result {
+        Ok(code) => code,
+        Err((code, reason)) => {
+            if !reason.is_empty() {
+                diagnostics.push_str(&report.render(code, &reason));
+                diagnostics.push('\n');
+            }
+            code
+        }
+    };
+    (status, out, diagnostics)
 }
 
 // Construct options here so the control can never bypass a requested group budget.
@@ -42,6 +53,7 @@ fn check(query: &str, slurp: bool, expected: &str, data: &[u8], status: i32) {
     let planned = program.plan_file("<stdin>", &opts).unwrap();
     assert_eq!(planned.plan.strategy(), expected);
     let ordinary = InputFile {
+        active: None,
         path: planned.path, format: planned.format, opts: &opts, vars: planned.vars.clone(),
         plan: Plan::Regular { input: Input::Records, batch: false },
     };

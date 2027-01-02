@@ -10,7 +10,7 @@ fn uses_cursor(code: &str, null_input: bool) -> bool {
     let check = |expr: &Expr, env: &Env| {
         let Expr::Fold(each, values, pat, args) = expr else { panic!("expected fold"); };
         let [init, step, ..] = args.as_slice() else { panic!("expected seed and update"); };
-        needs_replay(*each, values, pat, init, step, &Value::Null, env)
+        general_source(*each, values, pat, init, step, env)
     };
     match &expr {
         Expr::Def(defs, body) => check(body, &root.push(Binding::Functions(defs))),
@@ -30,9 +30,12 @@ fn failed_prefetch_survives_an_empty_initializer() {
         "path(reduce input as $r (empty; .))",
         "(foreach input as $r (empty; .)) |= .",
     ] {
-        let expr = crate::parser::parse(code).unwrap();
+        let mut options = crate::cli::Options::default();
+        options.filter = Some(code.to_string());
+        let mut vars = Vec::new();
+        let expr = crate::cli_modules::load(&options, &mut vars).unwrap();
         for status in [2, 5] {
-            let runtime = Runtime::reader(Vec::new(), Box::new(move || {
+            let runtime = Runtime::reader(vars.clone(), Box::new(move || {
                 Err((status, "first read failed".to_string()))
             }));
             let mut emitted = false;
@@ -40,8 +43,18 @@ fn failed_prefetch_survives_an_empty_initializer() {
                 emitted = true;
                 Ok(())
             });
-            assert_eq!(result.unwrap_err(), (status, "first read failed".to_string()));
-            assert!(!emitted);
+            if code.contains("(empty; .)") {
+                assert!(result.is_ok());
+                assert_eq!(runtime.next_input().unwrap_err(), (status, "first read failed".to_string()));
+            } else {
+                assert_eq!(result.unwrap_err(), (status, "first read failed".to_string()));
+            }
+            if code.starts_with("(foreach") {
+                // A target with no positions keeps the original root.
+                assert!(emitted);
+            } else {
+                assert!(!emitted);
+            }
         }
     }
 }
@@ -95,7 +108,7 @@ fn other_branching_updates_keep_the_cursor() {
 }
 
 // Check the dispatch contract as well as a real transition from the
-// single-result tail to the depth-first replay path.
+// single-result step to a step with two outputs.
 #[test]
 #[unconfined]
 fn reduce_advances_the_current_branch() {
@@ -125,5 +138,57 @@ fn reduce_advances_the_current_branch() {
         Ok(())
     });
     assert!(result.is_ok());
+    assert!(matches!(output.as_slice(), [Value::Int(-1)]));
+
+    // The same step produces both projected values for foreach.
+    let expr = crate::parser::parse(
+        "foreach (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end; select($x==2))"
+    ).unwrap();
+    let mut output = Vec::new();
+    let result = crate::eval::run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+        output.push(v.clone());
+        Ok(())
+    });
+    assert!(result.is_ok());
     assert!(matches!(output.as_slice(), [Value::Int(3), Value::Int(-1)]));
+}
+
+#[test]
+fn active_update_skips_only_a_resolved_empty() {
+    let comma = Expr::Comma(Box::new(Expr::Empty), Box::new(Expr::Id));
+    assert!(matches!(active_step(&comma), Expr::Id));
+    for left in [Expr::Call("empty".to_string(), Vec::new()), Expr::Id] {
+        let full = Expr::Comma(Box::new(left), Box::new(Expr::Empty));
+        assert!(matches!(active_step(&full), Expr::Comma(..)));
+    }
+}
+
+#[test]
+#[unconfined]
+fn owned_counter_reuses_the_unshared_root_and_preserves_snapshots() {
+    let runtime = Runtime::new(Vec::new(), Vec::new());
+    let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
+    let row = Value::object(vec![("k".to_string(), Value::Str("tool".to_string()))]);
+    let ctx = env.push(Binding::Variable("r", &row));
+    for code in [
+        ".[$r.k] += 1", ".[$r.k] |= ((. // 0) + 1)", ".[$r.k] = ((.[$r.k] // 0) + 1)",
+    ] {
+        let expr = crate::parser::parse(code).unwrap();
+        let mut state = Value::object(Vec::new());
+        assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(true)));
+        let snapshot = state.clone();
+        for _ in 0..32 {
+            assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(true)));
+            let Value::Object(fields) = &state else { panic!("object expected"); };
+            assert_eq!(std::rc::Rc::strong_count(fields), 1);
+        }
+        assert_eq!(stringify(&snapshot), r#"{"tool":1}"#);
+        assert_eq!(stringify(&state), r#"{"tool":33}"#);
+    }
+    for code in [".[$r.k]? += 1", ".[] += 1", ".field = (1,2)", ".field = input"] {
+        let mut state = Value::object(Vec::new());
+        let expr = crate::parser::parse(code).unwrap();
+        assert!(matches!(in_place(&expr, &mut state, &ctx), Ok(false)));
+        assert_eq!(stringify(&state), "{}");
+    }
 }

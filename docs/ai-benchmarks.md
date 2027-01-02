@@ -515,3 +515,9 @@ The recorded inputs and outcomes remain available in the
 ## [Counting outcomes under a grouping budget](benchmark-history/repeated-counts.md#counting-outcomes-under-a-grouping-budget)
 
 ## [Keeping space for conditional counts](benchmark-history/repeated-counts.md#keeping-space-for-conditional-counts)
+
+## [Updating counters in a fold](benchmark-history/sums-and-folds.md#updating-counters-in-a-fold)
+
+## [Keeping direct overwrites in a fold](benchmark-history/sums-and-folds.md#keeping-direct-overwrites-in-a-fold)
+
+## [Appending after an empty branch](benchmark-history/sums-and-folds.md#appending-after-an-empty-branch)

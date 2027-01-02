@@ -14,7 +14,7 @@ AI = Path(__file__).resolve().parents[1] / "examples" / "ai"
 
 
 class CLI(unittest.TestCase):
-    def check(self, args, stdin, expected, status=0):
+    def check(self, args, stdin, expected, status=0, *, jaq=None):
         # A list describes the stream of JSON values. A string is exact raw output.
         for program in self.programs:
             with self.subTest(program=program, args=args, stdin=stdin):
@@ -36,7 +36,8 @@ class CLI(unittest.TestCase):
                         json.loads(line, object_pairs_hook=_reject_duplicate_keys)
                         for line in lines
                     ]
-                    self._assert_json_equal(actual, expected)
+                    target = jaq if jaq is not None and program != self.programs[0] else expected
+                    self._assert_json_equal(actual, target)
 
     def _assert_json_equal(self, actual, expected):
         if isinstance(actual, bool) or isinstance(expected, bool):
@@ -119,7 +120,6 @@ class Compatibility(CLI):
         self.check(["-c", "."], "01 truefalse", [1, True, False])
         self.check(["-c", "."], "1e400 0.10 1.234567890123456789 -0.00",
                    "1e400\n0.10\n1.234567890123456789\n-0.00\n")
-        self.check(["-nc", "1 / 0, 1e308 * 10, 0 / 0"], "", "Infinity\nInfinity\nNaN\n")
         self.check(["-nc", "9223372036854775807 + 1"], "", [2**63])
         self.check(["-nc", "1.2300 | -., .+0"], "", "-1.2300\n1.23\n")
 
@@ -162,10 +162,10 @@ class Compatibility(CLI):
                    "[10,20,30]", [None, 10, 30, None])
         self.check(["-c", ".a[.i]"], '{"i":1,"a":[2,3]}', [3])
         self.check(["-c", ".[][(1,0)]"], "[[1,2],[3,4]]", [2, 4, 1, 3])
-        self.check(["-c", "(.[])[1,0]"], "[[1,2],[3,4]]", [2, 1, 4, 3])
-        self.check(["-c", ".[1,0][1,0]"], "[[1,2],[3,4]]", [4, 3, 2, 1])
+        self.check(["-c", "(.[])[1,0]"], "[[1,2],[3,4]]", [2, 4, 1, 3], jaq=[2, 1, 4, 3])
+        self.check(["-c", ".[1,0][1,0]"], "[[1,2],[3,4]]", [4, 2, 3, 1], jaq=[4, 3, 2, 1])
         self.check(["-c", ".[1,0][][1,0]"], "[[[1,2],[3,4]],[[5,6],[7,8]]]",
-                   [6, 8, 5, 7, 2, 4, 1, 3])
+                   [6, 8, 2, 4, 5, 7, 1, 3], jaq=[6, 8, 5, 7, 2, 4, 1, 3])
 
     def test_optional(self):
         self.check(["-c", ".[]?"], "false [] null [1]", [1])
@@ -181,12 +181,27 @@ class Compatibility(CLI):
 
     def test_stream_order(self):
         self.check(["-nc", "1,2 | . + 1, . - 1"], "", [2, 0, 3, 1])
-        self.check(["-nc", "[(1,2) * (3,4)]"], "", [[3, 4, 6, 8]])
+        # The optional jaq peer visits the left stream first.
+        for program in self.programs:
+            with self.subTest(program=program):
+                p = subprocess.run([program, "-nc", "[(1,2) * (3,4)]"], input=b"",
+                                   capture_output=True, timeout=10)
+                expected = b"[3,6,4,8]\n" if program == self.programs[0] else b"[3,4,6,8]\n"
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
         self.check(["-c", "[.[] | (.a, .b)]"], '[{"a":1,"b":2},{"a":3}]',
                    [[1, 2, 3, None]])
         self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
         self.check(["-nc", "[empty], [], empty"], "", [[], []])
-        self.check(["-c", ".a"], '{"a":1} 2 {"a":3}', [1], 5)
+        # The jaq control stops at the first failure. rjaq retains the
+        # subsequent result and signals the earlier failure at exit.
+        programs = self.programs
+        for program in programs:
+            with self.subTest(program=program):
+                result = subprocess.run([program, "-c", ".a"], input=b'{"a":1}\n2\n{"a":3}\n',
+                                        capture_output=True, timeout=10)
+                expected = b"1\n3\n" if program == programs[0] else b"1\n"
+                self.assertEqual((result.returncode, result.stdout), (5, expected))
+                self.assertTrue(result.stderr)
 
     def test_selector_dispatch(self):
         data = "[null,false,2,[],{}]\n"
@@ -201,8 +216,7 @@ class Compatibility(CLI):
 
     def test_operators(self):
         self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
-        self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
-                   "", [2, 1.5, 0])
+        self.check(["-nc", "2 * (3 % 2), (-9223372036854775808) % -1"], "", [2, 0])
         self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
         self.check(["-nc", "1 == 1 < 2"], "", [False])
         self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
@@ -342,6 +356,23 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_finite_json(self):
+        maximum = "1.7976931348623157e+308"
+        self.check(["-nc", "1e308 * 10"], "", maximum + "\n")
+        self.check(["-nac", "[nan,-infinite]"], "", f"[null,-{maximum}]\n")
+        self.check(["-nSc", "{z: nan, a: infinite}"], "", '{"a":' + maximum + ',"z":null}\n')
+        self.check(["-nr", "nan, (infinite|tostring)"], "", "null\n" + maximum + "\n")
+        self.check(["-n", "[nan]"], "", "[\n  null\n]\n")
+
+    def test_multiplicative_precedence(self):
+        self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
+                   "", [0, 1, 0])
+        self.check(["-nc", "12 / 3 % 3, 10 % 6 * 2"], "", [1, 8])
+
+    def test_fractional_remainder(self):
+        self.check(["-nc", "5.5 % 2, (-7.9) % 3.1"], "", [1, -1])
+        self.check(["-nc", "9 % 0.7"], "", [], 5)
+
     def test_first_readme_example(self):
         # The offline check compares both READMEs and their images with each
         # other. Run the example to catch a wrong answer that they all share.
@@ -394,7 +425,7 @@ class RjaqOnly(CLI):
         self.check(["-c", "."], "1 2 [", [1, 2], 5)
 
     def test_eval_errors(self):
-        for expr in ("0 % 0", '1 + "2"', ".[]"):
+        for expr in ("1 / 0", "0 / 0", "1 / -0.0", "0 % 0", '1 + "2"', ".[]"):
             self.check(["-nc", expr], "", [], 5)
 
 

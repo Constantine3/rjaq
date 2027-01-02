@@ -4,7 +4,7 @@ import argparse
 from fractions import Fraction
 import itertools
 import json
-import math
+import sys
 import random
 import subprocess
 
@@ -53,9 +53,15 @@ def pairs():
 
 
 def output(a, b):
-    # jaq's integer remainder has the sign of the dividend.
-    r = abs(a) % abs(b) if b else 0
-    rem = str(-r if a < 0 else r) if b else f'"cannot calculate {a} % 0"'
+    if b:
+        r = abs(a) % abs(b)
+        rem = str(-r if a < 0 else r)
+    else:
+        shown = str(a)
+        if len(shown) >= 30:
+            shown = shown[:26] + "..."
+        rem = json.dumps(f"number ({shown}) and number (0) cannot be divided (remainder) "
+                         "because the divisor is zero")
     return f"[{a + b},{a - b},{a * b},{rem}]"
 
 
@@ -109,7 +115,7 @@ def expected_ratio(a, b):
     try:
         return float(Fraction(a, b))
     except OverflowError:
-        return -math.inf if (a < 0) != (b < 0) else math.inf
+        return -sys.float_info.max if (a < 0) != (b < 0) else sys.float_info.max
 
 
 def check_division(program):
@@ -129,14 +135,15 @@ def check_division(program):
         literals.extend(run(["-cn", f"[{code}]"]))
     for (a, b), x, y in zip(values, inputs, literals, strict=True):
         expected = expected_ratio(a, b)
-        if any(type(v) is not float or v.hex() != expected.hex() for v in (x, y)):
+        if any(type(v) not in (int, float) or float(v).hex() != expected.hex() for v in (x, y)):
             raise AssertionError(f"{a} / {b}: expected {expected}, input {x}, literal {y}")
 
-    # Mixed arithmetic and division by zero still use binary64 operands.
-    code = "[. / 0, (-.) / 0, 0 / 0, . / 10.0, 10.0 / ., . % 7]"
-    pos, neg, nan, mixed, tiny, rem = run(["-c", code], str(10**309))
-    if ((pos, neg, mixed, tiny, rem) != (math.inf, -math.inf, math.inf, 0.0, 10**309 % 7)
-            or not math.isnan(nan)):
+    # Even a numerator outside binary64 range must raise a catchable error.
+    code = "[((., -., 0) | try (. / 0) catch .), . / 10.0, 10.0 / ., . % 7]"
+    pos, neg, zero, mixed, tiny, rem = run(["-c", code], str(10**309))
+    if ((mixed, tiny, rem) != (sys.float_info.max, 0.0, 10**309 % 7)
+            or not all(msg.endswith("cannot be divided because the divisor is zero")
+                       for msg in (pos, neg, zero))):
         raise AssertionError("division controls changed")
     print(f"{program} passed {len(values)} integer ratios as inputs and filter literals")
 
@@ -150,4 +157,5 @@ if __name__ == "__main__":
     check(args.program, values)
     check_division(args.program)
     if args.reference:
-        check(args.reference, values)
+        # jaq reports a different error message for remainder by zero.
+        check(args.reference, [(a, b) for a, b in values if b])

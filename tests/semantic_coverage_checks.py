@@ -212,6 +212,7 @@ class Bindings(unittest.TestCase):
         sc.rt.inventory_sources(sources, declarations=declarations)
         sc.check_recursion_dispatch(declarations)
         for module, before, after in [
+            ("calls", "descend(caller, &mut || bind_frame", "descend(ctx, &mut || bind_frame"),
             ("calls", "return body(Ok(ctx));", "return body(Ok(caller));"),
             ("calls", "parent?.push(Binding::Functions(prefix))", "env.push(Binding::Functions(defs))"),
             ("product", "machine::run(def, input, bound, emit)", "machine::run(def, input, env, emit)"),
@@ -256,10 +257,14 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in (*sc.COMPOSITIONS, "jq.map", "jq.update", "rjaq.stream", "rjaq.planner"):
+        self.assertFalse(rules["jq.update"].full)
+        self.assertIsNotNone(rules["jq.update"].binding)
+        for key in (*sc.COMPOSITIONS, "jq.map", "rjaq.stream", "rjaq.planner"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
-            (sc.REPLAY, r"b'[0,1,2]\n', b'[2,2]\n'", r"b'[0,1,2]\n', b'[2]\n'"),
+            (sc.REPLAY, r"b'[0,1,2]\n', b'[1,2]\n'", r"b'[0,1,2]\n', b'[2,2]\n'"),
+            (sc.RULES, '"partial": {\n        "file": "src/eval/update.rt"',
+             '"proof": {\n        "file": "src/eval/update.rt"'),
             ("src/planner.rt", "ensures path_default", "ensures ignored"),
             ("src/planner.rt", "if !constant_default(right)", "if false"),
             ("src/planner.rt", "Some(keys) => Input::Path(keys)", "Some(_) => Input::Records"),
@@ -450,17 +455,19 @@ class Bindings(unittest.TestCase):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         row = sc.inventory(inputs, sources)["jq.reduce"]
-        self.assertTrue(row.full)
+        self.assertFalse(row.full)
+        self.assertIsNotNone(row.binding)
         self.assertGreaterEqual(len(row.examples), 18)
         path = "src/eval/fold.rt"
         for file, old, new in [
             ("src/eval.rt", "fold::run(*each, values", "fold::run(true, values"),
             ("src/eval/product.rt", "fold::run(*project, values", "fold::run(false, values"),
             (path, "types.eval-fold-Progress.Tail y", "types.eval-fold-Progress.Tail state"),
-            (path, "return eval(init, input, env,", "return eval(init, &Value::Null, env,"),
+            (path, "eval(init, input, env,", "eval(init, &Value::Null, env,"),
             (path, "reduce_turn(row, state,", "reduce_turn(row, Value::Null,"),
-            (path, "Progress::Tail(x) => state = x", "Progress::Tail(x) => state = Value::Null"),
-            (path, "direct(fold, values, at, pat, x.clone()", "direct(fold, values, 0, pat, x.clone()"),
+            (path, "Progress::Tail(x) => Ok(x)", "Progress::Tail(x) => Ok(Value::Null)"),
+            (path, "next = Some(x.clone());", "if next.is_none() { next = Some(x.clone()); }"),
+            (path, "eval(values, input, env,", "eval(values, seed, env,"),
             (path, "if !self.each {", "if self.each {"),
             (sc.MODEL, "pipe (step x acc)", "pipe (step acc x)"),
             (sc.MODEL, "initial env input", "initial [] input"),
@@ -474,7 +481,7 @@ class Bindings(unittest.TestCase):
             (sc.REPLAY, 'then .+$x else ((.+$x,empty)|.)', 'then . else ((.+$x,empty)|.)'),
             (sc.BRIDGE, "fold-fault = reduce-prefix", "fold-fault = unused"),
             (sc.BRIDGE, "fold-stop = run-reduce", "fold-stop = unrelated"),
-            (sc.REPLAY, r"b'3\n-1\n'", r"b'2\n-2\n'"),
+            (sc.REPLAY, r"b'-1\n'", r"b'3\n-1\n'"),
         ]:
             changed, src = inputs.copy(), sources.copy()
             target = src if file in sources else changed
@@ -587,6 +594,7 @@ class Bindings(unittest.TestCase):
         for path, old, new in [
             ("src/eval.rt", "update::assign(*kind, place, rhs, input, env, emit)", "Ok(())"),
             (sc.UPDATE_PATH, "eval(rhs, v, env, out)", "eval(rhs, input, env, out)"),
+            (sc.UPDATE_PATH, "edits::remove(current, paths, env, emit)", "emit(&current)"),
             (sc.UPDATE_PATH, "apply(right, current, env, change, emit)", "apply(right, input, env, change, emit)"),
             (sc.UPDATE_PATH, "paths::prepare(base, path, input, env)?", "paths::prepare(base, path, input, env)"),
             (sc.UPDATE_PATH, "steps(path, keys, old.as_ref().unwrap_or(child)", "steps(path, keys, child"),
@@ -623,7 +631,16 @@ class Bindings(unittest.TestCase):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         old = sc.inventory(inputs, sources)
-        self.assertTrue(old["jq.update"].full)
+        self.assertFalse(old["jq.update"].full)
+        self.assertIsNotNone(old["jq.update"].binding)
+        expected, changed = sc.jq_transition()
+        key = "jq.update"
+        self.assertEqual(len(expected[key]), 15)
+        originals = [case for rule, case in changed if rule == key]
+        self.assertEqual(len(originals), 8)
+        self.assertTrue(sc.retained_examples(key, originals, old[key].examples))
+        self.assertFalse(sc.retained_examples(key, originals, old[key].examples[:-1]))
+        self.assertFalse(sc.retained_examples(key, [("empty", b"", b"")], old[key].examples))
         for path, before, after in [
             (sc.SPECS, "take i xs ++ drop (suc i) xs", "take i xs ++ drop i xs"),
             (sc.SPECS, "editView view (Some y) = Some (view y)", "editView view (Some y) = None"),
@@ -833,6 +850,15 @@ def checkout(root):
         log = b"ok rjaq::eval::identity_preserves_input_and_signal\nok rjaq::eval::empty_skips_the_consumer\n2 passed, 0 failed\n"
         self.put("bazel-testlogs/rjaq_test/test.log", log)
         self.assertIn("Verified semantic rules: 2/12", run(*core))
+        partial = deepcopy(MANIFEST)
+        first(partial)["partial"] = first(partial).pop("proof")
+        self.put(sc.RULES, data(partial)[sc.RULES])
+        self.assertIn("Verified semantic rules: 1/12", run(*core))
+        # A narrower claim must retain its existing negative controls.
+        self.put(sc.MUTATIONS, data()[sc.MUTATIONS].partition(b"\n")[2])
+        run(*core, fail=True)
+        self.put(sc.MUTATIONS, data()[sc.MUTATIONS])
+        self.put(sc.RULES, data()[sc.RULES])
         for file, bad in [
             ("bazel-bin/rjaq.verdict", b"wrong"),
             ("bazel-bin/rjaq_test_harness.verdict", b"wrong"),

@@ -6,8 +6,11 @@ use crate::cursor::MAX_DEPTH;
 use core::num::casts::FloatCast;
 use std::rc::Rc;
 
-// Limit implicit nulls per event without limiting densely populated arrays.
+// Limit implicit nulls per path without limiting densely populated arrays.
 const MAX_PADDING: usize = 1_048_576;
+// jq 1.8.2 jv_array_set restricts indices to INT_MAX >> 2.
+// rjaq arrays own their complete backing storage, without a slice offset.
+const MAX_INDEX: usize = 536_870_911;
 
 pub(super) fn to_stream(input: &Value, path: &mut Vec<Value>, emit: &mut Emit<'_>) -> Flow {
     let mut last = None;
@@ -30,8 +33,8 @@ pub(super) fn to_stream(input: &Value, path: &mut Vec<Value>, emit: &mut Emit<'_
     }
 }
 
-fn index_error(input: &Value, key: &Value) -> String {
-    format!("Cannot index {} with {} ({})", type_name(input), type_name(key), stringify(key))
+pub(super) fn index_error(input: &Value, key: &Value) -> String {
+    format!("Cannot index {} with {} ({})", type_name(input), type_name(key), json::preview(key))
 }
 
 fn event_parts(event: &Value) -> Result<&[Value], String> {
@@ -53,9 +56,10 @@ fn path_length(path: &Value) -> Result<Value, String> {
     }
 }
 
-// jq's setpath grows arrays and creates missing containers. jaq's update
-// rules differ, so keep this behavior local to stream reconstruction.
-fn store(root: &mut Value, keys: &[Value], value: &Value, padding: usize) -> Result<(), String> {
+// Shared by stream reconstruction and assignment through a missing parent.
+pub(super) fn store(
+    root: &mut Value, keys: &[Value], value: &Value, padding: Option<usize>,
+) -> Result<(), String> {
     let Some((key, rest)) = keys.split_first() else {
         *root = value.clone();
         return Ok(());
@@ -92,16 +96,22 @@ fn store(root: &mut Value, keys: &[Value], value: &Value, padding: usize) -> Res
             } else {
                 i as usize
             };
-            let items = Rc::make_mut(items);
+            if index > MAX_INDEX { return Err("Array index too large".to_string()); }
             let gap = index.saturating_sub(items.len());
-            let left = padding.checked_sub(gap).ok_or("Array index too large")?;
+            let left = match padding {
+                Some(limit) => Some(limit.checked_sub(gap).ok_or("Array index too large")?),
+                None => None,
+            };
+            let items = Rc::make_mut(items);
             if index >= items.len() {
-                items.resize(index, Value::Null);
-                items.push(Value::Null);
+                items.try_reserve(gap.saturating_add(1)).map_err(|_| "Array index too large".to_string())?;
+                items.resize(index.saturating_add(1), Value::Null);
             }
             let slot = items.get_mut(index).ok_or("invalid stream index")?;
             store(slot, rest, value, left)
         }
+        Value::Array(_) if matches!(root, Value::Array(_)) =>
+            Err("Cannot update field at array index of array".to_string()),
         _ => Err(index_error(root, key)),
     }
 }
@@ -187,7 +197,7 @@ pub(super) fn from_stream(source: &Expr, input: &Value, env: &Env, emit: &mut Em
                 return Err("JSON nesting limit exceeded".to_string().into());
             }
             if !keys.is_empty() {
-                store(&mut root, keys, value, MAX_PADDING)?;
+                store(&mut root, keys, value, Some(MAX_PADDING))?;
                 return Ok(());
             }
             root = Value::Null;

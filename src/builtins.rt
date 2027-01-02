@@ -26,6 +26,7 @@ pub(crate) use declare_filters;
 mod calendar;
 mod encoding;
 mod format;
+pub(crate) use format::{embedded, embedded_text};
 mod math;
 mod progress;
 mod regex;
@@ -349,7 +350,7 @@ fn json_text(v: &Value) -> Value
     }
 {
     let mut data = Vec::new();
-    json::append_json(&mut data, v);
+    json::append_json(&mut data, v, json::NumberStyle::Jq);
     string(data)
 }
 

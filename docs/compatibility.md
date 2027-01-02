@@ -54,6 +54,38 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+For `printf '2\n0\n3\n' | jq -c '6 / .'`, jq 1.8.2 prints both valid
+results and reports the division error, but a later success hides the
+failure status. [The upstream correction](https://github.com/jqlang/jq/pull/3753)
+preserves the failure. rjaq also returns 5 in this case, including with
+`-e`. The pinned `probe.record/controls` comparisons keep the status
+differences visible. [File and transaction tests](../tests/agent_cli.py)
+check that valid records survive and failed replacements do not commit.
+
+A second confirmed issue affects a source that reads the original
+input after an initializer produces another seed. On
+`{"a":1,"b":2,"c":3,"d":4}` the filter
+`reduce (.a,.b) as $x ((.c,.d); ((.+$x, .-$x)|.))` produces `0` and
+then fails on jq 1.8.2. With [the upstream fix](https://github.com/jqlang/jq/pull/3633)
+both traversals see the input and yield `0`, then `1`. The
+`jq.reduce/17` recording keeps the release observation. The
+[semantic replay](../tests/semantic_replay.py) checks the corrected behavior.
+
+On jq 1.8.2, `try` can intercept a lexical `break`. For example,
+`label $o | (try (error("E") + (try break $o catch 9)) catch .),42`
+on `10` with `-ec` prints `"E"` then `42`. After
+[jqlang/jq#3888](https://github.com/jqlang/jq/pull/3888) the jump
+escapes both handlers and exits the label. rjaq also produces no
+output and returns 4. The `jq.catch/9` comparison keeps both the
+1.8.2 output and status differences visible.
+
+For `printf 0 | jq -c '1 / .'`, jq 1.8.2 reports line zero because
+there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L435-L474)
+counts the unfinished line. rjaq reports line one with or without LF.
+[The CLI regression](../tests/agent_cli.py) checks both results. Each
+[jaq control](../tests/upstream/README.md) compares the bare input with
+the pinned jq result for the same value followed by LF.
+
 ### Checking a change
 
 Add a minimal passing case and a boundary or failing case for the affected
@@ -187,61 +219,30 @@ rjaq emits `"" = 1`, which both readers accept.
 
 ## Destructuring in a product
 
+Arithmetic and comparison operators generate the right operand first.
+For each value, the left operand starts on the original input. On
+`null`, `[(1,2) + (10,20)]` produces `[11,12,21,22]`. To request the
+old left-first order, bind the left side with `as` and use
+`[(1,2) as $x | $x + (10,20)]`. This matters even for commutative
+operators because an operand can read, fail or stop the filter.
+
 ```sh
 printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),42'
-printf '10\n' | rjaq -ce '((. as [$a] | $a) + empty),error("END")'
-printf '1\n2\n4\n' | rjaq -nce '10 | ((. as [$a] | $a) + (input|empty)),input'
-```
-
-The array pattern fails on `10`. The right operand supplies no partner
-for that failure, so the development build continues. Like jq 1.8.2 and
-jaq 3.2.0, it prints `42` (status 0), reports `END` first (status 5), or
-prints `2` (status 0), respectively. In the third command the right side
-reads `1` before producing no output. rjaq 0.19.0 stopped at the indexing
-error in all three cases. Replacing `empty` with `1` in the first command
-still reports that error once.
-
-Check scripts that catch an indexing error before editing files. On a single
-JSON file containing `10`, `try ((. as [$a] | $a) + empty) catch 9` used to
-print `9`. The empty partner now leaves no error for the handler. The filter
-succeeds with no output, so `-i` or `-o` can replace the target with an empty
-file even when `-e` returns 4. In this example, move the product into the
-body to make the pattern fail before the product starts.
-
-```sh
 printf '10\n' | rjaq -ce 'try (. as [$a] | ($a + empty)) catch 9'
 ```
 
-This prints `9` and exits 0. An uncaught read failure in a dynamic
-key aborts the edit. For `((. as {(input):$a} | $a) + empty),42` on
-`{}\n{`, the second record is malformed. The CLI reports line 2, byte 1,
-exits 5 and leaves the destination untouched. A read error from the
-operating system retains status 2.
+The first command skips the array pattern and prints `42`. In the second,
+the binding runs first, fails on the number and the handler prints `9`.
+To require validation before an edit, put it outside the binary expression
+and leave failures uncaught. A successful empty stream can replace a
+file with an empty file, even when `-e` then returns 4.
 
-An unpaired pattern error can also expose a later read. On `10\n{`,
-`(((.,input) as [$a] | $a) + empty),42` continues past the pattern error
-on `10` and reaches `input`. The incomplete record stops the edit before
-`42`. An enclosing `try` can catch the read failure and permit replacement.
-
-The right operand can consume a record even when a handler catches
-the pattern error. With `-nce` and records `101` and `102`,
-`10 | (try ((. as [$a] | $a) + input) catch 9),input` prints `9` then `102`.
-The right side has already read `101` when the handler runs. In this example,
-`10 | (try (. as [$a] | ($a + input)) catch 9),input` keeps the old output
-of `9` then `101`.
-
-The location of a jump matters during destructuring.
-
-```sh
-printf '10\n' | rjaq -ce 'label $out | 11, ((. as {(break $out):$a} | $a) + empty), 99'
-printf '10\n' | rjaq -ce 'label $out | 11, ((. as $a | try break $out catch empty) + empty), 99'
-```
-
-The first command jumps directly to `$out` while preparing the dynamic
-key. rjaq still prints only `11`. In the second command the binding
-succeeds. The [jump inside `try`](#breaking-inside-try) has no partner,
-so rjaq now prints `11` and `99`. jq 1.8.2 and jaq 3.2.0 print `11` and
-`99` in both examples. All three tools exit successfully.
+The order of reads can also change the result. With `-nce` and records
+`101`, `102`, the filter
+`10 | (try ((. as [$a] | $a) + input) catch 9),input` prints `9` then
+`102`. Moving the binding outside the product with
+`10 | (try (. as [$a] | ($a + input)) catch 9),input` prints `9` then
+`101`.
 
 ## Grouping nonstandard numeric keys
 
@@ -285,15 +286,18 @@ printf '[1,]' | rjaq --json-errors -nce 'empty[input],42'
 printf '{}\n{' | rjaq --json-errors -ce '(.a[input] + empty),42'
 ```
 
-Earlier builds printed `42` and exited 0. The development build reports
-`invalid_input` and exits 5 at line 1, byte 3 and line 2, byte 1 respectively.
-Reading a directory on Linux fails with status 2. In these cases
-stdout retains earlier output. For a single JSON file, `-i` keeps the source
-and `-o` leaves the destination unchanged or absent.
+The first command fails before it can print `42`. In the second, the
+empty right operand skips the dynamic key and the driver prints `42`
+before encountering the next record. Both commands report
+`invalid_input` and exit 5 at line 1, byte 3 and line 2, byte 1
+respectively. For a single JSON file, `-i` keeps the source and `-o`
+leaves the destination unchanged or absent.
 
-A single-valued key can read before the base yields. On `0 1` with `-nc`,
-`empty[input|.x],[inputs]` still yields `[1]` because the lookup error waits
-for a selection. The multi-valued `empty[inputs],[inputs]` yields `[0,1]`.
+A computed key runs before its base, even when the base is `empty`.
+On `0 1` with `-nc`, `empty[input|.x],[inputs]` fails on `0` with status 5.
+The multi-valued `empty[inputs],[inputs]` consumes both values and yields
+`[]`. In `.[input][input]`, the rightmost `input` runs first. Bind
+`input as $i | input as $j | .[$i][$j]` for explicit left-to-right reads.
 To cancel replacement on read failure, let the error escape. A catch such
 as `try empty[input] catch empty` can still replace a file with empty output.
 `empty[input]?` makes the lookup optional and leaves the read error uncaught.
@@ -303,63 +307,38 @@ See also [failed reads in products](#failed-reads-in-products).
 
 ```sh
 printf '{}\n{' | rjaq -ce '(input + empty),42'
-printf '{}\n{' | rjaq -ce '7,(inputs + empty),42'
-printf '{}\n{' | rjaq -ce 'try (input + empty) catch 99'
+printf '{}\n{' | rjaq -ce '(empty + input),42'
+printf '{}\n{' | rjaq -ce 'try (empty + input) catch 99'
 ```
 
-The first command prints nothing. The second prints only `7`. Both read
-the incomplete record inside the filter, report line 2, byte 1 and exit 5.
-With `--json-errors` the code is `invalid_input`. An I/O failure keeps
-status 2. The third command catches the failure and prints `99`.
-In rjaq 0.19.0 the first two commands also printed `42`, and the third
-produced no output. An empty partner could hide the read failure.
+In the first command the right operand never yields a value. The
+filter prints `42`, then the driver reports the unfinished second
+record. In the second command the filter attempts the read before
+it can print `42`. Both exit 5. The third command catches the read
+failure and prints `99`. With `-n`, a skipped read can leave an
+operand unopened. An I/O error on an attempted read has status 2.
 
-The same rule applies to reads in object fields and string interpolation.
-An evaluation error still needs a partner. In `error("E") + input`, a
-successful read exposes `"E"`, a failed read reports the input failure,
-and end of input produces no output. In `(empty + input),42` the filter
-never reads. The outer loop can report bad input after printing `42`.
-With `-n`, `first(7,input)` leaves the first record unread.
-
-A pending `halt` or `break` can still disappear with an empty partner.
-For example, `(halt + empty),42` prints `42`. In `try (halt + input) catch 99`,
-a value or a failed read lets the earlier `halt` cancel the edit.
-This also covers a failed read in `.a[input]`. In `try (input + halt) catch 99`
-a read failure comes first and the handler can write `99`.
+A plain JSON syntax diagnostic for an unfinished container uses
+the parser's line and column at EOF. When a filter initiates the read,
+the error header identifies the file and number of complete lines.
+For stable fields such as `invalid_input`, `line` and `byte`, use
+`--json-errors`.
 
 ```sh
 printf '{' | rjaq -nce 'label $o | 11, (try ((break $o) + input) catch 8),42'
 printf '10\n20\n30\n' | rjaq -nce '(label $o | (break $o) + input),input'
 ```
 
-In the first command the jump carries the failed read to its label.
-Only `11` reaches stdout. The command reports line 1, byte 1 and exits 5.
-An explicit handler outside the label can catch that failure. In rjaq
-0.19.0 the jump could hide the failure and commit just the prefix.
-The second command still consumes `10` and prints `20`. A malformed
-second record fails on the last `input` and cancels the edit.
+The first command prints `11`, `8` and `42`. The read fails before
+the jump can run. The second consumes `10` and prints `20`.
+Similarly, `try (halt + input) catch 99` can handle a read failure.
+In `try (input + halt) catch 99`, the halt prevents the read.
 
-Order matters. In `error("cancel") + (break $o)` the left error wins.
-In `error("cancel") + ((break $o) + input)` a failed read can reach the
-label before the outer product gets a partner. A successful read still
-exposes `"cancel"`. A read that has already failed while buffering an
-update, a fold branch or a path source also survives a consumer stopping
-at `first`.
-
-With `-nce` on a single malformed record, the buffered source in
-`path(foreach ((1,input)|.) as $x (.;empty)),42` has already attempted
-the read. It exits 5 with no output. Even with `(.;.)`, the buffered
-`[]` stays unpublished. Removing `|.` from the first example makes
-`(1,input)` incremental. The empty step stops it before the read, so
-the filter prints `42` and leaves the record unread.
-
-**An uncaught read failure in these products cancels the edit.** With
-the first two filters, `-i` keeps the source and `-o` neither replaces
-nor creates a file. Earlier stdout stays visible. A handler that returns
-`false` or no output can write `false` or an empty file before `-e`
-returns 1 or 4. This includes `(input + empty)?`, which catches the
-failure and produces no output. Use a handler only if you intend to
-commit its result.
+An uncaught read failure cancels a staged edit. A handler can commit
+a replacement even if its result is false or empty and `-e` returns
+1 or 4. Use a handler only when you intend to commit its output.
+The [file tests](../tests/flags.py) check the original file, the
+destination and staged files after failures and early stops.
 
 ## Breaking inside try
 
@@ -369,16 +348,11 @@ printf '10\n' | rjaq -ce 'label $o | 11, ((try break $o catch 9) + 1),42'
 printf '10\n20\n' | rjaq -nce '(label $o | (try break $o catch 9) + input),input'
 ```
 
-The first command prints `42` and exits 0. With no partner for the jump,
-evaluation continues. In rjaq 0.19.0 it exited 4 without output and
-`-i` or `-o` could write an empty file. The second command still prints
-only `11`. The paired jump reaches its label. Neither jump invokes the
-handler. Removing `try` and `catch 9` gives the same results.
-
-The third command consumes `10` while pairing and prints `20`. A failed
-read can now surface there. The [file replacement rules](#failed-reads-in-products)
-still apply. An uncaught read failure cancels replacement, and a successful
-filter with no output can still write an empty file.
+The empty right operand skips the jump in the first command, which
+prints `42`. In the second command, the jump reaches its label after
+`11`. Neither command invokes the handler. In the third command,
+`input` consumes `10` before the jump and the last `input` emits
+`20`. The [file replacement rules](#failed-reads-in-products) apply.
 
 ## Scripting options
 

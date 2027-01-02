@@ -128,7 +128,9 @@ Inspect `upgrade.json` for the commit, source tree, both versions, executable
 digests and ordered results. Reports through 0.17.0 keep schema 2 and 22
 cases, including the documented 0.14.0 to 0.15.0 file transitions and the
 first `--explain` addition where applicable. Later candidates require schema 3
-and a final `discovery` row. The helper pins each side by tag. It expects
+and a final `discovery` row. At the 0.20.0 boundary the helper also checks
+the two [combined slurp transitions](development.md#compare-two-local-builds).
+The helper pins each side by tag. It expects
 an `addition` from 0.17.0 or when new names appear, and a `pass` for
 unchanged inventories. Keep the published set fixed when extending the
 source list. For example, an upgrade from 43 to 44 names requires only

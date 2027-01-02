@@ -195,7 +195,21 @@ def check(candidate, reference, source, jaq_release=False):
         for code in calls:
             signatures.add(outer_signature(code))
             expected = run(reference, code, rows)
-            actual = run(candidate, code, rows)
+            if code == "fromjson":
+                if expected[0] != b"[true,1,null]":
+                    raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
+                expected[0] = b"[null]"
+                actual = run(candidate, "try fromjson catch null", rows)
+            else:
+                actual = run(candidate, code, rows)
+            # Preserve the peer's observations while using the pinned jq
+            # output for JSON numbers (tests/jq/cases.jsonl, probe.finite).
+            if code in ("nan", "infinite"):
+                peer, jq = ((b"[NaN]", b"[null]") if code == "nan"
+                            else (b"[Infinity]", b"[1.7976931348623157e+308]"))
+                if expected != [peer] * len(rows):
+                    raise AssertionError(f"unexpected jaq control for {code}: {expected}")
+                expected = [jq] * len(rows)
             for row, want, got in zip(rows, expected, actual):
                 if got != want:
                     raise AssertionError(f"{code!r} on {row!r} expected {want!r}, got {got!r}")
@@ -212,6 +226,16 @@ def check(candidate, reference, source, jaq_release=False):
         signatures.add(signature)
         expected = process(reference, signature, code, data)
         actual = process(candidate, signature, code, data)
+        if signature[0] in ("error", "error_empty"):
+            peer = b'Error: "hello"\n' if signature[1] else b"Error: 42\n"
+            if expected != (5, b"", peer):
+                raise AssertionError(f"unexpected jaq error control for {code}: {expected}")
+            detail = b": hello\n" if signature[1] else b" (not a string): 42\n"
+            expected = (5, b"", b"jq: error (at <stdin>:1)" + detail)
+        if signature == ("input_filename", 0):
+            if expected != (0, b'"<stdin>"\n', b""):
+                raise AssertionError(f"unexpected jaq input_filename control: {expected}")
+            expected = (0, b"null\n", b"")
         if actual != expected:
             raise AssertionError(f"{code!r} expected {expected!r}, got {actual!r}")
         count += 1
@@ -225,7 +249,7 @@ def check(candidate, reference, source, jaq_release=False):
     expected_inventory = (2156, 256, 229) if jaq_release else (2149, 257, 230)
     if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
-    print(f"{candidate} matched {reference} on {count} cases across "
+    print(f"{candidate} passed {count} cases (jaq control {reference}, jq JSON numbers) across "
           f"{len(signatures)} signatures and {len(names)} names")
 
 

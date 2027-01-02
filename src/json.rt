@@ -755,6 +755,9 @@ impl<R: Read + Drop> Source for BufReader<R> {
 pub struct Stream<R: Read + Drop> {
     reader: Reader<BufReader<R>>,
     pub(crate) diagnostics: InputLog,
+    pub(crate) operand: Option<crate::runtime::InputFileName>,
+    pub(crate) jq_line: Option<crate::runtime::InputLine>,
+    pub(crate) read_failed: bool,
 }
 
 impl<R: Read + Drop> Stream<R> {
@@ -764,7 +767,7 @@ impl<R: Read + Drop> Stream<R> {
         ensures syntax { result.reader.syntax ≡ types.json-Syntax.Input }
         ensures diagnostics { result.diagnostics.field-0 ≡ None }
     {
-        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default() }
+        Self { reader: Reader::new(input, 0, Syntax::Input), diagnostics: InputLog::default(), operand: None, jq_line: None, read_failed: false }
     }
 
     // Non-JSON formats use the underlying reader exclusively.
@@ -799,13 +802,54 @@ impl<R: Read + Drop> Stream<R> {
     }
 
     fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
+        self.reader.trailing_array_comma = false;
+        self.reader.unfinished = false;
         let result = self.reader.next(true, keep);
+        self.read_failed = result.is_err();
+        if let Some(line) = &self.jq_line {
+            // Count the current line even on unterminated input. At EOF
+            // after a newline, do not invent an extra empty line.
+            let r = &self.reader;
+            let after_lf = r.base.saturating_add(r.pos) == r.line_start;
+            let base = self.operand.as_ref().map_or(0, |f| f.borrow().lines);
+            let at = if matches!(&result, Ok(None)) && after_lf { r.line.saturating_sub(1) } else { r.line };
+            line.line.set(Some(at.saturating_sub(base)));
+            line.parse.borrow_mut().take();
+        }
         if let Some(error) = self.reader.io_error.take() {
             return Err((2, error));
         }
         result.map_err(|e| {
-            let message = format!("input starting at line {}: {}", self.reader.first, e);
-            self.diagnostics.record(&message, self.reader.error_position.get(), None);
+            let mut first = self.reader.first;
+            let mut position = self.reader.error_position.get();
+            if let Some(operand) = &self.operand {
+                first = first.saturating_sub(operand.borrow().lines).max(1);
+                // The reader already reports the byte relative to this record.
+                if let Some(Position::Record(_, byte)) = position {
+                    position = Some(Position::Record(first, byte));
+                }
+            }
+            let mut message = format!("input starting at line {}: {}", first, e);
+            if self.reader.unfinished && let Some(line) = &self.jq_line {
+                let r = &self.reader;
+                let row = line.line.get().unwrap_or(first);
+                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start);
+                let detail = format!("Unfinished JSON term at EOF at line {}, column {}", row, column);
+                // jq's outer input number counts completed lines. The
+                // parser's coordinates include the unterminated line.
+                let at = if line.from_filter.get() {
+                    message = detail.clone();
+                    Some(row.saturating_sub(1))
+                } else { None };
+                *line.parse.borrow_mut() = Some((message.clone(), detail, at));
+            } else if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
+                let r = &self.reader;
+                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start).saturating_add(1);
+                *line.parse.borrow_mut() = Some((message.clone(), format!(
+                    "Expected another array element at line {}, column {}", line.line.get().unwrap_or(first), column,
+                ), None));
+            }
+            self.diagnostics.record(&message, position, None);
             (5, message)
         })
     }
@@ -1019,6 +1063,8 @@ struct Reader<S: Source> {
     base: usize,
     line: usize,
     line_start: usize,
+    trailing_array_comma: bool,
+    unfinished: bool,
     first: usize,
     origin: usize,
     number_start: Option<usize>,
@@ -1045,6 +1091,8 @@ impl<S: Source> Reader<S> {
             base: 0,
             line: 1,
             line_start: 0,
+            trailing_array_comma: false,
+            unfinished: false,
             first: 1,
             origin: 0,
             number_start: None,
@@ -1100,7 +1148,8 @@ impl<S: Source> Reader<S> {
         self.error_at(message, self.offset())
     }
 
-    fn expected(&self, input: &str, embedded: &str) -> String {
+    fn expected(&mut self, input: &str, embedded: &str) -> String {
+        self.unfinished = self.eof && self.pos == self.text.buffer().len();
         self.error(if self.embedded() { embedded } else { input })
     }
 
@@ -1241,7 +1290,12 @@ impl<S: Source> Reader<S> {
                 _ => Keep::Skip,
             };
             let retain = !matches!(child, Keep::Skip);
-            let item = self.value(depth, child)?;
+            let item = self.value(depth, child).map_err(|e| {
+                if index != 0 && self.text.buffer().get(self.pos) == Some(&b']') {
+                    self.trailing_array_comma = true;
+                }
+                e
+            })?;
             if let Keep::Fold(out) = &mut keep {
                 out.push(&item);
             } else if retain {
@@ -1314,6 +1368,10 @@ impl<S: Source> Reader<S> {
         let capacity = match &keep { Keep::Project(children) => children.len().min(8), _ => 0 };
         let mut fields = Fields::new(Vec::with_capacity(capacity));
         let mut general = None;
+        // With an indexed projection, even an unselected key can turn
+        // a string-only object into an XJON map. Keep that distinction
+        // without retaining the skipped key or any of its children.
+        let mut map_miss = false;
         self.space();
         if self.embedded() && self.peek().is_none() {
             return Err(self.error("value or end of sequence expected"));
@@ -1365,6 +1423,9 @@ impl<S: Source> Reader<S> {
             if !self.take(b':') {
                 return Err(self.expected("expected ':' after object key", "colon expected"));
             }
+            if matches!(keep, Keep::Path(Value::Int(_), _, _)) && !matches!(key, Value::Str(_)) {
+                map_miss = true;
+            }
             let child = keep.child(&key, matched);
             let retain = !matches!(child, Keep::Skip);
             let value = self.value(depth, child)?;
@@ -1387,6 +1448,7 @@ impl<S: Source> Reader<S> {
                 }
                 return Ok(match general {
                     Some(map) => map.finish(),
+                    None if map_miss => Value::map(Vec::new()),
                     None => Value::Object(Rc::new(fields)),
                 });
             }
@@ -1396,7 +1458,36 @@ impl<S: Source> Reader<S> {
         }
     }
 
+    // jq accepts signed, case-insensitive non-finite numbers. Check the
+    // whole token so an invalid suffix never becomes another result.
+    fn special_number(&mut self) -> Result<Option<Value>, String> {
+        let Some(bytes) = self.text.buffer().get(self.pos..) else { return Ok(None); };
+        let start = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+        let Some(prefix) = bytes.get(start..start + 3) else { return Ok(None); };
+        let nan = prefix.eq_ignore_ascii_case(b"nan");
+        if !nan && !prefix.eq_ignore_ascii_case(b"inf") { return Ok(None); }
+        let width = bytes.iter().position(|b| matches!(*b,
+            b' ' | b'\r' | b'\n' | b'\t' | b'[' | b']' | b'{' | b'}' | b':' | b',' | b'"'
+        )).unwrap_or(bytes.len());
+        if width != start + 3 && !bytes.get(start..width).is_some_and(|s| s.eq_ignore_ascii_case(b"infinity")) {
+            let end = self.pos.saturating_add(width);
+            let (at, column) = match bytes.get(width) {
+                None => (" at EOF", end.saturating_sub(self.line_start)),
+                Some(b'\n') => ("", 0),
+                Some(_) => ("", end.saturating_sub(self.line_start).saturating_add(1)),
+            };
+            let line = self.line.saturating_add(usize::from(bytes.get(width) == Some(&b'\n')));
+            return Err(format!("Invalid numeric literal{} at line {}, column {}", at, line, column));
+        }
+        let negative = bytes.first() == Some(&b'-');
+        self.advance(width);
+        Ok(Some(Value::Float(if nan { f64::NAN } else if negative { f64::NEG_INFINITY } else { f64::INFINITY })))
+    }
+
     fn scalar(&mut self, keep: bool) -> Result<Value, String> {
+        if self.embedded() && let Some(value) = self.special_number()? {
+            return Ok(value);
+        }
         let (keyword, value) = match self.peek() {
             Some(b'"') => return self.string(keep),
             Some(b'b') => return self.bytes(keep),
@@ -1550,7 +1641,7 @@ impl<S: Source> Reader<S> {
                 out.push(decoded);
             }
         }
-        Err(self.expected("unterminated byte string", "unterminated string"))
+        Err(self.error(if self.embedded() { "unterminated string" } else { "unterminated byte string" }))
     }
 
     fn string(&mut self, keep: bool) -> Result<Value, String> {
@@ -1849,7 +1940,7 @@ pub fn copy_plain(out: &mut Vec<u8>, data: &[u8]) -> usize {
 // preserves raw text even inside arrays and object keys.
 pub fn stringify(v: &Value) -> String {
     let mut out = Vec::new();
-    append_json(&mut out, v);
+    append_json(&mut out, v, NumberStyle::Xjon);
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
@@ -1984,12 +2075,23 @@ fn finite_float(n: f64) -> String {
     text
 }
 
-pub fn append_json(out: &mut Vec<u8>, v: &Value) {
+// Queries can observe NaN and infinity. Spill and replay must retain
+// these values even when a later filter inspects a nested field.
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum NumberStyle { Jq, Xjon }
+
+pub(crate) fn append_json(out: &mut Vec<u8>, v: &Value, style: NumberStyle) {
     match v {
         Value::Null => out.extend_from_bytes(b"null"),
         Value::Bool(b) => out.extend_from_bytes(if *b { b"true" } else { b"false" }),
         Value::Int(n) => integer(out, *n),
         Value::Big(n) | Value::Decimal(n) => out.extend_from_bytes(n.as_bytes()),
+        Value::Float(n) if matches!(style, NumberStyle::Jq) && n.is_nan() =>
+            out.extend_from_bytes(b"null"),
+        Value::Float(n) if matches!(style, NumberStyle::Jq) && n.is_infinite() => {
+            if *n < 0.0 { out.push(b'-'); }
+            out.extend_from_bytes(b"1.7976931348623157e+308");
+        }
         Value::Float(n) if n.is_nan() => out.extend_from_bytes(b"NaN"),
         Value::Float(n) if *n == f64::INFINITY => out.extend_from_bytes(b"Infinity"),
         Value::Float(n) if *n == f64::NEG_INFINITY => out.extend_from_bytes(b"-Infinity"),
@@ -2006,9 +2108,9 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 if i > 0 {
                     out.push(b',');
                 }
-                append_json(out, k);
+                append_json(out, k, style);
                 out.push(b':');
-                append_json(out, v);
+                append_json(out, v, style);
             }
             out.push(b'}');
         }
@@ -2018,7 +2120,7 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 if i > 0 {
                     out.push(b',');
                 }
-                append_json(out, item);
+                append_json(out, item, style);
             }
             out.push(b']');
         }
@@ -2030,11 +2132,116 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 }
                 quote(out, key.as_bytes(), false);
                 out.push(b':');
-                append_json(out, item);
+                append_json(out, item, style);
             }
             out.push(b'}');
         }
     }
+}
+
+// jq bounds each operand in a type error to 29 bytes. Walk only enough
+// of the value to distinguish a complete rendering from a longer one.
+#[total]
+fn preview_bytes(data: &[u8]) -> &[u8]
+    ensures bounded { length result.now ≤ 30 }
+    ensures complete { length data.now ≤ 30 → result.now ≡ data.now }
+{
+    if data.len() <= 30 { data } else { data.get(..30).unwrap_or(&[]) }
+}
+
+fn preview_part(out: &mut Vec<u8>, value: &Value) {
+    if out.len() >= 30 { return; }
+    match value {
+        Value::Str(s) => quote(out, preview_bytes(s.as_bytes()), false),
+        Value::Raw(s) => quote(out, preview_bytes(s), false),
+        Value::Bytes(s) => {
+            out.push(b'b');
+            quote(out, preview_bytes(s), true);
+        }
+        Value::Decimal(n) | Value::Big(n) => out.extend_from_bytes(preview_bytes(n.as_bytes())),
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                preview_part(out, item);
+            }
+            out.push(b']');
+        }
+        Value::Object(fields) => {
+            out.push(b'{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                quote(out, preview_bytes(key.as_bytes()), false);
+                out.push(b':');
+                preview_part(out, item);
+            }
+            out.push(b'}');
+        }
+        Value::Map(fields) => {
+            out.push(b'{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if out.len() >= 30 { return; }
+                if i > 0 { out.push(b','); }
+                preview_part(out, key);
+                out.push(b':');
+                preview_part(out, item);
+            }
+            out.push(b'}');
+        }
+        _ => append_json(out, value, NumberStyle::Jq),
+    }
+}
+
+pub(crate) fn preview(value: &Value) -> String {
+    let mut bytes = Vec::new();
+    preview_part(&mut bytes, value);
+    let mut shown = String::from_utf8_lossy(&bytes).into_owned();
+    if shown.len() >= 30 {
+        let suffix = match value {
+            Value::Str(_) | Value::Raw(_) => "...\"",
+            Value::Array(_) => "...]",
+            Value::Object(_) | Value::Map(_) => "...}",
+            _ => "...",
+        };
+        let mut cut = 29usize.saturating_sub(suffix.len());
+        while cut != 0 && !shown.is_char_boundary(cut) { cut = cut.saturating_sub(1); }
+        shown.truncate(cut);
+        shown.push_str(suffix);
+    }
+    shown
+}
+
+#[test]
+fn bounded_preview_preserves_complete_scalars_and_stops_on_utf8_boundaries() {
+    for size in [0, 25, 29, 30, 31, 10000] {
+        let value = "a".repeat(size);
+        let bytes = preview_bytes(value.as_bytes());
+        assert_eq!(bytes.len(), size.min(30));
+        assert!(value.as_bytes().starts_with(bytes));
+    }
+    assert_eq!(preview(&Value::Str("一二三四五六七八九十十一十二".to_string())), "\"一二三四五六七八...\"");
+    assert_eq!(preview(&Value::array(vec![Value::Bool(true), Value::Null])), "[true,null]");
+    let big = Value::array(vec![Value::Str("x".repeat(100000)); 2]);
+    let mut bytes = Vec::new();
+    preview_part(&mut bytes, &big);
+    assert!(bytes.len() < 40);
+    assert_eq!(preview(&big), "[\"xxxxxxxxxxxxxxxxxxxxxxx...]");
+}
+
+#[test]
+fn json_numbers_are_finite_and_spill_keeps_the_original_values() {
+    let values = Value::array(vec![
+        Value::Float(f64::NAN),
+        Value::array(vec![Value::Float(f64::INFINITY), Value::Float(f64::NEG_INFINITY)]),
+    ]);
+    let mut output = Vec::new();
+    append_json(&mut output, &values, NumberStyle::Jq);
+    assert_eq!(output.as_slice(), b"[null,[1.7976931348623157e+308,-1.7976931348623157e+308]]");
+    output.clear();
+    append_json(&mut output, &values, NumberStyle::Xjon);
+    assert_eq!(output.as_slice(), b"[NaN,[Infinity,-Infinity]]");
 }
 
 /// Strip XJON integer padding for YAML and TOML. Keep the sign, fractional

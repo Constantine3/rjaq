@@ -36,7 +36,7 @@ contradicts a law, preserve the witness and investigate [upstream bugs](compatib
 Resolve the discrepancy before choosing a proof target. A negative control
 must distinguish a violation of the intended law.
 
-The 11/12 count describes bindings to the current model. On
+The original 11/12 count described bindings to a model. On
 [`43548f8`](https://github.com/Constantine3/rjaq/commit/43548f8156a33e3f6aeb2f5c0246f36a741450a5),
 we ran the 133 historical rule and 30 printed-rule [examples](../tests/jq/cases.jsonl)
 as common CLI queries with their input bytes and flags. Of these, 111 matched
@@ -60,8 +60,9 @@ product probes, pending proof tasks and the outer record loop.
 
 - [#819](https://github.com/Constantine3/rjaq/issues/819) uses [jq's definition](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4).
   With `-nc` and records `1`, `2`, `3`, `(select(error("E"),true) + (input|empty)), input`
-  and the conditional expansion both print `2` in jq. rjaq prints `2` and `3`.
-  Preserve the builtin read and fix the expansion. Check malformed reads and halts too.
+  and the conditional expansion both print `2` in jq. The historical
+  build printed `2` and `3`. The development build now prints `2` in
+  both cases. This check does not establish the general selector law.
 - [#849](https://github.com/Constantine3/rjaq/issues/849) needs an order premise.
   jq gives `[11,12,21,22]` for `[(1,2)+(10,20)]` and `[11,21,12,22]` for
   `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
@@ -69,21 +70,20 @@ product probes, pending proof tasks and the outer record loop.
 
 The 28 `probe.effect/` cases distinguish **whether a read is attempted** from
 **how its failure propagates**. With `-nc` and records `1`, `2`, `3`,
-`(input - input),input` prints `1,3` in jq and `-1,3` in rjaq. Even
-`(select(true,true) + (input|empty)),input` and its expansion agree with each
-other while both print `3` in rjaq and `2` in jq. Review the
-[binary operands](../src/eval/product.rt) before changing the predicate.
+`(input - input),input` prints `1,3` in jq. The historical build printed
+`-1,3`. The development build now evaluates the
+[right operand](../src/eval/product.rt) first. For
+`(select(true,true) + (input|empty)),input` the empty right stream
+prevents any call to the selector. This query alone says nothing
+about a selector's handling of duplicate matches.
 
-On an unfinished `{` with `-nc`, jq skips the read in `(input + empty),42`
-and prints `42` with status 0. It reads and fails with status 5 for
-`(empty + input),42`. Main does the reverse. With `-ce` and bytes `{}\n{`,
-the outer loop can reach the malformed input too. Both tools now exit 5
-in both cases but disagree on the output prefix. Keep the local failure
-contracts for attempted reads. Check objects and indices separately.
-For `({a:input,b:empty}),42` on the latter input and `empty[input],42`
-with `-nce` on `[1,]`, both tools exit 5 without output.
-The [existing rjaq tests](../tests/flags.py) describe the current behavior.
-Revise conflicting expectations with the implementation and retain the file checks.
+On an unfinished `{` with `-nc`, both tools skip the read in
+`(input + empty),42` and print `42` with status 0. They attempt the
+read in `(empty + input),42` and fail with status 5. With `-ce`
+and bytes `{}\n{`, the outer loop can reach the malformed input too.
+The [CLI tests](../tests/flags.py) check that prefix, caught and
+uncaught reads and whether file replacement commits. Object fields,
+interpolation and computed keys have separate dispatch rules.
 
 In 63 examples from 14 other proof tasks, 41 matched, 6 differed only on
 stderr and 16 differed on stdout or status. All 16 agreed with jaq on those
@@ -214,12 +214,11 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 ## First production proofs
 
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
-branching replay of finite `reduce`, updates at fixed nonnegative array indices,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input and single-field projection
 with a constant default.
 
-Proof coverage of the model is 11/12 (91.67%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 9/12 (75.00%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -465,37 +464,25 @@ outside the modeled state. General array construction and path provenance are se
 
 ## Reducing a finite stream
 
-[Section 4.4 and Table 5](https://arxiv.org/pdf/2403.20132v2#page=15) use the input itself
-as the seed. In the [model](../proofs/Semantics.antt), `reduceFilter` also admits an explicit
-initializer. Both the initializer and the generator see the same original input and environment.
-Each step gets the current accumulator as `.` and binds its row to the nearest variable slot.
-An empty generator emits the seed. An empty update drops only that branch. When a step emits
-several successors, each consumes the same suffix in depth-first order.
+The [production evaluator](../src/eval/fold.rt) evaluates the initializer
+before the source. Each seed starts a fresh traversal on the original
+input. Reads from `inputs` share the cursor. A step gets the current
+accumulator and its row binding. The last update value becomes the
+next accumulator. An empty update leaves `null`. A source or update
+error stops the fold. `foreach` also projects intermediate values.
 
-The [production path](../src/eval/fold.rt) is `Expr::Fold(false, …)` through `run` and
-the branching replay arm of `direct`. On exhaustion `reduce_turn` returns the final state.
-A generator error bypasses the callback. A single next value becomes the new accumulator.
-Otherwise the callback finishes the subtree, returns empty or propagates a stop.
-[AnTT](../proofs/Lib.antt) connects the callback request and each return to the ordered run.
-`FoldTrace` describes recursive calls independently of the result of `reduce`.
-`run-fold` and `run-reduce` prove correspondence for finite rows and seeds.
-`reduce-prefix` retains the prefix through the first fault or jump for a stopping consumer.
+The [model](../proofs/Semantics.antt) from [Section 4.4 and Table 5](https://arxiv.org/pdf/2403.20132v2#page=15)
+forks on each value and drops empty branches. Its `run-fold`, `run-reduce`
+and `reduce-prefix` witnesses describe that historical model. They
+do not establish jq's accumulator semantics. The retained
+[`reduce_turn` contract](../src/eval/fold.rt) covers one callback,
+its row, prior value and outcome. Its [bridge](../proofs/Lib.antt) and
+negative control still run. Full `jq.reduce` coverage remains open.
 
-The visitor advances its cursor even on a silent update. The consumer then stays unchanged.
-`fold-empty-turn` checks that case with an unread fault. In `fold-tail-turn` the cursor also
-advances from 0 to 1, but the suffix appends 12 to the consumer’s earlier 11. The row 2,
-prior 7 and successor 9 use distinct occurrence interpretations of the same erased token.
-These interpretations are premises. The CLI checks the concrete payloads.
-
-The proof assumes a faithful replay cursor, a single variable pattern, correct step selection,
-a truthful single-result classification and operand callbacks realizing their finite streams.
-It excludes side effects, `foreach` and other schedulers. The `queued` fallback at depth 32
-or on nonbranching steps, and the pending stack in `advance`, have regression coverage only.
-
-On `null` the [CLI regression](../tests/semantic_replay.py)
+On `null`, the [CLI regression](../tests/semantic_replay.py)
 `reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)`
-prints `3` and `-1`. Keeping the old accumulator prints `2` and `-2` instead. Both exit 0.
-The [native test](../src/eval/fold/tests.rt) checks cursor selection and every dispatch outcome.
+prints `-1`. Returning the stale value on every turn prints `0` instead.
+The [native test](../src/eval/fold/tests.rt) checks the dispatch outcomes.
 The mutation must fail `advance`.
 
 ## Handling the first error
@@ -518,10 +505,10 @@ Consumer failures, stops, output failures and halts pass through unchanged.
 The handler runs through `each` and can deliver several results or a signal.
 
 `try_signal` forwards a body jump to the consumer with its exact label ID.
-Ordinary `eval` unwinds immediately. A product may accept the jump when
-it finds no partner and resume the body after any reads used to look for
-one. A consumer rejection ends the body with the consumer's own signal.
-Neither case sends the jump to the handler.
+Ordinary `eval` unwinds immediately. Binary operators run the right
+operand first and forward its jump without evaluating the left operand.
+An empty right stream skips the left operand. A consumer rejection ends
+the body with the consumer's own signal. No jump invokes the handler.
 
 [`run-catch`](../proofs/Lib.antt) assumes the recursive body and the selected handler
 realize their finite streams in the same environment. It composes the successful prefix
@@ -544,39 +531,28 @@ For `label $out | ((try (1,break $out,2) catch 9),3)`, rjaq and the pinned jaq e
 
 ## Updating the current array
 
-[Rule `jq.update`](https://github.com/Constantine3/rjaq/issues/825) covers a finite comma sequence of
-fixed nonnegative array indices, each valid when visited. A path-based implementation can collect
-locations on the original input. Section 5.3, Table 7 instead applies each selector to the preceding
-result. The [index operation](https://github.com/01mf02/jq-lang-spec/blob/3fb46fd9803f924efae5fb1c37a1853edb2cc861/json.md#L86-L96)
-keeps the first replacement or deletes the slot for an empty stream. Repeated indices are allowed.
+[Rule `jq.update`](https://github.com/Constantine3/rjaq/issues/825) has partial evidence.
+A single in-bounds integer index reaches [`edit_slot`](../src/eval/update.rt). Its contract
+covers the selected value, the callback state, the replacement or deletion and any
+propagated signal. The [proof](../proofs/Lib.antt) relates sequences of these edits
+to [`update`](../proofs/Semantics.antt), where a deletion shifts later indices immediately.
 
-On `[10,20,30,40]`, the [CLI replays](../tests/semantic_replay.py) give the following results.
-These four cases all exit 0 without diagnostics. The peer runs are observations.
+For multiple paths jq collects the locations on the original input. Each updater
+sees the latest value, keeps the first replacement and schedules an empty result
+for deletion. Deletions run together at the end. The sequence model cannot establish
+this behavior. We retain the single-slot contract, its mutation check and the
+historical counterexamples, and exclude the whole rule from the count.
 
-| Filter | Visited by rjaq | rjaq and jaq | jq |
+The [CLI checks](../tests/semantic_replay.py) use `[10,20,30,40]` for these cases.
+Each exits 0 with no diagnostics. All 15 update examples are checked against
+[the pinned jq results](../tests/jq/cases.jsonl).
+
+| Filter | Visited by rjaq | rjaq and jq | Previous rjaq |
 | --- | --- | --- | --- |
-| `(.[0],.[1]) \|= empty` | `10,30` | `[20,40]` | `[30,40]` |
+| `(.[0],.[1]) \|= empty` | `10,20` | `[30,40]` | `[20,40]` |
 | `(.[1],.[0]) \|= empty` | `20,10` | `[30,40]` | `[30,40]` |
-| `(.[0],.[0]) \|= empty` | `10,20` | `[30,40]` | `[20,30,40]` |
+| `(.[0],.[0]) \|= empty` | `10,10` | `[20,30,40]` | `[30,40]` |
 | `(.[0],.[0]) \|= .+1` | `10,11` | `[12,20,30,40]` | `[12,20,30,40]` |
-
-[`eval`](../src/eval.rt) dispatches `|=` to [`assign`](../src/eval/update.rt). In `apply`,
-`pipe_step` forwards each new root to the right side. `steps` reaches `indexed`, which
-resolves the current offset and calls `edit_slot`. Its callback runs `first`.
-`first_result` saves one value and issues the matching stop. The slot contract binds the selected
-value and callback states, the exact vector edit or propagated signal, and the remaining edits.
-The [proof](../proofs/Lib.antt) relates the vector [`EditTrace`](../specs/Lib.antt) in both directions
-to the independent structural [`update`](../proofs/Semantics.antt). The second edit sees the first
-result even when the first deletion moved every later element. The four witnesses check the
-visited values before projection. `edit-erasure` uses `[0,1,2]` with the repeated index `0`.
-The tags for `0` and `1` coincide. The first decision deletes and the second replaces, yielding
-`[2,2]`. Each supplied decision must match the corresponding semantic input under projection.
-Native and CLI tests check actual integers and nested payloads.
-
-The sequence proof assumes a successful updater determined by the current value, with a first result
-or a finite empty stream, and a producer that obeys a stop. Tests and source checks cover dispatch,
-the surrounding callback plumbing, failure and output. Parsing, out-of-bounds behavior, arbitrary
-selector expressions, slices, objects, external state and recursive updates remain outside this rule.
 
 ## Serial execution and continuation
 
@@ -670,7 +646,9 @@ Flattening array values one level too far must fail the map callback’s append 
 Keeping stale locals must fail `eval-machine-restart-returns-clause-lexical`. The faulty CLI emits `2`.
 Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
 Bypassing the consumer in `local.protected/bypassed-product` must fail
-`try_signal` at `dispatch`. This local control adds no rule.
+`try_signal` at `dispatch`. Skipping the jump in the right operand of
+`label $o | (1 + (try (2,break $o) catch break $o)),42` adds `42` after `3`.
+Both builds exit successfully. This local control adds no rule.
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
 from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.

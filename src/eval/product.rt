@@ -428,7 +428,7 @@ fn catch_preserves_concrete_payloads_and_handler_failure() {
         (r#"try error({"n":[7,8]}) catch ."#, "{\"n\":[7,8]}\n"),
         (r#"try error({"n":[8,7]}) catch ."#, "{\"n\":[8,7]}\n"),
         ("try (1, error(17), input) catch empty", "1\n"),
-        ("try (1, (0 | .a), input) catch .", "1\n\"cannot index 0 with \\\"a\\\"\"\n"),
+        ("try (1, (0 | .a), input) catch .", "1\n\"Cannot index number with string (\\\"a\\\")\"\n"),
     ] {
         let body = crate::parser::parse(query).unwrap();
         let mut trace = String::new();
@@ -621,7 +621,7 @@ fn binding_fault_occupies_one_position() {
             let event = match item {
                 Ok(Value::Int(n)) => *n,
                 Err(Signal::Diagnostic((5, message), Origin::Evaluation))
-                    if message == "cannot index 10 with 0" => -10,
+                    if message == "Cannot index number with number (0)" => -10,
                 _ => panic!("unexpected binding event"),
             };
             trace.push(event);
@@ -768,12 +768,15 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                     Err(signal) => emit(Err(signal)),
                 });
             }
-            each(l, input, env, &mut |x| match x {
-                Ok(a) => each(r, input, env, &mut |y| match y {
-                    Ok(b) => computed(ops::binary(*op, a, b), emit),
+            // jq generates the right operand first. Each successful value
+            // restarts the left operand on the original input. A failure
+            // or empty right stream never invokes the left filter.
+            each(r, input, env, &mut |y| match y {
+                Ok(b) => each(l, input, env, &mut |x| match x {
+                    Ok(a) => computed(ops::binary(*op, a, b), emit),
                     Err(signal) => emit(Err(signal)),
                 }),
-                Err(first) => partners(&first, emit, &mut |out| each(r, input, env, out)),
+                Err(signal) => emit(Err(signal)),
             })
         }
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
@@ -871,11 +874,10 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                     Err(signal) => emit(Err(signal)),
                 });
             }
-            let fixed = paths::prepare(base, steps, input, env)?;
-            each(base, input, env, &mut |item| match item {
+            paths::indices(steps, input, env, &[], &mut |keys| match keys {
                 Err(signal) => emit(Err(signal)),
-                Ok(v) => paths::indices(steps, input, env, &fixed, &mut |keys| match keys {
-                    Ok(keys) => forward(emit, &mut |out| paths::walk(steps, keys, v, out)),
+                Ok(keys) => each(base, input, env, &mut |item| match item {
+                    Ok(v) => forward(emit, &mut |out| paths::walk(steps, keys, v, out)),
                     Err(signal) => emit(Err(signal)),
                 }),
             })

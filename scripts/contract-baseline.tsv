@@ -135,7 +135,9 @@ src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c
 src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0ebf278b078c1a114cd
 src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
 src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
+src/eval/calls.rt	next_depth	0	3	1	664d77bdcea25440e487e4232e6b83fe7ac8ee493c5da3be29fa1300ee8995c5
 src/eval/calls.rt	signature_matches	0	1	0	637ca0ff2e19cd52883c400367ed88f22a52d8f2ae72b617bd7e4c04b2cea3e9
+src/eval/fold.rt	active_step	0	2	1	d544c7b33b4475227457d36af9e4020d008cb61dac8c269a5b0600fff97f034a
 src/eval/fold.rt	reduce_turn	0	1	1	079842532b99d3e980f526ef9ba46c6b019ace79dc664d2270ecb43cd6ca7176
 src/eval/fold.rt	stream_sum	0	2	1	ff6fbd86c5f4fa6d2a249df439ff7e2fb697573434eb8f1aa51438479283e16a
 src/eval/machine.rt	restart	0	1	0	0dcba0bc514927f4b3066a7d49d51750e85106a152fd905b5f88eebf141e0a30
@@ -156,6 +158,7 @@ src/eval/product.rt	try_emit	0	1	1	4bace75d77a7af2f5da62caa966788ab867a4cb34a87b
 src/eval/product.rt	try_signal	0	1	0	67eaa165c628050417376d9915cafab7d357378fee8c3ea26e30f0cc8438f3cc
 src/eval/update.rt	edit_slot	1	1	0	4be7a0c6f1dc0674bc8d806e9d2e71dc7a91b6df93a7fb2ead1c06083e0fce6a
 src/eval/update.rt	first_result	0	1	0	ec97435ca4d1519203447513e6a5ae76553538cc2bf4c5b2f7ca66a840c7bfe0
+src/eval/update.rt	replacement	0	2	1	05f73e94b795453041671a1e84178d685e593c652bbafa3370f1577d4411e1bd
 src/eval/update.rt	target_exit	0	1	0	f85e324d81b88a59032a751fd8b0f8d8bea06ec0059a95fb514c9777df5c6f4d
 src/index.rt	clamp	0	5	1	6cc0d84f44f75f85dc37a0f415c1c4c8b99d49e744b663c28c2275a0d1659aeb
 src/index.rt	impl Endpoint::byte	0	1	1	0802afa6bd870c74f08a90e45f440ac1cc5cedc9f84ab2659f5eb81d5d4b418f
@@ -178,6 +181,7 @@ src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061
 src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
 src/json.rt	object_key	0	1	1	c379d6cd80678dc5002dd1f337ddf247544a6e56d7bda3bde7a2ba3c94c4bc97
+src/json.rt	preview_bytes	0	2	1	ec2f29f95cdc8712bb5a870bc5fa9add1b4882a43fd0ba838e7312c097b2f993
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
 src/json.rt	retain_path_key	0	1	1	050f46c19fe865af64efe4e14d637eb6a19dfca6a5273e318fbd4756ef4522fc
 src/json.rt	write_slot	0	1	0	f0361fb2c8000de1bd04d143fc334814b07961f0d8398c0d049f665cdc6b7a69
@@ -194,7 +198,9 @@ src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6
 src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
+src/main.rt	impl < 'a > FileResults < 'a >::complete	0	2	1	5a15bb9c92d80df492f259c19a0cbfc185ebba54be5aa31764bb827d602cebf5
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
+src/main.rt	join_boundary	0	4	1	c46bc04eecf3d736a66bfa17092c4a8807721e8f6943f145974e792e57a44022
 src/main.rt	output_error	0	3	0	ce633718c6f00810cccae1e721e835ce6337ec6fd4defaff8dde42b509b77edc
 src/main.rt	serial_records	0	1	0	57642eee413586bd2927fdfef1d9b29446e6d93588bbe7d73aba7c38d2dd111e
 src/ops.rt	integer128	0	4	1	667059d208e566c7ff63fcc1732219502fd83e0963632c75e440cb0b24cd3553

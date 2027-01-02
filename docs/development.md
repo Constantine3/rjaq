@@ -335,7 +335,7 @@ jotdown. The driver writes the upstream case report to
 ```sh
 cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./scripts/test-upstream.sh ./bazel-bin/rjaq --docs --manual --shell --units --cargo-tests
-./bazel-bin/rjaq --run-tests out/upstream/manual.tests
+python3 scripts/ci-upstream.py
 ```
 
 The full inventory comprises 652 integration checks, 575 manual
@@ -348,7 +348,7 @@ GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
 directory, checks all 1,456 cases and 1,064 distinct tests against the
-pinned inventory and CLI SHA-256, then replays the generated manual with
+pinned inventory and CLI SHA-256, then replays a copy with [jq expectations](../tests/upstream/README.md) using
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.
 The final count must also match. The Cargo control results are separate.
@@ -392,6 +392,13 @@ reports `transition` only for exact results in that direction.
 For `dotfile`, CSV becomes JSON. For `in-place-conflict`, truncation
 with success becomes rejection with the original file intact.
 Explicit `--to csv` and `--to json` must still agree.
+
+For a comparison crossing the 0.20.0 boundary, add `--jq-slurp after`.
+The `per-file` case must change from two arrays to one array in file
+order. In `stats-then-error`, a malformed final file must prevent the
+entire grouping result and both earlier statistics from being published.
+The diagnostic must still identify that file. Use `--jq-slurp both`
+when comparing two builds with combined JSON input.
 
 #### Structured events
 
@@ -508,7 +515,7 @@ The `core` job uses the [prebuilt compiler](#build) to build the CLI and
 test harness, checks both Rattle verdicts and runs the native tests.
 It then reuses the same executable for the standalone CLI suite, including
 streaming and spills, differential and planner comparisons and a self-upgrade
-with 22 behavioral cases plus discovery. `--discovery both --current-inventory`
+with 22 behavioral cases plus discovery. `--discovery both --current-inventory --jq-slurp both`
 checks each side against the exact source inventory, so identical omissions fail. This offline
 comparison needs no baseline, jq or jaq.
 
@@ -516,9 +523,10 @@ In GitHub Actions, `RJAQ_CI_FORWARD=1` also checks the upgrade from the
 pinned Linux x86-64 release. To replay it locally, run `python3 scripts/ci_forward.py`
 from the repository root after `./scripts/ci.sh core`. It downloads 0.17.0
 with curl, verifies its SHA-256 before execution and compares it with the
-same proof-checked CLI using `--agent-cli both --discovery after`. Even if
+same verified CLI using `--agent-cli both --discovery after --jq-slurp after`.
+Even if
 the versions match, only the candidate must list the current options.
-Each run checks a fresh report for 22 passes and one discovery addition.
+Each fresh report must show 20 passes, both slurp transitions and one discovery addition.
 
 Run `./scripts/ci.sh core` to use a local compiler. A planner mismatch
 saves the case in `out/core/planner/failure.json` and the input in
@@ -667,7 +675,7 @@ and list options. Expect 22 passes and one inventory addition for
 ```sh
 ./scripts/ci.sh verify
 ./scripts/ci.sh bench
-python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery both --output out/dev-upgrade
+python3 tests/upgrade.py --before "$BEFORE" --after ./bazel-bin/rjaq --agent-cli both --discovery both --jq-slurp after --output out/dev-upgrade
 ```
 
 GitHub Actions enables `RJAQ_CI_SCALE=1` in the required `core` job.

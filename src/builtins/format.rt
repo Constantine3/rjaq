@@ -2,19 +2,34 @@
 
 use super::*;
 
-pub(super) fn from_json(input: &Value, emit: &mut Emit<'_>) -> Result<(), String> {
-    let bytes = match input {
+pub(crate) fn embedded_text(input: &Value) -> Result<&[u8], String> {
+    Ok(match input {
         Str(s) => s.as_bytes(),
         Raw(b) => b.as_slice(),
         _ => return Err(type_error(input, "string")),
-    };
+    })
+}
+
+pub(crate) fn embedded(reader: &mut json::Embedded<'_>, input: &Value) -> Result<Option<Value>, String> {
+    reader.read().map_err(|detail| {
+        if detail.starts_with("Invalid numeric literal") && let Str(text) = input {
+            format!("{} (while parsing '{}')", detail, text)
+        } else {
+            format!("cannot parse {} as JSON: {}", diagnostic(input), detail)
+        }
+    })
+}
+
+pub(super) fn from_json(input: &Value, emit: &mut Emit<'_>) -> Result<(), String> {
+    let bytes = embedded_text(input)?;
     let mut reader = json::Embedded::new(bytes);
-    while let Some(v) = reader.read().map_err(|detail| {
-        format!("cannot parse {} as JSON: {}", diagnostic(input), detail)
-    })? {
-        emit(&v)?;
+    let Some(value) = embedded(&mut reader, input)? else {
+        return Err(format!("Expected JSON value (while parsing '{}')", String::from_utf8_lossy(bytes)));
+    };
+    if embedded(&mut reader, input)?.is_some() {
+        return Err(format!("Unexpected extra JSON values (while parsing '{}')", String::from_utf8_lossy(bytes)));
     }
-    Ok(())
+    emit(&value)
 }
 
 fn to_number(v: &Value) -> ResultValue {
@@ -406,7 +421,7 @@ fn row(v: &Value, csv: bool) -> ResultValue {
                     }
                 }
             }
-            Int(_) | Big(_) | Decimal(_) | Float(_) | Bool(_) => json::append_json(&mut out, item),
+            Int(_) | Big(_) | Decimal(_) | Float(_) | Bool(_) => json::append_json(&mut out, item, json::NumberStyle::Jq),
             _ => return Err(error("table field (null, bool, number, or string)", item)),
         }
     }
@@ -506,7 +521,7 @@ pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -
     let value = match fmt {
         None | Some("@text") => input,
         Some("@json") => {
-            json::append_json(out, input);
+            json::append_json(out, input, json::NumberStyle::Jq);
             return Ok(());
         }
         Some(name @ ("@html" | "@uri" | "@base64")) if matches!(input, Str(_) | Raw(_) | Bytes(_)) => {
@@ -526,7 +541,7 @@ pub(crate) fn append_text(out: &mut Vec<u8>, fmt: Option<&str>, input: &Value) -
     match value {
         Str(s) => out.extend_from_slice(s.as_bytes()),
         Raw(b) | Bytes(b) => out.extend_from_slice(b),
-        _ => json::append_json(out, value),
+        _ => json::append_json(out, value, json::NumberStyle::Jq),
     }
     Ok(())
 }

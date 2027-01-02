@@ -90,6 +90,8 @@ def output(raw):
 def observe(binary, name, case, root):
     flags, query, stdin, _ = case
     args = ["-L", "tests/modules", flags, "--"] if family(name) == "upstream" else [flags]
+    if name.startswith("probe.jaq/"):
+        args = [flags, "--"]
     p = subprocess.run([binary, *args, query], input=stdin.encode(), capture_output=True,
                        timeout=15, cwd=root, env=ENV)
     require(p.returncode >= 0, f"{name} failed with signal {-p.returncode}")

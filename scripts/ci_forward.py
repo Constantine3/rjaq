@@ -10,7 +10,7 @@ import upgrade
 
 
 BASELINE = release.metadata("v0.17.0", "779e0872f6c762d834eb7c6bdd1e5dddeeb14a15b0d780055ce0d12229fed335")
-PROFILE = ("--agent-cli", "both", "--discovery", "after")
+PROFILE = ("--agent-cli", "both", "--discovery", "after", "--jq-slurp", "after")
 
 
 def main():
@@ -31,8 +31,9 @@ def main():
         release.require(release.sha(old) == BASELINE["sha256"], "control changed during upgrade")
         identity = dict(before=dict(version=BASELINE["version"], sha256=BASELINE["sha256"], agent_cli=True),
                         after=dict(after, agent_cli=True))
-        release.check_upgrade_report((report / "report.json").read_bytes(), identity, None, discovery.OPTIONS, {})
-        print(f"Verified {len(release.UPGRADE_CASES)} passes and discovery addition ({len(discovery.OPTIONS)} options)")
+        release.check_upgrade_report((report / "report.json").read_bytes(), identity, None, discovery.OPTIONS,
+                                     release.SLURP_CHANGES)
+        print(f"Verified {len(release.UPGRADE_CASES)} cases including combined slurp and discovery addition ({len(discovery.OPTIONS)} options)")
 
 
 if __name__ == "__main__":

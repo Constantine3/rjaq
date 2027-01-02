@@ -1,9 +1,19 @@
 # Working on rjaq
 
-rjaq is a beta JSON query tool for agents. Prioritize jq compatibility, small
-memory use and predictable output. Keep the verified Rattle build and its
-memory safety checks enabled by default. Maintain existing checks for
-retained code. Pause new semantic proofs while jq behavior is being corrected.
+rjaq is a beta tool for agents and SREs analyzing large JSONL files offline.
+Start from a local export narrowed by a log platform. Prioritize trustworthy
+jq results, stable memory use and controllable output. Until Rattle is
+production ready, limit usage to restricted environments for offline
+diagnostics. Keep rjaq out of live request handling.
+
+Keep the verified Rattle build and memory safety checks enabled by default.
+Use official jq differential tests for language behavior. Maintain existing
+checks for retained code and defer new language proofs during corrections.
+For every new fast path, establish output, ordering and error equivalence
+to ordinary evaluation before enabling it. Compare total time, time to
+first complete result and peak RSS on both builds. Check the twenty log
+queries against jq on 300 MB of JSONL with a 32 MiB peak RSS target per
+query. Separately check high cardinality under a user budget with spill.
 
 ## 100% jq feature and syntax compatibility
 

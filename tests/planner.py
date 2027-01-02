@@ -150,6 +150,8 @@ def failure(json_errors, status, category, message, code=None):
         if code:
             diagnostic["code"] = code
         error = json.dumps(diagnostic, separators=(",", ":"))
+    elif category == "evaluation" and code is None:
+        error = f"jq: error (at <stdin>:1): {message}"
     else:
         error = f"Error: {message}"
     return status, b"", (error + "\n").encode()
@@ -158,7 +160,7 @@ def failure(json_errors, status, category, message, code=None):
 def fold_answers(json_errors):
     empty = b'{"rows":[]}\n'
     mixed = b'{"rows":[{"n":1},{"n":"s"},false]}\n'
-    map_error = failure(json_errors, 5, "evaluation", 'cannot index false with "n"')
+    map_error = failure(json_errors, 5, "evaluation", 'Cannot index boolean with string ("n")')
     add_error = failure(json_errors, 5, "evaluation", 'cannot calculate 1 + "s"')
     # A bad sibling prevents this record from emitting even a mapper error.
     broken = b'{"rows":[{"n":2}]}\n' + br'{"rows":[{"n":1},{"n":"s"},false],"extra":"\q"}'
@@ -191,7 +193,7 @@ def answers(json_errors):
     for variant in ("zero", "empty"):
         yield "indexed", variant, "numeric-key", b'{"m":{0:{"n":17},"0":{"n":3}}}', (0, b"17\n", b"")
         yield "indexed", variant, "wrong-type", b'{"m":[7]}', failure(
-            json_errors, 5, "evaluation", 'cannot index 7 with "n"')
+            json_errors, 5, "evaluation", 'Cannot index number with string ("n")')
     yield "indexed", "zero", "replaced", br'{"m":[{"n":7}],"\u006d":[]}', (0, b"0\n", b"")
     yield "indexed", "empty", "false", b'{"m":[{"n":false}]}', (4 if json_errors else 0, b"", b"")
     yield "indexed", "huge", "miss", b'{"m":[1]}', (4 if json_errors else 0, b"", b"")
@@ -208,16 +210,19 @@ def answers(json_errors):
     broken = b'{"call_id":1}\n7\n{"call_id":'
     error = (b'{"kind":"diagnostic","line":3,"byte":11,"file":"<stdin>","category":"input",'
              b'"message":"input starting at line 3: expected JSON value at byte 11","status":5,"code":"invalid_input"}\n'
-             if json_errors else b'Error: input starting at line 3: expected JSON value at byte 11\n')
+             if json_errors else b'jq: parse error: Unfinished JSON term at EOF at line 3, column 11\n')
     for variant in ("count", "quoted", "identity", "tail", "key-identity"):
         yield "group", variant, "mixed", mixed, (0, b"3\n", b"")
         yield "group", variant, "malformed-final", broken, (5, b"", error)
 
-    # The earlier evaluation error wins even with a truncated third record.
+    # Report the evaluation error, then the terminal parse error on the next record.
     data = b'{"usage":{"total":2}}\n{"usage":7}\n{"bad":'
     error = (b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
-             b'"message":"cannot index 7 with \\"total\\"","status":5}\n'
-             if json_errors else b'Error: cannot index 7 with "total"\n')
+             b'"message":"Cannot index number with string (\\"total\\")","status":5}\n'
+             b'{"kind":"diagnostic","line":3,"byte":7,"file":"<stdin>","category":"input",'
+             b'"message":"input starting at line 3: expected JSON value at byte 7","status":5,"code":"invalid_input"}\n'
+             if json_errors else b'jq: error (at <stdin>:2): Cannot index number with string ("total")\n'
+             b'jq: parse error: Unfinished JSON term at EOF at line 3, column 7\n')
     yield "path", "direct", "evaluation", data, (5, b"2\n", error)
     data = br'{"usage":{"total":1},"skip":"\q"}'
     error = (b'{"kind":"diagnostic","line":1,"byte":30,"file":"<stdin>","category":"input",'

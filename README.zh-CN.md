@@ -4,8 +4,11 @@
 
 **把长日志留在本地，只把答案交给 AI。**
 
-rjaq 是面向智能体的 JSON 和 JSONL 查询工具，目前处于 beta 阶段。在本地运行
-[jq 过滤器](docs/compatibility.md)，用较少的内存流式处理长日志，控制传给智能体的内容。
+rjaq 是给智能体和 SRE 离线排查大型 JSONL 文件的工具，目前处于 beta 阶段。
+先在日志平台按时间和服务缩小范围，再用 [jq 过滤器](docs/compatibility.md)
+流式查询导出到本地的记录。检查是否有错误，只把相关结果交给智能体。
+
+在 Rattle 达到生产可用之前，请仅在受限环境里用 rjaq 做离线排查，勿接入在线请求链路。
 
 项目要求[**功能和语法 100% 兼容 jq**](docs/compatibility.md#jq-compatibility-policy)。
 我们单独跟踪[上游缺陷](docs/compatibility.md#upstream-bugs)。

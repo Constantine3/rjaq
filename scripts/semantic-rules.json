@@ -84,7 +84,7 @@
     {
       "id": "jq.reduce",
       "reference": "§4.4, Table 5",
-      "proof": {
+      "partial": {
         "file": "src/eval/fold.rt",
         "function": "reduce_turn",
         "clause": "advance",
@@ -99,7 +99,7 @@
     {
       "id": "jq.update",
       "reference": "§5, Tables 6 and 7",
-      "proof": {
+      "partial": {
         "file": "src/eval/update.rt",
         "function": "edit_slot",
         "clause": "pathless",

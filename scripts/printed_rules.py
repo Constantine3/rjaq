@@ -244,7 +244,7 @@ def binding(declarations, native, model, bridge, examples, *, previous=False):
         require(test and sc.calls(test.body, call) and set(native_loss.checks(rt.tokens(checks))) <= test.calls.keys(),
                 f"eval.bind missing concrete native trace {name}")
     require({("(1,2) as $x | [.,$x]", b"10\n", b"[10,1]\n[10,2]\n"),
-             ('((1,error("E"),2) as $x | . + $x) + 0', b"10\n", b"11\n", "-c", 5, b'Error: "E"\n'),
+             ('((1,error("E"),2) as $x | . + $x) + 0', b"10\n", b"11\n", "-c", 5, b'jq: error (at <stdin>:1): E\n'),
              ("label $o | (1,break $o,2) as $x | . + $x", b"10\n", b"11\n"),
              ('first((1, error("late")) as $x | . + $x)', b"10\n", b"11\n")} <= set(examples),
             "eval.bind needs CLI input, fault, jump and cancellation regressions")
@@ -360,8 +360,8 @@ def computed_index(declarations, native, model, bridge, examples, *, previous=Fa
              ("7 as $x | (0,1) as $i | .[$i] | . + $x", data, b"17\n27\n"),
              ("7 as $x | (0,1) as $x | .[$x] | . + $x", data, b"10\n21\n"),
              ("[(0,1)]", data, b"[0,1]\n"), ("(0,1) as $x | [$x]", data, b"[0]\n[1]\n"),
-             ('.[(0,error("K"),1)]', data, b"10\n", "-c", 5, b'Error: "K"\n'),
-             ('(0,error("K"),1) as $i | .[$i]', data, b"10\n", "-c", 5, b'Error: "K"\n')} <= set(examples),
+             ('.[(0,error("K"),1)]', data, b"10\n", "-c", 5, b'jq: error (at <stdin>:1): K\n'),
+             ('(0,error("K"),1) as $i | .[$i]', data, b"10\n", "-c", 5, b'jq: error (at <stdin>:1): K\n')} <= set(examples),
             "lemma.index needs both spellings, capture, failure and collection boundaries")
     require(INDEX_CONTROL in sc.LOCAL_CONTROLS, "lemma.index missing key-as-input control")
     return dict(file=path, function="index_step", clause="indexed", model="computedIndex", tests=list(INDEX_TESTS),
@@ -392,7 +392,8 @@ def review(data, sources, rules, *, previous=False):
     evidence = {}
     for key, row in direct.items():
         if key in separate:
-            item = separate[key](declarations, native, model, bridge, extra[key], previous=previous)
+            examples = sc.diagnostic_examples(key, extra[key], previous)
+            item = separate[key](declarations, native, model, bridge, examples, previous=previous)
         else:
             # The initial checker has already validated the precise equation,
             # live arm, generated proof and concrete witnesses for these IDs.
@@ -434,7 +435,10 @@ def compare(before, after):
                             f"{name} changed production evidence")
                 if old["status"] == "partial":
                     require(new["status"] != "open", f"{name} lost partial evidence")
-        require(set(before.examples) <= set(after.examples), "printed correspondence lost CLI evidence")
+        for key in {k for k, _ in before.examples}:
+            require(sc.retained_examples(key, [v for k, v in before.examples if k == key],
+                                         [v for k, v in after.examples if k == key]),
+                    "printed correspondence lost CLI evidence")
         previous = counts(before.sections)
     changes = []
     for s, (n, total) in zip(after.sections, counts(after.sections).values(), strict=True):

@@ -332,7 +332,7 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             Op::Add => return Ok(wide(*x as i128 + *y as i128)),
             Op::Sub => return Ok(wide(*x as i128 - *y as i128)),
             Op::Mul => return Ok(wide(*x as i128 * *y as i128)),
-            Op::Rem if *y == 0 => return Err(format!("cannot calculate {} % 0", x)),
+            // Zero shares the catchable diagnostic with floating remainders.
             Op::Rem if *y != 0 => return Ok(Value::Int(if *y == -1 { 0 } else { *x % *y })),
             _ => {}
         }
@@ -346,17 +346,22 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         return crate::bigint::divide(a, b);
     }
     if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Rem)
+        && !(matches!(op, Op::Rem) && matches!(b, Value::Int(0)))
         && matches!(a, Value::Big(_) | Value::Int(_))
         && matches!(b, Value::Big(_) | Value::Int(_))
     {
         return crate::bigint::calculate(op, a, b);
     }
     let (Ok(x), Ok(y)) = (number(a), number(b)) else {
+        if matches!(op, Op::Div) {
+            return Err(format!("{} ({}) and {} ({}) cannot be divided",
+                crate::builtins::type_name(a), crate::json::preview(a),
+                crate::builtins::type_name(b), crate::json::preview(b)));
+        }
         let op = match op {
             Op::Add => "+",
             Op::Sub => "-",
             Op::Mul => "*",
-            Op::Div => "/",
             Op::Rem => "%",
             _ => return Err("expected an arithmetic operator".to_string()),
         };
@@ -367,18 +372,36 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
             crate::json::stringify(b)
         ));
     };
-    // The filter language accepts IEEE NaN, for example from 0.0 / 0.0.
+    if matches!(op, Op::Rem) {
+        if x.is_nan() || y.is_nan() { return Ok(Value::Float(f64::NAN)); }
+        let dividend: i64 = x.cast();
+        let divisor: i64 = y.cast();
+        if divisor != 0 {
+            return Ok(Value::Int(if divisor == -1 { 0 } else { dividend % divisor }));
+        }
+    }
+    if (matches!(op, Op::Div) && y == 0.0) || matches!(op, Op::Rem) {
+        use crate::json::preview;
+        let operation = if matches!(op, Op::Rem) { " (remainder)" } else { "" };
+        return Err(format!("number ({}) and number ({}) cannot be divided{} because the divisor is zero",
+                           preview(a), preview(b), operation));
+    }
     let (x, y) = (MaybeNan::<f64>::new(x), MaybeNan::<f64>::new(y));
     let n = match op {
         Op::Add => x + y,
         Op::Sub => x - y,
         Op::Mul => x * y,
-
         Op::Div => x / y,
-        Op::Rem => x % y,
         _ => return Err("expected an arithmetic operator".to_string()),
     };
-    Ok(Value::Float(f64::from_bits(n.to_bits())))
+    let n = f64::from_bits(n.to_bits());
+    // jq emits exact small quotients as integers. Keep the sign on -0.
+    if matches!(op, Op::Div) && n.abs() < 9007199254740992.0 && n.fract() == 0.0
+        && n.to_bits() != (-0.0f64).to_bits()
+    {
+        return Ok(Value::Int(n.cast()));
+    }
+    Ok(Value::Float(n))
 }
 
 ghost { from Rattle.core.specs.Text.Str.Pattern use StripsAll, EndIs };

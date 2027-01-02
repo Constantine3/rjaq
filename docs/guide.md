@@ -13,6 +13,13 @@ and compare output, diagnostics and exit status. Use the [script upgrade guide](
 to check byte-sensitive workflows. Report [suspected upstream bugs](compatibility.md#upstream-bugs)
 with a minimal safe example.
 
+For incident response, filter by time window and service in the logging
+platform first. Use rjaq offline on a local JSONL export, typically a few
+hundred MB to several GB. Check stderr and the exit status before trusting
+partial results. A streaming filter can still retain a large record or many
+distinct keys. Until Rattle is production ready, run in a restricted
+environment and keep rjaq out of live request handling.
+
 ## Installation
 
 ### Homebrew on Linux
@@ -77,13 +84,22 @@ and `format` require rjaq 0.16.0 or later.
 Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
 `.`. Standard input supplies the values when no file is given. JSON is
 pretty printed by default. Pass `-c` for compact records, `-r` for raw
-strings and `-n` to run once on null per file (once for standard input).
+strings and `-n` to run once on null for a stream of JSON inputs.
 Use `--help` to see all options.
 
 The evaluator supports streams, recursive definitions, filter parameters,
 lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
 `include` and `import`. Use `-f` to run a filter file.
+
+rjaq limits nested function calls, argument bindings and recursive
+update steps to 256 active frames. The evaluator also limits each
+recursive filter to 16,384 pending comma branches. A function with
+arguments can use several frames per call. Exceeding either limit
+raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for
+accumulation or tail recursion for loops. A self call that the
+evaluator can restart in place reuses the frame. This limit does
+not stop an infinite tail loop.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
@@ -96,8 +112,12 @@ least 309 decimal digits, a nonzero divisor gives the exact ratio rounded
 once to binary64 (nearest, ties to even). For example, scaling both 5 and
 4 by `10^400` still gives 1.25. Subnormal results are retained. A true
 underflow can give signed zero and overflow can give infinity. Smaller
-operands, mixed floating-point division and division by zero still convert
-each operand to binary64 first.
+operands and mixed floating-point division convert each operand to
+binary64 first. A zero divisor raises an evaluation error. Use
+`try (1 / .) catch null` to emit a placeholder instead.
+JSON output converts NaN to `null` and infinity to the largest finite
+binary64 value of the same sign. To distinguish these in logs, test
+with `isnan` or `isinfinite` before formatting.
 
 ```sh
 printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
@@ -313,11 +333,13 @@ digit 0 (`\0`).
 
 ### Evaluate files separately or together
 
-With `-n`, each file starts a new evaluation. In rjaq 0.17.0 the first
-reduction below prints one sum per file. With these newline-terminated
-records jq 1.8.2 prints a single `33`. For one total in rjaq, emit each
-JSON value on its own line and feed that stream to one reduction. This
-also separates records when a file lacks a final newline.
+With JSON files, `-n` runs the filter once. `inputs` reads the files in
+argument order, opening each only when needed. `-s` collects the same
+stream in one array. Use `-` to read stdin at a specific position.
+If a file ends without LF, rjaq follows the [upstream JSON boundary
+fix](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L338-L347).
+jq 1.8.2 can combine adjacent numbers into one. `-Rs` concatenates raw
+bytes without inserting separators. For separate totals, run once per file.
 
 Run in a temporary directory.
 
@@ -325,13 +347,16 @@ Run in a temporary directory.
 printf '11\n' > first.json
 printf '22\n' > second.json
 rjaq -nc 'reduce inputs as $n (0; . + $n)' first.json second.json
+# 33
+rjaq -cs . first.json second.json
+# [11,22]
+for f in first.json second.json; do rjaq -cs add "$f"; done
 # 11
 # 22
-rjaq -c . first.json second.json | rjaq -nc 'reduce inputs as $n (0; . + $n)'
-# 33
 ```
 
-`-s` collects values per file. A single YAML document becomes an array,
+`-i` and formats other than JSON and raw input retain separate file boundaries.
+With `-s`, a single YAML document becomes an array,
 but a TOML document stays an object whether selected by a `.toml` filename
 or by `--from toml`. Use `[.]` to wrap it in a one-element array.
 
@@ -412,7 +437,14 @@ a symlink to the parent directory. A distinct hard link or a symlink in
 the final path component is a separate directory entry. If a later file
 fails during processing, earlier replacements remain in place.
 
-With `-e`, the last value emitted **across all inputs** determines the
+When reading JSON records and writing to stdout, an evaluation error
+stops work on that record. Earlier output stays visible and the next
+record still runs. For example, `printf '2\n0\n3\n' | rjaq -c '6 / .'`
+prints `3` and `2`, reports line 2 on stderr and exits with status 5.
+Use `try (6 / .) catch null` for an explicit fallback. Invalid JSON
+still stops the reader. A failed `-i` or `-o` replacement is discarded.
+
+On success with `-e`, the last value emitted **across all inputs** determines the
 status. A final `false` or `null` gives 1, any other value gives 0, and
 no output at all gives 4. A fully filtered last file leaves the previous
 result in effect.
@@ -823,8 +855,8 @@ IDs and numeric `seq` values. The last snapshot wins a tie.
 rjaq -cs --max-groups 10000 -f examples/ai/trace-latest.jq examples/ai/trace.jsonl
 ```
 
-`--max-groups` limits distinct keys in the first streaming table per file.
-A new key beyond the limit returns status 5 without a partial summary for that file.
+`--max-groups` limits distinct keys in the first streaming table across the input stream.
+A new key beyond the limit returns status 5 without a partial summary.
 [Grouping examples](grouping.md#out-of-order-traces-and-group-limits) cover retries,
 token usage, OpenTelemetry and MCP.
 
@@ -832,7 +864,8 @@ token usage, OpenTelemetry and MCP.
 
 Use `--max-group-bytes` to limit memory charged to grouping buffers.
 The process can use more memory. This example allows 4 MiB and writes
-one JSON statistics record per successful input file to stderr.
+one JSON statistics record per successful aggregation to stderr. A joined
+stream uses `"<multiple>"` as the file name.
 
 ```sh
 rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq examples/ai/trace.jsonl

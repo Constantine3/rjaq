@@ -75,7 +75,7 @@ MUTANTS = [
     ("recursion", "stale-locals", "*locals = bound;", "if !bound.is_empty() { *locals = bound; }"),
     ("catch", "swallowed-break", "_ => body,", "Err(Signal::Break(_)) => Ok(()),\n        _ => body,"),
     ("protected", "bypassed-product", "Signal::Break(id) => try_emit(id, downstream, jump),",
-     "Signal::Break(id) => { *downstream = true; Err(Signal::Break(id)) }"),
+     "Signal::Break(_) => { *downstream = false; Ok(()) }"),
     ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
     ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
     ("update", "shifted-deletion", "items.remove(index);", "items.remove(index.saturating_sub(1));"),
@@ -169,7 +169,7 @@ def stale_accumulator(project, env):
     query = "reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)"
     result = subprocess.run([project / "reduce-mutant", "-c", query], input=b"null\n", capture_output=True,
                             cwd=project, env=env, timeout=10)
-    if (result.returncode, result.stdout, result.stderr) != (0, b"2\n-2\n", b""):
+    if (result.returncode, result.stdout, result.stderr) != (0, b"0\n", b""):
         raise ValueError(f"the next row did not receive the stale accumulator: {result}")
 
 
@@ -193,19 +193,22 @@ def swallowed_break(project, env):
 
 def bypassed_product(project, env):
     build_rejected(project, env, "protected-mutant")
-    query = "label $o | ((try break $o catch 9) + empty),42"
-    result = subprocess.run([project / "protected-mutant", "-ce", query], input=b"10\n", capture_output=True,
-                            cwd=project, env=env, timeout=10)
-    if (result.returncode, result.stdout, result.stderr) != (4, b"", b""):
-        raise ValueError(f"expected the bypassed product to lose 42: {result}")
+    # Put the jump in the right operand, which jq evaluates first. Rethrow
+    # from the handler so jq 1.8.2 and versions with the lexical jump fix agree.
+    query = "label $o | (1 + (try (2,break $o) catch break $o)),42"
+    for binary, expected in [(ROOT / "bazel-bin/rjaq", b"3\n"), (project / "protected-mutant", b"3\n42\n")]:
+        result = subprocess.run([binary, "-ce", query], input=b"10\n", capture_output=True,
+                                cwd=project, env=env, timeout=10)
+        if (result.returncode, result.stdout, result.stderr) != (0, expected, b""):
+            raise ValueError(f"expected {expected!r} from the protected product: {result}")
 
 
 def shifted_deletion(project, env):
     # Both implementations succeed and emit one array of the same length.
     build_rejected(project, env, "update-mutant")
-    result = subprocess.run([project / "update-mutant", "-c", "(.[0],.[1]) |= empty"],
+    result = subprocess.run([project / "update-mutant", "-c", ".[1] |= empty"],
                             input=b"[10,20,30,40]\n", capture_output=True, cwd=project, env=env, timeout=10)
-    if (result.returncode, result.stdout, result.stderr) != (0, b"[30,40]\n", b""):
+    if (result.returncode, result.stdout, result.stderr) != (0, b"[20,30,40]\n", b""):
         raise ValueError(f"expected the shifted edit to delete the previous slot: {result}")
 
 
@@ -224,7 +227,7 @@ def key_as_input(project, env):
     for query in ("7 as $x | .[(0,1)] | . + $x", "7 as $x | (0,1) as $i | .[$i] | . + $x"):
         run = subprocess.run(["./key-as-input", "-c", query], cwd=project, env=env, input=b"[10,20]\n",
                              capture_output=True, timeout=10)
-        if (run.returncode, run.stdout, run.stderr) != (5, b"", b"Error: cannot index 0 with 0\n"):
+        if (run.returncode, run.stdout, run.stderr) != (5, b"", b"jq: error (at <stdin>:1): Cannot index number with number (0)\n"):
             raise ValueError(f"expected the key to replace the original input for {query!r}: {run}")
 
 

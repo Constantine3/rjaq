@@ -49,14 +49,17 @@ def field_defaults():
         ]:
             yield f"default-{rhs}-{name}", ["-e"], query, data, 0 if out else 4, out, b""
         for name, data, out, message in [
-            ("parent", b'{"usage":7}', b"", b'cannot index 7 with "total"'),
-            ("array", b'{"usage":[]}', b"", b'cannot index [] with "total"'),
+            ("parent", b'{"usage":7}', b"", b'Cannot index number with string ("total")'),
+            ("array", b'{"usage":[]}', b"", b'Cannot index array with string ("total")'),
             ("escape", br'{"usage":{"total":314,"bad":"\q"}}', b"",
              b"input starting at line 1: invalid string escape at byte 30"),
             ("late", b'{"usage":{"total":0}}\n{"usage":{"total":314},"bad":', b"0\n",
-             b"input starting at line 2: expected JSON value at byte 29"),
+             b"Unfinished JSON term at EOF at line 2, column 29"),
         ]:
-            yield f"default-{rhs}-{name}", [], query, data, 5, out, b"Error: " + message + b"\n"
+            prefix = b"jq: error (at <stdin>:1): " if name in ("parent", "array") else b"Error: "
+            if name == "late":
+                prefix = b"jq: parse error: "
+            yield f"default-{rhs}-{name}", [], query, data, 5, out, prefix + message + b"\n"
 
     # Moving // through a pipe changes which record the fallback sees.
     for name, query, out in [

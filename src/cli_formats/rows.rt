@@ -480,7 +480,7 @@ fn log_pair(out: &mut Vec<u8>, key: &[u8], value: &Value) -> Result<(), String> 
         Value::Str(s) => log_string(out, s.as_bytes())?,
         Value::Raw(b) => log_string(out, b)?,
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Decimal(_)
-        | Value::Float(_) | Value::Big(_) => json::append_json(out, value),
+        | Value::Float(_) | Value::Big(_) => json::append_json(out, value, json::NumberStyle::Xjon),
         _ => return Err("expected scalar logfmt value".to_string()),
     }
     Ok(())

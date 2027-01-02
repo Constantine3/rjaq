@@ -42,9 +42,21 @@ struct Program {
     printer: output::Printer,
 }
 
+#[derive(Drop)]
+struct Location {
+    path: String,
+    line: runtime::InputLine,
+    active: Option<runtime::InputFileName>,
+    structured: bool,
+}
+
 // Count TOML results (even an empty table) per staged file.
 #[derive(Drop)]
 struct FileResults<'a> {
+    failed: bool,
+    location: Option<Location>,
+    // Native differential checks capture the stream. The CLI never accumulates it.
+    diagnostics: Option<String>,
     last: i32,
     toml_path: Option<&'a str>,
     count: usize,
@@ -52,7 +64,49 @@ struct FileResults<'a> {
 
 impl<'a> FileResults<'a> {
     fn new(toml_path: Option<&'a str>) -> Self {
-        Self { last: 4, toml_path, count: 0 }
+        Self { last: 4, toml_path, count: 0, failed: false, location: None, diagnostics: None }
+    }
+
+    // Only a filter failure can be recovered. Read, write, resource and
+    // control-flow signals terminate the driver, including an explicit halt.
+    #[unconfined]
+    fn evaluation(&mut self, failure: Failure, kind: runtime::Fault) -> Result<(), Failure> {
+        let Some(location) = &self.location else { return Err(failure); };
+        let (code, message) = failure;
+        if code != 5 { return Err((code, message)); }
+        let mut path = location.path.as_str();
+        let file = location.active.as_ref().map(|x| x.borrow().name.clone());
+        if let Some(Value::Str(name)) = &file { path = name; }
+        let diagnostic = if location.structured {
+            let mut report = Diagnostic::new();
+            report.category = "evaluation";
+            report.file = Some(path.to_string());
+            report.render(code, &message)
+        } else {
+            let at = match location.line.line.get() {
+                Some(n) => format!("{}:{}", path, n),
+                None => "<unknown>".to_string(),
+            };
+            let detail = if matches!(kind, runtime::Fault::Value) { " (not a string)" } else { "" };
+            format!("jq: error (at {}){}: {}", at, detail, message)
+        };
+        if let Some(log) = &mut self.diagnostics {
+            log.push_str(&diagnostic);
+            log.push('\n');
+        } else {
+            writeln!(io::stderr().lock(), "{}", diagnostic).map_err(output_error)?;
+        }
+        self.failed = true;
+        Ok(())
+    }
+
+    // A successful later record must not hide an earlier failure.
+    #[total]
+    fn complete(&self, last: i32) -> Result<i32, Failure>
+        ensures clean { self.now.failed ≡ false → result ≡ Ok last }
+        ensures failed { self.now.failed ≡ true → result ≡ Err (pos 5 , []) }
+    {
+        if self.failed { Err((5, String::new())) } else { Ok(last) }
     }
 
     fn record<'b>(
@@ -73,7 +127,22 @@ impl<'a> FileResults<'a> {
         Ok(record)
     }
 
+    #[unconfined]
     fn error(&self, input: Option<&str>, opts: &Options, report: &mut Diagnostic, e: Failure) -> Failure {
+        if !opts.json_errors && e.0 == 5 && !e.1.is_empty()
+            && let Some(location) = &self.location
+            && let Some((raw, message, line)) = location.line.parse.borrow_mut().take() && raw == e.1
+            && (!opts.null_input || line.is_some())
+        {
+            if let Some(n) = line {
+                let file = location.active.as_ref().map(|x| x.borrow().name.clone());
+                let path = match &file { Some(Value::Str(s)) => s, _ => &location.path };
+                eprintln!("jq: error (at {}:{}): {}", path, n, message);
+            } else {
+                eprintln!("jq: parse error: {}", message);
+            }
+            return (5, String::new());
+        }
         if let Some(dest) = self.toml_path && self.count > 1 {
             // The failure belongs to the destination, even across inputs.
             *report = Diagnostic::new();
@@ -84,8 +153,82 @@ impl<'a> FileResults<'a> {
     }
 }
 
+// jq consumes one stream for -s and invokes -n once. Open files lazily:
+// first(inputs) need not touch a later operand or wait for its writer.
+// Match the upstream correction for adjacent unterminated JSON tokens.
+#[derive(Drop)]
+struct Joined {
+    remaining: Vec<String>,
+    active: runtime::InputFileName,
+    file: Option<fs::File>,
+    stdin: bool,
+    json: bool,
+    boundary: bool,
+    lines: usize,
+}
+
+// Never add a delimiter to raw bytes or after the last file.
+#[total]
+fn join_boundary(json: bool, more: bool, last: u8) -> bool
+    ensures raw { json ≡ false → result ≡ false }
+    ensures last_file { more ≡ false → result ≡ false }
+    ensures separated { last ≡ 10 → result ≡ false }
+    ensures required { json ≡ true → more ≡ true → last ≢ 10 → result ≡ true }
+{
+    json && more && last != b'\n'
+}
+
+#[test]
+fn join_only_unterminated_json_operands() {
+    assert!(join_boundary(true, true, b'2'));
+    assert!(!join_boundary(true, true, b'\n'));
+    assert!(!join_boundary(true, false, b'2'));
+    assert!(!join_boundary(false, true, b'2'));
+}
+
+impl Read for Joined {
+    #[unconfined]
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if bytes.is_empty() { return Ok(0); }
+        loop {
+            if !self.stdin && self.file.is_none() {
+                let Some(path) = self.remaining.pop() else { return Ok(0); };
+                self.stdin = path == "-";
+                *self.active.borrow_mut() = runtime::Operand {
+                    name: Value::Str(if self.stdin { "<stdin>".to_string() } else { path.clone() }),
+                    lines: self.lines,
+                };
+                if !self.stdin { self.file = Some(fs::File::open(&path)?); }
+            }
+            let count = match &mut self.file {
+                Some(file) => file.read(bytes)?,
+                None => io::stdin().read(bytes)?,
+            };
+            if count > 0 {
+                if let Some(part) = bytes.get(..count) && let Some(&last) = part.last() {
+                    let more = !self.remaining.is_empty();
+                    self.boundary = join_boundary(self.json, more, last);
+                    if self.json && more {
+                        self.lines = self.lines.saturating_add(part.iter().filter(|b| **b == b'\n').count());
+                    }
+                }
+                return Ok(count);
+            }
+            self.file = None;
+            self.stdin = false;
+            if self.boundary && let Some(first) = bytes.first_mut() {
+                self.boundary = false;
+                *first = b'\n';
+                self.lines = self.lines.saturating_add(1);
+                return Ok(1);
+            }
+        }
+    }
+}
+
 #[derive(Drop)]
 struct InputFile<'a> {
+    active: Option<runtime::InputFileName>,
     path: &'a str,
     format: &'a str,
     opts: &'a Options,
@@ -162,6 +305,9 @@ impl Program {
     ) -> Result<usize, Failure> {
         let mut emitted = 0usize;
         let mut buffer = Vec::new();
+        runtime.fault.set(None);
+        runtime.plain.set(status.location.as_ref().is_some_and(|source| !source.structured));
+        if let Some(loc) = &status.location { loc.line.from_filter.set(!loc.structured); }
         let halted = eval::run_cli(expr, input, runtime, &mut |value| {
             let (bytes, end) = status.record(&self.printer, value, &mut buffer)?;
             out.write_all(bytes)
@@ -174,12 +320,19 @@ impl Program {
             emitted = emitted.saturating_add(1);
             Ok(())
         });
+        if let Some(loc) = &status.location { loc.line.from_filter.set(false); }
         // Flush even when a later step failed, before reporting its error
         // or reading the next input record from a still-open pipe.
         if batch {
             out.flush().map_err(output_error)?;
         }
-        let halted = halted?;
+        let halted = match halted {
+            Err(failure) if let Some(kind) = runtime.fault.get() => {
+                status.evaluation(failure, kind)?;
+                return Ok(emitted);
+            }
+            other => other?,
+        };
         // A halt must unwind the output transaction, including halt(0).
         if let Some(exit) = halted {
             return Err((exit, String::new()));
@@ -194,7 +347,7 @@ impl Program {
         vars.push(("#input_filename".to_string(), Value::Str(path.to_string())));
         let format = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(path));
         let plan = planner::choose(&self.expr, &vars, format, opts)?;
-        Ok(InputFile { path, format, opts, vars, plan })
+        Ok(InputFile { active: None, path, format, opts, vars, plan })
     }
 
     fn checked_plan<'a>(
@@ -275,8 +428,17 @@ impl Program {
         status: &mut FileResults<'_>,
     ) -> Result<i32, Failure> {
         use planner::{Input, Plan};
-        let InputFile { path, format, opts, vars, plan } = file;
+        let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
+        json.operand = active.clone();
+        // Transactional output cannot commit after any record fails.
+        status.location = if format == "json" && !opts.in_place && opts.output.is_none()
+            && !opts.stream && !opts.seq
+        {
+            let line = std::rc::Rc::new(runtime::InputPosition::default());
+            json.jq_line = Some(line.clone());
+            Some(Location { path: path.to_string(), active: active.clone(), line, structured: opts.json_errors })
+        } else { None };
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
         if opts.json_errors {
@@ -306,15 +468,22 @@ impl Program {
             }
             Plan::Aggregate { keys, mut plan, tail, .. } => {
                 use json::ArraySink;
-                let runtime = Runtime::new(vars, Vec::new());
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.active = active;
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
                         let temp = std::env::var("TMPDIR").unwrap_or_default();
                         let dir = opts.spill_dir.as_deref().unwrap_or(if temp.is_empty() { "/tmp" } else { &temp });
                         let budget = aggregate::Budget { limit, dir, no_spill: opts.no_spill, stats: &stats, later: false };
-                        match plan.bounded(&mut json, budget, tail, &runtime, &self.printer)
-                            .map_err(|e| report.group_failure(e))? {
+                        let result = match plan.bounded(&mut json, budget, tail, &runtime, &self.printer) {
+                            Err(e) if !json.read_failed && e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                return Ok(status.last);
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?,
+                        };
+                        match result {
                             aggregate::ResultSet::Apply(value, tail) => {
                                 let mut sink = Counted { out, stats: &stats };
                                 let rows = self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value,
@@ -325,20 +494,36 @@ impl Program {
                                 status.last = stage.commit(budget, out).map_err(|e| report.group_failure(e))?;
                             }
                         }
-                        if opts.group_stats { stats.report(limit, opts.json_errors, path, strategy); }
+                        if opts.group_stats && !status.failed {
+                            let label = if opts.files.len() > 1 && runtime.active.is_some() { "<multiple>" } else { path };
+                            stats.report(limit, opts.json_errors, label, strategy);
+                        }
                         return Ok(status.last);
                     }
                     let value = {
                         plan.read_slurp(&mut json)?;
-                        plan.finish().map_err(|e| report.group_failure(e))?
-                            .ok_or((5, "missing slurp result".to_string()))?
+                        match plan.finish() {
+                            Err(e) if e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                return Ok(status.last);
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?
+                                .ok_or((5, "missing slurp result".to_string()))?,
+                        }
                     };
                     self.apply(tail.unwrap_or(&parser::Expr::Id), &runtime, &value, out, status, false)?;
                 } else {
                     while let Some(row) = json.read_fold(&keys, &mut plan)? {
                         // A missing field, scalar or object still needs the
                         // ordinary filter, including its type diagnostics.
-                        match plan.finish().map_err(|e| report.group_failure(e))? {
+                        let next = match plan.finish() {
+                            Err(e) if e.code.is_none() => {
+                                status.evaluation(report.group_failure(e), runtime::Fault::Text)?;
+                                continue;
+                            }
+                            other => other.map_err(|e| report.group_failure(e))?,
+                        };
+                        match next {
                             Some(v) => self.apply(&parser::Expr::Id, &runtime, &v, out, status, false)?,
                             None => self.apply(&self.expr, &runtime, &row, out, status, false)?,
                         };
@@ -348,7 +533,8 @@ impl Program {
             }
             Plan::Summary(mut root) => {
                 use json::ArraySink;
-                let runtime = Runtime::new(vars, Vec::new());
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.active = active;
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -356,11 +542,23 @@ impl Program {
                             batch.push(&item);
                         }
                     }
-                    let value = root.finish(&self.expr, &Value::Null, &runtime)?;
+                    let value = match root.finish(&self.expr, &Value::Null, &runtime) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            status.evaluation(e, runtime::Fault::Text)?;
+                            return Ok(status.last);
+                        }
+                    };
                     self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                 } else {
                     while let Some(row) = json.read_summary(&mut root)? {
-                        let value = root.finish(&self.expr, &row, &runtime)?;
+                        let value = match root.finish(&self.expr, &row, &runtime) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                status.evaluation(e, runtime::Fault::Text)?;
+                                continue;
+                            }
+                        };
                         self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                     }
                 }
@@ -394,6 +592,7 @@ impl Program {
         };
         let stream = Records { reader: json, mode, format: format.to_string(), row_limit };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
+        runtime.active = active;
         runtime.null_input = opts.null_input;
         runtime.input_log = report.input.clone();
         // The row limit, like the JSON reader, records its own coordinates.
@@ -431,13 +630,51 @@ impl Program {
         let mut status = 4;
         let destination = opts.output.as_deref().and_then(|path| self.printer.document(path));
         let mut results = FileResults::new(destination);
+        // Non-jq formats keep their document and row framing. An in-place
+        // replacement always gets a separate transaction and input stream.
+        let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
+        let encoding = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(first));
+        if !opts.in_place && (opts.null_input || (opts.slurp && opts.files.len() > 1)
+            || opts.files.iter().any(|name| name == "-"))
+            && matches!(encoding, "json" | "raw")
+            && (opts.from.is_some() || opts.files.iter().all(|f| cli_formats::infer(f) == encoding))
+        {
+            let mut file = self.checked_plan(first, opts, report)?;
+            let active = std::rc::Rc::new(std::cell::RefCell::new(runtime::Operand {
+                name: Value::Null, lines: 0,
+            }));
+            file.active = Some(active.clone());
+            let mut remaining = opts.files.clone();
+            if remaining.is_empty() { remaining.push("-".to_string()); }
+            remaining.reverse();
+            let input = Joined {
+                remaining, active: active.clone(), file: None, stdin: false,
+                json: encoding == "json", boundary: false, lines: 0,
+            };
+            if opts.json_errors {
+                report.input = InputLog::enabled();
+                report.file = Some(first.to_string());
+            }
+            return self.execute(BufReader::new(input), file, out, report, &mut results)
+                .map_err(|e| {
+                    let name = active.borrow();
+                    let path = match &name.name {
+                        Value::Str(s) if s != "<stdin>" => Some(s.as_str()),
+                        _ => None,
+                    };
+                    if opts.json_errors && let Value::Str(s) = &name.name { report.file = Some(s.clone()); }
+                    results.error(path, opts, report, e)
+                }).and_then(|last| results.complete(last));
+        }
         if opts.files.is_empty() {
             return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out, report, &mut results)
-                .map_err(|e| results.error(None, opts, report, e));
+                .map_err(|e| results.error(None, opts, report, e))
+                .and_then(|last| results.complete(last));
         }
         for file in &opts.files {
             let path = file.as_str();
             // All inputs share -o, but each -i replacement is independent.
+            results.location = None;
             if opts.in_place { results = FileResults::new(self.printer.document(path)); }
             let mut run = |sink: &mut dyn Write| {
                 let input = fs::File::open(path).map_err(io_error)?;
@@ -451,7 +688,7 @@ impl Program {
             .map_err(|e| results.error(Some(path), opts, report, e))?;
             status = file_exit_status(status, file_status);
         }
-        Ok(status)
+        results.complete(status)
     }
 }
 

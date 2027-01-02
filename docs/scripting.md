@@ -84,8 +84,8 @@ printf '1\n[1,]\n' | rjaq --json-errors -c .
 - **Status.** With `-e`, a final false or null gives 1, no result gives 4
   and any other final value gives 0. Earlier results remain on stdout.
   See `test_exit_status_across_files` in the [flag tests](../tests/flags.py).
-- **Files.** Both `-n` and `-s` work per file. For JSON, expect `[1,2]` and
-  `[3]` on separate lines in argument order. With TOML, `-s` keeps the
+- **Files.** JSON inputs form one stream. Use `-n` to run once, or `-s` to
+  collect `[1,2,3]` in argument order. With TOML, `-s` keeps the
   document as an object. Use `[.]` for a one-element array.
   The malformed second record exits 5 and leaves
   `keep.json` at `9` plus LF. With `-i`, an earlier successful replacement
@@ -367,13 +367,9 @@ runner keep their own behavior. See the [compatibility notes](compatibility.md#s
 
 ## Standard input and a lone dash
 
-Among file names, or after `--args`, rjaq skips a lone `-` without a message.
-With no input files it still reads stdin. If a file is named too, the piped
-records are not read. The usual exit status rules for files, filters and `-e`
-still apply.
-
-Once the filter is given, a `-` after `--` counts as a file named `-`, or as a
-string for `--args`. For example, `rjaq -c . -- -` reads the file named `-`.
+Use `-` as a file operand to read stdin in argument order. Use `./-` to
+read an actual file called `-`. This also applies after `--`. With `--args`,
+a dash after the filter is a positional string.
 In `rjaq -c -- -` the dash is the filter, so compilation fails with status 3.
 Run these examples in an empty directory.
 
@@ -381,6 +377,7 @@ Run these examples in an empty directory.
 echo 23 > a.json
 echo 42 > ./-
 echo 7 | rjaq -c . - a.json
+# 7
 # 23
 echo 7 | rjaq -c . /dev/stdin a.json
 # 7
@@ -391,23 +388,8 @@ rjaq -nc --args '$ARGS.positional' -- -
 # ["-"]
 ```
 
-jq 1.8.2 treats `-` differently, so check scripts that you port from it.
-With `7` on stdin and the two files above, each command exits with status 0
-and prints:
-
-| Arguments | rjaq | jq |
-| --- | --- | --- |
-| `-c . -` | `7` | `7` |
-| `-c . - a.json` | `23` | `7`, `23` |
-| `-c . -- -` | `42` | `7` |
-| `-c . ./-` | `42` | `42` |
-| `-nc --args '$ARGS.positional' -` | `[]` | `["-"]` |
-| `-nc --args '$ARGS.positional' -- -` | `["-"]` | `["-"]` |
-
-To read stdin together with files, replace `-` with `/dev/stdin`. Write `./-`
-for a file named `-`, and put `--` after the filter to pass the string `-`.
-Each of these gives the same result in jq. The [option tests](../tests/flags.py)
-pin the rjaq results for a lone `-`.
+The [option tests](../tests/flags.py) check the input order and the distinction
+between `-` and `./-`, including in-place edits.
 
 ## Preflight and diagnostics from 0.17.0
 

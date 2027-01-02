@@ -31,7 +31,7 @@ impl Replay {
     #[unconfined]
     fn write(&mut self, b: Budget<'_>, value: &Value) -> Result<(), Failure> {
         let mut bytes = Vec::new();
-        json::append_json(&mut bytes, value);
+        json::append_json(&mut bytes, value, json::NumberStyle::Xjon);
         if self.reverse {
             bytes.extend_from_bytes(&bytes.len().to_le_bytes());
         } else {

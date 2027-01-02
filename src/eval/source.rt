@@ -124,9 +124,7 @@ impl<'a> Values<'a> {
         // Direct input reads before the initializer. A failed read exhausts
         // the cursor, so the initializer might never yield a seed for get().
         if matches!(first, Expr::Call(n, xs) if n == "input" && xs.is_empty() && !env.shadows(n, 0)) {
-            if let Some(value) = env.next_input()? {
-                source.seen.push(value);
-            }
+            source.seen.push(env.next_input()?.ok_or_else(|| "break".to_string())?);
         } else {
             source.todo.push(Part::Filter(first));
         }

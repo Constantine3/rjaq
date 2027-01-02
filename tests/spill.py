@@ -235,7 +235,7 @@ def grouped_sum_projection(root):
             code, output, err = run(data, query, *flags)
             assert (code, output, json.loads(err)["code"]) == (5, b"", "group_budget_exceeded")
         bad = b'{"run":1,"response":{"usage":true}}\n'
-        failed(run(bad, query, *flags), 5, b"cannot index")
+        failed(run(bad, query, *flags), 5, b"Cannot index")
         for data in [br'{"response":{"usage":{"body":"\q"}}}', bad + b'{"run":[1,]}']:
             code, output, err = run(data, query, *flags)
             assert (code, output, json.loads(err)["code"]) == (5, b"", "invalid_input")
@@ -257,7 +257,8 @@ def staged_errors(root):
                 category = "io" if status == 2 else "evaluation"
                 assert (event["status"], event["category"]) == (status, category), event
                 assert event.get("code") == code and ("code" in event) == (code is not None), event
-                assert plain == f"Error: {event['message']}\n".encode()
+                label = f"jq: error (at <stdin>:{len(rows.splitlines())})" if status == 5 and not code else "Error"
+                assert plain == f"{label}: {event['message']}\n".encode(), plain
             else:
                 plain = result[2]
                 assert message in plain and len(plain.splitlines()) == 1, plain
@@ -298,7 +299,7 @@ def staged_errors(root):
     indexed = wire([dict(k=1, v=dict(s="\0")), dict(k=2, v=False)])
     third = wire([dict(k=1, v="\0"), dict(k=2), dict(k=3)])
     for limit, policy in ((1024, []), (1 << 20, ["--no-spill"])):
-        check(indexed, limit, b'cannot index false with "s"', "--raw-output0", *policy,
+        check(indexed, limit, b'Cannot index boolean with string ("s")', "--raw-output0", *policy,
               expr="group_by(.k) | map(.[0].v.s) | .[]")
         check(third, limit, b"--max-groups 2", "--raw-output0", "--max-groups", "2", *policy,
               expr="group_by(.k) | map(.[0].v) | .[]", code="group_limit_exceeded")
@@ -634,14 +635,15 @@ def accounting(root):
     failed(run(rows, q, "--max-group-bytes", "2048"), 5, b"group accumulator")
     failed(run(rows, "group_by(.k) | map(.[0].k)", "--max-group-bytes", "1024",
                "--group-stats", file_limit=7), 2, b"group spill")
-    # Each file gets a fresh ledger and exactly one JSON diagnostic.
+    # Both operands share one ledger, including when the same file repeats.
     f = root / "trace.jsonl"
     f.write_bytes(b"1 2 3")
     result = subprocess.run([program, "-cs", "--max-group-bytes", "4096", "--group-stats",
                              "group_by(.)|map(length)", f, f], capture_output=True, check=True)
     f.unlink()
-    first, second = map(json.loads, result.stderr.splitlines())
-    assert first == second and first["output_bytes"] * 2 == len(result.stdout)
+    stats = json.loads(result.stderr)
+    assert stats["file"] == "<multiple>" and stats["input_rows"] == 6 and stats["group_count"] == 3
+    assert result.stdout == b"[2,2,2]\n" and stats["output_bytes"] == len(result.stdout)
     assert not list(root.iterdir())
 
 

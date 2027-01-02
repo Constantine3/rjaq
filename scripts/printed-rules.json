@@ -63,7 +63,7 @@
         {"id": "eval.break", "issue": 854, "meaning": "Emit a jump to a bound label", "status": "open"},
         {"id": "eval.if", "issue": 850, "meaning": "Select a branch by truthiness", "status": "open"},
         {"id": "eval.position", "issue": 851, "meaning": "Read a required or optional position", "status": "partial", "limit": "#881 checks a prepared key read only"},
-        {"id": "eval.reduce", "issue": 853, "meaning": "Reduce from the input", "status": "partial", "limit": "#821 covers finite direct branches only"},
+        {"id": "eval.reduce", "issue": 853, "meaning": "Reduce from the input", "status": "partial", "limit": "#821 covers one accumulator callback. The historical branching model differs from jq."},
         {"id": "eval.foreach", "issue": 853, "meaning": "Project intermediate fold states", "status": "open"},
         {"id": "eval.definition", "issue": 847, "meaning": "Introduce a recursive filter definition", "status": "partial", "limit": "#826 assumes a resolved nullary tail call with a decreasing measure"},
         {"id": "eval.call", "issue": 847, "meaning": "Call a filter with filter arguments", "status": "partial", "limit": "#826 excludes general arguments and recursion"},

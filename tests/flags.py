@@ -50,7 +50,7 @@ class Flags(unittest.TestCase):
                 result = subprocess.run([self.program, "-c", query], input=b"10\n",
                                         capture_output=True, timeout=10)
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (5, b"11\n", b'Error: "E"\n'))
+                                 (5, b"11\n", b'jq: error (at <stdin>:1): E\n'))
 
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
@@ -77,9 +77,9 @@ class Flags(unittest.TestCase):
     def test_delpaths_array_index_order(self):
         data = b"[[0,1,2,3,4,5,6,7,8,9]]\n"
         for query, expected in [
-            ("delpaths([[0,4],[0,6]])", b"[[0,1,2,3,5,6,8,9]]\n"),
+            ("delpaths([[0,4],[0,6]])", b"[[0,1,2,3,5,7,8,9]]\n"),
             ("delpaths([[0,6],[0,4]])", b"[[0,1,2,3,5,7,8,9]]\n"),
-            ("delpaths([[0,4],[0,4]])", b"[[0,1,2,3,6,7,8,9]]\n"),
+            ("delpaths([[0,4],[0,4]])", b"[[0,1,2,3,5,6,7,8,9]]\n"),
         ]:
             self.check(["-c", query], data, expected)
             self.check(["-c", f". as $saved | {query} | ., $saved"], data, expected + data)
@@ -131,7 +131,7 @@ class Flags(unittest.TestCase):
             result = subprocess.run([self.program, "-ce", expr], input=b"13\n",
                                     capture_output=True, timeout=10)
             self.assertEqual((result.returncode, result.stdout, result.stderr),
-                             (5, prefix, b'Error: "bad"\n'))
+                             (5, prefix, b'jq: error (at <stdin>:1): bad\n'))
         self.check(["-nc", 'try [(1,error("bad"),input)] catch .,input'], b"11\n", b'"bad"\n11\n')
         self.check(["-nce", 'label $out | [(1,break $out,2)],9'], status=4, quiet=True)
 
@@ -155,36 +155,45 @@ class Flags(unittest.TestCase):
         self.check(["-nc", query], b'{"b":false,"a":1,"c":null} 1000 1001 1002',
                    b'[{"b":[false,1000],"a":[1,1001]},1002]\n')
 
-    def test_unpaired_foreach_projection_keeps_updated_state(self):
+    def test_empty_right_stream_skips_foreach_projection(self):
         score = '(foreach ("x",1) as $n (0; .+1; .+$n))'
         self.check(["-nc", f"[first({score} * (input // empty)),[inputs]]"],
-                   b"null 2 4", b"[6,[4]]\n")
+                   b"null 2 4", b"[[2,4]]\n")
         self.check(["-nc", "[{x:" + score + ",k:(input // empty)},[inputs]]"],
                    b"null 2 4", b'[{"x":3,"k":2},[4]]\n')
 
     def test_products_keep_attempted_reads(self):
         bad = b"{}\n{"
-        msg = b"input starting at line 2: expected JSON value at byte 1"
+        msg = b"Unfinished JSON term at EOF at line 2, column 1"
         for op in [
-            "input + empty", "inputs + empty", "select(input) + empty",
-            "(if input then . else empty end) + empty",
+            "empty + input", "empty + inputs", "empty + select(input)",
+            "empty + (if input then . else empty end)",
             "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
-            "1 + (input + empty)",
+            "1 + (empty + input)",
             # A literal-key prefix evaluates single fields without each.
-            "{a:[input],b:empty}", "({a:[inputs]} + empty)",
+            "{a:[input],b:empty}", "(empty + {a:[inputs]})",
             "{a:([1] | map(input)),b:empty}", "{a:(10 | .[0]),b:[input],c:empty}",
         ]:
             with self.subTest(op=op):
                 result = subprocess.run([self.program, "-ce", f"({op}),42"],
                                         input=bad, capture_output=True, timeout=10)
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (5, b"", b"Error: " + msg + b"\n"))
-        # The filter never attempts the read. The next outer iteration
-        # sees the malformed record after the first output is committed.
-        self.check(["-ce", "(empty + input),42"], bad, b"42\n", 5)
-        self.check(["-ce", "try (input + empty) catch ."], bad, b'"' + msg + b'"\n')
+                                 (5, b"", b"jq: error (at <stdin>:1): " + msg + b"\n"))
+        # An empty right operand skips the left. The driver later
+        # encounters the same parse error, after committing the prefix.
+        for op in [
+            "input + empty", "inputs + empty", "select(input) + empty",
+            "(if input then . else empty end) + empty", "1 + (input + empty)",
+            "({a:[inputs]} + empty)",
+        ]:
+            p = subprocess.run([self.program, "-ce", f"({op}),42"], input=bad,
+                               capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"42\n", b"jq: parse error: " + msg + b"\n"))
+        self.check(["-ce", "try (input + empty) catch ."], bad, b"", 5)
+        self.check(["-ce", "try (empty + input) catch ."], bad, b'"' + msg + b'"\n')
         self.check(["-ce", "(input + empty),42"], b"{}\n", b"42\n")
-        self.check(["-nce", "(input + empty),input"], b"1\n2\n", b"2\n")
+        self.check(["-nce", "(input + empty),input"], b"1\n2\n", b"1\n")
+        self.check(["-nce", "(empty + input),input"], b"1\n2\n", b"2\n")
         self.check(["-nce", "first(7,input)"], b"{", b"7\n")
         self.check(["-nce", "first(7,input),input"], b"8\n", b"7\n8\n")
         self.check(["-nce", '(error("E") + empty),42'], b"", b"42\n")
@@ -193,36 +202,40 @@ class Flags(unittest.TestCase):
     def test_product_ends_before_the_second_partner(self):
         q = '(try (error("E") + (7,input)) catch 99),input'
         self.check(["-nce", q], b"7\n8\n", b"99\n7\n")
-        # The read belongs to the consumer. Its failure must bypass the
-        # producer's handler and retain its location on the first record.
+        # The read runs first. Its failure must bypass the left handler.
         p = subprocess.run([self.program, "--json-errors", "-nce", "(try 1 catch 99) + input"],
                            input=b"{", capture_output=True, timeout=10)
         self.assertEqual((p.returncode, p.stdout), (5, b""))
         error = json.loads(p.stderr)
         self.assertEqual((error["code"], error["line"], error["byte"]), ("invalid_input", 1, 1))
 
-    def test_product_transfer_needs_a_partner(self):
-        for op in ["(break $o) + input", "{a:[break $o],b:[input]}"]:
+    def test_binary_transfers_take_the_right_operand_first(self):
+        for op, output, status in [
+            ("(break $o) + input", b"11\n8\n42\n", 0),
+            ("{a:[break $o],b:[input]}", b"11\n", 5),
+        ]:
             label = "label $o | 11, (try (" + op + ") catch 8),42"
-            self.check(["-nce", label], b"{", b"11\n", 5)
-            self.check(["-ce", label], b"{}\n{", b"11\n", 5)
+            self.check(["-nce", label], b"{", output, status)
+            self.check(["-ce", label], b"{}\n{", output, status)
             self.check(["-nce", "(" + label + "),input"], b"7\n8\n", b"11\n8\n")
 
-        for op in ["(break $o) + empty", "halt + empty", "empty + halt", "halt + input"]:
+        self.check(["-nce", "label $o | 11, (empty + halt),42"], b"", b"11\n")
+        self.check(["-nce", "label $o | 11, (halt + input),42"], b"", b"11\n", 5)
+        for op in ["(break $o) + empty", "halt + empty"]:
             self.check(["-nce", "label $o | 11, (" + op + "),42"], b"", b"11\n42\n")
-        self.check(["-nce", 'label $o | 11, ((break $o) + error("cancel")),42'], b"", b"11\n")
-        for op in ["input + halt", "{a:[input],b:[halt]}"]:
-            self.check(["-nce", f"try ({op}) catch 99"], b"{", b"99\n")
+        self.check(["-nce", 'label $o | 11, ((break $o) + error("cancel")),42'], b"", b"11\n", 5)
+        for op, caught in [("input + halt", b""), ("{a:[input],b:[halt]}", b"99\n")]:
+            self.check(["-nce", f"try ({op}) catch 99"], b"{", caught)
             self.check(["-nce", f"try ({op}) catch 99"], b"7\n", b"")
 
         nested = 'label $o | error("cancel") + ((break $o) + input)'
-        self.check(["-nce", "(try (" + nested + ") catch .),input"], b'0\n1\n', b'"cancel"\n1\n')
+        self.check(["-nce", "(try (" + nested + ") catch .),input"], b'0\n1\n', b'1\n')
         self.check(["-nce", "(try (halt + empty[input]) catch 99),input"], b"0\n1\n", b"1\n")
-        self.check(["-nce", "(halt + (input[0])[0]) + (stderr | empty)"], b"{", b"")
+        self.check(["-nce", "(halt + (input[0])[0]) + (stderr | empty)"], b"{", b"", 4)
 
-    def test_product_label_restores_the_original_failure(self):
+    def test_inner_read_handler_runs_before_a_left_break(self):
         body = "label $o | 11, (try ((break $o) + input) catch 8),42"
-        self.check(["-nce", f"(try ({body}) catch 19),43"], b"{", b"11\n19\n43\n")
+        self.check(["-nce", f"(try ({body}) catch 19),43"], b"{", b"11\n8\n42\n43\n")
         self.check(["-nce", f"(try ({body}) catch 19),43"], b"7\n", b"11\n43\n")
 
     def test_protected_product_jump(self):
@@ -230,18 +243,18 @@ class Flags(unittest.TestCase):
             for op in [f"({jump}) + empty", f"{{({jump}):empty}}",
                        f"{{a:({jump}),b:empty}}", rf'"\({jump})\(empty)"']:
                 self.check(["-ce", f"label $o | ({op}),42"], b"10\n", b"42\n")
-            # The left jump wins over a real partner. A right jump must
-            # not displace an earlier fault, even inside another try.
-            self.check(["-ce", f'label $o | 11, (({jump}) + error("Y")),42'], b"10\n", b"11\n")
+            # The right error preempts the jump. In the other order the
+            # label exits without invoking catch (jqlang/jq#3888).
+            self.check(["-ce", f'label $o | 11, (({jump}) + error("Y")),42'], b"10\n", b"11\n", 5)
             self.check(["-ce", f'label $o | (try (error("E") + ({jump})) catch .),42'],
-                       b"10\n", b'"E"\n42\n')
+                       b"10\n", b"", 4, quiet=True)
             self.check(["-ce", f"label $o | 11, (label $o | 22, (({jump}) + 1),33),42"],
                        b"10\n", b"11\n22\n42\n")
-            # The right side consumes one input per attempted pairing.
+            # The right filter consumes one input but emits no value.
             self.check(["-nce", f"label $o | ((({jump}),input) + (input|empty)),input"],
-                       b"1\n2\n3\n4\n", b"4\n")
+                       b"1\n2\n3\n4\n", b"2\n")
         self.check(["-nce", "label $o | ((try (input,break $o,input) catch 9) + empty),input"],
-                   b"1\n2\n3\n", b"3\n")
+                   b"1\n2\n3\n", b"1\n")
         self.check(["-nce", "(label $o | ((try break $o catch 9) + input),42),input"],
                    b"1\n2\n", b"2\n")
         # This jump comes from the consumer of 1, not the protected body.
@@ -263,8 +276,14 @@ class Flags(unittest.TestCase):
                         before = {p: (p.stat().st_ino, p.read_bytes()) for p in root.iterdir()}
                         p = subprocess.run([self.program, "-ce", *flags, query, src.name], cwd=root,
                                            capture_output=True, timeout=10)
+                        if target is None and error == b'Error: in.json: "E"\n':
+                            expected = b"jq: error (at in.json:1): E\n"
+                        elif target is None and error.startswith(b"Error: in.json: input starting"):
+                            expected = b"jq: error (at in.json:1): Unfinished JSON term at EOF at line 2, column 1\n"
+                        else:
+                            expected = error
                         self.assertEqual((p.returncode, p.stdout, p.stderr),
-                                         (status, b"" if target else stdout, error))
+                                         (status, b"" if target else stdout, expected))
                         self.assertEqual(set(root.iterdir()), set(before))
                         for path, original in before.items():
                             if commit and path == target:
@@ -285,30 +304,25 @@ class Flags(unittest.TestCase):
                       b"Error: in.json: input starting at line 2: expected JSON value at byte 1\n",
                       commit=False)
                 check(f"try ({body}) catch 19", b"10\n{", b"11\n19\n")
-                check(f"label $out | 11, (halt + ({jump})),42", b"10\n", b"11\n", commit=False)
+                check(f"label $out | 11, (halt + ({jump})),42", b"10\n", b"11\n")
             check("label $o | 11, ((try (break $o,halt) catch 9) + empty),42",
-                  b"10\n", b"11\n", commit=False)
+                  b"10\n", b"11\n42\n")
             check("label $o | first(try (1,break $o) catch 9),42", b"10\n", b"1\n42\n")
 
     def test_buffered_reads_and_lazy_sources(self):
-        # Dropping the pipe leaves the comma source incremental. The
-        # empty continuation never asks for its second value.
-        for query in [
-            "path(foreach (1,input) as $x (.;empty)),42",
-            "path(reduce (1,input) as $x (.;empty)),42",
-            "((foreach (1,input) as $x (.;.)) |= empty),42",
-            "path(foreach ((1,input)|.) as $x (empty;.)),42",
-        ]:
-            self.check(["-nce", query], b"{", b"42\n")
-            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n5\n")
-        # The buffered forms have read once by the time the continuation
-        # discards the first result.
-        for query in [
-            "path(foreach ((1,input)|.) as $x (.;empty)),42",
-            "path(reduce ((1,input)|.) as $x (.;empty)),42",
-            "((foreach ((1,input)|.) as $x (.;.)) |= empty),42",
-        ]:
-            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n6\n")
+        # An empty initializer never starts the source. An empty
+        # update does consume the source and leaves null as the carry.
+        query = "path(foreach ((1,input)|.) as $x (empty;.)),42"
+        self.check(["-nce", query], b"{", b"42\n")
+        self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n5\n")
+        for source in ("(1,input)", "((1,input)|.)"):
+            for query, prefix in [
+                (f"path(foreach {source} as $x (.;empty)),42", b""),
+                (f"path(reduce {source} as $x (.;empty)),42", b"[]\n"),
+                (f"((foreach {source} as $x (.;.)) |= empty),42", b"null\n"),
+            ]:
+                self.check(["-nce", query], b"{", status=5)
+                self.check(["-nce", f"({query}),input"], b"5\n6\n", prefix + b"42\n6\n")
         # first can stop after a buffered value. An ordinary error can
         # wait behind that value. A failed read has already consumed input.
         for query, expected in [
@@ -317,18 +331,14 @@ class Flags(unittest.TestCase):
         ]:
             self.check(["-nce", query], expected=expected)
 
-        for query in [
-            "first(reduce 1 as $x (.;(1,input)|.))",
-            "first(foreach (1//2) as $x (.;(1,input)|.))",
-        ]:
-            # The first result is visible before the read.
-            self.check(["-nce", query + ",42"], b"{", b"1\n42\n")
-            self.check(["-nce", query + ",input"], b"5\n6\n", b"1\n5\n")
-        # With a buffered update, a second read sees the next record.
-        query = "first(reduce (1//2) as $x (.;(1,input)|.)),input"
-        self.check(["-nce", query], b"5\n6\n", b"1\n6\n")
-        self.check(["-nce", 'first(reduce (1//2) as $x (.;(1,error("later"))|.)),42'],
-                   expected=b"1\n42\n")
+        query = "first(foreach (1//2) as $x (.;(1,input)|.))"
+        self.check(["-nce", query + ",42"], b"{", b"1\n42\n")
+        self.check(["-nce", query + ",input"], b"5\n6\n", b"1\n5\n")
+        for source in ("1", "(1//2)"):
+            query = f"first(reduce {source} as $x (.;(1,input)|.))"
+            self.check(["-nce", query + ",42"], b"{", status=5)
+            self.check(["-nce", query + ",input"], b"5\n6\n", b"5\n6\n")
+        self.check(["-nce", 'first(reduce (1//2) as $x (.;(1,error("later"))|.)),42'], status=5)
 
     def test_product_transfer_edits(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -347,26 +357,36 @@ class Flags(unittest.TestCase):
                 for edit in (["-i"], ["-o", dst], ["-o", new]):
                     dst.write_bytes(b"keep\n")
                     for record in [b"{}\n7\n", b"{}\n{"]:
-                        src.write_bytes(record)
-                        before = snapshot()
-                        for query, status, stderr in [
-                            ("try (halt + input) catch 99", 0, b""),
-                            ("try {a:[halt],b:[input]} catch 99", 0, b""),
-                            ("try (halt + .a[input]) catch 99", 0, b""),
-                            ("try (halt + .[input]) catch 99", 0, b""),
-                            ("def f(x): x; try (halt + f(input)) catch 99", 0, b""),
-                            ("(halt_error(7) + input)?", 7, b"{}"),
-                            ("(halt_error(7) + .a[input])?", 7, b"{}"),
+                        caught = b"99\n" if record.endswith(b"{") else None
+                        suppressed = b"" if record.endswith(b"{") else None
+                        for query, status, stderr, expected in [
+                            ("try (halt + input) catch 99", 0, b"", caught),
+                            ("try {a:[halt],b:[input]} catch 99", 0, b"", None),
+                            ("try (halt + .a[input]) catch 99", 0, b"", caught),
+                            # Even the valid input is a number indexing an object.
+                            ("try (halt + .[input]) catch 99", 0, b"", b"99\n"),
+                            ("def f(x): x; try (halt + f(input)) catch 99", 0, b"", caught),
+                            ("(halt_error(7) + input)?", 7, b"{}", suppressed),
+                            ("(halt_error(7) + .a[input])?", 7, b"{}", suppressed),
                         ]:
                             with self.subTest(record=record, query=query, options=options, edit=edit):
+                                src.write_bytes(record)
+                                before = snapshot()
                                 p = run(query, "-ce", edit)
-                                self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
-                                self.assertEqual(snapshot(), before)
+                                if expected is not None:
+                                    # The right-hand read or index fails. Its
+                                    # handler commits without reaching halt.
+                                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                                     (0 if expected else 4, b"", b""))
+                                    self.assertEqual((src if edit == ["-i"] else edit[1]).read_bytes(), expected)
+                                else:
+                                    self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", stderr))
+                                    self.assertEqual(snapshot(), before)
 
                     src.write_bytes(b"{}\n{")
                     before = snapshot()
                     for query in [
-                        "try (halt + empty[input]) catch 99",
+                        "try (empty[input] + halt) catch 99",
                         'try {a:[error("cancel")],b:[halt],c:input} catch 99',
                     ]:
                         p = run(query, "-ce", edit)
@@ -376,12 +396,12 @@ class Flags(unittest.TestCase):
                     src.write_bytes(b"10\n")
                     before = snapshot()
                     for query, control in [
-                        ('label $o | error("cancel") + (break $o)', 'error("cancel")'),
-                        ('11,(label $o | error("cancel") + (break $o))', 'error("cancel")'),
+                        ('label $o | (break $o) + error("cancel")', 'error("cancel")'),
+                        ('11,(label $o | (break $o) + error("cancel"))', 'error("cancel")'),
                         ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
                         (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
                     ]:
-                        error = run(control, "-c", [])
+                        error = run(control, "-c", edit)
                         self.assertEqual(error.returncode, 5)
                         self.assertTrue(error.stderr)
                         for flags in ["-c", "-ce"]:
@@ -401,7 +421,9 @@ class Flags(unittest.TestCase):
                         d = json.loads(error.stderr)
                         self.assertEqual((d["code"], d["line"], d["byte"]), ("invalid_input", 2, 1))
                     p = run(query, "-nce", edit)
-                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", error.stderr))
+                    expected = error.stderr if options else (
+                        f"Error: {src}: input starting at line 2: expected JSON value at byte 1\n".encode())
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", expected))
                     self.assertEqual(snapshot(), before)
                     src.write_bytes(b"10\n20\n30\n")
                     p = run(query, "-nce", edit)
@@ -442,49 +464,75 @@ class Flags(unittest.TestCase):
                     if file == src:
                         edits.append(["-i"])
                     for query, prefix in [
-                        ("(input + empty),42", b""), ("7,(inputs + empty),42", b"7\n"),
-                        ("(input + empty),false", b""), ("inputs + empty", b""),
+                        ("(empty + input),42", b""), ("7,(empty + inputs),42", b"7\n"),
+                        ("(empty + input),false", b""), ("empty + inputs", b""),
                         ("{a:[input],b:empty},42", b""),
                         ("label $o | {a:[break $o],b:[input],c:empty},42", b""),
-                        ("label $o | limit(1; (break $o) + input) + empty,42", b""),
+                        ("label $o | empty + limit(1; (break $o) + input),42", b""),
                         ("label $o | (break $o) + input", b""),
-                        ("label $o | 11,(try ((break $o)+input) catch 8),42", b"11\n"),
-                        ("label $o | 11,(try ((try break $o catch 9)+input) catch 8),42", b"11\n"),
+                        ("label $o | 11,((break $o)+input),42", b"11\n"),
+                        ("label $o | 11,((try break $o catch 9)+input),42", b"11\n"),
                         ("label $o | 11, ((try break $o catch 9) + .a[input]),42", b"11\n"),
                         ("label $o | 11, ((break $o) + .a[input]),42", b"11\n"),
                         ('label $o | error("cancel") + ((break $o) + input)', b""),
                         ('label $o | try {a:[error("cancel")],b:[break $o],c:input} catch 99', b""),
                         ("first(((1//2) as $x | .) |= (1,(label $i | (break $i)+input))),input", b""),
-                        ("first(path(foreach ((1,input)|.) as $x (.;.))),input", b""),
+                        ("first(path(foreach ((1,input)|.) as $x (.;.))),input", b"[]\n"),
                         ("label $o | first(((1//2) as $x | .) |= (1,(break $o)+input)),42", b""),
-                        ("label $o | first(path(foreach ((1,(break $o)+input)|.) as $x (.;.))),42", b""),
-                        ("7,path(foreach ((1,input)|.) as $x (.;.)),42", b"7\n"),
+                        ("label $o | first(path(foreach ((1,(break $o)+input)|.) as $x (.;.))),42", b"[]\n42\n"),
+                        ("7,path(foreach ((1,input)|.) as $x (.;.)),42", b"7\n[]\n"),
                         ("path(foreach ((1,input)|.) as $x (.;empty)),42", b""),
                         ("path(reduce ((1,input)|.) as $x (.;empty)),42", b""),
                         ("((foreach ((1,input)|.) as $x (.;.)) |= empty),42", b""),
-                        ("path(foreach ((1,input)|.) as $x (.;.)),42", b""),
+                        ("path(foreach ((1,input)|.) as $x (.;.)),42", b"[]\n"),
                         ("first(reduce (1//2) as $x (.;(1,input)|.)),42", b""),
                         ("(label $o | reduce ((1,2)//3) as $x "
                          "(.;if $x==1 then ((1,input)|.) else break $o end)),42", b""),
                         ("label $o | first(reduce (1//2) as $x (.;(1,(break $o)+input)|.)),42", b""),
-                        ("first(foreach (1//2) as $x (.;(1,2,input)|.;if .==2 then . else empty end)),42", b""),
+                        ("first(foreach (1//2) as $x (.;(1,2,input)|.;if .==2 then . else empty end)),42", b"2\n42\n"),
                         ("first(([1] as [$x] | .) |= (1,input)),input", b""),
                         ("first((if (1//2) then . else empty end) |= (1,input)),input", b""),
                     ]:
+                        if file == root and prefix.endswith(b"42\n"):
+                            # first stopped the projection before any read.
+                            # -n never opens the source, even if it is a directory.
+                            for edit in edits:
+                                with self.subTest(file=file, options=options, query=query, edit=edit):
+                                    p = run(query, edit)
+                                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                                     (0, b"" if edit else prefix, b""))
+                                    if edit:
+                                        self.assertEqual(edit[1].read_bytes(), prefix)
+                                        if edit[1] == new:
+                                            new.unlink()
+                                        else:
+                                            dst.write_bytes(b"keep\n")
+                                        before = snapshot()
+                            continue
                         for edit in edits:
                             with self.subTest(file=file, options=options, query=query, edit=edit):
                                 p = run(query, edit)
+                                expected = control.stderr
+                                if not options and file == src:
+                                    if edit:
+                                        expected = (f"Error: {src}: input starting at line 2: "
+                                                    "expected JSON value at byte 1\n").encode()
+                                    elif prefix.endswith(b"42\n"):
+                                        expected = b"jq: parse error: Unfinished JSON term at EOF at line 2, column 1\n"
                                 self.assertEqual((p.returncode, p.stdout, p.stderr),
-                                                 (status, b"" if edit else prefix, control.stderr))
+                                                 (status, b"" if edit else prefix, expected))
                                 self.assertEqual(snapshot(), before)
 
             # An explicit handler can make the edit successful, even if
             # -e later reports an empty result.
             for query, expected, status in [
-                ("try (input + empty) catch 99", b"99\n", 0),
-                ("try (input + empty) catch false", b"false\n", 1),
-                ("try (input + empty) catch empty", b"", 4),
-                ("(input + empty)?", b"", 4),
+                ("try (empty + input) catch 99", b"99\n", 0),
+                ("try (empty + input) catch false", b"false\n", 1),
+                ("try (empty + input) catch empty", b"", 4),
+                ("(empty + input)?", b"", 4),
+                ("try (halt + empty[input]) catch 99", b"99\n", 0),
+                ("label $o | 11,(try ((break $o)+input) catch 8),42", b"11\n8\n42\n", 0),
+                ("label $o | 11,(try ((try break $o catch 9)+input) catch 8),42", b"11\n8\n42\n", 0),
             ]:
                 self.check(["-ce", "-o", dst, query, src],
                            status=status, quiet=True)
@@ -498,20 +546,20 @@ class Flags(unittest.TestCase):
                 result = subprocess.run([self.program, "-ce", product + ',error("END")'],
                                         input=b"10\n", capture_output=True, timeout=10)
                 self.assertEqual((result.stdout, result.stderr, result.returncode),
-                                 (b"", b'Error: "END"\n', 5))
+                                 (b"", b'jq: error (at <stdin>:1): END\n', 5))
 
         paired = "((. as [$a] | $a) + 1),42"
         result = subprocess.run([self.program, "-ce", paired], input=b"10\n",
                                 capture_output=True, timeout=10)
         self.assertEqual((result.stdout, result.stderr, result.returncode),
-                         (b"", b"Error: cannot index 10 with 0\n", 5))
+                         (b"", b"jq: error (at <stdin>:1): Cannot index number with number (0)\n", 5))
         self.check(["-ce", "(.[0] + empty),42"], b"10\n", b"42\n")
         self.check(["-nce", "10 | ((. as [$a] | $a) + (input|empty)),input"],
                    b"1\n2\n4\n", b"2\n")
 
         self.check(["-ce", '((. as {(error("key")):$a} | $a) + empty),42'], b"10\n", b"42\n")
 
-    def check_binding_files(self, query, data, output, status=0, *, flags=(), error=b"", commit=True):
+    def check_binding_files(self, query, data, output, status=0, *, flags=(), error=b"", commit=True, plain=None):
         # Check all files, including an unrelated destination and any staging leftovers.
         for target, options in [
             (None, []),
@@ -535,15 +583,23 @@ class Flags(unittest.TestCase):
                 else:
                     self.assertEqual(snapshot(), before)
                 actual = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+                if target is None and error == b"Error: in.json: Cannot index number with number (0)\n":
+                    expected = b"jq: error (at in.json:1): Cannot index number with number (0)\n"
+                elif target is None and plain is not None:
+                    expected = plain
+                else:
+                    expected = error
                 self.assertEqual((result.returncode, result.stdout, result.stderr, actual),
-                                 (status, b"" if target else output, error, files))
+                                 (status, b"" if target else output, expected, files))
 
-    def check_binding_read_failure(self, query, flags, data, line, prefix=b""):
+    def check_binding_read_failure(self, query, flags, data, line, prefix=b"", *, outer=False):
         message = f"input starting at line {line}: expected JSON value at byte 1"
         report = dict(kind="diagnostic", line=line, byte=1, file="in.json", category="input",
                       message=message, status=5, code="invalid_input")
         error = json.dumps(report, separators=(",", ":")) if flags else "Error: in.json: " + message
-        self.check_binding_files(query, data, prefix, 5, flags=flags,
+        location = "parse error" if outer else f"error (at in.json:{line - 1})"
+        plain = f"jq: {location}: Unfinished JSON term at EOF at line {line}, column 1\n".encode()
+        self.check_binding_files(query, data, prefix, 5, flags=flags, plain=None if flags else plain,
                                  error=(error + "\n").encode(), commit=False)
 
     def check_binding_directory(self, query, flags):
@@ -557,48 +613,63 @@ class Flags(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (2, b"", (error + "\n").encode()))
 
-    def test_product_binding_reaches_a_later_read(self):
-        # The bad pattern has no partner. Execution continues to the
-        # second generator item, which must not lose a failed read.
-        product = "(((.,input) as [$a] | $a) + empty)"
+    def test_empty_right_operand_leaves_the_next_row_to_the_driver(self):
         bad = b"10\n{"
         for flags in [[], ["--json-errors"]]:
-            for query in [
-                product + ",42", product, "(((.,inputs) as [$a] | $a) + empty),42",
-                "(((.,[7]) as [$a] | input) + empty),42",
-                "((. as [$a] | $a) + input),42",
-                "((. as [$a] | $a) + (input + empty)),42",
+            for expr in [
+                "input", "inputs", "(.,input) as [$a] | $a",
+                "(.,inputs) as [$a] | $a", "(.,[7]) as [$a] | input",
+                ". as {(input):$a} | $a",
             ]:
-                self.check_binding_read_failure(query, flags, bad, 2)
-            self.check_binding_read_failure("7," + product + ",42", flags, bad, 2, b"7\n")
-            self.check_binding_directory("10 | (" + product + ",42)", flags)
-            self.check_binding_files("try " + product + " catch 9", bad, b"9\n", flags=flags)
-            self.check_binding_files(product + ",42", b"10\n[3]\n", b"42\n", flags=flags)
+                product = f"(({expr}) + empty)"
+                for before, after, prefix in [("", "", b""), ("", ",42", b"42\n"), ("7,", ",42", b"7\n42\n")]:
+                    self.check_binding_read_failure(before + product + after, flags, bad, 2, prefix, outer=True)
+                self.check_binding_read_failure("try " + product + " catch 9", flags, bad, 2, outer=True)
+                self.check_binding_files(product + ",42", b"10\n[3]\n", b"42\n42\n", flags=flags)
+                with tempfile.TemporaryDirectory() as tmp:
+                    # -n never reads the directory. No child result demands input.
+                    p = subprocess.run([self.program, *flags, "-nce", product + ",42", "."], cwd=tmp,
+                                       input=b"", capture_output=True, timeout=10)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"42\n", b""))
+            self.check_binding_read_failure("((. as [$a] | $a) + input),42", flags, bad, 2)
+            self.check_binding_read_failure("((. as [$a] | $a) + (input + empty)),42",
+                                            flags, bad, 2, b"42\n", outer=True)
+            self.check_binding_directory("empty + input", flags)
 
     def test_product_dynamic_key_preserves_input_failures(self):
-        query = "((. as {(input):$a} | $a) + empty),42"
         good = b'{"x":8}\n"x"\n'
         bad = b"{}\n{"
         for flags in [[], ["--json-errors"]]:
+            query = "((. as {(input):$a} | $a) + empty),42"
+            self.check_binding_files(query, good, b"42\n42\n", flags=flags)
+            self.check_binding_read_failure(query, flags, bad, 2, b"42\n", outer=True)
+            self.check_binding_read_failure(query, flags, good + bad, 4, b"42\n" * 3, outer=True)
+            query = "(empty + (. as {(input):$a} | $a)),42"
             self.check_binding_files(query, good, b"42\n", flags=flags)
             self.check_binding_read_failure(query, flags, bad, 2)
             self.check_binding_read_failure(query, flags, good + bad, 4, b"42\n")
             self.check_binding_directory(query, flags)
 
         self.check(["-ce", "(. as {(input):$a} | $a) + 1"], good, b"9\n")
-        self.check(["-ce", "try ((. as {(input):$a} | $a) + empty) catch 9"], bad, b"9\n")
+        self.check(["-ce", "try ((. as {(input):$a} | $a) + empty) catch 9"], bad, b"", 5)
+        self.check(["-ce", "try (empty + (. as {(input):$a} | $a)) catch 9"], bad, b"9\n")
         self.check(["-ce", 'try ((. as {(error("key")):$a} | $a) + 1) catch .'], b"10\n", b'"key"\n')
 
     def test_product_binding_error_and_control_order(self):
-        for right in ["(break $out)", "halt", "halt(4)"]:
-            query = f"((. as [$a] | $a) + {right})"
+        for jump, status in [("(break $out)", 4), ("halt", 0), ("halt(4)", 4)]:
+            query = f"((. as [$a] | $a) + {jump})"
+            for body in [query, f"(try {query} catch 9)"]:
+                self.check_binding_files("label $out | " + body + ",42", b"10\n", b"", status,
+                                         commit=jump.startswith("(break"))
+            query = f"({jump} + (. as [$a] | $a))"
             self.check_binding_files("label $out | " + query + ",42", b"10\n", b"", 5,
-                                     error=b"Error: in.json: cannot index 10 with 0\n", commit=False)
+                                     error=b"Error: in.json: Cannot index number with number (0)\n", commit=False)
             self.check_binding_files("label $out | (try " + query + " catch 9),42",
                                      b"10\n", b"9\n42\n")
-        # A key that fails before any pairing keeps the attempted read.
-        query = "label $out | ((. as {((break $out) + input):$a} | $a) + empty),42"
         for flags in [[], ["--json-errors"]]:
+            query = "label $out | ((. as {((break $out) + input):$a} | $a) + empty),42"
+            self.check_binding_read_failure(query, flags, b"{}\n{", 2, b"42\n", outer=True)
+            query = "label $out | (empty + (. as {((break $out) + input):$a} | $a)),42"
             self.check_binding_read_failure(query, flags, b"{}\n{", 2)
 
     def test_product_binding_catch_migration(self):
@@ -612,10 +683,10 @@ class Flags(unittest.TestCase):
                                  rows, b"9\n101\n", flags=("-n",))
 
     def test_product_binding_preserves_lexical_exits(self):
-        # Preparing a key can still unwind before any body is entered.
+        # The key runs only if the right-hand side yields a value.
         for right in ["1", "empty"]:
             query = f"label $out | 11, ((. as {{(break $out):$a}} | $a) + {right}), 99"
-            self.check_binding_files(query, b"10\n", b"11\n")
+            self.check_binding_files(query, b"10\n", b"11\n" if right == "1" else b"11\n99\n")
 
         for binding in [". as $a", "[0] as [$a]"]:
             for jump in ["break $out", "try break $out catch empty"]:
@@ -627,12 +698,12 @@ class Flags(unittest.TestCase):
                     query = f"label $out | 11, (({left}) + input), 99"
                     self.check_binding_read_failure(query, flags, b"10\n{", 2, b"11\n")
 
-        # The first pattern fails. The second succeeds and its protected
-        # jump also has no partner. A later failed read must cancel the edit.
+        # With no right result even the generator remains dormant.
+        # All records stay available to the driver, including a late error.
         left = "(.,[0],input) as [$a] | try break $out catch empty"
         query = f"label $out | 11, (({left}) + empty), 99"
-        self.check_binding_files(query, b"10\n[1]\n", b"11\n99\n")
-        self.check_binding_read_failure(query, ["--json-errors"], b"10\n{", 2, b"11\n")
+        self.check_binding_files(query, b"10\n[1]\n", b"11\n99\n" * 2)
+        self.check_binding_read_failure(query, ["--json-errors"], b"10\n{", 2, b"11\n99\n", outer=True)
 
     def test_unpaired_errors_preserve_input_order(self):
         for left in [
@@ -645,17 +716,17 @@ class Flags(unittest.TestCase):
             'limit(2;error("L"),input)',
             'label $end | (error("L"),input)',
         ]:
-            # The first partner consumes 1 and emits nothing. The second
-            # pair consumes 2 and 4. Only the final 5 should be left.
+            # The right filter consumes 1 without yielding a value.
+            # Neither the left error nor the left input read occurs.
             query = f'[try (({left}) + (input|select(.%2==0))) catch .,[inputs]]'
-            self.check(["-nc", query], b"1 2 4 5", b"[6,[5]]\n")
+            self.check(["-nc", query], b"1 2 4 5", b"[[2,4,5]]\n")
         for expr, expected in [
             ('error("L")+input', b'["L",[2,4,5]]\n'),
             ('{a:error("L"),b:input,c:empty}', b"[[2,4,5]]\n"),
             ('{(error("L")):input,b:input}', b'["L",[4,5]]\n'),
             (r'"\(error("L"))\(input)\(empty)"', b"[[2,4,5]]\n"),
-            ('{a:(error(9),input)} + empty', b"[[2,4,5]]\n"),
-            ('[0,1,2,3,4][error(9),input] + empty', b"[[2,4,5]]\n"),
+            ('{a:(error(9),input)} + empty', b"[[1,2,4,5]]\n"),
+            ('[0,1,2,3,4][error(9),input] + empty', b"[[1,2,4,5]]\n"),
             ('first((1,error("L"))+(input,input))', b"[2,[2,4,5]]\n"),
         ]:
             self.check(["-nc", f"[try ({expr}) catch .,[inputs]]"], b"1 2 4 5", expected)
@@ -665,15 +736,15 @@ class Flags(unittest.TestCase):
         for query, expected in [
             ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
             ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
-            ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,11]\n"),
-            ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[2,1],[3,4]]\n"),
-            ("[first(reduce inputs as $v (0; .+inputs)),[inputs]]", b"[6,[]]\n"),
+            ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,1]\n"),
+            ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[1,2],[3,4]]\n"),
+            ("[first(reduce inputs as $v (0; .+inputs)),[inputs]]", b"[4,[]]\n"),
             ("[foreach (1,2) as $v (0; .+1,.+2; [.,input])]",
-             b"[[1,1],[2,2],[3,3],[2,4],[3],[4]]\n"),
+             b"[[1,1],[2,2],[3,3],[4,4]]\n"),
             ("def pair($n): $n,input; [first(reduce (1,2) as $v (0; .+pair($v))),[inputs]]",
-             b"[3,[1,2,3,4]]\n"),
+             b"[3,[3,4]]\n"),
             ("[reduce limit(3;inputs) as $v (range(2); if .==0 then empty else .+$v end),[inputs]]",
-             b"[7,[4]]\n"),
+             b"[5,5,[]]\n"),
         ]:
             self.check(["-nc", query], data, expected)
 
@@ -685,7 +756,7 @@ class Flags(unittest.TestCase):
             self.check(["-nc", query], data, b"2\n")
             self.check_sum_errors(query, [
                 (b'{"n":2}\n{"n":"bad"}\n{"n":', 'cannot calculate 2 + "bad"', {}),
-                (b'{"n":2}\n7\n{"n":', 'cannot index 7 with "n"', {}),
+                (b'{"n":2}\n7\n{"n":', 'Cannot index number with string ("n")', {}),
                 (b'{"n":2}\n{"n":', 'input starting at line 2: expected JSON value at byte 5',
                  {"line": 2, "byte": 5}),
             ])
@@ -699,8 +770,14 @@ class Flags(unittest.TestCase):
                           category="input" if location else "evaluation", message=message, status=5)
             if location:
                 report["code"] = "invalid_input"
+            line = max(1, records.count(b"\n"))
+            detail = json.loads(message) if message.startswith('"') else message
+            plain = "Error: " + message if location else f"jq: error (at <stdin>:{line}): {detail}"
+            if location and records.endswith(b":"):
+                plain = (f"jq: error (at <stdin>:{line}): Unfinished JSON term at EOF "
+                         f"at line {location['line']}, column {location['byte']}")
             for flags, error in [
-                ([], "Error: " + message),
+                ([], plain),
                 (["--json-errors"], json.dumps(report, separators=(",", ":"))),
             ]:
                 with self.subTest(query=query, records=records, flags=flags):
@@ -717,10 +794,11 @@ class Flags(unittest.TestCase):
         prefix = (b'{"ok":true,"response":{"usage":{"total_tokens":1}}}\n'
                   b'{"ok":true,"response":{"usage":{"total_tokens":"abc"}}}\n')
         for row, message in [(last, b'cannot calculate 1 + "abc"'),
-                             (last.replace(b"false", b"true"), b'cannot index true with "total_tokens"')]:
+                             (last.replace(b"false", b"true"), b'Cannot index boolean with string ("total_tokens")')]:
             for code in (query, "def original: .; original | (" + query + ")"):
                 p = subprocess.run([self.program, "-cs", code], input=prefix + row, capture_output=True, timeout=10)
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (5, b"", b"Error: " + message + b"\n"))
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (5, b"", b"jq: error (at <stdin>:3): " + message + b"\n"))
 
     def test_nested_input_sum_defaults_and_error_order(self):
         data = (b'{}\n{"usage":null}\n{"usage":{}}\n{"usage":{"total_tokens":null}}\n'
@@ -731,7 +809,7 @@ class Flags(unittest.TestCase):
             self.check(["-nc", query], data, expected)
             self.check_sum_errors(query, [
                 (b'{"usage":{"total_tokens":"bad"}}\n{"usage":', 'cannot calculate 0 + "bad"', {}),
-                (b'{"usage":4}\n{"usage":', 'cannot index 4 with "total_tokens"', {}),
+                (b'{"usage":4}\n{"usage":', 'Cannot index number with string ("total_tokens")', {}),
                 (b'{"usage":{"total_tokens":2}}\n{"usage":', 'input starting at line 2: expected JSON value at byte 9',
                  {"line": 2, "byte": 9}),
             ])
@@ -767,26 +845,28 @@ class Flags(unittest.TestCase):
             ('def inputs: {"n":7}, {}; reduce inputs as $r (0; . + ($r.n // 0))',
              b'unread', b'7\n'),
             ('[reduce inputs as $r (0; . + ($r.n // empty)), [inputs]]',
-             b'{} {"n":1} {"n":4}', b'[[{"n":1},{"n":4}]]\n'),
+             b'{} {"n":1} {"n":4}', b'[5,[]]\n'),
             ('[reduce inputs as $r (0; . + ($r.n // (1,10)))]',
-             b'{} {"n":3} {} {"n":4}', b'[9,18,18,27]\n'),
+             b'{} {"n":3} {} {"n":4}', b'[27]\n'),
             ('[reduce inputs as $r ((0,10); . + ($r.n // 0))]',
-             b'{"n":2} {} {"n":1}', b'[3,13]\n'),
+             b'{"n":2} {} {"n":1}', b'[3,10]\n'),
             ('reduce inputs as $r (0; . + ($r.n // input))',
              b'{} 7 {"n":3}', b'10\n'),
             ('[first(foreach inputs as $r (0; . + ($r.n // 0))), [inputs]]',
              b'{} {"n":1} {"n":4}', b'[0,[{"n":1},{"n":4}]]\n'),
             ('[first(reduce inputs as $r (0; . + ($r.n // (1,input)))), [inputs]]',
-             b'{} {"n":2}', b'[3,[]]\n'),
+             b'{} 9 {"n":2}', b'[11,[]]\n'),
             ('try (reduce inputs as $r (0; . + ($r.n // 0))) catch [.,input]',
              b'{"n":2}\n{"n":"bad"}\n{"n":5}', b'["cannot calculate 2 + \\"bad\\"",{"n":5}]\n'),
             ('try (reduce inputs as $r (0; . + ($r.usage.total_tokens // 7))) catch [.,input]',
              b'{}\n{"usage":{"total_tokens":"bad"}}\n42\n99', b'["cannot calculate 7 + \\"bad\\"",42]\n'),
             ('[reduce inputs as $r (0; . + ($r.a.n // (1,10)))]',
-             b'{} {"a":{"n":3}} {} {"a":{"n":4}}', b'[9,18,18,27]\n'),
+             b'{} {"a":{"n":3}} {} {"a":{"n":4}}', b'[27]\n'),
             ('reduce inputs as $r (0; . + ($r.a.n // input))', b'{} 7 {"a":{"n":3}}', b'10\n'),
         ]:
             self.check(["-nc", query], records, expected)
+        self.check(["-nc", '[first(reduce inputs as $r (0; . + ($r.n // (1,input)))), [inputs]]'],
+                   b'{} {"n":2}', status=5)
 
     def test_branch_after_a_long_fold_prefix(self):
         for n in (2, 33, 256):
@@ -795,7 +875,7 @@ class Flags(unittest.TestCase):
                 f"[first(reduce range(1;{n + 1}) as $v "
                 f"(0; if $v == {n - 1} then pair($v) else .+$v end)),[inputs]]"
             )
-            self.check(["-nc", query], b"10\n20\n", f"[{2 * n - 1},[10,20]]\n".encode())
+            self.check(["-nc", query], b"10\n20\n", f"[{n + 10},[20]]\n".encode())
 
     def test_dynamic_key_input_is_shared_by_base_results(self):
         data = b"[[1,2],[3,4]]\n0\n1\n"
@@ -804,12 +884,12 @@ class Flags(unittest.TestCase):
             ("[path((.[])[input]),[inputs]]", b"[[0,0],[1,0],[1]]\n"),
             ("def f(k): ((.[])[k] += 9); [f(input),[inputs]]", b"[[[10,2],[12,4]],[1]]\n"),
             ("[((.[])[input:] |= []),[inputs]]", b"[[[],[]],[1]]\n"),
-            ("[try empty[input|.x] catch .,[inputs]]", b"[[1]]\n"),
-            ("[(reduce input as $i (.[input]; .[$i])) += 5]", b"[[[1,2],[8,4]]]\n"),
-            ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,1,4,3,[0,1]]\n"),
+            ("[try empty[input|.x] catch .,[inputs]]", b'["Cannot index number with string (\\"x\\")",[1]]\n'),
+            ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,4,1,3,[0,1]]\n"),
             ("def f($x): .; [first(f(0,1) |= (.,input)),[inputs]]", b"[[[1,2],[3,4]],[0,1]]\n"),
         ]:
             self.check(["-c", query], data, expected)
+        self.check(["-c", "[(reduce input as $i (.[input]; .[$i])) += 5]"], data, status=5)
         self.check(["-nc", "[[1,2],[3,4]] | [((.[])[input|.[0]] += 9),[inputs]]"],
                    b"[0]\n[1]\n", b"[[[10,2],[12,4]],[[1]]]\n")
         self.check(["-c", "[.[input,1],[inputs]]"], b"[10,20,30]\n0\n1\n2\n",
@@ -818,16 +898,18 @@ class Flags(unittest.TestCase):
     def test_prepared_key_order_and_catches(self):
         for query, output in [
             ("empty[input],[inputs]", b"[1]\n"),
-            ("empty[input|.x],[inputs]", b"[1]\n"),
-            ("(.a[input|.x] + empty),[inputs]", b"[1]\n"),
-            ("empty[inputs],[inputs]", b"[0,1]\n"),
+            ("(.a[input|.x] + empty),[inputs]", b"[0,1]\n"),
+            ("(empty + .a[input|.x?]),[inputs]", b"[1]\n"),
+            ("empty[inputs],[inputs]", b"[]\n"),
             ("empty[input][input],[inputs]", b"[]\n"),
             ("def input: 4; empty[input],[inputs]", b"[0,1]\n"),
             ("first(7,empty[input]),[inputs]", b"7\n[0,1]\n"),
         ]:
             self.check(["-nc", query], b"0 1", output)
-        self.check(["-nce", "empty[input]"], status=4, quiet=True)
-        self.check(["-nce", "empty[input],42"], expected=b"42\n")
+        self.check(["-nc", "(empty + .a[input|.x]),[inputs]"], b"0 1\n", b"", 5)
+        self.check(["-nc", "empty[input|.x],[inputs]"], b"0 1", status=5)
+        self.check(["-nce", "empty[input]"], status=5)
+        self.check(["-nce", "empty[input],42"], status=5)
         # Only a catch around the read or the path can suppress the error.
         for query, output in [
             ("empty[input?],42", b"42\n"),
@@ -853,7 +935,9 @@ class Flags(unittest.TestCase):
                 ('empty[input][input],error("later")', b""),
             ]
         ]
-        cases += [("-ce", b"{}\n{", f"({path} + empty),42", b"", 2, 1)
+        cases += [("-ce", b"{}\n{", f"({path} + empty),42", b"42\n", 2, 1)
+                  for path in (".a[input]", ".a[first(inputs)]", ".[input]")]
+        cases += [("-ce", b"{}\n{", f"(empty + {path}),42", b"", 2, 1)
                   for path in (".a[input]", ".a[first(inputs)]", ".[input]")]
         cases.append(("-nce", b"0\n{", "empty[input|.x][input],42", b"", 2, 1))
         cases.append(("-nce", None, "7,empty[input],42", b"7\n", None, None))
@@ -888,6 +972,10 @@ class Flags(unittest.TestCase):
                             self.assertEqual((p.returncode, p.stdout), (report["status"], b"" if edit else prefix))
                             if flags:
                                 self.assertEqual(json.loads(p.stderr), report)
+                            elif not edit and byte == 1:
+                                kind = "parse error" if prefix else f"error (at {src}:1)"
+                                expected = f"jq: {kind}: Unfinished JSON term at EOF at line 2, column 1\n"
+                                self.assertEqual(p.stderr, expected.encode())
                             else:
                                 self.assertEqual(p.stderr, f"Error: {src}: {message}\n".encode())
 
@@ -1063,7 +1151,7 @@ class Flags(unittest.TestCase):
 
     def test_nan_order(self):
         self.check(["-c", "sort"], b"[NaN,1,-Infinity,0,Infinity]",
-                   b"[NaN,-Infinity,0,1,Infinity]\n")
+                   b"[null,-1.7976931348623157e+308,0,1,1.7976931348623157e+308]\n")
 
     def test_nested_inputs(self):
         for n in (128, 129, 256, 511, 512):
@@ -2033,7 +2121,7 @@ class Flags(unittest.TestCase):
             ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
             ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
             ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
-            ('{"x":("%FF"|@urid)}|error', 5, b"", b'Error: {"x":"' + replacement + b'"}\n'),
+            ('{"x":("%FF"|@urid)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
         ]:
             with self.subTest(expr=expr):
                 proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
@@ -2044,7 +2132,7 @@ class Flags(unittest.TestCase):
         for expr, data, expected in [
             (".events[].id", b'{"events":[{"id":1},{"id":2}]}', b"1\n2\n"),
             ("input,input", b"3\n", b"3\n"),
-            (".[] | fromjson | tojson", b'["1 2","true"]', b'"1"\n"2"\n"true"\n'),
+            (".[] | fromjson | tojson", b'["1","2","true"]', b'"1"\n"2"\n"true"\n'),
             (".[] | trim | ascii_downcase", b'[" A", "B "]', b'"a"\n"b"\n'),
             ('.[] | ltrimstr("id:") | length', b'["id:a","id:bc"]', b"1\n2\n"),
             ('.[] | join(" ")', b'[["a","b"],[]]', b'"a b"\n""\n'),
@@ -2073,7 +2161,7 @@ class Flags(unittest.TestCase):
                     proc.wait(timeout=5)
         self.check(["-c", ".[].id"], b'[{"id":1},true]', b"1\n", status=5)
 
-        self.check(["-c", ".[] | fromjson | @json"], b'["1 2","["]', b'"1"\n"2"\n', status=5)
+        self.check(["-c", ".[] | fromjson | @json"], b'["1","2","["]', b'"1"\n"2"\n', status=5)
 
     def test_projection_scans_the_entire_record(self):
         # One oversized field, then an array of logs. Only the last usage wins.
@@ -2097,7 +2185,9 @@ class Flags(unittest.TestCase):
     def test_projection_preserves_filter_semantics(self):
         self.check(["-c", ".x.y?"], b'{"x":[1]} {"x":{"y":true}}', b"true\n")
         self.check(["-c", ".x.y"], b'{"x":[1]}', status=5)
-        self.check(["-c", ".x[0]"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"null\n5\n")
+        self.check(["-c", ".x[0]"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"5\n", 5)
+        self.check(["-c", ".x[0]?"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"5\n")
+        self.check(["-c", ".x[0]"], b'{"x":{1:3,"0":4}}', b"null\n")
         self.check(["-c", ".x"], b'{"x":1,b"x":2} # comment\n{1:2,"x":3}', b"2\n3\n")
         self.check(["-sc", ".[1].x"], b'{"x":1}\n{"x":2}', b"2\n")
         self.check(["-c", ".x | input"], b'{"x":1} {"y":2}', b'{"y":2}\n')
@@ -2227,7 +2317,7 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "sum(inputs | .usage.tokens)"], data, b'8\n')
         self.check(["-c", "def sum: 42; .rows | sum"], b'{"rows":[1,2]}', b'42\n')
         self.check(["-c", "map(.n?) | add"], b'[{"n":1},true,{"n":2}]', b'3\n')
-        self.check(["-c", "reduce .[] as $x (0; . + $x, . - $x)"], b'[2]', b'2\n-2\n')
+        self.check(["-c", "reduce .[] as $x (0; . + $x, . - $x)"], b'[2]', b'-2\n')
         self.check(["-c", "reduce .values[] as $x (.seed; . + $x)"],
                    b'{"seed":8,"values":[1,2]}', b'11\n')
         self.check(["-c", "map(input) | add"], b'[1,2]\n3\n4\n', b'7\n')
@@ -2389,9 +2479,9 @@ class Flags(unittest.TestCase):
         records = '{"ok":"雪"}\n# 注意\n"雪\\q"\n'.encode()
         q = '[try fromjson catch (split(" as JSON: ")[-1])]'
         self.check(["-Rsc", q], records,
-                   '[{"ok":"雪"},"byte offset 28: invalid escape character q"]\n'.encode())
+                   '["byte offset 28: invalid escape character q"]\n'.encode())
         self.check(["-Rc", q], records,
-                   '[{"ok":"雪"}]\n[]\n["byte offset 6: invalid escape character q"]\n'.encode())
+                   '[{"ok":"雪"}]\n["Expected JSON value (while parsing \'# 注意\')"]\n["byte offset 6: invalid escape character q"]\n'.encode())
         regular = subprocess.run([self.program, "-c", "."], input=records,
                                  capture_output=True, timeout=10)
         self.assertEqual(regular.returncode, 5)
@@ -2492,20 +2582,21 @@ class Flags(unittest.TestCase):
     def test_fold_stops_reading_when_the_consumer_finishes(self):
         for step in ('.[$k] = ', '.[$k] //= ', '. + '):
             start = '0' if step == '. + ' else '{}'
-            expected = b'[1]' if start == '0' else b'[{"a":1}]'
+            expected = b'[3]' if start == '0' else b'[{"a":3}]'
             for rhs in ('def opt: input,input,error(input); opt',
                         'range(0;3) | input', 'limit(3;inputs)'):
                 expr = f'[[try first(reduce "a" as $k ({start}; {step}({rhs}))) catch .],[inputs]]'
                 with self.subTest(expr=expr):
-                    self.check(["-nc", expr], b'1 2 3 4', b'[' + expected + b',[2,3,4]]\n')
+                    value = b"[3]" if "error(input)" in rhs else expected
+                    self.check(["-nc", expr], b'1 2 3 4', b'[' + value + b',[4]]\n')
         data = " ".join(map(str, range(1, 91))).encode()
         self.check(["-nc", '[first(reduce range(40) as $k (0; . + (def opt: input,input; opt))), input]'],
-                   data, b'[820,41]\n')
+                   data, b'[1640,81]\n')
         self.check(["-nc", '[first(reduce [1] as [$k] (0; . + (range(2)|input))), input]'],
-                   data, b'[1,2]\n')
+                   data, b'[2,3]\n')
         self.check(["-nc", 'def key: "a"; [0] | [limit(2; reduce (.[0:1][]) as $k '
                    '({}; .[key] = (def key: input; def opt: key,key; opt))), input]'],
-                   data, b'[{"a":1},{"a":2},3]\n')
+                   data, b'[{"a":2},3]\n')
 
     def test_default_input_order(self):
         self.check(["-nc", '[[({} | .[input,input] //= 9)],[inputs]]'],
@@ -2532,13 +2623,19 @@ class Flags(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     Flags().check(["-e"], expected=output, status=status, quiet=True)
 
-    def test_null_input_and_slurp_per_file(self):
+    def test_shared_json_input_and_separate_toml_documents(self):
         reduce = "reduce inputs as $n (0; . + $n)"
         with tempfile.TemporaryDirectory() as directory:
             first, second = Path(directory, "first.json"), Path(directory, "second.json")
             first.write_bytes(b"11")
             second.write_bytes(b"22")
-            self.check(["-nc", reduce, first, second], expected=b"11\n22\n")
+            # Do not fuse adjacent numeric tokens across a missing LF.
+            self.check(["-nc", reduce, first, second], expected=b"33\n")
+            self.check(["-sc", ".", first, second], expected=b"[11,22]\n")
+            self.check(["-nsc", "[inputs]", first, second], expected=b"[[11,22]]\n")
+            self.check(["-Rsc", ".", first, second], expected=b'"1122"\n')
+            self.check(["-nc", "first(inputs)", first, first.parent / "missing"], expected=b"11\n")
+            self.check(["-nc", "42", first.parent / "missing"], expected=b"42\n")
             self.check(["-c", ".", first, second], expected=b"11\n22\n")
             self.check(["-nc", reduce], b"11\n22\n", b"33\n")
 
@@ -2662,7 +2759,7 @@ class Flags(unittest.TestCase):
             self.check(["-nj", "--rawfile", "x", data, "$x"], expected=data.read_bytes())
             data.write_bytes(b'1\n"two"\n')
             self.check(["-nc", "--slurpfile", "x", data, "$x"], expected=b'[1,"two"]\n')
-            self.check(["-cs", ".", data, data], expected=b'[1,"two"]\n' * 2)
+            self.check(["-cs", ".", data, data], expected=b'[1,"two",1,"two"]\n')
 
     def test_filter_word_boundaries(self):
         self.check(["-n", "def def_x: 7; def_x"], expected=b"7\n")
@@ -2760,7 +2857,7 @@ class Flags(unittest.TestCase):
             path = Path(directory) / "source.json"
             path.write_bytes(b"1\n2\n")
             self.check(["-r", "input_filename", path], expected=(str(path) + "\n").encode() * 2)
-            self.check(["-nr", "input_filename", path], expected=(str(path) + "\n").encode())
+            self.check(["-nr", "input_filename", path], expected=b"null\n")
 
     def test_output_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3064,14 +3161,20 @@ class Flags(unittest.TestCase):
         self.check(["-"], b"1", b"1\n")
         self.check(["-", "-c", ". + 1"], b"1", b"2\n")
         self.check(["--", "-"], b"1", status=3)
-        self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b"[]\n")
+        self.check(["-nc", "--args", "$ARGS.positional", "-"], expected=b'["-"]\n')
         self.check(["-nc", "--args", "$ARGS.positional", "--", "-"], expected=b'["-"]\n')
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "in.json"
             path.write_bytes(b'3')
-            self.check([".", "-", path], b"2", b"3\n")
+            self.check([".", "-", path], b"2", b"2\n3\n")
             (Path(directory) / "-").write_bytes(b"4")
+            result = subprocess.run([self.program, "-i", ".+1", "-"], input=b"5",
+                                    capture_output=True, cwd=directory, timeout=10)
+            self.assertEqual((result.returncode, (Path(directory) / "-").read_bytes()), (2, b"4"))
             result = subprocess.run([self.program, ".", "--", "-"], input=b"5",
+                                    capture_output=True, cwd=directory, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"5\n", b""))
+            result = subprocess.run([self.program, ".", "./-"], input=b"5",
                                     capture_output=True, cwd=directory, timeout=10)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"4\n", b""))
 
@@ -3088,7 +3191,7 @@ class Flags(unittest.TestCase):
             self.check([*args, 'try inputs catch "caught"'], data, b'"caught"\n')
         self.check(["-nc", "--from", "yaml", "input"], b"1\n---\n[*unknown]", b"1\n")
         self.check(["-nc", "try inputs catch 0"], b"1 2 bad", b"1\n2\n0\n")
-        self.check(["-nc", '(try input catch "caught"), input'], b"bad", b'"caught"\n')
+        self.check(["-nc", '(try input catch "caught"), input'], b"bad", b'"caught"\n', 5)
         self.check(["-nc", "--from", "yaml", "1"], b"\xff", status=2)
 
     def test_fromjson_bytes(self):
@@ -3131,7 +3234,7 @@ class Flags(unittest.TestCase):
                                      message=reason, status=5)
                         expected = json.dumps(event, separators=(",", ":")).encode() + b"\n"
                     else:
-                        expected = f"Error: {reason}\n".encode()
+                        expected = f"jq: error (at <unknown>): {json.loads(reason)}\n".encode()
                     self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"0\n", expected))
 
     def test_closed_stdout_pipe_skips_final_diagnostic(self):
@@ -3219,7 +3322,11 @@ class Flags(unittest.TestCase):
                     self.assertEqual(event, dict(kind="diagnostic", file=str(src) if edit else "<stdin>",
                                                  category="evaluation", message=error, status=5))
                 else:
-                    location = f"{src}: " if edit else ""
+                    if not edit:
+                        detail = json.loads(error) if error.startswith('"') else error
+                        self.assertEqual(p.stderr, f"badjq: error (at <unknown>): {detail}\n".encode())
+                        return
+                    location = f"{src}: "
                     self.assertEqual(p.stderr, f"badError: {location}{error}\n".encode())
 
         for code, status, error in cases:
@@ -3236,7 +3343,7 @@ class Flags(unittest.TestCase):
             ('try halt_error(error("arg")) catch .', 0, b'"arg"\n', b''),
             ('try halt_error(("p"|stderr|empty),("q"|stderr|false)) catch .',
              0, b'"cannot use false as integer"\n', b'pqmsg'),
-            ('halt_error(2147483648)', 5, b'', b'msgError: "number too large to fit in target type"\n'),
+            ('halt_error(2147483648)', 5, b'', b'msgjq: error (at <stdin>:1): number too large to fit in target type\n'),
             ('halt_error(-1)', 255, b'', b'msg'),
             ('halt(-2147483648)', 0, b'', b''),
         ]:

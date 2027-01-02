@@ -17,6 +17,7 @@ use crate::json::{self, stringify, Value};
 use crate::ops;
 use crate::parser::{Assign, Definition, Expr, Lookup, Op, Pattern, Step};
 pub use crate::runtime::Runtime;
+use crate::runtime::Fault;
 use std::cmp::Ordering;
 
 #[derive(Clone, Drop)]
@@ -288,8 +289,19 @@ pub fn run_cli(
             runtime.input_log.restore(error);
             Err(failure)
         }
-        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, _)) => Err(failure),
-        Err(Signal::Error(v)) => Err((5, stringify(&v))),
+        Err(Signal::Diagnostic(failure, Origin::Evaluation)) => {
+            runtime.fault.set(Some(Fault::Text));
+            Err(failure)
+        }
+        Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, Origin::Input(None))) => Err(failure),
+        Err(Signal::Error(Value::Str(s))) if runtime.plain.get() => {
+            runtime.fault.set(Some(Fault::Text));
+            Err((5, s))
+        }
+        Err(Signal::Error(v)) => {
+            runtime.fault.set(Some(Fault::Value));
+            Err((5, stringify(&v)))
+        }
         Err(_) => Err((5, "uncaught control flow".to_string())),
     }
 }
@@ -299,7 +311,8 @@ pub fn run_cli(
 pub(crate) fn fixed_path(input: &Value, keys: &[Value]) -> Result<Value, String> {
     if let [key] = keys {
         match input {
-            Value::Object(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
+            Value::Object(fields) if matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) =>
+                return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
             Value::Map(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
             _ => {}
         }
@@ -802,9 +815,8 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
                     paths::select(original, index, false, emit)
                 });
             }
-            let fixed = paths::prepare(base, steps, input, env)?;
-            eval(base, input, env, &mut |v| {
-                paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
+            paths::bind_indices(steps, input, env, &[], &mut |keys| {
+                eval(base, input, env, &mut |v| {
                     paths::walk(steps, keys, v, emit)
                 })
             })
@@ -941,7 +953,7 @@ fn constructors_make_fresh_values_and_preserve_the_consumer() {
             opts.filter = Some(format!("path({})", query));
             let path = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
             let status = run_cli(&path, &Value::Int(13), &runtime, &mut |_| panic!("unexpected location"));
-            assert_eq!(status, Err((5, "invalid path expression with input 13".to_string())));
+            assert_eq!(status, Err((5, format!("Invalid path expression with result {}", expected))));
         }
         assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
     }
