@@ -632,6 +632,7 @@
       2,
       "docs/benchmarks/offline-logs/before.jsonl",
       "docs/benchmarks/offline-logs/after.jsonl",
+      "docs/benchmarks/offline-logs/single-check.jsonl",
       "docs/benchmarks/offline-logs/lower-budget.jsonl",
       "docs/benchmarks/offline-logs/filtered-groups.jsonl",
       "docs/benchmarks/offline-logs/maximum.jsonl",

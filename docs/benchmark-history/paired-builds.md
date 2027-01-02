@@ -169,6 +169,24 @@ This is a fixture-specific acceptance check. Exact percentiles still
 store the projected column. More values or larger selected fields can
 exceed this target. Full commit IDs and executable hashes are in each log.
 
+A [single-core integration run](../benchmarks/offline-logs/single-check.jsonl)
+on 2027-01-02 used development commit `1004aae`. All 20 queries matched
+jq and stayed below 32 MiB. The largest peak was 24,112 KiB for duration-p95.
+A separate 75,000-group query also matched jq. The group table used its
+full 524,288-byte budget and wrote 36,445,706 bytes of temporary data
+across three merge passes. Whole-process peak RSS was 4,400 KiB.
+These limits measure different things. Other checks ran on the same host,
+so use this sample to verify results and memory only.
+
+To reproduce, build the default target at
+`1004aaeb467e1dc3839e92c2b730c41b2ac41a67` and set `JQ` to the pinned
+jq executable. The first row records both executable digests.
+
+```sh
+python3 scripts/log_queries.py --candidate ./bazel-bin/rjaq \
+  --revision "$(git rev-parse HEAD)" --jq "$JQ" --budget 524288
+```
+
 **Acceptance observations**
 
 Each arrow gives the earlier and later observation from single runs.

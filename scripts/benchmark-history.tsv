@@ -254,3 +254,4 @@ docs/benchmarks/offline-logs/writes.json	1885	39a0eae66ceab8b76459e2f2b01bb303ab
 docs/benchmarks/offline-logs/unbuffered.jsonl	25876	0ec0b2c3eea62f9ba75b44d6beccc0a6cfdada5c80b9bde12f46eb5617e30fd6
 docs/benchmarks/offline-logs/output-cpu0.jsonl	25882	7f86d15f86f9d2bb4cb348f97c2222023b493d1a9bf20b2486bc73b005495f4f
 docs/benchmarks/offline-logs/output-final.jsonl	25922	8e27a4787e73eea80e7f464787dec199f860e619542b8f5eb77edf5f20ee2734
+docs/benchmarks/offline-logs/single-check.jsonl	12181	5b7b3f9eaa5c913226bd7706990a2ee26473d448d59887716315dfb41f5a1fef
