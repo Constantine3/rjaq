@@ -570,6 +570,17 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout, p.stderr),
                                      (ref.returncode, ref.stdout, ref.stderr))
 
+    def test_global_empty_patterns_advance_to_the_next_code_point(self):
+        # jq 1.8.2 increments a byte inside non-ASCII text. Retain that
+        # observation separately from the fixed upstream expectation.
+        query = '[match(""; "g") | .offset]'
+        data = '"aé€🚀b"\n'.encode()
+        for program, expected in ((self.program, b"[0,1,2,3,4,5]\n"),
+                                  (self.jq, b"[0,1,2,2,3,3,3,4,4,4,4,5]\n")):
+            if program:
+                p = run(program, ["-c", query], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_numeric_strings_do_not_expand_exponents_or_emit_invalid_json(self):
         def bounded():
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
