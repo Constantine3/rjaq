@@ -200,6 +200,11 @@ def check(candidate, reference, source, jaq_release=False):
                     raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
                 expected[0] = b"[null]"
                 actual = run(candidate, "try fromjson catch null", rows)
+            elif code == "has(-1)":
+                if expected != [b"[false]"] + [b"[true]"] * 4:
+                    raise AssertionError(f"unexpected jaq negative index: {expected}")
+                expected = [b"[false]"] * len(rows)
+                actual = run(candidate, code, rows)
             elif code == "with_entries(.value |= type)":
                 # Keep the peer's map results separate. jq needs a string
                 # key for each nonempty array (probe.entries/arrays).
