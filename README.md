@@ -4,8 +4,13 @@ English | [简体中文](README.zh-CN.md)
 
 **Keep the logs local. Give your agent just the answer.**
 
-rjaq is a beta JSON and JSONL query tool for agents. Run [jq filters](docs/compatibility.md)
-locally, stream large logs with a small memory footprint and control what reaches the agent.
+rjaq is a beta tool for agents and SREs investigating large JSONL files offline.
+Narrow the time window and service in your log platform, then run
+[jq filters](docs/compatibility.md) on a local export. Stream the records,
+check for errors and send only relevant results to the agent.
+
+Until Rattle is ready for production, use rjaq in a restricted environment
+for offline diagnostics only. Keep it out of live request handling.
 
 We require [**100% jq feature and syntax compatibility**](docs/compatibility.md#jq-compatibility-policy).
 We track [upstream bugs](docs/compatibility.md#upstream-bugs) separately.

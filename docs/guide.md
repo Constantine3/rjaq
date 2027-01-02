@@ -13,6 +13,13 @@ and compare output, diagnostics and exit status. Use the [script upgrade guide](
 to check byte-sensitive workflows. Report [suspected upstream bugs](compatibility.md#upstream-bugs)
 with a minimal safe example.
 
+For incident response, filter by time window and service in the logging
+platform first. Use rjaq offline on a local JSONL export, typically a few
+hundred MB to several GB. Check stderr and the exit status before trusting
+partial results. A streaming filter can still retain a large record or many
+distinct keys. Until Rattle is production ready, run in a restricted
+environment and keep rjaq out of live request handling.
+
 ## Installation
 
 ### Homebrew on Linux
