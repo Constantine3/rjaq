@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `keys`, `keys_unsorted` and `to_entries` report the type and a bounded
+  preview for values without keys. Use `objects` or `arrays` before
+  inspecting keys to skip scalars.
+
 - **Breaking fix**. `fromjson` now decodes exactly one value. An empty
   string, extra values or an invalid second value fail before any output.
   Pass JSONL as regular input or use `split("\n")[] | select(length > 0) | fromjson`
