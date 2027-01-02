@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Catch jq's original string errors for `startswith`, `endswith`,
+  `ltrimstr`, `rtrimstr`, `explode` and ASCII case conversion. Use
+  `strings` to skip other values instead of matching old messages.
+
 - **Breaking** — `contains` and `inside` now report a type error when
   the two outer types differ. To treat mixed log fields as nonmatches,
   use `try contains("timeout") catch false`. Nested mismatches and

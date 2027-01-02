@@ -150,7 +150,8 @@ fn explode(v: &Value) -> ResultValue {
             }
             codes
         }
-        _ => return Err(type_error(v, "string")),
+        Bytes(_) => return Err(type_error(v, "string")),
+        _ => return Err("explode input must be a string".to_string()),
     };
     Ok(Value::array(codes))
 }
@@ -684,6 +685,10 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         "split" => return split(v, arg(args, 0)?),
         "join" => return join(v, arg(args, 0)?),
         "trim" | "ltrim" | "rtrim" => return trim(v, name),
+        // The jq case filters start with explode. Preserve its catch value.
+        "ascii_downcase" | "ascii_upcase" if type_name(v) != "string" => {
+            return Err("explode input must be a string".to_string())
+        }
         // ASCII case conversion cannot change any UTF-8 continuation byte.
         "ascii_downcase" => match v {
             Raw(b) => string(b.to_ascii_lowercase()),
@@ -693,17 +698,17 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
             Raw(b) => string(b.to_ascii_uppercase()),
             _ => Str(text(v)?.to_ascii_uppercase()),
         },
-        "startswith" => Bool(bytes(v)?.starts_with(bytes(arg(args, 0)?)?)),
-        "endswith" => Bool(bytes(v)?.ends_with(bytes(arg(args, 0)?)?)),
-        "ltrimstr" | "rtrimstr" | "trimstr" => {
+        "startswith" | "endswith" | "ltrimstr" | "rtrimstr" | "trimstr" => {
             let pattern = arg(args, 0)?;
+            if type_name(v) != "string" || type_name(pattern) != "string" {
+                let check = if matches!(name, "endswith" | "rtrimstr") { "endswith" } else { "startswith" };
+                return Err(format!("{}() requires string inputs", check));
+            }
+            let (mut s, pat) = (bytes(v)?, bytes(pattern)?);
+            if name == "startswith" { return Ok(Bool(s.starts_with(pat))); }
+            if name == "endswith" { return Ok(Bool(s.ends_with(pat))); }
             // jq's trimstr checks the prefix first, then checks the remaining
             // bytes for a suffix. An overlapping match can only be used once.
-            let (mut s, pat) = match (bytes(v), bytes(pattern)) {
-                (Ok(s), Ok(p)) => (s, p),
-                _ if name == "trimstr" => return Err("startswith() requires string inputs".to_string()),
-                (Err(e), _) | (_, Err(e)) => return Err(e),
-            };
             if name != "rtrimstr" {
                 s = s.strip_prefix(pat).unwrap_or(s);
             }
