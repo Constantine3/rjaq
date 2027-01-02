@@ -333,10 +333,19 @@ class AgentCLI(unittest.TestCase):
         ]
         data = b"".join(json.dumps(text).encode() + b"\n" for text, _ in cases)
         expected = b"".join(decoded + b"\n" for _, decoded in cases)
-        for query in ("@urid", 'format("urid")', "decode_uri"):
+        p = run(self.program, ["-r", "decode_uri"], data)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        wire = b'"%2f"\n"abc%"\n"a+b%00"\n"%ff"\n"%E9%9B%AA"\n"%ed%a0%80"\n'
+        for query in ("@urid", 'format("urid")'):
             with self.subTest(query=query):
-                p = run(self.program, ["-r", query], data)
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+                args = ["-r", query]
+                p = run(self.program, args, wire)
+                self.assertEqual((p.returncode, p.stdout), (5, "/\na+b\0\n雪\n".encode()))
+                self.assertEqual(p.stderr.count(b"is not a valid uri encoding"), 3)
+                if self.jq:
+                    ref = run(self.jq, args, wire)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                     (ref.returncode, ref.stdout, ref.stderr))
 
     def test_delimited_identifier_types(self):
         row = b'["-042","042","true",""]\n'
