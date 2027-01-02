@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `@urid` and `format("urid")` now reject malformed escapes
+  and invalid UTF-8. Catch bad fields with `try @urid catch .` or use
+  `decode_uri` to keep arbitrary bytes and pass through incomplete escapes.
+
 - **Breaking** — `@base64d` and `format("base64d")` now produce jq text,
   accept missing padding and ignore unused tail bits. Decode each payload
   separately. Bytes after padding raise an error instead of being lost.

@@ -23,8 +23,8 @@ def controls():
         if (suite, number) in indexed:
             raise ValueError("overlapping jaq controls")
         indexed[suite, number] = ("extension", query, data, answer)
-    if len(indexed) != 104:
-        raise ValueError("expected four extension controls")
+    if len(indexed) != 105:
+        raise ValueError("expected five extension controls")
     return indexed
 
 

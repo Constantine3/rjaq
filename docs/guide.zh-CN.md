@@ -368,6 +368,9 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 XJON 和字节字符串沿用静态形式的规则。`@base64d` 和 `format("base64d")`
 接受省略尾部填充的输入，返回文本，用 U+FFFD 替换无效 UTF-8 序列。
 要严格校验填充并保留原始字节，请用 `decode_base64`。
+`@urid` 和 `format("urid")` 要求每个 `%` 后有两位十六进制数字，
+解码结果必须是有效的 UTF-8，`+` 保持原样。要保留原始字节或不完整的转义，
+请用 `decode_uri`。
 即使输入是 Unicode JSON，rjaq 的 `html`、`sh` 和 `csv` 也会保留嵌入的 NUL 字符。
 jq 1.8.2 会把每个 NUL 替换为反斜杠和数字 0（`\0`）。
 

@@ -1983,7 +1983,7 @@ class Flags(unittest.TestCase):
                     b'{"key":"val\\r"}\n'))
         self.check(["-c", "--to", "logfmt", "."], b'{"\xff x":1,"s":"text"}',
                    b'"\xff x"=1 s=text\n')
-        self.check(["-nr", '{("%FF"|@urid):"abc"} | tologfmt'], expected=b'\xff=abc\n')
+        self.check(["-nr", '{("%FF"|decode_uri):"abc"} | tologfmt'], expected=b'\xff=abc\n')
         for key in ["1", "null", '"a"|tobytes']:
             self.check(["-nr", "{(" + key + "):1}|tologfmt"], status=5)
 
@@ -2115,7 +2115,7 @@ class Flags(unittest.TestCase):
         self.check(["-nCS", "{({z:1,a:2}):1}"],
                    expected=b'{\n  \x1b[35m{\n    "a": 2,\n    "z": 1\n  }\x1b[0m: 1\n}\n',
                    JQ_COLORS=colors)
-        self.check(["-nCc", '{("%FF"|@urid):1}'],
+        self.check(["-nCc", '{("%FF"|decode_uri):1}'],
                    expected=b'{\x1b[35m"\xff"\x1b[0m:1}\n', JQ_COLORS=colors)
         self.check(["-nC", "--to", "yaml", '{a:("hi"|tobytes), ("hi"|tobytes):1}'],
                    expected=(b"---\n\x1b[35ma\x1b[0m: \x1b[31m!!binary aGk=\x1b[0m\n"
@@ -2128,9 +2128,9 @@ class Flags(unittest.TestCase):
         for expr, code, stdout, stderr in [
             ("[65,255]|tobytes|stderr", 0, b'b"A\\xff"\n', b'b"A\\xff"'),
             ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
-            ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
-            ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
-            ('{"x":("%FF"|@urid)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
+            ('"%FF"|decode_uri|stderr', 0, b'"\xff"\n', replacement),
+            ('"%FF"|decode_uri|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
+            ('{"x":("%FF"|decode_uri)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
         ]:
             with self.subTest(expr=expr):
                 proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
