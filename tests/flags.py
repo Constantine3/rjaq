@@ -295,24 +295,19 @@ class Flags(unittest.TestCase):
             check("label $o | first(try (1,break $o) catch 9),42", b"10\n", b"1\n42\n")
 
     def test_buffered_reads_and_lazy_sources(self):
-        # Dropping the pipe leaves the comma source incremental. The
-        # empty continuation never asks for its second value.
-        for query in [
-            "path(foreach (1,input) as $x (.;empty)),42",
-            "path(reduce (1,input) as $x (.;empty)),42",
-            "((foreach (1,input) as $x (.;.)) |= empty),42",
-            "path(foreach ((1,input)|.) as $x (empty;.)),42",
-        ]:
-            self.check(["-nce", query], b"{", b"42\n")
-            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n5\n")
-        # The buffered forms have read once by the time the continuation
-        # discards the first result.
-        for query in [
-            "path(foreach ((1,input)|.) as $x (.;empty)),42",
-            "path(reduce ((1,input)|.) as $x (.;empty)),42",
-            "((foreach ((1,input)|.) as $x (.;.)) |= empty),42",
-        ]:
-            self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n6\n")
+        # An empty initializer never starts the source. An empty
+        # update does consume the source and leaves null as the carry.
+        query = "path(foreach ((1,input)|.) as $x (empty;.)),42"
+        self.check(["-nce", query], b"{", b"42\n")
+        self.check(["-nce", f"({query}),input"], b"5\n6\n", b"42\n5\n")
+        for source in ("(1,input)", "((1,input)|.)"):
+            for query, prefix in [
+                (f"path(foreach {source} as $x (.;empty)),42", b""),
+                (f"path(reduce {source} as $x (.;empty)),42", b"[]\n"),
+                (f"((foreach {source} as $x (.;.)) |= empty),42", b"null\n"),
+            ]:
+                self.check(["-nce", query], b"{", status=5)
+                self.check(["-nce", f"({query}),input"], b"5\n6\n", prefix + b"42\n6\n")
         # first can stop after a buffered value. An ordinary error can
         # wait behind that value. A failed read has already consumed input.
         for query, expected in [
@@ -321,18 +316,14 @@ class Flags(unittest.TestCase):
         ]:
             self.check(["-nce", query], expected=expected)
 
-        for query in [
-            "first(reduce 1 as $x (.;(1,input)|.))",
-            "first(foreach (1//2) as $x (.;(1,input)|.))",
-        ]:
-            # The first result is visible before the read.
-            self.check(["-nce", query + ",42"], b"{", b"1\n42\n")
-            self.check(["-nce", query + ",input"], b"5\n6\n", b"1\n5\n")
-        # With a buffered update, a second read sees the next record.
-        query = "first(reduce (1//2) as $x (.;(1,input)|.)),input"
-        self.check(["-nce", query], b"5\n6\n", b"1\n6\n")
-        self.check(["-nce", 'first(reduce (1//2) as $x (.;(1,error("later"))|.)),42'],
-                   expected=b"1\n42\n")
+        query = "first(foreach (1//2) as $x (.;(1,input)|.))"
+        self.check(["-nce", query + ",42"], b"{", b"1\n42\n")
+        self.check(["-nce", query + ",input"], b"5\n6\n", b"1\n5\n")
+        for source in ("1", "(1//2)"):
+            query = f"first(reduce {source} as $x (.;(1,input)|.))"
+            self.check(["-nce", query + ",42"], b"{", status=5)
+            self.check(["-nce", query + ",input"], b"5\n6\n", b"5\n6\n")
+        self.check(["-nce", 'first(reduce (1//2) as $x (.;(1,error("later"))|.)),42'], status=5)
 
     def test_product_transfer_edits(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -459,22 +450,38 @@ class Flags(unittest.TestCase):
                         ('label $o | error("cancel") + ((break $o) + input)', b""),
                         ('label $o | try {a:[error("cancel")],b:[break $o],c:input} catch 99', b""),
                         ("first(((1//2) as $x | .) |= (1,(label $i | (break $i)+input))),input", b""),
-                        ("first(path(foreach ((1,input)|.) as $x (.;.))),input", b""),
+                        ("first(path(foreach ((1,input)|.) as $x (.;.))),input", b"[]\n"),
                         ("label $o | first(((1//2) as $x | .) |= (1,(break $o)+input)),42", b""),
-                        ("label $o | first(path(foreach ((1,(break $o)+input)|.) as $x (.;.))),42", b""),
-                        ("7,path(foreach ((1,input)|.) as $x (.;.)),42", b"7\n"),
+                        ("label $o | first(path(foreach ((1,(break $o)+input)|.) as $x (.;.))),42", b"[]\n42\n"),
+                        ("7,path(foreach ((1,input)|.) as $x (.;.)),42", b"7\n[]\n"),
                         ("path(foreach ((1,input)|.) as $x (.;empty)),42", b""),
                         ("path(reduce ((1,input)|.) as $x (.;empty)),42", b""),
                         ("((foreach ((1,input)|.) as $x (.;.)) |= empty),42", b""),
-                        ("path(foreach ((1,input)|.) as $x (.;.)),42", b""),
+                        ("path(foreach ((1,input)|.) as $x (.;.)),42", b"[]\n"),
                         ("first(reduce (1//2) as $x (.;(1,input)|.)),42", b""),
                         ("(label $o | reduce ((1,2)//3) as $x "
                          "(.;if $x==1 then ((1,input)|.) else break $o end)),42", b""),
                         ("label $o | first(reduce (1//2) as $x (.;(1,(break $o)+input)|.)),42", b""),
-                        ("first(foreach (1//2) as $x (.;(1,2,input)|.;if .==2 then . else empty end)),42", b""),
+                        ("first(foreach (1//2) as $x (.;(1,2,input)|.;if .==2 then . else empty end)),42", b"2\n42\n"),
                         ("first(([1] as [$x] | .) |= (1,input)),input", b""),
                         ("first((if (1//2) then . else empty end) |= (1,input)),input", b""),
                     ]:
+                        if file == root and prefix.endswith(b"42\n"):
+                            # first stopped the projection before any read.
+                            # -n never opens the source, even if it is a directory.
+                            for edit in edits:
+                                with self.subTest(file=file, options=options, query=query, edit=edit):
+                                    p = run(query, edit)
+                                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                                     (0, b"" if edit else prefix, b""))
+                                    if edit:
+                                        self.assertEqual(edit[1].read_bytes(), prefix)
+                                        if edit[1] == new:
+                                            new.unlink()
+                                        else:
+                                            dst.write_bytes(b"keep\n")
+                                        before = snapshot()
+                            continue
                         for edit in edits:
                             with self.subTest(file=file, options=options, query=query, edit=edit):
                                 p = run(query, edit)
@@ -673,15 +680,15 @@ class Flags(unittest.TestCase):
         for query, expected in [
             ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
             ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
-            ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,11]\n"),
-            ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[2,1],[3,4]]\n"),
-            ("[first(reduce inputs as $v (0; .+inputs)),[inputs]]", b"[6,[]]\n"),
+            ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,1]\n"),
+            ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[1,2],[3,4]]\n"),
+            ("[first(reduce inputs as $v (0; .+inputs)),[inputs]]", b"[4,[]]\n"),
             ("[foreach (1,2) as $v (0; .+1,.+2; [.,input])]",
-             b"[[1,1],[2,2],[3,3],[2,4],[3],[4]]\n"),
+             b"[[1,1],[2,2],[3,3],[4,4]]\n"),
             ("def pair($n): $n,input; [first(reduce (1,2) as $v (0; .+pair($v))),[inputs]]",
-             b"[3,[1,2,3,4]]\n"),
+             b"[3,[3,4]]\n"),
             ("[reduce limit(3;inputs) as $v (range(2); if .==0 then empty else .+$v end),[inputs]]",
-             b"[7,[4]]\n"),
+             b"[5,5,[]]\n"),
         ]:
             self.check(["-nc", query], data, expected)
 
@@ -779,26 +786,28 @@ class Flags(unittest.TestCase):
             ('def inputs: {"n":7}, {}; reduce inputs as $r (0; . + ($r.n // 0))',
              b'unread', b'7\n'),
             ('[reduce inputs as $r (0; . + ($r.n // empty)), [inputs]]',
-             b'{} {"n":1} {"n":4}', b'[[{"n":1},{"n":4}]]\n'),
+             b'{} {"n":1} {"n":4}', b'[5,[]]\n'),
             ('[reduce inputs as $r (0; . + ($r.n // (1,10)))]',
-             b'{} {"n":3} {} {"n":4}', b'[9,18,18,27]\n'),
+             b'{} {"n":3} {} {"n":4}', b'[27]\n'),
             ('[reduce inputs as $r ((0,10); . + ($r.n // 0))]',
-             b'{"n":2} {} {"n":1}', b'[3,13]\n'),
+             b'{"n":2} {} {"n":1}', b'[3,10]\n'),
             ('reduce inputs as $r (0; . + ($r.n // input))',
              b'{} 7 {"n":3}', b'10\n'),
             ('[first(foreach inputs as $r (0; . + ($r.n // 0))), [inputs]]',
              b'{} {"n":1} {"n":4}', b'[0,[{"n":1},{"n":4}]]\n'),
             ('[first(reduce inputs as $r (0; . + ($r.n // (1,input)))), [inputs]]',
-             b'{} {"n":2}', b'[3,[]]\n'),
+             b'{} 9 {"n":2}', b'[11,[]]\n'),
             ('try (reduce inputs as $r (0; . + ($r.n // 0))) catch [.,input]',
              b'{"n":2}\n{"n":"bad"}\n{"n":5}', b'["cannot calculate 2 + \\"bad\\"",{"n":5}]\n'),
             ('try (reduce inputs as $r (0; . + ($r.usage.total_tokens // 7))) catch [.,input]',
              b'{}\n{"usage":{"total_tokens":"bad"}}\n42\n99', b'["cannot calculate 7 + \\"bad\\"",42]\n'),
             ('[reduce inputs as $r (0; . + ($r.a.n // (1,10)))]',
-             b'{} {"a":{"n":3}} {} {"a":{"n":4}}', b'[9,18,18,27]\n'),
+             b'{} {"a":{"n":3}} {} {"a":{"n":4}}', b'[27]\n'),
             ('reduce inputs as $r (0; . + ($r.a.n // input))', b'{} 7 {"a":{"n":3}}', b'10\n'),
         ]:
             self.check(["-nc", query], records, expected)
+        self.check(["-nc", '[first(reduce inputs as $r (0; . + ($r.n // (1,input)))), [inputs]]'],
+                   b'{} {"n":2}', status=5)
 
     def test_branch_after_a_long_fold_prefix(self):
         for n in (2, 33, 256):
@@ -807,7 +816,7 @@ class Flags(unittest.TestCase):
                 f"[first(reduce range(1;{n + 1}) as $v "
                 f"(0; if $v == {n - 1} then pair($v) else .+$v end)),[inputs]]"
             )
-            self.check(["-nc", query], b"10\n20\n", f"[{2 * n - 1},[10,20]]\n".encode())
+            self.check(["-nc", query], b"10\n20\n", f"[{n + 10},[20]]\n".encode())
 
     def test_dynamic_key_input_is_shared_by_base_results(self):
         data = b"[[1,2],[3,4]]\n0\n1\n"
@@ -817,11 +826,11 @@ class Flags(unittest.TestCase):
             ("def f(k): ((.[])[k] += 9); [f(input),[inputs]]", b"[[[10,2],[12,4]],[1]]\n"),
             ("[((.[])[input:] |= []),[inputs]]", b"[[[],[]],[1]]\n"),
             ("[try empty[input|.x] catch .,[inputs]]", b"[[1]]\n"),
-            ("[(reduce input as $i (.[input]; .[$i])) += 5]", b"[[[1,2],[8,4]]]\n"),
             ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,1,4,3,[0,1]]\n"),
             ("def f($x): .; [first(f(0,1) |= (.,input)),[inputs]]", b"[[[1,2],[3,4]],[0,1]]\n"),
         ]:
             self.check(["-c", query], data, expected)
+        self.check(["-c", "[(reduce input as $i (.[input]; .[$i])) += 5]"], data, status=5)
         self.check(["-nc", "[[1,2],[3,4]] | [((.[])[input|.[0]] += 9),[inputs]]"],
                    b"[0]\n[1]\n", b"[[[10,2],[12,4]],[[1]]]\n")
         self.check(["-c", "[.[input,1],[inputs]]"], b"[10,20,30]\n0\n1\n2\n",
@@ -2239,7 +2248,7 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "sum(inputs | .usage.tokens)"], data, b'8\n')
         self.check(["-c", "def sum: 42; .rows | sum"], b'{"rows":[1,2]}', b'42\n')
         self.check(["-c", "map(.n?) | add"], b'[{"n":1},true,{"n":2}]', b'3\n')
-        self.check(["-c", "reduce .[] as $x (0; . + $x, . - $x)"], b'[2]', b'2\n-2\n')
+        self.check(["-c", "reduce .[] as $x (0; . + $x, . - $x)"], b'[2]', b'-2\n')
         self.check(["-c", "reduce .values[] as $x (.seed; . + $x)"],
                    b'{"seed":8,"values":[1,2]}', b'11\n')
         self.check(["-c", "map(input) | add"], b'[1,2]\n3\n4\n', b'7\n')
@@ -2504,20 +2513,21 @@ class Flags(unittest.TestCase):
     def test_fold_stops_reading_when_the_consumer_finishes(self):
         for step in ('.[$k] = ', '.[$k] //= ', '. + '):
             start = '0' if step == '. + ' else '{}'
-            expected = b'[1]' if start == '0' else b'[{"a":1}]'
+            expected = b'[3]' if start == '0' else b'[{"a":3}]'
             for rhs in ('def opt: input,input,error(input); opt',
                         'range(0;3) | input', 'limit(3;inputs)'):
                 expr = f'[[try first(reduce "a" as $k ({start}; {step}({rhs}))) catch .],[inputs]]'
                 with self.subTest(expr=expr):
-                    self.check(["-nc", expr], b'1 2 3 4', b'[' + expected + b',[2,3,4]]\n')
+                    value = b"[3]" if "error(input)" in rhs else expected
+                    self.check(["-nc", expr], b'1 2 3 4', b'[' + value + b',[4]]\n')
         data = " ".join(map(str, range(1, 91))).encode()
         self.check(["-nc", '[first(reduce range(40) as $k (0; . + (def opt: input,input; opt))), input]'],
-                   data, b'[820,41]\n')
+                   data, b'[1640,81]\n')
         self.check(["-nc", '[first(reduce [1] as [$k] (0; . + (range(2)|input))), input]'],
-                   data, b'[1,2]\n')
+                   data, b'[2,3]\n')
         self.check(["-nc", 'def key: "a"; [0] | [limit(2; reduce (.[0:1][]) as $k '
                    '({}; .[key] = (def key: input; def opt: key,key; opt))), input]'],
-                   data, b'[{"a":1},{"a":2},3]\n')
+                   data, b'[{"a":2},3]\n')
 
     def test_default_input_order(self):
         self.check(["-nc", '[[({} | .[input,input] //= 9)],[inputs]]'],

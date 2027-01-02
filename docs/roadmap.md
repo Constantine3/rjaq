@@ -9,11 +9,11 @@ Check [observed disagreements](semantics.md#checking-the-target) against officia
 and investigate [upstream bugs](compatibility.md#upstream-bugs) before adopting a rule.
 [Project #812](https://github.com/Constantine3/rjaq/issues/812) uses a formal model as supporting evidence. New semantic proofs are paused until jq discrepancies are resolved. The default memory safety proof stays enabled.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
-branching replay of finite `reduce`,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input and single-field projection
 with a constant default.
-[Proof coverage of the model](semantics.md) is 10/12 (83.33%). The denominator covers 10 language rules and 2 execution strategies.
+[Proof coverage of the model](semantics.md) is 9/12 (75.00%). The denominator covers 10 language rules and 2 execution strategies.
+The `reduce` proof covers one callback. The old branching model differs from jq's last update rule.
 The single-slot update proof remains in CI. It cannot establish jq's deferred deletions.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 

@@ -62,6 +62,15 @@ preserves the failure. rjaq also returns 5 in this case, including with
 differences visible. [File and transaction tests](../tests/agent_cli.py)
 check that valid records survive and failed replacements do not commit.
 
+A second confirmed issue affects a source that reads the original
+input after an initializer produces another seed. On
+`{"a":1,"b":2,"c":3,"d":4}` the filter
+`reduce (.a,.b) as $x ((.c,.d); ((.+$x, .-$x)|.))` produces `0` and
+then fails on jq 1.8.2. With [the upstream fix](https://github.com/jqlang/jq/pull/3633)
+both traversals see the input and yield `0`, then `1`. The
+`jq.reduce/17` recording keeps the release observation. The
+[semantic replay](../tests/semantic_replay.py) checks the corrected behavior.
+
 ### Checking a change
 
 Add a minimal passing case and a boundary or failing case for the affected

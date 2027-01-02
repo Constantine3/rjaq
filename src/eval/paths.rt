@@ -650,33 +650,101 @@ fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
     })
 }
 
+// A computed accumulator may no longer designate a place in the input.
+type Possible<'a> = dyn FnMut(Option<&[Value]>, &Value) -> Flow + Drop + std::marker::Unconditional + 'a;
+
+fn invalid_fold(value: &Value) -> Signal {
+    format!("Invalid path expression with result {}", stringify(value)).into()
+}
+
+#[unconfined]
+fn fold_position(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Possible<'_>) -> Flow {
+    let constructed = match expr {
+        Expr::Literal(_) | Expr::Binary(..) | Expr::Neg(_) | Expr::Logic(..) | Expr::Collect(_)
+            | Expr::Interpolate(..) | Expr::Object(_) | Expr::Var(_) => true,
+        Expr::Call(n, args) if !env.shadows(n, args.len()) =>
+            matches!(n.as_str(), "map" | "map_values" | "length" | "type" | "keys" | "keys_unsorted"),
+        _ => false,
+    };
+    if constructed {
+        return eval(expr, input, env, &mut |v| {
+            let same = matches!((v, input), (Value::Null, Value::Null))
+                || matches!((v, input), (Value::Bool(x), Value::Bool(y)) if x == y);
+            emit(same.then_some(p), v)
+        });
+    }
+    if let Expr::Pipe(l, r) = expr {
+        return fold_position(l, input, env, p, &mut |path, v| match path {
+            Some(path) => fold_position(r, v, env, path, emit),
+            None => unrooted(r, v, env, &mut |x| emit(None, x)),
+        });
+    }
+    trace(expr, input, env, p, &mut |path, v| emit(Some(path), v))
+}
+
+fn invalid_access(input: &Value, step: &Step, key: &Value) -> Signal {
+    let action = if matches!(step.lookup, Lookup::Each) {
+        format!("iterate through {}", stringify(input))
+    } else {
+        format!("access element {} of {}", stringify(key), stringify(input))
+    };
+    format!("Invalid path expression near attempt to {}", action).into()
+}
+
+#[unconfined]
+fn unrooted(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
+    if let Expr::Path(base, steps) = expr && let Some(step) = steps.first() {
+        let fixed = prepare(base, steps, input, env)?;
+        return bind_indices(steps, input, env, &fixed, &mut |keys| {
+            eval(base, input, env, &mut |v| {
+                let (key, _) = next_key(keys)?;
+                Err(invalid_access(v, step, key))
+            })
+        });
+    }
+    eval(expr, input, env, emit)
+}
+
+// Backtracking into the generator restores the seed's path, not a
+// previously selected child's path. A foreach projection can consume
+// that child immediately. A later selection needs a live position.
 #[unconfined]
 fn trace_fold(
-    values: &source::Values<'_>,
-    at: usize,
-    each: bool,
-    pat: &Pattern,
-    args: &[Expr],
-    input: &Value,
-    env: &Env,
-    p: &[Value],
-    emit: &mut Trace<'_>,
+    values: &Expr, source: &Value, each: bool, pat: &Pattern, args: &[Expr], input: &Value,
+    env: &Env, origin: Option<&[Value]>, emit: &mut Trace<'_>,
 ) -> Flow {
-    let Some(v) = values.get(at)? else {
-        return if each { Ok(()) } else { emit(p, input) };
-    };
-    bind(pat, &v, env, &mut |ctx| {
-        trace(argument(args, 1)?, input, ctx, p, &mut |path, x| {
-            if each {
-                if args.len() == 3 {
-                    trace(argument(args, 2)?, x, ctx, path, emit)?;
-                } else {
-                    emit(path, x)?;
+    let mut carry = input.clone();
+    let mut rooted = origin.is_some();
+    let p = origin.unwrap_or(&[]);
+    eval(values, source, env, &mut |v| {
+        let mut next = Value::Null;
+        let mut keep = origin.is_some() && matches!(input, Value::Null);
+        bind(pat, v, env, &mut |ctx| {
+            let step = argument(args, 1)?;
+            let mut accept = |path: Option<&[Value]>, x: &Value| {
+                next = x.clone();
+                keep = path.is_some_and(|q| q.len() == p.len());
+                if each {
+                    // Validate an actual selection or projected result. An
+                    // empty projection has no position to reject.
+                    match (path, args.get(2)) {
+                        (Some(path), Some(project)) => trace(project, x, ctx, path, emit)?,
+                        (Some(path), None) => emit(path, x)?,
+                        (None, Some(project)) =>
+                            unrooted(project, x, ctx, &mut |y| Err(invalid_fold(y)))?,
+                        (None, None) => return Err(invalid_fold(x)),
+                    }
                 }
-            }
-            trace_fold(values, at.saturating_add(1), each, pat, args, x, env, path, emit)
-        })
-    })
+                Ok(())
+            };
+            if rooted { fold_position(step, &carry, ctx, p, &mut accept) }
+            else { unrooted(step, &carry, ctx, &mut |x| accept(None, x)) }
+        })?;
+        carry = next;
+        rooted = keep;
+        Ok(())
+    })?;
+    if each { Ok(()) } else if rooted { emit(p, &carry) } else { Err(invalid_fold(&carry)) }
 }
 
 #[unconfined]
@@ -712,9 +780,8 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
         }),
         Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
         Expr::Fold(each, values, pat, args) => {
-            let xs = source::Values::new(values, input, env)?;
-            trace(argument(args, 0)?, input, env, p, &mut |path, x| {
-                trace_fold(&xs, 0, *each, pat, args, x, env, path, emit)
+            fold_position(argument(args, 0)?, input, env, p, &mut |path, x| {
+                trace_fold(values, input, *each, pat, args, x, env, path, emit)
             })
         }
         Expr::Label(name, body) => {

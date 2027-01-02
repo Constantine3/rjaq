@@ -34,23 +34,7 @@ pub(super) fn assign(
             return indexed(input, key, false, env, &|v, out| eval(rhs, v, env, out), emit);
         }
         if matches!(place, Expr::Id | Expr::Comma(_, _) | Expr::Path(_, _)) {
-            let mut current = input.clone();
-            let mut deletions = Vec::new();
-            paths::trace(place, input, env, &[], &mut |keys, _| {
-                let mut replacement = None;
-                paths::get(&current, keys, &mut |v| {
-                    replacement = first(v, env, &|value, out| eval(rhs, value, env, out))?;
-                    Ok(())
-                })?;
-                if let Some(value) = replacement {
-                    edits::edit(&mut current, keys, Some(&value), env)
-                } else {
-                    deletions.push(keys.to_vec());
-                    Ok(())
-                }
-            })?;
-            let paths = deletions.iter().map(|p| p.as_slice()).collect();
-            return edits::remove(current, paths, env, emit);
+            return modify(place, input, env, &|v, out| eval(rhs, v, env, out), emit);
         }
         return apply(
             place,
@@ -63,6 +47,30 @@ pub(super) fn assign(
     eval(rhs, input, env, &mut |val| {
         assign_value(kind, place, val, input, env, emit)
     })
+}
+
+#[unconfined]
+fn modify(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
+    // Select against the original input, then apply each change to
+    // the corresponding value in the current root. A deleted slot
+    // cannot shift the paths that follow it.
+    let mut current = input.clone();
+    let mut deletions = Vec::new();
+    paths::trace(place, input, env, &[], &mut |keys, _| {
+        let mut replacement = None;
+        paths::get(&current, keys, &mut |v| {
+            replacement = first(v, env, change)?;
+            Ok(())
+        })?;
+        if let Some(value) = replacement {
+            edits::edit(&mut current, keys, Some(&value), env)
+        } else {
+            deletions.push(keys.to_vec());
+            Ok(())
+        }
+    })?;
+    let paths = deletions.iter().map(|p| p.as_slice()).collect();
+    edits::remove(current, paths, env, emit)
 }
 
 // A local definition on the RHS must not affect the assignment target.
@@ -544,16 +552,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(each, values, pat, args) => {
-            let inputs = source::Values::new(values, input, env)?;
-            apply(
-                argument(args, 0)?,
-                input,
-                env,
-                &mut |value, out| fold_paths(&inputs, 0, *each, pat, args, value, env, change, out),
-                emit,
-            )
-        }
+        Expr::Fold(..) => modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
 }
@@ -726,41 +725,6 @@ fn update_values(
     let Some(v) = values.get(at)? else { return emit(input); };
     step(&v, input, &mut |x| {
         update_values(values, at.saturating_add(1), x, step, emit)
-    })
-}
-
-#[unconfined]
-fn fold_paths(
-    inputs: &source::Values<'_>,
-    at: usize,
-    each: bool,
-    pat: &Pattern,
-    args: &[Expr],
-    v: &Value,
-    env: &Env,
-    change: &Change<'_>,
-    emit: &mut Emit<'_>,
-) -> Flow {
-    let Some(head) = inputs.get(at)? else {
-        return if each { emit(v) } else { change(v, emit) };
-    };
-    bind(pat, &head, env, &mut |ctx| {
-        apply(
-            argument(args, 1)?,
-            v,
-            ctx,
-            &mut |child, out| {
-                let mut onward = |x: &Value| fold_paths(inputs, at.saturating_add(1), each, pat, args, x, env, change, out);
-                if !each {
-                    onward(child)
-                } else if args.len() == 3 {
-                    apply(argument(args, 2)?, child, ctx, change, &mut onward)
-                } else {
-                    change(child, &mut onward)
-                }
-            },
-            emit,
-        )
     })
 }
 

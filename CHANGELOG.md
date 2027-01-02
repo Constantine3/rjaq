@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `reduce` now evaluates the initializer first, keeps
+  only the last update per input and uses `null` after an empty update.
+  `foreach` projects intermediate results while carrying the last one.
+  An update error aborts the fold before its final output. Use `foreach`
+  for intermediate values and return `.` to keep an accumulator
+  unchanged. Each seed uses the original input and shares the `inputs`
+  cursor. Save the source explicitly if it must be replayed.
 - **Breaking fix**. With JSON input and standard output, an uncaught
   evaluation error ends only that record. Successful results before and
   after it remain visible. Check status 5 even when the last result looks

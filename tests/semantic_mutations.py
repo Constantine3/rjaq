@@ -169,7 +169,7 @@ def stale_accumulator(project, env):
     query = "reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)"
     result = subprocess.run([project / "reduce-mutant", "-c", query], input=b"null\n", capture_output=True,
                             cwd=project, env=env, timeout=10)
-    if (result.returncode, result.stdout, result.stderr) != (0, b"2\n-2\n", b""):
+    if (result.returncode, result.stdout, result.stderr) != (0, b"0\n", b""):
         raise ValueError(f"the next row did not receive the stale accumulator: {result}")
 
 

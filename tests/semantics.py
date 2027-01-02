@@ -136,7 +136,6 @@ def cases():
         ("{(1):2,(3):4} | pick(.[1]) | to_entries", [{"key": 1, "value": 2}]),
         ('{a:1}.[("a"|tobytes)]', 1),
         ('("a"|tobytes)*3 | tostring', "aaa"),
-        ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, 3, -1, -1, 1, -3]),
         ("def loop($n): if $n==0 then . else loop($n-1) end; 7|loop(50000)", 7),
     ]:
         yield code, None, expected
@@ -147,6 +146,7 @@ def jq_cases():
     # only runs cases where both interpreters share the contract.
     obj = {"x": 1, "y": 2}
     for code, expected in [
+        ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, -1, 1, -3]),
         ("[delpaths([[]])]", [None]),
         ("try delpaths([[],3]) catch .", "Path must be specified as array, not number"),
         ('try delpaths({a:["x"]}) catch .', "Paths must be specified as an array"),

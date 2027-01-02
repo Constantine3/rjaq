@@ -112,16 +112,20 @@ def semantic_snapshot(revision, repo, *, previous=False):
 JQ_INPUTS = ("tests/jq/cases.jsonl", "tests/jq/gaps.jsonl", "tests/jq/modules.json")
 
 
-def diagnostic_predecessor(row):
-    """Reverse only the reviewed stderr framing change on old discrepancies.
+def observation_predecessor(row):
+    """Recognize reviewed diagnostic changes and the upstream multi-seed fix.
 
-    Keep every other byte of the rjaq observation. In particular a new
+    For diagnostic changes keep the complete message. In particular a new
     mismatch, a changed message or a regression from jq still fails.
     """
     try:
         name, channel, value = json.loads(row)
     except (ValueError, TypeError):
         return None
+    if name == "jq.reduce/17" and channel == "stdout" and value == "0\n1\n":
+        # jqlang/jq#3633 restores the source input on the second seed.
+        # 1.8.2 still differs, so keep its exact output gap visible.
+        return json.dumps([name, channel, "6\n2\n4\n0\n7\n3\n5\n1\n"]).encode()
     if channel != "stderr":
         return None
     if name == "jq.test:2558" and value == {
@@ -162,7 +166,7 @@ def retain_jq(before, after):
         known = set(new[name].splitlines())
         lost = set(old[name].splitlines()) - known
         if name == gaps:
-            lost = {row for row in lost if diagnostic_predecessor(row) not in known}
+            lost = {row for row in lost if observation_predecessor(row) not in known}
         if lost:
             raise ValueError(f"{error}: {min(lost)[:120]!r}")
 

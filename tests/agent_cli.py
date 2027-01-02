@@ -1339,7 +1339,13 @@ class AgentCLI(unittest.TestCase):
                     if source != "<stdin>":
                         args.append(source)
                     p = run(self.program, args, data if source == "<stdin>" else b"", cwd=tmp)
-                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, files)
+                    final = files.copy()
+                    if init == "empty" and edit:
+                        final[source if edit[0] == "-i" else edit[1]] = b""
+                    self.assertEqual({f.name: f.read_bytes() for f in root.iterdir()}, final)
+                    if init == "empty":
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+                        continue
                     io = source == "."
                     status = 2 if io else 5
                     self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
@@ -1372,8 +1378,8 @@ class AgentCLI(unittest.TestCase):
             query = f"{op} input as $r (input; [.,$r])"
             for code, data, expected in [
                 (query, b"", b""),
-                (query, b"1\n2\n", b"[2,1]\n"),
-                (f"{op} input as $r (inputs; [.,$r])", b"1 2 3", b"[2,1]\n[3,1]\n"),
+                (query, b"1\n2\n", b"[1,2]\n"),
+                (f"{op} input as $r (inputs; [.,$r])", b"1 2 3", b"[1,2]\n3\n" if op == "reduce" else b"[1,2]\n"),
                 (f'try ({query}) catch "caught"', b"[1,]", b'"caught"\n'),
                 (f"def input: 7; {query}", b"[1,]", b"[7,7]\n"),
                 (f"{op} inputs as $r (empty; .)", b"[1,]", b""),

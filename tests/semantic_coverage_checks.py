@@ -454,17 +454,19 @@ class Bindings(unittest.TestCase):
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         row = sc.inventory(inputs, sources)["jq.reduce"]
-        self.assertTrue(row.full)
+        self.assertFalse(row.full)
+        self.assertIsNotNone(row.binding)
         self.assertGreaterEqual(len(row.examples), 18)
         path = "src/eval/fold.rt"
         for file, old, new in [
             ("src/eval.rt", "fold::run(*each, values", "fold::run(true, values"),
             ("src/eval/product.rt", "fold::run(*project, values", "fold::run(false, values"),
             (path, "types.eval-fold-Progress.Tail y", "types.eval-fold-Progress.Tail state"),
-            (path, "return eval(init, input, env,", "return eval(init, &Value::Null, env,"),
+            (path, "eval(init, input, env,", "eval(init, &Value::Null, env,"),
             (path, "reduce_turn(row, state,", "reduce_turn(row, Value::Null,"),
-            (path, "Progress::Tail(x) => state = x", "Progress::Tail(x) => state = Value::Null"),
-            (path, "direct(fold, values, at, pat, x.clone()", "direct(fold, values, 0, pat, x.clone()"),
+            (path, "Progress::Tail(x) => Ok(x)", "Progress::Tail(x) => Ok(Value::Null)"),
+            (path, "next = Some(x.clone());", "if next.is_none() { next = Some(x.clone()); }"),
+            (path, "eval(values, input, env,", "eval(values, seed, env,"),
             (path, "if !self.each {", "if self.each {"),
             (sc.MODEL, "pipe (step x acc)", "pipe (step acc x)"),
             (sc.MODEL, "initial env input", "initial [] input"),
@@ -478,7 +480,7 @@ class Bindings(unittest.TestCase):
             (sc.REPLAY, 'then .+$x else ((.+$x,empty)|.)', 'then . else ((.+$x,empty)|.)'),
             (sc.BRIDGE, "fold-fault = reduce-prefix", "fold-fault = unused"),
             (sc.BRIDGE, "fold-stop = run-reduce", "fold-stop = unrelated"),
-            (sc.REPLAY, r"b'3\n-1\n'", r"b'2\n-2\n'"),
+            (sc.REPLAY, r"b'-1\n'", r"b'3\n-1\n'"),
         ]:
             changed, src = inputs.copy(), sources.copy()
             target = src if file in sources else changed

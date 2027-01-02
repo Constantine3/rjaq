@@ -10,7 +10,7 @@ fn uses_cursor(code: &str, null_input: bool) -> bool {
     let check = |expr: &Expr, env: &Env| {
         let Expr::Fold(each, values, pat, args) = expr else { panic!("expected fold"); };
         let [init, step, ..] = args.as_slice() else { panic!("expected seed and update"); };
-        needs_replay(*each, values, pat, init, step, &Value::Null, env)
+        general_source(*each, values, pat, init, step, env)
     };
     match &expr {
         Expr::Def(defs, body) => check(body, &root.push(Binding::Functions(defs))),
@@ -30,9 +30,12 @@ fn failed_prefetch_survives_an_empty_initializer() {
         "path(reduce input as $r (empty; .))",
         "(foreach input as $r (empty; .)) |= .",
     ] {
-        let expr = crate::parser::parse(code).unwrap();
+        let mut options = crate::cli::Options::default();
+        options.filter = Some(code.to_string());
+        let mut vars = Vec::new();
+        let expr = crate::cli_modules::load(&options, &mut vars).unwrap();
         for status in [2, 5] {
-            let runtime = Runtime::reader(Vec::new(), Box::new(move || {
+            let runtime = Runtime::reader(vars.clone(), Box::new(move || {
                 Err((status, "first read failed".to_string()))
             }));
             let mut emitted = false;
@@ -40,8 +43,18 @@ fn failed_prefetch_survives_an_empty_initializer() {
                 emitted = true;
                 Ok(())
             });
-            assert_eq!(result.unwrap_err(), (status, "first read failed".to_string()));
-            assert!(!emitted);
+            if code.contains("(empty; .)") {
+                assert!(result.is_ok());
+                assert_eq!(runtime.next_input().unwrap_err(), (status, "first read failed".to_string()));
+            } else {
+                assert_eq!(result.unwrap_err(), (status, "first read failed".to_string()));
+            }
+            if code.starts_with("(foreach") {
+                // A target with no positions keeps the original root.
+                assert!(emitted);
+            } else {
+                assert!(!emitted);
+            }
         }
     }
 }
@@ -95,7 +108,7 @@ fn other_branching_updates_keep_the_cursor() {
 }
 
 // Check the dispatch contract as well as a real transition from the
-// single-result tail to the depth-first replay path.
+// single-result step to a step with two outputs.
 #[test]
 #[unconfined]
 fn reduce_advances_the_current_branch() {
@@ -119,6 +132,18 @@ fn reduce_advances_the_current_branch() {
     let mut runtime = Runtime::new(Vec::new(), Vec::new());
     runtime.null_input = true;
     let expr = crate::parser::parse(query).unwrap();
+    let mut output = Vec::new();
+    let result = crate::eval::run_cli(&expr, &Value::Null, &runtime, &mut |v| {
+        output.push(v.clone());
+        Ok(())
+    });
+    assert!(result.is_ok());
+    assert!(matches!(output.as_slice(), [Value::Int(-1)]));
+
+    // The same step produces both projected values for foreach.
+    let expr = crate::parser::parse(
+        "foreach (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end; select($x==2))"
+    ).unwrap();
     let mut output = Vec::new();
     let result = crate::eval::run_cli(&expr, &Value::Null, &runtime, &mut |v| {
         output.push(v.clone());

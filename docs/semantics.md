@@ -214,12 +214,11 @@ on 10 functions, including 5 new helpers. It adds no rule credit.
 ## First production proofs
 
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
-branching replay of finite `reduce`,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
 The execution proofs cover serial evaluation on finite JSON input and single-field projection
 with a constant default.
 
-Proof coverage of the model is 10/12 (83.33%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
+Proof coverage of the model is 9/12 (75.00%). The [AnTT model](../proofs/Semantics.antt) defines finite JSON trees
 with abstract numbers and strings, ordered fields, a stack of bindings and ordered results. It assumes unique keys.
 The two leaf rules work for any payload. This includes a borrowed value with nested data.
 No proof of parsing, numeric precision or the semantics of rjaq’s binary extensions follows.
@@ -465,37 +464,25 @@ outside the modeled state. General array construction and path provenance are se
 
 ## Reducing a finite stream
 
-[Section 4.4 and Table 5](https://arxiv.org/pdf/2403.20132v2#page=15) use the input itself
-as the seed. In the [model](../proofs/Semantics.antt), `reduceFilter` also admits an explicit
-initializer. Both the initializer and the generator see the same original input and environment.
-Each step gets the current accumulator as `.` and binds its row to the nearest variable slot.
-An empty generator emits the seed. An empty update drops only that branch. When a step emits
-several successors, each consumes the same suffix in depth-first order.
+The [production evaluator](../src/eval/fold.rt) evaluates the initializer
+before the source. Each seed starts a fresh traversal on the original
+input. Reads from `inputs` share the cursor. A step gets the current
+accumulator and its row binding. The last update value becomes the
+next accumulator. An empty update leaves `null`. A source or update
+error stops the fold. `foreach` also projects intermediate values.
 
-The [production path](../src/eval/fold.rt) is `Expr::Fold(false, …)` through `run` and
-the branching replay arm of `direct`. On exhaustion `reduce_turn` returns the final state.
-A generator error bypasses the callback. A single next value becomes the new accumulator.
-Otherwise the callback finishes the subtree, returns empty or propagates a stop.
-[AnTT](../proofs/Lib.antt) connects the callback request and each return to the ordered run.
-`FoldTrace` describes recursive calls independently of the result of `reduce`.
-`run-fold` and `run-reduce` prove correspondence for finite rows and seeds.
-`reduce-prefix` retains the prefix through the first fault or jump for a stopping consumer.
+The [model](../proofs/Semantics.antt) from [Section 4.4 and Table 5](https://arxiv.org/pdf/2403.20132v2#page=15)
+forks on each value and drops empty branches. Its `run-fold`, `run-reduce`
+and `reduce-prefix` witnesses describe that historical model. They
+do not establish jq's accumulator semantics. The retained
+[`reduce_turn` contract](../src/eval/fold.rt) covers one callback,
+its row, prior value and outcome. Its [bridge](../proofs/Lib.antt) and
+negative control still run. Full `jq.reduce` coverage remains open.
 
-The visitor advances its cursor even on a silent update. The consumer then stays unchanged.
-`fold-empty-turn` checks that case with an unread fault. In `fold-tail-turn` the cursor also
-advances from 0 to 1, but the suffix appends 12 to the consumer’s earlier 11. The row 2,
-prior 7 and successor 9 use distinct occurrence interpretations of the same erased token.
-These interpretations are premises. The CLI checks the concrete payloads.
-
-The proof assumes a faithful replay cursor, a single variable pattern, correct step selection,
-a truthful single-result classification and operand callbacks realizing their finite streams.
-It excludes side effects, `foreach` and other schedulers. The `queued` fallback at depth 32
-or on nonbranching steps, and the pending stack in `advance`, have regression coverage only.
-
-On `null` the [CLI regression](../tests/semantic_replay.py)
+On `null`, the [CLI regression](../tests/semantic_replay.py)
 `reduce (1,2) as $x (0; if $x==1 then .+$x else ((.+$x,.-$x)|.) end)`
-prints `3` and `-1`. Keeping the old accumulator prints `2` and `-2` instead. Both exit 0.
-The [native test](../src/eval/fold/tests.rt) checks cursor selection and every dispatch outcome.
+prints `-1`. Returning the stale value on every turn prints `0` instead.
+The [native test](../src/eval/fold/tests.rt) checks the dispatch outcomes.
 The mutation must fail `advance`.
 
 ## Handling the first error

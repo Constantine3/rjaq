@@ -84,7 +84,7 @@
     {
       "id": "jq.reduce",
       "reference": "§4.4, Table 5",
-      "proof": {
+      "partial": {
         "file": "src/eval/fold.rt",
         "function": "reduce_turn",
         "clause": "advance",

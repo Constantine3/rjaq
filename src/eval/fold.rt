@@ -1,53 +1,17 @@
-//! Follow the first accumulator immediately. A sibling retains its update
-//! and a cursor into the shared sequence of bindings, not projected output.
+//! jq has one carry cell per seed. The step can emit several values,
+//! but only its last result is the input to the following source item.
 use super::*;
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Clone, Copy, Drop)]
-enum Update<'a> {
-    Filter,
-    Add,
-    Set(Assign, &'a Expr),
-}
-
-#[derive(Drop)]
-enum Branch<'a> {
-    Run(Update<'a>, &'a Expr, Value, Option<&'a [Definition]>),
-    Ready(Value),
-    Failed(Signal),
-}
 
 #[derive(Drop)]
 struct Fold<'a> {
     step: &'a Expr,
     each: bool,
     projection: Option<&'a Expr>,
-    current: Option<Value>,
-    pending: Vec<(usize, Branch<'a>)>,
-    seeds: Vec<&'a Expr>,
-    input: &'a Value,
 }
 
-fn one_seed(expr: &Expr, env: &Env) -> bool {
-    single(expr) || paths::single_key(expr, env)
-}
-
-// Keep comma initializers on the same traversal even if an earlier
-// accumulator dies partway through the source.
-fn seeds<'a>(expr: &'a Expr, rest: &mut Vec<&'a Expr>) -> Option<&'a Expr> {
-    if let Expr::Comma(l, r) = expr {
-        let right = seeds(r, rest)?;
-        rest.push(right);
-        seeds(l, rest)
-    } else {
-        single(expr).then_some(expr)
-    }
-}
-
-// Objects with single-valued members are common initializers. They only
-// need one traversal of the source, even for very large input streams.
 fn single(expr: &Expr) -> bool {
     match expr {
         Expr::Object(pairs) => pairs.iter().all(|(k, v)| {
@@ -106,268 +70,48 @@ impl<'a> Fold<'a> {
             emit(Ok(x))
         }
     }
-
-    #[unconfined]
-    fn visit(&mut self, at: usize, branch: Branch<'a>, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
-        let (mut update, mut expr, mut state, mut scope) = match branch {
-            Branch::Failed(error) => return Err(error),
-            Branch::Ready(x) => {
-                self.project(&x, ctx, emit)?;
-                self.current = Some(x);
-                return Ok(());
-            }
-            Branch::Run(update, expr, state, defs) => (update, expr, state, defs),
-        };
-        // Keep comma alternatives unevaluated until descendants finish.
-        // This also applies to the RHS of an append or an assignment.
-        loop {
-            match expr {
-                Expr::Comma(l, r) if matches!(&**l, Expr::Empty) => expr = r,
-                Expr::Comma(l, r) => {
-                    self.pending.push((at, Branch::Run(update, r, state.clone(), scope)));
-                    expr = l;
-                }
-                // Keep the lexical scope with each delayed RHS. A local
-                // generator can be suspended without another call frame.
-                Expr::Def(defs, body) if scope.is_none() && !matches!(update, Update::Filter) => {
-                    let Expr::Call(name, args) = &**body else { break; };
-                    if !args.is_empty() { break; }
-                    let Some((i, def)) = defs.iter().enumerate().rev().find(|(_, d)| {
-                        d.name == *name && d.args.is_empty()
-                    }) else { break; };
-                    let Some(visible) = defs.get(..=i) else { break; };
-                    scope = Some(visible);
-                    expr = &def.body;
-                }
-                Expr::If(cases, other) if scope.is_none() && cases.iter().all(|(test, _)| single(test)) => {
-                    expr = other;
-                    for (test, body) in cases {
-                        if truthy(&one(test, &state, ctx)?) {
-                            expr = body;
-                            break;
-                        }
-                    }
-                }
-                Expr::Binary(Op::Add, l, r)
-                    if matches!(update, Update::Filter) && matches!(&**l, Expr::Id) =>
-                {
-                    update = Update::Add;
-                    expr = r;
-                }
-                Expr::Update(kind, place, rhs) if matches!(update, Update::Filter)
-                    && matches!(kind, Assign::Set | Assign::Default) =>
-                {
-                    update = Update::Set(*kind, place);
-                    expr = rhs;
-                }
-                _ => break,
-            }
-        }
-        // Evaluate both arguments against the previous state. Projected
-        // snapshots and values captured by the arguments remain shared.
-        if matches!(update, Update::Filter)
-            && let Expr::Call(name, args) = expr
-            && name == "setpath" && !ctx.shadows(name, args.len())
-            && let [path, value] = args.as_slice()
-            && single(path) && single(value)
-        {
-            let path = one(path, &state, ctx)?;
-            let value = one(value, &state, ctx)?;
-            paths::with_keys(&path, &mut |keys| {
-                edits::edit(&mut state, keys, Some(&value), ctx)
-            })?;
-            self.project(&state, ctx, emit)?;
-            self.current = Some(state);
-            return Ok(());
-        }
-        let local = scope.map(|defs| ctx.push(Binding::Functions(defs)));
-        let rhs = local.as_ref().unwrap_or(ctx);
-        let key = match update {
-            Update::Set(_, place) if matches!(state, Value::Object(_)) => index(place, ctx),
-            _ => None,
-        };
-        if (matches!(update, Update::Add) || key.is_some()) && single_rhs(expr, rhs) {
-            let value = one(expr, &state, rhs)?;
-            if let Some(key) = key {
-                // Evaluate the RHS even when the previous value wins.
-                let key = one(key, &state, ctx)?;
-                let keep = matches!(update, Update::Set(Assign::Default, _))
-                    && matches!(&state, Value::Object(fields) if fields.lookup(&key).is_some_and(truthy));
-                if !keep {
-                    json::insert(&mut state, key, value);
-                }
-            } else {
-                match (&mut state, value) {
-                    (Value::Array(xs), Value::Array(ys)) => {
-                        std::rc::Rc::make_mut(xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
-                    }
-                    (x, y) => ops::accumulate(x, &y)?,
-                }
-            }
-        } else {
-            // Publish the first result within the producer's callback, so
-            // first, limit and break can cancel even an opaque generator.
-            let start = self.pending.len();
-            let mut accept = |x: &Value| {
-                if self.current.is_none() {
-                    self.project(x, ctx, emit)?;
-                    self.current = Some(x.clone());
-                } else {
-                    self.pending.push((at, Branch::Ready(x.clone())));
-                }
-                Ok(())
-            };
-            let result = match update {
-                Update::Filter => eval(expr, &state, ctx, &mut accept),
-                Update::Add => eval(expr, &state, rhs, &mut |x| {
-                    accept(&ops::binary(Op::Add, &state, x)?)
-                }),
-                Update::Set(kind, place) => eval(expr, &state, rhs, &mut |x| {
-                    update::assign_value(kind, place, x, &state, ctx, &mut accept)
-                }),
-            };
-            if let Err(error) = result {
-                // A consumer can stop before visiting a queued sibling.
-                if self.current.is_none() || failed_read(&error) {
-                    return Err(error);
-                }
-                self.pending.push((at, Branch::Failed(error)));
-            }
-            if let Some(more) = self.pending.get_mut(start..) {
-                more.reverse();
-            }
-            return Ok(());
-        }
-        self.project(&state, ctx, emit)?;
-        self.current = Some(state);
-        Ok(())
-    }
-
-    #[unconfined]
-    fn advance(&mut self, at: usize, ctx: &Env, emit: &mut product::Item<'_>) -> Flow {
-        if let Some(state) = self.current.take() {
-            self.visit(at, Branch::Run(Update::Filter, self.step, state, None), ctx, emit)?;
-        }
-        Ok(())
-    }
-
-    // At the live edge, stop as soon as one branch needs the next binding.
-    // At EOF, drain all siblings in depth-first order without recursing.
-    #[unconfined]
-    fn resume(
-        &mut self,
-        names: &[&str],
-        rows: &[Vec<Value>],
-        env: &Env,
-        emit: &mut product::Item<'_>,
-        end: bool,
-    ) -> Flow {
-        loop {
-            if let Some(state) = &self.current {
-                if !end {
-                    return Ok(());
-                }
-                if !self.each {
-                    emit(Ok(state))?;
-                }
-                self.current = None;
-            }
-            let (at, mut work) = if let Some((at, branch)) = self.pending.pop() {
-                (at, Some(branch))
-            } else if let Some(seed) = self.seeds.pop() {
-                self.current = Some(one(seed, self.input, env)?);
-                (0, None)
-            } else {
-                return Ok(());
-            };
-            for (i, row) in rows.iter().enumerate().skip(at) {
-                restore(names, row, env, &mut |ctx| match work.take() {
-                    Some(b) => self.visit(i, b, ctx, emit),
-                    None => self.advance(i, ctx, emit),
-                })?;
-                if self.current.is_none() {
-                    break;
-                }
-            }
-        }
-    }
 }
 
-fn restore(names: &[&str], row: &[Value], env: &Env, body: &mut WithEnv<'_>) -> Flow {
-    match (names.split_first(), row.split_first()) {
-        (Some((name, names)), Some((x, row))) => {
-            restore(names, row, &env.push(Binding::Variable(name, x)), body)
-        }
-        _ => body(env),
-    }
-}
-
-// For generators behind a call or pipe, the next branch may have
-// observable effects. Suspend that producer until the current branch
-// finishes. A single-valued tail advances in a loop.
-fn branching(expr: &Expr, env: &Env) -> bool {
-    match expr {
-        // visit can suspend these alternatives itself.
-        Expr::Comma(l, r) => branching(l, env) || branching(r, env),
-        Expr::If(cases, other) => cases.iter().any(|(test, x)| {
-            !single(test) || branching(x, env)
-        }) || branching(other, env),
-        Expr::Binary(Op::Add, l, rhs) if matches!(&**l, Expr::Id) => branching(rhs, env),
-        Expr::Update(Assign::Set | Assign::Default, _, rhs) => branching(rhs, env),
-        Expr::Update(_, _, rhs) => !paths::single_key(rhs, env),
-        Expr::Call(name, args) if name == "setpath" && !env.shadows(name, args.len()) =>
-            !args.iter().all(single),
-        Expr::Empty | Expr::Break(_) => false,
-        _ => !single_rhs(expr, env) && !paths::single_key(expr, env),
-    }
-}
-
-// Reuse the explicit branch stack when updates nest many generators.
-// The input cursor is already shared, so queued branches can index it
-// directly without making a second copy of the sequence.
+// A single-result update may reuse an unshared object or array. Never
+// evaluate a filter here and then replay it in the general case.
 #[unconfined]
-fn queued(
-    template: &Fold,
-    values: &source::Values<'_>,
-    mut at: usize,
-    pat: &Pattern,
-    state: Value,
-    env: &Env,
-    emit: &mut product::Item<'_>,
-) -> Flow {
-    let mut fold = Fold {
-        step: template.step,
-        each: template.each,
-        projection: template.projection,
-        current: Some(state),
-        pending: Vec::new(),
-        seeds: Vec::new(),
-        input: template.input,
-    };
-    let mut work = None;
-    loop {
-        if let Some(v) = values.get(at)? {
-            bind(pat, &v, env, &mut |ctx| match work.take() {
-                Some(branch) => fold.visit(at, branch, ctx, emit),
-                None => fold.advance(at, ctx, emit),
-            })?;
-            if fold.current.is_some() {
-                at = at.saturating_add(1);
-                continue;
-            }
-        } else if let Some(x) = fold.current.take() {
-            if !fold.each {
-                emit(Ok(&x))?;
+fn in_place(expr: &Expr, state: &mut Value, ctx: &Env) -> Result<bool, Signal> {
+    match expr {
+        Expr::Call(name, args) if name == "setpath" && !ctx.shadows(name, args.len()) => {
+            let [path, value] = args.as_slice() else { return Ok(false); };
+            if !single(path) || !single(value) { return Ok(false); }
+            let path = one(path, state, ctx)?;
+            let value = one(value, state, ctx)?;
+            paths::with_keys(&path, &mut |keys| edits::edit(state, keys, Some(&value), ctx))?;
+        }
+        Expr::Binary(Op::Add, l, r) if matches!(&**l, Expr::Id) && single_rhs(r, ctx) => {
+            let value = one(r, state, ctx)?;
+            match (state, value) {
+                (Value::Array(xs), Value::Array(ys)) => {
+                    std::rc::Rc::make_mut(xs).append(&mut std::rc::Rc::unwrap_or_clone(ys));
+                }
+                (x, y) => ops::accumulate(x, &y)?,
             }
         }
-        let Some((position, branch)) = fold.pending.pop() else { return Ok(()); };
-        at = position;
-        work = Some(branch);
+        Expr::Update(kind, place, rhs) if matches!(kind, Assign::Set | Assign::Default)
+            && matches!(state, Value::Object(_)) && single_rhs(rhs, ctx) => {
+            let Some(key) = index(place, ctx) else { return Ok(false); };
+            let value = one(rhs, state, ctx)?;
+            let key = one(key, state, ctx)?;
+            if !matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) {
+                return Err(stream::index_error(state, &key).into());
+            }
+            let keep = matches!(kind, Assign::Default)
+                && matches!(&*state, Value::Object(fields) if fields.lookup(&key).is_some_and(truthy));
+            if !keep { json::insert(state, key, value); }
+        }
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
-// A visit may finish a subtree inside the callback. A tail result must
-// be visited on the next row. Only exhaustion returns an accumulator.
+// Complete means the step returned no value. jq resumes with null.
+// Exhausted means there is no further source item.
 #[derive(Drop)]
 enum Progress<T: Drop> {
     Exhausted(T),
@@ -408,77 +152,35 @@ fn reduce_turn<T: Drop, E: Drop,
 #[unconfined]
 fn direct(
     fold: &Fold,
-    values: &source::Values<'_>,
-    mut at: usize,
+    row: Result<Option<Value>, Signal>,
     pat: &Pattern,
-    mut state: Value,
+    state: Value,
     env: &Env,
     emit: &mut product::Item<'_>,
-    depth: usize,
-) -> Flow {
-    if depth >= 32 || !branching(fold.step, env) {
-        return queued(fold, values, at, pat, state, env, emit);
-    }
-    let next_depth = depth + 1;
-    loop {
-        let row = values.get(at);
-        let progress = reduce_turn(row, state, &mut |(v, state)| {
-            at = at.saturating_add(1);
-            let mut next = None;
-            bind(pat, v, env, &mut |ctx| {
-                let mut expr = fold.step;
-                while let Expr::If(cases, other) = expr {
-                    if !cases.iter().all(|(p, _)| single(p)) {
-                        break;
-                    }
-                    expr = other;
-                    for (test, body) in cases {
-                        if truthy(&one(test, state, ctx)?) {
-                            expr = body;
-                            break;
-                        }
-                    }
-                }
-                if paths::single_key(expr, ctx) {
-                    eval(expr, state, ctx, &mut |x| {
-                        next = Some(x.clone());
-                        Ok(())
-                    })?;
-                    if let Some(x) = &next {
-                        fold.project(x, ctx, emit)?;
-                    }
-                    Ok(())
-                } else {
-                    eval(expr, state, ctx, &mut |x| {
-                        fold.project(x, ctx, emit)?;
-                        direct(fold, values, at, pat, x.clone(), env, emit, next_depth)
-                    })
-                }
-            })?;
-            Ok(next)
+) -> Result<Value, Signal> {
+    let progress = reduce_turn(row, state, &mut |(v, state)| {
+        let mut next = None;
+        bind(pat, v, env, &mut |ctx| {
+            eval(fold.step, state, ctx, &mut |x| {
+                next = Some(x.clone());
+                fold.project(x, ctx, emit)
+            })
         })?;
-        match progress {
-            Progress::Tail(x) => state = x,
-            Progress::Complete => return Ok(()),
-            Progress::Exhausted(x) => return if fold.each { Ok(()) } else { emit(Ok(&x)) },
+        Ok(next)
+    })?;
+    match progress {
+        Progress::Tail(x) => Ok(x),
+        Progress::Complete => Ok(Value::Null),
+        Progress::Exhausted(x) => {
+            if !fold.each { emit(Ok(&x))?; }
+            Ok(x)
         }
-    }
-}
-
-// A suspended branch may revisit a binding. Only replay patterns
-// whose keys are constants and therefore cannot consume additional input.
-fn repeatable(pat: &Pattern) -> bool {
-    match pat {
-        Pattern::Var(_) => true,
-        Pattern::Parts(parts) => parts.iter().all(|(key, inner)| {
-            matches!(key, Expr::Literal(_)) && repeatable(inner)
-        }),
     }
 }
 
 // Each mandatory string lookup on the bound row yields one value or an error.
 // A numeric literal supplies exactly one value on false or null. With a
-// single numeric seed, addition therefore cannot leave a sibling to replay.
+// single numeric seed, addition therefore cannot leave a second live result.
 fn adds_defaulted_field(pat: &Pattern, step: &Expr) -> bool {
     let Pattern::Var(row) = pat else { return false; };
     let Expr::Binary(Op::Add, acc, term) = step else { return false; };
@@ -508,17 +210,9 @@ fn stream_sum(null_input: bool, each: bool, inputs: bool, seed: bool, addend: bo
     null_input && !each && inputs && seed && addend
 }
 
-fn needs_replay(
-    each: bool, values: &Expr, pat: &Pattern, init: &Expr, step: &Expr, input: &Value, env: &Env,
-) -> bool {
-    let replay = repeatable(pat)
-        && (branching(step, env)
-            || matches!(values, Expr::Call(n, xs) if n == "input" && xs.is_empty())
-            || (!one_seed(init, env) && !matches!(init, Expr::Comma(_, _))))
-        && source::incremental(values, input, env);
-    if !replay { return false; }
-    // Keep the exception local to this fold. Other alternatives may consume
-    // input or yield several results, including inside a nested update.
+// The defaulted-field sum can pull directly from inputs. Every other
+// source goes through the evaluator, after the seed has been produced.
+fn general_source(each: bool, values: &Expr, pat: &Pattern, init: &Expr, step: &Expr, env: &Env) -> bool {
     let inputs = matches!(values, Expr::Call(n, xs) if n == "inputs" && xs.is_empty() && !env.shadows(n, 0));
     !stream_sum(env.runtime.null_input, each, inputs, numeric_literal(init), adds_defaulted_field(pat, step))
 }
@@ -536,70 +230,29 @@ pub(super) fn run(
     let [init, step, rest @ ..] = args else {
         return Err("missing fold arguments".to_string().into());
     };
-    let mut fold = Fold {
-        step,
-        each,
-        projection: rest.first(),
-        current: None,
-        pending: Vec::new(),
-        seeds: Vec::new(),
-        input,
-    };
-    if needs_replay(each, values, pat, init, step, input, env) {
-        let stream = source::Values::new(values, input, env)?;
-        return eval(init, input, env, &mut |s| direct(&fold, &stream, 0, pat, s.clone(), env, emit, 0));
-    }
-    let mut names = Vec::new();
-    pat.variables(&mut |name| names.push(name));
-    let mut later = Vec::new();
-    let init = if let Some(first) = seeds(init, &mut later) {
-        first
-    } else {
-        later.clear();
-        init
-    };
-    let shared = !one_seed(init, env);
-    let mut rows: Vec<Vec<Value>> = Vec::new();
-    let mut exhausted = false;
-    eval(init, input, env, &mut |initial| {
-        fold.current = Some(initial.clone());
-        fold.seeds = std::mem::take(&mut later);
-        for (i, row) in rows.iter().enumerate() {
-            restore(&names, row, env, &mut |ctx| fold.advance(i, ctx, emit))?;
-            if fold.current.is_none() {
-                fold.resume(&names, &rows, env, emit, false)?;
-                break;
+    let fold = Fold { step, each, projection: rest.first() };
+    let general = general_source(each, values, pat, init, step, env);
+    eval(init, input, env, &mut |seed| {
+        // Each initializer restarts on the original input. Cursor reads
+        // remain shared across traversals (jqlang/jq#3633).
+        let mut carry = seed.clone();
+        let mut consume = |row: &Value| {
+            if let Pattern::Var(name) = pat {
+                let ctx = env.push(Binding::Variable(name, row));
+                if in_place(step, &mut carry, &ctx)? {
+                    return fold.project(&carry, &ctx, emit);
+                }
             }
-        }
-        if !exhausted && fold.current.is_some() {
-            let id = env.id()?;
-            let result = eval(values, input, env, &mut |v| {
-                bind(pat, v, env, &mut |ctx| {
-                    fold.advance(rows.len(), ctx, emit)?;
-                    if shared || !fold.pending.is_empty() || !fold.seeds.is_empty() {
-                        let mut row = Vec::with_capacity(names.len());
-                        for name in &names {
-                            let value = ctx.variable(name)
-                                .ok_or_else(|| "missing fold binding".to_string())?;
-                            row.push(value.clone());
-                        }
-                        rows.push(row);
-                    }
-                    if fold.current.is_none() {
-                        fold.resume(&names, &rows, env, emit, false)?;
-                        if fold.current.is_none() {
-                            return Err(Signal::Stop(id));
-                        }
-                        if !shared && fold.pending.is_empty() && fold.seeds.is_empty() {
-                            rows.clear();
-                        }
-                    }
-                    Ok(())
-                })
-            });
-            exhausted = result.is_ok();
-            calls::stopped(result, id)?;
-        }
-        fold.resume(&names, &rows, env, emit, true)
+            let state = std::mem::replace(&mut carry, Value::Null);
+            carry = direct(&fold, Ok(Some(row.clone())), pat, state, env, emit)?;
+            Ok(())
+        };
+        let done = if general {
+            eval(values, input, env, &mut consume)
+        } else {
+            while let Some(row) = env.next_input()? { consume(&row)?; }
+            Ok(())
+        };
+        direct(&fold, done.map(|_| None), pat, carry, env, emit).map(|_| ())
     })
 }
