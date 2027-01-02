@@ -53,8 +53,6 @@
 ["jq.test:2014", "exit", 3]
 ["jq.test:2014", "stdout", ""]
 ["jq.test:2014", "stderr", "Error: undefined filter: have_decnum/0\n"]
-["jq.test:2071", "exit", 3]
-["jq.test:2071", "stderr", "Error: expected ')' at byte 165\n"]
 ["jq.test:2075", "stderr", "Error: expected identifier at byte 1\n"]
 ["jq.test:2081", "stderr", "Error: expected identifier at byte 0\n"]
 ["jq.test:2196", "exit", 3]

@@ -1218,6 +1218,27 @@ class AgentCLI(unittest.TestCase):
             self.assertNotIn(suffix.encode(), p.stderr)
             self.assertLess(len(p.stderr), 120)
 
+    def test_decimal_points_in_filters_and_records(self):
+        for program in filter(None, [self.program, self.jq]):
+            for query, data, expected in [
+                ("[.ms, .ms > .00005, -.25]", b'{"ms":.50}\n', b"[0.50,true,-0.25]\n"),
+                (".ms", b'{"ms":.5}\n{"ms":1.}\n', b"0.5\n1\n"),
+                ("fromjson", b'"[.5,1.,-.25,+.50,.5e2]"\n', b"[0.5,1,-0.25,0.50,5E+1]\n"),
+            ]:
+                with self.subTest(query=query, program=program):
+                    p = run(program, ["-c", query], data)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+                    json.loads(p.stdout.splitlines()[0])
+            # Upstream's unary negation regression preserves the sign.
+            p = run(program, ["-nc", "[-.0,-.000e5,-0.] | map(tojson)"])
+            expected = (b'["0.0","0E+2","0"]\n' if program == self.jq
+                        else b'["-0.0","-0E+2","-0"]\n')
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+            for data in [b".\n", b"-.\n", b'{"ms":.5,"other":.}\n', b'{"ms":1.e+}\n']:
+                p = run(program, ["-c", ".ms"], data)
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                self.assertTrue(p.stderr)
+
     def test_bare_values_must_end_before_a_new_record(self):
         for program in filter(None, [self.program, self.jq]):
             for data, message in [

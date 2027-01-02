@@ -54,6 +54,12 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+For the filter `[-.0,-.000e5,-0.] | map(tojson)`, jq 1.8.2 prints
+`["0.0","0E+2","0"]`. The [upstream unary negation test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2786-L2789)
+keeps the sign of zero. For these newly supported decimal forms rjaq
+prints `["-0.0","-0E+2","-0"]`. The [CLI comparison](../tests/agent_cli.py)
+checks both results. This does not cover all arithmetic on signed zeros.
+
 On `[-0.5,-1e100,1e100,-0.0,1114111.9]`, `implode | explode` with
 jq 1.8.2 returns `[0,65533,65533,0,1114111]`. Converting the first
 fraction to an integer before validating its range produces NUL.
@@ -271,8 +277,9 @@ ends the integer part after a minus followed by zero.
 rjaq reads one negative number and prints `[-42]` in all three examples.
 It removes leading zeros from integers even when they exceed the signed
 64-bit range. For example, `-009223372036854775809` compares equal to
-`-9223372036854775809`. Decimal and exponent spelling survive an identity
-filter.
+`-9223372036854775809`. An identity filter preserves ordinary decimal
+and exponent spelling. Shorthand such as `.50` and `1.e2` becomes `0.50`
+and `1E+2` so the output is valid JSON.
 
 ## YAML changes string types and merges keys
 

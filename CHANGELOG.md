@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- jq filters and JSON input now accept decimals such as `.5`, `-.25`,
+  `1.` and `1.e3`. Output supplies the digits required by JSON. Use
+  `.["5"]` to read a field named `5`. Delimited fields such as `.5`
+  still read as strings, and TOML still requires digits on both sides.
+
 - **Breaking** — a leading minus before a digit or punctuation can start
   a filter or operand. For example, `rjaq -c '-.ms'` negates a field and
   `rjaq -c . -1` reads the file named `-1`. Use `--` before a filter or

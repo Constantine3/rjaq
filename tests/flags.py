@@ -1353,6 +1353,14 @@ class Flags(unittest.TestCase):
                         self.assertEqual(existing.read_bytes(), b"keep\n")
                         self.assertEqual(set(Path(tmp).iterdir()), {source, existing})
 
+    def test_decimal_point_rules_do_not_leak_into_other_formats(self):
+        for kind, sep in [("csv", b","), ("tsv", b"\t")]:
+            data = sep.join([b"1.", b".5", b"-.5", b"+.5", b"1.e3", b"0.5"])
+            self.check(["--from", kind, "-c", "."], data + b"\n",
+                       b'["1.",".5","-.5","+.5","1.e3",0.5]\n')
+        for token in [b".5", b"1.", b"1.e3", b"-1.E2"]:
+            self.check(["--from", "toml", "-c", "."], b"n = " + token, status=5)
+
     def test_yaml_numeric_prefixes_with_attached_hash(self):
         plain = b'+1#x: a\n+1#y: b\n'
         quoted = b'"+1#x": a\n"+1#y": b\n'
