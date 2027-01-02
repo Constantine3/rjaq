@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "column": ("src/aggregate/ordered.rt", "aggregate-ordered-project", "returns-clause-one"),
     "ends": ("src/aggregate/ordered.rt", "aggregate-ordered-remember", "returns-clause-ends"),
     "maxima": ("src/aggregate/winner.rt", "aggregate-winner-replace_best", "returns-clause-decision"),
     "filtered": ("src/aggregate/ordered.rt", "aggregate-ordered-feed", "returns-clause-route"),
@@ -43,6 +44,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "column",
     "ends",
     "maxima",
     "filtered",
@@ -70,6 +72,8 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("column", "lost-prefix", "Ok(Some(value)) => { items.push(value); Ok(()) }",
+     "Ok(Some(value)) => { items.clear(); items.push(value); Ok(()) }"),
     ("ends", "lost-first", "if items.len() == 2 { items.pop(); }",
      "if items.len() == 2 { items.remove(0); }"),
     ("maxima", "first-max-tie", "Some(vote) => ops::prefer_order(vote, maximum),",

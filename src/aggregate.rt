@@ -8,7 +8,7 @@ mod failure;
 pub(crate) use failure::Failure;
 mod groups;
 mod ordered;
-pub(crate) use ordered::{endpoints, maximum};
+pub(crate) use ordered::{column, endpoints, maximum};
 mod pipeline;
 pub(crate) use pipeline::ResultSet;
 mod spill;
@@ -100,6 +100,7 @@ enum Kind {
     Groups(groups::Grouping),
     Best(std::rc::Rc<winner::Choice>),
     Ends,
+    Column,
 }
 
 // Model the variant and the first grouping limit. The payload of a
@@ -116,6 +117,7 @@ impl std::marker::Model for Kind {
     ghost Groups = { λ g. (7, g.limit) };
     ghost Best = { λ _. (8, None) };
     ghost Ends = { (9, None) };
+    ghost Column = { (10, None) };
 }
 
 #[derive(Clone, Default, Drop)]
@@ -246,6 +248,7 @@ impl Spec {
             Kind::Groups(g) => State::Groups(Box::new(g.start())),
             Kind::Best(c) => State::Best(Box::new(winner::Winner::new(c.clone()))),
             Kind::Ends => State::Rows(Vec::with_capacity(2)),
+            Kind::Column => State::Rows(Vec::new()),
         };
         Progress { state, map_error: None }
     }
@@ -255,6 +258,12 @@ impl Spec {
         let state = &mut progress.state;
         match state {
             State::Failed(_) if !self.eager_map => return,
+            State::Rows(items) if matches!(self.kind, Kind::Column) => {
+                if let Err(error) = ordered::project(items, self.map_column(item)) {
+                    progress.map_error = Some(Box::new(error.into()));
+                }
+                return;
+            }
             State::Best(winner) => {
                 if let Err(e) = winner.push(item) {
                     progress.map_error = Some(Box::new(e.into()));
@@ -391,7 +400,7 @@ impl Plan {
     pub(crate) fn read_slurp<R: std::io::Read + Drop>(
         &mut self, input: &mut crate::json::Stream<R>,
     ) -> Result<(), cli::Failure> {
-        if matches!(self.spec.kind, Kind::Best(_) | Kind::Ends)
+        if matches!(self.spec.kind, Kind::Best(_) | Kind::Ends | Kind::Column)
             || (self.spec.test.is_some() && matches!(self.spec.kind, Kind::Groups(_)))
         {
             let mut progress = self.spec.start();

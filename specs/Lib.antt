@@ -323,3 +323,11 @@ KeepEnds old item result =
     (old ≡ [] → result ≡ item ∷ []) ×
     ((x : _) → old ≡ x ∷ [] → result ≡ x ∷ item ∷ []) ×
     ((x y : _) → old ≡ x ∷ y ∷ [] → result ≡ x ∷ item ∷ [])
+
+-- One evaluation of map emits a value, emits nothing or fails.
+abbrev pub ProjectOne : {T E : Type 0} →
+    List T → Result (Option T) E → List T → Result ⊤ E → Type 0
+ProjectOne before item after status =
+    ((x : _) → item ≡ Ok (Some x) → Pushed before x after × status ≡ Ok tt) ×
+    (item ≡ Ok None → after ≡ before × status ≡ Ok tt) ×
+    ((e : _) → item ≡ Err e → after ≡ before × status ≡ Err e)

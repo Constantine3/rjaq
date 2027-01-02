@@ -346,3 +346,27 @@ fn only_endpoint_observers_can_use_a_two_row_window() {
         check(q, true, "records", rows, 0);
     }
 }
+
+#[test]
+#[unconfined]
+fn percentile_keeps_map_errors_and_leaves_the_sort_tail_untouched() {
+    let q = "map(select(.p.ok) | .usage.ms) | sort | .[(length * 0.95 | floor)]";
+    for (data, status) in [
+        ("", 1),
+        (r#"{"p":{"ok":false},"usage":1}"#, 1),
+        (r#"{"p":{"ok":true},"usage":{"ms":5},"usage":{"ms":6}}"#, 0),
+        (r#"{"p":{"ok":true},"usage":2} {"p":"bad"}"#, 5),
+        (r#"{"p":"bad"} {"p":{"ok":true},"usage":2}"#, 5),
+        (r#"{"p":{"ok":true},"usage":2} {"ignored":"\q"}"#, 5),
+    ] {
+        check(q, true, "aggregate", data.as_bytes(), status);
+    }
+    let mixed = r#"{"n":[1]} {"n":4} {"n":1.0} {"n":1} {"n":{"z":3}} {} {"n":"雪"}"#.as_bytes();
+    for query in ["map(.n) | sort", "[.[] | .n] | sort | .[]", "map(.n) | sort | reverse"] {
+        check(query, true, "aggregate", mixed, 0);
+    }
+    check("map(.n) | sort | .[0], error(8)", true, "aggregate", mixed, 5);
+    check("map(.n, .m) | sort", true, "records", mixed, 0);
+    check("map(.n?) | sort", true, "records", mixed, 0);
+    check("map(.n) | sort", false, "records", br#"[{"n":1}]"#, 0);
+}

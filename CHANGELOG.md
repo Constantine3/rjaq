@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- For `-s 'map(.duration_ms) | sort | .[(length * 0.95 | floor)]'`
+  and filtered variants, retain the mapped values instead of every input
+  record. The original sort still needs memory for the column and workspace.
+
 - Stream `-s '[.[0].request_id,.[-1].request_id]'`, `first` and `last`
   with a two-row window. Middle rows are still validated. Expressions
   that use the original array length keep the ordinary reader.

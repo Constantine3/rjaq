@@ -673,6 +673,22 @@ one row. `ends-equivalent` preserves any ordered result and error trace
 depending only on those boundaries, assuming equivalent projected reads.
 Deleting the first row in place of the last fails the proof.
 
+### Keeping the sorting column
+
+For `map(.duration_ms) | sort | .[(length * 0.95 | floor)]` and its
+single-output filtered variant, collect each mapper result in source order.
+Inside this map a field error on an earlier row precedes a predicate error
+on a later row. [ProjectOne](../specs/Lib.antt) covers appending one
+whole value, skipping a row or stopping with the original error.
+`ordered-column` and `column-equivalent` prove by induction that the
+original sort and suffix see the same array or first error. The proof
+assumes equivalent individual map evaluations. A change that clears the
+prior column on each append fails verification. Mixed types, equal numeric
+keys and repeated fields are exercised against the whole-record reader.
+
+This is exact and still uses memory proportional to the retained values
+and sort workspace. The group byte limit does not apply to sorting.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

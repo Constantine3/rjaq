@@ -10,6 +10,8 @@ from Rattle.rjaq.crate.needs use aggregate-winner-replace_best-returns-clause-de
 from Rattle.rjaq.specs use MaxVote
 from Rattle.rjaq.specs use KeepEnds
 from Rattle.rjaq.crate.needs use aggregate-ordered-remember-returns-clause-ends-goal
+from Rattle.rjaq.specs use ProjectOne
+from Rattle.rjaq.crate.needs use aggregate-ordered-project-returns-clause-one-goal
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3127,3 +3129,55 @@ mod _ {T : Type 0} where
       (xs out : List T) → WindowRun [] xs out →
       interpret (boundaries out) ≡ interpret (boundaries xs)
   ends-equivalent interpret xs out run = rw (ends-exact xs run) refl
+
+pub aggregate-ordered-project-returns-clause-one {𝓁} :
+    aggregate-ordered-project-returns-clause-one-goal {𝓁}
+aggregate-ordered-project-returns-clause-one g it = grind_qf
+
+-- The reference map first owns the complete array. Only its results and
+-- the first failure are observable by the ordinary sort and percentile.
+abbrev column-map : {T E : Type 0} → List (Result (Option T) E) → Result (List T) E
+column-map [] = Ok []
+column-map (Ok none ∷ xs) = column-map xs
+column-map (Ok (some x) ∷ xs) = cons-row x (column-map xs)
+column-map (Err e ∷ xs) = Err e
+
+abbrev ColumnRun : {T E : Type 0} →
+    List T → List (Result (Option T) E) → Result (List T) E → Type 0
+ColumnRun before [] out = out ≡ Ok before
+ColumnRun before (x ∷ xs) out =
+    (after : _) × (status : _) × ProjectOne before x after status ×
+    (status ≡ Ok tt → ColumnRun after xs out) ×
+    ((e : _) → status ≡ Err e → out ≡ Err e)
+
+abbrev prefixed : {T E : Type 0} → List T → Result (List T) E → Result (List T) E
+prefixed before (Ok items) = Ok (before ++ items)
+prefixed before (Err e) = Err e
+
+mod _ {T E : Type 0} where
+  prefix-one : (items : List T) (x : T) (out : Result (List T) E) →
+      prefixed (items ++ (x ∷ [])) out ≡ prefixed items (cons-row x out)
+  prefix-one items x (Err e) = refl
+  prefix-one items x (Ok xs) = rw (append_assoc items (x ∷ []) xs) refl
+
+  ordered-column : (items : List T) (xs : List (Result (Option T) E)) → {out : Result (List T) E} →
+      ColumnRun items xs out → out ≡ prefixed items (column-map xs)
+  ordered-column items [] done = rw (append-nil items) done
+  ordered-column items (Err e ∷ xs) (next, status, placed, advance, stop) =
+      stop e (placed.2 e refl).1
+  ordered-column items (Ok none ∷ xs) (next, status, placed, advance, stop) =
+      let same = placed.1 refl in
+      ordered-column items xs (rw same.0 at (advance same.1))
+  ordered-column items (Ok (some x) ∷ xs) (next, status, placed, advance, stop) =
+      let moved = placed.0 x refl in
+      ordered-column (items ++ (x ∷ [])) xs (rw moved.0 at (advance moved.1)) ∙
+        prefix-one items x (column-map xs)
+
+  no-prefix : (out : Result (List T) E) → prefixed [] out ≡ out
+  no-prefix (Ok xs) = refl
+  no-prefix (Err e) = refl
+
+  column-equivalent : {O : Type 0} (tail : Result (List T) E → List (Result O E))
+      (xs : List (Result (Option T) E)) (out : Result (List T) E) →
+      ColumnRun [] xs out → tail out ≡ tail (column-map xs)
+  column-equivalent tail xs out run = rw (ordered-column [] xs run, no-prefix (column-map xs)) refl
