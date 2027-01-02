@@ -247,6 +247,46 @@ fn difference(left: &[Value], right: &[Value]) -> Value {
     Value::array(kept.cloned().collect())
 }
 
+// jq 1.8.2 jv_string_repeat reserves half of its 16-byte string
+// header below INT_MAX. Compare bytes before allocating or copying.
+#[total]
+fn repeat_fits(width: usize, copies: usize) -> bool
+    ensures safe { result ≡ true ↔ width * copies < 2147483639 }
+{
+    width.saturating_mul(copies) < 2147483639
+}
+
+fn repeat_text(text: &Value, n: &Value) -> Result<Value, String> {
+    let amount = number(n)?;
+    let binary = matches!(text, Value::Bytes(_));
+    if amount.is_nan() || amount < 0.0 || (binary && amount == 0.0) {
+        return Ok(Value::Null);
+    }
+    let width = text_bytes(text).len();
+    if width == 0 { return Ok(text.clone()); }
+    let copies: usize = amount.cast();
+    if !repeat_fits(width, copies) {
+        return Err(if binary { "string size overflow" } else { "Repeat string result too long" }.to_string());
+    }
+    match text {
+        Value::Str(s) => Ok(Value::Str(s.repeat(copies))),
+        Value::Bytes(bytes) => Ok(Value::Bytes(bytes.repeat(copies))),
+        Value::Raw(bytes) => Ok(crate::cli::raw(bytes.repeat(copies))),
+        _ => Err("expected a string".to_string()),
+    }
+}
+
+#[test]
+fn string_repetition_checks_the_byte_boundary_before_allocation() {
+    assert!(repeat_fits(1, 2147483638));
+    assert!(!repeat_fits(1, 2147483639));
+    assert!(repeat_fits(2, 1073741819));
+    assert!(!repeat_fits(2, 1073741820));
+    assert!(repeat_fits(0, usize::MAX));
+    assert!(!repeat_fits(usize::MAX, usize::MAX));
+    assert!(!repeat_fits(2, usize::MAX));
+}
+
 pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     match op {
         Op::Eq => return Ok(Value::Bool(compare(a, b) == Ordering::Equal)),
@@ -269,38 +309,11 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         }
         Op::Mul => match (a, b) {
             _ if is_object(a) && is_object(b) => return Ok(merge(a, b)),
-            (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), Value::Big(n))
-            | (Value::Big(n), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_))) => {
-                if n.starts_with('-') {
-                    return Ok(Value::Null);
-                }
-                if text_bytes(s).is_empty() {
-                    return Ok(s.clone());
-                }
-                return Err("string size overflow".to_string());
-            }
-            (Value::Bytes(x) | Value::Raw(x), Value::Int(n))
-            | (Value::Int(n), Value::Bytes(x) | Value::Raw(x)) => {
-                if *n <= 0 {
-                    return Ok(Value::Null);
-                }
-                if x.len().checked_mul(*n as usize).is_none() {
-                    return Err("string size overflow".to_string());
-                }
-                let bytes = x.repeat(*n as usize);
-                if matches!(a, Value::Bytes(_)) || matches!(b, Value::Bytes(_)) {
-                    return Ok(Value::Bytes(bytes));
-                }
-                return Ok(crate::cli::raw(bytes));
-            }
-            (Value::Str(x), Value::Int(n)) | (Value::Int(n), Value::Str(x)) => {
-                if *n <= 0 {
-                    return Ok(Value::Null);
-                }
-                if x.len().checked_mul(*n as usize).is_none() {
-                    return Err("string size overflow".to_string());
-                }
-                return Ok(Value::Str(x.repeat(*n as usize)));
+            (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), n @ (Value::Int(_) | Value::Big(_)))
+            | (n @ (Value::Int(_) | Value::Big(_)), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)))
+            | (s @ (Value::Str(_) | Value::Raw(_)), n @ (Value::Float(_) | Value::Decimal(_)))
+            | (n @ (Value::Float(_) | Value::Decimal(_)), s @ (Value::Str(_) | Value::Raw(_))) => {
+                return repeat_text(s, n);
             }
             _ => {}
         },

@@ -16,14 +16,14 @@ def controls():
             if flags != ("-nc" if suite == SHELL else "-c"):
                 raise ValueError(f"{name}: wrong control flags")
             indexed[suite, int(number)] = ("jq", query, data, answer)
-    if len(indexed) != 98:
-        raise ValueError("expected the 98 pinned jq controls")
+    if len(indexed) != 100:
+        raise ValueError("expected the 100 pinned jq controls")
     for line in (HERE / "extensions.jsonl").read_text().splitlines():
         suite, number, query, data, answer = json.loads(line)
         if (suite, number) in indexed:
             raise ValueError("overlapping jaq controls")
         indexed[suite, number] = ("extension", query, data, answer)
-    if len(indexed) != 102:
+    if len(indexed) != 104:
         raise ValueError("expected four extension controls")
     return indexed
 

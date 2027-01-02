@@ -8,6 +8,15 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- String multiplication follows jq. Zero and positive counts below
+  one produce `""`. Negative counts and `nan` produce `null`. Fractional
+  counts truncate toward zero. If a script relied on zero producing
+  `null`, handle it explicitly with `if $n == 0 then null else . * $n end`.
+  Results of 2,147,483,639 bytes or more now raise a catchable
+  `Repeat string result too long` error before allocation. Limit the
+  count in the filter when a smaller result is required. The output
+  byte cap applies after evaluation.
+
 - Use jq's destructuring alternatives to read mixed log formats, for
   example `. as {data:[$x]} ?// {data:$x} | $x`. A failed match or
   catchable error in its body retries the next pattern. Unbound names
