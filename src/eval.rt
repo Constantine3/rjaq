@@ -954,7 +954,7 @@ fn constructors_make_fresh_values_and_preserve_the_consumer() {
             opts.filter = Some(format!("path({})", query));
             let path = crate::cli_modules::load(&opts, &mut Vec::new()).unwrap();
             let status = run_cli(&path, &Value::Int(13), &runtime, &mut |_| panic!("unexpected location"));
-            assert_eq!(status, Err((5, "invalid path expression with input 13".to_string())));
+            assert_eq!(status, Err((5, format!("Invalid path expression with result {}", expected))));
         }
         assert!(matches!(runtime.next_input(), Ok(Some(Value::Int(73)))));
     }

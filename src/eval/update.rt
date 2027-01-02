@@ -604,7 +604,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(..) => modify(place, input, env, change, emit),
+        Expr::Fold(..) | Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) =>
+            modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
 }

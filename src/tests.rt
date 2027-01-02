@@ -1865,7 +1865,7 @@ fn update_target_break_preserves_the_lexical_label() {
     check("label $out | 1, (label $out | ((break $out) |= 3), 4), 2", "0", &["1", "2"]);
     check("1, (try (42 |= 3) catch 9), 2", "0", &["1", "9", "2"]);
     assert_eq!(run("(break $missing) |= 3", "0").unwrap_err(), "undefined label: $missing");
-    assert_eq!(run("42 |= 3", "0").unwrap_err(), "invalid path expression with input 0");
+    assert_eq!(run("42 |= 3", "0").unwrap_err(), "Invalid path expression with result 42");
     assert_eq!(run(r#". |= error("updater")"#, "0").unwrap_err(), r#""updater""#);
 }
 

@@ -762,6 +762,12 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
     }
     match expr {
         Expr::Id => emit(p, input),
+        Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) => {
+            fold_position(expr, input, env, p, &mut |path, v| match path {
+                Some(path) => emit(path, v),
+                None => Err(invalid_fold(v)),
+            })
+        }
         Expr::Empty => Ok(()),
         Expr::Alt(l, r) => trace(alternative(l, r, input, env)?, input, env, p, emit),
         Expr::Pipe(l, r) => trace(l, input, env, p, &mut |path, x| {

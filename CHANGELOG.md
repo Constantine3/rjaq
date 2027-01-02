@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. An invalid literal or constructed path now reports
+  its result. A matching `null` or boolean literal can designate the
+  root. Prefer `.` for a root update and `.field` or `.[index]` for
+  an existing or missing child.
+
 - **Breaking fix**. Assigning to a string slice now raises a jq error.
   To replace characters 1 and 2, construct the string with
   `.[:1] + "new" + .[3:]`. Reading string slices, updating array
