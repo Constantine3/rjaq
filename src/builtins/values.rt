@@ -410,47 +410,48 @@ fn index(input: &Value, needle: &Value, last: bool) -> ResultValue {
     Ok(position.map(size).unwrap_or(Null))
 }
 
-// With an explicit depth, jaq uses map(...) | add. An empty addition is
-// null, but reaching the depth limit contributes an array even if it is
-// empty. Track that distinction while appending into one output buffer.
-fn append_flat(item: &Value, depth: Option<&Value>, out: &mut Vec<Value>) -> Result<bool, String> {
-    let Array(items) = item else {
-        out.push(item.clone());
-        return Ok(true);
-    };
-    let next = match depth {
-        Some(depth) => {
-            let remaining = ops::binary(Op::Sub, depth, &Int(1))?;
-            if compare(&remaining, &Int(0)) != Ordering::Greater {
-                out.extend_from_slice(items);
-                return Ok(true);
-            }
-            Some(remaining)
+// jq starts with an empty array and visits the root's children, including
+// object values. Only arrays nested under that root consume depth. Keep
+// the unvisited siblings explicitly, even for arrays built inside a fold.
+fn append_flat(items: &[Value], depth: Option<&Value>, out: &mut Vec<Value>) -> Result<(), String> {
+    let mut pending = vec![(items, depth.cloned())];
+    while let Some((items, depth)) = pending.pop() {
+        if depth.as_ref().is_some_and(|n| same(n, &Int(0))) {
+            out.extend_from_slice(items);
+            continue;
         }
-        None => None,
-    };
-    let mut has_array = false;
-    for child in items.iter() {
-        has_array |= append_flat(child, next.as_ref(), out)?;
+        let mut rest = items;
+        while let Some((item, more)) = rest.split_first() {
+            if let Array(children) = item {
+                let next = match &depth {
+                    Some(d) => Some(ops::binary(Op::Sub, d, &Int(1))?),
+                    None => None,
+                };
+                if !more.is_empty() { pending.push((more, depth)); }
+                pending.push((children.as_slice(), next));
+                break;
+            }
+            out.push(item.clone());
+            rest = more;
+        }
     }
-    Ok(has_array)
+    Ok(())
 }
 
 fn flatten(input: &Value, depth: Option<&Value>) -> ResultValue {
+    if depth.is_some_and(|n| compare(n, &Int(0)) == Ordering::Less) {
+        return Err("flatten depth must not be negative".to_string());
+    }
     let mut out = Vec::new();
-    if let Some(d) = depth {
-        if compare(d, &Int(0)) != Ordering::Greater {
-            return Ok(input.clone());
-        }
-        let mut has_array = false;
-        for item in elements(input)? {
-            has_array |= append_flat(item, depth, &mut out)?;
-        }
-        if !has_array {
-            return Ok(Null);
-        }
-    } else {
-        append_flat(input, None, &mut out)?;
+    match input {
+        Array(items) => append_flat(items, depth, &mut out)?,
+        Object(fields) => for (_, v) in fields.iter() {
+            append_flat(std::slice::from_ref(v), depth, &mut out)?;
+        },
+        Map(fields) => for (_, v) in fields.iter() {
+            append_flat(std::slice::from_ref(v), depth, &mut out)?;
+        },
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(input), json::preview(input))),
     }
     Ok(Value::array(out))
 }

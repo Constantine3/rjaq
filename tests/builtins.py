@@ -52,20 +52,25 @@ def fixtures(jaq_release=False, jaq=False):
     yield "[flatten(0),flatten(1),flatten]", [[1, [2]], 3], [
         [[1, [2]], 3], [1, [2], 3], [1, 2, 3],
     ]
-    # A bounded flatten adds one array per item. Empty add is null, while
-    # an array at the depth limit contributes [] even if it has no items.
-    yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]], [1, 2]]
-    yield "[flatten,flatten(0),flatten(1)]", [], [[], [], None]
-    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None]
-    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None]
+    # jaq's explicit depth uses empty addition. jq starts from [].
+    yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]] if jaq else [1, 2], [1, 2]]
+    yield "[flatten,flatten(0),flatten(1)]", [], [[], [], None if jaq else []]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None] if jaq else [[], [], [], []]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None if jaq else []]
     yield "[flatten(1),flatten(2)]", {"a": [], "b": [1]}, [[1], [1]]
-    yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
+    if jaq:
+        yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
+        yield "[flatten,flatten(0)]", 12, [[12], 12]
+        yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
+    else:
+        yield "[try flatten(-1) catch .,try flatten(null) catch .,try flatten(true) catch .]", [[], 1], [
+            "flatten depth must not be negative"] * 3
+        yield "[try flatten catch .,try flatten(0) catch .,try flatten(1) catch .]", 12, [
+            "Cannot iterate over number (12)"] * 3
     yield 'flatten("irrelevant")', [1, 2], [1, 2]
     yield 'try flatten("x") catch .', [[1]], ('cannot calculate "x" - 1' if jaq else
                                              'string ("x") and number (1) cannot be subtracted')
     yield "[flatten(2),flatten(99999999999999999999)]", [[None], []], [[None], [None]]
-    yield "[flatten,flatten(0)]", 12, [[12], 12]
-    yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
     yield "[all,any]", [], [True, False]
     yield "[all,any]", {"a": False, "b": 0}, [False, True]
     yield "[combinations]", [[1, 2], {"a": 3, "b": 4}], [[1, 3], [1, 4], [2, 3], [2, 4]]
