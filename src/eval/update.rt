@@ -56,19 +56,33 @@ fn modify(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mu
     // cannot shift the paths that follow it.
     let mut current = input.clone();
     let mut deletions = Vec::new();
-    paths::trace(place, input, env, &[], &mut |keys, _| {
+    let mut failure = None;
+    let status = paths::trace(place, input, env, &[], &mut |keys, _| {
         let mut replacement = None;
-        paths::get(&current, keys, &mut |v| {
+        let result = paths::get(&current, keys, &mut |v| {
             replacement = first(v, env, change)?;
             Ok(())
-        })?;
-        if let Some(value) = replacement {
+        });
+        let result = if result.is_err() {
+            result
+        } else if let Some(value) = replacement {
             edits::edit(&mut current, keys, Some(&value), env)
         } else {
             deletions.push(keys.to_vec());
             Ok(())
+        };
+        // A ?// in the selector can retry a failed match. It must not
+        // reinterpret an updater failure as a request to edit another key.
+        match result {
+            Err(error @ (Signal::Error(_) | Signal::Diagnostic(..))) => {
+                failure = Some(error);
+                Err(Signal::Stop(env.id()?))
+            }
+            other => other,
         }
-    })?;
+    });
+    if let Some(error) = failure { return Err(error); }
+    status?;
     let paths = deletions.iter().map(|p| p.as_slice()).collect();
     edits::remove(current, paths, env, emit)
 }
@@ -83,6 +97,9 @@ pub(super) fn assign_value(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
+    if let Expr::Path(base, _) = place && paths::constructed(base, env) {
+        return modify(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit);
+    }
     apply(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit)
 }
 
@@ -246,8 +263,18 @@ fn indexed(
                 return emit(&Value::array(out));
             }
         }
+        (Value::Null, Value::Object(_) | Value::Map(_)) => {
+            // Reading a missing slice yields null. A replacement creates an
+            // array, while deleting a missing slice leaves the input alone.
+            let Some(next) = first(v, env, change)? else { return emit(v); };
+            crate::index::Slice::parse(k, v)?;
+            if !matches!(next, Value::Array(_)) {
+                return Err("A slice of an array can only be assigned another array".to_string().into());
+            }
+            return emit(&next);
+        }
         (_, Value::Object(_) | Value::Map(_)) if paths::sequence(v) => {
-            let range = match crate::index::Slice::parse(k) {
+            let range = match crate::index::Slice::parse(k, v) {
                 Ok(r) => r,
                 Err(_) if optional => return emit(v),
                 Err(e) => return Err(e.into()),
@@ -258,7 +285,7 @@ fn indexed(
                 let mut out = prefix.to_vec();
                 if let Some(value) = first(&Value::array(selected.to_vec()), env, change)? {
                     let Value::Array(replacement) = value else {
-                        return Err("expected slice replacement array".to_string().into());
+                        return Err("A slice of an array can only be assigned another array".to_string().into());
                     };
                     out.extend(std::rc::Rc::unwrap_or_clone(replacement));
                 }
@@ -354,13 +381,6 @@ fn steps(
     };
     let (key, tail) = paths::next_key(keys)?;
     let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, tail, x, env, change, out);
-    if step.range && !paths::sequence(v) {
-        return if step.optional {
-            emit(v)
-        } else {
-            Err("expected string or array".to_string().into())
-        };
-    }
     if matches!(step.lookup, Lookup::Each) {
         each(v, step.optional, env, &mut descend, emit)
     } else {
@@ -489,14 +509,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 apply(right, current, env, change, emit)
             })
         }),
-        Expr::Pipe(l, r) => apply(
-            l,
-            input,
-            env,
-            &mut |v, out| apply(r, v, env, change, out),
-            emit,
-        ),
-        Expr::Alt(l, r) => apply(alternative(l, r, input, env)?, input, env, change, emit),
+        // Resolve the entire pipe before looking up the current value.
+        // A parent edit may invalidate descendants that the right-hand
+        // selector would have skipped on the original input.
+        Expr::Pipe(..) | Expr::Alt(..) | Expr::Label(..) | Expr::Try(..) =>
+            modify(place, input, env, change, emit),
         Expr::Path(base, path) => {
             // Resolve the base once. Each selected child receives all of the
             // index combinations, even if the first edit changes a selector.
@@ -516,6 +533,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
         Expr::Bind(xs, Pattern::Var(name), body) => updates(xs, input, env, &|val, v, out| {
             apply(body, v, &env.push(Binding::Variable(name, val)), change, out)
         }, emit),
+        // Retrying a failed pattern needs the original selector input
+        // and all successful changes to earlier paths.
+        Expr::Bind(_, Pattern::Choices(..), _) => modify(place, input, env, change, emit),
         Expr::Bind(xs, pat, body) => {
             let mut states = States::new(input);
             let id = env.id()?;
@@ -553,8 +573,9 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 None => {}
             }
             match (name.as_str(), args.len()) {
-                ("..", 0) => walk(input, env, change, emit),
-                ("recurse", 0..=2) => recurse(args, input, env, change, emit),
+                // jq selects parent and child paths from the original
+                // root. The update at each path sees the latest value.
+                ("..", 0) | ("recurse", 0..=2) => modify(place, input, env, change, emit),
                 ("while" | "until", 2) => {
                     let condition = argument(args, 0)?;
                     let step = argument(args, 1)?;
@@ -570,6 +591,8 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                         }
                     }, emit)
                 }
+                ("first" | "last", 1) | ("limit" | "skip" | "nth", 2) =>
+                    modify(place, input, env, change, emit),
                 ("first" | "last", 0) => indexed(
                     input,
                     &Value::Int(if name == "first" { 0 } else { -1 }),
@@ -601,10 +624,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 ("getpath", 1) => updates(argument(args, 0)?, input, env, &|path, v, out| {
                     paths::with_keys(path, &mut |keys| at(keys, v, env, change, out))
                 }, emit),
+                _ if paths::constructed(place, env) => modify(place, input, env, change, emit),
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(..) | Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) =>
+        _ if matches!(place, Expr::Fold(..)) || paths::constructed(place, env) =>
             modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
@@ -802,27 +826,6 @@ fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &m
     choices(test, input, env, &|yes, v, out| {
         if yes { change(v, out) } else { out(v) }
     }, emit)
-}
-
-// The library definition of recurse(f) updates the parent, then follows
-// f on the updated value. The native .. operator uses bottom-up walk.
-#[unconfined]
-fn recurse(args: &[Expr], input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
-    change(input, &mut |updated| {
-        let descend = |x: &Value, out: &mut Emit<'_>| {
-            calls::descend(env, &mut || recurse(args, x, env, change, out))
-        };
-        let Some(step) = args.first() else {
-            return each(updated, true, env, &descend, emit);
-        };
-        apply(step, updated, env, &mut |x, out| {
-            if let Some(test) = args.get(1) {
-                selected(test, x, env, &descend, out)
-            } else {
-                descend(x, out)
-            }
-        }, emit)
-    })
 }
 
 fn walk(input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {

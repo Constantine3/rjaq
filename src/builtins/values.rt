@@ -22,7 +22,7 @@ pub(crate) fn length(input: &Value) -> ResultValue {
         Array(a) => size(a.len()),
         Object(o) => size(o.len()),
         Map(o) => size(o.len()),
-        Bool(_) => return Err(format!("{} has no length", diagnostic(input))),
+        Bool(b) => return Err(format!("boolean ({}) has no length", b)),
     })
 }
 
@@ -96,11 +96,28 @@ impl Entries {
     }
 
     pub(crate) fn push(&mut self, entry: &Value) -> Result<(), String> {
-        let key = lookup(entry, &self.key)?;
-        if self.captures && matches!(key, Null | Bool(false)) {
-            return Ok(());
+        if !self.captures && !matches!(entry, Object(_) | Map(_) | Null) {
+            return Err(format!("Cannot index {} with string (\"key\")", type_name(entry)));
         }
-        let value = lookup(entry, &self.value)?;
+        let mut key = lookup(entry, &self.key)?;
+        if self.captures {
+            if matches!(key, Null | Bool(false)) { return Ok(()); }
+        } else {
+            // jq uses the alternative operator for keys. Values use
+            // has("value"), so both null and false override "Value".
+            for name in ["Key", "name", "Name"] {
+                if !matches!(key, Null | Bool(false)) { break; }
+                key = lookup(entry, &Str(name.to_string()))?;
+            }
+            if !matches!(key, Str(_) | Raw(_) | Bytes(_)) {
+                return Err(format!("Cannot use {} ({}) as object key", type_name(&key), json::preview(&key)));
+            }
+        }
+        let value = match find(entry, &self.value)? {
+            Some(value) => value,
+            None if self.captures => Null,
+            None => lookup(entry, &Str("Value".to_string()))?,
+        };
         self.out.insert(key, value);
         Ok(())
     }
@@ -122,7 +139,8 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
         Map(fields) => {
             for (_, item) in fields.iter() { out.push(item)?; }
         }
-        _ => return Err(type_error(v, "iterable (array or object)")),
+        _ if captures => return Err(type_error(v, "iterable (array or object)")),
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(v), json::preview(v))),
     }
     Ok(out.finish())
 }
@@ -170,17 +188,26 @@ fn find(input: &Value, key: &Value) -> Result<Option<Value>, String> {
 
 fn has(input: &Value, key: &Value) -> Result<bool, String> {
     match (input, key) {
+        (Null, _) => Ok(false),
         // Presence does not require an owned copy of the matched value.
-        (Object(fields), _) => Ok(fields.lookup(key).is_some()),
+        (Object(fields), Str(_) | Raw(_) | Bytes(_)) => Ok(fields.lookup(key).is_some()),
         (Map(fields), _) => Ok(fields.lookup(key).is_some()),
-        (Array(items), Int(i)) => Ok(array_item(items, *i).is_some()),
-        // A valid slice exists even if its bounds are outside the container.
-        (Array(_) | Str(_) | Raw(_) | Bytes(_), Object(_) | Map(_)) => {
-            crate::index::Slice::parse(key)?;
+        // jq tests absolute indices. Only lookup wraps negative offsets.
+        (Array(items), Int(i)) => Ok(*i >= 0 && (*i as usize) < items.len()),
+        (Array(_), Big(_)) => Ok(false),
+        (Array(items), Decimal(_) | Float(_)) => {
+            use core::num::casts::FloatCast;
+            let x = number(key)?;
+            let index: i64 = x.cast();
+            Ok(!x.is_nan() && index >= 0 && (index as usize) < items.len())
+        }
+        // Non-JSON byte sequences and general map keys keep their extension behavior.
+        (Bytes(_), Object(_)) | (Array(_) | Str(_) | Raw(_) | Bytes(_), Map(_)) => {
+            crate::index::Slice::parse(key, input)?;
             Ok(true)
         }
-        (Array(_), Array(_)) => Ok(true),
-        _ => Ok(find(input, key)?.is_some()),
+        (Bytes(_), _) => Ok(find(input, key)?.is_some()),
+        _ => Err(format!("Cannot check whether {} has a {} key", type_name(input), type_name(key))),
     }
 }
 
@@ -189,7 +216,7 @@ fn lookup(input: &Value, key: &Value) -> ResultValue {
 }
 
 #[test]
-fn presence_and_lookup_agree_at_both_array_edges() {
+fn array_membership_is_absolute_while_lookup_supports_negative_offsets() {
     let empty = Value::array(vec![]);
     let data = Value::array(vec![Int(11), Null, Int(33)]);
     for index in [0, -1, i64::MIN] {
@@ -197,7 +224,7 @@ fn presence_and_lookup_agree_at_both_array_edges() {
         assert!(matches!(lookup(&empty, &Int(index)), Ok(Null)));
     }
     for (index, expected) in [(0, 11), (-3, 11), (2, 33), (-1, 33)] {
-        assert!(matches!(has(&data, &Int(index)), Ok(true)));
+        assert!(matches!(has(&data, &Int(index)), Ok(found) if found == (index >= 0)));
         assert!(matches!(lookup(&data, &Int(index)), Ok(Int(n)) if n == expected));
     }
     assert!(matches!(has(&data, &Int(1)), Ok(true)));
@@ -383,47 +410,48 @@ fn index(input: &Value, needle: &Value, last: bool) -> ResultValue {
     Ok(position.map(size).unwrap_or(Null))
 }
 
-// With an explicit depth, jaq uses map(...) | add. An empty addition is
-// null, but reaching the depth limit contributes an array even if it is
-// empty. Track that distinction while appending into one output buffer.
-fn append_flat(item: &Value, depth: Option<&Value>, out: &mut Vec<Value>) -> Result<bool, String> {
-    let Array(items) = item else {
-        out.push(item.clone());
-        return Ok(true);
-    };
-    let next = match depth {
-        Some(depth) => {
-            let remaining = ops::binary(Op::Sub, depth, &Int(1))?;
-            if compare(&remaining, &Int(0)) != Ordering::Greater {
-                out.extend_from_slice(items);
-                return Ok(true);
-            }
-            Some(remaining)
+// jq starts with an empty array and visits the root's children, including
+// object values. Only arrays nested under that root consume depth. Keep
+// the unvisited siblings explicitly, even for arrays built inside a fold.
+fn append_flat(items: &[Value], depth: Option<&Value>, out: &mut Vec<Value>) -> Result<(), String> {
+    let mut pending = vec![(items, depth.cloned())];
+    while let Some((items, depth)) = pending.pop() {
+        if depth.as_ref().is_some_and(|n| same(n, &Int(0))) {
+            out.extend_from_slice(items);
+            continue;
         }
-        None => None,
-    };
-    let mut has_array = false;
-    for child in items.iter() {
-        has_array |= append_flat(child, next.as_ref(), out)?;
+        let mut rest = items;
+        while let Some((item, more)) = rest.split_first() {
+            if let Array(children) = item {
+                let next = match &depth {
+                    Some(d) => Some(ops::binary(Op::Sub, d, &Int(1))?),
+                    None => None,
+                };
+                if !more.is_empty() { pending.push((more, depth)); }
+                pending.push((children.as_slice(), next));
+                break;
+            }
+            out.push(item.clone());
+            rest = more;
+        }
     }
-    Ok(has_array)
+    Ok(())
 }
 
 fn flatten(input: &Value, depth: Option<&Value>) -> ResultValue {
+    if depth.is_some_and(|n| compare(n, &Int(0)) == Ordering::Less) {
+        return Err("flatten depth must not be negative".to_string());
+    }
     let mut out = Vec::new();
-    if let Some(d) = depth {
-        if compare(d, &Int(0)) != Ordering::Greater {
-            return Ok(input.clone());
-        }
-        let mut has_array = false;
-        for item in elements(input)? {
-            has_array |= append_flat(item, depth, &mut out)?;
-        }
-        if !has_array {
-            return Ok(Null);
-        }
-    } else {
-        append_flat(input, None, &mut out)?;
+    match input {
+        Array(items) => append_flat(items, depth, &mut out)?,
+        Object(fields) => for (_, v) in fields.iter() {
+            append_flat(std::slice::from_ref(v), depth, &mut out)?;
+        },
+        Map(fields) => for (_, v) in fields.iter() {
+            append_flat(std::slice::from_ref(v), depth, &mut out)?;
+        },
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(input), json::preview(input))),
     }
     Ok(Value::array(out))
 }
@@ -494,7 +522,13 @@ pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Re
     let repeated;
     let items;
     if let Some(n) = args.first() {
-        let count = ops::count(n)?;
+        use core::num::casts::FloatCast;
+        let count: usize = match n {
+            Int(x) => (*x).max(0) as usize,
+            _ if compare(n, &Int(0)) != Ordering::Greater => 0,
+            _ => number(n).map_err(|_| format!("cannot calculate {} - 1", json::stringify(n)))?
+                .ceil().cast(),
+        };
         if count == 0 {
             return emit(&Value::array(Vec::new()));
         }
@@ -603,16 +637,49 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "min" | "max" => ops::extreme(array(input)?, name == "max").cloned().unwrap_or(Null),
         "has" => Bool(has(input, arg(args, 0)?)?),
         "in" => Bool(has(arg(args, 0)?, input)?),
-        "contains" => Bool(contains(input, arg(args, 0)?)),
-        "inside" => Bool(contains(arg(args, 0)?, input)),
+        "contains" | "inside" => {
+            let other = arg(args, 0)?;
+            let (a, b) = if name == "contains" { (input, other) } else { (other, input) };
+            // Only the outer operands require matching types. Nested
+            // mismatches are ordinary failed searches. Both flags have
+            // the same type, as in jq's corrected boolean comparison.
+            if type_name(a) != type_name(b) {
+                return Err(format!("{} ({}) and {} ({}) cannot have their containment checked",
+                                   type_name(a), json::preview(a), type_name(b), json::preview(b)));
+            }
+            Bool(contains(a, b))
+        }
+        "_strindices" => {
+            let needle = arg(args, 0)?;
+            if type_name(input) != "string" {
+                return Err(format!("{} ({}) cannot be searched, as it is not a string",
+                                   type_name(input), json::preview(input)));
+            }
+            if type_name(needle) != "string" {
+                return Err(format!("{} ({}) is not a string", type_name(needle), json::preview(needle)));
+            }
+            Value::array(indices(input, needle)?)
+        }
         "indices" => Value::array(indices(input, arg(args, 0)?)?),
         "index" | "rindex" => return index(input, arg(args, 0)?, name == "rindex"),
         "bsearch" => {
             let needle = arg(args, 0)?;
-            match array(input)?.binary_search_by(|x| compare(x, needle)) {
-                Ok(i) => size(i),
-                Err(i) => Int(!i64::try_from(i).map_err(|_| "array index overflow")?),
+            let Array(items) = input else {
+                return Err(format!("{} ({}) cannot be searched from", type_name(input), json::preview(input)));
+            };
+            // jq stops at the first equal midpoint. Returning a different
+            // duplicate changes which original log entry an index selects.
+            let (mut lo, mut hi) = (0, items.len());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let item = items.get(mid).ok_or("invalid search position")?;
+                match compare(needle, item) {
+                    Ordering::Equal => return Ok(size(mid)),
+                    Ordering::Less => hi = mid,
+                    Ordering::Greater => lo = mid + 1,
+                }
             }
+            Int(!i64::try_from(lo).map_err(|_| "array index overflow")?)
         }
         _ => return Err(format!("unknown container filter: {}", name)),
     })

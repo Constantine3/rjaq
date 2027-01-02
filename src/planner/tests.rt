@@ -38,6 +38,9 @@ fn all_input_modes_match_the_reader_table() {
     ];
     let count = parse("group_by(.k) | length").unwrap();
     let slurp_rewrites = [
+        parse("map(.usage) | sort | .[1]").unwrap(),
+        parse("[.[0].id,.[-1].id]").unwrap(),
+        parse("max_by(.time) | .id").unwrap(),
         parse("map(.usage.total_tokens // 0) | add // 0").unwrap(),
         parse("group_by(.k) | . | length").unwrap(),
         parse("(group_by(.k) | length) | .").unwrap(),
@@ -470,7 +473,7 @@ fn slurp_preserves_the_group_tail_and_rejects_unmatched_limits() {
 
 #[test]
 fn preflight_rejects_unsupported_folds_with_the_same_reason_as_unmatched_queries() {
-    for query in [".", "length", "sum", "{n:length}", "map(.n) | add // 0"] {
+    for query in [".", "length", "sum", "{n:length}", "map(.n) | add // 0", "max_by(.time)", "first", "map(.n) | sort"] {
         let expr = parse(query).unwrap();
         let vars = Vec::new();
         validate::check(&expr, &vars).unwrap();

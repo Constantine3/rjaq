@@ -129,11 +129,20 @@ class Compatibility(CLI):
                      'def f(@x): 1; f(1)', 'label $@x | break $@x', '1 as $@x | $@x',
                      '{@html: 1}', '{("k")}', '"a" as $k | {($k)}',
                      ". as [] | .", ". as {} | .", ". as [$x,] | .",
-                     ". as {($x)} | $x", '"a" as $k | . as {$k:$v} | $v',
+                     ". as {($x)} | $x",
                      ". as {a:$k, ($k):$v} | $v", "reduce .[] as {a:$k, ($k):$v} (0; $v)",
                      "$x", "break $x", "empty | missing", "false and not_a_function",
                      "length(0)", "def f($x): .; $x", "def f(a): $a; f(1)"):
             self.check(["-c", expr], "", [], 3)
+
+    def test_field_capture_uses_a_literal_key_and_shadows_the_outer_name(self):
+        query = '"a" as $k | . as {$k:$v} | [$k,$v]'
+        for program in self.programs:
+            with self.subTest(program=program):
+                p = subprocess.run([program, "-c", query], input=b'{"a":3,"k":9}\n',
+                                   capture_output=True, timeout=10)
+                expected = (0, b"[9,9]\n", False) if program == self.programs[0] else (3, b"", True)
+                self.assertEqual((p.returncode, p.stdout, bool(p.stderr)), expected)
 
     def test_update_target_break(self):
         for query in (
@@ -218,7 +227,13 @@ class Compatibility(CLI):
         self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
         self.check(["-nc", "2 * (3 % 2), (-9223372036854775808) % -1"], "", [2, 0])
         self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
-        self.check(["-nc", "1 == 1 < 2"], "", [False])
+        self.check(["-nc", "1 == (1 < 2)"], "", [False])
+        self.check(["-c", ".x = .a // 1"], "{}", [{"x": None}], jaq=[{"x": 1}])
+        for program in self.programs:
+            with self.subTest(program=program):
+                p = subprocess.run([program, "-nc", "1 == 1 < 2"], capture_output=True, timeout=10)
+                expected = (3, b"", True) if program == self.programs[0] else (0, b"false\n", False)
+                self.assertEqual((p.returncode, p.stdout, bool(p.stderr)), expected)
         self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
         self.check(["-nc", "[1,2] + [2,3], null + false"], "", [[1, 2, 2, 3], False])
         self.check(["-c", ".a + .b"], '{"a":{"k":1,"v":2},"b":{"v":3}}',

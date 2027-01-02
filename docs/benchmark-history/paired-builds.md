@@ -148,3 +148,254 @@ p=docs/benchmarks/paired-builds
 python3 scripts/compare_builds.py read "$p/prior.json"
 python3 scripts/compare_builds.py read "$p/stable.json"
 ```
+
+## Streaming twenty queries on a 300 MB export
+
+On 2027-01-02 two development builds ran the same 20 jq queries on a
+synthetic export of 300,000 rows (300,000,000 bytes). It mixes requests,
+model usage, retries and tool events. Rows cycle through 512, 640, 800 and
+2,048 bytes, including LF. The [generator and exact commands](../../scripts/log_queries.py)
+use no private records. Each process read a local file on stdin, with
+affinity to one Linux x86-64 CPU. First-result time includes startup and
+ends at the first complete output line. Wall time ends at process exit.
+Peak RSS comes from GNU time. No release or peer ranking is inferred.
+
+All 20 outputs matched the pinned official jq in both builds, including
+byte count, line count, SHA-256 and successful exit without diagnostics.
+The [initial run](../benchmarks/offline-logs/before.jsonl) on `bd3b2b5`
+failed the 32 MiB limit on five slurps. The [updated run](../benchmarks/offline-logs/after.jsonl)
+on `0829fb5` passed all 20. Peak RSS reached 24,416 KiB on duration-p95.
+This is a fixture-specific acceptance check. Exact percentiles still
+store the projected column. More values or larger selected fields can
+exceed this target. Full commit IDs and executable hashes are in each log.
+
+A [single-core integration run](../benchmarks/offline-logs/single-check.jsonl)
+on 2027-01-02 used development commit `1004aae`. All 20 queries matched
+jq and stayed below 32 MiB. The largest peak was 24,112 KiB for duration-p95.
+A separate 75,000-group query also matched jq. The group table used its
+full 524,288-byte budget and wrote 36,445,706 bytes of temporary data
+across three merge passes. Whole-process peak RSS was 4,400 KiB.
+These limits measure different things. Other checks ran on the same host,
+so use this sample to verify results and memory only.
+
+To reproduce, build the default target at
+`1004aaeb467e1dc3839e92c2b730c41b2ac41a67` and set `JQ` to the pinned
+jq executable. The first row records both executable digests.
+
+```sh
+python3 scripts/log_queries.py --candidate ./bazel-bin/rjaq \
+  --revision "$(git rev-parse HEAD)" --jq "$JQ" --budget 524288
+```
+
+**Acceptance observations**
+
+Each arrow gives the earlier and later observation from single runs.
+For example, optional-cache took longer and its first line arrived later.
+Failed-requests and tool-failures both used 252 KiB more. Small changes
+include host and process startup variation. First-failure stops early.
+
+| Query | Wall ms | First ms | Peak KiB |
+| --- | ---: | ---: | ---: |
+| request-id | 593.88 → 581.17 | 4.50 → 3.97 | 2916 → 2912 |
+| nested-tokens | 601.74 → 603.01 | 4.08 → 3.80 | 2916 → 2912 |
+| optional-cache | 649.77 → 654.61 | 4.08 → 9.26 | 2916 → 2912 |
+| failed-requests | 369.53 → 359.71 | 4.08 → 4.93 | 2660 → 2912 |
+| tool-failures | 423.51 → 410.77 | 8.84 → 4.54 | 2660 → 2912 |
+| failure-lines | 663.38 → 612.87 | 5.91 → 3.80 | 5284 → 5276 |
+| slow-calls | 621.07 → 607.18 | 3.82 → 4.47 | 5284 → 5276 |
+| first-failure | 1.64 → 1.65 | 1.49 → 1.49 | 2908 → 2904 |
+| last-retry | 595.37 → 569.87 | 594.86 → 569.42 | 5280 → 5272 |
+| service-counts | 664.70 → 654.85 | 664.28 → 654.39 | 5288 → 5284 |
+| output-usage | 657.83 → 639.68 | 657.45 → 639.25 | 5280 → 5276 |
+| total-usage | 414.66 → 401.47 | 414.26 → 401.01 | 2916 → 2912 |
+| tool-count | 342.73 → 335.07 | 342.29 → 334.67 | 2916 → 2912 |
+| status-groups | 340.44 → 326.10 | 340.20 → 325.70 | 2916 → 2912 |
+| slowest-per-tool | 397.27 → 376.35 | 396.80 → 375.89 | 2916 → 2912 |
+| errors-per-tool | 679.21 → 342.37 | 621.83 → 341.95 | 713232 → 2912 |
+| slowest | 656.10 → 341.39 | 600.78 → 341.00 | 711404 → 2912 |
+| run-bounds | 641.83 → 336.35 | 584.19 → 335.92 | 711464 → 2912 |
+| duration-p95 | 677.81 → 396.67 | 618.98 → 394.65 | 732740 → 24416 |
+| search-p95 | 723.86 → 348.02 | 667.26 → 347.12 | 718664 → 10592 |
+
+**High cardinality**
+
+A separate query counted 75,000 run IDs in the same export. All 75,000
+result lines (2,250,000 bytes) matched jq. With a 2 MiB group budget the
+updated build reported 2,097,152 peak accounted bytes and wrote 31,133,648
+spill bytes. Process RSS peaked at 8,288 KiB. In a
+[second run](../benchmarks/offline-logs/lower-budget.jsonl) all 20 checks
+still passed. At 512 KiB the group state peaked at 524,288 bytes and
+process RSS at 4,448 KiB. This saved memory while increasing writes to
+36,445,706 bytes. Both used three merge passes. The configured budget
+covers grouping, separate from the process and its current input record.
+
+**Paired observations**
+
+Each comparison uses the same export, the same jq oracle, a warm-up on
+each side and five measured trials per build in alternating order.
+The table shows medians. The logs keep every sample including trial zero.
+
+- [Filtered groups](../benchmarks/offline-logs/filtered-groups.jsonl) from `5a7071d` to `5ce5d1c`.
+- [Last maximum](../benchmarks/offline-logs/maximum.jsonl) from `5ce5d1c` to `75010ff`. The grouped control took 4.95 ms longer and used 24 KiB more.
+- [First and last](../benchmarks/offline-logs/endpoints.jsonl) from `75010ff` to `1d490d7`. The maximum control took 4.04 ms longer.
+- [Percentiles](../benchmarks/offline-logs/percentiles.jsonl) from `1d490d7` to `0829fb5`. The endpoint control used 4 KiB more.
+
+| Change | Query | Wall ms | First ms | Peak KiB |
+| --- | --- | ---: | ---: | ---: |
+| filtered-groups | status-groups | 328.21 → 318.57 | 327.73 → 318.17 | 2916 → 2900 |
+| filtered-groups | errors-per-tool | 656.08 → 340.00 | 598.97 → 339.56 | 713228 → 2900 |
+| maximum | slowest-per-tool | 373.01 → 377.96 | 372.50 → 375.46 | 2900 → 2924 |
+| maximum | slowest | 650.85 → 338.81 | 593.99 → 338.41 | 711672 → 2924 |
+| endpoints | slowest | 339.10 → 343.14 | 338.64 → 342.70 | 2924 → 2908 |
+| endpoints | run-bounds | 616.27 → 338.12 | 560.09 → 337.69 | 711756 → 2908 |
+| percentiles | run-bounds | 331.79 → 328.82 | 331.36 → 328.21 | 2908 → 2912 |
+| percentiles | duration-p95 | 638.57 → 396.95 | 580.53 → 394.83 | 732960 → 24416 |
+| percentiles | search-p95 | 686.96 → 350.04 | 630.14 → 349.06 | 718916 → 10592 |
+
+**Reproduction**
+
+Build each revision in a clean worktree with `RJAQ_PREBUILT=1 ./scripts/setup.sh`
+and compare the CLI with its Rattle verdict. Save the executables and run
+the following in the reporting checkout, with full revisions in `A` and
+`B`, binaries in `BEFORE` and `AFTER`, and the pinned jq in `JQ`.
+Use the acceptance builds for the first three commands. For a paired run
+set the variables for that pair and repeat `--case` for each table row.
+
+```sh
+python3 scripts/log_queries.py --candidate "$AFTER" --revision "$B" --jq "$JQ"
+python3 scripts/log_queries.py --candidate "$AFTER" --revision "$B" --jq "$JQ" --budget 524288
+python3 scripts/log_queries.py --candidate "$BEFORE" --revision "$A" --jq "$JQ"
+python3 scripts/measure_logs.py logs --case errors-per-tool --case status-groups \
+  --before "$BEFORE" "$A" --after "$AFTER" "$B" --jq "$JQ"
+```
+
+The earlier acceptance run exits 1 for its five memory failures.
+Separately, `python3 tests/log_paths.py "$AFTER" --before "$BEFORE" --jq "$JQ"`
+on `5a7071d` and `0829fb5` compared 1,152 seeded cases with the forced
+whole-record evaluator. This includes malformed suffixes and structured
+errors. All matched, including 810 shared cases checked live against jq.
+The [proof scope](../semantics.md#filtering-before-a-slurped-reduction)
+describes the assumptions on row reads, reduction and final publication.
+
+## Batching output between input refills
+
+On 2027-01-02, [raw samples](../benchmarks/offline-logs/batches.jsonl)
+compared verified development builds [a9999f9](https://github.com/Constantine3/rjaq/commit/a9999f9a91368496c9bff9e2080636fbaac7e504)
+and [5f40f2c](https://github.com/Constantine3/rjaq/commit/5f40f2c7c47689f7e3dab4de9738dad88931ca16).
+The first row records executable SHA-256 digests. The input is the short
+19,800,000-byte file from the field study. Both builds use one CPU with
+file-backed stdin and a pipe for stdout. Run zero warms up each command,
+then five measured runs alternate order. Each result below is a median.
+First means the first complete line observed by the parent. The raw log
+gives the flags and filters, input size and SHA-256, expected output
+identity, exit status, wall, first and peak RSS per process. Both sides
+matched the pinned jq oracle including output order, with no stderr.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 255.08 → 179.73 | 4.11 → 4.35 | 2628 → 2888 |
+| unbuffered | 255.12 → 281.34 | 4.22 → 4.15 | 2628 → 2888 |
+| ordinary | 451.24 → 340.75 | 4.29 → 3.84 | 2884 → 2880 |
+| direct | 306.24 → 208.01 | 4.31 → 3.83 | 2628 → 2888 |
+| generator | 441.08 → 431.50 | 3.94 → 4.54 | 2884 → 2888 |
+| inputs | 378.96 → 271.20 | 4.25 → 2.85 | 2876 → 2880 |
+| raw | 126.62 → 56.35 | 1.84 → 1.79 | 2620 → 2880 |
+| single | 269.68 → 265.32 | 269.20 → 264.91 | 2884 → 2888 |
+
+The nested path improved by 75.35 ms, at a cost of 0.24 ms to first output
+and 260 KiB in peak RSS. Direct selection, ordinary reads, raw lines and
+`inputs` took less time. Only the ordinary control reduced peak RSS.
+The two-value generator showed a 0.60 ms first-result regression.
+`--unbuffered` increased elapsed time by 26.22 ms.
+
+Separate [write counts](../benchmarks/offline-logs/writes.json) from
+`strace -qq -c -e trace=write,writev` use the same short input with
+`-c .usage.total_tokens` and stdout sent to `/dev/null`. The labels
+`sfield` and `sout` identify the before and after binaries by digest.
+Default writes fell from 300,000 to 2,418, including the immediate first
+result and flushes before each input refill. Both unbuffered runs made
+300,000 writes. Tracing was off for the times above.
+
+Build each revision with `bazel build //:rjaq`, check the verdict and
+save the executables as `before` and `after`. Use the pinned jq binary.
+
+```sh
+python3 scripts/measure_logs.py output --jq "$JQ" \
+  --before ./before a9999f9a91368496c9bff9e2080636fbaac7e504 \
+  --after ./after 5f40f2c7c47689f7e3dab4de9738dad88931ca16 > batches.jsonl
+```
+
+## Bypassing the queue for unbuffered stdout
+
+On 2027-01-02 the [incremental run](../benchmarks/offline-logs/unbuffered.jsonl)
+compared verified development builds `5f40f2c` and
+`3c9af4d`. The change avoids allocating a shared pending
+writer for `--unbuffered` on stdout. The rest are controls. Methods,
+input and units are the same as in the preceding section, with five measured
+alternating pairs after warm-up, pinned to CPU 0. Every invocation in
+these three runs produced the pinned jq bytes, in order, without stderr.
+The first line of each log identifies executable revisions and SHA-256s.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 172.88 → 172.19 | 3.91 → 4.15 | 2888 → 2892 |
+| unbuffered | 264.12 → 263.22 | 3.99 → 4.05 | 2888 → 2892 |
+| ordinary | 342.27 → 334.60 | 3.98 → 3.75 | 2880 → 2884 |
+| direct | 203.65 → 200.07 | 2.98 → 4.06 | 2888 → 2892 |
+| generator | 331.75 → 327.65 | 3.66 → 4.31 | 2888 → 2892 |
+| inputs | 271.51 → 273.80 | 3.86 → 3.98 | 2880 → 2884 |
+| raw | 56.44 → 63.39 | 1.62 → 1.69 | 2880 → 2884 |
+| single | 261.47 → 268.94 | 261.07 → 268.51 | 2888 → 2892 |
+
+The unbuffered medians differ by less than one millisecond. The first
+line took longer and peak RSS increased by 4 KiB. Some unchanged paths
+moved more in either direction, so this run gives little evidence of a
+speedup. The `inputs`, raw and single-result controls were slower.
+
+A [direct comparison on CPU 0](../benchmarks/offline-logs/output-cpu0.jsonl)
+measures both changes together against `a9999f9`, before batching.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 259.51 → 179.58 | 4.39 → 4.36 | 2628 → 2892 |
+| unbuffered | 248.97 → 262.33 | 4.16 → 3.94 | 2628 → 2892 |
+| ordinary | 445.49 → 333.99 | 4.33 → 3.24 | 2884 → 2884 |
+| direct | 301.48 → 198.63 | 3.98 → 3.86 | 2628 → 2892 |
+| generator | 430.73 → 347.43 | 3.97 → 4.13 | 2884 → 2892 |
+| inputs | 383.84 → 274.36 | 3.84 → 4.59 | 2876 → 2884 |
+| raw | 129.90 → 65.25 | 1.99 → 1.76 | 2620 → 2884 |
+| single | 264.81 → 279.69 | 264.37 → 279.27 | 2884 → 2892 |
+
+The nested field took 79.93 ms less, with a 264 KiB increase in peak RSS.
+The unbuffered and single-result controls took 13.36 and 14.88 ms longer.
+The generator and `inputs` first lines arrived later. Only the ordinary
+control avoided a peak RSS increase.
+
+We also ran [the same pair on CPU 29](../benchmarks/offline-logs/output-final.jsonl)
+while other tests were running. Startup varied widely. Keep the results
+separate and avoid attributing those first-line differences to batching.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 349.81 → 264.22 | 86.54 → 80.50 | 2628 → 2892 |
+| unbuffered | 252.04 → 267.91 | 7.08 → 4.70 | 2628 → 2892 |
+| ordinary | 501.41 → 390.36 | 54.04 → 52.99 | 2884 → 2884 |
+| direct | 399.36 → 201.35 | 87.41 → 4.35 | 2628 → 2892 |
+| generator | 440.98 → 352.64 | 6.12 → 5.79 | 2884 → 2892 |
+| inputs | 382.86 → 272.47 | 3.88 → 3.83 | 2876 → 2884 |
+| raw | 131.75 → 63.52 | 2.04 → 1.85 | 2620 → 2884 |
+| single | 258.47 → 269.55 | 258.02 → 269.11 | 2884 → 2892 |
+
+Build and save the three executables as above. For each of the two CPUs
+use the corresponding available logical CPU on the reproduction host.
+
+```sh
+taskset -c 0 python3 scripts/measure_logs.py output --jq "$JQ" \
+  --before ./batched 5f40f2c7c47689f7e3dab4de9738dad88931ca16 \
+  --after ./final 3c9af4d8ee30bb79ee42203c6f1609fb80de3260 > unbuffered.jsonl
+for cpu in 0 29; do
+  taskset -c "$cpu" python3 scripts/measure_logs.py output --jq "$JQ" \
+    --before ./before a9999f9a91368496c9bff9e2080636fbaac7e504 \
+    --after ./final 3c9af4d8ee30bb79ee42203c6f1609fb80de3260 > "output-cpu$cpu.jsonl"
+done
+```

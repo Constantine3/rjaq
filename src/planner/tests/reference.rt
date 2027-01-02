@@ -284,3 +284,107 @@ fn cli_control_wrappers_still_read_whole_records() {
         }
     }
 }
+
+#[test]
+#[unconfined]
+fn filtered_group_matches_materialization_and_error_priority() {
+    let q = "map(select(.p.ok)) | group_by(.k.v) | map({k:.[0].k.v,n:length})";
+    for (data, status) in [
+        ("", 0),
+        (r#"{"p":{"ok":false},"k":1} {"p":{"ok":true},"k":{"v":"a"}}"#, 0),
+        (r#"{"p":{"ok":true},"k":{"v":2}} {"p":{"ok":true},"k":{"v":1}}"#, 0),
+        (r#"{"p":{"ok":false},"p":{"ok":true},"k":{"v":3}}"#, 0),
+        (r#"{"p":{"ok":true},"k":1}"#, 5),
+        (r#"{"p":{"ok":true},"k":1} {"p":"bad"}"#, 5),
+        (r#"{"p":"bad"} {"skipped":"\q"}"#, 5),
+    ] {
+        check(q, true, "aggregate", data.as_bytes(), status);
+    }
+    check("map(select(.ok)) | group_by(.x) | map(length) | .[],error(3)",
+          true, "aggregate", br#"{"ok":true,"x":1}"#, 5);
+    check("map(select(.ok,.debug)) | group_by(.x) | map(length)",
+          true, "records", br#"{"ok":true,"debug":true}"#, 0);
+    check("map(select(.ok)) | group_by(.x) | length", false, "records", br#"[{"ok":true}]"#, 0);
+}
+
+#[test]
+#[unconfined]
+fn maximum_keeps_last_tie_and_only_projects_the_winner() {
+    let q = "max_by(.run.ms) | {id,code:.details.code}";
+    for (data, status) in [
+        ("", 0),
+        (r#"{"run":{"ms":5},"details":1} {"run":{"ms":5},"id":8}"#, 0),
+        (r#"{"run":{"ms":5},"details":1} {"run":{"ms":4}}"#, 5),
+        (r#"{"details":1} {"run":false}"#, 5),
+        (r#"{"run":{"ms":7},"run":{"ms":2},"id":1} {"run":{"ms":3},"id":2}"#, 0),
+        (r#"{"run":false} {"ignored":"\q"}"#, 5),
+    ] {
+        check(q, true, "aggregate", data.as_bytes(), status);
+    }
+    check("max_by(.n)", true, "aggregate", b"", 1);
+    check("max_by(.n)", true, "aggregate", br#"{"n":1,"full":2} {"n":0}"#, 0);
+    check("max_by(.n) | .id, error(3)", true, "aggregate", br#"{"n":1,"id":2}"#, 5);
+    check("max_by(.n,.id)", true, "records", br#"{"n":1,"id":2}"#, 0);
+    check("max_by(.n?)", true, "records", br#"{"n":1,"id":2}"#, 0);
+    check("max_by(.n)", false, "records", br#"[{"n":1,"id":2}]"#, 0);
+}
+
+#[test]
+#[unconfined]
+fn only_endpoint_observers_can_use_a_two_row_window() {
+    let rows = br#"{"id":1} 7 {"id":8,"id":9}"#;
+    for q in ["first", "last | .id", "[.[0].id,.[-1].id]", "{last:.[-1],first:.[0].id}",
+              ".[-1,0,-1].id", ".[0].id,.[-1].id"] {
+        check(q, true, "aggregate", rows, 0);
+    }
+    check("[first,last]", true, "aggregate", b"", 0);
+    check(".[0,-1]", true, "aggregate", b"false", 1);
+    check("last", true, "aggregate", b"", 1);
+    check(".[0].id,.[-1].id", true, "aggregate", br#"{"id":3} {} 42"#, 5);
+    check("first", true, "aggregate", br#"{"ok":true} {"ignored":"\q"} {}"#, 5);
+    for q in [".[1]", ".[0:1]", ".[0,1]", "[first,length]", ".[length-1]", "first(.[])"] {
+        check(q, true, "records", rows, 0);
+    }
+}
+
+#[test]
+#[unconfined]
+fn percentile_keeps_map_errors_and_leaves_the_sort_tail_untouched() {
+    let q = "map(select(.p.ok) | .usage.ms) | sort | .[(length * 0.95 | floor)]";
+    for (data, status) in [
+        ("", 1),
+        (r#"{"p":{"ok":false},"usage":1}"#, 1),
+        (r#"{"p":{"ok":true},"usage":{"ms":5},"usage":{"ms":6}}"#, 0),
+        (r#"{"p":{"ok":true},"usage":2} {"p":"bad"}"#, 5),
+        (r#"{"p":"bad"} {"p":{"ok":true},"usage":2}"#, 5),
+        (r#"{"p":{"ok":true},"usage":2} {"ignored":"\q"}"#, 5),
+    ] {
+        check(q, true, "aggregate", data.as_bytes(), status);
+    }
+    let mixed = r#"{"n":[1]} {"n":4} {"n":1.0} {"n":1} {"n":{"z":3}} {} {"n":"雪"}"#.as_bytes();
+    for query in ["map(.n) | sort", "[.[] | .n] | sort | .[]", "map(.n) | sort | reverse"] {
+        check(query, true, "aggregate", mixed, 0);
+    }
+    check("map(.n) | sort | .[0], error(8)", true, "aggregate", mixed, 5);
+    check("map(.n, .m) | sort", true, "records", mixed, 0);
+    check("map(.n?) | sort", true, "records", mixed, 0);
+    check("map(.n) | sort", false, "records", br#"[{"n":1}]"#, 0);
+}
+
+#[test]
+#[unconfined]
+fn field_leaf_replays_only_the_final_wrong_ancestor_after_validation() {
+    for code in [".usage.total_tokens", ".usage | .total_tokens", r#".["usage"]["total_tokens"]"#] {
+        check(code, false, "path", br#"{"usage":[],"\u0075sage":{"total_tokens":1,"total_\u0074okens":2}}"#, 0);
+        check(code, false, "path", br#"{"usage":{"total_tokens":3},"usage":{}}"#, 1);
+        check(code, false, "path", br#"{"usage":1,"usage":null,"other":9}"#, 1);
+        check(code, false, "path", br#"{"usage":[],"usage":{"total_tokens":[3,4]}}"#, 0);
+        check(code, false, "path", br#"{"usage":{"total_tokens":2},"usage":[3]} {"usage":{"total_tokens":4}}"#, 5);
+        check(code, false, "path", br#"{"usage":{"total_tokens":1,"total_\u0074okens":2},"tail":[1,]}"#, 5);
+        check(code, false, "path", br#"{"usage":42,"tail":"\q"}"#, 5);
+        check(code, false, "path", b"{\"\xff\":1,\"usage\":{\"total_tokens\":\"\xfe\"}}", 0);
+    }
+    check(".log.usage.total_tokens", false, "path", br#"{"log":{"usage":"bad","ignored":2}}"#, 5);
+    check(".log.usage.total_tokens", false, "path", br#"{"log":{"usage":7},"log":{}}"#, 1);
+    check(r#".["雪"].n"#, false, "path", br#"{"\u96ea":{"n":123456789012345678901234567890}}"#, 0);
+}

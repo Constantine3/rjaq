@@ -85,6 +85,27 @@ impl Write for Destination<'_> {
     }
 }
 
+// jq underlines an unexpected token at its one-based byte column.
+// Keep source previews bounded and do not print terminal control sequences.
+pub(crate) fn unexpected_token(filter: &str, byte: usize) -> Option<String> {
+    let prefix = filter.get(..byte)?;
+    let rest = filter.get(byte..)?;
+    let op = ["//=", "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "=", "<", ">", "]", "}"]
+        .into_iter().find(|token| rest.starts_with(*token))?;
+    let start = prefix.rfind('\n').map_or(0, |at| at.saturating_add(1));
+    let line = filter.get(start..)?.split('\n').next()?;
+    if line.len() > 1024 || line.chars().any(|c| c.is_control() && c != '\t') { return None; }
+    let row = prefix.bytes().filter(|b| *b == b'\n').count().saturating_add(1);
+    let offset = byte.checked_sub(start)?;
+    let label = if op == "]" {
+        "']', expecting BINDING or '[' or '{'".to_string()
+    } else if op.len() == 1 { format!("'{}'", op) } else { op.to_string() };
+    Some(format!(
+        "jq: error: syntax error, unexpected {} at <top-level>, line {}, column {}:\n    {}\n    {}{}\njq: 1 compile error",
+        label, row, offset.saturating_add(1), line, " ".repeat(offset), "^".repeat(op.len()),
+    ))
+}
+
 #[derive(Drop)]
 pub(crate) struct Diagnostic {
     pub category: &'static str,
@@ -133,6 +154,7 @@ impl Diagnostic {
     pub fn with_inputs(
         &mut self,
         out: &mut dyn Write,
+        pending: Option<&crate::output::Batch>,
         run: &mut (dyn FnMut(&mut dyn Write, &mut Diagnostic) -> Result<i32, Failure>
                   + Drop
                   + std::marker::Unconditional),
@@ -141,7 +163,7 @@ impl Diagnostic {
         let mut input = Self::new();
         input.category = "evaluation";
         let result = run(&mut dest, &mut input);
-        if result.is_err() && !dest.failed {
+        if result.is_err() && !dest.failed && !pending.is_some_and(crate::output::Batch::failed) {
             *self = input;
         }
         result
@@ -243,7 +265,7 @@ fn successful_inputs_leave_no_locations_on_output_errors() {
     report.category = "io";
     report.file = Some("./out".to_string());
     // A caught input error can have the same message as a later I/O error.
-    let status = report.with_inputs(&mut io::sink(), &mut |_, input| {
+    let status = report.with_inputs(&mut io::sink(), None, &mut |_, input| {
         input.file = Some("last.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("failed", Some(Position::Event(2, 4)), Some(&[Value::Int(0)]));
@@ -260,7 +282,7 @@ fn failed_inputs_keep_their_own_diagnostic() {
     let mut report = Diagnostic::new();
     report.category = "io";
     report.file = Some("out".to_string());
-    let result = report.with_inputs(&mut io::sink(), &mut |_, input| {
+    let result = report.with_inputs(&mut io::sink(), None, &mut |_, input| {
         input.file = Some("bad.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("invalid", Some(Position::Record(3, 7)), None);
@@ -302,7 +324,7 @@ fn failed_writes_keep_the_destination_diagnostic() {
         report.category = "io";
         report.file = Some("./out".to_string());
         let mut out = ShortWriter { left, interrupt: true };
-        let result = report.with_inputs(&mut out, &mut |sink, input| {
+        let result = report.with_inputs(&mut out, None, &mut |sink, input| {
             input.file = Some("last.json".to_string());
             input.input = InputLog::enabled();
             input.input.record("failed", Some(Position::Record(3, 7)), None);

@@ -1,0 +1,152 @@
+//! Convert one complete jq numeric string without rounding it through binary64.
+use super::Value;
+
+// The pinned jq decNumber context stores these extreme exponents. A positive
+// adjusted exponent above the maximum overflows. The smallest quantum can
+// still retain subnormal decimal digits.
+const MAX_ADJUSTED: i128 = 999999999;
+const MIN_QUANTUM: i128 = -1147483646;
+
+// A tiny decimal must use scientific notation. Never allocate a zero run
+// proportional to an exponent supplied by the input.
+#[total]
+fn padding(places: usize, digits: usize) -> Option<usize>
+    ensures bounded { (n : ℕ) → result ≡ Some n → n ≤ 5 }
+    ensures scientific { result ≡ None ↔ digits + 5 < places }
+{
+    if places <= digits {
+        Some(0)
+    } else if places - digits <= 5 {
+        Some(places - digits)
+    } else {
+        None
+    }
+}
+
+// Round the magnitude half up at the final representable decimal place.
+fn round_tail(digits: &mut String, drop: usize) {
+    if drop > digits.len() {
+        digits.clear();
+    } else {
+        let keep = digits.len().saturating_sub(drop);
+        let up = digits.as_bytes().get(keep).is_some_and(|b| *b >= b'5');
+        digits.truncate(keep);
+        if up {
+            while digits.ends_with('9') {
+                digits.pop();
+            }
+            let zeros = keep.saturating_sub(digits.len());
+            let last = digits.as_bytes().last().copied().unwrap_or(b'0');
+            digits.pop();
+            digits.push(char::from(last.saturating_add(1)));
+            for _ in 0..zeros { digits.push('0'); }
+        }
+    }
+    if digits.is_empty() { digits.push('0'); }
+}
+
+pub(crate) fn parse(text: &str) -> Option<Value> {
+    let minus = text.starts_with('-');
+    // Preserve the integer conversion path, including signed padding. A
+    // negative zero needs a literal because the integer tag loses the sign.
+    if let Ok(n) = text.parse::<i64>() {
+        return Some(if n == 0 && minus { Value::Decimal("-0".to_string()) } else { Value::Int(n) });
+    }
+    let sign = if minus { "-" } else { "" };
+    let raw = text.strip_prefix('-').or_else(|| text.strip_prefix('+')).unwrap_or(text);
+    if raw.eq_ignore_ascii_case("inf") || raw.eq_ignore_ascii_case("infinity") {
+        return Some(Value::Float(if minus { f64::NEG_INFINITY } else { f64::INFINITY }));
+    }
+    let special = raw.trim_end_matches('0');
+    if special.eq_ignore_ascii_case("nan") || special.eq_ignore_ascii_case("snan") {
+        return Some(Value::Float(f64::NAN));
+    }
+    let (mantissa, exponent) = match raw.split_once(|c| c == 'e' || c == 'E') {
+        Some((m, power)) => {
+            let digits = power.strip_prefix('-').or_else(|| power.strip_prefix('+')).unwrap_or(power);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let bound = if power.starts_with('-') { i64::MIN } else { i64::MAX };
+            (m, power.parse::<i64>().unwrap_or(bound) as i128)
+        }
+        None => (raw, 0),
+    };
+    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if (whole.is_empty() && frac.is_empty()) || !whole.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    if mantissa == raw && !mantissa.contains('.') && !whole.is_empty() {
+        return Some(Value::Big(format!("{}{}", sign, whole)));
+    }
+
+    let mut quantum = exponent - frac.len() as i128;
+    let mut digits = if whole.is_empty() {
+        frac.trim_start_matches('0').to_string()
+    } else {
+        format!("{}{}", whole, frac)
+    };
+    if digits.is_empty() {
+        digits.push('0');
+        quantum = quantum.min(MAX_ADJUSTED);
+    }
+    if quantum < MIN_QUANTUM {
+        let drop = usize::try_from(MIN_QUANTUM - quantum).ok()?;
+        round_tail(&mut digits, drop);
+        quantum = MIN_QUANTUM;
+    }
+    let adjusted = quantum + digits.len() as i128 - 1;
+    if adjusted > MAX_ADJUSTED {
+        return Some(Value::Float(if minus { f64::NEG_INFINITY } else { f64::INFINITY }));
+    }
+    let mut out = sign.to_string();
+    if quantum == 0 {
+        out.push_str(&digits);
+    } else if quantum < 0 && let Ok(places) = usize::try_from(-quantum)
+        && let Some(zeros) = padding(places, digits.len()) {
+        if places >= digits.len() {
+            out.push_str("0.");
+            for _ in 0..zeros { out.push('0'); }
+            out.push_str(&digits);
+        } else {
+            let split = digits.len() - places;
+            out.push_str(digits.get(..split)?);
+            out.push('.');
+            out.push_str(digits.get(split..)?);
+        }
+    } else {
+        out.push_str(digits.get(..1)?);
+        if digits.len() > 1 {
+            out.push('.');
+            out.push_str(digits.get(1..)?);
+        }
+        out.push('E');
+        if adjusted >= 0 { out.push('+'); }
+        out.push_str(&adjusted.to_string());
+    }
+    Some(Value::Decimal(out))
+}
+
+#[test]
+fn decimal_scale_is_bounded_and_trailing_zeros_survive() {
+    assert_eq!(padding(6, 1), Some(5));
+    assert_eq!(padding(7, 1), None);
+    assert_eq!(padding(usize::MAX, 0), None);
+    for (text, expected) in [
+        ("+005.40", "5.40"), ("1.", "1"), (".89", "0.89"), ("-00", "-0"),
+        ("-0.00E+07", "-0E+5"), ("1.20e-6", "0.00000120"), ("01e-7", "1E-7"),
+        ("1000e-6", "0.001000"), ("1.00e2", "100"), ("1e999999999", "1E+999999999"),
+        ("25e-1147483647", "3E-1147483646"), ("99e-1147483647", "1.0E-1147483645"),
+        ("-1e-99999999999999999999", "-0E-1147483646"),
+    ] {
+        assert_eq!(super::stringify(&parse(text).unwrap()).as_str(), expected);
+    }
+    for bad in ["", ".", "..", "+", "+.E3", "1..0", "3E", "1.e+", " 1", "2 ", "1\0", "nan1"] {
+        assert!(parse(bad).is_none());
+    }
+    assert!(matches!(parse("0e1000000000"), Some(Value::Decimal(s)) if s == "0E+999999999"));
+    assert!(matches!(parse("-1e1000000000"), Some(Value::Float(n)) if n == f64::NEG_INFINITY));
+    assert!(matches!(parse("+sNaN0"), Some(Value::Float(n)) if n.is_nan()));
+}

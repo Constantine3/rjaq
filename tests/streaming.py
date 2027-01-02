@@ -629,7 +629,7 @@ def check_sequences(program, jq):
           (0, framed([["a", 0], 1], [message, ["a", 1]], [[], 2]), b""))
     check(program, ["--json-errors", "--stream"], 'select(.[0] == [])', bad,
           (0, framed([[], 2]), wire(diagnostic) + b"\n"))
-    check(program, ["--stream-errors"], ".[1]|length", framed(True), (5, b"", b"Error: true has no length\n"))
+    check(program, ["--stream-errors"], ".[1]|length", framed(True), (5, b"", b"Error: boolean (true) has no length\n"))
     return count
 
 

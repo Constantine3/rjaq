@@ -53,17 +53,28 @@ ghost { from Rattle.core.specs.Text.Str use IsBoundary };
 ghost { from Rattle.core.specs.Text.Starts use starts_in };
 ghost { from native.List use take };
 
+const INVALID_SLICE: &str = "Array/string slice indices must be integers";
+
 impl Endpoint {
-    fn parse(value: &Value) -> Result<Option<Self>, String> {
-        let invalid = || crate::builtins::type_error(value, "integer");
+    fn parse(value: &Value, end: bool, source: &Value) -> Result<Option<Self>, String> {
+        use std::num::{casts::FloatCast, MaybeNan};
         let (backward, distance) = match value {
             Value::Null => return Ok(None),
             Value::Int(n) => (*n < 0, n.unsigned_abs() as usize),
-            Value::Big(s) => (
-                s.starts_with('-'),
-                s.trim_start_matches('-').parse::<usize>().map_err(|_| invalid())?,
-            ),
-            _ => return Err(invalid()),
+            Value::Big(s) => (s.starts_with('-'), usize::MAX),
+            Value::Decimal(_) | Value::Float(_) => {
+                let mut x = crate::ops::number(value)?;
+                if x.is_nan() { return Ok(None); }
+                // jq adds the length before rounding. Rounding the magnitude
+                // first would move near-integer negative bounds by one.
+                if x < 0.0 {
+                    let len = crate::ops::number(&crate::builtins::length(source)?)?;
+                    let sum = MaybeNan::new(x) + MaybeNan::new(len);
+                    x = f64::from_bits(sum.to_bits());
+                }
+                (false, if end { x.ceil().cast() } else { x.floor().cast() })
+            }
+            _ => return Err(INVALID_SLICE.to_string()),
         };
         Ok(Some(Self { backward, distance }))
     }
@@ -96,15 +107,15 @@ pub struct Slice {
 
 impl Slice {
     // A range key can be a general map, including byte-string field names.
-    pub fn parse(key: &Value) -> Result<Self, String> {
+    pub fn parse(key: &Value, source: &Value) -> Result<Self, String> {
         let field = |name: &str| match key {
             Value::Object(o) => o.iter().find(|(k, _)| k == name).map(|(_, v)| v),
             Value::Map(m) => m.iter().find(|(k, _)| crate::ops::string_key(k, name)).map(|(_, v)| v),
             _ => None,
         };
         Ok(Self {
-            start: Endpoint::parse(field("start").unwrap_or(&Value::Null))?,
-            end: Endpoint::parse(field("end").unwrap_or(&Value::Null))?,
+            start: Endpoint::parse(field("start").ok_or(INVALID_SLICE)?, false, source)?,
+            end: Endpoint::parse(field("end").ok_or(INVALID_SLICE)?, true, source)?,
         })
     }
 

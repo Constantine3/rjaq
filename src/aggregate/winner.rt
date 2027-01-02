@@ -2,6 +2,7 @@
 //! in the evaluator. Report projection errors only after all keys succeed:
 //! a losing row may have an invalid path in the output projection.
 use std::rc::Rc;
+use std::cmp::Ordering;
 use super::{condition, field, path, Field, Needs, Node};
 use crate::json::{self, Value};
 use crate::parser::Expr;
@@ -131,6 +132,26 @@ impl Choice {
     }
 }
 
+ghost { from Rattle.core.specs.Traits.Cmp use Less, Equal, Greater };
+
+// A missing candidate accepts the first row. On subsequent rows the
+// interpreter and the streaming fold use the same candidate-first vote.
+#[total]
+fn replace_best(order: Option<Ordering>, maximum: bool) -> bool
+    ensures decision {
+        (order ≡ None → result ≡ true) ×
+        (order ≡ Some Less → result ≡ not maximum) ×
+        (order ≡ Some Equal → result ≡ maximum) ×
+        (order ≡ Some Greater → result ≡ maximum) ×
+        (maximum ≡ true → specs.MaxVote order result)
+    }
+{
+    match order {
+        None => true,
+        Some(vote) => ops::prefer_order(vote, maximum),
+    }
+}
+
 impl Winner {
     pub(super) fn retained(&self) -> usize {
         let Some((rank, value)) = &self.best else { return 0; };
@@ -146,7 +167,8 @@ impl Winner {
 
     pub(super) fn push(&mut self, row: &Value) -> Result<(), String> {
         let key = eval::fixed_path(row, &self.choice.key)?;
-        if self.best.as_ref().is_none_or(|(prior, _)| ops::prefer(&key, prior, self.choice.maximum)) {
+        let order = self.best.as_ref().map(|(prior, _)| ops::compare(&key, prior));
+        if replace_best(order, self.choice.maximum) {
             self.best = Some((key, self.choice.output.retain(row)));
         }
         Ok(())

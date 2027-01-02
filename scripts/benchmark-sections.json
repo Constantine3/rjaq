@@ -106,7 +106,8 @@
       "projection-batch-1",
       "projection-batch-2",
       "projection-batch-3",
-      "reproduce-the-column-measurements"
+      "reproduce-the-column-measurements",
+      "keeping-the-final-value-of-mandatory-object-paths"
     ],
     "docs/ai-benchmarks.md": [
       "measuring-rjaq-on-ai-logs",
@@ -151,7 +152,10 @@
       "counting-bytes-in-csv-and-tsv-records"
     ],
     "docs/benchmark-history/paired-builds.md": [
-      "comparing-long-log-memory-and-spill"
+      "comparing-long-log-memory-and-spill",
+      "streaming-twenty-queries-on-a-300-mb-export",
+      "batching-output-between-input-refills",
+      "bypassing-the-queue-for-unbuffered-stdout"
     ],
     "docs/benchmark-history/yaml-stream.md": [
       "reading-yaml-before-eof"
@@ -173,6 +177,7 @@
     ],
     "choosing-comparison-tools": [
       2,
+      "docs/benchmark-history/paths-and-projections.md#keeping-the-final-value-of-mandatory-object-paths",
       "docs/benchmarks/pre-beta-2026-12-30/stable.json",
       "docs/benchmarks/pre-beta-2026-12-30/stable-tools.json",
       "docs/benchmarks/pre-beta-2026-12-30/stable.jsonl",
@@ -622,12 +627,43 @@
     "appending-after-an-empty-branch": [
       2,
       "docs/benchmarks/append-after-empty.jsonl"
+    ],
+    "streaming-twenty-queries-on-a-300-mb-export": [
+      2,
+      "docs/benchmarks/offline-logs/before.jsonl",
+      "docs/benchmarks/offline-logs/after.jsonl",
+      "docs/benchmarks/offline-logs/single-check.jsonl",
+      "docs/benchmarks/offline-logs/lower-budget.jsonl",
+      "docs/benchmarks/offline-logs/filtered-groups.jsonl",
+      "docs/benchmarks/offline-logs/maximum.jsonl",
+      "docs/benchmarks/offline-logs/endpoints.jsonl",
+      "docs/benchmarks/offline-logs/percentiles.jsonl"
+    ],
+    "keeping-the-final-value-of-mandatory-object-paths": [
+      2,
+      "docs/benchmarks/offline-logs/field-tools.json",
+      "docs/benchmarks/offline-logs/fields.jsonl"
+    ],
+    "batching-output-between-input-refills": [
+      2,
+      "docs/benchmarks/offline-logs/batches.jsonl",
+      "docs/benchmarks/offline-logs/writes.json"
+    ],
+    "bypassing-the-queue-for-unbuffered-stdout": [
+      2,
+      "docs/benchmarks/offline-logs/unbuffered.jsonl",
+      "docs/benchmarks/offline-logs/output-cpu0.jsonl",
+      "docs/benchmarks/offline-logs/output-final.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#bypassing-the-queue-for-unbuffered-stdout",
+      "#batching-output-between-input-refills",
+      "#keeping-the-final-value-of-mandatory-object-paths",
+      "#streaming-twenty-queries-on-a-300-mb-export",
       "#appending-after-an-empty-branch",
       "#updating-counters-in-a-fold",
       "#keeping-direct-overwrites-in-a-fold",

@@ -37,6 +37,13 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Only a separate correspondence can earn printed credit.
 LOCAL_CONTROLS = (
+    "local.install/rename-on-error",
+    "local.publish/lost-write-error",
+    "local.leaf/inverted-hit",
+    "local.column/lost-prefix",
+    "local.ends/lost-first",
+    "local.maxima/first-max-tie",
+    "local.filtered/lost-filter-error",
     "local.computed/key-as-input",
     "local.protected/bypassed-product",
     "local.write_slot/first-value-wins",
@@ -1175,7 +1182,7 @@ def diagnostic_examples(key, examples, previous):
     ) else case for case in examples)
 
 
-def check_update_route(declarations, *, pathless=False):
+def check_update_route(declarations, *, pathless=False, previous=False):
     # Bind the fixed-index arm to the checked step, including its continuation.
     path = UPDATE_PATH
     dispatch(declarations, "src/eval.rt", "eval",
@@ -1243,17 +1250,23 @@ def check_update_route(declarations, *, pathless=False):
         }
     """, subject="place")
     steps = declarations[path, "steps"][1]
-    prefix = tuple(rt.tokens("""
+    prefix = """{
         let Some((step, rest)) = path.split_first() else { return change(v, emit); };
         let (key, tail) = paths::next_key(keys)?;
         let mut descend = |x: &Value, out: &mut Emit<'_>| steps(rest, tail, x, env, change, out);
-        if step.range && !paths::sequence(v)
-    """))
-    suffix = tuple(rt.tokens("""
+    """
+    # Only a historical snapshot may reject a null slice before indexed().
+    guard = """
+        if step.range && !paths::sequence(v) {
+            return if step.optional { emit(v) } else { Err("expected string or array".to_string().into()) };
+        }
+    """
+    suffix = """
         if matches!(step.lookup, Lookup::Each) { each(v, step.optional, env, &mut descend, emit) }
         else { indexed(v, key, step.optional, env, &mut descend, emit) }
-    """))
-    require(steps[1:1 + len(prefix)] == prefix and steps[2 + len(prefix):-1] == suffix,
+    }"""
+    require(steps == rt.tokens(prefix + suffix)[0] or
+            (previous and steps == rt.tokens(prefix + guard + suffix)[0]),
             "jq.update needs indexed descent into the current value")
     indexed = declarations[path, "indexed"][1]
     slot = tuple(rt.tokens("""
@@ -1279,7 +1292,7 @@ def check_update_route(declarations, *, pathless=False):
     }""")[0], "jq.update must stop on the first result and preserve unrelated signals")
 
 
-def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs, *, pathless):
+def check_update(binding, declarations, test, clause, proof, examples, bridge, model, specs, *, pathless, previous):
     guarantee = """{
         (current : T) × (choice : Result (Option T) E) × HasAt items index current ×
         F-FnMut.post visit.old (record { now = current }) choice visit.new ×
@@ -1298,7 +1311,7 @@ def check_update(binding, declarations, test, clause, proof, examples, bridge, m
             and clause == rt.tokens(guarantee)[0], "jq.update needs the pathless edit contract")
     require(test.module == "rjaq::eval::update" and test.test == "fixed_edits_compose_on_the_current_array"
             and calls(test.body, "run_cli"), "jq.update needs a native regression through the evaluator")
-    check_update_route(declarations, pathless=pathless)
+    check_update_route(declarations, pathless=pathless, previous=previous)
     check_update_witnesses(bridge)
     require("let complete : update xs (i ∷ rest) choose ≡ some final" in proof
             and "trace-update next rest choose final tail" in proof
@@ -1613,7 +1626,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                     bridge, model, native, sources, previous=previous)
     if key == "jq.update":
         reference += check_update(binding, declarations, item, matches[0], proof, examples,
-                                  bridge, model, blocks(data[SPECS]), pathless=previous and full)
+                                  bridge, model, blocks(data[SPECS]), pathless=previous and full, previous=previous)
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)

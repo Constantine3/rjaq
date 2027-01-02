@@ -81,25 +81,25 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 The examples using `-a` (`--ascii-output`), `builtins`, `IN`, `INDEX`, `JOIN`
 and `format` require rjaq 0.16.0 or later.
 
-Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
-`.`. Standard input supplies the values when no file is given. JSON is
-pretty printed by default. Pass `-c` for compact records, `-r` for raw
-strings and `-n` to run once on null for a stream of JSON inputs.
-Use `--help` to see all options.
+Run `rjaq [options] [FILTER] [FILE ...]`. Defaults are `.`, stdin and
+indented JSON. Use `-c` for compact records, `-r` for raw strings and
+`-n` to run the filter once on null across all JSON inputs. See `--help`
+for all options. Load filters with `-f` and modules with `-L`, `include` or `import`.
 
-The evaluator supports streams, recursive definitions, filter parameters,
-lexical variables, destructuring, labels, conditionals, path expressions,
-updates, folds and string interpolation. Modules are resolved with `-L`,
-`include` and `import`. Use `-f` to run a filter file.
+For logs where `event` is an object or an array containing one object,
+use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
+while matching or evaluating the body tries the next pattern. A missing
+field can bind `null` successfully. Use `//` for a value default.
 
-rjaq limits nested function calls, argument bindings and recursive
-update steps to 256 active frames. The evaluator also limits each
-recursive filter to 16,384 pending comma branches. A function with
-arguments can use several frames per call. Exceeding either limit
-raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for
-accumulation or tail recursion for loops. A self call that the
-evaluator can restart in place reuses the frame. This limit does
-not stop an infinite tail loop.
+String substitutions run from right to left. With inputs `1` and `2`,
+`rjaq -n '"\(input):\(input)"'` returns `"2:1"`. For the opposite order
+use `input as $a | input as $b | "\($a):\($b)"`.
+
+Nested calls, argument bindings, suspended pattern matches, substitutions
+and recursive updates share 256 active frames. A call with arguments can use several.
+Each recursive filter can have 16,384 pending comma branches. Exceeding
+either limit raises an error that `try` can catch (status 5 if uncaught).
+Use `reduce` for accumulation. Tail calls that reuse a frame can still loop forever.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
@@ -126,6 +126,21 @@ printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'
 rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
+
+By default rjaq flushes the first result immediately and batches later
+results in an 8 KiB buffer. It flushes before waiting for more input and
+before exit. Use `--unbuffered` to flush every result. Staged grouped
+output and file replacement still wait for successful completion.
+
+### Locate a record and retrieve it
+
+For JSONL, `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
+identifies matches. Retrieve line 42 with
+`rjaq -nc 'first(inputs | select(input_line_number==42))' log.jsonl`.
+The development build counts physical lines per file, including blank lines
+and a final line without LF. A multi-line value reports its closing line.
+Before the first read the number is zero. Capture it before calling `input`
+again. Use the same export for both commands.
 
 ### Preserve string identifiers in delimited data
 
@@ -324,12 +339,13 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 # "%E9%9B%AA"
 ```
 
-The names select the built-in formatters directly, even if a local filter
-shadows a static formatter. The same XJON and byte-string rules apply as
-with the static forms. For example, `base64d` can preserve non-UTF-8 bytes.
-Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
-in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
-digit 0 (`\0`).
+Local overrides do not affect `format`. The same XJON and byte rules apply to both forms.
+
+- `@base64d` and `format("base64d")` accept unpadded input and replace invalid UTF-8
+  with U+FFFD. Use `decode_base64` for strict padding checks and lossless bytes.
+- `@urid` and `format("urid")` keep `+` and require two hex digits after each `%`
+  and valid UTF-8. Use `decode_uri` for raw bytes or partial escapes.
+- `html`, `sh` and `csv` preserve embedded NUL. jq 1.8.2 writes a backslash and 0 (`\0`).
 
 ### Evaluate files separately or together
 
@@ -956,8 +972,8 @@ XJON, YAML and TOML values that the pinned jaq version splits, changes
 or cannot read back. For YAML it also covers final line breaks, long keys
 and the scope of anchors across documents.
 
-This project targets the jaq CLI on x86-64 Linux. The Rust library APIs and
-browser playground are separate upstream products. The JSON reader accepts
+This project targets the jq CLI on x86-64 Linux. Use it for offline diagnostics
+in restricted environments while Rattle matures. The JSON reader accepts
 512 nested containers. Filter parsing rejects a depth of 512, including
 long chains of operators. Modules and some other formats have separate
 128-level limits. The codecs, regex engine, mathematical

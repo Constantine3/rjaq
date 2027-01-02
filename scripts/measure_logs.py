@@ -38,10 +38,36 @@ def append(work):
         yield name, source, ["-c", f"reduce range(100000) as $x ([]; {prefix}. + [$x])"]
 
 
-WORKLOADS = {"counters": counters, "append": append}
+def logs(work):
+    from log_queries import QUERIES, ROWS, write_export
+
+    source = work / "logs.jsonl"
+    write_export(source, ROWS)
+    for name, flags, query in QUERIES:
+        yield name, source, [flags, query]
 
 
-def measure(program, args, source, work, timeout=240):
+def output(work):
+    from measure_fields import FIELD, inputs
+
+    _, source, _ = next(inputs(work))
+    for name, args in [
+        ("nested", ["-c", FIELD]),
+        ("unbuffered", ["--unbuffered", "-c", FIELD]),
+        ("ordinary", ["-c", ". as $r | $r" + FIELD]),
+        ("direct", ["-c", "select(.id==1) | .z"]),
+        ("generator", ["-c", ".usage | .[]"]),
+        ("inputs", ["-nc", "inputs | .id"]),
+        ("raw", ["-Rr", "."]),
+        ("single", ["-nc", "reduce inputs as $r (0; . + $r.id)"]),
+    ]:
+        yield name, source, args
+
+
+WORKLOADS = {"counters": counters, "append": append, "logs": logs, "output": output}
+
+
+def measure(program, args, source, work, timeout=240, *, group_stats=False, observe=False):
     """Measure the whole command and hash all visible output without buffering it."""
     rss = work / "time"
     command = ["/usr/bin/time", "-q", "-f", "%M", "-o", rss, "--", program, *args]
@@ -74,11 +100,20 @@ def measure(program, args, source, work, timeout=240):
                 child.wait()
                 raise
         err.seek(0)
-        diagnostic = err.read(1024)
-        if status or diagnostic or not first:
-            raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic!r}")
-    return dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
-                wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+        diagnostic = err.read(16385)
+        if not observe and (status or not first or (diagnostic and not group_stats)):
+            raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic[:512]!r}")
+    sample = dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
+                  wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+    if observe and diagnostic:
+        # Do not publish local paths or copies of input lines from stderr.
+        sample["diagnostic"] = dict(prefix_sha256=hashlib.sha256(diagnostic).hexdigest(),
+                                    truncated=len(diagnostic) > 16384)
+    if group_stats:
+        if len(diagnostic) >= 16385 or len(diagnostic.splitlines()) != 1:
+            raise ValueError("expected exactly one statistics line")
+        sample["group"] = json.loads(diagnostic)
+    return sample
 
 
 def oracle(path):
@@ -99,6 +134,7 @@ def main():
     parser.add_argument("--jq", type=Path, required=True)
     for name in ["before", "after"]:
         parser.add_argument(f"--{name}", metavar=("BINARY", "REVISION"), nargs=2, required=True)
+    parser.add_argument("--case", action="append", help="select one or more workload cases by name")
     parser.add_argument("--trials", type=int, choices=[1, 3, 5, 7, 9], default=5)
     args = parser.parse_args()
     jq = oracle(args.jq)
@@ -115,7 +151,14 @@ def main():
            builds={k: v for k, (_, v) in sides.items()})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name, source, argv in WORKLOADS[args.workload](work):
+        cases = list(WORKLOADS[args.workload](work))
+        selected = set(args.case or [])
+        missing = selected.difference(name for name, _, _ in cases)
+        if missing:
+            parser.error(f"unknown workload cases {sorted(missing)}")
+        for name, source, argv in cases:
+            if selected and name not in selected:
+                continue
             control = measure(jq, argv, source, work)
             record(kind="query", name=name, argv=argv, source=file_sha(source),
                    bytes=source.stat().st_size, expected=control["output"])

@@ -26,6 +26,40 @@ def run(program, args, data=b"", *, cwd=None):
 
 
 class AgentCLI(unittest.TestCase):
+    def test_log_export_queries(self):
+        with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+            from log_queries import HIGH, QUERIES, check_budget, write_export
+
+        cases = (*QUERIES, HIGH)
+        self.assertEqual(len({name for name, *_ in cases}), 21)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "export"
+            write_export(path, 400)
+            data = path.read_bytes()
+        self.assertEqual(len(data), 400_000)
+        fingerprints = hashlib.sha256()
+        for name, flags, query in cases:
+            with self.subTest(name=name):
+                argv = [flags, query]
+                extra = ["--max-group-bytes", "524288", "--group-stats"] if name == HIGH[0] else []
+                actual = run(self.program, [*extra, *argv], data)
+                self.assertEqual(actual.returncode, 0, actual.stderr)
+                fingerprints.update(hashlib.sha256(actual.stdout).hexdigest().encode())
+                if extra:
+                    stats = json.loads(actual.stderr)
+                    output = dict(bytes=len(actual.stdout), lines=actual.stdout.count(b"\n"))
+                    check_budget(stats, 400, 524288, output)
+                    for changed in (dict(peak_bytes=524289), dict(materialized=0), dict(spill_bytes=True)):
+                        with self.assertRaises(ValueError):
+                            check_budget({**stats, **changed}, 400, 524288, output)
+                else:
+                    self.assertFalse(actual.stderr)
+                if self.jq:
+                    ref = run(self.jq, argv, data)
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, actual.stdout, b""))
+        # Ordered digests from the pinned jq run also cover offline CI without a reference binary.
+        self.assertEqual(fingerprints.hexdigest(), "eb30556e7a96cbb854f96b1926617a1d317af9dcf732f52e7af7cf1982320a9d")
+
     def test_trimstr(self):
         # jq 1.8.2 tests/jq.test and additional overlap and generator cases.
         for query, data, want in [
@@ -267,6 +301,73 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_calendar_limits_and_negative_epoch_seconds(self):
+        # Preserve the pinned release observations separately from the
+        # corrected upstream expectations in jqlang/jq's date tests.
+        cases = [
+            ("[-3,-2,-1,0,1 | gmtime | try mktime catch .]", None,
+             [-3, -2, -1, 0, 1],
+             [-3, "mktime not supported on this platform", "invalid gmtime representation", 0, 1]),
+            ("gmtime | .[:6]", -0.5, [1969, 11, 31, 23, 59, 59.5], [1970, 0, 1, 0, 0, 0.5]),
+            ("[todate,todateiso8601]", -0.25, ["1969-12-31T23:59:59Z"] * 2,
+             ["1970-01-01T00:00:00Z"] * 2),
+            ("fromdate | todate", "1970-01-01T00:00:60Z",
+             "1970-01-01T00:00:59Z", "1970-01-01T00:01:00Z"),
+            ("fromdate | todate", "0000-01-01T00:00:00Z",
+             "0000-01-01T00:00:00Z", "0-01-01T00:00:00Z"),
+            ("try fromdate catch .", "2023-02-29T00:00:00Z",
+             'date "2023-02-29T00:00:00Z" is not a valid ISO 8601 datetime', 1677628800),
+            ("map(try mktime catch .)",
+             [[2015, 0, 1, 0, 0, 3000000000], [2100, 0, 1, 0, 0, -3000000000],
+              [10000000000, 0, 1], [-5877985, 0, 2147625901]],
+             [4420070400, 1102444800, "mktime requires parsed datetime inputs", 1420070400],
+             [3567554047, 1954961152, 67768036160140800, -10870675200]),
+        ]
+        for query, data, expected, pinned in cases:
+            for program, output in ((self.program, expected), (self.jq, pinned)):
+                if not program:
+                    continue
+                with self.subTest(query=query, program=program):
+                    result = run(program, ["-c", query], (json.dumps(data) + "\n").encode())
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (0, (json.dumps(output, separators=(",", ":")) + "\n").encode(), b""))
+
+    def test_opposite_booleans_have_the_same_containment_type(self):
+        for query, data in (("contains(false)", b"true\n"), ("inside(true)", b"false\n")):
+            with self.subTest(query=query):
+                result = run(self.program, ["-c", query], data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"false\n", b""))
+                if self.jq:
+                    # jq 1.8.2 compares its internal true and false tags.
+                    ref = run(self.jq, ["-c", query], data)
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (
+                        5, b"", b"jq: error (at <stdin>:1): boolean (true) and boolean (false) "
+                        b"cannot have their containment checked\n",
+                    ))
+
+    def test_base64_padding_cannot_hide_another_payload(self):
+        for query in ("@base64d", 'format("base64d")'):
+            for encoded, old in [("YQ==YmM=", b"a\n"), ("=YWJj", b"\n"), ("YW=Jj", b"a\n")]:
+                with self.subTest(query=query, encoded=encoded):
+                    args = ["-r", query]
+                    data = (json.dumps(encoded) + "\n").encode()
+                    result = run(self.program, args, data)
+                    self.assertEqual((result.returncode, result.stdout), (5, b""))
+                    self.assertIn(b"is not valid base64 data", result.stderr)
+                    # jq 1.8.2 silently drops the suffix before jqlang/jq#3730.
+                    if self.jq:
+                        ref = run(self.jq, args, data)
+                        self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, old, b""))
+            # An incomplete UTF-8 sequence must not consume the ASCII byte after it.
+            data = b'"6WE="\n'
+            result = run(self.program, ["-r", query], data)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "�a\n".encode(), b""))
+            if self.jq:
+                ref = run(self.jq, ["-r", query], data)
+                self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, "�\n".encode(), b""))
+        raw = run(self.program, ["-r", "decode_base64"], data)
+        self.assertEqual((raw.returncode, raw.stdout, raw.stderr), (0, b"\xe9a\n", b""))
+
     def test_uri_escape_boundaries(self):
         cases = [
             ("%2f", b"/"), ("%2F", b"/"), ("%aB%00%FF", b"\xab\x00\xff"),
@@ -276,10 +377,56 @@ class AgentCLI(unittest.TestCase):
         ]
         data = b"".join(json.dumps(text).encode() + b"\n" for text, _ in cases)
         expected = b"".join(decoded + b"\n" for _, decoded in cases)
-        for query in ("@urid", 'format("urid")', "decode_uri"):
+        p = run(self.program, ["-r", "decode_uri"], data)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        wire = b'"%2f"\n"abc%"\n"a+b%00"\n"%ff"\n"%E9%9B%AA"\n"%ed%a0%80"\n'
+        for query in ("@urid", 'format("urid")'):
             with self.subTest(query=query):
-                p = run(self.program, ["-r", query], data)
+                args = ["-r", query]
+                p = run(self.program, args, wire)
+                self.assertEqual((p.returncode, p.stdout), (5, "/\na+b\0\n雪\n".encode()))
+                self.assertEqual(p.stderr.count(b"is not a valid uri encoding"), 3)
+                if self.jq:
+                    ref = run(self.jq, args, wire)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                     (ref.returncode, ref.stdout, ref.stderr))
+
+    def test_global_empty_patterns_advance_to_the_next_code_point(self):
+        # jq 1.8.2 increments a byte inside non-ASCII text. Retain that
+        # observation separately from the fixed upstream expectation.
+        query = '[match(""; "g") | .offset]'
+        data = '"aé€🚀b"\n'.encode()
+        for program, expected in ((self.program, b"[0,1,2,3,4,5]\n"),
+                                  (self.jq, b"[0,1,2,2,3,3,3,4,4,4,4,5]\n")):
+            if program:
+                p = run(program, ["-c", query], data)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
+    def test_empty_string_replacements_step_over_whole_characters(self):
+        data = '"aé"\n'.encode()
+        for program, text in ((self.program, '"-a-é-"\n'), (self.jq, '"-a-é--"\n')):
+            if program:
+                p = run(program, ["-c", 'gsub(""; "-")'], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, text.encode(), b""))
+
+    def test_numeric_strings_do_not_expand_exponents_or_emit_invalid_json(self):
+        def bounded():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            resource.setrlimit(resource.RLIMIT_AS, (320 << 20, 320 << 20))
+
+        numbers = ["+.5", "+5.43", "007.00", "-0", "1.", "1e-999999999", "1e999999999",
+                   "1e1000000000", "-1e-999999999999999999999999", "-00.00E+07", "+nan"]
+        data = (json.dumps(numbers) + "\n").encode()
+        want = (b'[0.5,5.43,7.00,-0,1,1E-999999999,1E+999999999,1.7976931348623157e+308,'
+                b'-0E-1147483646,-0E+5,null]\n')
+        for query in ("map(tonumber)", "[.[] | tonumber]"):
+            for program in filter(None, (self.program, self.jq)):
+                with self.subTest(query=query, program=program):
+                    p = subprocess.run([program, "-c", query], input=data, capture_output=True,
+                                       timeout=5, preexec_fn=bounded)
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, want, b""))
+                    decoded = json.loads(p.stdout, parse_float=str, parse_int=str, parse_constant=invalid_constant)
+                    self.assertEqual(len(decoded), len(numbers))
 
     def test_delimited_identifier_types(self):
         row = b'["-042","042","true",""]\n'
@@ -542,6 +689,62 @@ class AgentCLI(unittest.TestCase):
                   category="input", code=5, line=2, byte=3)
             check("keep.json", ["a.json", "b.json"], query='if . == 2 then error("stop") else . end',
                   failed_input="b.json", category="evaluation", code=5)
+
+    def test_failed_in_place_stages_preserve_the_directory_entry(self):
+        def limit_file():
+            # The first output reaches the staging file. The buffered second
+            # record cannot be flushed. Keep diagnostics on a pipe.
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (2, 2))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "log.json"
+            source.touch(mode=0o640)
+            alias = root / "link.json"
+            alias.symlink_to(source.name)
+            os.link(source, root / "other.json")
+            (root / ".rjaq-in-sentinel.tmp").write_bytes(b"keep")
+
+            def snapshot():
+                return {p.name: (p.lstat().st_ino, p.lstat().st_mode, p.lstat().st_nlink,
+                                 p.lstat().st_mtime_ns, p.read_bytes()) for p in root.iterdir()}
+
+            for query, data, args, status, prepare in [
+                (".+1", b"1\n{", [], 5, None),
+                ("2/.", b"1\n0\n3\n", [], 5, None),
+                ('if .==2 then error("late") else .+1 end', b"1\n2\n", [], 5, None),
+                ('if .==2 then "abort" | halt_error(7) else . end', b"1\n2\n", [], 7, None),
+                (".+1", b"1\n2\n", [], 2, limit_file),
+            ]:
+                for target in [source, alias]:
+                    with self.subTest(query=query, args=args, target=target.name):
+                        source.write_bytes(data)
+                        before = snapshot()
+                        p = subprocess.run([self.program, "-ci", *args, query, target],
+                                           input=b"", capture_output=True, timeout=10, preexec_fn=prepare)
+                        self.assertEqual((p.returncode, p.stdout), (status, b""), p.stderr)
+                        self.assertTrue(p.stderr)
+                        self.assertEqual(snapshot(), before)
+
+    def test_in_place_commit_is_per_file_and_precedes_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, c = [Path(tmp, name) for name in ("a", "b", "c")]
+            for path, data in [(a, b"1\n"), (b, b"1\n0\n"), (c, b"1\n")]:
+                path.write_bytes(data)
+                path.chmod(0o640)
+            original = b.stat().st_ino
+            p = run(self.program, ["-ci", "2/.", a, b, c])
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertEqual([f.read_bytes() for f in (a, b, c)], [b"2\n", b"1\n0\n", b"1\n"])
+            self.assertEqual(b.stat().st_ino, original)
+            for query, code, output in [("false", 1, b"false\n"), ("null", 1, b"null\n"), ("empty", 4, b"")]:
+                a.write_bytes(b"42\n")
+                p = run(self.program, ["-cei", query, a])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (code, b"", b""))
+                self.assertEqual(a.read_bytes(), output)
+                self.assertEqual(a.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(set(Path(tmp).iterdir()), {a, b, c})
 
     def test_output_write_diagnostics(self):
         program = os.path.abspath(self.program) if os.path.dirname(self.program) else self.program
@@ -872,6 +1075,160 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual((p.returncode, p.stdout), (5, b""))
                 self.assertEqual(json.loads(p.stderr)["byte"], 5)
 
+
+    def test_input_line_number_tracks_the_cursor_and_each_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_bytes(b'1\n\n2\n')
+            (root / "b").write_bytes(b'{\n"k":3\n}\n4\n')
+            (root / "empty").write_bytes(b"")
+            entry = "[input_filename,input_line_number,.]"
+            for flags, query, files in [
+                ("-c", entry, ["a", "b"]),
+                ("-nc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-sc", entry, ["a", "b"]),
+                ("-sc", entry, ["a", "empty"]),
+                ("-Rnc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-Rsc", entry, ["a", "b"]),
+                ("-c", f"{entry},(input|{entry})", ["a", "b"]),
+                ("-sc", "group_by(.) | map(length) | [input_line_number,.]", ["a"]),
+            ]:
+                args = [flags, query, *files]
+                p = run(self.program, args, cwd=root)
+                self.assertEqual((p.returncode, p.stderr), (0, b""), args)
+                if self.jq:
+                    control = run(self.jq, args, cwd=root)
+                    self.assertEqual((control.returncode, control.stdout, control.stderr), (0, p.stdout, b""), args)
+            p = run(self.program, ["-c", "--stream", "[input_line_number,.]", "a"], cwd=root)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'[1,[[],1]]\n[3,[[],2]]\n', b''))
+            p = run(self.program, ["-c", "-o", "hits", "select(input_line_number==3)", "a"], cwd=root)
+            self.assertEqual((p.returncode, (root / "hits").read_bytes()), (0, b"2\n"))
+            p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
+            self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
+
+    def test_destructuring_alternatives_in_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "lookup.jq").write_text(
+                'def key: "data"; def lookup: . as {(key):[$x]} ?// '
+                '{key:$field,($field):$v} | [$x,$v];\n')
+            for program in filter(None, [self.program, self.jq]):
+                p = run(program, ["-c", "-L", folder, 'import "lookup" as m; m::lookup'],
+                        b'{"data":[3]}\n{"data":1,"key":"v","v":4}\n')
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"[3,null]\n[null,4]\n", b""))
+
+    def test_pattern_alternatives_keep_jumps_stops_and_path_origins(self):
+        # The release can swallow a lexical jump or lose the path root.
+        # Pin both observations separately from the corrected upstream behavior.
+        for flags, code, data, expected, pinned in (
+            ("-ec", "label $out | . as $a ?// $b | if $a then break $out else 2 end",
+             b"1\n", (4, b"", False), (0, b"2\n", False)),
+            ("-c", "first(. as $a ?// $b | if $a then 7,error(1) else 8 end)",
+             b"1\n", (0, b"7\n", False), (0, b"7\n8\n", False)),
+            ("-c", "(. as [$x] ?// {$x} | .[$x]) = 7", b'{"x":"a","a":2}\n',
+             (0, b'{"x":"a","a":7}\n', False), (5, b"", True)),
+        ):
+            for program, target in ((self.program, expected), (self.jq, pinned)):
+                if program:
+                    with self.subTest(code=code, program=program):
+                        p = run(program, [flags, code], data)
+                        self.assertEqual((p.returncode, p.stdout, bool(p.stderr)), target)
+
+    def test_pattern_alternatives_cannot_recover_from_output_or_updater_failure(self):
+        def cap_stdout():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (2, 2))
+
+        # Only the first record fits. The write failure must bypass ?//
+        # and leave the second branch's debug output unobserved.
+        query = ". as $a ?// $b | if $a then 1,22 else (3|debug) end"
+        with tempfile.TemporaryFile() as dest:
+            p = subprocess.run([self.program, "-c", "--unbuffered", "--json-errors", query],
+                               input=b"1\n", stdout=dest, stderr=subprocess.PIPE,
+                               timeout=10, preexec_fn=cap_stdout)
+            dest.seek(0)
+            self.assertEqual((p.returncode, dest.read()), (2, b"1\n"))
+            self.assertEqual(json.loads(p.stderr)["category"], "io")
+        code = ('(. as $a ?// $b | if $a then .x else .y end) '
+                '|= if . == 1 then error("bad") else .+1 end')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "data.json"
+            original = b'{"x":1,"y":2}\n'
+            path.write_bytes(original)
+            before = path.stat()
+            p = run(self.program, ["-ci", code, str(path)])
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(b"bad", p.stderr)
+            self.assertEqual((path.stat().st_ino, path.read_bytes()), (before.st_ino, original))
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_incomplete_patterns_retain_locations_in_structured_errors(self):
+        for query in (". as [] | null", ". as {} | null",
+                      ". as [$x,] | $x", ". as {$x,} | $x"):
+            p = run(self.program, ["--json-errors", "-nc", query])
+            event = json.loads(p.stderr)
+            self.assertEqual((p.returncode, p.stdout, event["byte"]),
+                             (3, b"", query.index("|") - 2))
+            self.assertEqual(event, dict(kind="diagnostic", status=3, code="invalid_filter",
+                                          category="compile", byte=event["byte"],
+                                          message="missing binding in destructuring pattern at byte " + str(event["byte"])))
+
+    def test_jq_requires_grouping_for_chained_comparisons_and_updates(self):
+        for op in ("==", "!=", "<", "<=", ">", ">=", "=", "|=", "+=", "-=", "*=", "/=", "%=", "//="):
+            lead = "1 < 2" if op in ("==", "!=", "<", "<=", ">", ">=") else ".x = .y"
+            query = f"{lead} {op} 1"
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(query=query, program=program):
+                    p = run(program, ["-nc", query])
+                    self.assertEqual((p.returncode, p.stdout), (3, b""))
+                    self.assertTrue(p.stderr)
+                    if program == self.jq:
+                        self.assertEqual(p.stderr, run(self.program, ["-nc", query]).stderr)
+
+        p = run(self.program, ["--json-errors", "-nc", '"雪" < 2 == 3'])
+        event = json.loads(p.stderr)
+        self.assertEqual((p.returncode, p.stdout, event["byte"]), (3, b"", 10))
+        self.assertEqual(event, dict(kind="diagnostic", status=3, code="invalid_filter",
+                                          category="compile", byte=event["byte"],
+                                          message="chained assignments or comparisons require parentheses at byte " + str(event["byte"])))
+        for suffix in ("x" * 2048, "\x1b[1m"):
+            p = run(self.program, ["-nc", "1 < 2 == 3 # " + suffix])
+            self.assertEqual((p.returncode, p.stdout), (3, b""))
+            self.assertNotIn(suffix.encode(), p.stderr)
+            self.assertLess(len(p.stderr), 120)
+
+    def test_json_bom_applies_once_per_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for n in (1, 2):
+                Path(directory, f"{n}.json").write_bytes(f"\ufeff{n}\n".encode())
+            # jq 1.8.2 only accepts the first BOM. Keep the observation
+            # separate from the corrected per-file behavior in jq's shtest.
+            for flags, query, expected in [("-c", ".", b"1\n2\n"), ("-cs", ".", b"[1,2]\n"),
+                                           ("-nc", "[inputs]", b"[1,2]\n")]:
+                args = [flags, query, "1.json", "2.json"]
+                actual = run(self.program, args, cwd=directory)
+                self.assertEqual((actual.returncode, actual.stdout, actual.stderr), (0, expected, b""))
+                if self.jq:
+                    ref = run(self.jq, args, cwd=directory)
+                    prefix = b"error (at 2.json:1)" if flags == "-nc" else b"parse error"
+                    message = b"jq: " + prefix + b": Invalid numeric literal at line 3, column 0\n"
+                    self.assertEqual((ref.returncode, ref.stdout, ref.stderr),
+                                     (5, b"1\n" if flags == "-c" else b"", message))
+        row = b'\xef\xbb\xbf{"id":1}\n'
+        p = run(self.program, ["-c", "--json-errors", ".id"], row + row + b'{"id":3}\n')
+        self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+        event = json.loads(p.stderr)
+        self.assertEqual((event["code"], event["file"], event["line"], event["byte"]),
+                         ("invalid_input", "<stdin>", 2, 0))
+
+    def test_input_line_number_counts_the_unterminated_last_line(self):
+        # jq 1.8.2 counts only LFs. Later jq counts the physical line.
+        for flags in ("-c", "-Rc"):
+            for program, expected in [(self.program, b"1\n2\n"), (self.jq, b"1\n1\n")]:
+                if program:
+                    p = run(program, [flags, "input_line_number"], b"1\n2")
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        p = run(self.program, ["-nc", "first(inputs | select(input_line_number==3))"], b'0\n\n{"id":7}\nbad')
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'{"id":7}\n', b""))
 
     def test_capabilities(self):
         names = OPTIONS
@@ -1336,6 +1693,35 @@ class AgentCLI(unittest.TestCase):
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
 
+    def test_suspended_pattern_keys_share_the_recursion_limit(self):
+        message = b"recursion depth limit exceeded (256)"
+        def pattern(count):
+            return ". as [" + ",".join(f"$x{i}" for i in range(count)) + "] | $x0"
+
+        p = run(self.program, ["-c", pattern(256)], b"[1]\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"1\n", b""))
+        p = run(self.program, ["-c", "try (" + pattern(257) + ") catch ."], b"[]\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"' + message + b'"\n', b""))
+        # A flat list can consume the process stack without deep syntax.
+        code = "if . then (" + pattern(8000) + ") else ([2] | . as [$v] | $v) end"
+        p = run(self.program, ["-c", code], b"[]\nfalse\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (5, b"2\n", b"jq: error (at <stdin>:1): " + message + b"\n"))
+
+    def test_recursive_update_rejects_changed_parents_and_keeps_other_records(self):
+        query = ".. |= {a:.}"
+        data = b"[1]\n2\n"
+        p = run(self.program, ["-c", query], data)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (
+            5, b'{"a":2}\n', b"jq: error (at <stdin>:1): Cannot index object with number (0)\n",
+        ))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows"
+            path.write_bytes(data)
+            p = run(self.program, ["-ic", query, path])
+            self.assertEqual((p.returncode, p.stdout, path.read_bytes()), (5, b"", data))
+            self.assertIn(b"Cannot index object with number (0)", p.stderr)
+
     def test_recursive_calls_report_errors_and_reuse_tail_frames(self):
         message = b"recursion depth limit exceeded (256)"
         for query in [
@@ -1343,6 +1729,8 @@ class AgentCLI(unittest.TestCase):
             "def f(g): if .==0 then . else .-1|f(g) end; 3000|f(.)",
             "def f: f; path(f)",
             "def f: f; f |= .",
+            "path(recurse(.)) | empty",
+            "path(while(true;.)) | empty",
             "recurse(.) |= .",
             "while(true;.) |= .",
             "def f: [f]; f",
@@ -1502,6 +1890,57 @@ class AgentCLI(unittest.TestCase):
                         p = run(self.program, [*flags, "-nc", code], data)
                         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
 
+    def test_leaf_validates_the_whole_record_before_emitting(self):
+        path = ".usage.total_tokens"
+        ordinary = ". as $r | $r.usage.total_tokens"
+        for query, kind in [(path, "path"), (ordinary, "records")]:
+            plan = run(self.program, ["--explain", "-ce", query])
+            self.assertEqual(json.loads(plan.stdout)["plan"], kind)
+        prefix = br'{"usage":{"total_tokens":1,"total_\u0074okens":2},"tail":'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "log.jsonl"
+            for tail, offset in [(b'[1]', 0), (b'[1,]', 60), (br'"\q"', 59)]:
+                data = prefix + tail + b"}\n"
+                source.write_bytes(data)
+                for files in [[], [source.name]]:
+                    with self.subTest(tail=tail, files=files):
+                        results = []
+                        for query in (path, ordinary):
+                            p = run(self.program, ["--json-errors", "-ce", query, *files],
+                                    b"" if files else data, cwd=tmp)
+                            results.append((p.returncode, p.stdout, p.stderr))
+                        self.assertEqual(*results)
+                        if not offset:
+                            self.assertEqual(results[0], (0, b"2\n", b""))
+                        else:
+                            self.assertEqual(results[0][:2], (5, b""))
+                            error = json.loads(results[0][2])
+                            self.assertEqual((error["line"], error["byte"], error["file"]),
+                                             (1, offset, source.name if files else "<stdin>"))
+
+    def test_leaf_last_ancestor_wins_across_refills(self):
+        rows = [b'{"usage":[], "usage":{"total_tokens":123}}',
+                br'{"usage":{"total_tokens":7},"\u0075sage":{}}',
+                br'{"usage":{"total_tokens":true},"usage":null}',
+                b'{"usage":{"total_tokens":123456789012345678901234567890}}',
+                b'{"usage":{"total_tokens":"' + b"x" * 65539 + b'"}}',
+                b'{"usage":false}', b'{"usage":{"total_tokens":91}}']
+        data = b"\n".join(rows) + b"\n"
+        for flags in [["-ce"], ["--json-errors", "-ce"]]:
+            args = ".usage.total_tokens"
+            p = run(self.program, [*flags, args], data)
+            whole = run(self.program, [*flags, ". as $r | $r" + args], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (whole.returncode, whole.stdout, whole.stderr))
+            self.assertEqual(p.returncode, 5)
+            self.assertEqual(p.stdout.splitlines()[:3], [b"123", b"null", b"null"])
+            self.assertTrue(p.stdout.endswith(b'"\n91\n'))
+        if self.jq:
+            valid = b"\n".join(rows[:5]) + b"\n"
+            expected = run(self.jq, ["-ce", args], valid)
+            self.assertEqual((expected.returncode, expected.stderr), (0, b""))
+            self.assertEqual(expected.stdout + b"91\n", p.stdout)
+
     def test_path_alternative_input_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1561,7 +2000,7 @@ class AgentCLI(unittest.TestCase):
             ('path(.[try input catch "b"] // .x)', b"[1,]", b'["x"]\n'),
             ('{"a":false,"x":7} | (.a // .x) |= .+1', b"", b'{"a":false,"x":8}\n'),
             ('{"a":null,"x":7} | (.a // .x) = 1', b"", b'{"a":null,"x":1}\n'),
-            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["b"]\n"c"\n'),
+            ('{"a":1,"b":2,"x":3} | path(.[input] // .x), input', b'"a" "b" "c"', b'["a"]\n"b"\n'),
         ]:
             for flags in ([], ["--json-errors"]):
                 with self.subTest(query=query, flags=flags):
@@ -1904,7 +2343,7 @@ class AgentCLI(unittest.TestCase):
             self.assertFalse(reference_signatures(stable) - found)
         self.assertTrue({"builtins/0", "trimstr/1", "sum/0", "sum/1", "fromstream/1",
                          "tostream/0", "truncate_stream/1", "@html/0", "recurse/2",
-                         "true/0", "false/0", "null/0", "empty/0"} <= set(entries))
+                         "true/0", "false/0", "null/0", "empty/0", "input_line_number/0"} <= set(entries))
         for name, arity in [("builtins", 1), ("length", 1), ("range", 4), ("rjaq_missing", 0)]:
             probe(self.program, name, arity, False)
 
@@ -2452,6 +2891,57 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(json.loads(p.stderr)["category"], "usage")
             self.assertEqual(root.stat().st_mtime_ns, before)
             self.assertEqual((root / "keep.json").read_bytes(), b"[1,]")
+
+    def test_batches_flush_before_a_blocking_read(self):
+        for argv, feed, want, tail in [
+            (["-c", ".usage.n"], b'{"usage":{"n":1}}\n{"usage":{"n":2}}\n', b"1\n2\n", b""),
+            (["-c", "select(.ok) | .n"], b'{"ok":true,"n":1}\n{"ok":true,"n":2}\n', b"1\n2\n", b""),
+            (["-nrc", '1,2,inputs'], b"", b"1\n2\n", b""),
+            (["-nrc", '1,2,inputs', "-"], b"3\n4\n", b"1\n2\n3\n4\n", b""),
+            (["-jc", ".[]"], b'["a","bc","d"]\n', b"abcd", b""),
+            (["-c", "select(.>0)"], b"1\n0\n2\n", b"1\n2\n", b""),
+            (["-Rr", "."], b"ab\ncd\n", b"ab\ncd\n", b""),
+            (["--unbuffered", "-c", ".[]"], b"[1,2,3]\n", b"1\n2\n3\n", b""),
+            (["-c", "."], b"1\n2\n[3,", b"1\n2\n", b"4]\n"),
+        ]:
+            with self.subTest(argv=argv), subprocess.Popen(
+                [self.program, *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, bufsize=0,
+            ) as p:
+                try:
+                    if feed:
+                        p.stdin.write(feed)
+                    visible = bytearray()
+                    while len(visible) < len(want):
+                        self.assertTrue(select.select([p.stdout], [], [], 5)[0], visible)
+                        piece = p.stdout.read(3)
+                        self.assertTrue(piece)
+                        visible += piece
+                    self.assertEqual(bytes(visible), want)
+                    self.assertIsNone(p.poll())
+                    self.assertEqual(p.communicate(tail, timeout=5), (b"[3,4]\n" if tail else b"", b""))
+                    self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
+    def test_batch_publishes_prefix_before_diagnostics_and_exit(self):
+        for flags, query, data, prefix, status, reason in [
+            ([], ".", b"1\n2\n[1,]", b"1\n2\n", 5, b"parse error"),
+            ([], ".n", b'{"n":1}\n{"n":2}\n[]\n{"n":3}\n', b"1\n2\n", 5, b"Cannot index array"),
+            ([], 'if .==3 then error("late") else . end', b"1\n2\n3\n", b"1\n2\n", 5, b"late"),
+            (["-n"], "1,2,halt", b"", b"1\n2\n", 0, b""),
+            (["-n"], '1,2,("stop" | halt_error(7))', b"", b"1\n2\n", 7, b"stop"),
+            (["-n"], "1,2,(3|debug)", b"", b"1\n2\n", 0, b"DEBUG"),
+        ]:
+            with self.subTest(query=query, flags=flags):
+                p = subprocess.run([self.program, *flags, "-c", query], input=data, timeout=10,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(p.returncode, status, p.stdout)
+                self.assertTrue(p.stdout.startswith(prefix), p.stdout)
+                self.assertIn(reason, p.stdout[len(prefix):])
+                if b"Cannot" in reason:
+                    self.assertTrue(p.stdout.endswith(b"3\n"))
 
     def test_open_pipe(self):
         for program in filter(None, [self.program, self.jq]):

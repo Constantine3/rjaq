@@ -8,6 +8,267 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `path`, `del` and assignment preserve a variable's
+  reference to the current position. A separate object with the same
+  contents does not select the original. The query `(. as $x | $x.a) |= 9`
+  edits the current object. When a calculation loses its position,
+  the diagnostic identifies the computed value or the first invalid
+  access. To edit matching children, use `(.[] | select(.a == 1)) |= f`
+  instead of building a new array with `map(select(.a == 1))`.
+
+- `label` and `try` can select paths for assignment. A local `break`
+  leaves earlier selections intact. A selector's `catch` handles errors
+  raised while selecting, including failed field access. To handle errors
+  from the replacement too, put `try` around the entire assignment.
+  Invalid path errors now show a bounded preview of the result.
+
+- **Breaking** — `first(g)`, `limit(n; g)`, `skip(n; g)` and `nth(n; g)`
+  can select an assignment target. They stop reading the generator when
+  the selection is complete. `last(g)` retains the final value after
+  the generator ends and loses its child path. Use `last`
+  or `.[-1]` to edit the last element of an array.
+
+- **Breaking** — Updates through `..`, `recurse` and pipes select paths
+  from the original input. They edit each selected value in the current
+  document, including parents before children. Newly added children stay
+  untouched. Changing a parent to a type that cannot accept its original
+  child path now raises an error. Use `walk(f)` to process children
+  before their parents. Recursive path selectors now report the depth
+  limit instead of exhausting the stack.
+
+- **Breaking** — For `path`, `del` and assignments, `left // right`
+  now keeps only the paths of truthy results on the left, without
+  evaluating their selectors twice. The fallback runs only when the
+  left stream produces no such results. Use `(.a,.b)` to edit both
+  fields even when one is false or null. Each `input` call now consumes
+  a single value, so remove any extra record supplied for the old probe.
+
+- **Breaking** — `sub` and `gsub` evaluate each pattern and modifier
+  pair separately. Collect the replacement choices once per match and
+  join choices in the same position across matches. For example,
+  `"aa" | gsub("a"; "x","y")` yields `"xx"` and `"yy"`. A later error
+  in a replacement is visible even inside `first`. An empty set of
+  replacements returns the original string. To get a product, enumerate
+  the alternatives with `combinations` before joining them. A replacement
+  filter must finish before its results can be emitted.
+
+- **Breaking** — Keep every capture slot in `match`, `scan` and
+  `capture`. Check for `null` when an optional group did not match.
+  An empty string means it matched zero characters. Use `(?<key>...)`
+  for names. Global matches can now include a final empty result.
+  Pass `n` to exclude empty matches and use `l` for the longest one.
+  Use `[A-Za-z0-9_]` for an ASCII-only word, `{1,2}` for a repeat
+  without spaces, inline `(?m)` for line anchors and the modifier
+  `m` to let a dot cross newlines. See the
+  [Unicode regression](docs/compatibility.md#upstream-bugs).
+
+- **Breaking** — `match`, `capture` and `test` accept jq pattern
+  arrays and null modifiers. In the two-argument form the modifiers
+  run first. Bind the pattern and then the flags with `as` if a
+  program must read them from successive inputs in that order.
+  Invalid arguments now produce jq diagnostics.
+
+- **Breaking** — `fromdate` and `fromdateiso8601` take UTC timestamps
+  ending in whole seconds and `Z`, as in jq 1.8.2. Normalize offsets
+  to UTC before exporting. For fractional UTC input use
+  `strptime("%FT%T.%fZ") | mktime + (.[5] - (.[5] | floor))`.
+  Invalid days remain errors and a leap second stays in its original
+  date. See the [recorded differences](docs/compatibility.md#upstream-bugs).
+
+- **Breaking** — `todate` and `todateiso8601` format whole UTC
+  seconds, including dates supplied as arrays. For the previous
+  fractional display use `strftime("%FT%T%.fZ")`. Keep the input for
+  full precision. `gmtime` and `localtime` now carry the original
+  fractional second and reject nonnumeric inputs with jq diagnostics.
+  The supported years -9999 through 9999 include both full boundary
+  days. For local time, the limit applies after the timezone offset.
+
+- **Breaking** — `mktime`, `strftime` and `strflocaltime` accept short
+  date arrays, carry calendar overflow and validate up to eight fields.
+  January is month zero. A missing day means day zero of that month.
+  Supply a day explicitly and validate calendar bounds if overflow
+  should be an error. `mktime` now returns whole UTC seconds. Keep the
+  original timestamp for subsecond precision, or use
+  `mktime + (.[5] - (.[5] | floor))` on a full `gmtime` array. The
+  [upstream corrections](docs/compatibility.md#upstream-bugs) explain
+  negative timestamps and extreme field values.
+
+- Catch jq's original string errors for `startswith`, `endswith`,
+  `ltrimstr`, `rtrimstr`, `explode` and ASCII case conversion. Use
+  `strings` to skip other values instead of matching old messages.
+
+- **Breaking** — `contains` and `inside` now report a type error when
+  the two outer types differ. To treat mixed log fields as nonmatches,
+  use `try contains("timeout") catch false`. Nested mismatches and
+  opposite booleans still return `false`. See the
+  [upstream boolean correction](docs/compatibility.md#upstream-bugs).
+
+- Use jq lookup semantics for `indices`, `index` and `rindex` outside
+  arrays and string pairs. For example `indices("ids")` on an object
+  now returns its `ids` value. Use `arrays` or `strings` before a search
+  to ignore other input types. Accept jq's private `_strindices` helper
+  without listing it in `builtins`.
+
+- **Breaking** — `flatten` iterates array elements or object values and
+  returns an empty array for an empty result. Negative depths now raise
+  an error. Use `flatten` for full traversal, a nonnegative integer for
+  bounded depth, and `[.] | flatten` to accept a scalar as a single item.
+
+- **Breaking** — errors from unary minus, subtraction, multiplication,
+  remainder and invalid inputs to `abs` and `length` now carry jq's type
+  descriptions. Match the input type or use `try` instead of parsing
+  diagnostic text.
+
+- **Breaking** — `bsearch` now stops at jq's first matching midpoint
+  in a sorted array and reports a jq error on other inputs. Use `index`
+  or `rindex` to explicitly select the first or last equal entry.
+
+- **Breaking** — `tonumber` accepts jq decimal strings such as `.89`,
+  `1.` and `+5.43`, preserves negative zero and emits valid JSON numbers.
+  `abs` recognizes tiny negative decimals even when binary64 underflows.
+  Exponents and redundant integer padding may change spelling. Keep the
+  source string alongside the number if the exact input text matters.
+
+- **Breaking** — `tonumber`, `toboolean`, `utf8bytelength` and the trim
+  filters report jq diagnostics. Use `try … catch …` or `?` to handle bad
+  fields without matching the old error strings.
+
+- **Breaking** — string interpolations now evaluate substitutions from
+  right to left, like jq. To consume inputs in written order, bind them
+  first, for example `input as $a | input as $b | "\($a):\($b)"`.
+  Suspended substitutions share the 256-frame recursion limit. Build
+  larger strings with `map(tostring) | join("")`.
+
+- **Breaking** — `@urid` and `format("urid")` now reject malformed escapes
+  and invalid UTF-8. Catch bad fields with `try @urid catch .` or use
+  `decode_uri` to keep arbitrary bytes and pass through incomplete escapes.
+
+- **Breaking** — `@base64d` and `format("base64d")` now produce jq text,
+  accept missing padding and ignore unused tail bits. Decode each payload
+  separately. Bytes after padding raise an error instead of being lost.
+  Migrate strict validation or binary output to `decode_base64`. YAML
+  `!!binary` keeps the strict byte decoder.
+
+- String multiplication follows jq. Zero and positive counts below
+  one produce `""`. Negative counts and `nan` produce `null`. Fractional
+  counts truncate toward zero. If a script relied on zero producing
+  `null`, handle it explicitly with `if $n == 0 then null else . * $n end`.
+  Results of 2,147,483,639 bytes or more now raise a catchable
+  `Repeat string result too long` error before allocation. Limit the
+  count in the filter when a smaller result is required. The output
+  byte cap applies after evaluation.
+
+- Use jq's destructuring alternatives to read mixed log formats, for
+  example `. as {data:[$x]} ?// {data:$x} | $x`. A failed match or
+  catchable error in its body retries the next pattern. Unbound names
+  start at `null` on every attempt. Empty and false results do not retry.
+  As with `try`, leave errors uncaught to cancel an in-place edit.
+
+- Destructuring accepts `{$row:[$x,$y]}` to bind a field and its parts.
+  Array patterns evaluate right to left, objects in field order. As in jq,
+  the first binding made for each name wins. Give each value its own name
+  if you need both. Remove trailing commas from object patterns, for
+  example change `. as {$x,} | $x` to `. as {$x} | $x`.
+
+- Suspended pattern matches share the 256-frame recursion budget.
+  Overly wide destructuring now raises a catchable error instead of
+  risking a crash. Split large extractions into independent filters or
+  select the needed fields directly.
+
+- Assignment now binds more tightly than `//`, as in jq. Write
+  `.x = (.a // 1)` for a field default. Without parentheses, `.x = .a // 1`
+  applies the fallback to the updated object. Chained assignments and
+  comparisons require parentheses. Use `.x = (.y = 1)` for nesting,
+  `.x = 1 | .y = 1` for two updates or `0 < .x and .x < 10` for a range.
+
+- `reduce` and `foreach` now accept jq expressions before `as`, for
+  example `reduce .rows[] * 2 as $n (0; . + $n)`. Parentheses remain
+  necessary around a generator containing `,` or `|`.
+
+- A single UTF-8 BOM at the start of each JSON input is now accepted,
+  including files combined by `-s` and `inputs`. A later BOM in the same
+  stream still fails parsing. Use `-R` or `--rawfile` to keep the bytes.
+
+- `nth(n; g)` now runs `g` once per index from `n`, continuing from the
+  current input position. Use `first(nth(n; g))` for just the first match.
+  Negative stream counts now fail before reading input. Use `[0, $n] | max`
+  to clamp counts. Fractional counts round up for `limit` and down for
+  `skip` and `nth`. Single-argument `nth(-1)` still reads the last item.
+
+- `join` reads object values in insertion order, emits empty fields
+  for nulls and rejects nested objects and arrays. To keep the old
+  stringification of nulls and containers, use `map(tostring) | join(",")`.
+
+- `pick` builds sparse arrays for numeric paths and returns `null` when
+  there are no paths. Use `pick(.items[2].id)` to preserve the original
+  index, `[.items[2].id]` to compact the result, or `pick(empty) // {}`
+  to request an empty object.
+
+- Slices now read `null` on missing values. Assigning an array creates
+  the missing slice. Non-array replacements fail. For a missing field,
+  use `.items[0:1] = [$item]`. The jq path form now includes both `start`
+  and `end`. Supply `null` for omitted bounds in hand-built paths.
+  Fractional bounds round down at the start and up at the end after
+  resolving negative offsets.
+
+- `has` and `in` now test absolute numeric array indices and string object
+  keys as in jq. Negative indices such as `has(-1)` return false. Use
+  `length > 0` to check for a last element or `.[-1]` to read it.
+  Invalid key types raise an error. Use `try has($key) catch false` when
+  processing heterogeneous records.
+
+- `from_entries` and `with_entries` now read jq's key aliases in order
+  (`key`, `Key`, `name`, `Name`) and use `Value` only when `value` is absent.
+  Missing or non-string JSON keys now fail. Use `map(.key |= tostring) | from_entries`
+  for numeric keys and `with_entries(.key |= tostring)` to turn array
+  positions into object names. Use `map(f)` to keep an array.
+
+- Check the `-i` and `-o` [rename condition](docs/semantics.md#replacing-a-file-after-a-successful-write)
+  in Rattle. A failed write, flush or mode copy blocks that replacement.
+  Earlier files stay committed. A successful `-e` edit can still exit 1 or 4.
+
+- Keep `--unbuffered` on stdout independent of the new queue. The
+  [full comparison](docs/ai-benchmarks.md#bypassing-the-queue-for-unbuffered-stdout) still shows a cost for per-result flushing.
+
+- Send the first result immediately. Batch later writes up to 8 KiB,
+  flushing before another read, on errors and on exit. Use `--unbuffered`
+  for each result. [Paired measurements](docs/ai-benchmarks.md#batching-output-between-input-refills) include the extra memory
+  and slower unbuffered mode.
+
+- Keep only the final matching value of a mandatory object path. Validate
+  the rest of the row before emitting it, including on a duplicate key.
+  See [both builds](docs/ai-benchmarks.md#keeping-the-final-value-of-mandatory-object-paths) for short and large fields, slower controls
+  and time to first result.
+
+- See the [20-query log comparison](docs/ai-benchmarks.md#streaming-twenty-queries-on-a-300-mb-export)
+  for the following four slurp optimizations. The maximum peak RSS was
+  23.84 MiB in the 300 MB synthetic run. The report includes slower
+  controls, memory increases and separate spill measurements.
+
+- For `-s 'map(.duration_ms) | sort | .[(length * 0.95 | floor)]'`
+  and filtered variants, retain the mapped values instead of every input
+  record. The original sort still needs memory for the column and workspace.
+
+- Stream `-s '[.[0].request_id,.[-1].request_id]'`, `first` and `last`
+  with a two-row window. Middle rows are still validated. Expressions
+  that use the original array length keep the ordinary reader.
+
+- For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'`, retain the
+  current winner and evaluate the original projection once. Ties keep the
+  last row. Empty input passes null to the projection.
+
+- Stream `-s 'map(select(.level=="error")) | group_by(.tool) | map(length)'`
+  and similar single-result predicates before grouping. Skipped rows do not
+  consume group slots. Group limits and external sorting are available.
+
+- Evaluate the right operand of comparisons in optimized `select` first,
+  matching jq's error when both field accesses fail. The direction of
+  comparisons such as `.a < .b` is unchanged.
+
+- Locate a result using jq's `input_filename` and `input_line_number`.
+  The latter starts at zero before the first read and counts the physical
+  final line even [without an LF](docs/compatibility.md#upstream-bugs).
+
 - **Breaking fix**. Dynamic lookups and path discovery now run the
   rightmost index generator first, before evaluating the base.
   `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every

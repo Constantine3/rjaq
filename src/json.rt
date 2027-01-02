@@ -12,6 +12,7 @@ use crate::cursor::{deeper, MAX_DEPTH};
 ghost { from native.List use get_elem?, drop, set };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
+pub(crate) mod decimal;
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
 mod events;
@@ -591,7 +592,8 @@ pub(crate) fn run_value(bytes: &[u8]) -> Result<Value, String> {
 
 /// Read one value from an extended JSON stream. Offsets count bytes.
 pub fn parse_next(text: &str, pos: &mut usize) -> Result<Option<Value>, String> {
-    let mut reader = Reader::new(text.as_bytes(), *pos, Syntax::Input);
+    let start = if *pos == 0 && text.as_bytes().starts_with(BOM) { BOM.len() } else { *pos };
+    let mut reader = Reader::new(text.as_bytes(), start, Syntax::Input);
     let value = reader.next(false, Keep::All)?;
     *pos = reader.pos;
     Ok(value)
@@ -612,6 +614,7 @@ impl<'a> Embedded<'a> {
     }
 
     pub fn read(&mut self) -> Result<Option<Value>, String> {
+        if self.0.pos == 0 && self.0.text.starts_with(BOM) { self.0.advance(BOM.len()); }
         self.0.next(false, Keep::All)
     }
 }
@@ -715,6 +718,97 @@ fn diagnostic_origins_distinguish_embedded_and_record_input() {
     assert!(matches!(literal("trX", &mut pos), Err(e) if e == "invalid JSON literal at byte 2"));
 }
 
+// JSON exports may carry one UTF-8 BOM per file. Strip it below the
+// reader shared by -s and inputs, before any JSONL or event framing.
+// A partial prefix is buffered only when the first read splits the BOM.
+#[derive(Drop)]
+pub(crate) struct Document<R: Read + Drop> {
+    inner: R,
+    first: bool,
+    pending: Vec<u8>,
+}
+
+impl<R: Read + Drop> Document<R> {
+    pub(crate) fn new(inner: R, json: bool) -> Self
+        ensures source { result.inner ≡ inner }
+        ensures initial { result.first ≡ json × result.pending ≡ [] }
+    {
+        Self { inner, first: json, pending: Vec::new() }
+    }
+}
+
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+impl<R: Read + Drop> Read for Document<R> {
+    #[unconfined]
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() { return Ok(0); }
+        if self.first && self.pending.is_empty() {
+            let n = self.inner.read(out)?;
+            let Some(bytes) = out.get(..n) else {
+                return Err(std::io::Error::other("invalid input length"));
+            };
+            if n == 0 || !BOM.starts_with(bytes) {
+                self.first = false;
+                if n > BOM.len() && bytes.starts_with(BOM) {
+                    out.copy_within(BOM.len()..n, 0);
+                    return Ok(n - BOM.len());
+                }
+                return Ok(n);
+            }
+            self.pending.extend_from_slice(bytes);
+        }
+        if self.first {
+            while self.pending.len() < BOM.len() && BOM.starts_with(&self.pending) {
+                let mut byte = [0u8];
+                if self.inner.read(&mut byte)? == 0 { break; }
+                self.pending.push(byte[0]);
+            }
+            self.first = false;
+            if self.pending == BOM { self.pending.clear(); }
+        }
+        // An incomplete or mismatching prefix belongs to the input.
+        // Replay it verbatim even if the caller reads one byte at a time.
+        if !self.pending.is_empty() {
+            let n = self.pending.as_slice().read(out)?;
+            self.pending.drain(..n);
+            return Ok(n);
+        }
+        self.inner.read(out)
+    }
+}
+
+#[test]
+#[unconfined]
+fn document_prefix_crosses_reads_without_losing_malformed_bytes() {
+    use std::io::Cursor;
+    for bytes in ["", "1", "\u{feff}", "\u{feff}1", " \u{feff}", "\u{feff}\u{feff}"] {
+        for json in [true, false] {
+            let input = bytes.as_bytes();
+            let want = if json { input.strip_prefix(BOM).unwrap_or(input) } else { input };
+            for size in 1..=8 {
+                let mut r = Document::new(Cursor::new(input.to_vec()), json);
+                assert!(matches!(r.read(&mut []), Ok(0)));
+                let mut out = Vec::new();
+                let mut buf = vec![0u8; size];
+                loop {
+                    let n = r.read(&mut buf).unwrap();
+                    if n == 0 { break; }
+                    out.extend_from_slice(buf.get(..n).unwrap());
+                }
+                assert_eq!(out, want);
+            }
+        }
+    }
+    for input in [b"\xef".as_slice(), b"\xef\xbb", b"\xef0", b"\xef\xbb0"] {
+        let mut r = Document::new(Cursor::new(input.to_vec()), true);
+        let mut out = Vec::new();
+        let mut buf = [0u8; 1];
+        while r.read(&mut buf).unwrap() != 0 { out.push(buf[0]); }
+        assert_eq!(out, input);
+    }
+}
+
 // In-memory literals and streaming input share one grammar. Borrow the
 // current buffer until we have consumed every byte, even inside a token.
 trait Source: Drop {
@@ -751,6 +845,27 @@ impl<R: Read + Drop> Source for BufReader<R> {
     }
 }
 
+// A closing delimiter identifies the current physical line. At EOF just
+// after LF the counter points past the last line. A trailing empty file
+// must still reset input_line_number to zero.
+#[total]
+fn local_line(line: usize, base: usize, past_end: bool) -> usize
+    ensures current { past_end ≡ false → result ≡ line - base }
+    ensures ended { past_end ≡ true → result ≡ line - 1 - base }
+    ensures bound { result ≤ line }
+{
+    let at = if past_end { line.saturating_sub(1) } else { line };
+    at.saturating_sub(base)
+}
+
+#[test]
+fn source_lines_are_local_to_the_active_operand() {
+    assert_eq!(local_line(1, 0, false), 1);
+    assert_eq!(local_line(7, 4, true), 2);
+    assert_eq!(local_line(3, 2, true), 0);
+    assert_eq!(local_line(usize::MAX, usize::MAX, true), 0);
+}
+
 #[derive(Drop)]
 pub struct Stream<R: Read + Drop> {
     reader: Reader<BufReader<R>>,
@@ -779,6 +894,13 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::path(path, None))
     }
 
+    // Only mandatory object keys can consume the leaf in place of its row.
+    pub(crate) fn read_leaf(&mut self, keys: &[Value]) -> Result<Option<(Value, bool)>, (i32, String)> {
+        let mut replay = false;
+        let row = self.read_selected(Keep::Leaf(keys, &mut replay))?;
+        Ok(row.map(|value| (value, replay)))
+    }
+
     pub(crate) fn read_fields(&mut self, fields: &[String]) -> Result<Option<Value>, (i32, String)> {
         self.read_selected(Keep::Fields(fields))
     }
@@ -801,21 +923,31 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::path(path, Some(sink)))
     }
 
-    fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
-        self.reader.trailing_array_comma = false;
-        self.reader.unfinished = false;
-        let result = self.reader.next(true, keep);
-        self.read_failed = result.is_err();
+    pub(crate) fn observe_line(&self, eof: bool) {
         if let Some(line) = &self.jq_line {
             // Count the current line even on unterminated input. At EOF
             // after a newline, do not invent an extra empty line.
             let r = &self.reader;
             let after_lf = r.base.saturating_add(r.pos) == r.line_start;
             let base = self.operand.as_ref().map_or(0, |f| f.borrow().lines);
-            let at = if matches!(&result, Ok(None)) && after_lf { r.line.saturating_sub(1) } else { r.line };
-            line.line.set(Some(at.saturating_sub(base)));
+            line.line.set(Some(local_line(r.line, base, eof && after_lf)));
             line.parse.borrow_mut().take();
         }
+    }
+
+    // Raw input bypasses the JSON lexer. Track the next record in the
+    // same counter and expose only lines that have actually been read.
+    pub(crate) fn advance_raw(&mut self, count: usize) {
+        self.reader.line = self.reader.line.saturating_add(count);
+        self.observe_line(true);
+    }
+
+    fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
+        self.reader.trailing_array_comma = false;
+        self.reader.unfinished = false;
+        let result = self.reader.next(true, keep);
+        self.read_failed = result.is_err();
+        self.observe_line(matches!(&result, Ok(None)));
         if let Some(error) = self.reader.io_error.take() {
             return Err((2, error));
         }
@@ -918,12 +1050,23 @@ pub(crate) trait ArraySink: Drop {
 enum Keep<'a> {
     All,
     Fields(&'a [String]),
+    Leaf(&'a [Value], &'a mut bool),
     Branch(&'a mut [(String, Node)]),
     Project(&'a [(String, Node)]),
     Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
     Fold(&'a mut (dyn ArraySink + 'static)),
     Keys,
     Skip,
+}
+
+// A duplicate ancestor replaces both the selected value and the decision
+// to replay a type error. Unrelated members still parse to completion.
+#[inline]
+#[total]
+fn remember_hit<T: Drop>(last: &mut T, hit: bool, candidate: T)
+    ensures replace { specs.LastHit last.old hit candidate last.new }
+{
+    if hit { *last = candidate; }
 }
 
 // Matched records the plain-key scan. Escaped or split names fall
@@ -1013,6 +1156,11 @@ impl<'a> Keep<'a> {
                     Keep::Skip
                 }
             }
+            Self::Leaf([Value::Str(name), rest @ ..], replay) if retain_path_key(key, name, matched) => {
+                **replay = false;
+                if rest.is_empty() { Keep::All } else { Keep::Leaf(rest, replay) }
+            }
+            Self::Leaf(_, _) => Keep::Skip,
             Self::Path(Value::Str(name), rest, sink) => {
                 if retain_path_key(key, name, matched) {
                     Keep::path(rest, sink.as_deref_mut())
@@ -1236,8 +1384,13 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn value(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
+    fn value(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
         self.space();
+        if let Keep::Leaf(_, replay) = &mut keep && self.peek() != Some(b'{') {
+            // Preserve the offending value for the ordinary type diagnostic.
+            **replay = true;
+            keep = Keep::All;
+        }
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_DEPTH => {
                 Err(self.error("JSON nesting limit exceeded"))
@@ -1311,7 +1464,7 @@ impl<S: Source> Reader<S> {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_) | Keep::Keys | Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_) | Keep::Leaf(_, _) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);
@@ -1377,12 +1530,13 @@ impl<S: Source> Reader<S> {
             return Err(self.error("value or end of sequence expected"));
         }
         if self.take(b'}') {
-            return Ok(if matches!(keep, Keep::Skip) {
+            return Ok(if matches!(keep, Keep::Skip | Keep::Leaf(_, _)) {
                 Value::Null
             } else {
                 Value::Object(Rc::new(fields))
             });
         }
+        let mut selected = (Value::Null, false);
         let skip = matches!(keep, Keep::Skip);
         let keys_only = matches!(keep, Keep::Keys);
         let projected = matches!(keep, Keep::Fields(_) | Keep::Project(_));
@@ -1413,6 +1567,7 @@ impl<S: Source> Reader<S> {
             let key = if self.peek() == Some(b'"') {
                 match &keep {
                     Keep::Fields(fields) => self.field_key(fields, &mut matched)?,
+                    Keep::Leaf([Value::Str(name), ..], _) |
                     Keep::Path(Value::Str(name), _, _) => self.field_key(std::slice::from_ref(name), &mut matched)?,
                     _ => self.string(!skip)?,
                 }
@@ -1431,7 +1586,9 @@ impl<S: Source> Reader<S> {
             let value = self.value(depth, child)?;
             let value = if keys_only { Value::Null } else { value };
             // A later occurrence of the target key replaces this one.
-            if retain || keys_only {
+            if let Keep::Leaf(_, replay) = &keep {
+                remember_hit(&mut selected, retain, (value, **replay));
+            } else if retain || keys_only {
                 if general.is_some() || !matches!(key, Value::Str(_)) {
                     let obj = general.get_or_insert_with(|| {
                         crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
@@ -1445,6 +1602,11 @@ impl<S: Source> Reader<S> {
             if self.take(b'}') {
                 if matches!(keep, Keep::Skip) {
                     return Ok(Value::Null);
+                }
+                if let Keep::Leaf([Value::Str(name), ..], replay) = &mut keep {
+                    let (leaf, failed) = selected;
+                    **replay = failed;
+                    return Ok(if failed { Value::object(vec![(name.clone(), leaf)]) } else { leaf });
                 }
                 return Ok(match general {
                     Some(map) => map.finish(),

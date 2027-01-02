@@ -1,3 +1,4 @@
+from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater
 from native.Bool use eqb
 from native.List use length, get_elem?, take, drop, set
 from Rattle.rjaq.types use parser-Definition as ScopeDef, parser-Definition::make as Definition,
@@ -11,7 +12,7 @@ from Prim.Native.Nat use min, ◌+◌
 from std.Logic use ◌≢◌
 from Prim.Native.Nat use zero, suc
 from native.Bool use ltb
-from std.Bool use true, false
+from std.Bool use Bool, true, false
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
 
 -- A callback appends one whole item. A signal terminates the current
@@ -290,3 +291,51 @@ abbrev pub FrameTrace : {D T A : Type 0} → D → (D → List T → List A) →
 FrameTrace body finish prefix zero out = out ≡ finish body []
 FrameTrace body finish prefix (suc n) out =
     (tail : _) × out ≡ prefix n body [] ++ tail × FrameTrace body finish prefix n tail
+
+-- Mapping can fail even after the consumer of the mapped array failed.
+-- An outer error is from the map, an inner error from the reduction.
+abbrev pub Staged : Type 0 → Type 0
+Staged E = Result (Result ⊤ E) E
+
+abbrev pub FilterRoute {ℓ} : {T H E : Type 0} →
+    (H → T → Result ⊤ E → H → Type ℓ) →
+    T → Result Bool E → Staged E → H → Staged E → H → Type ℓ
+FilterRoute post row selected prior before result after =
+    ((e : _) → prior ≡ Err e → result ≡ Err e × after ≡ before) ×
+    ((p e : _) → prior ≡ Ok p → selected ≡ Err e → result ≡ Err e × after ≡ before) ×
+    ((p : _) → prior ≡ Ok p → selected ≡ Ok false → result ≡ Ok p × after ≡ before) ×
+    ((e : _) → prior ≡ Ok (Err e) → selected ≡ Ok true →
+        result ≡ Ok (Err e) × after ≡ before) ×
+    (prior ≡ Ok (Ok tt) → selected ≡ Ok true →
+        ((e : _) → result ≢ Err e) ×
+        ((r : _) → result ≡ Ok r → post before row r after))
+
+abbrev pub MaxVote : Option Ordering → Bool → Type 0
+MaxVote order result =
+    (order ≡ None → result ≡ true) ×
+    (order ≡ Some Less → result ≡ false) ×
+    (order ≡ Some Equal → result ≡ true) ×
+    (order ≡ Some Greater → result ≡ true)
+
+-- Only these three shapes can be reached from an empty window.
+abbrev pub KeepEnds : {T : Type 0} → List T → T → List T → Type 0
+KeepEnds old item result =
+    (old ≡ [] → result ≡ item ∷ []) ×
+    ((x : _) → old ≡ x ∷ [] → result ≡ x ∷ item ∷ []) ×
+    ((x y : _) → old ≡ x ∷ y ∷ [] → result ≡ x ∷ item ∷ [])
+
+-- One evaluation of map emits a value, emits nothing or fails.
+abbrev pub ProjectOne : {T E : Type 0} →
+    List T → Result (Option T) E → List T → Result ⊤ E → Type 0
+ProjectOne before item after status =
+    ((x : _) → item ≡ Ok (Some x) → Pushed before x after × status ≡ Ok tt) ×
+    (item ≡ Ok None → after ≡ before × status ≡ Ok tt) ×
+    ((e : _) → item ≡ Err e → after ≡ before × status ≡ Err e)
+
+abbrev pub LastHit : {T : Type 0} → T → Bool → T → T → Type 0
+LastHit prior hit candidate result =
+    (hit ≡ true → result ≡ candidate) × (hit ≡ false → result ≡ prior)
+
+abbrev pub Published : {T E : Type 0} → Result T E → Result ⊤ E → Result T E → Type 0
+Published status write result =
+    (write ≡ Ok tt → result ≡ status) × ((e : _) → write ≡ Err e → result ≡ Err e)

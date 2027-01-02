@@ -55,7 +55,7 @@ class Flags(unittest.TestCase):
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
              'catch .,[inputs]]')
-        self.check(["-nc", q], b"4 5 6", b'["cannot index 5 with \\"key\\"",[5,6]]\n')
+        self.check(["-nc", q], b"4 5 6", b'["Cannot index number with string (\\"key\\")",[5,6]]\n')
 
     def test_nested_quantifier_leaves_unneeded_input_unread(self):
         q = '[any((input,error("unread"));first((.,input|select(.)))),input]'
@@ -88,7 +88,7 @@ class Flags(unittest.TestCase):
         data = b"[0,1,2,3]\n"
         self.check(["-c", ".[:2], .[2:], .[-3:-1], .[3:1], (.[3:1] = [9])"], data,
                    b"[0,1]\n[2,3]\n[1,2]\n[]\n[0,1,2,9,3]\n")
-        self.check(["-c", ".[{}], (.[-1:-3] |= . + [9]), (.[9:-9] = [8])"], data,
+        self.check(["-c", ".[{start:null,end:null}], (.[-1:-3] |= . + [9]), (.[9:-9] = [8])"], data,
                    b"[0,1,2,3]\n[0,1,2,9,3]\n[0,1,2,3,8]\n")
         self.check(["-c", ".[3:1], (.[3:1] = [9])"], b"[]\n", b"[]\n[9]\n")
         self.check(["-c", ".[-18446744073709551615:18446744073709551615]"], data, data)
@@ -168,7 +168,7 @@ class Flags(unittest.TestCase):
         for op in [
             "empty + input", "empty + inputs", "empty + select(input)",
             "empty + (if input then . else empty end)",
-            "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
+            "{a:input,b:empty}", r'"\(empty)\(input)"', 'error("E") + input',
             "1 + (empty + input)",
             # A literal-key prefix evaluates single fields without each.
             "{a:[input],b:empty}", "(empty + {a:[inputs]})",
@@ -184,7 +184,7 @@ class Flags(unittest.TestCase):
         for op in [
             "input + empty", "inputs + empty", "select(input) + empty",
             "(if input then . else empty end) + empty", "1 + (input + empty)",
-            "({a:[inputs]} + empty)",
+            "({a:[inputs]} + empty)", r'"\(input)\(empty)"',
         ]:
             p = subprocess.run([self.program, "-ce", f"({op}),42"], input=bad,
                                capture_output=True, timeout=10)
@@ -399,7 +399,7 @@ class Flags(unittest.TestCase):
                         ('label $o | (break $o) + error("cancel")', 'error("cancel")'),
                         ('11,(label $o | (break $o) + error("cancel"))', 'error("cancel")'),
                         ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
-                        (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
+                        (r'label $o | "\(break $o)\(error("cancel"))"', 'error("cancel")'),
                     ]:
                         error = run(control, "-c", edit)
                         self.assertEqual(error.returncode, 5)
@@ -724,17 +724,26 @@ class Flags(unittest.TestCase):
             ('error("L")+input', b'["L",[2,4,5]]\n'),
             ('{a:error("L"),b:input,c:empty}', b"[[2,4,5]]\n"),
             ('{(error("L")):input,b:input}', b'["L",[4,5]]\n'),
-            (r'"\(error("L"))\(input)\(empty)"', b"[[2,4,5]]\n"),
+            (r'"\(error("L"))\(input)\(empty)"', b"[[1,2,4,5]]\n"),
+            (r'"\(empty)\(input)\(error("R"))"', b'["R",[1,2,4,5]]\n'),
             ('{a:(error(9),input)} + empty', b"[[1,2,4,5]]\n"),
             ('[0,1,2,3,4][error(9),input] + empty', b"[[1,2,4,5]]\n"),
             ('first((1,error("L"))+(input,input))', b"[2,[2,4,5]]\n"),
         ]:
             self.check(["-nc", f"[try ({expr}) catch .,[inputs]]"], b"1 2 4 5", expected)
 
+    def test_fold_source_stops_at_as_and_requires_grouping_for_queries(self):
+        for op in ("reduce", "foreach"):
+            for source in (".[] | .", ".[],.[]", ". as $v | $v"):
+                self.check(["-c", f"{op} {source} as $x (0; .+$x)"], b"[1,2]\n", status=3)
+        self.check(["-c", "reduce (.[] | .+1) as $x (0; .+$x)"], b"[1,2]\n", b"5\n")
+
     def test_fold_input_order_and_cancellation(self):
         data = b"1\n2\n3\n4\n"
         for query, expected in [
-            ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[nth((0,1);inputs),[inputs]]", b"[1,3,[4]]\n"),
+            ("[first(nth((0,1);inputs)),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[try limit(-1;inputs) catch .,[inputs]]", b'["limit doesn\'t support negative count",[1,2,3,4]]\n'),
             ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
             ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,1]\n"),
             ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[1,2],[3,4]]\n"),
@@ -979,18 +988,22 @@ class Flags(unittest.TestCase):
                             else:
                                 self.assertEqual(p.stderr, f"Error: {src}: {message}\n".encode())
 
-    def test_replacement_branches_read_input_depth_first(self):
+    def test_each_match_reads_its_complete_replacement_stream(self):
         data = b'"1" "2" "3" "4" "5" "6"'
         for rhs in ["(input,input)", "(input,input) | .", "limit(2;inputs)", "def f: input,input; f"]:
             self.check(["-nc", f'"aa" | [first(gsub("a"; {rhs})), [inputs]]'],
-                       data, b'["12",["3","4","5","6"]]\n')
+                       data, b'["13",["5","6"]]\n')
         self.check(["-nc", '"aa" | [gsub("a";(input,input))]'], data,
-                   b'["12","13","45","46"]\n')
+                   b'["13","24"]\n')
         for expr in ["input,input", "(input,input)|.", "def pair: input,input; pair"]:
             self.check(["-nc", f'"ab" | [sub(({expr});input),[inputs]]'],
-                       b'"a" "X" "b" "Y"', b'["XbaY",[]]\n')
+                       b'"a" "X" "b" "Y"', b'["Xb","aY",[]]\n')
             self.check(["-nc", f'"ab" | [sub("a";input;({expr})),[inputs]]'],
-                       b'"i" "X" "g" "Y"', b'["XbYb",[]]\n')
+                       b'"i" "X" "g" "Y"', b'["Xb","Yb",[]]\n')
+        self.check(["-nc", '"ab" | [try gsub("a"; (input, error(7))) catch ., [inputs]]'],
+                   data, b'[7,["2","3","4","5","6"]]\n')
+        self.check(["-nc", '"aa" | [gsub("x"; input), [inputs]]'],
+                   data, b'["aa",["1","2","3","4","5","6"]]\n')
 
     def test_conditional_updates_share_the_input_cursor(self):
         for query, expected in [
@@ -1165,13 +1178,14 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "(" * 512 + "." + ")" * 512], status=3)
 
     def test_negative_epoch_fractions(self):
-        self.check(["-c", "gmtime | mktime"], b"-1.25 -0.5 0 0.5", b"-1.25\n-0.5\n0\n0.5\n")
-        self.check(["-c", "mktime"], b"[1969,11,31,23,59,59.9]", b"-0.1\n")
+        self.check(["-c", "gmtime | mktime"], b"-1.25 -0.5 0 0.5", b"-2\n-1\n0\n0\n")
+        self.check(["-c", "mktime"], b"[1969,11,31,23,59,59.9]", b"-1\n")
+        self.check(["-c", "gmtime | .[:6]"], b"-0.5", b"[1969,11,31,23,59,59.5]\n")
 
     def test_fractional_seconds_in_date_arrays(self):
         dates = b"[1970,0,1,0,0,1.2] [1970,0,1,0,0,2.97733] [1970,0,1,0,0,1.999999999]"
         self.check(["-c", '[mktime,strftime("%T%.f")]'], dates,
-                   b'[1.2,"00:00:01.2"]\n[2.97733,"00:00:02.97733"]\n[1.999999,"00:00:01.999999999"]\n')
+                   b'[1,"00:00:01.2"]\n[2,"00:00:02.97733"]\n[1,"00:00:01.999999999"]\n')
 
     def test_local_date_arrays_across_offset_changes(self):
         fmt = 'strflocaltime("%s %z %Z")'
@@ -1195,12 +1209,25 @@ class Flags(unittest.TestCase):
         self.check(["-r", fmt], b"[2024,2,10,2,30,0] [2024,10,3,1,30,0]",
                    b"1710055800 -0500 EST\n1730611800 -0400 EDT\n", TZ="America/New_York")
 
+    def test_calendar_range_applies_after_the_local_offset(self):
+        err = b'"error converting number of seconds since epoch to datetime"\n'
+        query = "try localtime catch ."
+        self.check(["-c", query], b"253402300800 -377705116800",
+                   b"[9999,11,31,16,0,0,5,364]\n" + err, TZ="Etc/GMT+8")
+        self.check(["-c", query], b"253402300799 -377705116801",
+                   err + b"[-9999,0,1,7,59,59,1,0]\n", TZ="Etc/GMT-8")
+        self.check(["-c", "try gmtime catch ."], b"253402300800 -377705116801",
+                   err * 2, TZ="UTC")
+
     def test_epoch_microseconds(self):
         # Keep exact microseconds while truncating finer timestamps toward zero.
         for sign, stamp in [(b"", b"1970-01-01T00:00:01.000001Z"),
                             (b"-", b"1969-12-31T23:59:58.999999Z")]:
             for seconds in (b"1.000001", b"1.0000019"):
-                self.check(["-r", "todate"], sign + seconds, stamp + b"\n")
+                self.check(["-r", 'strftime("%FT%T%.fZ")'], sign + seconds, stamp + b"\n")
+                self.check(["-r", "todate"], sign + seconds, stamp.split(b".")[0] + b"Z\n")
+        self.check(["-c", '[todate,strftime("%T"),gmtime[5]]'], b"-0.0000001",
+                   b'["1969-12-31T23:59:59Z","23:59:59",59.9999999]\n')
 
     def test_yaml_padded_decimals(self):
         data = b'{"x":[00.5,+001.30,-000.2,001e-01,00e2,-000.00]}'
@@ -1582,14 +1609,15 @@ class Flags(unittest.TestCase):
             ("QQ==A", "length"), ("QQ==!!!!", "padding"), ("!A=A", "padding"),
             ("Q!==", "character"), ("QR==", "padding"), ("QUJDQUJ=", "padding"),
         ]:
-            self.check(["-c", 'try format("base64d") catch .'], json.dumps(encoded).encode(),
+            self.check(["-c", 'try decode_base64 catch .'], json.dumps(encoded).encode(),
                        f'"invalid base64 {error}"\n'.encode())
 
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "saved"
             dest.write_bytes(b"previous\n")
             for decode in ("@base64d", "decode_base64", 'format("base64d")', "fromyaml"):
-                data = b'"!!binary QUJDQR=="' if decode == "fromyaml" else b'"QUJDQR=="'
+                data = {"fromyaml": b'"!!binary QUJDQR=="', "decode_base64": b'"QUJDQR=="'}.get(
+                    decode, b'"QQ==QQ=="')
                 self.check(["-c", "-o", dest, decode], data, status=5)
                 self.assertEqual(dest.read_bytes(), b"previous\n")
 
@@ -1974,7 +2002,7 @@ class Flags(unittest.TestCase):
                     b'{"key":"val\\r"}\n'))
         self.check(["-c", "--to", "logfmt", "."], b'{"\xff x":1,"s":"text"}',
                    b'"\xff x"=1 s=text\n')
-        self.check(["-nr", '{("%FF"|@urid):"abc"} | tologfmt'], expected=b'\xff=abc\n')
+        self.check(["-nr", '{("%FF"|decode_uri):"abc"} | tologfmt'], expected=b'\xff=abc\n')
         for key in ["1", "null", '"a"|tobytes']:
             self.check(["-nr", "{(" + key + "):1}|tologfmt"], status=5)
 
@@ -2106,7 +2134,7 @@ class Flags(unittest.TestCase):
         self.check(["-nCS", "{({z:1,a:2}):1}"],
                    expected=b'{\n  \x1b[35m{\n    "a": 2,\n    "z": 1\n  }\x1b[0m: 1\n}\n',
                    JQ_COLORS=colors)
-        self.check(["-nCc", '{("%FF"|@urid):1}'],
+        self.check(["-nCc", '{("%FF"|decode_uri):1}'],
                    expected=b'{\x1b[35m"\xff"\x1b[0m:1}\n', JQ_COLORS=colors)
         self.check(["-nC", "--to", "yaml", '{a:("hi"|tobytes), ("hi"|tobytes):1}'],
                    expected=(b"---\n\x1b[35ma\x1b[0m: \x1b[31m!!binary aGk=\x1b[0m\n"
@@ -2119,9 +2147,9 @@ class Flags(unittest.TestCase):
         for expr, code, stdout, stderr in [
             ("[65,255]|tobytes|stderr", 0, b'b"A\\xff"\n', b'b"A\\xff"'),
             ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
-            ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
-            ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
-            ('{"x":("%FF"|@urid)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
+            ('"%FF"|decode_uri|stderr', 0, b'"\xff"\n', replacement),
+            ('"%FF"|decode_uri|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
+            ('{"x":("%FF"|decode_uri)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
         ]:
             with self.subTest(expr=expr):
                 proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
@@ -2576,7 +2604,19 @@ class Flags(unittest.TestCase):
         self.check(["-nc", r'def @html: .; [@html "\(1)\(2)", @html "\([1])\([2])"]'],
                    expected=b'[3,[1,2]]\n')
         self.check(["-c", r'[@html "<\(.[])-\(1,2)>"]'], b'["&","<"]',
-                   b'["<&amp;-1>","<&amp;-2>","<&lt;-1>","<&lt;-2>"]\n')
+                   b'["<&amp;-1>","<&lt;-1>","<&amp;-2>","<&lt;-2>"]\n')
+
+    def test_interpolation_depth_and_cancellation(self):
+        self.check(["-nc", r'["\((input,input))\((input,input))",[inputs]]'],
+                   b"1 2 3 4 5 6 7 8\n", b'["21","31","54","64",[7,8]]\n')
+        self.check(["-nc", r'[label $o | "\(error("cancel"))\(break $o)"]'], expected=b"[]\n")
+        def template(n):
+            return '"' + r'\(.)' * n + '"'
+        self.check(["-nc", template(256)], expected=b'"' + b"null" * 256 + b'"\n')
+        self.check(["-nc", template(257)], status=5)
+        query = f'[try {template(257)} catch .,' + r'"\(42)"]'
+        self.check(["-nc", query], expected=b'["recursion depth limit exceeded (256)","42"]\n')
+        self.check(["-nc", 'def @f: .; @f ' + template(2048)], status=3)
         self.check(["-n", r'@missing "\(1)"'], status=3)
 
     def test_fold_stops_reading_when_the_consumer_finishes(self):
@@ -2622,6 +2662,29 @@ class Flags(unittest.TestCase):
                 # Use a separate case so check's subTest propagates the expected failure.
                 with self.assertRaises(AssertionError):
                     Flags().check(["-e"], expected=output, status=status, quiet=True)
+
+    def test_utf8_bom_is_per_json_operand(self):
+        bom = b"\xef\xbb\xbf"
+        data = bom + b'{"id":1}\n'
+        self.check(["-c", ".id"], data, b"1\n")
+        self.check(["-c", "--stream", "."], data, b'[["id"],1]\n[["id"]]\n')
+        self.check(["-c", "."], bom)
+        self.check(["-n", "--argjson", "n", "\ufeff1", "$n"], expected=b"1\n")
+        self.check(["-Rj", "."], data, data[:-1])
+        for prefix in [b" ", b"\n", bom]:
+            self.check(["-c", "."], prefix + data, status=5)
+        self.check(["-c", "."], b"1\n" + data, b"1\n", 5)
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = Path(directory, "a.jsonl"), Path(directory, "b.jsonl")
+            a.write_bytes(data.rstrip())
+            b.write_bytes(bom + b'{"id":2}\n')
+            self.check(["-c", ".id", a, b], expected=b"1\n2\n", quiet=True)
+            self.check(["-sc", "map(.id)", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, "-"], b.read_bytes(), b"[1,2]\n")
+            self.check(["-nc", "--slurpfile", "v", a, "$v"], expected=b'[{"id":1}]\n')
+            self.check(["-nj", "--rawfile", "v", b, "$v"], expected=b.read_bytes())
+            self.check(["-Rjs", ".", a, b], expected=a.read_bytes() + b.read_bytes())
 
     def test_shared_json_input_and_separate_toml_documents(self):
         reduce = "reduce inputs as $n (0; . + $n)"

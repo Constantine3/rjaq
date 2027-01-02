@@ -1,9 +1,11 @@
-"""Compare regex and date/time filters against a separately built jaq CLI."""
+"""Compare jq regex and date results with independent checks and a jaq control."""
 
 import argparse
 import itertools
 import json
+import math
 import os
+import re
 import subprocess
 
 
@@ -50,21 +52,46 @@ def check(candidate, reference, cases):
 
 
 def time_cases(batch):
-    # The pinned jaq drops fractional seconds in mktime before 1970.
-    # Use the original epoch for that field and compare all others exactly.
+    # jq's mktime consumes whole civil seconds. Use the original UTC
+    # instant independently of jaq's fractional extension. Keep the
+    # other fields in this mixed-format comparison.
     def epoch_result(stamp, reference):
-        if isinstance(stamp, float) and stamp < 0:
-            (iso, civil, _, formatted), = reference
-            return [[iso, civil, stamp, formatted]]
-        return reference
+        if stamp == 253402300799:
+            return [["9999-12-31T23:59:59Z", [9999, 11, 31, 23, 59, 59, 5, 364],
+                     stamp, "9999-12-31 23:59:59 UTC +0000 UTC"]]
+        if not isinstance(stamp, float):
+            return reference
+        (iso, civil, _, formatted), = reference
+        # jq adds the original fraction after converting the whole instant.
+        whole = math.floor(stamp)
+        civil[5] = whole % 60 + (stamp - whole)
+        return [[iso.removesuffix("Z").partition(".")[0] + "Z", civil, whole, formatted]]
 
-    # These decimal seconds lose a nanosecond when jaq splits the date
-    # array. Check the exact timestamp and formatted fraction independently.
+    def iso_result(row, reference):
+        # jq 1.8.2 accepts a UTC timestamp ending with whole seconds.
+        # Keep independent checks for the corrected leap second, padded
+        # year and invalid calendar day. The CLI tests compare both CLIs.
+        if row == "1970-01-01T00:00:60Z":
+            return [[59, "1970-01-01T00:00:59Z"]]
+        if row == "0000-01-01T00:00:00Z":
+            return [[-62167219200, row]]
+        if row == "9999-12-31T23:59:59Z":
+            return [[253402300799, row]]
+        if row == "2023-02-29T00:00:00Z":
+            return [{"error": f'date "{row}" is not a valid ISO 8601 datetime'}]
+        return [{"error": f'date "{row}" does not match format "%Y-%m-%dT%H:%M:%SZ"'}]
+
+    # Pin calendar normalization and whole seconds independently. jaq
+    # rejects short arrays and carry, and its %.f can lose nanoseconds.
     def civil_result(row, reference):
         exact = {
-            (1970, 0, 1, 0, 0, 1.222222): [1.222222, "1970-01-01 00:00:01.222222"],
-            (1969, 11, 31, 23, 59, 59.9): [-0.1, "1969-12-31 23:59:59.9"],
-            (2020, 0, 1, 0, 0, 1.999999999): [1577836801.999999, "2020-01-01 00:00:01.999999999"],
+            (1970, 0, 1, 0, 0, 0.123456789): [0, "1970-01-01 00:00:00.123456789"],
+            (1970, 0, 1, 0, 0, 1.222222): [1, "1970-01-01 00:00:01.222222"],
+            (1969, 11, 31, 23, 59, 59.9): [-1, "1969-12-31 23:59:59.9"],
+            (2020, 0, 1, 0, 0, 60): [1577836860, "2020-01-01 00:01:00"],
+            (2020, 0, 1, 0, 0, 1.999999999): [1577836801, "2020-01-01 00:00:01.999999999"],
+            (2023, 1, 29, 0, 0, 0): [1677628800, "2023-03-01 00:00:00"],
+            (1970, 0): [-86400, "1969-12-31 00:00:00"],
         }
         return [exact[tuple(row)]] if tuple(row) in exact else reference
 
@@ -98,6 +125,7 @@ def time_cases(batch):
             "2024-12-31t23:59:59.123456789012Z",
             "2024-07-15T10:11:12.5+00:00[UTC]",
         ],
+        expectation=iso_result,
     )
     batch(
         '[todate,gmtime,(gmtime|mktime),(strftime("%F %T %Q %z %Z"))]',
@@ -182,6 +210,55 @@ def time_cases(batch):
         batch('[localtime,strflocaltime("%F %T %z %Z %Q")]', vals, zone)
 
 
+def regex_match(row, control):
+    # The patterns below have no backreferences. Check each capture slot
+    # and advance one code point for a zero-width match, as fixed upstream.
+    subject, pattern = row
+    if pattern == r"\b{1}":
+        return [{"error": "Regex failure: target of repeat operator is invalid"}]
+    if pattern == r"(?mR)^\<\w+\>$":
+        return [{"error": "Regex failure: undefined group option"}]
+    if (("{" in pattern and pattern not in (r"\w{1,}", "(a*){2,3}"))
+            or r"\<" in pattern or r"\>" in pattern):
+        # In this grid the braces and angle brackets are literals. None
+        # of the eight subjects includes those characters.
+        assert not set(subject).intersection("{}<>")
+        return []
+    if not subject and pattern == r"\B":
+        return [dict(offset=0, string="", length=0, captures=[])]
+    regex = re.compile(pattern.replace("(?<", "(?P<"))
+    names = {index: name for name, index in regex.groupindex.items()}
+    results, start = [], 0
+    while start <= len(subject) and (item := regex.search(subject, start)):
+        captures = [
+            dict(offset=item.start(i), length=item.end(i) - item.start(i),
+                 string=item.group(i), name=names.get(i))
+            for i in range(1, regex.groups + 1)
+        ]
+        results.append(dict(offset=item.start(), length=item.end() - item.start(),
+                            string=item.group(), captures=captures))
+        start = item.end() + (item.start() == item.end())
+    return results
+
+
+def regex_scan(row, control):
+    return [m["string"] if "string" in m else m for m in regex_match(row, control)]
+
+
+def regex_error(pattern, control):
+    if pattern.startswith(("(?P", "(?u")):
+        return [{"error": "Regex failure: undefined group option"}]
+    if pattern == "(?R)":
+        return [{"error": "Regex failure: unmatched close parenthesis"}]
+    if pattern in (r"\w{4294967296}", "a{500000000}"):
+        return [{"error": "Regex failure: too big number for repeat range"}]
+    if pattern == "a{3,2}":
+        return [{"error": "Regex failure: upper is smaller than lower in repeat range"}]
+    if pattern == "{}" or pattern.startswith((r"\b{", r"\B{", r"\w{", r"\<{", r"[\<", r"[\b")):
+        return [False]
+    return control
+
+
 def regex_cases(batch):
     # Word boundaries, half-boundaries and counted repetition share the
     # opening brace. Exercise both extracted text and zero-width offsets.
@@ -197,8 +274,8 @@ def regex_cases(batch):
     ]
     subjects = ["", "a", "_", "!", "hello world", " foo!1_ ", "a\r\nb", "éA𐐀_b"]
     pairs = list(itertools.product(subjects, edges))
-    batch(". as [$s,$p] | $s | scan($p)", pairs)
-    batch('. as [$s,$p] | $s | match($p;"g")', pairs)
+    batch(". as [$s,$p] | $s | scan($p)", pairs, expectation=regex_scan)
+    batch('. as [$s,$p] | $s | match($p;"g")', pairs, expectation=regex_match)
     batch(
         '. as $p | "hello world" | test($p)',
         [
@@ -207,6 +284,7 @@ def regex_cases(batch):
             r"[\<\>]", r"[\b]", r"\w{1, }", r"\w{, 3}",
             r"\w{1,3,}", r"\w{1, 0}", r"\w{1, 2", r"\w{4294967296}",
         ],
+        expectation=regex_error,
     )
     pats = [
         "",
@@ -282,6 +360,7 @@ def regex_cases(batch):
                 ],
             )
         ),
+        expectation=regex_match,
     )
     batch(
         '. as $p | "abc" | test($p)',
@@ -311,6 +390,7 @@ def regex_cases(batch):
             "(?R)",
             r"\Qabc\E",
         ],
+        expectation=regex_error,
     )
 
 
@@ -329,5 +409,5 @@ if __name__ == "__main__":
         )
     print(
         f"{args.candidate} passed {regex_count} regex and {time_count} date/time cases "
-        f"using {args.reference} and exact fractional time expectations"
+        f"using {args.reference} with separate jq regex and time expectations"
     )

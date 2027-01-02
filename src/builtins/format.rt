@@ -36,18 +36,10 @@ fn to_number(v: &Value) -> ResultValue {
     if matches!(v, Int(_) | Big(_) | Decimal(_) | Float(_)) {
         return Ok(v.clone());
     }
-    if let Str(s) = v {
-        if let Ok(n) = s.parse::<i64>() {
-            return Ok(Int(n));
-        }
-        let mut pos = 0;
-        if let Ok(n) = json::literal(s, &mut pos) {
-            if pos == s.len() && matches!(n, Int(_) | Big(_) | Decimal(_) | Float(_)) {
-                return Ok(n);
-            }
-        }
+    if let Str(s) = v && let Some(n) = json::decimal::parse(s) {
+        return Ok(n);
     }
-    Err(format!("cannot parse {} as number", diagnostic(v)))
+    Err(format!("{} ({}) cannot be parsed as a number", type_name(v), json::preview(v)))
 }
 
 ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
@@ -67,7 +59,7 @@ fn to_boolean(v: &Value) -> ResultValue
         Bool(_) => Ok(v.clone()),
         Str(s) if s.as_str() == "true" => Ok(Bool(true)),
         Str(s) if s.as_str() == "false" => Ok(Bool(false)),
-        _ => Err(format!("cannot parse {} as boolean", diagnostic(v))),
+        _ => Err(format!("{} ({}) cannot be parsed as a boolean", type_name(v), json::preview(v))),
     }
 }
 
@@ -96,7 +88,7 @@ fn boolean_parsing_requires_exact_text_or_a_boolean() {
         assert!(to_boolean(&value).is_err());
     }
     assert!(matches!(apply("toboolean", &[], &Str("TRUE".to_string())),
-        Err(e) if e == "cannot parse \"TRUE\" as boolean"));
+        Err(e) if e == "string (\"TRUE\") cannot be parsed as a boolean"));
 }
 
 #[test]
@@ -158,7 +150,8 @@ fn explode(v: &Value) -> ResultValue {
             }
             codes
         }
-        _ => return Err(type_error(v, "string")),
+        Bytes(_) => return Err(type_error(v, "string")),
+        _ => return Err("explode input must be a string".to_string()),
     };
     Ok(Value::array(codes))
 }
@@ -268,35 +261,40 @@ pub fn split(v: &Value, sep: &Value) -> ResultValue {
     Ok(Value::array(out))
 }
 
+fn join_error(out: &mut Vec<u8>, value: &Value) -> String {
+    let prefix = string(std::mem::take(out));
+    if matches!(value, Bytes(_)) {
+        return format!("cannot calculate {} + {}", diagnostic(&prefix), diagnostic(value));
+    }
+    format!("string ({}) and {} ({}) cannot be added",
+            json::preview(&prefix), type_name(value), json::preview(value))
+}
+
 fn join(v: &Value, sep: &Value) -> ResultValue {
-    // join converts each member before slicing the array. For an object
-    // the converted values are therefore visible in the slice error.
-    let items = match v {
-        Array(items) => items.as_slice(),
-        Object(fields) => {
-            let mapped = Value::object(fields.iter()
-                .map(|(k, x)| (k.clone(), as_string(x))).collect());
-            return Err(type_error(&mapped, "array"));
-        }
-        Map(fields) => {
-            let mapped = Value::map(fields.iter().map(|(k, x)| (k.clone(), as_string(x))).collect());
-            return Err(type_error(&mapped, "array"));
-        }
-        _ => return Err(type_error(v, "iterable (array or object)")),
-    };
-    // join adds the separator to each converted item except the last.
-    // Empty and singleton arrays never use it.
-    let delimiter = match (items, sep) {
-        ([], _) | ([_], _) | (_, Null) => &[][..],
-        (_, Str(_) | Raw(_)) => bytes(sep)?,
-        ([first, ..], _) => return ops::binary(crate::parser::Op::Add, &as_string(first), sep),
-    };
+    // A null contributes an empty field, including when it is first.
+    // Validate the separator only at the first gap, after the first item.
     let mut out = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.extend_from_slice(delimiter);
+    let mut seen = false;
+    let mut push = |item: &Value| -> Result<(), String> {
+        if seen {
+            match sep {
+                Null => {}
+                Str(_) | Raw(_) => out.extend_from_slice(bytes(sep)?),
+                _ => return Err(join_error(&mut out, sep)),
+            }
         }
-        append_text(&mut out, None, item)?;
+        seen = true;
+        match item {
+            Null => Ok(()),
+            Array(_) | Object(_) | Map(_) => Err(join_error(&mut out, item)),
+            _ => append_text(&mut out, None, item),
+        }
+    };
+    match v {
+        Array(items) => for item in items.iter() { push(item)?; },
+        Object(fields) => for (_, item) in fields.iter() { push(item)?; },
+        Map(fields) => for (_, item) in fields.iter() { push(item)?; },
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(v), json::preview(v))),
     }
     Ok(string(out))
 }
@@ -323,7 +321,7 @@ fn transform(
 
 fn trim(v: &Value, name: &str) -> ResultValue {
     let Raw(bytes) = v else {
-        let s = text(v)?;
+        let Str(s) = v else { return Err("trim input must be a string".to_string()); };
         return Ok(Str(match name {
             "ltrim" => s.trim_start(),
             "rtrim" => s.trim_end(),
@@ -442,7 +440,7 @@ fn encode_uri(out: &mut Vec<u8>, data: &[u8]) {
     }
 }
 
-fn decode_uri(mut data: &[u8]) -> Value {
+fn decode_uri(mut data: &[u8], jq: bool) -> Option<Value> {
     let mut out = Vec::with_capacity(data.len());
     while let Some((&byte, rest)) = data.split_first() {
         if byte == b'%' {
@@ -453,11 +451,18 @@ fn decode_uri(mut data: &[u8]) -> Value {
                     continue;
                 }
             }
+            if jq {
+                return None;
+            }
         }
         out.push(byte);
         data = rest;
     }
-    string(out)
+    if jq {
+        String::from_utf8(out).ok().map(Str)
+    } else {
+        Some(string(out))
+    }
 }
 
 fn base64(out: &mut Vec<u8>, data: &[u8]) {
@@ -476,15 +481,30 @@ fn base64(out: &mut Vec<u8>, data: &[u8]) {
     }
 }
 
-fn unbase64(data: &[u8]) -> ResultValue {
-    let mut out = Vec::with_capacity((data.len() / 4).saturating_mul(3));
+// jq accepts a partial final quartet and ignores unused bits. The byte
+// decoder (also used by YAML) requires complete, canonical quartets.
+fn unbase64(mut data: &[u8], jq: bool) -> Result<Vec<u8>, &'static str> {
+    if jq {
+        while let Some((b'=', rest)) = data.split_last() {
+            data = rest;
+        }
+        // Do not discard another payload after padding (jqlang/jq#3730).
+        if data.contains(&b'=') {
+            return Err("invalid base64 padding");
+        }
+    }
+    let mut out = Vec::with_capacity(data.len().saturating_sub(data.len().div_ceil(4)));
     let mut padded = false;
     for chunk in data.chunks(4) {
-        let [a, b, c, d] = chunk else {
-            return Err("invalid base64 length".to_string());
+        let (a, b, c, d) = match chunk {
+            [a, b, c, d] => (a, b, c, d),
+            [a, b, c] if jq => (a, b, c, &b'='),
+            [a, b] if jq => (a, b, &b'=', &b'='),
+            [a] if jq && encoding::value(*a).is_some() => return Err("trailing base64 byte found"),
+            _ => return Err("invalid base64 length"),
         };
         if padded || (*c == b'=' && *d != b'=') {
-            return Err("invalid base64 padding".to_string());
+            return Err("invalid base64 padding");
         }
         let w = encoding::value(*a).ok_or("invalid base64 character")?;
         let x = encoding::value(*b).ok_or("invalid base64 character")?;
@@ -499,8 +519,8 @@ fn unbase64(data: &[u8]) -> ResultValue {
             encoding::value(*d).ok_or("invalid base64 character")?
         };
         let (first, second, third) = encoding::octets(w, x, y, z);
-        if encoding::nonzero_padding(*c, *d, second, third) {
-            return Err("invalid base64 padding".to_string());
+        if !jq && encoding::nonzero_padding(*c, *d, second, third) {
+            return Err("invalid base64 padding");
         }
         out.push(first);
         if *c != b'=' {
@@ -511,7 +531,38 @@ fn unbase64(data: &[u8]) -> ResultValue {
         }
         padded = *d == b'=';
     }
-    Ok(string(out))
+    Ok(out)
+}
+
+// A jq substitution returns text immediately. Replace each malformed UTF-8
+// sequence once, preserving the first unrelated byte even at end of input.
+fn decoded_text(data: Vec<u8>) -> Value
+    ensures text { result.0 ≡ 7 }
+{
+    let error = match String::from_utf8(data) {
+        Ok(s) => return Str(s),
+        Err(e) => e,
+    };
+    let mut rest = error.as_bytes();
+    let mut out = String::with_capacity(rest.len());
+    while let Some(chunk) = rest.utf8_chunks().next() {
+        out.push_str(chunk.valid());
+        let invalid = rest.get(chunk.valid().len()..).unwrap_or_default();
+        let Some((&lead, more)) = invalid.split_first() else { break; };
+        out.push('\u{fffd}');
+        rest = more;
+        let count = match lead {
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+        for _ in 0..count {
+            let Some((0x80..=0xbf, tail)) = rest.split_first() else { break; };
+            rest = tail;
+        }
+    }
+    Str(out)
 }
 
 // Append directly to a template so literals and substitutions can share
@@ -576,13 +627,21 @@ fn encode(name: &str, v: &Value) -> ResultValue {
             base64(&mut out, bytes(s)?);
             string(out)
         }
-        "@base64d" | "decode_base64" => unbase64(bytes(s)?)?,
+        "decode_base64" => string(unbase64(bytes(s)?, false)?),
+        "@base64d" => decoded_text(unbase64(bytes(s)?, true).map_err(|reason| {
+            let detail = match reason {
+                "trailing base64 byte found" => reason,
+                _ => "is not valid base64 data",
+            };
+            format!("string ({}) {}", json::preview(s), detail)
+        })?),
         "@uri" | "encode_uri" => {
             let mut out = Vec::new();
             encode_uri(&mut out, bytes(s)?);
             string(out)
         }
-        "@urid" | "decode_uri" => decode_uri(bytes(s)?),
+        "@urid" | "decode_uri" => decode_uri(bytes(s)?, name == "@urid")
+            .ok_or_else(|| format!("string ({}) is not a valid uri encoding", json::preview(s)))?,
         "@html" | "escape_html" => {
             if !matches!(s, Str(_) | Raw(_)) {
                 return Err(type_error(s, "string"));
@@ -618,13 +677,18 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         }
         "utf8bytelength" => size(match v {
             Raw(b) => b.len(),
-            _ => text(v)?.len(),
+            Str(s) => s.len(),
+            _ => return Err(format!("{} ({}) only strings have UTF-8 byte length", type_name(v), json::preview(v))),
         }),
         "explode" => return explode(v),
         "implode" => return implode(v),
         "split" => return split(v, arg(args, 0)?),
         "join" => return join(v, arg(args, 0)?),
         "trim" | "ltrim" | "rtrim" => return trim(v, name),
+        // The jq case filters start with explode. Preserve its catch value.
+        "ascii_downcase" | "ascii_upcase" if type_name(v) != "string" => {
+            return Err("explode input must be a string".to_string())
+        }
         // ASCII case conversion cannot change any UTF-8 continuation byte.
         "ascii_downcase" => match v {
             Raw(b) => string(b.to_ascii_lowercase()),
@@ -634,17 +698,17 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
             Raw(b) => string(b.to_ascii_uppercase()),
             _ => Str(text(v)?.to_ascii_uppercase()),
         },
-        "startswith" => Bool(bytes(v)?.starts_with(bytes(arg(args, 0)?)?)),
-        "endswith" => Bool(bytes(v)?.ends_with(bytes(arg(args, 0)?)?)),
-        "ltrimstr" | "rtrimstr" | "trimstr" => {
+        "startswith" | "endswith" | "ltrimstr" | "rtrimstr" | "trimstr" => {
             let pattern = arg(args, 0)?;
+            if type_name(v) != "string" || type_name(pattern) != "string" {
+                let check = if matches!(name, "endswith" | "rtrimstr") { "endswith" } else { "startswith" };
+                return Err(format!("{}() requires string inputs", check));
+            }
+            let (mut s, pat) = (bytes(v)?, bytes(pattern)?);
+            if name == "startswith" { return Ok(Bool(s.starts_with(pat))); }
+            if name == "endswith" { return Ok(Bool(s.ends_with(pat))); }
             // jq's trimstr checks the prefix first, then checks the remaining
             // bytes for a suffix. An overlapping match can only be used once.
-            let (mut s, pat) = match (bytes(v), bytes(pattern)) {
-                (Ok(s), Ok(p)) => (s, p),
-                _ if name == "trimstr" => return Err("startswith() requires string inputs".to_string()),
-                (Err(e), _) | (_, Err(e)) => return Err(e),
-            };
             if name != "rtrimstr" {
                 s = s.strip_prefix(pat).unwrap_or(s);
             }

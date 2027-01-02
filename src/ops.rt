@@ -33,20 +33,34 @@ fn rounded(n: i64) -> f64 {
     f64::from_bits(x.to_bits())
 }
 
-// jaq subtracts one per item while the argument compares greater than
-// zero. Fractional counts therefore round up. An unrepresentable count
-// cannot be reached by any addressable sequence.
-pub fn count(v: &Value) -> Result<usize, String> {
-    if let Value::Int(n) = v {
-        return Ok((*n).max(0) as usize);
+#[derive(Drop)]
+pub enum Window {
+    Steps(usize),
+    OnItem(String),
+}
+
+// Numeric counts are compared with zero before the generator starts.
+// For other values ordered above zero, subtraction fails only if the
+// generator supplies an item. Empty and failing generators take priority.
+pub fn window(name: &str, v: &Value) -> Result<Window, String> {
+    match v {
+        Value::Int(n) if *n >= 0 => return Ok(Window::Steps(*n as usize)),
+        Value::Float(_) | Value::Decimal(_) | Value::Big(_) => {
+            let x = number(v)?;
+            if x >= 0.0 {
+                let steps = if name == "limit" { x.ceil() } else { x.floor() };
+                return Ok(Window::Steps(steps.cast()));
+            }
+        }
+        Value::Int(_) | Value::Null | Value::Bool(_) => {}
+        _ => return Ok(Window::OnItem(format!("{} ({}) and number (1) cannot be subtracted",
+                   crate::builtins::type_name(v), crate::json::preview(v)))),
     }
-    if compare(v, &Value::Int(0)) != Ordering::Greater {
-        return Ok(0);
+    if name == "nth" {
+        Err("nth doesn't support negative indices".to_string())
+    } else {
+        Err(format!("{} doesn't support negative count", name))
     }
-    Ok(number(v)
-        .map_err(|_| format!("cannot calculate {} - 1", crate::json::stringify(v)))?
-        .ceil()
-        .cast())
 }
 
 ghost { from Rattle.core.specs.Numbers.Decimal use ReadsAsInteger };
@@ -178,10 +192,8 @@ pub fn negate(value: &Value) -> Result<Value, String> {
             format!("-{}", s.trim_start_matches('+'))
         })),
         Value::Big(_) => crate::bigint::calculate(Op::Sub, &Value::Int(0), value),
-        _ => Err(format!(
-            "cannot use {} as number",
-            crate::json::stringify(value)
-        )),
+        _ => Err(format!("{} ({}) cannot be negated",
+            crate::builtins::type_name(value), crate::json::preview(value))),
     }
 }
 
@@ -233,6 +245,46 @@ fn difference(left: &[Value], right: &[Value]) -> Value {
     Value::array(kept.cloned().collect())
 }
 
+// jq 1.8.2 jv_string_repeat reserves half of its 16-byte string
+// header below INT_MAX. Compare bytes before allocating or copying.
+#[total]
+fn repeat_fits(width: usize, copies: usize) -> bool
+    ensures safe { result ≡ true ↔ width * copies < 2147483639 }
+{
+    width.saturating_mul(copies) < 2147483639
+}
+
+fn repeat_text(text: &Value, n: &Value) -> Result<Value, String> {
+    let amount = number(n)?;
+    let binary = matches!(text, Value::Bytes(_));
+    if amount.is_nan() || amount < 0.0 || (binary && amount == 0.0) {
+        return Ok(Value::Null);
+    }
+    let width = text_bytes(text).len();
+    if width == 0 { return Ok(text.clone()); }
+    let copies: usize = amount.cast();
+    if !repeat_fits(width, copies) {
+        return Err(if binary { "string size overflow" } else { "Repeat string result too long" }.to_string());
+    }
+    match text {
+        Value::Str(s) => Ok(Value::Str(s.repeat(copies))),
+        Value::Bytes(bytes) => Ok(Value::Bytes(bytes.repeat(copies))),
+        Value::Raw(bytes) => Ok(crate::cli::raw(bytes.repeat(copies))),
+        _ => Err("expected a string".to_string()),
+    }
+}
+
+#[test]
+fn string_repetition_checks_the_byte_boundary_before_allocation() {
+    assert!(repeat_fits(1, 2147483638));
+    assert!(!repeat_fits(1, 2147483639));
+    assert!(repeat_fits(2, 1073741819));
+    assert!(!repeat_fits(2, 1073741820));
+    assert!(repeat_fits(0, usize::MAX));
+    assert!(!repeat_fits(usize::MAX, usize::MAX));
+    assert!(!repeat_fits(2, usize::MAX));
+}
+
 pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
     match op {
         Op::Eq => return Ok(Value::Bool(compare(a, b) == Ordering::Equal)),
@@ -255,38 +307,11 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         }
         Op::Mul => match (a, b) {
             _ if is_object(a) && is_object(b) => return Ok(merge(a, b)),
-            (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), Value::Big(n))
-            | (Value::Big(n), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_))) => {
-                if n.starts_with('-') {
-                    return Ok(Value::Null);
-                }
-                if text_bytes(s).is_empty() {
-                    return Ok(s.clone());
-                }
-                return Err("string size overflow".to_string());
-            }
-            (Value::Bytes(x) | Value::Raw(x), Value::Int(n))
-            | (Value::Int(n), Value::Bytes(x) | Value::Raw(x)) => {
-                if *n <= 0 {
-                    return Ok(Value::Null);
-                }
-                if x.len().checked_mul(*n as usize).is_none() {
-                    return Err("string size overflow".to_string());
-                }
-                let bytes = x.repeat(*n as usize);
-                if matches!(a, Value::Bytes(_)) || matches!(b, Value::Bytes(_)) {
-                    return Ok(Value::Bytes(bytes));
-                }
-                return Ok(crate::cli::raw(bytes));
-            }
-            (Value::Str(x), Value::Int(n)) | (Value::Int(n), Value::Str(x)) => {
-                if *n <= 0 {
-                    return Ok(Value::Null);
-                }
-                if x.len().checked_mul(*n as usize).is_none() {
-                    return Err("string size overflow".to_string());
-                }
-                return Ok(Value::Str(x.repeat(*n as usize)));
+            (s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)), n @ (Value::Int(_) | Value::Big(_)))
+            | (n @ (Value::Int(_) | Value::Big(_)), s @ (Value::Str(_) | Value::Raw(_) | Value::Bytes(_)))
+            | (s @ (Value::Str(_) | Value::Raw(_)), n @ (Value::Float(_) | Value::Decimal(_)))
+            | (n @ (Value::Float(_) | Value::Decimal(_)), s @ (Value::Str(_) | Value::Raw(_))) => {
+                return repeat_text(s, n);
             }
             _ => {}
         },
@@ -353,24 +378,18 @@ pub fn binary(op: Op, a: &Value, b: &Value) -> Result<Value, String> {
         return crate::bigint::calculate(op, a, b);
     }
     let (Ok(x), Ok(y)) = (number(a), number(b)) else {
-        if matches!(op, Op::Div) {
-            return Err(format!("{} ({}) and {} ({}) cannot be divided",
-                crate::builtins::type_name(a), crate::json::preview(a),
-                crate::builtins::type_name(b), crate::json::preview(b)));
-        }
-        let op = match op {
-            Op::Add => "+",
-            Op::Sub => "-",
-            Op::Mul => "*",
-            Op::Rem => "%",
+        let operation = match op {
+            Op::Add => return Err(format!("cannot calculate {} + {}",
+                crate::json::stringify(a), crate::json::stringify(b))),
+            Op::Sub => "subtracted",
+            Op::Mul => "multiplied",
+            Op::Div => "divided",
+            Op::Rem => "divided (remainder)",
             _ => return Err("expected an arithmetic operator".to_string()),
         };
-        return Err(format!(
-            "cannot calculate {} {} {}",
-            crate::json::stringify(a),
-            op,
-            crate::json::stringify(b)
-        ));
+        return Err(format!("{} ({}) and {} ({}) cannot be {}",
+            crate::builtins::type_name(a), crate::json::preview(a),
+            crate::builtins::type_name(b), crate::json::preview(b), operation));
     };
     if matches!(op, Op::Rem) {
         if x.is_nan() || y.is_nan() { return Ok(Value::Float(f64::NAN)); }
@@ -555,7 +574,7 @@ ghost { from Rattle.core.specs.Traits.Cmp use Less, Equal, Greater };
 // Given the candidate-first comparison, keep the first minimum and last
 // maximum on ties. This rule assumes no ordering laws about the keys.
 #[total]
-fn prefer_order(order: Ordering, max: bool) -> bool
+pub(crate) fn prefer_order(order: Ordering, max: bool) -> bool
     ensures lower { order ≡ Less → result ≡ not max }
     ensures tie { order ≡ Equal → result ≡ max }
     ensures higher { order ≡ Greater → result ≡ max }

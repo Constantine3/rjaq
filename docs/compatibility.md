@@ -54,6 +54,78 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+On `"aé€🚀b"`, `-c '[match(""; "g") | .offset]'` prints
+`[0,1,2,2,3,3,3,4,4,4,4,5]` with jq 1.8.2. Restarting a search
+inside a UTF-8 character can duplicate a match or invent a word boundary.
+The [upstream correction](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L1226-L1235)
+advances a whole character. rjaq returns `[0,1,2,3,4,5]` as in
+[the upstream regression](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/onig.test#L26-L29).
+Both exit 0 with empty stderr. The [CLI check](../tests/agent_cli.py)
+retains both observations. A global replacement also counts each gap
+once. On `"aé"`, `-c 'gsub(""; "-")'` gives `"-a-é--"` with jq 1.8.2
+and `"-a-é-"` with rjaq and the
+[corrected upstream implementation](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/onig.test#L31-L33).
+The two successful commands produce no diagnostics.
+
+To verify the pinned Unicode word table and
+the 512 scan and match cases, run
+`python3 tests/regex_word.py --jq /path/to/jq --candidate bazel-bin/rjaq`.
+Seven rows exercise the UTF-8 bug. The remaining 505 agree with the
+pinned release. Rebuild the table with `--write` after reviewing any change
+in the reference executable or its regex library.
+
+In UTC, jq 1.8.2 converts `-0.5` with `-c 'gmtime | .[:6]'` into
+`[1970,0,1,0,0,0.5]`. rjaq returns `[1969,11,31,23,59,59.5]`. Both
+exit 0 without diagnostics. The release also treats `-1` and `-2` as
+failures after `gmtime | mktime`. Follow the upstream tests for
+[negative fractions](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2154-L2160)
+and [valid epoch seconds](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2254-L2260).
+For `[2015,0,1,0,0,3000000000]` and `-c mktime`, jq 1.8.2 silently
+clamps seconds and emits `3567554047`. rjaq carries the excess into the
+date and emits `4420070400` as in the
+[upstream calendar tests](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2178-L2190).
+The [CLI checks](../tests/agent_cli.py) replay both behaviors. The
+supported normalized year range remains -9999 through 9999.
+In 1.8.2 `fromdate` and `fromdateiso8601` use the UTC format
+`%Y-%m-%dT%H:%M:%SZ`. For example `"1970-01-01T00:00:00.123456Z"`
+is a format error with status 5. Normalize offsets before export. The
+rjaq fractional format extension supports
+`strptime("%FT%T.%fZ") | mktime + (.[5] - (.[5] | floor))` for UTC input.
+
+Keep the following exceptions visible in the CLI comparison.
+
+- jq 1.8.2 maps `"2023-02-29T00:00:00Z"` to March 1. rjaq rejects
+  this invalid day to avoid counting an event in the wrong bucket.
+  See the [upstream ISO parser](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L1797-L1814).
+- For `"1970-01-01T00:00:60Z" | fromdate | todate`, 1.8.2 advances
+  the minute. rjaq keeps `00:00:59` as in the [leap second test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2333-L2336).
+- The release emits `0-01-01T00:00:00Z` for the beginning of year
+  zero. rjaq preserves the [four-digit year](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L2318-L2322).
+  For `-0.25 | todate` use the corrected `1969-12-31T23:59:59Z`
+  instead of the release's `1970-01-01T00:00:00Z`.
+
+Use the original event timestamp when grouping subsecond events.
+`mktime` consumes whole civil seconds, even on fractional inputs.
+
+On input `true`, jq 1.8.2 with `-c 'contains(false)'` reports incompatible
+boolean operands on stderr, emits nothing and exits 5. The
+[corrected type check](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/builtin.c#L454-L462)
+and [upstream test](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/jq.test#L1891-L1893)
+treat both flags as booleans. rjaq prints `false` and exits 0 with empty
+stderr, also for `false | inside(true)`. The
+[CLI comparison](../tests/agent_cli.py) checks both behaviors. A script
+should test the result directly. Errors still identify different outer
+types, such as a number and a string.
+
+On `"YQ==YmM="`, `jq -r '@base64d'` in 1.8.2 prints only `a` and
+succeeds. rjaq follows [the upstream correction](https://github.com/jqlang/jq/pull/3730)
+and reports a malformed payload with status 5. Decode each field separately.
+For malformed UTF-8, jq 1.8.2 can also discard a valid byte after a truncated
+sequence. On `"6WE="` rjaq keeps the final `a`, as in the
+[upstream decoder](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/jv_unicode.c#L57-L68).
+The [CLI tests](../tests/agent_cli.py) check both observations. Use the
+explicit `decode_base64` filter when the decoded bytes are binary.
+
 For `printf '2\n0\n3\n' | jq -c '6 / .'`, jq 1.8.2 prints both valid
 results and reports the division error, but a later success hides the
 failure status. [The upstream correction](https://github.com/jqlang/jq/pull/3753)
@@ -79,12 +151,41 @@ escapes both handlers and exits the label. rjaq also produces no
 output and returns 4. The `jq.catch/9` comparison keeps both the
 1.8.2 output and status differences visible.
 
+The same jump matters in a destructuring alternative. On `1`,
+`first(. as $a ?// $b | if $a then 7,error(1) else 8 end)` emits both
+`7` and `8` on the pin. rjaq and
+[upstream jq](https://github.com/jqlang/jq/tree/f1e5d562ac933c98bb94f761aa45926da9e42e95)
+stop at `7`. They also retain the path root when a branch fails.
+For `{"x":"a","a":2}`, `(. as [$x] ?// {$x} | .[$x]) = 7` changes
+`a` to `7`. The pin rejects that path with status 5. The
+[CLI tests](../tests/agent_cli.py) keep the release observations separate.
+
+A catchable error in a `?//` body can trigger another match after earlier
+results have been emitted. Each attempt starts with the same source value
+and all pattern variables set to `null`. Earlier bindings are available to
+computed keys within that attempt. Reads from `input` stay consumed. A
+caught error can commit a replacement under `-i`. An uncaught updater
+failure cancels the edit instead of redirecting it to a fallback path.
+
 For `printf 0 | jq -c '1 / .'`, jq 1.8.2 reports line zero because
 there is no final LF. The [upstream reader](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/util.c#L435-L474)
 counts the unfinished line. rjaq reports line one with or without LF.
+For `printf '1\n2' | jq 'input_line_number'`, jq 1.8.2 prints `1` twice.
+rjaq and the corrected upstream reader print `1` then `2`, so a lookup can
+retrieve the right record. The same difference applies to `-R`.
 [The CLI regression](../tests/agent_cli.py) checks both results. Each
 [jaq control](../tests/upstream/README.md) compares the bare input with
 the pinned jq result for the same value followed by LF.
+
+For two files containing a leading UTF-8 BOM followed by `1\n` and
+`2\n` respectively, jq 1.8.2 with `-sc .` fails on the second BOM
+and exits 5. Follow the [upstream per-file JSON tests](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/shtest#L78-L84)
+and return `[1,2]` for both `-sc .` and `-nc '[inputs]'`. Only the
+start of each operand qualifies. [CLI tests](../tests/agent_cli.py)
+retain the pinned failure separately from the desired output. Keep raw
+data byte-for-byte as in 1.8.2 for `-R` and `--rawfile`. A BOM inside a
+JSON string is data. For `fromjson` and `--argjson`, retain 1.8.2's
+acceptance of a single initial BOM in the supplied JSON text.
 
 ### Checking a change
 
@@ -104,7 +205,7 @@ The first command works offline. Set `JQ` to the [pinned Linux x86-64 binary](..
 and `JQ_SOURCE` to the matching [source tree](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108)
 for the second. It checks the original test locations with `jq --run-tests`, then
 runs both CLIs. Hosted CI repeats the CLI comparison with the pinned binary.
-Strict mode fails on every remaining difference or unchecked runtime case.
+Strict mode fails on every remaining difference.
 
 To reproduce only the [historical study](../tests/jq/audit.json), set `BASE`
 to the recorded main executable and `JAQ` to the recorded jaq. This separate
@@ -132,10 +233,15 @@ programs accepted by jq and accepted 7 of 19 compile failures. These counts
 include builtin and module resolution. For example, check `?//`, `$__loc__`
 and `{(0):1}`. They give no percentage for the language as a whole.
 
-Routine checks supply the original input except at `jq.test:1641`.
-On `"abc"`, `try (. * 1000000000) catch .` returned a short error value in jq
-and 3,000,000,003 output bytes in rjaq. We compile that program with empty
-stdin to bound routine output. The runtime discrepancy remains open.
+All 879 upstream programs run with their original inputs. On `"abc"`,
+`try (. * 1000000000) catch .` now gives `"Repeat string result too long"`
+before allocation, as in jq. The [original audit](../tests/jq/audit.json)
+records the former 3,000,000,003 output bytes. The `jq.test:1641` record
+retains the historical empty input. Its companion `probe.repeat/runtime`
+supplies the upstream input and is checked against the original suite.
+The repetition probes use child processes with at most 384 MiB of address
+space to catch a regression safely.
+
 [Model replays and targeted probes](semantics.md#checking-the-target) form
 separate groups. A green regression check can still report differences.
 

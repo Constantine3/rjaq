@@ -591,6 +591,24 @@ parsing, formatting, external effects, unhandled jumps, explicit halts and nonte
 [Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) is a separate obligation.
 The serial theorem assumes that the reader starts at the first uncommitted record.
 
+### Publishing results across input refills
+
+The [writer](../src/output/batch.rt) gives the reader a handle to the same
+bounded buffer. It forces publication before a refill and on exit, including
+an exit caused by an evaluation or parse error. `immediate` proves that the
+first result and every unbuffered result request a flush. `FileResults::record`
+preserves both flags and a successful `send` clears the first-result flag.
+`settle` returns the write error if publication failed. This preserves status
+141 across a broken pipe even when the failure occurred in the input adapter.
+
+[`output-equivalent`](../proofs/Lib.antt) proves that arbitrary batch cuts on
+the accepted chunks preserve byte order, including empty chunks and a final
+partial buffer. It gives the same completion rule for the same sink outcome.
+It assumes the same encoded prefix and external device behavior. It does not
+prove OS timing, successful writes or joint ordering between different file
+descriptors. [Open-pipe tests](../tests/agent_cli.py) exercise the CLI
+boundaries. The compiling `local.publish/lost-write-error` fault must fail.
+
 ## Projecting one field with a default
 
 `rjaq.planner` covers one existing [planner](../src/planner.rt) and [execution](../src/main.rt) path.
@@ -617,6 +635,127 @@ The [native control](../src/planner/tests/reference.rt) forces whole records on 
 status and diagnostics on stdin and files. Malformed syntax in a skipped sibling leaves `17`,
 reports line 2 at byte 14 and exits 5. A separate evaluation error on a non-object record
 exercises a case outside the object-stream theorem.
+
+### Reading a mandatory object path
+
+For a path consisting entirely of mandatory object lookups, the [reader](../src/json.rt)
+can keep a leaf instead of constructing the surrounding objects. A non-object ancestor
+requires ordinary evaluation for its diagnostic. The selected pair holds both the value
+and the decision to replay. A later matching ancestor replaces both. A missing child
+starts at null. The reader validates skipped values and can only return after completing
+the entire record.
+
+The production clause on `remember_hit` proves each overwrite or skip. Given accurate
+key decisions from `retain_path_key`, [`leaf-exact`](../proofs/Lib.antt) relates
+looking up the remainder on the last matching child to retaining the last answer.
+The remainder is arbitrary and can carry a deferred error. This argument applies
+at each level of a fixed path. `leaf-equivalent` preserves the ordered answers
+and the first read error for any common consumer. It assumes the same row boundaries,
+decoding, child lookups and diagnostic replay. It does not establish parser correctness
+or make optional paths, computed keys and defaults eligible.
+
+The `local.leaf/inverted-hit` control must fail. A [three-byte reader](../src/planner/tests/reference.rt)
+and [file and stdin replays](../tests/field_paths.py) exercise escaped duplicates, sparse
+objects, overwritten type errors and malformed suffixes against whole records.
+
+## Filtering before a slurped reduction
+
+For a finite stream of rows, pair each occurrence with its pure predicate
+result (one boolean or an error). The ordinary reference `select-all` in
+[the proof](../proofs/Lib.antt) first constructs the complete selected
+array. `Eager` then consumes that array, propagating the first consumer error.
+The [feed step](../src/aggregate/ordered.rt) satisfies the
+[FilterRoute contract](../specs/Lib.antt) for the actual callback. `slurp-equivalent`
+proves by induction that a sequence of these steps visits the same selected
+rows in the same order and yields the same observable result. Even if an
+earlier consumer failed, a map error takes priority. A failing map publishes
+no intermediate state. A deliberately swallowed map error fails the proof.
+
+Use this rule only with the serial reader, a private accumulator, and a
+single final publication after successful EOF. A failed read must abort
+before publication. The argument assumes the same per-row predicate,
+consumer and final rendering, including their failure behavior. It does
+not prove parsing, eligibility, allocation, I/O or the reduction itself.
+This is a local optimization obligation with no added language-rule credit.
+
+### Keeping the last maximum
+
+For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'` and other fixed
+keys, compare the candidate key with the current winner as in the ordinary
+evaluator. The [production vote](../src/aggregate/winner.rt) satisfies
+`MaxVote`, including the first candidate and the **last** tied maximum.
+`max-equivalent` proves that storing just the winner produces the same
+result as reading every key first. It quantifies over all sequences of
+successfully ranked rows and key errors, arbitrary comparisons and the
+final projection. Empty input passes null to the original tail. A losing
+row never evaluates the tail. Reversing the tie rule fails the proof.
+
+This argument assumes equivalent key reads and comparison, as well as
+the serial and publication conditions above. The
+[whole-record tests](../src/planner/tests/reference.rt) exercise nested
+projections, duplicate keys, diagnostic priority and a tail which emits
+a result before failing. Optional and multi-key generators stay ordinary.
+
+### Reading the first and last rows
+
+For the admitted slurp expressions the only observations of the input
+array are index zero and index minus one, including `first` and `last`.
+The reader retains the union of requested paths, or an entire row for
+unprojected endpoints. It parses and validates every row. At EOF it runs
+the original filter on a window of zero, one or two rows. Expressions that
+can inspect length, a variable index, a slice or another position stay on
+the ordinary path.
+
+The [KeepEnds contract](../specs/Lib.antt) specifies each reachable
+transition of [remember](../src/aggregate/ordered.rt). By induction,
+`ends-exact` preserves both original boundaries, even with zero rows or
+one row. `ends-equivalent` preserves any ordered result and error trace
+depending only on those boundaries, assuming equivalent projected reads.
+Deleting the first row in place of the last fails the proof.
+
+### Keeping the sorting column
+
+For `map(.duration_ms) | sort | .[(length * 0.95 | floor)]` and its
+single-output filtered variant, collect each mapper result in source order.
+Inside this map a field error on an earlier row precedes a predicate error
+on a later row. [ProjectOne](../specs/Lib.antt) covers appending one
+whole value, skipping a row or stopping with the original error.
+`ordered-column` and `column-equivalent` prove by induction that the
+original sort and suffix see the same array or first error. The proof
+assumes equivalent individual map evaluations. A change that clears the
+prior column on each append fails verification. Mixed types, equal numeric
+keys and repeated fields are exercised against the whole-record reader.
+
+This is exact and still uses memory proportional to the retained values
+and sort workspace. The group byte limit does not apply to sorting.
+
+## Replacing a file after a successful write
+
+For `-i`, [the writer](../src/main.rt) creates a fresh sibling with
+exclusive creation, passes the staged file to the evaluator, flushes it
+and copies the source mode. `-o` uses the same boundary without copying
+a mode. The `install` contract receives all three outcomes. It preserves
+the first error exactly, and any published status must be the original
+successful evaluation status. A skipped step after an error cannot make
+the triple successful.
+
+The Rattle effect limit on `install` permits a `renameat2` call only
+when all three outcomes are successes. It permits no other system call.
+The [negative control](../tests/semantic_mutations.py) inserts a rename
+on the failed write branch. The code must compile and fail exactly
+`rename-allowed`. [CLI tests](../tests/agent_cli.py) check contents,
+inode, mode, link count, modification time and directory entries after
+parse errors, evaluation failures, explicit halts and late flush failures. The flush case
+uses a process file size limit after the first successful write.
+
+This pilot proves a condition on the production commit function.
+It assumes its caller supplies the actual outcomes and distinct paths,
+writes only to the staging file and removes only that file on failure.
+It relies on a stable local directory and the filesystem's atomic rename
+semantics, including preserving the destination on rename failure.
+It does not cover path races, external modifications, crash durability
+or rollback of earlier files. A successful replacement can still
+give status 1 or 4 under `-e`. See the [example](scripting.md#exit-status-after-in-place-edits).
 
 ## Verification boundary
 

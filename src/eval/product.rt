@@ -782,6 +782,11 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
         Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
             bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
                 Ok((((pattern, outer, filter), original), value))
+                    if matches!(pattern, Pattern::Choices(..)) =>
+                    forward(emit, &mut |out| {
+                        bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, out))
+                    }),
+                Ok((((pattern, outer, filter), original), value))
                     if matches!(pattern, Pattern::Parts(_)) => {
                     let mut downstream = false;
                     let outcome = bind(pattern, value, outer, &mut |ctx| {
@@ -851,9 +856,9 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                     Ok(x) => emit(Err(Signal::Error(x.clone()))),
                     Err(signal) => emit(Err(signal)),
                 }),
-                ("limit" | "skip", [count, body]) => each(count, input, env, &mut |n| {
-                    match n.and_then(|v| ops::count(v).map_err(Signal::from)) {
-                        Ok(n) => window(name == "skip", n, body, input, env, emit),
+                ("limit" | "skip" | "nth", [count, body]) => each(count, input, env, &mut |n| {
+                    match n.and_then(|v| ops::window(name, v).map_err(Signal::from)) {
+                        Ok(n) => window(name, n, body, input, env, emit),
                         Err(signal) => emit(Err(signal)),
                     }
                 }),
@@ -907,25 +912,39 @@ fn condition(
 // Errors occupy positions in a generator and remain visible even when
 // skip discards the ordinary values at those positions.
 #[unconfined]
-pub(super) fn window(
-    skip: bool,
-    mut left: usize,
+fn window(
+    name: &str,
+    mut count: ops::Window,
     body: &Expr,
     input: &Value,
     env: &Env,
     emit: &mut Item<'_>,
 ) -> Flow {
-    if !skip && left == 0 {
+    let limit = name == "limit";
+    if limit && matches!(count, ops::Window::Steps(0)) {
         return Ok(());
     }
     let id = env.id()?;
     let result = each(body, input, env, &mut |v| {
-        let (next, send) = crate::quota::step(left, skip);
-        left = next;
+        let left = match &mut count {
+            ops::Window::Steps(n) => n,
+            ops::Window::OnItem(message) => {
+                emit(Err(v.err().unwrap_or_else(|| message.clone().into())))?;
+                return Err(Signal::Stop(id));
+            }
+        };
+        let (next, send) = crate::quota::step(*left, !limit);
+        *left = next;
         if send || v.is_err() {
             emit(v)?;
         }
-        if !skip && left == 0 { Err(Signal::Stop(id)) } else { Ok(()) }
+        // A selected item stops only this invocation of the body. Another
+        // count must start another invocation, using any remaining inputs.
+        if (name == "nth" && send) || (limit && next == 0) {
+            Err(Signal::Stop(id))
+        } else {
+            Ok(())
+        }
     });
     calls::stopped(result, id)
 }

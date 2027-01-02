@@ -32,8 +32,10 @@ pub(crate) enum Fault { Text, Value }
 #[derive(Drop)]
 pub struct Runtime {
     pub(crate) fault: Cell<Option<Fault>>,
+    pub(crate) pending: Option<crate::output::Barrier>,
     pub(crate) plain: Cell<bool>,
     pub(crate) active: Option<InputFileName>,
+    pub(crate) position: Option<InputLine>,
     pub vars: Bindings,
     // A null value in a regular input stream does not imply -n.
     pub null_input: bool,
@@ -53,8 +55,10 @@ impl Runtime {
     pub fn reader(vars: Bindings, source: Source) -> Self {
         Self {
             fault: Cell::new(None),
+            pending: None,
             plain: Cell::new(false),
             active: None,
+            position: None,
             vars,
             null_input: false,
             serial: Cell::new(0),

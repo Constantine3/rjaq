@@ -29,9 +29,14 @@ def fixtures(jaq_release=False, jaq=False):
         ["a", "b"], ["b", "a"], [["b", 1], ["a", None]], {"b": 1, "a": None},
     ]
     yield "from_entries", [{"key": "x", "value": 1}, {"key": "x", "value": 2}], {"x": 2}
-    yield "[first,last,nth(-2),nth(99),has(-4),has(-5),has({start:80})]", [1, 2, 3, 4], [
-        1, 4, 3, None, True, False, True,
-    ]
+    if jaq:
+        yield "[first,last,nth(-2),nth(99),has(-4),has(-5),has({start:80})]", [1, 2, 3, 4], [
+            1, 4, 3, None, True, False, True,
+        ]
+    else:
+        yield "[first,last,nth(-2),nth(99),has(-4),has(-5),try has({start:80}) catch .]", [1, 2, 3, 4], [
+            1, 4, 3, None, False, False, "Cannot check whether array has a object key",
+        ]
     yield 'contains({a:["oo", {x: 1}]})', {"a": [{"x": 1, "b": 2}, "foobar"]}, True
     yield 'inside({x: ["foobar"]})', {"x": ["bar"]}, True
     yield "[indices([1,1]),index(2),rindex(1),indices([])]", [1, 1, 1, 2], [[0, 1], 3, 2, []]
@@ -47,19 +52,25 @@ def fixtures(jaq_release=False, jaq=False):
     yield "[flatten(0),flatten(1),flatten]", [[1, [2]], 3], [
         [[1, [2]], 3], [1, [2], 3], [1, 2, 3],
     ]
-    # A bounded flatten adds one array per item. Empty add is null, while
-    # an array at the depth limit contributes [] even if it has no items.
-    yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]], [1, 2]]
-    yield "[flatten,flatten(0),flatten(1)]", [], [[], [], None]
-    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None]
-    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None]
+    # jaq's explicit depth uses empty addition. jq starts from [].
+    yield "[flatten(0.5),flatten(1.25)]", [[1], [[2]]], [[1, [2]] if jaq else [1, 2], [1, 2]]
+    yield "[flatten,flatten(0),flatten(1)]", [], [[], [], None if jaq else []]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[]], [[], [], None, None] if jaq else [[], [], [], []]
+    yield "[flatten,flatten(1),flatten(2),flatten(3)]", [[[]], []], [[], [[]], [], None if jaq else []]
     yield "[flatten(1),flatten(2)]", {"a": [], "b": [1]}, [[1], [1]]
-    yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
+    if jaq:
+        yield "[flatten(-1),flatten(null),flatten(true)]", [[], 1], [[[], 1]] * 3
+        yield "[flatten,flatten(0)]", 12, [[12], 12]
+        yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
+    else:
+        yield "[try flatten(-1) catch .,try flatten(null) catch .,try flatten(true) catch .]", [[], 1], [
+            "flatten depth must not be negative"] * 3
+        yield "[try flatten catch .,try flatten(0) catch .,try flatten(1) catch .]", 12, [
+            "Cannot iterate over number (12)"] * 3
     yield 'flatten("irrelevant")', [1, 2], [1, 2]
-    yield 'try flatten("x") catch .', [[1]], 'cannot calculate "x" - 1'
+    yield 'try flatten("x") catch .', [[1]], ('cannot calculate "x" - 1' if jaq else
+                                             'string ("x") and number (1) cannot be subtracted')
     yield "[flatten(2),flatten(99999999999999999999)]", [[None], []], [[None], [None]]
-    yield "[flatten,flatten(0)]", 12, [[12], 12]
-    yield "try flatten(1) catch .", 12, "cannot use 12 as iterable (array or object)"
     yield "[all,any]", [], [True, False]
     yield "[all,any]", {"a": False, "b": 0}, [False, True]
     yield "[combinations]", [[1, 2], {"a": 3, "b": 4}], [[1, 3], [1, 4], [2, 3], [2, 4]]
@@ -73,7 +84,12 @@ def fixtures(jaq_release=False, jaq=False):
                 list(ys) for ys in itertools.product(xs, repeat=count)
             ]
     yield '[try fromjson catch null]', '1 true {"a":null} []', [1, True, {"a": None}, []] if jaq else [None]
-    yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    if jaq:
+        yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
+    else:
+        yield 'try join("::") catch .', [1, None, True, {"a": 3}], (
+            'string ("1::::true::") and object ({"a":3}) cannot be added')
+        yield 'join("::")', {"b": None, "a": False, "c": 3}, '::false::3'
     yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [
         '"a""b","x\ty","",,7,true', 'a"b\tx\\ty\t\t\t7\ttrue',
     ]
@@ -95,13 +111,24 @@ def fixtures(jaq_release=False, jaq=False):
     yield '. as $o | [has("a"),has("b"),has("z"),("a"|in($o)),has("b"|tobytes)]', {
         "a": None, "b": False,
     }, [True, True, False, True, True]
-    yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
-           'has(9223372036854775808),has({start:7}),has([8]),(-1|in($a))]'), [None, False], [
-        True, True, True, False, False, False, False, True, True, True,
-    ]
-    yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
-        'cannot index [1] with "x"', 'cannot use false as integer',
-    ]
+    if jaq:
+        yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
+               'has(9223372036854775808),has({start:7}),has([8]),(-1|in($a))]'), [None, False], [
+            True, True, True, False, False, False, False, True, True, True,
+        ]
+        yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
+            'cannot index [1] with "x"', 'cannot use false as integer',
+        ]
+    else:
+        yield ('. as $a | [has(0),has(-1),has(-2),has(-3),has(2),has(-9223372036854775808),'
+               'has(9223372036854775808),(try has({start:7}) catch .),(try has([8]) catch .),'
+               '(-1|in($a))]'), [None, False], [
+            True, False, False, False, False, False, False,
+            "Cannot check whether array has a object key", "Cannot check whether array has a array key", False,
+        ]
+        yield '[try has("x") catch .,try has({start:false}) catch .]', [1], [
+            "Cannot check whether array has a string key", "Cannot check whether array has a object key",
+        ]
     yield 'contains({("Aa"|tobytes): 1})', {"Aa": 1}, True
     yield 'tobytes | split(","|tobytes) | map(tostring|explode)', [255, 44, 44, 65], [[-255], [], [65]]
     yield 'tobytes | split(""|tobytes) | map(tostring|explode)', [195, 169, 255], [[233], [-255]]
@@ -116,29 +143,34 @@ def fixtures(jaq_release=False, jaq=False):
     yield "try implode catch null", [0xD800], None
     yield "try tobytes catch null", [256], None
     yield "try @base64d catch null", "a!bc", None
-    # QR== and QUJ= would alias QQ== and QUI= if a nonzero tail were ignored.
+    # Only the jq formatter accepts optional padding and unused nonzero tail bits.
+    aliases = {"QR==": "A", "QUJ=": "AB", "QUJDQR==": "ABCA"}
     for decode in ("@base64d", "decode_base64", '"!!binary " + tojson | fromyaml | tostring'):
         for encoded, expected in [
             ("AA==", "\0"), ("AAA=", "\0\0"), ("QQ==", "A"), ("QUI=", "AB"),
             ("QUJD", "ABC"), ("QUJDQUI=", "ABCAB"), ("QR==", None), ("QUJ=", None),
             ("QUJDQR==", None), ("QQ=A", None), ("QQ==QQ==", None),
         ]:
+            if decode == "@base64d" and not jaq:
+                expected = aliases.get(encoded, expected)
             yield f"try ({decode}) catch null", encoded, expected
-    yield 'try test("a"; "q") catch .', "x", "invalid regex flag: q"
+    yield 'try test("a"; "q") catch .', "x", (
+        "invalid regex flag: q" if jaq else "q is not a valid modifier string"
+    )
     yield 'try test("[abc") catch null', "x", None
     yield '[scan("(?<major>[0-9]+)\\\\.([0-9]+)")]', "v1.2, v12.3", [["1", "2"], ["12", "3"]]
-    yield '[capture("(?P<key>[a-z]+)=(?<num>[0-9]+)"; "g")]', "x=9 y=2", [
+    yield '[capture("(?<key>[a-z]+)=(?<num>[0-9]+)"; "g")]', "x=9 y=2", [
         {"key": "x", "num": "9"}, {"key": "y", "num": "2"},
     ]
     yield '[match("x?"; "gn") | .offset]', "πx𐐀x", [1, 3]
     yield '[match(""; "g") | .offset]', "π𐐀", [0, 1, 2]
-    yield '[scan("^(?:a|b).+$";"mi")]', "a1\nB2\nc3", ["a1", "B2"]
+    yield '[scan("^(?:a|b).+$";"mi")]', "a1\nB2\nc3", ["a1", "B2"] if jaq else ["a1\nB2\nc3"]
     yield r'[scan("a . # a pair\n";"x")]', "aaab", ["aa", "ab"]
     yield 'split("[[:space:]]+"; "")', "a  b\tc", ["a", "b", "c"]
     yield 'test("^(a|aa)*b$")', "a" * 4096, False
     yield 'strptime("%F %T %Q")', "1970-01-01 00:00:00 Europe/Vienna", [1970, 0, 1, 0, 0, 0, 4, 0]
-    yield "fromdate", "2000-02-29T03:30:00+03:30", 951782400
-    yield "todate", -0.25, "1969-12-31T23:59:59.75Z"
+    yield 'try fromdate catch null', "2000-02-29T03:30:00+03:30", 951782400 if jaq else None
+    yield "todate", -0.25, "1969-12-31T23:59:59.75Z" if jaq else "1969-12-31T23:59:59Z"
     yield "try fromdate catch null", "1900-02-29T00:00:00Z", None
     yield "[floor,round,ceil,rint,nearbyint]", -2.5, [-3, -3, -2, -2, -3]
     yield "[ilogb,logb,significand,modf,frexp]", -6.25, [2, 2, -1.5625, [-0.25, -6], [-0.78125, 3]]
@@ -163,18 +195,21 @@ def fixtures(jaq_release=False, jaq=False):
     yield "[pow(2;3),fma(2;3;5),hypot(3;4),scalbln(1;10),drem(7;2)]", None, [8, 11, 5, 1024, -1]
 
 
-    yield '[scan("(?mR)^.$")]', "a\r\nx", ["a", "x"]
-    yield '[scan("(a?)*")]', "ab", [["a"], [""]]
-    yield '[scan(".*";"l")]', "abc", ["", "", "", ""]
+    yield '[try scan("(?mR)^.$") catch .]', "a\r\nx", (
+        ["a", "x"] if jaq else ["Regex failure: undefined group option"]
+    )
+    yield '[scan("(a?)*")]', "ab", [["a"], [""]] if jaq else [[""], [""], [""]]
+    yield '[scan(".*";"l")]', "abc", ["", "", "", ""] if jaq else ["abc", ""]
     yield '[scan("(?i)[[:alpha:]]+")]', "aÉb BC", ["a", "b", "BC"]
     yield 'tobytes|tostring|[scan(".")|explode]', [65, 255, 66], [[65], [-255], [66]]
     yield '[split_matches("x";"")[]|type]', "xyx", ["string", "array", "string"]
     yield '[split_matches("x";"g")[]|type]', "xyx", ["string", "array", "string", "array", "string"]
-    yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0]]
+    yield '[match("(a)?b";"g")|[.offset,.length,(.captures|length)]]', "çab b", [[1, 2, 1], [4, 1, 0 if jaq else 1]]
     for pattern in ("[a-z&&[b]]", "[a-z--[b]]", "(?<!a)b", "(?<x>a)(?<x>b)", r"\1", r"\p{L}", "a{100000000}"):
-        yield 'try test(.) catch null', pattern, None
-    for code in ("-0.000", "2.500", "-1e-500", "1e500"):
-        yield 'tonumber|abs|tostring', code, code
+        yield 'try test(.) catch null', pattern, False if not jaq and pattern == "(?<x>a)(?<x>b)" else None
+    for code, spelling in [("-0.000", "-0.000"), ("2.500", "2.500"),
+                           ("-1e-500", "1E-500"), ("1e500", "1E+500")]:
+        yield 'tonumber|abs|tostring', code, code if jaq else spelling
     yield "[1e500|isinfinite,isnormal,isfinite]", None, [True, False, False]
     yield "[1e-500|isinfinite,isnormal,isfinite]", None, [False, False, True]
     for stamp, seconds in [
@@ -184,8 +219,9 @@ def fixtures(jaq_release=False, jaq=False):
         ("1969-12-31T23:59:59.9999999Z", 0),
         ("2024-01-01T12:00:00+01:00[Europe/Paris]", 1704106800),
     ]:
-        yield "fromdate", stamp, seconds
-    yield "fromdate|todate", "-000001-01-01T00:00:00Z", "-000001-01-01T00:00:00Z"
+        yield "try fromdate catch null", stamp, seconds if jaq or stamp.endswith(":60Z") else None
+    early = "-000001-01-01T00:00:00Z"
+    yield "try (fromdate|todate) catch null", early, early if jaq else None
     yield 'strftime("%::z %:::z %N %_d %-m %^A %6Y")', 0, "+00:00:00 +00 000000000  1 1 THURSDAY 001970"
     yield 'strftime("%c %r %x %X")', 0, "1970 M01 1, Thu 00:00:00 12:00:00 AM 1970 M01 1 00:00:00"
     yield 'strptime("%s")', "-1", [1969, 11, 31, 23, 59, 59, 3, 364]
@@ -259,7 +295,7 @@ def cases(jaq_release=False, jaq=False):
         yield "[(tojson|fromjson), (tobytes|tostring)]", text, [text, text]
         subject = "".join(rng.choices("abc123 Αβ𐐀", k=40))
         for pattern in (r"[a-c]+", r"\d{1,3}", r"(?:a|b|12)+?", r"\b\w+\b", r"[^ 1]+"):
-            yield f"[scan({json.dumps(pattern)})]", subject, re.findall(pattern, subject, re.ASCII)
+            yield f"[scan({json.dumps(pattern)})]", subject, re.findall(pattern, subject, re.ASCII if jaq else 0)
         epoch = rng.randrange(-2208988800, 4133980800)
         dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
         iso = dt.strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import semantic_coverage as sc
-from semantic_mutations import MATCH, MUTANTS, TARGETS, rejected, validate
+from semantic_mutations import LOCAL, MATCH, MUTANTS, TARGETS, rejected, validate
 
 RULES = [{"id": key, "reference": "Table 5"} for key in sorted(sc.REQUIRED)]
 for rule in RULES:
@@ -74,20 +74,9 @@ def data(manifest=MANIFEST):
     return {sc.RULES: json.dumps(manifest).encode(), sc.REPLAY: REPLAY,
             sc.MUTATIONS: (b'print("jq.identity/missing-input")\n'
                            b'print("jq.identity/swallowed-error")\n'
-                           b'print("local.computed/key-as-input")\n'
-                           b'print("local.prepared/deferred-key-read")\n'
-                           b'print("local.protected/bypassed-product")\n'
-                           b'print("local.scope/ignored-arity")\n'
-                           b'print("local.scope2/mixed-namespaces")\n'
-                           b'print("local.binding/lost-nearest")\n'
-                           b'print("local.binding2/bound-as-input")\n'
-                           b'print("local.constructor/missing-constructor")\n'
-                           b'print("local.array_push/last-only")\n'
-                           b'print("local.array_collect/partial-array")\n'
-                           b'print("local.field_pair/reversed-field")\n'
-                           b'print("local.object_key/big-key-coercion")\n'
-                           b'print("local.write_slot/first-value-wins")\n'
-                           b'print("jq.empty/extra-output")\n'),
+                           + b"".join(f'print("local.{kind}/{label}")\n'.encode()
+                                      for kind, label, _, _ in MUTANTS if kind in LOCAL)
+                           + b'print("jq.empty/extra-output")\n'),
             sc.MODEL: MODEL.encode(), sc.BRIDGE: BRIDGE.encode(), sc.SPECS: b""}
 
 
@@ -401,6 +390,11 @@ class Bindings(unittest.TestCase):
                     *scope = frame.parent;
                     match &frame.binding {
                         Binding::Variable(n, v) => return Some((*n, *v)),
+                        Binding::Defaults(names, null) => {
+                            for n in *names {
+                                if n == name { return Some((n, *null)); }
+                            }
+                        }
                         Binding::Imports(vars) if name != "#input_filename" => {
                             *imports = Some(*vars);
                             return None;
@@ -414,7 +408,7 @@ class Bindings(unittest.TestCase):
         self.assertEqual(declarations[path, local + "push"][1], sc.rt.tokens(
             "{ Env { runtime: self.runtime, parent: Some(self), binding, } }")[0])
         self.assertEqual(declarations[path, "bind"][1], sc.rt.tokens(
-            "{ bind_in(pat, v, env, env, body) }")[0])
+            "{ bind_in(pat, v, Some(env), env, body) }")[0])
         _, branch = declarations[path, "bind_in"]
         self.assertEqual(branch[1:3], ("match", "pat"))
         first_arm = tuple(sc.rt.tokens("Pattern::Var(name) => body(&env.push(Binding::Variable(name, v))),"))
@@ -434,6 +428,11 @@ class Bindings(unittest.TestCase):
         sc.dispatch(declarations, product, "each", """
             Expr::Bind(values, pat, body) => each(values, input, env, &mut |item| {
                 bind_step((pat, env, body.as_ref()), input, item, &mut |request| match request {
+                    Ok((((pattern, outer, filter), original), value))
+                        if matches!(pattern, Pattern::Choices(..)) =>
+                        forward(emit, &mut |out| {
+                            bind(pattern, value, outer, &mut |ctx| eval(filter, original, ctx, out))
+                        }),
                     Ok((((pattern, outer, filter), original), value))
                         if matches!(pattern, Pattern::Parts(_)) => {
                         let mut downstream = false;
@@ -598,6 +597,8 @@ class Bindings(unittest.TestCase):
             (sc.UPDATE_PATH, "apply(right, current, env, change, emit)", "apply(right, input, env, change, emit)"),
             (sc.UPDATE_PATH, "paths::prepare(base, path, input, env)?", "paths::prepare(base, path, input, env)"),
             (sc.UPDATE_PATH, "steps(path, keys, old.as_ref().unwrap_or(child)", "steps(path, keys, child"),
+            (sc.UPDATE_PATH, "if matches!(step.lookup, Lookup::Each)",
+             "if step.range { return emit(v); } if matches!(step.lookup, Lookup::Each)"),
             (sc.UPDATE_PATH, "indexed(v, key, step.optional, env, &mut descend, emit)", "Ok(())"),
             (sc.UPDATE_PATH, "edit_slot(out, j, &mut |v| first(v, env, change))?",
              "out /* edit_slot(out, j, &mut |v| first(v, env, change))? */"),
@@ -716,8 +717,6 @@ class Bindings(unittest.TestCase):
 
 class Controls(unittest.TestCase):
     def test_local_controls_have_no_rule_credit(self):
-        from semantic_mutations import LOCAL
-
         actual = [f"local.{kind}/{label}" for kind, label, _, _ in MUTANTS if kind in LOCAL]
         self.assertCountEqual(actual, sc.LOCAL_CONTROLS)
         self.assertIn("local.prepared/deferred-key-read", actual)
@@ -733,8 +732,26 @@ class Controls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate([MUTANTS[0], duplicate], sources)
 
+    def test_effect_control_needs_the_expected_call_site(self):
+        failure = ("error: `install` has goals that its tactic doesn't prove\n"
+                   "   --> src/main.rt:971:1\n    goal rename-allowed, line 992 : DoesNoMore call limit\n")
+        rejected("install", "", 1, failure)
+        for wrong in [failure.replace("install", "write"), failure.replace("main.rt", "json.rt"),
+                      failure.replace("rename-allowed", "remove-allowed"), failure + failure,
+                      failure.replace("DoesNoMore", "Other"), failure + "    goal unexpected, line 1\n"]:
+            with self.assertRaises(ValueError):
+                rejected("install", "", 1, wrong)
+        with self.assertRaises(ValueError):
+            rejected("install", "", 0, failure)
+
     def test_targeted_rejections(self):
         for kind, symbol in [
+            ("filtered", "aggregate-ordered-feed-returns-clause-route"),
+            ("maxima", "aggregate-winner-replace_best-returns-clause-decision"),
+            ("ends", "aggregate-ordered-remember-returns-clause-ends"),
+            ("column", "aggregate-ordered-project-returns-clause-one"),
+            ("leaf", "json-remember_hit-returns-clause-replace"),
+            ("publish", "output-batch-settle-returns-clause-outcome"),
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),

@@ -3,6 +3,19 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Rattle.rjaq.crate.needs use aggregate-ordered-feed-returns-clause-route-goal
+from Rattle.rjaq.specs use Staged, FilterRoute
+from Rattle.core.specs.Traits.Cmp use Ordering as RankVote, Less as Lower, Greater as Higher, Equal as Tied
+from Rattle.rjaq.crate.needs use aggregate-winner-replace_best-returns-clause-decision-goal
+from Rattle.rjaq.specs use MaxVote
+from Rattle.rjaq.specs use KeepEnds
+from Rattle.rjaq.crate.needs use aggregate-ordered-remember-returns-clause-ends-goal
+from Rattle.rjaq.specs use ProjectOne
+from Rattle.rjaq.crate.needs use aggregate-ordered-project-returns-clause-one-goal
+from Rattle.rjaq.crate.needs use json-remember_hit-returns-clause-replace-goal
+from Rattle.rjaq.specs use LastHit
+from Rattle.rjaq.crate.needs use output-batch-settle-returns-clause-outcome-goal
+from Rattle.rjaq.specs use Published
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -160,6 +173,8 @@ from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.rjaq.crate.needs use
     validate-check-hosts-preserved-goal,
     validate-check-returns-clause-closed-goal,
+    validate-declare-names-init-goal,
+    validate-declare-names-preserved-goal,
     validate-declare-parts-init-goal,
     validate-declare-parts-preserved-goal,
     validate-declare-returns-clause-prefix-goal,
@@ -1729,6 +1744,12 @@ symbols-snoc : (ctx : List ScopeName) (x : ScopeName) →
 symbols-snoc [] x = refl
 symbols-snoc (a ∷ ctx) x = ap (λ tail. symbol a ∷ tail) (symbols-snoc ctx x)
 
+pub validate-declare-names-init {𝓁} : validate-declare-names-init-goal {𝓁}
+validate-declare-names-init known = take-length known.args.scope.old
+
+pub validate-declare-names-preserved {𝓁} : validate-declare-names-preserved-goal {𝓁}
+validate-declare-names-preserved known = grind (take-append_of_le, lengths)
+
 pub validate-declare-parts-init {𝓁} : validate-declare-parts-init-goal {𝓁}
 validate-declare-parts-init known = take-length known.args.scope.old
 
@@ -2954,3 +2975,306 @@ counted-call n _ _ = emit (natSucc n) ∷ []
 recursion-order : FrameTrace (7 ∷ []) lexical-base counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) ×
     recursion (7 ∷ []) (λ d. lexical-base d []) (λ k d. counted-call k d []) 0 ≡ emit 7 ∷ []
 recursion-order = (frame-fold (7 ∷ []) lexical-base counted-call 2 (emit 2 ∷ emit 1 ∷ emit 7 ∷ []) refl, refl)
+
+pub aggregate-ordered-feed-returns-clause-route {𝓁} :
+    aggregate-ordered-feed-returns-clause-route-goal {𝓁}
+aggregate-ordered-feed-returns-clause-route g it = grind_qf
+
+-- The eager reference finishes map(select(...)) before any fold call.
+-- A failing map has no result array, and cannot publish reducer state.
+abbrev cons-row : {T E : Type 0} → T → Result (List T) E → Result (List T) E
+cons-row x (Ok xs) = Ok (x ∷ xs)
+cons-row x (Err e) = Err e
+
+abbrev select-all : {T E : Type 0} → List (T × Result Bool E) → Result (List T) E
+select-all [] = Ok []
+select-all ((x, Err e) ∷ xs) = Err e
+select-all ((x, Ok false) ∷ xs) = select-all xs
+select-all ((x, Ok true) ∷ xs) = cons-row x (select-all xs)
+
+mod _ {ℓ} {H T E : Type 0} (post : H → T → Result ⊤ E → H → Type ℓ) where
+
+  abbrev Consume : T → H → Result ⊤ E → H → Result ⊤ E → Type ℓ
+  Consume x h (Ok tt) k r = post h x r k
+  Consume x h (Err e) k r = Lift {0, ℓ} (r ≡ Err e × k ≡ h)
+
+  abbrev Eager : Result (List T) E → H → Result ⊤ E → H → Staged E → Type ℓ
+  Eager (Err e) h p k r = Lift {0, ℓ} (r ≡ Err e)
+  Eager (Ok []) h p k r = Lift {0, ℓ} (r ≡ Ok p × k ≡ h)
+  Eager (Ok (x ∷ xs)) h p k r = (j : _) × (q : _) × Consume x h p j q × Eager (Ok xs) j q k r
+
+  abbrev Online : List (T × Result Bool E) → H → Staged E → H → Staged E → Type ℓ
+  Online [] h p k r = Lift {0, ℓ} (r ≡ p × k ≡ h)
+  Online ((x, b) ∷ xs) h p k r =
+      (j : _) × (q : _) × FilterRoute post x b p h q j × Online xs j q k r
+
+  mapping-stopped : (xs : List (T × Result Bool E)) (e : E) → {h k : H} {r : Staged E} →
+      Online xs h (Err e) k r → r ≡ Err e
+  mapping-stopped [] e steps = steps.lower.0
+  mapping-stopped ((x, b) ∷ xs) e (j, q, route, tail) =
+      mapping-stopped xs e (rw (route.0 e refl).0 at tail)
+
+  include-row : (x : T) (xs : Result (List T) E) → {h j k : H} {p q : Result ⊤ E} {r : Staged E} →
+      Consume x h p j q → Eager xs j q k r → Eager (cons-row x xs) h p k r
+  include-row x (Err e) step later = later
+  include-row x (Ok xs) {j = j} {q = q} step later = (j, q, step, later)
+
+  -- Induct over occurrences, including duplicates. The consumer's observed
+  -- argument, previous state, next state and first error must all match.
+  slurp-equivalent : (xs : List (T × Result Bool E)) (p : Result ⊤ E) →
+      {h k : H} {r : Staged E} → Online xs h (Ok p) k r → Eager (select-all xs) h p k r
+  slurp-equivalent [] p run = run
+  slurp-equivalent ((x, Err e) ∷ xs) p (j, q, route, later) =
+      record { lower = mapping-stopped xs e (rw (route.1 p e refl refl).0 at later) }
+  slurp-equivalent ((x, Ok false) ∷ xs) p (j, q, route, later) =
+      let same = route.2 p refl refl in
+      slurp-equivalent xs p (rw (same.0, same.1) at later)
+  slurp-equivalent ((x, Ok true) ∷ xs) (Err e) (j, q, route, later) =
+      let same = route.3 e refl refl in
+      include-row x (select-all xs) (record { lower = (refl, refl) })
+         (slurp-equivalent xs (Err e) (rw (same.0, same.1) at later))
+  slurp-equivalent ((x, Ok true) ∷ xs) (Ok tt) (j, Err e, route, later) =
+      absurd ((route.4 refl refl).0 e refl)
+  slurp-equivalent ((x, Ok true) ∷ xs) (Ok tt) (j, Ok q, route, later) =
+      include-row x (select-all xs) ((route.4 refl refl).1 q refl) (slurp-equivalent xs q later)
+
+pub aggregate-winner-replace_best-returns-clause-decision {𝓁} :
+    aggregate-winner-replace_best-returns-clause-decision-goal {𝓁}
+aggregate-winner-replace_best-returns-clause-decision it = grind_qf
+
+-- Compare each candidate with the prior winner in input order. The
+-- interpreter accepts the last maximum, even for ties. There is no
+-- transitivity assumption about the ordering of two JSON values.
+abbrev rank-all : {T E : Type 0} → List (Result T E) → Result (List T) E
+rank-all [] = Ok []
+rank-all (Err e ∷ xs) = Err e
+rank-all (Ok x ∷ xs) = cons-row x (rank-all xs)
+
+abbrev install : {T : Type 0} → Bool → T → Option T → Option T
+install true x old = some x
+install false x old = old
+
+mod _ {T E O : Type 0} (compare : T → T → RankVote)
+    (vote : Option RankVote → Bool) (checked : (v : Option RankVote) → MaxVote v (vote v))
+    (publish : Option T → Result (List O) E) where
+
+  abbrev prefer-row : RankVote → T → T → Option T
+  prefer-row Lower x old = some old
+  prefer-row Tied x old = some x
+  prefer-row Higher x old = some x
+
+  abbrev plain-next : T → Option T → Option T
+  plain-next x none = some x
+  plain-next x (some y) = prefer-row (compare x y) x y
+
+  abbrev ranked : Result (List T) E → Option T → Result (List O) E
+  ranked (Err e) old = Err e
+  ranked (Ok []) old = publish old
+  ranked (Ok (x ∷ xs)) old = ranked (Ok xs) (plain-next x old)
+
+  abbrev incoming : T → Option T → Option T
+  incoming x none = install (vote none) x none
+  incoming x (some y) = install (vote (some (compare x y))) x (some y)
+
+  abbrev while-reading : List (Result T E) → Option T → Result (List O) E
+  while-reading [] old = publish old
+  while-reading (Err e ∷ xs) old = Err e
+  while-reading (Ok x ∷ xs) old = while-reading xs (incoming x old)
+
+  max-pair : (o : RankVote) (x y : T) →
+      install (vote (some o)) x (some y) ≡ prefer-row o x y
+  max-pair Lower x y = rw ((checked (some Lower)).1 refl) refl
+  max-pair Tied x y = rw ((checked (some Tied)).2 refl) refl
+  max-pair Higher x y = rw ((checked (some Higher)).3 refl) refl
+
+  max-next : (x : T) (old : Option T) → incoming x old ≡ plain-next x old
+  max-next x none = rw ((checked none).0 refl) refl
+  max-next x (some y) = max-pair (compare x y) x y
+
+  max-cons : (x : T) (xs : Result (List T) E) (old : Option T) →
+      ranked xs (plain-next x old) ≡ ranked (cons-row x xs) old
+  max-cons x (Err e) old = refl
+  max-cons x (Ok xs) old = refl
+
+  -- Arbitrary final projection, including the null case, multi-output
+  -- tails and errors. Losing rows cannot observe that projection.
+  max-equivalent : (xs : List (Result T E)) (old : Option T) →
+      while-reading xs old ≡ ranked (rank-all xs) old
+  max-equivalent [] old = refl
+  max-equivalent (Err e ∷ xs) old = refl
+  max-equivalent (Ok x ∷ xs) old =
+      rw (max-next x old) (max-equivalent xs (plain-next x old) ∙ max-cons x (rank-all xs) old)
+
+pub aggregate-ordered-remember-returns-clause-ends {𝓁} :
+    aggregate-ordered-remember-returns-clause-ends-goal {𝓁}
+aggregate-ordered-remember-returns-clause-ends g it = grind_qf
+
+-- Replay the original expression on an empty, singleton or two-row
+-- window. The expression can observe the source only through its ends.
+abbrev WindowRun : {T : Type 0} → List T → List T → List T → Type 0
+WindowRun prior [] out = out ≡ prior
+WindowRun prior (x ∷ xs) out = (next : _) × KeepEnds prior x next × WindowRun next xs out
+
+abbrev final-row : {T : Type 0} → T → List T → T
+final-row x [] = x
+final-row x (y ∷ ys) = final-row y ys
+
+abbrev boundaries : {T : Type 0} → List T → Option T × Option T
+boundaries [] = (none, none)
+boundaries (x ∷ xs) = (some x, some (final-row x xs))
+
+mod _ {T : Type 0} where
+  replace-last : (x y : T) (xs : List T) → {out : List T} →
+      WindowRun (x ∷ y ∷ []) xs out → boundaries out ≡ (some x, some (final-row y xs))
+  replace-last x y [] same = rw same refl
+  replace-last x y (z ∷ zs) (mid, step, later) =
+      replace-last x z zs (rw (step.2 x y refl) at later)
+
+  ends-exact : (xs : List T) → {out : List T} →
+      WindowRun [] xs out → boundaries out ≡ boundaries xs
+  ends-exact [] same = rw same refl
+  ends-exact (x ∷ []) (mid, step, done) = rw (done, step.0 refl) refl
+  ends-exact (x ∷ y ∷ ys) (mid, start, (other, step, later)) =
+      replace-last x y ys (rw (step.1 x (start.0 refl)) at later)
+
+  ends-equivalent : {O E : Type 0} (interpret : (Option T × Option T) → List (Result O E))
+      (xs out : List T) → WindowRun [] xs out →
+      interpret (boundaries out) ≡ interpret (boundaries xs)
+  ends-equivalent interpret xs out run = rw (ends-exact xs run) refl
+
+pub aggregate-ordered-project-returns-clause-one {𝓁} :
+    aggregate-ordered-project-returns-clause-one-goal {𝓁}
+aggregate-ordered-project-returns-clause-one g it = grind_qf
+
+-- The reference map first owns the complete array. Only its results and
+-- the first failure are observable by the ordinary sort and percentile.
+abbrev column-map : {T E : Type 0} → List (Result (Option T) E) → Result (List T) E
+column-map [] = Ok []
+column-map (Ok none ∷ xs) = column-map xs
+column-map (Ok (some x) ∷ xs) = cons-row x (column-map xs)
+column-map (Err e ∷ xs) = Err e
+
+abbrev ColumnRun : {T E : Type 0} →
+    List T → List (Result (Option T) E) → Result (List T) E → Type 0
+ColumnRun before [] out = out ≡ Ok before
+ColumnRun before (x ∷ xs) out =
+    (after : _) × (status : _) × ProjectOne before x after status ×
+    (status ≡ Ok tt → ColumnRun after xs out) ×
+    ((e : _) → status ≡ Err e → out ≡ Err e)
+
+abbrev prefixed : {T E : Type 0} → List T → Result (List T) E → Result (List T) E
+prefixed before (Ok items) = Ok (before ++ items)
+prefixed before (Err e) = Err e
+
+mod _ {T E : Type 0} where
+  prefix-one : (items : List T) (x : T) (out : Result (List T) E) →
+      prefixed (items ++ (x ∷ [])) out ≡ prefixed items (cons-row x out)
+  prefix-one items x (Err e) = refl
+  prefix-one items x (Ok xs) = rw (append_assoc items (x ∷ []) xs) refl
+
+  ordered-column : (items : List T) (xs : List (Result (Option T) E)) → {out : Result (List T) E} →
+      ColumnRun items xs out → out ≡ prefixed items (column-map xs)
+  ordered-column items [] done = rw (append-nil items) done
+  ordered-column items (Err e ∷ xs) (next, status, placed, advance, stop) =
+      stop e (placed.2 e refl).1
+  ordered-column items (Ok none ∷ xs) (next, status, placed, advance, stop) =
+      let same = placed.1 refl in
+      ordered-column items xs (rw same.0 at (advance same.1))
+  ordered-column items (Ok (some x) ∷ xs) (next, status, placed, advance, stop) =
+      let moved = placed.0 x refl in
+      ordered-column (items ++ (x ∷ [])) xs (rw moved.0 at (advance moved.1)) ∙
+        prefix-one items x (column-map xs)
+
+  no-prefix : (out : Result (List T) E) → prefixed [] out ≡ out
+  no-prefix (Ok xs) = refl
+  no-prefix (Err e) = refl
+
+  column-equivalent : {O : Type 0} (tail : Result (List T) E → List (Result O E))
+      (xs : List (Result (Option T) E)) (out : Result (List T) E) →
+      ColumnRun [] xs out → tail out ≡ tail (column-map xs)
+  column-equivalent tail xs out run = rw (ordered-column [] xs run, no-prefix (column-map xs)) refl
+
+pub json-remember_hit-returns-clause-replace {𝓁} : json-remember_hit-returns-clause-replace-goal {𝓁}
+json-remember_hit-returns-clause-replace g it = grind_qf
+
+-- Full evaluation retains the last matching *child*, then applies the
+-- remaining path. The reader retains only its answer, including an error
+-- to replay if that occurrence survives the complete record.
+abbrev full-field : {A : Type 0} → A → List (Bool × A) → A
+full-field old [] = old
+full-field old ((false, x) ∷ xs) = full-field old xs
+full-field old ((true, x) ∷ xs) = full-field x xs
+
+mod _ {A T : Type 0} (lookup : A → T) where
+  abbrev LeafRun : T → List (Bool × A) → T → Type 0
+  LeafRun start [] out = out ≡ start
+  LeafRun start ((hit, x) ∷ xs) out =
+      (mid : _) × LastHit start hit (lookup x) mid × LeafRun mid xs out
+
+  leaf-exact : (old : A) (xs : List (Bool × A)) → {out : T} →
+      LeafRun (lookup old) xs out → out ≡ lookup (full-field old xs)
+  leaf-exact old [] same = same
+  leaf-exact old ((false, x) ∷ xs) (mid, step, later) =
+      leaf-exact old xs (rw (step.1 refl) at later)
+  leaf-exact old ((true, x) ∷ xs) (mid, step, later) =
+      leaf-exact x xs (rw (step.0 refl) at later)
+
+  -- T may be a value or a deferred type error. An outer read failure
+  -- always stops the loop and hides partial matches in the failed row.
+  mod _ {E : Type 0} (missing : A) where
+    abbrev leaf-reference : List (Result (List (Bool × A)) E) → List (Result T E)
+    leaf-reference [] = []
+    leaf-reference (Err e ∷ rows) = Err e ∷ []
+    leaf-reference (Ok xs ∷ rows) = Ok (lookup (full-field missing xs)) ∷ leaf-reference rows
+
+    abbrev LeafStream : List (Result (List (Bool × A)) E) → List (Result T E) → Type 0
+    LeafStream [] got = got ≡ []
+    LeafStream (Err e ∷ rows) got = got ≡ Err e ∷ []
+    LeafStream (Ok xs ∷ rows) got =
+        (head : _) × (rest : _) × LeafRun (lookup missing) xs head ×
+        LeafStream rows rest × got ≡ Ok head ∷ rest
+
+    leaf-ordered : (rows : List (Result (List (Bool × A)) E)) → {got : List (Result T E)} →
+        LeafStream rows got → got ≡ leaf-reference rows
+    leaf-ordered [] same = same
+    leaf-ordered (Err e ∷ rows) same = same
+    leaf-ordered (Ok xs ∷ rows) (head, rest, run, later, same) =
+        rw (leaf-exact missing xs run, leaf-ordered rows later) at same
+
+    leaf-equivalent : {O : Type 0} (consume : List (Result T E) → O)
+        (rows : List (Result (List (Bool × A)) E)) (got : List (Result T E)) →
+        LeafStream rows got → consume got ≡ consume (leaf-reference rows)
+    leaf-equivalent consume rows got run = rw (leaf-ordered rows run) refl
+
+pub output-batch-settle-returns-clause-outcome {𝓁} : output-batch-settle-returns-clause-outcome-goal {𝓁}
+output-batch-settle-returns-clause-outcome g it = grind_qf
+
+-- Split the accepted byte stream at any sequence of publication barriers.
+-- An empty chunk models a read, diagnostic or exit with no new result.
+abbrev immediate-bytes : {A : Type 0} → List (Bool × List A) → List A
+immediate-bytes [] = []
+immediate-bytes ((b, bytes) ∷ xs) = bytes ++ immediate-bytes xs
+
+abbrev drained-bytes : {A : Type 0} → List A → List (Bool × List A) → List A
+drained-bytes pending [] = pending
+drained-bytes pending ((true, bytes) ∷ xs) = (pending ++ bytes) ++ drained-bytes [] xs
+drained-bytes pending ((false, bytes) ∷ xs) = drained-bytes (pending ++ bytes) xs
+
+mod _ {A T E : Type 0} where
+  ordered-output : (pending : List A) (xs : List (Bool × List A)) →
+      drained-bytes pending xs ≡ pending ++ immediate-bytes xs
+  ordered-output pending [] = sym (append-nil pending)
+  ordered-output pending ((true, bytes) ∷ xs) =
+      rw (ordered-output [] xs) (append_assoc pending bytes (immediate-bytes xs))
+  ordered-output pending ((false, bytes) ∷ xs) =
+      ordered-output (pending ++ bytes) xs ∙ append_assoc pending bytes (immediate-bytes xs)
+
+  -- A common sink observes the bytes up to its first failure. Batch size
+  -- affects timing. These statements assume the same accepted prefix and
+  -- device result, without asserting that the device will accept a write.
+  output-equivalent : (write : List A → Result ⊤ E)
+      (xs : List (Bool × List A)) (status out : Result T E) →
+      Published status (write (drained-bytes [] xs)) out →
+      drained-bytes [] xs ≡ immediate-bytes xs × Published status (write (immediate-bytes xs)) out
+  output-equivalent write xs status out done =
+      let same = ordered-output [] xs in (same, rw same at done)

@@ -11,6 +11,27 @@ pub(super) fn stopped(result: Flow, id: usize) -> Flow {
 
 #[unconfined]
 pub(super) fn native(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Flow {
+    // Outside arrays and string pairs jq defines indices($k) as .[$k].
+    // Reuse selection so object members, slices, nulls and errors all
+    // behave as they do in paths. Only search actual sequences below.
+    if matches!(name, "indices" | "index" | "rindex")
+        && let [key] = args
+        && !matches!(input, Value::Array(_))
+        && !(builtins::type_name(input) == "string" && builtins::type_name(key) == "string")
+    {
+        return paths::select(input, key, false, &mut |found| match name {
+            "indices" => emit(found),
+            "index" => paths::select(found, &Value::Int(0), false, emit),
+            _ => {
+                let tail = Value::object(vec![
+                    ("start".to_string(), Value::Int(-1)), ("end".to_string(), Value::Null),
+                ]);
+                paths::select(found, &tail, false, &mut |xs| {
+                    paths::select(xs, &Value::Int(0), false, emit)
+                })
+            }
+        });
+    }
     let mut signal = None;
     let result = builtins::call(name, args, input, &mut |x| match emit(x) {
         Ok(()) => Ok(()),
@@ -306,6 +327,10 @@ pub(super) fn builtin(
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
+        ("input_line_number", 0) => {
+            let n = env.runtime.position.as_ref().and_then(|p| p.line.get()).unwrap_or(0);
+            emit(&builtins::size(n))
+        }
         ("input_filename", 0) => {
             if let Some(name) = &env.runtime.active {
                 // A downstream input can advance the same cursor.
@@ -329,7 +354,7 @@ pub(super) fn builtin(
         ("truncate_stream", 1) => stream::truncate(argument(args, 0)?, input, env, emit),
         ("error" | "error_empty", 0) => Err(Signal::Error(input.clone())),
         ("debug" | "stderr" | "debug_empty" | "stderr_empty", 0) => {
-            diagnostic(name.starts_with("debug"), input)?;
+            diagnostic(env, name.starts_with("debug"), input)?;
             if name.ends_with("_empty") {
                 Ok(())
             } else {
@@ -337,7 +362,7 @@ pub(super) fn builtin(
             }
         }
         ("debug", 1) => {
-            eval(argument(args, 0)?, input, env, &mut |v| diagnostic(true, v))?;
+            eval(argument(args, 0)?, input, env, &mut |v| diagnostic(env, true, v))?;
             emit(input)
         }
         ("halt" | "halt_error", 0..=1) => {
@@ -345,7 +370,7 @@ pub(super) fn builtin(
                 // Only a produced code prints the message. Its conversion
                 // may subsequently fail and be caught by the caller.
                 if name == "halt_error" && !matches!(input, Value::Null) {
-                    diagnostic(false, input)?;
+                    diagnostic(env, false, input)?;
                 }
                 let Value::Int(n) = code else {
                     return Err(builtins::type_error(code, "integer").into());
@@ -399,18 +424,6 @@ pub(super) fn builtin(
             paths::select(input, key, false, emit)
         }),
         ("first" | "last" | "isempty", 1) => take(name, argument(args, 0)?, input, env, emit),
-        // jaq defines nth(n; g) as first(skip(n; g)). A successful
-        // index stops the index generator as well as the value stream.
-        ("nth", 2) => {
-            let id = env.id()?;
-            let result = eval(argument(args, 0)?, input, env, &mut |n| {
-                product::window(true, ops::count(n)?, argument(args, 1)?, input, env, &mut |v| {
-                    emit(v?)?;
-                    Err(Signal::Stop(id))
-                })
-            });
-            stopped(result, id)
-        }
         ("range", 1..=3) => arguments(args, input, env, &mut Vec::new(), &mut |xs| range(xs, emit)),
         ("repeat", 1) => loop {
             eval(argument(args, 0)?, input, env, emit)?;
@@ -452,6 +465,15 @@ pub(super) fn builtin(
         ("with_entries", 1) => with_entries(argument(args, 0)?, input, env, emit),
         ("INDEX", 1..=2) => index_rows(args, input, env, emit),
         ("sub" | "gsub", 2..=3) => substitute::run(name, args, input, env, emit),
+        // These three filters forward their two filter arguments to
+        // jq's native matcher. Modes drive the outer generator.
+        ("test" | "match" | "capture", 2) => {
+            eval(argument(args, 1)?, input, env, &mut |mode| {
+                eval(argument(args, 0)?, input, env, &mut |re| {
+                    native(name, &[re.clone(), mode.clone()], input, emit)
+                })
+            })
+        }
         _ if builtins::accepts(name, args.len()) => {
             arguments(args, input, env, &mut Vec::new(), &mut |xs| {
                 native(name, xs, input, emit)
@@ -488,7 +510,7 @@ fn index_rows(args: &[Expr], input: &Value, env: &Env, emit: &mut Emit<'_>) -> F
 #[unconfined]
 fn with_entries(filter: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     if !matches!(input, Value::Array(_) | Value::Object(_) | Value::Map(_)) {
-        return Err(builtins::type_error(input, "iterable (array or object)").into());
+        return Err(format!("{} ({}) has no keys", builtins::type_name(input), json::preview(input)).into());
     }
     if matches!(input, Value::Object(_)) && matches!(filter, Expr::Id) {
         return emit(input);
@@ -1190,7 +1212,8 @@ fn order_by<K: Drop>(
 }
 
 #[unconfined]
-fn diagnostic(debug: bool, value: &Value) -> Flow {
+fn diagnostic(env: &Env, debug: bool, value: &Value) -> Flow {
+    if let Some(output) = &env.runtime.pending { output.publish().map_err(Signal::Output)?; }
     use std::io::Write;
     if debug {
         eprintln!("[\"DEBUG:\", {}]", stringify(value));
@@ -1225,6 +1248,7 @@ mod registry {
                     | "input"
                     | "inputs"
                     | "input_filename"
+                    | "input_line_number"
                     | "tostream"
                     | "error_empty"
                     | "stderr"

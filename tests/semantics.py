@@ -17,7 +17,7 @@ def slice_records():
             yield {"xs": list(range(n)), "s": text, "i": i, "j": j}
 
 
-def cases():
+def cases(jaq=False):
     rng = random.Random(0x5EED)
     # These are string data, even when emitted as literal UTF-8.
     for separator in ("\u0085", "\u2028", "\u2029"):
@@ -50,30 +50,39 @@ def cases():
             sorted(xs, key=lambda x: x < 0), key=lambda x: x < 0)]
         i, j, step = rng.randrange(-20, 20), rng.randrange(-20, 20), rng.choice([-5, -1, 1, 2, 4])
         yield "[range(.[0];.[1];.[2])]", [i, j, step], list(range(i, j, step))
-        yield "[limit(.[0]; repeat(.[1]))]", [i, j], [j] * max(0, i)
+        if not jaq and i < 0:
+            yield "[try limit(.[0]; repeat(.[1])) catch .]", [i, j], ["limit doesn't support negative count"]
+        else:
+            yield "[limit(.[0]; repeat(.[1]))]", [i, j], [j] * max(0, i)
 
     for length in range(24):
         items = list(range(length))
         for count in [-2**63, -1, 0, 0.01, 1, 1.25, 3, length - 1, length, length + 1, 2**63]:
-            n = max(0, math.ceil(count))
+            n = max(0, math.ceil(count) if jaq else math.floor(count))
             record = {"xs": items, "n": count}
-            for op, wanted in [("skip", items[n:]), ("limit", items[:n]), ("nth", items[n:n+1])]:
+            for op, wanted in [("skip", items[n:]), ("limit", items[:max(0, math.ceil(count))]),
+                               ("nth", items[n:n+1])]:
+                if count < 0 and not jaq:
+                    msg = f"{op} doesn't support negative " + ("indices" if op == "nth" else "count")
+                    yield f"[try {op}(.n; .xs[]) catch .]", record, [msg]
+                    yield f"[try path({op}(.n; .xs[])) catch .]", record, [msg]
+                    continue
                 yield f"[{op}(.n; .xs[])]", record, wanted
                 yield f"[path({op}(.n; .xs[]))]", record, [["xs", j] for j in wanted]
         yield "[path(recurse(.[]?))]", items, [[]] + [[j] for j in items]
         yield "[path(until(isnumber;.[]))]", items, [[j] for j in items]
         yield "[path(while(isarray;.[]))]", items, [[]]
 
-    # nth(n; g) takes the first successful skip, even when n is a generator.
+    # jq restarts the generator for each index. jaq stops at the first success.
     # An indexed assignment applies every parameter binding to the last state.
     for size in range(1, 25):
         xs = list(range(size))
         for ids in ([], [0, 0], [size - 1, 0], [size, 0, 1], [size, size + 1]):
             record = {"xs": xs, "ids": ids}
-            first = [i for i in ids if i < size][:1]
-            yield "[nth(.ids[]; .xs[])]", record, first
-            yield "[path(nth(.ids[]; .xs[]))]", record, [["xs", i] for i in first]
             valid = [i for i in ids if i < size]
+            selected = valid[:1] if jaq else valid
+            yield "[nth(.ids[]; .xs[])]", record, selected
+            yield "[path(nth(.ids[]; .xs[]))]", record, [["xs", i] for i in selected]
             changed = xs.copy()
             for i in valid:
                 changed[i] += 1
@@ -113,18 +122,19 @@ def cases():
         ("[1,2] | (select(true,true) | .[0]) += 1", [3,2]),
         ("[1,2] | (if true,true then .[0] else . end) |= empty", []),
         ("[1,2] | [path(label $x | .[],break $x,.)]", [[0], [1]]),
-        ("[limit(null;error)]", []),
+        ("[limit(null;error)]", []) if jaq else
+        ("[try limit(null;error) catch .]", ["limit doesn't support negative count"]),
         ('try (1 + "a") catch .', 'cannot calculate 1 + "a"'),
-        ("try .[1:2] catch .", "cannot use null as rangeable (array or string)"),
         ("[limit(4; 1 | recurse(., error))]", [1] * 4),
         ("[limit(2; [1,2] | recurse(.[]?,error))]", [[1, 2], 1]),
         ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
         ("[limit(0;error)]", []),
-        ("[nth(-1;4,5,6)]", [4]),
+        ("[nth(-1;4,5,6)]", [4]) if jaq else
+        ("[try nth(-1;4,5,6) catch .]", ["nth doesn't support negative indices"]),
         ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
-        ("[null,2] | [path(.[] // .)]", [[0], [1]]),
+        ("[null,2] | [path(.[] // .)]", [[0], [1]] if jaq else [[1]]),
         ("{a:1} | path(.b // .a)", ["a"]),
-        ("[1,2,3] | nth({start:1})", [2, 3]),
+        ("[1,2,3] | nth({start:1,end:null})", [2, 3]),
         ("[0] | .[9223372036854775808]", None),
         ("[0,1] | [try (.[] | if .==0 then error else . end) catch 9]", [9]),
         ("try (error(41) = 1) catch . + 1", 42),
@@ -133,7 +143,6 @@ def cases():
         ("def f(a): 2 as $x | a; 7 as $x | f($x)", 7),
         ("{(true):1,(false):2} == {(false):2,(true):1}", True),
         ("({(1):{a:1}} * {(1):{b:2}}) | .[1]", {"a": 1, "b": 2}),
-        ("{(1):2,(3):4} | pick(.[1]) | to_entries", [{"key": 1, "value": 2}]),
         ('{a:1}.[("a"|tobytes)]', 1),
         ('("a"|tobytes)*3 | tostring', "aaa"),
         ("def loop($n): if $n==0 then . else loop($n-1) end; 7|loop(50000)", 7),
@@ -143,6 +152,8 @@ def cases():
 
 def jq_cases():
     # Check jq-only expectations separately from the jaq comparisons.
+    yield "try .[1:2] catch .", None, None
+    yield "try .[{}] catch .", [1], "Array/string slice indices must be integers"
     for record in slice_records():
         yield 'try (.s[.i:.j] = "☀" | .s) catch .', record, "Cannot update string slices"
     obj = {"x": 1, "y": 2}
@@ -205,11 +216,24 @@ if __name__ == "__main__":
     for code, value, expected in cases():
         groups[code].append((value, expected))
     check(args.program, groups)
+    # jq rejects non-string object keys. With an XJON source the first
+    # numeric path component still builds an array as in setpath.
+    numeric = "{(1):2,(3):4} | pick(.[1]) | to_entries"
+    check(args.program, {numeric: [(None, [{"key": 0, "value": None}, {"key": 1, "value": 2}])]})
+    if args.jq:
+        check(args.jq, {code: pairs for code, pairs in groups.items()
+                        if any(token in code for token in ("limit(.", "skip(.", "nth(.", "nth(-", "limit(null"))})
     if args.reference:
+        groups = defaultdict(list)
+        for code, value, expected in cases(jaq=True):
+            groups[code].append((value, expected))
         for record in slice_records():
             chars = list(record["s"])
             chars[record["i"]:record["j"]] = "☀"
             groups['.s[.i:.j] = "☀" | .s'].append((record, "".join(chars)))
+        groups["try .[1:2] catch ."].append((None, "cannot use null as rangeable (array or string)"))
+        groups["[1,2,3] | nth({start:1})"].append((None, [2, 3]))
+        groups[numeric].append((None, [{"key": 1, "value": 2}]))
         check(args.reference, groups)
         check(args.reference, {"[input,inputs,1]": [(None, [1])]})
     specific = defaultdict(list)

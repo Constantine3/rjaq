@@ -39,7 +39,7 @@ pub(super) fn single_key(expr: &Expr, env: &Env) -> bool {
                     | "isnan" | "isinfinite" | "isfinite" | "isnormal"
                     | "input" | "first" | "last" | "length" | "utf8bytelength" | "tonumber"
                     | "tostring" | "floor" | "ceil" | "round" | "abs" | "keys" | "keys_unsorted", 0)
-                    | ("first" | "last", 1) | ("nth", 2)
+                    | ("first" | "last", 1)
             )
         }
         Expr::Path(base, steps) => single_key(base, env) && steps.iter().all(|step| {
@@ -445,17 +445,6 @@ fn byte_slice_update_keeps_the_selection_and_result_binary() {
     assert!(matches!(results.as_slice(), [Value::Bytes(b)] if b == b"Ax\0\"\xffZ"));
 }
 
-fn lookup(step: &Step, v: &Value, k: &Value, emit: &mut Emit<'_>) -> Flow {
-    if step.range && !sequence(v) {
-        return if step.optional {
-            Ok(())
-        } else {
-            Err(format!("cannot use {} as rangeable (array or string)", stringify(v)).into())
-        };
-    }
-    select(v, k, step.optional, emit)
-}
-
 fn index_error(v: &Value, k: &Value) -> Signal {
     stream::index_error(v, k).into()
 }
@@ -493,7 +482,7 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
             return emit(&Value::array(crate::builtins::indices(v, k)?))
         }
         (_, Value::Object(_) | Value::Map(_)) if sequence(v) => {
-            let range = match index::Slice::parse(k) {
+            let range = match index::Slice::parse(k, v) {
                 Ok(r) => r,
                 Err(_) if optional => return Ok(()),
                 Err(e) => return Err(e.into()),
@@ -593,7 +582,7 @@ pub(super) fn walk(steps: &[Step], keys: &[Value], v: &Value, emit: &mut Emit<'_
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut |_, x| next(x))
     } else {
-        lookup(step, v, key, &mut next)
+        select(v, key, step.optional, &mut next)
     }
 }
 
@@ -637,15 +626,18 @@ fn walk_trace(
     if matches!(step.lookup, Lookup::Each) {
         entries(v, step.optional, &mut next)
     } else {
-        lookup(step, v, key, &mut |x| next(key, x))
+        select(v, key, step.optional, &mut |x| next(key, x))
     }
 }
 
-fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
+fn descend(v: &Value, depth: usize, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
     emit(p, v)?;
     entries(v, true, &mut |k, x| {
+        let Some(next) = calls::next_depth(depth) else {
+            return Err(calls::DEPTH_ERROR.to_string().into());
+        };
         p.push(k.clone());
-        let r = descend(x, p, emit);
+        let r = descend(x, next, p, emit);
         p.pop();
         r
     })
@@ -654,55 +646,104 @@ fn descend(v: &Value, p: &mut Vec<Value>, emit: &mut Trace<'_>) -> Flow {
 // A computed accumulator may no longer designate a place in the input.
 type Possible<'a> = dyn FnMut(Option<&[Value]>, &Value) -> Flow + Drop + std::marker::Unconditional + 'a;
 
-fn invalid_fold(value: &Value) -> Signal {
-    format!("Invalid path expression with result {}", stringify(value)).into()
+// A borrowed binding or a shared container can still refer to the
+// original position. Comparing values by content would allow a freshly
+// constructed object to overwrite an unrelated, equal input.
+fn same_position(a: &Value, b: &Value) -> bool {
+    if std::ptr::eq(a, b) { return true; }
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => std::rc::Rc::ptr_eq(x, y),
+        (Value::Object(x), Value::Object(y)) => std::rc::Rc::ptr_eq(x, y),
+        (Value::Map(x), Value::Map(y)) => std::rc::Rc::ptr_eq(x, y),
+        _ => false,
+    }
 }
 
-#[unconfined]
-fn fold_position(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Possible<'_>) -> Flow {
-    let constructed = match expr {
+fn invalid_fold(value: &Value) -> Signal {
+    format!("Invalid path expression with result {}", crate::json::preview(value)).into()
+}
+
+// These expressions produce values. They do not acquire a path just
+// because an object, a string or an array is structurally equal to the
+// value at the original position. Local function definitions take precedence.
+pub(super) fn constructed(expr: &Expr, env: &Env) -> bool {
+    match expr {
         Expr::Literal(_) | Expr::Binary(..) | Expr::Neg(_) | Expr::Logic(..) | Expr::Collect(_)
             | Expr::Interpolate(..) | Expr::Object(_) | Expr::Var(_) => true,
         Expr::Call(n, args) if !env.shadows(n, args.len()) =>
-            matches!(n.as_str(), "map" | "map_values" | "length" | "type" | "keys" | "keys_unsorted"),
+            matches!(n.as_str(), "map" | "map_values" | "reverse" | "length" | "type" | "keys"
+                | "keys_unsorted" | "input" | "inputs"),
         _ => false,
-    };
-    if constructed {
-        return eval(expr, input, env, &mut |v| {
-            let same = matches!((v, input), (Value::Null, Value::Null))
-                || matches!((v, input), (Value::Bool(x), Value::Bool(y)) if x == y);
-            emit(same.then_some(p), v)
-        });
     }
-    if let Expr::Pipe(l, r) = expr {
-        return fold_position(l, input, env, p, &mut |path, v| match path {
-            Some(path) => fold_position(r, v, env, path, emit),
-            None => unrooted(r, v, env, &mut |x| emit(None, x)),
-        });
-    }
-    trace(expr, input, env, p, &mut |path, v| emit(Some(path), v))
 }
 
-fn invalid_access(input: &Value, step: &Step, key: &Value) -> Signal {
-    let action = if matches!(step.lookup, Lookup::Each) {
-        format!("iterate through {}", stringify(input))
-    } else {
-        format!("access element {} of {}", stringify(key), stringify(input))
-    };
-    format!("Invalid path expression near attempt to {}", action).into()
-}
+type Located<'a> = dyn FnMut(Option<(&[Value], &Value)>, &Value) -> Flow
+    + Drop + std::marker::Unconditional + 'a;
 
 #[unconfined]
-fn unrooted(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
-    if let Expr::Path(base, steps) = expr && let Some(step) = steps.first() {
+fn fold_position(
+    expr: &Expr, input: &Value, env: &Env, origin: Option<(&[Value], &Value)>,
+    emit: &mut Possible<'_>,
+) -> Flow {
+    locate(expr, input, env, origin, &mut |saved, v| {
+        let path = saved.and_then(|(p, at)| same_position(at, v).then_some(p));
+        emit(path, v)
+    })
+}
+
+// Keep the last selected position and its value even across a temporary
+// calculation. The next filter may return that exact value via a binding.
+// Only a real selection changes the position. Pipe grouping is immaterial.
+#[unconfined]
+fn locate(
+    expr: &Expr, input: &Value, env: &Env, origin: Option<(&[Value], &Value)>,
+    emit: &mut Located<'_>,
+) -> Flow {
+    if let Expr::Alt(left, right) = expr {
+        let mut found = false;
+        locate(left, input, env, origin, &mut |saved, value| {
+            if !truthy(value) { return Ok(()); }
+            found = true;
+            emit(saved, value)
+        })?;
+        return if found { Ok(()) } else { locate(right, input, env, origin, emit) };
+    }
+    if let Expr::Comma(left, right) = expr {
+        locate(left, input, env, origin, emit)?;
+        return locate(right, input, env, origin, emit);
+    }
+    if let Expr::Pipe(l, r) = expr {
+        return locate(l, input, env, origin, &mut |saved, v| locate(r, v, env, saved, emit));
+    }
+    if let Expr::Path(base, steps) = expr {
         return bind_indices(steps, input, env, &[], &mut |keys| {
-            eval(base, input, env, &mut |v| {
+            fold_position(base, input, env, origin, &mut |path, v| {
+                if let Some(path) = path {
+                    return walk_trace(steps, keys, v, &mut path.to_vec(), &mut |p, x| {
+                        emit(Some((p, x)), x)
+                    });
+                }
+                let Some(step) = steps.first() else { return Err(invalid_fold(v)); };
                 let (key, _) = next_key(keys)?;
                 Err(invalid_access(v, step, key))
             })
         });
     }
-    eval(expr, input, env, emit)
+    if let Some((p, at)) = origin && same_position(at, input) && !constructed(expr, env) {
+        return trace(expr, input, env, p, &mut |path, v| emit(Some((path, v)), v));
+    }
+    eval(expr, input, env, &mut |v| emit(origin, v))
+}
+
+fn invalid_access(input: &Value, step: &Step, key: &Value) -> Signal {
+    let action = if matches!(step.lookup, Lookup::Each) {
+        format!("iterate through {}", crate::json::preview(input))
+    } else {
+        format!("access element {} of {}", crate::json::preview(key), crate::json::preview(input))
+    };
+    format!("Invalid path expression near attempt to {}", action).into()
 }
 
 // Backtracking into the generator restores the seed's path, not a
@@ -731,14 +772,14 @@ fn trace_fold(
                         (Some(path), Some(project)) => trace(project, x, ctx, path, emit)?,
                         (Some(path), None) => emit(path, x)?,
                         (None, Some(project)) =>
-                            unrooted(project, x, ctx, &mut |y| Err(invalid_fold(y)))?,
+                            fold_position(project, x, ctx, None, &mut |_, y| Err(invalid_fold(y)))?,
                         (None, None) => return Err(invalid_fold(x)),
                     }
                 }
                 Ok(())
             };
-            if rooted { fold_position(step, &carry, ctx, p, &mut accept) }
-            else { unrooted(step, &carry, ctx, &mut |x| accept(None, x)) }
+            if rooted { fold_position(step, &carry, ctx, Some((p, &carry)), &mut accept) }
+            else { fold_position(step, &carry, ctx, None, &mut accept) }
         })?;
         carry = next;
         rooted = keep;
@@ -758,34 +799,23 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
     }
     match expr {
         Expr::Id => emit(p, input),
-        Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) => {
-            fold_position(expr, input, env, p, &mut |path, v| match path {
+        _ if matches!(expr, Expr::Pipe(..) | Expr::Path(..) | Expr::Alt(..)) || constructed(expr, env) => {
+            fold_position(expr, input, env, Some((p, input)), &mut |path, v| match path {
                 Some(path) => emit(path, v),
                 None => Err(invalid_fold(v)),
             })
         }
         Expr::Empty => Ok(()),
-        Expr::Alt(l, r) => trace(alternative(l, r, input, env)?, input, env, p, emit),
-        Expr::Pipe(l, r) => trace(l, input, env, p, &mut |path, x| {
-            trace(r, x, env, path, emit)
-        }),
         Expr::Comma(l, r) => {
             trace(l, input, env, p, emit)?;
             trace(r, input, env, p, emit)
-        }
-        Expr::Path(base, steps) => {
-            bind_indices(steps, input, env, &[], &mut |keys| {
-                trace(base, input, env, p, &mut |path, v| {
-                    walk_trace(steps, keys, v, &mut path.to_vec(), emit)
-                })
-            })
         }
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
             bind(pat, v, env, &mut |ctx| trace(body, input, ctx, p, emit))
         }),
         Expr::Def(defs, body) => trace(body, input, &env.push(Binding::Functions(defs)), p, emit),
         Expr::Fold(each, values, pat, args) => {
-            fold_position(argument(args, 0)?, input, env, p, &mut |path, x| {
+            fold_position(argument(args, 0)?, input, env, Some((p, input)), &mut |path, x| {
                 trace_fold(values, input, *each, pat, args, x, env, path, emit)
             })
         }
@@ -802,15 +832,17 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 downstream = status.is_err();
                 status
             });
-            match r {
-                Err(Signal::Diagnostic((_, s), _)) if !downstream => {
-                    eval(catch, &Value::Str(s), env, &mut |x| Err(invalid(x)))
-                }
-                Err(Signal::Error(v)) if !downstream => {
-                    eval(catch, &v, env, &mut |x| Err(invalid(x)))
-                }
-                result => result,
-            }
+            // A handler runs on the error value. It has no path into
+            // the original document, even if an error object has keys.
+            let fault = match r {
+                Err(Signal::Diagnostic((_, s), _)) if !downstream => Value::Str(s),
+                Err(Signal::Error(v)) if !downstream => v,
+                result => return result,
+            };
+            fold_position(catch, &fault, env, Some((p, input)), &mut |path, x| match path {
+                Some(path) => emit(path, x),
+                None => Err(invalid_fold(x)),
+            })
         }
         Expr::If(cases, other) => trace_if(cases, other, input, env, p, emit),
         Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(), "first" | "last") => {
@@ -838,25 +870,30 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 })
             })
         }
-        Expr::Call(name, args) if args.len() == 1 && matches!(name.as_str(), "first" | "last") => {
-            let mut last = None;
+        Expr::Call(name, args) if args.len() == 1 && name == "first" => {
             let id = env.id()?;
             let status = trace(argument(args, 0)?, input, env, p, &mut |path, x| {
-                if name == "first" {
-                    emit(path, x)?;
-                    return Err(Signal::Stop(id));
-                }
-                last = Some((path.to_vec(), x.clone()));
-                Ok(())
+                emit(path, x)?;
+                Err(Signal::Stop(id))
             });
-            calls::stopped(status, id)?;
-            if let Some((path, x)) = last {
-                emit(&path, &x)?;
+            calls::stopped(status, id)
+        }
+        Expr::Call(name, args) if args.len() == 1 && name == "last" => {
+            // last(g) saves a value and exhausts g. Its descendant
+            // paths are no longer in scope when that value is returned.
+            let mut last = None;
+            fold_position(argument(args, 0)?, input, env, Some((p, input)), &mut |origin, x| {
+                last = Some((origin.is_some_and(|path| path.len() == p.len()), x.clone()));
+                Ok(())
+            })?;
+            match last {
+                Some((true, x)) => emit(p, &x),
+                Some((false, x)) => Err(invalid_fold(&x)),
+                None => Ok(()),
             }
-            Ok(())
         }
         Expr::Call(name, args) if matches!(name.as_str(), ".." | "recurse") && args.is_empty() => {
-            descend(input, &mut p.to_vec(), emit)
+            descend(input, env.runtime.call_depth.get(), &mut p.to_vec(), emit)
         }
         Expr::Call(name, args) if name.as_str() == "select" && args.len() == 1 => {
             eval(argument(args, 0)?, input, env, &mut |x| {
@@ -870,41 +907,41 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
         Expr::Call(name, args)
             if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
         {
-            let end = env.id()?;
-            let status = eval(argument(args, 0)?, input, env, &mut |n| {
-                let mut left = ops::count(n)?;
+            eval(argument(args, 0)?, input, env, &mut |n| {
+                let mut count = ops::window(name, n)?;
                 let limit = name == "limit";
-                if limit && left == 0 {
+                if limit && matches!(count, ops::Window::Steps(0)) {
                     return Ok(());
                 }
                 let id = env.id()?;
                 let r = trace(argument(args, 1)?, input, env, p, &mut |path, v| {
-                    let (next, send) = crate::quota::step(left, !limit);
-                    left = next;
+                    let left = match &mut count {
+                        ops::Window::Steps(n) => n,
+                        ops::Window::OnItem(message) => return Err(message.clone().into()),
+                    };
+                    let (next, send) = crate::quota::step(*left, !limit);
+                    *left = next;
                     if send {
                         emit(path, v)?;
                     }
-                    if name == "nth" && send {
-                        Err(Signal::Stop(end))
-                    } else if limit && left == 0 {
+                    if (name == "nth" && send) || (limit && next == 0) {
                         Err(Signal::Stop(id))
                     } else {
                         Ok(())
                     }
                 });
                 calls::stopped(r, id)
-            });
-            calls::stopped(status, end)
+            })
         }
         Expr::Call(name, args) if name == "recurse" && !args.is_empty() => {
             emit(p, input)?;
             trace(argument(args, 0)?, input, env, p, &mut |path, x| {
                 if args.len() == 1 {
-                    return trace(expr, x, env, path, emit);
+                    return calls::descend(env, &mut || trace(expr, x, env, path, emit));
                 }
                 eval(argument(args, 1)?, x, env, &mut |ok| {
                     if truthy(ok) {
-                        trace(expr, x, env, path, emit)
+                        calls::descend(env, &mut || trace(expr, x, env, path, emit))
                     } else {
                         Ok(())
                     }
@@ -918,7 +955,7 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
                 }
                 if truthy(test) == (name == "while") {
                     trace(argument(args, 1)?, input, env, p, &mut |path, x| {
-                        trace(expr, x, env, path, emit)
+                        calls::descend(env, &mut || trace(expr, x, env, path, emit))
                     })?;
                 }
                 Ok(())
@@ -968,21 +1005,16 @@ pub(super) fn paths(
     emit: &mut Emit<'_>,
 ) -> Flow {
     if name == "pick" {
-        let mut result = Value::object(Vec::new());
+        // jq starts at null. Apply paths in source order so the first
+        // index selects the container and later paths see earlier edits.
+        let mut result = Value::Null;
         trace(argument(args, 0)?, input, env, &[], &mut |path, v| {
-            let mut leaf = v.clone();
-            for key in path.iter().rev() {
-                let mut obj = Value::object(Vec::new());
-                json::insert(&mut obj, key.clone(), leaf);
-                leaf = obj;
-            }
-            result = ops::binary(Op::Mul, &result, &leaf)?;
-            Ok(())
+            edits::edit(&mut result, path, Some(v), env)
         })?;
         return emit(&result);
     }
     if name == "paths" {
-        return descend(input, &mut Vec::new(), &mut |p, x| {
+        return descend(input, env.runtime.call_depth.get(), &mut Vec::new(), &mut |p, x| {
             if p.is_empty() {
                 return Ok(());
             }
