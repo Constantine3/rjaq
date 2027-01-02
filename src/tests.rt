@@ -1722,6 +1722,16 @@ fn join_separator_only_applies_between_items() {
 
 #[test]
 #[unconfined]
+fn repeat_uses_nonnegative_counts_and_rejects_oversized_strings() {
+    check(r#"[. * 0, 0 * ., . * -0.1, . * 0.9, 2.1 * ., . * nan]"#,
+          r#""雪""#, &[r#"["","",null,"","雪雪",null]"#]);
+    check(r#"[try (. * 1e30) catch ., try (infinite * .) catch .]"#,
+          r#""abc""#, &[r#"["Repeat string result too long","Repeat string result too long"]"#]);
+    check(r#"["" * infinite, "" * -1, . * 1]"#, r#""x""#, &[r#"["",null,"x"]"#]);
+}
+
+#[test]
+#[unconfined]
 fn repeat_outside_machine_integer_range() {
     check(
         r#"[. * "x", ("b"|tobytes) * ., . * ("%FF"|@urid), "" * (-.)]"#,

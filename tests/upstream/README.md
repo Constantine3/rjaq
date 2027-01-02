@@ -99,7 +99,7 @@ replaying a copy of the manual with `--run-tests`.
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
 `jaq_match`, and requires the exact status, stdout and stderr from one
-of [98 pinned jq controls](../jq/cases.jsonl) or the
+of [100 pinned jq controls](../jq/cases.jsonl) or the
 [four extension cases](extensions.jsonl). Shell tests retain their merged
 output stream. The jq controls use a final newline to avoid the
 [line-zero bug](../../docs/compatibility.md#upstream-bugs). The jaq bridge

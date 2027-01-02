@@ -31,7 +31,8 @@ class Compatibility(unittest.TestCase):
         for kind in ("builtin", "if"):
             self.assertEqual(cases[f"probe.select/{kind}/halt-eof"][3][:2], [5, "42\n"])
         self.assertNotIn("probe.select/builtin/read", gaps)
-        self.assertEqual(cases[replay.COMPILE_ONLY][2], "")
+        self.assertEqual(cases[jq_source.LARGE_REPEAT][2:], ("", [0, "", ""]))
+        self.assertEqual(cases[jq_source.REPEAT_INPUT][2:], ('"abc"\n', [0, '"Repeat string result too long"\n', ""]))
 
     def test_queue_examples_must_target_jq(self):
         cases, _ = replay.load()
@@ -117,7 +118,7 @@ class Compatibility(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "official jq"):
                 replay.main()
         with self.assertRaisesRegex(ValueError, "source fixtures"):
-            jq_source.verify(self.root, None, {}, replay.DATA, {}, replay.COMPILE_ONLY)
+            jq_source.verify(self.root, None, {}, replay.DATA, {})
         (self.root / "modules.json").write_text(json.dumps({"../outside": "bad"}))
         with self.assertRaisesRegex(ValueError, "Invalid module"):
             replay.modules(self.root, self.root)
@@ -128,7 +129,8 @@ class Compatibility(unittest.TestCase):
         for group in replay.STUDIES:
             self.assertLessEqual(set(audit[group]), {k for k in cases if replay.family(k) == group})
         self.assertEqual(audit["settings"], replay.ENV)
-        self.assertEqual(audit["large_output"]["case"], replay.COMPILE_ONLY)
+        self.assertEqual(audit["large_output"]["case"], replay.LARGE_REPEAT)
+        self.assertEqual(cases[jq_source.REPEAT_INPUT][2:], (audit["large_output"]["stdin"], audit["large_output"]["jq"]))
         self.assertEqual(audit["large_output"]["rjaq"][1]["size"], 3_000_000_003)
         with self.assertRaisesRegex(ValueError, "archived rjaq"):
             replay.replay_audit(cases, self.root, Path(__file__), None, self.root)
@@ -154,6 +156,37 @@ class Compatibility(unittest.TestCase):
                               (tree("other", "Error: bad\n"), tree("other", "jq: error (at <stdin>:1): bad\n"))):
             with self.assertRaisesRegex(ValueError, "New or changed"):
                 delta.retain_jq(before, after)
+
+    def test_large_repeat_always_runs_alongside_the_frozen_empty_input(self):
+        data = self.root / "jq"
+        shutil.copytree(replay.DATA, data)
+        path = data / "cases.jsonl"
+        original = path.read_text()
+        for value in ('""', '"abc"', '"ab"'):
+            rows = [json.loads(line) for line in original.splitlines()]
+            case = next(row for row in rows if row[0] == jq_source.REPEAT_INPUT)
+            if value == '"abc"':
+                case[4][1] = ""
+            else:
+                case[3] = value + "\n"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            with self.assertRaisesRegex(ValueError, "large repetition"):
+                replay.load(data)
+
+    def test_large_repeat_has_an_address_space_limit_in_the_child_only(self):
+        path = self.root / "limits"
+        path.write_text("#!/usr/bin/python3\nimport resource\n"
+                        "print(resource.getrlimit(resource.RLIMIT_AS)[0])\n"
+                        "print(resource.getrlimit(resource.RLIMIT_CORE)[0])\n")
+        path.chmod(0o755)
+        resource = replay.resource
+        before = resource.getrlimit(resource.RLIMIT_AS)
+        case = replay.load()[0][jq_source.REPEAT_INPUT]
+        observed = replay.observe(path, jq_source.REPEAT_INPUT, case, self.root)
+        soft = before[0]
+        cap = 384 << 20
+        self.assertEqual(observed, [0, f"{cap if soft == resource.RLIM_INFINITY else min(soft, cap)}\n0\n", ""])
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_AS), before)
 
     def test_fixed_break_is_bound_to_the_original_product(self):
         cases, gaps, modules = delta.JQ_INPUTS
