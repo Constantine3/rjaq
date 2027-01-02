@@ -111,7 +111,8 @@
       "stable-releases",
       "requesting-json-workers",
       "timing-ordered-jsonl-workers",
-      "updating-counters-in-a-fold"
+      "updating-counters-in-a-fold",
+      "keeping-direct-overwrites-in-a-fold"
     ],
     "docs/benchmark-history/event-paths.md": [
       "signed-components-of-event-paths",
@@ -611,6 +612,11 @@
     "updating-counters-in-a-fold": [
       2,
       "docs/benchmarks/counter-updates.jsonl"
+    ],
+    "keeping-direct-overwrites-in-a-fold": [
+      2,
+      "docs/benchmarks/direct-overwrite.jsonl",
+      "docs/benchmarks/fold-counters.jsonl"
     ]
   },
   "incoming": {
@@ -618,6 +624,7 @@
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
       "#updating-counters-in-a-fold",
+      "#keeping-direct-overwrites-in-a-fold",
       "#choosing-comparison-tools",
       "#keeping-space-for-conditional-counts",
       "#counting-outcomes-under-a-grouping-budget",

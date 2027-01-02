@@ -237,3 +237,5 @@ docs/benchmarks/pre-beta-2026-12-30/stable.jsonl	341125	01cd460f97c50d50d7adf74a
 docs/benchmarks/pre-beta-2026-12-30/stable-tools.json	104747	4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b
 docs/benchmarks/duckdb-probes-2027-01-02.json	14611	05be5e2a2154721dce9d573908b286d521723cea1ed517ec94f94475a708c01d
 docs/benchmarks/counter-updates.jsonl	13019	96e92d0dc150d968f9b45373c696551fefd84f51e6b0910d70fc5223240dea72
+docs/benchmarks/direct-overwrite.jsonl	12965	5371bbca685db0180aac598af5fe5bf7c9195d08d1c86d8eb60c6dc16eb7baa5
+docs/benchmarks/fold-counters.jsonl	13007	42c151b47c6288d6c9c5342d35fad518341383cffdd7f4a944f6d81f4da75a90

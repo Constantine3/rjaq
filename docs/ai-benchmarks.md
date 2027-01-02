@@ -556,3 +556,32 @@ python3 scripts/measure_logs.py counters --jq "$JQ" \
   --before "$BEFORE" 1c018ae5b5a9ad63043019ae440aac22903ba889 \
   --after "$AFTER" 400469a6e068141ee72136f06529a2f6c3dc386a
 ```
+
+## Keeping direct overwrites in a fold
+
+We restored the single-key assignment route, skipping the old value
+lookup on an overwrite. On 2027-01-02 we used the same counter fixture,
+single CPU, five measured trials, warm-ups and jq checks described
+above. Each pair shows the median before and after the change.
+
+| Comparison and case | Wall (ms) | First result (ms) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| Intermediate to final, unique | 10.27 → 8.98 | 10.10 → 8.81 | 4,668 → 4,668 |
+| Intermediate to final, nested | 12.56 → 12.68 | 12.39 → 12.52 | 8,536 → 8,544 |
+| Intermediate to final, repeat | 94.90 → 81.83 | 94.51 → 81.57 | 2,620 → 2,620 |
+| Intermediate to final, assign | 91.49 → 59.07 | 90.82 → 58.74 | 2,620 → 2,620 |
+| Original to final, unique | 677.46 → 9.47 | 677.09 → 9.27 | 9,248 → 4,668 |
+| Original to final, nested | 728.71 → 13.15 | 728.38 → 12.97 | 10,440 → 8,536 |
+| Original to final, repeat | 209.94 → 82.59 | 208.67 → 82.21 | 2,868 → 2,620 |
+| Original to final, assign | 61.83 → 59.68 | 61.55 → 59.33 | 2,612 → 2,620 |
+
+In the [intermediate comparison](benchmarks/direct-overwrite.jsonl)
+the nested case was 0.12 ms slower and used 8 KiB more peak RSS.
+In the [full comparison](benchmarks/fold-counters.jsonl) direct assignment
+still used 8 KiB more peak RSS. Treat small differences as observations
+on this host. Neither run measures memory for a fixed grouping budget.
+
+Repeat the previous command with `--after` set to the verified binary
+at `ef4b7110e17c3099e1d38ccf6519f62215060a43` and that full revision.
+Use `400469a` and `1c018ae` respectively for the two earlier builds,
+with the full revisions above.
