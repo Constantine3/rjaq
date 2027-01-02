@@ -1,5 +1,6 @@
 """Exercise the PR job in an isolated tree with deliberately broken inputs."""
 
+import argparse
 from collections import Counter
 import importlib
 import json
@@ -388,11 +389,6 @@ def verify_gnu_time():
     raise SystemExit(2)
 
 
-# Check the measurement tool before any offline suite starts.
-if __name__ == "__main__":
-    verify_gnu_time()
-
-
 def check_differential_failure(work):
     program = work / "mismatch"
     program.write_text("""#!/bin/sh
@@ -634,7 +630,7 @@ def check_benchmarks(work, check):
 def dispatch(tests, steps):
     steps = tuple(steps)
     # ci_checks is this entry point.
-    # CI runs release_checks in its own step.
+    # Full CI runs release_checks after this dispatcher.
     separate = {"ci_checks.py", "release_checks.py"}
     inventory = {path.name for path in tests.glob("*_checks.py") if path.is_file()}
     counts = Counter(step for step in steps if isinstance(step, str))
@@ -722,13 +718,10 @@ def offline_steps(work):
         check_limit_replays(work)
         check_planner_failure(work)
 
-    def check_demo():
-        subprocess.run([sys.executable, "scripts/readme_demo.py", "--check"], cwd=ROOT, check=True)
-
     # Only explicitly named files run. Keep in-process checks in their original order.
     return (
         "merge_queue_checks.py", "dispatch_checks.py",
-        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_jq_policy, check_release_runbook,
+        check_core_timings, check_portable_doc_paths, check_product,
         "planner_checks.py", "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
         check_floating_answers,
         "jq_compatibility_checks.py",
@@ -739,17 +732,50 @@ def offline_steps(work):
         "benchmark_history_checks.py", "benchmark_sections_checks.py", "doc_lengths_checks.py",
         "contract_checks.py", "semantic_coverage_checks.py", "printed_rules_checks.py",
         "retention_checks.py", "peer_build_checks.py", "verify_checks.py",
-        check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures, check_demo,
+        check_inputs, "native_checks.py", "native_loss_checks.py", replay_failures,
         "release_branch_checks.py", "release_ci_checks.py", "release_bench_checks.py",
         "upgrade_checks.py", "bench_ai.py", "bench_queries.py", "survey_checks.py",
         "jsonl_first_result_checks.py", "streaming_paths.py", "upstream/test_log.py",
     )
 
 
-def main():
+def tools_changed(event, root=ROOT):
+    # contract_delta.py validates the event and first parent in the preceding
+    # step. Count both sides of a rename, including deletions out of scripts/.
+    if event not in ("pull_request", "push"):
+        return True
+    return bool(subprocess.check_output([
+        "git", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "HEAD^1", "HEAD", "--",
+        ".github", ".bazel*", "*.bazel*", "scripts", ":(exclude)scripts/contract-baseline.tsv",
+        "tests/*_checks.py", "tests/upgrade*.py", "tests/bench*.py", "tests/discovery.py",
+        "tests/streaming_paths.py", "tests/upstream", "tests/native.py", "tests/semantic_*.py",
+        "tests/jq_compatibility.py", "tests/jq_source.py",
+    ], cwd=root))
+
+
+def check_product():
+    check_maintainer_commands()
+    check_jq_policy()
+    check_release_runbook()
+    subprocess.run([sys.executable, "scripts/readme_demo.py", "--check"], cwd=ROOT, check=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--product", action="store_true", help="check the published examples and policy")
+    mode.add_argument("--ci", action="store_true", help="select suites for the checked GitHub event")
+    args = parser.parse_args(argv)
+    if args.product or (args.ci and not tools_changed(os.environ.get("GITHUB_EVENT_NAME"))):
+        check_product()
+        print("Checked product documentation and examples. No tooling fixtures requested.")
+        return
+    verify_gnu_time()
     with tempfile.TemporaryDirectory(prefix="rjaq-checks-") as tmp:
         dispatch(ROOT / "tests", offline_steps(Path(tmp)))
     print("Checked release evidence, rejected broken fixtures and replayed differential and planner failures")
+    if args.ci:
+        subprocess.run([sys.executable, ROOT / "tests/release_checks.py"], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

@@ -507,17 +507,30 @@ The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
 on every pull request, on pushes to `main` and on manual runs. Confirm both
 jobs pass on the latest commit. A new push cancels superseded runs only
 on the same pull request.
-The `checks` job covers the dialect, README and guide translations, documentation links, charts and
-release metadata. It also rejects broken fixtures and replays a failed
-differential case. It tests the upgrade, benchmark and streaming harnesses
-offline and rejects altered inventory evidence on sealing and repacking.
-Run it without a compiler from the repository root.
+The `checks` job always verifies the dialect, documentation, charts, contract
+inventory, semantic bindings, examples and jq policy. It compares contracts
+against the event's base commit. Reproduce the static checks locally with
 
 ```sh
 ./scripts/ci.sh check
+python3 tests/ci_checks.py --product
+```
+
+[The dispatcher](../tests/ci_checks.py) compares the checked merge or
+push with its first parent. It includes both sides of a rename. Changes
+to workflows, Bazel configuration, scripts or test tools run the full
+offline fixtures. Updating `scripts/contract-baseline.tsv` alone still
+runs the real contract checks. Manual workflow runs and the release CI
+run all fixtures. To reproduce these self-tests locally with GNU time run
+
+```sh
 python3 tests/ci_checks.py
 python3 tests/release_checks.py
 ```
+
+They exercise failure propagation, upgrade and benchmark harnesses,
+contract and proof retention and release evidence. Ordinary product
+changes still run both required jobs, including the actual upgrade tests.
 
 The `core` job uses the [prebuilt compiler](#build) to build the CLI and
 test harness, checks both Rattle verdicts and runs the native tests.

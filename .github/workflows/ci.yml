@@ -26,10 +26,8 @@ jobs:
         run: |
           ./scripts/ci.sh check
           python3 scripts/contract_delta.py --ci
-      - name: Check failure propagation and differential diagnostics
-        run: python3 tests/ci_checks.py
-      - name: Check release metadata, reports and assets
-        run: python3 tests/release_checks.py
+      - name: Check product examples and run affected tool tests
+        run: python3 tests/ci_checks.py --ci
 
   core:
     runs-on: ubuntu-24.04

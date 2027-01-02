@@ -5,8 +5,7 @@ STABLE = "Compare the verified CLI with jq and jaq releases"
 STEPS = {
     "checks": (
         "Check Rattle dialect, translations, roadmap and charts",
-        "Check failure propagation and differential diagnostics",
-        "Check release metadata, reports and assets",
+        "Check product examples and run affected tool tests",
     ),
     "core": (
         "Install the trace tool and pinned upstream test tools",
