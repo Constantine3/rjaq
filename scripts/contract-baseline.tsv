@@ -87,19 +87,10 @@ src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9
 src/builtins/time.rt	named_field	0	4	0	494d4af99e7811a430c0ef789993513e6588c11cf5832b0205b97b67ece3b155
 src/builtins/values.rt	array_item	0	4	1	f15208ba36c4f2f4bf17f6e16c9b8c5d263e8e66ca92b674591d7cb2d8134762
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
-src/cli_formats.rt	check	0	1	1	0f40043aa9c8bee5d5955e0db28152bca99a871b7b07d2837e5d5ed948b18848
-src/cli_formats.rt	check_input	0	1	1	092ef72d80f6d56892c5448d417bd54909544935975933987b21ad0c6b5d9d8b
-src/cli_formats.rt	infer	0	1	1	0f32b01b6b4ea45ef763ee2fa26c775bdab84ee8dd894304bc81dfa3262c5b4a
+src/cli_formats.rt	check	0	1	1	80acc7444b3702a733d6e3d5dd6aab5e8205ab22d8690c9ff412ed19b20269b7
+src/cli_formats.rt	check_input	0	1	1	bfed609c18ffdc3eefb8a33c874d7217a0ae1db626834979a5d6782fb2d8473f
+src/cli_formats.rt	infer	0	1	1	e148ce5228e1a9734174bd925f6b42d470ff48e7d05b73f6c20985c18fb1c7bb
 src/cli_formats.rt	whole_text	0	1	1	c495fcf5f6907b9de4b90b50bdcdf0f9124e17eb7847079086378a59dc026161
-src/cli_formats/cbor.rt	chunk_action	0	3	1	706952f16f685b9f54c4879583b79ec4fe3d3b44d66c2a3877cefcdef89072b5
-src/cli_formats/cbor.rt	data	0	1	0	ad3600ae653cf4d61856aeedb51c10ac8468ebecb81698983e474102b942bfc6
-src/cli_formats/cbor.rt	header	0	1	0	abfc50d0b0204ecb46ce1b19e8f1b1ef9e3504763ff95f9b281b77c19824aa6b
-src/cli_formats/cbor.rt	signed	0	3	1	f56b5f481c2a76c001233ca8441c7240a60af26d9c43ecaf8fcb65952de37dcb
-src/cli_formats/cbor.rt	significand	0	1	1	9a14d12a2b16202c1bc60cf98502b6ee4234ef1497798f17835235a3eb9541f1
-src/cli_formats/cbor/digits.rt	binary	0	4	1	e07600195595f27e601b9f61e6fa3dee8d175bcd763b8215e8f085e0baea12fb
-src/cli_formats/cbor/digits.rt	decimal	0	6	1	684f7e844d958bbbfccdbb096eee0f610e740c79ea7b3f1616d5a8dc3d539725
-src/cli_formats/cbor/width.rt	decode	0	7	1	629eb1bf1953b48eec272963354de45b7bd67b8c893ce65484a73169906cdde8
-src/cli_formats/cbor/width.rt	encode	0	7	1	c5d24cdf46433a94265b6d728949df5c228ad31156aa314dcb66a06ac793f2c2
 src/cli_formats/rows.rt	escape	0	9	1	47aa3bb0a51d28fd1f1f7199e6be939a37aba71bacdc8397507fafdaa065accc
 src/cli_formats/rows.rt	impl RowLimit::before	0	4	0	8b30fccef6403e654055e1bb660829cabb08f1dcc7d3694fba9d52a204d8f927
 src/cli_formats/rows.rt	impl RowLimit::charge	0	4	0	1599e3111009fb3ecd3590e524a5183fef447b54daae529347d28eb761779216

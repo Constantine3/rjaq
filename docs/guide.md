@@ -91,7 +91,7 @@ press Up then Enter to recall a previous command. This uses terminal line
 editing and lacks rustyline's live editing interface.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
-CBOR, CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
+CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
 spelling through identity filters. Integer addition, subtraction,
 multiplication and remainder promote to arbitrary precision. Floating-point
 operations use binary64.

@@ -234,15 +234,12 @@ fn row_limits_distinguish_incomplete_reads_from_oversized_rows() {
 #[test]
 #[unconfined]
 fn record_read_failure_after_a_value() {
-    let cases: [(&str, &[u8], bool); 8] = [
+    let cases: [(&str, &[u8], bool); 5] = [
         ("json", b"1\n", false),
         ("yaml-stream", b"1\n--- ", true),
         ("csv", b"1\n\"unfinished", false),
         ("tsv", b"1\n2", false),
         ("logfmt", b"a=1\nb=", false),
-        ("cbor", b"\x01", false),
-        ("cbor", b"\x01\x18", true),
-        ("cbor", b"\x01\x62x", false),
     ];
     for (format, data, interrupt_once) in cases {
         let source = FailAfter { data: Cursor::new(data.to_vec()), interrupt_once };
@@ -971,46 +968,6 @@ fn finite_integers_sort_between_infinities() {
              ([infinite, ., -infinite] | sort | map(isinfinite))]"#,
         "null",
         &["[true,true,false,false,true,true,true,[true,false,true]]"],
-    );
-}
-
-#[test]
-#[unconfined]
-fn cbor_requires_single_byte_boolean_and_null() {
-    check("[tobytes | fromcbor]", "[244,245,246]", &["[false,true,null]"]);
-    for raw in ["[248,20]", "[248,21]", "[248,22]"] {
-        check("try (tobytes | fromcbor) catch 42", raw, &["42"]);
-    }
-}
-
-#[test]
-#[unconfined]
-fn cbor_preserves_raw_strings_inside_map_keys() {
-    check(
-        r#"{("%FF"|@urid):1,("%FE"|@urid):2} as $m |
-            [($m|tocbor == ([162,65,255,1,65,254,2]|tobytes)),
-             ($m|tocbor|fromcbor|
-                [length,(keys_unsorted|map(tobytes)),
-                 .[([255]|tobytes)],.[([254]|tobytes)]])]"#,
-        "null",
-        &[r#"[true,[2,[b"\xff",b"\xfe"],1,2]]"#],
-    );
-    check(
-        r#"{([("%FF"|@urid)]):1,([("%FE"|@urid)]):2} as $m |
-            [($m|tocbor == ([162,129,65,255,1,129,65,254,2]|tobytes)),
-             ($m|tocbor|fromcbor|length),
-             ($m|tocbor|fromcbor|.[[([255]|tobytes)]])]
-        "#,
-        "null",
-        &["[true,2,1]"],
-    );
-    check(
-        r#"[{outer:{("%FF"|@urid):1,("�"):2}}|tocbor|fromcbor|.outer|length,
-            (("%FF"|@urid)|tocbor == ([99,239,191,189]|tobytes)),
-            (("é")|tocbor == ([98,195,169]|tobytes)),
-            (([255]|tobytes)|tocbor == ([65,255]|tobytes))]"#,
-        "null",
-        &["[2,true,true,true]"],
     );
 }
 
@@ -2428,7 +2385,7 @@ fn decoded_map_keeps_key_positions_across_duplicate_batches() {
         r#"[length,.tag,.[[1,2]],has([1,2]),has(150),
             (keys_unsorted | [.[0],.[1],.[64],.[-2],.[-1]]),
             ([range(150) as $i | .[$i] == $i+1000] | all),
-            (tocbor | fromcbor | .[149])]"#,
+            .[149]]"#,
         &doc, &[r#"[152,2,4,true,false,["tag",0,63,149,[1,2]],true,1149]"#],
     );
 }

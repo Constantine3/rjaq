@@ -274,8 +274,7 @@ impl Printer {
         let format = self.format.as_str();
         if !matches!(format, "json" | "raw" | "raw0" | "yaml") {
             *result = cli_formats::encode(format, v, true).map_err(RecordError::Format)?;
-            if matches!(format, "csv" | "tsv") || (!self.join && !matches!(format, "cbor" | "toml"))
-            {
+            if matches!(format, "csv" | "tsv") || (!self.join && format != "toml") {
                 result.push(b'\n');
             }
             return Ok((result, b""));

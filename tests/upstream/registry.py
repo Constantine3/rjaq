@@ -14,7 +14,7 @@ import subprocess
 PACKAGES = ("jaq-core", "jaq-std", "jaq-json", "jaq-fmts", "jaq-all", "jaq")
 EXPECTED_NAMES = 235
 EXPECTED_SIGNATURES = 262
-RETIRED = {("fromxml", 0), ("toxml", 0)}
+RETIRED = {("fromxml", 0), ("toxml", 0), ("fromcbor", 0), ("tocbor", 0)}
 
 NATIVE = re.compile(r'\("([@\w]+)",\s*(f|vf|vv|v)\(([0-9]*)\),')
 MATH = re.compile(r'(?:rename\("([\w]+)",\s*)?math::([if]+)_[if]+!\((\w+)\)')

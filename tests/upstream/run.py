@@ -24,9 +24,9 @@ SHELL_DIGEST = "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18
 
 # Review these positions against the complete, digest-pinned corpora above.
 # Numbers count manual blocks or NUL-separated shell snippets from one.
-RETIRED_MANUAL = {444, 445, 579}  # XML
+RETIRED_MANUAL = {442, 444, 445, 579}  # CBOR and XML
 RETIRED_SHELL = {49, 50, 51, 52}  # XML
-MANUAL_REPLAY = "3302757edc1143428de5f4c0e1693b3c41fab33d651f8e309b7dc213da92ab72"
+MANUAL_REPLAY = "8a55fc0ef2cec002405ddd396fbcea884436bc9580a45c408488140a6d37edd9"
 SHELL_REPLAY = "b693bad66aa8c6bb4e46c6f704bbdee42aa4c44787678205cf9d37eb7831fb89"
 
 
@@ -65,12 +65,14 @@ def prepare(work):
         "use bridge::golden as golden_test;\n" + golden[golden.index("macro_rules! test"):]
     )
 
-    formats = work / "jaq-fmts/tests/formats.rs"
-    source = formats.read_text()
-    decode = source[source.index("pub fn decode_hex"):source.index("fn jc(")]
-    cases = source[source.index("#[test]\nfn cbor()"):source.index("#[test]\nfn toml()")]
-    formats.write_text("use std::num::ParseIntError;\n" + decode + cases
-                       + (HERE / "formats.rs").read_text())
+    formats = work / "jaq-fmts/tests"
+    shutil.copy(HERE / "formats.rs", formats)
+    filters = formats / "funs.rs"
+    rows = filters.read_text().splitlines(keepends=True)
+    removed = ("yields!(fromcbor1,", "yields!(fromcbor2,", "yields!(tocbor,")
+    if any(sum(line.startswith(prefix) for line in rows) != 1 for prefix in removed):
+        raise RuntimeError("unexpected pinned format filter tests")
+    filters.write_text("".join(line for line in rows if not line.startswith(removed)))
 
 
 def unit_cases(work):

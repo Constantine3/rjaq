@@ -92,13 +92,10 @@ def groups(jaq_release=False):
         yield ["level=info n=2\nlevel=warn n=3", 'msg="hello world"'], ["fromlogfmt"]
         yield [{"level": "warn", "msg": "a b", "n": 1}], ["tologfmt"]
     yield ["true 1 null", '[[],{"k":1}]', '"hi"'], ["fromjson"]
-    # CBOR encoded as ASCII bytes: unsigned integers, text, a two-value
-    # sequence and a byte string. The encoder is tested independently.
-    yield ["\x00", "\x19\x01\x00", "cabc", "axay", "BaB"], ["fromcbor"]
     yield ["a: 1\nb: 2\n", "---\ntrue\n---\nfalse"], ["fromyaml"]
     yield ['[config]\nname = "demo"\nenabled = true', "ids = [1, 2]"], ["fromtoml"]
     yield [{"level": "warn", "msg": "a b", "n": 1}], ["totoml"]
-    yield mixed, ["toyaml", "tocbor"]
+    yield mixed, ["toyaml"]
     yield [0, 86400, 951782400, 1609459200], [
         "gmtime", "localtime", "todate", "todateiso8601",
         'strftime("%F %T")', 'strflocaltime("%F %T")',
@@ -227,7 +224,7 @@ def check(candidate, reference, source, jaq_release=False):
             raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
     names = {name for name, _ in signatures}
     inventory = count, len(signatures), len(names)
-    expected_inventory = (2186, 258, 231) if jaq_release else (2179, 259, 232)
+    expected_inventory = (2156, 256, 229) if jaq_release else (2149, 257, 230)
     if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
     print(f"{candidate} matched {reference} on {count} cases across "

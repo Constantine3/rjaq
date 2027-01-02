@@ -82,7 +82,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 缓存目录由 `XDG_CACHE_HOME` 指定，默认为 `$HOME/.cache`。终端行模式下，按上方向键再按回车键
 可调出上一条命令。此模式使用终端的行编辑功能，不提供 rustyline 的实时编辑界面。
 
-读写器支持扩展 JSON、原始记录、以 NUL 分隔的记录，以及 CBOR、CSV、TSV、logfmt、
+读写器支持扩展 JSON、原始记录、以 NUL 分隔的记录，以及 CSV、TSV、logfmt、
 TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法。
 整数加、减、乘和取余运算可自动提升到任意精度。浮点运算使用 binary64。
 

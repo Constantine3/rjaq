@@ -57,6 +57,12 @@ RETIRED = (
         ("src/tests.rt", "xml_output_checks_characters_in_raw_fields"),
         ("src/tests.rt", "xml_special_nodes_preserve_their_delimiters"),
     })),
+    Retirement("CBOR", frozenset({
+        "src/cli_formats/cbor.rt", "src/cli_formats/cbor/digits.rt", "src/cli_formats/cbor/width.rt",
+    }), tests=frozenset({
+        ("src/tests.rt", "cbor_requires_single_byte_boolean_and_null"),
+        ("src/tests.rt", "cbor_preserves_raw_strings_inside_map_keys"),
+    })),
 )
 
 

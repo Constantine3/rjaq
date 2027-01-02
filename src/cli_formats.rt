@@ -4,7 +4,6 @@ use crate::json::Value;
 use crate::output;
 use std::io::BufRead;
 
-mod cbor;
 mod rows;
 pub(crate) use rows::{RowLimit, RowQuery};
 mod text;
@@ -21,8 +20,7 @@ pub fn infer(path: &str) -> &str
     ensures extension {
         (IsExtension path.now None × result.now ≡ [ 106, 115, 111, 110 ]) ⊎
         ((ext : List ℕ) × IsExtension path.now (Some ext) ×
-            let direct = ext ≡ [ 99, 98, 111, 114 ] ⊎
-                         ext ≡ [ 116, 111, 109, 108 ] ⊎
+            let direct = ext ≡ [ 116, 111, 109, 108 ] ⊎
                          ext ≡ [ 121, 97, 109, 108 ] ⊎
                          ext ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
                          ext ≡ [ 99, 115, 118 ] ⊎
@@ -35,7 +33,7 @@ pub fn infer(path: &str) -> &str
 {
     match std::path::RefPath::new(path).extension().and_then(|ext| ext.to_str()) {
         Some("yml") => "yaml",
-        Some(ext @ ("cbor" | "toml" | "yaml" | "logfmt" | "csv" | "tsv")) => ext,
+        Some(ext @ ("toml" | "yaml" | "logfmt" | "csv" | "tsv")) => ext,
         _ => "json",
     }
 }
@@ -51,7 +49,7 @@ fn infer_only_from_a_file_extension() {
     for (path, expected) in [
         ("data", "json"), ("data.", "json"), ("data.YML", "json"),
         ("data.raw", "json"), ("data.raw0", "json"), ("data.xhtml", "json"),
-        ("data.cbor", "cbor"), ("data.toml", "toml"), ("data.xml", "json"),
+        ("data.cbor", "json"), ("data.toml", "toml"), ("data.xml", "json"),
         ("data.logfmt", "logfmt"), ("data.csv", "csv"), ("data.tsv", "tsv"),
         ("雪.csv.yml", "yaml"), ("data.xml.csv", "csv"), ("data.yml.raw", "json"),
     ] {
@@ -61,13 +59,13 @@ fn infer_only_from_a_file_extension() {
 
 #[test]
 fn explicit_format_names_are_directional() {
-    for format in ["raw", "raw0", "json", "cbor", "toml", "yaml", "logfmt", "csv", "tsv"] {
+    for format in ["raw", "raw0", "json", "toml", "yaml", "logfmt", "csv", "tsv"] {
         assert!(check(format).is_ok());
         assert!(check_input(format).is_ok());
     }
     assert!(check_input("yaml-stream").is_ok());
     assert!(check("yaml-stream").is_err());
-    for format in ["", "yml", "xml", "xhtml", "YML", "CSV", ".csv", "raw ", "yaml-streams"] {
+    for format in ["", "yml", "cbor", "xml", "xhtml", "YML", "CSV", ".csv", "raw ", "yaml-streams"] {
         assert!(check(format).is_err());
         assert!(check_input(format).is_err());
     }
@@ -80,7 +78,6 @@ pub fn check_input(format: &str) -> Result<(), String>
             (format.now ≡ [ 114, 97, 119 ] ⊎
              format.now ≡ [ 114, 97, 119, 48 ] ⊎
              format.now ≡ [ 106, 115, 111, 110 ] ⊎
-             format.now ≡ [ 99, 98, 111, 114 ] ⊎
              format.now ≡ [ 116, 111, 109, 108 ] ⊎
              format.now ≡ [ 121, 97, 109, 108 ] ⊎
              format.now ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
@@ -99,7 +96,6 @@ pub fn check(format: &str) -> Result<(), String>
             (format.now ≡ [ 114, 97, 119 ] ⊎
              format.now ≡ [ 114, 97, 119, 48 ] ⊎
              format.now ≡ [ 106, 115, 111, 110 ] ⊎
-             format.now ≡ [ 99, 98, 111, 114 ] ⊎
              format.now ≡ [ 116, 111, 109, 108 ] ⊎
              format.now ≡ [ 121, 97, 109, 108 ] ⊎
              format.now ≡ [ 108, 111, 103, 102, 109, 116 ] ⊎
@@ -108,7 +104,7 @@ pub fn check(format: &str) -> Result<(), String>
     }
 {
     match format {
-        "raw" | "raw0" | "json" | "cbor" | "toml" | "yaml" | "logfmt" | "csv" | "tsv" => {
+        "raw" | "raw0" | "json" | "toml" | "yaml" | "logfmt" | "csv" | "tsv" => {
             Ok(())
         }
         _ => Err(format!("unknown format: {}", format)),
@@ -126,11 +122,7 @@ pub fn filter(name: &str, input: &Value, emit: &mut Emit<'_>) -> Result<(), Stri
     } else {
         let format = name.strip_prefix("to").ok_or("expected format function")?;
         let bytes = encode(format, input, false)?;
-        if format == "cbor" {
-            emit(&Value::Bytes(bytes))
-        } else {
-            emit(&cli::raw(bytes))
-        }
+        emit(&cli::raw(bytes))
     }
 }
 
@@ -140,11 +132,6 @@ pub fn encode(format: &str, input: &Value, cli_export: bool) -> Result<Vec<u8>, 
     match format {
         "yaml" => Ok(output::yaml(input)),
         "toml" => text::encode_toml(input, cli_export),
-        "cbor" => {
-            let mut bytes = Vec::new();
-            cbor::write(&mut bytes, input)?;
-            Ok(bytes)
-        }
         "csv" => builtin("tocsv", input),
         "tsv" => builtin("totsv", input),
         "logfmt" => rows::logfmt(input),
@@ -154,7 +141,6 @@ pub fn encode(format: &str, input: &Value, cli_export: bool) -> Result<Vec<u8>, 
 
 pub fn next(format: &str, reader: &mut dyn BufRead) -> Result<Option<Value>, cli::Failure> {
     match format {
-        "cbor" => cbor::next(reader),
         "csv" | "tsv" | "logfmt" => rows::next(format, reader).map_err(crate::io_error),
         _ => Err((5, format!("unsupported input format: {}", format))),
     }
@@ -191,7 +177,7 @@ fn whole_text_excludes_streaming_and_unknown_formats() {
     for format in ["yaml", "toml"] {
         assert!(whole_text(format));
     }
-    for format in ["yaml-stream", "yml", "YAML", "yaml ", "json", "cbor", "csv", "tsv", "logfmt", ""] {
+    for format in ["yaml-stream", "yml", "YAML", "yaml ", "json", "csv", "tsv", "logfmt", ""] {
         assert!(!whole_text(format));
     }
 }

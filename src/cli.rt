@@ -56,7 +56,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -V, --version             Show the version
   --                        End option processing
 
-Supported formats include json, raw, raw0, cbor, yaml, toml, logfmt, csv and tsv.
+Supported formats include json, raw, raw0, yaml, toml, logfmt, csv and tsv.
 Use --from yaml-stream to read one YAML document at a time (input only).
 Input and -o file extensions select the format unless --from or --to overrides it.
 With -i and file inputs, a separate -o file is left empty on success.

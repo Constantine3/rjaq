@@ -226,10 +226,10 @@ class ReleaseChecks(unittest.TestCase):
     def test_upstream_profiles(self):
         # Pin the published totals without copying the per-suite inventory.
         for options, totals in [
-            ({}, (12, 375, 714)),
-            (dict(units=True), (14, 398, 847)),
-            (dict(manual=True), (13, 951, 1290)),
-            (dict(shell=True), (13, 471, 810)),
+            ({}, (12, 371, 653)),
+            (dict(units=True), (14, 394, 786)),
+            (dict(manual=True), (13, 946, 1228)),
+            (dict(shell=True), (13, 467, 749)),
         ]:
             with self.subTest(options=options):
                 suites = inventory.expected_suites(**options)
@@ -963,7 +963,7 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
 """)
         driver.chmod(0o755)
 
-    def run_job(self, rows, fail="", summary="576 out of 576 tests passed\n", filters=None):
+    def run_job(self, rows, fail="", summary="575 out of 575 tests passed\n", filters=None):
         (self.work / "rows").write_bytes(jsonl(rows))
         entries = self.filters if filters is None else filters
         (self.work / "replay").write_text("".join(f"Testing {query}\n" for query in entries))
@@ -976,7 +976,7 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
         p = self.run_job(list(reversed(self.rows)))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.count("Testing "), len(self.filters))
-        self.assertTrue(p.stdout.endswith("576 out of 576 tests passed\n"))
+        self.assertTrue(p.stdout.endswith("575 out of 575 tests passed\n"))
         stale = self.work / "out/upstream"
         stale.mkdir(parents=True)
         (stale / "results.jsonl").write_bytes(jsonl(self.rows))
@@ -1095,10 +1095,10 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
         self.assertEqual(output.getvalue(), "producer diagnostic\n\n")
 
     def test_manual_replay_counts(self):
-        good = "576 out of 576 tests passed\n"
+        good = "575 out of 575 tests passed\n"
         short = "1 out of 1 tests passed\n"
-        for summary in ("", "0 out of 0 tests passed\n", short, "575 out of 576 tests passed\n",
-                        "576 out of 577 tests passed\n", short + good, good + good, good + "more\n"):
+        for summary in ("", "0 out of 0 tests passed\n", short, "574 out of 575 tests passed\n",
+                        "575 out of 576 tests passed\n", short + good, good + good, good + "more\n"):
             with self.subTest(summary=summary):
                 p = self.run_job(self.rows, summary=summary)
                 self.assertNotEqual(p.returncode, 0)
@@ -1109,11 +1109,11 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
         first, second, *tail = self.filters
         for name, entries, position in [
             ("missing", [], 1),
-            ("short", self.filters[:-1], 576),
-            ("extra", self.filters + [first], 577),
+            ("short", self.filters[:-1], 575),
+            ("extra", self.filters + [first], 576),
             ("swapped", [second, first, *tail], 1),
             ("duplicate", [first, first, *tail], 2),
-            ("last", [*self.filters[:-1], first], 576),
+            ("last", [*self.filters[:-1], first], 575),
             ("spacing", [first.rstrip(), second, *tail], 1),
             ("line break", [first.replace("\u2028", "\n"), second, *tail], 1),
         ]:
@@ -1121,7 +1121,7 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
                 p = self.run_job(self.rows, filters=entries)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(f"manual replay case {position}:", p.stderr)
-                self.assertTrue(p.stdout.endswith("576 out of 576 tests passed\n"))
+                self.assertTrue(p.stdout.endswith("575 out of 575 tests passed\n"))
 
     def test_bad_evidence(self):
         manual = next(r for r in self.rows if r["suite"] == "docs/jq-tests.jq")
@@ -1234,8 +1234,8 @@ class ReportChecks(unittest.TestCase):
 
     def test_verification(self):
         self.assertEqual(len({r["suite"] for r in self.upstream}), 16)
-        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1070)
-        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1519)
+        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1065)
+        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1457)
         self.assertEqual({name: len(rows) for name, rows in self.rows.items()},
                          dict(budgets=14, summaries=18, traces=24, groups=4))
         self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)

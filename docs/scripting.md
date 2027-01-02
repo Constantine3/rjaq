@@ -546,10 +546,10 @@ validate the option without reading data. When set, the plan includes `max_row_b
 ## Distinguish a failed read from malformed data
 
 Since 0.18.0, record read failures return 2. This includes CSV, TSV,
-logfmt, CBOR and reads through `input` or `inputs`. With `--json-errors`,
+logfmt and reads through `input` or `inputs`. With `--json-errors`,
 expect category `io`, the failing file and no `invalid_input` code. Earlier
-results can already be on stdout. Malformed JSON and truncated CBOR still
-return 5 with category `input` and code `invalid_input`.
+results can already be on stdout. Malformed JSON still returns 5 with
+category `input` and code `invalid_input`.
 
 The 0.17.0 release can report 5 with category `input` or `evaluation` for
 the same read failure. On Linux, run this separate check with 0.18.0 (`previous`)
@@ -561,32 +561,24 @@ The default release cases stay unchanged.
 python3 tests/upgrade.py --before "$previous" --after "$current" --case record-io --output record-io
 ```
 
-## Keep CBOR output when editing a file
+## Check the writer before editing a file
 
-Work on a disposable copy. Select the writer with `--to cbor` and read
-the edited file back to check both values and item count. This example
-writes one integer and prints just `1` followed by LF.
+An explicit writer can change what the next reader sees. For example, writing
+`[1]` and `[2]` with `--to csv` produces two lines, `1` and `2`. A JSON reader
+will interpret them as numbers. Select a matching extension and reader.
+Work on disposable copies when testing in-place changes.
 
 ```sh
-printf '\001' > n.cbor &&
-rjaq -ic --to cbor . n.cbor &&
-rjaq -c . n.cbor
+printf '[1]\n[2]\n' > n.json
+rjaq -c -o rows.csv . n.json
+rjaq -c . rows.csv
 ```
 
-`--from cbor` selects only the reader. One invocation uses one writer, so
-run separate commands for files that need different output formats.
-`--check` cannot verify the input bytes, the write or the resulting items.
-Preserving `01` here does not guarantee byte-for-byte preservation of
-arbitrary CBOR.
-
-**Compatibility check.** On 0.17.0, `-i` alone defaults to JSON. Even with
-`--from cbor`, the example without an explicit writer stores `31 0a`.
-Reading those bytes as CBOR succeeds and yields two integers, `-18` and
-`10`. With `-o`, the destination extension selects the writer unless
-`--to` overrides it. Compare two local builds in a fresh report directory.
+The following upgrade check compares file bytes, permissions, the complete
+readback sequence and unchanged originals after a truncated second record.
 
 ```sh
-python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --case cbor-edit --output cbor-edit
+python3 tests/upgrade.py --before "$previous" --after "$current" --agent-cli both --case file-edit --output file-edit
 ```
 
 ## Protect edits that select a path with `//`

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import upgrade
 import discovery
-from upgrade import cases, cbor_edit_cases, compare, compare_discovery, differences, execute, identity, probe_discovery, probe_preflight, Result
+from upgrade import cases, file_edit_cases, compare, compare_discovery, differences, execute, identity, probe_discovery, probe_preflight, Result
 
 
 class UpgradeChecks(unittest.TestCase):
@@ -279,9 +279,9 @@ if '--explain' in sys.argv:
 elif '--capabilities' in sys.argv:
     print({json.dumps(options)!r})
 elif '-i' in sys.argv:
-    Path('n.cbor').write_bytes(b'1\\n')
-elif sys.argv[1:] == ['-c', '.', 'n.cbor']:
-    print('-18\\n10')
+    Path('n.json').write_bytes(b'[1]\\n[2]\\n')
+elif sys.argv[1:] == ['-c', '.', 'n.json']:
+    print('[1]\\n[2]')
 else:
     assert sys.argv[1:] == ['-ce', 'empty']
     sys.exit(4)
@@ -289,7 +289,7 @@ else:
         before, after, spare = [self.program(label, body + "# " + label, "0.17.0") for label in "ABC"]
         saved = self.root / "saved"
         launch = subprocess.run
-        edit = next(cbor_edit_cases())
+        edit = next(file_edit_cases())
 
         def replace(command, **kwargs):
             if command[0] != target or command[1:] != trigger:
@@ -308,7 +308,7 @@ else:
             ("exit-empty", ["--check", "-n", "true"], "preflight"),
             ("exit-empty", ["-ce", "empty"], "exit-empty"),
             ("explain", explain.args, "explain"),
-            ("cbor-edit", edit.readback, edit.name + " readback"),
+            ("file-edit", edit.readback, edit.name + " readback"),
             ("discovery", ["--capabilities"], "discovery"),
         ]:
             for side, target in (("before", before), ("after", after)):
@@ -318,7 +318,7 @@ else:
                     argv = ["upgrade.py", "--before", str(before), "--after", str(after), "--output", str(out),
                             "--case", case, "--agent-cli", "both", "--discovery", "both"]
                     with patch.object(sys, "argv", argv), patch.object(subprocess, "run", replace), \
-                            patch.object(upgrade, "cbor_edit_cases", return_value=[edit]), \
+                            patch.object(upgrade, "file_edit_cases", return_value=[edit]), \
                             patch("sys.stderr", new_callable=StringIO) as err, patch("sys.stdout", StringIO()), \
                             self.assertRaises(SystemExit) as stopped:
                         upgrade.main()
@@ -350,8 +350,8 @@ else:
         self.assertEqual(row["after_errors"], row["before_errors"])
         self.assertEqual(self.check(right, right, "exit-empty", 0)[0]["outcome"], "pass")
 
-    def test_cbor_edit_both_builds_must_match_the_fixture(self):
-        group = {case.name: case for case in cbor_edit_cases()}
+    def test_file_edit_both_builds_must_match_the_fixture(self):
+        group = {case.name: case for case in file_edit_cases()}
         self.assertEqual(len(group), 16)
         self.assertTrue(group.keys().isdisjoint(c.name for c in cases()))
         builds = [dict(version="0.17.0", agent_cli=True)] * 2
@@ -360,23 +360,23 @@ else:
             seen = set()
 
             def invoke(program, args, data, cwd, timeout):
-                path = cwd / "n.cbor"
-                if args == ["-c", ".", "n.cbor"]:
+                path = cwd / "n.json"
+                if args == ["-c", ".", "n.json"]:
                     self.assertIn((program, cwd), seen)
-                    output = {"missing": b"-18\n", "extra": b"-18\n10\n1\n"}.get(fault, b"-18\n10\n")
+                    output = {"missing": b"[1]\n", "extra": b"[1]\n[2]\n1\n"}.get(fault, b"[1]\n[2]\n")
                     return subprocess.CompletedProcess(args, 0, output, b"")
                 self.assertNotIn(cwd, {directory for _, directory in seen})
                 seen.add((program, cwd))
                 self.assertEqual(path.stat().st_mode & 0o777, 0o640)
                 if "--json-errors" in args:
-                    self.assertEqual(path.read_bytes(), b"\x01\x18")
+                    self.assertEqual(path.read_bytes(), b"[1]\n[")
                     if fault == "partial":
-                        path.write_bytes(b"\x01")
+                        path.write_bytes(b"[1]\n")
                     event = dict(kind="diagnostic", message="truncated", category="input",
-                                 status=5, code="invalid_input", file="n.cbor")
+                                 status=5, code="invalid_input", file="n.json", line=2, byte=1)
                     return subprocess.CompletedProcess(args, 5, b"", json.dumps(event).encode() + b"\n")
-                self.assertEqual(path.read_bytes(), b"\x01")
-                path.write_bytes(b"1" if fault == "bytes" else b"1\n")
+                self.assertEqual(path.read_bytes(), b" [1] [2]")
+                path.write_bytes(b"1" if fault == "bytes" else b"[1]\n[2]\n")
                 if fault == "mode":
                     path.chmod(0o600)
                 if fault == "leftover":
@@ -398,9 +398,9 @@ else:
             ("leftover", ["files", "modes", "readback.files", "readback.modes"]),
         ]:
             with self.subTest(fault=fault):
-                check("cbor-edit-short-default", fault, errors)
-        check("cbor-edit-long-to-truncated", None, [])
-        check("cbor-edit-long-to-truncated", "partial", ["files"])
+                check("file-edit-short-default", fault, errors)
+        check("file-edit-long-to-truncated", None, [])
+        check("file-edit-long-to-truncated", "partial", ["files"])
 
     def test_record_io_requires_a_read_failure_on_both_sides(self):
         def build(name, status, category, **extra):

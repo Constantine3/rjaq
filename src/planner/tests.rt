@@ -623,7 +623,7 @@ fn row_limit_requires_a_delimited_reader_even_for_lazy_inputs() {
     for format in ["csv", "tsv"] {
         assert!(matches!(choose(&expr, &vars, format, &opts), Ok(Plan::Regular { .. })));
     }
-    for format in ["json", "logfmt", "yaml", "yaml-stream", "toml", "cbor", "raw", "raw0"] {
+    for format in ["json", "logfmt", "yaml", "yaml-stream", "toml", "raw", "raw0"] {
         let e = choose(&expr, &vars, format, &opts).err().unwrap();
         assert!(matches!(e.reason, Reason::RowFormat));
         assert_eq!(e.category, "usage");

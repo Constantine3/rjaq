@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking change**. Remove CBOR input, output, `fromcbor` and `tocbor`.
+  Convert CBOR records to JSON Lines before querying them and convert back
+  separately if needed. Use an explicit mapping for binary values or non-text
+  keys. Replace `--from cbor` and `--to cbor`. Files named `.cbor` now use
+  the JSON default. For the upgrade test, use `--case file-edit` in place
+  of `--case cbor-edit`.
+
 - **Breaking change**. XML input, output, `fromxml` and `toxml` have been
   removed. Convert XML to JSON before invoking rjaq, query the converted
   document with `rjaq -c '.' data.json`, then convert the result separately

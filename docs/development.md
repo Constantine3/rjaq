@@ -215,7 +215,6 @@ range checks, but violates `year_start`.
 | [Group reservations](../src/aggregate/budget.rt) | Verify remaining capacity and exact totals after shrinking, replacing or growing a reservation. Growth preserves other charges up to `usize::MAX` and saturates above it. An old charge larger than the total yields the new charge |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
-| [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |
 | [Text formats](../src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
 | [Encoding](../src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
 | [Regex](../src/builtins/progress.rt) | Forward progress after empty matches and disjoint [word boundaries](../src/builtins/regex.rt) |
@@ -270,7 +269,7 @@ The `--reference` option selects the jaq development suite used for local verifi
 ```
 
 The release suite compares stream filters, JSON text sequences and scripting
-options with jq. It also checks 258 jaq filter signatures on 2,186 inputs.
+options with jq. It also checks 256 jaq filter signatures on 2,156 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
@@ -327,8 +326,8 @@ exit 5 with empty standard output. Verify the behavior directly. An early
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
 adapted integration tests, the REPL and the manual. It also checks all
-260 retained signatures across 233 names and rejects both retired signatures.
-[Runtime comparisons](../tests/filters.py) exercise 259 signatures on 2,179
+258 retained signatures across 231 names and rejects four retired signatures.
+[Runtime comparisons](../tests/filters.py) exercise 257 signatures on 2,149
 inputs against the pinned reference. The upstream Expect script runs
 the remaining interactive `repl/0` filter. The full run requires Make,
 Expect, Rust and jotdown. The driver writes the upstream case report to
@@ -340,7 +339,7 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./bazel-bin/rjaq --run-tests out/upstream/manual.tests
 ```
 
-The full inventory comprises 714 integration and REPL checks, 576 manual
+The full inventory comprises 653 integration and REPL checks, 575 manual
 examples, 96 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
@@ -349,7 +348,7 @@ The documentation build and the individual shell examples use Bash as
 GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
-directory, checks all 1,519 cases and 1,070 distinct tests against the
+directory, checks all 1,457 cases and 1,065 distinct tests against the
 pinned inventory and CLI SHA-256, then replays the generated manual with
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.
@@ -732,8 +731,8 @@ You can also run each step separately to diagnose a failure.
 
 - `./scripts/ci.sh verify` checks the Rattle verdicts for the executable and
   test harness, runs native, CLI and seeded [differential tests](../tests/differential.py),
-  and checks the pinned jaq inventory. The upstream driver compares 2,179
-  inputs across 259 signatures and 232 names once, checking the signatures
+  and checks the pinned jaq inventory. The upstream driver compares 2,149
+  inputs across 257 signatures and 230 names once, checking the signatures
   against the pinned source. A standalone `./scripts/test.sh --reference`
   still runs the filter comparisons. Set `JAQ_SOURCE` to reuse a local
   clone or `JAQ_REFERENCE` to reuse a matching reference binary.

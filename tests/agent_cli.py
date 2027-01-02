@@ -163,7 +163,7 @@ class AgentCLI(unittest.TestCase):
 
     def test_ascii_output_formats(self):
         self.assertIn(b"-a, --ascii-output", run(self.program, ["--help"]).stdout)
-        for fmt in ("yaml", "cbor", "toml", "logfmt", "csv", "tsv"):
+        for fmt in ("yaml", "toml", "logfmt", "csv", "tsv"):
             with self.subTest(fmt=fmt):
                 p = run(self.program, ["-a", "--to", fmt, "."], b"null")
                 self.assertEqual((p.returncode, p.stdout), (2, b""))
@@ -377,6 +377,9 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((event["category"], event["file"]), ("io", str(failed)))
                     self.assertEqual(source.read_bytes(), b"1\n")
                     self.assertEqual(set(source.parent.iterdir()), {source})
+
+    def test_removed_cbor_is_rejected_before_io(self):
+        self.check_removed_format("cbor", ["cbor"])
 
     def test_removed_xml_is_rejected_before_io(self):
         self.check_removed_format("xml", ["xml", "xhtml"])
@@ -735,7 +738,7 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(json.loads(p.stderr)["category"], "usage")
         limit = ["--json-errors", "--max-row-bytes", "5"]
         for flags in ([], ["--check"], ["--explain"]):
-            for fmt in ("json", "raw", "raw0", "logfmt", "cbor", "toml", "yaml", "yaml-stream"):
+            for fmt in ("json", "raw", "raw0", "logfmt", "toml", "yaml", "yaml-stream"):
                 p = self.run_unread([*limit, *flags, "--from", fmt, "-n", "inputs"], b"keep")
                 self.assertEqual((p.returncode, p.stdout), (2, b""))
                 # Reject the row limit on a recognized format. An unknown format also exits 2.
@@ -1211,7 +1214,7 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(plain.stderr, f"Error: dir: {message}\n".encode())
                 return message
 
-            for codec in ("json", "raw", "raw0", "csv", "tsv", "logfmt", "cbor"):
+            for codec in ("json", "raw", "raw0", "csv", "tsv", "logfmt"):
                 flags = ["--from", codec]
                 for mode, query in [("-c", "."), ("-cs", "."), ("-ncs", "input"), ("-nc", "inputs"),
                                     ("-nc", "reduce inputs as $x (0; . + 1)")]:
@@ -1236,7 +1239,7 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((root / "keep.json").read_bytes(), b"original\n")
 
     def test_truncated_records_are_input_errors(self):
-        for codec, data in [("json", b"["), ("cbor", b"\x18"), ("cbor", b"\x62x")]:
+        for codec, data in [("json", b"["), ("json", b'{"n":'), ("json", b'"\\u123')]:
             with self.subTest(codec=codec, data=data), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp, "bad")
                 path.write_bytes(data)
@@ -1354,7 +1357,7 @@ class AgentCLI(unittest.TestCase):
     def test_path_alternative_input_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            files = {"bad.json": b"[1,]", "bad.cbor": b"\x18", "prefix.json": b'"a"\n[1,]',
+            files = {"bad.json": b"[1,]", "prefix.json": b'"a"\n[1,]',
                      "keep.json": b"KEEP\n"}
             for name, data in files.items():
                 (root / name).write_bytes(data)
@@ -1383,7 +1386,7 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(plain, f"Error: {name}: {message}\n".encode())
                 return message
 
-            for name in ("bad.json", "bad.cbor", "."):
+            for name in ("bad.json", "."):
                 direct = check(name, "path(.[input])")
                 for read in ("input", "inputs"):
                     left = f".[{read}] // .x"

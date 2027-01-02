@@ -1,12 +1,9 @@
-"""YAML/TOML readers, conversion filters and CBOR encoding boundaries."""
+"""YAML/TOML readers and conversion filters."""
 
 import argparse
 import json
-import math
-import struct
 from pathlib import Path
 import subprocess
-import tempfile
 
 
 def cases():
@@ -136,136 +133,6 @@ size = "large"
         yield "yaml", bad, None
 
 
-def transcode(binary, args, source, expected):
-    result = subprocess.run([binary, *args], input=source, capture_output=True, timeout=30)
-    if result.returncode or result.stdout != expected:
-        i = next((i for i, (a, b) in enumerate(zip(result.stdout, expected)) if a != b),
-                 min(len(result.stdout), len(expected)))
-        raise AssertionError(f"{binary} {args} at byte {i} expected {expected[i:i+12].hex()}, "
-                             f"got {result.stdout[i:i+12].hex()} {result.stderr[:160]!r}")
-
-
-def shortest(value):
-    for code, fmt in [(b"\xf9", ">e"), (b"\xfa", ">f")]:
-        try:
-            packed = struct.pack(fmt, value)
-        except OverflowError:
-            continue
-        if struct.unpack(fmt, packed)[0] == value:
-            return code + packed
-    return b"\xfb" + struct.pack(">d", value)
-
-
-def check_indefinite_strings(binary):
-    wrong = "invalid CBOR string chunk"
-    invalid = "invalid CBOR length"
-    cases = {}
-    for outer, base, prefix in [(0x5f, 0x40, b"b"), (0x7f, 0x60, b"")]:
-        for header in range(256):
-            raw = bytes([outer, header])
-            if header == 0xff:
-                cases[raw] = prefix + b'""\n'
-            elif not base <= header < base + 32:
-                cases[raw] = f'"{wrong}"\n'.encode()
-            elif header >= base + 28:
-                cases[raw] = f'"{invalid}"\n'.encode()
-            else:
-                size = header - base
-                if size >= 24:
-                    raw += (1).to_bytes((1, 2, 4, 8)[size - 24], "big")
-                    size = 1
-                payload = b"A" * size
-                cases[raw + payload + b"\xff"] = prefix + b'"' + payload + b'"\n'
-
-    # A failed read ends the current file. Use a file per header and a
-    # JSON array per fromcbor call to run the whole table in two processes.
-    expected = b"".join(cases.values())
-    arrays = b"".join(json.dumps(list(raw)).encode() + b"\n" for raw in cases)
-    transcode(binary, ["-c", "try (tobytes | fromcbor) catch ."], arrays, expected)
-    with tempfile.TemporaryDirectory() as tmp:
-        paths = []
-        for raw in cases:
-            path = Path(tmp, raw.hex())
-            path.write_bytes(raw)
-            paths.append(path)
-        transcode(binary, ["-nc", "--from", "cbor", "try inputs catch .", *paths], b"", expected)
-
-    # Check uncaught errors, including their priority and exact diagnostics.
-    eof = "failed to fill whole buffer"
-    for encoded, want in [
-        ("", b""), ("7fff", b'""\n'), ("5fff", b'b""\n'),
-        ("7f6141ff", b'"A"\n'), ("5f4141ff", b'b"A"\n'),
-        ("7f4141ff", wrong), ("5f6141ff", wrong), ("7f7fffff", invalid), ("5f5fffff", invalid),
-        ("7f6141606142ff", b'"AB"\n'), ("5f4141404142ff", b'b"AB"\n'),
-        ("7f61414142ff", wrong), ("5f41416142ff", wrong),
-        ("7f", eof), ("5f4141", eof), ("7f78", eof), ("7f62c3", "truncated CBOR string"),
-        # C3 A9 is valid together, but each text chunk must stand on its own.
-        ("7f61c361a9ff", "incomplete utf-8 byte sequence from index 0"),
-        ("5f41c341a9ff", b'b"\\xc3\\xa9"\n'),
-    ]:
-        raw = bytes.fromhex(encoded)
-        expected = (0, want, b"") if isinstance(want, bytes) else (5, b"", f"Error: {want}\n".encode())
-        for args, data in [
-            (["-c", "--from", "cbor", "."], raw),
-            (["-c", "tobytes | fromcbor"], json.dumps(list(raw)).encode()),
-        ]:
-            result = subprocess.run([binary, *args], input=data, capture_output=True, timeout=10)
-            actual = result.returncode, result.stdout, result.stderr
-            if actual != expected:
-                raise AssertionError(f"{args} on {encoded} expected {expected!r}, got {actual!r}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp, "data.cbor")
-        # The first item can already have reached the staging file.
-        original = bytes.fromhex("01 7f 61 41 41 42 ff")
-        path.write_bytes(original)
-        result = subprocess.run([binary, "-i", "--from", "cbor", ".", path.name],
-                                cwd=tmp, input=b"", capture_output=True, timeout=10)
-        if (result.returncode, result.stdout, result.stderr) != (5, b"", f"Error: {path.name}: {wrong}\n".encode()):
-            raise AssertionError(f"expected a failed CBOR edit, got {result!r}")
-        if set(Path(tmp).iterdir()) != {path} or path.read_bytes() != original:
-            raise AssertionError("failed CBOR edit changed the input or left a staging file")
-
-
-def check_cbor(binary):
-    # Cover every half, including signed zeros, infinities and NaNs.
-    # Conversion to double sets the quiet bit of signaling NaNs.
-    data = bytearray(b"\x9a\x00\x01\x00\x00")
-    expected = data.copy()
-    for bits in range(65536):
-        data.extend(struct.pack(">BH", 0xf9, bits))
-        if bits & 0x7fff > 0x7c00:
-            bits |= 0x200
-        expected.extend(struct.pack(">BH", 0xf9, bits))
-    args = ["--from", "cbor", "--to", "cbor"]
-    transcode(binary, args, data, expected)
-
-    # Probe transitions between subnormal and normal values in each width.
-    samples = [2.0 ** exponent for exponent in
-               (-1074, -1022, -150, -149, -127, -126, -25, -24, -15, -14, 15, 16, 127, 128, 1023)]
-    samples += [math.nextafter(n, 0.0) for n in samples]
-    samples += [math.nextafter(n, math.inf) for n in samples]
-    samples += [-n for n in samples]
-    samples += [0.0, -0.0, math.inf, -math.inf]
-    source = b"".join(b"\xfb" + struct.pack(">d", n) for n in samples)
-    expected = b"".join(shortest(n) for n in samples)
-    transcode(binary, args, source, expected)
-
-    # Mutually independent expected encodings from Python integers.
-    numbers, payload = [], bytearray()
-    for size in [9, 10, 22, 23, 24, 25, 32, 127, 128, 255]:
-        for n in [1 << (8 * size - 8), (1 << (8 * size)) - 1]:
-            header = bytes([0x40 + size]) if size < 24 else bytes([0x58, size])
-            for tag, value in [(0xc2, n), (0xc3, -1-n)]:
-                numbers.append(value)
-                payload.append(tag)
-                payload.extend(header + n.to_bytes(size, "big"))
-    text = "".join(f"{n}\n" for n in numbers).encode()
-    transcode(binary, ["--to", "cbor"], text, payload)
-    transcode(binary, ["-c", "--from", "cbor"], payload, text)
-    return 65536 + len(samples) + 2 * len(numbers)
-
-
 def _reject_duplicate_pairs(pairs):
     obj = {}
     for key, value in pairs:
@@ -315,7 +182,7 @@ def check(binary):
                 raise AssertionError(f"{binary} {args} on {text!r} expected {expected!r}, "
                                      f"got {result.returncode}, {result.stdout!r}, {result.stderr!r}")
             count += 1
-    print(f"{binary} passed {count} text and {check_cbor(binary)} CBOR checks")
+    print(f"{binary} passed {count} text checks")
 
 
 def self_test():
@@ -345,9 +212,7 @@ def self_test():
     ]
 
     orig_run = subprocess.run
-    orig_cbor = globals()["check_cbor"]
     try:
-        globals()["check_cbor"] = lambda _binary: 0
         # Test all 14 substitutions (7 payloads x 2 invocation paths) must fail and report args + input.
         rejected = 0
         for fmt, target_text, good_out, bad_outs in [
@@ -380,7 +245,6 @@ def self_test():
         assert rejected == 14, f"Expected 14 rejected substitutions, got {rejected}"
     finally:
         subprocess.run = orig_run
-        globals()["check_cbor"] = orig_cbor
 
 
 if __name__ == "__main__":
@@ -392,5 +256,3 @@ if __name__ == "__main__":
     if options.reference:
         check(options.reference.resolve())
     check(options.program.resolve())
-    # Exact diagnostics and failed edits are specific to rjaq.
-    check_indefinite_strings(options.program.resolve())
