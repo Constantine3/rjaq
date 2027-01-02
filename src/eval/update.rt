@@ -267,15 +267,21 @@ fn indexed(
             }
             if let Some((bytes, a, b)) = paths::string_slice(v, &range) {
                 let (prefix, selected, suffix) = paths::parts(bytes, a, b)?;
-                let mut out = prefix.to_vec();
                 let part = paths::string_like(v, selected.to_vec());
-                if let Some(new) = first(&part, env, change)? {
+                let replacement = first(&part, env, change)?;
+                if matches!(v, Value::Str(_)) {
+                    return Err(if replacement.is_some() {
+                        "Cannot update string slices".to_string()
+                    } else {
+                        "Cannot delete fields from string".to_string()
+                    }.into());
+                }
+                let mut out = prefix.to_vec();
+                if let Some(new) = replacement {
                     match (v, new) {
                         (Value::Bytes(_), Value::Bytes(x)) => out.extend(x),
-                        (Value::Str(_) | Value::Raw(_), Value::Str(x)) => {
-                            out.extend_from_slice(x.as_bytes())
-                        }
-                        (Value::Str(_) | Value::Raw(_), Value::Raw(x)) => out.extend(x),
+                        (Value::Raw(_), Value::Str(x)) => out.extend_from_slice(x.as_bytes()),
+                        (Value::Raw(_), Value::Raw(x)) => out.extend(x),
                         _ => return Err("expected matching string type".to_string().into()),
                     }
                 }

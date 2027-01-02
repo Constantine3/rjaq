@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Assigning to a string slice now raises a jq error.
+  To replace characters 1 and 2, construct the string with
+  `.[:1] + "new" + .[3:]`. Reading string slices, updating array
+  slices and editing extended byte strings still work.
+
 - `keys`, `keys_unsorted` and `to_entries` report the type and a bounded
   preview for values without keys. Use `objects` or `arrays` before
   inspecting keys to skip scalars.
