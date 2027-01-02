@@ -492,3 +492,115 @@ compare_files ./base "$base" ./first "$first" > file-queues.jsonl
 compare_files ./first "$first" ./final "$final" > file-packing.jsonl
 compare_files ./base "$base" ./final "$final" > file-jobs.jsonl
 ```
+
+## Vector scanning inside JSON strings
+
+On 2027-01-02 we compared two verified x86-64 development builds on one
+CPU. The change scans plain runs inside JSON strings in 16-byte blocks
+and uses a scalar tail. Both builds use the same decoder for escapes,
+control bytes and partial input. The
+[log pairs](../benchmarks/offline-logs/scan-pairs.jsonl),
+[short record pairs](../benchmarks/offline-logs/scan-short.jsonl) and
+[overlapping short record run](../benchmarks/offline-logs/scan-contention.jsonl)
+identify the revisions, executable hashes, jq digest, kernel, CPU, input
+digests and exact queries. We checked all 432 executions, including
+warmups, for status zero, empty diagnostics and matching jq bytes,
+line counts and SHA-256.
+
+Use each revision below to build `//:rjaq`, compare the executable with
+its verdict and save it as `before` or `after`. From the second checkout
+set `JQ` to the pinned official executable and run
+
+```sh
+before=e330ece13beb6fd8f8d47dc39cce4e4d3a954565
+after=281075c9d7c2ca7b39d5acf20ead58039f4510ff
+for work in logs output
+do
+  python3 scripts/measure_logs.py "$work" --before ./before "$before" \
+    --after ./after "$after" --jq "$JQ"
+done
+for limit in 524288 2097152
+do
+  python3 scripts/log_queries.py --candidate ./after --revision "$after" \
+    --budget "$limit" --jq "$JQ"
+done
+```
+
+Each cell shows the median before → after over five pairs after a
+warmup pair, alternating which program went first. The parent hashes
+stdout as it arrives and times the first complete line and the whole
+command. GNU time reports maximum resident memory. The host was shared.
+
+**Twenty queries on the 300 MB export**
+
+| Query | Wall ms | First line ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: |
+| request-id | 453.46 → 390.63 | 4.10 → 3.83 | 3172 → 3172 |
+| nested-tokens | 432.94 → 375.07 | 4.25 → 3.95 | 3172 → 3172 |
+| optional-cache | 558.89 → 529.73 | 3.73 → 3.90 | 3172 → 3172 |
+| failed-requests | 407.51 → 330.78 | 4.61 → 3.45 | 3172 → 3172 |
+| tool-failures | 446.64 → 378.03 | 4.22 → 4.37 | 3172 → 3172 |
+| failure-lines | 648.77 → 593.29 | 4.06 → 3.97 | 5552 → 5552 |
+| slow-calls | 629.23 → 594.90 | 4.54 → 4.45 | 5552 → 5556 |
+| first-failure | 1.72 → 1.83 | 1.56 → 1.67 | 3168 → 3168 |
+| last-retry | 620.35 → 572.73 | 619.85 → 572.25 | 5552 → 5552 |
+| service-counts | 683.87 → 674.85 | 683.36 → 674.31 | 5560 → 5560 |
+| output-usage | 683.40 → 650.39 | 682.92 → 649.91 | 5548 → 5548 |
+| total-usage | 453.35 → 393.48 | 452.90 → 392.93 | 3172 → 3172 |
+| tool-count | 338.60 → 316.17 | 338.12 → 315.66 | 3172 → 3172 |
+| status-groups | 361.38 → 311.29 | 360.90 → 310.76 | 3172 → 3172 |
+| slowest-per-tool | 423.94 → 358.48 | 423.51 → 358.03 | 3172 → 3172 |
+| errors-per-tool | 401.00 → 338.44 | 400.52 → 337.95 | 3172 → 3172 |
+| slowest | 385.85 → 325.28 | 385.38 → 324.82 | 3172 → 3172 |
+| run-bounds | 339.70 → 301.57 | 339.22 → 301.03 | 3172 → 3172 |
+| duration-p95 | 427.48 → 364.03 | 424.69 → 362.05 | 24420 → 24420 |
+| search-p95 | 376.60 → 328.48 | 375.63 → 327.61 | 10596 → 10596 |
+
+Wall time decreased on 19 queries. The early stop in `first-failure`
+took 0.11 ms longer. The first line also came later for `optional-cache`
+and `tool-failures`. Median peak RSS rose 4 KiB for `slow-calls`. The
+largest peak over all trials was 24,420 KiB for the full duration
+percentile. This field-only sort still grows with the number of rows.
+
+**Short records and output controls**
+
+| Query | Wall ms | First line ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: |
+| nested | 170.62 → 162.97 | 4.17 → 4.05 | 3172 → 3172 |
+| unbuffered | 262.63 → 252.08 | 4.52 → 4.40 | 2916 → 2916 |
+| ordinary | 330.29 → 324.35 | 4.16 → 3.93 | 3172 → 3172 |
+| direct | 194.46 → 194.74 | 3.94 → 4.01 | 3172 → 3172 |
+| generator | 343.58 → 319.74 | 5.72 → 5.45 | 3172 → 3172 |
+| inputs | 288.35 → 297.37 | 6.25 → 4.27 | 3168 → 3168 |
+| raw | 56.22 → 56.12 | 1.59 → 1.71 | 3168 → 3168 |
+| single | 293.14 → 320.73 | 287.19 → 318.60 | 3172 → 3172 |
+
+For these 300,000 short records, the direct route took 0.28 ms longer,
+`inputs` took 9.02 ms longer and single-result reduction took 27.59 ms
+longer. First-line latency increased for direct, raw and single-result
+output. The raw case bypasses JSON parsing. Peak medians were unchanged.
+An earlier run overlapped the 2 MiB acceptance run on CPU 0. It is
+included separately below to show scheduling sensitivity. Avoid sharing
+the CPU when reproducing the paired measurements.
+
+| Query | Wall ms | First line ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: |
+| nested | 336.65 → 322.34 | 3.71 → 3.90 | 3172 → 3172 |
+| unbuffered | 525.97 → 494.11 | 4.03 → 3.48 | 2916 → 2916 |
+| ordinary | 661.41 → 651.48 | 4.06 → 4.16 | 3172 → 3172 |
+| direct | 393.17 → 392.11 | 4.40 → 4.23 | 3172 → 3172 |
+| generator | 654.44 → 612.67 | 4.00 → 3.88 | 3172 → 3172 |
+| inputs | 543.68 → 548.02 | 4.40 → 3.96 | 3168 → 3168 |
+| raw | 97.28 → 99.27 | 5.01 → 5.56 | 3168 → 3168 |
+| single | 547.14 → 544.12 | 543.77 → 544.05 | 3172 → 3172 |
+
+**Acceptance and high cardinality**
+
+The [512 KiB run](../benchmarks/offline-logs/scan-512k.jsonl) and
+[2 MiB run](../benchmarks/offline-logs/scan-2m.jsonl) both matched jq for
+all 20 queries and for 75,000 groups on the same 300,000 input rows.
+Both stayed below 32 MiB per query. The group table peaked at exactly
+524,288 and 2,097,152 charged bytes. Each used three merge passes.
+Spill volume was 36,445,706 and 31,133,648 bytes, with process peaks
+of 4,708 and 8,548 KiB respectively. The table budget does not bound
+the memory of the whole process. These are synthetic workload results.

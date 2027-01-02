@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- See the [vector scan measurements](docs/ai-benchmarks.md#vector-scanning-inside-json-strings) for
+  twenty large-export queries, short records, first-line delays and peak
+  memory. Early stopping and some short-record queries took longer.
+
 - Scan JSON input strings in 16-byte vectors, including object keys and
   skipped values. Keep the first quote, escape or control at the same
   byte offset, even when the string spans multiple input buffers.

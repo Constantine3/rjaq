@@ -156,7 +156,8 @@
       "streaming-twenty-queries-on-a-300-mb-export",
       "batching-output-between-input-refills",
       "bypassing-the-queue-for-unbuffered-stdout",
-      "ordered-queries-on-four-local-files"
+      "ordered-queries-on-four-local-files",
+      "vector-scanning-inside-json-strings"
     ],
     "docs/benchmark-history/yaml-stream.md": [
       "reading-yaml-before-eof"
@@ -660,12 +661,21 @@
       "docs/benchmarks/offline-logs/file-queues.jsonl",
       "docs/benchmarks/offline-logs/file-packing.jsonl",
       "docs/benchmarks/offline-logs/file-jobs.jsonl"
+    ],
+    "vector-scanning-inside-json-strings": [
+      2,
+      "docs/benchmarks/offline-logs/scan-pairs.jsonl",
+      "docs/benchmarks/offline-logs/scan-short.jsonl",
+      "docs/benchmarks/offline-logs/scan-contention.jsonl",
+      "docs/benchmarks/offline-logs/scan-512k.jsonl",
+      "docs/benchmarks/offline-logs/scan-2m.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#vector-scanning-inside-json-strings",
       "#ordered-queries-on-four-local-files",
       "#bypassing-the-queue-for-unbuffered-stdout",
       "#batching-output-between-input-refills",

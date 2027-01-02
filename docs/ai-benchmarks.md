@@ -531,3 +531,5 @@ The recorded inputs and outcomes remain available in the
 ## [Bypassing the queue for unbuffered stdout](benchmark-history/paired-builds.md#bypassing-the-queue-for-unbuffered-stdout)
 
 ## [Ordered queries on four local files](benchmark-history/paired-builds.md#ordered-queries-on-four-local-files)
+
+## [Vector scanning inside JSON strings](benchmark-history/paired-builds.md#vector-scanning-inside-json-strings)
