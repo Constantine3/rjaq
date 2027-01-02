@@ -294,7 +294,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `file` is the supplied name or `<stdin>` when no names were given.
   `format` is the inferred input format or the `--from` override.
 - `plan` names the reader. Possible values are `records`, `path`, `fields`,
-  `direct`, `summary`, `events`, `projected-events` and `aggregate`.
+  `direct`, `summary`, `events`, `projected-events`, `shape` and `aggregate`.
 - `streaming` is true when the reader can process input incrementally.
   Regular slurp, null input, `--from yaml` and TOML reads report
   false. An incremental fold may still wait for EOF before emitting output.
@@ -585,6 +585,28 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Agent traces and model context logs
 
+### Claude Code, Codex and server logs
+
+The development build can query these synthetic, abbreviated exports
+from the repository root. [Claude Code](https://code.claude.com/docs/en/headless)
+uses `--output-format stream-json`. [Codex](https://learn.chatgpt.com/docs/non-interactive-mode)
+uses `codex exec --json`. Select events by type. The first two commands
+locate a failed result and count output tokens for each completed turn.
+
+```sh
+rjaq -c 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}' examples/ai/claude-code.jsonl
+rjaq -c 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}' examples/ai/codex.jsonl
+rjaq -c --shape examples/ai/server.jsonl
+rjaq --no-env --max-output-bytes 512 --truncate-strings 16 -c 'select(.status>=500) | {line:input_line_number,request_id,status,message}' examples/ai/server.jsonl
+rjaq -nc 'first(inputs | select(input_line_number==2))' examples/ai/server.jsonl
+```
+
+The last three commands inspect server fields, preview HTTP failures, then
+retrieve line 2 with the full message. Inspect locally before sharing. Replace
+the file and line number together when you use your own export.
+
+### Match tools and model calls
+
 Try the synthetic [agent trace](../examples/ai/trace.jsonl) and
 [model request and response](../examples/ai/context.json) from the repository root.
 
@@ -611,8 +633,8 @@ The [trace filter](../examples/ai/trace.jq) uses the highest `seq` for each
 model span and tool attempt within a run. Repeated or late snapshots do
 not inflate totals. The `trip` run uses 380 input and 86 output tokens.
 Its weather call succeeds on the second attempt after 285 ms across both
-attempts. This example uses `-s` to load the whole file into memory. For a live stream,
-inspect individual failures as they arrive with
+attempts. This example uses `-s` to load the whole file into memory. For larger
+exports, inspect failures one record at a time with
 `rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`.
 
 The [context filter](../examples/ai/context.jq) processes one JSON object at a

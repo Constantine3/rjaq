@@ -1248,6 +1248,31 @@ class AgentCLI(unittest.TestCase):
         p = run(self.program, ["--json-errors", '-c', '.["a | halt"]'], b"[]\n")
         self.assertNotIn("halt", json.loads(p.stderr)["hint"])
 
+    def test_documented_offline_log_workflows(self):
+        cases = [
+            ("claude-code", "-c", 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}',
+             b'{"line":4,"subtype":"error_max_turns","duration_ms":4890}\n'),
+            ("codex", "-c", 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}',
+             b'{"line":4,"tokens":80}\n{"line":6,"tokens":27}\n'),
+            ("server", "-c", 'select(.status>=500) | {line:input_line_number,request_id,status,message}',
+             b'{"line":2,"request_id":"r-5","status":504,"message":"Upstream timeout while waiting for index"}\n'),
+            ("server", "-nc", 'first(inputs | select(input_line_number==2))',
+             b'{"service":"search","request_id":"r-5","status":504,"latency_ms":1000,"message":"Upstream timeout while waiting for index"}\n'),
+        ]
+        for name, flags, query, expected in cases:
+            path = f"examples/ai/{name}.jsonl"
+            for program in filter(None, [self.program, self.jq]):
+                p = run(program, [flags, query, path])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""), (name, program))
+        log = "examples/ai/server.jsonl"
+        p = run(self.program, ["-c", "--shape", log])
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertIn(dict(path=["status"], type="number", count=3), [json.loads(x) for x in p.stdout.splitlines()])
+        p = run(self.program, ["--no-env", "--max-output-bytes", "512", "--truncate-strings", "16",
+                               "-c", cases[2][2], log])
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual(json.loads(p.stdout), dict(line=2, request_id="r-5", status=504, message="Upstream timeou…"))
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')

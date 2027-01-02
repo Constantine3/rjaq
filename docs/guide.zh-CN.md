@@ -256,7 +256,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `file` 是传入的文件名，未指定时为 `<stdin>`。
   `format` 是推断出的输入格式，或由 `--from` 指定的格式。
 - `plan` 表示读取策略，取值包括 `records`、`path`、`fields`、
-  `direct`、`summary`、`events`、`projected-events` 和 `aggregate`。
+  `direct`、`summary`、`events`、`projected-events`、`shape` 和 `aggregate`。
 - 读取器可增量处理输入时，`streaming` 为真。普通整批读取、空输入模式、
   `--from yaml` 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
 - 首层分组表支持限制时，`group_limits` 为真，即使当前没有设置限制。
@@ -516,6 +516,26 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## 智能体执行轨迹与模型上下文日志
 
+### Claude Code、Codex 和服务端日志
+
+在仓库根目录用开发版查询这些简化的模拟导出文件。
+[Claude Code](https://code.claude.com/docs/en/headless) 使用 `--output-format stream-json`，
+[Codex](https://learn.chatgpt.com/docs/non-interactive-mode) 使用 `codex exec --json`。
+按事件类型筛选。前两条命令分别定位失败结果和统计每个已完成轮次的输出 token 数。
+
+```sh
+rjaq -c 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}' examples/ai/claude-code.jsonl
+rjaq -c 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}' examples/ai/codex.jsonl
+rjaq -c --shape examples/ai/server.jsonl
+rjaq --no-env --max-output-bytes 512 --truncate-strings 16 -c 'select(.status>=500) | {line:input_line_number,request_id,status,message}' examples/ai/server.jsonl
+rjaq -nc 'first(inputs | select(input_line_number==2))' examples/ai/server.jsonl
+```
+
+最后三条命令依次查看服务端日志字段、预览 HTTP 错误、取回第 2 行的完整消息。
+分享前先在本地检查内容。换成自己的导出文件时，文件和行号要一起替换。
+
+### 匹配工具与模型调用
+
 可以在仓库根目录试用两组模拟数据，分别是[智能体执行轨迹](../examples/ai/trace.jsonl)
 和[模型请求与响应](../examples/ai/context.json)。
 
@@ -542,9 +562,9 @@ rjaq -c -f examples/ai/context.jq examples/ai/context.json
 在每次运行中，每个模型调用的追踪区段（span）和每次工具调用尝试都只取 `seq` 最大的快照，
 避免因快照重复或延迟到达而多计。示例中的 `trip` 运行使用了 380 个输入 token 和
 86 个输出 token。天气工具第二次调用成功，两次尝试共耗时 285 毫秒。
-该示例用 `-s` 将整个文件载入内存。处理实时流时，可用
+该示例用 `-s` 将整个文件载入内存。处理较大的导出文件时，可用
 `rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`
-逐条查看刚发生的失败。
+逐条查看失败记录。
 
 [上下文过滤器](../examples/ai/context.jq)每次处理一个 JSON 对象，也支持 JSONL 文件。
 它在每个请求内按调用 ID 匹配工具结果，输出模型和工具名称、计数及完成状态。

@@ -8,6 +8,9 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Try the [offline queries](docs/guide.md#claude-code-codex-and-server-logs)
+  on synthetic Claude Code, Codex and server JSONL exports.
+
 - Get a correction for a likely builtin typo or field access on an array
   in a terminal or the optional `hint` of a JSON diagnostic. The original
   error value remains available to `try` and `catch`.
