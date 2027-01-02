@@ -874,11 +874,10 @@ pub(super) fn each(expr: &Expr, input: &Value, env: &Env, emit: &mut Item<'_>) -
                     Err(signal) => emit(Err(signal)),
                 });
             }
-            let fixed = paths::prepare(base, steps, input, env)?;
-            each(base, input, env, &mut |item| match item {
+            paths::indices(steps, input, env, &[], &mut |keys| match keys {
                 Err(signal) => emit(Err(signal)),
-                Ok(v) => paths::indices(steps, input, env, &fixed, &mut |keys| match keys {
-                    Ok(keys) => forward(emit, &mut |out| paths::walk(steps, keys, v, out)),
+                Ok(keys) => each(base, input, env, &mut |item| match item {
+                    Ok(v) => forward(emit, &mut |out| paths::walk(steps, keys, v, out)),
                     Err(signal) => emit(Err(signal)),
                 }),
             })

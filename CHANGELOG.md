@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Dynamic lookups and path discovery now run the
+  rightmost index generator first, before evaluating the base.
+  `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every
+  row before column 0. Use `.[] | .[1,0]` for row order or bind keys
+  explicitly to [control reads](docs/compatibility.md#reading-a-dynamic-key).
+
 - **Breaking fix**. An invalid literal or constructed path now reports
   its result. A matching `null` or boolean literal can designate the
   root. Prefer `.` for a root update and `.field` or `.[index]` for

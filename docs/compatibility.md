@@ -293,9 +293,11 @@ before encountering the next record. Both commands report
 respectively. For a single JSON file, `-i` keeps the source and `-o`
 leaves the destination unchanged or absent.
 
-A single-valued key can read before the base yields. On `0 1` with `-nc`,
-`empty[input|.x],[inputs]` still yields `[1]` because the lookup error waits
-for a selection. The multi-valued `empty[inputs],[inputs]` yields `[0,1]`.
+A computed key runs before its base, even when the base is `empty`.
+On `0 1` with `-nc`, `empty[input|.x],[inputs]` fails on `0` with status 5.
+The multi-valued `empty[inputs],[inputs]` consumes both values and yields
+`[]`. In `.[input][input]`, the rightmost `input` runs first. Bind
+`input as $i | input as $j | .[$i][$j]` for explicit left-to-right reads.
 To cancel replacement on read failure, let the error escape. A catch such
 as `try empty[input] catch empty` can still replace a file with empty output.
 `empty[input]?` makes the lookup optional and leaves the read error uncaught.

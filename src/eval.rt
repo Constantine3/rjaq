@@ -815,9 +815,8 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
                     paths::select(original, index, false, emit)
                 });
             }
-            let fixed = paths::prepare(base, steps, input, env)?;
-            eval(base, input, env, &mut |v| {
-                paths::bind_indices(steps, input, env, &fixed, &mut |keys| {
+            paths::bind_indices(steps, input, env, &[], &mut |keys| {
+                eval(base, input, env, &mut |v| {
                     paths::walk(steps, keys, v, emit)
                 })
             })

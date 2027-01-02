@@ -884,8 +884,8 @@ class Flags(unittest.TestCase):
             ("[path((.[])[input]),[inputs]]", b"[[0,0],[1,0],[1]]\n"),
             ("def f(k): ((.[])[k] += 9); [f(input),[inputs]]", b"[[[10,2],[12,4]],[1]]\n"),
             ("[((.[])[input:] |= []),[inputs]]", b"[[[],[]],[1]]\n"),
-            ("[try empty[input|.x] catch .,[inputs]]", b"[[1]]\n"),
-            ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,1,4,3,[0,1]]\n"),
+            ("[try empty[input|.x] catch .,[inputs]]", b'["Cannot index number with string (\\"x\\")",[1]]\n'),
+            ("def input: 1,0; [(.[])[input],[inputs]]", b"[2,4,1,3,[0,1]]\n"),
             ("def f($x): .; [first(f(0,1) |= (.,input)),[inputs]]", b"[[[1,2],[3,4]],[0,1]]\n"),
         ]:
             self.check(["-c", query], data, expected)
@@ -898,18 +898,18 @@ class Flags(unittest.TestCase):
     def test_prepared_key_order_and_catches(self):
         for query, output in [
             ("empty[input],[inputs]", b"[1]\n"),
-            ("empty[input|.x],[inputs]", b"[1]\n"),
             ("(.a[input|.x] + empty),[inputs]", b"[0,1]\n"),
             ("(empty + .a[input|.x?]),[inputs]", b"[1]\n"),
-            ("empty[inputs],[inputs]", b"[0,1]\n"),
+            ("empty[inputs],[inputs]", b"[]\n"),
             ("empty[input][input],[inputs]", b"[]\n"),
             ("def input: 4; empty[input],[inputs]", b"[0,1]\n"),
             ("first(7,empty[input]),[inputs]", b"7\n[0,1]\n"),
         ]:
             self.check(["-nc", query], b"0 1", output)
         self.check(["-nc", "(empty + .a[input|.x]),[inputs]"], b"0 1\n", b"", 5)
-        self.check(["-nce", "empty[input]"], status=4, quiet=True)
-        self.check(["-nce", "empty[input],42"], expected=b"42\n")
+        self.check(["-nc", "empty[input|.x],[inputs]"], b"0 1", status=5)
+        self.check(["-nce", "empty[input]"], status=5)
+        self.check(["-nce", "empty[input],42"], status=5)
         # Only a catch around the read or the path can suppress the error.
         for query, output in [
             ("empty[input?],42", b"42\n"),

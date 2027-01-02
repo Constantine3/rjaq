@@ -208,7 +208,7 @@ pub(super) fn prepare(
     if matches!(base, Expr::Id) && steps.len() == 1 {
         return Ok(fixed);
     }
-    for (i, step) in steps.iter().enumerate() {
+    for (i, step) in steps.iter().enumerate().rev() {
         if let Lookup::Index(expr) = &step.lookup {
             if single_key(expr, env) {
                 let mut value = None;
@@ -253,7 +253,7 @@ fn failed_key_reads_skip_the_base_and_preserve_their_origin() {
 
     // Neither the later key nor the base should call first() and allocate
     // a stop token after the first key has failed.
-    let expr = crate::parser::parse("first(.)[input][first(inputs)]").unwrap();
+    let expr = crate::parser::parse("first(.)[first(inputs)][input]").unwrap();
     let runtime = Runtime::reader(Vec::new(), Box::new(|| Err((2, "read failed".to_string()))));
     let env = Env { runtime: &runtime, parent: None, binding: Binding::Root };
     let status = eval(&expr, &Value::Null, &env, &mut |_| panic!("unexpected callback"));
@@ -286,7 +286,8 @@ pub(super) fn indices(
     fixed: &[Prepared],
     body: &mut Keys<'_>,
 ) -> Flow {
-    bind_from(steps, input, env, fixed, &mut Vec::new(), body)
+    let mut keys = vec![Value::Null; steps.len()];
+    bind_from(steps, input, env, fixed, &mut keys, body)
 }
 
 #[unconfined]
@@ -295,23 +296,23 @@ fn bind_from(
     input: &Value,
     env: &Env,
     fixed: &[Prepared],
-    keys: &mut Vec<Value>,
+    keys: &mut [Value],
     body: &mut Keys<'_>,
 ) -> Flow {
-    let Some((step, rest)) = steps.split_first() else {
+    // In a[b][c], c drives the outer loop. Store each selected key
+    // in its original slot so traversal still follows the path a, b, c.
+    let Some((step, rest)) = steps.split_last() else {
         return body(Ok(keys));
     };
     if let Some(((i, value), tail)) = fixed.split_first() {
-        if *i == keys.len() {
+        if *i == rest.len() {
             let v = match value {
                 Ok(Some(v)) => v,
                 Ok(None) => return Ok(()),
                 Err(signal) => return body(Err(signal.clone())),
             };
-            keys.push(v.clone());
-            let result = bind_from(rest, input, env, tail, keys, body);
-            keys.pop();
-            return result;
+            *keys.get_mut(rest.len()).ok_or_else(|| "missing path slot".to_string())? = v.clone();
+            return bind_from(rest, input, env, tail, keys, body);
         }
     }
     match &step.lookup {
@@ -320,19 +321,15 @@ fn bind_from(
                 Ok(k) => k,
                 Err(signal) => return body(Err(signal)),
             };
-            keys.push(key.clone());
-            let r = bind_from(rest, input, env, fixed, keys, body);
-            keys.pop();
-            r
+            *keys.get_mut(rest.len()).ok_or_else(|| "missing path slot".to_string())? = key.clone();
+            bind_from(rest, input, env, fixed, keys, body)
         }),
         _ => {
-            keys.push(match &step.lookup {
+            *keys.get_mut(rest.len()).ok_or_else(|| "missing path slot".to_string())? = match &step.lookup {
                 Lookup::Key(s) => Value::Str(s.clone()),
                 _ => Value::Null,
-            });
-            let r = bind_from(rest, input, env, fixed, keys, body);
-            keys.pop();
-            r
+            };
+            bind_from(rest, input, env, fixed, keys, body)
         }
     }
 }
@@ -698,8 +695,7 @@ fn invalid_access(input: &Value, step: &Step, key: &Value) -> Signal {
 #[unconfined]
 fn unrooted(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
     if let Expr::Path(base, steps) = expr && let Some(step) = steps.first() {
-        let fixed = prepare(base, steps, input, env)?;
-        return bind_indices(steps, input, env, &fixed, &mut |keys| {
+        return bind_indices(steps, input, env, &[], &mut |keys| {
             eval(base, input, env, &mut |v| {
                 let (key, _) = next_key(keys)?;
                 Err(invalid_access(v, step, key))
@@ -778,9 +774,8 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
             trace(r, input, env, p, emit)
         }
         Expr::Path(base, steps) => {
-            let fixed = prepare(base, steps, input, env)?;
-            trace(base, input, env, p, &mut |path, v| {
-                bind_indices(steps, input, env, &fixed, &mut |keys| {
+            bind_indices(steps, input, env, &[], &mut |keys| {
+                trace(base, input, env, p, &mut |path, v| {
                     walk_trace(steps, keys, v, &mut path.to_vec(), emit)
                 })
             })

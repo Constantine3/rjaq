@@ -14,7 +14,7 @@ AI = Path(__file__).resolve().parents[1] / "examples" / "ai"
 
 
 class CLI(unittest.TestCase):
-    def check(self, args, stdin, expected, status=0):
+    def check(self, args, stdin, expected, status=0, *, jaq=None):
         # A list describes the stream of JSON values. A string is exact raw output.
         for program in self.programs:
             with self.subTest(program=program, args=args, stdin=stdin):
@@ -36,7 +36,8 @@ class CLI(unittest.TestCase):
                         json.loads(line, object_pairs_hook=_reject_duplicate_keys)
                         for line in lines
                     ]
-                    self._assert_json_equal(actual, expected)
+                    target = jaq if jaq is not None and program != self.programs[0] else expected
+                    self._assert_json_equal(actual, target)
 
     def _assert_json_equal(self, actual, expected):
         if isinstance(actual, bool) or isinstance(expected, bool):
@@ -161,10 +162,10 @@ class Compatibility(CLI):
                    "[10,20,30]", [None, 10, 30, None])
         self.check(["-c", ".a[.i]"], '{"i":1,"a":[2,3]}', [3])
         self.check(["-c", ".[][(1,0)]"], "[[1,2],[3,4]]", [2, 4, 1, 3])
-        self.check(["-c", "(.[])[1,0]"], "[[1,2],[3,4]]", [2, 1, 4, 3])
-        self.check(["-c", ".[1,0][1,0]"], "[[1,2],[3,4]]", [4, 3, 2, 1])
+        self.check(["-c", "(.[])[1,0]"], "[[1,2],[3,4]]", [2, 4, 1, 3], jaq=[2, 1, 4, 3])
+        self.check(["-c", ".[1,0][1,0]"], "[[1,2],[3,4]]", [4, 2, 3, 1], jaq=[4, 3, 2, 1])
         self.check(["-c", ".[1,0][][1,0]"], "[[[1,2],[3,4]],[[5,6],[7,8]]]",
-                   [6, 8, 5, 7, 2, 4, 1, 3])
+                   [6, 8, 2, 4, 5, 7, 1, 3], jaq=[6, 8, 5, 7, 2, 4, 1, 3])
 
     def test_optional(self):
         self.check(["-c", ".[]?"], "false [] null [1]", [1])
