@@ -115,7 +115,6 @@ def cases():
         ("[1,2] | [path(label $x | .[],break $x,.)]", [[0], [1]]),
         ("[limit(null;error)]", []),
         ('try (1 + "a") catch .', 'cannot calculate 1 + "a"'),
-        ("try .[1:2] catch .", "cannot use null as rangeable (array or string)"),
         ("[limit(4; 1 | recurse(., error))]", [1] * 4),
         ("[limit(2; [1,2] | recurse(.[]?,error))]", [[1, 2], 1]),
         ("[limit(3; . | recurse(repeat(1)))]", [None, 1, 1]),
@@ -124,7 +123,7 @@ def cases():
         ("[1,2] | [path(first),path(last),path(nth(0))]", [[0], [-1], [0]]),
         ("[null,2] | [path(.[] // .)]", [[0], [1]]),
         ("{a:1} | path(.b // .a)", ["a"]),
-        ("[1,2,3] | nth({start:1})", [2, 3]),
+        ("[1,2,3] | nth({start:1,end:null})", [2, 3]),
         ("[0] | .[9223372036854775808]", None),
         ("[0,1] | [try (.[] | if .==0 then error else . end) catch 9]", [9]),
         ("try (error(41) = 1) catch . + 1", 42),
@@ -143,6 +142,8 @@ def cases():
 
 def jq_cases():
     # Check jq-only expectations separately from the jaq comparisons.
+    yield "try .[1:2] catch .", None, None
+    yield "try .[{}] catch .", [1], "Array/string slice indices must be integers"
     for record in slice_records():
         yield 'try (.s[.i:.j] = "☀" | .s) catch .', record, "Cannot update string slices"
     obj = {"x": 1, "y": 2}
@@ -210,6 +211,8 @@ if __name__ == "__main__":
             chars = list(record["s"])
             chars[record["i"]:record["j"]] = "☀"
             groups['.s[.i:.j] = "☀" | .s'].append((record, "".join(chars)))
+        groups["try .[1:2] catch ."].append((None, "cannot use null as rangeable (array or string)"))
+        groups["[1,2,3] | nth({start:1})"].append((None, [2, 3]))
         check(args.reference, groups)
         check(args.reference, {"[input,inputs,1]": [(None, [1])]})
     specific = defaultdict(list)

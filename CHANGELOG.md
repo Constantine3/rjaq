@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Slices now read `null` on missing values. Assigning an array creates
+  the missing slice. Non-array replacements fail. For a missing field,
+  use `.items[0:1] = [$item]`. The jq path form now includes both `start`
+  and `end`. Supply `null` for omitted bounds in hand-built paths.
+  Fractional bounds round down at the start and up at the end after
+  resolving negative offsets.
+
 - `has` and `in` now test absolute numeric array indices and string object
   keys as in jq. Negative indices such as `has(-1)` return false. Use
   `length > 0` to check for a last element or `.[-1]` to read it.
