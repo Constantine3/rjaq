@@ -521,3 +521,5 @@ The recorded inputs and outcomes remain available in the
 ## [Keeping direct overwrites in a fold](benchmark-history/sums-and-folds.md#keeping-direct-overwrites-in-a-fold)
 
 ## [Appending after an empty branch](benchmark-history/sums-and-folds.md#appending-after-an-empty-branch)
+
+## [Streaming twenty queries on a 300 MB export](benchmark-history/paired-builds.md#streaming-twenty-queries-on-a-300-mb-export)
