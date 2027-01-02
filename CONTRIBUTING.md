@@ -87,23 +87,20 @@ Fork the repository and create a branch from `main`. Check the
 to existing behavior, a small input and the desired output help reviewers
 discuss the design early.
 
-From the repository root on Linux, run these checks with Bash, Python 3,
-Git, GNU `sha256sum` and GNU time at `/usr/bin/time`. They work without
-the compiler.
+From the repository root on Linux, check the current product with Bash,
+Python 3, Git and GNU `sha256sum`. These checks work without the compiler.
 
 ```sh
 ./scripts/ci.sh check
-python3 tests/ci_checks.py
-python3 tests/release_checks.py
+python3 tests/ci_checks.py --product
 ```
 
-These commands reproduce the required `checks` job. The second command
-runs the upgrade fixtures and the offline harness tests in `tests/bench_ai.py`,
-`tests/bench_queries.py` and `tests/streaming_paths.py` once each. They use
-synthetic data and local stand-ins. The third checks the ordered upgrade
-results and inventory digests on sealing and repacking. Run performance
-measurements separately on the release host. For full local verification
-before publication, follow the [Linux release runbook](docs/releasing.md).
+When changing scripts, workflows, build configuration or test tools, run
+the [full offline self-tests](docs/development.md#pull-request-checks)
+with GNU time at `/usr/bin/time` as well. Manual CI runs include all
+fixtures. For interpreter changes run the [verified build and runtime
+tests](#test-interpreter-changes). For full local verification before
+publication, follow the [Linux release runbook](docs/releasing.md).
 
 Run `python3 scripts/doc_lengths.py` to check page lengths or
 `./scripts/ci.sh check` for all static checks. Each language counts separately.
@@ -239,8 +236,8 @@ as their English counterparts. Run `python3 scripts/check-readmes.py`
 to validate links, switches, examples and other shared facts. Read the
 prose manually. No separate review files are needed.
 
-Before opening a PR run `./scripts/ci.sh check`,
-`python3 tests/ci_checks.py` and `python3 tests/release_checks.py` on Linux.
+Before opening a PR run the [checks for your change](#prepare-a-change).
+
 ## Request review
 
 Pushing a new commit cancels superseded checks on that pull request.

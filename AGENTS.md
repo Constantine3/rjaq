@@ -163,6 +163,15 @@ Publish only after verification passes. Follow the
 staged `verification.zip` to the GitHub release. Copy the archive's SHA-256
 from the `verification_sha256` field of `release.json` into the release notes.
 
+## Selecting checks
+
+Run `./scripts/ci.sh check` and `python3 tests/ci_checks.py --product`
+for ordinary changes. Keep the default verified build, jq comparisons,
+resource checks and real upgrades for interpreter changes. Run the
+[offline tool self-tests](docs/development.md#pull-request-checks) when
+modifying scripts, CI, build configuration or test tools. Manual CI
+runs and release CI include the full set.
+
 ## Required before every commit
 
 Run the dialect check from the repository root and fix any failures
