@@ -96,11 +96,28 @@ impl Entries {
     }
 
     pub(crate) fn push(&mut self, entry: &Value) -> Result<(), String> {
-        let key = lookup(entry, &self.key)?;
-        if self.captures && matches!(key, Null | Bool(false)) {
-            return Ok(());
+        if !self.captures && !matches!(entry, Object(_) | Map(_) | Null) {
+            return Err(format!("Cannot index {} with string (\"key\")", type_name(entry)));
         }
-        let value = lookup(entry, &self.value)?;
+        let mut key = lookup(entry, &self.key)?;
+        if self.captures {
+            if matches!(key, Null | Bool(false)) { return Ok(()); }
+        } else {
+            // jq uses the alternative operator for keys. Values use
+            // has("value"), so both null and false override "Value".
+            for name in ["Key", "name", "Name"] {
+                if !matches!(key, Null | Bool(false)) { break; }
+                key = lookup(entry, &Str(name.to_string()))?;
+            }
+            if !matches!(key, Str(_) | Raw(_) | Bytes(_)) {
+                return Err(format!("Cannot use {} ({}) as object key", type_name(&key), json::preview(&key)));
+            }
+        }
+        let value = match find(entry, &self.value)? {
+            Some(value) => value,
+            None if self.captures => Null,
+            None => lookup(entry, &Str("Value".to_string()))?,
+        };
         self.out.insert(key, value);
         Ok(())
     }
@@ -122,7 +139,8 @@ fn from_entries(v: &Value, captures: bool) -> ResultValue {
         Map(fields) => {
             for (_, item) in fields.iter() { out.push(item)?; }
         }
-        _ => return Err(type_error(v, "iterable (array or object)")),
+        _ if captures => return Err(type_error(v, "iterable (array or object)")),
+        _ => return Err(format!("Cannot iterate over {} ({})", type_name(v), json::preview(v))),
     }
     Ok(out.finish())
 }
