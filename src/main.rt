@@ -706,12 +706,12 @@ impl Program {
 
     #[unconfined]
     fn files(
-        &self, opts: &Options, out: &mut dyn Write, pending: &output::Batch, report: &mut Diagnostic,
+        &self, opts: &Options, out: &mut dyn Write, pending: Option<&output::Batch>, report: &mut Diagnostic,
     ) -> Result<i32, Failure> {
         let mut status = 4;
         let destination = opts.output.as_deref().and_then(|path| self.printer.document(path));
         let mut results = FileResults::new(destination);
-        results.pending = Some(pending.clone());
+        results.pending = pending.cloned();
         // Non-jq formats keep their document and row framing. An in-place
         // replacement always gets a separate transaction and input stream.
         let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
@@ -737,8 +737,8 @@ impl Program {
                 report.input = InputLog::enabled();
                 report.file = Some(first.to_string());
             }
-            let result = self.execute(pending.reader(input), file, out, report, &mut results);
-            return pending.finish(result)
+            let result = self.execute(output::Batch::reader(pending, input), file, out, report, &mut results);
+            return output::Batch::finish(pending, result)
                 .map_err(|e| {
                     let name = active.borrow();
                     let path = match &name.name {
@@ -750,8 +750,8 @@ impl Program {
                 }).and_then(|last| results.complete(last));
         }
         if opts.files.is_empty() {
-            let result = self.process(pending.reader(io::stdin()), "<stdin>", opts, out, report, &mut results);
-            return pending.finish(result)
+            let result = self.process(output::Batch::reader(pending, io::stdin()), "<stdin>", opts, out, report, &mut results);
+            return output::Batch::finish(pending, result)
                 .map_err(|e| results.error(None, opts, report, e))
                 .and_then(|last| results.complete(last));
         }
@@ -760,16 +760,16 @@ impl Program {
             // All inputs share -o, but each -i replacement is independent.
             results.location = None;
             if opts.in_place { results = FileResults::new(self.printer.document(path)); }
-            let mut run = |sink: &mut dyn Write, queue: &output::Batch| {
+            let mut run = |sink: &mut dyn Write, queue: Option<&output::Batch>| {
                 let input = fs::File::open(path).map_err(io_error)?;
-                results.pending = Some(queue.clone());
-                let result = self.process(queue.reader(input), path, opts, sink, report, &mut results);
-                queue.finish(result)
+                results.pending = queue.cloned();
+                let result = self.process(output::Batch::reader(queue, input), path, opts, sink, report, &mut results);
+                output::Batch::finish(queue, result)
             };
             let file_status = if opts.in_place {
                 replace_file(path, true, &mut |output| {
                     let staged = output.clone();
-                    run(output, &staged)
+                    run(output, Some(&staged))
                 })
             } else {
                 run(out, pending)
@@ -1204,15 +1204,20 @@ fn serial_files(program: &Program, opts: &Options, report: &mut Diagnostic) -> R
         replace_file(path, false, &mut |sink| {
             let pending = sink.clone();
             if opts.json_errors {
-                report.with_inputs(sink, Some(&pending), &mut |out, input| program.files(opts, out, &pending, input))
+                report.with_inputs(sink, Some(&pending), &mut |out, input| program.files(opts, out, Some(&pending), input))
             } else {
-                program.files(opts, sink, &pending, report)
+                program.files(opts, sink, Some(&pending), report)
             }
         })
     } else {
         report.category = "evaluation";
+        // No output can be pending between unbuffered stdout results.
+        // A staged -i transaction installs its own writer inside files.
+        if opts.unbuffered || opts.in_place {
+            return program.files(opts, &mut io::stdout().lock(), None, report);
+        }
         let pending = output::Batch::new(io::stdout().lock());
-        program.files(opts, &mut pending.clone(), &pending, report)
+        program.files(opts, &mut pending.clone(), Some(&pending), report)
     }
 }
 

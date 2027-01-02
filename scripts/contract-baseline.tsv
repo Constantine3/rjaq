@@ -236,7 +236,7 @@ src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce52
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
 src/output/batch.rt	immediate	0	3	1	114788e3a23b2770773571f0a12b4daa9a4d407e4ca265a83e5073c316da49a5
-src/output/batch.rt	impl Batch::finish	0	1	0	6b7954943762f885746595169cdfc5097eed763a1cdd2fafd9a10499cf22b357
+src/output/batch.rt	impl Batch::finish	0	1	0	6173cb2c06b3e09abaac61c66ed4d3bf3935aed8476942381a5b1b5abc00070b
 src/output/batch.rt	settle	0	1	1	fed9e8e5351dc80af5972999a1656dc0162f3bb1785f01fb24890abf57797b97
 src/output/preview.rt	impl Preview::new	0	2	1	d2211102a071c7e66ac63ab03245a6126e98f7d33e02be4d82e7f07d6685d46d
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
