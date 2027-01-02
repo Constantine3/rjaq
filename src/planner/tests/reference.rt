@@ -328,3 +328,21 @@ fn maximum_keeps_last_tie_and_only_projects_the_winner() {
     check("max_by(.n?)", true, "records", br#"{"n":1,"id":2}"#, 0);
     check("max_by(.n)", false, "records", br#"[{"n":1,"id":2}]"#, 0);
 }
+
+#[test]
+#[unconfined]
+fn only_endpoint_observers_can_use_a_two_row_window() {
+    let rows = br#"{"id":1} 7 {"id":8,"id":9}"#;
+    for q in ["first", "last | .id", "[.[0].id,.[-1].id]", "{last:.[-1],first:.[0].id}",
+              ".[-1,0,-1].id", ".[0].id,.[-1].id"] {
+        check(q, true, "aggregate", rows, 0);
+    }
+    check("[first,last]", true, "aggregate", b"", 0);
+    check(".[0,-1]", true, "aggregate", b"false", 1);
+    check("last", true, "aggregate", b"", 1);
+    check(".[0].id,.[-1].id", true, "aggregate", br#"{"id":3} {} 42"#, 5);
+    check("first", true, "aggregate", br#"{"ok":true} {"ignored":"\q"} {}"#, 5);
+    for q in [".[1]", ".[0:1]", ".[0,1]", "[first,length]", ".[length-1]", "first(.[])"] {
+        check(q, true, "records", rows, 0);
+    }
+}

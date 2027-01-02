@@ -656,6 +656,23 @@ the serial and publication conditions above. The
 projections, duplicate keys, diagnostic priority and a tail which emits
 a result before failing. Optional and multi-key generators stay ordinary.
 
+### Reading the first and last rows
+
+For the admitted slurp expressions the only observations of the input
+array are index zero and index minus one, including `first` and `last`.
+The reader retains the union of requested paths, or an entire row for
+unprojected endpoints. It parses and validates every row. At EOF it runs
+the original filter on a window of zero, one or two rows. Expressions that
+can inspect length, a variable index, a slice or another position stay on
+the ordinary path.
+
+The [KeepEnds contract](../specs/Lib.antt) specifies each reachable
+transition of [remember](../src/aggregate/ordered.rt). By induction,
+`ends-exact` preserves both original boundaries, even with zero rows or
+one row. `ends-equivalent` preserves any ordered result and error trace
+depending only on those boundaries, assuming equivalent projected reads.
+Deleting the first row in place of the last fails the proof.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

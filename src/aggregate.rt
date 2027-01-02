@@ -8,7 +8,7 @@ mod failure;
 pub(crate) use failure::Failure;
 mod groups;
 mod ordered;
-pub(crate) use ordered::maximum;
+pub(crate) use ordered::{endpoints, maximum};
 mod pipeline;
 pub(crate) use pipeline::ResultSet;
 mod spill;
@@ -99,6 +99,7 @@ enum Kind {
     Nth(usize),
     Groups(groups::Grouping),
     Best(std::rc::Rc<winner::Choice>),
+    Ends,
 }
 
 // Model the variant and the first grouping limit. The payload of a
@@ -114,6 +115,7 @@ impl std::marker::Model for Kind {
     ghost Nth = { λ _. (6, None) };
     ghost Groups = { λ g. (7, g.limit) };
     ghost Best = { λ _. (8, None) };
+    ghost Ends = { (9, None) };
 }
 
 #[derive(Clone, Default, Drop)]
@@ -158,6 +160,7 @@ enum State {
     Nth(usize, Option<Value>),
     Groups(Box<groups::Groups>),
     Best(Box<winner::Winner>),
+    Rows(Vec<Value>),
     Failed(String),
 }
 
@@ -194,6 +197,7 @@ impl Progress {
             State::Nth(_, v) => v.unwrap_or(Value::Null),
             State::Groups(g) => g.finish()?,
             State::Best(winner) => winner.finish()?,
+            State::Rows(items) => Value::array(items),
             State::Failed(e) => return Err(e.into()),
         })
     }
@@ -241,6 +245,7 @@ impl Spec {
             Kind::Nth(index) => State::Nth(*index, None),
             Kind::Groups(g) => State::Groups(Box::new(g.start())),
             Kind::Best(c) => State::Best(Box::new(winner::Winner::new(c.clone()))),
+            Kind::Ends => State::Rows(Vec::with_capacity(2)),
         };
         Progress { state, map_error: None }
     }
@@ -303,6 +308,10 @@ impl Spec {
             }
             State::Nth(_, slot) => {
                 *slot = Some(value);
+                return;
+            }
+            State::Rows(items) => {
+                ordered::remember(items, value);
                 return;
             }
             State::Add(sum) => sum.add(&value),
@@ -382,16 +391,19 @@ impl Plan {
     pub(crate) fn read_slurp<R: std::io::Read + Drop>(
         &mut self, input: &mut crate::json::Stream<R>,
     ) -> Result<(), cli::Failure> {
-        if let Kind::Best(choice) = &self.spec.kind {
-            let mut best = Box::new(winner::Winner::new(choice.clone()));
-            let (_, outcome) = self.scan(input, false, &mut |row| best.push(row).map_err(Failure::from))?;
-            self.progress = Some(Progress { state: State::Best(best), map_error: outcome.err().map(Box::new) });
-            return Ok(());
-        }
-        if self.spec.test.is_some() && let Kind::Groups(g) = &self.spec.kind {
-            let mut groups = Box::new(g.start());
-            let (_, outcome) = self.scan(input, false, &mut |row| g.push(&mut groups, row))?;
-            self.progress = Some(Progress { state: State::Groups(groups), map_error: outcome.err().map(Box::new) });
+        if matches!(self.spec.kind, Kind::Best(_) | Kind::Ends)
+            || (self.spec.test.is_some() && matches!(self.spec.kind, Kind::Groups(_)))
+        {
+            let mut progress = self.spec.start();
+            let (_, outcome) = self.scan(input, false, &mut |row| {
+                self.spec.push(&mut progress, row);
+                match progress.map_error.take() {
+                    Some(e) => Err(*e),
+                    None => Ok(()),
+                }
+            })?;
+            progress.map_error = outcome.err().map(Box::new);
+            self.progress = Some(progress);
             return Ok(());
         }
         self.begin();
