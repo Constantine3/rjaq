@@ -801,6 +801,13 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::path(path, None))
     }
 
+    // Only mandatory object keys can consume the leaf in place of its row.
+    pub(crate) fn read_leaf(&mut self, keys: &[Value]) -> Result<Option<(Value, bool)>, (i32, String)> {
+        let mut replay = false;
+        let row = self.read_selected(Keep::Leaf(keys, &mut replay))?;
+        Ok(row.map(|value| (value, replay)))
+    }
+
     pub(crate) fn read_fields(&mut self, fields: &[String]) -> Result<Option<Value>, (i32, String)> {
         self.read_selected(Keep::Fields(fields))
     }
@@ -950,12 +957,23 @@ pub(crate) trait ArraySink: Drop {
 enum Keep<'a> {
     All,
     Fields(&'a [String]),
+    Leaf(&'a [Value], &'a mut bool),
     Branch(&'a mut [(String, Node)]),
     Project(&'a [(String, Node)]),
     Path(&'a Value, &'a [Value], Option<&'a mut (dyn ArraySink + 'static)>),
     Fold(&'a mut (dyn ArraySink + 'static)),
     Keys,
     Skip,
+}
+
+// A duplicate ancestor replaces both the selected value and the decision
+// to replay a type error. Unrelated members still parse to completion.
+#[inline]
+#[total]
+fn remember_hit<T: Drop>(last: &mut T, hit: bool, candidate: T)
+    ensures replace { specs.LastHit last.old hit candidate last.new }
+{
+    if hit { *last = candidate; }
 }
 
 // Matched records the plain-key scan. Escaped or split names fall
@@ -1045,6 +1063,11 @@ impl<'a> Keep<'a> {
                     Keep::Skip
                 }
             }
+            Self::Leaf([Value::Str(name), rest @ ..], replay) if retain_path_key(key, name, matched) => {
+                **replay = false;
+                if rest.is_empty() { Keep::All } else { Keep::Leaf(rest, replay) }
+            }
+            Self::Leaf(_, _) => Keep::Skip,
             Self::Path(Value::Str(name), rest, sink) => {
                 if retain_path_key(key, name, matched) {
                     Keep::path(rest, sink.as_deref_mut())
@@ -1268,8 +1291,13 @@ impl<S: Source> Reader<S> {
         }
     }
 
-    fn value(&mut self, depth: usize, keep: Keep<'_>) -> Result<Value, String> {
+    fn value(&mut self, depth: usize, mut keep: Keep<'_>) -> Result<Value, String> {
         self.space();
+        if let Keep::Leaf(_, replay) = &mut keep && self.peek() != Some(b'{') {
+            // Preserve the offending value for the ordinary type diagnostic.
+            **replay = true;
+            keep = Keep::All;
+        }
         match self.peek() {
             Some(b'[' | b'{') if depth >= MAX_DEPTH => {
                 Err(self.error("JSON nesting limit exceeded"))
@@ -1343,7 +1371,7 @@ impl<S: Source> Reader<S> {
                         Some(v) => Value::map(vec![(key.clone(), v)]),
                         None => Value::Null,
                     },
-                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_) | Keep::Keys | Keep::Skip => Value::Null,
+                    Keep::Fold(_) | Keep::Fields(_) | Keep::Branch(_) | Keep::Project(_) | Keep::Leaf(_, _) | Keep::Keys | Keep::Skip => Value::Null,
                 });
             }
             index = index.saturating_add(1);
@@ -1409,12 +1437,13 @@ impl<S: Source> Reader<S> {
             return Err(self.error("value or end of sequence expected"));
         }
         if self.take(b'}') {
-            return Ok(if matches!(keep, Keep::Skip) {
+            return Ok(if matches!(keep, Keep::Skip | Keep::Leaf(_, _)) {
                 Value::Null
             } else {
                 Value::Object(Rc::new(fields))
             });
         }
+        let mut selected = (Value::Null, false);
         let skip = matches!(keep, Keep::Skip);
         let keys_only = matches!(keep, Keep::Keys);
         let projected = matches!(keep, Keep::Fields(_) | Keep::Project(_));
@@ -1445,6 +1474,7 @@ impl<S: Source> Reader<S> {
             let key = if self.peek() == Some(b'"') {
                 match &keep {
                     Keep::Fields(fields) => self.field_key(fields, &mut matched)?,
+                    Keep::Leaf([Value::Str(name), ..], _) |
                     Keep::Path(Value::Str(name), _, _) => self.field_key(std::slice::from_ref(name), &mut matched)?,
                     _ => self.string(!skip)?,
                 }
@@ -1463,7 +1493,9 @@ impl<S: Source> Reader<S> {
             let value = self.value(depth, child)?;
             let value = if keys_only { Value::Null } else { value };
             // A later occurrence of the target key replaces this one.
-            if retain || keys_only {
+            if let Keep::Leaf(_, replay) = &keep {
+                remember_hit(&mut selected, retain, (value, **replay));
+            } else if retain || keys_only {
                 if general.is_some() || !matches!(key, Value::Str(_)) {
                     let obj = general.get_or_insert_with(|| {
                         crate::ops::Accumulator::new(Value::object(std::mem::take(fields.edit())))
@@ -1477,6 +1509,11 @@ impl<S: Source> Reader<S> {
             if self.take(b'}') {
                 if matches!(keep, Keep::Skip) {
                     return Ok(Value::Null);
+                }
+                if let Keep::Leaf([Value::Str(name), ..], replay) = &mut keep {
+                    let (leaf, failed) = selected;
+                    **replay = failed;
+                    return Ok(if failed { Value::object(vec![(name.clone(), leaf)]) } else { leaf });
                 }
                 return Ok(match general {
                     Some(map) => map.finish(),

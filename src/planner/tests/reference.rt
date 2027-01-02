@@ -370,3 +370,21 @@ fn percentile_keeps_map_errors_and_leaves_the_sort_tail_untouched() {
     check("map(.n?) | sort", true, "records", mixed, 0);
     check("map(.n) | sort", false, "records", br#"[{"n":1}]"#, 0);
 }
+
+#[test]
+#[unconfined]
+fn field_leaf_replays_only_the_final_wrong_ancestor_after_validation() {
+    for code in [".usage.total_tokens", ".usage | .total_tokens", r#".["usage"]["total_tokens"]"#] {
+        check(code, false, "path", br#"{"usage":[],"\u0075sage":{"total_tokens":1,"total_\u0074okens":2}}"#, 0);
+        check(code, false, "path", br#"{"usage":{"total_tokens":3},"usage":{}}"#, 1);
+        check(code, false, "path", br#"{"usage":1,"usage":null,"other":9}"#, 1);
+        check(code, false, "path", br#"{"usage":[],"usage":{"total_tokens":[3,4]}}"#, 0);
+        check(code, false, "path", br#"{"usage":{"total_tokens":2},"usage":[3]} {"usage":{"total_tokens":4}}"#, 5);
+        check(code, false, "path", br#"{"usage":{"total_tokens":1,"total_\u0074okens":2},"tail":[1,]}"#, 5);
+        check(code, false, "path", br#"{"usage":42,"tail":"\q"}"#, 5);
+        check(code, false, "path", b"{\"\xff\":1,\"usage\":{\"total_tokens\":\"\xfe\"}}", 0);
+    }
+    check(".log.usage.total_tokens", false, "path", br#"{"log":{"usage":"bad","ignored":2}}"#, 5);
+    check(".log.usage.total_tokens", false, "path", br#"{"log":{"usage":7},"log":{}}"#, 1);
+    check(r#".["雪"].n"#, false, "path", br#"{"\u96ea":{"n":123456789012345678901234567890}}"#, 0);
+}
