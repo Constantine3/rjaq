@@ -4,6 +4,11 @@ import json
 import re
 import subprocess
 
+# jq.test:1641 in the archived transition only checked compilation.
+# Its second invocation preserves the source input without editing history.
+LARGE_REPEAT = "jq.test:1641"
+REPEAT_INPUT = "probe.repeat/runtime"
+
 # All seven tests/*.test and all 19 tests/modules files, including dotfiles.
 FIXTURES = "5833f6e182528be9db3e7bf97c3fa23bfa1310da0a9c4903934475e9c99b1062"
 
@@ -29,7 +34,7 @@ def programs(path):
         yield number, line.decode(), stdin, negative
 
 
-def verify(root, jq, cases, data, env, compile_only):
+def verify(root, jq, cases, data, env):
     tests = root / "tests"
     suites = sorted(tests.glob("*.test"))
     modules = tests / "modules"
@@ -52,9 +57,7 @@ def verify(root, jq, cases, data, env, compile_only):
             raise ValueError(f"jq --run-tests disagrees with projection of {path.name}")
         for number, query, stdin, negative in rows:
             name = f"{path.name}:{number}"
-            flags, program, raw, expected = cases[name]
-            if name == compile_only:
-                stdin = ""
+            flags, program, raw, expected = cases[REPEAT_INPUT if name == LARGE_REPEAT else name]
             if (flags, program, raw, expected[0] == 3) != ("-c", query, stdin, negative):
                 raise ValueError(f"{name} differs from the jq suite")
         total += len(rows)

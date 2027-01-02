@@ -133,7 +133,7 @@ The first command works offline. Set `JQ` to the [pinned Linux x86-64 binary](..
 and `JQ_SOURCE` to the matching [source tree](https://github.com/jqlang/jq/tree/34f7186b86743a083a589741b6cea95293524108)
 for the second. It checks the original test locations with `jq --run-tests`, then
 runs both CLIs. Hosted CI repeats the CLI comparison with the pinned binary.
-Strict mode fails on every remaining difference or unchecked runtime case.
+Strict mode fails on every remaining difference.
 
 To reproduce only the [historical study](../tests/jq/audit.json), set `BASE`
 to the recorded main executable and `JAQ` to the recorded jaq. This separate
@@ -161,10 +161,15 @@ programs accepted by jq and accepted 7 of 19 compile failures. These counts
 include builtin and module resolution. For example, check `?//`, `$__loc__`
 and `{(0):1}`. They give no percentage for the language as a whole.
 
-Routine checks supply the original input except at `jq.test:1641`.
-On `"abc"`, `try (. * 1000000000) catch .` returned a short error value in jq
-and 3,000,000,003 output bytes in rjaq. We compile that program with empty
-stdin to bound routine output. The runtime discrepancy remains open.
+All 879 upstream programs run with their original inputs. On `"abc"`,
+`try (. * 1000000000) catch .` now gives `"Repeat string result too long"`
+before allocation, as in jq. The [original audit](../tests/jq/audit.json)
+records the former 3,000,000,003 output bytes. The `jq.test:1641` record
+retains the historical empty input. Its companion `probe.repeat/runtime`
+supplies the upstream input and is checked against the original suite.
+The repetition probes use child processes with at most 384 MiB of address
+space to catch a regression safely.
+
 [Model replays and targeted probes](semantics.md#checking-the-target) form
 separate groups. A green regression check can still report differences.
 

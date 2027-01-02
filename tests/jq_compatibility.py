@@ -4,10 +4,12 @@ from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
+import resource
 import subprocess
 import sys
 import tempfile
 
+from jq_source import LARGE_REPEAT, REPEAT_INPUT
 import semantic_replay
 
 DATA = Path(__file__).resolve().parent / "jq"
@@ -15,8 +17,6 @@ PINS = DATA.parents[1] / "scripts/stable.sha256"
 CHANNELS = ("exit", "stdout", "stderr")
 STUDIES = ("model", "probe", "queue", "record", "effect")
 ENV = dict(PATH="/usr/bin:/bin", TZ="UTC", LC_ALL="C.UTF-8", PAGER="less", NO_COLOR="1")
-# This program would produce 3,000,000,003 bytes on the baseline. Only compile it.
-COMPILE_ONLY = "jq.test:1641"
 
 
 def require(ok, message):
@@ -57,8 +57,10 @@ def load(data=DATA):
     upstream = [c for k, c in cases.items() if family(k) == "upstream"]
     require(len(upstream) == 879 and sum(c[3][0] == 3 for c in upstream) == 19,
             "Expected all seven jq suites including 19 compile failures")
-    require(cases[COMPILE_ONLY][0:3] == ("-c", "try (. * 1000000000) catch .", ""),
-            "Expected compile-only large repetition")
+    repeat = ("-c", "try (. * 1000000000) catch .")
+    require(cases.get(LARGE_REPEAT) == (*repeat, "", [0, "", ""])
+            and cases.get(REPEAT_INPUT) == (*repeat, '"abc"\n', [0, '"Repeat string result too long"\n', ""]),
+            "Expected the original large repetition input and jq result")
     # Project only invocation and input. Never copy rjaq's expected observations.
     for group in (semantic_replay.CASES, semantic_replay.PRINTED_CASES):
         for rule, items in group.items():
@@ -87,13 +89,24 @@ def output(raw):
     return {"bytes": len(raw), "sha256": sha256(raw).hexdigest()}
 
 
+def bound_repetition():
+    # A regression previously generated 3 GB. Keep allocation failures
+    # in the child and respect any tighter limits inherited from CI.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    bound = 384 << 20
+    resource.setrlimit(resource.RLIMIT_AS, (bound if soft == resource.RLIM_INFINITY else min(soft, bound), hard))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
 def observe(binary, name, case, root):
     flags, query, stdin, _ = case
-    args = ["-L", "tests/modules", flags, "--"] if family(name) == "upstream" else [flags]
+    upstream = family(name) == "upstream" or name == REPEAT_INPUT
+    args = ["-L", "tests/modules", flags, "--"] if upstream else [flags]
     if name.startswith("probe.jaq/"):
         args = [flags, "--"]
+    limit = bound_repetition if name == LARGE_REPEAT or name.startswith("probe.repeat/") else None
     p = subprocess.run([binary, *args, query], input=stdin.encode(), capture_output=True,
-                       timeout=15, cwd=root, env=ENV)
+                       timeout=15, cwd=root, env=ENV, preexec_fn=limit)
     require(p.returncode >= 0, f"{name} failed with signal {-p.returncode}")
     err = p.stderr
     if name == "jq.test:1982":
@@ -125,9 +138,7 @@ def compare(cases, gaps, root, binary, jq, strict):
     for label, n in counts.items():
         print(f"jq {label}: {n['exact']} exact, {n['output or exit']} stdout or exit differences, "
               f"{n['stderr only']} stderr only")
-    print(f"Compile only: {COMPILE_ONLY}. Reference: {'pinned jq replay' if jq else 'recorded jq'}.")
-    if strict:
-        failed.append(f"{COMPILE_ONLY}: runtime unchecked")
+    print(f"Reference: {'pinned jq replay' if jq else 'recorded jq'}.")
     require(not failed, f"{len(failed)} jq compatibility checks failed\n" + "\n".join(failed[:12]))
 
 
@@ -159,7 +170,7 @@ def main():
     p.add_argument("--jq", type=Path, help="also replay with the pinned official jq")
     p.add_argument("--source", type=Path, help="verify original jq fixtures and run --run-tests with --jq")
     p.add_argument("--audit-jaq", type=Path, help="only reproduce the archived studies with jaq and --jq")
-    p.add_argument("--strict", action="store_true", help="fail even on recorded or untested differences")
+    p.add_argument("--strict", action="store_true", help="fail even on recorded differences")
     a = p.parse_args()
     cases, gaps = load()
     binary = a.program.resolve()
@@ -172,7 +183,7 @@ def main():
     if a.source:
         from jq_source import verify
         require(jq, "--source requires --jq")
-        verify(a.source.resolve(), jq, cases, DATA, ENV, COMPILE_ONLY)
+        verify(a.source.resolve(), jq, cases, DATA, ENV)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         modules(root)
