@@ -70,11 +70,30 @@ impl<'a> Fold<'a> {
     }
 }
 
+// eval_leaf returns success without touching the consumer for Empty.
+// eval_comma then visits the right branch with the original input.
+// Resolution retains a Call for a locally shadowed empty.
+#[inline]
+#[total]
+fn active_step(step: &Expr) -> &Expr
+    ensures only_empty {
+        result.now ≡ step.now ⊎ step.now ≡ types.parser-Expr.Comma types.parser-Expr.Empty result.now
+    }
+    ensures skip {
+        (right : _) → step.now ≡ types.parser-Expr.Comma types.parser-Expr.Empty right → result.now ≡ right
+    }
+{
+    match step {
+        Expr::Comma(left, right) if matches!(left.as_ref(), Expr::Empty) => right.as_ref(),
+        _ => step,
+    }
+}
+
 // A single-result update may reuse an unshared object or array. Never
 // evaluate a filter here and then replay it in the general case.
 #[unconfined]
 fn in_place(expr: &Expr, state: &mut Value, ctx: &Env) -> Result<bool, Signal> {
-    match expr {
+    match active_step(expr) {
         Expr::Call(name, args) if name == "setpath" && !ctx.shadows(name, args.len()) => {
             let [path, value] = args.as_slice() else { return Ok(false); };
             if !single(path) || !single(value) { return Ok(false); }

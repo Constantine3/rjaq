@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `reduce` can append to an owned array when the step starts with
+  `empty,`, avoiding a full copy per item. A local definition named
+  `empty` still runs normally.
+
 - **Breaking fix**. `input` past the last record raises `"break"`
   (status 5 if uncaught). Use `inputs` to consume the remaining
   records, or `try input catch if . == "break" then empty else error end`

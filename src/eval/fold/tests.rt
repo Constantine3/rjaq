@@ -154,6 +154,16 @@ fn reduce_advances_the_current_branch() {
 }
 
 #[test]
+fn active_update_skips_only_a_resolved_empty() {
+    let comma = Expr::Comma(Box::new(Expr::Empty), Box::new(Expr::Id));
+    assert!(matches!(active_step(&comma), Expr::Id));
+    for left in [Expr::Call("empty".to_string(), Vec::new()), Expr::Id] {
+        let full = Expr::Comma(Box::new(left), Box::new(Expr::Empty));
+        assert!(matches!(active_step(&full), Expr::Comma(..)));
+    }
+}
+
+#[test]
 #[unconfined]
 fn owned_counter_reuses_the_unshared_root_and_preserves_snapshots() {
     let runtime = Runtime::new(Vec::new(), Vec::new());

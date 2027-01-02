@@ -1361,6 +1361,19 @@ class AgentCLI(unittest.TestCase):
             p = run(program, ["-nc", query])
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"9\n", b""))
 
+    def test_empty_prefix_preserves_fold_updates_and_shadowing(self):
+        for program in filter(None, [self.program, self.jq]):
+            for query, expected in [
+                ("reduce range(100000) as $x ([]; empty, . + [$x]) | [length,first,last]",
+                 b"[100000,0,99999]\n"),
+                ("[foreach range(3) as $x ([]; empty, . + [$x])]", b"[[0],[0,1],[0,1,2]]\n"),
+                ("def empty: 9; [foreach (1,2) as $x (0; empty, . + $x)]", b"[9,1,9,3]\n"),
+                ("try reduce (1,2) as $n ({}; empty, .a /= 0) catch type", b'"string"\n'),
+            ]:
+                with self.subTest(program=program, query=query):
+                    p = run(program, ["-nc", query])
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
     def test_counter_updates_match_ordinary_evaluation(self):
         rows = b'{"k":"a","v":3}\n{"k":"b","v":0}\n{"k":"a","v":1}\n'
         for op in ("reduce", "foreach"):
