@@ -988,18 +988,22 @@ class Flags(unittest.TestCase):
                             else:
                                 self.assertEqual(p.stderr, f"Error: {src}: {message}\n".encode())
 
-    def test_replacement_branches_read_input_depth_first(self):
+    def test_each_match_reads_its_complete_replacement_stream(self):
         data = b'"1" "2" "3" "4" "5" "6"'
         for rhs in ["(input,input)", "(input,input) | .", "limit(2;inputs)", "def f: input,input; f"]:
             self.check(["-nc", f'"aa" | [first(gsub("a"; {rhs})), [inputs]]'],
-                       data, b'["12",["3","4","5","6"]]\n')
+                       data, b'["13",["5","6"]]\n')
         self.check(["-nc", '"aa" | [gsub("a";(input,input))]'], data,
-                   b'["12","13","45","46"]\n')
+                   b'["13","24"]\n')
         for expr in ["input,input", "(input,input)|.", "def pair: input,input; pair"]:
             self.check(["-nc", f'"ab" | [sub(({expr});input),[inputs]]'],
-                       b'"a" "X" "b" "Y"', b'["XbaY",[]]\n')
+                       b'"a" "X" "b" "Y"', b'["Xb","aY",[]]\n')
             self.check(["-nc", f'"ab" | [sub("a";input;({expr})),[inputs]]'],
-                       b'"i" "X" "g" "Y"', b'["XbYb",[]]\n')
+                       b'"i" "X" "g" "Y"', b'["Xb","Yb",[]]\n')
+        self.check(["-nc", '"ab" | [try gsub("a"; (input, error(7))) catch ., [inputs]]'],
+                   data, b'[7,["2","3","4","5","6"]]\n')
+        self.check(["-nc", '"aa" | [gsub("x"; input), [inputs]]'],
+                   data, b'["aa",["1","2","3","4","5","6"]]\n')
 
     def test_conditional_updates_share_the_input_cursor(self):
         for query, expected in [

@@ -30,6 +30,7 @@ pub(crate) use format::{embedded, embedded_text};
 mod math;
 mod progress;
 mod regex;
+pub(crate) use regex::apply as regex_call;
 mod special;
 mod time;
 mod values;

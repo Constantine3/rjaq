@@ -1124,13 +1124,13 @@ fn literal_prefix(code: &[Inst], mut pc: usize) -> String {
     prefix
 }
 
-pub(super) fn apply(
+pub(crate) fn apply(
     name: &str,
     args: &[Value],
     input: &Value,
     emit: &mut Emit<'_>,
 ) -> Result<(), String> {
-    let jq_match = matches!(name, "test" | "match" | "capture");
+    let jq_match = matches!(name, "test" | "match" | "capture" | "sub");
     let jq = jq_match || matches!(name, "scan" | "split" | "splits");
     let first = arg(args, 0)?;
     // A one-argument jq pattern may package its modifier string with
@@ -1230,6 +1230,10 @@ pub(super) fn apply(
         if name == "test" {
             return emit(&Bool(true));
         }
+        if name == "sub" {
+            emit(&s.substring(tail, lo)?)?;
+            tail = hi;
+        }
         if split {
             let field = s.substring(tail, lo)?;
             if name == "splits" {
@@ -1253,7 +1257,7 @@ pub(super) fn apply(
                         emit(&Value::array(captures))?;
                     }
                 }
-                "capture" => emit(&values::apply(
+                "capture" | "sub" => emit(&values::apply(
                     "capture_of_match",
                     &[],
                     &Value::array(captures),
@@ -1273,6 +1277,7 @@ pub(super) fn apply(
     if name == "test" {
         return emit(&Bool(false));
     }
+    if name == "sub" { return emit(&s.substring(tail, s.len())?); }
     if split {
         let field = s.substring(tail, s.len())?;
         if name == "splits" {

@@ -8,6 +8,15 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `sub` and `gsub` evaluate each pattern and modifier
+  pair separately. Collect the replacement choices once per match and
+  join choices in the same position across matches. For example,
+  `"aa" | gsub("a"; "x","y")` yields `"xx"` and `"yy"`. A later error
+  in a replacement is visible even inside `first`. An empty set of
+  replacements returns the original string. To get a product, enumerate
+  the alternatives with `combinations` before joining them. A replacement
+  filter must finish before its results can be emitted.
+
 - **Breaking** — Keep every capture slot in `match`, `scan` and
   `capture`. Check for `null` when an optional group did not match.
   An empty string means it matched zero characters. Use `(?<key>...)`

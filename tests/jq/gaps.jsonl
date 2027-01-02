@@ -143,8 +143,6 @@
 ["onig.test:128", "exit", 5]
 ["onig.test:128", "stdout", ""]
 ["onig.test:128", "stderr", "jq: error (at <stdin>:1): invalid regex: look-around is not supported\n"]
-["onig.test:174", "stdout", "\"ZfooZbar\"\n"]
-["onig.test:191", "stdout", "[\"AB\",\"Ab\",\"Ac\",\"aB\",\"ab\",\"ac\",\"cB\",\"cb\",\"cc\"]\n"]
 ["jq.identity/7", "stderr", "Error: input starting at line 2: expected byte string at byte 2\n"]
 ["jq.empty/7", "stderr", "Error: input starting at line 2: expected byte string at byte 2\n"]
 ["jq.reduce/17", "exit", 0]
