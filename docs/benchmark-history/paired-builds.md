@@ -258,3 +258,51 @@ whole-record evaluator. This includes malformed suffixes and structured
 errors. All matched, including 810 shared cases checked live against jq.
 The [proof scope](../semantics.md#filtering-before-a-slurped-reduction)
 describes the assumptions on row reads, reduction and final publication.
+
+## Batching output between input refills
+
+On 2027-01-02, [raw samples](../benchmarks/offline-logs/batches.jsonl)
+compared verified development builds [a9999f9](https://github.com/Constantine3/rjaq/commit/a9999f9a91368496c9bff9e2080636fbaac7e504)
+and [5f40f2c](https://github.com/Constantine3/rjaq/commit/5f40f2c7c47689f7e3dab4de9738dad88931ca16).
+The first row records executable SHA-256 digests. The input is the short
+19,800,000-byte file from the field study. Both builds use one CPU with
+file-backed stdin and a pipe for stdout. Run zero warms up each command,
+then five measured runs alternate order. Each result below is a median.
+First means the first complete line observed by the parent. The raw log
+gives the flags and filters, input size and SHA-256, expected output
+identity, exit status, wall, first and peak RSS per process. Both sides
+matched the pinned jq oracle including output order, with no stderr.
+
+| Case | Wall ms | First ms | Peak KiB |
+|---|---:|---:|---:|
+| nested | 255.08 → 179.73 | 4.11 → 4.35 | 2628 → 2888 |
+| unbuffered | 255.12 → 281.34 | 4.22 → 4.15 | 2628 → 2888 |
+| ordinary | 451.24 → 340.75 | 4.29 → 3.84 | 2884 → 2880 |
+| direct | 306.24 → 208.01 | 4.31 → 3.83 | 2628 → 2888 |
+| generator | 441.08 → 431.50 | 3.94 → 4.54 | 2884 → 2888 |
+| inputs | 378.96 → 271.20 | 4.25 → 2.85 | 2876 → 2880 |
+| raw | 126.62 → 56.35 | 1.84 → 1.79 | 2620 → 2880 |
+| single | 269.68 → 265.32 | 269.20 → 264.91 | 2884 → 2888 |
+
+The nested path improved by 75.35 ms, at a cost of 0.24 ms to first output
+and 260 KiB in peak RSS. Direct selection, ordinary reads, raw lines and
+`inputs` took less time. Only the ordinary control reduced peak RSS.
+The two-value generator showed a 0.60 ms first-result regression.
+`--unbuffered` increased elapsed time by 26.22 ms.
+
+Separate [write counts](../benchmarks/offline-logs/writes.json) from
+`strace -qq -c -e trace=write,writev` use the same short input with
+`-c .usage.total_tokens` and stdout sent to `/dev/null`. The labels
+`sfield` and `sout` identify the before and after binaries by digest.
+Default writes fell from 300,000 to 2,418, including the immediate first
+result and flushes before each input refill. Both unbuffered runs made
+300,000 writes. Tracing was off for the times above.
+
+Build each revision with `bazel build //:rjaq`, check the verdict and
+save the executables as `before` and `after`. Use the pinned jq binary.
+
+```sh
+python3 scripts/measure_logs.py output --jq "$JQ" \
+  --before ./before a9999f9a91368496c9bff9e2080636fbaac7e504 \
+  --after ./after 5f40f2c7c47689f7e3dab4de9738dad88931ca16 > batches.jsonl
+```
