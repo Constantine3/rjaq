@@ -515,22 +515,22 @@ impl Lexer<'_> {
                     let low = if has_low {
                         self.term(deeper(depth))?
                     } else {
-                        Expr::Empty
+                        Expr::Literal(Value::Null)
                     };
                     let index = if self.take(b':') {
                         range = true;
                         self.space();
-                        let mut fields = Vec::new();
-                        if has_low {
-                            fields.push((string("start"), Some(low)));
-                        }
-                        if self.peek() != Some(b']') {
-                            fields.push((string("end"), Some(self.term(deeper(depth))?)));
-                        }
-                        if fields.is_empty() {
+                        let high = if self.peek() != Some(b']') {
+                            self.term(deeper(depth))?
+                        } else if has_low {
+                            Expr::Literal(Value::Null)
+                        } else {
                             return Err(self.error("expected slice endpoint"));
-                        }
-                        Expr::Object(fields)
+                        };
+                        // path() exposes both fields even when one endpoint is omitted.
+                        Expr::Object(vec![
+                            (string("start"), Some(low)), (string("end"), Some(high)),
+                        ])
                     } else {
                         low
                     };

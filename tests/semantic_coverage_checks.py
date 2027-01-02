@@ -587,6 +587,8 @@ class Bindings(unittest.TestCase):
             (sc.UPDATE_PATH, "apply(right, current, env, change, emit)", "apply(right, input, env, change, emit)"),
             (sc.UPDATE_PATH, "paths::prepare(base, path, input, env)?", "paths::prepare(base, path, input, env)"),
             (sc.UPDATE_PATH, "steps(path, keys, old.as_ref().unwrap_or(child)", "steps(path, keys, child"),
+            (sc.UPDATE_PATH, "if matches!(step.lookup, Lookup::Each)",
+             "if step.range { return emit(v); } if matches!(step.lookup, Lookup::Each)"),
             (sc.UPDATE_PATH, "indexed(v, key, step.optional, env, &mut descend, emit)", "Ok(())"),
             (sc.UPDATE_PATH, "edit_slot(out, j, &mut |v| first(v, env, change))?",
              "out /* edit_slot(out, j, &mut |v| first(v, env, change))? */"),

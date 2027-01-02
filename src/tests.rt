@@ -1835,7 +1835,7 @@ fn slice_endpoints_share_sequence_semantics() {
         r#"[.[9223372036854775808:],.[-18446744073709551615:1],
             (try has({start:18446744073709551615}) catch .), (.[18446744073709551616:]?)]"#,
         r#""雪ab""#,
-        &[r#"["","雪","Cannot check whether string has a object key"]"#],
+        &[r#"["","雪","Cannot check whether string has a object key",""]"#],
     );
 }
 

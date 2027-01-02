@@ -217,7 +217,7 @@ fn erase(current: &mut Value, paths: &[&[Value]], depth: usize, env: &Env) -> Fl
             for key in direct {
                 match key {
                     Value::Object(_) | Value::Map(_) => {
-                        let (lo, hi) = crate::index::Slice::parse(key)?.range(items.len());
+                        let (lo, hi) = crate::index::Slice::parse(key, &Value::Array(items.clone()))?.range(items.len());
                         if let Some(range) = removed.get_mut(lo..hi) { range.fill(true); }
                     }
                     Value::Float(x) if x.is_nan() => {}
