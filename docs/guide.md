@@ -415,17 +415,13 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 # "%E9%9B%AA"
 ```
 
-The names select the built-in formatters directly, even if a local filter
-shadows a static formatter. The same XJON and byte-string rules apply as
-with the static forms. `@base64d` and `format("base64d")` accept unpadded
-input and return text, replacing invalid UTF-8 sequences with U+FFFD. Use
-`decode_base64` for canonical padding checks and lossless bytes.
-`@urid` and `format("urid")` require two hex digits after each `%` and a
-valid UTF-8 result. They preserve `+`. For raw bytes or partial escapes,
-use `decode_uri`.
-Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
-in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
-digit 0 (`\0`).
+Local overrides do not affect `format`. The same XJON and byte rules apply to both forms.
+
+- `@base64d` and `format("base64d")` accept unpadded input and replace invalid UTF-8
+  with U+FFFD. Use `decode_base64` for strict padding checks and lossless bytes.
+- `@urid` and `format("urid")` keep `+` and require two hex digits after each `%`
+  and valid UTF-8. Use `decode_uri` for raw bytes or partial escapes.
+- `html`, `sh` and `csv` preserve embedded NUL. jq 1.8.2 writes a backslash and 0 (`\0`).
 
 ### Evaluate files separately or together
 
