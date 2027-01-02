@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `reduce` and `foreach` now accept jq expressions before `as`, for
+  example `reduce .rows[] * 2 as $n (0; . + $n)`. Parentheses remain
+  necessary around a generator containing `,` or `|`.
+
 - A single UTF-8 BOM at the start of each JSON input is now accepted,
   including files combined by `-s` and `inputs`. A later BOM in the same
   stream still fails parsing. Use `-R` or `--rawfile` to keep the bytes.

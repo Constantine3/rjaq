@@ -656,7 +656,9 @@ impl Lexer<'_> {
             }
             "break" => Ok(Expr::Break(self.var()?)),
             "reduce" | "foreach" => {
-                let values = self.postfix(deeper(depth))?;
+                // jq allows an expression up to the binding. Pipes and
+                // comma generators need parentheses in the source.
+                let values = self.expression(3, false, deeper(depth))?;
                 self.need("as")?;
                 let pat = self.pattern(deeper(depth))?;
                 let args = self.args(deeper(depth))?;

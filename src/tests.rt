@@ -2325,6 +2325,14 @@ fn delpaths_keeps_order_and_shared_values() {
 
 #[test]
 #[unconfined]
+fn fold_sources_accept_expressions_before_the_binding() {
+    check("reduce .[] / .[] as $x ([]; .+[$x])", "[1,2]", &["[1,2,0.5,1]"]);
+    check("[foreach .[] / .[] as $i (0; . + $i)]", "[1,2]", &["[1,3,3.5,4.5]"]);
+    check("reduce .missing // .a[] as $x (0; .+$x)", r#"{"a":[1,2]}"#, &["3"]);
+}
+
+#[test]
+#[unconfined]
 fn remainder_shares_multiplication_and_division_precedence() {
     check("[2*3%2, 2*(3%2), 12/3%3, 10%6*2]", "null", &["[0,2,1,8]"]);
 }
