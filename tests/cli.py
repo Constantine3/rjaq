@@ -218,7 +218,13 @@ class Compatibility(CLI):
         self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
         self.check(["-nc", "2 * (3 % 2), (-9223372036854775808) % -1"], "", [2, 0])
         self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
-        self.check(["-nc", "1 == 1 < 2"], "", [False])
+        self.check(["-nc", "1 == (1 < 2)"], "", [False])
+        self.check(["-c", ".x = .a // 1"], "{}", [{"x": None}], jaq=[{"x": 1}])
+        for program in self.programs:
+            with self.subTest(program=program):
+                p = subprocess.run([program, "-nc", "1 == 1 < 2"], capture_output=True, timeout=10)
+                expected = (3, b"", True) if program == self.programs[0] else (0, b"false\n", False)
+                self.assertEqual((p.returncode, p.stdout, bool(p.stderr)), expected)
         self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
         self.check(["-nc", "[1,2] + [2,3], null + false"], "", [[1, 2, 2, 3], False])
         self.check(["-c", ".a + .b"], '{"a":{"k":1,"v":2},"b":{"v":3}}',

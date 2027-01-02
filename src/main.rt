@@ -1308,7 +1308,15 @@ fn main() {
 fn failure_text(opts: &Options, report: &Diagnostic, code: i32, reason: &str) -> Option<String> {
     if !diagnostics::should_append(code, reason.is_empty()) { return None; }
     if opts.json_errors { return Some(report.render(code, reason)); }
-    let mut text = format!("Error: {}", reason);
+    let mut text = if code == 3 && report.category == "compile" && report.file.is_none()
+        && reason.starts_with(parser::CHAINED)
+        && let (Some(query), Some(byte)) = (&opts.filter, report.byte)
+        && let Some(text) = diagnostics::chained_operator(query, byte)
+    {
+        text
+    } else {
+        format!("Error: {}", reason)
+    };
     if io::stderr().is_terminal() && let Some(hint) = diagnostics::hint(report.category, reason) {
         text.push_str("\nHint: ");
         text.push_str(&hint);

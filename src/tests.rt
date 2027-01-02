@@ -1142,9 +1142,9 @@ fn default_assignment_keeps_snapshots_and_evaluates_the_rhs() {
         &[r#"["rhs"]"#],
     );
     check(
-        "[.a //= false // 60, ((.a //= false) // 60)]",
+        "[.a //= false // 60, ((.a //= false) // 60), (.a //= (false // 60))]",
         "{}",
-        &[r#"[{"a":60},{"a":false}]"#],
+        &[r#"[{"a":false},{"a":false},{"a":60}]"#],
     );
 }
 
