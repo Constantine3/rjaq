@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "filtered": ("src/aggregate/ordered.rt", "aggregate-ordered-feed", "returns-clause-route"),
     "planner": ("src/planner.rt", "planner-constant_default", "returns-clause-independent"),
     "path-key": ("src/json.rt", "json-retain_path_key", "returns-clause-selected"),
     "identity": ("src/eval.rt", "eval-eval_leaf", "returns-clause-identity"),
@@ -40,6 +41,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "filtered",
     "computed",
     "protected",
     "write_slot",
@@ -64,6 +66,8 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("filtered", "lost-filter-error", "(Err(e), _) | (_, Err(e)) => Err(e),",
+     "(Err(e), _) => Err(e), (Ok(p), Err(_)) => Ok(p),"),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
     ("empty", "extra-output", MATCH, MATCH.replace("Expr::Id", "Expr::Id | Expr::Empty")),
     ("comma", "swapped-branches", COMMA, "match visit((right, input)) {\n        Ok(()) => visit((left, input)),"),

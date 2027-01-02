@@ -618,6 +618,26 @@ status and diagnostics on stdin and files. Malformed syntax in a skipped sibling
 reports line 2 at byte 14 and exits 5. A separate evaluation error on a non-object record
 exercises a case outside the object-stream theorem.
 
+## Filtering before a slurped reduction
+
+For a finite stream of rows, pair each occurrence with its pure predicate
+result (one boolean or an error). The ordinary reference `select-all` in
+[the proof](../proofs/Lib.antt) first constructs the complete selected
+array. `Eager` then consumes that array, propagating the first consumer error.
+The [feed step](../src/aggregate/ordered.rt) satisfies the
+[FilterRoute contract](../specs/Lib.antt) for the actual callback. `slurp-equivalent`
+proves by induction that a sequence of these steps visits the same selected
+rows in the same order and yields the same observable result. Even if an
+earlier consumer failed, a map error takes priority. A failing map publishes
+no intermediate state. A deliberately swallowed map error fails the proof.
+
+Use this rule only with the serial reader, a private accumulator, and a
+single final publication after successful EOF. A failed read must abort
+before publication. The argument assumes the same per-row predicate,
+consumer and final rendering, including their failure behavior. It does
+not prove parsing, eligibility, allocation, I/O or the reduction itself.
+This is a local optimization obligation with no added language-rule credit.
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

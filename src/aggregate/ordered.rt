@@ -1,0 +1,48 @@
+//! A slurped query reads the entire source, evaluates its map and only
+//! then observes the reduction. The reducer can run early, but it cannot
+//! publish. A later predicate failure supersedes an earlier reducer error.
+type Pending<E> = Result<Result<(), E>, E>;
+
+#[inline]
+fn feed<T: Drop, E: Drop, F: FnMut(T) -> Result<(), E> + std::marker::Unconditional>(
+    row: T, selected: Result<bool, E>, prior: Pending<E>, push: &mut F,
+) -> Pending<E>
+    ensures route { specs.FilterRoute F-FnMut.post row selected prior push.old result push.new }
+{
+    match (prior, selected) {
+        (Err(e), _) | (_, Err(e)) => Err(e),
+        (Ok(p), Ok(false)) => Ok(p),
+        (Ok(Err(e)), Ok(true)) => Ok(Err(e)),
+        (Ok(Ok(())), Ok(true)) => Ok(push(row)),
+    }
+}
+
+#[total]
+fn settle<E: Drop>(result_pair: Pending<E>) -> Result<(), E>
+    ensures first {
+        ((e : _) → result_pair ≡ Err e → result ≡ Err e) ×
+        ((p : _) → result_pair ≡ Ok p → result ≡ p)
+    }
+{
+    match result_pair {
+        Err(e) => Err(e),
+        Ok(p) => p,
+    }
+}
+
+#[test]
+fn delayed_fold_visits_only_selected_rows_and_prioritizes_map_errors() {
+    let mut visits = Vec::new();
+    let mut pending = Ok(Ok(()));
+    for (index, keep) in [Ok(false), Ok(true), Ok(true), Ok(true), Err(5), Err(6)].into_iter().enumerate() {
+        pending = feed(index, keep, pending, &mut |i| {
+            visits.push(i);
+            if i == 2 { Err(3) } else { Ok(()) }
+        });
+        if index == 3 { assert_eq!(pending, Ok(Err(3))); }
+    }
+    assert_eq!(visits, vec![1, 2]);
+    assert_eq!(settle(pending), Err(5));
+    assert_eq!(settle(Ok(Err(8))), Err(8));
+    assert_eq!(settle::<usize>(Ok(Ok(()))), Ok(()));
+}

@@ -735,6 +735,7 @@ class Controls(unittest.TestCase):
 
     def test_targeted_rejections(self):
         for kind, symbol in [
+            ("filtered", "aggregate-ordered-feed-returns-clause-route"),
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),
