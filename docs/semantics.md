@@ -787,6 +787,34 @@ keys and repeated fields are exercised against the whole-record reader.
 This is exact and still uses memory proportional to the retained values
 and sort workspace. The group byte limit does not apply to sorting.
 
+## Replacing a file after a successful write
+
+For `-i`, [the writer](../src/main.rt) creates a fresh sibling with
+exclusive creation, passes the staged file to the evaluator, flushes it
+and copies the source mode. `-o` uses the same boundary without copying
+a mode. The `install` contract receives all three outcomes. It preserves
+the first error exactly, and any published status must be the original
+successful evaluation status. A skipped step after an error cannot make
+the triple successful.
+
+The Rattle effect limit on `install` permits a `renameat2` call only
+when all three outcomes are successes. It permits no other system call.
+The [negative control](../tests/semantic_mutations.py) inserts a rename
+on the failed write branch. The code must compile and fail exactly
+`rename-allowed`. [CLI tests](../tests/agent_cli.py) check contents,
+inode, mode, link count, modification time and directory entries after
+parse, filter, output limit, halt and late flush failures. The flush case
+uses a process file size limit after the first successful write.
+
+This pilot proves a condition on the production commit function.
+It assumes its caller supplies the actual outcomes and distinct paths,
+writes only to the staging file and removes only that file on failure.
+It relies on a stable local directory and the filesystem's atomic rename
+semantics, including preserving the destination on rename failure.
+It does not cover path races, external modifications, crash durability
+or rollback of earlier files. A successful replacement can still
+give status 1 or 4 under `-e`. See the [example](scripting.md#exit-status-after-in-place-edits).
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

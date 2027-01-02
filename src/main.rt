@@ -965,6 +965,62 @@ fn output_temp(path: &str, role: &str) -> Result<(std::path::PathBuf, fs::File),
     Err((2, "cannot create a temporary output file".to_string()))
 }
 
+// A failed stage cannot reach the filesystem commit. Preserve its exact
+// failure and keep rename errors distinct until the caller adds context.
+#[unconfined]
+fn install(
+    temp: std::path::RefPath<'_>,
+    path: &str,
+    written: Result<i32, Failure>,
+    flushed: Result<(), Failure>,
+    mode: Result<(), Failure>,
+) -> Result<io::Result<i32>, Failure>
+    ensures rejected { (e : _) → written ≡ Err e → result ≡ Err e }
+    ensures buffered { (s : _) (e : _) → written ≡ Ok s → flushed ≡ Err e → result ≡ Err e }
+    ensures permissions { (s : _) (e : _) → written ≡ Ok s → flushed ≡ Ok tt → mode ≡ Err e → result ≡ Err e }
+    ensures published {
+        (s : _) → result ≡ Ok (Ok s) → written ≡ Ok s × flushed ≡ Ok tt × mode ≡ Ok tt
+    }
+    spec {
+        λ run. limited_to (λ _ _ _ written flushed mode.
+            all_but system_calls ∪ only_if
+                (Lift ((status : _) × written ≡ Ok status × flushed ≡ Ok tt × mode ≡ Ok tt))
+                (call_named "renameat2"))
+            this-clauses run
+    }
+{
+    let status = written?;
+    flushed?;
+    mode?;
+    match fs::rename(temp, path) {
+        Ok(()) => Ok(Ok(status)),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+#[test]
+#[unconfined]
+fn replacement_requires_three_successes() {
+    // Empty paths cannot name a file. A failed step must return its own
+    // error, even if an attempted rename would have failed as well.
+    let temp = std::path::RefPath::new("");
+    let write = (5, "write".to_string());
+    let flush = (2, "flush".to_string());
+    let mode = (2, "mode".to_string());
+    let Err(first) = install(temp, "", Err(write.clone()), Err(flush.clone()), Err(mode.clone())) else {
+        panic!("installed rejected output");
+    };
+    assert_eq!(first, write);
+    let Err(second) = install(temp, "", Ok(1), Err(flush.clone()), Err(mode.clone())) else {
+        panic!("installed unflushed output");
+    };
+    assert_eq!(second, flush);
+    let Err(third) = install(temp, "", Ok(4), Ok(()), Err(mode.clone())) else {
+        panic!("installed output without its mode");
+    };
+    assert_eq!(third, mode);
+}
+
 // Stage output in the same directory so a failed filter cannot truncate the
 // destination.
 #[unconfined]
@@ -978,15 +1034,13 @@ fn replace_file(
     let role = if in_place { "in" } else { "out" };
     let (temp, staged) = output_temp(path, role)?;
     let mut file = output::Batch::new(staged);
-    let result = write(&mut file).and_then(|status| {
-        file.flush().map_err(io_error)?;
-        if in_place {
-            let permissions = fs::metadata(path).map_err(io_error)?.permissions();
-            fs::set_permissions(temp.as_path(), permissions).map_err(io_error)?;
-        }
-        fs::rename(temp.as_path(), path).map_err(io_error)?;
-        Ok(status)
-    });
+    let written = write(&mut file);
+    let flushed = if written.is_ok() { file.flush().map_err(io_error) } else { Ok(()) };
+    let mode = if in_place && written.is_ok() && flushed.is_ok() {
+        fs::metadata(path).and_then(|m| fs::set_permissions(temp.as_path(), m.permissions())).map_err(io_error)
+    } else { Ok(()) };
+    let result = install(temp.as_path(), path, written, flushed, mode)
+        .and_then(|outcome| outcome.map_err(io_error));
     if result.is_err() {
         let _ = fs::remove_file(temp.as_path());
     }
