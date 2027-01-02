@@ -50,6 +50,7 @@ COMPARISONS = {
     ]),
 }
 MEASUREMENT_REPORTS = (GROUP_REPORT, *COMPARISONS)
+SLURP_CHANGES = {"per-file": ("transition", ["stdout"]), "stats-then-error": ("transition", ["stdout"])}
 UPGRADE_CASES = (
     "exit-false", "exit-empty", "raw-nul", "sequence", "option-end", "per-file", "stage-failure",
     "in-place-conflict", "dotfile", "explicit-csv", "explicit-json", "recovery", "stream-errors",
@@ -431,6 +432,8 @@ def compare_upgrade(reports, revision, tag, baseline, local):
         if release_inventory(tag, candidate=True) is not None:
             previous_names = release_inventory(previous, candidate=False)
             args.extend(["--discovery", "both" if previous_names is not None else "after"])
+        if version_parts(tag) >= (0, 20, 0):
+            args.extend(["--jq-slurp", "both" if version_parts(previous) >= (0, 20, 0) else "after"])
         if (previous, tag) == ("v0.14.0", "v0.15.0"):
             args.append("--allow-known")
         subprocess.run(args, check=True)
@@ -480,6 +483,8 @@ def check_upgrade(data, revision, tag, digest):
                     before=dict(version=version(previous), sha256=prior["sha256"], agent_cli=agent_cli(previous)),
                     after=dict(version=version(tag), sha256=digest, agent_cli=agent_cli(tag)))
     changes = {}
+    if version_parts(previous) < (0, 20, 0) <= version_parts(tag):
+        changes.update(SLURP_CHANGES)
     if (previous, tag) == ("v0.14.0", "v0.15.0"):
         changes["dotfile"] = ("transition", ["files"])
         changes["in-place-conflict"] = ("transition", ["status", "stderr", "files"])

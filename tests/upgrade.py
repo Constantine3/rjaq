@@ -53,7 +53,11 @@ class Case:
     initial_modes: dict = field(default_factory=dict)
     readback: list = field(default_factory=list)
 
-    def answer(self, version, agent):
+    combined: Optional[Result] = None
+
+    def answer(self, version, agent, combined=False):
+        if combined and self.combined is not None:
+            return self.combined
         if self.name == "explain" and not agent:
             return Result(2, events={"stderr": [dict(kind="diagnostic", category="usage", status=2)]})
         return self.legacy if self.legacy and version == "0.14.0" else self.expected
@@ -67,7 +71,8 @@ def cases():
     yield Case("sequence", ["--seq", "-c", "."], seq, Result(0, seq))
     yield Case("option-end", ["-nc", "--args", "$ARGS.positional", "--", "-x"], b"", Result(0, b'["-x"]\n'))
     inputs = {"a.json": b"1 2\n", "b.json": b"3\n"}
-    yield Case("per-file", ["-cs", ".", *inputs], b"", Result(0, b"[1,2]\n[3]\n", files=inputs), inputs)
+    yield Case("per-file", ["-cs", ".", *inputs], b"", Result(0, b"[1,2]\n[3]\n", files=inputs), inputs,
+               combined=Result(0, b"[1,2,3]\n", files=inputs))
     original = {"keep.json": b"9\n"}
     modes = {"keep.json": 0o640}
     yield Case("stage-failure", ["-c", "-o", "keep.json", "."], b"1\n[1,]\n",
@@ -160,7 +165,8 @@ def event_cases():
               dict(kind="group-stats", **stats("b.json", 2, 1, 4)),
               diagnostic("input", 5, "invalid_input", file="bad.json", line=2, byte=3)]
     yield Case("stats-then-error", ["--json-errors", *group, *files], b"",
-               Result(5, b"[2,1]\n[2]\n", files=files, events={"stderr": events}), files)
+               Result(5, b"[2,1]\n[2]\n", files=files, events={"stderr": events}), files,
+               combined=Result(5, files=files, events={"stderr": [events[-1]]}))
 
     budget = ["-cs", "--max-group-bytes", "1024"]
     small = b"1 2 1\n" * 64
@@ -326,10 +332,11 @@ def write_json(path, data):
     path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
-def compare(case, programs, builds, out, timeout, allow_known):
+def compare(case, programs, builds, out, timeout, allow_known, jq_slurp=None):
     versions = [build["version"] for build in builds]
     agents = [build["agent_cli"] for build in builds]
-    expected = [case.answer(v, agent) for v, agent in zip(versions, agents)]
+    expected = [case.answer(v, agent, jq_slurp in (side, "both"))
+                for v, agent, side in zip(versions, agents, ("before", "after"))]
     actual = [execute(p, case, timeout) for p in programs]
     mismatches = [differences(a, e, agent) for a, e, agent in zip(actual, expected, agents)]
     changed = [k for k in differences(*actual) if k not in expected[0].events or k not in expected[1].events]
@@ -338,6 +345,9 @@ def compare(case, programs, builds, out, timeout, allow_known):
         outcome = "fail"
     elif case.name == "explain" and agents == [False, True]:
         outcome = "addition"
+    elif case.combined is not None and jq_slurp == "after" and changed == ["stdout"]:
+        # Both event streams were independently verified above.
+        outcome = "transition"
     elif changed:
         known = allow_known and case.legacy is not None and versions == ["0.14.0", "0.15.0"]
         outcome = "transition" if known else "fail"
@@ -471,6 +481,8 @@ def main():
                         help="require the exact current source inventory on both sides of a self-comparison")
     parser.add_argument("--agent-cli", choices=["before", "after", "both"],
                         help="require silent --check, diagnostic codes, logical counters and --explain on these builds")
+    parser.add_argument("--jq-slurp", choices=["after", "both"],
+                        help="require one combined slurp for all input files on these builds")
     parser.add_argument("--allow-known", action="store_true", help="accept exact 0.14.0 to 0.15.0 transitions")
     args = parser.parse_args()
     if args.case == "discovery" and not args.discovery:
@@ -514,7 +526,7 @@ def main():
             selected = [record_io]
         else:
             selected = (c for c in cases() if not args.case or c.name == args.case)
-        results = [compare(c, programs, builds, args.output, 5, args.allow_known) for c in selected]
+        results = [compare(c, programs, builds, args.output, 5, args.allow_known, args.jq_slurp) for c in selected]
         check_discovery = args.discovery and args.case in (None, "discovery")
         if check_discovery:
             for side, build in zip(("before", "after"), builds):

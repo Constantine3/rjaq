@@ -604,6 +604,9 @@ class ForwardChecks(unittest.TestCase):
         self.after = dict(version="0.17.0", sha256=release.sha(self.candidate))
         rows = [dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
                      timed_out=[False, False]) for c in upgrade.cases()]
+        for row in rows:
+            if row["id"] in ("per-file", "stats-then-error"):
+                row.update(outcome="transition", changed=["stdout"])
         rows.append(dict(rows[0], id="discovery", outcome="addition", changed=["inventory"],
                          inventories=[None, SOURCE_OPTIONS]))
         self.report = dict(schema=3, cases=rows, after=dict(self.after, agent_cli=True, discovery=True),
@@ -625,7 +628,8 @@ class ForwardChecks(unittest.TestCase):
             self.outputs.add(out)
             self.assertEqual(args, [sys.executable, self.root / "tests/upgrade.py",
                                    "--before", out.parent / "previous", "--after", self.candidate,
-                                   "--agent-cli", "both", "--discovery", "after", "--output", out])
+                                   "--agent-cli", "both", "--discovery", "after", "--jq-slurp", "after",
+                                   "--output", out])
             out.mkdir()
             if self.report is not None:
                 (out / "report.json").write_text(json.dumps(self.report))
@@ -650,6 +654,13 @@ class ForwardChecks(unittest.TestCase):
         self.candidate.write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "verdict"):
             self.run_stage()
+
+    def test_forward_requires_both_slurp_transitions(self):
+        for row in self.report["cases"]:
+            if row["id"] in ("per-file", "stats-then-error"):
+                with self.subTest(case=row["id"]), patch.dict(row, outcome="pass", changed=[]):
+                    with self.assertRaisesRegex(ValueError, row["id"]):
+                        self.run_stage()
 
     def test_core_forward_dispatch(self):
         scripts = self.root / "scripts"
@@ -1206,6 +1217,9 @@ class ReportChecks(unittest.TestCase):
             after=dict(version="1.2.3", sha256=self.digest, agent_cli=True, discovery=True),
             cases=[dict(id=c.name, outcome="pass", changed=[], before_errors=[], after_errors=[],
                         timed_out=[False, False]) for c in upgrade.cases()])
+        for row in self.comparison["cases"]:
+            if row["id"] in ("per-file", "stats-then-error"):
+                row.update(outcome="transition", changed=["stdout"])
         self.comparison["cases"].append(dict(id="discovery", outcome="pass", changed=[], before_errors=[],
                                              after_errors=[], timed_out=[False, False], inventories=[OPTIONS, OPTIONS]))
         self.upgrade.write_text(json.dumps(self.comparison))
@@ -1519,6 +1533,9 @@ class ReportChecks(unittest.TestCase):
                 report = json.loads(self.upgrade.read_bytes())
                 report["schema"] = 2
                 report["cases"].pop()
+                for row in report["cases"]:
+                    if row["id"] in ("per-file", "stats-then-error"):
+                        row.update(outcome="pass", changed=[])
                 del report["before"]["discovery"], report["after"]["discovery"]
                 report["before"].update(version=old, agent_cli=False)
                 report["after"].update(version=new, agent_cli=new == "0.17.0")
