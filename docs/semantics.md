@@ -505,10 +505,10 @@ Consumer failures, stops, output failures and halts pass through unchanged.
 The handler runs through `each` and can deliver several results or a signal.
 
 `try_signal` forwards a body jump to the consumer with its exact label ID.
-Ordinary `eval` unwinds immediately. A product may accept the jump when
-it finds no partner and resume the body after any reads used to look for
-one. A consumer rejection ends the body with the consumer's own signal.
-Neither case sends the jump to the handler.
+Ordinary `eval` unwinds immediately. Binary operators run the right
+operand first and forward its jump without evaluating the left operand.
+An empty right stream skips the left operand. A consumer rejection ends
+the body with the consumer's own signal. No jump invokes the handler.
 
 [`run-catch`](../proofs/Lib.antt) assumes the recursive body and the selected handler
 realize their finite streams in the same environment. It composes the successful prefix
@@ -646,7 +646,9 @@ Flattening array values one level too far must fail the map callback’s append 
 Keeping stale locals must fail `eval-machine-restart-returns-clause-lexical`. The faulty CLI emits `2`.
 Swallowing a jump must fail the catch dispatch proof. The CLI also checks the extra output.
 Bypassing the consumer in `local.protected/bypassed-product` must fail
-`try_signal` at `dispatch`. This local control adds no rule.
+`try_signal` at `dispatch`. Skipping the jump in the right operand of
+`label $o | (1 + (try (2,break $o) catch break $o)),42` adds `42` after `3`.
+Both builds exit successfully. This local control adds no rule.
 For `(., .) | .` on inputs `1`, `2` and `3`, the replay mutant reads the second record and applies
 the first again. Both executions exit 0 with six lines. The bytes distinguish `1 1 2 2 3 3`
 from `1 1 1 1 3 3`. The mutant must fail `serial_records-records-preserved`.
