@@ -201,8 +201,7 @@ class Compatibility(CLI):
 
     def test_operators(self):
         self.check(["-nc", "1 + 2 * 3 - 8 / 4, 3 / 2, (-5) % 3"], "", [5, 1.5, -2])
-        self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
-                   "", [2, 1.5, 0])
+        self.check(["-nc", "2 * (3 % 2), (-9223372036854775808) % -1"], "", [2, 0])
         self.check(["-nc", "--", "-2 * (3 + 4)"], "", [-14])
         self.check(["-nc", "1 == 1 < 2"], "", [False])
         self.check(["-nc", r'"\u96ea" + "!"'], "", ["雪!"])
@@ -342,6 +341,10 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_fractional_remainder(self):
+        self.check(["-nc", "5.5 % 2, (-7.9) % 3.1"], "", [1, -1])
+        self.check(["-nc", "9 % 0.7"], "", [], 5)
+
     def test_first_readme_example(self):
         # The offline check compares both READMEs and their images with each
         # other. Run the example to catch a wrong answer that they all share.

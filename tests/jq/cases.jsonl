@@ -1238,3 +1238,7 @@
 ["probe.division/wide", "-nc", "try (123456789012345678901234567890123456789/0) catch .", "", [0, "\"number (12345678901234567890123456...) and number (0) cannot be divided because the divisor is zero\"\n", ""]]
 ["probe.division/optional", "-c", "[.[] | (1/.)?]", "[1,0,-1]\n", [0, "[1,-1]\n", ""]]
 ["probe.division/suppressed", "-c", "try (0/0) catch null", "null\n", [0, "null\n", ""]]
+["probe.remainder/negative", "-nc", "(-7.9) % 3.1", "", [0, "-1\n", ""]]
+["probe.remainder/truncated", "-nc", "try (9 % 0.7) catch .", "", [0, "\"number (9) and number (0.7) cannot be divided (remainder) because the divisor is zero\"\n", ""]]
+["probe.remainder/nan", "-nc", "[(nan % 0), (1 % nan)] | map(isnan)", "", [0, "[true,true]\n", ""]]
+["probe.remainder/extreme", "-nc", "[-infinite%3, infinite%2]", "", [0, "[-2,1]\n", ""]]

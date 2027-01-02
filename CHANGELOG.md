@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `%` truncates floating operands toward zero before
+  taking the remainder. A divisor that truncates to zero raises an error.
+  Use `try (. % $d) catch null` to handle such divisors, or
+  `. - ((. / $d | trunc) * $d)` for fractional remainders with finite
+  inputs and a nonzero divisor.
+
 - **Breaking fix**. Dividing a number by zero, including `0/0`, raises a
   catchable error. An uncaught `1/0` exits 5. Use `try (1 / .) catch null`
   for a placeholder or `(1 / .)?` to skip invalid divisors. Exact small

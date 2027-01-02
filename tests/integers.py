@@ -53,9 +53,15 @@ def pairs():
 
 
 def output(a, b):
-    # jaq's integer remainder has the sign of the dividend.
-    r = abs(a) % abs(b) if b else 0
-    rem = str(-r if a < 0 else r) if b else f'"cannot calculate {a} % 0"'
+    if b:
+        r = abs(a) % abs(b)
+        rem = str(-r if a < 0 else r)
+    else:
+        shown = str(a)
+        if len(shown) >= 30:
+            shown = shown[:26] + "..."
+        rem = json.dumps(f"number ({shown}) and number (0) cannot be divided (remainder) "
+                         "because the divisor is zero")
     return f"[{a + b},{a - b},{a * b},{rem}]"
 
 
@@ -151,4 +157,5 @@ if __name__ == "__main__":
     check(args.program, values)
     check_division(args.program)
     if args.reference:
-        check(args.reference, values)
+        # jaq reports a different error message for remainder by zero.
+        check(args.reference, [(a, b) for a, b in values if b])
