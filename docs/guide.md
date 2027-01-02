@@ -81,30 +81,21 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 The examples using `-a` (`--ascii-output`), `builtins`, `IN`, `INDEX`, `JOIN`
 and `format` require rjaq 0.16.0 or later.
 
-Run `rjaq [options] [FILTER] [FILE ...]`. The default filter is
-`.`. Standard input supplies the values when no file is given. JSON is
-pretty printed by default. Pass `-c` for compact records, `-r` for raw
-strings and `-n` to run once on null for a stream of JSON inputs.
-Use `--help` to see all options.
-
-The evaluator supports streams, recursive definitions, filter parameters,
-lexical variables, destructuring, labels, conditionals, path expressions,
-updates, folds and string interpolation. Modules are resolved with `-L`,
-`include` and `import`. Use `-f` to run a filter file.
+Run `rjaq [options] [FILTER] [FILE ...]`. Defaults are `.`, stdin and
+indented JSON. Use `-c` for compact records, `-r` for raw strings and
+`-n` to run the filter once on null across all JSON inputs. See `--help`
+for all options. Load filters with `-f` and modules with `-L`, `include` or `import`.
 
 For logs where `event` is an object or an array containing one object,
 use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
 while matching or evaluating the body tries the next pattern. A missing
 field can bind `null` successfully. Use `//` for a value default.
 
-rjaq limits nested function calls, argument bindings, suspended pattern
-matches and recursive update steps to 256 active frames. The evaluator also limits each
-recursive filter to 16,384 pending comma branches. A function with
-arguments can use several frames per call. Exceeding either limit
-raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for
-accumulation or tail recursion for loops. A self call that the
-evaluator can restart in place reuses the frame. This limit does
-not stop an infinite tail loop.
+Nested calls, argument bindings, suspended pattern matches and recursive
+updates share 256 active frames. A call with arguments can use several.
+Each recursive filter can have 16,384 pending comma branches. Exceeding
+either limit raises an error that `try` can catch (status 5 if uncaught).
+Use `reduce` for accumulation. Tail calls that reuse a frame can still loop forever.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
