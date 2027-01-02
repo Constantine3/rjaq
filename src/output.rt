@@ -30,8 +30,43 @@ impl RecordError {
     }
 }
 
+// The body may borrow a large raw input and have a separate terminator.
+// Reserve both or neither, even when their sum cannot fit a machine word.
+#[total]
+fn remaining(left: usize, body: usize, end: usize) -> Option<usize>
+    ensures fits { body + end ≤ left → result ≡ Some (left - body - end) }
+    ensures full { left < body + end → result ≡ None }
+{
+    if body > left || end > left - body { None } else { Some(left - body - end) }
+}
+
+#[derive(Clone, Drop)]
+struct Quota {
+    limit: usize,
+    // Shared by all files and clones of the printer. None records a
+    // rejected result, distinct from an exact fit with zero bytes left.
+    left: std::rc::Rc<std::cell::Cell<Option<usize>>>,
+}
+
+impl Quota {
+    fn exceeded(&self) -> crate::cli::Failure {
+        self.left.set(None);
+        (5, format!("--max-output-bytes {} exceeded, stopped before the next complete result", self.limit))
+    }
+}
+
+#[test]
+fn complete_result_fits_or_is_rejected() {
+    assert_eq!(remaining(0, 0, 0), Some(0));
+    assert_eq!(remaining(5, 4, 1), Some(0));
+    assert_eq!(remaining(5, 4, 2), None);
+    assert_eq!(remaining(usize::MAX, usize::MAX, 1), None);
+    assert_eq!(remaining(usize::MAX, 0, usize::MAX), Some(0));
+}
+
 #[derive(Clone, Drop)]
 pub struct Printer {
+    quota: Option<Quota>,
     format: String,
     indent: String,
     compact: bool,
@@ -201,6 +236,19 @@ ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 impl Printer {
+    pub(crate) fn charge(&self, body: usize, end: usize) -> Result<(), crate::cli::Failure> {
+        let Some(q) = &self.quota else { return Ok(()); };
+        let Some(rest) = q.left.get().and_then(|n| remaining(n, body, end)) else {
+            return Err(q.exceeded());
+        };
+        q.left.set(Some(rest));
+        Ok(())
+    }
+
+    pub(crate) fn rejected(&self) -> bool {
+        self.quota.as_ref().is_some_and(|q| q.left.get().is_none())
+    }
+
     pub(crate) fn document<'a>(&self, path: &'a str) -> Option<&'a str>
         ensures toml {
             self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some path
@@ -252,6 +300,9 @@ impl Printer {
             join: opts.join,
             sort: opts.sort,
             colors: palette(opts),
+            quota: opts.max_output_bytes.map(|limit| Quota {
+                limit, left: std::rc::Rc::new(std::cell::Cell::new(Some(limit))),
+            }),
         })
     }
 
@@ -558,6 +609,7 @@ impl Printer {
 
 pub fn yaml(value: &Value) -> Vec<u8> {
     let printer = Printer {
+        quota: None,
         format: "yaml".to_string(),
         indent: String::new(),
         compact: true,
@@ -626,6 +678,7 @@ fn yaml_key_width_depends_on_context_and_encoded_text() {
 #[unconfined]
 fn printer_preserves_document_path_sort_flag_and_style_bytes() {
     let mut printer = Printer {
+        quota: None,
         format: "json".to_string(), indent: String::new(), compact: true, ascii: false,
         seq: false, join: false, sort: false, colors: vec![],
     };

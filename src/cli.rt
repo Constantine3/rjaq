@@ -14,6 +14,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
       --shape               List path, type and count for JSON inputs (no filter)
+      --max-output-bytes N  Stop before a result would exceed N bytes in total
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --max-row-bytes N     Limit each CSV or TSV record to N bytes before decoding
@@ -73,6 +74,7 @@ pub struct Options {
     pub seq: bool,
     pub stream: bool,
     pub stream_errors: bool,
+    pub max_output_bytes: Option<usize>,
     pub max_row_bytes: Option<usize>,
     pub max_groups: Option<usize>,
     pub max_group_bytes: Option<usize>,
@@ -242,6 +244,9 @@ impl Options {
         if self.in_place && self.files.iter().any(|name| name == "-") {
             return Err("cannot edit stdin in place (use ./- for a file named -)".to_string());
         }
+        if self.tests && self.max_output_bytes.is_some() {
+            return Err("--max-output-bytes conflicts with --run-tests".to_string());
+        }
         if self.tests && self.max_row_bytes.is_some() {
             return Err("--max-row-bytes conflicts with --run-tests".to_string());
         }
@@ -283,6 +288,10 @@ impl Options {
     declare_options! {
         self, flag, args,
         "null-input" | "n" => self.null_input = true,
+        "max-output-bytes" => {
+            self.max_output_bytes = Some(argument(args, flag)?.parse::<usize>()
+                .map_err(|_| "--max-output-bytes expects a nonnegative integer".to_string())?);
+        },
         "max-row-bytes" => {
             let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
             if n == 0 { return Err("--max-row-bytes expects a positive byte count".to_string()); }

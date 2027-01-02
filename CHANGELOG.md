@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Limit query output with `--max-output-bytes N`. The development build stops
+  before an incomplete result, reports the limit and exits 5. The limit
+  includes delimiters and applies across input files and spilled groups.
+
 - Add `--shape` to inspect JSONL field paths, types and counts across
   files without printing example values. Counts finish at EOF. A very
   wide schema fails explicitly. See [limits and examples](docs/guide.md#inspect-field-paths-and-types).

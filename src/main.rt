@@ -124,6 +124,7 @@ impl<'a> FileResults<'a> {
             }
         }
         let record = printer.record(value, buffer).map_err(|e| (2, e))?;
+        printer.charge(record.0.len(), record.1.len())?;
         self.last = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
         Ok(record)
     }
@@ -258,6 +259,9 @@ impl InputFile<'_> {
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if let Some(limit) = opts.max_output_bytes {
+            fields.push(("max_output_bytes".to_string(), builtins::size(limit)));
+        }
         if let Some(limit) = opts.max_row_bytes {
             fields.push(("max_row_bytes".to_string(), builtins::size(limit)));
         }
@@ -1084,6 +1088,10 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         program.preflight(opts, report)?;
     }
     let status = serial_files(&program, opts, report).map_err(|e| {
+        if program.printer.rejected() {
+            report.category = "evaluation";
+            report.code = Some("output_limit_exceeded");
+        }
         if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
         e
     })?;

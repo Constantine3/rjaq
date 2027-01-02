@@ -150,6 +150,19 @@ More than 32,768 paths including the root or 2 MiB of distinct field names
 counted per parent gives status 5 without a partial summary. Narrow the
 export or pipe a projection into `rjaq --shape` for dynamic keys.
 
+### Limit output to complete results
+
+In the development build, `rjaq -c --max-output-bytes 8192 '.message' log.jsonl`
+allows up to 8192 output bytes across all files. Zero is valid. Escapes,
+indentation, color, record separators, newlines and NUL terminators count.
+The first result that would exceed the limit stays off stdout. The command
+reports the limit on stderr and exits 5 (`output_limit_exceeded` with
+`--json-errors`). A single array counts as one result. Use `.[]` to allow
+complete elements through. With `-o` or `-i`, a failed replacement leaves
+that destination unchanged. Earlier successful `-i` files stay updated.
+The cap applies to query results, including `--shape`, and allows a large
+input or intermediate value. Help, plans and diagnostics are separate.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,

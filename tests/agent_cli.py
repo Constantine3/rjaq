@@ -940,6 +940,89 @@ class AgentCLI(unittest.TestCase):
             self.assertIn(expected, p.stderr)
             self.assertLess(len(p.stderr), 512)
 
+    def test_output_bytes_preserve_result_boundaries(self):
+        opt = "--max-output-bytes"
+        for flags, query, data in [
+            (["-c"], ".a", b'{"a":1}\n{"a":false}\n'),
+            (["-c"], "try (.,.,.) catch 5", b'"hi"\n'),
+            (["-C"], ".", b'{"a":1}\n{"b":2}\n'),
+            (["-ac"], ".", '"雪"\n"🍏"\n'.encode()),
+            (["-c", "--seq"], ".", b"\x1e2\n\x1e3\n"),
+            (["-r"], ".", '"雪"\n"🍏"\n'.encode()),
+            (["--raw-output0"], ".", b'"x"\n"' + b"y" * 300000 + b'"\n'),
+            (["-j"], ".", b'"x"\n"y"\n'),
+            (["-R"], ".", b'one\ntwo\n'),
+            (["--from", "csv", "-c"], ".", b'one,two\nthree,four\n'),
+        ]:
+            full = run(self.program, [*flags, query], data)
+            self.assertEqual((full.returncode, full.stderr), (0, b""))
+            first = run(self.program, [*flags, f"first({query})"], data.splitlines(keepends=True)[0])
+            self.assertTrue(full.stdout.startswith(first.stdout) and len(first.stdout) < len(full.stdout))
+            for n, prefix in [(0, b""), (len(first.stdout) - 1, b""), (len(first.stdout), first.stdout),
+                              (len(full.stdout), full.stdout)]:
+                with self.subTest(flags=flags, query=query, n=n):
+                    p = run(self.program, ["--json-errors", opt, str(n), *flags, query], data)
+                    self.assertEqual((p.returncode, p.stdout), (0 if prefix == full.stdout else 5, prefix))
+                    if p.returncode:
+                        event = json.loads(p.stderr)
+                        self.assertEqual((event["code"], event["category"]), ("output_limit_exceeded", "evaluation"))
+                        self.assertIn(f"{opt} {n}", event["message"])
+                    else:
+                        self.assertEqual(p.stderr, b"")
+        p = run(self.program, ["--raw-output0", opt, "300000", "."], b'"' + b"x" * 300000 + b'"')
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertIn(b"--max-output-bytes 300000", p.stderr)
+        p = run(self.program, [opt, "0", "-nej", '""'])
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+        p = run(self.program, [opt, "0", "--json-errors", "-n", 'error("--max-output-bytes 0 exceeded")'])
+        self.assertEqual(p.returncode, 5)
+        self.assertNotIn("code", json.loads(p.stderr))
+        for extra in [[], ["-1"], ["1.5"], ["2MiB"], ["1", "--run-tests"], [str(1 << 64)]]:
+            p = run(self.program, [opt, *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+        p = self.run_unread([opt, "1", "--explain", ".", "missing"], b"null\n")
+        self.assertEqual(json.loads(p.stdout)["max_output_bytes"], 1)
+
+    def test_output_bytes_apply_across_files_and_to_staged_replacements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "one").write_bytes(b"1\n")
+            (root / "two").write_bytes(b"2\n3\n")
+            (root / "out").write_bytes(b"saved\n")
+            for flags, query, expected in [
+                ([], [".", "one", "two"], b"1\n"),
+                (["-n"], ["inputs", "one", "two"], b"1\n"),
+                (["-i"], [".+1", "two"], b""),
+                (["-o", "out"], [".", "one", "two"], b""),
+                (["--shape"], ["one", "two"], b""),
+            ]:
+                args = ["--json-errors", "--max-output-bytes", "3", "-c", *flags, *query]
+                p = run(self.program, args, cwd=root)
+                self.assertEqual((p.returncode, p.stdout), (5, expected), p)
+                self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+                self.assertEqual((root / "out").read_bytes(), b"saved\n")
+                self.assertEqual((root / "two").read_bytes(), b"2\n3\n")
+                self.assertEqual(sorted(x.name for x in root.iterdir()), ["one", "out", "two"])
+
+    def test_output_bytes_stop_at_the_last_group_in_memory_and_on_disk(self):
+        query = "group_by(.k) | map(map(.v) | add)"
+        data = b"".join((b'{"k":%d,"v":"' % i + b"x" * 128 + b'"}\n') * 32 for i in range(3))
+        item = b'"' + b"x" * 4096 + b'"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            for budget in ["2048", "1048576"]:
+                args = ["--json-errors", "-cs", "--max-group-bytes", budget, "--spill-dir", directory]
+                for expr, n, expected, status in [(query, len(item) * 2, b"", 5),
+                                                  (query + " | .[]", len(item) * 2 - 1, item, 5),
+                                                  (query + " | .[]", len(item) * 2, item * 2, 5),
+                                                  (query + " | .[]", len(item) * 3, item * 3, 0)]:
+                    p = run(self.program, [*args, "--max-output-bytes", str(n), expr], data)
+                    self.assertEqual((p.returncode, p.stdout), (status, expected), p.stderr)
+                    if status:
+                        self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+                    else:
+                        self.assertEqual(p.stderr, b"")
+                    self.assertFalse(list(Path(directory).iterdir()))
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
@@ -966,7 +1049,7 @@ class AgentCLI(unittest.TestCase):
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
             "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
             "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
-            "--max-row-bytes": ["5"], "--to": ["json"],
+            "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
         }
         version = run(self.program, ["--version"]).stdout
         for short, long in flags:
