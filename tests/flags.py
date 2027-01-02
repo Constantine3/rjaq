@@ -77,9 +77,9 @@ class Flags(unittest.TestCase):
     def test_delpaths_array_index_order(self):
         data = b"[[0,1,2,3,4,5,6,7,8,9]]\n"
         for query, expected in [
-            ("delpaths([[0,4],[0,6]])", b"[[0,1,2,3,5,6,8,9]]\n"),
+            ("delpaths([[0,4],[0,6]])", b"[[0,1,2,3,5,7,8,9]]\n"),
             ("delpaths([[0,6],[0,4]])", b"[[0,1,2,3,5,7,8,9]]\n"),
-            ("delpaths([[0,4],[0,4]])", b"[[0,1,2,3,6,7,8,9]]\n"),
+            ("delpaths([[0,4],[0,4]])", b"[[0,1,2,3,5,6,7,8,9]]\n"),
         ]:
             self.check(["-c", query], data, expected)
             self.check(["-c", f". as $saved | {query} | ., $saved"], data, expected + data)

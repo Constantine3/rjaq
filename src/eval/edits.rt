@@ -160,56 +160,117 @@ pub(super) fn edit(
     Ok(())
 }
 
-// Direct object deletions commute. Mark positions once and copy surviving
-// fields in insertion order, without shifting or reindexing after each key.
-fn omit(input: &Value, paths: &Value) -> Option<Value> {
-    let (Value::Object(fields), Value::Array(list)) = (input, paths) else { return None; };
-    if list.len() < 2 { return None; }
-    let mut removed = vec![false; fields.len()];
-    let mut count = 0usize;
-    for path in list.iter() {
-        let Value::Array(keys) = path else { return None; };
-        let [Value::Str(name)] = keys.as_slice() else { return None; };
-        if let Some(pos) = fields.position(name)
-            && let Some(mark) = removed.get_mut(pos)
-            && !*mark
-        {
-            *mark = true;
-            count = count.saturating_add(1);
+// Sort whole paths once. The shortest path under a given prefix comes
+// first, so deleting a parent suppresses edits under it. Keep the keys of
+// immediate deletions until all nested edits at this level are complete.
+#[unconfined]
+fn erase(current: &mut Value, paths: &[&[Value]], depth: usize, env: &Env) -> Flow {
+    use crate::builtins::type_name;
+    use core::num::casts::FloatCast;
+    use std::rc::Rc;
+
+    if paths.is_empty() || matches!(current, Value::Null) { return Ok(()); }
+    let mut direct = Vec::new();
+    let mut start = 0usize;
+    while let Some(path) = paths.get(start) {
+        let Some(key) = path.get(depth) else {
+            *current = Value::Null;
+            return Ok(());
+        };
+        let mut end = start.saturating_add(1);
+        while let Some(other) = paths.get(end).and_then(|p| p.get(depth)) {
+            if ops::compare(key, other) != Ordering::Equal { break; }
+            end = end.saturating_add(1);
         }
-    }
-    if count == 0 {
-        return Some(input.clone());
-    }
-    let mut out = Vec::with_capacity(fields.len().saturating_sub(count));
-    for (field, skip) in fields.iter().zip(removed) {
-        if !skip {
-            out.push(field.clone());
+        let next = depth.saturating_add(1);
+        if path.len() == next {
+            direct.push(key);
+        } else {
+            let mut replacement = None;
+            paths::select(current, key, false, &mut |child| {
+                if !matches!(child, Value::Null) {
+                    let mut owned = child.clone();
+                    let group = paths.get(start..end).ok_or("invalid path group".to_string())?;
+                    erase(&mut owned, group, next, env)?;
+                    replacement = Some(owned);
+                }
+                Ok(())
+            })?;
+            if let Some(value) = replacement {
+                edit(current, std::slice::from_ref(key), Some(&value), env)?;
+            }
         }
+        start = end;
     }
-    Some(Value::object(out))
+    if direct.is_empty() { return Ok(()); }
+    match current {
+        Value::Array(items) => {
+            // Resolve all coordinates before compacting the array. Repeated
+            // indices and overlapping slices mark the same slots only once.
+            let mut removed = vec![false; items.len()];
+            for key in direct {
+                match key {
+                    Value::Object(_) | Value::Map(_) => {
+                        let (lo, hi) = crate::index::Slice::parse(key)?.range(items.len());
+                        if let Some(range) = removed.get_mut(lo..hi) { range.fill(true); }
+                    }
+                    Value::Float(x) if x.is_nan() => {}
+                    Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Big(_) => {
+                        let i: i64 = ops::number(key)?.cast();
+                        if let Some(j) = paths::offset(items.len(), i)
+                            && let Some(flag) = removed.get_mut(j)
+                        {
+                            *flag = true;
+                        }
+                    }
+                    _ => return Err(format!("Cannot delete {} element of array", type_name(key)).into()),
+                }
+            }
+            if removed.iter().any(|x| *x) {
+                let mut marks = removed.into_iter();
+                Rc::make_mut(items).retain(|_| !marks.next().unwrap_or(false));
+            }
+        }
+        Value::Object(fields) => {
+            let mut removed = vec![false; fields.len()];
+            for key in direct {
+                let position = match key {
+                    Value::Str(name) => fields.position(name),
+                    Value::Bytes(_) | Value::Raw(_) =>
+                        fields.iter().position(|(name, _)| ops::string_key(key, name)),
+                    _ => return Err(format!("Cannot delete {} field of object", type_name(key)).into()),
+                };
+                if let Some(mark) = position.and_then(|i| removed.get_mut(i)) { *mark = true; }
+            }
+            if removed.iter().any(|x| *x) {
+                let mut marks = removed.into_iter();
+                Rc::make_mut(fields).edit().retain(|_| !marks.next().unwrap_or(false));
+            }
+        }
+        Value::Bytes(_) | Value::Raw(_) | Value::Map(_) => {
+            for key in direct.into_iter().rev() {
+                edit(current, std::slice::from_ref(key), None, env)?;
+            }
+        }
+        other => return Err(format!("Cannot delete fields from {}", type_name(other)).into()),
+    }
+    Ok(())
 }
 
 #[unconfined]
-pub(super) fn delete(input: &Value, paths: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
-    if let Some(out) = omit(input, paths) {
-        return emit(&out);
+pub(super) fn remove(
+    mut current: Value, mut paths: Vec<&[Value]>, env: &Env, emit: &mut Emit<'_>,
+) -> Flow {
+    for keys in &paths {
+        if keys.len() > 10_000 { return Err("Path too deep".to_string().into()); }
     }
-    let mut current = input.clone();
-    let id = env.id()?;
-    let result = paths::entries(paths, false, &mut |_, path| {
-        paths::with_keys(path, &mut |keys| {
-            if keys.is_empty() {
-                return Err(Signal::Stop(id));
-            }
-            edit(&mut current, keys, None, env)
-        })
-    });
-    match result {
-        Err(Signal::Stop(n)) if n == id => Ok(()),
-        _ => {
-            result?;
-            emit(&current)
+    paths.sort_by(|a, b| {
+        for (x, y) in a.iter().zip(b.iter()) {
+            let order = ops::compare(x, y);
+            if order != Ordering::Equal { return order; }
         }
-    }
+        a.len().cmp(&b.len())
+    });
+    erase(&mut current, &paths, 0, env)?;
+    emit(&current)
 }

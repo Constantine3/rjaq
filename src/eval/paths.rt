@@ -469,6 +469,13 @@ pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) 
         (Value::Object(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
         (Value::Map(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
         (Value::Array(_) | Value::Bytes(_), Value::Big(_)) => return emit(&Value::Null),
+        (Value::Array(_), Value::Float(x)) if x.is_nan() => return emit(&Value::Null),
+        (Value::Array(xs), Value::Float(_) | Value::Decimal(_)) => {
+            use core::num::casts::FloatCast;
+            let i: i64 = ops::number(k)?.cast();
+            let slot = offset(xs.len(), i).and_then(|n| xs.get(n));
+            return emit(slot.unwrap_or(&Value::Null));
+        }
         (Value::Array(xs), Value::Int(i)) => {
             return match offset(xs.len(), *i) {
                 Some(j) => emit(&xs[j]),
@@ -679,7 +686,7 @@ fn trace_fold(
 }
 
 #[unconfined]
-fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_>) -> Flow {
+pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Trace<'_>) -> Flow {
     if let Expr::Call(name, args) = expr {
         if let Some(result) = calls::user(name, args, input, env, &mut |body, ctx, _| {
             trace(body, input, ctx, p, emit)

@@ -792,7 +792,15 @@ pub(super) fn named(
             &mut |x, out| eval(argument(args, 0)?, x, env, out),
             emit,
         ),
-        "del" => apply(argument(args, 0)?, input, env, &mut |_, _| Ok(()), emit),
+        "del" => {
+            let mut selected = Vec::new();
+            paths::trace(argument(args, 0)?, input, env, &[], &mut |keys, _| {
+                selected.push(keys.to_vec());
+                Ok(())
+            })?;
+            let paths = selected.iter().map(|p| p.as_slice()).collect();
+            edits::remove(input.clone(), paths, env, emit)
+        }
         "setpath" => eval(argument(args, 0)?, input, env, &mut |path| {
             eval(argument(args, 1)?, input, env, &mut |val| {
                 paths::with_keys(path, &mut |keys| {
@@ -801,7 +809,18 @@ pub(super) fn named(
             })
         }),
         _ => eval(argument(args, 0)?, input, env, &mut |paths| {
-            edits::delete(input, paths, env, emit)
+            let Value::Array(list) = paths else {
+                return Err("Paths must be specified as an array".to_string().into());
+            };
+            let mut deletions = Vec::with_capacity(list.len());
+            for path in list.iter() {
+                let Value::Array(keys) = path else {
+                    return Err(format!("Path must be specified as array, not {}",
+                                       crate::builtins::type_name(path)).into());
+                };
+                deletions.push(keys.as_slice());
+            }
+            edits::remove(input.clone(), deletions, env, emit)
         }),
     }
 }

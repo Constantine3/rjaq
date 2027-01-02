@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `del` and `delpaths` remove array positions together.
+  `[1,2,3,4] | del(.[0,1])` now yields `[3,4]`. Repeated positions delete
+  only once and deleting the root returns `null`. To delete from a shifted
+  array explicitly, use `del(.[0]) | del(.[1])`.
+
 - **Breaking change**. Remove the interactive `repl` filter and history
   writer. Run a single expression with `rjaq -n '1 + 2'` or save filters
   and use `rjaq -f query.jq data.json`. Existing `jaq-history` files are left
