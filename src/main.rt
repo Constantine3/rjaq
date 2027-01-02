@@ -129,11 +129,18 @@ impl<'a> FileResults<'a> {
 
     #[unconfined]
     fn error(&self, input: Option<&str>, opts: &Options, report: &mut Diagnostic, e: Failure) -> Failure {
-        if !opts.null_input && !opts.json_errors && e.0 == 5 && !e.1.is_empty()
+        if !opts.json_errors && e.0 == 5 && !e.1.is_empty()
             && let Some(location) = &self.location
-            && let Some((raw, message)) = location.line.parse.borrow_mut().take() && raw == e.1
+            && let Some((raw, message, line)) = location.line.parse.borrow_mut().take() && raw == e.1
+            && (!opts.null_input || line.is_some())
         {
-            eprintln!("jq: parse error: {}", message);
+            if let Some(n) = line {
+                let file = location.active.as_ref().map(|x| x.borrow().name.clone());
+                let path = match &file { Some(Value::Str(s)) => s, _ => &location.path };
+                eprintln!("jq: error (at {}:{}): {}", path, n, message);
+            } else {
+                eprintln!("jq: parse error: {}", message);
+            }
             return (5, String::new());
         }
         if let Some(dest) = self.toml_path && self.count > 1 {
@@ -300,6 +307,7 @@ impl Program {
         let mut buffer = Vec::new();
         runtime.fault.set(None);
         runtime.plain.set(status.location.as_ref().is_some_and(|source| !source.structured));
+        if let Some(loc) = &status.location { loc.line.from_filter.set(!loc.structured); }
         let halted = eval::run_cli(expr, input, runtime, &mut |value| {
             let (bytes, end) = status.record(&self.printer, value, &mut buffer)?;
             out.write_all(bytes)
@@ -312,6 +320,7 @@ impl Program {
             emitted = emitted.saturating_add(1);
             Ok(())
         });
+        if let Some(loc) = &status.location { loc.line.from_filter.set(false); }
         // Flush even when a later step failed, before reporting its error
         // or reading the next input record from a still-open pipe.
         if batch {

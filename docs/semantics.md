@@ -60,8 +60,9 @@ product probes, pending proof tasks and the outer record loop.
 
 - [#819](https://github.com/Constantine3/rjaq/issues/819) uses [jq's definition](https://github.com/jqlang/jq/blob/34f7186b86743a083a589741b6cea95293524108/src/builtin.jq#L4).
   With `-nc` and records `1`, `2`, `3`, `(select(error("E"),true) + (input|empty)), input`
-  and the conditional expansion both print `2` in jq. rjaq prints `2` and `3`.
-  Preserve the builtin read and fix the expansion. Check malformed reads and halts too.
+  and the conditional expansion both print `2` in jq. The historical
+  build printed `2` and `3`. The development build now prints `2` in
+  both cases. This check does not establish the general selector law.
 - [#849](https://github.com/Constantine3/rjaq/issues/849) needs an order premise.
   jq gives `[11,12,21,22]` for `[(1,2)+(10,20)]` and `[11,21,12,22]` for
   `[(1,2) as $x | $x+(10,20)]`. Treat unrestricted left extraction as refuted.
@@ -69,21 +70,20 @@ product probes, pending proof tasks and the outer record loop.
 
 The 28 `probe.effect/` cases distinguish **whether a read is attempted** from
 **how its failure propagates**. With `-nc` and records `1`, `2`, `3`,
-`(input - input),input` prints `1,3` in jq and `-1,3` in rjaq. Even
-`(select(true,true) + (input|empty)),input` and its expansion agree with each
-other while both print `3` in rjaq and `2` in jq. Review the
-[binary operands](../src/eval/product.rt) before changing the predicate.
+`(input - input),input` prints `1,3` in jq. The historical build printed
+`-1,3`. The development build now evaluates the
+[right operand](../src/eval/product.rt) first. For
+`(select(true,true) + (input|empty)),input` the empty right stream
+prevents any call to the selector. This query alone says nothing
+about a selector's handling of duplicate matches.
 
-On an unfinished `{` with `-nc`, jq skips the read in `(input + empty),42`
-and prints `42` with status 0. It reads and fails with status 5 for
-`(empty + input),42`. Main does the reverse. With `-ce` and bytes `{}\n{`,
-the outer loop can reach the malformed input too. Both tools now exit 5
-in both cases but disagree on the output prefix. Keep the local failure
-contracts for attempted reads. Check objects and indices separately.
-For `({a:input,b:empty}),42` on the latter input and `empty[input],42`
-with `-nce` on `[1,]`, both tools exit 5 without output.
-The [existing rjaq tests](../tests/flags.py) describe the current behavior.
-Revise conflicting expectations with the implementation and retain the file checks.
+On an unfinished `{` with `-nc`, both tools skip the read in
+`(input + empty),42` and print `42` with status 0. They attempt the
+read in `(empty + input),42` and fail with status 5. With `-ce`
+and bytes `{}\n{`, the outer loop can reach the malformed input too.
+The [CLI tests](../tests/flags.py) check that prefix, caught and
+uncaught reads and whether file replacement commits. Object fields,
+interpolation and computed keys have separate dispatch rules.
 
 In 63 examples from 14 other proof tasks, 41 matched, 6 differed only on
 stderr and 16 differed on stdout or status. All 16 agreed with jaq on those

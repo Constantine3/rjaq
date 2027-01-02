@@ -8,6 +8,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Arithmetic and comparison operators now run the
+  right operand first, including reads, errors and early stops.
+  `[(1,2) + (10,20)]` yields `[11,12,21,22]`. Bind the left side
+  explicitly as in `[(1,2) as $x | $x + (10,20)]` to retain the
+  old order. Check [read and write behavior](docs/compatibility.md#failed-reads-in-products)
+  before using `-i`. For unfinished JSON containers use `--json-errors`
+  for machine-readable positions or match the new jq line and column.
+
 - **Breaking fix**. `null | halt_error(7)` exits with status 7 without
   printing a message. Use `"null" | halt_error(7)` to print the literal
   text or provide a more specific reason.

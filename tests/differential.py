@@ -54,9 +54,11 @@ def field_defaults():
             ("escape", br'{"usage":{"total":314,"bad":"\q"}}', b"",
              b"input starting at line 1: invalid string escape at byte 30"),
             ("late", b'{"usage":{"total":0}}\n{"usage":{"total":314},"bad":', b"0\n",
-             b"input starting at line 2: expected JSON value at byte 29"),
+             b"Unfinished JSON term at EOF at line 2, column 29"),
         ]:
             prefix = b"jq: error (at <stdin>:1): " if name in ("parent", "array") else b"Error: "
+            if name == "late":
+                prefix = b"jq: parse error: "
             yield f"default-{rhs}-{name}", [], query, data, 5, out, prefix + message + b"\n"
 
     # Moving // through a pipe changes which record the fallback sees.

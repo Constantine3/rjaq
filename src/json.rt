@@ -803,6 +803,7 @@ impl<R: Read + Drop> Stream<R> {
 
     fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
         self.reader.trailing_array_comma = false;
+        self.reader.unfinished = false;
         let result = self.reader.next(true, keep);
         self.read_failed = result.is_err();
         if let Some(line) = &self.jq_line {
@@ -828,13 +829,25 @@ impl<R: Read + Drop> Stream<R> {
                     position = Some(Position::Record(first, byte));
                 }
             }
-            let message = format!("input starting at line {}: {}", first, e);
-            if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
+            let mut message = format!("input starting at line {}: {}", first, e);
+            if self.reader.unfinished && let Some(line) = &self.jq_line {
+                let r = &self.reader;
+                let row = line.line.get().unwrap_or(first);
+                let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start);
+                let detail = format!("Unfinished JSON term at EOF at line {}, column {}", row, column);
+                // jq's outer input number counts completed lines. The
+                // parser's coordinates include the unterminated line.
+                let at = if line.from_filter.get() {
+                    message = detail.clone();
+                    Some(row.saturating_sub(1))
+                } else { None };
+                *line.parse.borrow_mut() = Some((message.clone(), detail, at));
+            } else if self.reader.trailing_array_comma && let Some(line) = &self.jq_line {
                 let r = &self.reader;
                 let column = r.base.saturating_add(r.pos).saturating_sub(r.line_start).saturating_add(1);
                 *line.parse.borrow_mut() = Some((message.clone(), format!(
                     "Expected another array element at line {}, column {}", line.line.get().unwrap_or(first), column,
-                )));
+                ), None));
             }
             self.diagnostics.record(&message, position, None);
             (5, message)
@@ -1051,6 +1064,7 @@ struct Reader<S: Source> {
     line: usize,
     line_start: usize,
     trailing_array_comma: bool,
+    unfinished: bool,
     first: usize,
     origin: usize,
     number_start: Option<usize>,
@@ -1078,6 +1092,7 @@ impl<S: Source> Reader<S> {
             line: 1,
             line_start: 0,
             trailing_array_comma: false,
+            unfinished: false,
             first: 1,
             origin: 0,
             number_start: None,
@@ -1133,7 +1148,8 @@ impl<S: Source> Reader<S> {
         self.error_at(message, self.offset())
     }
 
-    fn expected(&self, input: &str, embedded: &str) -> String {
+    fn expected(&mut self, input: &str, embedded: &str) -> String {
+        self.unfinished = self.eof && self.pos == self.text.buffer().len();
         self.error(if self.embedded() { embedded } else { input })
     }
 
@@ -1596,7 +1612,7 @@ impl<S: Source> Reader<S> {
                 out.push(decoded);
             }
         }
-        Err(self.expected("unterminated byte string", "unterminated string"))
+        Err(self.error(if self.embedded() { "unterminated string" } else { "unterminated byte string" }))
     }
 
     fn string(&mut self, keep: bool) -> Result<Value, String> {

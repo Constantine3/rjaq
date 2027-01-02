@@ -228,7 +228,7 @@ pub(super) fn prepare(
 fn failed_key_reads_skip_the_base_and_preserve_their_origin() {
     for query in [
         "empty[input],42", "path(empty[input]),42", "(empty[input] |= .),42",
-        "(.a[input] + empty),42", "(.a[first(inputs)] + empty),42", "(.[input] + empty),42",
+        "(empty + .a[input]),42", "(empty + .a[first(inputs)]),42", "(empty + .[input]),42",
     ] {
         let expr = crate::parser::parse(query).unwrap();
         for (code, tracked) in [(2, false), (5, false), (5, true)] {

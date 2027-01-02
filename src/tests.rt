@@ -2246,7 +2246,9 @@ fn errors_need_a_partner_in_a_cartesian_product() {
     ] {
         check(filter, "null", &["[]"]);
     }
-    check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["L"]"#]);
+    check(r#"[try (error("L") == error("R")) catch .]"#, "null", &[r#"["R"]"#]);
+    check(r#"[try (empty + error("R")) catch .]"#, "null", &[r#"["R"]"#]);
+    check("[(1,2)+(10,20)]", "null", &["[11,12,21,22]"]);
     check(r#"[try ((1,2)+(1,2) | error(7)) catch .]"#, "null", &["[7]"]);
     check(r#"[label $end | ((break $end) + empty),42]"#, "null", &["[42]"]);
 }

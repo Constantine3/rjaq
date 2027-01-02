@@ -210,7 +210,7 @@ def answers(json_errors):
     broken = b'{"call_id":1}\n7\n{"call_id":'
     error = (b'{"kind":"diagnostic","line":3,"byte":11,"file":"<stdin>","category":"input",'
              b'"message":"input starting at line 3: expected JSON value at byte 11","status":5,"code":"invalid_input"}\n'
-             if json_errors else b'Error: input starting at line 3: expected JSON value at byte 11\n')
+             if json_errors else b'jq: parse error: Unfinished JSON term at EOF at line 3, column 11\n')
     for variant in ("count", "quoted", "identity", "tail", "key-identity"):
         yield "group", variant, "mixed", mixed, (0, b"3\n", b"")
         yield "group", variant, "malformed-final", broken, (5, b"", error)
@@ -222,7 +222,7 @@ def answers(json_errors):
              b'{"kind":"diagnostic","line":3,"byte":7,"file":"<stdin>","category":"input",'
              b'"message":"input starting at line 3: expected JSON value at byte 7","status":5,"code":"invalid_input"}\n'
              if json_errors else b'jq: error (at <stdin>:2): Cannot index number with string ("total")\n'
-             b'Error: input starting at line 3: expected JSON value at byte 7\n')
+             b'jq: parse error: Unfinished JSON term at EOF at line 3, column 7\n')
     yield "path", "direct", "evaluation", data, (5, b"2\n", error)
     data = br'{"usage":{"total":1},"skip":"\q"}'
     error = (b'{"kind":"diagnostic","line":1,"byte":30,"file":"<stdin>","category":"input",'

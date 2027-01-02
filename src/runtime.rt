@@ -19,7 +19,9 @@ type Source =
 #[derive(Default, Drop)]
 pub(crate) struct InputPosition {
     pub line: Cell<Option<usize>>,
-    pub parse: RefCell<Option<(String, String)>>,
+    // A parser error from input/inputs is also a catchable filter value.
+    pub from_filter: Cell<bool>,
+    pub parse: RefCell<Option<(String, String, Option<usize>)>>,
 }
 
 pub(crate) type InputLine = std::rc::Rc<InputPosition>;

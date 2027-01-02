@@ -155,6 +155,21 @@ class Compatibility(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "New or changed"):
                 delta.retain_jq(before, after)
 
+    def test_fixed_break_is_bound_to_the_original_product(self):
+        cases, gaps, modules = delta.JQ_INPUTS
+        old = {cases: delta.BREAK_CASE, gaps: b"\n".join(delta.OLD_PRODUCT), modules: b"{}"}
+        new = {**old, gaps: b"\n".join(delta.UPSTREAM_BREAK)}
+        delta.retain_jq(old, new)
+        for before, after in [
+            ({**old, cases: b""}, {**new, cases: b""}),
+            ({**old, gaps: b""}, new),
+            (old, {**new, gaps: new[gaps].replace(b"4]", b"5]")}),
+            (old, {**new, gaps: new[gaps] + b"\n" + old[gaps]}),
+            (old, {**new, gaps: new[gaps].splitlines()[0]}),
+        ]:
+            with self.assertRaisesRegex(ValueError, "New or changed"):
+                delta.retain_jq(before, after)
+
     def test_committed_cases_can_only_grow_and_gaps_can_only_shrink(self):
         cases, gaps, modules = delta.JQ_INPUTS
         old = {cases: b"one\ntwo\n", gaps: b"first\nsecond\n", modules: b"{}"}

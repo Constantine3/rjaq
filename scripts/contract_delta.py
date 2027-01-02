@@ -149,6 +149,18 @@ def observation_predecessor(row):
     return json.dumps([name, channel, prior], ensure_ascii=False).encode()
 
 
+# jqlang/jq#3888 fixes break escaping a protected expression. With jq's
+# right-first operators the right-hand break exits the label before the
+# left error can fire. Keep the pinned 1.8.2 observation and the two
+# measured differences. This transition applies only to the old product.
+BREAK_CASE = json.dumps([
+    "jq.catch/9", "-ec", 'label $o | (try (error("E") + (try break $o catch 9)) catch .),42',
+    "10\n", [0, '"E"\n42\n', ""],
+]).encode()
+OLD_PRODUCT = {b'["jq.catch/8", "stdout", "3\\n"]', b'["probe.product/original", "stdout", "[11,21,12,22]\\n"]'}
+UPSTREAM_BREAK = {b'["jq.catch/9", "exit", 4]', b'["jq.catch/9", "stdout", ""]'}
+
+
 def retain_jq(before, after):
     # A green replay must not be obtained by deleting the case, changing the
     # oracle or adding the new behavior to the recorded differences.
@@ -167,6 +179,9 @@ def retain_jq(before, after):
         lost = set(old[name].splitlines()) - known
         if name == gaps:
             lost = {row for row in lost if observation_predecessor(row) not in known}
+            if (lost == UPSTREAM_BREAK and BREAK_CASE in before[cases].splitlines()
+                    and OLD_PRODUCT <= known - set(after[gaps].splitlines())):
+                continue
         if lost:
             raise ValueError(f"{error}: {min(lost)[:120]!r}")
 

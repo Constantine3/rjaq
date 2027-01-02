@@ -630,7 +630,7 @@ def check_protected_jump(declarations, bridge, native, examples):
     """))
     require(trace and calls(trace.body, "each") and set(checks) <= trace.calls.keys()
             and ("label $o | ((try (input,break $o,input) catch 9) + empty),input",
-                 b"1\n2\n3\n", b"3\n", "-nc", 0, b"") in examples
+                 b"1\n2\n3\n", b"1\n", "-nc", 0, b"") in examples
             and ('label $out | (((if (error("E"),true) then . else empty end) | try break $out catch empty) + empty),42',
                  b"10\n", b"42\n", "-ec", 0, b"") in examples,
             "jq.catch needs the native jump traces and protected product replays")
@@ -1102,7 +1102,9 @@ def jq_transition():
             return query, raw.encode(), out.encode(), flags, status, err.encode()
 
         # jqlang/jq#3633 fixes the 1.8.2 initializer backtracking bug.
-        new = example([0, "0\n1\n", ""] if name == "jq.reduce/17" else target)
+        # jqlang/jq#3888 keeps break out of the exception handler.
+        fixed = {"jq.reduce/17": [0, "0\n1\n", ""], "jq.catch/9": [4, "", ""]}
+        new = example(fixed.get(name, target))
         oracles.setdefault(key, set()).add(new)
         old = example(history[name]["rjaq"])
         if old != new:
@@ -1154,8 +1156,10 @@ def diagnostic_examples(key, examples, previous):
     if not previous:
         return examples
     changes = jq_transition()[1]
-    return tuple(changes.get((key, full_case(case)), case) if len(case) == 6 and case[5].startswith(b"Error: ")
-                 else case for case in examples)
+    return tuple(changes.get((key, full_case(case)), case) if len(case) == 6 and (
+        case[5].startswith(b"Error: ") or
+        (key == "jq.catch" and case[0] == "label $o | ((try (input,break $o,input) catch 9) + empty),input")
+    ) else case for case in examples)
 
 
 def check_update_route(declarations, *, pathless=False):

@@ -1278,8 +1278,11 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((event["kind"], event["file"], event["status"], event["category"],
                                       event["code"]), ("diagnostic", "bad", 5, "input", "invalid_input"))
                     plain = run(self.program, args, cwd=tmp)
-                    self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
-                                     (5, b"", f"Error: bad: {event['message']}\n".encode()))
+                    expected = f"Error: bad: {event['message']}\n".encode()
+                    if mode == "-nc" and data.startswith((b"[", b"{")):
+                        expected = (f"jq: error (at bad:0): Unfinished JSON term at EOF at line 1, "
+                                    f"column {len(data)}\n").encode()
+                    self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (5, b"", expected))
                     self.assertEqual(list(Path(tmp).iterdir()), [path])
                     self.assertEqual(path.read_bytes(), data)
 
@@ -1293,6 +1296,8 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((event["kind"], event["status"]), ("diagnostic", 5))
             plain = run(self.program, args, data)
             expected = "Error: " + event["message"]
+            if codec == "json" and event["category"] == "input":
+                expected = "jq: error (at <stdin>:0): Unfinished JSON term at EOF at line 1, column 1"
             if codec == "json" and event["category"] == "evaluation":
                 at = "<stdin>:1" if "input" in query else "<unknown>"
                 expected = f"jq: error (at {at}): {json.loads(event['message'])}"
@@ -2057,7 +2062,9 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual((p.returncode, p.stdout), (status, output))
                     error = json.loads(p.stderr)
                     self.assertEqual((error["category"], error["file"]), (category, failed))
-                    self.assertEqual(plain.stderr, f"Error: {failed}: {error['message']}\n".encode())
+                    want = (b"jq: parse error: Unfinished JSON term at EOF at line 1, column 3\n"
+                            if category == "input" else f"Error: {failed}: {error['message']}\n".encode())
+                    self.assertEqual(plain.stderr, want)
             p = run(self.program, ["--from", "json", *args, "first.json", "second.csv"], cwd=tmp)
             self.assertEqual((p.returncode, p.stdout), (5, b""))
             self.assertIn(b"streaming group limit exceeded", p.stderr)

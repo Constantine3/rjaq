@@ -180,7 +180,13 @@ class Compatibility(CLI):
 
     def test_stream_order(self):
         self.check(["-nc", "1,2 | . + 1, . - 1"], "", [2, 0, 3, 1])
-        self.check(["-nc", "[(1,2) * (3,4)]"], "", [[3, 4, 6, 8]])
+        # The optional jaq peer visits the left stream first.
+        for program in self.programs:
+            with self.subTest(program=program):
+                p = subprocess.run([program, "-nc", "[(1,2) * (3,4)]"], input=b"",
+                                   capture_output=True, timeout=10)
+                expected = b"[3,6,4,8]\n" if program == self.programs[0] else b"[3,4,6,8]\n"
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
         self.check(["-c", "[.[] | (.a, .b)]"], '[{"a":1,"b":2},{"a":3}]',
                    [[1, 2, 3, None]])
         self.check(["-c", "[.[] | . + 1]"], "[1,2,3] []", [[2, 3, 4], []])
