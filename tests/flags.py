@@ -168,7 +168,7 @@ class Flags(unittest.TestCase):
         for op in [
             "empty + input", "empty + inputs", "empty + select(input)",
             "empty + (if input then . else empty end)",
-            "{a:input,b:empty}", r'"\(input)\(empty)"', 'error("E") + input',
+            "{a:input,b:empty}", r'"\(empty)\(input)"', 'error("E") + input',
             "1 + (empty + input)",
             # A literal-key prefix evaluates single fields without each.
             "{a:[input],b:empty}", "(empty + {a:[inputs]})",
@@ -184,7 +184,7 @@ class Flags(unittest.TestCase):
         for op in [
             "input + empty", "inputs + empty", "select(input) + empty",
             "(if input then . else empty end) + empty", "1 + (input + empty)",
-            "({a:[inputs]} + empty)",
+            "({a:[inputs]} + empty)", r'"\(input)\(empty)"',
         ]:
             p = subprocess.run([self.program, "-ce", f"({op}),42"], input=bad,
                                capture_output=True, timeout=10)
@@ -399,7 +399,7 @@ class Flags(unittest.TestCase):
                         ('label $o | (break $o) + error("cancel")', 'error("cancel")'),
                         ('11,(label $o | (break $o) + error("cancel"))', 'error("cancel")'),
                         ('label $o | {a:(10 | .[0]),b:[break $o]}', "10 | .[0]"),
-                        (r'label $o | "\(error("cancel"))\(break $o)"', 'error("cancel")'),
+                        (r'label $o | "\(break $o)\(error("cancel"))"', 'error("cancel")'),
                     ]:
                         error = run(control, "-c", edit)
                         self.assertEqual(error.returncode, 5)
@@ -724,7 +724,8 @@ class Flags(unittest.TestCase):
             ('error("L")+input', b'["L",[2,4,5]]\n'),
             ('{a:error("L"),b:input,c:empty}', b"[[2,4,5]]\n"),
             ('{(error("L")):input,b:input}', b'["L",[4,5]]\n'),
-            (r'"\(error("L"))\(input)\(empty)"', b"[[2,4,5]]\n"),
+            (r'"\(error("L"))\(input)\(empty)"', b"[[1,2,4,5]]\n"),
+            (r'"\(empty)\(input)\(error("R"))"', b'["R",[1,2,4,5]]\n'),
             ('{a:(error(9),input)} + empty', b"[[1,2,4,5]]\n"),
             ('[0,1,2,3,4][error(9),input] + empty', b"[[1,2,4,5]]\n"),
             ('first((1,error("L"))+(input,input))', b"[2,[2,4,5]]\n"),
@@ -1590,14 +1591,15 @@ class Flags(unittest.TestCase):
             ("QQ==A", "length"), ("QQ==!!!!", "padding"), ("!A=A", "padding"),
             ("Q!==", "character"), ("QR==", "padding"), ("QUJDQUJ=", "padding"),
         ]:
-            self.check(["-c", 'try format("base64d") catch .'], json.dumps(encoded).encode(),
+            self.check(["-c", 'try decode_base64 catch .'], json.dumps(encoded).encode(),
                        f'"invalid base64 {error}"\n'.encode())
 
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "saved"
             dest.write_bytes(b"previous\n")
             for decode in ("@base64d", "decode_base64", 'format("base64d")', "fromyaml"):
-                data = b'"!!binary QUJDQR=="' if decode == "fromyaml" else b'"QUJDQR=="'
+                data = {"fromyaml": b'"!!binary QUJDQR=="', "decode_base64": b'"QUJDQR=="'}.get(
+                    decode, b'"QQ==QQ=="')
                 self.check(["-c", "-o", dest, decode], data, status=5)
                 self.assertEqual(dest.read_bytes(), b"previous\n")
 
@@ -1982,7 +1984,7 @@ class Flags(unittest.TestCase):
                     b'{"key":"val\\r"}\n'))
         self.check(["-c", "--to", "logfmt", "."], b'{"\xff x":1,"s":"text"}',
                    b'"\xff x"=1 s=text\n')
-        self.check(["-nr", '{("%FF"|@urid):"abc"} | tologfmt'], expected=b'\xff=abc\n')
+        self.check(["-nr", '{("%FF"|decode_uri):"abc"} | tologfmt'], expected=b'\xff=abc\n')
         for key in ["1", "null", '"a"|tobytes']:
             self.check(["-nr", "{(" + key + "):1}|tologfmt"], status=5)
 
@@ -2114,7 +2116,7 @@ class Flags(unittest.TestCase):
         self.check(["-nCS", "{({z:1,a:2}):1}"],
                    expected=b'{\n  \x1b[35m{\n    "a": 2,\n    "z": 1\n  }\x1b[0m: 1\n}\n',
                    JQ_COLORS=colors)
-        self.check(["-nCc", '{("%FF"|@urid):1}'],
+        self.check(["-nCc", '{("%FF"|decode_uri):1}'],
                    expected=b'{\x1b[35m"\xff"\x1b[0m:1}\n', JQ_COLORS=colors)
         self.check(["-nC", "--to", "yaml", '{a:("hi"|tobytes), ("hi"|tobytes):1}'],
                    expected=(b"---\n\x1b[35ma\x1b[0m: \x1b[31m!!binary aGk=\x1b[0m\n"
@@ -2127,9 +2129,9 @@ class Flags(unittest.TestCase):
         for expr, code, stdout, stderr in [
             ("[65,255]|tobytes|stderr", 0, b'b"A\\xff"\n', b'b"A\\xff"'),
             ("[65,255]|tobytes|halt_error(4)", 4, b"", b'b"A\\xff"'),
-            ('"%FF"|@urid|stderr', 0, b'"\xff"\n', replacement),
-            ('"%FF"|@urid|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
-            ('{"x":("%FF"|@urid)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
+            ('"%FF"|decode_uri|stderr', 0, b'"\xff"\n', replacement),
+            ('"%FF"|decode_uri|debug', 0, b'"\xff"\n', b'["DEBUG:", "' + replacement + b'"]\n'),
+            ('{"x":("%FF"|decode_uri)}|error', 5, b"", b'jq: error (at <unknown>) (not a string): {"x":"' + replacement + b'"}\n'),
         ]:
             with self.subTest(expr=expr):
                 proc = subprocess.run([self.program, "-nMc", expr], capture_output=True, timeout=10)
@@ -2584,7 +2586,19 @@ class Flags(unittest.TestCase):
         self.check(["-nc", r'def @html: .; [@html "\(1)\(2)", @html "\([1])\([2])"]'],
                    expected=b'[3,[1,2]]\n')
         self.check(["-c", r'[@html "<\(.[])-\(1,2)>"]'], b'["&","<"]',
-                   b'["<&amp;-1>","<&amp;-2>","<&lt;-1>","<&lt;-2>"]\n')
+                   b'["<&amp;-1>","<&lt;-1>","<&amp;-2>","<&lt;-2>"]\n')
+
+    def test_interpolation_depth_and_cancellation(self):
+        self.check(["-nc", r'["\((input,input))\((input,input))",[inputs]]'],
+                   b"1 2 3 4 5 6 7 8\n", b'["21","31","54","64",[7,8]]\n')
+        self.check(["-nc", r'[label $o | "\(error("cancel"))\(break $o)"]'], expected=b"[]\n")
+        def template(n):
+            return '"' + r'\(.)' * n + '"'
+        self.check(["-nc", template(256)], expected=b'"' + b"null" * 256 + b'"\n')
+        self.check(["-nc", template(257)], status=5)
+        query = f'[try {template(257)} catch .,' + r'"\(42)"]'
+        self.check(["-nc", query], expected=b'["recursion depth limit exceeded (256)","42"]\n')
+        self.check(["-nc", 'def @f: .; @f ' + template(2048)], status=3)
         self.check(["-n", r'@missing "\(1)"'], status=3)
 
     def test_fold_stops_reading_when_the_consumer_finishes(self):

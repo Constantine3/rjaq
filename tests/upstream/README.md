@@ -99,8 +99,11 @@ replaying a copy of the manual with `--run-tests`.
 The pinned jaq source supplies the cases. Where expectations conflict,
 [the adapter](oracles.py) checks the original filter and input, records
 `jaq_match`, and requires the exact status, stdout and stderr from one
-of [100 pinned jq controls](../jq/cases.jsonl) or the
-[four extension cases](extensions.jsonl). Shell tests retain their merged
+of [101 pinned jq controls](../jq/cases.jsonl) or the
+[five extension cases](extensions.jsonl). The `format_urid_invalid` case
+uses the jaq-only `tobytes`. Its expected failure is checked separately
+against jq on `"%FF" | @urid` in `probe.urid/byte`.
+Shell tests retain their merged
 output stream. The jq controls use a final newline to avoid the
 [line-zero bug](../../docs/compatibility.md#upstream-bugs). The jaq bridge
 still sends the original input. Failing a control or unexpectedly

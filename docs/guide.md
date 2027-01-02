@@ -91,8 +91,12 @@ use `. as {event:{$id}} ?// {event:[{$id}]} | $id`. A catchable error
 while matching or evaluating the body tries the next pattern. A missing
 field can bind `null` successfully. Use `//` for a value default.
 
-Nested calls, argument bindings, suspended pattern matches and recursive
-updates share 256 active frames. A call with arguments can use several.
+String substitutions run from right to left. With inputs `1` and `2`,
+`rjaq -n '"\(input):\(input)"'` returns `"2:1"`. For the opposite order
+use `input as $a | input as $b | "\($a):\($b)"`.
+
+Nested calls, argument bindings, suspended pattern matches, substitutions
+and recursive updates share 256 active frames. A call with arguments can use several.
 Each recursive filter can have 16,384 pending comma branches. Exceeding
 either limit raises an error that `try` can catch (status 5 if uncaught).
 Use `reduce` for accumulation. Tail calls that reuse a frame can still loop forever.
@@ -411,12 +415,13 @@ printf '%s\n' '"雪"' | rjaq -c --arg fmt uri 'format($fmt)'
 # "%E9%9B%AA"
 ```
 
-The names select the built-in formatters directly, even if a local filter
-shadows a static formatter. The same XJON and byte-string rules apply as
-with the static forms. For example, `base64d` can preserve non-UTF-8 bytes.
-Even in Unicode JSON, `html`, `sh` and `csv` preserve embedded NUL characters
-in rjaq. jq 1.8.2 replaces each NUL with a backslash followed by the
-digit 0 (`\0`).
+Local overrides do not affect `format`. The same XJON and byte rules apply to both forms.
+
+- `@base64d` and `format("base64d")` accept unpadded input and replace invalid UTF-8
+  with U+FFFD. Use `decode_base64` for strict padding checks and lossless bytes.
+- `@urid` and `format("urid")` keep `+` and require two hex digits after each `%`
+  and valid UTF-8. Use `decode_uri` for raw bytes or partial escapes.
+- `html`, `sh` and `csv` preserve embedded NUL. jq 1.8.2 writes a backslash and 0 (`\0`).
 
 ### Evaluate files separately or together
 

@@ -1734,7 +1734,7 @@ fn repeat_uses_nonnegative_counts_and_rejects_oversized_strings() {
 #[unconfined]
 fn repeat_outside_machine_integer_range() {
     check(
-        r#"[. * "x", ("b"|tobytes) * ., . * ("%FF"|@urid), "" * (-.)]"#,
+        r#"[. * "x", ("b"|tobytes) * ., . * ("%FF"|decode_uri), "" * (-.)]"#,
         "-9223372036854775809",
         &[r#"[null,null,null,""]"#],
     );
@@ -1812,13 +1812,13 @@ fn builtin_formatters_in_maps_and_products() {
 #[unconfined]
 fn nested_raw_text_round_trip() {
     check(
-        r#""%FF" | @urid | [.] | [(tojson | fromjson | .[0] | explode),
+        r#""%FF" | decode_uri | [.] | [(tojson | fromjson | .[0] | explode),
             (@json | @uri), (tostring | @uri), ([tostring] | join("") | @uri)]"#,
         "null",
         &[r#"[[-255],"%5B%22%FF%22%5D","%5B%22%FF%22%5D","%5B%22%FF%22%5D"]"#],
     );
     check(
-        r#""%FF" | @urid | {(.):[.,tobytes]} | . == (tojson | fromjson)"#,
+        r#""%FF" | decode_uri | {(.):[.,tobytes]} | . == (tojson | fromjson)"#,
         "null",
         &["true"],
     );
@@ -2275,6 +2275,18 @@ fn delimited_input_infers_only_complete_numeric_tokens() {
 
 #[test]
 #[unconfined]
+fn templates_evaluate_the_right_substitution_first() {
+    check(
+        r#"[ "雪\((1,2)):\(("a","b"))!" ]"#, "null",
+        &[r#"["雪1:a!","雪2:a!","雪1:b!","雪2:b!"]"#],
+    );
+    check(r#"try "\(error(1))\(error(2))" catch ."#, "null", &["2"]);
+    check(r#"try "\(empty)\(error(3))" catch ."#, "null", &["3"]);
+    check(r#"[try "\(error(4))\(empty)" catch .]"#, "null", &["[]"]);
+}
+
+#[test]
+#[unconfined]
 fn errors_need_a_partner_in_a_cartesian_product() {
     for filter in [
         r#"[try (error("L") + select(false)) catch .]"#,
@@ -2297,12 +2309,27 @@ fn errors_need_a_partner_in_a_cartesian_product() {
 #[unconfined]
 fn encoded_template_parts_can_split_a_code_point() {
     check(
-        r#"@urid "\(.[0])\(.[1])" | @uri"#,
+        r#"try @urid "\(.[0])\(.[1])" catch ."#,
+        r#"["%C3","%a9%00%25+"]"#,
+        &[r#""string (\"%a9%00%25+\") is not a valid uri encoding""#],
+    );
+    check(
+        r#"try @urid "\(.[0])\(.[1])" catch ."#,
+        r#"["%C3","ok"]"#,
+        &[r#""string (\"%C3\") is not a valid uri encoding""#],
+    );
+    check(
+        r#""\(.[0]|decode_uri)\(.[1]|decode_uri)" | @uri"#,
         r#"["%C3","%a9%00%25+"]"#,
         &[r#""%C3%A9%00%25%2B""#],
     );
     check(
         r#"@base64d "\(.[0])\(.[1])" | [.,@base64,utf8bytelength]"#,
+        r#"["6Q==","m6o="]"#,
+        &[r#"["���","77+977+977+9",9]"#],
+    );
+    check(
+        r#""\(.[0]|decode_base64)\(.[1]|decode_base64)" | [.,@base64,utf8bytelength]"#,
         r#"["6Q==","m6o="]"#,
         &[r#"["雪","6Zuq",3]"#],
     );
@@ -2759,7 +2786,7 @@ fn text_fragments_recover_utf8_before_string_filters() {
         &[r#"[[129302],"🤖"]"#],
     );
     check(
-        r#"map(@urid as $x | try ("a"|test($x)) catch .)"#,
+        r#"map(decode_uri as $x | try ("a"|test($x)) catch .)"#,
         r#"["%ff","a%C3"]"#,
         &[r#"["invalid utf-8 sequence of 1 bytes from index 0","incomplete utf-8 byte sequence from index 1"]"#],
     );
@@ -2841,7 +2868,9 @@ fn numeric_aggregates_keep_lexemes_and_respect_local_converters() {
     );
     check("def tonumber: .,.+1; map(tonumber)", "[1,3]", &["[1,2,3,4]"]);
     check("def convert(toboolean): map(toboolean); convert(not)", "[true,false]", &["[false,true]"]);
-    check("try map(tonumber) catch .", r#"["2","x","z"]"#, &[r#""cannot parse \"x\" as number""#]);
+    check("try map(tonumber) catch .", r#"["2","x","z"]"#, &[r#""string (\"x\") cannot be parsed as a number""#]);
+    check(r#"try [.[] | tonumber] catch ."#, r#"["2","x","z"]"#, &[r#""string (\"x\") cannot be parsed as a number""#]);
+    check(r#"try map(toboolean) catch ."#, r#"[true,0,"bad"]"#, &[r#""number (0) cannot be parsed as a boolean""#]);
 }
 
 #[test]

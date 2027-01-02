@@ -8,6 +8,26 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `tonumber`, `toboolean`, `utf8bytelength` and the trim
+  filters report jq diagnostics. Use `try … catch …` or `?` to handle bad
+  fields without matching the old error strings.
+
+- **Breaking** — string interpolations now evaluate substitutions from
+  right to left, like jq. To consume inputs in written order, bind them
+  first, for example `input as $a | input as $b | "\($a):\($b)"`.
+  Suspended substitutions share the 256-frame recursion limit. Build
+  larger strings with `map(tostring) | join("")`.
+
+- **Breaking** — `@urid` and `format("urid")` now reject malformed escapes
+  and invalid UTF-8. Catch bad fields with `try @urid catch .` or use
+  `decode_uri` to keep arbitrary bytes and pass through incomplete escapes.
+
+- **Breaking** — `@base64d` and `format("base64d")` now produce jq text,
+  accept missing padding and ignore unused tail bits. Decode each payload
+  separately. Bytes after padding raise an error instead of being lost.
+  Migrate strict validation or binary output to `decode_base64`. YAML
+  `!!binary` keeps the strict byte decoder.
+
 - String multiplication follows jq. Zero and positive counts below
   one produce `""`. Negative counts and `nan` produce `null`. Fractional
   counts truncate toward zero. If a script relied on zero producing

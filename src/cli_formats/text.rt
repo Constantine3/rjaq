@@ -361,7 +361,7 @@ fn scalar(s: &str, toml: bool) -> Parsed {
                     return Ok(Value::Str(bytes));
                 }
                 let clean = bytes.chars().filter(|c| !c.is_whitespace()).collect();
-                return builtin("@base64d", &Value::Str(clean)).map(Value::Bytes);
+                return builtin("decode_base64", &Value::Str(clean)).map(Value::Bytes);
             }
             if text.starts_with("!!") {
                 return Err("duplicate YAML tag".to_string());
