@@ -787,6 +787,69 @@ keys and repeated fields are exercised against the whole-record reader.
 This is exact and still uses memory proportional to the retained values
 and sort workspace. The group byte limit does not apply to sorting.
 
+## Offline effects on selected paths
+
+The [Rattle effect table](../specs/Allows.antt) limits named parts of the
+production interpreter. It covers syntax analysis and validation,
+numeric operations, field indexes, the group index, JSON string scanning,
+shape counting and the command's environment snapshot. A longer path
+takes precedence. For example, the module loader has no blanket limit
+but its path lookup does.
+
+- `allocations` covers heap allocation, page mapping, wait and wake
+  operations and heap aborts. The ordinary panic contracts still apply.
+  No networking syscall is granted by this allowance.
+- The file limits add specific file and directory calls for filter text,
+  path lookup and a worker's input. They exclude socket creation,
+  connection and transmission. They do not check path names, file types
+  or where an inherited descriptor leads.
+- A [compiling counterexample](../tests/semantic_mutations.py) inserts
+  a UDP socket bind in the file reader. The verifier must reject the
+  bind itself at `cli-text_file`'s `bind-effects` obligation. CI never
+  links or runs that variant.
+
+This is a pilot. Generic bounds can delegate effects to their methods.
+Unlisted functions and the explicit `unrestricted` exceptions have no
+limit from this table. The entry point, dynamic callbacks and streams,
+thread creation, some time and format builtins and process exit remain
+outside the proof. There is no whole-program network theorem.
+
+[The CLI trace](../tests/offline.py) follows all threads on Linux for
+eight synthetic runs. It rejects any network syscall, including a failed
+one, checks serial and opt-in worker creation and verifies the count
+of rename attempts for a committed edit and a rejected one. This covers
+the observed executions. In use, keep the process in a restricted
+environment with local files, local descriptors and no network access.
+`--no-env` controls filter visibility alone.
+
+## Replacing a file after a successful write
+
+For `-i`, [the writer](../src/main.rt) creates a fresh sibling with
+exclusive creation, passes the staged file to the evaluator, flushes it
+and copies the source mode. `-o` uses the same boundary without copying
+a mode. The `install` contract receives all three outcomes. It preserves
+the first error exactly, and any published status must be the original
+successful evaluation status. A skipped step after an error cannot make
+the triple successful.
+
+The Rattle effect limit on `install` permits a `renameat2` call only
+when all three outcomes are successes. It permits no other system call.
+The [negative control](../tests/semantic_mutations.py) inserts a rename
+on the failed write branch. The code must compile and fail exactly
+`rename-allowed`. [CLI tests](../tests/agent_cli.py) check contents,
+inode, mode, link count, modification time and directory entries after
+parse, filter, output limit, halt and late flush failures. The flush case
+uses a process file size limit after the first successful write.
+
+This pilot proves a condition on the production commit function.
+It assumes its caller supplies the actual outcomes and distinct paths,
+writes only to the staging file and removes only that file on failure.
+It relies on a stable local directory and the filesystem's atomic rename
+semantics, including preserving the destination on rename failure.
+It does not cover path races, external modifications, crash durability
+or rollback of earlier files. A successful replacement can still
+give status 1 or 4 under `-e`. See the [example](scripting.md#exit-status-after-in-place-edits).
+
 ## Verification boundary
 
 A rule earns one point only when a checked AnTT proof relates its real production path

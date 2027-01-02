@@ -8,6 +8,14 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Limit [system calls on selected paths](docs/semantics.md#offline-effects-on-selected-paths)
+  in the verified build and trace offline CLI workloads in CI. These checks
+  leave some calls outside the proof. Keep using a restricted environment.
+
+- Check the `-i` and `-o` [rename condition](docs/semantics.md#replacing-a-file-after-a-successful-write)
+  in Rattle. A failed write, flush or mode copy blocks that replacement.
+  Earlier files stay committed. A successful `-e` edit can still exit 1 or 4.
+
 - See the [vector scan measurements](docs/ai-benchmarks.md#vector-scanning-inside-json-strings) for
   twenty large-export queries, short records, first-line delays and peak
   memory. Early stopping and some short-record queries took longer.

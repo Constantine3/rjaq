@@ -44,6 +44,14 @@ bootstrap. Allow 16 GiB of RAM for the build.
 RJAQ_PREBUILT=1 ./scripts/ci.sh core
 ```
 
+After this build, the Linux CI job uses `strace` to test the
+[offline effects](semantics.md#offline-effects-on-selected-paths) of the
+verified CLI. In an environment that permits tracing child processes run
+
+```sh
+python3 tests/offline.py ./bazel-bin/rjaq
+```
+
 The `core` log shows elapsed time for every stage that ran. The first
 stage includes setup, compilation and the proof comparison. GitHub Actions
 also appends a table to the step summary. A failed stage keeps its exit

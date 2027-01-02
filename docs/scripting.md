@@ -118,6 +118,11 @@ untagged statistics, sequence recovery and terminal diagnostics.
 
 With `-i`, rjaq replaces each file it processes successfully. If you add
 `-e`, the exit status can be 1 or 4 even after a successful replacement.
+A parse, evaluation, output limit or I/O failure cancels the current
+replacement. A previous successful file stays replaced. Use a private
+local directory with no concurrent changes. The
+[commit check](semantics.md#replacing-a-file-after-a-successful-write)
+depends on the local filesystem's rename guarantees.
 This example writes only to a temporary directory.
 
 With `-e`, the last value emitted **across all inputs** determines the
