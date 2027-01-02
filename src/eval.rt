@@ -2,6 +2,7 @@
 //! active call chain when a label, limiting filter, or error stops a producer.
 mod calls;
 pub use calls::accepts;
+pub(crate) use calls::suggestion;
 mod edits;
 mod fold;
 mod machine;
@@ -295,7 +296,7 @@ pub fn run_cli(
         }
         Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, Origin::Input(None))) => Err(failure),
         Err(Signal::Error(Value::Str(s))) if runtime.plain.get() => {
-            runtime.fault.set(Some(Fault::Text));
+            runtime.fault.set(Some(Fault::Raised));
             Err((5, s))
         }
         Err(Signal::Error(v)) => {

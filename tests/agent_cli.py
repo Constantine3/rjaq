@@ -1209,6 +1209,45 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (0, b""))
             self.assertIn(b"1 out of 1 tests passed", p.stdout)
 
+    def test_hints_are_separate_from_jq_messages_and_caught_values(self):
+        for query, status, message, hint in [
+            ("lenght", 3, "undefined filter: lenght/0", "length"),
+            ("seelct(true)", 3, "undefined filter: seelct/1", "select"),
+            (".a", 5, 'Cannot index array with string ("a")', ".[].a"),
+        ]:
+            data = b"[]\n"
+            p = run(self.program, ["--json-errors", "-c", query], data)
+            self.assertEqual((p.returncode, p.stdout), (status, b""))
+            event = json.loads(p.stderr)
+            self.assertEqual((event["message"], event["status"]), (message, status))
+            self.assertIn(hint, event["hint"])
+            # Piped stderr is part of the jq comparison. A terminal can
+            # offer the same correction an agent sees in the hint field.
+            plain = run(self.program, ["-c", query], data)
+            self.assertEqual((plain.returncode, plain.stdout), (status, b""))
+            self.assertIn(message.encode(), plain.stderr)
+            self.assertNotIn(b"Hint:", plain.stderr)
+            master, slave = os.openpty()
+            try:
+                interactive = subprocess.run([self.program, "-c", query], input=data, stdout=subprocess.PIPE,
+                                             stderr=slave, timeout=5)
+                self.assertEqual((interactive.returncode, interactive.stdout), (status, b""))
+                self.assertTrue(select.select([master], [], [], 1)[0])
+                terminal = os.read(master, 4096)
+                self.assertIn(b"Hint: ", terminal)
+                self.assertIn(hint.encode(), terminal)
+            finally:
+                os.close(slave)
+                os.close(master)
+        for query in ["man", "length(1)", "unknown::lenght", "other_filter",
+                      r'error("Cannot index array with string (\"a\")")']:
+            p = run(self.program, ["--json-errors", "-nc", query])
+            self.assertNotIn("hint", json.loads(p.stderr), query)
+        p = run(self.program, ["--json-errors", "-c", "try .a catch ."], b"[]\n")
+        self.assertEqual((p.returncode, p.stderr, json.loads(p.stdout)), (0, b"", 'Cannot index array with string ("a")'))
+        p = run(self.program, ["--json-errors", '-c', '.["a | halt"]'], b"[]\n")
+        self.assertNotIn("halt", json.loads(p.stderr)["hint"])
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')

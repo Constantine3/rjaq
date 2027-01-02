@@ -180,6 +180,9 @@ impl Diagnostic {
         fields.push(("category".to_string(), Value::Str(category.to_string())));
         fields.push(("message".to_string(), Value::Str(message.to_string())));
         fields.push(("status".to_string(), Value::Int(i64::from(code))));
+        if let Some(text) = hint(category, message) {
+            fields.push(("hint".to_string(), Value::Str(text)));
+        }
         let cause = match category {
             "input" => Some("invalid_input"),
             "compile" => Some("invalid_filter"),
@@ -190,6 +193,33 @@ impl Diagnostic {
         }
         json::stringify(&Value::object(fields))
     }
+}
+
+// Only presentations can carry hints. Never alter the jq error value
+// seen by try/catch or suggest evaluating arbitrary text from input.
+pub(crate) fn hint(category: &str, message: &str) -> Option<String> {
+    if category == "compile" {
+        let (name, arity) = message.strip_prefix("undefined filter: ")?.split_once('/')?;
+        let found = crate::eval::suggestion(name, arity.parse::<usize>().ok()?)?;
+        return Some(format!("Did you mean {}?", found));
+    }
+    if category != "evaluation" { return None; }
+    let key = message.strip_prefix("Cannot index array with string (\"")?.strip_suffix("\")")?;
+    if key.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && key.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return Some(format!("To read this field from each array element, try .[].{}", key));
+    }
+    Some("Iterate over array elements with .[] before reading a field.".to_string())
+}
+
+#[test]
+fn suggestions_do_not_interpolate_non_identifiers() {
+    assert!(hint("input", "undefined filter: lenght/0").is_none());
+    let direct = hint("evaluation", "Cannot index array with string (\"a\")").unwrap();
+    assert!(direct.contains(".[].a"));
+    let quoted = hint("evaluation", "Cannot index array with string (\"a | halt\")").unwrap();
+    assert!(!quoted.contains("halt"));
 }
 
 // A halt leaves the reason empty even if halt_error wrote to stderr.

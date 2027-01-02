@@ -200,6 +200,13 @@ and `--run-tests`. Pass selected values with `--arg`. Files, explicit bindings,
 module search paths and process settings such as `TZ` are separate.
 Use a restricted offline environment even with this option.
 
+### Get a correction
+
+Use `--json-errors` to read an optional `hint` in the development build.
+For `lenght` it suggests `length`. For `.a` on an array it suggests `.[].a`.
+An interactive terminal shows the same advice. Plain redirected stderr,
+caught values and exit statuses stay unchanged.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,

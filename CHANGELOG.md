@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Get a correction for a likely builtin typo or field access on an array
+  in a terminal or the optional `hint` of a JSON diagnostic. The original
+  error value remains available to `try` and `catch`.
+
 - Run untrusted log queries with `--no-env` to make `env` and `$ENV` empty
   objects. This also covers imported filters and jq-format test cases.
   Continue to restrict filesystem access outside rjaq.

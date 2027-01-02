@@ -33,7 +33,7 @@ use diagnostics::{Diagnostic, InputLog};
 use eval::Runtime;
 use json::Value;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 #[derive(Drop)]
@@ -89,7 +89,14 @@ impl<'a> FileResults<'a> {
                 None => "<unknown>".to_string(),
             };
             let detail = if matches!(kind, runtime::Fault::Value) { " (not a string)" } else { "" };
-            format!("jq: error (at {}){}: {}", at, detail, message)
+            let mut text = format!("jq: error (at {}){}: {}", at, detail, message);
+            if matches!(kind, runtime::Fault::Text) && self.diagnostics.is_none() && io::stderr().is_terminal()
+                && let Some(hint) = diagnostics::hint("evaluation", &message)
+            {
+                text.push_str("\nHint: ");
+                text.push_str(&hint);
+            }
+            text
         };
         if let Some(log) = &mut self.diagnostics {
             log.push_str(&diagnostic);
@@ -1177,6 +1184,9 @@ fn finish(opts: &Options, report: &Diagnostic, result: Result<i32, Failure>) {
                     eprintln!("{}", report.render(code, &reason));
                 } else {
                     eprintln!("Error: {}", reason);
+                    if io::stderr().is_terminal() && let Some(hint) = diagnostics::hint(report.category, &reason) {
+                        eprintln!("Hint: {}", hint);
+                    }
                 }
             }
             std::process::exit(code);

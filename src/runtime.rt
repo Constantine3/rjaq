@@ -27,7 +27,7 @@ pub(crate) struct InputPosition {
 pub(crate) type InputLine = std::rc::Rc<InputPosition>;
 
 #[derive(Clone, Copy, Drop)]
-pub(crate) enum Fault { Text, Value }
+pub(crate) enum Fault { Text, Raised, Value }
 
 #[derive(Drop)]
 pub struct Runtime {
