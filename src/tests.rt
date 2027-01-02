@@ -2306,6 +2306,12 @@ fn delpaths_keeps_order_and_shared_values() {
 
 #[test]
 #[unconfined]
+fn remainder_shares_multiplication_and_division_precedence() {
+    check("[2*3%2, 2*(3%2), 12/3%3, 10%6*2]", "null", &["[0,2,1,8]"]);
+}
+
+#[test]
+#[unconfined]
 fn remainder_uses_integer_operands_and_rejects_truncated_zero() {
     check("[-7.9%3.1, 7.9 % -3.1, infinite%2, -infinite%3]", "null", &["[-1,1,1,-2]"]);
     check("try (9 % 0.7) catch .", "null",

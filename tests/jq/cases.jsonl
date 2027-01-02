@@ -1242,3 +1242,8 @@
 ["probe.remainder/truncated", "-nc", "try (9 % 0.7) catch .", "", [0, "\"number (9) and number (0.7) cannot be divided (remainder) because the divisor is zero\"\n", ""]]
 ["probe.remainder/nan", "-nc", "[(nan % 0), (1 % nan)] | map(isnan)", "", [0, "[true,true]\n", ""]]
 ["probe.remainder/extreme", "-nc", "[-infinite%3, infinite%2]", "", [0, "[-2,1]\n", ""]]
+["probe.precedence/mul", "-nc", "2 * 3 % 2", "", [0, "0\n", ""]]
+["probe.precedence/paren", "-nc", "2 * (3 % 2)", "", [0, "2\n", ""]]
+["probe.precedence/div", "-nc", "12 / 3 % 3", "", [0, "1\n", ""]]
+["probe.precedence/rem", "-nc", "10 % 6 * 2", "", [0, "8\n", ""]]
+["probe.precedence/all", "-nc", "[2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1]", "", [0, "[0,1,0]\n", ""]]

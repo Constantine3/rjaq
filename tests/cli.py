@@ -341,6 +341,11 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_multiplicative_precedence(self):
+        self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
+                   "", [0, 1, 0])
+        self.check(["-nc", "12 / 3 % 3, 10 % 6 * 2"], "", [1, 8])
+
     def test_fractional_remainder(self):
         self.check(["-nc", "5.5 % 2, (-7.9) % 3.1"], "", [1, -1])
         self.check(["-nc", "9 % 0.7"], "", [], 5)

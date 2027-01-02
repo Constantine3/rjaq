@@ -432,7 +432,7 @@ impl Lexer<'_> {
             b'-' => (Op::Sub, 9),
             b'*' => (Op::Mul, 10),
             b'/' => (Op::Div, 10),
-            b'%' => (Op::Rem, 11),
+            b'%' => (Op::Rem, 10),
             _ => return None,
         };
         Some((Infix::Binary(op), prec, 1))

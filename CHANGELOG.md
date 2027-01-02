@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `*`, `/` and `%` now have equal precedence and group
+  from the left. `2 * 3 % 2` evaluates to `0`. Use `2 * (3 % 2)` for the
+  previous result of `2`.
+
 - **Breaking fix**. `%` truncates floating operands toward zero before
   taking the remainder. A divisor that truncates to zero raises an error.
   Use `try (. % $d) catch null` to handle such divisors, or
