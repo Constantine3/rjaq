@@ -639,6 +639,17 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "in" => Bool(has(arg(args, 0)?, input)?),
         "contains" => Bool(contains(input, arg(args, 0)?)),
         "inside" => Bool(contains(arg(args, 0)?, input)),
+        "_strindices" => {
+            let needle = arg(args, 0)?;
+            if type_name(input) != "string" {
+                return Err(format!("{} ({}) cannot be searched, as it is not a string",
+                                   type_name(input), json::preview(input)));
+            }
+            if type_name(needle) != "string" {
+                return Err(format!("{} ({}) is not a string", type_name(needle), json::preview(needle)));
+            }
+            Value::array(indices(input, needle)?)
+        }
         "indices" => Value::array(indices(input, arg(args, 0)?)?),
         "index" | "rindex" => return index(input, arg(args, 0)?, name == "rindex"),
         "bsearch" => {

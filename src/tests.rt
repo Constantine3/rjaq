@@ -1640,6 +1640,21 @@ fn array_difference_preserves_left_values() {
 
 #[test]
 #[unconfined]
+fn searches_fall_back_to_lookup_outside_sequence_pairs() {
+    check(
+        r#"[indices("x"),index("x"),rindex("x"),indices("y"),index("z"),rindex("z")]"#,
+        r#"{"x":[4,5,6],"y":42}"#,
+        &["[[4,5,6],4,6,42,null,null]"],
+    );
+    check(
+        r#"[indices({start:1,end:3}),_strindices("é"),(builtins|index("_strindices/1"))]"#,
+        r#""𐐀ééé""#, &[r#"["éé",[1,2,3],null]"#],
+    );
+    check("try indices(0) catch .", r#""hi""#, &[r#""Cannot index string with number (0)""#]);
+}
+
+#[test]
+#[unconfined]
 fn first_and_last_overlapping_matches() {
     check(
         "[index([1,1]), rindex([1,1]), index([]), rindex([1,1,1,1]), index(1), rindex(1)]",

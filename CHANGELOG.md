@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Use jq lookup semantics for `indices`, `index` and `rindex` outside
+  arrays and string pairs. For example `indices("ids")` on an object
+  now returns its `ids` value. Use `arrays` or `strings` before a search
+  to ignore other input types. Accept jq's private `_strindices` helper
+  without listing it in `builtins`.
+
 - **Breaking** — `flatten` iterates array elements or object values and
   returns an empty array for an empty result. Negative depths now raise
   an error. Use `flatten` for full traversal, a nonnegative integer for
