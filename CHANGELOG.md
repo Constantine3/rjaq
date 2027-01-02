@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Evaluate the right operand of comparisons in optimized `select` first,
+  matching jq's error when both field accesses fail. The direction of
+  comparisons such as `.a < .b` is unchanged.
+
 - Try the [offline queries](docs/guide.md#claude-code-codex-and-server-logs)
   on synthetic Claude Code, Codex and server JSONL exports.
 
