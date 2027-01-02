@@ -249,6 +249,7 @@ pub(crate) fn choose<'e>(
     }
     if opts.slurp && mode.aggregate()
         && let Some((plan, tail)) = aggregate::maximum(expr).or_else(|| aggregate::endpoints(expr))
+            .or_else(|| aggregate::column(expr, vars))
     {
         return Ok(Plan::Aggregate { keys: Vec::new(), plan, tail, group_limits: false });
     }

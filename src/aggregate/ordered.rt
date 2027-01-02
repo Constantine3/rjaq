@@ -110,6 +110,39 @@ pub(crate) fn endpoints(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
     Some((plan, Some(expr)))
 }
 
+// Preserve the entire sort and its suffix. In particular, the user
+// decides how to index, round, or interpolate percentile positions.
+pub(crate) fn column<'a>(expr: &'a Expr, vars: &cli::Bindings) -> Option<(Plan, Option<&'a Expr>)> {
+    let (source, Some(tail)) = view::split(expr) else { return None; };
+    if !matches!(view::split(tail).0, Expr::Call(name, args) if name == "sort" && args.is_empty()) {
+        return None;
+    }
+    let (test, field) = match source {
+        Expr::Call(name, args) if name == "map" => {
+            let [mapper] = args.as_slice() else { return None; };
+            condition::mapper(mapper, vars)?
+        }
+        Expr::Collect(body) => {
+            let (prefix, test, field) = super::generator(body, vars)?;
+            if !prefix.is_empty() { return None; }
+            (test, field)
+        }
+        _ => return None,
+    };
+    if field.path.is_empty() { return None; }
+    let spec = Spec { kind: Kind::Column, field, test, eager_map: true };
+    Some((Plan::new(spec), Some(tail)))
+}
+
+impl Spec {
+    // The test and the field lookup belong to the same map. The first
+    // failure of either wins before a later row is considered.
+    pub(super) fn map_column(&self, item: &json::Value) -> Result<Option<json::Value>, String> {
+        if let Some(test) = &self.test && !test.accepts(item)? { return Ok(None); }
+        self.field.read(item).map(Some)
+    }
+}
+
 impl Plan {
     // serial_records drains even the unread suffix of a failed map.
     // The body never publishes. Parsing and I/O failures take precedence.
@@ -127,7 +160,8 @@ impl Plan {
         }, &mut |row| {
             count = count.saturating_add(1);
             let decision = match &self.spec.test {
-                Some(test) if pending.is_ok() => test.accepts(row).map_err(Failure::from),
+                Some(test) if pending.is_ok() && matches!(self.spec.kind, Kind::Groups(_)) =>
+                    test.accepts(row).map_err(Failure::from),
                 _ => Ok(true),
             };
             let prior = std::mem::replace(&mut pending, Ok(Ok(())));
@@ -190,4 +224,15 @@ pub(super) fn remember<T: Drop>(items: &mut Vec<T>, item: T)
 {
     if items.len() == 2 { items.pop(); }
     items.push(item);
+}
+
+#[inline]
+pub(super) fn project<T: Drop, E: Drop>(items: &mut Vec<T>, item: Result<Option<T>, E>) -> Result<(), E>
+    ensures one { specs.ProjectOne items.old item items.new result }
+{
+    match item {
+        Ok(Some(value)) => { items.push(value); Ok(()) }
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
