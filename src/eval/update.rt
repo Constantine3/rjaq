@@ -97,6 +97,9 @@ pub(super) fn assign_value(
     env: &Env,
     emit: &mut Emit<'_>,
 ) -> Flow {
+    if let Expr::Path(base, _) = place && paths::constructed(base, env) {
+        return modify(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit);
+    }
     apply(place, input, env, &|v, out| out(&assigned(kind, v, val)?), emit)
 }
 
@@ -621,10 +624,11 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                 ("getpath", 1) => updates(argument(args, 0)?, input, env, &|path, v, out| {
                     paths::with_keys(path, &mut |keys| at(keys, v, env, change, out))
                 }, emit),
+                _ if paths::constructed(place, env) => modify(place, input, env, change, emit),
                 _ => Err(format!("invalid path expression with input {}", stringify(input)).into()),
             }
         }
-        Expr::Fold(..) | Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) =>
+        _ if matches!(place, Expr::Fold(..)) || paths::constructed(place, env) =>
             modify(place, input, env, change, emit),
         _ => target_exit(place, input, &|name| env.label(name)),
     }
