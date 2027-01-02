@@ -2488,6 +2488,19 @@ fn walk_visits_the_edited_children() {
 
 #[test]
 #[unconfined]
+fn flatten_iterates_the_root_and_decrements_only_for_nested_arrays() {
+    check("[flatten,flatten(0),flatten(1)]", r#"{"b":[[1],2],"a":[]}"#,
+        &["[[1,2],[[[1],2],[]],[[1],2]]"]);
+    check("[flatten,flatten(1),flatten(2)]", "[[],[[]]]", &["[[],[[]],[]]"]);
+    check("[flatten(0.5),flatten(1),flatten(1.25)]", "[[1],[[2]]]",
+        &["[[1,2],[1,[2]],[1,2]]"]);
+    check("try flatten(-1) catch .", "null", &[r#""flatten depth must not be negative""#]);
+    check("try flatten(0) catch .", "null", &[r#""Cannot iterate over null (null)""#]);
+    check("flatten", "[1,[2,[],[3],4],5,[6]]", &["[1,2,3,4,5,6]"]);
+}
+
+#[test]
+#[unconfined]
 fn bsearch_keeps_integer_precision() {
     check("[bsearch(-1),bsearch(0),bsearch(1),bsearch(2)]",
         "[0,1,1,1,1,1]", &["[-1,0,3,-7]"]);

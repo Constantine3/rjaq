@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `flatten` iterates array elements or object values and
+  returns an empty array for an empty result. Negative depths now raise
+  an error. Use `flatten` for full traversal, a nonnegative integer for
+  bounded depth, and `[.] | flatten` to accept a scalar as a single item.
+
 - **Breaking** — errors from unary minus, subtraction, multiplication,
   remainder and invalid inputs to `abs` and `length` now carry jq's type
   descriptions. Match the input type or use `try` instead of parsing
