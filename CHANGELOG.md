@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Stream `-s '[.[0].request_id,.[-1].request_id]'`, `first` and `last`
+  with a two-row window. Middle rows are still validated. Expressions
+  that use the original array length keep the ordinary reader.
+
 - For `-s 'max_by(.duration_ms) | {request_id,duration_ms}'`, retain the
   current winner and evaluate the original projection once. Ties keep the
   last row. Empty input passes null to the projection.

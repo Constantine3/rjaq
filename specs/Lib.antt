@@ -316,3 +316,10 @@ MaxVote order result =
     (order ≡ Some Less → result ≡ false) ×
     (order ≡ Some Equal → result ≡ true) ×
     (order ≡ Some Greater → result ≡ true)
+
+-- Only these three shapes can be reached from an empty window.
+abbrev pub KeepEnds : {T : Type 0} → List T → T → List T → Type 0
+KeepEnds old item result =
+    (old ≡ [] → result ≡ item ∷ []) ×
+    ((x : _) → old ≡ x ∷ [] → result ≡ x ∷ item ∷ []) ×
+    ((x y : _) → old ≡ x ∷ y ∷ [] → result ≡ x ∷ item ∷ [])

@@ -737,6 +737,7 @@ class Controls(unittest.TestCase):
         for kind, symbol in [
             ("filtered", "aggregate-ordered-feed-returns-clause-route"),
             ("maxima", "aggregate-winner-replace_best-returns-clause-decision"),
+            ("ends", "aggregate-ordered-remember-returns-clause-ends"),
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),

@@ -8,6 +8,8 @@ from Rattle.rjaq.specs use Staged, FilterRoute
 from Rattle.core.specs.Traits.Cmp use Ordering as RankVote, Less as Lower, Greater as Higher, Equal as Tied
 from Rattle.rjaq.crate.needs use aggregate-winner-replace_best-returns-clause-decision-goal
 from Rattle.rjaq.specs use MaxVote
+from Rattle.rjaq.specs use KeepEnds
+from Rattle.rjaq.crate.needs use aggregate-ordered-remember-returns-clause-ends-goal
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3088,3 +3090,40 @@ mod _ {T E O : Type 0} (compare : T → T → RankVote)
   max-equivalent (Err e ∷ xs) old = refl
   max-equivalent (Ok x ∷ xs) old =
       rw (max-next x old) (max-equivalent xs (plain-next x old) ∙ max-cons x (rank-all xs) old)
+
+pub aggregate-ordered-remember-returns-clause-ends {𝓁} :
+    aggregate-ordered-remember-returns-clause-ends-goal {𝓁}
+aggregate-ordered-remember-returns-clause-ends g it = grind_qf
+
+-- Replay the original expression on an empty, singleton or two-row
+-- window. The expression can observe the source only through its ends.
+abbrev WindowRun : {T : Type 0} → List T → List T → List T → Type 0
+WindowRun prior [] out = out ≡ prior
+WindowRun prior (x ∷ xs) out = (next : _) × KeepEnds prior x next × WindowRun next xs out
+
+abbrev final-row : {T : Type 0} → T → List T → T
+final-row x [] = x
+final-row x (y ∷ ys) = final-row y ys
+
+abbrev boundaries : {T : Type 0} → List T → Option T × Option T
+boundaries [] = (none, none)
+boundaries (x ∷ xs) = (some x, some (final-row x xs))
+
+mod _ {T : Type 0} where
+  replace-last : (x y : T) (xs : List T) → {out : List T} →
+      WindowRun (x ∷ y ∷ []) xs out → boundaries out ≡ (some x, some (final-row y xs))
+  replace-last x y [] same = rw same refl
+  replace-last x y (z ∷ zs) (mid, step, later) =
+      replace-last x z zs (rw (step.2 x y refl) at later)
+
+  ends-exact : (xs : List T) → {out : List T} →
+      WindowRun [] xs out → boundaries out ≡ boundaries xs
+  ends-exact [] same = rw same refl
+  ends-exact (x ∷ []) (mid, step, done) = rw (done, step.0 refl) refl
+  ends-exact (x ∷ y ∷ ys) (mid, start, (other, step, later)) =
+      replace-last x y ys (rw (step.1 x (start.0 refl)) at later)
+
+  ends-equivalent : {O E : Type 0} (interpret : (Option T × Option T) → List (Result O E))
+      (xs out : List T) → WindowRun [] xs out →
+      interpret (boundaries out) ≡ interpret (boundaries xs)
+  ends-equivalent interpret xs out run = rw (ends-exact xs run) refl

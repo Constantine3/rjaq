@@ -45,6 +45,71 @@ pub(crate) fn maximum(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
     Some((plan, tail))
 }
 
+ghost { from RattleIntegers.Integer use negsuc };
+
+#[total]
+fn boundary(index: i64) -> bool
+    ensures exact { result ≡ true ↔ index ≡ pos 0 ⊎ index ≡ negsuc 0 }
+{
+    index == 0 || index == -1
+}
+
+fn boundary_index(index: &Expr) -> bool {
+    use json::Value;
+    match index {
+        Expr::Literal(Value::Int(i)) => boundary(*i),
+        Expr::Neg(n) => matches!(n.as_ref(), Expr::Literal(Value::Int(1))),
+        Expr::Comma(a, b) => boundary_index(a) && boundary_index(b),
+        _ => false,
+    }
+}
+
+// Every read of the source array must start at one endpoint. The
+// original expression performs all lookups beyond that first index.
+fn edge_fields(expr: &Expr, root: &mut super::Node) -> Option<()> {
+    use crate::parser::Lookup;
+    use json::Value;
+    match expr {
+        Expr::Collect(inner) => edge_fields(inner, root),
+        Expr::Comma(left, right) => {
+            edge_fields(left, root)?;
+            edge_fields(right, root)
+        }
+        Expr::Object(pairs) if !pairs.is_empty() => {
+            for (key, value) in pairs {
+                if !matches!(key, Expr::Literal(Value::Str(_))) { return None; }
+                edge_fields(value.as_ref()?, root)?;
+            }
+            Some(())
+        }
+        Expr::Call(name, args) if args.is_empty() && matches!(name.as_str(), "first" | "last") =>
+            root.retain(&[]),
+        Expr::Path(base, steps) if matches!(base.as_ref(), Expr::Id) => {
+            let (first, rest) = steps.split_first()?;
+            if first.optional || first.range { return None; }
+            if !matches!(&first.lookup, Lookup::Index(index) if boundary_index(index)) { return None; }
+            root.retain(&view::single_keys(rest)?)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn endpoints(expr: &Expr) -> Option<(Plan, Option<&Expr>)> {
+    let (head, tail) = view::split(expr);
+    let mut root = super::Node::Branch(Vec::new());
+    edge_fields(head, &mut root)?;
+    // first | .id and last | .id observe only the requested endpoint field.
+    if matches!(head, Expr::Call(_, _)) && let Some(end) = tail
+        && let Some(path) = super::path(end, None)
+    {
+        root = super::Node::Branch(Vec::new());
+        root.retain(&path)?;
+    }
+    let mut plan = Plan::new(Spec::new(Kind::Ends, Field::default()));
+    if matches!(root, super::Node::Branch(_)) { plan.selection = Some(Box::new(root)); }
+    Some((plan, Some(expr)))
+}
+
 impl Plan {
     // serial_records drains even the unread suffix of a failed map.
     // The body never publishes. Parsing and I/O failures take precedence.
@@ -117,4 +182,12 @@ fn delayed_fold_visits_only_selected_rows_and_prioritizes_map_errors() {
     assert_eq!(settle(pending), Err(5));
     assert_eq!(settle(Ok(Err(8))), Err(8));
     assert_eq!(settle::<usize>(Ok(Ok(()))), Ok(()));
+}
+
+#[inline]
+pub(super) fn remember<T: Drop>(items: &mut Vec<T>, item: T)
+    ensures ends { specs.KeepEnds items.old item items.new }
+{
+    if items.len() == 2 { items.pop(); }
+    items.push(item);
 }
