@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `contains` and `inside` now report a type error when
+  the two outer types differ. To treat mixed log fields as nonmatches,
+  use `try contains("timeout") catch false`. Nested mismatches and
+  opposite booleans still return `false`. See the
+  [upstream boolean correction](docs/compatibility.md#upstream-bugs).
+
 - Use jq lookup semantics for `indices`, `index` and `rindex` outside
   arrays and string pairs. For example `indices("ids")` on an object
   now returns its `ids` value. Use `arrays` or `strings` before a search

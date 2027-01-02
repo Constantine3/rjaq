@@ -637,8 +637,18 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "min" | "max" => ops::extreme(array(input)?, name == "max").cloned().unwrap_or(Null),
         "has" => Bool(has(input, arg(args, 0)?)?),
         "in" => Bool(has(arg(args, 0)?, input)?),
-        "contains" => Bool(contains(input, arg(args, 0)?)),
-        "inside" => Bool(contains(arg(args, 0)?, input)),
+        "contains" | "inside" => {
+            let other = arg(args, 0)?;
+            let (a, b) = if name == "contains" { (input, other) } else { (other, input) };
+            // Only the outer operands require matching types. Nested
+            // mismatches are ordinary failed searches. Both flags have
+            // the same type, as in jq's corrected boolean comparison.
+            if type_name(a) != type_name(b) {
+                return Err(format!("{} ({}) and {} ({}) cannot have their containment checked",
+                                   type_name(a), json::preview(a), type_name(b), json::preview(b)));
+            }
+            Bool(contains(a, b))
+        }
         "_strindices" => {
             let needle = arg(args, 0)?;
             if type_name(input) != "string" {
