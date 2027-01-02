@@ -8,6 +8,11 @@ Run commands from the repository root. For documentation changes, you can
 [run the offline checks](#pull-request-checks) without a compiler.
 For interpreter changes, [build rjaq](#build) before running the [tests](#tests).
 
+[100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy)
+governs implementation and proofs. Start with official jq on identical inputs.
+Check the proposed counterexample on jq too. A model that rejects jq needs a
+narrower claim or a correction. Keep that case in the [CLI replay](../tests/jq_compatibility.py).
+
 ## Build
 
 Run the commands below from the root of a `v0.19.0` checkout.
@@ -255,7 +260,7 @@ checks actual thread starts, failure handling and output order.
 The guarantees depend on [Rattle’s assumptions and known limitations](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md),
 including the compiler front end and the machine model. Stack or heap
 exhaustion can still stop execution. These proofs do not establish
-termination of arbitrary filters, equivalence to jaq, correctness of
+termination of arbitrary filters, equivalence to jq or jaq, correctness of
 every codec or any performance bound. We check compatibility with
 [tests](#tests) and measure time and memory [separately](ai-benchmarks.md).
 
@@ -367,6 +372,10 @@ To repeat just that stage locally, install the tools above and run
 `./scripts/ci.sh core`. The latter alone skips the upstream downloads.
 
 ### Compare two local builds
+
+Verify the affected jq behavior before interpreting a speedup. Preserve the
+same record order, reads, errors and exit status. Keep mismatches visible
+and exclude them from speed comparisons.
 
 Set `BEFORE` and `AFTER` to trusted local executables. Run the [offline
 comparison](../tests/upgrade.py) from the repository root. Give each run a

@@ -23,6 +23,7 @@ body:
       label: Example and desired result
       description: |
         A small input, proposed command and expected output help us test the change.
+        For jq syntax or features, include the official jq result if available. Explain how any extension would stay opt-in and preserve jq scripts.
     validations:
       required: true
   - type: textarea

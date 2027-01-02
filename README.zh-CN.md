@@ -7,6 +7,9 @@
 rjaq 是面向 AI 智能体的 JSON 和 JSONL 命令行工具。智能体运行时可以在本地
 执行 [jq 过滤器](docs/compatibility.zh-CN.md)，核对 token 预算、排查 MCP 调用，或把报错的 span ID 交给另一个智能体。
 
+项目要求[**功能和语法 100% 兼容 jq**](docs/compatibility.zh-CN.md#jq-兼容原则)。
+部分脚本的行为仍有差异。切换前请先查看[已知差异](docs/compatibility.zh-CN.md#核查发现)。
+
 [安装](#安装) · [性能对比](#性能对比) · [示例](#智能体工作流) · [使用指南](docs/guide.zh-CN.md) · [脚本升级](docs/scripting.zh-CN.md)
 
 <picture>

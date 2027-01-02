@@ -6,6 +6,12 @@ English | [简体中文](guide.zh-CN.md)
 
 [Project home](../README.md) · [Development](development.md) · [Script upgrades](scripting.md) · [Roadmap](roadmap.md) · [AI benchmarks](ai-benchmarks.md)
 
+The [compatibility requirement](compatibility.md#jq-compatibility-policy) is
+100% jq feature and syntax compatibility. Some differences remain. Before
+replacing jq in a pipeline, run the same filter on representative inputs
+and compare output, diagnostics and exit status. Use the [script upgrade guide](scripting.md)
+to check byte-sensitive workflows.
+
 ## Installation
 
 ### Homebrew on Linux

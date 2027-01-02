@@ -43,6 +43,25 @@ def check_maintainer_commands():
             raise AssertionError("An HTML comment cannot supply a required command")
 
 
+def check_jq_policy():
+    # A bilingual refresh alone could remove the policy from both languages.
+    for suffix, policy, findings in (("", "jq-compatibility-policy", "what-the-audit-found"),
+                                     (".zh-CN", "jq-兼容原则", "核查发现")):
+        for name in ("README", "AGENTS", "CONTRIBUTING", "docs/guide", "docs/scripting",
+                     "docs/development", "docs/roadmap", "docs/releasing", "docs/release-ci"):
+            path = ROOT / f"{name}{suffix}.md"
+            target = ("docs/" if path.parent == ROOT else "") + f"compatibility{suffix}.md#"
+            prose = visible_text("".join(item.prose for item in sections(path)))
+            links = {url for kind, label, url in link_targets(prose) if not kind and label.strip()}
+            if target + policy not in links:
+                raise AssertionError(f"{path.name} must link to {target + policy}")
+            if name in ("README", "AGENTS") and not any(
+                    "100%" in line and "jq" in line for line in prose.splitlines()):
+                raise AssertionError(f"{path.name} must state the 100% jq compatibility requirement")
+            if name == "README" and target + findings not in links:
+                raise AssertionError(f"{path.name} must also link to the known differences")
+
+
 def check_release_runbook():
     # External bookmarks must still lead to the runbook in the reader's language.
     docs = ROOT / "docs"
@@ -1206,7 +1225,7 @@ def offline_steps(work):
     # Only explicitly named files run. Keep in-process checks in their original order.
     return (
         "merge_queue_checks.py", "dispatch_checks.py",
-        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_release_runbook,
+        check_core_timings, check_portable_doc_paths, check_maintainer_commands, check_jq_policy, check_release_runbook,
         "planner_checks.py", "semantics_checks.py", "build_comparison_checks.py", "changelog_loss_checks.py",
         check_floating_answers,
         "jq_compatibility_checks.py",

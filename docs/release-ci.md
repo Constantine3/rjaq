@@ -7,6 +7,10 @@ a real user change, both languages, the formula and evidence. A frozen branch le
 development continue on `main`. Release CI has read-only repository access. It
 cannot tag, publish or update a branch.
 
+Before freezing a candidate, apply the [jq compatibility policy](compatibility.md#jq-compatibility-policy)
+to changed behavior. Record which differences were fixed and which remain.
+Passing the regression suite alone cannot establish full compatibility.
+
 ## Cut a candidate
 
 The maintainer installs the repository rules once. Inspect the output of

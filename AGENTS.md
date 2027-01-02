@@ -18,6 +18,14 @@ are bugs to fix. Never introduce or widen one, even for a faster plan, a
 higher proof count or a new version. Report model coverage and jq results
 separately. 100% is the requirement. Current checks have known gaps.
 
+Keep this requirement and its limitations visible in both READMEs. Before
+proving a rule, check the proposed correct and incorrect cases against jq.
+If jq would fail a proposed assertion, revise the assertion and retain the
+counterexample. Trace each production proof to its domain, a regression
+test and a compiling change that breaks the stated guarantee. When fixing a
+[recorded difference](tests/jq/gaps.jsonl), remove only the resolved channels
+and update conflicting expectations in the same change.
+
 ## 100% Native Rattle
 
 The dialect count covers all interpreter source code and native tests

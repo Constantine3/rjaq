@@ -6,6 +6,10 @@
 
 [项目首页](../README.zh-CN.md) · [开发指南](development.zh-CN.md) · [脚本升级](scripting.zh-CN.md) · [路线图](roadmap.zh-CN.md) · [AI 基准](ai-benchmarks.zh-CN.md)
 
+项目的[兼容性要求](compatibility.zh-CN.md#jq-兼容原则)是功能和语法 100% 兼容 jq，目前仍有差异。
+在管道里替换 jq 前，请用有代表性的输入执行相同过滤器，对比输出、诊断和退出码。
+若流程依赖具体字节，请参照[脚本升级指南](scripting.zh-CN.md)检查。
+
 ## 安装
 
 ### 在 Linux 上使用 Homebrew
