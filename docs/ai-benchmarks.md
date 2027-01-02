@@ -525,3 +525,5 @@ The recorded inputs and outcomes remain available in the
 ## [Streaming twenty queries on a 300 MB export](benchmark-history/paired-builds.md#streaming-twenty-queries-on-a-300-mb-export)
 
 ## [Keeping the final value of mandatory object paths](benchmark-history/paths-and-projections.md#keeping-the-final-value-of-mandatory-object-paths)
+
+## [Batching output between input refills](benchmark-history/paired-builds.md#batching-output-between-input-refills)
