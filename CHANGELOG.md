@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. JSON object keys must be strings. Indexing with
+  a number, boolean, null or array now reports a jq error, including
+  in a dynamic counter. Use `.["0"]` for a numeric field name or
+  `.[$key | tostring]` to choose a conversion. Use `?` to skip invalid
+  lookups. Explicit XJON maps retain their typed keys.
+
 - **Breaking fix**. Division with an incompatible operand names the two
   jq types and shows a short preview. Match a type with `type` or handle
   the error with `try` instead of parsing the old arithmetic message.

@@ -247,7 +247,7 @@ fn indexed(
             }
             return emit(v);
         }
-        (Value::Object(_), Value::Int(_) | Value::Float(_) | Value::Big(_) | Value::Decimal(_)) => {
+        (Value::Object(_), key) if !matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) => {
             return if optional { emit(v) } else { Err(stream::index_error(v, k).into()) };
         }
         (Value::Object(_), _) | (Value::Map(_), _) => {

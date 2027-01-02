@@ -2118,7 +2118,9 @@ class Flags(unittest.TestCase):
     def test_projection_preserves_filter_semantics(self):
         self.check(["-c", ".x.y?"], b'{"x":[1]} {"x":{"y":true}}', b"true\n")
         self.check(["-c", ".x.y"], b'{"x":[1]}', status=5)
-        self.check(["-c", ".x[0]"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"null\n5\n")
+        self.check(["-c", ".x[0]"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"5\n", 5)
+        self.check(["-c", ".x[0]?"], b'{"x":{"0":4}} {b"x":{0.0:5}}', b"5\n")
+        self.check(["-c", ".x[0]"], b'{"x":{1:3,"0":4}}', b"null\n")
         self.check(["-c", ".x"], b'{"x":1,b"x":2} # comment\n{1:2,"x":3}', b"2\n3\n")
         self.check(["-sc", ".[1].x"], b'{"x":1}\n{"x":2}', b"2\n")
         self.check(["-c", ".x | input"], b'{"x":1} {"y":2}', b'{"y":2}\n')

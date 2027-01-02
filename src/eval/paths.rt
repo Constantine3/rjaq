@@ -465,8 +465,12 @@ fn index_error(v: &Value, k: &Value) -> Signal {
 
 pub(super) fn select(v: &Value, k: &Value, optional: bool, emit: &mut Emit<'_>) -> Flow {
     match (v, k) {
+        (Value::Null, Value::Null | Value::Bool(_) | Value::Array(_)) =>
+            return if optional { Ok(()) } else { Err(index_error(v, k)) },
         (Value::Null, _) => return emit(v),
-        (Value::Object(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
+        (Value::Object(fields), Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) =>
+            return emit(fields.lookup(k).unwrap_or(&Value::Null)),
+        (Value::Object(_), _) => return if optional { Ok(()) } else { Err(index_error(v, k)) },
         (Value::Map(fields), _) => return emit(fields.lookup(k).unwrap_or(&Value::Null)),
         (Value::Array(_) | Value::Bytes(_), Value::Big(_)) => return emit(&Value::Null),
         (Value::Array(_), Value::Float(x)) if x.is_nan() => return emit(&Value::Null),

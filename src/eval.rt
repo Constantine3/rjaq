@@ -311,7 +311,8 @@ pub fn run_cli(
 pub(crate) fn fixed_path(input: &Value, keys: &[Value]) -> Result<Value, String> {
     if let [key] = keys {
         match input {
-            Value::Object(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
+            Value::Object(fields) if matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) =>
+                return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
             Value::Map(fields) => return Ok(fields.lookup(key).cloned().unwrap_or(Value::Null)),
             _ => {}
         }

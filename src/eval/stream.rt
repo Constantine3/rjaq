@@ -34,7 +34,7 @@ pub(super) fn to_stream(input: &Value, path: &mut Vec<Value>, emit: &mut Emit<'_
 }
 
 pub(super) fn index_error(input: &Value, key: &Value) -> String {
-    format!("Cannot index {} with {} ({})", type_name(input), type_name(key), stringify(key))
+    format!("Cannot index {} with {} ({})", type_name(input), type_name(key), json::preview(key))
 }
 
 fn event_parts(event: &Value) -> Result<&[Value], String> {

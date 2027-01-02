@@ -1671,7 +1671,8 @@ fn jq_join_uses_one_array_per_row_and_stops_on_demand() {
     check(r#"def JOIN(i;k): k; JOIN(error;7)"#, "null", &["7"]);
     check(r#"def JOIN(i;s;k): s; JOIN(error;8;error)"#, "null", &["8"]);
     check(r#"def JOIN(i;s;k;p): p; JOIN(error;error;error;9)"#, "null", &["9"]);
-    check(r#"{"7":"yes"}[7]"#, "null", &["null"]);
+    check(r#"try ({"7":"yes"}[7]) catch ."#, "null", &[r#""Cannot index object with number (7)""#]);
+    check(r#"{"7":"yes"}["7"]"#, "null", &[r#""yes""#]);
     check(r#"try JOIN({}; 1; "a",error(42)) catch ."#, "null", &["42"]);
 }
 
