@@ -649,11 +649,28 @@ fn invalid_fold(value: &Value) -> Signal {
 
 #[unconfined]
 fn fold_position(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &mut Possible<'_>) -> Flow {
+    // Keep each alternative paired with its own path. Only fall back
+    // after the entire left stream produced no truthy values. Retrying
+    // that stream after a successful probe would repeat input reads.
+    if let Expr::Alt(left, right) = expr {
+        let mut found = false;
+        fold_position(left, input, env, p, &mut |origin, value| {
+            if !truthy(value) { return Ok(()); }
+            found = true;
+            emit(origin, value)
+        })?;
+        return if found { Ok(()) } else { fold_position(right, input, env, p, emit) };
+    }
+    if let Expr::Comma(left, right) = expr {
+        fold_position(left, input, env, p, emit)?;
+        return fold_position(right, input, env, p, emit);
+    }
     let constructed = match expr {
         Expr::Literal(_) | Expr::Binary(..) | Expr::Neg(_) | Expr::Logic(..) | Expr::Collect(_)
             | Expr::Interpolate(..) | Expr::Object(_) | Expr::Var(_) => true,
         Expr::Call(n, args) if !env.shadows(n, args.len()) =>
-            matches!(n.as_str(), "map" | "map_values" | "length" | "type" | "keys" | "keys_unsorted"),
+            matches!(n.as_str(), "map" | "map_values" | "length" | "type" | "keys" | "keys_unsorted"
+                | "input" | "inputs"),
         _ => false,
     };
     if constructed {
@@ -747,14 +764,13 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
     }
     match expr {
         Expr::Id => emit(p, input),
-        Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) => {
+        Expr::Literal(_) | Expr::Collect(_) | Expr::Object(_) | Expr::Interpolate(..) | Expr::Alt(..) => {
             fold_position(expr, input, env, p, &mut |path, v| match path {
                 Some(path) => emit(path, v),
                 None => Err(invalid_fold(v)),
             })
         }
         Expr::Empty => Ok(()),
-        Expr::Alt(l, r) => trace(alternative(l, r, input, env)?, input, env, p, emit),
         Expr::Pipe(l, r) => trace(l, input, env, p, &mut |path, x| {
             trace(r, x, env, path, emit)
         }),

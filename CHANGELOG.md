@@ -8,6 +8,13 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — For `path`, `del` and assignments, `left // right`
+  now keeps only the paths of truthy results on the left, without
+  evaluating their selectors twice. The fallback runs only when the
+  left stream produces no such results. Use `(.a,.b)` to edit both
+  fields even when one is false or null. Each `input` call now consumes
+  a single value, so remove any extra record supplied for the old probe.
+
 - **Breaking** — `sub` and `gsub` evaluate each pattern and modifier
   pair separately. Collect the replacement choices once per match and
   join choices in the same position across matches. For example,

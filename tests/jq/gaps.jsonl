@@ -173,7 +173,6 @@
 ["probe.issue/856/try", "exit", 5]
 ["probe.issue/856/try", "stdout", ""]
 ["probe.issue/856/try", "stderr", "jq: error (at <stdin>:1): invalid path expression with input 0\n"]
-["probe.issue/857/mixed", "stdout", "{\"a\":1,\"b\":1,\"c\":0}\n"]
 ["probe.record/controls/eval-ok/-c", "exit", 5]
 ["probe.record/controls/eval-false/-c", "exit", 5]
 ["probe.record/controls/eval-null/-c", "exit", 5]

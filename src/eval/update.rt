@@ -513,7 +513,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
             &mut |v, out| apply(r, v, env, change, out),
             emit,
         ),
-        Expr::Alt(l, r) => apply(alternative(l, r, input, env)?, input, env, change, emit),
+        Expr::Alt(..) => modify(place, input, env, change, emit),
         Expr::Path(base, path) => {
             // Resolve the base once. Each selected child receives all of the
             // index combinations, even if the first edit changes a selector.
