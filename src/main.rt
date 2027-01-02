@@ -1248,17 +1248,27 @@ fn main() {
 }
 
 #[unconfined]
+fn failure_text(opts: &Options, report: &Diagnostic, code: i32, reason: &str) -> Option<String> {
+    if !diagnostics::should_append(code, reason.is_empty()) { return None; }
+    if opts.json_errors { return Some(report.render(code, reason)); }
+    let text = if code == 3 && report.category == "compile" && report.file.is_none()
+        && reason.starts_with(parser::CHAINED)
+        && let (Some(query), Some(byte)) = (&opts.filter, report.byte)
+        && let Some(text) = diagnostics::chained_operator(query, byte)
+    {
+        text
+    } else {
+        format!("Error: {}", reason)
+    };
+    Some(text)
+}
+
+#[unconfined]
 fn finish(opts: &Options, report: &Diagnostic, result: Result<i32, Failure>) {
     match result {
         Ok(code) => std::process::exit(code),
         Err((code, reason)) => {
-            if diagnostics::should_append(code, reason.is_empty()) {
-                if opts.json_errors {
-                    eprintln!("{}", report.render(code, &reason));
-                } else {
-                    eprintln!("Error: {}", reason);
-                }
-            }
+            if let Some(text) = failure_text(opts, report, code, &reason) { eprintln!("{}", text); }
             std::process::exit(code);
         }
     }

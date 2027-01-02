@@ -114,6 +114,12 @@ pub enum Lookup {
     Each,
 }
 
+// The lowest precedence allowed in a fold source is jq's // operator.
+const ALTERNATIVE: u8 = 3;
+const ASSIGNMENT: u8 = 4;
+const COMPARISON: u8 = 7;
+pub(crate) const CHAINED: &str = "chained assignments or comparisons require parentheses";
+
 #[derive(Drop)]
 enum Infix {
     Pipe,
@@ -391,10 +397,10 @@ impl Lexer<'_> {
     fn infix(&self, comma: bool) -> Option<(Infix, u8, usize)> {
         let s = self.rest();
         if s.starts_with("//=") {
-            return Some((Infix::Update(Assign::Default), 3, 3));
+            return Some((Infix::Update(Assign::Default), ASSIGNMENT, 3));
         }
         if s.starts_with("//") {
-            return Some((Infix::Alt, 4, 2));
+            return Some((Infix::Alt, ALTERNATIVE, 2));
         }
         if self.at("as") {
             return Some((Infix::Bind, 2, 2));
@@ -408,10 +414,10 @@ impl Lexer<'_> {
         let b = self.peek()?;
         if self.text.as_bytes().get(self.pos.saturating_add(1)) == Some(&b'=') {
             let op = match b {
-                b'=' => return Some((Infix::Binary(Op::Eq), 7, 2)),
-                b'!' => return Some((Infix::Binary(Op::Ne), 7, 2)),
-                b'<' => return Some((Infix::Binary(Op::Le), 8, 2)),
-                b'>' => return Some((Infix::Binary(Op::Ge), 8, 2)),
+                b'=' => return Some((Infix::Binary(Op::Eq), COMPARISON, 2)),
+                b'!' => return Some((Infix::Binary(Op::Ne), COMPARISON, 2)),
+                b'<' => return Some((Infix::Binary(Op::Le), COMPARISON, 2)),
+                b'>' => return Some((Infix::Binary(Op::Ge), COMPARISON, 2)),
                 b'|' => Assign::Update,
                 b'+' => Assign::Math(Op::Add),
                 b'-' => Assign::Math(Op::Sub),
@@ -420,14 +426,14 @@ impl Lexer<'_> {
                 b'%' => Assign::Math(Op::Rem),
                 _ => return None,
             };
-            return Some((Infix::Update(op), 3, 2));
+            return Some((Infix::Update(op), ASSIGNMENT, 2));
         }
         let (op, prec) = match b {
             b'|' => return Some((Infix::Pipe, 0, 1)),
             b',' if comma => return Some((Infix::Comma, 1, 1)),
-            b'=' => return Some((Infix::Update(Assign::Set), 3, 1)),
-            b'<' => (Op::Lt, 8),
-            b'>' => (Op::Gt, 8),
+            b'=' => return Some((Infix::Update(Assign::Set), ASSIGNMENT, 1)),
+            b'<' => (Op::Lt, COMPARISON),
+            b'>' => (Op::Gt, COMPARISON),
             b'+' => (Op::Add, 9),
             b'-' => (Op::Sub, 9),
             b'*' => (Op::Mul, 10),
@@ -441,11 +447,16 @@ impl Lexer<'_> {
         guard(depth)?;
         let mut left = self.postfix(depth)?;
         let mut height = depth;
+        let mut previous = None;
         self.space();
         while let Some((op, prec, width)) = self.infix(comma) {
             if prec < min {
                 break;
             }
+            if previous == Some(prec) && (prec == ASSIGNMENT || prec == COMPARISON) {
+                return Err(self.error(CHAINED));
+            }
+            previous = Some(prec);
             height = deeper(height);
             guard(height)?;
             self.advance(width);
@@ -455,7 +466,7 @@ impl Lexer<'_> {
                 let body = self.expression(0, comma, deeper(depth))?;
                 return Ok(Expr::Bind(Box::new(left), pat, Box::new(body)));
             }
-            let next = if matches!(op, Infix::Pipe | Infix::Update(_)) {
+            let next = if matches!(op, Infix::Pipe | Infix::Alt) {
                 prec
             } else {
                 prec.saturating_add(1)
@@ -658,7 +669,7 @@ impl Lexer<'_> {
             "reduce" | "foreach" => {
                 // jq allows an expression up to the binding. Pipes and
                 // comma generators need parentheses in the source.
-                let values = self.expression(3, false, deeper(depth))?;
+                let values = self.expression(ALTERNATIVE, false, deeper(depth))?;
                 self.need("as")?;
                 let pat = self.pattern(deeper(depth))?;
                 let args = self.args(deeper(depth))?;

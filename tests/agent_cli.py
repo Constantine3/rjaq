@@ -993,6 +993,30 @@ class AgentCLI(unittest.TestCase):
             p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
             self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
 
+    def test_jq_requires_grouping_for_chained_comparisons_and_updates(self):
+        for op in ("==", "!=", "<", "<=", ">", ">=", "=", "|=", "+=", "-=", "*=", "/=", "%=", "//="):
+            lead = "1 < 2" if op in ("==", "!=", "<", "<=", ">", ">=") else ".x = .y"
+            query = f"{lead} {op} 1"
+            for program in filter(None, [self.program, self.jq]):
+                with self.subTest(query=query, program=program):
+                    p = run(program, ["-nc", query])
+                    self.assertEqual((p.returncode, p.stdout), (3, b""))
+                    self.assertTrue(p.stderr)
+                    if program == self.jq:
+                        self.assertEqual(p.stderr, run(self.program, ["-nc", query]).stderr)
+
+        p = run(self.program, ["--json-errors", "-nc", '"雪" < 2 == 3'])
+        event = json.loads(p.stderr)
+        self.assertEqual((p.returncode, p.stdout, event["byte"]), (3, b"", 10))
+        self.assertEqual(event, dict(kind="diagnostic", status=3, code="invalid_filter",
+                                          category="compile", byte=event["byte"],
+                                          message="chained assignments or comparisons require parentheses at byte " + str(event["byte"])))
+        for suffix in ("x" * 2048, "\x1b[1m"):
+            p = run(self.program, ["-nc", "1 < 2 == 3 # " + suffix])
+            self.assertEqual((p.returncode, p.stdout), (3, b""))
+            self.assertNotIn(suffix.encode(), p.stderr)
+            self.assertLess(len(p.stderr), 120)
+
     def test_json_bom_applies_once_per_file(self):
         with tempfile.TemporaryDirectory() as directory:
             for n in (1, 2):

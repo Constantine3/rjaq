@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Assignment now binds more tightly than `//`, as in jq. Write
+  `.x = (.a // 1)` for a field default. Without parentheses, `.x = .a // 1`
+  applies the fallback to the updated object. Chained assignments and
+  comparisons require parentheses. Use `.x = (.y = 1)` for nesting,
+  `.x = 1 | .y = 1` for two updates or `0 < .x and .x < 10` for a range.
+
 - `reduce` and `foreach` now accept jq expressions before `as`, for
   example `reduce .rows[] * 2 as $n (0; . + $n)`. Parentheses remain
   necessary around a generator containing `,` or `|`.
