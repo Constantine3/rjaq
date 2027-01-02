@@ -335,3 +335,7 @@ ProjectOne before item after status =
 abbrev pub LastHit : {T : Type 0} → T → Bool → T → T → Type 0
 LastHit prior hit candidate result =
     (hit ≡ true → result ≡ candidate) × (hit ≡ false → result ≡ prior)
+
+abbrev pub Published : {T E : Type 0} → Result T E → Result ⊤ E → Result T E → Type 0
+Published status write result =
+    (write ≡ Ok tt → result ≡ status) × ((e : _) → write ≡ Err e → result ≡ Err e)

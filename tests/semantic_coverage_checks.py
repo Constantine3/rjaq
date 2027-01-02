@@ -727,6 +727,7 @@ class Controls(unittest.TestCase):
             ("ends", "aggregate-ordered-remember-returns-clause-ends"),
             ("column", "aggregate-ordered-project-returns-clause-one"),
             ("leaf", "json-remember_hit-returns-clause-replace"),
+            ("publish", "output-batch-settle-returns-clause-outcome"),
             ("comma", "eval-eval_comma-returns-clause-comma"),
             ("pipe", "eval-pipe_step-returns-clause-dispatch"),
             ("reduce", "eval-fold-reduce_turn-returns-clause-advance"),

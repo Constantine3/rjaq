@@ -55,6 +55,9 @@ struct Location {
 #[derive(Drop)]
 struct FileResults<'a> {
     failed: bool,
+    first: bool,
+    unbuffered: bool,
+    pending: Option<output::Batch>,
     location: Option<Location>,
     // Native differential checks capture the stream. The CLI never accumulates it.
     diagnostics: Option<String>,
@@ -65,13 +68,39 @@ struct FileResults<'a> {
 
 impl<'a> FileResults<'a> {
     fn new(toml_path: Option<&'a str>) -> Self {
-        Self { last: 4, toml_path, count: 0, failed: false, location: None, diagnostics: None }
+        Self { last: 4, toml_path, count: 0, failed: false, first: true, unbuffered: false,
+               pending: None, location: None, diagnostics: None }
+    }
+
+    #[unconfined]
+    fn publish(&self) -> Result<(), Failure> {
+        if let Some(output) = &self.pending { output.publish()?; }
+        Ok(())
+    }
+
+    #[unconfined]
+    fn send(
+        &mut self, printer: &output::Printer, value: &Value, buffer: &mut Vec<u8>,
+        out: &mut dyn Write, batch: bool,
+    ) -> Result<(), Failure>
+        ensures sent { result ≡ Ok tt → self.new.first ≡ false }
+        ensures option { self.new.unbuffered ≡ self.old.unbuffered }
+    {
+        let (bytes, end) = self.record(printer, value, buffer)?;
+        out.write_all(bytes).and_then(|_| out.write_all(end)).map_err(output_error)?;
+        if output::immediate(self.first, self.unbuffered) || (self.pending.is_none() && !batch) {
+            out.flush().map_err(output_error)?;
+        }
+        self.first = false;
+        if buffer.capacity() > 262144 { *buffer = Vec::new(); }
+        Ok(())
     }
 
     // Only a filter failure can be recovered. Read, write, resource and
     // control-flow signals terminate the driver, including an explicit halt.
     #[unconfined]
     fn evaluation(&mut self, failure: Failure, kind: runtime::Fault) -> Result<(), Failure> {
+        self.publish()?;
         let Some(location) = &self.location else { return Err(failure); };
         let (code, message) = failure;
         if code != 5 { return Err((code, message)); }
@@ -122,7 +151,10 @@ impl<'a> FileResults<'a> {
         printer: &output::Printer,
         value: &'b Value,
         buffer: &'b mut Vec<u8>,
-    ) -> Result<(&'b [u8], &'static [u8]), Failure> {
+    ) -> Result<(&'b [u8], &'static [u8]), Failure>
+        ensures first { self.new.first ≡ self.old.first }
+        ensures option { self.new.unbuffered ≡ self.old.unbuffered }
+    {
         // TOML rejects any second result, even one that cannot be encoded.
         if self.toml_path.is_some() {
             self.count = self.count.saturating_add(1);
@@ -328,20 +360,13 @@ impl Program {
         runtime.plain.set(status.location.as_ref().is_some_and(|source| !source.structured));
         if let Some(loc) = &status.location { loc.line.from_filter.set(!loc.structured); }
         let halted = eval::run_cli(expr, input, runtime, &mut |value| {
-            let (bytes, end) = status.record(&self.printer, value, &mut buffer)?;
-            out.write_all(bytes)
-                .and_then(|_| out.write_all(end))
-                .and_then(|_| if batch { Ok(()) } else { out.flush() })
-                .map_err(output_error)?;
-            if buffer.capacity() > 262144 {
-                buffer = Vec::new();
-            }
+            status.send(&self.printer, value, &mut buffer, out, batch)?;
             emitted = emitted.saturating_add(1);
             Ok(())
         });
         if let Some(loc) = &status.location { loc.line.from_filter.set(false); }
-        // Flush even when a later step failed, before reporting its error
-        // or reading the next input record from a still-open pipe.
+        // Borrowed sinks without a shared refill barrier use the local
+        // buffer only within generators that cannot read more input.
         if batch {
             out.flush().map_err(output_error)?;
         }
@@ -441,6 +466,7 @@ impl Program {
             let lines = json::lines::Lines::new(reader, active, skipped.clone());
             let structured = file.opts.json_errors;
             let result = self.execute_stream(json::Stream::new(BufReader::new(lines)), file, out, report, status);
+            status.publish()?;
             skipped.borrow_mut().report(structured).map_err(output_error)?;
             return result;
         }
@@ -460,6 +486,7 @@ impl Program {
         use planner::{Input, Plan};
         let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
+        status.unbuffered = opts.unbuffered;
         json.operand = active.clone();
         let line = std::rc::Rc::new(runtime::InputPosition::default());
         json.jq_line = Some(line.clone());
@@ -498,10 +525,7 @@ impl Program {
                             continue;
                         }
                     };
-                    let (bytes, end) = status.record(&self.printer, &value, &mut buffer)?;
-                    out.write_all(bytes).and_then(|_| out.write_all(end))
-                        .and_then(|_| out.flush()).map_err(output_error)?;
-                    if buffer.capacity() > 262144 { buffer = Vec::new(); }
+                    status.send(&self.printer, &value, &mut buffer, out, false)?;
                 }
                 return Ok(status.last);
             }
@@ -535,6 +559,7 @@ impl Program {
                             }
                         }
                         if opts.group_stats && !status.failed {
+                            status.publish()?;
                             let label = if opts.files.len() > 1 && runtime.active.is_some() { "<multiple>" } else { path };
                             stats.report(limit, opts.json_errors, label, strategy);
                         }
@@ -647,10 +672,12 @@ impl Program {
         runtime.position = Some(line);
         runtime.null_input = opts.null_input;
         runtime.input_log = report.input.clone();
+        runtime.pending = status.pending.as_ref().map(output::Batch::barrier);
         // The row limit, like the JSON reader, records its own coordinates.
         if opts.json_errors && format != "json" && opts.max_row_bytes.is_none() {
             runtime.track_input();
         }
+        let batch = batch && status.pending.is_none();
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
@@ -678,10 +705,13 @@ impl Program {
     }
 
     #[unconfined]
-    fn files(&self, opts: &Options, out: &mut dyn Write, report: &mut Diagnostic) -> Result<i32, Failure> {
+    fn files(
+        &self, opts: &Options, out: &mut dyn Write, pending: &output::Batch, report: &mut Diagnostic,
+    ) -> Result<i32, Failure> {
         let mut status = 4;
         let destination = opts.output.as_deref().and_then(|path| self.printer.document(path));
         let mut results = FileResults::new(destination);
+        results.pending = Some(pending.clone());
         // Non-jq formats keep their document and row framing. An in-place
         // replacement always gets a separate transaction and input stream.
         let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
@@ -707,7 +737,8 @@ impl Program {
                 report.input = InputLog::enabled();
                 report.file = Some(first.to_string());
             }
-            return self.execute(BufReader::new(input), file, out, report, &mut results)
+            let result = self.execute(pending.reader(input), file, out, report, &mut results);
+            return pending.finish(result)
                 .map_err(|e| {
                     let name = active.borrow();
                     let path = match &name.name {
@@ -719,7 +750,8 @@ impl Program {
                 }).and_then(|last| results.complete(last));
         }
         if opts.files.is_empty() {
-            return self.process(BufReader::new(io::stdin()), "<stdin>", opts, out, report, &mut results)
+            let result = self.process(pending.reader(io::stdin()), "<stdin>", opts, out, report, &mut results);
+            return pending.finish(result)
                 .map_err(|e| results.error(None, opts, report, e))
                 .and_then(|last| results.complete(last));
         }
@@ -728,14 +760,19 @@ impl Program {
             // All inputs share -o, but each -i replacement is independent.
             results.location = None;
             if opts.in_place { results = FileResults::new(self.printer.document(path)); }
-            let mut run = |sink: &mut dyn Write| {
+            let mut run = |sink: &mut dyn Write, queue: &output::Batch| {
                 let input = fs::File::open(path).map_err(io_error)?;
-                self.process(BufReader::new(input), path, opts, sink, report, &mut results)
+                results.pending = Some(queue.clone());
+                let result = self.process(queue.reader(input), path, opts, sink, report, &mut results);
+                queue.finish(result)
             };
             let file_status = if opts.in_place {
-                replace_file(path, true, &mut run)
+                replace_file(path, true, &mut |output| {
+                    let staged = output.clone();
+                    run(output, &staged)
+                })
             } else {
-                run(out)
+                run(out, pending)
             }
             .map_err(|e| results.error(Some(path), opts, report, e))?;
             status = file_exit_status(status, file_status);
@@ -921,12 +958,13 @@ fn output_temp(path: &str, role: &str) -> Result<(std::path::PathBuf, fs::File),
 fn replace_file(
     path: &str,
     in_place: bool,
-    write: &mut (dyn FnMut(&mut dyn Write) -> Result<i32, Failure>
+    write: &mut (dyn FnMut(&mut output::Batch) -> Result<i32, Failure>
               + Drop
               + std::marker::Unconditional),
 ) -> Result<i32, Failure> {
     let role = if in_place { "in" } else { "out" };
-    let (temp, mut file) = output_temp(path, role)?;
+    let (temp, staged) = output_temp(path, role)?;
+    let mut file = output::Batch::new(staged);
     let result = write(&mut file).and_then(|status| {
         file.flush().map_err(io_error)?;
         if in_place {
@@ -1164,15 +1202,17 @@ fn serial_files(program: &Program, opts: &Options, report: &mut Diagnostic) -> R
             check_in_place_output(path, opts, report)?;
         }
         replace_file(path, false, &mut |sink| {
+            let pending = sink.clone();
             if opts.json_errors {
-                report.with_inputs(sink, &mut |out, input| program.files(opts, out, input))
+                report.with_inputs(sink, Some(&pending), &mut |out, input| program.files(opts, out, &pending, input))
             } else {
-                program.files(opts, sink, report)
+                program.files(opts, sink, &pending, report)
             }
         })
     } else {
         report.category = "evaluation";
-        program.files(opts, &mut io::stdout().lock(), report)
+        let pending = output::Batch::new(io::stdout().lock());
+        program.files(opts, &mut pending.clone(), &pending, report)
     }
 }
 

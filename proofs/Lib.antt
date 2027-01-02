@@ -14,6 +14,8 @@ from Rattle.rjaq.specs use ProjectOne
 from Rattle.rjaq.crate.needs use aggregate-ordered-project-returns-clause-one-goal
 from Rattle.rjaq.crate.needs use json-remember_hit-returns-clause-replace-goal
 from Rattle.rjaq.specs use LastHit
+from Rattle.rjaq.crate.needs use output-batch-settle-returns-clause-outcome-goal
+from Rattle.rjaq.specs use Published
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3235,3 +3237,36 @@ mod _ {A T : Type 0} (lookup : A → T) where
         (rows : List (Result (List (Bool × A)) E)) (got : List (Result T E)) →
         LeafStream rows got → consume got ≡ consume (leaf-reference rows)
     leaf-equivalent consume rows got run = rw (leaf-ordered rows run) refl
+
+pub output-batch-settle-returns-clause-outcome {𝓁} : output-batch-settle-returns-clause-outcome-goal {𝓁}
+output-batch-settle-returns-clause-outcome g it = grind_qf
+
+-- Split the accepted byte stream at any sequence of publication barriers.
+-- An empty chunk models a read, diagnostic or exit with no new result.
+abbrev immediate-bytes : {A : Type 0} → List (Bool × List A) → List A
+immediate-bytes [] = []
+immediate-bytes ((b, bytes) ∷ xs) = bytes ++ immediate-bytes xs
+
+abbrev drained-bytes : {A : Type 0} → List A → List (Bool × List A) → List A
+drained-bytes pending [] = pending
+drained-bytes pending ((true, bytes) ∷ xs) = (pending ++ bytes) ++ drained-bytes [] xs
+drained-bytes pending ((false, bytes) ∷ xs) = drained-bytes (pending ++ bytes) xs
+
+mod _ {A T E : Type 0} where
+  ordered-output : (pending : List A) (xs : List (Bool × List A)) →
+      drained-bytes pending xs ≡ pending ++ immediate-bytes xs
+  ordered-output pending [] = sym (append-nil pending)
+  ordered-output pending ((true, bytes) ∷ xs) =
+      rw (ordered-output [] xs) (append_assoc pending bytes (immediate-bytes xs))
+  ordered-output pending ((false, bytes) ∷ xs) =
+      ordered-output (pending ++ bytes) xs ∙ append_assoc pending bytes (immediate-bytes xs)
+
+  -- A common sink observes the bytes up to its first failure. Batch size
+  -- affects timing. These statements assume the same accepted prefix and
+  -- device result, without asserting that the device will accept a write.
+  output-equivalent : (write : List A → Result ⊤ E)
+      (xs : List (Bool × List A)) (status out : Result T E) →
+      Published status (write (drained-bytes [] xs)) out →
+      drained-bytes [] xs ≡ immediate-bytes xs × Published status (write (immediate-bytes xs)) out
+  output-equivalent write xs status out done =
+      let same = ordered-output [] xs in (same, rw same at done)
