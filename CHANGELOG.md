@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `@base64d` and `format("base64d")` now produce jq text,
+  accept missing padding and ignore unused tail bits. Decode each payload
+  separately. Bytes after padding raise an error instead of being lost.
+  Migrate strict validation or binary output to `decode_base64`. YAML
+  `!!binary` keeps the strict byte decoder.
+
 - String multiplication follows jq. Zero and positive counts below
   one produce `""`. Negative counts and `nan` produce `null`. Fractional
   counts truncate toward zero. If a script relied on zero producing
