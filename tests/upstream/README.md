@@ -6,7 +6,7 @@ dependency. Each case runs a copy of the selected executable. The driver
 returns a nonzero exit code for any failure or change to the test inventory.
 See the [driver](run.py) and [jaq license](../../docs/licenses/jaq-MIT.txt).
 
-Use Linux with Python 3.9+, Git, tar, GNU timeout, Expect and rustup. From
+Use Linux with Python 3.9+, Git, tar, GNU timeout and rustup. From
 the repository root, after building rjaq, run
 
 ```sh
@@ -82,11 +82,11 @@ for retired formats. The generated replay files contain the retained cases.
 
 | Candidate checks | Cases | Groups |
 | --- | ---: | ---: |
-| Default integration tests and REPL | 653 | 371 |
+| Default integration tests | 652 | 370 |
 | Additional `--manual` examples | 575 | 575 |
 | Additional `--shell` commands | 96 | 96 |
 | Additional `--units` CLI probes | 133 | 23 |
-| Total with all three options | 1,457 | 1,065 |
+| Total with all three options | 1,456 | 1,064 |
 
 Every case in a group must pass for the group to pass.
 The JSON Lines report at `out/upstream/results.jsonl` records one case
@@ -103,9 +103,7 @@ replaying the generated manual with `--run-tests`.
   status 5 and matching messages after removing the CLI prefix.
 - The golden tests keep their argument lists, fixtures and whitespace
   comparison. Format tests use equivalent CLI reads for TOML and logfmt.
-- The unmodified REPL Expect script runs in a temporary environment.
-  Manual examples are evaluated individually through the CLI for per-case
-  reporting.
+- Manual examples are evaluated individually through the CLI for per-case reporting.
 - The supplemental `--units` checks cover CLI behavior associated with 20
   upstream Rust unit tests and two doctests, plus deep tail recursion.
   They reuse the original logfmt, YAML, floating-point and compiler inputs.
@@ -128,7 +126,7 @@ default feature set on x86-64 Linux.
 `--units` also runs [registry.py](registry.py) against the fresh export.
 This separate compiler check extracts 262 signatures across 235 names
 from native registrations and jq definitions. Retired signatures must be
-rejected and the remaining 258 must resolve. Each call appears in a dead
+rejected and the remaining 257 must resolve. Each call appears in a dead
 branch to exercise name and arity resolution without invoking the filter.
 An unknown name and `length` with an extra argument must both fail with
 status 3. The driver stops on a registry mismatch. These probes are reported
@@ -136,12 +134,12 @@ separately from the per-case totals.
 
 With a reference from `--manual`, `--shell` or `--reference`, `--units` also
 runs [filters.py](../filters.py). It checks that the exercised signatures
-match the retained inventory except for `repl/0`, which runs under Expect.
+match the retained inventory.
 It compares compact output bytes for deterministic filters, uses numerical
 tolerances for special functions, and checks exit status and both output
 streams for process-control filters. Clock readings must fall within the
 invocation interval with one second of slack. These 2,149 extra comparisons
-are independent of the 1,457 cases in the full upstream report.
+are independent of the 1,456 cases in the full upstream report.
 
 | Source in jaq | Groups | Cases | Observation in rjaq |
 | --- | ---: | ---: | --- |

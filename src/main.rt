@@ -292,8 +292,7 @@ impl Program {
                         Ok(Some(v)) => v,
                         Err(_) => {
                             // Replay only this record for the precise interpreter diagnostic.
-                            let mut runtime = Runtime::new(vars.clone(), Vec::new());
-                            runtime.printer = Some(self.printer.clone());
+                            let runtime = Runtime::new(vars.clone(), Vec::new());
                             self.apply(&self.expr, &runtime, &row, out, status, false)?;
                             continue;
                         }
@@ -307,8 +306,7 @@ impl Program {
             }
             Plan::Aggregate { keys, mut plan, tail, .. } => {
                 use json::ArraySink;
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
@@ -350,8 +348,7 @@ impl Program {
             }
             Plan::Summary(mut root) => {
                 use json::ArraySink;
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -371,8 +368,7 @@ impl Program {
             }
             Plan::PlannedEvents(plan) => {
                 let mut events = json::Events::planned(opts.stream_errors, plan).framed(opts, path);
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 while let Some(value) = events.read(&mut json)? {
                     let expr = if events.recovering() { &self.expr } else { &parser::Expr::Id };
                     self.apply(expr, &runtime, &value, out, status, false)?;
@@ -380,8 +376,7 @@ impl Program {
                 return Ok(status.last);
             }
             Plan::Delimited(query) => {
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 while let Some(value) = query.read(format, json.inner_mut(), &mut row_limit)? {
                     self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                 }
@@ -405,7 +400,6 @@ impl Program {
         if opts.json_errors && format != "json" && opts.max_row_bytes.is_none() {
             runtime.track_input();
         }
-        runtime.printer = Some(self.printer.clone());
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;

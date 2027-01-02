@@ -362,7 +362,7 @@ be 0 at a line break.
 
 In this mode `--group-stats` adds a kind of `group-stats` to its counters.
 `--stream-errors` still emits recoverable errors as data on stdout. Expected
-`-e` statuses, explicit filter writes to stderr, the REPL and the test-file
+`-e` statuses, explicit filter writes to stderr and the test-file
 runner keep their own behavior. See the [compatibility notes](compatibility.md#scripting-options).
 
 ## Standard input and a lone dash

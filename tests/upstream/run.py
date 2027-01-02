@@ -361,19 +361,6 @@ def run_suite(work, candidate, timeout, name, executable):
     return rows
 
 
-def repl(work, candidate, timeout):
-    cmd = ["timeout", "-k", "1", str(timeout), "expect", "jaq/tests/repl.exp", candidate]
-    # TERM=dumb disables rustyline's interactive terminal and blocks the
-    # upstream script. Keep its history inside the temporary workspace.
-    env = dict(os.environ, TERM="xterm", XDG_CACHE_HOME=str(work))
-    cp = subprocess.run(cmd, cwd=work, env=env, stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT, preexec_fn=limits)
-    row = dict(test="repl", passed=cp.returncode == 0)
-    if not row["passed"]:
-        row.update(exit=cp.returncode, stdout=cp.stdout[:2048].decode(errors="replace"))
-    return [row]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("program", type=Path, nargs="?", default=ROOT / "bazel-bin/rjaq")
@@ -395,7 +382,7 @@ def main():
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
-    for tool in ("cargo", "timeout", "expect"):
+    for tool in ("cargo", "timeout"):
         if not shutil.which(tool):
             parser.error("required executable missing: " + tool)
 
@@ -441,15 +428,13 @@ def main():
             manual_cases(work, args)
         prepare(work)
         executables = build(work)
-        suites = [*sorted(executables.items()), (Path("jaq/tests/repl.exp"), None)]
+        suites = sorted(executables.items())
         if args.shell_tests:
             suites.append((Path("docs/shelltest.rs"), None))
         with args.report.open("w", encoding="utf-8") as out:
             for name, executable in suites:
                 if name.name == "shelltest.rs":
                     rows = shell_cases(work, candidate, args)
-                elif executable is None:
-                    rows = repl(work, candidate, args.timeout)
                 else:
                     rows = run_suite(work, candidate, args.timeout, name, executable)
                 if name.name == "manual.rs":

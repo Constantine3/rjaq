@@ -464,7 +464,7 @@ separately, including trailing whitespace and malformed text.
 The jaq release and the development build used for local verification both report `jaq 3.2.0`.
 Use `--jaq-release` with the official binary and its matching source tree.
 The [filter suite](../tests/filters.py) checks 256 signatures from the
-release, excluding the interactive `repl` and the retired formats. The development suite keeps
+release, excluding the five retired signatures. The development suite keeps
 its separate inventory with `fromlogfmt` and `tologfmt` in place of `totype`.
 
 ```sh

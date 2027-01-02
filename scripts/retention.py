@@ -63,6 +63,7 @@ RETIRED = (
         ("src/tests.rt", "cbor_requires_single_byte_boolean_and_null"),
         ("src/tests.rt", "cbor_preserves_raw_strings_inside_map_keys"),
     })),
+    Retirement("REPL", frozenset({"src/eval/repl.rt"})),
 )
 
 

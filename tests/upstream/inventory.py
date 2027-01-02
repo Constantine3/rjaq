@@ -15,7 +15,6 @@ INTEGRATION = {
     "jaq-std/tests/defs.rs": (50, 75),
     "jaq-std/tests/funs.rs": (52, 101),
     "jaq/tests/golden.rs": (21, 21),
-    "jaq/tests/repl.exp": (1, 1),
 }
 
 

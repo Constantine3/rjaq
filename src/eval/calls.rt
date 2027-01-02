@@ -263,7 +263,6 @@ pub(super) fn builtin(
             }
             Ok(())
         }
-        ("repl", 0) => repl::run(input, env),
         ("tostream", 0) => stream::to_stream(input, &mut Vec::new(), emit),
         ("fromstream", 1) => stream::from_stream(argument(args, 0)?, input, env, emit),
         ("truncate_stream", 1) => stream::truncate(argument(args, 0)?, input, env, emit),
@@ -1164,7 +1163,6 @@ mod registry {
                     | "inputs"
                     | "input_filename"
                     | "tostream"
-                    | "repl"
                     | "error_empty"
                     | "stderr"
                     | "debug_empty"

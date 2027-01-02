@@ -226,10 +226,10 @@ class ReleaseChecks(unittest.TestCase):
     def test_upstream_profiles(self):
         # Pin the published totals without copying the per-suite inventory.
         for options, totals in [
-            ({}, (12, 371, 653)),
-            (dict(units=True), (14, 394, 786)),
-            (dict(manual=True), (13, 946, 1228)),
-            (dict(shell=True), (13, 467, 749)),
+            ({}, (11, 370, 652)),
+            (dict(units=True), (13, 393, 785)),
+            (dict(manual=True), (12, 945, 1227)),
+            (dict(shell=True), (12, 466, 748)),
         ]:
             with self.subTest(options=options):
                 suites = inventory.expected_suites(**options)
@@ -1233,9 +1233,9 @@ class ReportChecks(unittest.TestCase):
                                     self.archive, fresh=fresh)
 
     def test_verification(self):
-        self.assertEqual(len({r["suite"] for r in self.upstream}), 16)
-        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1065)
-        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1457)
+        self.assertEqual(len({r["suite"] for r in self.upstream}), 15)
+        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1064)
+        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1456)
         self.assertEqual({name: len(rows) for name, rows in self.rows.items()},
                          dict(budgets=14, summaries=18, traces=24, groups=4))
         self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)

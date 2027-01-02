@@ -83,12 +83,7 @@ Use `--help` to see all options.
 The evaluator supports streams, recursive definitions, filter parameters,
 lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
-`include` and `import`. Use `-f` to run a filter file. For interactive
-evaluation try `rjaq -n repl`. Ctrl-D exits a prompt. Interactive
-sessions append commands to `jaq-history` in the user cache directory
-(`XDG_CACHE_HOME` or `$HOME/.cache`) when available. In terminal line mode
-press Up then Enter to recall a previous command. This uses terminal line
-editing and lacks rustyline's live editing interface.
+`include` and `import`. Use `-f` to run a filter file.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their

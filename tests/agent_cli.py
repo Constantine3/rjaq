@@ -378,6 +378,21 @@ class AgentCLI(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), b"1\n")
                     self.assertEqual(set(source.parent.iterdir()), {source})
 
+    def test_removed_repl_never_reads_input_or_writes_history(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, {"XDG_CACHE_HOME": tmp, "HOME": tmp}):
+            history = Path(tmp, "jaq-history")
+            history.write_bytes(b"saved\n")
+            for flags in ([], ["--check"], ["--explain"]):
+                p = self.run_unread([*flags, "-n", "repl"], b"queued\n", cwd=tmp)
+                self.assertEqual((p.returncode, p.stdout), (3, b""), flags)
+                self.assertIn(b"repl/0", p.stderr)
+            self.assertEqual(history.read_bytes(), b"saved\n")
+            self.assertEqual(list(Path(tmp).iterdir()), [history])
+        p = run(self.program, ["-nc", "def repl: 7; repl"])
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"7\n", b""))
+        self.assertNotIn("repl/0", json.loads(run(self.program, ["-nc", "builtins"]).stdout))
+
     def test_removed_cbor_is_rejected_before_io(self):
         self.check_removed_format("cbor", ["cbor"])
 
@@ -1745,7 +1760,7 @@ class AgentCLI(unittest.TestCase):
             self.assertRegex(entry, r"^@?[A-Za-z][A-Za-z0-9_]*/(0|[1-9][0-9]*)$")
             name, arity = entry.split("/")
             found.add((name, int(arity)))
-            # Resolve every reported signature without running input, halt, repl, etc.
+            # Resolve every reported signature without running input, halt, etc.
             probe(self.program, name, int(arity), True)
         for stable in (True, False):
             self.assertFalse(reference_signatures(stable) - found)

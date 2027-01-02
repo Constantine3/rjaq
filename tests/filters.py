@@ -3,8 +3,7 @@
 Each row runs one named filter, including generators with zero or several
 results. Compact output is compared byte for byte so order, number spelling,
 binary strings, missing values and explicit nulls stay observable. Special
-functions use a numerical tolerance. Process filters run in isolation. The
-upstream Expect script exercises the remaining interactive repl/0 filter.
+functions use a numerical tolerance. Process filters run in isolation.
 """
 
 import argparse
@@ -163,9 +162,8 @@ def outer_signature(code):
 
 
 def reference_signatures(jaq_release):
-    """Include the separately tested interactive filter in each offline inventory."""
-    signatures = {("repl", 0)}
-    signatures.update(outer_signature(code) for _, calls in groups(jaq_release) for code in calls)
+    """Report the retained reference signatures for the offline inventory."""
+    signatures = {outer_signature(code) for _, calls in groups(jaq_release) for code in calls}
     signatures.update(outer_signature(code) for _, calls in floating_groups() for code in calls)
     signatures.update(signature for signature, _, _ in process_cases())
     return signatures
@@ -219,7 +217,7 @@ def check(candidate, reference, source, jaq_release=False):
         count += 1
     if source:
         from upstream.registry import RETIRED, signatures as collect
-        expected = set(collect(source)) - RETIRED - {("repl", 0)}
+        expected = set(collect(source)) - RETIRED
         if signatures != expected:
             raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
     names = {name for name, _ in signatures}

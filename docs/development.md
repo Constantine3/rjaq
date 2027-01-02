@@ -325,12 +325,11 @@ exit 5 with empty standard output. Verify the behavior directly. An early
 
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
-adapted integration tests, the REPL and the manual. It also checks all
-258 retained signatures across 231 names and rejects four retired signatures.
+adapted integration tests and the manual. It also checks all 257 retained
+signatures across 230 names and rejects five retired signatures.
 [Runtime comparisons](../tests/filters.py) exercise 257 signatures on 2,149
-inputs against the pinned reference. The upstream Expect script runs
-the remaining interactive `repl/0` filter. The full run requires Make,
-Expect, Rust and jotdown. The driver writes the upstream case report to
+inputs against the pinned reference. The full run requires Make, Rust and
+jotdown. The driver writes the upstream case report to
 `out/upstream/results.jsonl`.
 
 ```sh
@@ -339,7 +338,7 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./bazel-bin/rjaq --run-tests out/upstream/manual.tests
 ```
 
-The full inventory comprises 653 integration and REPL checks, 575 manual
+The full inventory comprises 652 integration checks, 575 manual
 examples, 96 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
@@ -348,7 +347,7 @@ The documentation build and the individual shell examples use Bash as
 GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
-directory, checks all 1,457 cases and 1,065 distinct tests against the
+directory, checks all 1,456 cases and 1,064 distinct tests against the
 pinned inventory and CLI SHA-256, then replays the generated manual with
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.

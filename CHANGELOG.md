@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking change**. Remove the interactive `repl` filter and history
+  writer. Run a single expression with `rjaq -n '1 + 2'` or save filters
+  and use `rjaq -f query.jq data.json`. Existing `jaq-history` files are left
+  untouched. A user-defined `repl` still works.
+
 - **Breaking change**. Remove CBOR input, output, `fromcbor` and `tocbor`.
   Convert CBOR records to JSON Lines before querying them and convert back
   separately if needed. Use an explicit mapping for binary values or non-text

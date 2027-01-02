@@ -311,7 +311,7 @@ impl Printer {
                 return Ok((bytes, terminator));
             }
             result.extend_from_slice(bytes);
-        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && self.colors.is_empty() {
+        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && !self.colored() {
             json::append_json(result, v);
         } else {
             self.value(v, result, 0, self.compact);
@@ -479,7 +479,7 @@ impl Printer {
                 }
             }
             Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
-            _ if self.colors.is_empty() => json::append_json(out, v),
+            _ if !self.colored() => json::append_json(out, v),
             _ => {
                 let style = match v {
                     Value::Null => 0,

@@ -29,7 +29,7 @@ class VerifyChecks(unittest.TestCase):
             path.chmod(0o755)
             return path
 
-        for name in ("bazel", "scripts/setup.sh", "cargo", "expect", "jotdown"):
+        for name in ("bazel", "scripts/setup.sh", "cargo", "jotdown"):
             tool(name, "exit 0")
         tool("git", "echo revision")
         for name in ("rjaq", "rjaq_test_harness"):
@@ -74,12 +74,13 @@ driver.export = export
 driver.registry.check = inventory
 driver.unit_cases = driver.prepare = lambda work: None
 driver.generate_examples = generate
-driver.build = lambda work: {}
-driver.repl = lambda *args: [dict(test='repl', passed=True)]
-driver.expected_suites = lambda **options: {'jaq/tests/repl.exp': (1, 1)}
+suite = 'jaq-core/tests/defs.rs'
+driver.build = lambda work: {Path(suite): work / 'defs'}
+driver.run_suite = lambda *args: [dict(test='defs', passed=True)]
+driver.expected_suites = lambda **options: {suite: (1, 1)}
 raise SystemExit(driver.main())
 """)
-        self.cli = ("cli flags agent_cli streaming jq_compatibility spill repl codecs "
+        self.cli = ("cli flags agent_cli streaming jq_compatibility spill codecs "
                     "roundtrip integers builtins semantics unicode").split()
         for name in [*self.cli, "builtin_differential", "filters", "differential", "../scripts/check-dialect",
                      "../scripts/contract_coverage", "../scripts/semantic_coverage"]:
