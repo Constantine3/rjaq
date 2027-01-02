@@ -103,6 +103,24 @@ fn in_place(expr: &Expr, state: &mut Value, ctx: &Env) -> Result<bool, Signal> {
             } else {
                 return Ok(false);
             };
+            // Preserve the direct object-index route. A plain overwrite
+            // does not read the old slot or allocate a path vector.
+            if let [Step { lookup: Lookup::Index(index), .. }] = steps.as_slice() {
+                let key = one(index, state, ctx)?;
+                if matches!(kind, Assign::Set | Assign::Default)
+                    && let Some(value) = value
+                {
+                    if !matches!(key, Value::Str(_) | Value::Raw(_) | Value::Bytes(_)) {
+                        return Err(stream::index_error(state, &key).into());
+                    }
+                    let keep = matches!(kind, Assign::Default)
+                        && matches!(&*state, Value::Object(fields) if fields.lookup(&key).is_some_and(truthy));
+                    if !keep { json::insert(state, key, value); }
+                } else {
+                    update::owned(state, std::slice::from_ref(&key), *kind, rhs, value.as_ref(), ctx)?;
+                }
+                return Ok(true);
+            }
             let fixed = paths::prepare(base, steps, state, ctx)?;
             let mut path = Vec::new();
             paths::bind_indices(steps, state, ctx, &fixed, &mut |keys| {
