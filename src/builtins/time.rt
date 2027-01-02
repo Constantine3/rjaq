@@ -168,14 +168,38 @@ impl Date {
     }
 
     fn from_array(v: &Value) -> Result<Self, String> {
-        let fields = array(v)?;
-        if fields.len() < 6 {
-            return Err(format!("cannot convert {} to time", json::stringify(v)));
+        // jq reads at most eight fields of a zero-initialized struct tm.
+        // Its year is relative to 1900 and Sunday and January are zero.
+        // Weekday and yearday are checked and then recomputed.
+        let mut tm = [1900i64, 0, 0, 0, 0, 0];
+        let mut s = 0.0;
+        for (i, field) in array(v)?.iter().take(8).enumerate() {
+            let n = ops::number(field)?;
+            if !n.is_finite() { return Err(invalid()); }
+            if let Some(slot) = tm.get_mut(i) {
+                if n < -9223372036854775808.0 || n >= 9223372036854775808.0 {
+                    return Err(invalid());
+                }
+                *slot = n.cast();
+            }
+            if i == 5 { s = n; }
         }
-        let s = number(&fields[5])?;
-        if !(0.0..60.0).contains(&s) {
-            return Err("parameter 'second' is not in the required range of 0..=59".to_string());
+        // Whole 400-year cycles let out-of-range days, months and time
+        // fields cancel before the range check. Keep intermediate values
+        // wide, and only look up the calendar within a single cycle.
+        let year = tm[0] as i128 + tm[1].div_euclid(12) as i128;
+        let y = year.rem_euclid(400) as i64;
+        let mut first = start(y);
+        for m in 1..=tm[1].rem_euclid(12) {
+            first = first.checked_add(days(y, m)).ok_or_else(invalid)?;
         }
+        let days = year.div_euclid(400) * 146097 + first as i128 + tm[2] as i128 - 1;
+        let seconds = ((days * 24 + tm[3] as i128) * 60 + tm[4] as i128) * 60 + tm[5] as i128;
+        let us = micros_of(i64::try_from(seconds).map_err(|_| invalid())?)?;
+        let mut date = Date::at(us)?;
+        // The fractional format extension applies to an ordinary seconds
+        // field. Normalization of excess fields uses whole seconds.
+        if !(0.0..60.0).contains(&s) { return Ok(date); }
         let nanos = s.fract() * 1e9;
         let nearest = nanos.round();
         // A seconds literal and gmtime's sum of whole and fractional seconds
@@ -188,16 +212,7 @@ impl Date {
         } else {
             nanos
         };
-        let date = Date {
-            year: integer(&fields[0])?,
-            month: integer(&fields[1])?.checked_add(1).ok_or_else(invalid)?,
-            day: integer(&fields[2])?,
-            hour: integer(&fields[3])?,
-            minute: integer(&fields[4])?,
-            second: s.cast(),
-            nanos: nanos.cast(),
-        };
-        date.validate()?;
+        date.nanos = nanos.cast();
         Ok(date)
     }
 
@@ -1361,16 +1376,30 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
         }
         "fromdate" | "fromdateiso8601" => parse_iso(text(v)?),
         "mktime" => {
-            let date = Date::from_array(v)?;
-            let us = date.timestamp(0)?;
-            Ok(epoch(us, date.nanos != 0))
+            if !matches!(v, Array(_)) {
+                return Err("mktime requires array inputs".to_string());
+            }
+            let mut date = Date::from_array(v)
+                .map_err(|_| "mktime requires parsed datetime inputs".to_string())?;
+            date.nanos = 0;
+            Ok(Int(date.timestamp(0)? / SECOND))
         }
         "strptime" => Ok(parse(text(v)?, text(arg(args,0)?)?)?.array()),
         _ => {
             let local = name == "localtime" || name == "strflocaltime";
-            let as_array = matches!(v, Array(_)) && (name == "strftime" || name == "strflocaltime");
+            let formatting = matches!(name, "strftime" | "strflocaltime");
+            let as_array = matches!(v, Array(_)) && formatting;
+            if formatting {
+                if !as_array && type_name(v) != "number" {
+                    return Err(format!("{}/1 requires parsed datetime inputs", name));
+                }
+                if !matches!(arg(args, 0)?, Str(_) | Raw(_)) {
+                    return Err(format!("{}/1 requires a string format", name));
+                }
+            }
             let civil = if as_array {
-                Some(Date::from_array(v)?)
+                Some(Date::from_array(v)
+                    .map_err(|_| format!("{}/1 requires parsed datetime inputs", name))?)
             } else {
                 None
             };

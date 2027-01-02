@@ -3,6 +3,7 @@
 import argparse
 import itertools
 import json
+import math
 import os
 import subprocess
 
@@ -50,21 +51,26 @@ def check(candidate, reference, cases):
 
 
 def time_cases(batch):
-    # The pinned jaq drops fractional seconds in mktime before 1970.
-    # Use the original epoch for that field and compare all others exactly.
+    # jq's mktime consumes whole civil seconds. Use the original UTC
+    # instant independently of jaq's fractional extension. Keep the
+    # other fields in this mixed-format comparison.
     def epoch_result(stamp, reference):
-        if isinstance(stamp, float) and stamp < 0:
-            (iso, civil, _, formatted), = reference
-            return [[iso, civil, stamp, formatted]]
-        return reference
+        if not isinstance(stamp, float):
+            return reference
+        (iso, civil, _, formatted), = reference
+        return [[iso, civil, math.floor(stamp), formatted]]
 
-    # These decimal seconds lose a nanosecond when jaq splits the date
-    # array. Check the exact timestamp and formatted fraction independently.
+    # Pin calendar normalization and whole seconds independently. jaq
+    # rejects short arrays and carry, and its %.f can lose nanoseconds.
     def civil_result(row, reference):
         exact = {
-            (1970, 0, 1, 0, 0, 1.222222): [1.222222, "1970-01-01 00:00:01.222222"],
-            (1969, 11, 31, 23, 59, 59.9): [-0.1, "1969-12-31 23:59:59.9"],
-            (2020, 0, 1, 0, 0, 1.999999999): [1577836801.999999, "2020-01-01 00:00:01.999999999"],
+            (1970, 0, 1, 0, 0, 0.123456789): [0, "1970-01-01 00:00:00.123456789"],
+            (1970, 0, 1, 0, 0, 1.222222): [1, "1970-01-01 00:00:01.222222"],
+            (1969, 11, 31, 23, 59, 59.9): [-1, "1969-12-31 23:59:59.9"],
+            (2020, 0, 1, 0, 0, 60): [1577836860, "2020-01-01 00:01:00"],
+            (2020, 0, 1, 0, 0, 1.999999999): [1577836801, "2020-01-01 00:00:01.999999999"],
+            (2023, 1, 29, 0, 0, 0): [1677628800, "2023-03-01 00:00:00"],
+            (1970, 0): [-86400, "1969-12-31 00:00:00"],
         }
         return [exact[tuple(row)]] if tuple(row) in exact else reference
 

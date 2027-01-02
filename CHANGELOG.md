@@ -8,6 +8,16 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `mktime`, `strftime` and `strflocaltime` accept short
+  date arrays, carry calendar overflow and validate up to eight fields.
+  January is month zero. A missing day means day zero of that month.
+  Supply a day explicitly and validate calendar bounds if overflow
+  should be an error. `mktime` now returns whole UTC seconds. Keep the
+  original timestamp for subsecond precision, or use
+  `mktime + (.[5] - (.[5] | floor))` on a full `gmtime` array. The
+  [upstream corrections](docs/compatibility.md#upstream-bugs) explain
+  negative timestamps and extreme field values.
+
 - Catch jq's original string errors for `startswith`, `endswith`,
   `ltrimstr`, `rtrimstr`, `explode` and ASCII case conversion. Use
   `strings` to skip other values instead of matching old messages.

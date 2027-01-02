@@ -1174,13 +1174,14 @@ class Flags(unittest.TestCase):
         self.check(["-nc", "(" * 512 + "." + ")" * 512], status=3)
 
     def test_negative_epoch_fractions(self):
-        self.check(["-c", "gmtime | mktime"], b"-1.25 -0.5 0 0.5", b"-1.25\n-0.5\n0\n0.5\n")
-        self.check(["-c", "mktime"], b"[1969,11,31,23,59,59.9]", b"-0.1\n")
+        self.check(["-c", "gmtime | mktime"], b"-1.25 -0.5 0 0.5", b"-2\n-1\n0\n0\n")
+        self.check(["-c", "mktime"], b"[1969,11,31,23,59,59.9]", b"-1\n")
+        self.check(["-c", "gmtime | .[:6]"], b"-0.5", b"[1969,11,31,23,59,59.5]\n")
 
     def test_fractional_seconds_in_date_arrays(self):
         dates = b"[1970,0,1,0,0,1.2] [1970,0,1,0,0,2.97733] [1970,0,1,0,0,1.999999999]"
         self.check(["-c", '[mktime,strftime("%T%.f")]'], dates,
-                   b'[1.2,"00:00:01.2"]\n[2.97733,"00:00:02.97733"]\n[1.999999,"00:00:01.999999999"]\n')
+                   b'[1,"00:00:01.2"]\n[2,"00:00:02.97733"]\n[1,"00:00:01.999999999"]\n')
 
     def test_local_date_arrays_across_offset_changes(self):
         fmt = 'strflocaltime("%s %z %Z")'
