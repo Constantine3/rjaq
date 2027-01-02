@@ -190,7 +190,7 @@ def check_portable_doc_paths():
 def check_standalone_suites(work):
     """Record the actual --no-build invocations without a compiler or reference programs."""
     expected = [f"tests/{name}.py" for name in (
-        "cli", "flags", "agent_cli", "streaming", "jq_compatibility", "spill", "repl", "codecs",
+        "cli", "flags", "agent_cli", "streaming", "jq_compatibility", "spill", "codecs",
         "roundtrip", "integers", "builtins", "semantics", "unicode",
     )]
     tools = work / "standalone tools"

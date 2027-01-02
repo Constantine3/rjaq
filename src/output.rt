@@ -7,9 +7,6 @@ use crate::json::{self, Value};
 use crate::{cli_formats, ops};
 use std::io::IsTerminal;
 
-#[derive(Clone, Copy, Drop)]
-pub(crate) enum Document { Toml, Xml }
-
 #[derive(Drop)]
 enum RecordError {
     RawNul,
@@ -204,32 +201,15 @@ ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 impl Printer {
-    // Fixed-size formatting configuration for an owned worker copy. A custom
-    // palette may contain arbitrary environment strings.
-    #[total]
-    pub(crate) fn worker_safe(&self) -> bool
-        ensures bounded { result ≡ true ↔ length self.now.colors ≡ 0 × length self.now.indent ≤ 32 }
-    {
-        self.colors.is_empty() && self.indent.len() <= 32
-    }
-
-    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<(&'a str, Document)>
+    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<&'a str>
         ensures toml {
-            self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some (path, types.output-Document.Toml)
-        }
-        ensures xml {
-            self.now.format ≡ [ 120, 109, 108 ] → result ≡ Some (path, types.output-Document.Xml)
+            self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some path
         }
         ensures other {
-            text_eq self.now.format [ 116, 111, 109, 108 ] ≡ false →
-            text_eq self.now.format [ 120, 109, 108 ] ≡ false → result ≡ None
+            text_eq self.now.format [ 116, 111, 109, 108 ] ≡ false → result ≡ None
         }
     {
-        match self.format.as_str() {
-            "toml" => Some((path, Document::Toml)),
-            "xml" => Some((path, Document::Xml)),
-            _ => None,
-        }
+        if self.format == "toml" { Some(path) } else { None }
     }
 
     #[total]
@@ -294,8 +274,7 @@ impl Printer {
         let format = self.format.as_str();
         if !matches!(format, "json" | "raw" | "raw0" | "yaml") {
             *result = cli_formats::encode(format, v, true).map_err(RecordError::Format)?;
-            if matches!(format, "csv" | "tsv") || (!self.join && !matches!(format, "cbor" | "toml"))
-            {
+            if matches!(format, "csv" | "tsv") || (!self.join && format != "toml") {
                 result.push(b'\n');
             }
             return Ok((result, b""));
@@ -332,7 +311,7 @@ impl Printer {
                 return Ok((bytes, terminator));
             }
             result.extend_from_slice(bytes);
-        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && self.colors.is_empty() {
+        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && !self.colored() {
             json::append_json(result, v);
         } else {
             self.value(v, result, 0, self.compact);
@@ -500,7 +479,7 @@ impl Printer {
                 }
             }
             Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
-            _ if self.colors.is_empty() => json::append_json(out, v),
+            _ if !self.colored() => json::append_json(out, v),
             _ => {
                 let style = match v {
                     Value::Null => 0,
@@ -595,7 +574,7 @@ pub fn yaml(value: &Value) -> Vec<u8> {
 #[test]
 fn raw_nul_and_encoder_messages_remain_distinct() {
     assert_eq!(RecordError::RawNul.message(), "NUL in --raw-output0 string");
-    assert_eq!(RecordError::Format("wrong XML root".to_string()).message(), "wrong XML root");
+    assert_eq!(RecordError::Format("invalid TOML key".to_string()).message(), "invalid TOML key");
 }
 
 #[test]
@@ -656,9 +635,7 @@ fn printer_preserves_document_path_sort_flag_and_style_bytes() {
     let path = "data/雪";
     assert!(printer.document(path).is_none());
     printer.format = "toml".to_string();
-    assert!(matches!(printer.document(path), Some((name, Document::Toml)) if name == path));
-    printer.format = "xml".to_string();
-    assert!(matches!(printer.document(path), Some((name, Document::Xml)) if name == path));
+    assert_eq!(printer.document(path), Some(path));
     printer.format = "yaml".to_string();
     assert!(printer.document(path).is_none());
 

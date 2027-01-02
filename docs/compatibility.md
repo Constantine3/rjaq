@@ -185,20 +185,6 @@ outputs ` = 1`. Reading that line fails with status 5, even though this
 input falls within the [documented round-trip scope](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L239-L242).
 rjaq emits `"" = 1`, which both readers accept.
 
-## XML attribute delimiters collide with the value
-
-```sh
-printf '%s\n' "<p title='say \"hi\"'/>" | jaq --from xml --to xml .
-```
-
-The [XML writer](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/jaq-fmts/src/write/xml.rs#L147-L160)
-outputs `<p title="say "hi""/>`, which fails to parse as XML. The
-[manual](https://github.com/01mf02/jaq/blob/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc/docs/formats.dj#L349-L352)
-documents that entities are kept verbatim. Using a single-quoted delimiter
-for this input keeps the value intact without decoding or re-encoding any
-entity. rjaq does this and only escapes embedded double quotes as
-`&quot;` when a constructed value contains both kinds of quotation mark.
-
 ## Destructuring in a product
 
 ```sh
@@ -477,8 +463,8 @@ separately, including trailing whitespace and malformed text.
 
 The jaq release and the development build used for local verification both report `jaq 3.2.0`.
 Use `--jaq-release` with the official binary and its matching source tree.
-The [filter suite](../tests/filters.py) checks 260 signatures from the
-release, excluding the interactive `repl`. The development suite keeps
+The [filter suite](../tests/filters.py) checks 256 signatures from the
+release, excluding the five retired signatures. The development suite keeps
 its separate inventory with `fromlogfmt` and `tologfmt` in place of `totype`.
 
 ```sh

@@ -3,9 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
-import selectors
 import subprocess
-import sys
 import tempfile
 
 
@@ -198,18 +196,6 @@ CASES = {
          b'"message":"input starting at line 2: expected JSON value at byte 3",'
          b'"status":5,"code":"invalid_input"}\n'),
     ],
-    "rjaq.parallel": [
-        ("select(.ok) | .n", b'{"ok":true,"n":false}\n{"ok":false}\n', b'false\n'),
-        ('.n', b'{"n":3}\n4\n8\n', b'3\n', "-c", 5,
-         b'{"kind":"diagnostic","file":"<stdin>","category":"evaluation",'
-         b'"message":"cannot index 4 with \\"n\\"","status":5}\n'),
-        ('.n', b'{"n":3}\n[1,]\n4\n', b'3\n', "-c", 5,
-         b'{"kind":"diagnostic","line":2112,"byte":3,"file":"<stdin>","category":"input",'
-         b'"message":"input starting at line 2112: expected JSON value at byte 3",'
-         b'"status":5,"code":"invalid_input"}\n'),
-        ('("x" * .n) | length', b'{"n":2}\n{"n":1048576}\n{"n":3}\n', b'2\n1048576\n3\n'),
-        ('.n', b'{"n":3}\n{"n":7,"pad":"@window@"}\n{"n":8}\n', b'3\n7\n8\n'),
-    ],
 }
 
 
@@ -279,45 +265,6 @@ def planner_runs(program, option, query, data):
     control = f"def ordinary: .; ordinary | ({query})"
     yield from stream_runs(program, option, control, data, "records")
 
-def parallel_runs(program, option, query, data):
-    # A public dispatch decision does not prove a successful launch.
-    # Before consuming any stdout, hold the coordinator on a full pipe.
-    # 2110 prefix rows produce 4220 bytes. Errors at 2112 and 2113 lie in
-    # distinct 64-row batches. The input-window case grows only its pad.
-    if sys.platform != "linux":
-        raise ValueError("ordered worker verification requires Linux procfs")
-    import fcntl
-    prefix = b'{"n":1,"ok":true}\n' * 2110
-    output = b'1\n' * 2110
-    filename = "rows.jsonl"
-    with tempfile.TemporaryDirectory() as root:
-        data = data.replace(b"@window@", b"x" * 524288)
-        (Path(root) / filename).write_bytes((prefix + data).ljust(65536, b" "))
-        for workers, tasks in ((1, 1), (2, 3)):
-            command = [program, "--threads", str(workers), "--json-errors", option, query, filename]
-            with subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, pipesize=4096,
-                                  env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"}) as child:
-                try:
-                    if fcntl.fcntl(child.stdout, fcntl.F_GETPIPE_SZ) >= len(output):
-                        raise ValueError("worker witness needs a pipe smaller than the prefix")
-                    with selectors.DefaultSelector() as ready:
-                        ready.register(child.stdout, selectors.EVENT_READ)
-                        if not ready.select(timeout=10):
-                            raise ValueError(f"no output for {command!r}")
-                    live = len(list(Path(f"/proc/{child.pid}/task").iterdir()))
-                    stdout, stderr = child.communicate(timeout=10)
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-                        child.wait(timeout=5)
-                if live != tasks or not stdout.startswith(output):
-                    raise ValueError(f"{command!r}: expected prefix with {tasks} live tasks, got {live}. "
-                                     "Check procfs, CPU affinity, memory limits and worker launch.")
-                yield filename, subprocess.CompletedProcess(
-                    command, child.returncode, stdout[len(output):], stderr)
-
-
 def check(program, rule):
     cases = PRINTED_CASES[rule] if rule in PRINTED_CASES else CASES[rule]
     if not cases:
@@ -326,8 +273,6 @@ def check(program, rule):
         option, code, errors = overrides or ("-c", 0, b"")
         if rule == "rjaq.planner":
             results = planner_runs(program, option, query, source)
-        elif rule == "rjaq.parallel":
-            results = parallel_runs(program, option, query, source)
         elif rule == "rjaq.stream":
             results = stream_runs(program, option, query, source)
         else:

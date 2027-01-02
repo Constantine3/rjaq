@@ -14,7 +14,6 @@ ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
-pub(crate) mod ranges;
 mod events;
 pub(crate) use events::Events;
 

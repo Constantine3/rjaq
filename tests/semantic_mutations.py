@@ -26,7 +26,6 @@ TARGETS = {
     "protected": ("src/eval/product.rt", "eval-product-try_signal", "returns-clause-dispatch"),
     "update": ("src/eval/update.rt", "eval-update-edit_slot", "returns-clause-pathless"),
     "stream": ("src/main.rt", "serial_records", "records-preserved"),
-    "parallel": ("src/parallel.rt", "parallel-take_oldest", "returns-clause-order"),
     "computed": ("src/eval/paths.rt", "eval-paths-index_step", "returns-clause-indexed"),
     "prepared": ("src/eval/paths.rt", "eval-paths-key_result", "returns-clause-dispatch"),
     "scope": ("src/validate.rt", "validate-same_symbol", "returns-clause-symbol"),
@@ -63,7 +62,6 @@ PUSH = "map_push(out, value);"
 FLATTEN = "if let Value::Array(items) = &value { out.extend_from_slice(items); } else { " + PUSH + " }"
 CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
-RELEASE = "ring.pending -= 1;\n    slot"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
     ("identity", "swallowed-error", MATCH, MATCH.replace("emit(input)", "emit(input).or(Ok(()))")),
@@ -80,7 +78,6 @@ MUTANTS = [
      "Signal::Break(id) => { *downstream = true; Err(Signal::Break(id)) }"),
     ("planner", "sibling-default", CONSTANT, CONSTANT.replace("Expr::Empty", "Expr::Empty | Expr::Id")),
     ("path-key", "lost-match", MATCHED_KEY, MATCHED_KEY.replace("true", "false")),
-    ("parallel", "newer-reply-first", RELEASE, RELEASE.replace("slot", "if ring.pending == 0 { slot } else { ring.oldest }")),
     ("update", "shifted-deletion", "items.remove(index);", "items.remove(index.saturating_sub(1));"),
     ("stream", "replayed-record", COMMITTED, COMMITTED.replace("{}", "{ " + REPLAY + " }")),
     ("computed", "key-as-input", "    pipe_step(input, item, next)",

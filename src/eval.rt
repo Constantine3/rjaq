@@ -7,7 +7,6 @@ mod fold;
 mod machine;
 mod paths;
 mod product;
-mod repl;
 mod source;
 mod stream;
 mod substitute;

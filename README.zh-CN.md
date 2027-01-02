@@ -4,8 +4,8 @@
 
 **把长日志留在本地，只把答案交给 AI。**
 
-rjaq 是面向 AI 智能体的 JSON 和 JSONL 命令行工具。智能体运行时可以在本地
-执行 [jq 过滤器](docs/compatibility.md)，核对 token 预算、排查 MCP 调用，或把报错的 span ID 交给另一个智能体。
+rjaq 是面向智能体的 JSON 和 JSONL 查询工具，目前处于 beta 阶段。在本地运行
+[jq 过滤器](docs/compatibility.md)，用较少的内存流式处理长日志，控制传给智能体的内容。
 
 项目要求[**功能和语法 100% 兼容 jq**](docs/compatibility.md#jq-compatibility-policy)。
 我们单独跟踪[上游缺陷](docs/compatibility.md#upstream-bugs)。
@@ -55,8 +55,6 @@ rjaq --version
 ## 智能体工作流
 
 在仓库根目录用[示例日志](examples/ai/)试试下面的命令。[使用指南](docs/guide.zh-CN.md#智能体执行轨迹与模型上下文日志)还介绍了如何处理实时轨迹、按调用 ID 匹配工具结果。
-
-尚未发布的候选版新增 [`--threads N`](docs/guide.zh-CN.md#为单个-json-文件请求工作线程)，可用于单个 JSON 或 JSONL 文件。默认仍串行执行。
 
 ### 超时后重试成功了吗？
 

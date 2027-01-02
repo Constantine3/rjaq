@@ -3,8 +3,7 @@
 Each row runs one named filter, including generators with zero or several
 results. Compact output is compared byte for byte so order, number spelling,
 binary strings, missing values and explicit nulls stay observable. Special
-functions use a numerical tolerance. Process filters run in isolation. The
-upstream Expect script exercises the remaining interactive repl/0 filter.
+functions use a numerical tolerance. Process filters run in isolation.
 """
 
 import argparse
@@ -92,15 +91,10 @@ def groups(jaq_release=False):
         yield ["level=info n=2\nlevel=warn n=3", 'msg="hello world"'], ["fromlogfmt"]
         yield [{"level": "warn", "msg": "a b", "n": 1}], ["tologfmt"]
     yield ["true 1 null", '[[],{"k":1}]', '"hi"'], ["fromjson"]
-    # CBOR encoded as ASCII bytes: unsigned integers, text, a two-value
-    # sequence and a byte string. The encoder is tested independently.
-    yield ["\x00", "\x19\x01\x00", "cabc", "axay", "BaB"], ["fromcbor"]
     yield ["a: 1\nb: 2\n", "---\ntrue\n---\nfalse"], ["fromyaml"]
     yield ['[config]\nname = "demo"\nenabled = true', "ids = [1, 2]"], ["fromtoml"]
-    yield ["<b/>", '<a k="v">text<b/></a>'], ["fromxml"]
-    yield [{"t": "a"}, {"t": "b", "a": {"id": "1"}, "c": ["hi"]}], ["toxml"]
     yield [{"level": "warn", "msg": "a b", "n": 1}], ["totoml"]
-    yield mixed, ["toyaml", "tocbor"]
+    yield mixed, ["toyaml"]
     yield [0, 86400, 951782400, 1609459200], [
         "gmtime", "localtime", "todate", "todateiso8601",
         'strftime("%F %T")', 'strflocaltime("%F %T")',
@@ -168,9 +162,8 @@ def outer_signature(code):
 
 
 def reference_signatures(jaq_release):
-    """Include the separately tested interactive filter in each offline inventory."""
-    signatures = {("repl", 0)}
-    signatures.update(outer_signature(code) for _, calls in groups(jaq_release) for code in calls)
+    """Report the retained reference signatures for the offline inventory."""
+    signatures = {outer_signature(code) for _, calls in groups(jaq_release) for code in calls}
     signatures.update(outer_signature(code) for _, calls in floating_groups() for code in calls)
     signatures.update(signature for signature, _, _ in process_cases())
     return signatures
@@ -223,13 +216,13 @@ def check(candidate, reference, source, jaq_release=False):
             raise AssertionError(f"{code!r} expected {expected!r}, got {actual!r}")
         count += 1
     if source:
-        from upstream.registry import signatures as collect
-        expected = set(collect(source)) - {("repl", 0)}
+        from upstream.registry import RETIRED, signatures as collect
+        expected = set(collect(source)) - RETIRED
         if signatures != expected:
             raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
     names = {name for name, _ in signatures}
     inventory = count, len(signatures), len(names)
-    expected_inventory = (2190, 260, 233) if jaq_release else (2183, 261, 234)
+    expected_inventory = (2156, 256, 229) if jaq_release else (2149, 257, 230)
     if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
     print(f"{candidate} matched {reference} on {count} cases across "

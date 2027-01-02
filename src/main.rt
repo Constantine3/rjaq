@@ -18,9 +18,6 @@ mod json;
 mod laws;
 mod ops;
 mod output;
-mod parallel;
-#[cfg(test)]
-pub use parallel::jsonl_worker_replay;
 mod parser;
 mod planner;
 mod quota;
@@ -45,21 +42,17 @@ struct Program {
     printer: output::Printer,
 }
 
-// Count TOML results (even an empty table) and XML roots per staged file.
+// Count TOML results (even an empty table) per staged file.
 #[derive(Drop)]
 struct FileResults<'a> {
     last: i32,
-    document: Option<(&'a str, output::Document)>,
+    toml_path: Option<&'a str>,
     count: usize,
-    xml_started: bool,
-    xml_doctypes: usize,
-    invalid_xml: bool,
 }
 
 impl<'a> FileResults<'a> {
-    fn new(document: Option<(&'a str, output::Document)>) -> Self {
-        Self { last: 4, document, count: 0, xml_started: false, xml_doctypes: 0,
-               invalid_xml: false }
+    fn new(toml_path: Option<&'a str>) -> Self {
+        Self { last: 4, toml_path, count: 0 }
     }
 
     fn record<'b>(
@@ -69,33 +62,19 @@ impl<'a> FileResults<'a> {
         buffer: &'b mut Vec<u8>,
     ) -> Result<(&'b [u8], &'static [u8]), Failure> {
         // TOML rejects any second result, even one that cannot be encoded.
-        if let Some((_, output::Document::Toml)) = self.document {
+        if self.toml_path.is_some() {
             self.count = self.count.saturating_add(1);
             if self.count > 1 {
                 return Err((2, "cannot write multiple results to a TOML file".to_string()));
             }
         }
         let record = printer.record(value, buffer).map_err(|e| (2, e))?;
-        // Preserve XML encoder diagnostics before checking the document.
-        if let Some((_, output::Document::Xml)) = self.document {
-            if let Err(message) = cli_formats::xml_document_level(value, &mut self.count,
-                                                                  &mut self.xml_started,
-                                                                  &mut self.xml_doctypes) {
-                self.invalid_xml = true;
-                return Err((2, message.to_string()));
-            }
-            // Even an empty result may have emitted a record separator.
-            self.xml_started |= !record.0.is_empty() || !record.1.is_empty();
-            if self.count > 1 {
-                return Err((2, "cannot write multiple root elements to an XML file".to_string()));
-            }
-        }
         self.last = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
         Ok(record)
     }
 
     fn error(&self, input: Option<&str>, opts: &Options, report: &mut Diagnostic, e: Failure) -> Failure {
-        if let Some((dest, _)) = self.document && (self.count > 1 || self.invalid_xml) {
+        if let Some(dest) = self.toml_path && self.count > 1 {
             // The failure belongs to the destination, even across inputs.
             *report = Diagnostic::new();
             report.category = "io";
@@ -117,7 +96,7 @@ struct InputFile<'a> {
 impl InputFile<'_> {
     // Only expose the selected reader and public options. In particular,
     // never serialize the compiled plan, bindings or spill directory.
-    fn describe(&self, threads: Option<&Value>) -> String {
+    fn describe(&self) -> String {
         let opts = self.opts;
         let streaming = match &self.plan {
             planner::Plan::Regular { .. } => !opts.null_input && !opts.slurp &&
@@ -137,9 +116,6 @@ impl InputFile<'_> {
         ];
         if let Some(limit) = opts.max_row_bytes {
             fields.push(("max_row_bytes".to_string(), builtins::size(limit)));
-        }
-        if let Some(plan) = threads {
-            fields.push(("threads".to_string(), plan.clone()));
         }
         json::stringify(&Value::object(fields))
     }
@@ -241,17 +217,14 @@ impl Program {
     #[unconfined]
     fn preflight(&self, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         let mut lines = String::new();
-        let threads = if opts.explain {
-            opts.threads.map(|n| parallel::explain(self, opts, n))
-        } else { None };
         if opts.files.is_empty() {
             let file = self.checked_plan("<stdin>", opts, report)?;
-            if opts.explain { lines.push_str(&file.describe(threads.as_ref())); lines.push('\n'); }
+            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
         }
         for path in &opts.files {
             let file = self.checked_plan(path, opts, report)
                 .map_err(|e| file_error(path, opts, report, e))?;
-            if opts.explain { lines.push_str(&file.describe(threads.as_ref())); lines.push('\n'); }
+            if opts.explain { lines.push_str(&file.describe()); lines.push('\n'); }
         }
         // A rejected later filename must not leave a partial list on stdout.
         if opts.explain {
@@ -291,8 +264,7 @@ impl Program {
         self.execute_stream(json::Stream::new(reader), file, out, report, status)
     }
 
-    // A JSONL request can hand back an already positioned stream, including
-    // buffered records and a pending transport error. Never reopen the path.
+    // Keep serial execution testable with a pre-positioned reader.
     #[unconfined]
     fn execute_stream<R: Read + Drop + 'static>(
         &self,
@@ -320,8 +292,7 @@ impl Program {
                         Ok(Some(v)) => v,
                         Err(_) => {
                             // Replay only this record for the precise interpreter diagnostic.
-                            let mut runtime = Runtime::new(vars.clone(), Vec::new());
-                            runtime.printer = Some(self.printer.clone());
+                            let runtime = Runtime::new(vars.clone(), Vec::new());
                             self.apply(&self.expr, &runtime, &row, out, status, false)?;
                             continue;
                         }
@@ -335,8 +306,7 @@ impl Program {
             }
             Plan::Aggregate { keys, mut plan, tail, .. } => {
                 use json::ArraySink;
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
@@ -378,8 +348,7 @@ impl Program {
             }
             Plan::Summary(mut root) => {
                 use json::ArraySink;
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -399,8 +368,7 @@ impl Program {
             }
             Plan::PlannedEvents(plan) => {
                 let mut events = json::Events::planned(opts.stream_errors, plan).framed(opts, path);
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 while let Some(value) = events.read(&mut json)? {
                     let expr = if events.recovering() { &self.expr } else { &parser::Expr::Id };
                     self.apply(expr, &runtime, &value, out, status, false)?;
@@ -408,8 +376,7 @@ impl Program {
                 return Ok(status.last);
             }
             Plan::Delimited(query) => {
-                let mut runtime = Runtime::new(vars, Vec::new());
-                runtime.printer = Some(self.printer.clone());
+                let runtime = Runtime::new(vars, Vec::new());
                 while let Some(value) = query.read(format, json.inner_mut(), &mut row_limit)? {
                     self.apply(&parser::Expr::Id, &runtime, &value, out, status, false)?;
                 }
@@ -433,7 +400,6 @@ impl Program {
         if opts.json_errors && format != "json" && opts.max_row_bytes.is_none() {
             runtime.track_input();
         }
-        runtime.printer = Some(self.printer.clone());
         let mut run = |sink: &mut dyn Write| {
             if opts.null_input {
                 self.apply(&self.expr, &runtime, &Value::Null, sink, status, batch)?;
@@ -821,12 +787,7 @@ impl<R: Read + Drop + 'static> Records<R> {
 }
 
 #[unconfined]
-fn cli(
-    opts: &Options, report: &mut Diagnostic,
-    evaluate: &mut (dyn FnMut(&Program, &Options, &mut Diagnostic) -> Result<i32, Failure>
-                 + Drop
-                 + std::marker::Unconditional),
-) -> Result<i32, Failure> {
+fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     if opts.capabilities {
         report.category = "io";
         writeln!(io::stdout().lock(), "{}", Options::inventory()).map_err(output_error)?;
@@ -875,8 +836,7 @@ fn cli(
     if opts.max_row_bytes.is_some() {
         program.preflight(opts, report)?;
     }
-    // Both the public executor and test adapters use this validation and exit handling.
-    let status = evaluate(&program, opts, report).map_err(|e| {
+    let status = serial_files(&program, opts, report).map_err(|e| {
         if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
         e
     })?;
@@ -884,7 +844,7 @@ fn cli(
 }
 
 // On success -e exposes the last emitted status (4 if there was no
-// result). Other invocations return 0 even after a serial resumption.
+// result). Other successful invocations return 0.
 #[total]
 fn command_status(exit_status: bool, last: i32) -> i32
     ensures requested { exit_status ≡ true → result ≡ last }
@@ -918,7 +878,7 @@ fn serial_files(program: &Program, opts: &Options, report: &mut Diagnostic) -> R
 fn main() {
     let mut opts = Options::default();
     let mut report = Diagnostic::new();
-    let result = opts.parse().map_err(|e| (2, e)).and_then(|_| cli(&opts, &mut report, &mut parallel::execute));
+    let result = opts.parse().map_err(|e| (2, e)).and_then(|_| cli(&opts, &mut report));
     finish(&opts, &report, result);
 }
 

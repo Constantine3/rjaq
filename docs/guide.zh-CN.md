@@ -77,13 +77,10 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 
 求值器支持流、递归定义、过滤器参数、词法作用域变量、解构、标签、条件表达式、
 路径表达式、更新、折叠和字符串插值。用 `-L`、`include` 和 `import` 指定模块搜索路径并加载模块。
-用 `-f` 执行过滤器文件。运行 `rjaq -n repl` 进入交互式求值环境，
-按 Ctrl-D 退出。如果用户缓存目录可用，交互会话会将命令追加到其中的 `jaq-history` 文件。
-缓存目录由 `XDG_CACHE_HOME` 指定，默认为 `$HOME/.cache`。终端行模式下，按上方向键再按回车键
-可调出上一条命令。此模式使用终端的行编辑功能，不提供 rustyline 的实时编辑界面。
+用 `-f` 执行过滤器文件。
 
-读写器支持扩展 JSON、原始记录、以 NUL 分隔的记录，以及 CBOR、CSV、TSV、logfmt、
-XML、TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法。
+读写器支持扩展 JSON、原始记录、以 NUL 分隔的记录，以及 CSV、TSV、logfmt、
+TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法。
 整数加、减、乘和取余运算可自动提升到任意精度。浮点运算使用 binary64。
 
 从 0.18.0 起，两个整数相除时，只要其中一个至少有 309 位十进制数字且除数非零，
@@ -120,24 +117,6 @@ printf '%s\n' "$row" | rjaq -c 'tocsv | ., (fromcsv | [., map(type)])'
 则保留字符串 `"-042"`。两者写出的 TSV 字节相同。
 
 [`--max-row-bytes N`](scripting.md#limit-the-size-of-a-csv-or-tsv-record) 在读取时逐条限制 CSV 或 TSV 记录的大小，按原始字节计数，不含末尾的 LF 或 CRLF。默认不限。
-
-### 构造 XML 文档类型声明
-
-从 0.18.0 起，`doctype.external` 会保留每个标识符两边的引号，例如
-`SYSTEM "example.dtd"`。可以使用单引号或双引号。读取器不会打开 DTD 文件，
-也不会展开实体引用。
-
-如果脚本构造的是 `PUBLIC One two three.dtd`，请从原始 XML 或生成程序中找回两个标识符。
-旧字符串可能表示 `PUBLIC "One two" "three.dtd"`，也可能表示
-`PUBLIC "One" "two three.dtd"`。写入器会拒绝未加引号的标识符。
-若原意是第一种，请传入以下 JSON。
-
-```sh
-printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd\""}}' '{"t":"x"}' |
-  rjaq --to xml .
-# <!DOCTYPE x PUBLIC "One two" "three.dtd">
-# <x/>
-```
 
 ### 查询可执行文件支持的选项
 
@@ -197,7 +176,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `plan` 表示读取策略，取值包括 `records`、`path`、`fields`、
   `direct`、`summary`、`events`、`projected-events` 和 `aggregate`。
 - 读取器可增量处理输入时，`streaming` 为真。普通整批读取、空输入模式、
-  `--from yaml`、XML 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
+  `--from yaml` 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
 - 首层分组表支持限制时，`group_limits` 为真，即使当前没有设置限制。
   使用 `-s` 时，`length` 和 `group_by(.k) | length` 都使用 `aggregate`，
   只有后者支持限制。
@@ -210,43 +189,6 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 （状态码 2）。其他输出选项仍会经过校验，但不影响计划的 JSON 格式。
 计划包含文件名，不包含过滤器源码或变量绑定值。
 
-### 为单个 JSON 文件请求工作线程
-
-尚未发布的候选版支持 `--threads N`。请把 1 至 8 的整数作为独立参数传入，
-用 ASCII 数字书写，允许前导零。多次指定且均有效时取最后一次。
-缺少参数、带正负号、带小数点或超出范围都会在读取输入前返回状态码 2。
-该选项没有短写形式。省略该选项或指定 `--threads 1` 时仍串行执行。
-
-把 `candidate` 设为[已校验的可执行文件](scripting.md#discover-an-option-before-running-a-script)路径。
-在仓库根目录先查看计划，再提取轨迹 ID。
-
-```sh
-"$candidate" --threads 4 --explain -M '.traceId' examples/ai/otel.jsonl
-"$candidate" --threads 4 -M '.traceId' examples/ai/otel.jsonl
-```
-
-只有显式请求工作线程时，`--explain` 才会多出 `threads` 对象。顶层的
-`plan` 仍表示读取策略。`threads` 中的 `requested` 是请求数，
-`cpu_limit` 是进程亲和性允许使用的逻辑 CPU 数，无法确定时为 `null`。
-`max_workers` 是工作线程数上限，不含调用线程。运行时不检查 cgroup 配额。
-内层的 `plan` 取值为 `serial` 或 `conditional`，`reason` 说明原因。
-第一条命令不会打开数据文件。即使计划允许有条件地并行处理，第二条命令也会串行读取这个小文件，
-按顺序输出五个 ID。
-
-- 启动工作线程需要单个至少 64 KiB 的普通文件。仍按原有 JSON 语法读取，允许一个值跨多行。
-  标准输入、管道、多个文件、其他格式以及 `-s`、`--stream` 和 `--seq` 均走串行路径。
-- 支持的过滤器包括 `.`、`.n`、`select(.ok) | .n`、`empty` 和 `"x" * .n`，
-  最后一种还可以接 `| length`。每条固定路径最多包含 32 个字符串键，合计不超过 4,096 字节。
-  用于重复的字符串字面量最多 4,096 字节。额外读取输入或将一条记录展开为多条结果时仍串行执行。
-- 使用带缓冲的标准输出写入 JSON，每级缩进最多 32 个空格。`-M` 可关闭自动着色。
-  彩色输出、`-e`、`-i`、`-o`、`--unbuffered` 和原始输出均走串行路径。
-  单独使用 `-j` 会选择原始输出。`-j --to json` 和 `--to json -j` 都保留 JSON 引号，省略末尾的 LF。
-- 工作线程数受请求数和可用 CPU 数共同限制。可用 CPU 少于 2 个或数量未知，或者软限制 `RLIMIT_AS`
-  和 `RLIMIT_DATA` 中有任一项有限或无法读取时，均按串行处理。若线程启动失败，
-  或工作线程的预算不足以处理记录或结果，调用线程会从首条未提交的记录开始串行处理，保持输出和报错顺序。
-
-使用工作线程可能增加耗时和内存占用。启用前请先查看[实测结果](ai-benchmarks.md#requesting-json-workers)。
-
 ### 在进程内存受限时启动
 
 Linux x86-64 候选版为 Rattle 的泛型类型和方法表预留 192 MiB 虚拟地址空间。
@@ -254,7 +196,7 @@ Linux x86-64 候选版为 Rattle 的泛型类型和方法表预留 192 MiB 虚�
 
 [启动测试](../tests/agent_cli.py)每次只把一项软限制设为 256 MiB，分别测试地址空间
 （`RLIMIT_AS`）和数据段（`RLIMIT_DATA`）。剩余的 64 MiB 还要容纳计入该限制的其他内存。
-测试检查 `--version`、简单的 JSON 查询、结构化输入错误，以及请求 `--threads 2` 时能否串行执行。
+测试检查 `--version`、标准输入与文件的字段查询，以及结构化输入错误。
 这些检查无法确定其他任务的最低内存需求。常驻内存和容器配额有各自的衡量方式。
 
 如果空间不足，Linux 仍可能无法加载程序，此时程序还来不及输出诊断。
@@ -410,10 +352,6 @@ printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
 rjaq 先在同一目录写入临时文件，成功后再替换目标文件。0.15.0 使用较短的临时文件名。
-
-从 0.19.0 起，写入 XML 文件时可在文件开头放一条声明，根元素前最多放一个 `DOCTYPE`。
-两者中任一个重复或位置错误，程序就会以状态码 2 退出，不创建或替换目标文件。
-标准输出和 `toxml` 仍允许输出片段。
 
 两个版本都把 `.data.csv` 识别为 CSV 文件。把下面的数组写入名为 `.csv` 的文件时，
 v0.14.0 发行版默认写入 `1,2`，v0.15.0 默认写入 `[1,2]`。
@@ -886,7 +824,7 @@ rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq 
 ## 适用范围
 
 [格式兼容性](compatibility.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
-改变或无法读回的 XJON、YAML、TOML 和 XML 数据。YAML 部分还介绍了末尾换行、
+改变或无法读回的 XJON、YAML 和 TOML 数据。YAML 部分还介绍了末尾换行、
 长键和多文档中锚点的作用域。
 
 本项目面向 x86-64 Linux 上的 jaq 命令行工具。Rust 库 API 和浏览器交互环境是上游的独立产品。

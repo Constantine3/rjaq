@@ -158,8 +158,12 @@ history into a temporary repository for this check. Missing history or a
 mismatch fails the check. A push to `main` uses the previous tip. A manual
 run uses the first parent.
 For example, 66/1109 and 66/1110 both display as 5.95%, but the latter
-is smaller. Adding clauses to one function still counts it once.
-Refreshing the declaration baseline cannot clear a decrease. Specify a
+is smaller. Adding clauses to one function still counts it once. For a complete
+feature removal, [the retirement list](../scripts/retention.py) enumerates deleted
+modules, individual declarations, tests and semantic rules. CI reports the original
+counts, excludes only that transition and compares the retained production code.
+Removing a test from any other feature or partially removing the modules still
+triggers review or failure. Refreshing the declaration baseline cannot clear a decrease. Specify a
 meaningful guarantee on a real caller path and test that a wrong result
 fails the proof. Compare a committed local merge with its first parent
 using two levels of history. Source-only checks still work without Git.
@@ -211,7 +215,6 @@ range checks, but violates `year_start`.
 | [Group reservations](../src/aggregate/budget.rt) | Verify remaining capacity and exact totals after shrinking, replacing or growing a reservation. Growth preserves other charges up to `usize::MAX` and saturates above it. An old charge larger than the total yields the new charge |
 | [Stream quotas](../src/quota.rt) | Limit and skip emissions, exhaustion and progress |
 | [Unicode](../src/unicode.rt) | Hexadecimal decoding, UTF-16 surrogate validation and scalar reconstruction |
-| [CBOR](../src/cli_formats/cbor/width.rt) | Header width round trips, reserved markers and [bignum conversion](../src/cli_formats/cbor/digits.rt) |
 | [Text formats](../src/cli_formats/text/scalar_rules.rt) | YAML indentation and TOML Unicode escape bounds |
 | [Encoding](../src/builtins/encoding.rt) | Base64 block and alphabet round trips, URI hex pairs |
 | [Regex](../src/builtins/progress.rt) | Forward progress after empty matches and disjoint [word boundaries](../src/builtins/regex.rt) |
@@ -242,17 +245,6 @@ check that rejected queries leave stdin unread. Static eligibility cannot
 predict peak RSS, available disk space or the result on arbitrary data.
 [Streaming tests](../tests/streaming.py) cover output, diagnostics and recovery.
 
-For the unreleased candidate, the [worker count contract](../src/parallel/dispatch.rt)
-proves that requests outside 2 through 8 or fewer than 2 available CPUs give
-zero workers. Otherwise it returns the smaller count. The proof assumes the
-supplied counts. Runtime checks can still select serial execution.
-The [coordinator](../src/parallel.rt) limits each worker to one outstanding
-batch of at most 64 records. It uses a 512 KiB input window and divides a
-separate 512 KiB reply budget among workers. Copies, parsed values, stacks
-and serial fallback can raise RSS above these budgets. [Native tests](../src/parallel/tests.rt)
-exercise delayed replies and ordered commit. The [CLI replay](../tests/jsonl_order.md)
-checks actual thread starts, failure handling and output order.
-
 ### Limits of the proofs
 
 The guarantees depend on [Rattle’s assumptions and known limitations](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md),
@@ -277,7 +269,7 @@ The `--reference` option selects the jaq development suite used for local verifi
 ```
 
 The release suite compares stream filters, JSON text sequences and scripting
-options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
+options with jq. It also checks 256 jaq filter signatures on 2,156 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
@@ -333,12 +325,11 @@ exit 5 with empty standard output. Verify the behavior directly. An early
 
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
-adapted integration tests, the REPL and the manual. It also checks all
-262 filter signatures across 235 names for name and arity resolution.
-[Runtime comparisons](../tests/filters.py) exercise 261 signatures on 2,183
-inputs against the pinned reference. The upstream Expect script runs
-the remaining interactive `repl/0` filter. The full run requires Make,
-Expect, Rust and jotdown. The driver writes the upstream case report to
+adapted integration tests and the manual. It also checks all 257 retained
+signatures across 230 names and rejects five retired signatures.
+[Runtime comparisons](../tests/filters.py) exercise 257 signatures on 2,149
+inputs against the pinned reference. The full run requires Make, Rust and
+jotdown. The driver writes the upstream case report to
 `out/upstream/results.jsonl`.
 
 ```sh
@@ -347,8 +338,8 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./bazel-bin/rjaq --run-tests out/upstream/manual.tests
 ```
 
-The full inventory comprises 716 integration and REPL checks, 579 manual
-examples, 100 shell commands and 133 supplemental CLI probes. Only the
+The full inventory comprises 652 integration checks, 575 manual
+examples, 96 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
 The documentation build and the individual shell examples use Bash as
@@ -356,7 +347,7 @@ The documentation build and the individual shell examples use Bash as
 GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
-directory, checks all 1,528 cases and 1,078 distinct tests against the
+directory, checks all 1,456 cases and 1,064 distinct tests against the
 pinned inventory and CLI SHA-256, then replays the generated manual with
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.
@@ -739,8 +730,8 @@ You can also run each step separately to diagnose a failure.
 
 - `./scripts/ci.sh verify` checks the Rattle verdicts for the executable and
   test harness, runs native, CLI and seeded [differential tests](../tests/differential.py),
-  and checks the pinned jaq inventory. The upstream driver compares 2,183
-  inputs across 261 signatures and 234 names once, checking the signatures
+  and checks the pinned jaq inventory. The upstream driver compares 2,149
+  inputs across 257 signatures and 230 names once, checking the signatures
   against the pinned source. A standalone `./scripts/test.sh --reference`
   still runs the filter comparisons. Set `JAQ_SOURCE` to reuse a local
   clone or `JAQ_REFERENCE` to reuse a matching reference binary.

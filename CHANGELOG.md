@@ -8,6 +8,30 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking change**. Remove the interactive `repl` filter and history
+  writer. Run a single expression with `rjaq -n '1 + 2'` or save filters
+  and use `rjaq -f query.jq data.json`. Existing `jaq-history` files are left
+  untouched. A user-defined `repl` still works.
+
+- **Breaking change**. Remove CBOR input, output, `fromcbor` and `tocbor`.
+  Convert CBOR records to JSON Lines before querying them and convert back
+  separately if needed. Use an explicit mapping for binary values or non-text
+  keys. Replace `--from cbor` and `--to cbor`. Files named `.cbor` now use
+  the JSON default. For the upgrade test, use `--case file-edit` in place
+  of `--case cbor-edit`.
+
+- **Breaking change**. XML input, output, `fromxml` and `toxml` have been
+  removed. Convert XML to JSON before invoking rjaq, query the converted
+  document with `rjaq -c '.' data.json`, then convert the result separately
+  if needed. The `.xml` and `.xhtml` extensions now use the JSON default.
+  Replace `--from xml` and `--to xml` in scripts before upgrading.
+- **Breaking change for beta builds**. Remove `--threads` and the optional
+  JSON worker pool. Drop `--threads N` from scripts, including `--threads 1`.
+  Use `rjaq -c '.n' logs.jsonl` to read in order on one core. Read the
+  top-level `plan` in `--explain` and stop checking `threads` or `max_workers`.
+  The option now fails with status 2 before reading input. The grouping
+  memory budget and spill options are unchanged.
+
 - Benchmark plans now accept only jq, jaq, gojq, qj, sjq and DuckDB. Regenerate
   local plans without `--extra` and remove other entries from private path maps.
   Keep old comparisons with their original inputs and programs. See the
@@ -54,20 +78,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 - Release rehearsals now stage the binary, `SHA256SUMS` and `verification.zip` for publication. Update download scripts to use the archive and its `verification_sha256` digest, and remove any PDF steps.
 
-- Request up to eight workers for one regular JSON file with
-  [`--threads N`](docs/guide.md#request-workers-for-one-json-file). The default and
-  `--threads 1` stay serial. `--explain` describes eligibility without reading the input.
-  Check the [timing and memory costs](docs/ai-benchmarks.md#requesting-json-workers)
-  before opting in. The Linux x86-64 executable grew by 222,600 bytes.
-
 - With `--no-spill`, grouped conditional counts can release unused sort
   slots. In the [three-key example](docs/ai-benchmarks.md#keeping-space-for-conditional-counts),
   raising the budget from 343 to 344 bytes now preserves the result.
   Shrinking a buffer can incur an extra allocation.
-
-- Before this option, the serial Linux x86-64 development
-  build grew by 4,792 bytes while sharing validation with the
-  [internal worker tests](docs/ai-benchmarks.md#timing-ordered-jsonl-workers).
 
 ## [v0.19.0](https://github.com/Constantine3/rjaq/releases/tag/v0.19.0) · 2026-12-30
 

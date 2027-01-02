@@ -14,6 +14,7 @@ import subprocess
 PACKAGES = ("jaq-core", "jaq-std", "jaq-json", "jaq-fmts", "jaq-all", "jaq")
 EXPECTED_NAMES = 235
 EXPECTED_SIGNATURES = 262
+RETIRED = {("fromxml", 0), ("toxml", 0), ("fromcbor", 0), ("tocbor", 0), ("repl", 0)}
 
 NATIVE = re.compile(r'\("([@\w]+)",\s*(f|vf|vv|v)\(([0-9]*)\),')
 MATH = re.compile(r'(?:rename\("([\w]+)",\s*)?math::([if]+)_[if]+!\((\w+)\)')
@@ -70,10 +71,13 @@ def check(candidate, source):
     # otherwise silently accept every probe, even with an empty registry.
     probe(candidate, "rjaq_registry_undefined_filter", 1, False)
     probe(candidate, "length", 1, False)
+    if RETIRED - inventory:
+        raise AssertionError(f"unknown retired signatures: {RETIRED - inventory}")
     for name, arity in sorted(inventory):
-        probe(candidate, name, arity, True)
-    print(f"{candidate} resolved {len(inventory)} signatures across {len(names)} names "
-          "and rejected an unknown filter and a wrong arity")
+        probe(candidate, name, arity, (name, arity) not in RETIRED)
+    kept = inventory - RETIRED
+    print(f"{candidate} resolved {len(kept)} signatures across {len({n for n, _ in kept})} names "
+          f"and rejected {len(RETIRED)} retired signatures, an unknown filter and a wrong arity")
 
 
 if __name__ == "__main__":

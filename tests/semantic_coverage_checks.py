@@ -118,7 +118,7 @@ class Bindings(unittest.TestCase):
                     if kind:
                         row[kind] = binding
             rules = sc.inventory(data(doc), SOURCES)
-            self.assertEqual((sc.count(rules), len(rules)), (count, 13))
+            self.assertEqual((sc.count(rules), len(rules)), (count, 12))
 
     def test_inventory_is_not_an_attestation(self):
         for change in [
@@ -256,7 +256,7 @@ class Bindings(unittest.TestCase):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
         rules = sc.inventory(inputs, source)
-        for key in (*sc.COMPOSITIONS, "jq.map", "jq.update", "rjaq.stream", "rjaq.planner", "rjaq.parallel"):
+        for key in (*sc.COMPOSITIONS, "jq.map", "jq.update", "rjaq.stream", "rjaq.planner"):
             self.assertTrue(rules[key].full)
         for file, old, new in [
             (sc.REPLAY, r"b'[0,1,2]\n', b'[2,2]\n'", r"b'[0,1,2]\n', b'[2]\n'"),
@@ -377,7 +377,7 @@ class Bindings(unittest.TestCase):
     def test_local_binding_adapters(self):
         # The recursive Env references are outside the AnTT model. Check the
         # actual producer of frames and both consumers of the dispatch packet
-        # independently of the 13 scored entries.
+        # independently of the 12 scored entries.
         sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
         declarations = {}
         sc.rt.inventory_sources(sources, declarations=declarations)
@@ -483,48 +483,6 @@ class Bindings(unittest.TestCase):
                 target[file] = target[file].replace(old.encode(), new.encode())
                 with self.assertRaises(ValueError):
                     sc.inventory(changed, src)
-
-    def test_ordered_worker_chain(self):
-        sources = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "src").rglob("*.rt")}
-        inputs = {p: (ROOT / p).read_bytes() for p in sc.INPUTS}
-        path = "src/parallel.rt"
-        for file, old, new in [
-            ("src/parallel/worker.rt", "first: job.first", "first: 1"),
-            ("src/parallel/worker.rt", "reply.resume = Some(Resume::Budget)", "reply.resume = None"),
-            ("src/parallel/worker.rt", "reply.records.push((bytes, last, end))", "reply.records.push((bytes, last, 0))"),
-            ("src/parallel/worker.rt", "reply.resume = Some(reason); break;", "reply.resume = Some(reason); continue;"),
-            (path, "Step::Serial => { end = true; self.stats.resume = Some(Resume::Window);",
-             "Step::Serial => { end = true; self.stats.resume = None;"),
-            (path, "pool.get(index)", "pool.get(0)"),
-            (path, "out.write_all(bytes)", "out.write_all(&[])"),
-            (path, "ranges.commit(number)", "ranges.commit(1)"),
-            (path, "if *status != 4", "if *status == 4"),
-            (path, "reply.first, &reply.records", "1, &reply.records"),
-            (path, "retire(&mut ring, &mut self.stats.resume, reply.resume)",
-             "retire(&mut ring, &mut self.stats.resume, None)"),
-            (path, "finish(last, self.stats.resume", "finish(4, self.stats.resume"),
-            (path, "ranges.into_serial()", "other.into_serial()"),
-            ("src/json/ranges.rt", "after.head ≡ before.head + n", "after.head ≡ before.end"),
-            ("src/json/ranges.rt", "ensures numbered {", "ensures other {"),
-            ("src/json/ranges.rt", "ensures suffix {", "ensures other {"),
-            ("src/parallel/tests.rt", "request.stats.later_error", "request.stats.resume"),
-            (sc.SPECS, "commit c number row.2 (Ok tt)", "commit c 0 row.2 (Ok tt)"),
-            (sc.MODEL, "batch i ++ ordered batch rest suffix", "ordered batch rest suffix ++ batch i"),
-            (sc.BRIDGE, "commit c n row.2 (Ok tt) d", "commit c 1 row.2 (Ok tt) d"),
-            (sc.BRIDGE, "let cut = exact-cut parse", "let cut = other parse"),
-            (sc.BRIDGE, "let actual = parallel-handoff byte-result", "let actual = other byte-result"),
-            (sc.REPLAY, "live != tasks", "live < 1"),
-            (sc.REPLAY, "((1, 1), (2, 3))", "((1, 1), (1, 1))"),
-            (sc.REPLAY, "@window@", "short"),
-            (sc.REPLAY, 'b"x" * 524288', 'b"x" * 1'),
-        ]:
-            data, src = inputs.copy(), sources.copy()
-            changed = src if file in src else data
-            with self.subTest(file=file, edit=old):
-                self.assertIn(old.encode(), changed[file])
-                changed[file] = changed[file].replace(old.encode(), new.encode())
-                with self.assertRaises(ValueError):
-                    sc.inventory(data, src)
 
     def test_catch_witnesses(self):
         self.check_witness_edits(sc.check_catch_witnesses, ("catch-success", "catch-error", "catch-break"), [
@@ -782,8 +740,6 @@ class Controls(unittest.TestCase):
             ("stream", "serial_records-records-preserved"),
             ("planner", "planner-constant_default-returns-clause-independent"),
             ("path-key", "json-retain_path_key-returns-clause-selected"),
-
-            ("parallel", "parallel-take_oldest-returns-clause-order"),
         ]:
             proof = symbol + " g it =\n    grind_qf\nother x = grind_qf\n"
             failure = "error: `grind_qf` finds no proof\n  --> proofs/Lib.antt:2:5\n"
@@ -865,7 +821,7 @@ def checkout(root):
                 self.assertNotIn("Verified semantic", result.stdout)
             return result.stdout
 
-        self.assertIn("Semantic candidates: 2/13", run("--check"))
+        self.assertIn("Semantic candidates: 2/12", run("--check"))
         self.assertEqual(sorted(json.loads(run("--json"))["candidates"]), ["jq.empty", "jq.identity"])
         core = ("--core", "./bazel-bin/rjaq")
         tool = b'#!/bin/sh\nif [ "$2" != empty ]; then cat; fi\n'
@@ -876,7 +832,7 @@ def checkout(root):
         self.put("bazel-bin/rjaq.tests.test-list", tests)
         log = b"ok rjaq::eval::identity_preserves_input_and_signal\nok rjaq::eval::empty_skips_the_consumer\n2 passed, 0 failed\n"
         self.put("bazel-testlogs/rjaq_test/test.log", log)
-        self.assertIn("Verified semantic rules: 2/13", run(*core))
+        self.assertIn("Verified semantic rules: 2/12", run(*core))
         for file, bad in [
             ("bazel-bin/rjaq.verdict", b"wrong"),
             ("bazel-bin/rjaq_test_harness.verdict", b"wrong"),
@@ -918,7 +874,7 @@ def checkout(root):
         history.base = history.commit(without, "old")
         tip = history.commit(full, "proof", history.base)
         merged = history.commit(full, "test", history.base, tip)
-        self.assertIn("1/13 -> 2/13", history.event(history.base, tip, merged).stdout)
+        self.assertIn("1/12 -> 2/12", history.event(history.base, tip, merged).stdout)
         # The final tree matches the base but has lost a proof supplied by
         # the first reviewed member. Comparing only the PR base would pass.
         revert = history.commit(without, "drop", tip)
@@ -952,7 +908,7 @@ def checkout(root):
             self.assertEqual(run.returncode, int(lost), run)
             if not lost:
                 self.assertIn("Semantic candidates against", summary.read_text())
-                self.assertIn("0/13 -> 2/13", summary.read_text())
+                self.assertIn("0/12 -> 2/12", summary.read_text())
             return run.stderr + run.stdout
 
         git("init", "--quiet")
@@ -964,7 +920,7 @@ def checkout(root):
         self.put(sc.REPLAY, REPLAY)
         self.put(sc.MUTATIONS, data()[sc.MUTATIONS])
         first_tree = revision(old)
-        self.assertIn("0/13 -> 2/13 (0.00% -> 15.38%, +2 rules, +15.38 percentage points)",
+        self.assertIn("0/12 -> 2/12 (0.00% -> 16.67%, +2 rules, +16.67 percentage points)",
                       compare(old, first_tree))
         lost = deepcopy(MANIFEST)
         first(lost).pop("proof")

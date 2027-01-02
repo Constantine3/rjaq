@@ -2,18 +2,18 @@
 
 [<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
 
-## Highest priority · jq semantics in AnTT
+## Highest priority · jq compatibility
 
 [100% jq feature and syntax compatibility](compatibility.md#jq-compatibility-policy) governs every workstream.
 Check [observed disagreements](semantics.md#checking-the-target) against official jq
 and investigate [upstream bugs](compatibility.md#upstream-bugs) before adopting a rule.
-[Project #812](https://github.com/Constantine3/rjaq/issues/812) uses the jq subset formalized by the author of jaq as a model.
+[Project #812](https://github.com/Constantine3/rjaq/issues/812) uses a formal model as supporting evidence. New semantic proofs are paused until jq discrepancies are resolved. The default memory safety proof stays enabled.
 The production proofs cover `.`, `empty`, ordered concatenation, pipes, `map` on finite arrays,
 branching replay of finite `reduce`, updates at fixed nonnegative array indices,
 terminating nullary self-calls in tail position and ordinary `try … catch`.
-The execution proofs cover serial evaluation on finite JSON input, single-field projection
-with a constant default and ordered worker publication with serial fallback.
-[Proof coverage of the model](semantics.md) is 12/13 (92.31%). The denominator covers 10 language rules and 3 execution strategies.
+The execution proofs cover serial evaluation on finite JSON input and single-field projection
+with a constant default.
+[Proof coverage of the model](semantics.md) is 11/12 (91.67%). The denominator covers 10 language rules and 2 execution strategies.
 CI counts complete production proofs after AnTT and regression checks. [Function contracts · #547](https://github.com/Constantine3/rjaq/issues/547) are measured separately.
 
 ## Current release
@@ -30,22 +30,23 @@ cover file safety, diagnostics, numeric results and grouping limits.
 
 ## Next release
 
-**Second priority · Ordered multicore execution.** Review worker changes and parity checks after the formal verification work above.
-
-[0.20.0 · Ordered JSONL processing · #302](https://github.com/Constantine3/rjaq/issues/302) proposes faster single-core field selection,
-then opt-in parallel processing that preserves output and error order. Serial processing would remain the default.
+The 0.20.0 beta plan focuses on [JSONL processing · #302](https://github.com/Constantine3/rjaq/issues/302).
+Remove experimental worker execution, correct jq differences and measure
+[single-core field selection · #305](https://github.com/Constantine3/rjaq/issues/305) and
+buffered writes. Keep first-result latency, total time and peak memory visible.
 
 ## Proposals
 
-[0.21.0 · Agent output limits · #564](https://github.com/Constantine3/rjaq/issues/564) proposes separate limits on results and encoded bytes.
-An empty string can produce one result and zero bytes, while a single large result can exhaust an agent's byte budget.
+For [0.21.0 · Agent output limits · #564](https://github.com/Constantine3/rjaq/issues/564),
+plan a byte limit that preserves whole results, streaming field summaries, opt-in
+environment isolation and more specific errors.
 
 ## Formal verification
 
 [PR #558](https://github.com/Constantine3/rjaq/pull/558) added a production contract inventory.
 Required checks and release verification compare declarations against a reviewed baseline.
-For each [tracked rule · #547](https://github.com/Constantine3/rjaq/issues/547),
-[prove the production code and show that Rattle rejects a specific defect](development.md#review-rattle-contracts).
+Retain the [tracked guarantees · #547](https://github.com/Constantine3/rjaq/issues/547)
+and [tests that reject defects](development.md#review-rattle-contracts) for supported features.
 
 ## Contributing, checks and releases
 
@@ -72,13 +73,8 @@ These goals can ship independently across 0.x releases. Open an issue when a cha
   and [differences from pinned jaq and jq](compatibility.md).
 - Document compatibility changes, deprecations, maintenance releases, tested
   platforms, toolchain revisions and regression reporting.
-- Extend Rattle contracts for parser state, field selection and aggregation.
-  Keep the [development guide](development.md#formal-verification-with-rattle) explicit about which properties have proofs
-  and which rely on tests.
-- Measure bootstrap and proof times separately. Revisit
-  macOS and Linux ARM64 once a verified toolchain is available. Record
-  build, proof, test and installation results before adding platform support.
-- Further ideas include incremental parsing for other input formats and REPL editing and completion.
+- Keep the [development guide](development.md#formal-verification-with-rattle) explicit about which properties have proofs
+  and which rely on tests. Measure bootstrap and proof times separately.
 
 ## Released milestones
 

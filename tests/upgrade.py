@@ -93,43 +93,45 @@ def record_io_case():
     return Case("record-io", args, b"", Result(2, b"[1]\n", files=files, events={"stderr": [error]}), files)
 
 
-def cbor_edit_cases():
-    # Pin both the writer bytes and the complete LF-delimited item sequence.
-    # JSON 1 + LF is also two valid CBOR integers, -18 and 10.
-    source = "n.cbor"
-    original = {source: b"\x01"}
+def file_edit_cases():
+    # A CSV writer and JSON reader can both succeed while changing the
+    # record shape. Check every byte and the complete readback sequence.
+    source = "n.json"
+    original = {source: b" [1] [2]"}
     modes = {source: 0o640}
+    arrays, numbers = b"[1]\n[2]\n", b"1\n2\n"
     for name, flag in (("short", "-i"), ("long", "--in-place")):
-        for writer, options, data, items in [
-            ("default", [], b"1\n", b"-18\n10\n"),
-            ("from", ["--from", "cbor"], b"1\n", b"-18\n10\n"),
-            ("to", ["--to", "cbor"], b"\x01", b"1\n"),
+        for writer, options, data in [
+            ("default", [], arrays),
+            ("from", ["--from", "json"], arrays),
+            ("to", ["--to", "csv"], numbers),
         ]:
             args = ["-c", flag, *options, ".", source]
             files = {source: data}
-            read = Result(0, items, files=files, modes=modes)
-            yield Case(f"cbor-edit-{name}-{writer}", args, b"",
+            read = Result(0, data, files=files, modes=modes)
+            yield Case(f"file-edit-{name}-{writer}", args, b"",
                        Result(0, files=files, modes=modes, readback=read),
                        original, initial_modes=modes, readback=["-c", ".", source])
 
-            # The first item can already have reached the staging file.
-            broken = {source: b"\x01\x18"}
-            event = dict(kind="diagnostic", category="input", file=source, status=5, code="invalid_input")
-            yield Case(f"cbor-edit-{name}-{writer}-truncated", ["--json-errors", *args], b"",
+            # The first record may already have reached the staging file.
+            broken = {source: b"[1]\n["}
+            event = dict(kind="diagnostic", category="input", file=source, line=2, byte=1,
+                         status=5, code="invalid_input")
+            yield Case(f"file-edit-{name}-{writer}-truncated", ["--json-errors", *args], b"",
                        Result(5, files=broken, modes=modes, events={"stderr": [event]}),
                        broken, initial_modes=modes)
 
     for dest, writer, data, reader in [
-        ("sink.cbor", None, b"\x01", []),
-        ("sink.json", None, b"1\n", []),
-        ("sink.json", "cbor", b"\x01", ["--from", "cbor"]),
-        ("sink.cbor", "json", b"1\n", ["--from", "json"]),
+        ("sink.csv", None, numbers, []),
+        ("sink.json", None, arrays, []),
+        ("sink.json", "csv", numbers, ["--from", "csv"]),
+        ("sink.csv", "json", arrays, ["--from", "json"]),
     ]:
         options = ["--to", writer] if writer else []
         files = {**original, dest: data}
         permissions = {**modes, dest: 0o600}
-        read = Result(0, b"1\n", files=files, modes=permissions)
-        yield Case(f"cbor-edit-{dest}-{writer or 'auto'}", ["-c", "-o", dest, *options, ".", source], b"",
+        read = Result(0, arrays, files=files, modes=permissions)
+        yield Case(f"file-edit-{dest}-{writer or 'auto'}", ["-c", "-o", dest, *options, ".", source], b"",
                    Result(0, files=files, modes=permissions, readback=read),
                    original, initial_modes=modes, readback=["-c", *reader, ".", dest])
 
@@ -461,8 +463,8 @@ def main():
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="fresh report directory")
     record_io = record_io_case()
-    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery", record_io.name, "cbor-edit"],
-                        help="replay one case or the opt-in cbor-edit group (record-io is also opt-in)")
+    parser.add_argument("--case", choices=[c.name for c in cases()] + ["discovery", record_io.name, "file-edit"],
+                        help="replay one case or the opt-in file-edit group (record-io is also opt-in)")
     parser.add_argument("--discovery", choices=["neither", "before", "after", "both"],
                         help="check --capabilities, requiring an inventory on the specified sides")
     parser.add_argument("--current-inventory", action="store_true",
@@ -506,8 +508,8 @@ def main():
                     raise ValueError(f"{side}: {requirement} silent success from --check -n true{detail}")
             build["agent_cli"] = observed
         args.output.mkdir(parents=True, exist_ok=False)
-        if args.case == "cbor-edit":
-            selected = cbor_edit_cases()
+        if args.case == "file-edit":
+            selected = file_edit_cases()
         elif args.case == record_io.name:
             selected = [record_io]
         else:
