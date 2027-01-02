@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `from_entries` and `with_entries` now read jq's key aliases in order
+  (`key`, `Key`, `name`, `Name`) and use `Value` only when `value` is absent.
+  Missing or non-string JSON keys now fail. Use `map(.key |= tostring) | from_entries`
+  for numeric keys and `with_entries(.key |= tostring)` to turn array
+  positions into object names. Use `map(f)` to keep an array.
+
 - Check the `-i` and `-o` [rename condition](docs/semantics.md#replacing-a-file-after-a-successful-write)
   in Rattle. A failed write, flush or mode copy blocks that replacement.
   Earlier files stay committed. A successful `-e` edit can still exit 1 or 4.

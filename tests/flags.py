@@ -55,7 +55,7 @@ class Flags(unittest.TestCase):
     def test_with_entries_finishes_reading_before_conversion(self):
         q = ('{a:1,b:2}|[try with_entries(if .key=="a" then 5 else input end) '
              'catch .,[inputs]]')
-        self.check(["-nc", q], b"4 5 6", b'["cannot index 5 with \\"key\\"",[5,6]]\n')
+        self.check(["-nc", q], b"4 5 6", b'["Cannot index number with string (\\"key\\")",[5,6]]\n')
 
     def test_nested_quantifier_leaves_unneeded_input_unread(self):
         q = '[any((input,error("unread"));first((.,input|select(.)))),input]'

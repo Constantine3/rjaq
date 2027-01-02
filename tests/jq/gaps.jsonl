@@ -122,7 +122,6 @@
 ["jq.test:1629", "exit", 5]
 ["jq.test:1629", "stdout", ""]
 ["jq.test:1629", "stderr", "jq: error (at <stdin>:1): cannot calculate \"abc\" * NaN\n"]
-["jq.test:1717", "stdout", "{\"a\":1,null:null}\n"]
 ["jq.test:1733", "exit", 5]
 ["jq.test:1733", "stdout", ""]
 ["jq.test:1733", "stderr", "jq: error (at <stdin>:1): cannot index [0,1,2] with NaN\n"]
