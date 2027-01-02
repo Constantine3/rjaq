@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `label` and `try` can select paths for assignment. A local `break`
+  leaves earlier selections intact. A selector's `catch` handles errors
+  raised while selecting, including failed field access. To handle errors
+  from the replacement too, put `try` around the entire assignment.
+  Invalid path errors now show a bounded preview of the result.
+
 - **Breaking** — `first(g)`, `limit(n; g)`, `skip(n; g)` and `nth(n; g)`
   can select an assignment target. They stop reading the generator when
   the selection is complete. `last(g)` retains the final
