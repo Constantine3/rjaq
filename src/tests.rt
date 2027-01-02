@@ -2304,6 +2304,11 @@ fn encoded_template_parts_can_split_a_code_point() {
     check(
         r#"@base64d "\(.[0])\(.[1])" | [.,@base64,utf8bytelength]"#,
         r#"["6Q==","m6o="]"#,
+        &[r#"["���","77+977+977+9",9]"#],
+    );
+    check(
+        r#""\(.[0]|decode_base64)\(.[1]|decode_base64)" | [.,@base64,utf8bytelength]"#,
+        r#"["6Q==","m6o="]"#,
         &[r#"["雪","6Zuq",3]"#],
     );
     check(r#"@uri "key=\(.)&v=\(1)""#, r#""/雪 +""#, &[r#""key=%2F%E9%9B%AA%20%2B&v=1""#]);

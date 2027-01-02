@@ -1590,14 +1590,15 @@ class Flags(unittest.TestCase):
             ("QQ==A", "length"), ("QQ==!!!!", "padding"), ("!A=A", "padding"),
             ("Q!==", "character"), ("QR==", "padding"), ("QUJDQUJ=", "padding"),
         ]:
-            self.check(["-c", 'try format("base64d") catch .'], json.dumps(encoded).encode(),
+            self.check(["-c", 'try decode_base64 catch .'], json.dumps(encoded).encode(),
                        f'"invalid base64 {error}"\n'.encode())
 
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "saved"
             dest.write_bytes(b"previous\n")
             for decode in ("@base64d", "decode_base64", 'format("base64d")', "fromyaml"):
-                data = b'"!!binary QUJDQR=="' if decode == "fromyaml" else b'"QUJDQR=="'
+                data = {"fromyaml": b'"!!binary QUJDQR=="', "decode_base64": b'"QUJDQR=="'}.get(
+                    decode, b'"QQ==QQ=="')
                 self.check(["-c", "-o", dest, decode], data, status=5)
                 self.assertEqual(dest.read_bytes(), b"previous\n")
 

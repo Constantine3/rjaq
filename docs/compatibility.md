@@ -54,6 +54,15 @@ Keep every mismatch visible in strict mode. Neither a suspected nor a confirmed
 bug counts as a match or licenses a broader exception. Never rewrite a recording,
 add an exemption or weaken a proof to make the comparison pass.
 
+On `"YQ==YmM="`, `jq -r '@base64d'` in 1.8.2 prints only `a` and
+succeeds. rjaq follows [the upstream correction](https://github.com/jqlang/jq/pull/3730)
+and reports a malformed payload with status 5. Decode each field separately.
+For malformed UTF-8, jq 1.8.2 can also discard a valid byte after a truncated
+sequence. On `"6WE="` rjaq keeps the final `a`, as in the
+[upstream decoder](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/src/jv_unicode.c#L57-L68).
+The [CLI tests](../tests/agent_cli.py) check both observations. Use the
+explicit `decode_base64` filter when the decoded bytes are binary.
+
 For `printf '2\n0\n3\n' | jq -c '6 / .'`, jq 1.8.2 prints both valid
 results and reports the division error, but a later success hides the
 failure status. [The upstream correction](https://github.com/jqlang/jq/pull/3753)

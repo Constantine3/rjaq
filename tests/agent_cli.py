@@ -480,6 +480,29 @@ class AgentCLI(unittest.TestCase):
                         self.assertEqual(set(dest.parent.iterdir()), {dest})
                         dest.unlink()
 
+    def test_base64_padding_cannot_hide_another_payload(self):
+        for query in ("@base64d", 'format("base64d")'):
+            for encoded, old in [("YQ==YmM=", b"a\n"), ("=YWJj", b"\n"), ("YW=Jj", b"a\n")]:
+                with self.subTest(query=query, encoded=encoded):
+                    args = ["-r", query]
+                    data = (json.dumps(encoded) + "\n").encode()
+                    result = run(self.program, args, data)
+                    self.assertEqual((result.returncode, result.stdout), (5, b""))
+                    self.assertIn(b"is not valid base64 data", result.stderr)
+                    # jq 1.8.2 silently drops the suffix before jqlang/jq#3730.
+                    if self.jq:
+                        ref = run(self.jq, args, data)
+                        self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, old, b""))
+            # An incomplete UTF-8 sequence must not consume the ASCII byte after it.
+            data = b'"6WE="\n'
+            result = run(self.program, ["-r", query], data)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "�a\n".encode(), b""))
+            if self.jq:
+                ref = run(self.jq, ["-r", query], data)
+                self.assertEqual((ref.returncode, ref.stdout, ref.stderr), (0, "�\n".encode(), b""))
+        raw = run(self.program, ["-r", "decode_base64"], data)
+        self.assertEqual((raw.returncode, raw.stdout, raw.stderr), (0, b"\xe9a\n", b""))
+
     def test_uri_escape_boundaries(self):
         cases = [
             ("%2f", b"/"), ("%2F", b"/"), ("%aB%00%FF", b"\xab\x00\xff"),
