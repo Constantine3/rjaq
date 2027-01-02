@@ -1788,9 +1788,13 @@ def main():
             controls = subprocess.run([sys.executable, ROOT / MUTATIONS], check=True,
                                       text=True, stdout=subprocess.PIPE)
             rejected = controls.stdout.splitlines()
-            expected = [f"{rule}/{case}" for rule in candidates for case in CONTROLS[rule]]
+            # Partial bindings still promise their local postconditions.
+            # Keep their compiling counterexamples out of the coverage numerator.
+            bound = candidates + partial
+            require(all(CONTROLS.get(rule) for rule in bound), "missing AnTT control specification")
+            expected = [f"{rule}/{case}" for rule in bound for case in CONTROLS[rule]]
             expected.extend(LOCAL_CONTROLS)
-            require(all(CONTROLS[rule] for rule in candidates) and sorted(rejected) == sorted(expected),
+            require(sorted(rejected) == sorted(expected),
                     "missing, duplicate or unexpected AnTT negative control")
             require(verdict(args.core) == cli and verdict(ROOT / "bazel-bin/rjaq_test_harness") == harness,
                     "executable changed during semantic controls")

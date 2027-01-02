@@ -850,6 +850,15 @@ def checkout(root):
         log = b"ok rjaq::eval::identity_preserves_input_and_signal\nok rjaq::eval::empty_skips_the_consumer\n2 passed, 0 failed\n"
         self.put("bazel-testlogs/rjaq_test/test.log", log)
         self.assertIn("Verified semantic rules: 2/12", run(*core))
+        partial = deepcopy(MANIFEST)
+        first(partial)["partial"] = first(partial).pop("proof")
+        self.put(sc.RULES, data(partial)[sc.RULES])
+        self.assertIn("Verified semantic rules: 1/12", run(*core))
+        # A narrower claim must retain its existing negative controls.
+        self.put(sc.MUTATIONS, data()[sc.MUTATIONS].partition(b"\n")[2])
+        run(*core, fail=True)
+        self.put(sc.MUTATIONS, data()[sc.MUTATIONS])
+        self.put(sc.RULES, data()[sc.RULES])
         for file, bad in [
             ("bazel-bin/rjaq.verdict", b"wrong"),
             ("bazel-bin/rjaq_test_harness.verdict", b"wrong"),
