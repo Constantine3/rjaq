@@ -54,12 +54,10 @@ declare_filters! { external_format, EXTERNAL, (
             | "fromlogfmt"
             | "fromyaml"
             | "fromtoml"
-            | "fromxml"
             | "tocbor"
             | "tologfmt"
             | "toyaml"
-            | "totoml"
-            | "toxml",
+            | "totoml",
         0
     )
 )}

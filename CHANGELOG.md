@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking change**. XML input, output, `fromxml` and `toxml` have been
+  removed. Convert XML to JSON before invoking rjaq, query the converted
+  document with `rjaq -c '.' data.json`, then convert the result separately
+  if needed. The `.xml` and `.xhtml` extensions now use the JSON default.
+  Replace `--from xml` and `--to xml` in scripts before upgrading.
 - **Breaking change for beta builds**. Remove `--threads` and the optional
   JSON worker pool. Drop `--threads N` from scripts, including `--threads 1`.
   Use `rjaq -c '.n' logs.jsonl` to read in order on one core. Read the

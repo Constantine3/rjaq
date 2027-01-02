@@ -56,20 +56,6 @@ fn toml() {
 }
 
 #[test]
-fn xml() {
-    let xml = include_bytes!("xml/test.xhtml");
-    let json = include_bytes!("xml/test.json");
-    from(&["--from", "xml", "-c", "."], xml, json);
-    let args = ["--to", "xml", "."];
-    let write = run(&args, json);
-    report(
-        write.status.success() && write.stdout == xml,
-        json!({"args":args}),
-        &write,
-    );
-}
-
-#[test]
 fn logfmt() {
     from(
         &["-Rc", "fromlogfmt"],

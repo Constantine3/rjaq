@@ -87,10 +87,10 @@ src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9
 src/builtins/time.rt	named_field	0	4	0	494d4af99e7811a430c0ef789993513e6588c11cf5832b0205b97b67ece3b155
 src/builtins/values.rt	array_item	0	4	1	f15208ba36c4f2f4bf17f6e16c9b8c5d263e8e66ca92b674591d7cb2d8134762
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
-src/cli_formats.rt	check	0	1	1	d914f5a1f984102c479576bf1e1b6c70c857ffe1224f8e99344377a8355b8a3b
-src/cli_formats.rt	check_input	0	1	1	e4e3c6a6e0cbcdd7add05164c46a95fa4f5b415964759a9ae62c15f9de0290d6
-src/cli_formats.rt	infer	0	1	1	b6b965ab0e570e8934d62486eeec53ade03b04c7dd192b39e8d05497dbab05ef
-src/cli_formats.rt	whole_text	0	1	1	48c17734f2db687aa7d0343f2ecf6fa985aa2c73416923b6d4b70e9fb7439289
+src/cli_formats.rt	check	0	1	1	0f40043aa9c8bee5d5955e0db28152bca99a871b7b07d2837e5d5ed948b18848
+src/cli_formats.rt	check_input	0	1	1	092ef72d80f6d56892c5448d417bd54909544935975933987b21ad0c6b5d9d8b
+src/cli_formats.rt	infer	0	1	1	0f32b01b6b4ea45ef763ee2fa26c775bdab84ee8dd894304bc81dfa3262c5b4a
+src/cli_formats.rt	whole_text	0	1	1	c495fcf5f6907b9de4b90b50bdcdf0f9124e17eb7847079086378a59dc026161
 src/cli_formats/cbor.rt	chunk_action	0	3	1	706952f16f685b9f54c4879583b79ec4fe3d3b44d66c2a3877cefcdef89072b5
 src/cli_formats/cbor.rt	data	0	1	0	ad3600ae653cf4d61856aeedb51c10ac8468ebecb81698983e474102b942bfc6
 src/cli_formats/cbor.rt	header	0	1	0	abfc50d0b0204ecb46ce1b19e8f1b1ef9e3504763ff95f9b281b77c19824aa6b
@@ -117,14 +117,6 @@ src/cli_formats/text/scalar_rules.rt	reject_radix_sign	0	3	1	f6c4c10ab75412b2c06
 src/cli_formats/text/toml_lines.rt	quote_run	0	4	1	8824208f53899830984d6b5891778fa5177c28cfec47e8d94f3e37e4df24481a
 src/cli_formats/text/yaml_lines.rt	inside_entry	0	1	1	f8d24febb9eccbd389294041af6e4538b09be9e2f7d46c6f87c76f5dee247756
 src/cli_formats/text/yaml_stream.rt	starts_next_document	0	5	1	6446411839751474fc317325290b1c4abbbc9feeef19f4f12e0c259f4e7ea28a
-src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::before	0	3	1	cda381d9aafcba1645f4384e688c7a3188fdac3783e45bf1d212e635cb3210ed
-src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::quoted	0	3	1	1a9f6b71e73714f7a3a58ab8a41323ed68f929e3d8ac961fd6d70b37833eb63a
-src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::require	0	3	1	8ab16967b702dc7ccde416387641731b42221b82a804383c4a003f7e818ef77c
-src/cli_formats/xml.rt	impl < 'a > Parser < 'a >::take	0	3	1	ee6ac76d22a6af576f8f9ce3964885748f10715bb7b7e162c159bb75a476412e
-src/cli_formats/xml.rt	name_extra	0	1	1	a83745b00a5025b52bf2a39b6b384a6c3aaf25e7cd19ff29f794d039a51322a4
-src/cli_formats/xml.rt	name_start	0	1	1	831e3cdc147e75b32feb4b093ebb1cd7d547d3c05fd5f45102ad8c03eaec0db4
-src/cli_formats/xml.rt	space	0	1	1	2bfd48de905aa82545e1a550d8a740ffcd83b63e7c6b63434245418a63992c27
-src/cli_formats/xml.rt	xml_character	0	12	1	8d7fcf7ba9198878ecf5439ccfdcd0843c185595cf10f120d68bfe173f3e3bf5
 src/cli_modules.rt	impl Header < '_ >::advance	0	2	1	d43e7f1af9393f419accd6b1d67dda479a326bf758beb723e1a28cfd61aca4d8
 src/cli_modules.rt	impl Header < '_ >::eat	0	2	0	503ce72fbd659fcfed2b6c063359efefbc1bcc487cd4826fe70f2a9331474856
 src/cli_modules.rt	impl Header < '_ >::location	0	2	1	9d7122e76daeac0c6ccb17a2835e323c996811008c74fa6b3ebdcc4f958f4eab
@@ -223,7 +215,7 @@ src/ops.rt	text_bytes	0	3	1	9cf9e5d478e1ee30abae7358c9ffe0d913eddad6e67d097c6b57
 src/ops.rt	wide	0	3	0	73f95eedacf2dec87498c8e4dbc0d56d3e0ce5b0abd8700c5952c488d9516319
 src/ops.rt	wide_integer_operand	0	2	1	ebc8e78fef91ef7c8d831e29092fec0126e560c3b448f8ec3fd6fbfaa5a601eb
 src/output.rt	impl Printer::colored	0	1	1	19e6a9620dedb5797100f2467714228832cc057d3fb254d6ae982a146d1e9a4e
-src/output.rt	impl Printer::document	0	3	0	4dbb6ed8bffcf74caf8a9771429ad3f8028b1982ea74aa882ac747dfc39f5f7c
+src/output.rt	impl Printer::document	0	2	0	0c0dbe9ab0b69ce32bd2a2251fefb6940b67fe5a13cb82b10088fbca89b6ed53
 src/output.rt	impl Printer::start_style	0	4	0	394b358d2ec1bdeceffb82253df8fa92090816514a6f7b6dfdb4c9e550f7eae9
 src/output.rt	impl Printer::token	0	3	0	3a9e612fbd20bcbdc01ac2fc309f3020549e5575679d4b4c5a26d17ba3523dc1
 src/output.rt	impl RecordError::message	0	2	0	7c4e904b1f12204b7ae33c547f6e2406e3bf37bc93ca90dd2e6187c502caa2be

@@ -97,8 +97,6 @@ def groups(jaq_release=False):
     yield ["\x00", "\x19\x01\x00", "cabc", "axay", "BaB"], ["fromcbor"]
     yield ["a: 1\nb: 2\n", "---\ntrue\n---\nfalse"], ["fromyaml"]
     yield ['[config]\nname = "demo"\nenabled = true', "ids = [1, 2]"], ["fromtoml"]
-    yield ["<b/>", '<a k="v">text<b/></a>'], ["fromxml"]
-    yield [{"t": "a"}, {"t": "b", "a": {"id": "1"}, "c": ["hi"]}], ["toxml"]
     yield [{"level": "warn", "msg": "a b", "n": 1}], ["totoml"]
     yield mixed, ["toyaml", "tocbor"]
     yield [0, 86400, 951782400, 1609459200], [
@@ -223,13 +221,13 @@ def check(candidate, reference, source, jaq_release=False):
             raise AssertionError(f"{code!r} expected {expected!r}, got {actual!r}")
         count += 1
     if source:
-        from upstream.registry import signatures as collect
-        expected = set(collect(source)) - {("repl", 0)}
+        from upstream.registry import RETIRED, signatures as collect
+        expected = set(collect(source)) - RETIRED - {("repl", 0)}
         if signatures != expected:
             raise AssertionError(f"missing {expected - signatures}, extra {signatures - expected}")
     names = {name for name, _ in signatures}
     inventory = count, len(signatures), len(names)
-    expected_inventory = (2190, 260, 233) if jaq_release else (2183, 261, 234)
+    expected_inventory = (2186, 258, 231) if jaq_release else (2179, 259, 232)
     if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
     print(f"{candidate} matched {reference} on {count} cases across "

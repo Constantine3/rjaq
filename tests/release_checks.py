@@ -226,10 +226,10 @@ class ReleaseChecks(unittest.TestCase):
     def test_upstream_profiles(self):
         # Pin the published totals without copying the per-suite inventory.
         for options, totals in [
-            ({}, (12, 376, 716)),
-            (dict(units=True), (14, 399, 849)),
-            (dict(manual=True), (13, 955, 1295)),
-            (dict(shell=True), (13, 476, 816)),
+            ({}, (12, 375, 714)),
+            (dict(units=True), (14, 398, 847)),
+            (dict(manual=True), (13, 951, 1290)),
+            (dict(shell=True), (13, 471, 810)),
         ]:
             with self.subTest(options=options):
                 suites = inventory.expected_suites(**options)
@@ -963,7 +963,7 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
 """)
         driver.chmod(0o755)
 
-    def run_job(self, rows, fail="", summary="579 out of 579 tests passed\n", filters=None):
+    def run_job(self, rows, fail="", summary="576 out of 576 tests passed\n", filters=None):
         (self.work / "rows").write_bytes(jsonl(rows))
         entries = self.filters if filters is None else filters
         (self.work / "replay").write_text("".join(f"Testing {query}\n" for query in entries))
@@ -976,7 +976,7 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
         p = self.run_job(list(reversed(self.rows)))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.count("Testing "), len(self.filters))
-        self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
+        self.assertTrue(p.stdout.endswith("576 out of 576 tests passed\n"))
         stale = self.work / "out/upstream"
         stale.mkdir(parents=True)
         (stale / "results.jsonl").write_bytes(jsonl(self.rows))
@@ -986,6 +986,25 @@ if [ "$FAIL" != examples ]; then echo current > "$9/manual.tests"; fi
                 p = self.run_job(self.rows, fail)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertEqual("Testing " in p.stdout, fail == "manual")
+
+    def test_retired_examples_pin_original_and_replay(self):
+        from hashlib import sha256
+        with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
+            from upstream.run import retained_examples
+
+        for sep in (b"\n\n", b"\0"):
+            raw = sep.join([b"keep", b"retired", b"keep", b""])
+            kept = sep.join([b"keep", b"keep", b""])
+
+            def select(source, retired):
+                return retained_examples(source, sha256(raw).hexdigest(), sep, retired,
+                                         sha256(kept).hexdigest(), "examples")
+
+            self.assertEqual(select(raw, {2}), kept)
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                select(raw.replace(b"retired", b"other"), {2})
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                select(raw, {2, 3})
 
     def test_example_shell_preserves_logfmt_escapes(self):
         with patch.object(sys, "path", [str(ROOT / "tests/upstream"), *sys.path]):
@@ -1076,10 +1095,10 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
         self.assertEqual(output.getvalue(), "producer diagnostic\n\n")
 
     def test_manual_replay_counts(self):
-        good = "579 out of 579 tests passed\n"
+        good = "576 out of 576 tests passed\n"
         short = "1 out of 1 tests passed\n"
-        for summary in ("", "0 out of 0 tests passed\n", short, "578 out of 579 tests passed\n",
-                        "579 out of 580 tests passed\n", short + good, good + good, good + "more\n"):
+        for summary in ("", "0 out of 0 tests passed\n", short, "575 out of 576 tests passed\n",
+                        "576 out of 577 tests passed\n", short + good, good + good, good + "more\n"):
             with self.subTest(summary=summary):
                 p = self.run_job(self.rows, summary=summary)
                 self.assertNotEqual(p.returncode, 0)
@@ -1090,11 +1109,11 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
         first, second, *tail = self.filters
         for name, entries, position in [
             ("missing", [], 1),
-            ("short", self.filters[:-1], 579),
-            ("extra", self.filters + [first], 580),
+            ("short", self.filters[:-1], 576),
+            ("extra", self.filters + [first], 577),
             ("swapped", [second, first, *tail], 1),
             ("duplicate", [first, first, *tail], 2),
-            ("last", [*self.filters[:-1], first], 579),
+            ("last", [*self.filters[:-1], first], 576),
             ("spacing", [first.rstrip(), second, *tail], 1),
             ("line break", [first.replace("\u2028", "\n"), second, *tail], 1),
         ]:
@@ -1102,7 +1121,7 @@ raise SystemExit(int(os.environ.get("CASE_STATUS", "0")))
                 p = self.run_job(self.rows, filters=entries)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(f"manual replay case {position}:", p.stderr)
-                self.assertTrue(p.stdout.endswith("579 out of 579 tests passed\n"))
+                self.assertTrue(p.stdout.endswith("576 out of 576 tests passed\n"))
 
     def test_bad_evidence(self):
         manual = next(r for r in self.rows if r["suite"] == "docs/jq-tests.jq")
@@ -1215,8 +1234,8 @@ class ReportChecks(unittest.TestCase):
 
     def test_verification(self):
         self.assertEqual(len({r["suite"] for r in self.upstream}), 16)
-        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1078)
-        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1528)
+        self.assertEqual(len({(r["suite"], r["test"]) for r in self.upstream}), 1070)
+        self.assertEqual(len({(r["suite"], r["case"]) for r in self.upstream}), 1519)
         self.assertEqual({name: len(rows) for name, rows in self.rows.items()},
                          dict(budgets=14, summaries=18, traces=24, groups=4))
         self.assertEqual(sum(len(row["samples"]) for rows in self.rows.values() for row in rows), 208)

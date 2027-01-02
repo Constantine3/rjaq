@@ -22,6 +22,13 @@ PACKAGES = ("jaq-core", "jaq-fmts", "jaq-json", "jaq-std")
 MANUAL_DIGEST = "1480b39ddebcb941a7df3d10f61b6daa5e16f0d8b59f8eaf21d6b6a6da562b90"
 SHELL_DIGEST = "2ad258b9167b0f393d60ae37d04f07399fcf4d9683ba46d97f1facd15b47bc18"
 
+# Review these positions against the complete, digest-pinned corpora above.
+# Numbers count manual blocks or NUL-separated shell snippets from one.
+RETIRED_MANUAL = {444, 445, 579}  # XML
+RETIRED_SHELL = {49, 50, 51, 52}  # XML
+MANUAL_REPLAY = "3302757edc1143428de5f4c0e1693b3c41fab33d651f8e309b7dc213da92ab72"
+SHELL_REPLAY = "b693bad66aa8c6bb4e46c6f704bbdee42aa4c44787678205cf9d37eb7831fb89"
+
 
 def export(source, work):
     if source is None:
@@ -97,6 +104,12 @@ def check_corpus(data, digest, name):
     return data
 
 
+def retained_examples(data, digest, separator, retired, replay, name):
+    blocks = check_corpus(data, digest, name).split(separator)
+    kept = separator.join(row for i, row in enumerate(blocks, 1) if i not in retired)
+    return check_corpus(kept, replay, name)
+
+
 def example_shell(directory):
     # shelltest invokes sh by name. Some sh implementations expand backslash
     # escapes in echo, changing the reviewed logfmt input before it reaches jaq.
@@ -111,10 +124,10 @@ def make_docs(work, candidate, args):
     tools.mkdir()
     example_shell(tools)
     (tools / "jotdown").symlink_to(Path(shutil.which(args.jotdown)).resolve())
-    (tools / "rjaq").symlink_to(candidate)
+    (tools / "jaq").symlink_to(args.reference)
     env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
-    make = ["timeout", "-k", "10", "600", "make", "-j1", "JAQ=rjaq", "JOTDOWN=jotdown"]
-    print("Running the pinned docs/Makefile with the candidate", flush=True)
+    make = ["timeout", "-k", "10", "600", "make", "-j1", "JAQ=jaq", "JOTDOWN=jotdown"]
+    print("Building XML documentation with pinned jaq and checking candidate extraction", flush=True)
     subprocess.run([*make, "-B", "snippets.json"], cwd=docs, env=env, check=True)
     for cmd, digest, name in [
         (["--to", "raw", "-f", "jq-tests.jq"], MANUAL_DIGEST, "manual.tests"),
@@ -123,6 +136,9 @@ def make_docs(work, candidate, args):
         data = subprocess.check_output([candidate, *cmd, "snippets.json"], cwd=docs,
                                        env=env, timeout=60)
         check_corpus(data, digest, name)
+        control = subprocess.check_output([args.reference, *cmd, "snippets.json"], cwd=docs,
+                                         env=env, timeout=60)
+        check_corpus(control, digest, name)
     # The original Makefile checks the command exit statuses. Also check
     # both totals and broken-links.jq's output to detect an empty pipeline.
     result = subprocess.run([*make, "-k", "all"], cwd=docs, env=env, stdin=subprocess.DEVNULL,
@@ -140,12 +156,16 @@ def make_docs(work, candidate, args):
     print(f"Generated MANUAL.xhtml and jaq.1, {required[0]}, {required[1]}, no broken links.", flush=True)
 
 
-def generate_examples(work, args):
+def build_reference(work, args):
     reference = args.reference
     if reference is None:
         subprocess.run(["cargo", "build", "--locked", "--bin", "jaq"], cwd=work, check=True)
         reference = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/jaq"
     args.reference = reference.resolve()
+
+
+def generate_examples(work, args):
+    reference = args.reference
     docs = work / "docs"
     files = (docs / "Makefile").read_text().split("FILES=", 1)[1].splitlines()[0].split()
     body = b"".join((docs / f).read_bytes() for f in files)
@@ -157,18 +177,22 @@ def generate_examples(work, args):
     (docs / "snippets.json").write_bytes(snippets)
     if args.manual:
         args.manual_tests = args.examples_dir / "manual.tests"
-        args.manual_tests.write_bytes(subprocess.check_output(
+        data = subprocess.check_output(
             [reference.resolve(), "--to", "raw", "-f", "jq-tests.jq", "snippets.json"],
-            cwd=docs, timeout=60))
+            cwd=docs, timeout=60)
+        args.manual_tests.write_bytes(retained_examples(
+            data, MANUAL_DIGEST, b"\n\n", RETIRED_MANUAL, MANUAL_REPLAY, "manual.tests"))
     if args.shell:
         args.shell_tests = args.examples_dir / "shell.tests"
-        args.shell_tests.write_bytes(subprocess.check_output(
+        data = subprocess.check_output(
             [reference.resolve(), "--raw-output0", ".shell // empty", "snippets.json"],
-            cwd=docs, timeout=60))
+            cwd=docs, timeout=60)
+        args.shell_tests.write_bytes(retained_examples(
+            data, SHELL_DIGEST, b"\0", RETIRED_SHELL, SHELL_REPLAY, "shell.tests"))
 
 
 def manual_cases(work, args):
-    data = check_corpus(args.manual_tests.read_bytes(), MANUAL_DIGEST, "manual.tests")
+    data = check_corpus(args.manual_tests.read_bytes(), MANUAL_REPLAY, "manual.tests")
     tests = work / "jaq-core/tests"
     (tests / "manual.tests").write_bytes(data)
     source = (work / "jaq/src/tests.rs").read_text()
@@ -185,7 +209,7 @@ def shell_limits():
 def shell_cases(work, candidate, args):
     # This digest covers all commands, continuations and expected output.
     # Never run changed or user-provided shell examples without a new review.
-    data = check_corpus(args.shell_tests.read_bytes(), SHELL_DIGEST, "shell.tests")
+    data = check_corpus(args.shell_tests.read_bytes(), SHELL_REPLAY, "shell.tests")
     parser = work / "shelltest"
     subprocess.run(["rustc", work / "docs/shelltest.rs", "-o", parser], check=True)
     # The upstream parser's --highlight mode emits commands and expected lines
@@ -356,7 +380,7 @@ def main():
     parser.add_argument("--examples-dir", type=Path, default=OUT, help="directory for generated manual and shell cases")
     parser.add_argument("--timeout", type=int, default=10, help="seconds per invocation")
     parser.add_argument("--units", action="store_true", help="check the filter registry and probe unit and doctest behavior")
-    parser.add_argument("--docs", action="store_true", help="run the original docs/Makefile using the candidate")
+    parser.add_argument("--docs", action="store_true", help="build upstream docs with jaq and verify candidate extraction")
     parser.add_argument("--cargo-tests", action="store_true", help="first run unmodified upstream Rust tests separately")
     docs = parser.add_mutually_exclusive_group()
     docs.add_argument("--manual", action="store_true", help="regenerate and run the manual cases")
@@ -396,6 +420,8 @@ def main():
         if args.cargo_tests:
             print("Running upstream Cargo control separately from the candidate results", flush=True)
             subprocess.run(["cargo", "test", "--workspace", "--locked"], cwd=work, check=True)
+        if args.docs or args.manual or args.shell:
+            build_reference(work, args)
         if args.docs:
             make_docs(work, candidate, args)
         if args.units:

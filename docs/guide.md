@@ -91,7 +91,7 @@ press Up then Enter to recall a previous command. This uses terminal line
 editing and lacks rustyline's live editing interface.
 
 The reader and writer handle extended JSON, raw and NUL-separated records,
-CBOR, CSV, TSV, logfmt, XML, TOML and YAML. Decimal literals retain their
+CBOR, CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
 spelling through identity filters. Integer addition, subtraction,
 multiplication and remainder promote to arbitrary precision. Floating-point
 operations use binary64.
@@ -133,25 +133,6 @@ On this TSV input rjaq reads `-042` as the number `-42`. jaq 3.2.0
 keeps `"-042"` as text. Both writers produce the same TSV bytes.
 
 [`--max-row-bytes N`](scripting.md#limit-the-size-of-a-csv-or-tsv-record) limits each CSV or TSV record as it arrives, counting raw bytes except the final LF or CRLF. The default is unlimited.
-
-### Construct an XML doctype
-
-Since 0.18.0, `doctype.external` keeps the quotes around each
-identifier, as in `SYSTEM "example.dtd"`. Use single or double quotes.
-The reader never opens a DTD or expands entity references.
-
-If your script constructs `PUBLIC One two three.dtd`, recover the two
-identifiers from the original XML or producer. The old string could mean
-`PUBLIC "One two" "three.dtd"` or `PUBLIC "One" "two three.dtd"`.
-The writer rejects unquoted identifiers. For the first interpretation,
-pass this JSON to the writer.
-
-```sh
-printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd\""}}' '{"t":"x"}' |
-  rjaq --to xml .
-# <!DOCTYPE x PUBLIC "One two" "three.dtd">
-# <x/>
-```
 
 ### Discover options on an executable
 
@@ -220,7 +201,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `plan` names the reader. Possible values are `records`, `path`, `fields`,
   `direct`, `summary`, `events`, `projected-events` and `aggregate`.
 - `streaming` is true when the reader can process input incrementally.
-  Regular slurp, null input, `--from yaml`, XML and TOML reads report
+  Regular slurp, null input, `--from yaml` and TOML reads report
   false. An incremental fold may still wait for EOF before emitting output.
 - `group_limits` is true if the first grouping table supports limits, even
   when none are set. With `-s`, `length` and `group_by(.k) | length` both
@@ -414,11 +395,6 @@ Use `-o FILE` or `--output FILE` to collect results in a file. Without `-i`,
 the destination can be one of the inputs. rjaq writes to a temporary file in
 the same directory and replaces the destination only after success. Version
 0.15.0 uses a short temporary filename.
-
-Since 0.19.0, XML file output allows one optional declaration at the very
-start and at most one `DOCTYPE` before the root element. Repeating or
-misplacing either exits with status 2 without creating or replacing the
-destination. Standard output and `toxml` still allow fragments.
 
 Both builds infer CSV for `.data.csv`. If the filename is just `.csv`,
 v0.14.0 writes the array below as `1,2` by default and v0.15.0
@@ -948,7 +924,7 @@ the frozen branch automatically.
 ## Scope
 
 [Format compatibility](compatibility.md) shows how rjaq handles
-XJON, YAML, TOML and XML values that the pinned jaq version splits, changes
+XJON, YAML and TOML values that the pinned jaq version splits, changes
 or cannot read back. For YAML it also covers final line breaks, long keys
 and the scope of anchors across documents.
 

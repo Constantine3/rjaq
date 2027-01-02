@@ -60,16 +60,10 @@ def export(source, work):
     assert source == Path(os.environ['JAQ_SOURCE'])
     (work / 'source').touch()
 
-actual_generate = driver.generate_examples
-
 def generate(work, args):
-    assert args.manual and args.shell and args.units
-    docs = work / 'docs'
-    docs.mkdir()
-    (docs / 'Makefile').write_text('FILES=header.html')
-    (docs / 'header.html').touch()
-    # Let the real generator select the reference. Skip only the example suites.
-    actual_generate(work, args)
+    # build_reference has already selected the executable. The stub emits
+    # no manual or shell corpus, so leave those suites out of this dispatch test.
+    assert args.manual and args.shell and args.units and args.reference.is_file()
     args.manual_tests = args.shell_tests = None
 
 def inventory(candidate, work):

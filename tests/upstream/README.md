@@ -22,7 +22,7 @@ regular output file. Use `--timeout SECONDS` for a different timeout.
 
 ## Manual and shell examples
 
-The extra 579 examples use the upstream `docs/Makefile` input order,
+The extra 576 examples use the upstream `docs/Makefile` input order,
 `snippets.jq`, `jq-tests.jq` and the upstream `Tests` iterator. The
 driver verifies the resulting corpus against a pinned SHA-256. By default it
 builds the pinned reference for generation. A prebuilt reference can be
@@ -39,7 +39,7 @@ The last invocation reuses the generated examples. To exercise the
 candidate's own test-file parser separately, run
 `./bazel-bin/rjaq --run-tests out/upstream/manual.tests`.
 
-The optional `--shell` flag runs 100 reviewed commands from the manual via
+The optional `--shell` flag runs 96 reviewed commands from the manual via
 `sh` in the temporary working directory. It needs standard Unix programs
 in `/usr/bin` or `/bin`, including `yes`, `cat`, `date`, `seq`, `touch` and
 `rm`. A private directory at the start of `PATH` supplies the selected
@@ -55,7 +55,7 @@ process because two examples stream unbounded input from `yes`.
 ## Original Makefile
 
 Use `--docs` to exercise the complete upstream documentation build with the
-candidate. This requires GNU Make, sed, standard Unix utilities and
+pinned jaq control. This requires GNU Make, sed, standard Unix utilities and
 jotdown 0.10.0. The driver runs the unmodified `docs/Makefile` in the
 fresh export before installing any test adapters.
 
@@ -63,27 +63,30 @@ fresh export before installing any test adapters.
 ./scripts/test-upstream.sh ./bazel-bin/rjaq --docs
 ```
 
-The candidate first generates `snippets.json`. The driver checks the SHA-256
-of both the full manual test stream and the reviewed shell stream before
-running `make -k all` with the same candidate. This builds `MANUAL.xhtml`
-and `jaq.1`, executes the candidate's own `--run-tests` and the upstream
+The control generates `snippets.json` from XHTML. Both programs must extract
+the full digest-pinned manual and shell corpora. The driver then runs
+`make -k all` with the control. This builds `MANUAL.xhtml`
+and `jaq.1`, executes the control's `--run-tests` and the upstream
 shell runner, and checks internal links. Both documents must be nonempty,
 579 filter examples and 100 shell commands must pass, and the link check
 must return `[]`. Each Make invocation has a ten-minute timeout.
 
 The Makefile is an independent check outside the JSON Lines counts. Add
 `--manual --shell` for individual example results. These options use
-reference-generated inputs for comparison and count each example once.
+reference-generated inputs for comparison and count each retained example
+once. The driver verifies both the raw and retained SHA-256 values before
+running examples. It removes only the numbered blocks listed in [run.py](run.py)
+for retired formats. The generated replay files contain the retained cases.
 
 ## What the report measures
 
 | Candidate checks | Cases | Groups |
 | --- | ---: | ---: |
-| Default integration tests and REPL | 716 | 376 |
-| Additional `--manual` examples | 579 | 579 |
-| Additional `--shell` commands | 100 | 100 |
+| Default integration tests and REPL | 714 | 375 |
+| Additional `--manual` examples | 576 | 576 |
+| Additional `--shell` commands | 96 | 96 |
 | Additional `--units` CLI probes | 133 | 23 |
-| Total with all three options | 1,528 | 1,078 |
+| Total with all three options | 1,519 | 1,070 |
 
 Every case in a group must pass for the group to pass.
 The JSON Lines report at `out/upstream/results.jsonl` records one case
@@ -100,7 +103,7 @@ replaying the generated manual with `--run-tests`.
   status 5 and matching messages after removing the CLI prefix.
 - The golden tests keep their argument lists, fixtures and whitespace
   comparison. Format tests use equivalent CLI reads and writes for CBOR,
-  XML, TOML and logfmt. Encoded CBOR is also read by the upstream decoder.
+  TOML and logfmt. Encoded CBOR is also read by the upstream decoder.
 - The unmodified REPL Expect script runs in a temporary environment.
   Manual examples are evaluated individually through the CLI for per-case
   reporting.
@@ -125,7 +128,8 @@ default feature set on x86-64 Linux.
 
 `--units` also runs [registry.py](registry.py) against the fresh export.
 This separate compiler check extracts 262 signatures across 235 names
-from native registrations and jq definitions. Each call appears in a dead
+from native registrations and jq definitions. Retired signatures must be
+rejected and the remaining 260 must resolve. Each call appears in a dead
 branch to exercise name and arity resolution without invoking the filter.
 An unknown name and `length` with an extra argument must both fail with
 status 3. The driver stops on a registry mismatch. These probes are reported
@@ -133,12 +137,12 @@ separately from the per-case totals.
 
 With a reference from `--manual`, `--shell` or `--reference`, `--units` also
 runs [filters.py](../filters.py). It checks that the exercised signatures
-match the exported inventory except for `repl/0`, which runs under Expect.
+match the retained inventory except for `repl/0`, which runs under Expect.
 It compares compact output bytes for deterministic filters, uses numerical
 tolerances for special functions, and checks exit status and both output
 streams for process-control filters. Clock readings must fall within the
-invocation interval with one second of slack. These 2,183 extra comparisons
-are independent of the 1,528 cases in the full upstream report.
+invocation interval with one second of slack. These 2,179 extra comparisons
+are independent of the 1,519 cases in the full upstream report.
 
 | Source in jaq | Groups | Cases | Observation in rjaq |
 | --- | ---: | ---: | --- |

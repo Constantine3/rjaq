@@ -7,9 +7,6 @@ use crate::json::{self, Value};
 use crate::{cli_formats, ops};
 use std::io::IsTerminal;
 
-#[derive(Clone, Copy, Drop)]
-pub(crate) enum Document { Toml, Xml }
-
 #[derive(Drop)]
 enum RecordError {
     RawNul,
@@ -204,23 +201,15 @@ ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 impl Printer {
-    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<(&'a str, Document)>
+    pub(crate) fn document<'a>(&self, path: &'a str) -> Option<&'a str>
         ensures toml {
-            self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some (path, types.output-Document.Toml)
-        }
-        ensures xml {
-            self.now.format ≡ [ 120, 109, 108 ] → result ≡ Some (path, types.output-Document.Xml)
+            self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some path
         }
         ensures other {
-            text_eq self.now.format [ 116, 111, 109, 108 ] ≡ false →
-            text_eq self.now.format [ 120, 109, 108 ] ≡ false → result ≡ None
+            text_eq self.now.format [ 116, 111, 109, 108 ] ≡ false → result ≡ None
         }
     {
-        match self.format.as_str() {
-            "toml" => Some((path, Document::Toml)),
-            "xml" => Some((path, Document::Xml)),
-            _ => None,
-        }
+        if self.format == "toml" { Some(path) } else { None }
     }
 
     #[total]
@@ -586,7 +575,7 @@ pub fn yaml(value: &Value) -> Vec<u8> {
 #[test]
 fn raw_nul_and_encoder_messages_remain_distinct() {
     assert_eq!(RecordError::RawNul.message(), "NUL in --raw-output0 string");
-    assert_eq!(RecordError::Format("wrong XML root".to_string()).message(), "wrong XML root");
+    assert_eq!(RecordError::Format("invalid TOML key".to_string()).message(), "invalid TOML key");
 }
 
 #[test]
@@ -647,9 +636,7 @@ fn printer_preserves_document_path_sort_flag_and_style_bytes() {
     let path = "data/雪";
     assert!(printer.document(path).is_none());
     printer.format = "toml".to_string();
-    assert!(matches!(printer.document(path), Some((name, Document::Toml)) if name == path));
-    printer.format = "xml".to_string();
-    assert!(matches!(printer.document(path), Some((name, Document::Xml)) if name == path));
+    assert_eq!(printer.document(path), Some(path));
     printer.format = "yaml".to_string();
     assert!(printer.document(path).is_none());
 

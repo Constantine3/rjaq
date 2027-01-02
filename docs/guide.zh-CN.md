@@ -83,7 +83,7 @@ echo '{"prices":[2,3,5]}' | rjaq -c '.prices[] *= 2'
 可调出上一条命令。此模式使用终端的行编辑功能，不提供 rustyline 的实时编辑界面。
 
 读写器支持扩展 JSON、原始记录、以 NUL 分隔的记录，以及 CBOR、CSV、TSV、logfmt、
-XML、TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法。
+TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法。
 整数加、减、乘和取余运算可自动提升到任意精度。浮点运算使用 binary64。
 
 从 0.18.0 起，两个整数相除时，只要其中一个至少有 309 位十进制数字且除数非零，
@@ -120,24 +120,6 @@ printf '%s\n' "$row" | rjaq -c 'tocsv | ., (fromcsv | [., map(type)])'
 则保留字符串 `"-042"`。两者写出的 TSV 字节相同。
 
 [`--max-row-bytes N`](scripting.md#limit-the-size-of-a-csv-or-tsv-record) 在读取时逐条限制 CSV 或 TSV 记录的大小，按原始字节计数，不含末尾的 LF 或 CRLF。默认不限。
-
-### 构造 XML 文档类型声明
-
-从 0.18.0 起，`doctype.external` 会保留每个标识符两边的引号，例如
-`SYSTEM "example.dtd"`。可以使用单引号或双引号。读取器不会打开 DTD 文件，
-也不会展开实体引用。
-
-如果脚本构造的是 `PUBLIC One two three.dtd`，请从原始 XML 或生成程序中找回两个标识符。
-旧字符串可能表示 `PUBLIC "One two" "three.dtd"`，也可能表示
-`PUBLIC "One" "two three.dtd"`。写入器会拒绝未加引号的标识符。
-若原意是第一种，请传入以下 JSON。
-
-```sh
-printf '%s\n' '{"doctype":{"name":"x","external":"PUBLIC \"One two\" \"three.dtd\""}}' '{"t":"x"}' |
-  rjaq --to xml .
-# <!DOCTYPE x PUBLIC "One two" "three.dtd">
-# <x/>
-```
 
 ### 查询可执行文件支持的选项
 
@@ -197,7 +179,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `plan` 表示读取策略，取值包括 `records`、`path`、`fields`、
   `direct`、`summary`、`events`、`projected-events` 和 `aggregate`。
 - 读取器可增量处理输入时，`streaming` 为真。普通整批读取、空输入模式、
-  `--from yaml`、XML 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
+  `--from yaml` 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
 - 首层分组表支持限制时，`group_limits` 为真，即使当前没有设置限制。
   使用 `-s` 时，`length` 和 `group_by(.k) | length` 都使用 `aggregate`，
   只有后者支持限制。
@@ -373,10 +355,6 @@ printf 'ready\r\n' | rjaq -Rce 'rtrimstr("\r") == "ready"'
 
 用 `-o FILE` 或 `--output FILE` 把结果写入文件。未使用 `-i` 时，目标也可以是输入文件之一。
 rjaq 先在同一目录写入临时文件，成功后再替换目标文件。0.15.0 使用较短的临时文件名。
-
-从 0.19.0 起，写入 XML 文件时可在文件开头放一条声明，根元素前最多放一个 `DOCTYPE`。
-两者中任一个重复或位置错误，程序就会以状态码 2 退出，不创建或替换目标文件。
-标准输出和 `toxml` 仍允许输出片段。
 
 两个版本都把 `.data.csv` 识别为 CSV 文件。把下面的数组写入名为 `.csv` 的文件时，
 v0.14.0 发行版默认写入 `1,2`，v0.15.0 默认写入 `[1,2]`。
@@ -849,7 +827,7 @@ rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq 
 ## 适用范围
 
 [格式兼容性](compatibility.md)举例说明了 rjaq 如何处理指定版本的 jaq 会拆分、
-改变或无法读回的 XJON、YAML、TOML 和 XML 数据。YAML 部分还介绍了末尾换行、
+改变或无法读回的 XJON、YAML 和 TOML 数据。YAML 部分还介绍了末尾换行、
 长键和多文档中锚点的作用域。
 
 本项目面向 x86-64 Linux 上的 jaq 命令行工具。Rust 库 API 和浏览器交互环境是上游的独立产品。

@@ -42,6 +42,21 @@ RETIRED = (
             ("src/tests.rt", "json_range_offsets_across_split_escapes_and_utf8"),
             ("src/tests.rt", "json_range_preserves_raw_separators_and_ambiguous_numbers"),
         }), rules=frozenset({"rjaq.parallel"})),
+    Retirement("XML", frozenset({"src/cli_formats/xml.rt"}), tests=frozenset({
+        ("src/tests.rt", "xml_preserves_attribute_quotes_and_entities"),
+        ("src/tests.rt", "xml_escapes_literal_less_than_in_text"),
+        ("src/tests.rt", "xml_escapes_bare_ampersands_and_preserves_references"),
+        ("src/tests.rt", "xml_escapes_cdata_terminators_in_adjacent_text"),
+        ("src/tests.rt", "xml_name_ranges_and_processing_instruction_text"),
+        ("src/tests.rt", "xml_processing_instruction_targets_and_doctype_names"),
+        ("src/tests.rt", "xml_wide_attributes_keep_order_and_independent_updates"),
+        ("src/tests.rt", "xml_special_nodes_reject_unrecognised_fields"),
+        ("src/tests.rt", "xml_output_checks_declaration_grammar"),
+        ("src/tests.rt", "xml_declarations_are_only_allowed_at_the_start_of_a_file"),
+        ("src/tests.rt", "xml_doctypes_are_only_allowed_once_before_the_root"),
+        ("src/tests.rt", "xml_output_checks_characters_in_raw_fields"),
+        ("src/tests.rt", "xml_special_nodes_preserve_their_delimiters"),
+    })),
 )
 
 

@@ -270,7 +270,7 @@ The `--reference` option selects the jaq development suite used for local verifi
 ```
 
 The release suite compares stream filters, JSON text sequences and scripting
-options with jq. It also checks 260 jaq filter signatures on 2,190 inputs.
+options with jq. It also checks 258 jaq filter signatures on 2,186 inputs.
 See the [compatibility notes](compatibility.md#jaq-conversions) for the
 differences between the release and development builds.
 
@@ -327,8 +327,8 @@ exit 5 with empty standard output. Verify the behavior directly. An early
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
 adapted integration tests, the REPL and the manual. It also checks all
-262 filter signatures across 235 names for name and arity resolution.
-[Runtime comparisons](../tests/filters.py) exercise 261 signatures on 2,183
+260 retained signatures across 233 names and rejects both retired signatures.
+[Runtime comparisons](../tests/filters.py) exercise 259 signatures on 2,179
 inputs against the pinned reference. The upstream Expect script runs
 the remaining interactive `repl/0` filter. The full run requires Make,
 Expect, Rust and jotdown. The driver writes the upstream case report to
@@ -340,8 +340,8 @@ cargo +nightly-2026-08-15 install jotdown@0.10.0 --features=cli --locked
 ./bazel-bin/rjaq --run-tests out/upstream/manual.tests
 ```
 
-The full inventory comprises 716 integration and REPL checks, 579 manual
-examples, 100 shell commands and 133 supplemental CLI probes. Only the
+The full inventory comprises 714 integration and REPL checks, 576 manual
+examples, 96 shell commands and 133 supplemental CLI probes. Only the
 original Rust suite exercises internal Rust APIs directly.
 
 The documentation build and the individual shell examples use Bash as
@@ -349,7 +349,7 @@ The documentation build and the individual shell examples use Bash as
 GitHub Actions enables `RJAQ_CI_UPSTREAM=1` for the required `core` job.
 After the self-upgrade it runs `python3 scripts/ci-upstream.py` with the
 same proof-checked executable. The script uses a fresh report and example
-directory, checks all 1,528 cases and 1,078 distinct tests against the
+directory, checks all 1,519 cases and 1,070 distinct tests against the
 pinned inventory and CLI SHA-256, then replays the generated manual with
 `--run-tests`. Each `Testing` line must match the filter for that case
 number in the verified report, including repeated filters and whitespace.
@@ -732,8 +732,8 @@ You can also run each step separately to diagnose a failure.
 
 - `./scripts/ci.sh verify` checks the Rattle verdicts for the executable and
   test harness, runs native, CLI and seeded [differential tests](../tests/differential.py),
-  and checks the pinned jaq inventory. The upstream driver compares 2,183
-  inputs across 261 signatures and 234 names once, checking the signatures
+  and checks the pinned jaq inventory. The upstream driver compares 2,179
+  inputs across 259 signatures and 232 names once, checking the signatures
   against the pinned source. A standalone `./scripts/test.sh --reference`
   still runs the filter comparisons. Set `JAQ_SOURCE` to reuse a local
   clone or `JAQ_REFERENCE` to reuse a matching reference binary.
