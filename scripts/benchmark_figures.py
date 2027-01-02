@@ -178,7 +178,6 @@ def latency_chart(latency, zh):
         "jaq": (-21, -13),
         "jq": (21, 7),
         "qj": (-22, -12),
-        "zq": (18, -14),
         "sjq": (15, 30),
     }
     for t in names:

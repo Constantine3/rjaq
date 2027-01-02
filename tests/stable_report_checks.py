@@ -86,17 +86,6 @@ class DisplayChecks(unittest.TestCase):
         group["transport"] = "file"
         self.assertEqual(stable_report.survey(self.data, True), [])
 
-    def test_exclusion_notes_follow_the_survey(self):
-        rows = [dict(tool=tool, status="excluded") for tool in ("jj", "jql", "dasel", "jp", "jg")]
-        data = dict(groups=[dict(id=key + "-native", workload=key, rows=rows)
-                            for key in ("swe-messages", "swe-outcomes", "bfcl-turns")])
-        for zh in (False, True):
-            text, = stable_report.survey(data, zh)
-            self.assertIn("dasel", text)
-            self.assertIn("jg", text)
-        rows[0]["status"] = "verified"
-        self.assertEqual(stable_report.survey(data, True), [])
-
     def test_bilingual_entry_points(self):
         for folder in ("scripts", "docs", "src", "tests", "proofs", "specs", "Formula", "examples", ".github"):
             shutil.copytree(ROOT / folder, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
@@ -194,7 +183,7 @@ class DisplayChecks(unittest.TestCase):
             first = ElementTree.parse(f"docs/benchmark-latency{suffix}.svg")
             dots = first.findall(".//{*}circle")
             for radius in ("2.25", "2.6"):
-                self.assertEqual(sum(dot.get("r") == radius for dot in dots), 700)
+                self.assertEqual(sum(dot.get("r") == radius for dot in dots), 100 * len(CLI))
             labels = [node.text for node in first.findall(".//{*}text")]
             for value in ("0.73", "0.79", "57.18", "61.52", "5.14", "5.45"):
                 self.assertIn(value, labels)
@@ -298,7 +287,7 @@ class DisplayChecks(unittest.TestCase):
         self.assertNotIn("18.00", [label.text for label in chart.findall(".//{*}text")])
         for radius, left, right in (("2.25", 103, 600), ("2.6", 749, 1066)):
             xs = [float(dot.get("cx")) for dot in dots if dot.get("r") == radius]
-            self.assertEqual(len(xs), 700)
+            self.assertEqual(len(xs), 100 * len(CLI))
             self.assertAlmostEqual(max(xs), left + (right - left) * log(18 / 0.18) / log(19.8 / 0.18), places=3)
         latency = benchmark_latency.load_latency(self.data)
         # A single tool can win both metrics. The boundary must follow it.
@@ -324,13 +313,8 @@ class DisplayChecks(unittest.TestCase):
         self.assertEqual(locate(100), 113)
         self.assertEqual(locate(10000), 226)
         self.assertEqual(stable_report.axis([dict(ranges={"ms": (1, 1)})], "ms")[1](1), 0)
-        tools = ["rjaq", "duckdb", "duckdb-eight", "duckdb-single", "polars"]
-        names = [r["tool"] for r in stable_report.ordered(dict(tool=k) for k in tools)]
-        self.assertEqual(names, ["rjaq", "duckdb-single", "duckdb", "duckdb-eight", "polars"])
         self.assertEqual(stable_report.display_name("duckdb", True), "DuckDB 2 线程")
-        self.assertEqual(stable_report.display_name("duckdb-eight", False), "DuckDB 8 threads")
-        for zh in (False, True):
-            self.assertEqual(stable_report.display_name("super", zh), "SuperDB")
+        self.assertEqual(stable_report.display_name("duckdb", False), "DuckDB 2 threads")
 
     def test_no_stable_highlight(self):
         stable_report.comparison(None, write=True)

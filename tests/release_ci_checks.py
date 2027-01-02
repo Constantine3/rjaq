@@ -198,7 +198,7 @@ class Evidence(unittest.TestCase):
             driver = Path(__file__)
             manifest = root / "manifest.json"
             programs = dict(rjaq=dict(binary_sha256=DIGEST), before=dict(binary_sha256=PRIOR))
-            peers = {name: dict(binary_sha256=PRIOR) for name in (*PINS, "polars")}
+            peers = {name: dict(binary_sha256=PRIOR) for name in PINS}
             data = dict(programs={**programs, **peers}, driver_sha256=fake.sha(driver),
                         repeat=5, warmup=1, reports={}, suites={},
                         limits=dict(pair_seconds=120, comparison_seconds=120))
@@ -334,7 +334,7 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "paired"):
                     verify()
                 archive(suite, required)
-            archive("defaults", cases["defaults"], omit=("prompt8.direct", "polars"))
+            archive("defaults", cases["defaults"], omit=("prompt8.direct", "duckdb"))
             with self.assertRaisesRegex(ValueError, "verified tool"):
                 verify()
             for suite, tools in (("defaults", peers), ("public", CLI)):

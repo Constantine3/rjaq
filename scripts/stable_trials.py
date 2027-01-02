@@ -9,12 +9,10 @@ from pathlib import Path
 import platform
 import random
 import re
-import shutil
 import signal
 import subprocess
 import tempfile
 import time
-import zipfile
 
 from release_bench import wait_bounded
 from stable_evidence import (LOADER_SUFFIX, MANIFEST, MAX_KIB, RAW, RUNS, SEED, TOOLS, WALL_NS, WORKLOADS,
@@ -70,29 +68,7 @@ def public_inputs(directory, work):
 
 def environment(work):
     return dict(HOME=str(work), TMPDIR=str(work), XDG_CACHE_HOME=str(work), USER="bench", TZ="UTC",
-                PATH="/usr/bin:/bin", LC_ALL="C.UTF-8", QSV_NO_UPDATE="1", QSV_NO_NEWS="1")
-
-
-def polars_root(paths, work):
-    """Import only the contents of the two verified wheels, never an existing site-packages tree."""
-    source = paths["polars_init"].parents[1]
-    root = work / "polars-runtime"
-    root.mkdir()
-    for key in ("polars_wheel", "runtime_wheel"):
-        with zipfile.ZipFile(paths[key]) as wheel:
-            for item in wheel.infolist():
-                name = Path(item.filename)
-                require(not name.is_absolute() and ".." not in name.parts, "unsafe wheel member")
-                if item.is_dir():
-                    continue
-                target = root / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with wheel.open(item) as src, target.open("xb") as dst:
-                    shutil.copyfileobj(src, dst)
-    for key in ("program", "polars_init", "runtime_init"):
-        require(file_sha(root / paths[key].relative_to(source)) == file_sha(paths[key]),
-                f"wheel differs from {key}")
-    return root
+                PATH="/usr/bin:/bin", LC_ALL="C.UTF-8")
 
 
 def check_version(path, version, work):
@@ -103,11 +79,6 @@ def check_version(path, version, work):
 
 
 def prefix(name, tool, paths, work):
-    if name == "polars":
-        root = paths["polars_init"].parents[1]
-        require(paths["program"].parent == paths["runtime_init"].parent
-                and paths["runtime_init"].parents[1] == root, "Polars runtime root mismatch")
-        return [str(paths["python"]), "-BIS"]
     if name not in LOADER_SUFFIX:
         return [str(paths["program"])]
     # Check the libraries actually resolved at startup. Merely hashing the named loader misses substitutions.
@@ -174,7 +145,6 @@ def execute(header, tools, paths, fixtures, cpus, work, *, root=ROOT):
     check_programs(tools, paths)
     inputs(fixtures)
     commands = {name: prefix(name, spec, paths[name], work) for name, spec in tools.items()}
-    polars_dir = polars_root(paths["polars"], work)
     check_version(paths["rjaq"]["program"], header["rjaq"]["version"], work)
     randomizer = random.Random(header["seed"])
     rows = []
@@ -189,7 +159,7 @@ def execute(header, tools, paths, fixtures, cpus, work, *, root=ROOT):
             planned[name] = (spec, [])
             if tools[name].get("queries", {}).get(key, {}).get("reason"):
                 continue
-            args = [arg.replace("{input}", source.name).replace("{polars_root}", str(polars_dir)) for arg in spec["args"]]
+            args = [arg.replace("{input}", source.name) for arg in spec["args"]]
             pending[name] = [*commands[name], *args]
         for i in range(RUNS + 1):
             order = list(pending)
@@ -238,9 +208,6 @@ def main():
     tools["rjaq"] = header["rjaq"]
     paths = read_json(args.paths.read_bytes())
     paths = {k: {f: Path(p).resolve(strict=True) for f, p in v.items()} for k, v in paths.items()}
-    for variant, program in (("tq-raised", "tq"), ("duckdb-single", "duckdb"), ("duckdb-eight", "duckdb")):
-        if variant in tools:
-            paths[variant] = paths[program]
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

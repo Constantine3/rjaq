@@ -170,6 +170,10 @@
     ],
     "choosing-comparison-tools": [
       2,
+      "docs/benchmarks/pre-beta-2026-12-30/stable.json",
+      "docs/benchmarks/pre-beta-2026-12-30/stable-tools.json",
+      "docs/benchmarks/pre-beta-2026-12-30/stable.jsonl",
+      "docs/benchmarks/duckdb-probes-2027-01-02.json",
       "#other-readers-on-event-paths",
       "docs/benchmarks",
       "#other-readers-on-the-subtree-workload",
@@ -608,6 +612,7 @@
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#choosing-comparison-tools",
       "#requesting-json-workers",
       "#keeping-space-for-conditional-counts",
       "#timing-ordered-jsonl-workers",

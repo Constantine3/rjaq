@@ -77,14 +77,12 @@ Summarize each user-visible improvement, fix and trade-off under
 [Unreleased](CHANGELOG.md#unreleased). Include migration instructions for
 every breaking change. Move the entries under a dated heading when they ship.
 
-For every benchmark and design review, refresh the
-[workload-specific tool survey](docs/ai-benchmarks.md#choosing-comparison-tools).
-Check current project docs and releases, add relevant alternatives and give
-a dated, reproducible observation and a decision for each. Run every
-applicable tool on every case. Keep failures and exclusions with evidence.
-Separate identical commands from native equivalents. Only compare speeds
-for verified matches. Keep the pinned correctness and upgrade checks intact.
-Required CI must work without fetching any survey tools.
+Limit [comparisons](docs/ai-benchmarks.md#choosing-comparison-tools) to
+jq, jaq, gojq, qj, sjq and DuckDB. Use official jq for compatibility.
+Check the releases and commands for tools relevant to a measurement.
+Separate identical commands from native SQL. Keep failures and exclusions
+visible. Compare speeds only for verified matches. Keep pinned correctness
+and upgrade checks. Required CI must work without fetching comparison tools.
 
 Default to the latest published stable artifacts. Verify rjaq against the
 release and formula. Pin exact tags, revisions, build IDs and digests in

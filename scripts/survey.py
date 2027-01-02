@@ -145,9 +145,7 @@ def run_group(tools, programs, case, mode, cpus, repeats, shuffle):
         entry = tool["queries"][case.name][mode]
         row = dict(case=case.name, tool=name, group=tool["group"], mode=mode, cpus=cpus, samples=[])
         rows[name] = row
-        if "reason" in entry:
-            row.update(status=entry["reason"], reason=entry["evidence"])
-        elif not command:
+        if not command:
             row.update(status=status, reason=reason)
         else:
             probe = capture(command, entry["argv"], case, mode)
@@ -216,7 +214,6 @@ def main(argv=None):
     prepare = modes.add_parser("plan")
     prepare.add_argument("--before", type=Path, required=True)
     prepare.add_argument("--formula", type=Path, required=True)
-    prepare.add_argument("--extra", type=Path)
     collect = modes.add_parser("run")
     collect.add_argument("--plan", type=Path, required=True)
     collect.add_argument("--paths", type=Path, required=True)
@@ -234,8 +231,7 @@ def main(argv=None):
     if args.output.exists() or args.output.is_symlink():
         parser.error("choose an unused output path")
     if args.action == "plan":
-        result = inventory(read_json(args.before.read_bytes()), args.formula.read_bytes(),
-                           read_json(args.extra.read_bytes()) if args.extra else {})
+        result = inventory(read_json(args.before.read_bytes()), args.formula.read_bytes())
     else:
         with tempfile.TemporaryDirectory() as tmp:
             result = run(read_json(args.plan.read_bytes()), read_json(args.paths.read_bytes()),

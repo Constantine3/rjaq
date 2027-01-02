@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import stable_evidence as evidence
@@ -37,14 +36,13 @@ def fixture(root):
     for name in evidence.CLI + evidence.NATIVE:
         tool = dict(build="example", version="1.2.3", source="https://example.org/" + name,
                     url="https://example.org/download/" + name, sha256=evidence.sha(name.encode()), files={})
-        if name in ("qj", "qsv"):
+        if name == "qj":
             tool.update(loader=True, files={"loader": evidence.sha(b"loader")})
         if name not in evidence.CLI:
             tool["queries"] = {k: dict(reason="no-query") for k in evidence.WORKLOADS}
             tool["queries"]["projection"] = dict(args=["--field", "usage.total_tokens", "events.jsonl"])
         tools[name] = tool
     tools["rjaq"].update(build="release", source=evidence.REPO, url=url, sha256=binary)
-    tools["qsv"]["queries"]["projection"].update(framing="native", output=evidence.sha(b"other framing"))
     rows = []
     for group, key, transport, cores, names in evidence.schedule(tools):
         for name in names:
@@ -96,8 +94,8 @@ class Comparison(unittest.TestCase):
         self.assertEqual((row["ms"], row["mib"]), (3, 2051 / 1024))
         self.assertEqual(row["ranges"], {"ms": (1, 5), "mib": (2049 / 1024, 2053 / 1024)})
         controls = {g["id"]: {r["tool"]: r for r in g["rows"]} for g in data["groups"]}
-        self.assertEqual(controls["projection-native"]["qsv"]["detail"], evidence.REASONS["native"])
-        self.assertEqual(controls["wide-native"]["qsv"]["status"], "excluded")
+        self.assertEqual(controls["projection-native"]["duckdb"]["detail"][0], "Exact output with threads=2")
+        self.assertEqual(controls["wide-native"]["duckdb"]["status"], "excluded")
         raw = self.root / "docs" / evidence.RAW
         with raw.open("ab") as file:
             file.write(b"\n")
@@ -142,7 +140,7 @@ class Comparison(unittest.TestCase):
 
     def test_even_a_reviewed_command_cannot_hide_a_tool_by_changing_the_input_mode(self):
         header, tools, rows = self.record
-        tools["qsv"]["queries"]["projection"]["input"] = "stdin"
+        tools["duckdb"]["queries"]["projection"]["input"] = "stdin"
         (self.root / "scripts/stable-peers.sha256").write_text(evidence.peer_digest(tools) + "\n")
         self.write(*self.record)
         with self.assertRaisesRegex(ValueError, "input mode"):
@@ -189,7 +187,7 @@ class Comparison(unittest.TestCase):
             lambda h, t, r: t["qj"]["files"].clear(),
             lambda h, t, r: t["jaq"].update(sha256="a" * 64),
             lambda h, t, r: t["duckdb"]["queries"]["projection"].update(args=["other"]),
-            lambda h, t, r: t.pop("zq"),
+            lambda h, t, r: t.pop("sjq"),
             lambda h, t, r: r.pop(),
             lambda h, t, r: r.append(r[0]),
             lambda h, t, r: r[0].update(args=["-c", "."]),
@@ -286,41 +284,31 @@ class Comparison(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         live = evidence.read_json((root / "docs" / evidence.TOOLS).read_bytes())
         evidence.check_peers(root, live)
-        incomplete = {k: v for k, v in live.items() if k != "logq"}
-        with self.assertRaisesRegex(ValueError, "unreviewed comparison"):
-            evidence.check_peers(root, incomplete)
+        self.assertEqual(set(live), {"jq", "jaq", "gojq", "qj", "sjq", "duckdb"})
         schedule = list(evidence.schedule(live))
-        self.assertEqual((len(schedule), sum(len(g[-1]) for g in schedule)), (17, 180))
-        self.assertEqual([(group, mode) for group, _, mode, _, names in schedule if "super" in names],
+        self.assertEqual((len(schedule), sum(len(g[-1]) for g in schedule)), (12, 52))
+        self.assertEqual([(group, mode) for group, _, mode, _, names in schedule if "duckdb" in names],
                          [(key + "-native", "file") for key in evidence.WORKLOADS])
-        for query in live["super"]["queries"].values():
-            self.assertNotIn("reason", query)
-            self.assertEqual(query["args"][:4], ["-i", "json", "-j", "-c"])
-            self.assertEqual(query["args"][-1], "{input}")
-        for name, included in (("logq", set(evidence.WORKLOADS)),
-                               ("sq", {"swe-outcomes", "projection", "wide"}), ("jdx", {"wide"})):
-            queries = live[name]["queries"]
-            self.assertEqual({key for key, q in queries.items() if "reason" not in q}, included)
-            for key in set(queries) - included:
-                control = queries[key]["control"]
-                self.assertEqual(control["status"], queries[key]["reason"])
-                self.assertEqual(evidence.sha(control["fixture_utf8"].encode()), control["source_sha256"])
-                self.assertEqual(evidence.sha(control["expected_utf8"].encode()), control["canonical_sha256"])
+        for query in live["duckdb"]["queries"].values():
+            self.assertIn("{input}", query["args"][-1])
+        for bad in ({k: v for k, v in live.items() if k != "qj"}, dict(live, extra=live["duckdb"])):
+            (self.root / "scripts/stable-peers.sha256").write_text(evidence.peer_digest(bad) + "\n")
+            with self.assertRaisesRegex(ValueError, "unexpected comparison tools"):
+                evidence.check_peers(self.root, bad)
 
     def test_survey_loader_and_query_types(self):
         tools = copy.deepcopy(self.record[1])
         del tools["rjaq"]
-        tools["jdx"] = copy.deepcopy(tools["qsv"])
         lock = self.root / "scripts/stable-peers.sha256"
         lock.write_text(evidence.peer_digest(tools) + "\n")
         evidence.check_peers(self.root, tools)
-        for change in (lambda tool: tool.update(loader=1),
-                       lambda tool: tool.pop("loader"),
-                       lambda tool: tool["files"].pop("loader"),
-                       lambda tool: tool["queries"]["projection"].update(args=[True]),
-                       lambda tool: tool["queries"]["wide"].update(args="--non-interactive")):
+        for change in (lambda t: t["qj"].update(loader=1),
+                       lambda t: t["qj"].pop("loader"),
+                       lambda t: t["qj"]["files"].pop("loader"),
+                       lambda t: t["duckdb"]["queries"]["projection"].update(args=[True]),
+                       lambda t: t["duckdb"]["queries"]["wide"].update(args="--non-interactive")):
             bad = copy.deepcopy(tools)
-            change(bad["jdx"])
+            change(bad)
             lock.write_text(evidence.peer_digest(bad) + "\n")
             with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(ValueError):
                 evidence.check_peers(self.root, bad)
@@ -352,23 +340,21 @@ class Runner(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
 
-    def test_jdx_and_qsv_use_the_complete_pinned_library_set(self):
+    def test_qj_uses_the_complete_pinned_library_set(self):
         paths = {key: self.work / key for key in ("program", "loader", "libc")}
         for path in paths.values():
             path.touch()
         tool = {"files": {"loader": "a", "libc": "b"}}
-        for name, dirs in (("qj", str(self.work)), ("qsv", f"{self.work}:/usr/lib64"),
-                           ("jdx", f"{self.work}:/usr/lib64")):
-            with self.subTest(name=name), mock.patch.object(runner.subprocess, "run") as run:
-                probe = run.return_value
-                probe.returncode, probe.stderr = 0, b""
-                probe.stdout = b"".join(f"{k} => {paths[k]} (0xab)\n".encode() for k in tool["files"])
-                expected = [str(paths["loader"]), "--library-path", dirs]
-                self.assertEqual(runner.prefix(name, tool, paths, self.work), [*expected, str(paths["program"])])
-                self.assertEqual(run.call_args.args[0], [*expected, "--list", paths["program"]])
-                probe.stdout = f"libc => {paths['libc']} (0xab)\n".encode()
-                with self.assertRaises(ValueError):
-                    runner.prefix(name, tool, paths, self.work)
+        with mock.patch.object(runner.subprocess, "run") as run:
+            probe = run.return_value
+            probe.returncode, probe.stderr = 0, b""
+            probe.stdout = b"".join(f"{k} => {paths[k]} (0xab)\n".encode() for k in tool["files"])
+            expected = [str(paths["loader"]), "--library-path", str(self.work)]
+            self.assertEqual(runner.prefix("qj", tool, paths, self.work), [*expected, str(paths["program"])])
+            self.assertEqual(run.call_args.args[0], [*expected, "--list", paths["program"]])
+            probe.stdout = f"libc => {paths['libc']} (0xab)\n".encode()
+            with self.assertRaises(ValueError):
+                runner.prefix("qj", tool, paths, self.work)
 
     def test_public_cache_and_prepared_traces(self):
         src = self.work / "published"
@@ -390,35 +376,6 @@ class Runner(unittest.TestCase):
                 self.assertEqual(generate.call_count, int(not cached))
             self.assertEqual((work / "bfcl.jsonl").read_bytes(), b"tasks")
             self.assertEqual((work / "traces.jsonl").read_bytes(), b"traces")
-
-    def test_private_wheel_tree_isolated_from_local_imports(self):
-        paths = {}
-        site = self.work / "site"
-        for stem, members in (
-                ("polars", {"polars_init": "polars/__init__.py", "helper": "polars/io/ndjson.py"}),
-                ("runtime", {"runtime_init": "runtime/__init__.py", "program": "runtime/native.so"})):
-            paths[stem + "_wheel"] = self.work / (stem + ".whl")
-            with zipfile.ZipFile(paths[stem + "_wheel"], "w") as archive:
-                for role, name in members.items():
-                    paths[role] = site / name
-                    paths[role].parent.mkdir(parents=True, exist_ok=True)
-                    paths[role].write_bytes(role.encode())
-                    archive.writestr(name, role.encode())
-        paths["helper"].write_bytes(b"stale")
-        (site / "unrelated.py").touch()
-        root = runner.polars_root(paths, self.work)
-        self.assertEqual((root / "polars/io/ndjson.py").read_bytes(), b"helper")
-        self.assertFalse((root / "unrelated.py").exists())
-        paths["program"].write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "wheel differs"):
-            runner.polars_root(paths, site)
-        with zipfile.ZipFile(paths["polars_wheel"], "a") as archive:
-            archive.writestr("../outside", b"escape")
-        newer = self.work / "next"
-        newer.mkdir()
-        with self.assertRaisesRegex(ValueError, "unsafe wheel"):
-            runner.polars_root(paths, newer)
-        self.assertFalse((newer / "outside").exists())
 
     def test_binary_version_is_observed(self):
         with mock.patch("stable_trials.subprocess.run") as check:

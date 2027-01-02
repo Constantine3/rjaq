@@ -13,7 +13,7 @@ import benchmark_history as history
 import benchmark_snapshot as snapshot
 import stable_report
 import stable_trials as trials
-from stable_evidence import sha
+from stable_evidence import CLI, PRE_BETA, peer_digest, sha
 
 
 class Snapshot(unittest.TestCase):
@@ -25,18 +25,36 @@ class Snapshot(unittest.TestCase):
         Path("scripts").mkdir()
         self.enterContext(patch.object(subprocess, "Popen", side_effect=AssertionError("external command")))
 
-    def test_staged_inventory_does_not_follow_polars_runtime(self):
+    def test_staged_inventory_is_used_for_checks_and_replay(self):
         header = dict(rjaq=dict(version="1.0.0"), seed=1)
-        paths = dict(rjaq=dict(program="binary"), polars={})
+        paths = dict(rjaq=dict(program="binary"), duckdb={})
         mocked = {key: self.enterContext(patch.object(trials, key)) for key in
-                  ("check_inventory", "check_programs", "inputs", "polars_root", "check_version",
+                  ("check_inventory", "check_programs", "inputs", "check_version",
                    "schedule", "prefix", "read_comparison")}
-        mocked["polars_root"].return_value = Path("runtime")
         mocked["schedule"].return_value = []
         root = Path("inputs")
         self.assertEqual(trials.execute(header, {}, paths, Path("."), [], Path("."), root=root), [])
         mocked["check_inventory"].assert_called_once_with(root, header, {})
         mocked["read_comparison"].assert_called_once_with(root, header, {}, [])
+
+    def test_previous_comparison_uses_only_unchanged_retained_rows(self):
+        folder = Path(__file__).resolve().parents[1] / "docs" / PRE_BETA
+        original = {Path(name).name: (folder / Path(name).name).read_bytes() for name in snapshot.INPUTS}
+        peers = json.loads(original["stable-tools.json"])
+        lock = peer_digest(peers) + "\n"
+        (Path("docs") / snapshot.RUN_LOCK).write_text(sha(original["stable.json"]) + "\n")
+        snapshot.LOCK.write_text(lock)
+        for name in ("Formula/rjaq.rb", "src/main.rt"):
+            snapshot.write(Path(name), b"fixture")
+        with patch("stable_evidence.check_inventory") as inventory:
+            data = snapshot.prior_comparison(Path("."), original)
+        inventory.assert_called_once()
+        self.assertEqual(set(data["cli"]), set(CLI))
+        self.assertEqual({r["tool"] for g in data["groups"] for r in g["rows"]}, {*CLI, "duckdb"})
+        self.assertEqual(snapshot.LOCK.read_text(), lock)
+        for key in ("stable-tools.json", "stable.jsonl"):
+            with self.assertRaisesRegex(ValueError, "changed historical comparison"):
+                snapshot.prior_comparison(Path("."), {**original, key: original[key] + b" "})
 
     def test_archives_are_append_only(self):
         prior = "docs/benchmarks/old.json"

@@ -8,13 +8,13 @@ import re
 import shlex
 from statistics import median
 
-from release_bench import RSS_GIB
+from release_bench import CLI as PEERS, RSS_GIB
 from release_ci import published
 
-CLI = ("rjaq", "jq", "jaq", "gojq", "qj", "sjq", "zq")
-NATIVE = ("mlr", "duckdb", "polars", "qsv", "yq", "fx", "dasel", "jql", "jg", "jj", "jp", "qq", "tq")
-LOADER_SUFFIX = {"qj": "", "qsv": ":/usr/lib64", "jdx": ":/usr/lib64"}
-DUCKDB_THREADS = {"duckdb-single": 1, "duckdb": 2, "duckdb-eight": 8}
+CLI = ("rjaq", *PEERS)
+NATIVE = ("duckdb",)
+LOADER_SUFFIX = {"qj": ""}
+DUCKDB_THREADS = {"duckdb": 2}
 RUNS = 5
 SEED = 617
 WALL_NS = 120_000_000_000
@@ -25,6 +25,8 @@ MANIFEST = "benchmarks/stable.json"
 RUN_LOCK = "benchmarks/stable-run.sha256"
 RAW = "benchmarks/stable.jsonl"
 TOOLS = "benchmarks/stable-tools.json"
+PRE_BETA = "benchmarks/pre-beta-2026-12-30"
+PRE_BETA_SHA = "3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae"
 
 
 def workload(title, source, records, size, digest, output, *flags):
@@ -120,10 +122,9 @@ def peer_digest(tools):
 def check_peers(root, tools):
     lock = (root / "scripts/stable-peers.sha256").read_text().splitlines()
     require(lock == [peer_digest(tools)], "unreviewed comparison cohort or queries")
-    require(set(CLI[1:] + NATIVE) <= set(tools), "missing comparison tool")
-    require("rjaq" not in tools, "rjaq must come from the release manifest")
+    require(set(CLI[1:] + NATIVE) == set(tools), "unexpected comparison tools")
     for name in set(tools) - set(CLI):
-        keys = {"wide"} if name == "tq-raised" else set(WORKLOADS)
+        keys = set(WORKLOADS)
         require(set(tools[name]["queries"]) == keys, f"{name} workload inventory")
         for key in keys:
             native = tools[name]["queries"][key]
@@ -182,8 +183,7 @@ def schedule(tools):
         yield key, key, "stdin-file", 8, CLI
         for mode, suffix in (("file", "-native"), ("stdin-file", "-stdin-native")):
             names = [name for name in sorted(set(tools) - set(CLI))
-                     if (name != "tq-raised" or key == "wide")
-                     and tools[name]["queries"][key].get("input", "file") == mode]
+                     if tools[name]["queries"][key].get("input", "file") == mode]
             if names:
                 yield key + suffix, key, mode, 8, ("rjaq", *names)
     yield "projection-pipe", "projection", "pipe", 8, CLI
@@ -267,8 +267,6 @@ def summarize(spec, samples, tool):
         return dict(tool=name, ms=None, mib=None, status="mismatch" if failures == {"mismatch"} else "failed",
                     detail=[" / ".join(labels) for labels in zip(*reasons)])
     detail = REASONS["native" if spec["expected_sha256"] != WORKLOADS[spec["workload"]]["output"] else "verified"]
-    if name == "tq-raised":
-        detail = ["Exact output with --max-token-bytes 134217728", "设定 --max-token-bytes 134217728 后输出一致"]
     if name in DUCKDB_THREADS:
         threads = DUCKDB_THREADS[name]
         detail = [f"Exact output with threads={threads}", f"设定 threads={threads} 后输出一致"]

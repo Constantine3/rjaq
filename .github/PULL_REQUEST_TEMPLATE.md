@@ -21,12 +21,12 @@ For a suspected upstream bug, cite evidence and separate the observed jq
 result from the intended behavior and its regression test.
 For optimizations, link the raw samples and both build identities. Report slowdowns and memory increases too.
 
-For benchmarks and design reviews, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) and decisions for this workload.
+For comparisons, use [jq, jaq, gojq, qj, sjq and DuckDB](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools).
 Default to published stable artifacts. Link machine-readable identities and digests.
 Give commands, checked results or exclusions for each tool and case. Separate native equivalents.
 Use names and dates in public comparisons. Link README strengths to all results, including slower cases.
 Rank only verified matches.
-<!-- Survey instructions for the PR editor
+<!-- Six-tool comparison policy for the PR editor
 https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools -->
 
 ## Checks

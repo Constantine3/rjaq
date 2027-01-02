@@ -7,7 +7,7 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
-from stable_evidence import (ASSET, CLI, MANIFEST, REPO, TOOLS, check_peers, check_programs,
+from stable_evidence import (ASSET, CLI, MANIFEST, PRE_BETA, PRE_BETA_SHA, REPO, TOOLS, check_peers, check_programs,
                              digest, fingerprint, published, read_json, require, sha)
 from stable_trials import check_version, prefix
 from survey_cases import SEED, cases
@@ -37,20 +37,31 @@ def release(receipt, formula):
                 files={}, url=url, formula_sha256=sha(formula), published_at=record["published_at"])
 
 
-def yq_filter(case):
-    # yq retains an empty array per unselected row and evaluates arithmetic differently.
-    if case.name == "types":
-        return '.messages[0].usage.total_tokens | select(tag != "!!null" and (tag != "!!bool" or . == true))'
-    query = case.query.replace("ascii_upcase", "upcase").replace(
-        "(.usage.total_tokens * 3 + 7)", "((.usage.total_tokens * 3) + 7)")
-    if case.name in {"sparse", "empty"}:
-        query += " | select(length > 0)"
-    return query
-
-
 def call(case, name, mode):
-    args = ["-c", case.query] if name in SAME else ["-p", "json", "-o", "json", "-I=0", yq_filter(case)]
-    return {"argv": args + ([INPUT] if mode == "file" else [])}
+    if name in SAME:
+        return {"argv": ["-c", case.query] + ([INPUT] if mode == "file" else [])}
+    require(name == "duckdb", "unexpected native tool")
+    source = INPUT if mode == "file" else "/dev/stdin"
+    total = "CAST(json->'$.usage.total_tokens' AS BIGINT)"
+    model = "upper(json->>'$.model')"
+    if case.name in ("projection", "malformed", "tail"):
+        select = total
+    elif case.name in ("sparse", "empty", "mapping"):
+        value = f"({total} * 3 + 7)" if case.name == "mapping" else total
+        select = f"json_array(json->'$.id', {model}, {value})"
+    elif case.name == "types":
+        select = "json->'$.messages[0].usage.total_tokens' AS value"
+    else:
+        require(case.name == "bsearch", "unexpected workload")
+        numbers = "from_json(json, '[\"INTEGER\"]')"
+        lower = f"len(list_filter({numbers}, lambda x: x < 3))"
+        select = f"CASE WHEN list_contains({numbers}, 3) THEN {lower} ELSE -1 - {lower} END"
+    sql = f"SELECT {select} FROM read_ndjson_objects('{source}')"
+    if case.name in ("sparse", "empty"):
+        sql += " WHERE CAST(json->'$.status' AS INTEGER) >= 400"
+    elif case.name == "types":
+        sql += " WHERE CAST(value AS VARCHAR) NOT IN ('null', 'false')"
+    return {"argv": ["-batch", "-noheader", "-list", ":memory:", "-c", "SET threads=1; " + sql]}
 
 
 def public_url(value):
@@ -74,7 +85,7 @@ def validate(plan):
     require(type(plan["schema"]) is int and plan["schema"] == 1 and type(plan["seed"]) is int
             and plan["seed"] == SEED and fingerprint(plan["cases"]) == fingerprint([c.manifest() for c in suite]),
             "case inventory changed")
-    require(set(SAME) <= plan["tools"].keys(), "missing required tool")
+    require(set(plan["tools"]) == {*SAME, "duckdb"}, "unexpected comparison tools")
     before, after = (plan["tools"][name]["identity"] for name in BUILDS)
     require(published_at(before) < published_at(after), "expected older before release")
     for key in ("version", "build", "sha256"):
@@ -95,13 +106,7 @@ def validate(plan):
             modes = tool["queries"][case.name]
             require(modes.keys() == set(case.modes), f"{name} input modes")
             for mode, entry in modes.items():
-                if name in SAME:
-                    require(entry == call(case, name, mode), f"{name} changed shared command")
-                if "argv" not in entry:
-                    require(set(entry) == {"reason", "evidence"} and entry["reason"] in {"unsupported", "different"}
-                            and isinstance(entry["evidence"], str) and entry["evidence"].strip(),
-                            f"{name} missing exclusion evidence")
-                    continue
+                require(entry == call(case, name, mode), f"{name} changed comparison command")
                 args = entry["argv"]
                 require(set(entry) == {"argv"} and isinstance(args, list) and args
                         and all(isinstance(a, str) and "\0" not in a and not re.search(r"(^|=)/[^/]", a)
@@ -109,20 +114,28 @@ def validate(plan):
                         and any(INPUT in a for a in args) == (mode == "file"), f"{name} invalid argv")
 
 
-def inventory(previous, formula, extra, root=ROOT):
+def inventory(previous, formula, root=ROOT):
     peers = read_json((root / "docs" / TOOLS).read_bytes())
     check_peers(root, peers)
-    builds = {BUILDS[0]: release(previous, formula),
-              BUILDS[1]: release(read_json((root / "docs" / MANIFEST).read_bytes()),
-                                 (root / "Formula/rjaq.rb").read_bytes())}
+    current = root / "docs" / MANIFEST
+    installed = (root / "Formula/rjaq.rb").read_bytes()
+    if current.exists():
+        manifest = read_json(current.read_bytes())
+    else:
+        # While the six-tool study is pending, reuse only the exact matching
+        # release receipt. Never treat old measurements as current.
+        raw = (root / "docs" / PRE_BETA / "stable.json").read_bytes()
+        require(sha(raw) == PRE_BETA_SHA, "changed historical release")
+        manifest = read_json(raw)
+        require(manifest["formula_sha256"] == sha(installed), "need a matching release receipt")
+    builds = {BUILDS[0]: release(previous, formula), BUILDS[1]: release(manifest, installed)}
     suite = cases()
     tools = {}
-    for name in (*SAME, "yq"):
+    for name in (*SAME, "duckdb"):
         identity = builds[name] if name in builds else {k: peers[name][k] for k in (*ENVELOPE, "url")}
         queries = {c.name: {mode: call(c, name, mode) for mode in c.modes} for c in suite}
         tools[name] = dict(identity=identity, group="same-cli" if name in SAME else "native", queries=queries)
-    require(not (extra.keys() & tools.keys()), "duplicate tool")
-    plan = dict(schema=1, seed=SEED, cases=[c.manifest() for c in suite], tools=tools | extra)
+    plan = dict(schema=1, seed=SEED, cases=[c.manifest() for c in suite], tools=tools)
     validate(plan)
     return plan
 

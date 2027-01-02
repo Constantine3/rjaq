@@ -46,5 +46,5 @@ body:
     attributes:
       label: Workload comparisons (optional for reports)
       description: |
-        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools). Default to published stable artifacts and link machine-readable versions and digests.
+        Use [jq, jaq, gojq, qj, sjq and DuckDB](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools). Default to published stable artifacts and link machine-readable versions and digests.
         Give commands, results or exclusions for each tool and case. Separate native equivalents and rank only checked matches.

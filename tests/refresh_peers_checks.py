@@ -43,16 +43,12 @@ class Refresh(unittest.TestCase):
         self.cache = Path(tmp.name)
         self.paths = {"rjaq": {"program": str(self.cache / "not-run")}}
         self.tools, self.projects = {}, {}
-        for name in ("jaq", "duckdb", "polars", "tq"):
-            tag = "py-1.0.0" if name == "polars" else "v1.0.0"
+        for name in ("jq", "jaq", "gojq", "qj", "sjq", "duckdb"):
+            tag = "v1.0.0"
             self.tools[name], self.projects[name] = release(tag, name, b"previous")
             binary = self.cache / name
             binary.write_bytes(b"previous")
             self.paths[name] = {"program": str(binary)}
-        for key, base in refresh.VARIANTS.items():
-            self.tools[key] = dict(self.tools[base], queries={"different": key})
-        python = self.tools["polars"]
-        self.enterContext(patch.object(refresh, "wheels", return_value=(python["tag"], python["assets"])))
         self.enterContext(patch.object(refresh, "repositories", return_value=self.projects))
         self.inspect = self.enterContext(patch.object(refresh.subprocess, "check_output",
                                          return_value=b"Build ID: abc123\n"))
@@ -82,17 +78,16 @@ class Refresh(unittest.TestCase):
         self.inspect.assert_not_called()
         self.curl.assert_not_called()
 
-    def test_single_upgrade_keeps_variant_commands_and_verified_program(self):
+    def test_single_upgrade_keeps_commands_and_verified_program(self):
         self.upgrade()
         originals = deepcopy((self.tools, self.paths))
         tools, paths, survey = self.prepare()
         self.assertEqual((self.tools, self.paths), originals)
         self.assertEqual(survey["tools"]["duckdb"]["decision"], "upgrade")
-        for key in ("duckdb", "duckdb-eight", "duckdb-single"):
-            self.assertEqual(tools[key]["queries"], self.tools[key]["queries"])
-            self.assertEqual(tools[key]["sha256"], sha(self.program))
-            self.assertEqual(tools[key]["build_id"], "abc123")
-            self.assertNotIn("version_output", tools[key])
+        self.assertEqual(tools["duckdb"]["queries"], self.tools["duckdb"]["queries"])
+        self.assertEqual(tools["duckdb"]["sha256"], sha(self.program))
+        self.assertEqual(tools["duckdb"]["build_id"], "abc123")
+        self.assertNotIn("version_output", tools["duckdb"])
         self.assertEqual(self.inspect.call_args.args[0][0], "readelf")
         self.assertEqual(set(paths), set(self.paths))
         target = Path(paths["duckdb"]["program"])
@@ -119,60 +114,42 @@ class Refresh(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             self.prepare()
         self.tools["jaq"]["files"] = {}
-        self.tools["duckdb-single"]["build"] = "c" * 40
-        with self.assertRaisesRegex(ValueError, "alias"):
+        self.tools["unlisted"] = deepcopy(self.tools["duckdb"])
+        with self.assertRaisesRegex(ValueError, "Unexpected comparison tools"):
             self.prepare()
 
-    def test_archive_and_legacy_checks(self):
-        old, repo = release("v1.0.0", "jj", b"original")
+    def test_archive_and_missing_publisher_digest(self):
+        old, repo = release("v1.0.0", "jq", b"original")
         old["assets"][0]["published_sha256"] = None
         repo["stable"]["releaseAssets"]["nodes"][0]["digest"] = None
-        self.assertEqual(refresh.github_asset("jj", old, repo["stable"])["sha256"], sha(b"original"))
+        with self.assertRaisesRegex(ValueError, "invalid release digest"):
+            refresh.github_asset("jq", old, repo["stable"])
         (self.cache / sha(b"original")).write_bytes(b"replaced")
         with self.assertRaisesRegex(ValueError, "Cached artifact"):
             refresh.download(self.cache, old["assets"][0])
         link = self.cache / "archive"
         with tarfile.open(link, "w:gz") as archive:
-            item = tarfile.TarInfo("jj")
+            item = tarfile.TarInfo("jq")
             item.type = tarfile.SYMTYPE
             item.linkname = "../other"
             archive.addfile(item)
         with self.assertRaisesRegex(ValueError, "tar member"):
-            refresh.unpack(link, {"name": "x.tar.gz"}, self.cache / "out", "jj")
+            refresh.unpack(link, {"name": "x.tar.gz"}, self.cache / "out", "jq")
         self.assertFalse((self.cache / "out").exists())
 
 
 class Platforms(unittest.TestCase):
-    def test_peer_survey_uses_python_release_and_rejects_partial_results(self):
-        tools = {key: release("v1.0.0", key, b"")[0] for key in ("polars", "duckdb")}
+    def test_peer_survey_uses_stable_release_and_rejects_partial_results(self):
+        tools = {key: release("v1.0.0", key, b"")[0] for key in ("jq", "duckdb")}
         response = dict(data={name: {} for name in tools})
         with patch.object(refresh.subprocess, "check_output", return_value=json.dumps(response).encode()) as gh:
-            refresh.repositories(tools, "py-1.0.0")
+            refresh.repositories(tools)
         query = gh.call_args.args[0][-1]
-        self.assertIn('stable:release(tagName:"py-1.0.0")', query)
-        self.assertIn("stable:latestRelease", query)
+        self.assertEqual(query.count("stable:latestRelease"), 2)
         response["errors"] = ["partial"]
         with (patch.object(refresh.subprocess, "check_output", return_value=json.dumps(response).encode()),
               self.assertRaisesRegex(ValueError, "Incomplete")):
-            refresh.repositories(tools, "py-1.0.0")
-
-    def test_wheel_pair_tracks_python_channel(self):
-        tools = json.loads((ROOT / "docs/benchmarks/stable-tools.json").read_bytes())
-        tool = tools["polars"]
-        replies = []
-        for asset in tool["assets"]:
-            wheel = dict(filename=asset["name"], url=asset["url"], yanked=False,
-                         digests=dict(sha256=asset["sha256"]), size=asset["bytes"], upload_time_iso_8601="")
-            replies.append(dict(info=dict(version=tool["tag"].removeprefix("py-"), yanked=False), urls=[wheel]))
-        with patch.object(refresh.subprocess, "check_output", side_effect=[json.dumps(r).encode() for r in replies]):
-            tag, pair = refresh.wheels(tool)
-        self.assertEqual(tag, tool["tag"])
-        self.assertEqual([a["sha256"] for a in pair], [a["sha256"] for a in tool["assets"]])
-        replies[0]["urls"][0]["yanked"] = True
-        with (patch.object(refresh.subprocess, "check_output", return_value=json.dumps(replies[0]).encode()),
-              self.assertRaisesRegex(ValueError, "review wheel")):
-            refresh.wheels(tool)
-
+            refresh.repositories(tools)
     def test_only_selected_member_is_written(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

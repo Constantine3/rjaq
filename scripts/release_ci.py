@@ -226,8 +226,8 @@ def check_matrix(release, root, candidate, previous, driver):
                "selection": 18, "winners": 15, "indexed-defaults": 10, "slurp-add": 8,
                "nested-input": 6, "event-components": 12, "event-subtrees": 6,
                "summary": 15, "projections": 8, "ai": 35, "large-prompt": 3, "public": 3}
-    cli = {"jq", "jaq", "gojq", "qj", "sjq", "zq"}
-    native = {"polars", "duckdb", "qsv", "mlr", "jg", "jp", "jj", "jql", "dasel", "fx", "qq", "yq"}
+    cli = {"jq", "jaq", "gojq", "qj", "sjq"}
+    native = {"duckdb"}
     manifest = root / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "invalid benchmark manifest")
     data = json.loads(manifest.read_bytes(), object_pairs_hook=strict)
@@ -251,7 +251,7 @@ def check_matrix(release, root, candidate, previous, driver):
     # Count what was actually archived, independently of the driver's counters.
     pair = {"rjaq", "before"}
     peers = set(data["programs"]) - pair
-    require(cli | native <= peers, "missing benchmark tool")
+    require(cli | native == peers, "unexpected benchmark tools")
     controls = {("defaults", "prompt8.direct", tool) for tool in peers}
     controls.update(("public", "BFCL turns", tool) for tool in cli)
     for suite, counts in data["suites"].items():

@@ -26,16 +26,14 @@ class Checks(unittest.TestCase):
 
     def test_coverage(self):
         self.assertLessEqual(bench.MINIMUM.keys() - {"ai", "large-prompt", "public"}, bench.queries.SUITES.keys())
-        self.assertEqual(set(bench.CLI), {"jq", "jaq", "gojq", "qj", "sjq", "zq"})
+        self.assertEqual(set(bench.CLI), {"jq", "jaq", "gojq", "qj", "sjq"})
         wide = bench.native("defaults", "prompt8.direct", ".usage.total_tokens")
-        self.assertEqual(set(wide), {"polars", "duckdb", "qsv", "mlr", "jg", "jp", "jj", "jql",
-                                     "dasel", "fx", "qq", "yq"})
+        self.assertEqual(set(wide), {"duckdb"})
         for suite, name in [("ai", "context"), ("ai", "prompt"), ("large-prompt", "large field")]:
             commands = bench.native(suite, name, ".usage.total_tokens")
             self.assertEqual(commands.keys(), wide.keys())
-            self.assertEqual(bench.native_output(suite, name, b"314\n"), b'{"t":314}\n')
             self.assertIn("1100000000" if suite == "large-prompt" else "70000000", commands["duckdb"][-1])
-        self.assertEqual(set(bench.PINS), (set(wide) - {"polars"}) | set(bench.CLI))
+        self.assertEqual(set(bench.PINS), set(wide) | set(bench.CLI))
         for _, *digests in bench.PINS.values():
             for digest in digests:
                 self.assertRegex(digest, "^[a-f0-9]{64}$")
@@ -115,14 +113,14 @@ class Checks(unittest.TestCase):
         info = {"suite": "defaults", "case": "prompt8.direct"}
         cases = {"prompt8.direct": self.case._replace(args=["-c", ".usage.total_tokens"])}
         commands = list(bench.reference_plan("defaults", cases))
-        self.assertEqual(len(commands), 18)
+        self.assertEqual(len(commands), 6)
         for name, tool, args in commands:
             with (self.subTest(tool=tool), patch.object(bench, "measure", side_effect=ValueError("unavailable")),
                   self.assertRaisesRegex(ValueError, "required control")):
                 bench.comparison(tool, args, info, cases[name], {tool: self.source}, self.root)
         with patch.object(bench, "native", return_value={}), self.assertRaisesRegex(ValueError, "incomplete"):
             list(bench.reference_plan("defaults", cases))
-        bench.write_rows(self.out, [dict(info, program="yq", status="excluded", failed_round=0, reason="broken")])
+        bench.write_rows(self.out, [dict(info, program="duckdb", status="excluded", failed_round=0, reason="broken")])
         with self.assertRaisesRegex(ValueError, "required control"):
             bench.check_references(self.out, "defaults", cases, {"prompt8.direct": info})
 
@@ -208,8 +206,8 @@ class Checks(unittest.TestCase):
         with (patch.object(bench, "measure", side_effect=ValueError("broken")),
               self.assertRaisesRegex(ValueError, "control")):
             bench.comparison("jq", [], info, self.case, {"jq": self.source}, self.root)
-        self.assertEqual(bench.native_output("public", "BFCL turns", b"745\n"), b'[{"n":745}]')
-        self.assertEqual(bench.native_output("defaults", "prompt8.direct", b"314\n"), b'{"t":314}\n')
+        for name in ("SWE messages", "SWE outcomes", "BFCL turns"):
+            self.assertEqual(set(bench.native("public", name, "query")), {"duckdb"})
 
     def exercise(self, measure, write=None):
         programs = dict.fromkeys((*bench.CLI, *bench.PAIR), self.source)
@@ -235,7 +233,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(set(meta["suites"]), {"extra", "ai", "large-prompt", "public"})
         self.assertEqual(meta["limits"]["pair_seconds"], 120)
         self.assertEqual(meta["limits"]["comparison_seconds"], 120)
-        self.assertEqual(count, 4 * 2 * 8 * 6)
+        self.assertEqual(count, 4 * 2 * 7 * 6)
         self.assertEqual(len(meta["reports"]), 8)
         for name, digest in meta["reports"].items():
             bench.verify(self.out / name, digest)

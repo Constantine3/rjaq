@@ -50,11 +50,7 @@ rjaq --version
 
 ## 性能对比
 
-从 40,000 条 JSONL 记录提取 `.usage.total_tokens` 时，稳定版 rjaq 返回首条完整结果的延迟中位数为 **0.73 ms**，P95 为 **0.79 ms**（100 次测量）。
-
-![七种命令行工具首条响应和整批耗时的中位数与 P95](docs/benchmark-latency.zh-CN.svg)
-
-2026-12-31 · Linux x86-64 · AMD EPYC · 8 个逻辑 CPU · 文件输入，管道输出，默认缓冲。[完整对比、命令和原始样本](docs/stable-comparison.md)
+[查看性能对比](docs/stable-comparison.md)或查阅[历史测试和原始样本](docs/ai-benchmarks.md#stable-releases)。
 
 ## 智能体工作流
 

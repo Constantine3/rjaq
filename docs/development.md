@@ -566,13 +566,12 @@ The fixed input covers projection, sparse selection and a string and arithmetic
 mapping. Extra controls check an empty result, strings resembling false and null,
 a malformed suffix within a record, a bad record after a valid one and
 query support. `rjaq-before` and
-`rjaq-after` use the same CLI as jq, jaq, gojq, qj, sjq and zq. yq runs
-separately with native arguments. To include another native reader, pass
-`--extra extra.json` to `plan`. Use a new tool key and the same structure
-as yq in `plan.json`. Each argument is a separate string. Substitute
-`{input}` for the regular filename. For an unavailable operation, replace
-the argument object with `{"reason":"unsupported","evidence":"…"}` or
-document `different` semantics. Review these observations before sharing.
+`rjaq-after` use the same CLI as jq, jaq, gojq, qj and sjq. DuckDB uses
+SQL in a separate group. Use the six reviewed tools and regenerate old
+plans without `--extra`. Supply just the executable and library paths
+listed for each program. A missing program stays visible in the report.
+The SQL controls can differ on invalid input. Compare bytes and exit
+codes before timing each case.
 
 Each case runs on the first CPU and the full set with a regular file and a
 pipe. Check the probe before timing. Round 0 warms up the tool. Five shuffled

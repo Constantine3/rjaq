@@ -70,12 +70,11 @@ stay unchanged. A setup failure stops the rehearsal.
 
 ## Comparison coverage
 
-The 2026-12-26 [tool survey](ai-benchmarks.md#choosing-comparison-tools) informed
-the [pinned commands and asset digests](../scripts/release_bench.py).
-Run jq, jaq, gojq, qj, sjq and zq on the common CLI inputs. Record native
-queries separately for yq, fx, dasel, jql, jsongrep, jj, jp, qq, Miller,
-DuckDB, Polars and qsv. The direct field query on an 8 MiB prompt is required
-for every tool. The six common CLI tools must also pass the BFCL turns query.
+Use the six [comparison tools](ai-benchmarks.md#choosing-comparison-tools)
+and the [pinned commands and asset digests](../scripts/release_bench.py).
+Run jq, jaq, gojq, qj and sjq with identical CLI arguments. Report DuckDB
+SQL separately. The direct field query on an 8 MiB prompt is required for
+every tool. All five CLI peers must also pass the BFCL turns query.
 Keep native framing separate and record unsupported operations or resource
 limits without ranking them. Recheck stable releases before updating the pins.
 

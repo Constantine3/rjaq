@@ -134,10 +134,10 @@ Explain any limit change in the PR with before and after counts for each affecte
 
 ## Choose tools for a comparison
 
-For every benchmark or design review, [refresh the survey](docs/ai-benchmarks.md#choosing-comparison-tools)
-for the task. Search current upstream documentation and releases. Include
-additional relevant projects. Record the date, URL, exact version or commit,
-command, observation, limits and what rjaq should adopt or avoid.
+Use the [six comparison tools](docs/ai-benchmarks.md#choosing-comparison-tools).
+Run jq, jaq, gojq, qj and sjq with the same CLI arguments. Keep native
+DuckDB SQL separate. Check relevant releases and document the commands,
+observations, limits and decisions for the workload.
 
 Default to the latest published stable artifacts. Verify rjaq against the
 release and formula. Save tags, revisions, build IDs and digests in

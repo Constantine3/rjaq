@@ -232,3 +232,7 @@ docs/benchmarks/jsonl-threads/manifest.json	9305	7f5431a9cb9c3abafd1be1433c92311
 docs/benchmarks/jsonl-threads/samples.jsonl	418874	c9c1270c4d312b87b2ae86588b996205df470fb2b40a08b469f2b8495630239d
 docs/benchmarks/jsonl-threads/dispatch.json	4822	95da1f59e3a1cb2d53cb3c7fefd6389773b9df11ebc072928e4012b8ef29cc61
 docs/benchmarks/jsonl-threads/upgrade.json	5259	6aeeaaef7706f2f6b0fe481f4057c8ef45289d332b53b22d40c1a2dbf174af74
+docs/benchmarks/pre-beta-2026-12-30/stable.json	1778	3a13ded5c5281a7d2155d0ef589ef60134237eb751034d6ba94bc50889d699ae
+docs/benchmarks/pre-beta-2026-12-30/stable.jsonl	341125	01cd460f97c50d50d7adf74a5b6716743aa5d0c0be9131fdad64df448223b7b7
+docs/benchmarks/pre-beta-2026-12-30/stable-tools.json	104747	4d9d7d739d1cc2d34c52eca27323f666576f977b6cb8dc0e4008cc2c53fb480b
+docs/benchmarks/duckdb-probes-2027-01-02.json	14611	05be5e2a2154721dce9d573908b286d521723cea1ed517ec94f94475a708c01d

@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Benchmark plans now accept only jq, jaq, gojq, qj, sjq and DuckDB. Regenerate
+  local plans without `--extra` and remove other entries from private path maps.
+  Keep old comparisons with their original inputs and programs. See the
+  [archive](docs/ai-benchmarks.md#choosing-comparison-tools).
+
 - Only the README and user guide remain bilingual. Update links to other pages and `licenses/THIRD_PARTY_NOTICES.md` to use the English paths. Run `python3 scripts/check-readmes.py` without a refresh step. The merge queue now accepts competing additions to `CHANGELOG.md` alone.
 
 - A [destructuring error in a product](docs/compatibility.md#destructuring-in-a-product)
