@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `first(g)`, `limit(n; g)`, `skip(n; g)` and `nth(n; g)`
+  can select an assignment target. They stop reading the generator when
+  the selection is complete. `last(g)` retains the final
+  value after the generator ends and loses its child path. Use `last`
+  or `.[-1]` to edit the last element of an array.
+
 - **Breaking** — Updates through `..`, `recurse` and pipes select paths
   from the original input. They edit each selected value in the current
   document, including parents before children. Newly added children stay
