@@ -1,6 +1,5 @@
 """Read the reviewed benchmark inventory without generating or changing any evidence."""
 import hashlib
-import json
 from pathlib import Path
 import re
 import sys
@@ -73,14 +72,6 @@ def check_inventory(root=Path(".")):
         raise ValueError(f"{DIRECTORY}: expected the original directory")
     actual = {path.relative_to(root).as_posix() for path in data_paths(directory)} - LIVE
     missing, added = files.keys() - actual, actual - files.keys()
-    # A generated report can live beside its measurements. Only its registered
-    # bilingual review belongs to doc_reviews, and never a historic inventory row.
-    pages = root / "scripts/doc-pages.json"
-    if any(name.endswith(".i18n.json") for name in added) and pages.is_file():
-        for page in json.loads(pages.read_text(encoding="utf-8"))["required"]:
-            stem = page.removesuffix(".md")
-            if page.endswith(".md") and (root / page).is_file() and (root / (stem + ".zh-CN.md")).is_file():
-                added.discard(stem + ".i18n.json")
     if missing or added:
         details = [f"missing {name}" for name in sorted(missing)]
         details.extend(f"unreviewed {name}" for name in sorted(added))

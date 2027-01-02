@@ -1,7 +1,5 @@
 # Checking jq semantics with AnTT
 
-English | [简体中文](semantics.zh-CN.md)
-
 What should `empty, .` produce for the input `null`? The first filter emits nothing.
 The second emits the original value once. A single null result and no results are observably different.
 
@@ -694,7 +692,7 @@ python3 tests/semantic_replay.py ./bazel-bin/rjaq
 ```
 
 `checks` reports candidates. It compares the actual test merge with its base and each independent
-queue member, or a push with its first parent. Review inventory changes in both languages.
+queue member, or a push with its first parent. Review any changes to the inventory.
 Keep existing IDs, source references, guarantees, bindings, counterexamples and the coverage floor.
 A new rule needs a precise scope, a reference and an issue before it joins the denominator.
 

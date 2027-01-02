@@ -311,9 +311,7 @@ def overview(latency, suffix):
 
 def report(data, suffix, latency):
     zh = bool(suffix)
-    parts = ["# 性能对比" if zh else "# Benchmark comparison",
-             "[English](stable-comparison.md) | 简体中文" if zh else
-             "English | [简体中文](stable-comparison.zh-CN.md)"]
+    parts = ["# Benchmark comparison"]
     if latency:
         parts.extend(overview(latency, suffix))
     if not data:
@@ -381,10 +379,7 @@ def report(data, suffix, latency):
     if not latency:
         previous = latency_links(zh, benchmark_latency.active_directory())
         parts.append(("历史延迟实验 · " if zh else "Previous latency study · ") + previous)
-    parts.extend(["## 历史数据" if zh else "## Archive",
-                  "[历史对比](ai-benchmarks.zh-CN.md#历史稳定版) · "
-                  "[原始样本](ai-benchmarks.zh-CN.md#测量记录) · "
-                  "[复现方法](ai-benchmarks.zh-CN.md#复现对比)" if zh else
+    parts.extend(["## Archive",
                   "[Historical comparison](ai-benchmarks.md#stable-releases) · "
                   "[Raw samples](ai-benchmarks.md#measurement-log) · "
                   "[Reproduction steps](ai-benchmarks.md#reproduce-the-comparison)"])
@@ -453,9 +448,9 @@ def grouping_chart(data, zh):
 
 
 def highlight(data, suffix, latency):
-    target = f"docs/stable-comparison{suffix}.md"
+    target = "docs/stable-comparison.md"
     if not latency:
-        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.zh-CN.md#历史稳定版)。"
+        return (f"[查看性能对比]({target})或查阅[历史测试和原始样本](docs/ai-benchmarks.md#stable-releases)。"
                 if suffix else f"[Compare the tools]({target}) or browse the [earlier runs and raw samples]"
                 "(docs/ai-benchmarks.md#stable-releases).")
     count = f'{WORKLOADS["projection"]["records"]:,}'
@@ -557,16 +552,23 @@ def comparison_files(data):
     latency = benchmark_latency.load_latency(data) if stable else None
     for suffix in ("", ".zh-CN"):
         yield from home(data, suffix, latency).items()
-        matrix = figure_path("workloads", suffix)
         memory = memory_path(suffix)
         if stable:
-            for path, renderer in ((matrix, workloads_chart), (memory, grouping_chart)):
+            for path, renderer in ((memory, grouping_chart),):
                 svg = renderer(data, bool(suffix))
                 check_svg(path, svg)
                 yield path, svg
         else:
-            yield matrix, None
             yield memory, None
+        if suffix:
+            continue
+        matrix = figure_path("workloads", suffix)
+        if stable:
+            svg = workloads_chart(data, False)
+            check_svg(matrix, svg)
+            yield matrix, svg
+        else:
+            yield matrix, None
         page = Path(f"docs/stable-comparison{suffix}.md")
         body = report(data, suffix, latency)
         versionless(page, LINK.sub(r"\2", body))

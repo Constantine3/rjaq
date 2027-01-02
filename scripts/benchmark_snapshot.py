@@ -16,7 +16,7 @@ from stable_evidence import MANIFEST, RAW, RUN_LOCK, TOOLS, load_comparison, pee
 
 DOCS = Path("docs")
 REPORT = "docs/stable-comparison.md"
-PAIRS = (("README.md", "README.zh-CN.md"), (REPORT, "docs/stable-comparison.zh-CN.md"))
+PAGES = ("README.md", "README.zh-CN.md", REPORT)
 INPUTS = (MANIFEST, RAW, TOOLS)
 LOCK = Path("scripts/stable-peers.sha256")
 

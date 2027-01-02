@@ -2,8 +2,6 @@
 
 <a name="安全问题报告"></a>
 
-English | [简体中文](SECURITY.zh-CN.md)
-
 ## Reporting privately
 
 [Report a vulnerability on GitHub](https://github.com/Constantine3/rjaq/security/advisories/new).

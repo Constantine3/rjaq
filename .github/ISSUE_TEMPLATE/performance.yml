@@ -7,7 +7,7 @@ body:
         **Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**
         For limited measurements, a bug report is fine.
         Use synthetic data. Remove credentials, private prompts, identifiers and local paths.
-        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) or the [policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md).
+        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
 
   - type: textarea
     id: builds
@@ -46,5 +46,5 @@ body:
     attributes:
       label: Workload comparisons (optional for reports)
       description: |
-        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools) or the [survey in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.zh-CN.md#%E9%80%89%E6%8B%A9%E5%AF%B9%E7%85%A7%E5%B7%A5%E5%85%B7). Default to published stable artifacts and link machine-readable versions and digests.
+        For benchmark or design review, link the [dated survey](https://github.com/Constantine3/rjaq/blob/main/docs/ai-benchmarks.md#choosing-comparison-tools). Default to published stable artifacts and link machine-readable versions and digests.
         Give commands, results or exclusions for each tool and case. Separate native equivalents and rank only checked matches.

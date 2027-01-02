@@ -7,7 +7,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from urllib.parse import quote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +26,7 @@ class Sections(unittest.TestCase):
         pages = Path("scripts/doc-pages.json")
         pages.write_text(json.dumps({"required": [history.TEMPLATE, "docs/guide.md", "README.md",
                                                   history.REPORT, "docs/benchmark-history/groups.md"],
-                                     "pending": {}}))
+                                     "bilingual": ["README.md", "docs/guide.md"]}))
         inventory = patch.object(history.docs, "INVENTORY", pages)
         inventory.start()
         self.addCleanup(inventory.stop)
@@ -47,18 +46,13 @@ class Sections(unittest.TestCase):
             "## Choosing comparison tools\n[Metadata](benchmarks/second.json)\n"
             "## Nested groups and output\n[Details](benchmark-history/groups.md#nested-groups-and-output)\n"
         )
-        Path(history.TRANSLATION).write_text(
-            "# 报告\n[数据](benchmarks/first.jsonl) [专题](benchmark-history/groups.zh-CN.md)\n"
-            "## 选择工具\n[元数据](benchmarks/second.json)\n"
-            "## 嵌套分组\n[详情](benchmark-history/groups.zh-CN.md#嵌套分组)\n"
-        )
         self.mapping = {
-            "report": {"en": history.REPORT, "zh-CN": history.TRANSLATION},
+            "report": history.REPORT,
             "archives": json.loads((ROOT / history.MAP).read_text())["archives"],
             "unlinked": [self.gap],
             "topics": {
-                history.REPORT: {"report": "报告", "choosing-comparison-tools": "选择工具"},
-                self.topic.as_posix(): {"nested-groups-and-output": "嵌套分组"},
+                history.REPORT: ["report", "choosing-comparison-tools"],
+                self.topic.as_posix(): ["nested-groups-and-output"],
             },
             "sections": {"report": [1, self.first], "choosing-comparison-tools": [2, self.second],
                          "nested-groups-and-output": [2, self.first, "@" + self.old]},
@@ -69,28 +63,21 @@ class Sections(unittest.TestCase):
             },
         }
         history.MAP.write_text(json.dumps(self.mapping, ensure_ascii=False))
-        self.survey = f"{REPOSITORY_BLOB}main/{history.TRANSLATION}#选择工具"
+        self.topic.write_text(
+            "# Build\n[Report](../ai-benchmarks.md)\n## Nested groups and output\nMeasurement notes\n"
+            f"[Repeat](../benchmarks/first.jsonl)\n[Earlier]({REPOSITORY_BLOB}{self.old})\n")
+        Path(history.TEMPLATE).write_text(f"[Survey]({history.SURVEY})\n<!-- Survey {history.SURVEY} -->\n")
         for suffix, title in (("", "Build"), (".zh-CN", "构建")):
             filename = f"docs/guide{suffix}.md"
-            report = f"ai-benchmarks{suffix}.md"
-            fragment = "嵌套分组" if suffix else "nested-groups-and-output"
-            heading = "嵌套分组" if suffix else "Nested groups and output"
-            description = "测量说明" if suffix else "Measurement notes"
-            self.topic.with_suffix(f"{suffix}.md").write_text(
-                f"# {title}\n[Report](../{report})\n## {heading}\n{description}\n"
-                f"[Repeat](../benchmarks/first.jsonl)\n[Earlier]({REPOSITORY_BLOB}{self.old})\n")
+            report = "ai-benchmarks.md"
+            fragment = "nested-groups-and-output"
             Path(filename).write_text(
                 f"# {title}\n[Report]({report})\n[Old]({REPOSITORY_BLOB}v0.14.0/{filename})\n")
             Path(f"README{suffix}.md").write_text(
                 f"[Guide]({filename}#{title.lower()}) [Data](docs/{report}#{fragment})\n")
-            Path(f".github/PULL_REQUEST_TEMPLATE{suffix}.md").write_text(
-                f"[Survey]({self.survey if suffix else history.SURVEY})\n"
-                + ("" if suffix else f"<!-- 调研 {history.SURVEY} -->\n"))
-        self.form_survey = quote(self.survey, safe=":/#")
         Path(history.FORM).write_text(
             "body:\n  - type: textarea\n    id: comparisons\n    attributes:\n"
-            f"      label: Compare\n      description: |\n        [Survey]({history.SURVEY})\n"
-            f"        [Survey in Simplified Chinese]({self.form_survey})\n")
+            f"      label: Compare\n      description: |\n        [Survey]({history.SURVEY})\n")
         self.assertEqual(history.check_sections(), (3, 3, 2))
 
     def record(self, name):
@@ -126,9 +113,7 @@ class Sections(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new.jsonl"):
             history.check_sections()
         self.report.write_text(self.report.read_text() + "## More\n[New](benchmarks/new.jsonl)\n")
-        zh = Path(history.TRANSLATION)
-        zh.write_text(zh.read_text() + "## 更多\n[新增](benchmarks/new.jsonl)\n")
-        self.mapping["topics"][history.REPORT]["more"] = "更多"
+        self.mapping["topics"][history.REPORT].append("more")
         self.mapping["sections"]["more"] = [2, extra]
         history.MAP.write_text(json.dumps(self.mapping))
         self.assertEqual(history.check_sections(), (4, 4, 3))
@@ -141,12 +126,12 @@ class Sections(unittest.TestCase):
         self.reject("docs/guide.zh-CN.md", "v0.14.0/docs/guide.zh-CN.md", "v0.14.0/docs/guide.md",
                     "must link to docs/guide.zh-CN.md")
         self.reject("README.zh-CN.md", "#构建", "#build", "broken section link")
-        self.reject("README.zh-CN.md", "#嵌套分组", "#报告", "README.zh-CN.md")
+        self.reject("README.zh-CN.md", "#nested-groups-and-output", "#report", "README.zh-CN.md")
 
     def test_balanced_deletions_still_fail(self):
         for suffix in ("", ".zh-CN"):
             page = Path(f"docs/guide{suffix}.md")
-            page.write_text(page.read_text().replace(f"[Report](ai-benchmarks{suffix}.md)", ""))
+            page.write_text(page.read_text().replace("[Report](ai-benchmarks.md)", ""))
         with self.assertRaisesRegex(ValueError, "docs/guide.md"):
             history.check_sections()
 
@@ -158,36 +143,30 @@ class Sections(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "README.md"):
             history.check_sections()
 
-    def test_topic_links_are_bilingual_and_unique(self):
-        zh = self.topic.with_suffix(".zh-CN.md")
+    def test_topic_links_and_unique_headings(self):
         self.reject(self.topic, "[Repeat]", "![Repeat]", "nested-groups-and-output")
-        self.reject(zh, "测量说明", "Measurement notes", "missing localized section text")
-        self.reject(zh, "测量说明", "<!-- release-benchmark: historical -->", "release marker")
-        self.reject(zh, "first.jsonl", "second.json", "嵌套分组")
-        self.reject(zh, "## 嵌套分组", "### 嵌套分组", "嵌套分组")
-        self.reject(history.TRANSLATION, "#嵌套分组", "#构建", "嵌套分组")
-        self.reject(history.TRANSLATION, "groups.zh-CN.md#嵌套分组", "groups.md#nested-groups-and-output", "must link to")
+        self.reject(self.topic, "Measurement notes", "123", "missing section text")
+        self.reject(self.topic, "Measurement notes", "<!-- release-benchmark: historical -->", "release marker")
+        self.reject(self.topic, "first.jsonl", "second.json", "nested-groups-and-output")
+        self.reject(self.topic, "## Nested", "### Nested", "nested-groups-and-output")
+        self.reject(self.report, "#nested-groups-and-output", "#build", "nested-groups-and-output")
         self.reject(self.report, "[Details]", "![Details]", "nested-groups-and-output")
         self.reject(self.report, "[Topics]", "![Topics]", "groups.md")
         self.reject(self.report, "[Topics](benchmark-history/groups.md)",
                     '<a href="benchmark-history/groups.md"></a>', "groups.md")
-        self.reject(history.FORM, self.form_survey, history.SURVEY, "performance.yml")
-        self.reject(history.MAP, '"report": "报告"', '"nested-groups-and-output": "报告"', "duplicate")
-        self.reject(history.MAP, '"report": "报告"', '"report": "测试"', "测试")
-        self.reject(history.MAP, '"zh-CN": "docs/ai-benchmarks.zh-CN.md"', '"zh-CN": null', "report")
-        self.reject(zh, "scale-with-the-number-of-groups", "missing", "checked archive")
-        for page in (self.topic, zh):
-            page.write_text(page.read_text().partition("[Earlier]")[0])
+        self.reject(history.MAP, '["report",', '["report", "report",', "duplicate destination")
+        self.reject(history.MAP, '"report": "docs/ai-benchmarks.md"', '"report": null', "report")
+        self.reject(self.topic, "scale-with-the-number-of-groups", "missing", "checked archive")
+        self.topic.write_text(self.topic.read_text().partition("[Earlier]")[0])
         with self.assertRaisesRegex(ValueError, "nested-groups-and-output"):
             history.check_sections()
 
     def test_forms_and_pr_editor(self):
         self.reject(history.FORM, "id: comparisons", "id: notes", "performance.yml")
-        self.reject(history.FORM, "[Survey in Simplified Chinese]", "[Survey]", "performance.yml")
-        self.reject(history.FORM, "[Survey in Simplified Chinese]", "![Survey in Simplified Chinese]", "performance.yml")
+        self.reject(history.FORM, "[Survey]", "![Survey]", "performance.yml")
         self.reject(history.FORM, "[Survey]", "~~~md\n        [Survey]", "performance.yml")
         self.reject(history.FORM, history.SURVEY, history.SURVEY.split("#")[0], "performance.yml")
-        self.reject(history.TEMPLATE, "<!-- 调研", "调研", "editor")
+        self.reject(history.TEMPLATE, "<!-- Survey", "Survey", "editor")
         self.reject(history.TEMPLATE, "[Survey]", "![Survey]", "PULL_REQUEST_TEMPLATE")
         self.reject(history.TEMPLATE, "[Survey]", "[]", "PULL_REQUEST_TEMPLATE")
         self.reject(history.TEMPLATE, history.SURVEY, "../docs/ai-benchmarks.md#choosing-comparison-tools",

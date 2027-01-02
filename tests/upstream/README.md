@@ -1,7 +1,5 @@
 # Run jaq integration tests through rjaq
 
-English | [简体中文](README.zh-CN.md)
-
 The driver exports [jaq at 6ff4cef](https://github.com/01mf02/jaq/tree/6ff4cef8c8ed6ad4bcf6684771e5776786896cfc)
 into a temporary directory and compiles the adapters there. Rust is a test
 dependency. Each case runs a copy of the selected executable. The driver

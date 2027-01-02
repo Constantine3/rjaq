@@ -1,7 +1,5 @@
 # Reproduce the archived comparison
 
-English | [简体中文](reproduction.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Reproduce the comparison

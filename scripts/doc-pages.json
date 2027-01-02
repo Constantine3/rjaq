@@ -49,5 +49,8 @@
     "docs/guide.md": 850,
     "docs/ai-benchmarks.md": 350
   },
-  "pending": {}
+  "bilingual": [
+    "README.md",
+    "docs/guide.md"
+  ]
 }

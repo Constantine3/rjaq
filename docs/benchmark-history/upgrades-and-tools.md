@@ -1,7 +1,5 @@
 # Upgrades and tool selection
 
-English | [简体中文](upgrades-and-tools.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Upgrade measurements for group and projection queries

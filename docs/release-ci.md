@@ -1,9 +1,7 @@
 # Freezing and verifying a Linux release
 
-English | [简体中文](release-ci.zh-CN.md)
-
 Use the [Linux release runbook](releasing.md) to prepare a clean candidate with
-a real user change, both languages, the formula and evidence. A frozen branch lets
+a real user change, user documentation, the formula and evidence. A frozen branch lets
 development continue on `main`. Release CI has read-only repository access. It
 cannot tag, publish or update a branch.
 

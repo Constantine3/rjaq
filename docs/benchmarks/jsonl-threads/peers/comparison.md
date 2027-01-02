@@ -1,6 +1,6 @@
 # Ordered JSONL commands on files and pipes
 
-English | [简体中文](comparison.zh-CN.md) · [Method](README.md) · [Raw samples](samples.jsonl)
+[Method](README.md) · [Raw samples](samples.jsonl)
 
 2026-12-31. Of 518 combinations, 468 have a direct command and 345 passed all valid-input checks.
 

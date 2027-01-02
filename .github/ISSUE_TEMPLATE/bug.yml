@@ -6,7 +6,7 @@ body:
       value: |
         **Use English only for titles, descriptions, comments, reviews, replies, and follow-ups.**
         Use synthetic data. Remove credentials, private prompts, identifiers and local paths.
-        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md) or the [policy in Simplified Chinese](https://github.com/Constantine3/rjaq/blob/main/SECURITY.zh-CN.md).
+        Report suspected security issues privately. See [SECURITY.md](https://github.com/Constantine3/rjaq/blob/main/SECURITY.md).
 
   - type: input
     id: environment

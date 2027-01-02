@@ -75,21 +75,13 @@ class Inventory(unittest.TestCase):
         self.report.write_bytes(data[:-1])
         self.reject("winner-cpu-8160a54.json: expected 3539 bytes")
 
-    def test_review_file_for_a_registered_report(self):
+    def test_report_files_do_not_exempt_data_from_review(self):
         folder = self.log.parent / "run"
         folder.mkdir()
-        record = folder / "report.i18n.json"
-        record.write_bytes(b"[]\n")
-        english = folder / "report.md"
-        english.write_text("Report")
-        self.reject("unreviewed .*report.i18n.json")
-        registry = self.root / "scripts/doc-pages.json"
-        registry.write_text(json.dumps({"required": [english.relative_to(self.root).as_posix()]}))
-        self.reject("unreviewed .*report.i18n.json")
-        (folder / "report.zh-CN.md").write_text("报告")
+        (folder / "report.md").write_text("Report")
         self.assertEqual(len(history.check_inventory(self.root)), 2)
-        (folder / "extra.i18n.json").write_bytes(b"[]\n")
-        self.reject("unreviewed .*extra.i18n.json")
+        (folder / "report.json").write_bytes(b"[]\n")
+        self.reject("unreviewed .*report.json")
 
     def test_reviewed_addition(self):
         # A nested namesake is historical, even when the live comparison uses that name.

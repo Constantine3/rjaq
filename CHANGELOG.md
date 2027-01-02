@@ -2,13 +2,13 @@
 
 [<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
 
-English | [简体中文](CHANGELOG.zh-CN.md)
-
 Check `rjaq --version` before upgrading. Each version links to its original
 notes on [GitHub Releases](https://github.com/Constantine3/rjaq/releases),
 where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
+
+- Only the README and user guide remain bilingual. Update links to other pages and `licenses/THIRD_PARTY_NOTICES.md` to use the English paths. Run `python3 scripts/check-readmes.py` without a refresh step. The merge queue now accepts competing additions to `CHANGELOG.md` alone.
 
 - A [destructuring error in a product](docs/compatibility.md#destructuring-in-a-product)
   now waits for a matching result on the right. On `10`, `((. as [$a] | $a) + empty),42`

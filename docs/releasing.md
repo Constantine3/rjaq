@@ -1,7 +1,5 @@
 # Linux release rehearsal
 
-English | [简体中文](releasing.zh-CN.md)
-
 Run the commands from the repository root on Linux x86-64. Review the
 [local verification prerequisites](development.md#local-verification-and-benchmarks)
 first. [Release CI](release-ci.md) checks a frozen branch while development
@@ -59,8 +57,8 @@ If the scope changes, reassess the version and record the decision.
 Freeze the reviewed candidate on `release/*`. Follow the procedure below and
 [Release CI](release-ci.md) on the same revision. Verify the upgrade from
 the previous stable release, complete benchmarks, reproducible builds, and
-fresh and upgraded Homebrew installs. Review both languages, examples,
-changelogs and charts. A changed candidate needs fresh evidence. Publish only
+fresh and upgraded Homebrew installs. Review both editions of the README and guide,
+the changelog and charts. A changed candidate needs fresh evidence. Publish only
 with maintainer approval, then verify the public download and installation.
 
 ## Prepare the candidate
@@ -70,7 +68,7 @@ and a dedicated Linux Homebrew prefix with its dependencies. Allow space
 under `TMPDIR` for a clean Bazel build and a private copy of the prefix.
 Update the program version and release notes. Check the download and build
 examples in the [user guide](guide.md#direct-download) and the
-[development guide](development.md#build) in both languages.
+[development guide](development.md#build).
 Describe a user-visible change and link a regression test, measurement or
 installation check. The [release helper](../scripts/release.py) can update
 the formula from the proof-checked binary.
@@ -83,9 +81,8 @@ python3 scripts/release.py formula "$tag"
 
 Run the formula step before editing the README or comparison. A version
 change retires the previous live figures and keeps the historical links.
-The script stops on local edits to generated files. Review both language
-pairs, then run `python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md`
-and `python3 scripts/check-readmes.py --refresh docs/stable-comparison.md docs/stable-comparison.zh-CN.md`.
+The script stops on local edits to generated files. Review the changes
+and run `python3 scripts/check-readmes.py`.
 Leave the last measurement in Git until the next verified comparison archives it.
 
 ## Verify the clean revision
@@ -236,8 +233,8 @@ the following steps. Each takes `--state "$state"`.
    failures or mismatches stop publication. So does an increase of at least
    20% in rjaq time or peak RSS when the change also reaches 0.10 ms or
    0.50 MiB respectively. Keep all results and investigate before retrying.
-4. Run `render --reviewed SAMPLE_SHA`. Compare the README and comparison page in
-   both languages, the latency and workload figures, and the archived evidence.
+4. Run `render --reviewed SAMPLE_SHA`. Compare both README editions, the
+   comparison page, the figures and the archived evidence.
    Run `submit --reviewed SAMPLE_SHA` with the same digest to open one PR.
 5. From a fresh checkout use `resume --tag "$tag"` after an interrupted push
    or a change to main. A changed patch needs review. After the full

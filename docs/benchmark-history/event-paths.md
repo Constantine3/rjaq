@@ -1,7 +1,5 @@
 # Event paths and subtree pruning
 
-English | [简体中文](event-paths.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Signed components of event paths

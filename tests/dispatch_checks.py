@@ -23,7 +23,7 @@ class DispatchChecks(unittest.TestCase):
         )
         for name in self.steps:
             (self.tests / name).write_text(self.record)
-        for name in ("ci_checks.py", "doc_review_checks.py", "release_checks.py"):
+        for name in ("ci_checks.py", "release_checks.py"):
             self.unexpected(name)
 
     def unexpected(self, name):
@@ -55,7 +55,7 @@ class DispatchChecks(unittest.TestCase):
                 self.rejected((*self.steps, name), f"expected a relative suite name without aliases: {name}")
 
     def test_exceptions_are_not_dispatched(self):
-        for name in ("ci_checks.py", "doc_review_checks.py", "release_checks.py"):
+        for name in ("ci_checks.py", "release_checks.py"):
             with self.subTest(name=name):
                 self.rejected((*self.steps, name), f"excluded suites: {name}")
 

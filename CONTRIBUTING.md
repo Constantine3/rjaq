@@ -2,15 +2,13 @@
 
 [<img src="docs/rjaq-logo.png" width="92" align="right" alt="rjaq home">](README.md)
 
-English | [简体中文](CONTRIBUTING.zh-CN.md)
-
 You can help by reducing a failing query, testing a release, translating an
 example or changing the interpreter. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 Submit only work you have permission to share under the [MIT license](LICENSE).
 
 Use English only for issue and pull request titles and descriptions, task claims,
-comments, reviews, replies and follow-ups. Keep the English and Simplified Chinese
-documentation in sync.
+comments, reviews, replies and follow-ups. Maintain the README and user guide
+in English and Simplified Chinese. Write the remaining documentation in English.
 
 ## Preserve jq behavior
 
@@ -116,20 +114,20 @@ excludes whitespace and is for reference. The `line_limits` in
 Keep each README within 100 lines, each roadmap within 90 and each user guide
 within 850. Move longer examples to the guide, task details to issues and
 maintainer instructions to the development or release guide. The 350-line
-limit applies to the benchmark overview once its pair is registered.
+limit applies to the benchmark overview.
 Keep detailed comparisons and history on linked pages. Archives and generated
 reports have no length limit and still undergo integrity checks.
-Explain any limit change in the PR with before and after counts in both languages.
+Explain any limit change in the PR with before and after counts for each affected page.
 
 - Before every commit, run `python3 scripts/check-dialect.py` and fix any
   failures. This check also runs in `./scripts/ci.sh check`.
-- Update English and Simplified Chinese documentation together. Run
+- Update both editions of the README or user guide together. Run
   `python3 scripts/check-readmes.py` and review the translated prose.
 - Reuse the [rjaq logo](docs/rjaq-logo.png) in both languages. The
   [chart generator](scripts/benchmark_charts.py) highlights rjaq in terracotta
   (`#B8745D` in light mode and `#D9957E` in dark mode). After changing the chart style or
   [historical comparison](docs/ai-benchmarks.md#stable-releases), run
-  `python3 scripts/benchmark_charts.py` and check both languages again.
+  `python3 scripts/benchmark_charts.py` and check the resulting charts and links.
 - For optimizations, follow [AGENTS.md](AGENTS.md). Compare both builds,
   record their revisions and SHA-256 digests, save raw samples under
   `docs/benchmarks/` and report regressions alongside improvements.
@@ -156,7 +154,7 @@ the evidence for exclusion for every tool and case. Keep native equivalents
 separate from identical commands. Rank only verified matches. Record input
 and output checks, hardware, concurrency, file or pipe, warmups, raw samples,
 elapsed time, peak RSS and relevant temporary I/O. Report regressions and
-update both languages. Keep correctness and upgrade tests in place. Required
+record the findings. Keep correctness and upgrade tests in place. Required
 CI must work without downloading comparison tools. Ordinary bug reports
 do not need a survey.
 
@@ -230,55 +228,19 @@ Elapsed time is recorded separately.
 
 ## Translation review
 
-Either language can lead a change. Keep the paired section and its links current
-when changing a constraint, default or example. Use the
-[shared glossary](docs/translation-glossary.md) for terms and literal identifiers.
+Maintain only [README.md](README.md) and the [user guide](docs/guide.md)
+in English and Simplified Chinese. Review both versions together for
+meaning, defaults, negation, limitations, numbers, examples and links.
+Use the [glossary](docs/translation-glossary.md) for consistent wording.
 
-- English first: changing “checked by default” to “not checked by default”
-  also changes “默认检查” to “默认不检查”. Review the Chinese sentence in context.
-- Chinese first: changing “最多重试 3 次” to “最多重试 2 次” changes the English
-  limit from “at most 3 retries” to “at most 2 retries”. Check the unit and limit.
+Register English pages in `scripts/doc-pages.json`. The Chinese pages
+link to each other and to the same English reference pages and headings
+as their English counterparts. Run `python3 scripts/check-readmes.py`
+to validate links, switches, examples and other shared facts. Read the
+prose manually. No separate review files are needed.
 
-Before requesting review, compare the paired diff for negation, defaults,
-limits, units, ordering, code, error text, qualifications and performance
-regressions. Keep runnable commands and their output byte-for-byte equivalent.
-
-Every pair in `scripts/doc-pages.json` uses the review format from the
-[README pilot](https://github.com/Constantine3/rjaq/issues/346), including
-generated Markdown reports. Register the English path under `required`.
-Keep the review beside the pages, replacing the English `.md` suffix with
-`.i18n.json`. When moving a pair, update its path and links and move its
-review file too. After a split, review each resulting pair and remove
-records for pages that no longer exist.
-
-Check both languages by hand, including image descriptions, expandable
-examples, output and any new benchmark highlights. From the repository
-root, refresh just the pair you reviewed, English first. For example,
-
-```sh
-python3 scripts/check-readmes.py --refresh README.md README.zh-CN.md
-```
-
-Review the `README.i18n.json` diff with both pages. Section `0` is the
-preamble with path `[]`. Later paths follow the English heading hierarchy.
-Each label ends in `[n]`, counting identical headings under one parent from
-`1`. Each side has its own SHA-256 of the UTF-8 bytes of
-`json.dumps([level, heading, body], ensure_ascii=False, separators=(",", ":"))`.
-The paired parser reads UTF-8, normalizes CRLF and CR to LF and separates
-the heading level and text. The full body includes blank lines, comments,
-code fences and expected output such as `# true`.
-
-Both modes validate structure, links, examples, terminal illustrations and
-benchmark evidence before checking or refreshing the record. CI reads the
-records without rewriting them. It rejects missing, stale or orphaned records.
-Refresh each reviewed pair separately, then run `python3 scripts/check-readmes.py`
-without arguments to check all records together.
-A refresh records your review. It cannot verify meaning or run the example.
-The `core` job runs the first example against the executable.
-
-Run `python3 scripts/check-readmes.py`, `./scripts/ci.sh check`,
+Before opening a PR run `./scripts/ci.sh check`,
 `python3 tests/ci_checks.py` and `python3 tests/release_checks.py` on Linux.
-
 ## Request review
 
 Pushing a new commit cancels superseded checks on that pull request.
@@ -326,7 +288,7 @@ Recovery never changes branches, merges or retries a write. If the response
 is lost again, repeat the preview.
 
 A conflict normally stops the queue. For competing additions at the top
-of both pending changelogs, the owner can request a separate preview.
+of the Unreleased section, the owner can request a separate preview.
 
 ```sh
 python3 scripts/merge_queue.py stage --preview-paired --base "$BASE" "$N@$A" "$M@$B"
@@ -335,14 +297,12 @@ python3 scripts/merge_queue.py stage --preview-paired --base "$BASE" "$N@$A" "$M
 The queue first tests each approved head alone against `BASE`. Update any
 PR that conflicts with `main` before trying again. To combine members, the
 queue can resolve conflicts only if Git finds a single merge base and
-exactly three ordinary files in conflict, namely
-`CHANGELOG.md`, `CHANGELOG.zh-CN.md` and `CHANGELOG.i18n.json`. The trusted
-resolver checks the existing reviews and prepends the new member's bullets
-in both languages. It keeps Git's other clean merges, takes no replacement
-files and runs no member code.
+the only conflict is in `CHANGELOG.md`. The trusted resolver accepts new
+top-level bullets at the start of the Unreleased section. It keeps Git's
+other clean merges, takes no replacement files and runs no member code.
 
-At each affected step, compare the meaning of the two diffs and check the
-three blob IDs and the full tree ID. Set `DIGEST` to the displayed SHA-256
+At each affected step, review the proposed diff and check the changelog
+blob ID and the full tree ID. Set `DIGEST` to the displayed SHA-256
 only after reviewing the base, ordered PRs, approved heads and every
 intermediate tree.
 

@@ -1,7 +1,5 @@
 # Nested counters and folds
 
-English | [简体中文](sums-and-folds.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Summing nested counters

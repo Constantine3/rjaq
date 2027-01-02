@@ -1,7 +1,5 @@
 # Array length totals
 
-English | [简体中文](slurped-lengths.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Summing array lengths in wide records

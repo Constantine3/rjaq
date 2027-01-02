@@ -1,7 +1,5 @@
 # Paired measurements
 
-English | [简体中文](paired-builds.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Comparing long log memory and spill

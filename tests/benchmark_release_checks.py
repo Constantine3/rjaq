@@ -369,8 +369,7 @@ class Offline(unittest.TestCase):
         self.assertEqual(pushes, [("push", refresh.merge_queue.REMOTE, "HEAD:refs/heads/" + refresh.branch(TAG))])
         self.assertIn(call(["./scripts/ci.sh", "check"], check=True), self.command.call_args_list)
         self.assertIn(call([sys.executable, "scripts/check-dialect.py"], check=True), self.command.call_args_list)
-        for pair in refresh.snapshot.PAIRS:
-            self.command.assert_any_call([sys.executable, "scripts/check-readmes.py", "--refresh", *pair], check=True)
+        self.assertFalse(any("--refresh" in str(cmd) for cmd in self.command.call_args_list))
         record = refresh.read(self.state / f"submitted-{TAG}.json")
         self.assertEqual((record["head"], record["base"], record["tree"]), (HEAD, BASE, TREE))
         self.assertNotIn("private", json.dumps(record))

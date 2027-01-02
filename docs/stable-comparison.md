@@ -1,7 +1,5 @@
 # Benchmark comparison
 
-English | [简体中文](stable-comparison.zh-CN.md)
-
 ## First result and completion
 
 **Stable release · 2026-12-31** · We ran 7 tools 100 times each with identical arguments. The rjaq command was `rjaq -c .usage.total_tokens < events.jsonl` on 40,000 JSONL records. After one warm-up per tool, each round ran serially in shuffled order with default buffering.

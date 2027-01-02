@@ -1,6 +1,5 @@
 """Render the archived gallery, full comparison and localized README charts from local evidence."""
 
-from hashlib import sha256
 from html import escape
 from math import ceil, isfinite
 from pathlib import Path
@@ -94,39 +93,6 @@ def read_table():
             if pair and (len(pair) != 2 or not all(isfinite(float(v)) and float(v) >= 0 for v in pair)):
                 raise ValueError(f"Invalid time or memory figure for {name}")
     return header[1:], rows
-
-
-def localized_tables(write=False):
-    """Render the archived values once from the English source, with reviewed Chinese labels."""
-    translated = REPORT.with_suffix(".zh-CN.md")
-    english = [line for line in REPORT.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
-    lines = translated.read_text(encoding="utf-8").splitlines()
-    table = [i for i, line in enumerate(lines) if line.startswith("|")]
-    if len(english) != len(table):
-        raise ValueError(f"{translated} must retain all archived rows")
-    headers = {
-        "| Suite | CPU | Rows | Runs per successful row |": "| 套件 | CPU | 行数 | 每个成功用例的实测次数 |",
-        "| Role | Version | Executable SHA-256 |": "| 角色 | 版本 | 可执行文件 SHA-256 |",
-    }
-    captions = []
-    workloads = False
-    for line, index in zip(english, table):
-        expected = headers.get(line, line)
-        if line.startswith("| Workload |"):
-            workloads = True
-            expected = line.replace("| Workload |", "| 负载 |", 1)
-        elif workloads and line.startswith("| "):
-            caption = lines[index].split("|", 2)[1]
-            captions.append(caption.strip())
-            expected = "|" + caption + "|" + line.split("|", 2)[2]
-        if lines[index] != expected:
-            if not write:
-                raise ValueError(f"{translated}:{index + 1} differs from {REPORT}")
-            lines[index] = expected
-    if sha256("\n".join(captions).encode()).hexdigest() != "5cd993d2f647a1bbc0c0b0d940ef9d7efff938f6c49a6930f4ff351651aaa4f4":
-        raise ValueError(f"{translated} changed the historical workloads or their order")
-    if write:
-        translated.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def column_limit(rows, metric):
@@ -245,9 +211,7 @@ def charts():
         ("ai-benchmarks", WORKLOADS, "AI log benchmarks", "AI 日志性能对比"),
         ("group-benchmarks", GROUPS, "Grouping call snapshots", "调用快照分组性能对比"),
     ]:
-        for suffix in ("", ".zh-CN"):
-            path = REPORT.with_name(f"{stem}{suffix}.svg")
-            yield path, render(versions, rows, workloads, cn if suffix else en, bool(suffix))
+        yield REPORT.with_name(f"{stem}.svg"), render(versions, rows, workloads, en, False)
 
 
 if __name__ == "__main__":
@@ -257,10 +221,9 @@ if __name__ == "__main__":
     data = load_comparison(Path.cwd())
     comparison(data, write=True)
     if data and data["channel"] == "stable":
-        for suffix in ("", ".zh-CN"):
-            for name in ("latency", "workloads"):
-                print(figure_path(name, suffix))
-    localized_tables(write=True)
+        for name in ("latency", "workloads"):
+            print(figure_path(name, ""))
+        print(figure_path("latency", ".zh-CN"))
     for path, chart in charts():
         path.write_text(chart, encoding="utf-8")
         print(path)

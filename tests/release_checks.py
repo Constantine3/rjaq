@@ -198,7 +198,7 @@ class ReleaseChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)):
             root = release.ROOT
             upstream = root / ".rattle"
-            project = ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md",
+            project = ("LICENSE", "THIRD_PARTY_NOTICES.md",
                        "docs/licenses/jaq-MIT.txt")
             library = "rattle/library/core/src/third_party/unicode/LICENSE"
             other = "rattle/library/third_party/wide/LICENSE-APACHE.txt"
@@ -206,7 +206,7 @@ class ReleaseChecks(unittest.TestCase):
             revision = tree(root, project)
             toolchain = tree(upstream, (*notices, "rattle/library/code.rt", "bootstrap/LICENSE"))
             (root / "LICENSE").write_bytes(b"edited")
-            (root / "THIRD_PARTY_NOTICES.zh-CN.md").write_bytes(b"working copy")
+            (root / "THIRD_PARTY_NOTICES.md").write_bytes(b"working copy")
             (upstream / library).with_name("NOTICE").write_bytes(b"untracked")
             (upstream / other).unlink()
             (upstream / other).symlink_to(root / "LICENSE")
@@ -217,7 +217,7 @@ class ReleaseChecks(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "regular license file"):
                 release.license_files(revision, git(upstream, "write-tree"))
-            for name in ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md"):
+            for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt"):
                 git(root, "update-index", "--force-remove", "--", name)
                 with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "missing license file"):
                     release.license_files(git(root, "write-tree"), toolchain)
@@ -1159,7 +1159,7 @@ class ReportChecks(unittest.TestCase):
         current.start()
         self.addCleanup(current.stop)
         self.notices = {"licenses/" + name: (ROOT / name).read_bytes() for name in (
-            "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md", "docs/licenses/jaq-MIT.txt")}
+            "LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/jaq-MIT.txt")}
         self.notices["licenses/rattle/NOTICE"] = b"test notice\n"
         licenses = patch.object(release, "license_files", return_value=self.notices)
         licenses.start()
@@ -1392,11 +1392,7 @@ class ReportChecks(unittest.TestCase):
         for name, data in self.notices.items():
             self.assertIn(f"  {name}\n", manifest)
             self.assertEqual((extracted / name).read_bytes(), data)
-        for name, other in (("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md"),
-                            ("THIRD_PARTY_NOTICES.zh-CN.md", "THIRD_PARTY_NOTICES.md")):
-            page = extracted / "licenses" / name
-            self.assertIn(f"]({other})", page.read_text())
-            self.assertTrue((page.parent / other).is_file())
+        self.assertTrue((extracted / "licenses/THIRD_PARTY_NOTICES.md").is_file())
         checksum = release.sha(self.archive)
         self.verify(reports=extracted)
         self.assertEqual(release.sha(self.archive), checksum)
@@ -1439,7 +1435,7 @@ class ReportChecks(unittest.TestCase):
             self.verify(reports=extracted)
         directory.unlink()
         (extracted / "saved").rename(directory)
-        page = directory / "THIRD_PARTY_NOTICES.zh-CN.md"
+        page = directory / "THIRD_PARTY_NOTICES.md"
         page.write_bytes(b"changed")
         for seal in (local, full.replace(release.sha(ROOT / page.name).encode(), release.sha(page).encode())):
             marker.write_bytes(seal)

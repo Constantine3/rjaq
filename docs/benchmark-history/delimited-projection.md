@@ -1,7 +1,5 @@
 # Delimited columns
 
-English | [简体中文](delimited-projection.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Skipping wide CSV and TSV fields

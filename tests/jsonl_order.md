@@ -1,7 +1,5 @@
 # Ordered JSONL output and the first error
 
-English | [简体中文](jsonl_order.zh-CN.md)
-
 Run from the repository root on Linux with local executables. The first
 argument is the serial reference. The baseline check requires the published
 0.17.0 Linux x86-64 asset and verifies its SHA-256 before execution.

@@ -14,7 +14,7 @@ import merge_queue as queue
 import native_loss
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES = (*changelog_loss.PAGES, changelog_loss.REVIEW)
+NOTES = (changelog_loss.PAGE,)
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError, subprocess.CalledProcessError)
 
 

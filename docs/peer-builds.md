@@ -1,7 +1,5 @@
 # Record a source-built comparison tool
 
-English | [简体中文](peer-builds.zh-CN.md)
-
 Save a separate `build.json` alongside each new set of observations. The [helper](../scripts/peer_build.py)
 reads local files only. It never runs a build command or the recorded program. Keep the original
 evidence and its replay driver's executable checks intact.

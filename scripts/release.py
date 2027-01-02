@@ -524,7 +524,7 @@ def license_files(revision, toolchain):
     # Neither working tree edits nor symlinks are a source of release data.
     files = {}
     for repo, ref, prefix, required in (
-        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.zh-CN.md",
+        (ROOT, revision, "licenses/", ("LICENSE", "THIRD_PARTY_NOTICES.md",
                                       "docs/licenses/jaq-MIT.txt")),
         (ROOT / ".rattle", toolchain, "licenses/rattle/", ("LICENSE", "NOTICE", "rattle/LICENSE", "rattle/NOTICE")),
     ):

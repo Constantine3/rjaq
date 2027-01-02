@@ -290,10 +290,10 @@ def git_bytes(repo, *args, data=None):
 
 def paired_tree(repo, current, head, conflict, number):
     tree, *paths = conflict.removesuffix("\0").split("\0")
-    names = (*changelog_merge.PAGES, changelog_merge.REVIEW)
-    require(sorted(paths) == sorted(names), f"expected only the three paired changelog conflicts, got {paths!r}")
+    names = (changelog_merge.PAGE,)
+    require(sorted(paths) == sorted(names), f"expected only the changelog conflict, got {paths!r}")
     bases = git(repo, "merge-base", "--all", current, head).splitlines()
-    require(len(bases) == 1, "expected exactly one merge base for paired changelogs")
+    require(len(bases) == 1, "expected exactly one merge base for changelog resolution")
 
     def snapshot(commit):
         files = {}
@@ -325,7 +325,7 @@ def paired_tree(repo, current, head, conflict, number):
     root = b"".join(meta + b"\t" + name + b"\0" for name, meta in entries.items())
     candidate = sha(git_bytes(repo, "mktree", "-z", data=root).decode().strip())
     if number is not None:
-        print(f"#{number} paired changelogs against {bases[0]}")
+        print(f"#{number} changelog against {bases[0]}")
         print(diff, end="")
         for name, oid in blobs.items():
             print(f"{oid} {name}")

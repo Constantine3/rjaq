@@ -2,8 +2,6 @@
 
 [<img src="rjaq-logo.png" width="92" align="right" alt="rjaq home">](../README.md)
 
-English | [简体中文](ai-benchmarks.zh-CN.md)
-
 [Guide](guide.md) · [Full comparison](stable-comparison.md) · [Historical results](#stable-releases) · [Reproduce the comparison](#reproduce-the-comparison)
 
 Earlier Linux x86-64 builds processed agent traces, token counts and tool calls. The release log covers runs through 2026-12-23.

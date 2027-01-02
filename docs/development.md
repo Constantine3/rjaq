@@ -1,7 +1,5 @@
 # Developing rjaq
 
-English | [简体中文](development.zh-CN.md)
-
 [User guide](guide.md) · [Contributing](../CONTRIBUTING.md) · [Release CI](release-ci.md)
 
 Run commands from the repository root. For documentation changes, you can
@@ -327,13 +325,11 @@ body digests and a case-by-case explanation in the PR. An explanation cannot
 clear a failing check. Run `python3 tests/retention_checks.py` to replay
 both queue orders and the repaired histories offline.
 
-A retained entry with fresh digests can still be wrong. For the grouped
-error example with `--max-group-bytes` and `--raw-output0`, check
-`staged_errors` in [the CLI regression](../tests/spill.py). A grouped
-addition error must exit 5 with empty standard output. Changing both
-translations to 2 or reversing the Chinese statement about withholding
-output can escape this comparison. Likewise, an early `continue` can
-bypass assertions still present in the source.
+A retained entry can still be wrong. For the grouped error example with
+`--max-group-bytes` and `--raw-output0`, check `staged_errors` in
+[the CLI regression](../tests/spill.py). A grouped addition error must
+exit 5 with empty standard output. Verify the behavior directly. An early
+`continue` can bypass assertions still present in the source.
 
 The [upstream test driver](../tests/upstream/README.md) runs the original
 Rust workspace as a control and exercises the Rattle executable through
@@ -505,7 +501,7 @@ The [GitHub Actions workflow](../.github/workflows/ci.yml) runs two jobs
 on every pull request, on pushes to `main` and on manual runs. Confirm both
 jobs pass on the latest commit. A new push cancels superseded runs only
 on the same pull request.
-The `checks` job covers the dialect, bilingual documentation, charts and
+The `checks` job covers the dialect, README and guide translations, documentation links, charts and
 release metadata. It also rejects broken fixtures and replays a failed
 differential case. It tests the upgrade, benchmark and streaming harnesses
 offline and rejects altered inventory evidence on sealing and repacking.
@@ -766,7 +762,7 @@ The reports also record throughput, spill bytes and merge passes.
 Starting with 0.16.0, the archive includes the [MIT license](../LICENSE)
 and [third-party notices](../THIRD_PARTY_NOTICES.md) in `licenses/`. Keep
 this directory with the binary when redistributing it. New archives
-include both the English and Simplified Chinese notices. When repacking
+include the English notices. When repacking
 an extracted archive, keep the complete directory and its original files.
 Use the instructions from the corresponding tag for older releases.
 

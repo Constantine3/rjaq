@@ -1,7 +1,5 @@
 # Repeated keys and spill
 
-English | [简体中文](repeated-counts.zh-CN.md)
-
 [Benchmark history](../ai-benchmarks.md)
 
 ## Counting repeated keys under a grouping budget
@@ -179,8 +177,7 @@ Each invocation was limited to 120 seconds, 4 GiB RSS and 16 GiB of virtual addr
 
 **Verify the saved run offline**
 
-Start at the repository root. The original reports are
-`final/report.md` and `final/report.zh-CN.md` in the evidence directory below.
+Start at the repository root. The original report is `final/report.md` in the evidence directory below.
 Use a trusted checkout and Python with assertions enabled. The check reconstructs
 the inputs and expected outputs, then reads 684 observations (120 controls, 94
 warm-ups and 470 timed runs). It verifies the summaries and both original reports
