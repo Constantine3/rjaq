@@ -39,7 +39,7 @@ pub(super) fn single_key(expr: &Expr, env: &Env) -> bool {
                     | "isnan" | "isinfinite" | "isfinite" | "isnormal"
                     | "input" | "first" | "last" | "length" | "utf8bytelength" | "tonumber"
                     | "tostring" | "floor" | "ceil" | "round" | "abs" | "keys" | "keys_unsorted", 0)
-                    | ("first" | "last", 1) | ("nth", 2)
+                    | ("first" | "last", 1)
             )
         }
         Expr::Path(base, steps) => single_key(base, env) && steps.iter().all(|step| {
@@ -859,31 +859,31 @@ pub(super) fn trace(expr: &Expr, input: &Value, env: &Env, p: &[Value], emit: &m
         Expr::Call(name, args)
             if matches!(name.as_str(), "limit" | "skip" | "nth") && args.len() == 2 =>
         {
-            let end = env.id()?;
-            let status = eval(argument(args, 0)?, input, env, &mut |n| {
-                let mut left = ops::count(n)?;
+            eval(argument(args, 0)?, input, env, &mut |n| {
+                let mut count = ops::window(name, n)?;
                 let limit = name == "limit";
-                if limit && left == 0 {
+                if limit && matches!(count, ops::Window::Steps(0)) {
                     return Ok(());
                 }
                 let id = env.id()?;
                 let r = trace(argument(args, 1)?, input, env, p, &mut |path, v| {
-                    let (next, send) = crate::quota::step(left, !limit);
-                    left = next;
+                    let left = match &mut count {
+                        ops::Window::Steps(n) => n,
+                        ops::Window::OnItem(message) => return Err(message.clone().into()),
+                    };
+                    let (next, send) = crate::quota::step(*left, !limit);
+                    *left = next;
                     if send {
                         emit(path, v)?;
                     }
-                    if name == "nth" && send {
-                        Err(Signal::Stop(end))
-                    } else if limit && left == 0 {
+                    if (name == "nth" && send) || (limit && next == 0) {
                         Err(Signal::Stop(id))
                     } else {
                         Ok(())
                     }
                 });
                 calls::stopped(r, id)
-            });
-            calls::stopped(status, end)
+            })
         }
         Expr::Call(name, args) if name == "recurse" && !args.is_empty() => {
             emit(p, input)?;

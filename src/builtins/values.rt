@@ -521,7 +521,13 @@ pub(super) fn combinations(v: &Value, args: &[Value], emit: &mut Emit<'_>) -> Re
     let repeated;
     let items;
     if let Some(n) = args.first() {
-        let count = ops::count(n)?;
+        use core::num::casts::FloatCast;
+        let count: usize = match n {
+            Int(x) => (*x).max(0) as usize,
+            _ if compare(n, &Int(0)) != Ordering::Greater => 0,
+            _ => number(n).map_err(|_| format!("cannot calculate {} - 1", json::stringify(n)))?
+                .ceil().cast(),
+        };
         if count == 0 {
             return emit(&Value::array(Vec::new()));
         }

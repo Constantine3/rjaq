@@ -734,7 +734,9 @@ class Flags(unittest.TestCase):
     def test_fold_input_order_and_cancellation(self):
         data = b"1\n2\n3\n4\n"
         for query, expected in [
-            ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[nth((0,1);inputs),[inputs]]", b"[1,3,[4]]\n"),
+            ("[first(nth((0,1);inputs)),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[try limit(-1;inputs) catch .,[inputs]]", b'["limit doesn\'t support negative count",[1,2,3,4]]\n'),
             ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
             ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,1]\n"),
             ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[1,2],[3,4]]\n"),
