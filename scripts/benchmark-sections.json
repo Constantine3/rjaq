@@ -90,7 +90,10 @@
       "streaming-slurped-add-with-a-default",
       "development-builds-and-controls",
       "published-tools-on-the-same-jsonl-task",
-      "reproduce-the-slurped-add-measurements"
+      "reproduce-the-slurped-add-measurements",
+      "updating-counters-in-a-fold",
+      "keeping-direct-overwrites-in-a-fold",
+      "appending-after-an-empty-branch"
     ],
     "docs/benchmark-history/paths-and-projections.md": [
       "indexed-paths-with-defaults",
@@ -110,10 +113,7 @@
       "measurement-log",
       "stable-releases",
       "requesting-json-workers",
-      "timing-ordered-jsonl-workers",
-      "updating-counters-in-a-fold",
-      "keeping-direct-overwrites-in-a-fold",
-      "appending-after-an-empty-branch"
+      "timing-ordered-jsonl-workers"
     ],
     "docs/benchmark-history/event-paths.md": [
       "signed-components-of-event-paths",
