@@ -202,9 +202,12 @@ fn direct(
     emit: &mut product::Item<'_>,
 ) -> Result<Value, Signal> {
     let progress = reduce_turn(row, state, &mut |(v, state)| {
-        let mut next = None;
+        // A dynamic object pattern may produce zero or several bindings
+        // per source value. Each binding starts a fresh update.
+        let mut next = Some(state.clone());
         bind(pat, v, env, &mut |ctx| {
-            eval(fold.step, state, ctx, &mut |x| {
+            let previous = next.take().unwrap_or(Value::Null);
+            eval(fold.step, &previous, ctx, &mut |x| {
                 next = Some(x.clone());
                 fold.project(x, ctx, emit)
             })

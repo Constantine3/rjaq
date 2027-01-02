@@ -351,7 +351,8 @@ def check_catch_witnesses(bridge):
                 f"jq.catch needs the checked {name} instance")
 
 
-def check_reduce(binding, declarations, test, clause, equation, proof, examples, bridge, model, *, legacy=False):
+def check_reduce(binding, declarations, test, clause, equation, proof, examples, bridge, model,
+                 *, legacy=False, previous=False):
     path = "src/eval/fold.rt"
     guarantee = """
         {
@@ -477,11 +478,20 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
                 direct(&fold, done.map(|_| None), pat, carry, env, emit).map(|_| ())
             })
         """)), "jq.reduce must evaluate the seed before its source")
-        require(direct[1:-1] == tuple(rt.tokens("""
-            let progress = reduce_turn(row, state, &mut |(v, state)| {
+        carry = """
+                let mut next = Some(state.clone());
+                bind(pat, v, env, &mut |ctx| {
+                    let previous = next.take().unwrap_or(Value::Null);
+                    eval(fold.step, &previous, ctx, &mut |x| {
+        """
+        old_carry = """
                 let mut next = None;
                 bind(pat, v, env, &mut |ctx| {
                     eval(fold.step, state, ctx, &mut |x| {
+        """
+        callback = """
+            let progress = reduce_turn(row, state, &mut |(v, state)| {
+                CARRY
                         next = Some(x.clone());
                         fold.project(x, ctx, emit)
                     })
@@ -496,7 +506,10 @@ def check_reduce(binding, declarations, test, clause, equation, proof, examples,
                     Ok(x)
                 }
             }
-        """)), "jq.reduce must carry the last result of every step")
+        """
+        require(direct[1:-1] == tuple(rt.tokens(callback.replace("CARRY", carry))) or
+                previous and direct[1:-1] == tuple(rt.tokens(callback.replace("CARRY", old_carry))),
+                "jq.reduce must carry the last result of every step")
 
     form = definition(model, "reduceFilter", r" .*: .+")
     require(equation.splitlines() == [
@@ -1532,7 +1545,8 @@ def check_planner(binding, declarations, test, clause, equation, proof, examples
             "expected planned and forced-serial replays including fallback, empty output, prefix and first fault")
     return reference
 
-def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources, *, previous=False):
+def proof_binding(key, binding, declarations, native, model, bridge, examples, data, sources,
+                  *, previous=False, full=False):
     require(isinstance(binding, dict) and set(binding) ==
             {"file", "function", "clause", "model", "test", "counterexample"}, "invalid proof binding")
     path, name, clause = (binding[k] for k in ("file", "function", "clause"))
@@ -1590,7 +1604,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                                proof, examples, bridge, model, blocks(data[SPECS]))
     if key == "jq.reduce":
         reference += check_reduce(binding, declarations, item, matches[0], reference[1], proof, examples, bridge, model,
-                                  legacy=previous)
+                                  legacy=previous and full, previous=previous)
     if key == "jq.recursion":
         reference += check_recursion(binding, declarations, item, matches[0], reference[1],
                                      proof, examples, bridge, model, blocks(data[SPECS]), previous=previous)
@@ -1599,7 +1613,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                     bridge, model, native, sources, previous=previous)
     if key == "jq.update":
         reference += check_update(binding, declarations, item, matches[0], proof, examples,
-                                  bridge, model, blocks(data[SPECS]), pathless=previous)
+                                  bridge, model, blocks(data[SPECS]), pathless=previous and full)
     if key == "rjaq.stream":
         reference += check_stream(binding, declarations, item, matches[0], reference[1],
                                   proof, examples, bridge, blocks(data[SPECS]), native)
@@ -1660,7 +1674,7 @@ def inventory(data, sources, *, previous=False):
         if key == "jq.update":
             require(previous or not rule.full, "jq.update proves an isolated slot, not deferred deletions")
         rule.evidence = proof_binding(key, binding, declarations, native, model, bridge, rule.examples, data, sources,
-                                      previous=previous and (key not in ("jq.update", "jq.reduce") or rule.full))
+                                      previous=previous, full=rule.full)
         target = (binding["file"], binding["function"], binding["clause"])
         require(target not in targets, f"{key} reuses the same production postcondition")
         targets.add(target)

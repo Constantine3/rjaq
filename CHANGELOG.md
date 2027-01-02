@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. Each binding of a dynamic object pattern in `reduce`
+  or `foreach` now receives the last update from the previous binding.
+  A pattern with no bindings keeps the accumulator. Select one field
+  explicitly to run a single update per row.
+
 - `reduce` can append to an owned array when the step starts with
   `empty,`, avoiding a full copy per item. A local definition named
   `empty` still runs normally. See the [before and after measurements](docs/ai-benchmarks.md#appending-after-an-empty-branch).
