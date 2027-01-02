@@ -2868,7 +2868,9 @@ fn numeric_aggregates_keep_lexemes_and_respect_local_converters() {
     );
     check("def tonumber: .,.+1; map(tonumber)", "[1,3]", &["[1,2,3,4]"]);
     check("def convert(toboolean): map(toboolean); convert(not)", "[true,false]", &["[false,true]"]);
-    check("try map(tonumber) catch .", r#"["2","x","z"]"#, &[r#""cannot parse \"x\" as number""#]);
+    check("try map(tonumber) catch .", r#"["2","x","z"]"#, &[r#""string (\"x\") cannot be parsed as a number""#]);
+    check(r#"try [.[] | tonumber] catch ."#, r#"["2","x","z"]"#, &[r#""string (\"x\") cannot be parsed as a number""#]);
+    check(r#"try map(toboolean) catch ."#, r#"[true,0,"bad"]"#, &[r#""number (0) cannot be parsed as a boolean""#]);
 }
 
 #[test]

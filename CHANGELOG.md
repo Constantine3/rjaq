@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `tonumber`, `toboolean`, `utf8bytelength` and the trim
+  filters report jq diagnostics. Use `try … catch …` or `?` to handle bad
+  fields without matching the old error strings.
+
 - **Breaking** — string interpolations now evaluate substitutions from
   right to left, like jq. To consume inputs in written order, bind them
   first, for example `input as $a | input as $b | "\($a):\($b)"`.
