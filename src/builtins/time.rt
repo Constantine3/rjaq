@@ -294,8 +294,14 @@ impl Date {
         checked_micros(us + i64::from(us < 0 && self.nanos % 1000 != 0))
     }
 
-    fn array(&self) -> Value {
-        let seconds = if self.nanos == 0 {
+    fn array(&self, timestamp: Option<f64>) -> Value {
+        // jq adds the original fractional second after calendar lookup.
+        // Keep sub-microsecond events distinct until the caller formats them.
+        let seconds = if let Some(t) = timestamp && t.is_finite() {
+            let instant = Real::new(t);
+            let fraction = instant - instant.floor();
+            if fraction == Real::new(0.0) { Int(self.second) } else { Float(plain(real(self.second) + fraction)) }
+        } else if self.nanos == 0 {
             Int(self.second)
         } else {
             Float(plain(real(self.second) + real(self.nanos) / 1e9))
@@ -695,82 +701,36 @@ fn time_cursor_stops_before_a_mismatch_or_an_overflow() {
     assert!(mul.digits(1, 20).is_err() && mul.pos == 19 && mul.peek() == Some(b'0'));
 }
 
-// ISO timestamps require an offset. Named-zone annotations do not override it.
+// jq 1.8.2 defines both aliases with the UTC format below. A fixed
+// format never looks up a timezone. Reuse just the numeric cursor.
 fn parse_iso(input: &str) -> ResultValue {
-    let mut cur = Cursor {
-        s: input.as_bytes(),
-        pos: 0,
+    let mismatch = || format!("date \"{}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"", input);
+    let mut cur = Cursor { s: input.as_bytes(), pos: 0 };
+    let mut part = |width: usize, end: u8| {
+        let n = cur.number(width).map_err(|_| mismatch())?;
+        if !cur.take(end) { return Err(mismatch()); }
+        Ok(n)
     };
-    let mut date = Date::at(0)?;
-    date.year = if cur.take(b'-') {
-        cur.read(6)?.checked_neg().ok_or_else(invalid)?
-    } else if cur.take(b'+') {
-        cur.read(6)?
-    } else {
-        cur.read(4)?
+    let mut date = Date {
+        year: part(4, b'-')?,
+        month: part(2, b'-')?,
+        day: part(2, b'T')?,
+        hour: part(2, b':')?,
+        minute: part(2, b':')?,
+        second: part(2, b'Z')?,
+        nanos: 0,
     };
-    let separators = cur.take(b'-');
-    date.month = cur.read(2)?;
-    if separators && !cur.take(b'-') {
-        return Err(invalid());
-    }
-    date.day = cur.read(2)?;
-    if !cur.take(b'T') && !cur.take(b't') && !cur.take(b' ') {
-        return Err(
-            "failed to find time component, which is required for parsing a timestamp".to_string(),
-        );
-    }
-    date.hour = cur.read(2)?;
-    let colon = cur.take(b':');
-    if colon || matches!(cur.peek(), Some(b'0'..=b'9')) {
-        date.minute = cur.read(2)?;
-        if (colon && cur.take(b':')) || (!colon && matches!(cur.peek(), Some(b'0'..=b'9'))) {
-            date.second = cur.read(2)?;
-            if date.second == 60 {
-                date.second = 59;
-            }
-        }
-    }
-    if cur.take(b'.') || cur.take(b',') {
-        date.nanos = cur.fraction(0)?;
-        if matches!(cur.peek(), Some(b'0'..=b'9')) {
-            let Str(parsed) = date.format("%FT%T%.f", 0, "UTC", "UTC")? else {
-                return Err(invalid());
-            };
-            return Err(format!(
-                "parsed value '{}', but unparsed input {:?} remains (expected no unparsed input)",
-                parsed,
-                input.get(cur.pos..).ok_or_else(invalid)?
-            ));
-        }
-    }
-    let offset = cur.offset()?;
-    while cur.take(b'[') {
-        let begin = cur.pos;
-        while !matches!(cur.peek(), None | Some(b']')) {
-            cur.pos = cur.pos.saturating_add(1);
-        }
-        if cur.pos == begin || !cur.take(b']') {
-            return Err(invalid());
-        }
-    }
-    if cur.peek().is_some() {
-        return Err(invalid());
-    }
+    if cur.peek().is_some() { return Err(mismatch()); }
+    // Keep the leap second in the original date, as in corrected jq.
+    if date.second == 60 { date.second = 59; }
     date.validate().map_err(|reason| {
-        if date.hour > 23 { format!("failed to parse two digit integer as hour: {}",reason) }
-        else if date.minute > 59 { format!("failed to parse two digit integer as minute: {}",reason) }
-        else if date.second > 60 { "failed to parse two digit integer as second: parameter 'second' is not in the required range of 0..=60".to_string() }
-        else if !(1..=12).contains(&date.month) { format!("failed to parse two digit integer as month: {}",reason) }
-        else { format!("parsed date is not valid: {}",reason) }
+        if reason.starts_with("parameter 'day'") {
+            format!("date \"{}\" is not a valid ISO 8601 datetime", input)
+        } else {
+            mismatch()
+        }
     })?;
-    let us = date.timestamp(offset).map_err(|reason| {
-        let mut zone = format!("{}{:02}", if offset < 0 { "-" } else { "+" }, offset.abs() / 3600);
-        if offset % 3600 != 0 { zone.push_str(&format!(":{:02}", offset.abs() / 60 % 60)); }
-        if offset % 60 != 0 { zone.push_str(&format!(":{:02}", offset.abs() % 60)); }
-        format!("failed to convert civil datetime to timestamp with offset {}: converting datetime with time zone offset `{}` to timestamp overflowed: {}",zone,zone,reason)
-    })?;
-    Ok(epoch(us, input.contains('.')))
+    Ok(Int(date.timestamp(0)? / SECOND))
 }
 
 #[unconfined]
@@ -1012,14 +972,16 @@ fn week_year_is_independent_of_calendar_year() {
     assert!(parse("2021-W53-1 2020-12-28", "%G-W%V-%u %F").is_err());
 }
 
+// Check the resulting civil time after the caller applies any offset.
+// Both endpoints follow from the first days of years -9999 and 10000.
 fn checked_micros(us: i64) -> Result<i64, String>
     ensures range {
         (n : ℤ) → (result ≡ Ok n ↔ n ≡ us ×
-            pos 0 -ℤ pos 377705023201999999 ≤ℤ us × us ≤ℤ pos 253402207200999999)
+            pos 0 -ℤ pos 377705116800000000 ≤ℤ us × us ≤ℤ pos 253402300799999999)
     }
 {
-    if !(-377705023201999999..=253402207200999999).contains(&us) {
-        return Err("parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200".to_string());
+    if !(-377705116800000000..=253402300799999999).contains(&us) {
+        return Err("parameter 'Unix timestamp seconds' is not in the required range of -377705116800..=253402300799".to_string());
     }
     Ok(us)
 }
@@ -1036,14 +998,16 @@ fn seconds_must_fit_before_checking_calendar_limits() {
         assert_eq!(micros_of(seconds).unwrap_err(), "invalid date or time");
     }
 
-    let min = -377_705_023_201_999_999i64;
-    let max = 253_402_207_200_999_999i64;
+    let min = -377_705_116_800_000_000i64;
+    let max = 253_402_300_799_999_999i64;
+    assert_eq!(min, start(-9999) * DAY);
+    assert_eq!(max + 1, start(10000) * DAY);
     for us in [min, min + 1, -1, 0, 1, max - 1, max] {
         assert_eq!(checked_micros(us).unwrap(), us);
     }
-    for (us, seconds) in [(min - 1, "-377705023202"), (max + 1, "253402207201")] {
+    for (us, seconds) in [(min - 1, "-377705116801"), (max + 1, "253402300800")] {
         let message = checked_micros(us).unwrap_err();
-        assert_eq!(message, "parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200");
+        assert_eq!(message, "parameter 'Unix timestamp seconds' is not in the required range of -377705116800..=253402300799");
         assert_eq!(parse(seconds, "%s").err().unwrap(), message);
     }
 }
@@ -1051,16 +1015,12 @@ fn seconds_must_fit_before_checking_calendar_limits() {
 #[test]
 #[unconfined]
 fn timezone_offsets_cross_the_epoch() {
-    assert!(matches!(parse_iso("1970-01-01T00:00:59+00:01"), Ok(Int(-1))));
-    assert!(matches!(parse_iso("1969-12-31T23:59:01-00:01"), Ok(Int(1))));
-}
-
-fn epoch(us: i64, fractional: bool) -> Value {
-    if fractional {
-        Float(plain(real(us) / real(SECOND)))
-    } else {
-        Int(us / SECOND)
-    }
+    let early = Date::at(59 * SECOND).unwrap();
+    let late = Date::at(-59 * SECOND).unwrap();
+    assert_eq!(early.timestamp(60).unwrap(), -SECOND);
+    assert_eq!(late.timestamp(-60).unwrap(), SECOND);
+    assert!(parse_iso("1970-01-01T00:00:59+00:01").is_err());
+    assert!(parse_iso("1969-12-31T23:59:01-00:01").is_err());
 }
 
 fn micros(v: &Value) -> Result<i64, String> {
@@ -1073,7 +1033,14 @@ fn micros(v: &Value) -> Result<i64, String> {
     let us = Real::new(n) * real(SECOND);
     let nearest = us.round();
     let result = if nearest / real(SECOND) == Real::new(n) { nearest } else { us };
-    checked_micros(result.cast())
+    let ticks: i64 = result.cast();
+    let whole: i64 = n.floor().cast();
+    // Truncation must not advance the displayed second for a negative
+    // timestamp immediately before a whole second.
+    if ticks.div_euclid(SECOND) > whole {
+        return ticks.checked_sub(1).ok_or_else(invalid);
+    }
+    Ok(ticks)
 }
 
 // TZif stores UTC transition times followed by one type index per transition.
@@ -1374,7 +1341,10 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
                 .map_err(|_| invalid())?;
             Ok(Float(t.as_secs_f64()))
         }
-        "fromdate" | "fromdateiso8601" => parse_iso(text(v)?),
+        "fromdate" | "fromdateiso8601" => {
+            let s = text(v).map_err(|_| "strptime/1 requires string inputs and arguments".to_string())?;
+            parse_iso(s)
+        }
         "mktime" => {
             if !matches!(v, Array(_)) {
                 return Err("mktime requires array inputs".to_string());
@@ -1384,28 +1354,44 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
             date.nanos = 0;
             Ok(Int(date.timestamp(0)? / SECOND))
         }
-        "strptime" => Ok(parse(text(v)?, text(arg(args,0)?)?)?.array()),
+        "strptime" => {
+            let (Ok(input), Ok(fmt)) = (text(v), text(arg(args, 0)?)) else {
+                return Err("strptime/1 requires string inputs and arguments".to_string());
+            };
+            Ok(parse(input, fmt)?.array(None))
+        }
         _ => {
             let local = name == "localtime" || name == "strflocaltime";
-            let formatting = matches!(name, "strftime" | "strflocaltime");
+            let iso = matches!(name, "todate" | "todateiso8601");
+            let formatter = if iso { "strftime" } else { name };
+            let formatting = matches!(formatter, "strftime" | "strflocaltime");
             let as_array = matches!(v, Array(_)) && formatting;
-            if formatting {
-                if !as_array && type_name(v) != "number" {
-                    return Err(format!("{}/1 requires parsed datetime inputs", name));
+            if !as_array && type_name(v) != "number" {
+                if formatting {
+                    return Err(format!("{}/1 requires parsed datetime inputs", formatter));
                 }
-                if !matches!(arg(args, 0)?, Str(_) | Raw(_)) {
-                    return Err(format!("{}/1 requires a string format", name));
-                }
+                return Err(format!("{}() requires numeric inputs", name));
+            }
+            if formatting && !iso && !matches!(arg(args, 0)?, Str(_) | Raw(_)) {
+                return Err(format!("{}/1 requires a string format", formatter));
             }
             let civil = if as_array {
                 Some(Date::from_array(v)
-                    .map_err(|_| format!("{}/1 requires parsed datetime inputs", name))?)
+                    .map_err(|_| format!("{}/1 requires parsed datetime inputs", formatter))?)
             } else {
                 None
             };
+            let conversion = || "error converting number of seconds since epoch to datetime".to_string();
             let us = match civil {
                 Some(date) => date.epoch()?,
-                None => micros(v)?,
+                None if iso || !formatting => {
+                    // Base the calendar on the UTC second containing the
+                    // instant, even a fraction of a microsecond before zero.
+                    let t = ops::number(v)?;
+                    if !t.is_finite() { return Err(conversion()); }
+                    micros_of(t.floor().cast()).map_err(|_| conversion())?
+                }
+                None => micros(v).map_err(|_| conversion())?,
             };
             let zone = if local {
                 std::env::var("TZ").unwrap_or_default()
@@ -1417,7 +1403,10 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
                     .unwrap_or((0, "UTC".to_string()));
             let date = match civil {
                 Some(date) => date,
-                None => Date::at(us.checked_add(micros_of(offset)?).ok_or_else(invalid)?)?,
+                None => {
+                    let adjusted = us.checked_add(micros_of(offset)?).ok_or_else(conversion)?;
+                    Date::at(checked_micros(adjusted).map_err(|_| conversion())?)?
+                }
             };
             match name {
                 "todate" | "todateiso8601" => {
@@ -1426,12 +1415,12 @@ pub(super) fn apply(name: &str, args: &[Value], v: &Value) -> ResultValue {
                     } else {
                         format!("{:04}", date.year)
                     };
-                    if let Str(t) = date.format("-%m-%dT%T%.fZ", 0, "UTC", "UTC")? {
+                    if let Str(t) = date.format("-%m-%dT%TZ", 0, "UTC", "UTC")? {
                         s.push_str(&t);
                     }
                     Ok(Str(s))
                 }
-                "gmtime" | "localtime" => Ok(date.array()),
+                "gmtime" | "localtime" => Ok(date.array(Some(ops::number(v)?))),
                 _ => date.format(text(arg(args,0)?)?, offset, &zone, &abbr),
             }
         }

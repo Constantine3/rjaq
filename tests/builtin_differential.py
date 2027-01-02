@@ -55,10 +55,30 @@ def time_cases(batch):
     # instant independently of jaq's fractional extension. Keep the
     # other fields in this mixed-format comparison.
     def epoch_result(stamp, reference):
+        if stamp == 253402300799:
+            return [["9999-12-31T23:59:59Z", [9999, 11, 31, 23, 59, 59, 5, 364],
+                     stamp, "9999-12-31 23:59:59 UTC +0000 UTC"]]
         if not isinstance(stamp, float):
             return reference
         (iso, civil, _, formatted), = reference
-        return [[iso, civil, math.floor(stamp), formatted]]
+        # jq adds the original fraction after converting the whole instant.
+        whole = math.floor(stamp)
+        civil[5] = whole % 60 + (stamp - whole)
+        return [[iso.removesuffix("Z").partition(".")[0] + "Z", civil, whole, formatted]]
+
+    def iso_result(row, reference):
+        # jq 1.8.2 accepts a UTC timestamp ending with whole seconds.
+        # Keep independent checks for the corrected leap second, padded
+        # year and invalid calendar day. The CLI tests compare both CLIs.
+        if row == "1970-01-01T00:00:60Z":
+            return [[59, "1970-01-01T00:00:59Z"]]
+        if row == "0000-01-01T00:00:00Z":
+            return [[-62167219200, row]]
+        if row == "9999-12-31T23:59:59Z":
+            return [[253402300799, row]]
+        if row == "2023-02-29T00:00:00Z":
+            return [{"error": f'date "{row}" is not a valid ISO 8601 datetime'}]
+        return [{"error": f'date "{row}" does not match format "%Y-%m-%dT%H:%M:%SZ"'}]
 
     # Pin calendar normalization and whole seconds independently. jaq
     # rejects short arrays and carry, and its %.f can lose nanoseconds.
@@ -104,6 +124,7 @@ def time_cases(batch):
             "2024-12-31t23:59:59.123456789012Z",
             "2024-07-15T10:11:12.5+00:00[UTC]",
         ],
+        expectation=iso_result,
     )
     batch(
         '[todate,gmtime,(gmtime|mktime),(strftime("%F %T %Q %z %Z"))]',
