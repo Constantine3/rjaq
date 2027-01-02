@@ -830,7 +830,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         }),
         Expr::Var(name) => match env.variable(name) {
             Some(v) => emit(v),
-            None if name.as_str() == "ENV" => calls::native("env", &[], input, emit),
+            None if name.as_str() == "ENV" => calls::environment(env, emit),
             None => Err(format!("undefined variable: ${}", name).into()),
         },
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {

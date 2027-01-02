@@ -1172,6 +1172,43 @@ class AgentCLI(unittest.TestCase):
         p = self.run_unread([*flags, "--explain", ".", "missing.jsonl"], b"0\n")
         self.assertIs(json.loads(p.stdout)["skip_invalid"], True)
 
+    def test_no_env_provides_empty_objects_even_in_modules_and_test_files(self):
+        # Pass only a synthetic environment, including a name repeated as an explicit argument.
+        with tempfile.TemporaryDirectory() as directory:
+            program = os.path.abspath(shutil.which(self.program))
+            root = Path(directory)
+            (root / "inspect.jq").write_text("def inspect: [$ENV, env];\n")
+            (root / "query.jq").write_text('import "inspect" as log; [log::inspect,env,$ENV]\n')
+
+            def invoke(*args, data=b""):
+                return subprocess.run([program, *args], cwd=root, input=data, env={"RJAQ_EXAMPLE": "fixture"},
+                                      capture_output=True, timeout=5)
+
+            query = '[$ENV.RJAQ_EXAMPLE,env.RJAQ_EXAMPLE]'
+            for program_args, expected in [
+                (["-nc", query], ["fixture", "fixture"]),
+                (["-nc", query, "--no-env"], [None, None]),
+                (["--no-env", "-nc", "[$ENV,env]"], [{}, {}]),
+                (["--no-env", "-nc", "-L", ".", "-f", "query.jq"], [[{}, {}], {}, {}]),
+                (["--no-env", "-nc", "--arg", "ENV", "arg", "--arg", "RJAQ_EXAMPLE", "ok",
+                  "[$ARGS.named.ENV,$RJAQ_EXAMPLE,$ENV,env]"], ["arg", "ok", {}, {}]),
+                (["--no-env", "-nc", '"local" as $ENV | [$ENV,env]'], ["local", {}]),
+                (["--no-env", "-nc", 'def env: 1; [env,$ENV]'], [1, {}]),
+                (["--no-env", "-nc", 'def call(f): f; call([env,$ENV])'], [{}, {}]),
+            ]:
+                p = invoke(*program_args)
+                self.assertEqual((p.returncode, p.stderr), (0, b""), program_args)
+                self.assertEqual(json.loads(p.stdout), expected, program_args)
+            p = invoke("--no-env", "--json-errors", "-nc", "error(env)")
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertNotIn(b"fixture", p.stderr)
+            p = invoke("--no-env", "--explain", "env")
+            self.assertIs(json.loads(p.stdout)["no_env"], True)
+            self.assertNotIn(b"fixture", p.stdout)
+            p = invoke("--no-env", "--run-tests", data=b"[$ENV,env]\nnull\n[{},{}]\n")
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertIn(b"1 out of 1 tests passed", p.stdout)
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')

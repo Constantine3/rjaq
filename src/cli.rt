@@ -16,6 +16,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --shape               List path, type and count for JSON inputs (no filter)
       --truncate-strings N  Preview at most N characters per string, including …
       --skip-invalid        Skip malformed JSONL lines and report their locations
+      --no-env              Give filters an empty env and $ENV
       --max-output-bytes N  Stop before a result would exceed N bytes in total
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
@@ -78,6 +79,7 @@ pub struct Options {
     pub stream_errors: bool,
     pub truncate_strings: Option<usize>,
     pub skip_invalid: bool,
+    pub no_env: bool,
     pub max_output_bytes: Option<usize>,
     pub max_row_bytes: Option<usize>,
     pub max_groups: Option<usize>,
@@ -159,6 +161,27 @@ pub fn json_file(path: &str) -> Result<Value, Failure> {
 #[unconfined]
 pub fn text_file(path: &str) -> Result<String, Failure> {
     fs::read_to_string(path).map_err(|e| (2, format!("{}: {}", path, e)))
+}
+
+// Build the only snapshot available to the interpreter. In particular,
+// avoid enumerating or decoding process variables when access is off.
+fn environment(disabled: bool) -> Value
+    ensures object { result.0 ≡ 11 }
+{
+    let mut vars = Vec::new();
+    if !disabled {
+        for (name, text) in std::env::vars_os() {
+            if let (Ok(name), Ok(text)) = (name.into_string(), text.into_string()) {
+                vars.push((name, Value::Str(text)));
+            }
+        }
+    }
+    Value::object(vars)
+}
+
+#[test]
+fn disabled_environment_has_no_fields() {
+    assert!(matches!(environment(true), Value::Object(o) if o.is_empty()));
 }
 
 // Generate discovery from the parser arms. One-character spellings are
@@ -311,6 +334,7 @@ impl Options {
             self.truncate_strings = Some(n);
         },
         "skip-invalid" => self.skip_invalid = true,
+        "no-env" => self.no_env = true,
         "max-output-bytes" => {
             self.max_output_bytes = Some(argument(args, flag)?.parse::<usize>()
                 .map_err(|_| "--max-output-bytes expects a nonnegative integer".to_string())?);
@@ -455,7 +479,7 @@ impl Options {
                 ("named".to_string(), named),
             ]),
         ));
-        vars.push(("ENV".to_string(), crate::builtins::environment()));
+        vars.push(("ENV".to_string(), environment(self.no_env)));
         Ok(vars)
     }
 }

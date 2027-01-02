@@ -259,6 +259,7 @@ impl InputFile<'_> {
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if opts.no_env { fields.push(("no_env".to_string(), Value::Bool(true))); }
         if opts.skip_invalid {
             fields.push(("skip_invalid".to_string(), Value::Bool(true)));
         }
@@ -1083,7 +1084,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     }
     if opts.tests {
         report.category = "io";
-        return cli_tests::run(opts.files.last());
+        return cli_tests::run(opts.files.last(), opts.no_env);
     }
     let mut vars = opts.bindings_located(&mut report.file).map_err(|e| {
         if e.0 == 2 { report.category = "io"; }

@@ -9,6 +9,15 @@ pub(super) fn stopped(result: Flow, id: usize) -> Flow {
     }
 }
 
+// env uses the command's startup binding, independent of a lexical
+// variable named $ENV. An evaluator with no host binding sees no entries.
+pub(super) fn environment(env: &Env, emit: &mut Emit<'_>) -> Flow {
+    match env.runtime.vars.iter().rev().find(|(n, _)| n == "ENV") {
+        Some((_, value)) => emit(value),
+        None => emit(&Value::object(Vec::new())),
+    }
+}
+
 #[unconfined]
 pub(super) fn native(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Flow {
     let mut signal = None;
@@ -306,6 +315,7 @@ pub(super) fn builtin(
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
+        ("env", 0) => environment(env, emit),
         ("input_line_number", 0) => {
             let n = env.runtime.position.as_ref().and_then(|p| p.line.get()).unwrap_or(0);
             emit(&builtins::size(n))
@@ -1229,6 +1239,7 @@ mod registry {
                     | "input"
                     | "inputs"
                     | "input_filename"
+                    | "env"
                     | "input_line_number"
                     | "tostream"
                     | "error_empty"

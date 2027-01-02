@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Run untrusted log queries with `--no-env` to make `env` and `$ENV` empty
+  objects. This also covers imported filters and jq-format test cases.
+  Continue to restrict filesystem access outside rjaq.
+
 - Opt in to `--skip-invalid` for one JSON value per physical line. Bad
   lines are excluded before filtering and grouping. The warning reports
   a count and up to eight source locations without printing log contents.

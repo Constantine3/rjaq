@@ -192,6 +192,14 @@ read. The warning alone leaves exit status unchanged. Filter and I/O errors
 still fail the command. Allow memory for one full line and an extra validation
 pass. Use this with JSONL only. It conflicts with `-i`, `--seq` and `--stream`.
 
+### Hide environment variables
+
+With `rjaq --no-env -nc '[$ENV,env]'` the development build emits `[{},{}]`.
+The option skips the environment snapshot for the filter, including modules
+and `--run-tests`. Pass selected values with `--arg`. Files, explicit bindings,
+module search paths and process settings such as `TZ` are separate.
+Use a restricted offline environment even with this option.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,
