@@ -9,6 +9,14 @@ import subprocess
 from collections import defaultdict
 
 
+def slice_records():
+    for n in range(20):
+        text = ("a🚀雪e\u0301" * 4)[:n]
+        bounds = sorted({-2**63, -n - 1, -n, -1, 0, 1, n - 1, n, n + 1, 2**63 - 1})
+        for i, j in itertools.product(bounds, repeat=2):
+            yield {"xs": list(range(n)), "s": text, "i": i, "j": j}
+
+
 def cases():
     rng = random.Random(0x5EED)
     # These are string data, even when emitted as literal UTF-8.
@@ -17,20 +25,13 @@ def cases():
         yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", {"xs": [], "s": text, "i": 0, "j": 3}, [None, [], text]
 
     # Check signed index normalization with independent Python slice semantics.
-    for n in range(20):
-        text = ("a🚀雪e\u0301" * 4)[:n]
-        items = list(range(n))
-        bounds = sorted({-2**63, -n - 1, -n, -1, 0, 1, n - 1, n, n + 1, 2**63 - 1})
-        for i, j in itertools.product(bounds, repeat=2):
-            record = {"xs": items, "s": text, "i": i, "j": j}
-            yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", record, [
-                items[i] if -n <= i < n else None, items[i:j], text[i:j]]
-            copied = items.copy()
-            copied[i:j] = [99, 98]
-            yield ".xs[.i:.j] = [99,98] | .xs", record, copied
-            chars = list(text)
-            chars[i:j] = "☀"
-            yield '.s[.i:.j] = "☀" | .s', record, "".join(chars)
+    for record in slice_records():
+        items, text, i, j = (record[k] for k in ("xs", "s", "i", "j"))
+        yield "[.xs[.i],.xs[.i:.j],.s[.i:.j]]", record, [
+            items[i] if -len(items) <= i < len(items) else None, items[i:j], text[i:j]]
+        copied = items.copy()
+        copied[i:j] = [99, 98]
+        yield ".xs[.i:.j] = [99,98] | .xs", record, copied
 
     for _ in range(1500):
         xs = [rng.randint(-1000, 1000) for _ in range(rng.randrange(20))]
@@ -141,8 +142,9 @@ def cases():
 
 
 def jq_cases():
-    # jq defines the result for these filters. The optional jaq control
-    # only runs cases where both interpreters share the contract.
+    # Check jq-only expectations separately from the jaq comparisons.
+    for record in slice_records():
+        yield 'try (.s[.i:.j] = "☀" | .s) catch .', record, "Cannot update string slices"
     obj = {"x": 1, "y": 2}
     for code, expected in [
         ("[1,2] | [foreach .[] as $x (0; .+$x, .-$x)]", [1, -1, 1, -3]),
@@ -204,6 +206,10 @@ if __name__ == "__main__":
         groups[code].append((value, expected))
     check(args.program, groups)
     if args.reference:
+        for record in slice_records():
+            chars = list(record["s"])
+            chars[record["i"]:record["j"]] = "☀"
+            groups['.s[.i:.j] = "☀" | .s'].append((record, "".join(chars)))
         check(args.reference, groups)
         check(args.reference, {"[input,inputs,1]": [(None, [1])]})
     specific = defaultdict(list)
