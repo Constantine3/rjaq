@@ -582,6 +582,16 @@ impl Program {
                 }
                 return Ok(status.last);
             }
+            Plan::Regular { input: Input::Path(keys), .. } if planner::object_path(&self.expr).is_some() => {
+                let mut runtime = Runtime::new(vars, Vec::new());
+                runtime.active = active;
+                runtime.position = Some(line);
+                serial_records(&mut |()| json.read_leaf(&keys), &mut |(row, replay)| {
+                    let expr = if *replay { &self.expr } else { &parser::Expr::Id };
+                    self.apply(expr, &runtime, row, out, status, false).map(|_| ())
+                })?;
+                return Ok(status.last);
+            }
             Plan::Regular { input, batch } => (input, batch),
         };
         let (mode, predicate) = match input {

@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "leaf": ("src/json.rt", "json-remember_hit", "returns-clause-replace"),
     "column": ("src/aggregate/ordered.rt", "aggregate-ordered-project", "returns-clause-one"),
     "ends": ("src/aggregate/ordered.rt", "aggregate-ordered-remember", "returns-clause-ends"),
     "maxima": ("src/aggregate/winner.rt", "aggregate-winner-replace_best", "returns-clause-decision"),
@@ -44,6 +45,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "leaf",
     "column",
     "ends",
     "maxima",
@@ -72,6 +74,8 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("leaf", "inverted-hit", "if hit { *last = candidate; }",
+     "if !hit { *last = candidate; }"),
     ("column", "lost-prefix", "Ok(Some(value)) => { items.push(value); Ok(()) }",
      "Ok(Some(value)) => { items.clear(); items.push(value); Ok(()) }"),
     ("ends", "lost-first", "if items.len() == 2 { items.pop(); }",
