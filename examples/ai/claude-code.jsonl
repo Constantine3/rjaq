@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"example-a"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":310,"num_turns":1,"result":"example response"}
+{"type":"system","subtype":"init","session_id":"example-b"}
+{"type":"result","subtype":"error_max_turns","is_error":true,"duration_ms":4890,"num_turns":5,"errors":["Example limit reached"]}

@@ -127,6 +127,86 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### Inspect field paths and types
+
+In the development build, `rjaq -c --shape [FILE ...]` reads JSON values
+from files or stdin without a filter. It combines all files and emits one
+object per path and type at EOF, in order of first path then first type.
+
+```sh
+printf '%s\n' '{"tools":[{"ms":5},{"ms":null}]}' '{"tools":[]}' | rjaq -c --shape
+# {"path":[],"type":"object","count":2}
+# {"path":["tools"],"type":"array","count":2}
+# {"path":["tools",null],"type":"object","count":2}
+# {"path":["tools",null,"ms"],"type":"number","count":1}
+# {"path":["tools",null,"ms"],"type":"null","count":1}
+```
+
+`[]` is the root. A null path component denotes any array element.
+A key such as `"x.y"` stays one string. Counts include each occurrence,
+even within one row. Absent fields add nothing. Field names can themselves
+contain sensitive data. Only the current value and schema are retained.
+More than 32,768 paths including the root or 2 MiB of distinct field names
+counted per parent gives status 5 without a partial summary. Narrow the
+export or pipe a projection into `rjaq --shape` for dynamic keys.
+
+### Limit output to complete results
+
+In the development build, `rjaq -c --max-output-bytes 8192 '.message' log.jsonl`
+allows up to 8192 output bytes across all files. Zero is valid. Escapes,
+indentation, color, record separators, newlines and NUL terminators count.
+The first result that would exceed the limit stays off stdout. The command
+reports the limit on stderr and exits 5 (`output_limit_exceeded` with
+`--json-errors`). A single array counts as one result. Use `.[]` to allow
+complete elements through. With `-o` or `-i`, a failed replacement leaves
+that destination unchanged. Earlier successful `-i` files stay updated.
+The cap applies to query results, including `--shape`, and allows a large
+input or intermediate value. Help, plans and diagnostics are separate.
+
+### Preview long strings
+
+Use `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl` in the
+development build. Each string value displays at most 120 Unicode code
+points including a final `…` when shortened. Keys, binary values and
+filter evaluation are unchanged. The positive limit applies before escaping
+and `--max-output-bytes`. Omit it for complete exports and `--shape`, which
+needs exact field paths. With `-i` the shortened values replace the originals.
+
+### Locate a record and retrieve it
+
+For JSONL, `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
+identifies matches. Retrieve line 42 with
+`rjaq -nc 'first(inputs | select(input_line_number==42))' log.jsonl`.
+The development build counts physical lines per file, including blank lines
+and a final line without LF. A multi-line value reports its closing line.
+Before the first read the number is zero. Capture it before calling `input`
+again. Use the same export for both commands.
+
+### Skip malformed JSONL lines
+
+The development build accepts `rjaq --skip-invalid --json-errors -c '.id' log.jsonl`.
+Each nonempty UTF-8 line must contain one value accepted by the JSON reader.
+Blank, broken and multi-value lines are skipped. A single warning on stderr
+reports `skipped` and the first eight `locations` (file and line) among lines
+read. The warning alone leaves exit status unchanged. Filter and I/O errors
+still fail the command. Allow memory for one full line and an extra validation
+pass. Use this with JSONL only. It conflicts with `-i`, `--seq` and `--stream`.
+
+### Hide environment variables
+
+With `rjaq --no-env -nc '[$ENV,env]'` the development build emits `[{},{}]`.
+The option skips the environment snapshot for the filter, including modules
+and `--run-tests`. Pass selected values with `--arg`. Files, explicit bindings,
+module search paths and process settings such as `TZ` are separate.
+Use a restricted offline environment even with this option.
+
+### Get a correction
+
+Use `--json-errors` to read an optional `hint` in the development build.
+For `lenght` it suggests `length`. For `.a` on an array it suggests `.[].a`.
+An interactive terminal shows the same advice. Plain redirected stderr,
+caught values and exit statuses stay unchanged.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,
@@ -214,7 +294,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `file` is the supplied name or `<stdin>` when no names were given.
   `format` is the inferred input format or the `--from` override.
 - `plan` names the reader. Possible values are `records`, `path`, `fields`,
-  `direct`, `summary`, `events`, `projected-events` and `aggregate`.
+  `direct`, `summary`, `events`, `projected-events`, `shape` and `aggregate`.
 - `streaming` is true when the reader can process input incrementally.
   Regular slurp, null input, `--from yaml` and TOML reads report
   false. An incremental fold may still wait for EOF before emitting output.
@@ -505,6 +585,28 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## Agent traces and model context logs
 
+### Claude Code, Codex and server logs
+
+The development build can query these synthetic, abbreviated exports
+from the repository root. [Claude Code](https://code.claude.com/docs/en/headless)
+uses `--output-format stream-json`. [Codex](https://learn.chatgpt.com/docs/non-interactive-mode)
+uses `codex exec --json`. Select events by type. The first two commands
+locate a failed result and count output tokens for each completed turn.
+
+```sh
+rjaq -c 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}' examples/ai/claude-code.jsonl
+rjaq -c 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}' examples/ai/codex.jsonl
+rjaq -c --shape examples/ai/server.jsonl
+rjaq --no-env --max-output-bytes 512 --truncate-strings 16 -c 'select(.status>=500) | {line:input_line_number,request_id,status,message}' examples/ai/server.jsonl
+rjaq -nc 'first(inputs | select(input_line_number==2))' examples/ai/server.jsonl
+```
+
+The last three commands inspect server fields, preview HTTP failures, then
+retrieve line 2 with the full message. Inspect locally before sharing. Replace
+the file and line number together when you use your own export.
+
+### Match tools and model calls
+
 Try the synthetic [agent trace](../examples/ai/trace.jsonl) and
 [model request and response](../examples/ai/context.json) from the repository root.
 
@@ -531,8 +633,8 @@ The [trace filter](../examples/ai/trace.jq) uses the highest `seq` for each
 model span and tool attempt within a run. Repeated or late snapshots do
 not inflate totals. The `trip` run uses 380 input and 86 output tokens.
 Its weather call succeeds on the second attempt after 285 ms across both
-attempts. This example uses `-s` to load the whole file into memory. For a live stream,
-inspect individual failures as they arrive with
+attempts. This example uses `-s` to load the whole file into memory. For larger
+exports, inspect failures one record at a time with
 `rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`.
 
 The [context filter](../examples/ai/context.jq) processes one JSON object at a

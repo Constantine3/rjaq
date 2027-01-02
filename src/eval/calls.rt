@@ -9,6 +9,15 @@ pub(super) fn stopped(result: Flow, id: usize) -> Flow {
     }
 }
 
+// env uses the command's startup binding, independent of a lexical
+// variable named $ENV. An evaluator with no host binding sees no entries.
+pub(super) fn environment(env: &Env, emit: &mut Emit<'_>) -> Flow {
+    match env.runtime.vars.iter().rev().find(|(n, _)| n == "ENV") {
+        Some((_, value)) => emit(value),
+        None => emit(&Value::object(Vec::new())),
+    }
+}
+
 #[unconfined]
 pub(super) fn native(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Flow {
     let mut signal = None;
@@ -306,6 +315,11 @@ pub(super) fn builtin(
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
+        ("env", 0) => environment(env, emit),
+        ("input_line_number", 0) => {
+            let n = env.runtime.position.as_ref().and_then(|p| p.line.get()).unwrap_or(0);
+            emit(&builtins::size(n))
+        }
         ("input_filename", 0) => {
             if let Some(name) = &env.runtime.active {
                 // A downstream input can advance the same cursor.
@@ -1209,6 +1223,57 @@ pub fn accepts(name: &str, arity: usize) -> bool {
     builtins::accepts(name, arity) || registry::accepts(name, arity)
 }
 
+// Restrict spelling hints to one edit, including swapped neighbors.
+// A correction must be unique among builtins of the requested arity.
+fn neighbor(a: &[u8], b: &[u8]) -> bool
+    ensures lengths { result ≡ true → length a.now ≤ length b.now + 1 × length b.now ≤ length a.now + 1 }
+{
+    if a.len().abs_diff(b.len()) > 1 { return false; }
+    let n = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    let left = a.get(n..).unwrap_or(&[]);
+    let right = b.get(n..).unwrap_or(&[]);
+    if left.len() > right.len() { return left.get(1..) == Some(right); }
+    if left.len() < right.len() { return right.get(1..) == Some(left); }
+    if left.is_empty() { return false; }
+    if left.get(1..) == right.get(1..) { return true; }
+    match (left, right) {
+        ([x, y, xs @ ..], [u, v, ys @ ..]) => x == v && y == u && xs == ys,
+        _ => false,
+    }
+}
+
+pub(crate) fn suggestion(word: &str, arity: usize) -> Option<&'static str> {
+    if word.len() < 3 || word.len() > 64 || word.contains("::") { return None; }
+    let mut hint = None;
+    for groups in builtins::GROUPS.iter().copied().chain(std::iter::once(registry::FILTERS)) {
+        for &(names, first, last) in groups {
+            for &name in names {
+                if name == word { return None; }
+                if first <= arity && arity <= last && name != ".." && !name.starts_with('@')
+                    && neighbor(word.as_bytes(), name.as_bytes())
+                {
+                    if hint.is_some() && hint != Some(name) { return None; }
+                    hint = Some(name);
+                }
+            }
+        }
+    }
+    hint
+}
+
+#[test]
+fn spelling_hints_require_one_unique_edit_at_the_correct_arity() {
+    for word in ["lenght", "lengh", "leength", "lengtx"] {
+        assert_eq!(suggestion(word, 0), Some("length"));
+    }
+    assert_eq!(suggestion("seelct", 1), Some("select"));
+    assert_eq!(suggestion("lenght", 1), None);
+    assert_eq!(suggestion("length", 1), None);
+    assert_eq!(suggestion("other::lenght", 0), None);
+    assert_eq!(suggestion("man", 0), None);
+    assert_eq!(suggestion("something_unrelated", 2), None);
+}
+
 mod registry {
     use super::*;
 
@@ -1225,6 +1290,8 @@ mod registry {
                     | "input"
                     | "inputs"
                     | "input_filename"
+                    | "env"
+                    | "input_line_number"
                     | "tostream"
                     | "error_empty"
                     | "stderr"

@@ -57,7 +57,7 @@ rjaq --version
 
 ## 智能体工作流
 
-在仓库根目录用[示例日志](examples/ai/)试试下面的命令。[使用指南](docs/guide.zh-CN.md#智能体执行轨迹与模型上下文日志)还介绍了如何处理实时轨迹、按调用 ID 匹配工具结果。
+在仓库根目录用[示例日志](examples/ai/)试试下面的命令。按[开发版示例](docs/guide.zh-CN.md#claude-codecodex-和服务端日志)检查 Claude Code、Codex 和服务端的导出文件，预览错误并取回单条记录。
 
 ### 超时后重试成功了吗？
 

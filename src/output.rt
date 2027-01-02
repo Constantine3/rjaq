@@ -1,4 +1,5 @@
 //! Record formatting shared by stdout, --output and --in-place.
+mod preview;
 mod stage;
 pub(crate) use stage::{Parts, Stage};
 
@@ -30,8 +31,44 @@ impl RecordError {
     }
 }
 
+// The body may borrow a large raw input and have a separate terminator.
+// Reserve both or neither, even when their sum cannot fit a machine word.
+#[total]
+fn remaining(left: usize, body: usize, end: usize) -> Option<usize>
+    ensures fits { body + end ≤ left → result ≡ Some (left - body - end) }
+    ensures full { left < body + end → result ≡ None }
+{
+    if body > left || end > left - body { None } else { Some(left - body - end) }
+}
+
+#[derive(Clone, Drop)]
+struct Quota {
+    limit: usize,
+    // Shared by all files and clones of the printer. None records a
+    // rejected result, distinct from an exact fit with zero bytes left.
+    left: std::rc::Rc<std::cell::Cell<Option<usize>>>,
+}
+
+impl Quota {
+    fn exceeded(&self) -> crate::cli::Failure {
+        self.left.set(None);
+        (5, format!("--max-output-bytes {} exceeded, stopped before the next complete result", self.limit))
+    }
+}
+
+#[test]
+fn complete_result_fits_or_is_rejected() {
+    assert_eq!(remaining(0, 0, 0), Some(0));
+    assert_eq!(remaining(5, 4, 1), Some(0));
+    assert_eq!(remaining(5, 4, 2), None);
+    assert_eq!(remaining(usize::MAX, usize::MAX, 1), None);
+    assert_eq!(remaining(usize::MAX, 0, usize::MAX), Some(0));
+}
+
 #[derive(Clone, Drop)]
 pub struct Printer {
+    quota: Option<Quota>,
+    truncate: Option<usize>,
     format: String,
     indent: String,
     compact: bool,
@@ -201,6 +238,19 @@ ghost { from Rattle.core.specs.Traits.Cmp use text_eq };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
 impl Printer {
+    pub(crate) fn charge(&self, body: usize, end: usize) -> Result<(), crate::cli::Failure> {
+        let Some(q) = &self.quota else { return Ok(()); };
+        let Some(rest) = q.left.get().and_then(|n| remaining(n, body, end)) else {
+            return Err(q.exceeded());
+        };
+        q.left.set(Some(rest));
+        Ok(())
+    }
+
+    pub(crate) fn rejected(&self) -> bool {
+        self.quota.as_ref().is_some_and(|q| q.left.get().is_none())
+    }
+
     pub(crate) fn document<'a>(&self, path: &'a str) -> Option<&'a str>
         ensures toml {
             self.now.format ≡ [ 116, 111, 109, 108 ] → result ≡ Some path
@@ -252,6 +302,10 @@ impl Printer {
             join: opts.join,
             sort: opts.sort,
             colors: palette(opts),
+            truncate: opts.truncate_strings,
+            quota: opts.max_output_bytes.map(|limit| Quota {
+                limit, left: std::rc::Rc::new(std::cell::Cell::new(Some(limit))),
+            }),
         })
     }
 
@@ -273,7 +327,8 @@ impl Printer {
         result.clear();
         let format = self.format.as_str();
         if !matches!(format, "json" | "raw" | "raw0" | "yaml") {
-            *result = cli_formats::encode(format, v, true).map_err(RecordError::Format)?;
+            let display = self.truncate.map(|limit| preview::export(v, limit));
+            *result = cli_formats::encode(format, display.as_ref().unwrap_or(v), true).map_err(RecordError::Format)?;
             if matches!(format, "csv" | "tsv") || (!self.join && format != "toml") {
                 result.push(b'\n');
             }
@@ -301,7 +356,16 @@ impl Printer {
         }
         // Raw strings retain their framing (no RS or color), even when
         // -a quotes the payload. XJON byte strings stay verbatim.
-        if self.ascii && verbatim.is_some() && let Value::Str(s) = v {
+        if verbatim.is_some() && let Value::Str(s) = v
+            && let Some(short) = self.truncate.and_then(|n| preview::shorten(s, n))
+        {
+            if self.ascii {
+                json::append_string(result, &short, true);
+            } else {
+                if format == "raw0" && s.as_bytes().contains(&0) { return Err(RecordError::RawNul); }
+                result.extend_from_bytes(short.as_bytes());
+            }
+        } else if self.ascii && verbatim.is_some() && let Value::Str(s) = v {
             json::append_string(result, s, true);
         } else if let Some(bytes) = verbatim {
             if format == "raw0" && bytes.contains(&0) {
@@ -311,7 +375,8 @@ impl Printer {
                 return Ok((bytes, terminator));
             }
             result.extend_from_slice(bytes);
-        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && !self.colored() {
+        } else if format != "yaml" && self.compact && !self.ascii && !self.sort && !self.colored()
+            && self.truncate.is_none() {
             json::append_json(result, v, json::NumberStyle::Jq);
         } else {
             self.value(v, result, 0, self.compact);
@@ -413,9 +478,11 @@ impl Printer {
                 }
                 // When a key style is active it covers the entire key,
                 // including nested punctuation, without changing its format.
-                let plain = if self.colors.get(7).is_some_and(|c| !c.is_empty()) {
+                let key_style = self.colors.get(7).is_some_and(|c| !c.is_empty());
+                let plain = if key_style || self.truncate.is_some() {
                     let mut printer = self.clone();
-                    printer.colors.clear();
+                    if key_style { printer.colors.clear(); }
+                    printer.truncate = None;
                     Some(printer)
                 } else {
                     None
@@ -447,15 +514,16 @@ impl Printer {
                 }
                 self.close(out, depth, items.len(), compact, 6, b"}");
             }
-            Value::Str(s) if self.ascii => {
+            Value::Str(s) if self.ascii || yaml || self.truncate.is_some() => {
                 let colored = self.start_style(out, 4);
-                json::append_string(out, s, true);
-                if colored { out.extend_from_slice(b"\x1b[0m"); }
-            }
-            Value::Str(s) if yaml => {
-                let colored = self.start_style(out, 4);
-                let pos = if depth == 0 { YamlPosition::Root } else { member };
-                yaml_string(out, s, self.ascii, pos);
+                let short = self.truncate.and_then(|n| preview::shorten(s, n));
+                let text = short.as_deref().unwrap_or(s);
+                if yaml {
+                    let pos = if depth == 0 { YamlPosition::Root } else { member };
+                    yaml_string(out, text, self.ascii, pos);
+                } else {
+                    json::append_string(out, text, self.ascii);
+                }
                 if colored { out.extend_from_slice(b"\x1b[0m"); }
             }
             Value::Decimal(s) if yaml => self.token(out, 3, json::unpadded_decimal(s).as_bytes()),
@@ -558,6 +626,7 @@ impl Printer {
 
 pub fn yaml(value: &Value) -> Vec<u8> {
     let printer = Printer {
+        quota: None, truncate: None,
         format: "yaml".to_string(),
         indent: String::new(),
         compact: true,
@@ -626,6 +695,7 @@ fn yaml_key_width_depends_on_context_and_encoded_text() {
 #[unconfined]
 fn printer_preserves_document_path_sort_flag_and_style_bytes() {
     let mut printer = Printer {
+        quota: None, truncate: None,
         format: "json".to_string(), indent: String::new(), compact: true, ascii: false,
         seq: false, join: false, sort: false, colors: vec![],
     };

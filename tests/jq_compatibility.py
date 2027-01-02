@@ -41,7 +41,7 @@ def load(data=DATA):
     for line in (data / "cases.jsonl").read_text().splitlines():
         name, flags, program, stdin, expected = json.loads(line)
         require(name and name not in cases, f"Duplicate case {name}")
-        require(flags in ("-c", "-ce", "-ec", "-nc", "-nce"), f"{name} flags")
+        require(flags in ("-c", "-ce", "-ec", "-nc", "-nce", "-sc", "-Rc"), f"{name} flags")
         require(isinstance(stdin, str) and isinstance(program, str), f"{name} input")
         require(len(expected) == 3 and type(expected[0]) is int
                 and all(isinstance(x, str) for x in expected[1:]), f"{name} jq observation")

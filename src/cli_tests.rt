@@ -36,7 +36,7 @@ fn check(filter: &str, input: &str, expected: &str, base: &cli::Bindings) -> Res
 }
 
 #[unconfined]
-pub fn run(path: Option<&String>) -> Result<i32, Failure> {
+pub fn run(path: Option<&String>, no_env: bool) -> Result<i32, Failure> {
     let data = if let Some(path) = path {
         cli::text_file(path)?
     } else {
@@ -46,7 +46,9 @@ pub fn run(path: Option<&String>) -> Result<i32, Failure> {
             .map_err(|e| (2, e.to_string()))?;
         text
     };
-    let base = cli::Options::default().bindings()?;
+    let mut startup = cli::Options::default();
+    startup.no_env = no_env;
+    let base = startup.bindings()?;
     let mut lines = data.lines();
     let mut passed = 0_usize;
     let mut total = 0_usize;

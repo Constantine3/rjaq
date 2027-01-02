@@ -87,6 +87,7 @@ src/builtins/time.rt	micros_of	0	1	0	98328932f374c24282895eda6e34339282bb1901ae9
 src/builtins/time.rt	named_field	0	4	0	494d4af99e7811a430c0ef789993513e6588c11cf5832b0205b97b67ece3b155
 src/builtins/values.rt	array_item	0	4	1	f15208ba36c4f2f4bf17f6e16c9b8c5d263e8e66ca92b674591d7cb2d8134762
 src/builtins/values.rt	numeric	0	1	0	684b8f67f50a2cb0f6685e575a61b4b2a6f34de53c579ae6ed56dc85fbe1b484
+src/cli.rt	environment	0	1	0	563bec0a05aeb6c667fe03a014b7d97149fabcf366ef038755477814dcdbed97
 src/cli_formats.rt	check	0	1	1	80acc7444b3702a733d6e3d5dd6aab5e8205ab22d8690c9ff412ed19b20269b7
 src/cli_formats.rt	check_input	0	1	1	bfed609c18ffdc3eefb8a33c874d7217a0ae1db626834979a5d6782fb2d8473f
 src/cli_formats.rt	infer	0	1	1	e148ce5228e1a9734174bd925f6b42d470ff48e7d05b73f6c20985c18fb1c7bb
@@ -135,6 +136,7 @@ src/eval/calls.rt	halt_range	0	3	1	c0514ec2db62db5193834ee9702bc4ff051721de9fa0c
 src/eval/calls.rt	map_array	0	1	0	8d72e2f29b1c9580ffcb5554dbd99f25cd344c39f3e9c0ebf278b078c1a114cd
 src/eval/calls.rt	map_push	0	1	0	13fbc3a86e2b8ea716f348fca32d3261a60f79896071504cdd6df15af25875c5
 src/eval/calls.rt	map_result	0	1	0	f8ac1c209a4889eb8f835f7bdc09226aa8beef5fce88e73a4c2349149e37b911
+src/eval/calls.rt	neighbor	0	1	0	4726be14453e8da88639aaa84c80ca51e72cf2df1acabd2710a91fa6ef1f39f7
 src/eval/calls.rt	next_depth	0	3	1	664d77bdcea25440e487e4232e6b83fe7ac8ee493c5da3be29fa1300ee8995c5
 src/eval/calls.rt	signature_matches	0	1	0	637ca0ff2e19cd52883c400367ed88f22a52d8f2ae72b617bd7e4c04b2cea3e9
 src/eval/fold.rt	active_step	0	2	1	d544c7b33b4475227457d36af9e4020d008cb61dac8c269a5b0600fff97f034a
@@ -180,6 +182,7 @@ src/json.rt	impl Value::array	0	1	1	1497afc5a029553733a2997eeec34258022d3f5c5a10
 src/json.rt	impl Value::map	0	1	1	bf40eb8aa955ecdf04b5a497be0af1702684feb00f2061f86fcb664b455c85a8
 src/json.rt	impl Value::object	0	1	1	14064164abd558f2ef09d3d6edd7efc4a8cacc2dc7d4f1d4a71c346b60a3631f
 src/json.rt	integer_prefix	0	5	1	a9895940a3a2578f07675b28c1c521b3004a733c5661771ce315d31206106d7e
+src/json.rt	local_line	0	3	1	64836d8cfc5f69367d059d8f109d6b090dc50592e8ff5f5f3ac7494bfb518621
 src/json.rt	object_key	0	1	1	c379d6cd80678dc5002dd1f337ddf247544a6e56d7bda3bde7a2ba3c94c4bc97
 src/json.rt	preview_bytes	0	2	1	ec2f29f95cdc8712bb5a870bc5fa9add1b4882a43fd0ba838e7312c097b2f993
 src/json.rt	raw	0	3	1	c28234d81b71703e1a78a33cc24216fb6313da16cf2853e0bb922d0fbee47fe8
@@ -195,6 +198,8 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::begin_sequence	0	2
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::sequence	0	1	1	dca8ccbb9bdcd2b3ce256c9212c34a5eed538509a3399c828ef1abd4f887c20f
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1	55ea06fa9aecee550539ebe274abbd4b113acb4bae3b93da264e12b07305541c
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
+src/json/lines.rt	impl < R : Read + Drop > Lines < R >::new	0	2	0	3950f845d07176a849291a87f164ca3fb47d132076d823d54dcfeedb99fbaded
+src/json/lines.rt	impl Skips::room	0	1	1	af360d7c40d37abcb98fed68d41479d04166698fff6141ba1c5fe830be2781a6
 src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
@@ -217,9 +222,11 @@ src/output.rt	impl Printer::start_style	0	4	0	394b358d2ec1bdeceffb82253df8fa9209
 src/output.rt	impl Printer::token	0	3	0	3a9e612fbd20bcbdc01ac2fc309f3020549e5575679d4b4c5a26d17ba3523dc1
 src/output.rt	impl RecordError::message	0	2	0	7c4e904b1f12204b7ae33c547f6e2406e3bf37bc93ca90dd2e6187c502caa2be
 src/output.rt	nested	0	1	0	f1d0eb2d844a128943259e6bde5c9ee45639739262eb92855fd797456b9c998d
+src/output.rt	remaining	0	2	1	96436fcceaeb8b1ea3ac70a317d5070824ebbacdb68efd89dfbf3bd15a4d8732
 src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce5279aaa892ddeb0446
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
+src/output/preview.rt	impl Preview::new	0	2	1	d2211102a071c7e66ac63ab03245a6126e98f7d33e02be4d82e7f07d6685d46d
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915
@@ -244,6 +251,9 @@ src/planner/mode.rt	impl Mode::projection	0	2	1	9fad792141113826d1d49fa6beb1e15c
 src/planner/mode.rt	impl Mode::rejected_limit	0	5	1	6a5e27ec6d5057d0e9aa81bb3315f56ff2bd8ae51682fbc083ad1d218f062e75
 src/planner/mode.rt	impl Mode::summary	0	2	1	d9a21ff812edb1e96e4b0e9c53f9e602c5352e327a334e8e39ceb2dc2333d9a7
 src/quota.rt	step	0	7	1	838ef7ba2e9bdb2a45cd60de63f46cea64a91cfa71c4e6fca11b2fffa9d4d035
+src/shape.rt	impl Summary::new	0	2	0	27854a5b4a210559059f5c48444869368f18e82dad0a7b75c8fe5520dd3a9708
+src/shape.rt	node	0	3	0	d1794d2e2efd68abb3b37f189c9d2a315f28d206f3ee92bc361ff11d6f26e7bb
+src/shape.rt	reserve	0	2	1	40370b3905d6cba472193aed60b911a808b294c951f16c09bff00949c206edb6
 src/unicode.rt	compose	0	8	1	0f39d0c1af244fa681d7532062ff818c46880204ed2770f30b8c0107cf37b1e5
 src/unicode.rt	extend	0	6	1	6524d8a6902481f6308090236976e69d160603600d7c021e9d44c9b681623f84
 src/unicode.rt	hex_digit	0	8	1	519d1835b6175f8cd5fb6b61212b9e53450b0e5148e78c00576ded495dc30ab2

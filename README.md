@@ -59,7 +59,7 @@ See the [installation guide](docs/guide.md) for verification, Homebrew trust pro
 
 ## Agent workflows
 
-Try the [sample logs](examples/ai/) from the repository root. The [guide](docs/guide.md#agent-traces-and-model-context-logs) covers live traces and matching results by call ID.
+Try the [sample logs](examples/ai/) from the repository root. Use the [development examples](docs/guide.md#claude-code-codex-and-server-logs) to inspect Claude Code, Codex and server exports, preview failures and retrieve one record.
 
 ### Did the retry work?
 

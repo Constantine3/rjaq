@@ -27,13 +27,14 @@ pub(crate) struct InputPosition {
 pub(crate) type InputLine = std::rc::Rc<InputPosition>;
 
 #[derive(Clone, Copy, Drop)]
-pub(crate) enum Fault { Text, Value }
+pub(crate) enum Fault { Text, Raised, Value }
 
 #[derive(Drop)]
 pub struct Runtime {
     pub(crate) fault: Cell<Option<Fault>>,
     pub(crate) plain: Cell<bool>,
     pub(crate) active: Option<InputFileName>,
+    pub(crate) position: Option<InputLine>,
     pub vars: Bindings,
     // A null value in a regular input stream does not imply -n.
     pub null_input: bool,
@@ -55,6 +56,7 @@ impl Runtime {
             fault: Cell::new(None),
             plain: Cell::new(false),
             active: None,
+            position: None,
             vars,
             null_input: false,
             serial: Cell::new(0),

@@ -1,0 +1,75 @@
+//! String previews are a display policy. Preserve the original input, object
+//! keys and the values seen by filters, sorting, grouping and spill replay.
+use crate::json::Value;
+
+// An incremental string sum may finish exactly at the limit. Hold one
+// scalar until the next nonempty fragment tells us to replace it by '…'.
+#[derive(Drop)]
+pub(crate) struct Preview {
+    left: usize,
+    pub(crate) last: Option<char>,
+}
+
+impl Preview {
+    #[total]
+    pub(crate) fn new(limit: usize) -> Self
+        ensures capacity { result.left ≡ limit }
+        ensures pending { result.last ≡ None }
+    {
+        Self { left: limit, last: None }
+    }
+
+    pub(crate) fn prefix<'a>(&mut self, fragment: &'a str) -> &'a str {
+        if self.left == 0 {
+            if !fragment.is_empty() { self.last = Some('…'); }
+            return "";
+        }
+        for (i, c) in fragment.char_indices() {
+            self.left = self.left.saturating_sub(1);
+            if self.left == 0 {
+                self.last = Some(if i.saturating_add(c.len_utf8()) < fragment.len() { '…' } else { c });
+                return fragment.get(..i).unwrap_or("");
+            }
+        }
+        fragment
+    }
+}
+
+pub(super) fn shorten(text: &str, limit: usize) -> Option<String> {
+    if text.len() <= limit { return None; }
+    let mut preview = Preview::new(limit);
+    let start = preview.prefix(text);
+    if preview.last == Some('…') { Some(format!("{}…", start)) } else { None }
+}
+
+// Delimited and document encoders take a whole value. JSON and raw
+// output use shorten at the leaf to avoid copying an entire record.
+pub(super) fn export(value: &Value, limit: usize) -> Value {
+    match value {
+        Value::Str(s) => Value::Str(shorten(s, limit).unwrap_or_else(|| s.clone())),
+        Value::Object(fields) => Value::object(fields.iter().map(|(k, v)| (k.clone(), export(v, limit))).collect()),
+        Value::Array(items) => Value::array(items.iter().map(|v| export(v, limit)).collect()),
+        Value::Map(fields) => Value::map(fields.iter().map(|(k, v)| (k.clone(), export(v, limit))).collect()),
+        _ => value.clone(),
+    }
+}
+
+#[test]
+fn preview_includes_the_marker_and_waits_for_nonempty_suffixes() {
+    for limit in [1usize, 2, 3, 4, 5, usize::MAX] {
+        let text = "雪a🍏…";
+        let want = shorten(text, limit).unwrap_or_else(|| text.to_string());
+        assert_eq!(want.chars().count(), limit.min(4));
+        for i in [0usize, 3, 4, 8, 11] {
+            let mut preview = Preview::new(limit);
+            let mut got = String::new();
+            for chunk in [text.get(..i).unwrap(), "", text.get(i..).unwrap(), ""] {
+                got.push_str(preview.prefix(chunk));
+            }
+            if let Some(last) = preview.last { got.push(last); }
+            assert_eq!(got, want);
+        }
+    }
+    assert_eq!(shorten("雪a🍏", 2).as_deref(), Some("雪…"));
+    assert_eq!(shorten("雪a🍏", 3), None);
+}

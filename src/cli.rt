@@ -13,6 +13,11 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
   -n, --null-input          Run once on null, sharing JSON inputs across files
   -R, --raw-input           Read lines as strings
       --raw-input0          Read NUL-separated strings
+      --shape               List path, type and count for JSON inputs (no filter)
+      --truncate-strings N  Preview at most N characters per string, including …
+      --skip-invalid        Skip malformed JSONL lines and report their locations
+      --no-env              Give filters an empty env and $ENV
+      --max-output-bytes N  Stop before a result would exceed N bytes in total
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
       --max-row-bytes N     Limit each CSV or TSV record to N bytes before decoding
@@ -72,6 +77,10 @@ pub struct Options {
     pub seq: bool,
     pub stream: bool,
     pub stream_errors: bool,
+    pub truncate_strings: Option<usize>,
+    pub skip_invalid: bool,
+    pub no_env: bool,
+    pub max_output_bytes: Option<usize>,
     pub max_row_bytes: Option<usize>,
     pub max_groups: Option<usize>,
     pub max_group_bytes: Option<usize>,
@@ -81,6 +90,7 @@ pub struct Options {
     pub json_errors: bool,
     pub capabilities: bool,
     pub check: bool,
+    pub shape: bool,
     pub explain: bool,
     pub unbuffered: bool,
     pub ascii: bool,
@@ -151,6 +161,27 @@ pub fn json_file(path: &str) -> Result<Value, Failure> {
 #[unconfined]
 pub fn text_file(path: &str) -> Result<String, Failure> {
     fs::read_to_string(path).map_err(|e| (2, format!("{}: {}", path, e)))
+}
+
+// Build the only snapshot available to the interpreter. In particular,
+// avoid enumerating or decoding process variables when access is off.
+fn environment(disabled: bool) -> Value
+    ensures object { result.0 ≡ 11 }
+{
+    let mut vars = Vec::new();
+    if !disabled {
+        for (name, text) in std::env::vars_os() {
+            if let (Ok(name), Ok(text)) = (name.into_string(), text.into_string()) {
+                vars.push((name, Value::Str(text)));
+            }
+        }
+    }
+    Value::object(vars)
+}
+
+#[test]
+fn disabled_environment_has_no_fields() {
+    assert!(matches!(environment(true), Value::Object(o) if o.is_empty()));
 }
 
 // Generate discovery from the parser arms. One-character spellings are
@@ -224,8 +255,37 @@ impl Options {
                 self.operand(arg)?;
             }
         }
+        if self.shape {
+            if self.from_file || self.tests || self.arguments.is_some() || !self.named.is_empty() {
+                return Err("--shape reads files without a filter, arguments or tests".to_string());
+            }
+            if self.in_place || self.null_input || self.slurp || self.stream || self.seq {
+                return Err("--shape conflicts with -i, -n, -s, --stream and --seq".to_string());
+            }
+            if self.from.as_deref().is_some_and(|s| s != "json") || self.from.is_none()
+                && self.files.iter().any(|s| crate::cli_formats::infer(s) != "json")
+            {
+                return Err("--shape requires JSON input".to_string());
+            }
+        }
         if self.in_place && self.files.iter().any(|name| name == "-") {
             return Err("cannot edit stdin in place (use ./- for a file named -)".to_string());
+        }
+        if self.truncate_strings.is_some() && (self.shape || self.tests) {
+            return Err("--truncate-strings conflicts with --shape and --run-tests".to_string());
+        }
+        if self.skip_invalid {
+            if self.tests || self.in_place || self.seq || self.stream {
+                return Err("--skip-invalid conflicts with -i, --run-tests, --seq and --stream".to_string());
+            }
+            if self.from.as_deref().is_some_and(|s| s != "json") || self.from.is_none()
+                && self.files.iter().any(|s| crate::cli_formats::infer(s) != "json")
+            {
+                return Err("--skip-invalid requires JSONL input".to_string());
+            }
+        }
+        if self.tests && self.max_output_bytes.is_some() {
+            return Err("--max-output-bytes conflicts with --run-tests".to_string());
         }
         if self.tests && self.max_row_bytes.is_some() {
             return Err("--max-row-bytes conflicts with --run-tests".to_string());
@@ -268,6 +328,17 @@ impl Options {
     declare_options! {
         self, flag, args,
         "null-input" | "n" => self.null_input = true,
+        "truncate-strings" => {
+            let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
+            if n == 0 { return Err("--truncate-strings expects a positive character count".to_string()); }
+            self.truncate_strings = Some(n);
+        },
+        "skip-invalid" => self.skip_invalid = true,
+        "no-env" => self.no_env = true,
+        "max-output-bytes" => {
+            self.max_output_bytes = Some(argument(args, flag)?.parse::<usize>()
+                .map_err(|_| "--max-output-bytes expects a nonnegative integer".to_string())?);
+        },
         "max-row-bytes" => {
             let n = argument(args, flag)?.parse::<usize>().unwrap_or(0);
             if n == 0 { return Err("--max-row-bytes expects a positive byte count".to_string()); }
@@ -289,6 +360,13 @@ impl Options {
         },
         "group-stats" => self.group_stats = true,
         "json-errors" => self.json_errors = true,
+        "shape" => {
+            if self.filter.is_some() {
+                return Err("use --shape before filenames, without a filter".to_string());
+            }
+            self.shape = true;
+            self.filter = Some(".".to_string());
+        },
         "capabilities" => self.capabilities = true,
         "run-tests" => self.tests = true,
         "check" => self.check = true,
@@ -337,6 +415,7 @@ impl Options {
             self.indent = Some(n);
         },
         "from-file" | "f" => {
+            if self.shape { return Err("--shape conflicts with --from-file".to_string()); }
             // A later -f cannot reinterpret an already supplied filter.
             if self.filter.is_none() {
                 self.from_file = true;
@@ -400,7 +479,7 @@ impl Options {
                 ("named".to_string(), named),
             ]),
         ));
-        vars.push(("ENV".to_string(), crate::builtins::environment()));
+        vars.push(("ENV".to_string(), environment(self.no_env)));
         Ok(vars)
     }
 }

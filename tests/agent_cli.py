@@ -873,6 +873,406 @@ class AgentCLI(unittest.TestCase):
                 self.assertEqual(json.loads(p.stderr)["byte"], 5)
 
 
+    def test_shape_counts_paths_types_and_occurrences_without_samples(self):
+        records = [
+            {"a.b": None, "a": {"b": 1}, "rows": [{"x": "private"}, {"x": None}]},
+            {"a.b": False, "a": {}, "rows": [{"x": "secret"}, {}]},
+            {"rows": [], "": [], "pr": [[], [True, 1]]},
+        ]
+        data = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+        p = run(self.program, ["--shape", "-c"], data)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        rows = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(rows, [dict(path=path, type=kind, count=n) for path, kind, n in [
+            ([], "object", 3), (["a.b"], "null", 1), (["a.b"], "boolean", 1),
+            (["a"], "object", 2), (["a", "b"], "number", 1), (["rows"], "array", 3),
+            (["rows", None], "object", 4), (["rows", None, "x"], "string", 2),
+            (["rows", None, "x"], "null", 1), ([""], "array", 1), (["pr"], "array", 1),
+            (["pr", None], "array", 2), (["pr", None, None], "boolean", 1),
+            (["pr", None, None], "number", 1),
+        ]])
+        # A duplicate object key has the same last-value semantics as jq.
+        p = run(self.program, ["-ce", "--shape"], b'{"id":0,"id":"x"}\nnull\nfalse\n')
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual([json.loads(l)["type"] for l in p.stdout.splitlines()],
+                         ["object", "null", "boolean", "string"])
+        for flags, status in [([], 0), (["-e"], 4)]:
+            p = run(self.program, [*flags, "--shape"])
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"", b""))
+
+    def test_shape_merges_files_reports_bad_input_and_preserves_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "one").write_bytes(b'{"id":1}')
+            (root / "two").write_bytes(b'{"id":2}\n')
+            p = run(self.program, ["-c", "--shape", "one", "-", "two"], b'{"id":3}', cwd=directory)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(p.stdout, b'{"path":[],"type":"object","count":3}\n'
+                                       b'{"path":["id"],"type":"number","count":3}\n')
+            (root / "two").write_bytes(b'{}\n[2,]\n')
+            (root / "summary").write_bytes(b"old\n")
+            for extra in ([], ["-o", "summary"]):
+                p = run(self.program, ["--json-errors", *extra, "--shape", "one", "two"], cwd=directory)
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                event = json.loads(p.stderr)
+                self.assertEqual((event["file"], event["line"], event["byte"]), ("two", 2, 3))
+                self.assertEqual((root / "summary").read_bytes(), b"old\n")
+        for extra in (["-i"], ["-n"], ["-s"], ["--stream"], ["-R"], ["--seq"],
+                      ["--from", "csv"], ["a.yaml"], ["--run-tests"], ["-f"]):
+            p = run(self.program, ["--shape", *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""), (extra, p))
+            self.assertIn(b"--shape", p.stderr)
+        p = self.run_unread(["--shape", "--explain", "missing.jsonl"], b"0\n")
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual(json.loads(p.stdout)["plan"], "shape")
+
+    def test_shape_bounds_schema_growth_independently_of_row_count(self):
+        rows = b'{"id":1}\n' * 40000
+        p = run(self.program, ["--shape", "-c"], rows)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual([json.loads(row)["count"] for row in p.stdout.splitlines()], [40000, 40000])
+        for data, expected in [
+            (b"".join(b'{\"k%d\":1}\n' % n for n in range(32768)), b"32768 paths"),
+            (b'{"' + b'x' * 2097153 + b'":true}\n', b"2097152 field name bytes"),
+        ]:
+            p = run(self.program, ["--json-errors", "--shape", "-c"], data)
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertIn(expected, p.stderr)
+            self.assertLess(len(p.stderr), 512)
+
+    def test_output_bytes_preserve_result_boundaries(self):
+        opt = "--max-output-bytes"
+        for flags, query, data in [
+            (["-c"], ".a", b'{"a":1}\n{"a":false}\n'),
+            (["-c"], "try (.,.,.) catch 5", b'"hi"\n'),
+            (["-C"], ".", b'{"a":1}\n{"b":2}\n'),
+            (["-ac"], ".", '"雪"\n"🍏"\n'.encode()),
+            (["-c", "--seq"], ".", b"\x1e2\n\x1e3\n"),
+            (["-r"], ".", '"雪"\n"🍏"\n'.encode()),
+            (["--raw-output0"], ".", b'"x"\n"' + b"y" * 300000 + b'"\n'),
+            (["-j"], ".", b'"x"\n"y"\n'),
+            (["-R"], ".", b'one\ntwo\n'),
+            (["--from", "csv", "-c"], ".", b'one,two\nthree,four\n'),
+        ]:
+            full = run(self.program, [*flags, query], data)
+            self.assertEqual((full.returncode, full.stderr), (0, b""))
+            first = run(self.program, [*flags, f"first({query})"], data.splitlines(keepends=True)[0])
+            self.assertTrue(full.stdout.startswith(first.stdout) and len(first.stdout) < len(full.stdout))
+            for n, prefix in [(0, b""), (len(first.stdout) - 1, b""), (len(first.stdout), first.stdout),
+                              (len(full.stdout), full.stdout)]:
+                with self.subTest(flags=flags, query=query, n=n):
+                    p = run(self.program, ["--json-errors", opt, str(n), *flags, query], data)
+                    self.assertEqual((p.returncode, p.stdout), (0 if prefix == full.stdout else 5, prefix))
+                    if p.returncode:
+                        event = json.loads(p.stderr)
+                        self.assertEqual((event["code"], event["category"]), ("output_limit_exceeded", "evaluation"))
+                        self.assertIn(f"{opt} {n}", event["message"])
+                    else:
+                        self.assertEqual(p.stderr, b"")
+        p = run(self.program, ["--raw-output0", opt, "300000", "."], b'"' + b"x" * 300000 + b'"')
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertIn(b"--max-output-bytes 300000", p.stderr)
+        p = run(self.program, [opt, "0", "-nej", '""'])
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+        p = run(self.program, [opt, "0", "--json-errors", "-n", 'error("--max-output-bytes 0 exceeded")'])
+        self.assertEqual(p.returncode, 5)
+        self.assertNotIn("code", json.loads(p.stderr))
+        for extra in [[], ["-1"], ["1.5"], ["2MiB"], ["1", "--run-tests"], [str(1 << 64)]]:
+            p = run(self.program, [opt, *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+        p = self.run_unread([opt, "1", "--explain", ".", "missing"], b"null\n")
+        self.assertEqual(json.loads(p.stdout)["max_output_bytes"], 1)
+
+    def test_output_bytes_apply_across_files_and_to_staged_replacements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "one").write_bytes(b"1\n")
+            (root / "two").write_bytes(b"2\n3\n")
+            (root / "out").write_bytes(b"saved\n")
+            for flags, query, expected in [
+                ([], [".", "one", "two"], b"1\n"),
+                (["-n"], ["inputs", "one", "two"], b"1\n"),
+                (["-i"], [".+1", "two"], b""),
+                (["-o", "out"], [".", "one", "two"], b""),
+                (["--shape"], ["one", "two"], b""),
+            ]:
+                args = ["--json-errors", "--max-output-bytes", "3", "-c", *flags, *query]
+                p = run(self.program, args, cwd=root)
+                self.assertEqual((p.returncode, p.stdout), (5, expected), p)
+                self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+                self.assertEqual((root / "out").read_bytes(), b"saved\n")
+                self.assertEqual((root / "two").read_bytes(), b"2\n3\n")
+                self.assertEqual(sorted(x.name for x in root.iterdir()), ["one", "out", "two"])
+
+    def test_output_bytes_stop_at_the_last_group_in_memory_and_on_disk(self):
+        query = "group_by(.k) | map(map(.v) | add)"
+        data = b"".join((b'{"k":%d,"v":"' % i + b"x" * 128 + b'"}\n') * 32 for i in range(3))
+        item = b'"' + b"x" * 4096 + b'"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            for budget in ["2048", "1048576"]:
+                args = ["--json-errors", "-cs", "--max-group-bytes", budget, "--spill-dir", directory]
+                for expr, n, expected, status in [(query, len(item) * 2, b"", 5),
+                                                  (query + " | .[]", len(item) * 2 - 1, item, 5),
+                                                  (query + " | .[]", len(item) * 2, item * 2, 5),
+                                                  (query + " | .[]", len(item) * 3, item * 3, 0)]:
+                    p = run(self.program, [*args, "--max-output-bytes", str(n), expr], data)
+                    self.assertEqual((p.returncode, p.stdout), (status, expected), p.stderr)
+                    if status:
+                        self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+                    else:
+                        self.assertEqual(p.stderr, b"")
+                    self.assertFalse(list(Path(directory).iterdir()))
+
+    def test_string_previews_are_applied_only_at_the_output_boundary(self):
+        args = ["--truncate-strings", "3"]
+        data = '{"long_key":["雪🍏ab","aa","éa","123","1234","…"],"foobar":"01234"}\n'.encode()
+        query = 'select(.foobar == "01234") | . + {size:(.foobar|length)}'
+        expected = {"long_key": ["雪🍏…", "aa", "éa", "123", "12…", "…"], "foobar": "01…", "size": 5}
+        for style in ([], ["-c"], ["-Sa"], ["--tab"]):
+            p = run(self.program, [*args, *style, query], data)
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertEqual(json.loads(p.stdout), expected)
+            if "-Sa" in style:
+                self.assertTrue(p.stdout.isascii())
+        for style, ending in [("-r", b"\n"), ("-j", b""), ("--raw-output0", b"\0")]:
+            p = run(self.program, [*args, style, ".long_key[0]"], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "雪🍏…".encode() + ending, b""))
+        p = run(self.program, ["--truncate-strings", "1", "-r", ".foobar"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, "…\n".encode()))
+        for n, code in [(5, 5), (6, 0)]:
+            p = run(self.program, [*args, "-r", "--max-output-bytes", str(n), ".foobar"], data)
+            self.assertEqual((p.returncode, p.stdout), (code, b"" if code else "01…\n".encode()))
+        p = run(self.program, [*args, "--to", "tsv", "[.foobar,42]"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, "01…\t42\n".encode()))
+        p = run(self.program, [*args, "--raw-output0", "."], b'"1234\\u0000"\n')
+        self.assertEqual((p.returncode, p.stdout), (2, b""))
+        for extra in [[], ["0"], ["-1"], ["2", "--shape"], ["2", "--run-tests"], ["1a"]]:
+            p = run(self.program, ["--truncate-strings", *extra])
+            self.assertEqual((p.returncode, p.stdout), (2, b""))
+        p = self.run_unread([*args, "--explain", ".foobar"], b"null\n")
+        self.assertEqual(json.loads(p.stdout)["truncate_strings"], 3)
+
+    def test_string_previews_across_spilled_fragments(self):
+        query = "group_by(.k) | map(map(.v) | add)"
+        records = [{"k": i, "v": "雪🍏" * 16} for _ in range(40) for i in (0, 1)]
+        records.extend([{"k": 0, "v": ""}, {"k": 1, "v": "!"}])
+        data = b"".join(json.dumps(v, ensure_ascii=False).encode() + b"\n" for v in records)
+        whole = "雪🍏" * 640
+        expected = [whole, whole[:-1] + "…"]
+        args = ["--truncate-strings", str(len(whole)), "-cs"]
+        for style in ([], ["-a"], ["-r"], ["--raw-output0"]):
+            expr = query + (" | .[]" if style else "")
+            ref = run(self.program, [*args, *style, expr], data)
+            self.assertEqual((ref.returncode, ref.stderr), (0, b""))
+            if not style:
+                self.assertEqual(json.loads(ref.stdout), expected)
+            for budget in ("2048", "1048576"):
+                p = run(self.program, [*args, *style, "--max-group-bytes", budget, expr], data)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, ref.stdout, b""))
+
+    def test_input_line_number_tracks_the_cursor_and_each_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_bytes(b'1\n\n2\n')
+            (root / "b").write_bytes(b'{\n"k":3\n}\n4\n')
+            (root / "empty").write_bytes(b"")
+            entry = "[input_filename,input_line_number,.]"
+            for flags, query, files in [
+                ("-c", entry, ["a", "b"]),
+                ("-nc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-sc", entry, ["a", "b"]),
+                ("-sc", entry, ["a", "empty"]),
+                ("-Rnc", f"[input_line_number,(inputs|{entry}),input_line_number]", ["a", "b"]),
+                ("-Rsc", entry, ["a", "b"]),
+                ("-c", f"{entry},(input|{entry})", ["a", "b"]),
+                ("-sc", "group_by(.) | map(length) | [input_line_number,.]", ["a"]),
+            ]:
+                args = [flags, query, *files]
+                p = run(self.program, args, cwd=root)
+                self.assertEqual((p.returncode, p.stderr), (0, b""), args)
+                if self.jq:
+                    control = run(self.jq, args, cwd=root)
+                    self.assertEqual((control.returncode, control.stdout, control.stderr), (0, p.stdout, b""), args)
+            p = run(self.program, ["-c", "--stream", "[input_line_number,.]", "a"], cwd=root)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'[1,[[],1]]\n[3,[[],2]]\n', b''))
+            p = run(self.program, ["-c", "-o", "hits", "select(input_line_number==3)", "a"], cwd=root)
+            self.assertEqual((p.returncode, (root / "hits").read_bytes()), (0, b"2\n"))
+            p = run(self.program, ["-ci", "input_line_number", "b"], cwd=root)
+            self.assertEqual((p.returncode, (root / "b").read_bytes()), (0, b"3\n4\n"))
+
+    def test_input_line_number_counts_the_unterminated_last_line(self):
+        # jq 1.8.2 counts only LFs. Later jq counts the physical line.
+        for flags in ("-c", "-Rc"):
+            for program, expected in [(self.program, b"1\n2\n"), (self.jq, b"1\n1\n")]:
+                if program:
+                    p = run(program, [flags, "input_line_number"], b"1\n2")
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+        p = run(self.program, ["-nc", "first(inputs | select(input_line_number==3))"], b'0\n\n{"id":7}\nbad')
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'{"id":7}\n', b""))
+
+    def test_skip_invalid_excludes_the_entire_line_before_any_processing(self):
+        data = (b'{"k":"a"}\r\n{"k":"wrong"} damaged\n\n{"k":"b"} {"k":3}\n'
+                b'{"k":"c","hidden":"\\q"}\n{"k":"\xff"}\n{"k":"b"}')
+        flags = ["--json-errors", "--skip-invalid", "-c"]
+        for args, want in [
+            (["[input_line_number,.k]"], [[1, "a"], [7, "b"]]),
+            (['select(.k=="b")|.k'], ["b"]),
+            (["-n", "inputs | [input_line_number,.k]"], [[1, "a"], [7, "b"]]),
+            (["-s", "map(.k)"], [["a", "b"]]),
+            (["-s", "--max-group-bytes", "2048", "group_by(.k)|map(length)"], [[1, 1]]),
+            (["--shape"], [dict(path=[], type="object", count=2), dict(path=["k"], type="string", count=2)]),
+        ]:
+            p = run(self.program, [*flags, *args], data)
+            self.assertEqual(p.returncode, 0, (args, p.stderr))
+            self.assertEqual([json.loads(s) for s in p.stdout.splitlines()], want)
+            self.assertEqual(json.loads(p.stderr), dict(kind="warning", code="invalid_jsonl", skipped=5,
+                             locations=[dict(file="<stdin>", line=i) for i in range(2, 7)]))
+        # The extension never suppresses filter errors or output failures.
+        p = run(self.program, [*flags, "1/."], b"2\nbad\n0\n1\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b"0.5\n1\n"))
+        self.assertEqual([json.loads(v)["kind"] for v in p.stderr.splitlines()], ["diagnostic", "warning"])
+        p = run(self.program, [*flags, "--max-output-bytes", "1", "."], b"1\nbad\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+        p = run(self.program, [*flags, "-e", "."], b"no\n")
+        self.assertEqual((p.returncode, p.stdout, json.loads(p.stderr)["skipped"]), (4, b"", 1))
+        p = run(self.program, ["-c", "."], b"1\nbad\n2\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+        p = run(self.program, [*flags, "-n", "first(inputs)"], b"4\nprivate\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"4\n", b""))
+
+    def test_skip_invalid_bounds_warnings_and_preserves_coordinates_across_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_bytes(b'1\nbroken')
+            (root / "b").write_bytes(b'{\n"private":"secret"\n}\n2\n')
+            flags = ["--skip-invalid", "-c"]
+            args = ["[input_filename,input_line_number,.]", "a", "b"]
+            p = run(self.program, [*flags, *args], cwd=root)
+            self.assertEqual((p.returncode, p.stdout), (0, b'["a",1,1]\n["b",4,2]\n'))
+            self.assertIn(b"skipped 4 JSONL lines", p.stderr)
+            self.assertNotIn(b"secret", p.stderr)
+            p = run(self.program, [*flags, "--json-errors", *args], cwd=root)
+            self.assertEqual(json.loads(p.stderr)["locations"], [
+                dict(file="a", line=2), *[dict(file="b", line=i) for i in (1, 2, 3)]])
+            p = run(self.program, [*flags, ".", "a", "missing"], cwd=root)
+            self.assertEqual(p.returncode, 2)
+            for extra in [["-i", ".", "a"], ["-R"], ["--stream"], ["--seq"], ["--run-tests"],
+                          ["--from", "csv"], [".", "log.yaml"]]:
+                p = run(self.program, [*flags, *extra], cwd=root)
+                self.assertEqual((p.returncode, p.stdout), (2, b""), extra)
+                self.assertIn(b"--skip-invalid", p.stderr)
+            self.assertEqual((root / "a").read_bytes(), b"1\nbroken")
+        data = b"secret\n" * 1000 + b'{"id":7,"long":"' + b"x" * 300000 + b'"}\n'
+        p = run(self.program, [*flags, "--json-errors", ".id"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, b"7\n"))
+        msg = json.loads(p.stderr)
+        self.assertEqual((msg["skipped"], len(msg["locations"])), (1000, 8))
+        self.assertNotIn(b"secret", p.stderr)
+        p = self.run_unread([*flags, "--explain", ".", "missing.jsonl"], b"0\n")
+        self.assertIs(json.loads(p.stdout)["skip_invalid"], True)
+
+    def test_no_env_provides_empty_objects_even_in_modules_and_test_files(self):
+        # Pass only a synthetic environment, including a name repeated as an explicit argument.
+        with tempfile.TemporaryDirectory() as directory:
+            program = os.path.abspath(shutil.which(self.program))
+            root = Path(directory)
+            (root / "inspect.jq").write_text("def inspect: [$ENV, env];\n")
+            (root / "query.jq").write_text('import "inspect" as log; [log::inspect,env,$ENV]\n')
+
+            def invoke(*args, data=b""):
+                return subprocess.run([program, *args], cwd=root, input=data, env={"RJAQ_EXAMPLE": "fixture"},
+                                      capture_output=True, timeout=5)
+
+            query = '[$ENV.RJAQ_EXAMPLE,env.RJAQ_EXAMPLE]'
+            for program_args, expected in [
+                (["-nc", query], ["fixture", "fixture"]),
+                (["-nc", query, "--no-env"], [None, None]),
+                (["--no-env", "-nc", "[$ENV,env]"], [{}, {}]),
+                (["--no-env", "-nc", "-L", ".", "-f", "query.jq"], [[{}, {}], {}, {}]),
+                (["--no-env", "-nc", "--arg", "ENV", "arg", "--arg", "RJAQ_EXAMPLE", "ok",
+                  "[$ARGS.named.ENV,$RJAQ_EXAMPLE,$ENV,env]"], ["arg", "ok", {}, {}]),
+                (["--no-env", "-nc", '"local" as $ENV | [$ENV,env]'], ["local", {}]),
+                (["--no-env", "-nc", 'def env: 1; [env,$ENV]'], [1, {}]),
+                (["--no-env", "-nc", 'def call(f): f; call([env,$ENV])'], [{}, {}]),
+            ]:
+                p = invoke(*program_args)
+                self.assertEqual((p.returncode, p.stderr), (0, b""), program_args)
+                self.assertEqual(json.loads(p.stdout), expected, program_args)
+            p = invoke("--no-env", "--json-errors", "-nc", "error(env)")
+            self.assertEqual((p.returncode, p.stdout), (5, b""))
+            self.assertNotIn(b"fixture", p.stderr)
+            p = invoke("--no-env", "--explain", "env")
+            self.assertIs(json.loads(p.stdout)["no_env"], True)
+            self.assertNotIn(b"fixture", p.stdout)
+            p = invoke("--no-env", "--run-tests", data=b"[$ENV,env]\nnull\n[{},{}]\n")
+            self.assertEqual((p.returncode, p.stderr), (0, b""))
+            self.assertIn(b"1 out of 1 tests passed", p.stdout)
+
+    def test_hints_are_separate_from_jq_messages_and_caught_values(self):
+        for query, status, message, hint in [
+            ("lenght", 3, "undefined filter: lenght/0", "length"),
+            ("seelct(true)", 3, "undefined filter: seelct/1", "select"),
+            (".a", 5, 'Cannot index array with string ("a")', ".[].a"),
+        ]:
+            data = b"[]\n"
+            p = run(self.program, ["--json-errors", "-c", query], data)
+            self.assertEqual((p.returncode, p.stdout), (status, b""))
+            event = json.loads(p.stderr)
+            self.assertEqual((event["message"], event["status"]), (message, status))
+            self.assertIn(hint, event["hint"])
+            # Piped stderr is part of the jq comparison. A terminal can
+            # offer the same correction an agent sees in the hint field.
+            plain = run(self.program, ["-c", query], data)
+            self.assertEqual((plain.returncode, plain.stdout), (status, b""))
+            self.assertIn(message.encode(), plain.stderr)
+            self.assertNotIn(b"Hint:", plain.stderr)
+            master, slave = os.openpty()
+            try:
+                interactive = subprocess.run([self.program, "-c", query], input=data, stdout=subprocess.PIPE,
+                                             stderr=slave, timeout=5)
+                self.assertEqual((interactive.returncode, interactive.stdout), (status, b""))
+                self.assertTrue(select.select([master], [], [], 1)[0])
+                terminal = os.read(master, 4096)
+                self.assertIn(b"Hint: ", terminal)
+                self.assertIn(hint.encode(), terminal)
+            finally:
+                os.close(slave)
+                os.close(master)
+        for query in ["man", "length(1)", "unknown::lenght", "other_filter",
+                      r'error("Cannot index array with string (\"a\")")']:
+            p = run(self.program, ["--json-errors", "-nc", query])
+            self.assertNotIn("hint", json.loads(p.stderr), query)
+        p = run(self.program, ["--json-errors", "-c", "try .a catch ."], b"[]\n")
+        self.assertEqual((p.returncode, p.stderr, json.loads(p.stdout)), (0, b"", 'Cannot index array with string ("a")'))
+        p = run(self.program, ["--json-errors", '-c', '.["a | halt"]'], b"[]\n")
+        self.assertNotIn("halt", json.loads(p.stderr)["hint"])
+
+    def test_documented_offline_log_workflows(self):
+        cases = [
+            ("claude-code", "-c", 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}',
+             b'{"line":4,"subtype":"error_max_turns","duration_ms":4890}\n'),
+            ("codex", "-c", 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}',
+             b'{"line":4,"tokens":80}\n{"line":6,"tokens":27}\n'),
+            ("server", "-c", 'select(.status>=500) | {line:input_line_number,request_id,status,message}',
+             b'{"line":2,"request_id":"r-5","status":504,"message":"Upstream timeout while waiting for index"}\n'),
+            ("server", "-nc", 'first(inputs | select(input_line_number==2))',
+             b'{"service":"search","request_id":"r-5","status":504,"latency_ms":1000,"message":"Upstream timeout while waiting for index"}\n'),
+        ]
+        for name, flags, query, expected in cases:
+            path = f"examples/ai/{name}.jsonl"
+            for program in filter(None, [self.program, self.jq]):
+                p = run(program, [flags, query, path])
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""), (name, program))
+        log = "examples/ai/server.jsonl"
+        p = run(self.program, ["-c", "--shape", log])
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertIn(dict(path=["status"], type="number", count=3), [json.loads(x) for x in p.stdout.splitlines()])
+        p = run(self.program, ["--no-env", "--max-output-bytes", "512", "--truncate-strings", "16",
+                               "-c", cases[2][2], log])
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        self.assertEqual(json.loads(p.stdout), dict(line=2, request_id="r-5", status=504, message="Upstream timeou…"))
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')
@@ -899,7 +1299,7 @@ class AgentCLI(unittest.TestCase):
             "--from-file": ["query.jq"], "--indent": ["2"], "--library-path": ["."],
             "--max-group-bytes": ["4096"], "--max-groups": ["2"], "--output": ["out.json"],
             "--rawfile": ["x", "raw"], "--slurpfile": ["x", "rows"], "--spill-dir": ["."],
-            "--max-row-bytes": ["5"], "--to": ["json"],
+            "--truncate-strings": ["4"], "--max-output-bytes": ["12"], "--max-row-bytes": ["5"], "--to": ["json"],
         }
         version = run(self.program, ["--version"]).stdout
         for short, long in flags:
@@ -1904,7 +2304,7 @@ class AgentCLI(unittest.TestCase):
             self.assertFalse(reference_signatures(stable) - found)
         self.assertTrue({"builtins/0", "trimstr/1", "sum/0", "sum/1", "fromstream/1",
                          "tostream/0", "truncate_stream/1", "@html/0", "recurse/2",
-                         "true/0", "false/0", "null/0", "empty/0"} <= set(entries))
+                         "true/0", "false/0", "null/0", "empty/0", "input_line_number/0"} <= set(entries))
         for name, arity in [("builtins", 1), ("length", 1), ("range", 4), ("rjaq_missing", 0)]:
             probe(self.program, name, arity, False)
 

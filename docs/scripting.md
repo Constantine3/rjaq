@@ -310,11 +310,19 @@ before `-o` or `-i` can create or replace a file. If rjaq has already parsed
 `--json-errors`, it writes one `usage` diagnostic to stderr. Otherwise it
 writes a plain text error.
 
+The development build can include a separate `hint` for a misspelled
+builtin or a field read on an array. A failed filter can produce a diagnostic
+for each failed record. Continue draining both streams and check the final
+status. With `--skip-invalid`, the summary of skipped JSONL lines has
+`kind` set to `warning`, code `invalid_jsonl`, a `skipped` count and up to
+eight `locations` with `file` and `line`. Skips alone leave status unchanged.
+
 Some diagnostics also include a stable string `code`. If it is missing or
 unknown, use `category` and `status`. Avoid parsing `message`.
 
 | `code` | Meaning |
 |---|---|
+| `output_limit_exceeded` | A new result would exceed `--max-output-bytes`. Read only the complete results already sent. |
 | `unsupported_group_plan` | The query or input mode cannot enforce the requested group limit. |
 | `group_limit_exceeded` | A new key would exceed `--max-groups`. |
 | `group_budget_exceeded` | A row or other required state cannot fit in `--max-group-bytes`. |

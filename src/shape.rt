@@ -1,0 +1,144 @@
+//! Count JSON field types without retaining records or example values.
+//! Field names and array membership are different edges in a path.
+use crate::builtins;
+use crate::cli::Failure;
+use crate::json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Drop)]
+struct Node {
+    parent: usize,
+    key: Value,
+    fields: BTreeMap<String, usize>,
+    element: Option<usize>,
+    counts: Vec<(&'static str, usize)>,
+}
+
+#[derive(Drop)]
+pub(crate) struct Summary {
+    nodes: Vec<Node>,
+    names: usize,
+}
+
+fn node(parent: usize, key: Value) -> Node
+    ensures parent { result.parent ≡ parent }
+    ensures key { result.key ≡ key }
+    ensures empty { length result.counts ≡ 0 }
+{
+    Node { parent, key, fields: BTreeMap::new(), element: None, counts: Vec::new() }
+}
+
+// Reject the next allocation before an unbounded set of dynamic fields
+// could exhaust memory. Arithmetic is checked even for a single huge key.
+#[total]
+fn reserve(used: usize, add: usize, limit: usize) -> Option<usize>
+    ensures fits { used + add ≤ limit → result ≡ Some (used + add) }
+    ensures stop { limit < used + add → result ≡ None }
+{
+    if used > limit || add > limit - used { None } else { Some(used + add) }
+}
+
+fn invalid() -> Failure {
+    (5, "invalid shape path".to_string())
+}
+
+impl Summary {
+    pub(crate) fn new() -> Self
+        ensures root { length result.nodes ≡ 1 }
+        ensures empty { result.names ≡ 0 }
+    {
+        Self { nodes: vec![node(0, Value::Null)], names: 0 }
+    }
+
+    fn child(&mut self, parent: usize, name: Option<&String>) -> Result<usize, Failure> {
+        let source = self.nodes.get(parent).ok_or_else(invalid)?;
+        let existing = match name {
+            Some(s) => source.fields.get(s).copied(),
+            None => source.element,
+        };
+        if let Some(i) = existing { return Ok(i); }
+        let index = self.nodes.len();
+        if index >= 32768 {
+            return Err((5, "--shape exceeded 32768 paths, narrow the input or project fields first".to_string()));
+        }
+        let key = match name {
+            Some(s) => {
+                self.names = reserve(self.names, s.len(), 2097152).ok_or_else(||
+                    (5, "--shape exceeded 2097152 field name bytes, project fewer keys first".to_string()))?;
+                Value::Str(s.clone())
+            }
+            None => Value::Null,
+        };
+        self.nodes.push(node(parent, key));
+        let source = self.nodes.get_mut(parent).ok_or_else(invalid)?;
+        match name {
+            Some(s) => { source.fields.insert(s.clone(), index); }
+            None => source.element = Some(index),
+        }
+        Ok(index)
+    }
+
+    pub(crate) fn add(&mut self, value: &Value) -> Result<(), Failure> {
+        self.visit(0, value)
+    }
+
+    fn visit(&mut self, index: usize, value: &Value) -> Result<(), Failure> {
+        let kind = builtins::type_name(value);
+        let node = self.nodes.get_mut(index).ok_or_else(invalid)?;
+        if let Some((_, count)) = node.counts.iter_mut().find(|(t, _)| *t == kind) {
+            *count = count.checked_add(1).ok_or_else(|| (5, "--shape count overflow".to_string()))?;
+        } else {
+            node.counts.push((kind, 1));
+        }
+        match value {
+            Value::Object(fields) => {
+                for (name, item) in fields.iter() {
+                    let next = self.child(index, Some(name))?;
+                    self.visit(next, item)?;
+                }
+            }
+            Value::Array(items) if !items.is_empty() => {
+                let next = self.child(index, None)?;
+                for item in items.iter() { self.visit(next, item)?; }
+            }
+            Value::Map(_) => return Err((5, "--shape requires JSON string keys".to_string())),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // First-seen paths and first-seen types have deterministic order.
+    // Reconstruct just one path at a time, even with shared long prefixes.
+    #[unconfined]
+    pub(crate) fn finish(&self, emit: &mut (dyn FnMut(&Value) -> Result<(), Failure>
+        + Drop + std::marker::Unconditional)) -> Result<(), Failure> {
+        for (index, item) in self.nodes.iter().enumerate() {
+            let mut at = index;
+            let mut path = Vec::new();
+            while at != 0 {
+                let current = self.nodes.get(at).ok_or_else(invalid)?;
+                if current.parent >= at { return Err(invalid()); }
+                path.push(current.key.clone());
+                at = current.parent;
+            }
+            path.reverse();
+            let path = Value::array(path);
+            for (kind, count) in &item.counts {
+                let result = Value::object(vec![
+                    ("path".to_string(), path.clone()),
+                    ("type".to_string(), Value::Str(kind.to_string())),
+                    ("count".to_string(), builtins::size(*count)),
+                ]);
+                emit(&result)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn shape_limits_include_the_last_byte() {
+    assert_eq!(reserve(0, 2097152, 2097152), Some(2097152));
+    assert_eq!(reserve(2097152, 1, 2097152), None);
+    assert_eq!(reserve(usize::MAX, 1, usize::MAX), None);
+}

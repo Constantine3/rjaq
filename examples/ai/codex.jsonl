@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"example-thread"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"example-item","type":"agent_message","text":"Example summary"}}
+{"type":"turn.completed","usage":{"input_tokens":600,"cached_input_tokens":500,"output_tokens":80}}
+{"type":"turn.started"}
+{"type":"turn.completed","usage":{"input_tokens":880,"cached_input_tokens":600,"output_tokens":27}}

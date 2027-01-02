@@ -12,6 +12,7 @@ use crate::cursor::{deeper, MAX_DEPTH};
 ghost { from native.List use get_elem?, drop, set };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
+pub(crate) mod lines;
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
 mod events;
@@ -751,6 +752,27 @@ impl<R: Read + Drop> Source for BufReader<R> {
     }
 }
 
+// A closing delimiter identifies the current physical line. At EOF just
+// after LF the counter points past the last line. A trailing empty file
+// must still reset input_line_number to zero.
+#[total]
+fn local_line(line: usize, base: usize, past_end: bool) -> usize
+    ensures current { past_end ≡ false → result ≡ line - base }
+    ensures ended { past_end ≡ true → result ≡ line - 1 - base }
+    ensures bound { result ≤ line }
+{
+    let at = if past_end { line.saturating_sub(1) } else { line };
+    at.saturating_sub(base)
+}
+
+#[test]
+fn source_lines_are_local_to_the_active_operand() {
+    assert_eq!(local_line(1, 0, false), 1);
+    assert_eq!(local_line(7, 4, true), 2);
+    assert_eq!(local_line(3, 2, true), 0);
+    assert_eq!(local_line(usize::MAX, usize::MAX, true), 0);
+}
+
 #[derive(Drop)]
 pub struct Stream<R: Read + Drop> {
     reader: Reader<BufReader<R>>,
@@ -801,21 +823,31 @@ impl<R: Read + Drop> Stream<R> {
         self.read_selected(Keep::path(path, Some(sink)))
     }
 
-    fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
-        self.reader.trailing_array_comma = false;
-        self.reader.unfinished = false;
-        let result = self.reader.next(true, keep);
-        self.read_failed = result.is_err();
+    pub(crate) fn observe_line(&self, eof: bool) {
         if let Some(line) = &self.jq_line {
             // Count the current line even on unterminated input. At EOF
             // after a newline, do not invent an extra empty line.
             let r = &self.reader;
             let after_lf = r.base.saturating_add(r.pos) == r.line_start;
             let base = self.operand.as_ref().map_or(0, |f| f.borrow().lines);
-            let at = if matches!(&result, Ok(None)) && after_lf { r.line.saturating_sub(1) } else { r.line };
-            line.line.set(Some(at.saturating_sub(base)));
+            line.line.set(Some(local_line(r.line, base, eof && after_lf)));
             line.parse.borrow_mut().take();
         }
+    }
+
+    // Raw input bypasses the JSON lexer. Track the next record in the
+    // same counter and expose only lines that have actually been read.
+    pub(crate) fn advance_raw(&mut self, count: usize) {
+        self.reader.line = self.reader.line.saturating_add(count);
+        self.observe_line(true);
+    }
+
+    fn read_selected(&mut self, keep: Keep<'_>) -> Result<Option<Value>, (i32, String)> {
+        self.reader.trailing_array_comma = false;
+        self.reader.unfinished = false;
+        let result = self.reader.next(true, keep);
+        self.read_failed = result.is_err();
+        self.observe_line(matches!(&result, Ok(None)));
         if let Some(error) = self.reader.io_error.take() {
             return Err((2, error));
         }

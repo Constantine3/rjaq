@@ -22,6 +22,7 @@ mod parser;
 mod planner;
 mod quota;
 mod runtime;
+mod shape;
 #[cfg(test)]
 mod tests;
 mod unicode;
@@ -32,7 +33,7 @@ use diagnostics::{Diagnostic, InputLog};
 use eval::Runtime;
 use json::Value;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 #[derive(Drop)]
@@ -88,7 +89,14 @@ impl<'a> FileResults<'a> {
                 None => "<unknown>".to_string(),
             };
             let detail = if matches!(kind, runtime::Fault::Value) { " (not a string)" } else { "" };
-            format!("jq: error (at {}){}: {}", at, detail, message)
+            let mut text = format!("jq: error (at {}){}: {}", at, detail, message);
+            if matches!(kind, runtime::Fault::Text) && self.diagnostics.is_none() && io::stderr().is_terminal()
+                && let Some(hint) = diagnostics::hint("evaluation", &message)
+            {
+                text.push_str("\nHint: ");
+                text.push_str(&hint);
+            }
+            text
         };
         if let Some(log) = &mut self.diagnostics {
             log.push_str(&diagnostic);
@@ -123,6 +131,7 @@ impl<'a> FileResults<'a> {
             }
         }
         let record = printer.record(value, buffer).map_err(|e| (2, e))?;
+        printer.charge(record.0.len(), record.1.len())?;
         self.last = if matches!(value, Value::Null | Value::Bool(false)) { 1 } else { 0 };
         Ok(record)
     }
@@ -208,7 +217,7 @@ impl Read for Joined {
                 if let Some(part) = bytes.get(..count) && let Some(&last) = part.last() {
                     let more = !self.remaining.is_empty();
                     self.boundary = join_boundary(self.json, more, last);
-                    if self.json && more {
+                    if more {
                         self.lines = self.lines.saturating_add(part.iter().filter(|b| **b == b'\n').count());
                     }
                 }
@@ -250,13 +259,23 @@ impl InputFile<'_> {
         let mut fields = vec![
             ("file".to_string(), Value::Str(self.path.to_string())),
             ("format".to_string(), Value::Str(self.format.to_string())),
-            ("plan".to_string(), Value::Str(self.plan.strategy().to_string())),
+            ("plan".to_string(), Value::Str(if opts.shape { "shape" } else { self.plan.strategy() }.to_string())),
             ("streaming".to_string(), Value::Bool(streaming)),
             ("group_limits".to_string(), Value::Bool(limits)),
             ("max_groups".to_string(), opts.max_groups.map_or(Value::Null, builtins::size)),
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if opts.no_env { fields.push(("no_env".to_string(), Value::Bool(true))); }
+        if opts.skip_invalid {
+            fields.push(("skip_invalid".to_string(), Value::Bool(true)));
+        }
+        if let Some(limit) = opts.truncate_strings {
+            fields.push(("truncate_strings".to_string(), builtins::size(limit)));
+        }
+        if let Some(limit) = opts.max_output_bytes {
+            fields.push(("max_output_bytes".to_string(), builtins::size(limit)));
+        }
         if let Some(limit) = opts.max_row_bytes {
             fields.push(("max_row_bytes".to_string(), builtins::size(limit)));
         }
@@ -414,6 +433,17 @@ impl Program {
         report: &mut Diagnostic,
         status: &mut FileResults<'_>,
     ) -> Result<i32, Failure> {
+        if file.opts.skip_invalid {
+            let Some(active) = file.active.clone() else {
+                return Err((2, "--skip-invalid requires a JSONL cursor".to_string()));
+            };
+            let skipped = std::rc::Rc::new(std::cell::RefCell::new(json::lines::Skips::default()));
+            let lines = json::lines::Lines::new(reader, active, skipped.clone());
+            let structured = file.opts.json_errors;
+            let result = self.execute_stream(json::Stream::new(BufReader::new(lines)), file, out, report, status);
+            skipped.borrow_mut().report(structured).map_err(output_error)?;
+            return result;
+        }
         self.execute_stream(json::Stream::new(reader), file, out, report, status)
     }
 
@@ -431,18 +461,27 @@ impl Program {
         let InputFile { active, path, format, opts, vars, plan } = file;
         let strategy = plan.strategy();
         json.operand = active.clone();
+        let line = std::rc::Rc::new(runtime::InputPosition::default());
+        json.jq_line = Some(line.clone());
         // Transactional output cannot commit after any record fails.
         status.location = if format == "json" && !opts.in_place && opts.output.is_none()
             && !opts.stream && !opts.seq
         {
-            let line = std::rc::Rc::new(runtime::InputPosition::default());
-            json.jq_line = Some(line.clone());
-            Some(Location { path: path.to_string(), active: active.clone(), line, structured: opts.json_errors })
+            Some(Location { path: path.to_string(), active: active.clone(), line: line.clone(), structured: opts.json_errors })
         } else { None };
         // Reset the input status, keeping the result count for a shared -o.
         status.last = 4;
         if opts.json_errors {
             json.diagnostics = report.input.clone();
+        }
+        if opts.shape {
+            let mut summary = shape::Summary::new();
+            while let Some(value) = json.read_path(&[])? { summary.add(&value)?; }
+            let runtime = Runtime::new(vars, Vec::new());
+            summary.finish(&mut |value| {
+                self.apply(&parser::Expr::Id, &runtime, value, out, status, false).map(|_| ())
+            })?;
+            return Ok(status.last);
         }
         let mut row_limit = opts.max_row_bytes.map(|n| cli_formats::RowLimit::new(n, report.input.clone()));
         let (input, batch) = match plan {
@@ -470,6 +509,7 @@ impl Program {
                 use json::ArraySink;
                 let mut runtime = Runtime::new(vars, Vec::new());
                 runtime.active = active;
+                runtime.position = Some(line);
                 if opts.slurp {
                     if let Some(limit) = opts.max_group_bytes {
                         let stats = aggregate::Stats::default();
@@ -535,6 +575,7 @@ impl Program {
                 use json::ArraySink;
                 let mut runtime = Runtime::new(vars, Vec::new());
                 runtime.active = active;
+                runtime.position = Some(line);
                 if opts.slurp {
                     if let aggregate::Node::Folds(batch) = &mut root {
                         batch.begin();
@@ -593,6 +634,7 @@ impl Program {
         let stream = Records { reader: json, mode, format: format.to_string(), row_limit };
         let mut runtime = stream.runtime(vars, opts.slurp)?;
         runtime.active = active;
+        runtime.position = Some(line);
         runtime.null_input = opts.null_input;
         runtime.input_log = report.input.clone();
         // The row limit, like the JSON reader, records its own coordinates.
@@ -634,7 +676,7 @@ impl Program {
         // replacement always gets a separate transaction and input stream.
         let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
         let encoding = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(first));
-        if !opts.in_place && (opts.null_input || (opts.slurp && opts.files.len() > 1)
+        if !opts.in_place && (opts.shape || opts.skip_invalid || opts.null_input || (opts.slurp && opts.files.len() > 1)
             || opts.files.iter().any(|name| name == "-"))
             && matches!(encoding, "json" | "raw")
             && (opts.from.is_some() || opts.files.iter().all(|f| cli_formats::infer(f) == encoding))
@@ -973,6 +1015,9 @@ impl<R: Read + Drop + 'static> Records<R> {
         if self.format.as_str() == "raw" {
             let mut bytes = Vec::new();
             self.reader.inner_mut().read_to_end(&mut bytes).map_err(io_error)?;
+            let count = bytes.iter().filter(|b| **b == b'\n').count();
+            let tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
+            self.reader.advance_raw(count.saturating_add(usize::from(tail)));
             return Ok(cli::raw(bytes));
         }
         let mut values = Vec::new();
@@ -1002,8 +1047,10 @@ impl<R: Read + Drop + 'static> Records<R> {
                 .map_err(io_error)?
                 == 0
             {
+                self.reader.advance_raw(0);
                 return Ok(None);
             }
+            self.reader.advance_raw(1);
             if bytes.last() == Some(&delimiter) {
                 bytes.pop();
                 if delimiter == b'\n' && bytes.last() == Some(&b'\r') {
@@ -1013,7 +1060,11 @@ impl<R: Read + Drop + 'static> Records<R> {
             return Ok(Some(cli::raw(bytes)));
         }
         match &mut self.mode {
-            RecordMode::Events(events) => events.read(&mut self.reader),
+            RecordMode::Events(events) => {
+                let result = events.read(&mut self.reader);
+                self.reader.observe_line(matches!(&result, Ok(None)));
+                result
+            }
             RecordMode::Fields(fields) => self.reader.read_fields(fields),
             RecordMode::YamlStream(docs) => docs.next(self.reader.inner_mut()),
             RecordMode::Records(_) if self.format.as_str() != "json" =>
@@ -1040,7 +1091,7 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
     }
     if opts.tests {
         report.category = "io";
-        return cli_tests::run(opts.files.last());
+        return cli_tests::run(opts.files.last(), opts.no_env);
     }
     let mut vars = opts.bindings_located(&mut report.file).map_err(|e| {
         if e.0 == 2 { report.category = "io"; }
@@ -1074,6 +1125,10 @@ fn cli(opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
         program.preflight(opts, report)?;
     }
     let status = serial_files(&program, opts, report).map_err(|e| {
+        if program.printer.rejected() {
+            report.category = "evaluation";
+            report.code = Some("output_limit_exceeded");
+        }
         if e.0 == 2 && report.category == "evaluation" { report.category = "io"; }
         e
     })?;
@@ -1129,6 +1184,9 @@ fn finish(opts: &Options, report: &Diagnostic, result: Result<i32, Failure>) {
                     eprintln!("{}", report.render(code, &reason));
                 } else {
                     eprintln!("Error: {}", reason);
+                    if io::stderr().is_terminal() && let Some(hint) = diagnostics::hint(report.category, &reason) {
+                        eprintln!("Hint: {}", hint);
+                    }
                 }
             }
             std::process::exit(code);

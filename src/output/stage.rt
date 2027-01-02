@@ -1,6 +1,6 @@
 //! Stage terminal JSON arrays until the last group succeeds. Only a single
 //! field or item is formatted at a time, even for nested group arrays.
-use super::{Printer, RecordError};
+use super::{preview::Preview, Printer, RecordError};
 use crate::aggregate::{disk, temporary, Budget, Failure};
 use crate::json::{self, Value};
 use crate::parser::{Expr, Lookup};
@@ -13,6 +13,11 @@ pub(crate) struct Stage {
     pub(crate) each: bool,
     status: i32,
     raw_nul: bool,
+    // A staged result can span spill buffers. Keep only its last safe
+    // boundary until the whole aggregation and all deferred checks pass.
+    staged: usize,
+    complete: usize,
+    rejected: bool,
     bytes: Vec<u8>,
     pending: Vec<u8>,
     file: Option<BufWriter<File>>,
@@ -28,6 +33,7 @@ impl Stage {
         };
         if !matches!(printer.format.as_str(), "json" | "raw" | "raw0") { return None; }
         Some(Self { printer: printer.clone(), each, status: if each { 4 } else { 0 },
+                    staged: 0, complete: 0, rejected: false,
                     raw_nul: false, bytes: Vec::new(), pending: Vec::new(), file: None })
     }
 
@@ -70,7 +76,7 @@ impl Stage {
             if p.format == "raw0" { self.bytes.push(0); }
             else if !p.join { self.bytes.push(b'\n'); }
         }
-        self.stage(budget)
+        self.stage(budget, depth == 0)
     }
 
     #[unconfined]
@@ -91,7 +97,7 @@ impl Stage {
         } else {
             self.printer.value(value, &mut self.bytes, depth, self.printer.compact);
         }
-        self.stage(budget)
+        self.stage(budget, depth == 0)
     }
 
     // map must finish before .[] can emit a string. Drop the unusable
@@ -147,7 +153,17 @@ impl Stage {
     }
 
     #[unconfined]
-    fn stage(&mut self, budget: Budget<'_>) -> Result<(), Failure> {
+    fn stage(&mut self, budget: Budget<'_>, boundary: bool) -> Result<(), Failure> {
+        if let Some(q) = &self.printer.quota {
+            let left = q.left.get().unwrap_or(0);
+            if self.rejected || super::remaining(left, self.staged, self.bytes.len()).is_none() {
+                self.rejected = true;
+                self.bytes = Vec::new();
+                return Ok(());
+            }
+            self.staged = self.staged.saturating_add(self.bytes.len());
+            if boundary { self.complete = self.staged; }
+        }
         if self.raw_nul {
             self.bytes = Vec::new();
             return Ok(());
@@ -181,6 +197,8 @@ impl Stage {
     #[unconfined]
     pub(crate) fn commit(self, budget: Budget<'_>, out: &mut dyn Write) -> Result<i32, Failure> {
         if self.raw_nul { return Err((2, RecordError::RawNul.message()).into()); }
+        self.printer.charge(self.complete, 0)?;
+        let mut left = if self.rejected { self.complete } else { usize::MAX };
         if let Some(mut file) = self.file {
             file.flush().map_err(disk)?;
             let held = file.capacity();
@@ -190,19 +208,26 @@ impl Stage {
             if cap == 0 { return Err(budget.exceeded("output read buffer")); }
             budget.charge(&budget.stats.output, held, cap);
             let mut chunk = vec![0u8; cap];
-            loop {
+            while left != 0 {
                 let n = input.read(&mut chunk).map_err(disk)?;
                 if n == 0 { break; }
-                if let Some(bytes) = chunk.get(..n) {
+                let count = n.min(left);
+                if let Some(bytes) = chunk.get(..count) {
                     out.write_all(bytes).map_err(crate::output_error)?;
                 }
+                left = left.saturating_sub(count);
             }
             budget.charge(&budget.stats.output, cap, 0);
         } else {
             budget.charge(&budget.stats.output, self.pending.capacity(), 0);
-            out.write_all(&self.pending).map_err(crate::output_error)?;
+            if let Some(bytes) = self.pending.get(..self.pending.len().min(left)) {
+                out.write_all(bytes).map_err(crate::output_error)?;
+            }
         }
         out.flush().map_err(crate::output_error)?;
+        if self.rejected && let Some(q) = &self.printer.quota {
+            return Err(q.exceeded().into());
+        }
         Ok(self.status)
     }
 }
@@ -212,7 +237,7 @@ impl Stage {
 #[derive(Drop)]
 pub(crate) enum Parts {
     Array(usize),
-    Text(bool, bool),
+    Text(bool, bool, Option<Preview>),
 }
 
 impl Stage {
@@ -225,7 +250,7 @@ impl Stage {
         let color = !raw && self.printer.start_style(&mut self.bytes, 4);
         let verbatim = raw && !self.printer.ascii;
         if !verbatim { self.bytes.push(b'"'); }
-        Parts::Text(verbatim, color)
+        Parts::Text(verbatim, color, self.printer.truncate.map(Preview::new))
     }
 
     #[unconfined]
@@ -241,18 +266,16 @@ impl Stage {
                     *count = count.saturating_add(1);
                 }
             }
-            (Parts::Text(raw, _), Value::Str(s)) => {
+            (Parts::Text(raw, _, preview), Value::Str(s)) => {
                 // Keep checking later operands against the staged type.
                 if self.raw_nul { return Ok(()); }
-                if *raw {
-                    if self.printer.format == "raw0" && s.as_bytes().contains(&0) {
-                        return self.defer_nul(b);
-                    }
-                    self.bytes.extend_from_bytes(s.as_bytes());
-                } else {
-                    json::string_body(&mut self.bytes, s, self.printer.ascii);
+                if *raw && self.printer.format == "raw0" && s.as_bytes().contains(&0) {
+                    return self.defer_nul(b);
                 }
-                self.stage(b)?;
+                let text = match preview { Some(p) => p.prefix(s), None => s.as_str() };
+                if *raw { self.bytes.extend_from_bytes(text.as_bytes()); }
+                else { json::string_body(&mut self.bytes, text, self.printer.ascii); }
+                self.stage(b, false)?;
             }
             // A string can absorb raw bytes in memory, but after staging
             // we can no longer change the representation of its prefix.
@@ -278,7 +301,13 @@ impl Stage {
     pub(crate) fn end_parts(&mut self, b: Budget<'_>, depth: usize, parts: Parts) -> Result<(), Failure> {
         match parts {
             Parts::Array(n) => self.close(b, depth, n, false),
-            Parts::Text(raw, color) => {
+            Parts::Text(raw, color, preview) => {
+                if let Some(p) = preview && let Some(last) = p.last {
+                    let mut buf = [0u8; 4];
+                    let text = last.encode_utf8(&mut buf);
+                    if raw { self.bytes.extend_from_bytes(text.as_bytes()); }
+                    else { json::string_body(&mut self.bytes, text, self.printer.ascii); }
+                }
                 if !raw { self.bytes.push(b'"'); }
                 if color { self.bytes.extend_from_bytes(b"\x1b[0m"); }
                 if depth == 0 {
@@ -287,7 +316,7 @@ impl Stage {
                     if self.printer.format == "raw0" { self.bytes.push(0); }
                     else if !self.printer.join { self.bytes.push(b'\n'); }
                 }
-                self.stage(b)
+                self.stage(b, depth == 0)
             }
         }
     }

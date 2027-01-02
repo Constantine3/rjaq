@@ -111,6 +111,74 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+### 查看字段路径和类型
+
+开发版的 `rjaq -c --shape [FILE ...]` 不需要过滤器，从文件或标准输入读取 JSON。
+所有文件合并统计，读完后按路径首次出现的顺序输出，每条路径下再按类型首次出现的顺序输出。
+
+```sh
+printf '%s\n' '{"tools":[{"ms":5},{"ms":null}]}' '{"tools":[]}' | rjaq -c --shape
+# {"path":[],"type":"object","count":2}
+# {"path":["tools"],"type":"array","count":2}
+# {"path":["tools",null],"type":"object","count":2}
+# {"path":["tools",null,"ms"],"type":"number","count":1}
+# {"path":["tools",null,"ms"],"type":"null","count":1}
+```
+
+`[]` 表示根，路径中的 null 代表任意数组元素。`"x.y"` 这样的键仍是一个字符串。
+同一行里每次出现都计数，缺失的字段不计数。字段名本身也可能含敏感信息。
+内存中只保留当前值和结构统计。路径超过 32,768 条（含根）或字段名累计超过
+2 MiB（按父路径去重）时，以状态 5 退出，不输出部分统计。动态键太多时，
+可缩小导出范围，或先选出需要的字段再通过管道交给 `rjaq --shape`。
+
+### 限制输出并保留完整结果
+
+开发版的 `rjaq -c --max-output-bytes 8192 '.message' log.jsonl` 将所有文件的结果
+合计限制在 8192 字节以内。上限可以为零。转义、缩进、颜色、记录分隔符、换行和
+NUL 结束符都计入。第一条将导致超限的结果不会写到标准输出。命令在标准错误报告上限，
+退出码为 5。使用 `--json-errors` 时错误码为 `output_limit_exceeded`。
+整个数组只算一条结果，可用 `.[]` 逐个输出完整元素。使用 `-o` 或 `-i` 时，
+替换失败的目标文件保持原样。之前用 `-i` 成功替换的文件保留更新。
+上限适用于查询结果（含 `--shape`），不限制输入和中间值的大小。帮助、计划和诊断单独输出。
+
+### 预览长字符串
+
+开发版可用 `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl`。
+每个字符串值最多显示 120 个 Unicode 码点，截断时末尾的 `…` 也算一个。
+键名、二进制值和查询求值保持不变。上限为正整数，先截断再转义，
+最后检查 `--max-output-bytes`。完整导出时省略此选项。需要准确字段路径的
+`--shape` 与它互斥。如果同时使用 `-i`，预览值会替换原文件中的值。
+
+### 定位并取回记录
+
+用 `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
+定位 JSONL 中的错误。取回第 42 行可用
+`rjaq -nc 'first(inputs | select(input_line_number==42))' log.jsonl`。
+开发版对每个文件单独计算物理行号，计入空行以及末尾没有换行符的最后一行。
+多行值使用结束行号。首次读取前行号为零。再次调用 `input` 前请先保存行号。
+两条命令应使用同一份导出文件。
+
+### 跳过损坏的 JSONL 行
+
+开发版可用 `rjaq --skip-invalid --json-errors -c '.id' log.jsonl`。
+每个非空 UTF-8 行应含一个 JSON 读取器接受的值。空行、损坏行和多值行会被跳过。
+命令在标准错误中汇总已读范围内的跳过总数 `skipped`，并在 `locations` 中列出前八处
+文件名和行号。警告本身不改变退出状态，查询错误和读写错误仍会导致失败。
+需为完整一行预留内存，并额外校验一次。仅用于 JSONL，与 `-i`、`--seq` 和 `--stream` 互斥。
+
+### 隐藏环境变量
+
+开发版执行 `rjaq --no-env -nc '[$ENV,env]'` 输出 `[{},{}]`。
+该选项跳过提供给过滤器的环境变量快照，也适用于模块和 `--run-tests`。
+可用 `--arg` 传入指定值。文件、显式参数、模块搜索路径和 `TZ` 等进程设置
+不受此选项限制。仍须在受限的离线环境中使用。
+
+### 获取纠错建议
+
+开发版使用 `--json-errors` 可读取可选的 `hint` 字段。
+输入 `lenght` 时建议使用 `length`，对数组取 `.a` 时建议使用 `.[].a`。
+交互终端会显示相同建议。重定向的纯文本标准错误、捕获的值和退出状态保持不变。
+
 ### 在分隔符数据中保留字符串标识符
 
 没有引号的字段可能被读成数字或布尔值，空字段会被读成 `null`。
@@ -188,7 +256,7 @@ rjaq --explain -s --max-group-bytes 4194304 'group_by(.id) | map(length)'
 - `file` 是传入的文件名，未指定时为 `<stdin>`。
   `format` 是推断出的输入格式，或由 `--from` 指定的格式。
 - `plan` 表示读取策略，取值包括 `records`、`path`、`fields`、
-  `direct`、`summary`、`events`、`projected-events` 和 `aggregate`。
+  `direct`、`summary`、`events`、`projected-events`、`shape` 和 `aggregate`。
 - 读取器可增量处理输入时，`streaming` 为真。普通整批读取、空输入模式、
   `--from yaml` 和 TOML 均为假。增量折叠也可能等到输入结束才输出。
 - 首层分组表支持限制时，`group_limits` 为真，即使当前没有设置限制。
@@ -448,6 +516,26 @@ rjaq -nc --args '$ARGS.positional' worker --jsonargs 3 false '{"ok":true}'
 
 ## 智能体执行轨迹与模型上下文日志
 
+### Claude Code、Codex 和服务端日志
+
+在仓库根目录用开发版查询这些简化的模拟导出文件。
+[Claude Code](https://code.claude.com/docs/en/headless) 使用 `--output-format stream-json`，
+[Codex](https://learn.chatgpt.com/docs/non-interactive-mode) 使用 `codex exec --json`。
+按事件类型筛选。前两条命令分别定位失败结果和统计每个已完成轮次的输出 token 数。
+
+```sh
+rjaq -c 'select(.type=="result" and .is_error) | {line:input_line_number,subtype,duration_ms}' examples/ai/claude-code.jsonl
+rjaq -c 'select(.type=="turn.completed") | {line:input_line_number,tokens:.usage.output_tokens}' examples/ai/codex.jsonl
+rjaq -c --shape examples/ai/server.jsonl
+rjaq --no-env --max-output-bytes 512 --truncate-strings 16 -c 'select(.status>=500) | {line:input_line_number,request_id,status,message}' examples/ai/server.jsonl
+rjaq -nc 'first(inputs | select(input_line_number==2))' examples/ai/server.jsonl
+```
+
+最后三条命令依次查看服务端日志字段、预览 HTTP 错误、取回第 2 行的完整消息。
+分享前先在本地检查内容。换成自己的导出文件时，文件和行号要一起替换。
+
+### 匹配工具与模型调用
+
 可以在仓库根目录试用两组模拟数据，分别是[智能体执行轨迹](../examples/ai/trace.jsonl)
 和[模型请求与响应](../examples/ai/context.json)。
 
@@ -474,9 +562,9 @@ rjaq -c -f examples/ai/context.jq examples/ai/context.json
 在每次运行中，每个模型调用的追踪区段（span）和每次工具调用尝试都只取 `seq` 最大的快照，
 避免因快照重复或延迟到达而多计。示例中的 `trip` 运行使用了 380 个输入 token 和
 86 个输出 token。天气工具第二次调用成功，两次尝试共耗时 285 毫秒。
-该示例用 `-s` 将整个文件载入内存。处理实时流时，可用
+该示例用 `-s` 将整个文件载入内存。处理较大的导出文件时，可用
 `rjaq -c 'select(.event == "tool" and .status == "error") | {run_id, call_id, attempt}'`
-逐条查看刚发生的失败。
+逐条查看失败记录。
 
 [上下文过滤器](../examples/ai/context.jq)每次处理一个 JSON 对象，也支持 JSONL 文件。
 它在每个请求内按调用 ID 匹配工具结果，输出模型和工具名称、计数及完成状态。

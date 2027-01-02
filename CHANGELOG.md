@@ -8,6 +8,37 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Try the [offline queries](docs/guide.md#claude-code-codex-and-server-logs)
+  on synthetic Claude Code, Codex and server JSONL exports.
+
+- Get a correction for a likely builtin typo or field access on an array
+  in a terminal or the optional `hint` of a JSON diagnostic. The original
+  error value remains available to `try` and `catch`.
+
+- Run untrusted log queries with `--no-env` to make `env` and `$ENV` empty
+  objects. This also covers imported filters and jq-format test cases.
+  Continue to restrict filesystem access outside rjaq.
+
+- Opt in to `--skip-invalid` for one JSON value per physical line. Bad
+  lines are excluded before filtering and grouping. The warning reports
+  a count and up to eight source locations without printing log contents.
+
+- Locate a result using jq's `input_filename` and `input_line_number`.
+  The latter starts at zero before the first read and counts the physical
+  final line even [without an LF](docs/compatibility.md#upstream-bugs).
+
+- Use `--truncate-strings N` for previews. An ellipsis replaces the last
+  displayed character of a longer string. Object keys and the values used
+  to evaluate a filter stay intact. Omit this flag when exporting full data.
+
+- Limit query output with `--max-output-bytes N`. The development build stops
+  before an incomplete result, reports the limit and exits 5. The limit
+  includes delimiters and applies across input files and spilled groups.
+
+- Add `--shape` to inspect JSONL field paths, types and counts across
+  files without printing example values. Counts finish at EOF. A very
+  wide schema fails explicitly. See [limits and examples](docs/guide.md#inspect-field-paths-and-types).
+
 - **Breaking fix**. Dynamic lookups and path discovery now run the
   rightmost index generator first, before evaluating the base.
   `empty[input]` can fail and `(.[])[1,0]` selects column 1 from every

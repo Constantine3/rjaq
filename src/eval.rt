@@ -2,6 +2,7 @@
 //! active call chain when a label, limiting filter, or error stops a producer.
 mod calls;
 pub use calls::accepts;
+pub(crate) use calls::suggestion;
 mod edits;
 mod fold;
 mod machine;
@@ -295,7 +296,7 @@ pub fn run_cli(
         }
         Err(Signal::Output(failure)) | Err(Signal::Diagnostic(failure, Origin::Input(None))) => Err(failure),
         Err(Signal::Error(Value::Str(s))) if runtime.plain.get() => {
-            runtime.fault.set(Some(Fault::Text));
+            runtime.fault.set(Some(Fault::Raised));
             Err((5, s))
         }
         Err(Signal::Error(v)) => {
@@ -830,7 +831,7 @@ fn eval(expr: &Expr, input: &Value, env: &Env, emit: &mut Emit<'_>) -> Flow {
         }),
         Expr::Var(name) => match env.variable(name) {
             Some(v) => emit(v),
-            None if name.as_str() == "ENV" => calls::native("env", &[], input, emit),
+            None if name.as_str() == "ENV" => calls::environment(env, emit),
             None => Err(format!("undefined variable: ${}", name).into()),
         },
         Expr::Bind(values, pat, body) => eval(values, input, env, &mut |v| {
