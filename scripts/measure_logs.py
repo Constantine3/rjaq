@@ -50,7 +50,7 @@ def logs(work):
 WORKLOADS = {"counters": counters, "append": append, "logs": logs}
 
 
-def measure(program, args, source, work, timeout=240, *, group_stats=False):
+def measure(program, args, source, work, timeout=240, *, group_stats=False, observe=False):
     """Measure the whole command and hash all visible output without buffering it."""
     rss = work / "time"
     command = ["/usr/bin/time", "-q", "-f", "%M", "-o", rss, "--", program, *args]
@@ -84,10 +84,14 @@ def measure(program, args, source, work, timeout=240, *, group_stats=False):
                 raise
         err.seek(0)
         diagnostic = err.read(16385)
-        if status or not first or (diagnostic and not group_stats):
+        if not observe and (status or not first or (diagnostic and not group_stats)):
             raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic[:512]!r}")
     sample = dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
                   wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+    if observe and diagnostic:
+        # Do not publish local paths or copies of input lines from stderr.
+        sample["diagnostic"] = dict(prefix_sha256=hashlib.sha256(diagnostic).hexdigest(),
+                                    truncated=len(diagnostic) > 16384)
     if group_stats:
         if len(diagnostic) >= 16385 or len(diagnostic.splitlines()) != 1:
             raise ValueError("expected exactly one statistics line")

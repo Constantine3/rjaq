@@ -1,0 +1,371 @@
+{
+  "tools": {
+    "jq": {
+      "source": "https://github.com/jqlang/jq",
+      "project": "jqlang/jq",
+      "tag": "jq-1.8.2",
+      "build": "34f7186b86743a083a589741b6cea95293524108",
+      "commit_url": "https://github.com/jqlang/jq/commit/34f7186b86743a083a589741b6cea95293524108",
+      "observed_utc": "2026-12-27T12:22:37Z",
+      "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "latest": "https://github.com/jqlang/jq/releases/latest",
+      "released_utc": "2026-06-20T14:11:27Z",
+      "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+      "asset_listing": "https://github.com/jqlang/jq/releases/expanded_assets/jq-1.8.2",
+      "assets": [
+        {
+          "name": "jq-linux-amd64",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+          "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+          "bytes": 2267912,
+          "published_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+          "member": null
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "jq-1.8.2",
+      "version_output": "jq-1.8.2",
+      "files": {},
+      "build_id": "0ebe5e235d5742c8130152e28cb1d081554d06bb"
+    },
+    "jaq": {
+      "source": "https://github.com/01mf02/jaq",
+      "project": "01mf02/jaq",
+      "tag": "v3.3.0",
+      "build": "aba8cad2067e7e854a6fc4f1879bb728150e1a0a",
+      "commit_url": "https://github.com/01mf02/jaq/commit/aba8cad2067e7e854a6fc4f1879bb728150e1a0a",
+      "observed_utc": "2027-01-02T08:14:01Z",
+      "release": "https://github.com/01mf02/jaq/releases/tag/v3.3.0",
+      "latest": "https://github.com/01mf02/jaq/releases/latest",
+      "released_utc": "2026-12-30T09:59:51Z",
+      "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-gnu",
+      "sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+      "archive_sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+      "asset_listing": "https://github.com/01mf02/jaq/releases/expanded_assets/v3.3.0",
+      "assets": [
+        {
+          "name": "jaq-x86_64-unknown-linux-gnu",
+          "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-gnu",
+          "bytes": 4463904,
+          "published_sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+          "sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+          "member": null
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "v3.3.0",
+      "files": {},
+      "build_id": "d002cffe600ef24cdb44dade885bdc68d1231390",
+      "elf_interpreter_name": "ld-linux-x86-64.so.2"
+    },
+    "gojq": {
+      "source": "https://github.com/itchyny/gojq",
+      "project": "itchyny/gojq",
+      "tag": "v0.12.22",
+      "build": "013eb81a1d901576cb5ce86ac729bdbc9d18516a",
+      "commit_url": "https://github.com/itchyny/gojq/commit/013eb81a1d901576cb5ce86ac729bdbc9d18516a",
+      "observed_utc": "2027-01-02T08:14:01Z",
+      "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.22",
+      "latest": "https://github.com/itchyny/gojq/releases/latest",
+      "released_utc": "2027-01-01T02:48:09Z",
+      "url": "https://github.com/itchyny/gojq/releases/download/v0.12.22/gojq_v0.12.22_linux_amd64.tar.gz",
+      "sha256": "87f020800264c5b65e5f6e31bbd9335c71b842a869658b7c758eb3876e5664d0",
+      "archive_sha256": "5975d84a24810d1f91d0a1dac7f636c481e711b2553117068cd68880d2e1dfb8",
+      "asset_listing": "https://github.com/itchyny/gojq/releases/expanded_assets/v0.12.22",
+      "assets": [
+        {
+          "name": "gojq_v0.12.22_linux_amd64.tar.gz",
+          "url": "https://github.com/itchyny/gojq/releases/download/v0.12.22/gojq_v0.12.22_linux_amd64.tar.gz",
+          "bytes": 2212065,
+          "published_sha256": "5975d84a24810d1f91d0a1dac7f636c481e711b2553117068cd68880d2e1dfb8",
+          "sha256": "5975d84a24810d1f91d0a1dac7f636c481e711b2553117068cd68880d2e1dfb8",
+          "member": "gojq_v0.12.22_linux_amd64/gojq"
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "v0.12.22",
+      "files": {},
+      "build_id": "6e0947a2982ef304f202dacc1c00378e03fe5ba9"
+    },
+    "qj": {
+      "source": "https://github.com/6/qj",
+      "project": "6/qj",
+      "tag": "v0.3.0",
+      "build": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "commit_url": "https://github.com/6/qj/commit/67569d66af8cb337b6c33e65060cd0a55385eac2",
+      "observed_utc": "2026-12-27T12:22:37Z",
+      "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+      "latest": "https://github.com/6/qj/releases/latest",
+      "released_utc": "2026-10-15T02:01:09Z",
+      "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+      "archive_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+      "asset_listing": "https://github.com/6/qj/releases/expanded_assets/v0.3.0",
+      "assets": [
+        {
+          "name": "qj-x86_64-unknown-linux-gnu.tar.gz",
+          "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+          "bytes": 1524183,
+          "published_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+          "member": "qj"
+        }
+      ],
+      "loader": true,
+      "prefix": [
+        "{loader}",
+        "--library-path",
+        "{loader_dir}",
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "v0.3.0",
+      "version_output": "qj 0.3.0",
+      "files": {
+        "libstdcxx": "7f74fe3a508f7ba823940b16197401f1500d9b3858daafa7296645d779e52de4",
+        "libgcc": "4c9ee976a635286573f14ca2983cc3870c585079861ccba086042ea788682536",
+        "libm": "62f8b41b793a1858b3760c62aa978b57e67cd0a2fa698fd77b684e3cab28dfd8",
+        "libc": "7eb4cc476ece274b0b353331a9e8410c62766b28d773dbe0452dd5976c5e3404",
+        "loader": "b5b4f11e78d71ebb1a72f144c57af7316c958bf1303d5dae528599250fe612f3"
+      },
+      "build_id": "7cd17250e025c0e5cf7302f8c01975eef48b2bcf",
+      "elf_interpreter_name": "ld-linux-x86-64.so.2"
+    },
+    "sjq": {
+      "source": "https://github.com/simdjson/sjq",
+      "project": "simdjson/sjq",
+      "tag": "v0.4.1",
+      "build": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "commit_url": "https://github.com/simdjson/sjq/commit/107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+      "observed_utc": "2026-12-27T12:22:38Z",
+      "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+      "latest": "https://github.com/simdjson/sjq/releases/latest",
+      "released_utc": "2026-12-09T10:03:25Z",
+      "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+      "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+      "archive_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+      "asset_listing": "https://github.com/simdjson/sjq/releases/expanded_assets/v0.4.1",
+      "assets": [
+        {
+          "name": "sjq-linux-x86_64.tar.gz",
+          "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+          "sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+          "bytes": 1068473,
+          "published_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+          "member": "sjq-linux-x86_64/sjq"
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "v0.4.1",
+      "version_output": "sjq 0.4.1 (simdjson 5.3.0)",
+      "files": {},
+      "build_id": "20dd11db8f2a5f5ff27638e779ba0861ced6eb25"
+    },
+    "duckdb": {
+      "source": "https://github.com/duckdb/duckdb",
+      "project": "duckdb/duckdb",
+      "tag": "v2.0.1",
+      "build": "8d78114e90a53823803660bf821f6073ac87da8c",
+      "commit_url": "https://github.com/duckdb/duckdb/commit/8d78114e90a53823803660bf821f6073ac87da8c",
+      "observed_utc": "2026-12-27T12:22:40Z",
+      "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+      "latest": "https://github.com/duckdb/duckdb/releases/latest",
+      "released_utc": "2026-11-20T13:34:16Z",
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+      "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+      "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+      "asset_listing": "https://github.com/duckdb/duckdb/releases/expanded_assets/v2.0.1",
+      "assets": [
+        {
+          "name": "duckdb-cli-linux-amd64.tar.gz",
+          "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+          "sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+          "bytes": 24797496,
+          "published_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+          "member": "duckdb"
+        }
+      ],
+      "loader": false,
+      "prefix": [
+        "{executable}"
+      ],
+      "version_args": [
+        "--version"
+      ],
+      "version": "v2.0.1",
+      "version_output": "v2.0.1 (Cyanoptera) 8d78114e90",
+      "files": {},
+      "build_id": "272c506bd0e0d88ebb81aba170da5a21fadf920c",
+      "elf_interpreter_name": "ld-linux-x86-64.so.2",
+      "queries": {
+        "swe-messages": {
+          "args": [
+            "-batch",
+            "-noheader",
+            "-list",
+            ":memory:",
+            "-c",
+            "SET threads=2; SET memory_limit='2GB'; SELECT SUM(json_array_length(messages)) FROM read_ndjson('{input}',columns={messages:'JSON'})"
+          ],
+          "input": "file"
+        },
+        "swe-outcomes": {
+          "args": [
+            "-batch",
+            "-noheader",
+            "-list",
+            ":memory:",
+            "-c",
+            "SET threads=2; SET memory_limit='2GB'; SELECT to_json(list(struct_pack(model:=model,attempts:=attempts,solved:=solved) ORDER BY model)) FROM (SELECT model,count(*) AS attempts,count(*) FILTER (WHERE resolved) AS solved FROM read_ndjson('{input}',columns={model:'VARCHAR',resolved:'BOOLEAN'}) GROUP BY model)"
+          ],
+          "input": "file"
+        },
+        "bfcl-turns": {
+          "args": [
+            "-batch",
+            "-noheader",
+            "-list",
+            ":memory:",
+            "-c",
+            "SET threads=2; SET memory_limit='2GB'; SELECT SUM(json_array_length(question)) FROM read_ndjson('{input}',columns={question:'JSON'})"
+          ],
+          "input": "file"
+        },
+        "projection": {
+          "args": [
+            "-batch",
+            "-noheader",
+            "-list",
+            ":memory:",
+            "-c",
+            "SET threads=2; SET memory_limit='2GB'; SELECT usage.total_tokens FROM read_ndjson('{input}', columns={usage:'STRUCT(total_tokens BIGINT)'}, maximum_object_size=70000000)"
+          ],
+          "input": "file"
+        },
+        "wide": {
+          "args": [
+            "-batch",
+            "-noheader",
+            "-list",
+            ":memory:",
+            "-c",
+            "SET threads=2; SET memory_limit='2GB'; SELECT usage.total_tokens FROM read_ndjson('{input}', columns={usage:'STRUCT(total_tokens BIGINT)'}, maximum_object_size=70000000)"
+          ],
+          "input": "file"
+        }
+      }
+    }
+  },
+  "review": {
+    "observed_utc": "2027-01-02T08:14:01Z",
+    "tools": {
+      "jq": {
+        "source": "https://github.com/jqlang/jq",
+        "release": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+        "tag": "jq-1.8.2",
+        "build": "34f7186b86743a083a589741b6cea95293524108",
+        "readme": "https://github.com/jqlang/jq/blob/c4afc1e247bacf0f9d60d9ae33526865f9686e08/README.md",
+        "readme_blob": "bb320f68b26ed07e9f24e8c82c415ffe39251a76",
+        "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+        "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+        "archive_sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+        "previous_tag": "jq-1.8.2",
+        "decision": "retain"
+      },
+      "jaq": {
+        "source": "https://github.com/01mf02/jaq",
+        "release": "https://github.com/01mf02/jaq/releases/tag/v3.3.0",
+        "tag": "v3.3.0",
+        "build": "aba8cad2067e7e854a6fc4f1879bb728150e1a0a",
+        "readme": "https://github.com/01mf02/jaq/blob/4995e17b4e9ed5b5125d5631547cacfc49d93b12/README.md",
+        "readme_blob": "33165bfc0617e55bd283c3bd88dcb88559dff823",
+        "url": "https://github.com/01mf02/jaq/releases/download/v3.3.0/jaq-x86_64-unknown-linux-gnu",
+        "sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+        "archive_sha256": "e9c639eca0b08b861f7e1ea23f329c7316f9e92a7efb3156c1b5b74b814d0ae4",
+        "previous_tag": "v3.2.0",
+        "decision": "upgrade"
+      },
+      "gojq": {
+        "source": "https://github.com/itchyny/gojq",
+        "release": "https://github.com/itchyny/gojq/releases/tag/v0.12.22",
+        "tag": "v0.12.22",
+        "build": "013eb81a1d901576cb5ce86ac729bdbc9d18516a",
+        "readme": "https://github.com/itchyny/gojq/blob/5f46c383257d0cd379718d9363258d2525b25be2/README.md",
+        "readme_blob": "c48efc1ca88c0a95c4678ca9bd2d5150797a051c",
+        "url": "https://github.com/itchyny/gojq/releases/download/v0.12.22/gojq_v0.12.22_linux_amd64.tar.gz",
+        "sha256": "87f020800264c5b65e5f6e31bbd9335c71b842a869658b7c758eb3876e5664d0",
+        "archive_sha256": "5975d84a24810d1f91d0a1dac7f636c481e711b2553117068cd68880d2e1dfb8",
+        "previous_tag": "v0.12.21",
+        "decision": "upgrade"
+      },
+      "qj": {
+        "source": "https://github.com/6/qj",
+        "release": "https://github.com/6/qj/releases/tag/v0.3.0",
+        "tag": "v0.3.0",
+        "build": "67569d66af8cb337b6c33e65060cd0a55385eac2",
+        "readme": "https://github.com/6/qj/blob/67569d66af8cb337b6c33e65060cd0a55385eac2/README.md",
+        "readme_blob": "059540256ff6b97fd6dc82ba81512223b407d885",
+        "url": "https://github.com/6/qj/releases/download/v0.3.0/qj-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "e10e5a0aa6d8b8b099bc632423a74e82cc05e10126368a8f1bb315804ae15660",
+        "archive_sha256": "7ffec1b2f77db24e9be83c0ee4f0fd2b63de1d848576b819694a3220fa03c549",
+        "previous_tag": "v0.3.0",
+        "decision": "retain"
+      },
+      "sjq": {
+        "source": "https://github.com/simdjson/sjq",
+        "release": "https://github.com/simdjson/sjq/releases/tag/v0.4.1",
+        "tag": "v0.4.1",
+        "build": "107f89c40a0b0439dc61b02fdbe211bd62bdc204",
+        "readme": "https://github.com/simdjson/sjq/blob/4432cee81fb65ead56758a8a246cdddf0447c080/README.md",
+        "readme_blob": "aded691fb595302a9397996a17bb1850dca3c436",
+        "url": "https://github.com/simdjson/sjq/releases/download/v0.4.1/sjq-linux-x86_64.tar.gz",
+        "sha256": "21bd5a9c3a2ce485d67a0c5f15ffe8ba65354ec060f3b9d8b1e7a4c258a4c4f4",
+        "archive_sha256": "60200bcf5fafda15e2a09cff6f9ef920043f4dd2072d87ef802dbbb6ba277f9b",
+        "previous_tag": "v0.4.1",
+        "decision": "retain"
+      },
+      "duckdb": {
+        "source": "https://github.com/duckdb/duckdb",
+        "release": "https://github.com/duckdb/duckdb/releases/tag/v2.0.1",
+        "tag": "v2.0.1",
+        "build": "8d78114e90a53823803660bf821f6073ac87da8c",
+        "readme": "https://github.com/duckdb/duckdb/blob/cab8beba77501f2ee5cd8e2ec3f6f1ce09fee244/README.md",
+        "readme_blob": "f9cd154ac7c41b49784cc66e659d60412d468fce",
+        "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz",
+        "sha256": "47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117",
+        "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+        "previous_tag": "v2.0.1",
+        "decision": "retain"
+      }
+    },
+    "peer_digest": "98af2e17be196e1da74607e889b13b7cca0d7fccee3e5d571932a4bff306bc92"
+  }
+}

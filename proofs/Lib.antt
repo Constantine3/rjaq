@@ -12,6 +12,8 @@ from Rattle.rjaq.specs use KeepEnds
 from Rattle.rjaq.crate.needs use aggregate-ordered-remember-returns-clause-ends-goal
 from Rattle.rjaq.specs use ProjectOne
 from Rattle.rjaq.crate.needs use aggregate-ordered-project-returns-clause-one-goal
+from Rattle.rjaq.crate.needs use json-remember_hit-returns-clause-replace-goal
+from Rattle.rjaq.specs use LastHit
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3181,3 +3183,55 @@ mod _ {T E : Type 0} where
       (xs : List (Result (Option T) E)) (out : Result (List T) E) →
       ColumnRun [] xs out → tail out ≡ tail (column-map xs)
   column-equivalent tail xs out run = rw (ordered-column [] xs run, no-prefix (column-map xs)) refl
+
+pub json-remember_hit-returns-clause-replace {𝓁} : json-remember_hit-returns-clause-replace-goal {𝓁}
+json-remember_hit-returns-clause-replace g it = grind_qf
+
+-- Full evaluation retains the last matching *child*, then applies the
+-- remaining path. The reader retains only its answer, including an error
+-- to replay if that occurrence survives the complete record.
+abbrev full-field : {A : Type 0} → A → List (Bool × A) → A
+full-field old [] = old
+full-field old ((false, x) ∷ xs) = full-field old xs
+full-field old ((true, x) ∷ xs) = full-field x xs
+
+mod _ {A T : Type 0} (lookup : A → T) where
+  abbrev LeafRun : T → List (Bool × A) → T → Type 0
+  LeafRun start [] out = out ≡ start
+  LeafRun start ((hit, x) ∷ xs) out =
+      (mid : _) × LastHit start hit (lookup x) mid × LeafRun mid xs out
+
+  leaf-exact : (old : A) (xs : List (Bool × A)) → {out : T} →
+      LeafRun (lookup old) xs out → out ≡ lookup (full-field old xs)
+  leaf-exact old [] same = same
+  leaf-exact old ((false, x) ∷ xs) (mid, step, later) =
+      leaf-exact old xs (rw (step.1 refl) at later)
+  leaf-exact old ((true, x) ∷ xs) (mid, step, later) =
+      leaf-exact x xs (rw (step.0 refl) at later)
+
+  -- T may be a value or a deferred type error. An outer read failure
+  -- always stops the loop and hides partial matches in the failed row.
+  mod _ {E : Type 0} (missing : A) where
+    abbrev leaf-reference : List (Result (List (Bool × A)) E) → List (Result T E)
+    leaf-reference [] = []
+    leaf-reference (Err e ∷ rows) = Err e ∷ []
+    leaf-reference (Ok xs ∷ rows) = Ok (lookup (full-field missing xs)) ∷ leaf-reference rows
+
+    abbrev LeafStream : List (Result (List (Bool × A)) E) → List (Result T E) → Type 0
+    LeafStream [] got = got ≡ []
+    LeafStream (Err e ∷ rows) got = got ≡ Err e ∷ []
+    LeafStream (Ok xs ∷ rows) got =
+        (head : _) × (rest : _) × LeafRun (lookup missing) xs head ×
+        LeafStream rows rest × got ≡ Ok head ∷ rest
+
+    leaf-ordered : (rows : List (Result (List (Bool × A)) E)) → {got : List (Result T E)} →
+        LeafStream rows got → got ≡ leaf-reference rows
+    leaf-ordered [] same = same
+    leaf-ordered (Err e ∷ rows) same = same
+    leaf-ordered (Ok xs ∷ rows) (head, rest, run, later, same) =
+        rw (leaf-exact missing xs run, leaf-ordered rows later) at same
+
+    leaf-equivalent : {O : Type 0} (consume : List (Result T E) → O)
+        (rows : List (Result (List (Bool × A)) E)) (got : List (Result T E)) →
+        LeafStream rows got → consume got ≡ consume (leaf-reference rows)
+    leaf-equivalent consume rows got run = rw (leaf-ordered rows run) refl

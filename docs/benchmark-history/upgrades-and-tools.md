@@ -105,6 +105,12 @@ Use jq, jaq, gojq, qj and sjq for identical CLI commands. Report DuckDB
 SQL separately. The older studies below include retired tools. Their
 measurements apply only to the named programs, inputs and conditions.
 
+The 2027-01-02 [field comparison](paths-and-projections.md#keeping-the-final-value-of-mandatory-object-paths)
+reviews the six releases, updates jaq and gojq, and keeps the other four.
+The identical jq commands and the equivalent DuckDB SQL ran under two
+CPU settings. Retain sjq's two mismatches and DuckDB's duplicate-key error
+as correctness observations only.
+
 The 2026-12-30 [manifest](../benchmarks/pre-beta-2026-12-30/stable.json),
 [programs](../benchmarks/pre-beta-2026-12-30/stable-tools.json) and
 [raw samples](../benchmarks/pre-beta-2026-12-30/stable.jsonl) preserve

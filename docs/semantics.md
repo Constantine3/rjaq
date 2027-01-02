@@ -618,6 +618,28 @@ status and diagnostics on stdin and files. Malformed syntax in a skipped sibling
 reports line 2 at byte 14 and exits 5. A separate evaluation error on a non-object record
 exercises a case outside the object-stream theorem.
 
+### Reading a mandatory object path
+
+For a path consisting entirely of mandatory object lookups, the [reader](../src/json.rt)
+can keep a leaf instead of constructing the surrounding objects. A non-object ancestor
+requires ordinary evaluation for its diagnostic. The selected pair holds both the value
+and the decision to replay. A later matching ancestor replaces both. A missing child
+starts at null. The reader validates skipped values and can only return after completing
+the entire record.
+
+The production clause on `remember_hit` proves each overwrite or skip. Given accurate
+key decisions from `retain_path_key`, [`leaf-exact`](../proofs/Lib.antt) relates
+looking up the remainder on the last matching child to retaining the last answer.
+The remainder is arbitrary and can carry a deferred error. This argument applies
+at each level of a fixed path. `leaf-equivalent` preserves the ordered answers
+and the first read error for any common consumer. It assumes the same row boundaries,
+decoding, child lookups and diagnostic replay. It does not establish parser correctness
+or make optional paths, computed keys and defaults eligible.
+
+The `local.leaf/inverted-hit` control must fail. A [three-byte reader](../src/planner/tests/reference.rt)
+and [file and stdin replays](../tests/field_paths.py) exercise escaped duplicates, sparse
+objects, overwritten type errors and malformed suffixes against whole records.
+
 ## Filtering before a slurped reduction
 
 For a finite stream of rows, pair each occurrence with its pure predicate

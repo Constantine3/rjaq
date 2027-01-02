@@ -1266,8 +1266,14 @@ class AgentCLI(unittest.TestCase):
                 interactive = subprocess.run([self.program, "-c", query], input=data, stdout=subprocess.PIPE,
                                              stderr=slave, timeout=5)
                 self.assertEqual((interactive.returncode, interactive.stdout), (status, b""))
-                self.assertTrue(select.select([master], [], [], 1)[0])
-                terminal = os.read(master, 4096)
+                # A pty may split the diagnostic and the hint even after
+                # the child exits. Exercise partial reads on every run.
+                terminal = b""
+                while terminal.count(b"\n") < 2:
+                    self.assertTrue(select.select([master], [], [], 1)[0], terminal)
+                    chunk = os.read(master, 7)
+                    self.assertTrue(chunk, terminal)
+                    terminal += chunk
                 self.assertIn(b"Hint: ", terminal)
                 self.assertIn(hint.encode(), terminal)
             finally:
@@ -1935,6 +1941,57 @@ class AgentCLI(unittest.TestCase):
                     with self.subTest(code=code, data=data, flags=flags):
                         p = run(self.program, [*flags, "-nc", code], data)
                         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, b""))
+
+    def test_leaf_validates_the_whole_record_before_emitting(self):
+        path = ".usage.total_tokens"
+        ordinary = ". as $r | $r.usage.total_tokens"
+        for query, kind in [(path, "path"), (ordinary, "records")]:
+            plan = run(self.program, ["--explain", "-ce", query])
+            self.assertEqual(json.loads(plan.stdout)["plan"], kind)
+        prefix = br'{"usage":{"total_tokens":1,"total_\u0074okens":2},"tail":'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "log.jsonl"
+            for tail, offset in [(b'[1]', 0), (b'[1,]', 60), (br'"\q"', 59)]:
+                data = prefix + tail + b"}\n"
+                source.write_bytes(data)
+                for files in [[], [source.name]]:
+                    with self.subTest(tail=tail, files=files):
+                        results = []
+                        for query in (path, ordinary):
+                            p = run(self.program, ["--json-errors", "-ce", query, *files],
+                                    b"" if files else data, cwd=tmp)
+                            results.append((p.returncode, p.stdout, p.stderr))
+                        self.assertEqual(*results)
+                        if not offset:
+                            self.assertEqual(results[0], (0, b"2\n", b""))
+                        else:
+                            self.assertEqual(results[0][:2], (5, b""))
+                            error = json.loads(results[0][2])
+                            self.assertEqual((error["line"], error["byte"], error["file"]),
+                                             (1, offset, source.name if files else "<stdin>"))
+
+    def test_leaf_last_ancestor_wins_across_refills(self):
+        rows = [b'{"usage":[], "usage":{"total_tokens":123}}',
+                br'{"usage":{"total_tokens":7},"\u0075sage":{}}',
+                br'{"usage":{"total_tokens":true},"usage":null}',
+                b'{"usage":{"total_tokens":123456789012345678901234567890}}',
+                b'{"usage":{"total_tokens":"' + b"x" * 65539 + b'"}}',
+                b'{"usage":false}', b'{"usage":{"total_tokens":91}}']
+        data = b"\n".join(rows) + b"\n"
+        for flags in [["-ce"], ["--json-errors", "-ce"]]:
+            args = ".usage.total_tokens"
+            p = run(self.program, [*flags, args], data)
+            whole = run(self.program, [*flags, ". as $r | $r" + args], data)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (whole.returncode, whole.stdout, whole.stderr))
+            self.assertEqual(p.returncode, 5)
+            self.assertEqual(p.stdout.splitlines()[:3], [b"123", b"null", b"null"])
+            self.assertTrue(p.stdout.endswith(b'"\n91\n'))
+        if self.jq:
+            valid = b"\n".join(rows[:5]) + b"\n"
+            expected = run(self.jq, ["-ce", args], valid)
+            self.assertEqual((expected.returncode, expected.stderr), (0, b""))
+            self.assertEqual(expected.stdout + b"91\n", p.stdout)
 
     def test_path_alternative_input_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
