@@ -106,7 +106,8 @@
       "projection-batch-1",
       "projection-batch-2",
       "projection-batch-3",
-      "reproduce-the-column-measurements"
+      "reproduce-the-column-measurements",
+      "keeping-the-final-value-of-mandatory-object-paths"
     ],
     "docs/ai-benchmarks.md": [
       "measuring-rjaq-on-ai-logs",
@@ -174,6 +175,7 @@
     ],
     "choosing-comparison-tools": [
       2,
+      "docs/benchmark-history/paths-and-projections.md#keeping-the-final-value-of-mandatory-object-paths",
       "docs/benchmarks/pre-beta-2026-12-30/stable.json",
       "docs/benchmarks/pre-beta-2026-12-30/stable-tools.json",
       "docs/benchmarks/pre-beta-2026-12-30/stable.jsonl",
@@ -633,12 +635,18 @@
       "docs/benchmarks/offline-logs/maximum.jsonl",
       "docs/benchmarks/offline-logs/endpoints.jsonl",
       "docs/benchmarks/offline-logs/percentiles.jsonl"
+    ],
+    "keeping-the-final-value-of-mandatory-object-paths": [
+      2,
+      "docs/benchmarks/offline-logs/field-tools.json",
+      "docs/benchmarks/offline-logs/fields.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#keeping-the-final-value-of-mandatory-object-paths",
       "#streaming-twenty-queries-on-a-300-mb-export",
       "#appending-after-an-empty-branch",
       "#updating-counters-in-a-fold",
