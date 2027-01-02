@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- `has` and `in` now test absolute numeric array indices and string object
+  keys as in jq. Negative indices such as `has(-1)` return false. Use
+  `length > 0` to check for a last element or `.[-1]` to read it.
+  Invalid key types raise an error. Use `try has($key) catch false` when
+  processing heterogeneous records.
+
 - `from_entries` and `with_entries` now read jq's key aliases in order
   (`key`, `Key`, `name`, `Name`) and use `Value` only when `value` is absent.
   Missing or non-string JSON keys now fail. Use `map(.key |= tostring) | from_entries`
