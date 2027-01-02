@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Opt in to `--skip-invalid` for one JSON value per physical line. Bad
+  lines are excluded before filtering and grouping. The warning reports
+  a count and up to eight source locations without printing log contents.
+
 - Locate a result using jq's `input_filename` and `input_line_number`.
   The latter starts at zero before the first read and counts the physical
   final line even [without an LF](docs/compatibility.md#upstream-bugs).

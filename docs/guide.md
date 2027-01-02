@@ -182,6 +182,16 @@ and a final line without LF. A multi-line value reports its closing line.
 Before the first read the number is zero. Capture it before calling `input`
 again. Use the same export for both commands.
 
+### Skip malformed JSONL lines
+
+The development build accepts `rjaq --skip-invalid --json-errors -c '.id' log.jsonl`.
+Each nonempty UTF-8 line must contain one value accepted by the JSON reader.
+Blank, broken and multi-value lines are skipped. A single warning on stderr
+reports `skipped` and the first eight `locations` (file and line) among lines
+read. The warning alone leaves exit status unchanged. Filter and I/O errors
+still fail the command. Allow memory for one full line and an extra validation
+pass. Use this with JSONL only. It conflicts with `-i`, `--seq` and `--stream`.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,

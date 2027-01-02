@@ -38,7 +38,7 @@ from upstream import inventory
 # Keep the published inventory separate from the current source CLI.
 OPTIONS = dict(count=43, sha256="068fafad87b73a1287ee5d854daaba432e36cab27423dd26d78608cea374c71a")
 ROW_LIMIT_OPTIONS = dict(count=44, sha256="9e596a9531ed94ec80d63f388fa1870210d1833e3396292bc7216c63db035b56")
-SOURCE_OPTIONS = dict(count=47, sha256="bde154f978bf79571623d895bfb48dc1e1557e9dddb4a97fa23137ac6d781519")
+SOURCE_OPTIONS = dict(count=48, sha256="ed19c186fbe66b13f22548e5844ce0c333af49a4d2c534cdb80a0afc7b7c249d")
 
 
 def check_download_example(path, heading, tag):

@@ -259,6 +259,9 @@ impl InputFile<'_> {
             ("max_group_bytes".to_string(), opts.max_group_bytes.map_or(Value::Null, builtins::size)),
             ("spill_allowed".to_string(), Value::Bool(opts.max_group_bytes.is_some() && !opts.no_spill)),
         ];
+        if opts.skip_invalid {
+            fields.push(("skip_invalid".to_string(), Value::Bool(true)));
+        }
         if let Some(limit) = opts.truncate_strings {
             fields.push(("truncate_strings".to_string(), builtins::size(limit)));
         }
@@ -422,6 +425,17 @@ impl Program {
         report: &mut Diagnostic,
         status: &mut FileResults<'_>,
     ) -> Result<i32, Failure> {
+        if file.opts.skip_invalid {
+            let Some(active) = file.active.clone() else {
+                return Err((2, "--skip-invalid requires a JSONL cursor".to_string()));
+            };
+            let skipped = std::rc::Rc::new(std::cell::RefCell::new(json::lines::Skips::default()));
+            let lines = json::lines::Lines::new(reader, active, skipped.clone());
+            let structured = file.opts.json_errors;
+            let result = self.execute_stream(json::Stream::new(BufReader::new(lines)), file, out, report, status);
+            skipped.borrow_mut().report(structured).map_err(output_error)?;
+            return result;
+        }
         self.execute_stream(json::Stream::new(reader), file, out, report, status)
     }
 
@@ -654,7 +668,7 @@ impl Program {
         // replacement always gets a separate transaction and input stream.
         let first = opts.files.first().map(String::as_str).unwrap_or("<stdin>");
         let encoding = opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(first));
-        if !opts.in_place && (opts.shape || opts.null_input || (opts.slurp && opts.files.len() > 1)
+        if !opts.in_place && (opts.shape || opts.skip_invalid || opts.null_input || (opts.slurp && opts.files.len() > 1)
             || opts.files.iter().any(|name| name == "-"))
             && matches!(encoding, "json" | "raw")
             && (opts.from.is_some() || opts.files.iter().all(|f| cli_formats::infer(f) == encoding))

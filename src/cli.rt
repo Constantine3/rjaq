@@ -15,6 +15,7 @@ Apply FILTER (default: .) to each input. Read stdin when no files are given.
       --raw-input0          Read NUL-separated strings
       --shape               List path, type and count for JSON inputs (no filter)
       --truncate-strings N  Preview at most N characters per string, including …
+      --skip-invalid        Skip malformed JSONL lines and report their locations
       --max-output-bytes N  Stop before a result would exceed N bytes in total
       --max-groups N        Limit distinct keys in the first streaming group table with -s
       --max-group-bytes N   Share N bytes across -s group buffers, folds and output
@@ -76,6 +77,7 @@ pub struct Options {
     pub stream: bool,
     pub stream_errors: bool,
     pub truncate_strings: Option<usize>,
+    pub skip_invalid: bool,
     pub max_output_bytes: Option<usize>,
     pub max_row_bytes: Option<usize>,
     pub max_groups: Option<usize>,
@@ -249,6 +251,16 @@ impl Options {
         if self.truncate_strings.is_some() && (self.shape || self.tests) {
             return Err("--truncate-strings conflicts with --shape and --run-tests".to_string());
         }
+        if self.skip_invalid {
+            if self.tests || self.in_place || self.seq || self.stream {
+                return Err("--skip-invalid conflicts with -i, --run-tests, --seq and --stream".to_string());
+            }
+            if self.from.as_deref().is_some_and(|s| s != "json") || self.from.is_none()
+                && self.files.iter().any(|s| crate::cli_formats::infer(s) != "json")
+            {
+                return Err("--skip-invalid requires JSONL input".to_string());
+            }
+        }
         if self.tests && self.max_output_bytes.is_some() {
             return Err("--max-output-bytes conflicts with --run-tests".to_string());
         }
@@ -298,6 +310,7 @@ impl Options {
             if n == 0 { return Err("--truncate-strings expects a positive character count".to_string()); }
             self.truncate_strings = Some(n);
         },
+        "skip-invalid" => self.skip_invalid = true,
         "max-output-bytes" => {
             self.max_output_bytes = Some(argument(args, flag)?.parse::<usize>()
                 .map_err(|_| "--max-output-bytes expects a nonnegative integer".to_string())?);

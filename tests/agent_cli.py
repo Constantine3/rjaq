@@ -1110,6 +1110,68 @@ class AgentCLI(unittest.TestCase):
         p = run(self.program, ["-nc", "first(inputs | select(input_line_number==3))"], b'0\n\n{"id":7}\nbad')
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'{"id":7}\n', b""))
 
+    def test_skip_invalid_excludes_the_entire_line_before_any_processing(self):
+        data = (b'{"k":"a"}\r\n{"k":"wrong"} damaged\n\n{"k":"b"} {"k":3}\n'
+                b'{"k":"c","hidden":"\\q"}\n{"k":"\xff"}\n{"k":"b"}')
+        flags = ["--json-errors", "--skip-invalid", "-c"]
+        for args, want in [
+            (["[input_line_number,.k]"], [[1, "a"], [7, "b"]]),
+            (['select(.k=="b")|.k'], ["b"]),
+            (["-n", "inputs | [input_line_number,.k]"], [[1, "a"], [7, "b"]]),
+            (["-s", "map(.k)"], [["a", "b"]]),
+            (["-s", "--max-group-bytes", "2048", "group_by(.k)|map(length)"], [[1, 1]]),
+            (["--shape"], [dict(path=[], type="object", count=2), dict(path=["k"], type="string", count=2)]),
+        ]:
+            p = run(self.program, [*flags, *args], data)
+            self.assertEqual(p.returncode, 0, (args, p.stderr))
+            self.assertEqual([json.loads(s) for s in p.stdout.splitlines()], want)
+            self.assertEqual(json.loads(p.stderr), dict(kind="warning", code="invalid_jsonl", skipped=5,
+                             locations=[dict(file="<stdin>", line=i) for i in range(2, 7)]))
+        # The extension never suppresses filter errors or output failures.
+        p = run(self.program, [*flags, "1/."], b"2\nbad\n0\n1\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b"0.5\n1\n"))
+        self.assertEqual([json.loads(v)["kind"] for v in p.stderr.splitlines()], ["diagnostic", "warning"])
+        p = run(self.program, [*flags, "--max-output-bytes", "1", "."], b"1\nbad\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b""))
+        self.assertEqual(json.loads(p.stderr)["code"], "output_limit_exceeded")
+        p = run(self.program, [*flags, "-e", "."], b"no\n")
+        self.assertEqual((p.returncode, p.stdout, json.loads(p.stderr)["skipped"]), (4, b"", 1))
+        p = run(self.program, ["-c", "."], b"1\nbad\n2\n")
+        self.assertEqual((p.returncode, p.stdout), (5, b"1\n"))
+        p = run(self.program, [*flags, "-n", "first(inputs)"], b"4\nprivate\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"4\n", b""))
+
+    def test_skip_invalid_bounds_warnings_and_preserves_coordinates_across_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_bytes(b'1\nbroken')
+            (root / "b").write_bytes(b'{\n"private":"secret"\n}\n2\n')
+            flags = ["--skip-invalid", "-c"]
+            args = ["[input_filename,input_line_number,.]", "a", "b"]
+            p = run(self.program, [*flags, *args], cwd=root)
+            self.assertEqual((p.returncode, p.stdout), (0, b'["a",1,1]\n["b",4,2]\n'))
+            self.assertIn(b"skipped 4 JSONL lines", p.stderr)
+            self.assertNotIn(b"secret", p.stderr)
+            p = run(self.program, [*flags, "--json-errors", *args], cwd=root)
+            self.assertEqual(json.loads(p.stderr)["locations"], [
+                dict(file="a", line=2), *[dict(file="b", line=i) for i in (1, 2, 3)]])
+            p = run(self.program, [*flags, ".", "a", "missing"], cwd=root)
+            self.assertEqual(p.returncode, 2)
+            for extra in [["-i", ".", "a"], ["-R"], ["--stream"], ["--seq"], ["--run-tests"],
+                          ["--from", "csv"], [".", "log.yaml"]]:
+                p = run(self.program, [*flags, *extra], cwd=root)
+                self.assertEqual((p.returncode, p.stdout), (2, b""), extra)
+                self.assertIn(b"--skip-invalid", p.stderr)
+            self.assertEqual((root / "a").read_bytes(), b"1\nbroken")
+        data = b"secret\n" * 1000 + b'{"id":7,"long":"' + b"x" * 300000 + b'"}\n'
+        p = run(self.program, [*flags, "--json-errors", ".id"], data)
+        self.assertEqual((p.returncode, p.stdout), (0, b"7\n"))
+        msg = json.loads(p.stderr)
+        self.assertEqual((msg["skipped"], len(msg["locations"])), (1000, 8))
+        self.assertNotIn(b"secret", p.stderr)
+        p = self.run_unread([*flags, "--explain", ".", "missing.jsonl"], b"0\n")
+        self.assertIs(json.loads(p.stdout)["skip_invalid"], True)
+
     def test_capabilities(self):
         names = OPTIONS
         p = self.run_unread(["--capabilities"], b'{"private":')

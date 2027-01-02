@@ -196,6 +196,8 @@ src/json/events/sequence.rt	impl < S : Source > Reader < S >::begin_sequence	0	2
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::sequence	0	1	1	dca8ccbb9bdcd2b3ce256c9212c34a5eed538509a3399c828ef1abd4f887c20f
 src/json/events/sequence.rt	impl < S : Source > Reader < S >::whole_record	0	1	1	55ea06fa9aecee550539ebe274abbd4b113acb4bae3b93da264e12b07305541c
 src/json/events/sequence.rt	terminator	0	5	1	e1f31f931f003146b13d2524f75d5cdecb6711b8dd2e57c196c27382470705a6
+src/json/lines.rt	impl < R : Read + Drop > Lines < R >::new	0	2	0	3950f845d07176a849291a87f164ca3fb47d132076d823d54dcfeedb99fbaded
+src/json/lines.rt	impl Skips::room	0	1	1	af360d7c40d37abcb98fed68d41479d04166698fff6141ba1c5fe830be2781a6
 src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680595bfda25c3a3af2c
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3

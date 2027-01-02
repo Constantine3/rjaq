@@ -18,7 +18,7 @@ BASE_OPTIONS = """
     --seq --slurp --slurpfile --sort-keys --spill-dir --stream --stream-errors
     --tab --to --unbuffered --version
 """.split()
-OPTIONS = sorted([*BASE_OPTIONS, "--truncate-strings", "--max-output-bytes", "--max-row-bytes", "--shape"])
+OPTIONS = sorted([*BASE_OPTIONS, "--skip-invalid", "--truncate-strings", "--max-output-bytes", "--max-row-bytes", "--shape"])
 
 
 def inventory(data):

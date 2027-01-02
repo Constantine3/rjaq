@@ -12,6 +12,7 @@ use crate::cursor::{deeper, MAX_DEPTH};
 ghost { from native.List use get_elem?, drop, set };
 ghost { from Rattle.core.specs.Sequences.Slice use HasAt };
 
+pub(crate) mod lines;
 mod event_plan;
 pub(crate) use event_plan::EventPlan;
 mod events;
