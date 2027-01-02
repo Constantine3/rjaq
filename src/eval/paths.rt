@@ -957,16 +957,11 @@ pub(super) fn paths(
     emit: &mut Emit<'_>,
 ) -> Flow {
     if name == "pick" {
-        let mut result = Value::object(Vec::new());
+        // jq starts at null. Apply paths in source order so the first
+        // index selects the container and later paths see earlier edits.
+        let mut result = Value::Null;
         trace(argument(args, 0)?, input, env, &[], &mut |path, v| {
-            let mut leaf = v.clone();
-            for key in path.iter().rev() {
-                let mut obj = Value::object(Vec::new());
-                json::insert(&mut obj, key.clone(), leaf);
-                leaf = obj;
-            }
-            result = ops::binary(Op::Mul, &result, &leaf)?;
-            Ok(())
+            edits::edit(&mut result, path, Some(v), env)
         })?;
         return emit(&result);
     }
