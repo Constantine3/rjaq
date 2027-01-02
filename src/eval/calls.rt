@@ -11,6 +11,27 @@ pub(super) fn stopped(result: Flow, id: usize) -> Flow {
 
 #[unconfined]
 pub(super) fn native(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> Flow {
+    // Outside arrays and string pairs jq defines indices($k) as .[$k].
+    // Reuse selection so object members, slices, nulls and errors all
+    // behave as they do in paths. Only search actual sequences below.
+    if matches!(name, "indices" | "index" | "rindex")
+        && let [key] = args
+        && !matches!(input, Value::Array(_))
+        && !(builtins::type_name(input) == "string" && builtins::type_name(key) == "string")
+    {
+        return paths::select(input, key, false, &mut |found| match name {
+            "indices" => emit(found),
+            "index" => paths::select(found, &Value::Int(0), false, emit),
+            _ => {
+                let tail = Value::object(vec![
+                    ("start".to_string(), Value::Int(-1)), ("end".to_string(), Value::Null),
+                ]);
+                paths::select(found, &tail, false, &mut |xs| {
+                    paths::select(xs, &Value::Int(0), false, emit)
+                })
+            }
+        });
+    }
     let mut signal = None;
     let result = builtins::call(name, args, input, &mut |x| match emit(x) {
         Ok(()) => Ok(()),

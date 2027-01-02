@@ -197,7 +197,9 @@ declare_filters! { value_filter, VALUES, (
 )}
 
 pub fn accepts(name: &str, arity: usize) -> bool {
-    value_filter(name, arity) || math::accepts(name, arity) || external_format(name, arity)
+    // jq accepts private helpers without listing them in builtins.
+    (name == "_strindices" && arity == 1)
+        || value_filter(name, arity) || math::accepts(name, arity) || external_format(name, arity)
 }
 
 pub(crate) const GROUPS: &[&[SignatureGroup]] = &[VALUES, math::GROUPS, EXTERNAL];
@@ -796,7 +798,7 @@ pub fn call(name: &str, args: &[Value], input: &Value, emit: &mut Emit<'_>) -> R
         "length" | "keys" | "keys_unsorted" | "key_values" | "to_entries" | "from_entries"
         | "capture_of_match" | "transpose" | "reverse" | "sort" | "unique" | "min" | "max"
         | "flatten" | "first" | "last" | "nth" | "add" | "sum" | "all" | "any" | "has" | "in"
-        | "contains" | "inside" | "indices" | "index" | "rindex" | "bsearch" => {
+        | "contains" | "inside" | "_strindices" | "indices" | "index" | "rindex" | "bsearch" => {
             values::apply(name, args, input)?
         }
         _ if math::accepts(name, args.len()) => {
