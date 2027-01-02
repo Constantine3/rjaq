@@ -71,13 +71,13 @@ fn run(
         let pending = output::Batch::new(writer.clone());
         state.pending = Some(pending.clone());
         let source = window::Input { file, queue: writer.clone() };
-        let reader = output::Batch::reader(Some(&pending), source);
+        let reader = output::Batch::reader(Some(&pending), crate::json::Document::new(source, true));
         let result = program.process(reader, path, opts, &mut pending.clone(), report, &mut state);
         (pending, result)
     } else {
         let pending = output::Batch::new(io::stdout().lock());
         state.pending = Some(pending.clone());
-        let reader = output::Batch::reader(Some(&pending), file);
+        let reader = output::Batch::reader(Some(&pending), crate::json::Document::new(file, true));
         let result = program.process(reader, path, opts, &mut pending.clone(), report, &mut state);
         (pending, result)
     };

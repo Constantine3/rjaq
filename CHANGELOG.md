@@ -8,6 +8,26 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Assignment now binds more tightly than `//`, as in jq. Write
+  `.x = (.a // 1)` for a field default. Without parentheses, `.x = .a // 1`
+  applies the fallback to the updated object. Chained assignments and
+  comparisons require parentheses. Use `.x = (.y = 1)` for nesting,
+  `.x = 1 | .y = 1` for two updates or `0 < .x and .x < 10` for a range.
+
+- `reduce` and `foreach` now accept jq expressions before `as`, for
+  example `reduce .rows[] * 2 as $n (0; . + $n)`. Parentheses remain
+  necessary around a generator containing `,` or `|`.
+
+- A single UTF-8 BOM at the start of each JSON input is now accepted,
+  including files combined by `-s` and `inputs`. A later BOM in the same
+  stream still fails parsing. Use `-R` or `--rawfile` to keep the bytes.
+
+- `nth(n; g)` now runs `g` once per index from `n`, continuing from the
+  current input position. Use `first(nth(n; g))` for just the first match.
+  Negative stream counts now fail before reading input. Use `[0, $n] | max`
+  to clamp counts. Fractional counts round up for `limit` and down for
+  `skip` and `nth`. Single-argument `nth(-1)` still reads the last item.
+
 - `join` reads object values in insertion order, emits empty fields
   for nulls and rejects nested objects and arrays. To keep the old
   stringification of nulls and containers, use `map(tostring) | join(",")`.

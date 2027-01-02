@@ -89,6 +89,16 @@ retrieve the right record. The same difference applies to `-R`.
 [jaq control](../tests/upstream/README.md) compares the bare input with
 the pinned jq result for the same value followed by LF.
 
+For two files containing a leading UTF-8 BOM followed by `1\n` and
+`2\n` respectively, jq 1.8.2 with `-sc .` fails on the second BOM
+and exits 5. Follow the [upstream per-file JSON tests](https://github.com/jqlang/jq/blob/f1e5d562ac933c98bb94f761aa45926da9e42e95/tests/shtest#L78-L84)
+and return `[1,2]` for both `-sc .` and `-nc '[inputs]'`. Only the
+start of each operand qualifies. [CLI tests](../tests/agent_cli.py)
+retain the pinned failure separately from the desired output. Keep raw
+data byte-for-byte as in 1.8.2 for `-R` and `--rawfile`. A BOM inside a
+JSON string is data. For `fromjson` and `--argjson`, retain 1.8.2's
+acceptance of a single initial BOM in the supplied JSON text.
+
 ### Checking a change
 
 Add a minimal passing case and a boundary or failing case for the affected

@@ -731,10 +731,18 @@ class Flags(unittest.TestCase):
         ]:
             self.check(["-nc", f"[try ({expr}) catch .,[inputs]]"], b"1 2 4 5", expected)
 
+    def test_fold_source_stops_at_as_and_requires_grouping_for_queries(self):
+        for op in ("reduce", "foreach"):
+            for source in (".[] | .", ".[],.[]", ". as $v | $v"):
+                self.check(["-c", f"{op} {source} as $x (0; .+$x)"], b"[1,2]\n", status=3)
+        self.check(["-c", "reduce (.[] | .+1) as $x (0; .+$x)"], b"[1,2]\n", b"5\n")
+
     def test_fold_input_order_and_cancellation(self):
         data = b"1\n2\n3\n4\n"
         for query, expected in [
-            ("[nth((0,1);inputs),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[nth((0,1);inputs),[inputs]]", b"[1,3,[4]]\n"),
+            ("[first(nth((0,1);inputs)),[inputs]]", b"[1,[2,3,4]]\n"),
+            ("[try limit(-1;inputs) catch .,[inputs]]", b'["limit doesn\'t support negative count",[1,2,3,4]]\n'),
             ("[first(foreach inputs as $v (0; $v,input)),[inputs]]", b"[1,[2,3,4]]\n"),
             ("[reduce inputs as $v ((0,1); .+$v)]", b"[10,1]\n"),
             ("[reduce input as $v (input; [.,$v]),[inputs]]", b"[[1,2],[3,4]]\n"),
@@ -2622,6 +2630,30 @@ class Flags(unittest.TestCase):
                 # Use a separate case so check's subTest propagates the expected failure.
                 with self.assertRaises(AssertionError):
                     Flags().check(["-e"], expected=output, status=status, quiet=True)
+
+    def test_utf8_bom_is_per_json_operand(self):
+        bom = b"\xef\xbb\xbf"
+        data = bom + b'{"id":1}\n'
+        self.check(["-c", ".id"], data, b"1\n")
+        self.check(["-c", "--stream", "."], data, b'[["id"],1]\n[["id"]]\n')
+        self.check(["-c", "."], bom)
+        self.check(["-n", "--argjson", "n", "\ufeff1", "$n"], expected=b"1\n")
+        self.check(["-Rj", "."], data, data[:-1])
+        for prefix in [b" ", b"\n", bom]:
+            self.check(["-c", "."], prefix + data, status=5)
+        self.check(["-c", "."], b"1\n" + data, b"1\n", 5)
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = Path(directory, "a.jsonl"), Path(directory, "b.jsonl")
+            a.write_bytes(data.rstrip())
+            b.write_bytes(bom + b'{"id":2}\n')
+            for flags in ([], ["--jobs", "2"], ["--skip-invalid"]):
+                self.check(["-c", *flags, ".id", a, b], expected=b"1\n2\n", quiet=True)
+            self.check(["-sc", "map(.id)", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, b], expected=b"[1,2]\n")
+            self.check(["-nc", "[inputs.id]", a, "-"], b.read_bytes(), b"[1,2]\n")
+            self.check(["-nc", "--slurpfile", "v", a, "$v"], expected=b'[{"id":1}]\n')
+            self.check(["-nj", "--rawfile", "v", b, "$v"], expected=b.read_bytes())
+            self.check(["-Rjs", ".", a, b], expected=a.read_bytes() + b.read_bytes())
 
     def test_shared_json_input_and_separate_toml_documents(self):
         reduce = "reduce inputs as $n (0; . + $n)"

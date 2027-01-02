@@ -779,7 +779,9 @@ fn deep_tail_calls_release_stack_frames() {
 fn path_counts_match_value_counts() {
     check("[path(nth(1;.[]))]", "[4,5,6]", &["[[1]]"]);
     check("[path(limit(1.5;.[]))]", "[4,5,6]", &["[[0],[1]]"]);
-    check("[path(skip(-1;.[]))]", "[4,5]", &["[[0],[1]]"]);
+    check("[try path(skip(-1;.[])) catch .]", "[4,5]",
+          &[r#"["skip doesn't support negative count"]"#]);
+    check("[path(skip(1.5;.[]))]", "[4,5,6]", &["[[1],[2]]"]);
 }
 
 #[test]
@@ -1140,9 +1142,9 @@ fn default_assignment_keeps_snapshots_and_evaluates_the_rhs() {
         &[r#"["rhs"]"#],
     );
     check(
-        "[.a //= false // 60, ((.a //= false) // 60)]",
+        "[.a //= false // 60, ((.a //= false) // 60), (.a //= (false // 60))]",
         "{}",
-        &[r#"[{"a":60},{"a":false}]"#],
+        &[r#"[{"a":false},{"a":false},{"a":60}]"#],
     );
 }
 
@@ -1922,9 +1924,10 @@ fn cancelled_folds_leave_later_steps_unevaluated() {
 
 #[test]
 #[unconfined]
-fn nth_stops_at_the_first_successful_index() {
-    check("[nth((9,1,2); .[])]", "[0,1,2]", &["[1]"]);
-    check("[path(nth((9,1,error(7)); .[]))]", "[0,1,2]", &["[[1]]"]);
+fn nth_stops_the_body_once_per_index() {
+    check("[nth((9,1,2); .[])]", "[0,1,2]", &["[1,2]"]);
+    check("[try path(nth((9,1,error(7)); .[])) catch .]", "[0,1,2]", &["[[1],7]"]);
+    check("[.[nth((0,1); (1,2))]]", "[4,5,6]", &["[5,6]"]);
     check("[nth((9,8); .[])]", "[0,1,2]", &["[]"]);
 }
 
@@ -2318,6 +2321,14 @@ fn delpaths_keeps_order_and_shared_values() {
             | .["35"]=88 | [length,.["35"],.["36"],keys_unsorted[-1]]"#,
         "null", &[r#"[47,88,36,"35"]"#],
     );
+}
+
+#[test]
+#[unconfined]
+fn fold_sources_accept_expressions_before_the_binding() {
+    check("reduce .[] / .[] as $x ([]; .+[$x])", "[1,2]", &["[1,2,0.5,1]"]);
+    check("[foreach .[] / .[] as $i (0; . + $i)]", "[1,2]", &["[1,3,3.5,4.5]"]);
+    check("reduce .missing // .a[] as $x (0; .+$x)", r#"{"a":[1,2]}"#, &["3"]);
 }
 
 #[test]

@@ -85,6 +85,25 @@ impl Write for Destination<'_> {
     }
 }
 
+// jq underlines an unexpected operator at its one-based byte column.
+// Keep source previews bounded and do not print terminal control sequences.
+pub(crate) fn chained_operator(filter: &str, byte: usize) -> Option<String> {
+    let prefix = filter.get(..byte)?;
+    let rest = filter.get(byte..)?;
+    let op = ["//=", "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "=", "<", ">"]
+        .into_iter().find(|token| rest.starts_with(*token))?;
+    let start = prefix.rfind('\n').map_or(0, |at| at.saturating_add(1));
+    let line = filter.get(start..)?.split('\n').next()?;
+    if line.len() > 1024 || line.chars().any(|c| c.is_control() && c != '\t') { return None; }
+    let row = prefix.bytes().filter(|b| *b == b'\n').count().saturating_add(1);
+    let offset = byte.checked_sub(start)?;
+    let label = if op.len() == 1 { format!("'{}'", op) } else { op.to_string() };
+    Some(format!(
+        "jq: error: syntax error, unexpected {} at <top-level>, line {}, column {}:\n    {}\n    {}{}\njq: 1 compile error",
+        label, row, offset.saturating_add(1), line, " ".repeat(offset), "^".repeat(op.len()),
+    ))
+}
+
 #[derive(Drop)]
 pub(crate) struct Diagnostic {
     pub category: &'static str,
@@ -200,6 +219,9 @@ impl Diagnostic {
 // seen by try/catch or suggest evaluating arbitrary text from input.
 pub(crate) fn hint(category: &str, message: &str) -> Option<String> {
     if category == "compile" {
+        if message.starts_with(crate::parser::CHAINED) {
+            return Some("Group the inner expression with parentheses, or use and between comparisons.".to_string());
+        }
         let (name, arity) = message.strip_prefix("undefined filter: ")?.split_once('/')?;
         let found = crate::eval::suggestion(name, arity.parse::<usize>().ok()?)?;
         return Some(format!("Did you mean {}?", found));
