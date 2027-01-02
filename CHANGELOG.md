@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Evaluate the right operand of comparisons in optimized `select` first,
+  matching jq's error when both field accesses fail. The direction of
+  comparisons such as `.a < .b` is unchanged.
+
 - Locate a result using jq's `input_filename` and `input_line_number`.
   The latter starts at zero before the first read and counts the physical
   final line even [without an LF](docs/compatibility.md#upstream-bugs).

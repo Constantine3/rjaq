@@ -1468,3 +1468,8 @@
 ["probe.line/shadow", "-c", "def input_line_number: 42; input_line_number", "0\n", [0, "42\n", ""]]
 ["probe.line/select", "-c", "select(input_line_number==3)|{n:input_line_number,id}", "{\"id\":1}\n\n{\"id\":2}\n", [0, "{\"n\":3,\"id\":2}\n", ""]]
 ["probe.line/first", "-nc", "first(inputs | select(input_line_number==2))", "1\n2\nbad\n", [0, "2\n", ""]]
+["probe.predicates/bad-fields", "-c", "select(.a.id == .b.id) | .a", "{\"a\":2,\"b\":false}\n", [5, "", "jq: error (at <stdin>:1): Cannot index boolean with string (\"id\")\n"]]
+["probe.predicates/map", "-sc", "map(select(.a.id == .b.id))", "{\"a\":2,\"b\":false}\n", [5, "", "jq: error (at <stdin>:1): Cannot index boolean with string (\"id\")\n"]]
+["probe.predicates/map-count", "-sc", "map(select(.a.id == .b.id)) | length", "{\"a\":2,\"b\":false}\n", [5, "", "jq: error (at <stdin>:1): Cannot index boolean with string (\"id\")\n"]]
+["probe.predicates/map-caught", "-c", "try map(select(.a.id == .b.id)) catch .", "[{\"a\":2,\"b\":false}]\n", [0, "\"Cannot index boolean with string (\\\"id\\\")\"\n", ""]]
+["probe.predicates/direction", "-sc", "map(select(.a.id < .b.id)) | length", "{\"a\":{\"id\":1},\"b\":{\"id\":2}}\n{\"a\":{\"id\":2},\"b\":{\"id\":1}}\n{\"a\":{\"id\":1},\"b\":{\"id\":9}}\n", [0, "2\n", ""]]

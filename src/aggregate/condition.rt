@@ -115,7 +115,12 @@ impl Test {
             Self::Compare(op, l, r) => {
                 let value = match (l.borrowed(row), r.borrowed(row)) {
                     (Some(a), Some(b)) => ops::binary(*op, a, b)?,
-                    _ => ops::binary(*op, &l.read(row)?, &r.read(row)?)?,
+                    _ => {
+                        // jq evaluates the right operand first, even when both
+                        // lookups fail. Keep comparison direction independent.
+                        let right = r.read(row)?;
+                        ops::binary(*op, &l.read(row)?, &right)?
+                    }
                 };
                 eval::truthy(&value)
             }
