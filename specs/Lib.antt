@@ -11,7 +11,7 @@ from Prim.Native.Nat use min, ◌+◌
 from std.Logic use ◌≢◌
 from Prim.Native.Nat use zero, suc
 from native.Bool use ltb
-from std.Bool use true, false
+from std.Bool use Bool, true, false
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
 
 -- A callback appends one whole item. A signal terminates the current
@@ -290,3 +290,21 @@ abbrev pub FrameTrace : {D T A : Type 0} → D → (D → List T → List A) →
 FrameTrace body finish prefix zero out = out ≡ finish body []
 FrameTrace body finish prefix (suc n) out =
     (tail : _) × out ≡ prefix n body [] ++ tail × FrameTrace body finish prefix n tail
+
+-- Mapping can fail even after the consumer of the mapped array failed.
+-- An outer error is from the map, an inner error from the reduction.
+abbrev pub Staged : Type 0 → Type 0
+Staged E = Result (Result ⊤ E) E
+
+abbrev pub FilterRoute {ℓ} : {T H E : Type 0} →
+    (H → T → Result ⊤ E → H → Type ℓ) →
+    T → Result Bool E → Staged E → H → Staged E → H → Type ℓ
+FilterRoute post row selected prior before result after =
+    ((e : _) → prior ≡ Err e → result ≡ Err e × after ≡ before) ×
+    ((p e : _) → prior ≡ Ok p → selected ≡ Err e → result ≡ Err e × after ≡ before) ×
+    ((p : _) → prior ≡ Ok p → selected ≡ Ok false → result ≡ Ok p × after ≡ before) ×
+    ((e : _) → prior ≡ Ok (Err e) → selected ≡ Ok true →
+        result ≡ Ok (Err e) × after ≡ before) ×
+    (prior ≡ Ok (Ok tt) → selected ≡ Ok true →
+        ((e : _) → result ≢ Err e) ×
+        ((r : _) → result ≡ Ok r → post before row r after))
