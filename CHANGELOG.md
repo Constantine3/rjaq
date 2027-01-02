@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Add [`--jobs N`](docs/scripting.md#parallel-files) for independent local
+  JSON files. The default remains one job. Remove the former `--threads`
+  option from scripts and opt in only for immutable, separate exports.
+  The new option keeps output and diagnostics in file order, with extra
+  memory for each active file.
+
 - Keep `--unbuffered` on stdout independent of the new queue. The
   [full comparison](docs/ai-benchmarks.md#bypassing-the-queue-for-unbuffered-stdout) still shows a cost for per-result flushing.
 

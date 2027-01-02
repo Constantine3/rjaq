@@ -16,6 +16,8 @@ from Rattle.rjaq.crate.needs use json-remember_hit-returns-clause-replace-goal
 from Rattle.rjaq.specs use LastHit
 from Rattle.rjaq.crate.needs use output-batch-settle-returns-clause-outcome-goal
 from Rattle.rjaq.specs use Published
+from Rattle.rjaq.specs use FileTurn, Front
+from Rattle.rjaq.crate.needs use file_jobs-combine-returns-clause-turn-goal, file_jobs-next-returns-clause-order-goal
 from Prim.Native.Nat use min, ◌<◌
 from RattleGenerated.Prelude use usize_bits
 from Rattle.core.specs.Traits.Iterator use Enumerating, Yields, Lifted, SkipsThenYields
@@ -3270,3 +3272,61 @@ mod _ {A T E : Type 0} where
       drained-bytes [] xs ≡ immediate-bytes xs × Published status (write (immediate-bytes xs)) out
   output-equivalent write xs status out done =
       let same = ordered-output [] xs in (same, rw same at done)
+
+pub file_jobs-combine-returns-clause-turn {𝓁} : file_jobs-combine-returns-clause-turn-goal {𝓁}
+file_jobs-combine-returns-clause-turn it = grind_qf
+
+pub file_jobs-next-returns-clause-order {𝓁} : file_jobs-next-returns-clause-order-goal {𝓁}
+file_jobs-next-returns-clause-order g it = grind_qf
+
+-- A file records typed output and diagnostic fragments followed by its
+-- status. A terminal error can follow a nonempty observable prefix.
+abbrev file-failed : Bool → Bool → Bool
+file-failed true b = true
+file-failed false b = b
+
+mod _ {A E : Type 0}
+    (status : ℤ → ℤ → ℤ)
+    (empty-file : (p c : ℤ) → c ≡ pos 4 → status p c ≡ p)
+    (emitted-file : (p c : ℤ) → c ≢ pos 4 → status p c ≡ c) where
+
+  abbrev FileLog : Type 0
+  FileLog = List (Bool × List A) × Result (ℤ × Bool) E
+  abbrev FileEnd : Type 0
+  FileEnd = List A × Result (ℤ × Bool) E
+
+  abbrev serial-files : List A → (ℤ × Bool) → List FileLog → FileEnd
+  serial-files prefix prior [] = (prefix, Ok prior)
+  serial-files prefix prior ((parts, Err e) ∷ rest) =
+      (prefix ++ immediate-bytes parts, Err e)
+  serial-files prefix prior ((parts, Ok (last, failed)) ∷ rest) =
+      serial-files (prefix ++ immediate-bytes parts)
+          (status prior.0 last, file-failed prior.1 failed) rest
+
+  -- A completed worker supplies only its own file. Publication follows
+  -- Front, independent of wall-clock completion order. After an error
+  -- all unvisited workers are cancelled without publishing anything.
+  abbrev JobTrace : List A → (ℤ × Bool) → List FileLog → FileEnd → Type 0
+  JobTrace prefix prior [] out = out ≡ (prefix, Ok prior)
+  JobTrace prefix prior (first ∷ rest) out =
+      (job : FileLog) × (later : List FileLog) × (turn : _) ×
+      Front (first ∷ rest) (some job) later × FileTurn prior job.1 turn ×
+      ((p : _) → turn ≡ Ok p → JobTrace (prefix ++ drained-bytes [] job.0) p rest out) ×
+      ((e : _) → turn ≡ Err e → out ≡ (prefix ++ drained-bytes [] job.0, Err e))
+
+  ordered-job : (first : FileLog) (rest : List FileLog) (job : FileLog) (later : List FileLog) →
+      Front (first ∷ rest) (some job) later → job ≡ first × later ≡ rest
+  ordered-job first rest job later take = grind_qf (take.1 first rest refl)
+
+  files-equivalent : (prefix : List A) (prior : ℤ × Bool) (xs : List FileLog) {out : FileEnd} →
+      JobTrace prefix prior xs out → out ≡ serial-files prefix prior xs
+  files-equivalent prefix prior [] done = done
+  files-equivalent prefix prior ((parts, Err e) ∷ xs) (job, later, turn, take, step, more, stop) =
+      let same = (ordered-job (parts, Err e) xs job later take).0 in
+      rw (same, ordered-output {T = ℤ} {E = E} [] parts) at (stop e (step.0 e (grind_qf same)))
+  files-equivalent prefix (p, bad) ((parts, Ok (c, b)) ∷ xs) (job, later, turn, take, step, more, stop) =
+      let same = (ordered-job (parts, Ok (c, b)) xs job later take).0 in
+      let move = step.1 c b (grind_qf same) (status p c) (file-failed bad b)
+              (empty-file p c) (emitted-file p c) (λ yes. rw yes refl) (λ no. rw no refl) in
+      files-equivalent (prefix ++ immediate-bytes parts) (status p c, file-failed bad b) xs
+          (rw (same, ordered-output {T = ℤ} {E = E} [] parts) at (more (status p c, file-failed bad b) move))

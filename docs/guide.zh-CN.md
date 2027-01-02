@@ -145,6 +145,12 @@ rjaq 默认立即刷新第一条结果，后续结果用 8 KiB 缓冲区批量�
 等待新输入前和退出前都会刷新。使用 `--unbuffered` 可逐条刷新。
 暂存的分组结果和文件替换仍须等到成功完成后才提交。
 
+### 并行读取独立文件
+
+开发版可用 `rjaq --jobs 2 -c 'select(.status >= 500)' a.jsonl b.jsonl` 并行计算独立文件。
+结果和错误按文件参数顺序输出。默认单任务，可设为 1–32。
+使用[不再变动的导出文件](scripting.md#parallel-files)。共享输入、限制输出字节数或原地编辑时仍按单任务执行。
+
 ### 预览长字符串
 
 开发版可用 `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl`。

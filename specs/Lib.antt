@@ -339,3 +339,17 @@ LastHit prior hit candidate result =
 abbrev pub Published : {T E : Type 0} → Result T E → Result ⊤ E → Result T E → Type 0
 Published status write result =
     (write ≡ Ok tt → result ≡ status) × ((e : _) → write ≡ Err e → result ≡ Err e)
+
+abbrev pub FileTurn : {E : Type 0} → (ℤ × Bool) → Result (ℤ × Bool) E → Result (ℤ × Bool) E → Type 0
+FileTurn prior current out =
+    ((e : _) → current ≡ Err e → out ≡ Err e) ×
+    ((last : ℤ) (failed : Bool) → current ≡ Ok (last, failed) →
+      ((next : ℤ) (bad : Bool) →
+       (last ≡ pos 4 → next ≡ prior.0) → (last ≢ pos 4 → next ≡ last) →
+       (prior.1 ≡ true → bad ≡ true) → (prior.1 ≡ false → bad ≡ failed) →
+       out ≡ Ok (next, bad)))
+
+abbrev pub Front : {T : Type 0} → List T → Option T → List T → Type 0
+Front before item after =
+    (before ≡ [] → item ≡ None × after ≡ []) ×
+    ((x : _) (xs : _) → before ≡ x ∷ xs → item ≡ Some x × after ≡ xs)

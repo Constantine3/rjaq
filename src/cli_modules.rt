@@ -542,6 +542,14 @@ fn resolve_keys(pat: &mut Pattern, scope: &mut Names) {
     }
 }
 
+// File workers receive only inline source without imports. Use the
+// same lowering as the command, without opening any modules.
+pub(crate) fn inline(code: &str) -> Result<Expr, String> {
+    let mut expr = parser::parse(code)?;
+    resolve(&mut expr, &mut Vec::new());
+    Ok(expr)
+}
+
 fn resolve(expr: &mut Expr, scope: &mut Names) {
     let n = scope.len();
     match expr {

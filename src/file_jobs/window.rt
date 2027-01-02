@@ -1,0 +1,124 @@
+//! A bounded single-producer queue. Consumers visit file queues in argv
+//! order. The writer drops the lock while waiting for space or doing I/O.
+use std::io::{self, Read, Write};
+use std::sync::{Arc, Condvar, Mutex};
+use crate::cli::Failure;
+
+const BYTES: usize = 256 * 1024;
+const PARTS: usize = 64;
+
+#[derive(Default, Drop)]
+struct Buffer {
+    parts: Vec<(bool, Vec<u8>)>,
+    bytes: usize,
+    done: bool,
+    cancelled: bool,
+}
+
+#[derive(Drop)]
+struct Window {
+    buffer: Mutex<Buffer>,
+    changed: Condvar,
+}
+
+#[derive(Clone, Drop)]
+pub(crate) struct Sender {
+    window: Arc<Window>,
+    diagnostic: bool,
+}
+
+#[derive(Drop)]
+pub(super) struct Input {
+    pub(super) file: std::fs::File,
+    pub(super) queue: Sender,
+}
+
+impl Read for Input {
+    #[unconfined]
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if self.queue.window.buffer.lock().cancelled {
+            return Err(io::Error::other("earlier file stopped the query"));
+        }
+        self.file.read(bytes)
+    }
+}
+
+#[inline]
+fn enqueue<T: Drop>(parts: &mut Vec<T>, part: T)
+    ensures one { specs.Pushed parts.old part parts.new }
+{
+    parts.push(part);
+}
+
+#[inline]
+fn detach<T: Drop>(parts: &mut Vec<T>) -> Vec<T>
+    ensures all { result ≡ parts.old × parts.new ≡ [] }
+{
+    std::mem::take(parts)
+}
+
+#[total]
+fn allowance(used: usize, request: usize) -> usize
+    ensures bounded { used ≤ 262144 → used + result ≤ 262144 }
+    ensures accepted { result ≤ request }
+{
+    request.min(BYTES.saturating_sub(used))
+}
+
+impl Sender {
+    pub(super) fn new() -> Self {
+        let window = Window { buffer: Mutex::new(Buffer::default()), changed: Condvar::new() };
+        Self { window: Arc::new(window), diagnostic: false }
+    }
+
+    pub(super) fn diagnostics(&self) -> Self {
+        Self { window: self.window.clone(), diagnostic: true }
+    }
+
+    pub(super) fn close(&self, cancel: bool) {
+        let mut state = self.window.buffer.lock();
+        state.done = true;
+        state.cancelled |= cancel;
+        self.window.changed.notify_all();
+    }
+
+    #[unconfined]
+    pub(super) fn drain(&self, stdout: &mut dyn Write, stderr: &mut dyn Write) -> Result<(), Failure> {
+        loop {
+            let parts = {
+                let mut state = self.window.changed.wait_while(
+                    self.window.buffer.lock(), |s| s.parts.is_empty() && !s.done,
+                );
+                if state.parts.is_empty() { return Ok(()); }
+                state.bytes = 0;
+                let parts = detach(&mut state.parts);
+                self.window.changed.notify_all();
+                parts
+            };
+            for (diagnostic, bytes) in parts {
+                let sink = if diagnostic { &mut *stderr } else { &mut *stdout };
+                sink.write_all(&bytes).and_then(|_| sink.flush()).map_err(crate::output_error)?;
+            }
+        }
+    }
+}
+
+impl Write for Sender {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.is_empty() { return Ok(0); }
+        let mut state = self.window.changed.wait_while(
+            self.window.buffer.lock(), |s| !s.cancelled && (s.bytes >= BYTES || s.parts.len() >= PARTS),
+        );
+        if state.cancelled { return Err(io::Error::other("earlier file stopped the query")); }
+        let count = allowance(state.bytes, bytes.len());
+        if let Some(data) = bytes.get(..count) {
+            enqueue(&mut state.parts, (self.diagnostic, data.to_vec()));
+            state.bytes = state.bytes.saturating_add(count);
+            self.window.changed.notify_all();
+            return Ok(count);
+        }
+        Err(io::Error::other("invalid file queue length"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}

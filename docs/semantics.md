@@ -159,7 +159,7 @@ add no credit. The initial inventory and function contracts remain separate.
 
 The [inventory](../scripts/semantic-rules.json) counts 10 language rules and 2 implementation
 refinements. A refinement compares an execution strategy with the specified evaluation on
-its stated domain. The beta no longer includes worker dispatch. Its five historical
+its stated domain. The old single-input worker path was removed. Its five historical
 queries remain in the pinned jq corpus as ordinary serial cases.
 
 | Rule | Observable obligation | Work |
@@ -608,6 +608,35 @@ It assumes the same encoded prefix and external device behavior. It does not
 prove OS timing, successful writes or joint ordering between different file
 descriptors. [Open-pipe tests](../tests/agent_cli.py) exercise the CLI
 boundaries. The compiling `local.publish/lost-write-error` fault must fail.
+
+## Ordered delivery from independent files
+
+[File jobs](../src/file_jobs.rt) reuse the parser, name resolution, planner,
+record reader, evaluator and printer. Eligibility excludes expressions that
+can observe another operand, read bindings, emit side effects, load code or
+consult a clock. The serial caller handles file edits, shared budgets and
+other shared state. The `width` contracts establish the serial default and
+serial handling for slurp, null input and edits.
+
+For each file take an ordered trace of tagged stdout and stderr fragments
+and a final status or terminal error. A file can fail after emitting a prefix.
+The [window](../src/file_jobs/window.rt) proves one tail append, a whole
+ordered drain that clears the queue, and the per-queue byte allowance.
+`next` takes the first pending file. `combine` keeps the previous last
+result on status 4, latches recoverable failures and propagates a fatal
+error. [`files-equivalent`](../proofs/Lib.antt) proves by induction that
+ordered publication of these traces produces the ordinary concatenation,
+stopping at the first terminal error with exactly the same bytes and
+status. The last-result operation satisfies the two `file_exit_status`
+contracts. The proof allows arbitrary batch cuts and completion times.
+
+The theorem assumes immutable inputs, the same per-file evaluation,
+faithful channel transfer and the same accepted device prefix. Scheduling,
+library synchronization, OS failures and wall time are outside the theorem.
+[CLI tests](../tests/agent_cli.py) compare direct and worker output, including
+merged descriptors, partial errors, closed pipes and blocked writers.
+`local.files/last-first` and `local.jobs/lost-error` must fail the production
+contracts. These are local guarantees outside the fixed language inventory.
 
 ## Projecting one field with a default
 

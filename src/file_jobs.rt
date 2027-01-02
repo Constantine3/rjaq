@@ -1,0 +1,250 @@
+//! Independent per-file evaluations. A worker never owns the process
+//! streams. The caller runs the leading file, then publishes the other
+//! windows in operand order. No work is split within an input.
+mod window;
+pub(crate) use window::Sender;
+use crate::cli::{Failure, Options};
+use crate::parser::{Expr, Lookup};
+use crate::{Diagnostic, FileResults, Program, cli_formats, cli_modules, output};
+use std::fs;
+use std::io::{self, Write};
+use std::thread::{Builder, JoinHandle};
+
+fn local(expr: &Expr) -> bool {
+    match expr {
+        Expr::Id | Expr::Empty | Expr::Literal(_) => true,
+        Expr::Path(root, steps) => local(root) && steps.iter().all(|step| match &step.lookup {
+            Lookup::Key(_) | Lookup::Each => true,
+            Lookup::Index(sub) => local(sub),
+        }),
+        Expr::Pipe(a, b) | Expr::Comma(a, b) | Expr::Alt(a, b) | Expr::Try(a, b)
+        | Expr::Binary(_, a, b) | Expr::Logic(_, a, b) => local(a) && local(b),
+        Expr::Collect(item) | Expr::Neg(item) => local(item),
+        Expr::Object(pairs) => pairs.iter().all(|(k, v)| local(k) && v.as_ref().is_none_or(local)),
+        Expr::If(arms, other) => arms.iter().all(|(a, b)| local(a) && local(b)) && local(other),
+        Expr::Call(name, args) => matches!(name.as_str(),
+            "select" | "type" | "length" | "tostring" | "has" | "startswith" | "endswith"
+            | "contains" | "input_filename" | "input_line_number" | "not" | "error"
+            | "values" | "strings" | "numbers" | "objects" | "arrays" | "tonumber"
+            | "keys" | "keys_unsorted" | "ascii_downcase" | "ascii_upcase"
+            | "@tsv" | "@csv" | "@json" | "@text"
+        ) && args.iter().all(local),
+        _ => false,
+    }
+}
+
+// --explain must not open the operands. This is an upper bound, also
+// subject to file type and worker availability at execution time.
+pub(super) fn width(opts: &Options, expr: &Expr) -> usize
+    ensures default { opts.now.jobs ≡ None → result ≡ 1 }
+    ensures shared {
+        (opts.now.slurp ≡ true ⊎ opts.now.null_input ≡ true ⊎ opts.now.in_place ≡ true) → result ≡ 1
+    }
+{
+    let jobs = opts.jobs.unwrap_or(1).min(opts.files.len());
+    if jobs < 2 || opts.slurp || opts.null_input || opts.in_place || opts.output.is_some()
+        || opts.shape || opts.skip_invalid || opts.stream || opts.stream_errors || opts.seq
+        || opts.unbuffered || opts.from_file || opts.max_output_bytes.is_some()
+        || opts.max_groups.is_some() || opts.max_group_bytes.is_some() || opts.max_row_bytes.is_some()
+        || opts.group_stats || opts.spill_dir.is_some() || opts.no_spill || !local(expr)
+        || opts.files.iter().any(|path| path == "-"
+            || opts.from.as_deref().unwrap_or_else(|| cli_formats::infer(path)) != "json")
+        || !opts.filter.as_ref().is_none_or(|code| cli_modules::inline(code).is_ok())
+    {
+        return 1;
+    }
+    jobs
+}
+
+type Outcome = Result<(i32, bool), Failure>;
+
+#[unconfined]
+fn run(
+    program: &Program, opts: &Options, path: &str, report: &mut Diagnostic, queue: Option<&Sender>,
+) -> Outcome {
+    report.category = "evaluation";
+    let mut state = FileResults::new(None);
+    let file = fs::File::open(path).map_err(crate::io_error)
+        .map_err(|e| state.error(Some(path), opts, report, e))?;
+    let (pending, result) = if let Some(writer) = queue {
+        state.channel = Some(writer.diagnostics());
+        let pending = output::Batch::new(writer.clone());
+        state.pending = Some(pending.clone());
+        let source = window::Input { file, queue: writer.clone() };
+        let reader = output::Batch::reader(Some(&pending), source);
+        let result = program.process(reader, path, opts, &mut pending.clone(), report, &mut state);
+        (pending, result)
+    } else {
+        let pending = output::Batch::new(io::stdout().lock());
+        state.pending = Some(pending.clone());
+        let reader = output::Batch::reader(Some(&pending), file);
+        let result = program.process(reader, path, opts, &mut pending.clone(), report, &mut state);
+        (pending, result)
+    };
+    output::Batch::finish(Some(&pending), result)
+        .map_err(|e| state.error(Some(path), opts, report, e))
+        .map(|last| (last, state.failed))
+}
+
+#[derive(Drop)]
+struct Worker {
+    queue: Sender,
+    handle: JoinHandle<Outcome>,
+}
+
+impl Worker {
+    #[unconfined]
+    fn start(opts: &Options, path: &str) -> Option<Self> {
+        // Neither the parsed program nor the bindings can cross thread
+        // boundaries. Rebuild only a closed filter, without module I/O.
+        let code = opts.filter.clone().unwrap_or_else(|| ".".to_string());
+        let path = path.to_string();
+        let to = opts.to.clone();
+        let (ascii, compact, join, sort) = (opts.ascii, opts.compact, opts.join, opts.sort);
+        let (color, mono, tab, indent) = (opts.color, opts.mono, opts.tab, opts.indent);
+        let (truncate, structured) = (opts.truncate_strings, opts.json_errors);
+        let queue = Sender::new();
+        let writer = queue.clone();
+        let handle = Builder::new().stack_size(8388608).spawn(move || {
+            let mut settings = Options::default();
+            settings.from = Some("json".to_string());
+            settings.to = to;
+            settings.no_env = true;
+            settings.ascii = ascii;
+            settings.compact = compact;
+            settings.join = join;
+            settings.sort = sort;
+            settings.color = color;
+            settings.mono = mono;
+            settings.tab = tab;
+            settings.indent = indent;
+            settings.truncate_strings = truncate;
+            settings.json_errors = structured;
+            let mut report = Diagnostic::new();
+            let result = cli_modules::inline(&code).map_err(|e| (3, e)).and_then(|expr| {
+                let printer = output::Printer::new(&settings).map_err(|e| (2, e))?;
+                let program = Program { expr, vars: Vec::new(), printer };
+                run(&program, &settings, &path, &mut report, Some(&writer))
+            });
+            let outcome = result.map_err(|(code, reason)| {
+                if code == 2 && report.category == "evaluation" { report.category = "io"; }
+                if let Some(message) = crate::failure_text(&settings, &report, code, &reason) {
+                    let _ = writeln!(writer.diagnostics(), "{}", message);
+                }
+                (code, String::new())
+            });
+            writer.close(false);
+            outcome
+        }).ok()?;
+        Some(Self { queue, handle })
+    }
+
+    #[unconfined]
+    fn deliver(self, path: &str, opts: &Options, report: &mut Diagnostic) -> Outcome {
+        let published = self.queue.drain(&mut io::stdout().lock(), &mut io::stderr().lock());
+        if published.is_err() { self.queue.close(true); }
+        let result = self.handle.join();
+        published.map_err(|e| crate::file_error(path, opts, report, e))?;
+        result
+    }
+}
+
+// At most 31 workers wait behind the first file. A later completion
+// cannot overtake an earlier one or suppress its diagnostics.
+#[inline]
+fn next<T: Drop>(workers: &mut Vec<T>) -> Option<T>
+    ensures order { specs.Front workers.old result workers.new }
+{
+    if workers.is_empty() { None } else { Some(workers.remove(0)) }
+}
+
+#[total]
+fn combine(previous: (i32, bool), current: Outcome) -> Outcome
+    ensures turn { specs.FileTurn previous current result }
+{
+    let (last, failed) = current?;
+    Ok((crate::file_exit_status(previous.0, last), previous.1 || failed))
+}
+
+#[unconfined]
+pub(super) fn execute(program: &Program, opts: &Options, report: &mut Diagnostic) -> Result<i32, Failure> {
+    let jobs = width(opts, &program.expr);
+    if jobs < 2 || !opts.files.iter().all(|path| fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() != 0)) {
+        return crate::serial_files(program, opts, report);
+    }
+    let mut prior = (4, false);
+    for files in opts.files.chunks(jobs) {
+        let Some((first, rest)) = files.split_first() else { continue; };
+        let mut workers = Vec::new();
+        for path in rest {
+            workers.push((path, Worker::start(opts, path)));
+        }
+        let mut state = combine(prior, run(program, opts, first, report, None));
+        while let Some((path, worker)) = next(&mut workers) {
+            match state {
+                Err(_) => if let Some(worker) = worker {
+                    worker.queue.close(true);
+                    let _ = worker.handle.join();
+                },
+                Ok(previous) => {
+                    let outcome = if let Some(worker) = worker {
+                        worker.deliver(path, opts, report)
+                    } else {
+                        run(program, opts, path, report, None)
+                    };
+                    state = combine(previous, outcome);
+                }
+            }
+        }
+        prior = state?;
+    }
+    let mut state = FileResults::new(None);
+    state.failed = prior.1;
+    state.complete(prior.0)
+}
+
+#[test]
+fn file_order_and_status_include_empty_and_failed_runs() {
+    let mut jobs = vec![7, 5, 3];
+    for expected in [7, 5, 3] { assert_eq!(next(&mut jobs), Some(expected)); }
+    assert_eq!(next(&mut jobs), None);
+    for prior in [0, 1, 4] {
+        for current in [0, 1, 4] {
+            let last = if current == 4 { prior } else { current };
+            assert_eq!(combine((prior, true), Ok((current, false))), Ok((last, true)));
+            assert_eq!(combine((prior, false), Ok((current, true))), Ok((last, true)));
+            assert_eq!(combine((prior, false), Ok((current, false))), Ok((last, false)));
+        }
+        assert_eq!(combine((prior, true), Err((2, "read".to_string()))), Err((2, "read".to_string())));
+    }
+}
+
+#[test]
+#[unconfined]
+fn windows_limit_bytes_separate_diagnostics_and_cancel() {
+    let mut sender = Sender::new();
+    let part = vec![b'x'; 256 * 1024 + 7];
+    sender.diagnostics().write_all(b"error\n").unwrap();
+    assert_eq!(sender.write(&part).unwrap(), 256 * 1024 - 6);
+    let writer = sender.clone();
+    let work = std::thread::spawn(move || {
+        let mut output = writer.clone();
+        for _ in 0..130 { output.write_all(b"\n").unwrap(); }
+        writer.diagnostics().write_all(b"last").unwrap();
+        writer.close(false);
+    });
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    sender.drain(&mut stdout, &mut stderr).unwrap();
+    work.join();
+    assert_eq!(stdout.len(), 256 * 1024 - 6 + 130);
+    assert!(stdout.starts_with(b"xxxx"));
+    assert!(stdout.ends_with(b"\n\n"));
+    assert_eq!(stderr, b"error\nlast");
+    let mut cancelled = Sender::new();
+    assert_eq!(cancelled.write(&part).unwrap(), 256 * 1024);
+    let stop = cancelled.clone();
+    let waiting = std::thread::spawn(move || cancelled.write_all(b"extra").is_err());
+    stop.close(true);
+    assert!(waiting.join());
+}

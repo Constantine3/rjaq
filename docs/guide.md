@@ -168,6 +168,12 @@ results in an 8 KiB buffer. It flushes before waiting for more input and
 before exit. Use `--unbuffered` to flush every result. Staged grouped
 output and file replacement still wait for successful completion.
 
+### Read independent files concurrently
+
+In the development build, `rjaq --jobs 2 -c 'select(.status >= 500)' a.jsonl b.jsonl` can evaluate
+independent files together. Results and errors follow file order. The default is one job (range 1–32).
+Use [immutable exports](scripting.md#parallel-files). Shared input, output limits and edits stay serial.
+
 ### Preview long strings
 
 Use `rjaq -c --truncate-strings 120 '{id,message}' log.jsonl` in the
