@@ -371,6 +371,22 @@ fn halt_checks_the_signed_exit_code_before_truncating() {
 
 #[test]
 #[unconfined]
+fn text_predicates_and_case_report_the_jq_operation() {
+    for (filter, text) in [
+        (r#"startswith("a")"#, "startswith() requires string inputs"),
+        (r#"ltrimstr("a")"#, "startswith() requires string inputs"),
+        (r#"endswith("a")"#, "endswith() requires string inputs"),
+        (r#"rtrimstr("a")"#, "endswith() requires string inputs"),
+        ("explode", "explode input must be a string"),
+        ("ascii_downcase", "explode input must be a string"),
+        ("ascii_upcase", "explode input must be a string"),
+    ] {
+        check(&format!("try {filter} catch ."), "[]", &[&format!("\"{text}\"")]);
+    }
+}
+
+#[test]
+#[unconfined]
 fn trimstr_strips_each_end_once_per_argument() {
     check(r#"[trimstr("aa","a","")]"#, r#""aaaaaa""#, &[r#"["aa","aaaa","aaaaaa"]"#]);
     check(r#"trimstr("aba")"#, r#""ababa""#, &[r#""ba""#]);

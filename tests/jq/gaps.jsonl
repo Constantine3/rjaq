@@ -122,8 +122,6 @@
 ["jq.test:2407", "stdout", ""]
 ["jq.test:2407", "stderr", "Error: input starting at line 1: invalid JSON literal at byte 13\n"]
 ["jq.test:2498", "stdout", "\"cannot parse \\\"{'a': 123}\\\" as JSON: byte offset 1: value expected\"\n"]
-["jq.test:2516", "stdout", "[\"ko\",\"cannot use 1 as string\"]\n[\"ko\",\"cannot use 1 as string\"]\n[\"ok\",\"\"]\n[\"ko\",\"cannot use 1 as string\"]\n"]
-["jq.test:2523", "stdout", "[\"ko\",\"cannot use 1 as string\"]\n[\"ko\",\"cannot use 1 as string\"]\n[\"ok\",\"\"]\n[\"ko\",\"cannot use 1 as string\"]\n"]
 ["jq.test:2558", "exit", 5]
 ["jq.test:2558", "stdout", ""]
 ["jq.test:2558", "stderr", {"bytes": 20096, "sha256": "98d2199056d67003d6e576e54d4e174f60e83ecffbe56d8e5427a776429b74cd"}]
