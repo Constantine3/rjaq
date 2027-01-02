@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Select the live function and named obligation independently of a diagnostic.
 TARGETS = {
+    "offline": ("src/cli.rt", "cli-text_file", "bind-effects"),
     "install": ("src/main.rt", "install", "rename-allowed"),
     "simd": ("src/json/scan.rt", "json-scan-mask_index", "returns-clause-mask"),
     "channel": ("src/file_jobs/window.rt", "file_jobs-window-coalesce", "returns-clause-channel"),
@@ -51,6 +52,7 @@ TARGETS = {
     "write_slot": ("src/json.rt", "json-write_slot", "returns-clause-order"),
 }
 LOCAL = {
+    "offline",
     "install",
     "simd",
     "channel",
@@ -86,6 +88,8 @@ CONSTANT = "Expr::Empty => true,\n        Expr::Literal(v) => !matches!"
 MATCHED_KEY = "else if matched {\n        true\n    } else {\n        crate::ops::string_key(key, name)"
 MUTANTS = [
     ("identity", "missing-input", MATCH, MATCH.replace("Expr::Id", "Expr::Literal(_)")),
+    ("offline", "unexpected-socket", "pub fn text_file(path: &str) -> Result<String, Failure> {",
+     "pub fn text_file(path: &str) -> Result<String, Failure> {\n    let _ = std::net::UdpSocket::bind(\"127.0.0.1:0\");"),
     ("install", "rename-on-error", "    let status = written?;",
      "    if written.is_err() { let _ = fs::rename(temp, path); }\n    let status = written?;"),
     ("simd", "ignored-control", "bytes.simd_lt(Simd::splat(32))",

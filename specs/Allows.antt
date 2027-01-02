@@ -1,0 +1,115 @@
+mod Allows {𝓁} where
+from Prim.Native.String use String
+from RattleDescriptions.Mode {𝓁} use Allowance, allocations, unrestricted
+from RattleGenerated.Prelude.Allowed {𝓁} use calls_named
+from std.List use List, [], ◌∷◌
+
+-- A specification for selected production paths. The longest matching
+-- prefix wins. Unlisted functions have no limit from this table.
+abbrev pub allowances : List (String × Allowance)
+allowances = [
+  -- Pure helpers and syntax. Bound methods still carry their own effects.
+  ("aggregate::failure", allocations),
+  ("aggregate::group_index", allocations),
+  ("bigint", allocations),
+  ("cli_formats::check", allocations),
+  ("cli_formats::check_input", allocations),
+  ("cli_formats::infer", allocations),
+  ("cli_formats::whole_text", allocations),
+  ("cursor", allocations),
+  ("diagnostics::Position::impl-Clone", allocations),
+  ("diagnostics::Position::impl-Drop", allocations),
+  ("diagnostics::hint", allocations),
+  ("eval::calls::accepts", allocations),
+  ("eval::calls::neighbor", allocations),
+  ("eval::calls::registry", allocations),
+  ("eval::calls::suggestion", allocations),
+  ("eval::truthy", allocations),
+  ("index", allocations),
+  ("ops", allocations),
+  ("output::batch::settle", allocations),
+  ("parser", allocations),
+  ("planner::mode", allocations),
+  ("planner::view", allocations),
+  ("quota", allocations),
+  ("unicode", allocations),
+  ("validate", allocations),
+
+  -- Filter sources and the environment snapshot. Loading JSON modules uses
+  -- the generic input stream. Only the named substeps have a file limit.
+  ("cli::environment", allocations),
+  ("cli::text_file", calls_named [ "read", "readv", "openat", "close", "fstat", "newfstatat", "statx", "getcwd", "readlink", "lseek", "lstat" ]),
+  ("cli_modules", allocations),
+  ("cli_modules::expand", calls_named [ "read", "readv", "openat", "close", "fstat", "newfstatat", "statx", "getcwd", "readlink", "lseek", "lstat" ]),
+  ("cli_modules::impl-Loader", unrestricted),
+  ("cli_modules::impl-Loader::find", calls_named [ "read", "readv", "openat", "close", "fstat", "newfstatat", "statx", "getcwd", "readlink", "lseek", "lstat" ]),
+  ("cli_modules::load", unrestricted),
+  ("cli_modules::load_located", unrestricted),
+
+  -- String and number scanning. The generic input adapters and callbacks
+  -- below are outside this pilot.
+  ("json", allocations),
+  ("json::Stream", unrestricted),
+  ("json::event_plan", unrestricted),
+  ("json::events", unrestricted),
+  ("json::impl-Embedded-a::read", unrestricted),
+  ("json::impl-Fields::map_values", unrestricted),
+  ("json::impl-Keep-a", unrestricted),
+  ("json::impl-Reader-S::array", unrestricted),
+  ("json::impl-Reader-S::next", unrestricted),
+  ("json::impl-Reader-S::object", unrestricted),
+  ("json::impl-Reader-S::value", unrestricted),
+  ("json::impl-Stream-R", unrestricted),
+  ("json::lines", unrestricted),
+  ("json::parse_next", unrestricted),
+  ("json::run_value", unrestricted),
+
+  -- Builtin and shape helpers. Dispatch, time zone lookup, opaque iterator
+  -- operations, callbacks and publication need their own future limits.
+  ("builtins", allocations),
+  ("builtins::call", unrestricted),
+  ("builtins::dynamic_format", unrestricted),
+  ("builtins::format::append_text", unrestricted),
+  ("builtins::format::apply", unrestricted),
+  ("builtins::format::embedded", unrestricted),
+  ("builtins::format::from_json", unrestricted),
+  ("builtins::format::join", unrestricted),
+  ("builtins::format::trim", unrestricted),
+  ("builtins::format_value", unrestricted),
+  ("builtins::formatted_bytes", unrestricted),
+  ("builtins::map_conversion", unrestricted),
+  ("builtins::map_simple", unrestricted),
+  ("builtins::regex::apply", unrestricted),
+  ("builtins::time::apply", unrestricted),
+  ("builtins::time::parse", unrestricted),
+  ("builtins::time::zone_info", unrestricted),
+  ("builtins::values::combinations", unrestricted),
+  ("shape", allocations),
+  ("shape::impl-Summary::finish", unrestricted),
+
+  -- A worker may read a file. Output through a dynamic writer is separate.
+  ("file_jobs::window", calls_named [ "read", "readv", "openat", "close", "fstat", "newfstatat", "statx", "getcwd", "readlink", "lseek", "lstat" ]),
+  ("file_jobs::window::impl-Sender::drain", unrestricted),
+
+  -- Native tests that exercise the excluded adapters. No production
+  -- function may use one of these exceptions.
+  ("aggregate::failure::uncoded_conversions_preserve_the_message", unrestricted),
+  ("builtins::array_and_integer_preserve_values_and_reject_other_tags", unrestricted),
+  ("builtins::format::boolean_parsing_requires_exact_text_or_a_boolean", unrestricted),
+  ("builtins::format::prefix_and_suffix_use_the_original_bytes", unrestricted),
+  ("builtins::json_text_quotes_once_and_keeps_nested_raw_bytes", unrestricted),
+  ("builtins::numeric_filters_distinguish_infinities_zero_and_nan", unrestricted),
+  ("builtins::selector_dispatch_keeps_known_misses_distinct_from_unknown_names", unrestricted),
+  ("builtins::text_decodes_raw_but_never_byte_strings", unrestricted),
+  ("builtins::time::format_and_parse_check_widths_and_name_boundaries", unrestricted),
+  ("builtins::time::seconds_must_fit_before_checking_calendar_limits", unrestricted),
+  ("builtins::time::week_year_is_independent_of_calendar_year", unrestricted),
+  ("cli_modules::a_header_error_does_not_reuse_a_module_location", unrestricted),
+  ("file_jobs::window::small_flushes_preserve_interleaved_channels", unrestricted),
+  ("json::ascii_json_quotes_unicode_keys_and_values", unrestricted),
+  ("json::diagnostic_origins_distinguish_embedded_and_record_input", unrestricted),
+  ("json::number_refills_preserve_values_and_error_offsets", unrestricted),
+  ("json::parsed_keys_keep_the_first_position_and_last_value", unrestricted),
+  ("json::reader_constructors_start_at_the_requested_origin", unrestricted),
+  ("planner::mode::constructor_preserves_all_seven_input_facts", unrestricted),
+]

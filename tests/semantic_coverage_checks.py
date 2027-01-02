@@ -720,6 +720,15 @@ class Controls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate([MUTANTS[0], duplicate], sources)
 
+    def test_offline_control_checks_the_effect_and_not_a_type_error(self):
+        failure = ("error: `cli-text_file` has goals that its tactic doesn't prove\n"
+                   "   --> src/cli.rt:164:1\n    goal bind-effects, line 165 : DoesNoOther bind limit\n")
+        rejected("offline", "", 1, failure)
+        for wrong in [failure.replace("bind-effects", "bind-allowed"),
+                      failure.replace("DoesNoOther", "DoesNoMore"), "error: unknown UdpSocket"]:
+            with self.assertRaises(ValueError):
+                rejected("offline", "", 1, wrong)
+
     def test_effect_control_needs_the_expected_call_site(self):
         failure = ("error: `install` has goals that its tactic doesn't prove\n"
                    "   --> src/main.rt:971:1\n    goal rename-allowed, line 992 : DoesNoMore call limit\n")

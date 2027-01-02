@@ -9,8 +9,9 @@ STEPS = {
         "Check release metadata, reports and assets",
     ),
     "core": (
-        "Install the pinned upstream test tools",
+        "Install the trace tool and pinned upstream test tools",
         "Build with Rattle proofs and run the core and pinned upstream suites",
+        "Check offline execution and file replacement in the verified CLI",
         STABLE,
     ),
 }

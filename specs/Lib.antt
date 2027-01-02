@@ -17,6 +17,8 @@ from native.Bool use ltb
 from std.Bool use Bool, true, false
 from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, Result, Ok, Err, ⊤, Option, Some, None, ℕ, ◌≡◌, ◌⊎◌, inl, inr, Lift
 
+pub mod Allows
+
 -- A callback appends one whole item. A signal terminates the current
 -- invocation of the filter, even if it has already emitted some values.
 abbrev pub Pushed : {T : Type 0} → List T → T → List T → Type 0

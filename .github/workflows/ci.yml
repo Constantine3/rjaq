@@ -40,12 +40,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned upstream test tools
+      - name: Install the trace tool and pinned upstream test tools
         env:
           RUSTUP_TOOLCHAIN: nightly-2026-08-15
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends make
+          sudo apt-get install -y --no-install-recommends make strace
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
           cargo install jotdown@0.10.0 --features=cli --locked
       - name: Build with Rattle proofs and run the core and pinned upstream suites
@@ -54,5 +54,7 @@ jobs:
           RJAQ_PREBUILT: '1'
           RJAQ_CI_SCALE: '1'
         run: ./scripts/ci.sh core
+      - name: Check offline execution and file replacement in the verified CLI
+        run: python3 tests/offline.py ./bazel-bin/rjaq
       - name: Compare the verified CLI with jq and jaq releases
         run: ./scripts/test-stable.sh

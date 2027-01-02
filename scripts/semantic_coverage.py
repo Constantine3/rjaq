@@ -37,6 +37,7 @@ CONTROLS = {
 # A local obligation can reject a production fault without establishing
 # a full rule. Only a separate correspondence can earn printed credit.
 LOCAL_CONTROLS = (
+    "local.offline/unexpected-socket",
     "local.install/rename-on-error",
     "local.simd/ignored-control",
     "local.channel/mixed-streams",

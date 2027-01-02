@@ -787,6 +787,41 @@ keys and repeated fields are exercised against the whole-record reader.
 This is exact and still uses memory proportional to the retained values
 and sort workspace. The group byte limit does not apply to sorting.
 
+## Offline effects on selected paths
+
+The [Rattle effect table](../specs/Allows.antt) limits named parts of the
+production interpreter. It covers syntax analysis and validation,
+numeric operations, field indexes, the group index, JSON string scanning,
+shape counting and the command's environment snapshot. A longer path
+takes precedence. For example, the module loader has no blanket limit
+but its path lookup does.
+
+- `allocations` covers heap allocation, page mapping, wait and wake
+  operations and heap aborts. The ordinary panic contracts still apply.
+  No networking syscall is granted by this allowance.
+- The file limits add specific file and directory calls for filter text,
+  path lookup and a worker's input. They exclude socket creation,
+  connection and transmission. They do not check path names, file types
+  or where an inherited descriptor leads.
+- A [compiling counterexample](../tests/semantic_mutations.py) inserts
+  a UDP socket bind in the file reader. The verifier must reject the
+  bind itself at `cli-text_file`'s `bind-effects` obligation. CI never
+  links or runs that variant.
+
+This is a pilot. Generic bounds can delegate effects to their methods.
+Unlisted functions and the explicit `unrestricted` exceptions have no
+limit from this table. The entry point, dynamic callbacks and streams,
+thread creation, some time and format builtins and process exit remain
+outside the proof. There is no whole-program network theorem.
+
+[The CLI trace](../tests/offline.py) follows all threads on Linux for
+eight synthetic runs. It rejects any network syscall, including a failed
+one, checks serial and opt-in worker creation and verifies the count
+of rename attempts for a committed edit and a rejected one. This covers
+the observed executions. In use, keep the process in a restricted
+environment with local files, local descriptors and no network access.
+`--no-env` controls filter visibility alone.
+
 ## Replacing a file after a successful write
 
 For `-i`, [the writer](../src/main.rt) creates a fresh sibling with
