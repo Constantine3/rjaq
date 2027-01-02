@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. `fromjson` now decodes exactly one value. An empty
+  string, extra values or an invalid second value fail before any output.
+  Pass JSONL as regular input or use `split("\n")[] | select(length > 0) | fromjson`
+  for a string containing complete lines. Signed `NaN` and `Infinity`
+  spellings work inside JSON strings. Invalid numeric suffixes fail.
+
 - **Breaking fix**. Each binding of a dynamic object pattern in `reduce`
   or `foreach` now receives the last update from the previous binding.
   A pattern with no bindings keeps the accumulator. Select one field

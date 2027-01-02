@@ -26,6 +26,7 @@ pub(crate) use declare_filters;
 mod calendar;
 mod encoding;
 mod format;
+pub(crate) use format::{embedded, embedded_text};
 mod math;
 mod progress;
 mod regex;

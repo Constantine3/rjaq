@@ -2132,7 +2132,7 @@ class Flags(unittest.TestCase):
         for expr, data, expected in [
             (".events[].id", b'{"events":[{"id":1},{"id":2}]}', b"1\n2\n"),
             ("input,input", b"3\n", b"3\n"),
-            (".[] | fromjson | tojson", b'["1 2","true"]', b'"1"\n"2"\n"true"\n'),
+            (".[] | fromjson | tojson", b'["1","2","true"]', b'"1"\n"2"\n"true"\n'),
             (".[] | trim | ascii_downcase", b'[" A", "B "]', b'"a"\n"b"\n'),
             ('.[] | ltrimstr("id:") | length', b'["id:a","id:bc"]', b"1\n2\n"),
             ('.[] | join(" ")', b'[["a","b"],[]]', b'"a b"\n""\n'),
@@ -2161,7 +2161,7 @@ class Flags(unittest.TestCase):
                     proc.wait(timeout=5)
         self.check(["-c", ".[].id"], b'[{"id":1},true]', b"1\n", status=5)
 
-        self.check(["-c", ".[] | fromjson | @json"], b'["1 2","["]', b'"1"\n"2"\n', status=5)
+        self.check(["-c", ".[] | fromjson | @json"], b'["1","2","["]', b'"1"\n"2"\n', status=5)
 
     def test_projection_scans_the_entire_record(self):
         # One oversized field, then an array of logs. Only the last usage wins.
@@ -2479,9 +2479,9 @@ class Flags(unittest.TestCase):
         records = '{"ok":"雪"}\n# 注意\n"雪\\q"\n'.encode()
         q = '[try fromjson catch (split(" as JSON: ")[-1])]'
         self.check(["-Rsc", q], records,
-                   '[{"ok":"雪"},"byte offset 28: invalid escape character q"]\n'.encode())
+                   '["byte offset 28: invalid escape character q"]\n'.encode())
         self.check(["-Rc", q], records,
-                   '[{"ok":"雪"}]\n[]\n["byte offset 6: invalid escape character q"]\n'.encode())
+                   '[{"ok":"雪"}]\n["Expected JSON value (while parsing \'# 注意\')"]\n["byte offset 6: invalid escape character q"]\n'.encode())
         regular = subprocess.run([self.program, "-c", "."], input=records,
                                  capture_output=True, timeout=10)
         self.assertEqual(regular.returncode, 5)

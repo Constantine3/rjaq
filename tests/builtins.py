@@ -14,7 +14,7 @@ import urllib.parse
 import zoneinfo
 
 
-def fixtures(jaq_release=False):
+def fixtures(jaq_release=False, jaq=False):
     mixed = [None, False, True, 0, 10, "", [], {}]
     yield "[[.[]|values], [.[]|scalars], [.[]|iterables], [.[]|type]]", mixed, [
         mixed[1:], mixed[:6], mixed[6:],
@@ -72,7 +72,7 @@ def fixtures(jaq_release=False):
             yield f"[combinations({json.dumps(n)})]", xs, [
                 list(ys) for ys in itertools.product(xs, repeat=count)
             ]
-    yield '[fromjson]', '1 true {"a":null} []', [1, True, {"a": None}, []]
+    yield '[try fromjson catch null]', '1 true {"a":null} []', [1, True, {"a": None}, []] if jaq else [None]
     yield 'join("::")', [1, None, True, {"a": 3}], '1::null::true::{"a":3}'
     yield '[@csv,@tsv]', ['a"b', "x\ty", "", None, 7, True], [
         '"a""b","x\ty","",,7,true', 'a"b\tx\\ty\t\t\t7\ttrue',
@@ -237,8 +237,8 @@ def fixtures(jaq_release=False):
         yield f'strptime("{pattern}")', text, [2024, 1, 29, 0, 0, 0, 4, 59]
 
 
-def cases(jaq_release=False):
-    yield from fixtures(jaq_release)
+def cases(jaq_release=False, jaq=False):
+    yield from fixtures(jaq_release, jaq)
     rng = random.Random(497)
     for _ in range(128):
         xs = [rng.randrange(-50, 51) for _ in range(rng.randrange(48))]
@@ -341,7 +341,7 @@ if __name__ == "__main__":
     for program, release in [(args.program, False), (args.reference, False), (args.jaq_release, True)]:
         if program:
             groups = {}
-            for code, value, expected in cases(release):
+            for code, value, expected in cases(release, program != args.program):
                 groups.setdefault(code, []).append((value, expected))
             count = check(program, groups) + check_zones(program)
             print(f"{program} passed {count} builtin cases across {len(groups)+1} filters")

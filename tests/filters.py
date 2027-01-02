@@ -195,7 +195,13 @@ def check(candidate, reference, source, jaq_release=False):
         for code in calls:
             signatures.add(outer_signature(code))
             expected = run(reference, code, rows)
-            actual = run(candidate, code, rows)
+            if code == "fromjson":
+                if expected[0] != b"[true,1,null]":
+                    raise AssertionError(f"unexpected jaq multi-value input: {expected[0]}")
+                expected[0] = b"[null]"
+                actual = run(candidate, "try fromjson catch null", rows)
+            else:
+                actual = run(candidate, code, rows)
             # Preserve the peer's observations while using the pinned jq
             # output for JSON numbers (tests/jq/cases.jsonl, probe.finite).
             if code in ("nan", "infinite"):

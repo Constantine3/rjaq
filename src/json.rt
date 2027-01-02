@@ -1458,7 +1458,36 @@ impl<S: Source> Reader<S> {
         }
     }
 
+    // jq accepts signed, case-insensitive non-finite numbers. Check the
+    // whole token so an invalid suffix never becomes another result.
+    fn special_number(&mut self) -> Result<Option<Value>, String> {
+        let Some(bytes) = self.text.buffer().get(self.pos..) else { return Ok(None); };
+        let start = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+        let Some(prefix) = bytes.get(start..start + 3) else { return Ok(None); };
+        let nan = prefix.eq_ignore_ascii_case(b"nan");
+        if !nan && !prefix.eq_ignore_ascii_case(b"inf") { return Ok(None); }
+        let width = bytes.iter().position(|b| matches!(*b,
+            b' ' | b'\r' | b'\n' | b'\t' | b'[' | b']' | b'{' | b'}' | b':' | b',' | b'"'
+        )).unwrap_or(bytes.len());
+        if width != start + 3 && !bytes.get(start..width).is_some_and(|s| s.eq_ignore_ascii_case(b"infinity")) {
+            let end = self.pos.saturating_add(width);
+            let (at, column) = match bytes.get(width) {
+                None => (" at EOF", end.saturating_sub(self.line_start)),
+                Some(b'\n') => ("", 0),
+                Some(_) => ("", end.saturating_sub(self.line_start).saturating_add(1)),
+            };
+            let line = self.line.saturating_add(usize::from(bytes.get(width) == Some(&b'\n')));
+            return Err(format!("Invalid numeric literal{} at line {}, column {}", at, line, column));
+        }
+        let negative = bytes.first() == Some(&b'-');
+        self.advance(width);
+        Ok(Some(Value::Float(if nan { f64::NAN } else if negative { f64::NEG_INFINITY } else { f64::INFINITY })))
+    }
+
     fn scalar(&mut self, keep: bool) -> Result<Value, String> {
+        if self.embedded() && let Some(value) = self.special_number()? {
+            return Ok(value);
+        }
         let (keyword, value) = match self.peek() {
             Some(b'"') => return self.string(keep),
             Some(b'b') => return self.bytes(keep),

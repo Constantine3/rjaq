@@ -545,7 +545,7 @@ fn number_spelling_survives_identity() {
 #[unconfined]
 fn leading_zeros_in_xjon_numbers() {
     check(
-        "[fromjson]",
+        "[totype(false; .)]",
         r#""-042 042 +042 [-01] -00.5 -001e-02""#,
         &["[-42,42,42,[-1],-00.5,-001e-02]"],
     );
@@ -2561,7 +2561,7 @@ fn fromjson_diagnostics_count_bytes_in_the_whole_string() {
     check(
         "[try fromjson catch .]",
         r#""[] \"雪\\q\"""#,
-        &[r#"[[],"cannot parse \"[] \\\"雪\\\\q\\\"\" as JSON: byte offset 9: invalid escape character q"]"#],
+        &[r#"["cannot parse \"[] \\\"雪\\\\q\\\"\" as JSON: byte offset 9: invalid escape character q"]"#],
     );
     let diagnostic = r#"try fromjson catch (split(" as JSON: ")[-1])"#;
     for (input, expected) in [
@@ -2585,8 +2585,11 @@ fn fromjson_diagnostics_count_bytes_in_the_whole_string() {
 #[unconfined]
 fn embedded_events_stop_before_an_incomplete_trailing_record() {
     let data = r#""{\"id\":1}\n# next\n{\"id\":2} [""#;
-    check("[limit(2;fromjson|.id)]", data, &["[1,2]"]);
-    check("[try (fromjson|.id) catch -1]", data, &["[1,2,-1]"]);
+    check("[limit(2;totype(false; .)|.id)]", data, &["[1,2]"]);
+    check("[try (totype(false; .)|.id) catch -1]", data, &["[1,2,-1]"]);
+    check("[try (fromjson|.id) catch -1]", data, &["[-1]"]);
+    check("[try fromjson catch -1]", r#""""#, &["[-1]"]);
+    check("fromjson|map(isnan)", r#""[nan,-NaN,+NaN]""#, &["[true,true,true]"]);
     check(
         r#"@json "tool=\(.name) args=\(.args)""#,
         r#"{"name":"雪","args":[true,"x"]}"#,

@@ -418,8 +418,8 @@ fn collect_fields(expr: &Expr, fields: &mut aggregate::Node) -> Option<()> {
     Some(())
 }
 
-// A static pipeline can batch writes until the input record ends, even
-// when fromjson yields several values. Return None if the filter could
+// A static pipeline can batch writes until the input record ends.
+// Return None if the filter could
 // read additional input or emit diagnostics between outputs.
 fn batch_output(expr: &Expr) -> Option<bool> {
     let mut batch = false;
@@ -450,7 +450,7 @@ fn batch_stage(expr: &Expr) -> Option<bool> {
             Some(false)
         }
         Expr::Call(name, args) if args.is_empty() => match name.as_str() {
-            "fromjson" => Some(true),
+            "fromjson" => Some(false),
             name if builtins::selector(name) => Some(false),
             "type" | "tojson" | "@json" | "@csv" | "@tsv" | "tocsv" | "totsv" | "tologfmt"
             | "trim" | "ltrim" | "rtrim" | "ascii_upcase" | "ascii_downcase"
