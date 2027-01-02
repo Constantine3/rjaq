@@ -85,6 +85,15 @@ lexical variables, destructuring, labels, conditionals, path expressions,
 updates, folds and string interpolation. Modules are resolved with `-L`,
 `include` and `import`. Use `-f` to run a filter file.
 
+rjaq limits nested function calls, argument bindings and recursive
+update steps to 256 active frames. The evaluator also limits each
+recursive filter to 256 pending comma branches. A function with
+arguments can use several frames per call. Exceeding either limit
+raises an error that `try` can catch (status 5 if uncaught). Use `reduce` for
+accumulation or tail recursion for loops. A self call that the
+evaluator can restart in place reuses the frame. This limit does
+not stop an infinite tail loop.
+
 The reader and writer handle extended JSON, raw and NUL-separated records,
 CSV, TSV, logfmt, TOML and YAML. Decimal literals retain their
 spelling through identity filters. Integer addition, subtraction,

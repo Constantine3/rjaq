@@ -8,6 +8,12 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking safeguard**. A filter exceeding 256 active call, argument
+  and recursive update frames, or 256 pending comma branches in one
+  recursive invocation, raises a catchable error. Uncaught errors
+  return status 5. Rewrite deep recursive queries as `reduce` or use
+  tail calls that reuse a frame. This limit is specific to rjaq.
+
 - `reduce` and `foreach` now reuse an unshared counter object for
   updates such as `.[$row.tool] += 1`. References to earlier values
   still see their original contents. The counter still grows with the

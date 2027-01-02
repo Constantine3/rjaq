@@ -554,7 +554,7 @@ fn apply(place: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &mut
                     let step = argument(args, 1)?;
                     choices(condition, input, env, &|yes, v, out| {
                         let mut next = |x: &Value| apply(step, x, env, &|child, send| {
-                            apply(place, child, env, change, send)
+                            calls::descend(env, &mut || apply(place, child, env, change, send))
                         }, out);
                         match (name.as_str(), yes) {
                             ("while", true) => change(v, &mut next),
@@ -802,7 +802,9 @@ fn selected(test: &Expr, input: &Value, env: &Env, change: &Change<'_>, emit: &m
 #[unconfined]
 fn recurse(args: &[Expr], input: &Value, env: &Env, change: &Change<'_>, emit: &mut Emit<'_>) -> Flow {
     change(input, &mut |updated| {
-        let descend = |x: &Value, out: &mut Emit<'_>| recurse(args, x, env, change, out);
+        let descend = |x: &Value, out: &mut Emit<'_>| {
+            calls::descend(env, &mut || recurse(args, x, env, change, out))
+        };
         let Some(step) = args.first() else {
             return each(updated, true, env, &descend, emit);
         };

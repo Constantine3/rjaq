@@ -212,6 +212,7 @@ class Bindings(unittest.TestCase):
         sc.rt.inventory_sources(sources, declarations=declarations)
         sc.check_recursion_dispatch(declarations)
         for module, before, after in [
+            ("calls", "descend(caller, &mut || bind_frame", "descend(ctx, &mut || bind_frame"),
             ("calls", "return body(Ok(ctx));", "return body(Ok(caller));"),
             ("calls", "parent?.push(Binding::Functions(prefix))", "env.push(Binding::Functions(defs))"),
             ("product", "machine::run(def, input, bound, emit)", "machine::run(def, input, env, emit)"),

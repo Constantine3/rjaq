@@ -799,7 +799,7 @@ def check_recursion_witnesses(bridge):
             "jq.recursion needs ordered nonempty prefixes and rank zero")
 
 
-def check_recursion_dispatch(declarations):
+def check_recursion_dispatch(declarations, *, previous=False):
     # Follow the actual definition frame through the two evaluator entries.
     for path, fn in (("src/eval.rt", "eval"), ("src/eval/product.rt", "each")):
         dispatch(declarations, path, fn,
@@ -828,6 +828,12 @@ def check_recursion_dispatch(declarations):
     """))
     require(branch[1:1 + len(entry)] == entry, "jq.recursion must enter the definition environment")
     bind = declarations["src/eval/calls.rt", "bind_args"][1]
+    frame = "src/eval/calls.rt", "bind_frame"
+    if not previous or frame in declarations:
+        require(frame in declarations and bind == rt.tokens("""
+            { descend(caller, &mut || bind_frame(names, args, input, caller, ctx, body)) }
+        """)[0], "jq.recursion must guard the same lexical scope")
+        bind = declarations[frame][1]
     nullary = tuple(rt.tokens("let Some((param, more)) = names.split_first() else { return body(Ok(ctx)); };"))
     require(bind[1:1 + len(nullary)] == nullary, "jq.recursion must preserve the nullary lexical scope")
     resolve = declarations["src/eval/calls.rt", "resolve"][1]
@@ -905,7 +911,8 @@ def check_recursion_dispatch(declarations):
             "jq.recursion must replace locals on the resolved self-call")
 
 
-def check_recursion(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs):
+def check_recursion(binding, declarations, test, clause, equation, proof, examples, bridge, model, specs,
+                    *, previous=False):
     guarantee = """
         { result ≡ body × locals.new ≡ bound ×
           ((A : Type 0) (finish : D → List T → List A) (prefix : ℕ → D → List T → List A)
@@ -919,7 +926,7 @@ def check_recursion(binding, declarations, test, clause, equation, proof, exampl
             and clause == rt.tokens(guarantee)[0], "jq.recursion needs its decreasing frame contract")
     require(test.module == "rjaq::eval::machine" and test.test == "recursive_calls_restore_definition_scope"
             and calls(test.body, "run_cli"), "jq.recursion needs direct and CLI regressions")
-    check_recursion_dispatch(declarations)
+    check_recursion_dispatch(declarations, previous=previous)
     require(equation == "recursion lexical base step zero = base lexical\n"
             "recursion lexical base step (suc n) = step n lexical ++ recursion lexical base step n"
             and "frame-unfold it.args.body finish prefix n tail visits" in proof
@@ -1582,7 +1589,7 @@ def proof_binding(key, binding, declarations, native, model, bridge, examples, d
                                   legacy=previous)
     if key == "jq.recursion":
         reference += check_recursion(binding, declarations, item, matches[0], reference[1],
-                                     proof, examples, bridge, model, blocks(data[SPECS]))
+                                     proof, examples, bridge, model, blocks(data[SPECS]), previous=previous)
     if key == "jq.catch":
         check_catch(binding, declarations, item, matches[0], reference[1], proof, examples,
                     bridge, model, native, sources, previous=previous)

@@ -1323,6 +1323,39 @@ class AgentCLI(unittest.TestCase):
         for field in ("code", "line", "byte", "column", "path"):
             self.assertNotIn(field, later)
 
+    def test_recursive_calls_report_errors_and_reuse_tail_frames(self):
+        message = b"recursion depth limit exceeded (256)"
+        for query in [
+            "def f($n): if $n==0 then 0 else 1+f($n-1) end; f(10000)",
+            "def f(g): if .==0 then . else .-1|f(g) end; 3000|f(.)",
+            "def f: f; path(f)",
+            "def f: f; f |= .",
+            "recurse(.) |= .",
+            "while(true;.) |= .",
+            "def f: f, .; first(f)",
+            "def f: [f]; f",
+            "def f($n): f(f($n)); f(1)",
+        ]:
+            with self.subTest(query=query):
+                p = run(self.program, ["-nc", query])
+                self.assertEqual((p.returncode, p.stdout), (5, b""))
+                self.assertIn(message, p.stderr)
+        query = "def f: [f]; if . == 0 then f else . end"
+        p = run(self.program, ["-c", query], b"0\n1\n0\n2\n")
+        self.assertEqual((p.returncode, p.stdout, p.stderr.count(message)), (5, b"1\n2\n", 2))
+        p = run(self.program, ["-nc", "def f: [f]; (try f catch .), 42"])
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'"' + message + b'"\n42\n', b""))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows"
+            original = b"1\n0\n"
+            path.write_bytes(original)
+            p = run(self.program, ["-ic", query, path])
+            self.assertEqual((p.returncode, path.read_bytes()), (5, original))
+        for program in filter(None, [self.program, self.jq]):
+            query = "def f($n): if $n==0 then . else f($n-1) end; 9|f(50000)"
+            p = run(program, ["-nc", query])
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"9\n", b""))
+
     def test_counter_updates_match_ordinary_evaluation(self):
         rows = b'{"k":"a","v":3}\n{"k":"b","v":0}\n{"k":"a","v":1}\n'
         for op in ("reduce", "foreach"):
