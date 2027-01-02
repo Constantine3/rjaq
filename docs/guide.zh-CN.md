@@ -111,6 +111,10 @@ rjaq -nc --arg prefix id '[range(3) | "\($prefix)-\(.)"]'
 # ["id-0","id-1","id-2"]
 ```
 
+rjaq 默认立即刷新第一条结果，后续结果用 8 KiB 缓冲区批量写出。
+等待新输入前和退出前都会刷新。使用 `--unbuffered` 可逐条刷新。
+暂存的分组结果和文件替换仍须等到成功完成后才提交。
+
 ### 定位并取回记录
 
 用 `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
@@ -861,7 +865,8 @@ rjaq -cs --max-group-bytes 4194304 --group-stats -f examples/ai/trace-latest.jq 
 改变或无法读回的 XJON、YAML 和 TOML 数据。YAML 部分还介绍了末尾换行、
 长键和多文档中锚点的作用域。
 
-本项目面向 x86-64 Linux 上的 jaq 命令行工具。Rust 库 API 和浏览器交互环境是上游的独立产品。
+本项目以 x86-64 Linux 上的 jq 命令行工具为兼容目标。在 Rattle 成熟前，
+仅在受限环境中用于离线排查。
 JSON 读取器支持最多 512 层嵌套容器。过滤器解析深度达到 512 层时会被拒绝，
 过长的运算符链也计入这一深度。模块和部分其他格式另有 128 层的限制。
 编解码器、正则表达式引擎、数学函数和时区处理均为独立实现。针对指定版本的兼容性测试

@@ -207,6 +207,8 @@ src/main.rt	command_status	0	2	1	2b3881e6a15d2bd2ff0eae422022970b661b169ce332680
 src/main.rt	file_error	0	9	0	160b722d1132e9d3b97afd359e95306cafc04fd8c9091e0f6480330ba63f2074
 src/main.rt	file_exit_status	0	2	1	fd2ae99e58463cc77931bd0ab29c2756194e302f01a5770c12951074689fc3d3
 src/main.rt	impl < 'a > FileResults < 'a >::complete	0	2	1	5a15bb9c92d80df492f259c19a0cbfc185ebba54be5aa31764bb827d602cebf5
+src/main.rt	impl < 'a > FileResults < 'a >::record	0	2	0	7469d4e983102dc0672756bc01d8c2e2291e8f5e9ccbf65a3ca9ccd1adb4f7b5
+src/main.rt	impl < 'a > FileResults < 'a >::send	0	2	0	a5ddbe91caf2b5355d2c19fe358b53d12e3d306124d08954c53edaee7d61165c
 src/main.rt	io_error	0	1	0	a63a99fdacc9f41b7ba7dd1b0f72fcccae04e17a84bd7640e01d36dfb9d98ae6
 src/main.rt	join_boundary	0	4	1	c46bc04eecf3d736a66bfa17092c4a8807721e8f6943f145974e792e57a44022
 src/main.rt	output_error	0	3	0	ce633718c6f00810cccae1e721e835ce6337ec6fd4defaff8dde42b509b77edc
@@ -228,6 +230,9 @@ src/output.rt	nested	0	1	0	f1d0eb2d844a128943259e6bde5c9ee45639739262eb92855fd79
 src/output.rt	yaml_escape	0	1	1	1c8453fa63149409c65e4c0adef35b8715086f8d9bc1ce5279aaa892ddeb0446
 src/output.rt	yaml_explicit_key	0	1	0	b43d1f6ba131a5379092a1f8da90705a6d2fa8ecfc4b647fb5a3d4d4c5041d88
 src/output.rt	yaml_plain	0	3	0	a9bd6d814192d218f593ccd025d70f48d006b24341a5beae387e567bfe03adcc
+src/output/batch.rt	immediate	0	3	1	114788e3a23b2770773571f0a12b4daa9a4d407e4ca265a83e5073c316da49a5
+src/output/batch.rt	impl Batch::finish	0	1	0	6b7954943762f885746595169cdfc5097eed763a1cdd2fafd9a10499cf22b357
+src/output/batch.rt	settle	0	1	1	fed9e8e5351dc80af5972999a1656dc0162f3bb1785f01fb24890abf57797b97
 src/output/stage.rt	impl Stage::sorted	0	1	1	74d69fb7557b5b3b1a6c7ef82a5722f9ac9899d540ea2a5ff8d2fd5c8c0095bc
 src/parser.rt	after_space	0	4	0	2660ba044f8d455606607cc61c4c25f6efa5e196b5264af25c9b92fce99f41f3
 src/parser.rt	guard	0	1	1	ae7db275ce64840d23ee58caf379cd3a26701f8ac7d54697dccd309340e36915

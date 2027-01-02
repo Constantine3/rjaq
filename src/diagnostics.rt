@@ -133,6 +133,7 @@ impl Diagnostic {
     pub fn with_inputs(
         &mut self,
         out: &mut dyn Write,
+        pending: Option<&crate::output::Batch>,
         run: &mut (dyn FnMut(&mut dyn Write, &mut Diagnostic) -> Result<i32, Failure>
                   + Drop
                   + std::marker::Unconditional),
@@ -141,7 +142,7 @@ impl Diagnostic {
         let mut input = Self::new();
         input.category = "evaluation";
         let result = run(&mut dest, &mut input);
-        if result.is_err() && !dest.failed {
+        if result.is_err() && !dest.failed && !pending.is_some_and(crate::output::Batch::failed) {
             *self = input;
         }
         result
@@ -243,7 +244,7 @@ fn successful_inputs_leave_no_locations_on_output_errors() {
     report.category = "io";
     report.file = Some("./out".to_string());
     // A caught input error can have the same message as a later I/O error.
-    let status = report.with_inputs(&mut io::sink(), &mut |_, input| {
+    let status = report.with_inputs(&mut io::sink(), None, &mut |_, input| {
         input.file = Some("last.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("failed", Some(Position::Event(2, 4)), Some(&[Value::Int(0)]));
@@ -260,7 +261,7 @@ fn failed_inputs_keep_their_own_diagnostic() {
     let mut report = Diagnostic::new();
     report.category = "io";
     report.file = Some("out".to_string());
-    let result = report.with_inputs(&mut io::sink(), &mut |_, input| {
+    let result = report.with_inputs(&mut io::sink(), None, &mut |_, input| {
         input.file = Some("bad.json".to_string());
         input.input = InputLog::enabled();
         input.input.record("invalid", Some(Position::Record(3, 7)), None);
@@ -302,7 +303,7 @@ fn failed_writes_keep_the_destination_diagnostic() {
         report.category = "io";
         report.file = Some("./out".to_string());
         let mut out = ShortWriter { left, interrupt: true };
-        let result = report.with_inputs(&mut out, &mut |sink, input| {
+        let result = report.with_inputs(&mut out, None, &mut |sink, input| {
             input.file = Some("last.json".to_string());
             input.input = InputLog::enabled();
             input.input.record("failed", Some(Position::Record(3, 7)), None);

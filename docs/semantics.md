@@ -591,6 +591,24 @@ parsing, formatting, external effects, unhandled jumps, explicit halts and nonte
 [Planner eligibility](https://github.com/Constantine3/rjaq/issues/823) is a separate obligation.
 The serial theorem assumes that the reader starts at the first uncommitted record.
 
+### Publishing results across input refills
+
+The [writer](../src/output/batch.rt) gives the reader a handle to the same
+bounded buffer. It forces publication before a refill and on exit, including
+an exit caused by an evaluation or parse error. `immediate` proves that the
+first result and every unbuffered result request a flush. `FileResults::record`
+preserves both flags and a successful `send` clears the first-result flag.
+`settle` returns the write error if publication failed. This preserves status
+141 across a broken pipe even when the failure occurred in the input adapter.
+
+[`output-equivalent`](../proofs/Lib.antt) proves that arbitrary batch cuts on
+the accepted chunks preserve byte order, including empty chunks and a final
+partial buffer. It gives the same completion rule for the same sink outcome.
+It assumes the same encoded prefix and external device behavior. It does not
+prove OS timing, successful writes or joint ordering between different file
+descriptors. [Open-pipe tests](../tests/agent_cli.py) exercise the CLI
+boundaries. The compiling `local.publish/lost-write-error` fault must fail.
+
 ## Projecting one field with a default
 
 `rjaq.planner` covers one existing [planner](../src/planner.rt) and [execution](../src/main.rt) path.

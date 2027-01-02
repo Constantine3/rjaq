@@ -2578,6 +2578,57 @@ class AgentCLI(unittest.TestCase):
             self.assertEqual(root.stat().st_mtime_ns, before)
             self.assertEqual((root / "keep.json").read_bytes(), b"[1,]")
 
+    def test_batches_flush_before_a_blocking_read(self):
+        for argv, feed, want, tail in [
+            (["-c", ".usage.n"], b'{"usage":{"n":1}}\n{"usage":{"n":2}}\n', b"1\n2\n", b""),
+            (["-c", "select(.ok) | .n"], b'{"ok":true,"n":1}\n{"ok":true,"n":2}\n', b"1\n2\n", b""),
+            (["-nrc", '1,2,inputs'], b"", b"1\n2\n", b""),
+            (["-nrc", '1,2,inputs', "-"], b"3\n4\n", b"1\n2\n3\n4\n", b""),
+            (["-jc", ".[]"], b'["a","bc","d"]\n', b"abcd", b""),
+            (["--skip-invalid", "-c", "."], b"1\n2\n", b"1\n2\n", b""),
+            (["-Rr", "."], b"ab\ncd\n", b"ab\ncd\n", b""),
+            (["--unbuffered", "-c", ".[]"], b"[1,2,3]\n", b"1\n2\n3\n", b""),
+            (["-c", "."], b"1\n2\n[3,", b"1\n2\n", b"4]\n"),
+        ]:
+            with self.subTest(argv=argv), subprocess.Popen(
+                [self.program, *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, bufsize=0,
+            ) as p:
+                try:
+                    if feed:
+                        p.stdin.write(feed)
+                    visible = bytearray()
+                    while len(visible) < len(want):
+                        self.assertTrue(select.select([p.stdout], [], [], 5)[0], visible)
+                        piece = p.stdout.read(3)
+                        self.assertTrue(piece)
+                        visible += piece
+                    self.assertEqual(bytes(visible), want)
+                    self.assertIsNone(p.poll())
+                    self.assertEqual(p.communicate(tail, timeout=5), (b"[3,4]\n" if tail else b"", b""))
+                    self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
+    def test_batch_publishes_prefix_before_diagnostics_and_exit(self):
+        for flags, query, data, prefix, status, reason in [
+            ([], ".", b"1\n2\n[1,]", b"1\n2\n", 5, b"parse error"),
+            ([], ".n", b'{"n":1}\n{"n":2}\n[]\n{"n":3}\n', b"1\n2\n", 5, b"Cannot index array"),
+            (["--max-output-bytes", "4"], ".", b"1\n2\n3\n", b"1\n2\n", 5, b"output"),
+            (["-n"], "1,2,halt", b"", b"1\n2\n", 0, b""),
+            (["-n"], '1,2,("stop" | halt_error(7))', b"", b"1\n2\n", 7, b"stop"),
+            (["-n"], "1,2,(3|debug)", b"", b"1\n2\n", 0, b"DEBUG"),
+        ]:
+            with self.subTest(query=query, flags=flags):
+                p = subprocess.run([self.program, *flags, "-c", query], input=data, timeout=10,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(p.returncode, status, p.stdout)
+                self.assertTrue(p.stdout.startswith(prefix), p.stdout)
+                self.assertIn(reason, p.stdout[len(prefix):])
+                if b"Cannot" in reason:
+                    self.assertTrue(p.stdout.endswith(b"3\n"))
+
     def test_open_pipe(self):
         for program in filter(None, [self.program, self.jq]):
             with self.subTest(program=program), subprocess.Popen(
