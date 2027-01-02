@@ -250,7 +250,7 @@ impl<'a> Writer<'a> {
             bytes.extend_from_bytes(&i.to_le_bytes());
         } else {
             bytes.push(tag | 4);
-            json::append_json(bytes, key);
+            json::append_json(bytes, key, json::NumberStyle::Xjon);
             bytes.push(b'\n');
         }
         match row {
@@ -272,7 +272,7 @@ impl<'a> Writer<'a> {
             Payload::Row(value) => {
                 let rows = &self.budget.stats.encoded;
                 rows.set(rows.get().saturating_add(1));
-                json::append_json(bytes, value);
+                json::append_json(bytes, value, json::NumberStyle::Xjon);
                 bytes.push(b'\n');
             }
             Payload::Encoded(data) => {

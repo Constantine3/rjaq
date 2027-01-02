@@ -119,7 +119,6 @@ class Compatibility(CLI):
         self.check(["-c", "."], "01 truefalse", [1, True, False])
         self.check(["-c", "."], "1e400 0.10 1.234567890123456789 -0.00",
                    "1e400\n0.10\n1.234567890123456789\n-0.00\n")
-        self.check(["-nc", "1e308 * 10"], "", "Infinity\n")
         self.check(["-nc", "9223372036854775807 + 1"], "", [2**63])
         self.check(["-nc", "1.2300 | -., .+0"], "", "-1.2300\n1.23\n")
 
@@ -341,6 +340,14 @@ class Compatibility(CLI):
 
 
 class RjaqOnly(CLI):
+    def test_finite_json(self):
+        maximum = "1.7976931348623157e+308"
+        self.check(["-nc", "1e308 * 10"], "", maximum + "\n")
+        self.check(["-nac", "[nan,-infinite]"], "", f"[null,-{maximum}]\n")
+        self.check(["-nSc", "{z: nan, a: infinite}"], "", '{"a":' + maximum + ',"z":null}\n')
+        self.check(["-nr", "nan, (infinite|tostring)"], "", "null\n" + maximum + "\n")
+        self.check(["-n", "[nan]"], "", "[\n  null\n]\n")
+
     def test_multiplicative_precedence(self):
         self.check(["-nc", "2 * 3 % 2, 5.5 % 2, (-9223372036854775808) % -1"],
                    "", [0, 1, 0])

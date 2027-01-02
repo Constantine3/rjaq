@@ -1849,7 +1849,7 @@ pub fn copy_plain(out: &mut Vec<u8>, data: &[u8]) -> usize {
 // preserves raw text even inside arrays and object keys.
 pub fn stringify(v: &Value) -> String {
     let mut out = Vec::new();
-    append_json(&mut out, v);
+    append_json(&mut out, v, NumberStyle::Xjon);
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
@@ -1984,12 +1984,23 @@ fn finite_float(n: f64) -> String {
     text
 }
 
-pub fn append_json(out: &mut Vec<u8>, v: &Value) {
+// Queries can observe NaN and infinity. Spill and replay must retain
+// these values even when a later filter inspects a nested field.
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum NumberStyle { Jq, Xjon }
+
+pub(crate) fn append_json(out: &mut Vec<u8>, v: &Value, style: NumberStyle) {
     match v {
         Value::Null => out.extend_from_bytes(b"null"),
         Value::Bool(b) => out.extend_from_bytes(if *b { b"true" } else { b"false" }),
         Value::Int(n) => integer(out, *n),
         Value::Big(n) | Value::Decimal(n) => out.extend_from_bytes(n.as_bytes()),
+        Value::Float(n) if matches!(style, NumberStyle::Jq) && n.is_nan() =>
+            out.extend_from_bytes(b"null"),
+        Value::Float(n) if matches!(style, NumberStyle::Jq) && n.is_infinite() => {
+            if *n < 0.0 { out.push(b'-'); }
+            out.extend_from_bytes(b"1.7976931348623157e+308");
+        }
         Value::Float(n) if n.is_nan() => out.extend_from_bytes(b"NaN"),
         Value::Float(n) if *n == f64::INFINITY => out.extend_from_bytes(b"Infinity"),
         Value::Float(n) if *n == f64::NEG_INFINITY => out.extend_from_bytes(b"-Infinity"),
@@ -2006,9 +2017,9 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 if i > 0 {
                     out.push(b',');
                 }
-                append_json(out, k);
+                append_json(out, k, style);
                 out.push(b':');
-                append_json(out, v);
+                append_json(out, v, style);
             }
             out.push(b'}');
         }
@@ -2018,7 +2029,7 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 if i > 0 {
                     out.push(b',');
                 }
-                append_json(out, item);
+                append_json(out, item, style);
             }
             out.push(b']');
         }
@@ -2030,11 +2041,25 @@ pub fn append_json(out: &mut Vec<u8>, v: &Value) {
                 }
                 quote(out, key.as_bytes(), false);
                 out.push(b':');
-                append_json(out, item);
+                append_json(out, item, style);
             }
             out.push(b'}');
         }
     }
+}
+
+#[test]
+fn json_numbers_are_finite_and_spill_keeps_the_original_values() {
+    let values = Value::array(vec![
+        Value::Float(f64::NAN),
+        Value::array(vec![Value::Float(f64::INFINITY), Value::Float(f64::NEG_INFINITY)]),
+    ]);
+    let mut output = Vec::new();
+    append_json(&mut output, &values, NumberStyle::Jq);
+    assert_eq!(output.as_slice(), b"[null,[1.7976931348623157e+308,-1.7976931348623157e+308]]");
+    output.clear();
+    append_json(&mut output, &values, NumberStyle::Xjon);
+    assert_eq!(output.as_slice(), b"[NaN,[Infinity,-Infinity]]");
 }
 
 /// Strip XJON integer padding for YAML and TOML. Keep the sign, fractional

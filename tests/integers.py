@@ -4,7 +4,7 @@ import argparse
 from fractions import Fraction
 import itertools
 import json
-import math
+import sys
 import random
 import subprocess
 
@@ -115,7 +115,7 @@ def expected_ratio(a, b):
     try:
         return float(Fraction(a, b))
     except OverflowError:
-        return -math.inf if (a < 0) != (b < 0) else math.inf
+        return -sys.float_info.max if (a < 0) != (b < 0) else sys.float_info.max
 
 
 def check_division(program):
@@ -141,7 +141,7 @@ def check_division(program):
     # Even a numerator outside binary64 range must raise a catchable error.
     code = "[((., -., 0) | try (. / 0) catch .), . / 10.0, 10.0 / ., . % 7]"
     pos, neg, zero, mixed, tiny, rem = run(["-c", code], str(10**309))
-    if ((mixed, tiny, rem) != (math.inf, 0.0, 10**309 % 7)
+    if ((mixed, tiny, rem) != (sys.float_info.max, 0.0, 10**309 % 7)
             or not all(msg.endswith("cannot be divided because the divisor is zero")
                        for msg in (pos, neg, zero))):
         raise AssertionError("division controls changed")

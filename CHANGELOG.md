@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking fix**. JSON output, `tojson`, `@json` and interpolation emit
+  `null` for NaN and the largest finite binary64 value with the matching
+  sign for infinity. Use `isnan` or `isinfinite` before encoding to label
+  these values. Spill files keep their original numeric representation.
+
 - **Breaking fix**. `*`, `/` and `%` now have equal precedence and group
   from the left. `2 * 3 % 2` evaluates to `0`. Use `2 * (3 % 2)` for the
   previous result of `2`.

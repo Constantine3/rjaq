@@ -89,6 +89,8 @@ TOML 和 YAML。十进制字面量经过恒等过滤器后会保留原始写法�
 真正的下溢可能得到带符号的零，溢出可能得到无穷大。两个整数均较小
 或混有浮点数时，仍先将两个操作数分别转换为 binary64。
 除数为零会触发求值错误。需要输出占位符时，用 `try (1 / .) catch null`。
+输出 JSON 时，NaN 转为 `null`，无穷大转为同号且绝对值最大的有限 binary64 值。
+要在日志中区分这些值，请在格式化之前用 `isnan` 或 `isinfinite` 判断。
 
 ```sh
 printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'

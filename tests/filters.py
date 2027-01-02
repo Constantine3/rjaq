@@ -196,6 +196,14 @@ def check(candidate, reference, source, jaq_release=False):
             signatures.add(outer_signature(code))
             expected = run(reference, code, rows)
             actual = run(candidate, code, rows)
+            # Preserve the peer's observations while using the pinned jq
+            # output for JSON numbers (tests/jq/cases.jsonl, probe.finite).
+            if code in ("nan", "infinite"):
+                peer, jq = ((b"[NaN]", b"[null]") if code == "nan"
+                            else (b"[Infinity]", b"[1.7976931348623157e+308]"))
+                if expected != [peer] * len(rows):
+                    raise AssertionError(f"unexpected jaq control for {code}: {expected}")
+                expected = [jq] * len(rows)
             for row, want, got in zip(rows, expected, actual):
                 if got != want:
                     raise AssertionError(f"{code!r} on {row!r} expected {want!r}, got {got!r}")
@@ -225,7 +233,7 @@ def check(candidate, reference, source, jaq_release=False):
     expected_inventory = (2156, 256, 229) if jaq_release else (2149, 257, 230)
     if inventory != expected_inventory:
         raise AssertionError(f"unexpected count of cases, signatures and names {inventory}")
-    print(f"{candidate} matched {reference} on {count} cases across "
+    print(f"{candidate} passed {count} cases (jaq control {reference}, jq JSON numbers) across "
           f"{len(signatures)} signatures and {len(names)} names")
 
 

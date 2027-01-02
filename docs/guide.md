@@ -99,6 +99,9 @@ underflow can give signed zero and overflow can give infinity. Smaller
 operands and mixed floating-point division convert each operand to
 binary64 first. A zero divisor raises an evaluation error. Use
 `try (1 / .) catch null` to emit a placeholder instead.
+JSON output converts NaN to `null` and infinity to the largest finite
+binary64 value of the same sign. To distinguish these in logs, test
+with `isnan` or `isinfinite` before formatting.
 
 ```sh
 printf 'a=1 b=two\n' | rjaq --from logfmt -c 'keys'

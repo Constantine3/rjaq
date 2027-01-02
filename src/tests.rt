@@ -2193,7 +2193,7 @@ fn decimal_output_covers_signed_limits_and_digit_transitions() {
             i64::MIN, i64::MAX,
         ] {
             out.clear();
-            json::append_json(&mut out, &json::Value::Int(x));
+            json::append_json(&mut out, &json::Value::Int(x), json::NumberStyle::Jq);
             assert_eq!(out.as_slice(), x.to_string().as_bytes());
         }
         n = n.saturating_mul(10);

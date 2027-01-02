@@ -312,7 +312,7 @@ impl Printer {
             }
             result.extend_from_slice(bytes);
         } else if format != "yaml" && self.compact && !self.ascii && !self.sort && !self.colored() {
-            json::append_json(result, v);
+            json::append_json(result, v, json::NumberStyle::Jq);
         } else {
             self.value(v, result, 0, self.compact);
         }
@@ -370,6 +370,7 @@ impl Printer {
 
     fn value(&self, v: &Value, out: &mut Vec<u8>, depth: usize, compact: bool) {
         let yaml = self.format.as_str() == "yaml";
+        let numbers = if yaml { json::NumberStyle::Xjon } else { json::NumberStyle::Jq };
         let member = if compact { YamlPosition::Flow } else { YamlPosition::Block };
         match v {
             Value::Array(items) => {
@@ -479,7 +480,7 @@ impl Printer {
                 }
             }
             Value::Raw(bytes) if yaml => self.token(out, 4, bytes),
-            _ if !self.colored() => json::append_json(out, v),
+            _ if !self.colored() => json::append_json(out, v, numbers),
             _ => {
                 let style = match v {
                     Value::Null => 0,
@@ -490,7 +491,7 @@ impl Printer {
                     _ => 3,
                 };
                 let colored = self.start_style(out, style);
-                json::append_json(out, v);
+                json::append_json(out, v, numbers);
                 if colored {
                     out.extend_from_slice(b"\x1b[0m");
                 }
