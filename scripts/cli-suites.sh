@@ -19,7 +19,7 @@ run_cli_suites() {
     python3 tests/roundtrip.py "$program"
     python3 tests/integers.py "$program" "$@"
     python3 tests/builtins.py "$program" "${filter_args[@]}"
-    python3 tests/semantics.py "$program" "$@"
+    python3 tests/semantics.py "$program" "$@" "${jq_args[@]}"
     python3 tests/unicode.py "$program" "$@"
     if (( $# )); then
         # Full verification already compared these filters against the pinned source.
