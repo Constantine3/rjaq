@@ -110,7 +110,8 @@
       "measurement-log",
       "stable-releases",
       "requesting-json-workers",
-      "timing-ordered-jsonl-workers"
+      "timing-ordered-jsonl-workers",
+      "updating-counters-in-a-fold"
     ],
     "docs/benchmark-history/event-paths.md": [
       "signed-components-of-event-paths",
@@ -606,12 +607,17 @@
       "docs/benchmarks/tally-slots/eight.jsonl",
       "docs/benchmarks/tally-slots/summary.json",
       "docs/benchmarks/tally-slots/paths.example.json"
+    ],
+    "updating-counters-in-a-fold": [
+      2,
+      "docs/benchmarks/counter-updates.jsonl"
     ]
   },
   "incoming": {
     ".github/PULL_REQUEST_TEMPLATE.md": ["#choosing-comparison-tools", "#"],
     "AGENTS.md": ["#choosing-comparison-tools", "#stable-releases", "#"],
     "CHANGELOG.md": [
+      "#updating-counters-in-a-fold",
       "#choosing-comparison-tools",
       "#keeping-space-for-conditional-counts",
       "#counting-outcomes-under-a-grouping-budget",

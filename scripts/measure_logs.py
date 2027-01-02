@@ -1,0 +1,122 @@
+"""Paired Linux CLI benchmarks with a jq oracle and time to the first complete result."""
+import argparse
+import contextlib
+from datetime import UTC, datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import selectors
+import signal
+import subprocess
+import tempfile
+import time
+
+from stable_trials import environment, file_sha
+
+
+def counters(work):
+    for name, rows, keys, step in [
+        ("unique", 8192, 8192, ".[$r.tool] += 1"),
+        ("nested", 8192, 8192, ".[$r.tool].n += 1"),
+        ("repeat", 100000, 64, ".[$r.tool] |= ((. // 0) + 1)"),
+        ("assign", 100000, 64, ".[$r.tool] = $r.id"),
+    ]:
+        source = work / f"{name}.jsonl"
+        with source.open("wb") as dest:
+            for index in range(rows):
+                dest.write(b'{"tool":"tool-%d","id":%d}\n' % (index % keys, index))
+        yield name, source, ["-nc", "reduce inputs as $r ({}; " + step + ")"]
+
+
+def measure(program, args, source, work, timeout=240):
+    """Measure the whole command and hash all visible output without buffering it."""
+    rss = work / "time"
+    command = ["/usr/bin/time", "-q", "-f", "%M", "-o", rss, "--", program, *args]
+    sha = hashlib.sha256()
+    size = lines = first = 0
+    with source.open("rb") as src, tempfile.TemporaryFile(dir=work) as err, \
+            selectors.DefaultSelector() as selector:
+        start = time.perf_counter_ns()
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(command, cwd=work, stdin=src, env=environment(work),
+                              stdout=subprocess.PIPE, stderr=err, start_new_session=True) as child:
+            try:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    if time.monotonic() >= deadline or not selector.select(deadline - time.monotonic()):
+                        raise TimeoutError("query exceeded wall clock limit")
+                    chunk = os.read(child.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    if not first and b"\n" in chunk:
+                        first = time.perf_counter_ns() - start
+                    sha.update(chunk)
+                    size += len(chunk)
+                    lines += chunk.count(b"\n")
+                status = child.wait(timeout=deadline - time.monotonic())
+                elapsed = time.perf_counter_ns() - start
+            except BaseException:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+                raise
+        err.seek(0)
+        diagnostic = err.read(1024)
+        if status or diagnostic or not first:
+            raise ValueError(f"expected complete results with no diagnostics, got {status} {diagnostic!r}")
+    return dict(output=dict(sha256=sha.hexdigest(), bytes=size, lines=lines), first_ns=first,
+                wall_ns=elapsed, peak_kib=int(rss.read_text().strip()), exit=status)
+
+
+def oracle(path):
+    if file_sha(path) != next(line.split()[0] for line in
+                              (Path(__file__).parent / "stable.sha256").read_text().splitlines()
+                              if line.endswith("  jq")):
+        raise ValueError("use the pinned jq binary")
+    return path.resolve()
+
+
+def record(**fields):
+    print(json.dumps(fields, separators=(",", ":")), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workload", choices=["counters"])
+    parser.add_argument("--jq", type=Path, required=True)
+    for name in ["before", "after"]:
+        parser.add_argument(f"--{name}", metavar=("BINARY", "REVISION"), nargs=2, required=True)
+    parser.add_argument("--trials", type=int, choices=[1, 3, 5, 7, 9], default=5)
+    args = parser.parse_args()
+    jq = oracle(args.jq)
+    sides = {}
+    for name, (binary, rev) in zip(("before", "after"), (args.before, args.after)):
+        if not re.fullmatch("[0-9a-f]{40}", rev):
+            parser.error("expected a full commit ID")
+        path = Path(binary).resolve(strict=True)
+        sides[name] = path, dict(revision=rev, sha256=file_sha(path))
+    cpu = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
+    record(kind="paired", workload=args.workload, utc=datetime.now(UTC).isoformat(), cpu=cpu,
+           platform=platform.platform(), trials=args.trials, jq=file_sha(jq),
+           builds={k: v for k, (_, v) in sides.items()})
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for name, source, argv in counters(work):
+            control = measure(jq, argv, source, work)
+            record(kind="query", name=name, argv=argv, source=file_sha(source),
+                   bytes=source.stat().st_size, expected=control["output"])
+            for trial in range(args.trials + 1):
+                for side in (reversed(sides) if trial % 2 == 0 else sides):
+                    path, stamp = sides[side]
+                    result = measure(path, argv, source, work)
+                    if result["output"] != control["output"] or stamp["sha256"] != file_sha(path):
+                        raise ValueError(f"{name} {side}: unexpected output or executable changed")
+                    record(kind="sample", name=name, side=side, trial=trial, **result)
+
+
+if __name__ == "__main__":
+    main()

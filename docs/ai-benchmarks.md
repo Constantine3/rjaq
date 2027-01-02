@@ -515,3 +515,44 @@ The recorded inputs and outcomes remain available in the
 ## [Counting outcomes under a grouping budget](benchmark-history/repeated-counts.md#counting-outcomes-under-a-grouping-budget)
 
 ## [Keeping space for conditional counts](benchmark-history/repeated-counts.md#keeping-space-for-conditional-counts)
+
+## Updating counters in a fold
+
+On 2027-01-02 we compared the verified development builds `1c018ae` and
+`400469a` on one Linux CPU. These are local measurements of object
+updates, separate from the stable release comparison. Each query
+reduced JSONL from stdin into a single object. A counter reference
+held by a previous result still requires a copy. Without a reference
+the new update can reuse the object.
+
+The table gives medians of five measured runs per build after one
+warm-up each. Each pair lists the earlier and later value in order.
+Wall time includes process startup and draining stdout. First result
+means the first complete line read from a pipe. With one final object,
+that measures almost the whole query. Peak RSS comes from GNU time.
+
+| Rows and update | Wall (ms) | First result (ms) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| 8,192 distinct keys, `+= 1` | 677.79 → 10.76 | 677.48 → 10.55 | 9,248 → 4,668 |
+| 8,192 distinct keys, nested `.n += 1` | 733.21 → 13.51 | 732.89 → 13.31 | 10,440 → 8,536 |
+| 100,000 rows, 64 keys, increment with `\|=` | 206.78 → 95.04 | 206.37 → 94.72 | 2,868 → 2,620 |
+| 100,000 rows, 64 keys, assign the last ID | 61.69 → 91.46 | 61.40 → 91.23 | 2,612 → 2,620 |
+
+The last-ID control regressed by 48% in elapsed time and used 8 KiB
+more peak RSS. Direct assignment already reused the object. It now
+builds a path and reads the previous value even when overwriting it.
+Object size still grows with key cardinality.
+
+The [raw samples](benchmarks/counter-updates.jsonl) include trial zero,
+the full revisions, binary and input digests, commands and output
+digests. The harness alternates run order and checks every successful
+output by length, line count and digest against pinned jq. It
+rejects any diagnostics or a nonzero status. Only the two rjaq
+builds are timed for comparison. To reproduce, run `bazel build //:rjaq`
+at each revision, copy each binary outside the checkout, then run
+
+```sh
+python3 scripts/measure_logs.py counters --jq "$JQ" \
+  --before "$BEFORE" 1c018ae5b5a9ad63043019ae440aac22903ba889 \
+  --after "$AFTER" 400469a6e068141ee72136f06529a2f6c3dc386a
+```

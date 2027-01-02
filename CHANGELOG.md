@@ -12,7 +12,8 @@ where you can download the binaries and checksums. Dates are in UTC.
   updates such as `.[$row.tool] += 1`. References to earlier values
   still see their original contents. The counter still grows with the
   number of distinct keys. Use a spillable group plan for a bounded
-  working set.
+  working set. The [development measurements](docs/ai-benchmarks.md#updating-counters-in-a-fold)
+  include a regression for direct assignment.
 
 - **Breaking fix**. JSON object keys must be strings. Indexing with
   a number, boolean, null or array now reports a jq error, including
