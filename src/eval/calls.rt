@@ -306,6 +306,10 @@ pub(super) fn builtin(
         ("empty", 0) => Ok(()),
         ("true" | "false", 0) => emit(&Value::Bool(name == "true")),
         ("null", 0) => emit(&Value::Null),
+        ("input_line_number", 0) => {
+            let n = env.runtime.position.as_ref().and_then(|p| p.line.get()).unwrap_or(0);
+            emit(&builtins::size(n))
+        }
         ("input_filename", 0) => {
             if let Some(name) = &env.runtime.active {
                 // A downstream input can advance the same cursor.
@@ -1225,6 +1229,7 @@ mod registry {
                     | "input"
                     | "inputs"
                     | "input_filename"
+                    | "input_line_number"
                     | "tostream"
                     | "error_empty"
                     | "stderr"

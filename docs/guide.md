@@ -172,6 +172,16 @@ filter evaluation are unchanged. The positive limit applies before escaping
 and `--max-output-bytes`. Omit it for complete exports and `--shape`, which
 needs exact field paths. With `-i` the shortened values replace the originals.
 
+### Locate a record and retrieve it
+
+For JSONL, `rjaq -c 'select(.level=="error") | {file:input_filename,line:input_line_number,id}' log.jsonl`
+identifies matches. Retrieve line 42 with
+`rjaq -nc 'first(inputs | select(input_line_number==42))' log.jsonl`.
+The development build counts physical lines per file, including blank lines
+and a final line without LF. A multi-line value reports its closing line.
+Before the first read the number is zero. Capture it before calling `input`
+again. Use the same export for both commands.
+
 ### Preserve string identifiers in delimited data
 
 An unquoted field can become a number, a boolean or, for an empty field,
