@@ -539,3 +539,126 @@ done
 
 Use the corresponding filename for each earlier batch and CPU 26 for
 batch 1. The existing general and spelling suites keep their inventories.
+
+## Keeping the final value of mandatory object paths
+
+On 2027-01-02 the [field study](https://github.com/Constantine3/rjaq/issues/305)
+isolated the work of retaining ancestors. On the same 300,000 records,
+`.usage.total_tokens` with the old path plan took 355.37 ms on one CPU.
+Reading full records with `. as $r | $r.usage.total_tokens` took 451.42 ms.
+Keeping the last matching leaf reduced the path median to 251.38 ms.
+The whole-record control moved by only 10.27 ms. Both development builds
+still flushed each result during this experiment.
+
+The default Rattle build of [0829fb5](https://github.com/Constantine3/rjaq/commit/0829fb5bf51d1ccc738e8e44dd1177329c7282b3)
+was compared with [a9999f9](https://github.com/Constantine3/rjaq/commit/a9999f9a91368496c9bff9e2080636fbaac7e504).
+The [program inventory and release review](../benchmarks/offline-logs/field-tools.json)
+pin the six comparison tools and runtime libraries. The [raw samples](../benchmarks/offline-logs/fields.jsonl)
+pin both rjaq revisions and SHA-256 digests, record the affinity mask,
+input and output hashes, every command and individual runs.
+
+**Method and limitations**
+
+The [sampler](../../scripts/measure_fields.py) feeds a regular file to stdin,
+drains stdout through a pipe, hashes every byte and checks the result count
+against official jq. A complete match also requires exit 0 and empty stderr.
+The five measured runs follow one warmup. The order reverses each round.
+Medians include startup. First result ends at the first LF seen by the
+consumer. RSS is the median of per-process peaks from GNU time. Throughput
+divides input MiB by median elapsed seconds. `one` binds the harness, tool and
+reader to CPU 0. `default` leaves all 32 CPUs available. Both rjaq builds
+run a single interpreter. Host scheduling and pipe backpressure matter,
+especially for short commands. Compare rows within one affinity setting.
+
+The whole-record control and the `.usage.total_tokens // 0` default use their
+original paths. The escaped case changes a key spelling. The sparse case
+has one hit in every nine records. The duplicate case uses an escaped second
+spelling of the same key. The last three cases skip an unrelated 8 or 64 MiB
+string or emit a selected 8 MiB string. Other cases use a small integer.
+The [replay](../../tests/field_paths.py) also covers non-ASCII names, invalid
+UTF-8, big integers, errors before or after a hit and duplicate ancestors.
+All 456 comparisons with full records and the previous build matched, as
+did 138 eligible live jq comparisons. Deliberately corrupt tails `[1,]` and
+`"\q"` after the duplicate key produce no value and fail at bytes 60 and 59.
+
+**Development builds**
+
+| CPU | Case | Input B | Output B | Wall ms | First ms | Peak KiB | MiB/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| one | short | 19,800,000 | 600,000 | 355.37 → 251.38 | 3.89 → 4.17 | 2,912 → 2,628 | 53.1 → 75.1 |
+| one | whole | 19,800,000 | 600,000 | 451.42 → 441.15 | 4.51 → 4.31 | 2,904 → 2,884 | 41.8 → 42.8 |
+| one | default | 19,800,000 | 600,000 | 421.77 → 414.06 | 4.06 → 4.33 | 2,912 → 2,884 | 44.8 → 45.6 |
+| one | escaped | 21,300,000 | 600,000 | 388.88 → 283.06 | 4.34 → 3.93 | 2,912 → 2,628 | 52.2 → 71.8 |
+| one | sparse | 4,333,290 | 1,399,986 | 215.96 → 136.91 | 4.24 → 4.41 | 2,912 → 2,628 | 19.1 → 30.2 |
+| one | duplicate | 18,600,000 | 600,000 | 343.33 → 242.45 | 4.30 → 4.44 | 2,912 → 2,628 | 51.7 → 73.2 |
+| one | skip8 | 8,388,687 | 2 | 4.04 → 3.86 | 3.81 → 3.66 | 2,912 → 2,628 | 1981.2 → 2070.2 |
+| one | skip64 | 67,108,943 | 2 | 20.89 → 20.82 | 20.61 → 20.59 | 2,912 → 2,628 | 3063.1 → 3073.4 |
+| one | selected | 8,388,675 | 8,388,611 | 18.40 → 18.43 | 18.36 → 18.38 | 19,552 → 19,268 | 434.8 → 434.1 |
+| default | short | 19,800,000 | 600,000 | 456.89 → 376.80 | 1.85 → 1.80 | 2,912 → 2,628 | 41.3 → 50.1 |
+| default | whole | 19,800,000 | 600,000 | 544.09 → 528.34 | 1.86 → 1.94 | 2,904 → 2,884 | 34.7 → 35.7 |
+| default | default | 19,800,000 | 600,000 | 539.61 → 608.37 | 1.78 → 1.74 | 2,912 → 2,884 | 35.0 → 31.0 |
+| default | escaped | 21,300,000 | 600,000 | 470.65 → 304.28 | 1.74 → 1.71 | 2,912 → 2,628 | 43.2 → 66.8 |
+| default | sparse | 4,333,290 | 1,399,986 | 343.45 → 239.51 | 1.85 → 1.78 | 2,912 → 2,628 | 12.0 → 17.3 |
+| default | duplicate | 18,600,000 | 600,000 | 532.76 → 276.38 | 1.70 → 1.61 | 2,912 → 2,628 | 33.3 → 64.2 |
+| default | skip8 | 8,388,687 | 2 | 4.44 → 4.30 | 4.17 → 4.12 | 2,912 → 2,628 | 1801.0 → 1859.4 |
+| default | skip64 | 67,108,943 | 2 | 21.25 → 21.45 | 20.96 → 21.11 | 2,912 → 2,628 | 3012.1 → 2983.8 |
+| default | selected | 8,388,675 | 8,388,611 | 18.68 → 19.26 | 18.06 → 18.49 | 19,552 → 19,268 | 428.3 → 415.3 |
+
+The short path improved in both settings, with a 0.28 ms first-result
+regression on one CPU. The default expression under normal scheduling
+slowed from 539.61 to 608.37 ms. The 64 MiB skip was also slightly slower
+there, and the selected large string was slower in both settings.
+One-core first results also regressed for the default, sparse, duplicate
+and selected cases. Under default scheduling the whole-record, 64 MiB skip
+and selected cases took longer to produce the first result. Median peak
+RSS fell in all 18 pairs. Selected values still require proportional space.
+
+**Command and SQL controls**
+
+The first seven columns of times use the same jq commands. DuckDB uses
+native SQL with declared column types, `to_json`, explicit null spelling and
+a larger object size for the three long rows. The whole-record control has
+the same SQL as the short path. The SQL reader can project columns itself.
+No conversion step runs outside the timer. All entries below are median
+wall milliseconds for exact matches. qj and sjq were faster than the
+updated build on short plain rows. sjq emitted null for the escaped key
+and 1 instead of 2 for the duplicate. DuckDB rejected the duplicate key
+with status 1. Those outcomes remain in the warmups without a speed comparison.
+
+| CPU | Case | Before | After | jq | jaq | gojq | qj | sjq | DuckDB SQL |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| one | short | 355.37 | 251.38 | 411.90 | 639.24 | 1259.30 | 71.96 | 39.28 | 124.90 |
+| one | whole | 451.42 | 441.15 | 429.98 | 655.30 | 1270.43 | 216.58 | 67.77 | 123.98 |
+| one | default | 421.77 | 414.06 | 455.84 | 645.49 | 1312.24 | 241.66 | 53.71 | 124.79 |
+| one | escaped | 388.88 | 283.06 | 418.34 | 651.87 | 1334.67 | 75.18 | mismatch | 127.41 |
+| one | sparse | 215.96 | 136.91 | 187.43 | 312.82 | 619.13 | 53.50 | 21.99 | 78.56 |
+| one | duplicate | 343.33 | 242.45 | 332.09 | 481.61 | 1011.40 | 70.51 | mismatch | failed |
+| one | skip8 | 4.04 | 3.86 | 42.15 | 14.79 | 26.72 | 6.47 | 3.17 | 92.25 |
+| one | skip64 | 20.89 | 20.82 | 324.15 | 91.01 | 184.43 | 35.55 | 15.86 | 756.69 |
+| one | selected | 18.40 | 18.43 | 117.33 | 27.68 | 43.53 | 18.10 | 17.98 | 108.69 |
+| default | short | 456.89 | 376.80 | 407.79 | 768.70 | 1607.14 | 19.78 | 39.61 | 130.14 |
+| default | whole | 544.09 | 528.34 | 425.72 | 806.24 | 1624.08 | 19.76 | 68.92 | 128.98 |
+| default | default | 539.61 | 608.37 | 450.36 | 770.65 | 1645.86 | 20.53 | 55.00 | 131.62 |
+| default | escaped | 470.65 | 304.28 | 413.13 | 777.48 | 1708.86 | 20.58 | mismatch | 133.67 |
+| default | sparse | 343.45 | 239.51 | 188.43 | 346.67 | 816.17 | 10.33 | 23.43 | 80.03 |
+| default | duplicate | 532.76 | 276.38 | 325.91 | 644.14 | 1277.87 | 19.36 | mismatch | failed |
+| default | skip8 | 4.44 | 4.30 | 42.46 | 14.69 | 29.46 | 6.91 | 3.69 | 94.97 |
+| default | skip64 | 21.25 | 21.45 | 324.66 | 91.16 | 200.69 | 36.23 | 16.19 | 744.87 |
+| default | selected | 18.68 | 19.26 | 114.06 | 28.38 | 44.95 | 18.30 | 17.85 | 107.87 |
+
+**Reproduce**
+
+Build both revisions with `bazel build //:rjaq`, check each executable
+against `bazel-bin/rjaq.verdict` and save the binaries as `before` and
+`after`. Provide a private JSON path map with a `program` path per tool
+and a path for each key in its `files` object. Put the qj libraries next
+to its loader. The sampler checks all digests and qj loader bindings.
+Use the repository's pinned jq for the replay.
+
+```sh
+python3 tests/field_paths.py ./after --before ./before --jq "$JQ"
+python3 scripts/measure_fields.py --paths "$PATHS" \
+  --inventory docs/benchmarks/offline-logs/field-tools.json \
+  --before ./before 0829fb5bf51d1ccc738e8e44dd1177329c7282b3 \
+  --after ./after a9999f9a91368496c9bff9e2080636fbaac7e504 > fields.jsonl
+```

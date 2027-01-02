@@ -8,6 +8,11 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- Keep only the final matching value of a mandatory object path. Validate
+  the rest of the row before emitting it, including on a duplicate key.
+  See [both builds](docs/ai-benchmarks.md#keeping-the-final-value-of-mandatory-object-paths) for short and large fields, slower controls
+  and time to first result.
+
 - See the [20-query log comparison](docs/ai-benchmarks.md#streaming-twenty-queries-on-a-300-mb-export)
   for the following four slurp optimizations. The maximum peak RSS was
   23.84 MiB in the 300 MB synthetic run. The report includes slower

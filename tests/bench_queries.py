@@ -20,6 +20,23 @@ sys.path.insert(0, str(ROOT / "scripts"))
 bench = importlib.import_module("bench-queries")
 
 
+class FieldChecks(unittest.TestCase):
+    def test_short_controls_and_decoded_duplicates(self):
+        from measure_fields import FIELD, inputs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = inputs(Path(tmp), 9)
+            short, whole, default, escaped, sparse, duplicate = (next(cases) for _ in range(6))
+            self.assertEqual((short[2], whole[2], default[2]), (FIELD, ". as $r | $r" + FIELD, FIELD + " // 0"))
+            self.assertEqual(short[1], whole[1])
+            self.assertEqual(short[1], default[1])
+            for (_, source, query), expected in [(short, [9] * 9), (escaped, [9] * 9),
+                                                  (sparse, [9] + [None] * 8), (duplicate, [2] * 9)]:
+                self.assertEqual(query, FIELD)
+                self.assertEqual([json.loads(row).get("usage", {}).get("total_tokens")
+                                  for row in source.read_bytes().splitlines()], expected)
+
+
 class GNUTimeChecks(unittest.TestCase):
     def test_preflight_before_suites(self):
         with tempfile.TemporaryDirectory() as tmp:
