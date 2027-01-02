@@ -30,7 +30,7 @@ impl Barrier {
 #[derive(Drop)]
 pub(crate) struct BeforeRead<R> {
     input: R,
-    output: Batch,
+    output: Option<Batch>,
 }
 
 impl Batch {
@@ -45,8 +45,8 @@ impl Batch {
     }
 
     #[unconfined]
-    pub(crate) fn reader<R: Read + Drop>(&self, input: R) -> BufReader<BeforeRead<R>> {
-        BufReader::new(BeforeRead { input, output: self.clone() })
+    pub(crate) fn reader<R: Read + Drop>(output: Option<&Self>, input: R) -> BufReader<BeforeRead<R>> {
+        BufReader::new(BeforeRead { input, output: output.cloned() })
     }
 
     #[unconfined]
@@ -66,10 +66,10 @@ impl Batch {
     }
 
     #[unconfined]
-    pub(crate) fn finish(&self, status: Result<i32, Failure>) -> Result<i32, Failure>
+    pub(crate) fn finish(output: Option<&Self>, status: Result<i32, Failure>) -> Result<i32, Failure>
         ensures returned { (s : _) → result ≡ Ok s → status ≡ Ok s }
     {
-        settle(status, self.publish())
+        settle(status, match output { Some(queue) => queue.publish(), None => Ok(()) })
     }
 }
 
@@ -91,7 +91,9 @@ impl<R: Read + Drop> Read for BeforeRead<R> {
         if bytes.is_empty() { return Ok(0); }
         // Preserve the original write error (including 141) across the
         // reader's conversion of all input I/O errors to exit 2.
-        self.output.publish().map_err(|_| io::Error::other("output failed"))?;
+        if let Some(output) = &self.output {
+            output.publish().map_err(|_| io::Error::other("output failed"))?;
+        }
         self.input.read(bytes)
     }
 }
@@ -151,7 +153,7 @@ mod tests {
     fn refill_publishes_before_read_and_keeps_the_write_failure() {
         let probe = Probe { output: Rc::new(RefCell::new(Vec::new())), broken: Rc::new(Cell::new(false)) };
         let mut queue = Batch::new(probe.clone());
-        let mut source = queue.reader(probe.clone());
+        let mut source = Batch::reader(Some(&queue), probe.clone());
         queue.write_all(b"1\n2\n").unwrap();
         assert!(probe.output.borrow().is_empty());
         assert_eq!(source.read(&mut [0u8]).unwrap(), 0);
@@ -159,7 +161,7 @@ mod tests {
         probe.broken.set(true);
         assert!(source.read(&mut [0u8]).is_err());
         assert!(queue.failed());
-        assert_eq!(queue.finish(Err((2, "input".to_string()))).unwrap_err().0, 141);
+        assert_eq!(Batch::finish(Some(&queue), Err((2, "input".to_string()))).unwrap_err().0, 141);
         assert_eq!(probe.output.borrow().as_slice(), b"1\n2\n");
     }
 
@@ -170,8 +172,12 @@ mod tests {
         let mut queue = Batch::new(probe.clone());
         queue.write_all(b"ok\n").unwrap();
         let error = (5, "later".to_string());
-        assert_eq!(queue.finish(Err(error.clone())), Err(error));
+        assert_eq!(Batch::finish(Some(&queue), Err(error.clone())), Err(error));
         assert_eq!(probe.output.borrow().as_slice(), b"ok\n");
+        let mut direct = Batch::reader(None, io::Cursor::new(b"ab".to_vec()));
+        assert_eq!(direct.read(&mut [0u8; 3]).unwrap(), 2);
+        assert_eq!(Batch::finish(None, Ok(4)), Ok(4));
+        assert_eq!(Batch::finish(None, Err((5, "read".to_string()))), Err((5, "read".to_string())));
         assert!(immediate(true, false));
         assert!(!immediate(false, false));
         assert!(immediate(false, true));
