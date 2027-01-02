@@ -642,10 +642,22 @@ pub(super) fn apply(name: &str, args: &[Value], input: &Value) -> ResultValue {
         "index" | "rindex" => return index(input, arg(args, 0)?, name == "rindex"),
         "bsearch" => {
             let needle = arg(args, 0)?;
-            match array(input)?.binary_search_by(|x| compare(x, needle)) {
-                Ok(i) => size(i),
-                Err(i) => Int(!i64::try_from(i).map_err(|_| "array index overflow")?),
+            let Array(items) = input else {
+                return Err(format!("{} ({}) cannot be searched from", type_name(input), json::preview(input)));
+            };
+            // jq stops at the first equal midpoint. Returning a different
+            // duplicate changes which original log entry an index selects.
+            let (mut lo, mut hi) = (0, items.len());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let item = items.get(mid).ok_or("invalid search position")?;
+                match compare(needle, item) {
+                    Ordering::Equal => return Ok(size(mid)),
+                    Ordering::Less => hi = mid,
+                    Ordering::Greater => lo = mid + 1,
+                }
             }
+            Int(!i64::try_from(lo).map_err(|_| "array index overflow")?)
         }
         _ => return Err(format!("unknown container filter: {}", name)),
     })

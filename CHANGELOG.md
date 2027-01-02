@@ -8,6 +8,10 @@ where you can download the binaries and checksums. Dates are in UTC.
 
 ## Unreleased
 
+- **Breaking** — `bsearch` now stops at jq's first matching midpoint
+  in a sorted array and reports a jq error on other inputs. Use `index`
+  or `rindex` to explicitly select the first or last equal entry.
+
 - **Breaking** — `tonumber` accepts jq decimal strings such as `.89`,
   `1.` and `+5.43`, preserves negative zero and emits valid JSON numbers.
   `abs` recognizes tiny negative decimals even when binary64 underflows.
