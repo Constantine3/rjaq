@@ -76,9 +76,11 @@ driver.export = export
 driver.registry.check = inventory
 driver.unit_cases = driver.prepare = lambda work: None
 driver.generate_examples = generate
-suite = 'jaq-core/tests/defs.rs'
-driver.build = lambda work: {Path(suite): work / 'defs'}
-driver.run_suite = lambda *args: [dict(test='defs', passed=True)]
+# A single fixture row cannot stand in for a real suite whose indexed
+# jq controls refer to original upstream case numbers.
+suite = 'fixture/dispatch'
+driver.build = lambda work: {Path(suite): work / 'dispatch'}
+driver.run_suite = lambda *args: [dict(test='dispatch', passed=True)]
 driver.expected_suites = lambda **options: {suite: (1, 1)}
 raise SystemExit(driver.main())
 """)
@@ -123,6 +125,10 @@ if name == os.environ['FAIL']:
                 self.assertEqual([name for name, *_ in calls if name in self.cli or name == "builtin_differential"],
                                  [*self.cli, "builtin_differential"])
                 self.assertIn(["jq_compatibility", "./bazel-bin/rjaq"], calls)
+                report = json.loads((self.work / "reports/upstream.jsonl").read_text())
+                self.assertEqual((report["suite"], report["case"], report["passed"]),
+                                 ("fixture/dispatch", 1, True))
+                self.assertNotIn("oracle", report)
                 for name, *args in calls:
                     if name in ("cli", "agent_cli", "codecs", "integers", "builtins", "semantics", "unicode",
                                 "builtin_differential"):
